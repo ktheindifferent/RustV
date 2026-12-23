@@ -128,6 +128,21 @@ async function test(browser) {
     assert.match(await totals.nth(1).textContent(), /Direct source.*1 line and 0 outcomes in input trials/);
     await page.keyboard.press("Escape");
 
+    await page.goto(pathToFileURL("kernel.html").href);
+    await page.click(".by-function[data-area='Kernel'] > summary");
+    await page.fill("#kernel-path-search", "SDL/SRC");
+    await page.selectOption("#kernel-path-status", "partial");
+    assert.equal(await page.textContent("#kernel-path-count"), "1 of 2");
+    assert.equal(await page.textContent("#sdk-path-count"), "1 of 1");
+    await page.click(".by-function[data-area='Kernel'] .path-row:visible .lookup");
+    assert.equal(await page.textContent("#function-name"), "kernel.mix");
+    assert.match(await page.textContent("#function-suites .path-counts"), /Kernel.*2 lines and 1 outcome in input trials/);
+    await page.keyboard.press("Escape");
+    await page.fill("#kernel-path-search", "kernel.native.");
+    assert.equal(await page.textContent("#kernel-path-count"), "1 of 2");
+    await page.selectOption("#kernel-path-status", "outside");
+    assert.equal(await page.textContent("#kernel-path-count"), "0 of 2");
+
     // The live runner has since renamed the suite. An old report may
     // still show its hits, but cannot select it or launch an empty plan.
     await page.goto(fs.readFileSync(0, "utf8"));

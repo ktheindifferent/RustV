@@ -50,10 +50,10 @@ draw, on replays and on reports with more than 10,000 trials.
 
 Select **Measure standard library and Lantern execution** to build a
 separate SDK with runtime probes. Allow time for the first Cargo build.
-For finer detail, choose **Include SDK and direct source coverage by function**.
+For finer detail, choose **Include SDK, direct source and kernel coverage by function**.
 This also enables entry measurement. Both the live and offline views
-show SDK coverage. When a suite links RustV sources directly, its
-coverage appears in a separate section.
+show SDK coverage. Direct source and kernel tests each have a separate
+section when selected.
 
 Choose **Configure** and **Run full check** to run every suite with
 measurement and the requirements of `--require-all`. This uses your stage,
@@ -90,9 +90,8 @@ includes its name. **Source only** means there is no recorded hit in
 that test. The location is a starting point for review. A test may
 enter the function at a different call site.
 
-Search **Compiler coverage by function**, **SDK coverage by function**
-or **Direct source coverage by function** by name or source file.
-Each section has its own filters.
+Search by name or source file in any **coverage by function** section.
+The compiler, SDK, direct source and kernel sections have independent filters.
 The list shows partial coverage first, then untouched and complete functions.
 A complete function has hits on every measured line and branch outcome in
 this run. Choose **Show coverage gaps** for the uncovered lines and
@@ -451,6 +450,18 @@ from the SDL, rendering and audio sources. The JSON `kernel` object
 reports these entries separately from helpers and from the standard
 library inventory. An unselected suite can account for missing entries.
 
+Use `python3 tools/contracts.py kernel --stage 2 --sdk-coverage --cases 256 --timeout 720`
+for line and branch counts. Expand **Kernel coverage by function** in
+Test Lab and search for `native_fields.rv` or `stdlib/sdl/src/`.
+The JSON `kernel_coverage` section has the same fields as `sdk_coverage`.
+All kernel calls run inside input trials. Shared files can also appear
+in the SDK section, with independent results.
+
+The compiler embeds RustV native helpers when it is built. The runner
+compares them with the frozen sources before executing a kernel test.
+If they differ, run `make compiler build/rustv2` and repeat the test.
+The same rebuild updates older compilers that lack this check.
+
 ## Check Lantern without a display
 
 For [scrollable forms](api/ui.md#scroll-a-form), run
@@ -539,7 +550,8 @@ The optional JSON `direct_coverage` object has the same fields as
 `sdk_coverage`. It covers only the source files or fragments linked
 into the selected test programs, excluding test fixtures. A helper
 can appear in both builds, so adding their counts would overstate
-coverage. Gaps in either section do not fail `--require-all`. The
+coverage. Gaps in SDK, direct source or kernel line and branch counts
+do not fail `--require-all`. The
 full check still requires the compiler lines and outcomes, body
 entries and named calls described below.
 

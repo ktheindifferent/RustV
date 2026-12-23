@@ -7,7 +7,7 @@ import re
 
 MARK = "RustV SDK site "
 TABLE = re.compile(r"^\s*static SDK_SITES: \[&str; (\d+)\] = (\[.*\]);$", re.M)
-LABEL = re.compile(r"(core/\w+\.rv):([1-9]\d*)(?::([1-9]\d*):(if|\?|match):(\d+))?")
+LABEL = re.compile(r"((?:core|stdlib/sdl/src)/\w+\.rv):([1-9]\d*)(?::([1-9]\d*):(if|\?|match):(\d+))?")
 
 
 class SdkCoverage:

@@ -8,6 +8,7 @@ import tempfile
 from types import SimpleNamespace
 
 import contract_coverage
+import contract_sites
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path("tests/contracts")
@@ -28,6 +29,12 @@ def native_sources(root):
     kernels = (p for p in (root / "core").glob("native_*.rv") if p.name != "native_core.rv")
     return [*sorted(kernels), root / "core/cpio.rv", root / "core/disk_tables.rv",
             root / "core/fat_tables.rv"]
+
+
+def source_prefixes(root):
+    files = dict.fromkeys(sources(root), "kernel.")
+    files.update(dict.fromkeys(native_sources(root), "kernel.native."))
+    return files
 
 
 def functions(root):
@@ -63,9 +70,10 @@ def declarations(cases, root):
     return f"const EDGES: &[u64] = &[{literals}];\nconst CASES: &[(&str, Case)] = &[\n{table}\n];\n"
 
 
-def build(work, suites, stage, invoke, timeout, root, names, sdk):
+def build(work, suites, stage, invoke, timeout, root, names, sdk, sites):
     driver = sdk / f"rustv{stage}"
     env = dict(os.environ, TMPDIR=str(work))
+    env.pop("RUSTV_CONTRACT_SDK", None)
     fixtures = [root / TESTS / "kernel_support.rv"]
     if any(s["name"] == "kernel.records" for s in suites):
         # Generate the actual native reader and writer in the private work directory.
@@ -76,9 +84,17 @@ def build(work, suites, stage, invoke, timeout, root, names, sdk):
             return details or f"Packed fixture generation failed (exit {code})"
         fixtures.extend([root / TESTS / "packed_reference.rv", work / "sample.rv"])
     module = work / "kernel.rs"
-    command = [driver, "emit-sync", "--slices", *sources(root), root / "core/random_draw.rv",
+    # Use stable labels from the frozen tree. The compiler also embeds
+    # the native kernels from its own prelude under relative core/ paths.
+    env["RUSTV_CONTRACT_KERNEL"] = "1"
+    if sites is not None:
+        env["RUSTV_CONTRACT_SDK"] = " ".join(sorted(sites.files))
+    relative = [source.relative_to(root).as_posix() for source in sources(root)]
+    command = [driver, "emit-sync", "--slices", *relative, "core/random_draw.rv",
                *fixtures, *(root / s["source"] for s in suites), "-o", module]
-    code, (_, details) = invoke(command, work, env, timeout)
+    code, (_, details) = invoke(command, root, env, timeout)
+    env.pop("RUSTV_CONTRACT_SDK", None)
+    env.pop("RUSTV_CONTRACT_KERNEL")
     if code:
         return details or f"Kernel emission failed (exit {code})"
     # The exported wrappers are outside inner. Count the actual RustV
@@ -86,6 +102,14 @@ def build(work, suites, stage, invoke, timeout, root, names, sdk):
     body, marker, wrappers = module.read_text(encoding="utf-8").partition("\npub use inner::")
     if not marker:
         raise ValueError("missing slice adapter exports")
+    if "// RustV kernel sources verified\n" not in body:
+        raise ValueError("No embedded kernel source check. Rebuild the selected compiler.")
+    if sites is not None:
+        sites.register(body)
+        origins = {prefix + name: f"{path.relative_to(root).as_posix()}/{name}"
+                   for path, prefix in source_prefixes(root).items()
+                   for name in contract_coverage.definitions(path)}
+        sites.index(root, contract_coverage.declaration_lines, origins)
     # The native implementation lives inside the compiler's own prelude.
     # Bound its probes to that module even if another import also compiles
     # several source files into a nested source_0, source_1, ... sequence.
@@ -113,10 +137,13 @@ def run(suites, args, invoke, root, sdk=ROOT / "build"):
     names = functions(root)
     public = {"kernel." + name for name, exported in names.items() if exported}
     helpers = {"kernel." + name for name, exported in names.items() if not exported}
+    sites = None
+    if getattr(args, "sdk_coverage", False):
+        sites = contract_sites.SdkCoverage(p.relative_to(root).as_posix() for p in source_prefixes(root))
     with tempfile.TemporaryDirectory(dir=ROOT / "build/contracts") as tmp:
         work = Path(tmp)
         try:
-            problem = build(work, suites, args.stage, invoke, args.timeout, root, names, sdk)
+            problem = build(work, suites, args.stage, invoke, args.timeout, root, names, sdk, sites)
         except (OSError, ValueError) as error:
             problem = f"Kernel adapter build failed: {error}"
         hits = set()
@@ -128,7 +155,7 @@ def run(suites, args, invoke, root, sdk=ROOT / "build"):
             if problem:
                 continue
             for case in suite["cases"]:
-                observed = SimpleNamespace(hits=set())
+                observed = SimpleNamespace(hits=set(), sites=sites)
                 status, (rows, details) = invoke([program, case], work, env, args.timeout, observed)
                 hits.update(observed.hits)
                 if set(rows) != {case} or (status and rows[case]["passed"]):
@@ -139,5 +166,8 @@ def run(suites, args, invoke, root, sdk=ROOT / "build"):
                     result = rows[case]
                 suite["results"][case] = result
                 suite["passed"] &= result["passed"]
-    return dict(public=len(public), executed=len(public & hits), helpers=len(helpers),
-                observed=len(helpers & hits), missing=sorted(public - hits), untouched=sorted(helpers - hits))
+    result = dict(public=len(public), executed=len(public & hits), helpers=len(helpers),
+                  observed=len(helpers & hits), missing=sorted(public - hits), untouched=sorted(helpers - hits))
+    if sites is not None and not problem:
+        result["coverage"] = sites.report()
+    return result

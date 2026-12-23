@@ -37,13 +37,13 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<int> lantern_exports, option<Entries> lantern, option<Sources> sources,
                           option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls,
                           option<text> source_id, option<text> from_draw, option<Coverage> sdk_coverage,
-                          option<Coverage> direct_coverage);
+                          option<Coverage> direct_coverage, option<Coverage> kernel_coverage);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
                         option<bool> require_all, option<text> from_draw, option<bool> sdk_coverage);
 
 fn valid_entries(Library lib, int count) -> bool {
     lib.public == count && lib.public <= 1000000000 && lib.executed <= lib.public &&
-        lib.observed <= lib.helpers && lib.public - lib.executed == list_len(lib.missing) &&
+        lib.helpers <= 1000000000 && lib.observed <= lib.helpers && lib.public - lib.executed == list_len(lib.missing) &&
         lib.helpers - lib.observed == list_len(lib.untouched) &&
         list_len(option_unwrap_or(lib.source_only,list<text>())) <= lib.observed
 }
@@ -167,9 +167,22 @@ fn entry_count(Report report) -> int {
     report.stdlib + report.compiler + option_unwrap_or(report.kernels,0) + option_unwrap_or(report.lantern_exports,0)
 }
 
+copy enum CoverageArea { Compiler, Library, Kernel }
+
+fn kernel_function(FunctionCoverage item) -> bool {
+    let parts = text_split(item.source,"/");
+    let core = list_len(parts) == 2 && parts[0] == "core";
+    let sdl = list_len(parts) == 4 && text.starts_with(item.source,"stdlib/sdl/src/");
+    if (!core && !sdl) || item.lines == 0 || list_len(text_split(item.name,"/")) != 1 ||
+       parts[list_len(parts)-1] == ".rv" { return false; }
+    let name = text_split(item.name,".");
+    list_len(name) >= 2 && name[0] == "kernel" && name[list_len(name)-1] != "" &&
+        (list_len(name) == 2 || (core && list_len(name) == 3 && name[1] == "native"))
+}
+
 // Only newer drivers record source locations. If available they must
 // account for the same lines and outcomes as the report totals.
-fn valid_functions(Coverage cov, int count, bool sdk) -> bool {
+fn valid_functions(Coverage cov, int count, CoverageArea area) -> bool {
     let sampled = is_some(cov.trial_lines);
     let outcomes = is_some(cov.trial_taken);
     if outcomes && !sampled { return false; }
@@ -184,9 +197,12 @@ fn valid_functions(Coverage cov, int count, bool sdk) -> bool {
     let mut trial_lines = 0;
     let mut trial_taken = 0;
     for item in items {
-        if sdk {
+        if area == CoverageArea::Kernel {
+            if !kernel_function(item) { return false; }
+        } else if area == CoverageArea::Library {
             if !text.starts_with(item.source,"core/") || list_len(text_split(item.source,"/")) != 2 ||
-               item.name == "" || text.starts_with(item.name,"compiler.") || item.lines == 0 { return false; }
+               item.name == "" || text.starts_with(item.name,"compiler.") ||
+               text.starts_with(item.name,"kernel.") || item.lines == 0 { return false; }
         } else if !text.starts_with(item.name,"compiler.") || !text.starts_with(item.source,"compiler/") {
             return false;
         }
@@ -235,7 +251,7 @@ fn valid_functions(Coverage cov, int count, bool sdk) -> bool {
         branches += item.branches;
         taken += item.taken;
     }
-    let prefix = if sdk { "" } else { "compiler." };
+    let prefix = if area == CoverageArea::Compiler { "compiler." } else { "" };
     if set_len(missed) != list_len(cov.missed) ||
        missed != set_from([for name in cov.missed { prefix+name }]) { return false; }
     lines == cov.lines && hits == cov.hit && branches == cov.branches && taken == cov.taken &&
@@ -268,7 +284,7 @@ fn read_report(path file) -> result<Report> {
         // A saved report can come from another checkout. Validate before
         // subtracting unexecuted lines or computing integer percentages.
         if cov.hit > cov.lines || cov.taken > cov.branches ||
-           cov.lines > 1000000000 || cov.branches > 1000000000 || !valid_functions(cov,report.compiler,false) {
+           cov.lines > 1000000000 || cov.branches > 1000000000 || !valid_functions(cov,report.compiler,CoverageArea::Compiler) {
             return err("Invalid compiler coverage.");
         }
     }
@@ -284,12 +300,24 @@ fn read_report(path file) -> result<Report> {
             return err("Invalid Lantern coverage.");
         }
     }
+    if let some(paths) = report.kernel_coverage {
+        let some(kernel) = report.kernel else { return err("Missing kernel entries."); };
+        let count = kernel.public + kernel.helpers;
+        if is_none(report.sdk_coverage) || count == 0 || paths.hit > paths.lines || paths.taken > paths.branches ||
+           paths.lines > 1000000000 || paths.branches > 1000000000 ||
+           paths.trial_lines != some(paths.hit) || paths.trial_taken != some(paths.taken) ||
+           list_len(paths.missed) != list_len(kernel.missing) + list_len(kernel.untouched) ||
+           set_from(paths.missed) != set_from([..kernel.missing,..kernel.untouched]) ||
+           !valid_functions(paths,count,CoverageArea::Kernel) {
+            return err("Invalid kernel source coverage.");
+        }
+    }
     if let some(direct) = report.direct_coverage {
         let some(items) = direct.functions else { return err("Missing direct source functions."); };
         if is_none(report.sdk_coverage) || list_len(items) == 0 ||
            direct.hit > direct.lines || direct.taken > direct.branches ||
            direct.lines > 1000000000 || direct.branches > 1000000000 ||
-           !valid_functions(direct,list_len(items),true) {
+           !valid_functions(direct,list_len(items),CoverageArea::Library) {
             return err("Invalid direct source coverage.");
         }
         for item in items {
@@ -307,7 +335,7 @@ fn read_report(path file) -> result<Report> {
         if count == 0 || count < lib.public + light.public || count > lib.public + lib.helpers + light.public ||
            paths.hit > paths.lines || paths.taken > paths.branches ||
            paths.lines > 1000000000 || paths.branches > 1000000000 ||
-           is_none(paths.trial_taken) || !valid_functions(paths,count,true) {
+           is_none(paths.trial_taken) || !valid_functions(paths,count,CoverageArea::Library) {
             return err("Invalid SDK coverage.");
         }
     }

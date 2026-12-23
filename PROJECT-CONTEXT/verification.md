@@ -455,8 +455,8 @@ compile their slice sources separately.
 
 Use `python3 tools/contracts.py compiler.cursors stdlib.ui_view --stage 2 --sdk-coverage --cases 128`
 and `make check-contracts CONTRACT_FLAGS="--require-all --sdk-coverage"`.
-`tools/contract_coverage.py` sets `RUSTV_CONTRACT_SDK` only when emitting
-the private SDK. `bootstrap/test_coverage.rs` labels each line or decision
+`tools/contract_coverage.py` and `tools/contract_kernels.py` set
+`RUSTV_CONTRACT_SDK` for the private SDK and optional slice probes. `bootstrap/test_coverage.rs` labels each line or decision
 by source location. `tools/contract_sites.py` unions the generated tables
 across embedded module copies before any tests run. This keeps unvisited
 outcomes in the total. Keep direct source tests and kernels separate
@@ -530,8 +530,19 @@ and audio sources and the `native_algorithms` prelude. `core/native_core.rv`
 imports the shared runtime for `emit-sync --export-runtime`. Retain it
 in snapshots but omit it from the native algorithm list. Run
 `python3 tests/contract_runner.py` to compare the two inventories.
-Probe the native module separately from the outer source modules. Count a hit inside the
-body and exclude adapters, the random generator and test fixtures.
+Probe the native module separately from the outer source modules.
+Exclude adapters, random draws and fixtures. Emit slices from the frozen
+tree with relative paths. `RUSTV_CONTRACT_KERNEL` asks `bootstrap/synchronous.rs`
+to compare each embedded native source with its snapshot. Require the
+verification marker even without line coverage, since otherwise a
+body-only edit could be credited to an old compiler.
+
+Run `python3 tools/contracts.py kernel --stage 2 --sdk-coverage --cases 256 --timeout 720`.
+Keep `kernel_coverage` separate from SDK and direct source totals, with
+the same missed functions as the kernel entry probes. The standalone
+Rust host satisfies the site hook locally. Kernel cases run exclusively
+inside trials. Check the SDL search filter and stale report rejection
+with `python3 tests/test_lab.py --browser`.
 `tests/contracts/kernel_host.rs` gives each input fresh storage. Export
 `test_kernel_*` for byte slices or `test_kernel_typed_*` for typed arrays.
 Return zero on success or the byte count from `violation` on failure.

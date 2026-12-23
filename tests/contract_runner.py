@@ -768,6 +768,7 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
                     assert result["trial"] == str(n) and "end offset" in result["detail"], result
         return contracts.invoke(command, directory, env, timeout, measurement)
 
+    options.sdk_coverage = True
     kernel = contract_kernels.run([suite], options, exercise, frozen)
     assert not suite["passed"] and not suite["error"], suite
     assert suite["results"]["test_kernel_probe"]["trial"] == str(contracts.MAX_INT)
@@ -775,6 +776,23 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
     assert suite["results"]["test_kernel_probe"]["trial_hits"] == ["kernel.native.contains_range"]
     assert kernel["executed"] == 1 and "kernel.native.contains_range" not in kernel["missing"]
     assert kernel["public"] == report["kernels"] and kernel["untouched"]
-    contract_kernels.run([suite], options, lambda *a: (1, ({}, "emission failed")), frozen)
+    paths = kernel["coverage"]
+    assert paths["lines"] >= paths["hit"] == paths["trial_lines"] > 0
+    assert paths["branches"] >= paths["taken"] == paths["trial_taken"]
+    assert len(paths["functions"]) == kernel["public"] + kernel["helpers"]
+    assert set(paths["missed"]) == set(kernel["missing"] + kernel["untouched"])
+    reached, = [item for item in paths["functions"] if item["hit"]]
+    assert reached["name"] == "kernel.native.contains_range" and reached["source"].startswith("core/")
+    assert any(item["source"].startswith("stdlib/sdl/src/") for item in paths["functions"])
+    # Keep the same declarations while changing the embedded source.
+    # Even an ordinary run must not label a stale binary with this tree.
+    options.sdk_coverage = False
+    native = frozen / "core/native_fields.rv"
+    native.write_text(native.read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
+    stale = contract_kernels.run([suite], options, contracts.invoke, frozen)
+    assert "embedded kernel differs from core/native_fields.rv" in suite["error"], suite
+    assert not suite["passed"] and not suite["results"] and not stale["executed"]
+    failed = contract_kernels.run([suite], options, lambda *a: (1, ({}, "emission failed")), frozen)
+    assert "coverage" not in failed
     assert not suite["passed"] and suite["error"] == "emission failed" and not suite["results"]
 print("Contract discovery, invalid inputs, isolation, replay and incomplete runs passed")

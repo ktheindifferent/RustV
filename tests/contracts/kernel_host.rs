@@ -3,6 +3,21 @@
 #![forbid(unsafe_code)]
 use std::{env, panic, process};
 
+// The slice adapter has no SDK. Satisfy the generated coverage hook
+// locally. Kernels only run between the trial start and end markers.
+extern crate self as rustv_std;
+pub mod prelude {
+    pub mod contract_probes {
+        use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+
+        pub fn site(seen: &AtomicU8, label: &str) {
+            if seen.load(Relaxed) != 2 && seen.swap(2, Relaxed) != 2 {
+                eprintln!("RustV SDK site 2 {label}");
+            }
+        }
+    }
+}
+
 include!("kernel.rs");
 #[derive(Clone, Copy)]
 enum Case {

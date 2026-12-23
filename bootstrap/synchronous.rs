@@ -171,8 +171,23 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_fat.rv"), include_str!("../core/native_fat.rv")),
         (Path::new("core/native_fat_stream.rv"), include_str!("../core/native_fat_stream.rv")),
     ];
+    // The slice contract harness compiles from a frozen tree. Do not
+    // attribute code embedded by an older compiler to an edited file.
+    let verified = if slices && std::env::var_os("RUSTV_CONTRACT_KERNEL").is_some() {
+        for (path, source) in &sources {
+            if fs::read(path).ok().as_deref() != Some(source.as_bytes()) {
+                return Err(format!(
+                    "embedded kernel differs from {} in the test snapshot. Rebuild the selected compiler",
+                    path.display()
+                ));
+            }
+        }
+        "// RustV kernel sources verified\n"
+    } else {
+        ""
+    };
     let items = compile_sources(&sources, &mut libraries)?;
-    Ok(format!("\nuse super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
+    Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
         pub type Allocation = rv_Allocation;
         pub type HeapStats = rv_HeapStats;
         pub type PageFlags = rv_PageFlags;

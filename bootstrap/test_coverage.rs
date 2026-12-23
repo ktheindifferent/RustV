@@ -56,13 +56,15 @@ pub(super) struct Coverage {
 
 // SDK modules are emitted separately and can share a source. Give a
 // probe the same label in every copy. Only the private contract build
-// selects core inputs, never the surrounding host or the test harness.
+// selects core and SDL inputs, never the surrounding host or the test harness.
 pub(super) fn begin(coverage: Option<&Coverage>, file: &Path) -> Option<(usize, Vec<Probe>)> {
     if let Some(c) = coverage {
         return c.files.contains_key(file).then(|| (c.count, Vec::new()));
     }
     let path = file.to_str()?;
-    let stem = path.strip_prefix("core/")?.strip_suffix(".rv")?;
+    let stem = path.strip_prefix("core/")
+        .or_else(|| path.strip_prefix("stdlib/sdl/src/"))?
+        .strip_suffix(".rv")?;
     if stem.is_empty() || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         return None;
     }

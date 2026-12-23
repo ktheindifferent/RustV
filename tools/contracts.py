@@ -577,7 +577,6 @@ def read_results(log, measurement=None, traces=None, expected=None):
     problem = ""
     entries = set()
     sampled = set()
-    # The slice adapter records entry hits only.
     sites = getattr(measurement, "sites", None)
     sdk_hits, sdk_trials = set(), set()
     for raw in log:
@@ -777,8 +776,7 @@ def source_coverage(root, suites, measurement):
     """Count each RustV body once, even if several targets compile it."""
     declared = set()
     origins = measurement.origins.copy()
-    prefix = {path: "kernel." for path in contract_kernels.sources(root)}
-    prefix.update(dict.fromkeys(contract_kernels.native_sources(root), "kernel.native."))
+    prefix = contract_kernels.source_prefixes(root)
     prefix.update(dict.fromkeys(docs_api.lantern_sources(root), "lantern."))
     prefix.update(dict.fromkeys((root / "compiler").glob("*.rv"), "compiler."))
     direct = {root / "core" / f"{stem}.rv" for group in TARGET_SOURCES.values() for stem in group}
@@ -902,6 +900,12 @@ def execute(report, args, measurement, root=ROOT):
             if area == "kernel":
                 sdk = measurement.sdk if measurement is not None else ROOT / "build"
                 kernel = report["kernel"] = contract_kernels.run(batch, args, invoke, root, sdk)
+                if "coverage" in kernel:
+                    paths = report["kernel_coverage"] = kernel.pop("coverage")
+                    if not args.json:
+                        print("Kernel lines {hit}/{lines}, branches {taken}/{branches}".format(**paths))
+                        print("During kernel input trials {trial_lines}/{lines} lines, "
+                              "{trial_taken}/{branches} outcomes".format(**paths))
                 if args.strict and kernel["missing"]:
                     success = False
                 if not args.json:
@@ -1008,7 +1012,7 @@ def main():
                         help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--sdk-coverage", action="store_true",
                         help="include --measure-stdlib and record lines and branch outcomes "
-                             "by function in the private SDK, Lantern and separate direct source tests")
+                             "by function in the private SDK, Lantern, direct source tests and slice kernels")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--report", type=Path, help="write a new JSON file and keep console progress")
     parser.add_argument("--stage", choices=(0, 1, 2), type=int, default=1)

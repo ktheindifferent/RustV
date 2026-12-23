@@ -306,6 +306,39 @@ def export(work):
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
         assert failed.returncode and b"Invalid direct source" in failed.stderr, failed
         assert page.read_text(encoding="utf-8") == html
+    # Kernel locations include SDL files as well as native code. Every
+    # call runs in a trial, and an older export may omit this section.
+    mix = dict(entry, name="kernel.mix", source="stdlib/sdl/src/audio.rv",
+               trial_lines=2, trial_taken=1, example_lines=[], example_outcomes=[])
+    bounds = dict(mix, name="kernel.native.fits", source="core/native_bounds.rv")
+    paths = dict(lines=6, hit=4, trial_lines=4, branches=4, taken=2, trial_taken=2,
+                 functions=[mix, bounds], missed=[])
+    adapter = dict(public=1, executed=1, helpers=1, observed=1, missing=[], untouched=[])
+    kernels = dict(point, kernels=1, kernel=adapter, kernel_coverage=paths)
+    source.write_text(json.dumps(kernels), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    html = page.read_text(encoding="utf-8")
+    assert "Kernel coverage by function" in html and html.count("id='kernel-path-search'") == 1
+    assert "stdlib/sdl/src/audio.rv:8" in html and "core/native_bounds.rv:8" in html
+    if "--browser" in sys.argv:
+        (work / "kernel.html").write_text(html, encoding="utf-8")
+    for bad in (dict(lines=7), dict(trial_taken=1), dict(trial_lines=5), dict(functions=[mix]),
+                dict(functions=[mix, mix]), dict(functions=[mix, entry]),
+                dict(functions=[dict(mix, source="stdlib/audio.rv"), bounds]),
+                dict(functions=[mix, dict(bounds, source=mix["source"])]),
+                dict(functions=[mix, dict(bounds, name="kernel.native.")]),
+                dict(functions=[mix, dict(bounds, name="kernel.native.x/y")]),
+                dict(functions=[mix, dict(bounds, source="core/.rv")])):
+        source.write_text(json.dumps(dict(kernels, kernel_coverage={**paths, **bad})), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid kernel source" in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
+    # Counts can be individually valid but disagree on which helpers ran.
+    wrong = dict(adapter, observed=0, untouched=["kernel.native.fits"])
+    source.write_text(json.dumps(dict(kernels, kernel=wrong)), encoding="utf-8")
+    failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+    assert failed.returncode and b"Invalid kernel source" in failed.stderr, failed
+    assert page.read_text(encoding="utf-8") == html
     verify_full_trial_gate(work, source, page)
     # A previous report can predate both new inventory counts.
     fixture.pop("coverage")
