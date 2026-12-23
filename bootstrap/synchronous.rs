@@ -407,6 +407,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if name == "initrd" {
                 inputs.push((Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")));
             }
+            if name == "sensors" {
+                inputs.push((Path::new("core/sensors_trace.rv"), include_str!("../core/sensors_trace.rv")));
+            }
             if name == "physics" {
                 inputs.push((Path::new("core/physics_contacts.rv"), include_str!("../core/physics_contacts.rv")));
                 inputs.push((Path::new("core/physics_solver.rv"), include_str!("../core/physics_solver.rv")));

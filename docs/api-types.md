@@ -592,6 +592,22 @@ Opaque factory coefficients from a particular BMP280 or BME280. Keep these with 
 
 A compensated temperature `f64 celsius` with `option<f64> pascals` for pressure and `option<f64> humidity` in percent. Skipped channels have no value.
 
+### `sensors.SamplePair`
+
+The board tags each pair with `int sequence` and `int millis`. The inputs are `int a` and `int b`. Acquisition takes `int micros` microseconds and the period is `int interval` milliseconds. The flags are `bool late`, `bool resumed`, `bool demo` and `bool input_error`. See the [board packet layout](boards.md#capture-two-channels).
+
+### `sensors.Observation`
+
+`sensors.SamplePair sample` contains the raw pair. `bool start` marks the first reading of a run and `int run_ms` counts milliseconds from that point. `option<int> missing` gives the number of skipped readings since the previous pair when the forward distance is known. `none` means the reader cannot infer the gap.
+
+### `sensors.TraceReader`
+
+Opaque state for one serial input. Pass `next` to the next [streaming call](api/sensors.md#process-a-serial-stream).
+
+### `sensors.TraceBatch`
+
+Keep `sensors.TraceReader next` and inspect `list<sensors.Observation> readings`. Each call reports four counts. `int invalid` counts bad framing or fields, `int oversized` counts packets beyond the configured size, `int corrupt` counts checksum mismatches and `int duplicates` counts adjacent repeats of an identical pair.
+
 ### `wire.Format`
 
 Use `wire.Format::Cobs` for zero-delimited packets or `wire.Format::Slip` for SLIP with an END marker.

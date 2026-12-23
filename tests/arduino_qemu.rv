@@ -10,6 +10,7 @@ use std io;
 use std text;
 use std encoding;
 use std wire;
+use std sensors;
 use std net;
 
 fn run_board(a.Board board, text machine, text name, text code) -> result<bytes> {
@@ -29,7 +30,9 @@ fn simulate(a.Board board, text machine, text name, text code, bool timed) -> re
     // Clear any previous capture so a failed launch cannot pass.
     let stream = io.stage(path(capture))?;
     io.commit(stream)?;
-    let seconds = if timed { "8" } else { "2" };
+    // Include startup under load in the host budget. The instruction
+    // clock and all expected guest data remain unchanged.
+    let seconds = if timed { "12" } else { "5" };
     let mut options = [path("-k"), path("2"), path(seconds),
         path("qemu-system-avr"), path("-machine"), path(machine), path("-bios"), path(file + ".bin"),
         path("-nographic"), path("-monitor"), path("none"), path("-serial"), path("file:" + capture)];
@@ -121,7 +124,16 @@ fn verify_wave(bytes data) -> result<unit> {
         list_len(samples.frames) != 256 {
         return err("expected 256 waveform packets with valid checksums");
     }
+    let readings = sensors.trace_decode(data)?;
+    if list_len(readings) != 256 || sensors.trace_breaks(readings) != [] {
+        return err("expected one continuous run of 256 pairs");
+    }
+    let mut packets = list<bytes>();
     for i, row in samples.frames {
+        if readings[i].sample != sensors.trace_payload(row)? || readings[i].run_ms != 4*i {
+            return err(f"sample or elapsed time mismatch at {i}");
+        }
+        push(packets,sensors.trace_frame(readings[i].sample)?);
         let mut fields = list<int>();
         for j in 0..6 {
             push(fields, option_ok_or(encoding.read_uint_le(row, 2*j, 2), "short sample")?);
@@ -136,6 +148,7 @@ fn verify_wave(bytes data) -> result<unit> {
             if fields[2+ch] != expected { return err(f"channel {ch} mismatch at {i}"); }
         }
     }
+    if buf.join(packets,b"") != data { return err("waveform did not round trip"); }
     ok(())
 }
 

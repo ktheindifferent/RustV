@@ -94,6 +94,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/ui_view.rv")
         if name == "initrd":
             sources.append(ROOT / "core/cpio.rv")
+        if name == "sensors":
+            sources.append(ROOT / "core/sensors_trace.rv")
         if name == "physics":
             sources.append(ROOT / "core/physics_contacts.rv")
             sources.append(ROOT / "core/physics_solver.rv")

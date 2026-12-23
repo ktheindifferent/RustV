@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Two-channel ADC trace format used by examples/arduino/trace.rv.
+// Wire framing and CRC are shared with the other streaming decoders.
+use std bytes as buf;
+use std encoding;
+use std math;
+use std text;
+use std wire;
+
+copy struct SamplePair(int sequence, int millis, int a, int b, int micros, int interval,
+    bool late, bool resumed, bool demo, bool input_error);
+copy struct Observation(SamplePair sample, bool start, int run_ms, option<int> missing);
+eq struct TraceReader(private wire.Decoder decoder, private option<Observation> previous);
+eq struct TraceBatch(TraceReader next, list<Observation> readings, int invalid, int oversized,
+    int corrupt, int duplicates);
+
+fn _trace_valid(SamplePair s) -> bool {
+    s.sequence <= 65535 && s.millis <= 65535 && s.a <= 1023 && s.b <= 1023 &&
+        s.micros <= 65535 && s.interval >= 4 && s.interval <= 128 &&
+        (s.interval & (s.interval-1)) == 0
+}
+
+fn _trace_word(bytes data, int offset) -> int {
+    data[offset] | (data[offset+1] << 8)
+}
+
+fn trace_payload(bytes data) -> result<SamplePair> {
+    if buf.len(data) != 12 { return err("expected a 12-byte trace payload"); }
+    let flags = _trace_word(data,10);
+    let s = SamplePair(_trace_word(data,0),_trace_word(data,2),_trace_word(data,4),
+        _trace_word(data,6),_trace_word(data,8),flags & 255,(flags & 4096) != 0,
+        (flags & 8192) != 0,(flags & 16384) != 0,(flags & 32768) != 0);
+    if (flags & 0x0f00) != 0 || !_trace_valid(s) { return err("invalid ADC value, interval or reserved flags"); }
+    ok(s)
+}
+
+fn trace_frame(SamplePair s) -> result<bytes> {
+    if !_trace_valid(s) { return err("invalid trace reading"); }
+    let mut flags = s.interval;
+    if s.late { flags = flags | 4096; }
+    if s.resumed { flags = flags | 8192; }
+    if s.demo { flags = flags | 16384; }
+    if s.input_error { flags = flags | 32768; }
+    let mut data = list<int>();
+    for word in [s.sequence,s.millis,s.a,s.b,s.micros,flags] {
+        push(data,word & 255);
+        push(data,word >> 8);
+    }
+    let some(payload) = buf.from_octets(data) else { return err("invalid trace bytes"); };
+    let framed = wire.frame(wire.Format::Slip,payload,true)?;
+    // The board sends one END after each packet and no leading END.
+    ok(framed[1..])
+}
+
+fn trace_reader() -> result<TraceReader> {
+    ok(TraceReader(wire.decoder(wire.Format::Slip,12,true)?,none()))
+}
+
+// Only infer a forward distance in the unambiguous half of each
+// counter. Keep the reading on a restart, but break the plotted line.
+fn _observe(option<Observation> old, SamplePair s) -> Observation {
+    let restart = Observation(s,true,0,none());
+    let some(prev) = old else { return restart; };
+    let p = prev.sample;
+    let step = (65536+s.sequence-p.sequence) & 65535;
+    let elapsed = (65536+s.millis-p.millis) & 65535;
+    if step == 0 || step >= 32768 || elapsed == 0 || elapsed >= 32768 ||
+        p.demo != s.demo || s.resumed { return restart; }
+    let split = step != 1 || s.late || s.interval != p.interval || elapsed >= s.interval*2 ||
+        elapsed > ~prev.run_ms;
+    let time = if split { 0 } else { prev.run_ms+elapsed };
+    Observation(s,split,time,some(step-1))
+}
+
+fn trace_read(mut TraceReader state, bytes data) -> result<TraceBatch> {
+    let batch = wire.feed(state.decoder,data)?;
+    state.decoder = batch.next;
+    let mut seen = list<Observation>();
+    let mut invalid = batch.invalid;
+    let mut repeated = 0;
+    for payload in batch.frames {
+        match trace_payload(payload) {
+            err(_) { invalid += 1; }
+            ok(s) {
+                if let some(last) = state.previous {
+                    if last.sample == s { repeated += 1; continue; }
+                }
+                let reading = _observe(state.previous,s);
+                state.previous = some(reading);
+                push(seen,reading);
+            }
+        }
+    }
+    ok(TraceBatch(state,seen,invalid,batch.oversized,batch.corrupt,repeated))
+}
+
+fn trace_finish(TraceReader state) -> result<unit> { wire.finish(state.decoder) }
+
+// Use small chunks so a dense recording stays within wire.feed's
+// frame budget. This strict path never returns a partially valid file.
+fn trace_decode(bytes data) -> result<list<Observation>> {
+    let size = buf.len(data);
+    if size > 1048576 { return err("trace recording exceeds 1 MiB"); }
+    let mut state = trace_reader()?;
+    let mut readings = list<Observation>();
+    let mut at = 0;
+    while at < size {
+        let end = if size-at < 8192 { size } else { at+8192 };
+        let part = trace_read(state,data[at..end])?;
+        if part.corrupt != 0 || part.oversized != 0 || part.invalid != 0 || part.duplicates != 0 {
+            return err("trace recording contains damaged or duplicate packets");
+        }
+        for value in part.readings { push(readings,value); }
+        state = part.next;
+        at = end;
+    }
+    trace_finish(state)?;
+    if list_len(readings) == 0 { return err("empty trace recording"); }
+    ok(readings)
+}
+
+fn trace_channel(list<Observation> readings, int channel) -> result<list<f64>> {
+    if channel > 1 { return err("expected ADC channel 0 or 1"); }
+    let mut values = list<f64>();
+    for r in readings { push(values,math.real(if channel == 0 { r.sample.a } else { r.sample.b })); }
+    ok(values)
+}
+
+fn trace_breaks(list<Observation> readings) -> list<int> {
+    let mut splits = list<int>();
+    for i in 1..list_len(readings) {
+        if readings[i].start { push(splits,i); }
+    }
+    splits
+}
+
+// RVADC1 wraps an entire recording to catch valid frames that go missing
+// or move during a multi-part paste. Check the encoded text because
+// consecutive CRC-protected packets can have the same CRC remainder.
+fn _trace_message(bytes data) -> text {
+    let body = encoding.base64(data);
+    let check = wire.crc16(encoding.bytes(body));
+    f"RVADC1 {buf.len(data)} {check} " + body + "."
+}
+
+fn trace_export(bytes data) -> result<text> {
+    if buf.len(data) > 49152 { return err("expected a trace of at most 49152 bytes"); }
+    let _ = trace_decode(data)?;
+    ok(_trace_message(data))
+}
+
+fn trace_import(text message) -> result<list<Observation>> {
+    if text.byte_len(message) > 66000 { return err("trace text exceeds 66000 bytes"); }
+    let source = text_replace(text_replace(message,"\r",""),"\n","");
+    let body = option_ok_or(text.strip_suffix(source,"."),"unfinished recording")?;
+    let parts = text_split(body," ");
+    if list_len(parts) != 4 || parts[0] != "RVADC1" || text.byte_len(parts[3]) > 65536 {
+        return err("expected an RVADC1 recording");
+    }
+    let data = encoding.decode64(parts[3])?;
+    if buf.len(data) > 49152 || _trace_message(data) != source {
+        return err("trace length, checksum or encoding mismatch");
+    }
+    trace_decode(data)
+}

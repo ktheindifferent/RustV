@@ -148,7 +148,15 @@ tests. `examples/iot/climate_log.rv` validates an entire capture before
 opening its CSV destination, so a damaged reading cannot replace a report.
 The example uses SLIP with no added packet CRC because each word has its own.
 
-Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{devices,sensors,wire,mqtt}.rv`.
+`core/sensors_trace.rv` reads the packets from `examples/arduino/trace.rv`.
+Keep both the independent six-word checks and the round trip in
+`tests/arduino_qemu.rv`. The streaming reader reports damaged packets,
+while the file reader rejects them. Counter deltas at least half a cycle
+cannot establish forward order. Split runs there and on changes to the
+sampling mode or period. RVADC1 checks the Base64 body because repeating
+the packet CRC over complete framed data can miss reordering.
+
+Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{devices,sensors,sensor_trace,wire,mqtt}.rv`.
 Coverage includes repeated wraps, serial split points, damaged frame
 recovery, packet lengths and both directions of a persistent QoS 2 session.
 For interoperability, run a loopback Mosquitto broker on a spare port and

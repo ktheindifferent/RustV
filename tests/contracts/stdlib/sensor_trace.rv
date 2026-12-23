@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sensors as s;
+use std bytes as buf;
+use std test;
+use std text;
+use std wire;
+
+fn adc_pair(int seq, int ms, int period) -> s.SamplePair {
+    s.SamplePair(seq,ms,192,219,0xdbc0,period,false,false,false,false)
+}
+
+fn adc_frames(list<s.SamplePair> pairs) -> result<bytes> {
+    let mut parts = list<bytes>();
+    for pair in pairs { push(parts,s.trace_frame(pair)?); }
+    ok(buf.join(parts,b""))
+}
+
+fn test_adc_packets() -> result<unit> {
+    let known = s.trace_payload(hex"ffffffffc000db00c0db04f0")?;
+    test.equal(known,s.SamplePair(65535,65535,192,219,56256,4,true,true,true,true));
+    test.equal(s.trace_decode(s.trace_frame(known)?)?[0].sample,known);
+    return trials(|n| {
+        let pair = s.SamplePair(draw(n,0)%65536,draw(n,1)%65536,draw(n,2)%1024,draw(n,3)%1024,
+            draw(n,4)%65536,4 << (draw(n,5)%6),(n & 1)!=0,(n & 2)!=0,(n & 4)!=0,(n & 8)!=0);
+        let frame = s.trace_frame(pair)?;
+        test.equal(frame[buf.len(frame)-1],192);
+        test.expect(frame[0] != 192,"unexpected leading END");
+        let decoded = wire.feed(wire.decoder(wire.Format::Slip,12,true)?,frame)?;
+        test.equal(list_len(decoded.frames),1);
+        test.equal(s.trace_payload(decoded.frames[0])?,pair);
+        let rows = s.trace_decode(frame)?;
+        test.equal(rows[0].sample,pair);
+        test.expect(rows[0].start && rows[0].run_ms == 0 && rows[0].missing == none(),"capture origin");
+        ok(())
+    });
+}
+
+fn test_adc_wraps() -> result<unit> {
+    let pairs = [adc_pair(65534,65530,4),adc_pair(65535,65534,4),adc_pair(0,2,4),
+        adc_pair(2,10,4),adc_pair(3,18,8),adc_pair(4,26,8),adc_pair(5,42,8),
+        adc_pair(1,2,4),adc_pair(2,32770,4),adc_pair(3,32770,4)];
+    let rows = s.trace_decode(adc_frames(pairs)?)?;
+    test.equal([for r in rows { r.run_ms }],[0,4,8,0,0,8,0,0,0,0]);
+    test.equal(s.trace_breaks(rows),[3,4,6,7,8,9]);
+    test.equal(rows[2].missing,some(0));
+    test.equal(rows[3].missing,some(1));
+    test.equal(rows[7].missing,none());
+    test.equal(rows[8].missing,none());
+    test.equal(rows[9].missing,none());
+    test.equal(s.trace_breaks([]),[]);
+    let extras = [adc_pair(0,0,4),s.SamplePair(1,4,1,100,0,4,false,false,false,true),
+        s.SamplePair(2,8,2,99,0,4,false,true,false,false),
+        s.SamplePair(3,12,3,98,0,4,true,false,false,false),
+        s.SamplePair(4,16,4,97,0,4,false,false,true,false)];
+    let marked = s.trace_decode(adc_frames(extras)?)?;
+    test.equal(s.trace_breaks(marked),[2,3,4]);
+    test.equal(s.trace_channel(marked,0)?,[192f64,1f64,2f64,3f64,4f64]);
+    test.equal(s.trace_channel(marked,1)?,[219f64,100f64,99f64,98f64,97f64]);
+    test.expect(is_err(s.trace_channel(marked,2)),"unknown ADC channel");
+    return trials(|n| {
+        let start = draw(n,0)%65536;
+        let time = draw(n,1)%65536;
+        let mut data = list<s.SamplePair>();
+        for i in 0..16 { push(data,adc_pair((start+i)%65536,(time+i*128)%65536,128)); }
+        let line = s.trace_decode(adc_frames(data)?)?;
+        test.equal(s.trace_breaks(line),[]);
+        test.equal(line[15].run_ms,1920);
+        ok(())
+    });
+}
+
+fn test_adc_chunks() -> result<unit> {
+    let input = adc_frames([adc_pair(0,65532,4),adc_pair(1,0,4),adc_pair(2,4,4)])?;
+    let all = s.trace_decode(input)?;
+    for i in 0..buf.len(input)+1 {
+        let a = s.trace_read(s.trace_reader()?,input[..i])?;
+        let b = s.trace_read(a.next,input[i..])?;
+        s.trace_finish(b.next)?;
+        let mut seen = a.readings;
+        for item in b.readings { push(seen,item); }
+        test.equal(seen,all);
+    }
+    let mut state = s.trace_reader()?;
+    let mut rows = list<s.Observation>();
+    for i in 0..buf.len(input) {
+        let part = s.trace_read(state,input[i..i+1])?;
+        state = part.next;
+        for row in part.readings { push(rows,row); }
+    }
+    s.trace_finish(state)?;
+    test.equal(rows,all);
+    let mut long = list<s.SamplePair>();
+    for i in 0..4100 { push(long,adc_pair(i,(65280+i*4)%65536,4)); }
+    let bytes = adc_frames(long)?;
+    test.expect(is_err(s.trace_read(s.trace_reader()?,bytes)),"one large chunk");
+    test.expect(is_err(s.trace_export(bytes)),"limit the text envelope separately");
+    let full = s.trace_decode(bytes)?;
+    test.equal(list_len(full),4100);
+    test.equal(full[4099].run_ms,4099*4);
+    ok(())
+}
+
+fn test_adc_damage() -> result<unit> {
+    let a = s.trace_frame(adc_pair(1,4,4))?;
+    let b = s.trace_frame(adc_pair(3,12,4))?;
+    let wrong = buf.concat(hex"05",b[1..]);
+    let short = wire.frame(wire.Format::Slip,b"tiny",true)?;
+    let over = wire.frame(wire.Format::Slip,b"this frame is too long",true)?;
+    let bad = hex"db01c0";
+    let input = buf.join([a,a,wrong,short,bad,over,b],b"");
+    let batch = s.trace_read(s.trace_reader()?,input)?;
+    test.equal(batch.invalid,2);
+    test.equal(batch.oversized,1);
+    test.equal(batch.corrupt,1);
+    test.equal(batch.duplicates,1);
+    test.equal(list_len(batch.readings),2);
+    test.equal(batch.readings[0].sample.sequence,1);
+    test.equal(batch.readings[1].sample.sequence,3);
+    test.equal(batch.readings[1].missing,some(1));
+    test.equal(s.trace_breaks(batch.readings),[1]);
+    s.trace_finish(batch.next)?;
+    for invalid in [b"",hex"c0",input,wrong,bad,over,short,buf.concat(a,a),a[..buf.len(a)-1]] {
+        test.expect(is_err(s.trace_decode(invalid)),"expected strict capture failure");
+    }
+    for raw in [b"",hex"01000200c000db00c0db04",hex"01000200c000db00c0db0401",
+        hex"010002000004db00c0db0400",hex"01000200c0000004c0db0400",
+        hex"01000200c000db00c0db0600",hex"01000200c000db00c0db0000"] {
+        test.expect(is_err(s.trace_payload(raw)),"invalid ADC payload");
+    }
+    for period in [0,2,6,12,255,256,~0] {
+        test.expect(is_err(s.trace_frame(adc_pair(0,0,period))),"unsupported ADC interval");
+    }
+    test.expect(is_err(s.trace_frame(adc_pair(65536,0,4))) &&
+        is_err(s.trace_frame(adc_pair(0,65536,4))) &&
+        is_err(s.trace_frame(s.SamplePair(1,2,0,0,65536,8,false,false,false,false))) &&
+        is_err(s.trace_frame(s.SamplePair(1,2,1024,0,0,8,false,false,false,false))),"field range");
+    ok(())
+}
+
+fn test_adc_message() -> result<unit> {
+    let first = adc_pair(5,100,8);
+    let last = adc_pair(6,108,8);
+    let bytes = adc_frames([first,last])?;
+    let message = s.trace_export(bytes)?;
+    let rows = s.trace_decode(bytes)?;
+    let folded = message[..14]+"\r\n"+message[14..]+"\n";
+    test.equal(s.trace_import(folded)?,rows);
+    let split = text_split(message," ");
+    let swapped = s.trace_export(adc_frames([last,first])?)?;
+    let changed = text_split(swapped," ");
+    let prefix = "RVADC1 "+split[1]+" "+split[2]+" ";
+    for bad in ["",message[..12],"RVADC1 1 1 .","RVADC1 1 1 AA=.","RVADC1 1 1 A===",
+        "RVADC2 1 1 AA==.",prefix+changed[3],prefix+"ABCD.",prefix+split[3]+".",
+        "RVADC1 0"+split[1]+" "+split[2]+" "+split[3],text.repeat(" ",66001),
+        "RVADC1 1 0 "+text.repeat("A",65537)+"."] {
+        test.expect(is_err(s.trace_import(bad)),"reject changed or truncated recording");
+    }
+    test.expect(is_err(s.trace_export(bytes[1..])) && is_err(s.trace_export(b"")),"strict export");
+    return trials(|n| {
+        let a = adc_pair(draw(n,1)%65536,draw(n,2)%65536,4);
+        let data = s.trace_frame(a)?;
+        let body = s.trace_export(data)?;
+        let cut = draw(n,3)%text.byte_len(body);
+        let parsed = s.trace_import(body[..cut]+"\n"+body[cut..])?;
+        test.equal(parsed[0].sample,a);
+        ok(())
+    });
+}

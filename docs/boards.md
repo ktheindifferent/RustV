@@ -116,7 +116,9 @@ For example, `option_unwrap_or(math.checked_div(total, count), 0u16)` handles an
 
 For a reproducible capture, hold D2 low at reset. The board sends 256 pairs of triangle waves with a 12-sample offset, then stops transmitting. The Linux emulator test uses this mode. Run `make check-arduino` to write `build/avr-trace-uno.out`, `build/avr-trace-2009.out` and `build/avr-trace-mega2560.out`. QEMU uses an instruction clock for repeatable interrupts. Measured durations in the emulator do not predict physical ADC timing.
 
-Read the capture with [`wire.decoder(wire.Format::Slip, 12, true)`](api/wire.md). Validate each packet length before reading six little-endian 16-bit fields. The wire decoder removes the trailing big-endian CRC-16.
+Use [`sensors.trace_decode`](api/sensors.md#read-two-adc-channels) to decode a complete recording of up to 1 MiB. For a live connection, use [`sensors.trace_read`](api/sensors.md#process-a-serial-stream) and carry its reader between chunks. The decoder tracks both counter wraps and marks gaps where lines on a chart should stop.
+
+To inspect the individual words, read the capture with [`wire.decoder(wire.Format::Slip, 12, true)`](api/wire.md). Validate each packet length before reading six little-endian 16-bit fields. The wire decoder removes the trailing big-endian CRC-16.
 
 | Byte | Field |
 | --- | --- |

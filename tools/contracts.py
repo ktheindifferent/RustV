@@ -51,6 +51,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.raster_png": ("raster",),
     "stdlib.raster_qoi": ("raster",),
     "stdlib.regex_budget": ("regex",),
+    "stdlib.sensor_trace": ("sensors",),
     "stdlib.stats_columns": ("stats",),
     "stdlib.stats_series": ("stats",),
     "stdlib.storage_session": ("storage",),

@@ -42,6 +42,10 @@ Use instruction counting to decouple timer checks from host load.
 The UART test waits for a firmware greeting, then exchanges all 256
 input bytes one at a time. Real parity and framing errors need hardware.
 [Trace](../examples/arduino/trace.rv) sends 256 timed frames per machine.
+`tests/arduino_qemu.rv` checks the words independently, then requires
+`sensors.trace_decode` and `sensors.trace_frame` to reproduce the capture.
+Allow five seconds for short runs and twelve for timed runs. On a busy
+build host a two-second limit could expire before the first UART byte.
 `tests/arduino_timing.rv` links the same loop with simulated pins, ADC,
 serial stalls and wrapping clocks. Exercise failures in the middle of a
 packet as well as between samples. Hardware timing remains unverified.

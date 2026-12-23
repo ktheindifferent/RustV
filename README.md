@@ -265,6 +265,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [UEFI boot report](examples/os/boot_card.rv) | Run `make compiler-os` and `build/rustv-os examples/os/boot_card.rv -o build/BOOTX64.EFI`. The [kernel guide](docs/kernels.md) covers QEMU, memory maps and the framebuffer. |
 | [Two-channel sampler](examples/arduino/trace.rv) | [Record timed ADC pairs](docs/boards.md#capture-two-channels), change the interval over serial and replay a checked waveform on an emulator. |
 | [Arduino light probe](examples/arduino/light_probe.rv) | Run `make compiler-arduino` and `build/rustv-arduino uno examples/arduino/light_probe.rv build/probe.hex` to produce Intel HEX. The [board guide](docs/boards.md) also shows how to send emulated readings to MQTT. |
+| [ADC recorder](examples/arduino/trace.rv) | Sample two channels on a board, then [decode the packets](docs/api/sensors.md#read-two-adc-channels) in a RustV application. |
 | [Climate logger](examples/iot/climate_log.rv) | Convert SHT3x or SHT4x serial captures into temperature and humidity CSV files for [Fieldbook](examples/web/fieldbook.rv). See the [sensor guide](docs/api/sensors.md). |
 | [Sensor node](examples/iot/sensor_node.rv) | With an MQTT 3.1.1 broker on a local test port, run `build/rustv1 run examples/iot/sensor_node.rv -- 1883`. The program filters simulated samples, checks serial frames and verifies all three MQTT delivery levels. |
 

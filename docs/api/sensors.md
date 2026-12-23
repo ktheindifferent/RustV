@@ -1,4 +1,4 @@
-# Read temperature, humidity and pressure sensors
+# Read environmental sensors and two-channel ADC recordings
 
 Use `std sensors` to plan an I²C measurement or decode a captured reply. Your program supplies the bytes. The same decoding code works on a workstation, a gateway and in the playground. The [climate logger](../../examples/iot/climate_log.rv) converts serial frames to CSV for [Fieldbook](../../examples/web/fieldbook.rv).
 
@@ -171,3 +171,101 @@ Supply the [BME280](https://www.bosch-sensortec.com/media/boschsensortec/downloa
 ### `sensors.compensate`
 
 Match the burst length to the calibration. The result includes `celsius` and optional `pascals` and `humidity`. Skipped channels return `none`, as does humidity on a BMP280. Absent temperature, an empty or erased burst, or an invalid pressure scale returns an error. The decoder applies the sensor equations to the supplied bytes. Verify the device ID, operating range and freshness in the application.
+
+## Read two ADC channels
+
+[Trace](../boards.md#capture-two-channels) samples a pair of 10-bit inputs. The board clock and sequence number both wrap. A gap starts a new run, so a chart can leave space between samples instead of drawing a misleading line. Here the clock wraps between the first two packets. The last packet skips sequence 1.
+
+```rustv playground
+use std sensors as s;
+use std bytes as buf;
+
+fn main() -> result<unit> {
+    let a = s.trace_payload(hex"fffffcffc000db0017000400")?;
+    let b = s.SamplePair(0,0,500,300,23,4,false,false,false,false);
+    let c = s.SamplePair(2,8,300,400,23,4,false,false,false,false);
+    let capture = buf.join([s.trace_frame(a)?,s.trace_frame(b)?,s.trace_frame(c)?],b"");
+    let rows = s.trace_decode(capture)?;
+    let gaps = s.trace_breaks(rows);
+    let channel = s.trace_channel(rows,0)?;
+    print(f"After wrap {rows[1].run_ms} ms, A0 {channel[1]:.0}");
+    let lost = option_unwrap_or(rows[2].missing,0);
+    print(f"New run at {gaps[0]}, missing {lost}");
+    let message = s.trace_export(capture)?;
+    let copy = s.trace_import(message)?;
+    print(f"Restored {list_len(copy)} pairs");
+    ok(())
+}
+```
+
+```text
+After wrap 4 ms, A0 500
+New run at 2, missing 1
+Restored 3 pairs
+```
+
+### `sensors.SamplePair`
+
+Build a pair in the order `sequence, millis, a, b, micros, interval, late, resumed, demo, input_error`. The first two counters and the acquisition time in microseconds are unsigned 16-bit readings. Both channels range from 0 to 1,023. The interval is a power of two from 4 to 128 milliseconds. `trace_frame` checks these bounds.
+
+### `sensors.trace_frame`
+
+Encode six little-endian words, append the big-endian CRC-16 and escape the result with SLIP. Each frame ends with `0xC0`. Concatenate the return values directly to reproduce the board stream.
+
+### `sensors.trace_payload`
+
+Decode a 12-byte payload after framing and checksum verification. Reject reserved flags and impossible channel or interval values. Pass a complete recording to `trace_decode` instead.
+
+### `sensors.trace_decode`
+
+Read up to 1 MiB in bounded chunks. Return every observation or fail on an empty capture, invalid packet, adjacent duplicate, CRC failure or unfinished final frame. Empty SLIP delimiters are padding. Missing sequence numbers produce gaps in the observations.
+
+### `sensors.trace_channel`
+
+Extract A0 with `0` or A1 with `1`. Each reading becomes an `f64` in raw ADC units. Other channel numbers fail.
+
+### `sensors.trace_breaks`
+
+Get the indices where a new run starts, excluding index zero. A clock or sequence wrap can stay in one run. A missed sequence, long interval, period change, late sample, resume flag, change of demo mode or ambiguous counter step starts a new run. A difference of half a counter cycle or more is ambiguous.
+
+### `sensors.trace_export`
+
+Encode a complete capture of up to 49,152 bytes as `RVADC1 <length> <crc> <base64>.` with single spaces. Length is the original byte count. The decimal CRC-16 covers the Base64 characters so it also checks the order of pasted pieces. This format checks for transmission errors. It provides no authentication.
+
+### `sensors.trace_import`
+
+Check up to 66,000 bytes of text. CR and LF are ignored, so the message can span several lines. Check the length, checksum, canonical encoding and final period before returning the observations. All packets must pass `trace_decode`.
+
+## Process a serial stream
+
+Keep one reader per port. A packet can start in one read and finish in the next. This example splits inside an escape sequence.
+
+```rustv playground
+use std sensors as s;
+
+fn main() -> result<unit> {
+    let p = s.SamplePair(192,4,420,888,12,4,false,false,false,false);
+    let packet = s.trace_frame(p)?;
+    let first = s.trace_read(s.trace_reader()?,packet[..1])?;
+    let second = s.trace_read(first.next,packet[1..])?;
+    let row = second.readings[0];
+    print(f"First read {list_len(first.readings)}, then A1 {row.sample.b}");
+    s.trace_finish(second.next)
+}
+```
+
+```text
+First read 0, then A1 888
+```
+
+### `sensors.trace_reader`
+
+Start a SLIP decoder and clear the previous reading. Use a new reader after connecting to a different device.
+
+### `sensors.trace_read`
+
+Read a chunk and keep the returned `next` reader. Count invalid, oversized, corrupt and repeated packets separately. Report valid observations even if a neighbor failed. Counts apply to this call. The underlying [wire decoder](wire.md) accepts up to 1 MiB and 4,096 decoded packets per call. Chunks of 8 KiB stay within both limits.
+
+### `sensors.trace_finish`
+
+At end of stream, check that no partial or oversized packet is pending. Review the error counts in each batch separately.

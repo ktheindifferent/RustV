@@ -33,7 +33,7 @@ COMPILER_SOURCES += core/safetensors.rv stdlib/modules/safetensors_types.rs
 COMPILER_SOURCES += core/multipart.rv stdlib/modules/multipart_types.rs
 COMPILER_SOURCES += core/sse.rv stdlib/modules/sse_types.rs
 COMPILER_SOURCES += core/packed.rv stdlib/modules/packed_types.rs
-COMPILER_SOURCES += core/sensors.rv stdlib/modules/sensors_types.rs
+COMPILER_SOURCES += core/sensors.rv core/sensors_trace.rv stdlib/modules/sensors_types.rs
 COMPILER_SOURCES += core/datagrid.rv stdlib/modules/datagrid_types.rs
 COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/tokenizer_types.rs
 COMPILER_SOURCES += core/transformer.rv stdlib/modules/transformer_types.rs
@@ -238,6 +238,7 @@ $(CORE_MODULES): build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
 build/math.rs: core/math_text.rv
+build/sensors.rs: core/sensors_trace.rv
 build/music.rs: core/notes.rv
 build/json.rs: core/record_values.rv core/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
@@ -633,7 +634,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs
 	build/rustv2 emit-module core/packed.rv -o build/packed-stage2.rs
 	cmp build/packed.rs build/packed-stage2.rs
-	build/rustv2 emit-module core/sensors.rv -o build/sensors-stage2.rs
+	build/rustv2 emit-module core/sensors.rv core/sensors_trace.rv -o build/sensors-stage2.rs
 	cmp build/sensors.rs build/sensors-stage2.rs
 	build/rustv2 emit-module core/datagrid.rv -o build/datagrid-stage2.rs
 	cmp build/datagrid.rs build/datagrid-stage2.rs
@@ -1118,7 +1119,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/plot.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/dsp.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/datagrid.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv tests/contracts/stdlib/sensor_trace.rv
 	build/rustv1 check --fast examples/iot/climate_log.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/source.rv tests/contracts/stdlib/firmware.rv tests/contracts/stdlib/arduino.rv
 	build/rustv1 check --fast --lib examples/arduino/light_probe.rv
