@@ -15,6 +15,7 @@ mod expression_ir;
 #[path = "reads.rs"]
 mod reads;
 
+#[cfg(not(rv_scanner))]
 #[path = "tables.rs"]
 mod tables;
 
@@ -2397,6 +2398,19 @@ impl Parser {
         } else {
             format!("rustv_modules::error::trace({},{site})", args.join(","))
         }
+    }
+
+    #[cfg(rv_scanner)]
+    fn native_table(&mut self, kind: &str) -> Result<String> {
+        let words = self.words.as_slice();
+        let table = super::scanner::rv_native_table(kind.to_owned(), |i| {
+            words.get(i as usize).cloned().unwrap_or_default()
+        });
+        self.words.pos += table.p_consumed as usize;
+        if !table.p_error.is_empty() {
+            return Err(table.p_error);
+        }
+        Ok(table.p_code)
     }
 
     fn resolved_call(&mut self, pos: usize, target: String, types: &str, slots: &[super::inference::Id], scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {

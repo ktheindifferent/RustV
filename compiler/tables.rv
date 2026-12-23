@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A native table must be valid even when emitting only a C header.
+// Return the number of tokens consumed on failure as well as success.
+use std text as utf8;
+
+struct ParsedTable(text code, int consumed, text error);
+
+// The token's own suffix is checked before the element type. An
+// unsuffixed signed element takes its first bound from i64 so that
+// -9223372036854775808 can be expressed without negating a signed value.
+fn table_integer(text word, bool negative, text kind, int bits) -> result<text> {
+    let signed = signed_integer_type(kind);
+    let size = utf8.byte_len(word);
+    let mut suffix = "";
+    for n in 2..4 {
+        if size < n { continue; }
+        let first = text_byte_at(word, size - n);
+        if first == 105 || first == 117 {
+            let name = word[size - n..];
+            if name != "int" && integer_type(name) { suffix = name; break; }
+        }
+    }
+    if text_contains(word, ".") || (!signed && (negative || signed_integer_type(suffix))) ||
+        (suffix != "" && suffix != "i64" && suffix != kind) {
+        return err("expected a " + kind + " integer literal");
+    }
+    let effective = if suffix != "" { suffix } else if signed { "i64" } else { "int" };
+    let width = if signed { bits - 1 } else { bits };
+    let mut bound = if width == 64 { ~0 } else { (1 << width) - 1 };
+    if negative { bound += 1; }
+    let limit = if effective == "int" { ~0 } else if effective == "i64" {
+        if negative { 0x8000000000000000 } else { 0x7fffffffffffffff }
+    } else { bound };
+    let digits = word[..size - utf8.byte_len(suffix)];
+    match parse_magnitude(digits, limit) {
+        Magnitude::Invalid { err("invalid digits in integer literal") }
+        Magnitude::Overflow { err(effective + " exceeds native range") }
+        Magnitude::Number(n) {
+            if n > bound { return err("native.table_" + kind + " element out of range"); }
+            let sign = if negative && n != 0 { "-" } else { "" };
+            ok(sign + int_text(n) + kind)
+        }
+    }
+}
+
+// Table elements retain the literal's decimal digits. The table selects
+// the output precision, including the case of a single in a double table.
+fn table_decimal(text word, bool negative, text kind) -> result<text> {
+    let wide = utf8.ends_with(word, "f64");
+    let explicit = wide || utf8.ends_with(word, "f32");
+    if (!text_contains(word, ".") && !explicit) || (kind == "f32" && wide) {
+        return err("expected a " + kind + " decimal literal");
+    }
+    let raw = if explicit { word[..utf8.byte_len(word) - 3] } else { word };
+    if text_contains(raw, "__") || text_contains(raw, "_.") || text_contains(raw, "._") ||
+        utf8.ends_with(raw, "_") {
+        return err("invalid separator in floating-point literal");
+    }
+    let digits = text_replace(raw, "_", "");
+    let valid = if kind == "f32" { is_some(utf8.parse_f32(digits)) }
+        else { is_some(utf8.parse_f64(digits)) };
+    if !valid { return err("expected a finite " + kind + " literal"); }
+    let sign = if negative { "-" } else { "" };
+    ok(sign + digits + kind)
+}
+
+// Only the tokens of this call cross the driver boundary. An empty
+// token marks the end of the source and never advances the cursor.
+fn table_expected(int pos, text word, text expected) -> ParsedTable {
+    if word == "" { return ParsedTable("", pos, "unexpected end of file"); }
+    let message = if word == "@}" {
+        "expected " + expected + " before the end of the interpolation field"
+    } else { "expected " + expected + ", got " + word };
+    ParsedTable("", pos + 1, message)
+}
+
+fn native_table(text kind, fn(int) -> text read) -> ParsedTable {
+    let bits = match kind {
+        "u8" | "i8" { 8 }
+        "u16" | "i16" { 16 }
+        "u32" | "i32" | "f32" { 32 }
+        "u64" | "i64" | "f64" { 64 }
+        _ { return ParsedTable("", 0, "unknown native table type " + kind); }
+    };
+    let open = read(0);
+    if open != "(" { return table_expected(0, open, "("); }
+    let decimal = kind == "f32" || kind == "f64";
+    let mut pos = 1;
+    let mut code = "self::rustv_modules::native::numeric_table!(" + kind + "; ";
+    let mut word = read(pos);
+    if word == ")" {
+        return ParsedTable("", 2, "native.table_" + kind + " needs at least one number");
+    }
+    loop {
+        let negative = word == "-";
+        if negative {
+            pos += 1;
+            word = read(pos);
+        }
+        if word == "" { return ParsedTable("", pos, "unexpected end of file"); }
+        pos += 1;
+        let first = text_byte_at(word, 0);
+        if first < 48 || first > 57 {
+            return ParsedTable("", pos, "native.table_" + kind + " expects numeric literals");
+        }
+        let item = if decimal { table_decimal(word, negative, kind) }
+            else { table_integer(word, negative, kind, bits) };
+        match item {
+            ok(value) { text_append(code, value); }
+            err(message) { return ParsedTable("", pos, message); }
+        }
+        word = read(pos);
+        if word == ")" { break; }
+        if word != "," { return table_expected(pos, word, ")"); }
+        pos += 1;
+        word = read(pos);
+        if word == ")" { break; }
+        text_append(code, ",");
+    }
+    text_append(code, ")");
+    ParsedTable(code, pos + 1, "")
+}

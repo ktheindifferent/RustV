@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn parse_test_table(text kind, list<text> words) -> (text, int, text) {
+    let out = native_table(kind, |i| {
+        if i < list_len(words) { words[i] } else { "" }
+    });
+    (out.code, out.consumed, out.error)
+}
+
+fn test_compiler_table_numbers() -> result<unit> {
+    test.equal(table_integer("0x8000000000000000", true, "i64", 64)?, "-9223372036854775808i64");
+    test.equal(table_integer("0xFFFF_FFFF_FFFF_FFFF", false, "u64", 64)?, "18446744073709551615u64");
+    test.equal(table_integer("0i8", true, "i8", 8)?, "0i8");
+    test.equal(table_integer("128i8", false, "i8", 8), err("i8 exceeds native range"));
+    test.equal(table_integer("128", false, "i8", 8), err("native.table_i8 element out of range"));
+    test.equal(table_integer("8u8", false, "i8", 8), err("expected a i8 integer literal"));
+    test.equal(table_integer("0", true, "u64", 64), err("expected a u64 integer literal"));
+    test.equal(table_integer("1__1", false, "u32", 32), err("invalid digits in integer literal"));
+    test.equal(table_decimal("0.0", true, "f32")?, "-0.0f32");
+    test.equal(table_decimal("2_0.1_7f32", false, "f64")?, "20.17f64");
+    test.equal(table_decimal("3.4e39", false, "f32"), err("expected a finite f32 literal"));
+    test.equal(table_decimal("7e+999f64", false, "f64"), err("expected a finite f64 literal"));
+    test.equal(table_decimal("1.0f64", false, "f32"), err("expected a f32 decimal literal"));
+    test.equal(table_decimal("1_.2", false, "f32"), err("invalid separator in floating-point literal"));
+    trials(|n| {
+        let width = [8, 16, 32, 64];
+        let bits = width[n % 4];
+        let signed = "i" + int_text(bits);
+        let unsigned = "u" + int_text(bits);
+        let half = 1 << (bits - 1);
+        let first = int_text(half);
+        let last = int_text(half - 1);
+        test.equal(table_integer(first, true, signed, bits)?, "-" + first + signed);
+        test.equal(table_integer(last + signed, false, signed, bits)?, last + signed);
+        test.expect(is_err(table_integer(first, false, signed, bits)), "above signed range");
+        let max = if bits == 64 { MAX_INT } else { half + (half - 1) };
+        test.equal(table_integer(int_text(max), false, unsigned, bits)?, int_text(max) + unsigned);
+        let num = int_text(n % 1000000) + ".1_25";
+        test.equal(table_decimal(num, true, "f32")?, "-" + int_text(n % 1000000) + ".125f32");
+        let sized = int_text(n % 128);
+        test.equal(table_integer(sized + "u7", false, unsigned, bits), err("invalid digits in integer literal"));
+        test.equal(table_integer(sized + "int", false, signed, bits), err("invalid digits in integer literal"));
+        test.equal(table_integer(sized + "i64", true, unsigned, bits), err("expected a " + unsigned + " integer literal"));
+        test.equal(table_integer(first + signed, false, signed, bits), err(signed + " exceeds native range"));
+        test.equal(table_decimal(num + "f32", false, "f64")?, int_text(n % 1000000) + ".125f64");
+        test.expect(is_err(table_decimal(num + "_", false, "f32")), "trailing separator");
+        test.expect(is_err(table_decimal(num + "f64", false, "f32")), "wide suffix");
+        test.expect(is_err(table_decimal(num + "e999", true, "f64")), "above double range");
+        let expected = "self::rustv_modules::native::numeric_table!(" + signed + "; -" +
+            first + signed + "," + last + signed + ")";
+        let args = ["(", "-", first, ",", last + signed, ",", ")", "+", "1"];
+        test.equal(parse_test_table(signed, args), (expected, 7, ""));
+        let plain = ["(", "-", first, ",", last, ")", ";"];
+        test.equal(parse_test_table(signed, plain), (expected, 6, ""));
+        ok(())
+    })
+}
+
+fn test_compiler_table_cursor() -> result<unit> {
+    test.equal(parse_test_table("int", ["("]), ("", 0, "unknown native table type int"));
+    test.equal(parse_test_table("u8", ["(", ")"]), ("", 2, "native.table_u8 needs at least one number"));
+    test.equal(parse_test_table("i32", ["(", "-"]), ("", 2, "unexpected end of file"));
+    test.equal(parse_test_table("i16", ["(", "n", ")"]), ("", 2, "native.table_i16 expects numeric literals"));
+    test.equal(parse_test_table("f64", ["(", "1.0", "@}"]),
+               ("", 3, "expected ) before the end of the interpolation field"));
+    test.equal(parse_test_table("u8", ["(", "2", ",", "256", ",", "3", ")"]),
+               ("", 4, "native.table_u8 element out of range"));
+    trials(|n| {
+        let unexpected = "x" + int_text(n);
+        test.equal(parse_test_table(unexpected, ["("]), ("", 0, "unknown native table type " + unexpected));
+        test.equal(parse_test_table("i8", [unexpected]), ("", 1, "expected (, got " + unexpected));
+        test.equal(parse_test_table("u8", ["(", ")", unexpected]), ("", 2, "native.table_u8 needs at least one number"));
+        test.equal(parse_test_table("f64", ["(", "1.0", ",", unexpected]),
+                   ("", 4, "native.table_f64 expects numeric literals"));
+        test.equal(parse_test_table("f32", ["(", "1.0", "@}", unexpected]),
+                   ("", 3, "expected ) before the end of the interpolation field"));
+        let count = 1 + n % 23;
+        let mut words = ["("];
+        for i in 0..count {
+            if i != 0 { push(words, ","); }
+            push(words, int_text(i));
+        }
+        let end = list_len(words);
+        let eof = table_expected(end, "", ")");
+        test.equal((eof.consumed, eof.error), (end, "unexpected end of file"));
+        test.equal(parse_test_table("u8", words), ("", end, eof.error));
+        test.equal(parse_test_table("u8", [..words, ",", "-"]), ("", end + 2, "unexpected end of file"));
+        test.equal(parse_test_table("u8", [..words, ",", "256"]), ("", end + 2, "native.table_u8 element out of range"));
+        push(words, "]");
+        let stray = table_expected(end, "]", ")");
+        test.equal((stray.consumed, stray.error), (end + 1, "expected ), got ]"));
+        test.equal(parse_test_table("u8", words), ("", end + 1, stray.error));
+        ok(())
+    })
+}
