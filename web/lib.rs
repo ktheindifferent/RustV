@@ -74,6 +74,8 @@ pub mod math;
 pub mod matrix;
 #[path = "../stdlib/modules/fat.rs"]
 pub mod fat;
+#[path = "../stdlib/modules/dsp.rs"]
+pub mod dsp;
 #[path = "../stdlib/modules/transformer.rs"]
 pub mod transformer;
 #[path = "../stdlib/modules/http_stream.rs"]

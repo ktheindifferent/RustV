@@ -294,6 +294,7 @@ embedded_modules! {
     "tokenizer" => include_str!("../stdlib/modules/tokenizer_types.rs"),
     "transformer" => include_str!("../stdlib/modules/transformer_types.rs"),
     "http_stream" => include_str!("../stdlib/modules/http_stream_types.rs"),
+    "dsp" => include_str!("../stdlib/modules/dsp_types.rs"),
     "fat" => include_str!("../stdlib/modules/fat_types.rs"),
     "disk" => include_str!("../stdlib/modules/disk_types.rs"),
     "buffer" => include_str!("../stdlib/modules/buffer_types.rs"),

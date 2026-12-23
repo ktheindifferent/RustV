@@ -95,6 +95,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`bytes`](api/bytes.md) | Byte buffers support indexed reads and writes, slicing, UTF-8 validation and searches by literal or byte set. Updates preserve earlier copies. |
 | [`music`](api/music.md) | [Transpose a tune](api/music.md), look up a pitch or follow a melody one beat at a time. Pass the same score to [Lantern](lantern-music.md). |
 | [`pcm`](api/pcm.md) | [Process floating-point audio](api/pcm.md) with downmixing, normalization, DC offset removal and fades. Generate tones, [find frequencies](api/pcm.md#find-a-note) or make a spectrogram with an FFT. |
+| [`dsp`](api/dsp.md) | Design [digital filters](api/dsp.md), process interleaved audio or sensor samples and inspect the frequency response. |
 | [`resample`](api/resample.md) | [Sample numeric signals](api/resample.md) or reuse nearest, linear, cubic and Lanczos filter weights across image channels. |
 | [`wav`](api/wav.md) | `info(path)` returns channels, rate, frames and bits. `read_pcm16(path)` returns interleaved normalized floats. `encode_pcm16(rate, channels, samples)` returns WAV bytes, with samples scaled to signed 16-bit PCM. Read and encode are fallible. |
 | [`audio`](api/audio.md) | `play_wav(path)` opens the default audio output and waits for playback. File, decode and device errors return to the caller. |

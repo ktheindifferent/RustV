@@ -456,6 +456,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "mqtt": [(ROOT / "core/mqtt.rv").read_text()],
                  "wire": [(ROOT / "core/wire.rv").read_text()],
                  "devices": [(ROOT / "core/devices.rv").read_text()],
+                 "dsp": [(ROOT / "core/dsp.rv").read_text()],
                  "html": [(ROOT / "core/html.rv").read_text()],
                  "webapp": [(ROOT / "core/webapp.rv").read_text()],
                  "ui": [(ROOT / "core/ui.rv").read_text(), (ROOT / "core/ui_view.rv").read_text()],

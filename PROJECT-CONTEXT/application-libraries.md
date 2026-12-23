@@ -83,6 +83,24 @@ Run `python3 tools/contracts.py stdlib.ui stdlib.layout stdlib.forms stdlib.data
 
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui stdlib.layout`. On the [Lantern SDK](lantern.md), run `build/lantern-local/rustv1 test examples/lantern/signal_desk.rv`. Set `RUSTV_LANTERN_REPLAY=examples/lantern/signal_desk.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. The last frame shows six selected cells across rows 93 to 95 and Reed Cove at 04:00. Check the same recording in both web exports.
 
+## Digital filters
+
+`core/dsp.rv` keeps normalized, real second-order sections separate from
+per-channel delay state. Filter order and arithmetic stay fixed across
+packet boundaries. Only `process_pcm` rounds outputs to single precision.
+Keep the source in the synchronous, portable and playground lists when
+changing the module. The [filter guide](../docs/api/dsp.md) records the
+coefficient signs, frequency units and padding rules.
+
+Run `python3 tools/contracts.py stdlib.dsp stdlib.pcm stdlib.resample`.
+The tests compare a separate direct-form recurrence, whole and chunked
+signals, endpoint extension and transfer functions. For independent
+checks use rows from `dsp.coefficients` with SciPy `sosfilt` and
+`sosfiltfilt(padtype="odd", padlen=19)`. The order 1–32 Butterworth
+comparison used the same cutoff and sample rate for both designs.
+Compare the response or the output, since pole pairing and gain
+distribution across rows can differ.
+
 ## Sensor and protocol state
 
 Embedded MQTT imports `encoding`. `core/encoding.rv` supplies conversions

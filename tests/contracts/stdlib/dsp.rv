@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std dsp as d;
+use std math;
+use std test;
+
+fn test_dsp_custom_sections() -> result<unit> {
+    let delay = d.biquad([0f64,-2f64,0f64],[-2f64,0f64,0f64])?;
+    test.equal(d.coefficients(delay),[0f64,1f64,0f64,1f64,0f64,0f64]);
+    let filter = d.cascade([delay],2)?;
+    let a = d.process(filter,[1f64,9f64,2f64,8f64])?;
+    test.equal(a.samples,[0f64,0f64,1f64,9f64]);
+    let empty = d.process(a.next,[])?;
+    test.equal(empty.next,a.next);
+    test.equal(d.process(empty.next,[3f64,7f64])?.samples,[2f64,8f64]);
+    test.equal(d.reset(a.next),filter);
+    test.equal(d.channels(filter),2);
+    test.equal(d.sections(filter),[delay]);
+    let h = d.response([delay],8f64,2f64)?;
+    test.close64(h.real,0f64,1e-14f64);
+    test.close64(h.imaginary,-1f64,1e-14f64);
+    test.close64(h.phase,-math.pi64()/2f64,1e-14f64);
+    test.close64(h.magnitude,1f64,1e-14f64);
+    let dc = d.prime(filter,[9f64,8f64])?;
+    test.equal(d.process(dc,[0f64,0f64])?.samples,[9f64,8f64]);
+    ok(())
+}
+
+fn test_dsp_designs() -> result<unit> {
+    let rate = 48000f64;
+    let q = math.sqrt64(0.5f64);
+    let cut = 6000f64;
+    let low = d.low_pass(rate,cut,q)?;
+    let high = d.high_pass(rate,cut,q)?;
+    let notch = d.notch(rate,cut,2f64)?;
+    let pass = d.band_pass(rate,cut,2f64)?;
+    let all = d.all_pass(rate,cut,2f64)?;
+    test.close64(d.response([low],rate,0f64)?.magnitude,1f64,1e-13f64);
+    test.close64(d.response([low],rate,rate/2f64)?.magnitude,0f64,1e-13f64);
+    test.close64(d.response([high],rate,0f64)?.magnitude,0f64,1e-13f64);
+    test.close64(d.response([high],rate,rate/2f64)?.magnitude,1f64,1e-13f64);
+    for stage in [low,high] { test.close64(d.response([stage],rate,cut)?.magnitude,q,1e-13f64); }
+    test.close64(d.response([notch],rate,cut)?.magnitude,0f64,1e-13f64);
+    test.close64(d.response([pass],rate,cut)?.magnitude,1f64,1e-13f64);
+    let up = d.peaking(rate,cut,2f64,12f64)?;
+    let down = d.peaking(rate,cut,2f64,-12f64)?;
+    test.close64(d.response([up],rate,cut)?.magnitude,math.pow64(10f64,0.6f64),1e-13f64);
+    let bass = d.low_shelf(rate,cut,0.75f64,12f64)?;
+    let treble = d.high_shelf(rate,cut,0.75f64,12f64)?;
+    for item in [(bass,0f64,24000f64),(treble,24000f64,0f64)] {
+        let (stage,boost,flat) = item;
+        test.close64(d.response([stage],rate,boost)?.magnitude,math.pow64(10f64,0.6f64),1e-12f64);
+        test.close64(d.response([stage],rate,flat)?.magnitude,1f64,1e-12f64);
+        test.close64(d.response([stage],rate,cut)?.magnitude,math.pow64(10f64,0.3f64),1e-12f64);
+    }
+    trials(|n| {
+        let hz = math.real(draw(n,2)%24001);
+        test.close64(d.response([all],rate,hz)?.magnitude,1f64,1e-13f64);
+        let h = d.response([up,down],rate,hz)?;
+        test.close64(h.real,1f64,1e-12f64);
+        test.close64(h.imaginary,0f64,1e-12f64);
+        let sum = d.response([notch],rate,hz)?;
+        let other = d.response([pass],rate,hz)?;
+        test.close64(sum.real+other.real,1f64,1e-13f64);
+        test.close64(sum.imaginary+other.imaginary,0f64,1e-13f64);
+        ok(())
+    })
+}
+
+fn test_dsp_butterworth_response() -> result<unit> {
+    trials(|n| {
+        let order = n%32+1;
+        let rate = 96000f64;
+        let cut = math.real(1200 + draw(n,1)%45000);
+        let hz = math.real(1200 + draw(n,2)%45000);
+        let low = d.butterworth_low_pass(rate,cut,order)?;
+        let high = d.butterworth_high_pass(rate,cut,order)?;
+        // The digital power follows the analytic response after prewarping.
+        let ratio = math.tan64(math.pi64()*hz/rate) / math.tan64(math.pi64()*cut/rate);
+        let power = 1f64/(1f64+math.pow64(ratio,math.real(2*order)));
+        for item in [(low,power),(high,1f64-power)] {
+            test.equal(list_len(item.0),(order+1)/2);
+            let level = d.response(item.0,rate,hz)?.magnitude;
+            test.close64(level*level,item.1,1e-10f64);
+            test.close64(d.response(item.0,rate,cut)?.magnitude,math.sqrt64(0.5f64),1e-10f64);
+        }
+        ok(())
+    })
+}
+
+fn test_dsp_interleaved_streams() -> result<unit> {
+    let stages = [d.low_pass(200f64,27f64,1f64)?,d.notch(200f64,50f64,4f64)?];
+    trials(|n| {
+        let channels = 1 + draw(n,1)%8;
+        let count = 1 + draw(n,2)%43;
+        let split = (draw(n,3)%(count+1))*channels;
+        let raw = [for i in 0..count*channels { math.real(draw(n,10+i)%512)/256f64-1f64 }];
+        let base = d.cascade(stages,channels)?;
+        let full = d.process(base,raw)?;
+        let first = d.process(base,raw[..split])?;
+        let last = d.process(first.next,raw[split..])?;
+        test.equal(first.samples,full.samples[..split]);
+        test.equal(last.samples,full.samples[split..]);
+        test.equal(full.next,last.next);
+        test.equal(d.reset(full.next),base);
+        let audio = d.process_pcm(base,[for x in raw { math.narrow(x) }])?;
+        test.equal(audio.next,full.next);
+        test.equal(audio.samples,[for x in full.samples { math.narrow(x) }]);
+        for ch in 0..channels {
+            let mut expected = [for f in 0..count { raw[f*channels+ch] }];
+            // Direct form I keeps input and output history separately.
+            for stage in stages {
+                let b = d.coefficients(stage);
+                let mut x1 = 0f64;
+                let mut x2 = 0f64;
+                let mut y1 = 0f64;
+                let mut y2 = 0f64;
+                for i in 0..count {
+                    let x = expected[i];
+                    let y = b[0]*x + b[1]*x1 + b[2]*x2 - b[4]*y1 - b[5]*y2;
+                    expected[i] = y;
+                    x2 = x1;
+                    x1 = x;
+                    y2 = y1;
+                    y1 = y;
+                }
+            }
+            for i, y in expected { test.close64(full.samples[i*channels+ch],y,1e-12f64); }
+        }
+        ok(())
+    })
+}
+
+fn test_dsp_offline_passes() -> result<unit> {
+    let low = d.butterworth_low_pass(200f64,20f64,3)?;
+    let high = d.butterworth_high_pass(200f64,20f64,3)?;
+    let one = d.biquad([1f64,0f64,0f64],[1f64,0f64,0f64])?;
+    let large = math.from_bits64(0x7fefffffffffffff);
+    test.equal(d.zero_phase([one],1,[large,large,large],2)?,[large,large,large]);
+    let delay = d.biquad([0f64,1f64,0f64],[1f64,0f64,0f64])?;
+    let pair_data = [1f64,2f64,3f64,4f64,5f64,6f64];
+    test.equal(d.zero_phase([delay],2,pair_data,1)?,pair_data);
+    test.equal(d.zero_phase([one],2,[9f64,2f64],0)?,[9f64,2f64]);
+    let mut impulse = [for _ in 0..257 { 0f64 }];
+    impulse[128] = 1f64;
+    let result_samples = d.zero_phase(low,1,impulse,18)?;
+    for i in 0..128 { test.close64(result_samples[i],result_samples[256-i],1e-12f64); }
+    trials(|n| {
+        let length = 1+draw(n,1)%37;
+        let pad = draw(n,2)%length;
+        let wave = [for i in 0..length*2 { if i%2 == 0 { 0.75f64 } else { -1.25f64 } }];
+        let smooth = d.zero_phase(low,2,wave,pad)?;
+        let residual = d.zero_phase(high,2,wave,pad)?;
+        for i, x in wave {
+            test.close64(smooth[i],x,1e-12f64);
+            test.close64(residual[i],0f64,1e-12f64);
+        }
+        ok(())
+    })
+}
+
+fn test_dsp_invalid_limits() -> result<unit> {
+    let nan = math.from_bits64(0x7ff8000000000001);
+    let inf = math.from_bits64(0x7ff0000000000000);
+    let top = math.from_bits64(0x7fefffffffffffff);
+    let one = [1f64,0f64,0f64];
+    let s = d.biquad(one,one)?;
+    let two = d.cascade([s],2)?;
+    test.expect(is_err(d.biquad([],one)) && is_err(d.biquad(one,[])) &&
+        is_err(d.biquad(one,[0f64,0f64,0f64])), "bad section");
+    for a in [[1f64,1f64,0f64],[1f64,-1f64,0f64],[1f64,0f64,1f64],
+        [1f64,0f64,-1f64],[1f64,1.51f64,0.5f64],[1f64,-1.51f64,0.5f64]] {
+        test.expect(is_err(d.biquad(one,a)), "accepted an unstable pole");
+    }
+    for x in [nan,inf,-inf] {
+        test.expect(is_err(d.biquad([x,0f64,0f64],one)) &&
+            is_err(d.biquad(one,[x,0f64,0f64])) && is_err(d.biquad(one,[1f64,x,0f64])),
+            "nonfinite section");
+        test.expect(is_err(d.response([s],10f64,x)) && is_err(d.peaking(10f64,1f64,1f64,x)) &&
+            is_err(d.low_shelf(10f64,2f64,x,6f64)), "nonfinite controls");
+        test.expect(is_err(d.prime(two,[x,0f64])) && is_err(d.process(two,[1f64,x])),
+            "nonfinite data");
+    }
+    test.expect(is_err(d.butterworth_low_pass(10f64,5f64,3)) &&
+        is_err(d.butterworth_high_pass(10f64,2f64,0)) && is_err(d.butterworth_low_pass(10f64,2f64,33)),
+        "bad cutoff or order");
+    test.expect(is_err(d.low_pass(10f64,0f64,1f64)) && is_err(d.high_pass(10f64,1f64,0f64)) &&
+        is_err(d.notch(-1f64,2f64,1f64)) && is_err(d.band_pass(0f64,2f64,1f64)) &&
+        is_err(d.all_pass(10f64,5f64,1f64)) && is_err(d.high_shelf(10f64,2f64,1.1f64,3f64)),
+        "bad filter settings");
+    let too_many = [for _ in 0..65 { s }];
+    test.expect(is_err(d.response([],1f64,0f64)) && is_err(d.response([s],10f64,6f64)) &&
+        is_err(d.cascade(too_many,1)) && is_err(d.cascade([s],65)) && is_err(d.cascade([],1)) &&
+        is_err(d.cascade([s],0)), "bad cascade");
+    test.expect(is_err(d.process(two,[1f64])) && is_err(d.process_pcm(two,[1.0])) &&
+        is_err(d.prime(two,[0f64])) && is_err(d.zero_phase([s],2,[0f64,0f64],1)) &&
+        is_err(d.zero_phase([s],1,[],0)) && is_err(d.zero_phase([s],1,[1f64],MAX_INT)),
+        "incomplete frame or oversized padding");
+    let gain = d.cascade([d.biquad([top,0f64,0f64],one)?],1)?;
+    let future = d.cascade([d.biquad([1f64,top,0f64],one)?],1)?;
+    test.expect(is_err(d.process(gain,[2f64])) && is_err(d.process_pcm(gain,[1.0])) &&
+        is_err(d.process(future,[2f64])), "overflowed output or delayed state");
+    test.equal(d.process(future,[0f64])?.samples,[0f64]);
+    ok(())
+}

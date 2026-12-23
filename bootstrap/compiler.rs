@@ -127,6 +127,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("disk", StandardLibrary::Modules),
     ("docopt", StandardLibrary::Modules),
     ("document", StandardLibrary::Modules),
+    ("dsp", StandardLibrary::Modules),
     ("editing", StandardLibrary::Modules),
     ("elf", StandardLibrary::Modules),
     ("encoding", StandardLibrary::Modules),

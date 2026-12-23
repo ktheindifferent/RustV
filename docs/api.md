@@ -190,6 +190,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 
 - [`audio` · Play a WAV file](api/audio.md)
 - [`color` · Build, compare and display palettes](api/color.md)
+- [`dsp` · Filter audio and sensor readings](api/dsp.md)
 - [`engine` · Draw and handle input in a LanternEngine host](api/engine.md)
 - [`geo` · Move a map and find a tile](api/geo.md)
 - [`lantern` · Draw frames and build interactive programs](api/lantern.md)

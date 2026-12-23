@@ -956,6 +956,32 @@ field counts the beats until the next step.
 
 `list<int> keys` · `int beats`
 
+### `dsp.Section`
+
+A [normalized, stable filter](api/dsp.md#smooth-a-sensor-stream) with up to two delays. Construct one from coefficients or a design function. Use `dsp.coefficients` to inspect it.
+
+### `dsp.Response`
+
+A point on the [frequency response](api/dsp.md#shape-a-stereo-mix). The last two fields give linear gain and phase in radians.
+
+`f64 real` · `f64 imaginary` · `f64 magnitude` · `f64 phase`
+
+### `dsp.Filter`
+
+A [cascade](api/dsp.md#smooth-a-sensor-stream) with independent delays for each channel. Inspect it with `dsp.sections` and `dsp.channels`.
+
+### `dsp.Block`
+
+The state for the next packet and the interleaved output from [double precision filtering](api/dsp.md#smooth-a-sensor-stream).
+
+`dsp.Filter next` · `list<f64> samples`
+
+### `dsp.AudioBlock`
+
+The state for the next packet and the interleaved output from [PCM filtering](api/dsp.md#shape-a-stereo-mix).
+
+`dsp.Filter next` · `list<f32> samples`
+
 ### `pcm.Bin`
 
 One complex value in a [Fourier transform](api/pcm.md#recover-the-original-samples).
