@@ -210,7 +210,9 @@ fn test_third() -> bool { true }
     # No replay input should be offered for an independent error after
     # the property has already finished, including a single-input replay.
     source.write_text('''fn test_later() -> result<unit> {
-    trials(|n| ok(()))?;
+    let values = trial_inputs()?;
+    trial_group(values[..1], |n| ok(()))?;
+    if list_len(values) > 1 { trial_group(values[1..], |n| ok(()))?; }
     err("after inputs")
 }
 ''', encoding="utf-8")

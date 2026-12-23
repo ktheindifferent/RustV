@@ -90,6 +90,12 @@ fn test_compiler_interpolation() -> result<unit> {
     }
     trials(|n| {
         let s = sample_bytes(n, n % 67);
+        let marker = [60, 62, 94][n % 3];
+        let fill = draw(n, 70) % 256;
+        let allowed = (fill >= 32 && fill <= 126 || fill >= 160) &&
+                      !list_contains([34, 58, 92, 123, 125], fill);
+        test.equal(format_alignment(fill, marker), if allowed { 2 } else { 0 });
+        test.equal(format_alignment(marker, 48 + n % 10), 1);
         let size = bytes.len(s);
         let mut last = 0;
         for span in nested_strings(s, n % 5) {
@@ -154,6 +160,19 @@ fn test_compiler_interpolation_code() -> result<unit> {
         test.equal(percent_literals("", spec), ("{:+0" + int_text(size - 1) + places + "}%", ""));
         let tail = int_text(size) + places + "%";
         test.equal(percent_literals("%^", tail), ("{:" + places + "}%", "{:%^" + int_text(size) + "}"));
+        let prefix = "p" + int_text(n) + " ";
+        let field = "read_" + int_text(size) + "()";
+        let quoted = "\"" + int_text(n) + "\"";
+        let text_part = interpolation_piece(prefix, quoted, true);
+        test.equal(text_part, prefix + "output.push_str(" + quoted + ");");
+        test.equal(interpolation_piece(text_part, field, false),
+                   text_part + "RvTextPart::append_to(" + field + ", &mut output);");
+        let align = ["·<", "🌱>", "%^"][n % 3];
+        let (category, generated, outer) = interpolation_field(prefix, field, align, tail);
+        test.equal(category, FieldStyle::Float);
+        test.equal(outer, "{:" + align + int_text(size) + "}");
+        test.equal(generated, prefix + "{ use ::std::fmt::Write as _; let part = format!(\"{:" +
+                   places + "}%\", (RvFloatPart::decimal(" + field + ") * 100.0f64))");
         ok(())
     })
 }

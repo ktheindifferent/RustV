@@ -6,30 +6,35 @@ use std bytes;
 
 const MAX_INT = 18446744073709551615;
 
-fn trials(fn(int) -> result<unit> check) -> result<unit> {
-    let trace = env.get("RUSTV_TRIAL_TRACE") == some("1");
+fn trial_inputs() -> result<list<int>> {
     if let some(value) = env.get("RUSTV_REPLAY") {
-        let input = parse_int(value)?;
-        if trace { stderr(f"RustV trial {input}"); }
-        check(input)?;
-        if trace { stderr("RustV trials done"); }
-        return ok(());
+        return ok([parse_int(value)?]);
     }
     let seed = parse_int(option_unwrap_or(env.get("RUSTV_SEED"), "42"))?;
     let count = parse_int(option_unwrap_or(env.get("RUSTV_CASES"), "64"))?;
     if count == 0 || count > 100000 { return err("choose 1 to 100000 trials"); }
     // Include empty, singleton, and both sides of common representation limits.
+    // tools/contract_kernels.py reads this declaration for the slice tests.
     let edges = [0, 1, 2, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
                  65535, 65536, 0xffffffff, 0x100000000, 1 << 63, MAX_INT - 1, MAX_INT];
-    let fixed = list_len(edges);
-    for i in 0..fixed + count {
-        let value = if i < fixed { edges[i] } else { random.int_at(seed, i - fixed) };
+    let mut inputs = edges;
+    for i in 0..count { push(inputs, random.int_at(seed, i)); }
+    ok(inputs)
+}
+
+fn trial_group(list<int> inputs, mut fn(int) -> result<unit> check) -> result<unit> {
+    let trace = env.get("RUSTV_TRIAL_TRACE") == some("1");
+    for value in inputs {
         // The runner keeps the last marker if an assertion or a panic stops this case.
         if trace { stderr(f"RustV trial {value}"); }
         if let err(reason) = check(value) { return err(f"input {value}: {reason}"); }
     }
     if trace { stderr("RustV trials done"); }
     ok(())
+}
+
+fn trials(fn(int) -> result<unit> check) -> result<unit> {
+    trial_group(trial_inputs()?, |n| check(n))
 }
 
 fn draw(int value, int index) -> int { random.int_at(value, index) }

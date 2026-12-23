@@ -254,6 +254,29 @@ Fixed assertions outside properties still run. You can also use
 to run a self-contained module directly. Add `compiler/*.rv` when testing
 compiler code.
 
+## Check generated arithmetic programs
+
+```sh
+python3 tools/contracts.py compiler.operators compiler.literals language.programs --stage 2 --seed 10021 --cases 1536
+python3 tools/contracts.py language.programs --stage 2 --replay 18446744073709551615
+```
+
+The [operator checks](../tests/contracts/compiler/operators.rv) predict the
+parentheses and checked operations for generated token sequences by recursively
+splitting at the weakest operator. The [literal checks](../tests/contracts/compiler/literals.rv)
+also vary interpolation fields, padding and alignment.
+
+The [program test](../tests/contracts/language/programs.rv) builds and runs
+48 expressions with three to eight operands using the selected compiler and
+SDK. Only a fixed grammar, decimal constants and nine operators enter the
+source. Boundary and generated inputs select the expression and supply its
+variable operands through numeric command-line arguments in groups of at
+most 512. Each input has its own expected result, calculated by evaluating
+one precedence level at a time. The test compares both the value and the
+sequence of operand calls, so a duplicated, skipped or reordered call fails
+even if the final number is correct. Replaying an input selects the same
+expression and operands.
+
 ## Compare numeric literals across compiler stages
 
 ```sh
@@ -266,8 +289,8 @@ the numeric reader stays within the supplied bytes. They also compare
 emitted literals with exact multiples of one eighth. The second command
 mutates digits, separators, precision suffixes and exponents. It compares
 diagnostics and the code emitted for each accepted program across stages.
-The native checker type-checks batches of accepted functions. Generated
-programs are never executed. To reproduce a difference use the seed in
+The native checker type-checks batches of accepted functions. The mutation
+fuzzer never runs the mutated source. To reproduce a difference use the seed in
 the reported source comment with `--cases 1`.
 
 ## Read the evidence

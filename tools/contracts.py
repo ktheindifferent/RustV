@@ -357,6 +357,9 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     command.extend(root / suite["source"] for suite in suites)
     env = dict(os.environ, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
                RUSTV_TRIAL_TRACE="1")
+    if any(suite["name"] == "language.programs" for suite in suites):
+        # Use the same compiler and SDK for the generated expression program.
+        env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
     env.pop("RUSTV_REPLAY", None)
     if any(suite["name"] == "stdlib.terminal" for suite in suites):
         # Isolate color detection from the invoking terminal's preferences.
@@ -551,7 +554,9 @@ def execute(report, args, measurement, root=ROOT):
         failed = sum(not s["passed"] for s in suites)
         print(f'{passed}/{total} tests passed in {report["seconds"]}s, {failed} failed suites')
         inputs = [row["inputs"] for s in suites for row in s["results"].values() if row.get("inputs")]
-        print(f"{sum(inputs)} property inputs across {len(inputs)} tests")
+        total = sum(inputs)
+        print(f"{total} property input{'s' if total != 1 else ''} "
+              f"across {len(inputs)} test{'s' if len(inputs) != 1 else ''}")
     if measurement is not None:
         library = report["library"] = measurement.report()
         lantern = report["lantern"] = measurement.lantern_report()

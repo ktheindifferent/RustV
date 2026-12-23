@@ -224,6 +224,15 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
 
+Run `python3 tools/contracts.py compiler.operators compiler.literals language.programs --stage 2 --seed 10021 --cases 1536`
+for the expression and interpolation oracles. `language.programs` uses
+`RUSTV_CONTRACT_DRIVER` to build a fixed grammar with the selected compiler
+and SDK. Pass only decimal inputs to that child. `trial_inputs` supplies the
+same input sequence as `trials`. Finish each batch with `trial_group` so
+the runner clears stale replay markers. Keep the literal `let edges = [...]`
+declaration in `tests/contracts/support.rv`. The kernel adapter extracts
+those values too. Run `python3 tests/contract_runner.py` after changing it.
+
 The native `--coverage-by-test` option prints line ranges before each
 case status. `bootstrap/test_coverage.rs` derives them from the same
 probe vector as the LCOV counters and discards them after each file.

@@ -137,3 +137,78 @@ fn test_compiler_constant_ranges() -> result<unit> {
         ok(())
     })
 }
+
+// Split at the rightmost weakest operator. This gives a small recursive
+// reference, independent of the compiler's stack and result slot numbers.
+fn reference_expression(list<int> values, list<int> ops, list<int> levels,
+                        int start, int end) -> (text, option<int>) {
+    if start == end { return (int_text(values[start]), some(values[start])); }
+    let mut root = start;
+    for i in start+1..end {
+        if levels[ops[i]] <= levels[ops[root]] { root = i; }
+    }
+    let (lhs, x) = reference_expression(values, ops, levels, start, root);
+    let (rhs, y) = reference_expression(values, ops, levels, root+1, end);
+    let op = ops[root];
+    let symbol = ["|", "^", "&", "<<", ">>", "+", "-", "*", "/", "%"][op];
+    let code = match op {
+        0 | 1 | 2 { "(" + lhs + " " + symbol + " RvInteger::bits(" + rhs + "))" }
+        3 { "RvInteger::rv_shift_left(" + lhs + "," + rhs + ")" }
+        4 { "RvInteger::rv_shift_right(" + lhs + "," + rhs + ")" }
+        5 { "RvAdd::rv_plus(" + lhs + "," + rhs + ")" }
+        _ { "(" + lhs + " " + symbol + " " + rhs + ")" }
+    };
+    let value = try option {
+        let a = x?;
+        let b = y?;
+        match op {
+            0 { a | b }
+            1 { a ^ b }
+            2 { a & b }
+            3 { a << b }
+            4 { a >> b }
+            5 { math.checked_add(a, b)? }
+            6 { math.checked_sub(a, b)? }
+            7 { math.checked_mul(a, b)? }
+            8 { math.checked_div(a, b)? }
+            _ { math.checked_rem(a, b)? }
+        }
+    };
+    (code, value)
+}
+
+fn test_compiler_mixed_operator_trees() -> result<unit> {
+    let operators = [Opcode::BitOr, Opcode::BitXor, Opcode::BitAnd, Opcode::ShiftLeft,
+                     Opcode::ShiftRight, Opcode::Add, Opcode::Subtract, Opcode::Multiply,
+                     Opcode::Divide, Opcode::Remainder];
+    let levels = [4, 5, 6, 7, 7, 8, 8, 9, 9, 9];
+    trials(|n| {
+        let count = n % 17;
+        let ids = [for i in 0..count { draw(n, i) % list_len(operators) }];
+        let ops = [for id in ids { operators[id] }];
+        let priorities = [for op in ops { binary_operator(op) }];
+        let mut values = [for i in 0..=count { draw(n, i + 17) % 16 }];
+        values[draw(n, 40) % (count + 1)] = n;
+        let leaves = [for value in values { int_text(value) }];
+        let mut slots = [for i in 0..=count { i }];
+        let mut folded = [for value in values { some(value) }];
+        let mut steps = list<BinaryStep>();
+        for (left, i) in reductions(priorities) {
+            test.expect(left <= i && i < count, "reduction outside operand list");
+            let a = slots[left];
+            let b = slots[i + 1];
+            let dest = list_len(folded);
+            test.expect(a < dest && b < dest && a != b, "missing operands");
+            let value = try option { fold_operation(ops[i], 64, folded[a]?, 64, folded[b]?)? };
+            push(folded, value);
+            push(steps, BinaryStep(ops[i], a, b, 0));
+            slots[left] = dest;
+        }
+        test.equal((list_len(steps), slots[0]), (count, count*2));
+        let rendered = binary_expression(leaves, steps);
+        test.expect(text.byte_len(rendered) <= 20 + count * 64, "long expression");
+        let expected = reference_expression(values, ids, levels, 0, count);
+        test.equal((rendered, folded[slots[0]]), expected);
+        ok(())
+    })
+}

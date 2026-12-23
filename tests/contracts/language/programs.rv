@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Generate a closed set of arithmetic expressions. Only decimal integers
+// and fixed operators enter the source. The child gets its data as argv.
+use std env;
+use std fs;
+use std process;
+use std test;
+use std text;
+
+const EXPRESSION_COUNT = 48;
+
+struct Formula(list<int> operations, list<int> octets);
+
+fn formula(int id) -> Formula {
+    let width = 3 + id % 6;
+    Formula([for i in 1..width { draw(id, i) % 9 }],
+            [for i in 0..width { draw(id, i + 8) & 255 }])
+}
+
+fn formula_source(Formula pattern) -> text {
+    let mut tokens = list<text>();
+    for i, value in pattern.octets {
+        if i != 0 {
+            let symbol = ["|", "^", "&", "<<", ">>", "+", "*", "/", "%"][pattern.operations[i-1]];
+            push(tokens, symbol);
+        }
+        if i % 2 == 0 {
+            // The observable calls must occur once each in written order.
+            let shift = i*8;
+            push(tokens, f"observe({i}, ((n >> {shift}) & 255) | 1)");
+        } else {
+            push(tokens, int_text(value | 1));
+        }
+    }
+    text_join(tokens, " ")
+}
+
+fn program_source() -> text {
+    let mut source = "fn observe(int i, int v) -> int { print(int_text(i)); v }\n" +
+                     "fn evaluate(int n) -> int {\n    match n % " + int_text(EXPRESSION_COUNT) + " {\n";
+    for i in 0..EXPRESSION_COUNT {
+        source += "        " + int_text(i) + " { " + formula_source(formula(i)) + " }\n";
+    }
+    source += "        _ { 0 }\n    }\n}\n" +
+              "fn main() -> result<unit> {\n    for arg in args() {\n" +
+              "        let n = parse_int(path_text(arg)?)?;\n" +
+              "        print(\"=\" + int_text(evaluate(n)));\n    }\n    ok(())\n}\n";
+    source
+}
+
+// Collapse each precedence class from left to right. At most eight
+// positive bytes enter a product, so no addition or product can overflow.
+// All divisors are nonzero leaves. Shifts bind more loosely than sums.
+fn expected_value(Formula pattern, int n) -> int {
+    let mut values = pattern.octets;
+    for i in 0..list_len(values) {
+        if i % 2 == 0 { values[i] = (n >> (i*8)) & 255; }
+        values[i] |= 1;
+    }
+    let mut ops = pattern.operations;
+    let levels = [1, 2, 3, 4, 4, 5, 6, 6, 6];
+    for k in 0..6 {
+        let mut out = list<int>();
+        let mut retained = list<int>();
+        let mut a = values[0];
+        for i, op in ops {
+            let b = values[i+1];
+            if levels[op] != 6-k {
+                push(out, a);
+                push(retained, op);
+                a = b;
+                continue;
+            }
+            a = match op {
+                0 { a | b }
+                1 { a ^ b }
+                2 { a & b }
+                3 { a << (b % 64) }
+                4 { a >> (b % 64) }
+                5 { a + b }
+                6 { a * b }
+                7 { a / b }
+                _ { a % b }
+            };
+        }
+        push(out, a);
+        values = out;
+        ops = retained;
+    }
+    test.equal(list_len(values), 1);
+    values[0]
+}
+
+fn test_language_generated_programs() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.programs")?;
+    let dir = fs.temporary()?;
+    let source = fs.join(dir.path, "expressions.rv");
+    let binary = fs.join(dir.path, "expressions.exe");
+    let code = program_source();
+    test.expect(text.byte_len(code) < 16384, "generated program size");
+    fs.replace_text(source, code)?;
+    let build = process.capture_command(path(driver),
+        ["build", "--sdk-only", path_text(source)?, "-o", path_text(binary)?])?;
+    if !build.success { return err("compiling expressions: " + build.stderr); }
+    let inputs = trial_inputs()?;
+    let mut start = 0;
+    while start < list_len(inputs) {
+        // Keep argv below the Windows command line limit even at 20 digits.
+        let end = if list_len(inputs) - start > 512 { start + 512 } else { list_len(inputs) };
+        let batch = inputs[start..end];
+        let run = process.capture_command(binary, [for n in batch { int_text(n) }])?;
+        let lines = text.lines(run.stdout);
+        let mut pos = 0;
+        trial_group(batch, |n| {
+            let pattern = formula(n % EXPRESSION_COUNT);
+            for i in 0..list_len(pattern.octets) {
+                if i % 2 == 0 {
+                    test.equal(list_get(lines, pos), some(int_text(i)));
+                    pos += 1;
+                }
+            }
+            let want = "=" + int_text(expected_value(pattern, n));
+            if list_get(lines, pos) != some(want) {
+                return err(formula_source(pattern) + " expected " + want +
+                           " received " + option_unwrap_or(list_get(lines, pos), "no value"));
+            }
+            pos += 1;
+            ok(())
+        })?;
+        test.equal(pos, list_len(lines));
+        if !run.success { return err("evaluating expressions: " + run.stderr); }
+        start = end;
+    }
+    ok(())
+}
