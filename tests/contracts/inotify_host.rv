@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A directory tree and a queue of synthetic kernel reads.
+module host;
+use std fs;
+use std task;
+
+pub struct Update(text kind, list<path> names, text message);
+pub struct Source(task.Channel<list<Event>> input, task.Channel<Update> output,
+                  task.Channel<int> retired);
+
+pub fn attach(Source source, path name, bool root) -> result<option<(int, bool)>> {
+    if name == path("dir") { return ok(some((1, true))); }
+    if name == path("dir/old") { return ok(some((2, true))); }
+    if name == path("dir/old/child") { return ok(some((3, true))); }
+    if name == path("dir/new") { return ok(some((4, true))); }
+    if name == path("single") { return ok(some((5, false))); }
+    if name == path("dir/blocked") { return ok(some((6, true))); }
+    if root { return err("missing root"); }
+    ok(none())
+}
+
+pub fn detach(Source source, int id) {
+    let sent = task.try_send(source.retired.sender, id);
+}
+
+pub fn folders(path name) -> result<list<path>> {
+    if name == path("dir/blocked") { return err("unreadable folder"); }
+    if name == path("dir") { return ok([path("dir/old"), path("gone")]); }
+    if name == path("dir/old") { return ok([path("dir/old/child")]); }
+    ok(list<path>())
+}
+
+pub fn under(path name, path base) -> bool {
+    is_some(fs.relative_to(name, base))
+}
+
+pub fn joined(path base, path name) -> path {
+    if name == path("") { return base; }
+    fs.join_path(base, name)
+}
+
+pub fn receive(Source source) -> result<option<list<Event>>> {
+    task.try_receive(source.input.receiver)
+}
+
+pub fn deliver(Source source, text kind, list<path> names, text message) {
+    let sent = task.try_send(source.output.sender, Update(kind, names, message));
+}

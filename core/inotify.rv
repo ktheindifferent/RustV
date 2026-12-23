@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Linux inotify masks from the UAPI. Keep names as native paths, even
+// when the directory contains entries that are not valid UTF-8.
+use host;
+
+const MODIFY = 0x02;
+const ATTRIB = 0x04;
+const MOVED_FROM = 0x40;
+const MOVED_TO = 0x80;
+const CREATE = 0x100;
+const DELETE = 0x200;
+const DELETE_SELF = 0x400;
+const MOVE_SELF = 0x800;
+const UNMOUNT = 0x2000;
+const OVERFLOW = 0x4000;
+const IGNORED = 0x8000;
+const DIRECTORY = 0x40000000;
+
+struct Event(int id, int mask, int cookie, path name);
+struct Target(path name, bool tree, bool root);
+
+// Arm each directory before reading its children. A descendant may be
+// gone by the time we reach it. Explicit roots must still be reported.
+fn _include(host.Source source, mut map<int, Target> nodes, path name, bool tree,
+            bool root) -> result<map<int, Target>> {
+    let mut pending = [name];
+    let mut first = root;
+    while let some(folder) = list_pop(pending) {
+        let explicit = first;
+        first = false;
+        let some((id, directory)) = host.attach(source, folder, explicit)? else { continue; };
+        if let some(old) = map_get(nodes, id) {
+            if !tree || old.tree { continue; }
+        }
+        let descend = tree && directory;
+        put(nodes, id, Target(folder, descend, explicit));
+        if descend {
+            for child in host.folders(folder)? { push(pending, child); }
+        }
+    }
+    ok(nodes)
+}
+
+fn register(host.Source source, map<path, bool> roots) -> result<map<int, Target>> {
+    let mut nodes = map<int, Target>();
+    for name, tree in roots {
+        nodes = _include(source, nodes, name, tree, true)?;
+    }
+    ok(nodes)
+}
+
+// A directory moved out of a tree still has live descriptors. Retire
+// the entire branch, including when it later appears under a new name.
+fn _forget(host.Source source, mut map<int, Target> nodes, path folder) -> map<int, Target> {
+    let mut stale = list<int>();
+    for id, target in nodes {
+        if host.under(target.name, folder) { push(stale, id); }
+    }
+    for id in stale {
+        host.detach(source, id);
+        map_take(nodes, id);
+    }
+    nodes
+}
+
+fn _kind(int mask) -> text {
+    if mask & (MOVED_FROM | MOVED_TO | MOVE_SELF) != 0 { return "rename"; }
+    if mask & CREATE != 0 { return "create"; }
+    if mask & (DELETE | DELETE_SELF) != 0 { return "remove"; }
+    if mask & (MODIFY | ATTRIB) != 0 { return "modify"; }
+    "other"
+}
+
+fn listen(host.Source source, mut map<int, Target> nodes) -> result<unit> {
+    let mut moved = none();
+    while let some(batch) = host.receive(source)? {
+        for event in batch {
+            let mask = event.mask;
+            if mask & (OVERFLOW | UNMOUNT) != 0 {
+                moved = none();
+                host.deliver(source, "rescan", [], "platform requested a rescan");
+                continue;
+            }
+            if mask & IGNORED != 0 {
+                map_take(nodes, event.id);
+                continue;
+            }
+            let some(parent) = map_get(nodes, event.id) else { continue; };
+            let name = host.joined(parent.name, event.name);
+            if parent.tree && mask & DIRECTORY != 0 {
+                if mask & MOVED_FROM != 0 {
+                    nodes = _forget(source, nodes, name);
+                } else if mask & (CREATE | MOVED_TO) != 0 {
+                    nodes = _include(source, nodes, name, true, false)?;
+                }
+            }
+            // The matching half can arrive in another read. Report the
+            // first event immediately in case the destination is outside.
+            let mut paths = list<path>();
+            if mask & MOVED_TO != 0 {
+                if let some((cookie, previous)) = moved {
+                    if cookie == event.cookie { push(paths, previous); }
+                }
+                moved = none();
+            } else if mask & MOVED_FROM != 0 {
+                moved = some((event.cookie, name));
+            }
+            push(paths, name);
+            host.deliver(source, _kind(mask), paths, "");
+            if parent.root && mask & (MOVE_SELF | DELETE_SELF) != 0 {
+                nodes = _forget(source, nodes, parent.name);
+                host.deliver(source, "rescan", [], "watched root moved or disappeared");
+            }
+        }
+    }
+    ok(())
+}

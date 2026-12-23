@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std task;
+use local host;
+
+fn next_change(host.Source source, text kind, list<path> names) -> result<unit> {
+    let some(event) = task.try_receive(source.output.receiver)? else { return err("missing change"); };
+    test.equal(event.kind, kind);
+    test.equal(event.names, names);
+    test.equal(event.message != "", kind == "rescan");
+    ok(())
+}
+
+fn test_inotify_batch_boundaries_and_removal() -> result<unit> {
+    let source = host.Source(task.channel_of(8)?, task.channel_of(16)?, task.channel_of(8)?);
+    let mut roots = map<path, bool>();
+    put(roots, path("dir"), true);
+    put(roots, path("dir/old"), true);
+    put(roots, path("single"), true);
+    let nodes = register(source, roots)?;
+    test.equal(map_len(nodes), 4);
+    put(roots, path("missing"), false);
+    test.expect(is_err(register(source, roots)), "required root");
+    let empty = path("");
+    task.send(source.input.sender, [
+        Event(3, CREATE, 0, path("leaf")), Event(1, MOVED_FROM | DIRECTORY, 17, path("old"))
+    ])?;
+    task.send(source.input.sender, [
+        Event(1, MOVED_TO | DIRECTORY, 17, path("new")), Event(2, IGNORED, 0, empty),
+        Event(3, ATTRIB, 0, empty), Event(4, MODIFY, 0, path("file")),
+        Event(4, MOVED_FROM, 18, path("file")), Event(0, OVERFLOW, 0, empty),
+        Event(4, MOVED_TO, 18, path("back")), Event(5, DELETE_SELF, 0, empty),
+        Event(5, MODIFY, 0, empty)
+    ])?;
+    listen(source, nodes)?;
+    next_change(source, "create", [path("dir/old/child/leaf")])?;
+    next_change(source, "rename", [path("dir/old")])?;
+    next_change(source, "rename", [path("dir/old"), path("dir/new")])?;
+    next_change(source, "modify", [path("dir/new/file")])?;
+    next_change(source, "rename", [path("dir/new/file")])?;
+    next_change(source, "rescan", [])?;
+    next_change(source, "rename", [path("dir/new/back")])?;
+    next_change(source, "remove", [path("single")])?;
+    next_change(source, "rescan", [])?;
+    test.expect(is_none(task.try_receive(source.output.receiver)?), "event after detach");
+    for id in [2, 3, 5] {
+        test.equal(task.try_receive(source.retired.receiver)?, some(id));
+    }
+    test.equal(task.try_receive(source.retired.receiver)?, none());
+    test.equal(_kind(ATTRIB), "modify");
+    test.equal(_kind(DELETE), "remove");
+    test.equal(_kind(MOVE_SELF), "rename");
+    test.equal(_kind(0), "other");
+    ok(())
+}
+
+fn test_inotify_reconfigure_and_errors() -> result<unit> {
+    let source = host.Source(task.channel_of(8)?, task.channel_of(16)?, task.channel_of(8)?);
+    let shallow = _include(source, map<int, Target>(), path("dir"), false, true)?;
+    test.equal(map_len(shallow), 1);
+    let nodes = _include(source, shallow, path("dir"), true, true)?;
+    test.equal(map_len(nodes), 3);
+    task.send(source.input.sender, [
+        Event(1, MOVED_FROM, 12, path("one")), Event(1, MOVED_TO, 13, path("two")),
+        Event(1, ATTRIB | DIRECTORY, 0, path("old")),
+        Event(1, CREATE | DIRECTORY, 0, path("blocked"))
+    ])?;
+    test.equal(listen(source, nodes), err("unreadable folder"));
+    next_change(source, "rename", [path("dir/one")])?;
+    next_change(source, "rename", [path("dir/two")])?;
+    next_change(source, "modify", [path("dir/old")])?;
+    test.expect(is_err(next_change(source, "create", [])), "unexpected create");
+    task.close(source.input.receiver);
+    test.expect(is_err(listen(source, nodes)), "read failure");
+    ok(())
+}

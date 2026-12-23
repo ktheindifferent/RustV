@@ -28,7 +28,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - `core/json.rv` implements numeric range checks and decimal formatting. `core/json_path.rv` shares the strict pointer parser and builds typed diagnostics. The SDK no longer depends on `serde_path_to_error`. The host still stores values and captures Serde events. See [typed JSON](library.md#typed-json-and-streaming).
 
-- `core/fs.rv` selects watch roots. The host registers the selected paths with `notify` and manages the shared queue. Check root replacement with `python3 tools/contracts.py stdlib.fs --stage 2` and nested shallow edits with `python3 tests/file_streams.py`.
+- `core/fs.rv` selects watch roots. On Linux and Android, `core/inotify.rv` tracks recursive directories and classifies kernel events. `stdlib/modules/watch_linux.rs` owns descriptors, directory reads and thread lifetime. Other targets still use `notify`. See [file notifications](library.md#file-notifications).
 
 - `core/regex.rv` quotes literal patterns. `core/regex_template.rv` parses capture references for text, binary and streamed replacements. The host still compiles patterns and performs searches with `regex`. See [replacement templates](library.md#replacement-templates).
 

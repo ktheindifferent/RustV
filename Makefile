@@ -295,7 +295,7 @@ build/audio.rs: core/audio.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 # Export one private runtime for synchronous standard library modules.
-NATIVE_CORE := build/archive.rs build/csv_index.rs build/glob_walk.rs build/random_stream.rs build/wav.rs build/windows_arguments.rs build/xml.rs
+NATIVE_CORE := build/archive.rs build/csv_index.rs build/glob_walk.rs build/inotify.rs build/random_stream.rs build/wav.rs build/windows_arguments.rs build/xml.rs
 build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
@@ -932,6 +932,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	rustc --edition=2021 --test stdlib/modules/watch_events.rs $(STD_FLAGS) \
 	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-watch-events
 	build/test-watch-events
+	rustc --edition=2021 --test tests/watch_linux.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-watch-linux
+	build/test-watch-linux
 	python3 tests/lantern_package.py
 	python3 tests/generated_sources.py
 	python3 tests/vendor_sources.py

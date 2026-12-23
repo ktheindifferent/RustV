@@ -931,11 +931,26 @@ Run `python3 tests/file_ops.py` for competing edits, native names, exchanged tem
 
 `fs.read_text_bounded` decodes the owned buffer from a regular file after the same one-byte limit probe as `read_regular_bounded`. `stdlib/modules/file_stream.rs` uses the shared `io.Reader` and a bounded task queue. The producer waits for space outside the blocking worker. Bad input sends a final error before closing.
 
+### File notifications
+
 `core/fs.rv` combines duplicate paths and removes roots already covered
 by a recursive ancestor. Native path keys sort by component, so a tree
 and its descendants occupy a single run. Use `fs.relative_to` for the
 prefix check to preserve non-UTF-8 paths and component boundaries. Keep
 both shallow roots when one contains the other. `stdlib/modules/watch_events.rs` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/file_streams.py` and `python3 tests/streams.py`.
+
+On Linux and Android, `core/inotify.rv` registers each directory before
+enumerating children, retires moved subtrees and matches rename cookies
+across reads. A move out of scope can lack a destination. Always report
+the first half. `watch_linux.rs` uses the existing rustix bindings, polls
+a shutdown socket with the inotify descriptor and installs a replacement
+only after all its roots register. Mark a lost watch stale so the next
+request with the same roots registers again. Other platforms still use
+`watch_notify.rs`. Run `make check-standard` for the live move, native
+filename, queue overflow and failed registration tests. Use
+`python3 tools/contracts.py stdlib.inotify --stage 2` on any host for
+the event rules. The synthetic source in `tests/contracts/inotify_host.rv`
+can split a rename across reads, inject loss and fail a recursive add.
 
 ## Tasks
 
