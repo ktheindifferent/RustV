@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std physics as p;
+use std math;
+use std random;
+
+fn ph_xy(f64 x, f64 y) -> p.Point { p.Point(x, y) }
+fn ph_origin() -> p.Point { ph_xy(0f64, 0f64) }
+fn ph_close(f64 a, f64 b) -> bool { math.abs64(a - b) < 1e-7f64 }
+fn ph_same(p.Point a, p.Point b) -> bool { ph_close(a.x,b.x) && ph_close(a.y,b.y) }
+fn ph_dot(p.Point a, p.Point b) -> f64 { a.x*b.x + a.y*b.y }
+fn ph_unit(p.Point a) -> bool { ph_close(ph_dot(a,a),1f64) }
+fn ph_body(p.World w, int id) -> result<p.Body> { option_ok_or(p.body(w,id), "lost body") }
+
+fn test_physics_contact_geometry() -> result<unit> {
+    let z = ph_origin();
+    let a = p.disc(1, z, 2f64, 1f64)?;
+    let mut b = p.disc(2, ph_xy(4f64,0f64), 2f64, 1f64)?;
+    let tangent = option_ok_or(p.contact(a,b)?, "tangent")?;
+    if !ph_same(tangent.normal, ph_xy(1f64,0f64)) || tangent.depth != 0f64 ||
+        !ph_same(tangent.point, ph_xy(2f64,0f64)) { return err("touching discs"); }
+    b.position = z;
+    let same = option_ok_or(p.contact(a,b)?, "same center")?;
+    if !ph_unit(same.normal) || same.depth != 4f64 { return err("coincident discs"); }
+    let mut wall = p.block(0,z,10f64,4f64,0f64)?;
+    let inside = option_ok_or(p.contact(wall,a)?, "disc inside block")?;
+    if inside.depth != 4f64 || inside.normal != ph_xy(0f64,1f64) { return err("contained disc"); }
+    wall.angle = math.pi64() / 2f64;
+    let local = ph_xy(1f64,2f64);
+    let world = p.to_world(wall,local);
+    if !ph_same(world, ph_xy(-2f64,1f64)) || !ph_same(p.to_local(wall,world),local) ||
+        !ph_same(p.corners(wall)?[0],ph_xy(2f64,-5f64)) || is_ok(p.corners(a)) { return err("transform"); }
+    let mut box2 = p.block(3,ph_xy(2.5f64,1f64),2f64,2f64,1f64)?;
+    let hit = option_ok_or(p.contact(wall,box2)?, "missing clipped face")?;
+    if !ph_close(hit.depth,0.5f64) || !ph_same(hit.normal,ph_xy(1f64,0f64)) ||
+        !ph_same(hit.point,ph_xy(1.75f64,1f64)) { return err("wrong contact face"); }
+    box2.angle = math.pi64() / 4f64;
+    box2.position = ph_xy(3.42f64,0f64);
+    if is_some(p.contact(wall,box2)?) { return err("rotated gap"); }
+    ok(())
+}
+
+fn test_physics_cast() -> result<unit> {
+    let z = ph_origin();
+    let mut w = p.world(z,120)?;
+    let mut wall = p.block(2,z,2f64,2f64,0f64)?;
+    wall.layer = 2;
+    w = p.insert(w,wall)?;
+    let ball = p.disc(1,ph_xy(-4f64,0f64),1f64,0f64)?;
+    w = p.insert(w,ball)?;
+    let start = ph_xy(-10f64,0f64);
+    let h = option_ok_or(p.cast(w,start,z,0.5f64,~0,none())?, "no disc")?;
+    if h.id != 1 || !ph_close(h.fraction,0.45f64) || h.normal != ph_xy(-1f64,0f64) ||
+        h.point != ph_xy(-5f64,0f64) || h.center != ph_xy(-5.5f64,0f64) { return err("disc cast"); }
+    let box_hit = option_ok_or(p.cast(w,start,z,0f64,~0,some(1))?, "no wall")?;
+    if box_hit.id != 2 || box_hit.fraction != 0.9f64 || box_hit !=
+        option_ok_or(p.cast(w,start,z,0f64,2,none())?, "layer")? { return err("skip or masks"); }
+    let corner = option_ok_or(p.cast(w,ph_xy(-3f64,-3f64), z,1f64,2,none())?, "no corner")?;
+    if !ph_close(corner.fraction, (2f64 - math.sqrt64(0.5f64)) / 3f64) ||
+        !ph_unit(corner.normal) || !ph_same(corner.point,ph_xy(-1f64,-1f64)) ||
+        is_some(p.cast(w,ph_xy(-3f64,-1.9f64),ph_xy(-1.9f64,-1.9f64),1f64,2,none())?) {
+        return err("rounded corner");
+    }
+    let inside = option_ok_or(p.cast(w,z,z,0f64,2,none())?, "inside")?;
+    if inside.fraction != 0f64 || !ph_unit(inside.normal) || inside.point != ph_xy(1f64,0f64) ||
+        p.query(w,z,3f64,~0)? != [1,2] || p.query(w,z,0f64,1)? != list<int>() ||
+        is_some(p.cast(w,start,start,0f64,~0,none())?) { return err("overlap query"); }
+    ok(())
+}
+
+fn ph_run(mut p.World w, int ticks) -> result<p.World> {
+    for _ in 0..ticks { w = p.advance(w, 1f64/120f64)?; }
+    ok(w)
+}
+
+fn test_physics_impulse_and_clock() -> result<unit> {
+    let z = ph_origin();
+    let ball = p.disc(8,z,2f64,2f64)?;
+    let w = p.insert(p.world(z,120)?,ball)?;
+    let pushed = p.impulse(w,8,ph_xy(4f64,0f64),ph_xy(0f64,2f64))?;
+    let item = ph_body(pushed,8)?;
+    if item.spin != -2f64 || item.velocity != ph_xy(2f64,0f64) ||
+        !ph_same(p.velocity_at(item,ph_xy(0f64,2f64)),ph_xy(6f64,0f64)) || ph_body(w,8)? != ball {
+        return err("off-center impulse or previous world mutated");
+    }
+    let half = p.advance(pushed,1f64/240f64)?;
+    if p.ticks(half) != 0 || p.alpha(half) != 0.5f64 { return err("fraction lost"); }
+    let later = p.advance(pushed,0.25f64)?;
+    let end = ph_body(later,8)?;
+    if !ph_same(end.position,ph_xy(0.5f64,0f64)) || !ph_close(end.angle,-0.5f64) ||
+        p.ticks(later) != 30 || later != ph_run(pushed,30)? ||
+        later != p.advance(p.advance(half,59f64/240f64)?,0f64)? {
+        return err("fixed clock diverged");
+    }
+    ok(())
+}
+
+fn test_physics_impact() -> result<unit> {
+    let z = ph_origin();
+    let mut a = p.disc(1,ph_xy(-2f64,0f64),1f64,2f64)?;
+    a.velocity = ph_xy(6f64,0f64);
+    a.bounce = 1f64;
+    let b = p.disc(9,ph_xy(1f64,0f64),1f64,1f64)?;
+    let first = p.insert(p.insert(p.world(z,120)?,a)?,b)?;
+    let second = p.insert(p.insert(p.world(z,120)?,b)?,a)?;
+    let final = p.advance(first,0.25f64)?;
+    if final != p.advance(second,0.25f64)? { return err("unstable pair order"); }
+    let left = ph_body(final,1)?;
+    let right = ph_body(final,9)?;
+    let events = p.events(final);
+    if !ph_close(left.velocity.x,2f64) || !ph_close(right.velocity.x,8f64) ||
+        list_len(events) != 2 || events[0].phase != p.Phase::Begin ||
+        events[1].phase != p.Phase::End || events[0].contact.a != 1 ||
+        events[0].contact.b != 9 || !ph_close(events[0].contact.impulse,8f64) ||
+        !ph_unit(events[0].contact.normal) { return err("elastic impact or event order"); }
+    if list_len(p.events(p.advance(final,0f64)?)) != 0 { return err("stale events"); }
+    ok(())
+}
+
+fn test_physics_sensors() -> result<unit> {
+    let mut gate = p.block(4,ph_origin(),0.01f64,20f64,0f64)?;
+    gate.layer = 2;
+    gate.mask = 4;
+    gate.sensor = true;
+    let mut shot = p.disc(7,ph_xy(-1f64,0f64),0.25f64,1f64)?;
+    shot.velocity = ph_xy(240f64,0f64);
+    shot.layer = 4;
+    shot.mask = 2;
+    let w = p.insert(p.insert(p.world(ph_origin(),120)?,gate)?,shot)?;
+    let through = ph_run(w,1)?;
+    let events = p.events(through);
+    if list_len(events) != 2 || events[0].tick != 1 || events[1].tick != 1 ||
+        events[0].phase != p.Phase::Begin || events[1].phase != p.Phase::End ||
+        !events[0].contact.sensor || events[0].contact.impulse != 0f64 ||
+        ph_body(through,7)?.position != ph_xy(1f64,0f64) || list_len(p.contacts(through)) != 0 {
+        return err("lost short-lived sensor crossing");
+    }
+    gate.sensor = false;
+    gate.bounce = 1f64;
+    let bounce = ph_run(p.update(w,gate)?,1)?;
+    if ph_body(bounce,7)?.velocity.x != -240f64 || ph_body(bounce,7)?.position.x >= 0f64 {
+        return err("thin wall tunneling");
+    }
+    gate.mask = 2;
+    if ph_body(ph_run(p.update(w,gate)?,1)?,7)?.velocity != shot.velocity { return err("ignored mask"); }
+    gate.mask = 4;
+    shot.mask = 1;
+    if list_len(p.events(ph_run(p.update(p.update(w,gate)?,shot)?,1)?)) != 0 { return err("one-sided mask"); }
+    ok(())
+}
+
+fn test_physics_rest() -> result<unit> {
+    let mut w = p.world(ph_xy(0f64,10f64),120)?;
+    let floor = p.block(0,ph_xy(0f64,10f64),100f64,2f64,0f64)?;
+    w = p.insert(w,floor)?;
+    for i in 1..5 { w = p.insert(w,p.block(i,ph_xy(0f64,10f64-math.real(i)*2f64),2f64,2f64,1f64)?)?; }
+    w = ph_run(w,360)?;
+    for i in 1..5 {
+        let b = ph_body(w,i)?;
+        let expected = 10f64-math.real(i)*2f64;
+        if math.abs64(b.position.x)>0.02f64 || math.abs64(b.position.y-expected)>0.02f64 ||
+            math.abs64(b.spin)>0.02f64 || math.abs64(b.velocity.y)>0.05f64 {
+            return err(f"stack body {i} at {b.position.x:.4},{b.position.y:.4} spin {b.spin:.4} vy {b.velocity.y:.4}");
+        }
+    }
+    if list_len(p.contacts(w)) != 4 || list_len(p.events(w)) != 0 { return err("contact chatter"); }
+    let after = p.remove(w,2)?;
+    if list_len(p.events(after)) != 2 || list_len(p.contacts(after)) != 2 ||
+        is_some(p.body(after,2)) || ph_body(after,3)? != ph_body(w,3)? { return err("contact cleanup"); }
+    let mut belt = floor;
+    belt.motion = p.Motion::Kinematic;
+    belt.velocity = ph_xy(2f64,0f64);
+    let mut cargo = p.block(5,ph_xy(0f64,8f64),2f64,2f64,1f64)?;
+    cargo.lock_rotation = true;
+    let ride = ph_run(p.insert(p.insert(p.world(ph_xy(0f64,10f64),120)?,belt)?,cargo)?,120)?;
+    if !ph_close(ph_body(ride,5)?.velocity.x,2f64) || ph_body(ride,5)?.position.x < 1f64 ||
+        !ph_close(ph_body(ride,0)?.position.x,2f64) { return err("sliding belt friction"); }
+    ok(())
+}
+
+fn test_physics_joints() -> result<unit> {
+    let z = ph_origin();
+    let mut anchor = p.disc(1,z,0.2f64,0f64)?;
+    anchor.mask = 0;
+    let bob = p.disc(2,ph_xy(5f64,0f64),0.5f64,2f64)?;
+    let free = p.insert(p.insert(p.world(z,120)?,anchor)?,bob)?;
+    let rod = p.Joint(8,1,2,z,z,3f64,0f64,0f64);
+    let fixed = p.connect(free,rod)?;
+    let held = ph_run(fixed,120)?;
+    let end = ph_body(held,2)?;
+    if !ph_same(end.position,ph_xy(3f64,0f64)) || !ph_same(end.velocity,z) ||
+        p.disconnect(fixed,8)? != free || is_ok(p.connect(fixed,rod)) ||
+        list_len(p.joints(p.remove(fixed,1)?)) != 0 || p.joints(fixed) != [rod] {
+        return err("rigid joint, disconnect or cleanup");
+    }
+    let soft = p.connect(free,p.Joint(1,1,2,z,z,1f64,3f64,0.8f64))?;
+    let spring = ph_body(ph_run(soft,180)?,2)?;
+    if !ph_same(spring.position,ph_xy(1f64,0f64)) || !ph_same(spring.velocity,z) {
+        return err("damped spring did not settle");
+    }
+    let mut arm = p.block(2,ph_xy(2f64,0f64),4f64,0.5f64,1f64)?;
+    arm.drag = 1f64;
+    let hinge = p.Joint(3,1,2,z,ph_xy(-2f64,0f64),0f64,0f64,0f64);
+    let start = p.connect(p.update(free,arm)?,hinge)?;
+    let swinging = p.impulse(start,2,ph_xy(0f64,5f64),ph_xy(4f64,0f64))?;
+    let moved = ph_body(ph_run(swinging,120)?,2)?;
+    let pin = p.to_world(moved,hinge.anchor_b);
+    if ph_dot(pin,pin) > 0.001f64 || moved.angle < 0.2f64 { return err("loose pin"); }
+    ok(())
+}
+
+fn ph_draw(int n) -> f64 { math.widen(random.unit_at(321,n)) * 10f64 - 5f64 }
+
+fn test_physics_symmetric() -> result<unit> {
+    let mut hits = 0;
+    for n in 0..384 {
+        let mut a = p.block(1,ph_origin(),6f64,2f64,2f64)?;
+        a.angle = ph_draw(n*4);
+        let at = ph_xy(ph_draw(n*4+1),ph_draw(n*4+2));
+        let mut b = if n % 2 == 0 { p.disc(2,at,1.5f64,1f64)? } else { p.block(2,at,2f64,3f64,1f64)? };
+        b.angle = ph_draw(n*4+3);
+        let reverse = p.contact(b,a)?;
+        if let some(hit) = p.contact(a,b)? {
+            let other = option_ok_or(reverse,"asymmetric contact")?;
+            if !ph_unit(hit.normal) || !ph_close(ph_dot(hit.normal,other.normal),-1f64) ||
+                !ph_close(hit.depth,other.depth) || !ph_same(hit.point,other.point) ||
+                hit.depth < 0f64 || ph_dot(hit.normal,at) < 0f64 {
+                return err(f"invalid contact manifold {n}");
+            }
+            b.position = ph_xy(at.x + hit.normal.x*(hit.depth+0.0001f64),
+                at.y + hit.normal.y*(hit.depth+0.0001f64));
+            if is_some(p.contact(a,b)?) { return err(f"could not separate {n}"); }
+            hits += 1;
+        } else if is_some(reverse) { return err("reverse-only contact"); }
+    }
+    if hits < 100 || hits > 300 { return err("geometry did not cover enough hits or misses"); }
+    ok(())
+}
+
+fn test_physics_rejections() -> result<unit> {
+    let z = ph_origin();
+    let nan = math.from_bits64(0x7ff8000000000001);
+    let bad = ph_xy(nan,0f64);
+    let static_body = p.block(0,z,1f64,1f64,0f64)?;
+    let mut b = p.disc(1,ph_xy(2f64,0f64),0.1f64,1f64)?;
+    let w = p.insert(p.insert(p.world(z,120)?,static_body)?,b)?;
+    if is_ok(p.world(z,0)) || is_ok(p.world(z,241)) || is_ok(p.world(bad,60)) ||
+        is_ok(p.disc(2,z,0f64,1f64)) || is_ok(p.disc(3,z,1f64,-1f64)) ||
+        is_ok(p.block(2,bad,1f64,1f64,1f64)) || is_ok(p.block(2,z,1f64,nan,0f64)) ||
+        is_ok(p.insert(w,b)) || is_ok(p.remove(w,3)) || is_ok(p.query(w,z,nan,1)) ||
+        is_ok(p.advance(w,0.251f64)) || is_ok(p.advance(w,-0.1f64)) || is_ok(p.advance(w,nan)) ||
+        is_ok(p.cast(w,z,bad,1f64,1,none())) || is_ok(p.impulse(w,0,z,z)) ||
+        is_ok(p.impulse(w,1,bad,z)) || is_ok(p.disconnect(w,123)) ||
+        is_ok(p.connect(w,p.Joint(0,0,1,z,z,0f64,61f64,0f64))) ||
+        is_ok(p.connect(w,p.Joint(0,0,1,z,z,1f64,1e-100f64,0f64))) ||
+        is_ok(p.connect(w,p.Joint(0,2,1,z,z,1f64,0f64,0f64))) {
+        return err("invalid world inputs");
+    }
+    b.velocity = ph_xy(10000f64,0f64);
+    let fast = p.update(w,b)?;
+    if is_ok(ph_run(fast,1)) { return err("silently exhausted motion budget"); }
+    b.friction = nan;
+    if is_ok(p.update(w,b)) || is_ok(p.contact(b,static_body)) { return err("invalid material"); }
+    ok(())
+}
+
+// A radial sweep against a box has a closed form in local coordinates.
+// Rotate, scale and translate the whole scene and vary insertion order.
+fn test_physics_generated_scene() -> result<unit> {
+    trials(|n| {
+        let z = ph_origin();
+        let s = 0.25f64 + math.widen(random.unit_at(n,0)) * 5f64;
+        let center = ph_xy(ph_draw(draw(n,1)), ph_draw(draw(n,2)));
+        let mass = math.widen(random.unit_at(n,3)) * 9f64 + 1f64;
+        let mut gate = p.block(n,center,4f64*s,2f64*s,0f64)?;
+        gate.angle = ph_draw(draw(n,4));
+        gate.sensor = true;
+        gate.layer = 2;
+        let ball = p.disc(n ^ 1,p.to_world(gate,ph_xy(2.5f64*s,0f64)),s,mass)?;
+        let initial = p.world(z,120)?;
+        let w = p.insert(p.insert(initial,ball)?,gate)?;
+        if w != p.insert(p.insert(initial,gate)?,ball)? ||
+            !ph_same(p.to_local(gate,p.corners(gate)?[0]),ph_xy(-2f64*s,-s)) ||
+            p.query(w,ball.position,s,2)? != [n] { return err("scene transform or order"); }
+        let c = option_ok_or(p.contact(gate,ball)?, "lost gate")?;
+        let start = p.to_world(gate,ph_xy(6f64*s,0f64));
+        let hit = option_ok_or(p.cast(w,start,center,s,~0,some(ball.id))?,"missed gate")?;
+        if !ph_close(c.depth,0.5f64*s) || !ph_same(hit.normal,c.normal) || !ph_unit(c.normal) ||
+            !ph_close(hit.fraction,0.5f64) || !ph_same(hit.point,p.to_world(gate,ph_xy(2f64*s,0f64))) {
+            return err("radial sweep disagrees with overlap");
+        }
+        let next = p.advance(w,1.5f64/120f64)?;
+        if p.ticks(next) != 1 || !ph_close(p.alpha(next),0.5f64) || list_len(p.contacts(next)) != 1 ||
+            list_len(p.events(next)) != 1 || p.events(next)[0].phase != p.Phase::Begin {
+            return err("sensor clock");
+        }
+        let rod = p.Joint(n,gate.id,ball.id,z,z,2.5f64*s,0f64,0f64);
+        let linked = p.connect(next,rod)?;
+        let cut = p.remove(linked,gate.id)?;
+        if p.disconnect(linked,n)? != next || list_len(p.joints(cut)) != 0 ||
+            p.bodies(cut) != [ball] || list_len(p.contacts(cut)) != 0 || list_len(p.events(cut)) != 2 ||
+            p.events(cut)[1].phase != p.Phase::End { return err("orphaned contact or joint"); }
+        let moved = p.impulse(cut,ball.id,ph_xy(s*mass,mass),ball.position)?;
+        let b = ph_body(moved,ball.id)?;
+        if !ph_same(p.velocity_at(b,start),ph_xy(s,1f64)) || p.update(moved,ball)? != cut {
+            return err("central impulse");
+        }
+        ok(())
+    })
+}
+
+fn test_physics_generated_impacts() -> result<unit> {
+    trials(|n| {
+        let z = ph_origin();
+        let mass_a = 1f64 + math.real(n % 8);
+        let mass_b = 1f64 + math.real(draw(n, 1) % 8);
+        let speed = 2f64 + math.real(draw(n, 2) % 20);
+        let empty = p.world(z,120)?;
+        let mut a = p.disc(3,ph_xy(-1f64,0f64),1f64,mass_a)?;
+        a.velocity = ph_xy(speed,0f64);
+        a.bounce = 1f64;
+        let b = p.disc(1,ph_xy(1f64,0f64),1f64,mass_b)?;
+        let pair = p.insert(p.insert(empty,a)?,b)?;
+        let cast = option_ok_or(p.cast(pair,ph_xy(-4f64,0f64),z,0f64,1,none())?, "disc cast")?;
+        if cast.id != a.id || !ph_close(cast.fraction,0.5f64) { return err("bad entry time"); }
+        let hit = p.advance(pair,1f64/120f64)?;
+        let va = ph_body(hit,a.id)?.velocity.x;
+        let vb = ph_body(hit,b.id)?.velocity.x;
+        if !ph_close(mass_a * va + mass_b * vb,mass_a * speed) ||
+            !ph_close(mass_a * va*va + mass_b * vb*vb,mass_a * speed*speed) ||
+            !ph_close(vb - va,speed) { return err("elastic momentum or energy"); }
+
+        let floor = p.block(0,ph_xy(0f64,2f64),16f64,2f64,0f64)?;
+        let size = 1f64 + math.real(draw(n,3) % 4);
+        let item = p.block(1,z,size,2f64,mass_b)?;
+        let down = p.world(ph_xy(0f64,speed),120)?;
+        let rest = ph_run(p.insert(p.insert(down,item)?,floor)?,4)?;
+        let settled = ph_body(rest,1)?;
+        if list_len(p.contacts(rest)) != 1 || list_len(p.events(rest)) != 0 ||
+            !ph_close(settled.spin,0f64) || !ph_close(settled.position.x,0f64) {
+            return err("symmetric contact tilted");
+        }
+        let rod = p.Joint(0,1,3,z,z,2f64,0f64,0f64);
+        let held = ph_run(p.connect(pair,rod)?,2)?;
+        let distance = ph_body(held,1)?.position.x - ph_body(held,3)?.position.x;
+        if math.abs64(distance - 2f64) > 0.2f64 { return err("joint separation"); }
+        ok(())
+    })
+}

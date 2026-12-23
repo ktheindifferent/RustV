@@ -164,6 +164,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("parquet", StandardLibrary::Parquet),
     ("pcm", StandardLibrary::Modules),
     ("pe", StandardLibrary::Modules),
+    ("physics", StandardLibrary::Modules),
     ("process", StandardLibrary::Modules),
     ("qr", StandardLibrary::Modules),
     ("random", StandardLibrary::Modules),

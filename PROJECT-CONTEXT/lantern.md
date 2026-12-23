@@ -41,6 +41,12 @@ the invalid index five.
   `tests/docs.py` runs the same RustV cases in the offline playground and
   `tests/installers.py` exercises the installed SDK on each host.
 
+## Rigid bodies and scene queries
+
+`core/physics.rv` holds the public `std physics` API. Keep exports there for signature discovery. The two private files are compiled into the same module. `core/physics_contacts.rv` clips the incident box edge to a reference face. In `core/physics_solver.rv` solve both endpoint impulses together so symmetric resting stacks do not accumulate artificial spin. Angular and linear travel both limit each adaptive subdivision. A sorted merge of contacts retains sensor crossings within one display frame.
+
+Run `python3 tools/contracts.py stdlib.physics` for the 360-tick stack, impacts, randomized separation tests, rays and joints. [Tide Pool](../docs/lantern.md#bank-a-pearl-through-the-reefs) uses the same shape dimensions for rendering and collisions. Run the example test and preview the final frame of `examples/lantern/tide_pool.json`. Expect all nine stars in five shots. A replay click needs `clicked`, even if the same tick also has both mouse button edges.
+
 ## Menus and tile maps
 
 `native/lantern/menu.rv` uses a one-column `TileGrid` so a menu and its tap targets share rounded origins and half-open edges. `menu_step` accepts explicit actions to support custom bindings and headless tests. `tile_walls` in `native/lantern/board.rv` joins solid IDs on the same row. Recompute on edits, outside the frame loop. Run `build/rustv1 test tests/lantern_menu.rv` for logic. The same file has a rendering entry point for `tests/docs.py`.

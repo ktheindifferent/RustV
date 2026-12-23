@@ -238,6 +238,62 @@ An [adaptive integration result](api/numeric.md#integrate-a-function). The absol
 
 `f64 value` · `f64 error` · `int evaluations`
 
+### `physics.Point`
+
+A position or vector in the plane. Use the same scale as the body’s dimensions.
+
+`f64 x` · `f64 y`
+
+### `physics.Shape`
+
+Choose `physics.Shape::Disc` or `physics.Shape::Box`. The disc and block builders supply this field.
+
+### `physics.Motion`
+
+A `physics.Motion::Static` body stays still. `Kinematic` bodies follow the given velocity and spin. `Dynamic` bodies also receive impulses, drag and gravity. A static or kinematic body has mass zero.
+
+### `physics.Body`
+
+A [disc or box](api/physics.md) at a center position. The half sizes are the radius of a disc or half the dimensions of a box. Angles and spin use radians and radians per second. Locking rotation requires zero spin.
+
+`int id` · `physics.Shape shape` · `physics.Point position` · `physics.Point half` · `f64 angle` · `physics.Point velocity` · `f64 spin` · `physics.Motion motion` · `f64 mass` · `bool lock_rotation` · `f64 friction` · `f64 bounce` · `f64 drag` · `f64 gravity_scale` · `int layer` · `int mask` · `bool sensor`
+
+Each half size must be 0.001 to 100,000. Dynamic mass ranges from 0.000001 to 1,000,000. Position, velocity, angle and world gravity components are limited to magnitude 10,000,000 and spin to 10,000. Values must be finite.
+
+Friction ranges from zero to four and combines by geometric mean. The larger bounce coefficient (zero through one) applies when closing faster than 0.5 units per second. Drag ranges from zero to 10,000. Each tick divides velocity and spin by one plus drag times tick duration. Gravity scale can be −1,000 through 1,000. The default layer is one and the default mask selects every layer.
+
+### `physics.Joint`
+
+A distance constraint between two bodies. Anchors are local offsets. Zero length gives a pin and positive frequency gives a spring.
+
+`int id` · `int a` · `int b` · `physics.Point anchor_a` · `physics.Point anchor_b` · `f64 length` · `f64 frequency` · `f64 damping`
+
+### `physics.Contact`
+
+The point, normal, penetration and normal impulse of a touching pair. A sensor contact has no response.
+
+`int a` · `int b` · `physics.Point normal` · `physics.Point point` · `f64 depth` · `f64 impulse` · `bool sensor`
+
+### `physics.Phase`
+
+`physics.Phase::Begin` marks a new contact. `physics.Phase::End` marks a separation.
+
+### `physics.Event`
+
+A contact transition during a numbered simulation tick.
+
+`int tick` · `physics.Phase phase` · `physics.Contact contact`
+
+### `physics.Hit`
+
+The earliest segment hit. The center is the position of the swept disc, the point lies on the hit body and the normal points out of that body.
+
+`int id` · `f64 fraction` · `physics.Point center` · `physics.Point normal` · `physics.Point point`
+
+### `physics.World`
+
+A fixed simulation clock, bodies, constraints and contact history. Use `physics.world` and keep the world returned by each change.
+
 ### `navigation.Terrain`
 
 A [weighted tile map](api/navigation.md) created with `navigation.terrain`. Zero cells are walls. Use `navigation.clearance` to allow for an actor's width.

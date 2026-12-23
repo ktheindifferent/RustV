@@ -238,6 +238,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 
 | Application | Try it |
 | --- | --- |
+| [Tide Pool](docs/lantern.md#bank-a-pearl-through-the-reefs) | Aim a pearl at three stars, use the reef walls for bank shots and navigate moving obstacles. |
 | [Night Ferry](examples/lantern/night_ferry.rv) | Click a beacon to chart a course around the islands. Press Space to visit the nearest reachable beacon. |
 | [Print Studio](examples/lantern/print_studio.rv) | Edit a poster with a mouse or keyboard, change inks and save an edition locally. |
 | [Horizon Press](examples/web/horizon_press.rv) | Run `build/rustv1 run examples/web/horizon_press.rv` with the full SDK, then open the printed address to design a landscape and download its PNG. |

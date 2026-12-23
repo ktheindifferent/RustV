@@ -1,0 +1,487 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Tide Pool. Bank a pearl through the stars in three underwater coves.
+use lantern as art;
+use std math;
+use std text;
+use std physics as phys;
+
+const PEARL = 100;
+const SHOTS = 4;
+const PAPER = 0xfff5d7;
+const GOLD = 0xffc566;
+const MINT = 0x70f4d1;
+const SHADOW = 0x082238;
+const PINK = 0xfe8378;
+
+struct Cove(int number, phys.World world, list<phys.Point> goals, list<bool> lit,
+    int shots, int total, f64 time, f64 angle, list<phys.Point> trail, f64 flash);
+
+fn origin() -> phys.Point { phys.Point(48f64,160f64) }
+
+fn goals(int n) -> list<phys.Point> {
+    if n == 1 {
+        return [phys.Point(152f64,108f64),phys.Point(333f64,91f64),phys.Point(425f64,137f64)];
+    }
+    if n == 2 {
+        return [phys.Point(136f64,160f64),phys.Point(186f64,89f64),phys.Point(387f64,190f64)];
+    }
+    [phys.Point(154f64,216f64),phys.Point(290f64,237f64),phys.Point(396f64,94f64)]
+}
+
+fn wall(phys.World w, int id, f64 x, f64 y, f64 width, f64 height, f64 angle, f64 spin) -> result<phys.World> {
+    let mut b = phys.block(id,phys.Point(x,y),width,height,0f64)?;
+    b.angle = angle;
+    b.spin = spin;
+    b.friction = 0f64;
+    b.layer = 1;
+    b.mask = 4;
+    if spin != 0f64 { b.motion = phys.Motion::Kinematic; }
+    phys.insert(w,b)
+}
+
+fn pool(int n) -> result<phys.World> {
+    let mut w = phys.world(phys.Point(0f64,0f64), 90)?;
+    w = wall(w,0,240f64,42f64,480f64,12f64,0f64,0f64)?;
+    w = wall(w,1,240f64,278f64,480f64,12f64,0f64,0f64)?;
+    w = wall(w,2,8f64,160f64,12f64,240f64,0f64,0f64)?;
+    w = wall(w,3,472f64,160f64,12f64,240f64,0f64,0f64)?;
+    if n == 1 {
+        w = wall(w,4,203f64,195f64,106f64,14f64,-0.34f64,0f64)?;
+        w = wall(w,5,353f64,201f64,68f64,14f64,0.52f64,0f64)?;
+    } else if n == 2 {
+        w = wall(w,4,219f64,162f64,105f64,14f64,-0.91f64,0f64)?;
+        w = wall(w,5,366f64,140f64,96f64,14f64,0.52f64,0f64)?;
+        w = wall(w,6,270f64,236f64,66f64,14f64,-0.08f64,0f64)?;
+    } else {
+        w = wall(w,4,230f64,165f64,116f64,14f64,0.6f64,0.93f64)?;
+        w = wall(w,5,364f64,159f64,94f64,14f64,-0.5f64,-1.14f64)?;
+        w = wall(w,6,108f64,102f64,78f64,14f64,0.27f64,0f64)?;
+    }
+    for i, at in goals(n) {
+        let mut b = phys.disc(10+i,at,11f64,0f64)?;
+        b.layer = 2;
+        b.mask = 4;
+        b.sensor = true;
+        w = phys.insert(w,b)?;
+    }
+    ok(w)
+}
+
+fn start(int n, int total) -> result<Cove> {
+    ok(Cove(n,pool(n)?,goals(n),[false,false,false],0,total,0f64,-0.24f64,list<phys.Point>(),0f64))
+}
+
+fn count(Cove c) -> int { list_len([for on in c.lit if on { 1 }]) }
+fn flying(Cove c) -> bool { is_some(phys.body(c.world,PEARL)) }
+fn lost(Cove c) -> bool { !flying(c) && c.shots == SHOTS && count(c) < 3 }
+fn aim(f64 angle) -> phys.Point { phys.Point(math.cos64(angle),math.sin64(angle)) }
+
+fn fire(mut Cove c) -> result<Cove> {
+    if flying(c) || c.shots >= SHOTS || count(c) == 3 { return err("cannot shoot now"); }
+    let mut orb = phys.disc(PEARL,origin(),6f64,1f64)?;
+    let d = aim(c.angle);
+    orb.velocity = phys.Point(224f64*d.x,224f64*d.y);
+    orb.layer = 4;
+    orb.mask = 3;
+    orb.friction = 0f64;
+    orb.bounce = 1f64;
+    c.world = phys.insert(c.world,orb)?;
+    c.shots += 1;
+    c.total += 1;
+    c.time = 0f64;
+    c.trail = list<phys.Point>();
+    ok(c)
+}
+
+fn recall(mut Cove c) -> result<Cove> {
+    c.world = phys.remove(c.world,PEARL)?;
+    c.trail = list<phys.Point>();
+    ok(c)
+}
+
+fn drift(mut Cove c, f64 dt) -> result<Cove> {
+    c.flash = math.max64(0f64,c.flash-dt);
+    if !flying(c) { return ok(c); }
+    let elapsed = math.min64(dt,4.5f64-c.time);
+    c.world = phys.advance(c.world,elapsed)?;
+    c.time += elapsed;
+    for event in phys.events(c.world) {
+        if event.phase == phys.Phase::Begin && event.contact.sensor {
+            let i = event.contact.a - 10;
+            if !c.lit[i] {
+                c.lit[i] = true;
+                c.flash = 0.38f64;
+            }
+        }
+    }
+    let pearl = option_ok_or(phys.body(c.world,PEARL),"missing pearl")?;
+    push(c.trail,pearl.position);
+    if list_len(c.trail) > 12 { list_remove(c.trail,0); }
+    if count(c) == 3 || c.time >= 4.5f64 - 1e-9f64 { return recall(c); }
+    ok(c)
+}
+
+// Painting. Build the rocks, distant shoals and coral once, then draw
+// the current launches, reflecting surfaces and stars over that sprite.
+fn plant(art.Frame p, f32 x, f32 y, f32 size, int color, int tip) -> result<unit> {
+    for i in 0..5 {
+        let lean = math.from_int(i) - 2.0;
+        let h = size * (1.0 - math.abs(lean) * 0.21);
+        let mid = x + lean * h * 0.27;
+        let end = x + lean * h * 0.52;
+        art.line_thick(p,x,y,mid,y-h*0.54,4.0,color)?;
+        art.line_thick(p,mid,y-h*0.54,end,y-h,3.0,color)?;
+        let arm = if i%2 == 0 { mid+5.0 } else { mid-5.0 };
+        art.line_thick(p,mid,y-h*0.48,arm,y-h*0.65,2.0,color)?;
+        art.circle(p,arm,y-h*0.65,1.5,tip)?;
+        art.circle(p,end,y-h,2.0,tip)?;
+    }
+    ok(())
+}
+
+fn cavern() -> result<art.Sprite> {
+    let p = art.frame(480,320)?;
+    art.backdrop(p,0x09233a,0x06172c)?;
+    art.gradient(p,14.0,48.0,452,224,0x207e93,0x0a2943)?;
+    for i in 0..9 {
+        let x = 35.0 + math.from_int(i) * 52.0;
+        let shift = math.from_int(i%3)*6.0;
+        art.triangle(p,art.Vec2(x,48.0),art.Vec2(x+9.0+shift,48.0),
+            art.Vec2(x-38.0,154.0+shift),0x226d85)?;
+    }
+    for i in 0..44 {
+        let w = 5 + (i*19)%22;
+        let x = math.from_int((i*37)%440) + 16.0;
+        let y = 49.0 + math.from_int((i*7)%19);
+        art.rect(p,x,y,w,1,if i%3==0 { 0x42adb3 } else { 0x318f9e })?;
+    }
+    for i in 0..6 {
+        let x = 42.0 + math.from_int(i)*80.0;
+        let r = math.from_int((i*17)%35);
+        art.circle(p,x,282.0,54.0+r,0x0f3a50)?;
+        art.circle(p,x+20.0,286.0,49.0+r,0x0e3048)?;
+    }
+    for i in 0..65 {
+        let x = 20.0 + math.from_int(i*131%434);
+        let y = 69.0 + math.from_int(i*73%164);
+        art.circle(p,x,y,if i%6==0 { 1.0 } else { 0.5 },0x427d91)?;
+    }
+    for i in 0..12 {
+        let x = 30.0 + math.from_int(i)*39.0;
+        let h = 18.0 + math.from_int((i*29)%34);
+        plant(p,x,270.0,h,0x0b4653,0x12596a)?;
+    }
+    for i in 0..21 {
+        let x = 12.0 + math.from_int(i)*23.0;
+        art.circle(p,x,277.0,12.0+math.from_int((i*7)%16),0x091f38)?;
+        art.circle(p,x+5.0,279.0,10.0+math.from_int((i*11)%12),0x10324c)?;
+    }
+    for i in 0..3 {
+        let x = [58.0,173.0,436.0][i];
+        plant(p,x,264.0,[39.0,20.0,45.0][i],0xd06072,0xff9583)?;
+        plant(p,x+13.0,271.0,21.0,0x1ca6a0,0x43c8b2)?;
+    }
+    plant(p,311.0,266.0,29.0,0xa85777,0xe9848a)?;
+    plant(p,29.0,270.0,25.0,0x22a999,0x63d4b8)?;
+    for i in 0..39 {
+        let x = 14.0 + math.from_int(i*123%450);
+        let y = 269.0 - math.from_int(i*5%9);
+        art.circle(p,x,y,math.from_int(i%4)+1.0,if i%2==0 { 0x134259 } else { 0x0a2941 })?;
+    }
+    art.rect(p,0.0,40.0,14,236,SHADOW)?;
+    art.rect(p,466.0,40.0,14,236,SHADOW)?;
+    art.rect(p,0.0,272.0,480,48,SHADOW)?;
+    art.outline(p,13.0,47.0,454,226,0x438e9c)?;
+    art.outline(p,11.0,45.0,458,230,0x12354c)?;
+    for x in [13.0,466.0] {
+        for y in [47.0,272.0] {
+            art.circle(p,x,y,3.0,0x377080)?;
+            art.circle(p,x,y,1.0,MINT)?;
+        }
+    }
+    art.star(p,art.Vec2(25.0,23.0),4,10.0,0.0,MINT)?;
+    art.star(p,art.Vec2(33.0,14.0),4,3.0,0.0,GOLD)?;
+    art.text(p,44.0,15.0,2,"TIDE POOL",PAPER)?;
+    art.text(p,392.0,288.0,1,"R  RESTART",0x9fc3ca)?;
+    art.freeze(p)
+}
+
+fn v(phys.Point point) -> art.Vec2 {
+    art.Vec2(math.narrow(point.x),math.narrow(point.y))
+}
+
+fn reef(art.Frame p, phys.Body b) -> result<unit> {
+    let poly = [for corner in phys.corners(b)? { v(corner) }];
+    let live = b.motion == phys.Motion::Kinematic;
+    let top = if live { 0xffb987 } else { 0x93f6d8 };
+    let shade = if live { 0xe47473 } else { 0x238381 };
+    art.fill_polygon(p,[for pt in poly { art.Vec2(pt.x,pt.y+3.0) }],SHADOW)?;
+    art.fill_polygon(p,poly,shade)?;
+    for i in 0..4 {
+        let a = poly[i];
+        let c = poly[(i+1)%4];
+        art.line_thick(p,a.x,a.y,c.x,c.y,2.0,if i==0 { top } else { 0x0b4250 })?;
+    }
+    for sign in [-1f64,1f64] {
+        let dot = v(phys.to_world(b,phys.Point(sign*(b.half.x-7f64),0f64)));
+        art.circle(p,dot.x,dot.y,3.0,SHADOW)?;
+        art.circle(p,dot.x,dot.y,1.0,top)?;
+        for i in 0..3 {
+            let x = sign*(10f64+math.real(i)*4f64);
+            let a = v(phys.to_world(b,phys.Point(x,-2f64)));
+            let c = v(phys.to_world(b,phys.Point(x+3f64,2f64)));
+            art.line(p,a.x,a.y,c.x,c.y,top)?;
+        }
+    }
+    if live {
+        let center = v(b.position);
+        art.circle(p,center.x,center.y,8.0,SHADOW)?;
+        art.circle(p,center.x,center.y,5.0,top)?;
+        art.circle(p,center.x,center.y,2.0,shade)?;
+    }
+    ok(())
+}
+
+fn light(art.Frame p, art.Vec2 pos, bool on, f32 phase, f32 flash) -> result<unit> {
+    let x = pos.x;
+    let y = pos.y;
+    let r = 13.5 + math.sin(phase);
+    if on {
+        for i in 0..6 {
+            let a = 1.0472*math.from_int(i) + phase*0.3;
+            let radius = 10.0 + 24.0*flash;
+            art.circle(p,x+radius*math.cos(a),y+radius*math.sin(a),1.0+flash,MINT)?;
+        }
+        art.circle(p,x,y,9.0,0x135864)?;
+        art.star(p,pos,5,6.5,0.0,MINT)?;
+    } else {
+        art.circle(p,x,y+2.0,r+1.0,0x0d334c)?;
+        art.circle(p,x,y,r,0xf1ab55)?;
+        art.circle(p,x,y,r-1.0,0x6b4952)?;
+        art.circle(p,x,y-1.0,r-2.5,0x163955)?;
+        art.star(p,pos,5,9.5,math.sin(phase)*0.13,GOLD)?;
+        art.star(p,art.Vec2(x,y-1.0),5,5.0,math.sin(phase)*0.13,PAPER)?;
+        art.circle(p,x-7.0,y-9.0,1.5,PAPER)?;
+        art.star(p,art.Vec2(x+9.0,y-12.0),4,2.0+math.cos(phase),0.0,PAPER)?;
+    }
+    ok(())
+}
+
+fn pearl(art.Frame p, f32 x, f32 y) -> result<unit> {
+    art.circle(p,x,y+1.0,7.0,0x11374b)?;
+    art.circle(p,x,y,6.0,0x94dccd)?;
+    art.circle(p,x,y-1.0,5.0,PAPER)?;
+    art.circle(p,x-2.0,y-3.0,2.0,0xffffff)?;
+    ok(())
+}
+
+fn sight(art.Frame p, Cove c) -> result<unit> {
+    let d = aim(c.angle);
+    let start = origin();
+    let end = phys.Point(start.x + 520f64*d.x,start.y + 520f64*d.y);
+    let hit = option_ok_or(phys.cast(c.world,start,end,6f64,1,none())?,"open wall")?;
+    let dx = math.narrow(d.x);
+    let dy = math.narrow(d.y);
+    let limit = 520.0 * math.narrow(hit.fraction);
+    for i in 0..50 {
+        let t = 28.0 + 10.0*math.from_int(i);
+        if t >= limit-4.0 { break; }
+        art.circle(p,48.0+dx*t,160.0+dy*t,if i%2==0 { 1.5 } else { 1.0 },0xacf4d6)?;
+    }
+    let center = v(hit.center);
+    art.star(p,center,4,4.0,0.0,PAPER)?;
+    // Reflect the guide off a stationary face. A rotating wall can
+    // change orientation before impact, so stop the guide there.
+    let target = option_ok_or(phys.body(c.world,hit.id),"missing wall")?;
+    if target.motion == phys.Motion::Static {
+        let n = v(hit.normal);
+        let t = 2.0*(n.x*dx+n.y*dy);
+        let bend = art.Vec2(dx-t*n.x,dy-t*n.y);
+        for i in 1..6 {
+            let length = 8.0*math.from_int(i);
+            let x = center.x + bend.x * length;
+            let y = center.y + bend.y * length;
+            if x>16.0 && x<463.0 && y>48.0 && y<271.0 { art.circle(p,x,y,1.0,MINT)?; }
+        }
+    }
+    ok(())
+}
+
+fn bubbles(art.Frame p, f32 time) -> result<unit> {
+    for school in 0..2 {
+        let dir = if school == 0 { 1.0 } else { -1.0 };
+        let cx = if school == 0 { 78.0 } else { 380.0 };
+        let cy = if school == 0 { 211.0 } else { 105.0 };
+        let ink = if school == 0 { 0x256073 } else { 0x185268 };
+        for i in 0..3 {
+            let phase = math.from_int(i) + time;
+            let x = cx + 12.0*math.sin(time*0.7) - 16.0*math.from_int(i)*dir;
+            let y = cy + 3.0*math.sin(phase*2.0) + [0.0,9.0,-4.0][i];
+            let tail = x-dir*(8.0+math.sin(phase*5.0));
+            art.triangle(p,art.Vec2(tail,y-3.0),art.Vec2(tail,y+3.0),art.Vec2(x,y),ink)?;
+            art.rounded_rect(p,x-4.0,y-2.0,10,5,2,ink)?;
+            art.rect(p,x+dir*3.0,y-1.0,1,1,0x80b6af)?;
+        }
+    }
+    for i in 0..14 {
+        let off = math.from_int(i*73%220);
+        let rise = off+time*(4.0+math.from_int(i%5));
+        let y = 265.0 - (rise - 208.0*math.floor(rise/208.0));
+        let x = 32.0 + math.from_int((i*59)%404) + math.sin(time*1.2+off)*4.0;
+        let r = math.from_int(i%3) + 1.0;
+        art.circle(p,x,y,r,0x448d9d)?;
+        if i%3 != 0 { art.circle(p,x,y,r-1.0,0x1c536a)?; }
+        art.circle(p,x-0.7,y-1.0,0.5,0x93d6cf)?;
+    }
+    ok(())
+}
+
+fn draw(art.Frame p, art.Sprite backdrop, Cove c, f32 elapsed) -> result<unit> {
+    art.stamp(p,backdrop,0.0,0.0,1)?;
+    bubbles(p,elapsed)?;
+    for b in phys.bodies(c.world) {
+        if b.id >= 4 && b.id <= 6 { reef(p,b)?; }
+    }
+    let done = count(c) == 3;
+    let out = lost(c);
+    let active = flying(c);
+    if !active && !done && !out { sight(p,c)?; }
+    for i, at in c.goals {
+        light(p,v(at),c.lit[i],elapsed*3.2+math.from_int(i),math.narrow(c.flash))?;
+    }
+    let angle = math.narrow(c.angle);
+    let x = 48.0 + 19.0*math.cos(angle);
+    let y = 160.0 + 19.0*math.sin(angle);
+    art.circle(p,48.0,162.0,17.0,SHADOW)?;
+    art.line_thick(p,48.0,160.0,x,y,17.0,SHADOW)?;
+    art.line_thick(p,48.0,160.0,x,y,13.0,0xe2676c)?;
+    art.line_thick(p,48.0,158.0,x,y-2.0,6.0,0xffab88)?;
+    art.circle(p,48.0,160.0,14.0,PINK)?;
+    art.circle(p,48.0,160.0,11.0,SHADOW)?;
+    if !active { pearl(p,48.0,160.0)?; }
+    for i, point in c.trail {
+        let pos = v(point);
+        let r = math.from_int(i+1)*0.35;
+        art.circle(p,pos.x,pos.y,r,if i<6 { 0x3e97a7 } else { MINT })?;
+    }
+    if let some(ball) = phys.body(c.world,PEARL) {
+        let center = v(ball.position);
+        pearl(p,center.x,center.y)?;
+        let width = option_ok_or(math.floor_int((4.5f64-c.time)*100f64),"invalid clock")?;
+        if width>0 { art.rect(p,15.0,274.0,width,2,MINT)?; }
+    }
+    art.text(p,181.0,19.0,1,f"COVE 0{c.number} / 03",0x9fc3ca)?;
+    for i in 0..3 {
+        let color = if c.lit[i] { GOLD } else { 0x326278 };
+        art.star(p,art.Vec2(299.0+18.0*math.from_int(i),22.0),5,7.0,0.0,color)?;
+    }
+    art.text(p,367.0,19.0,1,"SHOTS",0x9fc3ca)?;
+    for i in 0..SHOTS {
+        let remaining = i < SHOTS-c.shots;
+        art.circle(p,414.0+13.0*math.from_int(i),22.0,4.0,if remaining { PAPER } else { 0x27485e })?;
+    }
+    if done || out {
+        let last = c.number == 3;
+        let title = if out { "OUT OF PEARLS" } else if last { "ALL NINE STARS" } else { "COVE CLEARED" };
+        let line = if out { "TAP TO RETRY" } else if last { f"{c.total} SHOTS   TAP TO REPLAY" } else { "TAP FOR THE NEXT COVE" };
+        let accent = if out { PINK } else { MINT };
+        art.blend_rect(p,14.0,48.0,452,224,0x051933,145)?;
+        art.rounded_rect(p,115.0,109.0,250,104,13,SHADOW)?;
+        art.rounded_outline(p,118.0,112.0,244,98,11,0x318097)?;
+        for i in 0..3 {
+            art.star(p,art.Vec2(212.0+28.0*math.from_int(i),134.0),5,10.0,0.0,
+                if i<count(c) { GOLD } else { 0x326278 })?;
+        }
+        art.text(p,240.0-math.from_int(text.byte_len(title))*6.0,153.0,2,title,PAPER)?;
+        art.text(p,240.0-math.from_int(text.byte_len(line))*3.0,183.0,1,line,accent)?;
+    }
+    let hint = if done || out { "CLICK OR SPACE TO CONTINUE" }
+        else if active { "CLICK OR SPACE TO RECALL THE PEARL" }
+        else { "AIM WITH POINTER OR ARROWS    CLICK OR SPACE TO FIRE" };
+    art.text(p,15.0,288.0,1,hint,PAPER)?;
+    let guide = if c.number==1 { "LIGHT THREE STARS   BANK OFF THE RIM" }
+        else if c.number==2 { "BOUNCE OFF THE GREEN REEFS" } else { "RED REEFS ROTATE DURING A SHOT" };
+    art.text(p,15.0,304.0,1,guide,MINT)?;
+    ok(())
+}
+
+fn play(art.Input e, mut Cove c) -> result<Cove> {
+    let press = e.clicked || art.pressed(e,"Space") || art.pressed(e,"Enter");
+    if art.pressed(e,"R") { return start(1,0); }
+    if count(c) == 3 {
+        if !press { return ok(c); }
+        if c.number == 3 { return start(1,0); }
+        return start(c.number+1,c.total);
+    }
+    if lost(c) {
+        if press { return start(c.number,c.total); }
+        return ok(c);
+    }
+    let dt = math.widen(math.min(e.dt,0.1));
+    if !flying(c) {
+        let x = if e.clicked { e.click_x } else { e.mouse_x };
+        let y = if e.clicked { e.click_y } else { e.mouse_y };
+        if (e.clicked || e.mouse_dx != 0.0 || e.mouse_dy != 0.0) && x > 48.0 {
+            c.angle = math.atan2_64(math.widen(y)-160f64,math.widen(x)-48f64);
+        }
+        if art.down(e,"Up") || art.down(e,"Left") { c.angle -= dt*1.2f64; }
+        if art.down(e,"Down") || art.down(e,"Right") { c.angle += dt*1.2f64; }
+        c.angle = math.clamp64(c.angle,-1.38f64,1.38f64);
+        if press {
+            c = fire(c)?;
+            if e.audio { art.tone(e,261.63,0.14,0.22)?; }
+        }
+    } else if press {
+        return recall(c);
+    }
+    let was = count(c);
+    c = drift(c,dt)?;
+    if e.audio && count(c)>was {
+        art.tone(e,[523.25,659.26,783.99][count(c)-1],0.32,0.22)?;
+        if count(c)==3 { art.tone(e,1046.50,0.62,0.15)?; }
+    }
+    ok(c)
+}
+
+fn test_tide_pool() -> result<unit> {
+    let mut shots = 0;
+    for level in 1..4 {
+        let mut c = start(level,shots)?;
+        let limit = [40,48,55][level-1];
+        c.angle = math.atan2_64(-1f64,2f64);
+        c = fire(c)?;
+        for _ in 0..limit { c = drift(c,math.widen(0.05))?; }
+        if level > 1 {
+            c = recall(c)?;
+            c.angle = if level==2 { 0f64 } else { math.atan2_64(1f64,2f64) };
+            c = fire(c)?;
+            for _ in 0..26 { c = drift(c,math.widen(0.05))?; }
+        }
+        if count(c)!=3 || flying(c) { return err(f"cove {level}"); }
+        shots = c.total;
+    }
+    if shots != 5 { return err("unexpected shot count"); }
+    let mut miss = start(1,0)?;
+    for i in 1..SHOTS+1 {
+        miss.angle = 0f64;
+        miss = fire(miss)?;
+        if i < SHOTS { miss = recall(miss)?; }
+    }
+    for _ in 0..90 { miss = drift(miss,0.05f64)?; }
+    if !lost(miss) || is_ok(fire(miss)) { return err("last pearl did not expire"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let scene = cavern()?;
+    let mut window = art.window("Tide Pool",480,320);
+    window.scale = 2;
+    window.fps = 60;
+    window.audio = list_get(args(),0) != some(path("--silent"));
+    art.run(window,start(1,0)?,|p,e,c| {
+        if art.pressed(e,"Escape") { return ok(none()); }
+        let next = play(e,c)?;
+        draw(p,scene,next,e.elapsed)?;
+        ok(some(next))
+    })
+}

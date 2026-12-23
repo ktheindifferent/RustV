@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Two-dimensional rigid bodies. The same state advances in a headless
+// test, a Lantern frame or a browser. All geometry is center-based.
+use std math;
+
+copy struct Point(f64 x, f64 y);
+copy enum Shape { Disc, Box }
+copy enum Motion { Static, Kinematic, Dynamic }
+copy struct Body(int id, Shape shape, Point position, Point half, f64 angle,
+    Point velocity, f64 spin, Motion motion, f64 mass, bool lock_rotation,
+    f64 friction, f64 bounce, f64 drag, f64 gravity_scale, int layer, int mask, bool sensor);
+copy struct Joint(int id, int a, int b, Point anchor_a, Point anchor_b,
+    f64 length, f64 frequency, f64 damping);
+copy struct Contact(int a, int b, Point normal, Point point, f64 depth, f64 impulse, bool sensor);
+copy enum Phase { Begin, End }
+copy struct Event(int tick, Phase phase, Contact contact);
+copy struct Hit(int id, f64 fraction, Point center, Point normal, Point point);
+eq struct World(private Point gravity, private int hz, private f64 fraction, private int tick,
+    private list<Body> items, private map<int, int> index, private list<Joint> links,
+    private list<Contact> contacts, private list<Event> changes);
+
+fn _zero() -> Point { Point(0f64, 0f64) }
+fn _add(Point a, Point b) -> Point { Point(a.x + b.x, a.y + b.y) }
+fn _sub(Point a, Point b) -> Point { Point(a.x - b.x, a.y - b.y) }
+fn _mul(Point v, f64 s) -> Point { Point(v.x * s, v.y * s) }
+fn _dot(Point a, Point b) -> f64 { a.x * b.x + a.y * b.y }
+fn _sq(Point v) -> f64 { _dot(v, v) }
+fn _cross(Point a, Point b) -> f64 { a.x * b.y - a.y * b.x }
+fn _perp(Point v) -> Point { Point(-v.y, v.x) }
+fn _sign(f64 n) -> f64 { if n < 0f64 { -1f64 } else { 1f64 } }
+fn _axis(f64 angle) -> Point { Point(math.cos64(angle), math.sin64(angle)) }
+fn _basis(Point axis, Point local) -> Point { _add(_mul(axis, local.x), _mul(_perp(axis), local.y)) }
+fn _project(Point axis, Point v) -> Point { Point(_dot(axis, v), _cross(axis, v)) }
+fn _shift(Point v, Point direction, f64 d) -> Point { _add(v, _mul(direction, d)) }
+
+fn to_world(Body item, Point local) -> Point {
+    _add(item.position, _basis(_axis(item.angle), local))
+}
+
+fn to_local(Body item, Point point) -> Point {
+    _project(_axis(item.angle), _sub(point, item.position))
+}
+
+fn velocity_at(Body item, Point point) -> Point {
+    _shift(item.velocity, _perp(_sub(point, item.position)), item.spin)
+}
+
+fn _in(f64 value, f64 lo, f64 hi) -> bool {
+    math.finite64(value) && value >= lo && value <= hi
+}
+
+fn _bounded(Point v) -> bool {
+    _in(v.x, -1e7f64, 1e7f64) && _in(v.y, -1e7f64, 1e7f64)
+}
+
+fn _valid(Body item) -> result<unit> {
+    let dynamic = item.motion == Motion::Dynamic;
+    if !_bounded(item.position) || !_bounded(item.velocity) || !_in(item.angle, -1e7f64, 1e7f64) ||
+        !_in(item.spin, -10000f64, 10000f64) || !_in(item.half.x, 0.001f64, 1e5f64) ||
+        !_in(item.half.y, 0.001f64, 1e5f64) || item.shape == Shape::Disc && item.half.x != item.half.y {
+        return err(f"invalid geometry or motion on body {item.id}");
+    }
+    if dynamic && !_in(item.mass, 1e-6f64, 1e6f64) || !dynamic && item.mass != 0f64 ||
+        item.motion == Motion::Static && (item.velocity != _zero() || item.spin != 0f64) ||
+        item.lock_rotation && item.spin != 0f64 {
+        return err(f"inconsistent mass or velocity on body {item.id}");
+    }
+    if !_in(item.friction, 0f64, 4f64) || !_in(item.bounce, 0f64, 1f64) ||
+        !_in(item.drag, 0f64, 1e4f64) || !_in(item.gravity_scale, -1000f64, 1000f64) {
+        return err(f"invalid material on body {item.id}");
+    }
+    ok(())
+}
+
+fn _new(int id, Shape shape, Point position, Point half, f64 mass) -> result<Body> {
+    let kind = if mass == 0f64 { Motion::Static } else { Motion::Dynamic };
+    let item = Body(id, shape, position, half, 0f64, _zero(), 0f64, kind, mass, false,
+        0.5f64, 0f64, 0f64, 1f64, 1, ~0, false);
+    _valid(item)?;
+    ok(item)
+}
+
+fn disc(int id, Point center, f64 radius, f64 mass) -> result<Body> {
+    _new(id, Shape::Disc, center, Point(radius, radius), mass)
+}
+
+fn block(int id, Point center, f64 width, f64 height, f64 mass) -> result<Body> {
+    _new(id, Shape::Box, center, Point(width * 0.5f64, height * 0.5f64), mass)
+}
+
+fn world(Point gravity, int hz) -> result<World> {
+    if !_bounded(gravity) || hz < 10 || hz > 240 { return err("invalid gravity or simulation rate"); }
+    ok(World(gravity, hz, 0f64, 0, list<Body>(), map<int, int>(), list<Joint>(),
+        list<Contact>(), list<Event>()))
+}
+
+fn bodies(World w) -> list<Body> { w.items }
+fn body(World w, int id) -> option<Body> { some(w.items[map_get(w.index, id)?]) }
+fn joints(World w) -> list<Joint> { w.links }
+fn contacts(World w) -> list<Contact> { w.contacts }
+fn events(World w) -> list<Event> { w.changes }
+fn ticks(World w) -> int { w.tick }
+fn alpha(World w) -> f64 { w.fraction }
+
+fn _index(mut World w) -> World {
+    w.index = map<int, int>();
+    for i, item in w.items { put(w.index, item.id, i); }
+    w
+}
+
+fn insert(mut World w, Body item) -> result<World> {
+    if list_len(w.items) >= 4096 { return err("too many bodies"); }
+    if is_some(map_get(w.index, item.id)) { return err(f"duplicate body {item.id}"); }
+    _valid(item)?;
+    // Keep stable pair and solver order even when a level is assembled
+    // from multiple batches of objects in a different order.
+    let n = list_len(w.items);
+    if n == 0 || item.id > w.items[n - 1].id {
+        push(w.items, item);
+        put(w.index, item.id, n);
+    } else {
+        push(w.items, item);
+        w.items = sorted_by(w.items, |v| v.id);
+        w = _index(w);
+    }
+    ok(w)
+}
+
+fn update(mut World w, Body item) -> result<World> {
+    let i = option_ok_or(map_get(w.index, item.id), "unknown body")?;
+    _valid(item)?;
+    w.items[i] = item;
+    ok(w)
+}
+
+fn remove(mut World w, int id) -> result<World> {
+    let i = option_ok_or(map_get(w.index, id), "unknown body")?;
+    list_remove(w.items, i);
+    w.links = [for j in w.links if j.a != id && j.b != id { j }];
+    let mut active = list<Contact>();
+    for c in w.contacts {
+        if c.a == id || c.b == id {
+            push(w.changes, Event(w.tick, Phase::End, c));
+        } else { push(active, c); }
+    }
+    w.contacts = active;
+    ok(_index(w))
+}
+
+fn connect(mut World w, Joint link) -> result<World> {
+    if list_len(w.links) >= 4096 || link.a == link.b ||
+        !is_some(map_get(w.index, link.a)) || !is_some(map_get(w.index, link.b)) ||
+        !_bounded(link.anchor_a) || !_bounded(link.anchor_b) ||
+        !_in(link.length, 0f64, 1e7f64) || !_in(link.frequency, 0f64, math.real(w.hz) * 0.5f64) ||
+        link.frequency > 0f64 && link.frequency < 1e-4f64 || !_in(link.damping, 0f64, 10f64) {
+        return err("invalid distance joint");
+    }
+    for prior in w.links { if prior.id == link.id { return err("duplicate joint id"); } }
+    push(w.links, link);
+    w.links = sorted_by(w.links, |j| j.id);
+    ok(w)
+}
+
+fn disconnect(mut World w, int id) -> result<World> {
+    for i, link in w.links {
+        if link.id == id {
+            list_remove(w.links, i);
+            return ok(w);
+        }
+    }
+    err("unknown joint")
+}
+
+fn _inv(Body item) -> f64 {
+    if item.motion == Motion::Dynamic { 1f64 / item.mass } else { 0f64 }
+}
+
+fn _inertia(Body item) -> f64 {
+    if item.lock_rotation || item.motion != Motion::Dynamic { return 0f64; }
+    if item.shape == Shape::Disc { return 2f64 / (item.mass * item.half.x * item.half.x); }
+    3f64 / (item.mass * _sq(item.half))
+}
+
+fn _impulse(mut Body item, Point change, Point arm) -> Body {
+    item.velocity = _shift(item.velocity, change, _inv(item));
+    item.spin += _inertia(item) * _cross(arm, change);
+    item
+}
+
+fn impulse(World w, int id, Point change, Point at) -> result<World> {
+    let item = option_ok_or(body(w, id), "unknown body")?;
+    if item.motion != Motion::Dynamic || !_bounded(change) || !_bounded(at) {
+        return err("an impulse needs a movable body and finite vectors");
+    }
+    update(w, _impulse(item, change, _sub(at, item.position)))
+}
+
+fn corners(Body item) -> result<list<Point>> {
+    _valid(item)?;
+    if item.shape != Shape::Box { return err("a disc has no corners"); }
+    let b = _box(item);
+    let dx = _mul(b.x, b.half.x);
+    let dy = _mul(b.y, b.half.y);
+    let top = _sub(b.center, dy);
+    let bottom = _add(b.center, dy);
+    ok([_sub(top, dx), _add(top, dx), _add(bottom, dx), _sub(bottom, dx)])
+}
+
+fn contact(Body a, Body b) -> result<option<Contact>> {
+    _valid(a)?;
+    _valid(b)?;
+    let some(p) = _patch(a, b) else { return ok(none()); };
+    ok(some(_report(a, b, p)))
+}
+
+fn cast(World w, Point start, Point end, f64 radius, int layers, option<int> skip) -> result<option<Hit>> {
+    if !_bounded(start) || !_bounded(end) || !_in(radius, 0f64, 1e5f64) { return err("invalid cast"); }
+    let mut nearest = none::<Hit>();
+    let mut best = 2f64;
+    let delta = _sub(end, start);
+    for item in w.items {
+        if (layers & item.layer) == 0 || skip == some(item.id) { continue; }
+        if let some(hit) = _cast(item, start, delta, radius) {
+            if hit.fraction < best {
+                best = hit.fraction;
+                nearest = some(hit);
+            }
+        }
+    }
+    ok(nearest)
+}
+
+fn query(World w, Point center, f64 radius, int layers) -> result<list<int>> {
+    if !_bounded(center) || !_in(radius, 0f64, 1e5f64) { return err("invalid overlap query"); }
+    let mut ids = list<int>();
+    for item in w.items {
+        if (layers & item.layer) != 0 && is_some(_cast(item, center, _zero(), radius)) {
+            push(ids, item.id);
+        }
+    }
+    ok(ids)
+}
+
+fn advance(mut World w, f64 seconds) -> result<World> {
+    if !_in(seconds,0f64,0.25f64) { return err("advance needs zero to 0.25 seconds"); }
+    w.changes = list<Event>();
+    w.fraction += seconds * math.real(w.hz);
+    while w.fraction >= 1f64 - 1e-12f64 {
+        w.fraction = math.max64(0f64,w.fraction-1f64);
+        w = _tick(w)?;
+    }
+    ok(w)
+}

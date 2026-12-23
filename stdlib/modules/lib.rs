@@ -53,6 +53,7 @@ pub mod uuid;
 pub mod math;
 pub mod matrix;
 pub mod fat;
+pub mod physics;
 pub mod initrd;
 pub mod disk;
 pub mod buffer;

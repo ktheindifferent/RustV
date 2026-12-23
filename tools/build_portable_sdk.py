@@ -58,7 +58,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
-    for name in ("algorithms", "arduino", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "object_id", "option", "parallel", "pcm", "pe", "random", "random_native", "ranges",
+    for name in ("algorithms", "arduino", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "object_id", "option", "parallel", "pcm", "pe", "physics", "random", "random_native", "ranges",
                  "regex", "resample", "result", "seq", "source", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "toml", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
@@ -73,6 +73,9 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/random_host.rv")
         if name == "initrd":
             sources.append(ROOT / "core/cpio.rv")
+        if name == "physics":
+            sources.append(ROOT / "core/physics_contacts.rv")
+            sources.append(ROOT / "core/physics_solver.rv")
         if name == "arduino":
             sources.append(ROOT / "core/arduino_avr.rv")
         if name == "source":

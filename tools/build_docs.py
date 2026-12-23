@@ -463,6 +463,8 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "music": [(ROOT / "core/music.rv").read_text(), (ROOT / "core/notes.rv").read_text()],
                  "option": [(ROOT / "core/option.rv").read_text()],
                  "pcm": [(ROOT / "core/pcm.rv").read_text()],
+                 "physics": [(ROOT / "core" / name).read_text() for name in
+                             ("physics.rv", "physics_contacts.rv", "physics_solver.rv")],
                  "resample": [(ROOT / "core/resample.rv").read_text()],
                  "result": [(ROOT / "core/result.rv").read_text()],
                  "seq": [(ROOT / "core/seq.rv").read_text()],

@@ -39,6 +39,28 @@ In a game, preview runs the actual update callback without opening a window. It 
 
 [Play Firefly Cove](index.html#play/cove) to see how the pieces fit together. Steer with a finger, mouse, stick, D-pad, WASD or arrow keys. Gather the five sparks, then return to the striped tower. Tap, press Enter or use the south button to play again. [Read the game](../examples/lantern/firefly_cove.rv) or download it in the playground.
 
+## Bank a pearl through the reefs
+
+In [Tide Pool](../examples/lantern/tide_pool.rv), light all three stars with up to four pearls in each of three coves. Point toward a star or aim with the arrow keys. Click or press Space to fire. Press again to recall a pearl early. Press R to start over or Escape to quit.
+
+![A pearl bouncing between two rotating reef walls in the third cove](assets/tide-pool.png)
+
+Use a [development SDK](#build-the-development-sdk) or substitute the installed Lantern compiler for `build/lantern-local/rustv1`.
+
+```sh
+build/lantern-local/rustv1 run examples/lantern/tide_pool.rv
+build/lantern-local/rustv1 test examples/lantern/tide_pool.rv
+build/lantern-local/rustv1 preview --replay examples/lantern/tide_pool.json --frame 179 examples/lantern/tide_pool.rv -o build/pearl.png
+```
+
+Append `-- --silent` to the run command to disable audio. To watch the recorded route offline, build an HTML file and choose **Replays → Watch example**.
+
+```sh
+build/lantern-local/rustv1 web --replay examples/lantern/tide_pool.json examples/lantern/tide_pool.rv -o build/tide.html
+```
+
+The [physics world](api/physics.md) runs at 90 ticks per second. `physics.cast` sweeps a disc of the pearl’s radius to preview the first reflection. The preview stops at moving walls, which may have turned by impact time. Stars use a separate layer of sensors. Reading all begin events catches crossings between rendered frames. The [240-frame replay](../examples/lantern/tide_pool.json) completes all nine stars in five shots.
+
 ## Move between scenes
 
 Keep `lantern.scene("title")` in your game state. On a button press,

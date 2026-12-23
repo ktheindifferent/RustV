@@ -27,6 +27,7 @@ COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
 COMPILER_SOURCES += core/iter.rv stdlib/modules/iter_types.rs
 COMPILER_SOURCES += core/matrix.rv stdlib/modules/matrix_types.rs
 COMPILER_SOURCES += core/initrd.rv core/cpio.rv stdlib/modules/initrd_types.rs
+COMPILER_SOURCES += core/physics.rv core/physics_contacts.rv core/physics_solver.rv stdlib/modules/physics_types.rs
 COMPILER_SOURCES += core/fat.rv stdlib/modules/fat_types.rs
 COMPILER_SOURCES += core/disk.rv stdlib/modules/disk_types.rs
 COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
@@ -89,7 +90,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt music navigation neural numeric object_id option parallel pcm pe random random_native ranges regex resample result seq source stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt music navigation neural numeric object_id option parallel pcm pe physics random random_native ranges regex resample result seq source stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -219,6 +220,7 @@ build/math.rs: core/math_text.rv
 build/music.rs: core/notes.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv
 build/arduino.rs: core/arduino_avr.rv
+build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
 build/random.rs: core/random_host.rv
 
@@ -523,6 +525,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/matrix.rs build/matrix-stage2.rs
 	build/rustv2 emit-module core/fat.rv -o build/fat-stage2.rs
 	cmp build/fat.rs build/fat-stage2.rs
+	build/rustv2 emit-module core/physics.rv core/physics_contacts.rv core/physics_solver.rv -o build/physics-stage2.rs
+	cmp build/physics.rs build/physics-stage2.rs
 	build/rustv2 emit-module core/initrd.rv core/cpio.rv -o build/initrd-stage2.rs
 	cmp build/initrd.rs build/initrd-stage2.rs
 	build/rustv2 emit-module core/disk.rv -o build/disk-stage2.rs

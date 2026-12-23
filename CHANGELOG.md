@@ -27,6 +27,7 @@
 
 - [Form models](docs/api/forms.md) share field definitions and validation between editable drafts and complete submissions. [Layout](docs/api/layout.md) divides panels into weighted tracks, wraps items and finds the visible rows in a scrolling list. [UI panels](docs/api/ui.md) handle keyboard focus, text selection, pointer capture and submit or reset actions. [Print Studio](examples/lantern/print_studio.rv) demonstrates the [Lantern controls](docs/api/lantern.md#edit-a-form-in-a-window) with live previews and local saves.
 
+- [Simulate 2D rigid bodies](docs/api/physics.md) with rotating boxes, discs, joints, contact events, sensors and swept disc queries. [Tide Pool](docs/lantern.md#bank-a-pearl-through-the-reefs) includes three playable Lantern levels and a replay.
 - [Navigation](docs/api/navigation.md) adds weighted A*, shared routes to several exits, movement budgets, wall visibility and clearance for large actors. [Night Ferry](examples/lantern/night_ferry.rv) caches routes until the ferry sails or the pointer changes tile. Play it with Lantern or replay the [recorded voyage](examples/lantern/night_ferry.json).
 
 - [Tensors](docs/api/tensor.md) support broadcasting, batched products, image filters and causal attention. [Dense networks](docs/api/neural.md) can learn from batches, report gradients, save a predictor or resume Adam from a checkpoint. The [shape classifier](examples/shape_classifier.rv) trains and evaluates a small model without a download.

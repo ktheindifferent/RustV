@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Contact normals point from A to B. For a shared face, retain both
+// ends of the clipped edge for the solver and report its midpoint.
+use std math;
+
+copy struct _Patch(Point normal, Point first, Point last, f64 depth);
+copy struct _Box(Point center, Point x, Point y, Point half);
+copy struct _Edge(Point center, Point along, f64 radius);
+
+fn _single(Point n, Point p, f64 depth) -> _Patch {
+    _Patch(n, p, p, math.max64(depth, 0f64))
+}
+
+fn _box(Body item) -> _Box {
+    let x = _axis(item.angle);
+    _Box(item.position, x, _perp(x), item.half)
+}
+
+fn _discs(Body a, Body b) -> option<_Patch> {
+    let v = _sub(b.position, a.position);
+    let radii = a.half.x + b.half.x;
+    if _sq(v) > radii * radii { return none(); }
+    let d = math.sqrt64(_sq(v));
+    let n = if d > 0f64 { _mul(v, 1f64 / d) } else { Point(1f64, 0f64) };
+    let depth = radii - d;
+    some(_single(n, _shift(a.position, n, a.half.x - 0.5f64 * depth), depth))
+}
+
+fn _clamped(Point v, Point half) -> Point {
+    Point(math.clamp64(v.x, -half.x, half.x), math.clamp64(v.y, -half.y, half.y))
+}
+
+// From the box to the disc, including the case where the disc center is inside.
+fn _round(_Box box_item, Point center, f64 radius) -> option<_Patch> {
+    let local = _project(box_item.x, _sub(center, box_item.center));
+    let delta = _sub(local, _clamped(local, box_item.half));
+    let d2 = _sq(delta);
+    if d2 > radius * radius { return none(); }
+    let (n,depth) = if d2 > 0f64 {
+        let distance = math.sqrt64(d2);
+        (_basis(box_item.x, _mul(delta, 1f64 / distance)), radius - distance)
+    } else {
+        let dx = box_item.half.x - math.abs64(local.x);
+        let dy = box_item.half.y - math.abs64(local.y);
+        if dx <= dy {
+            (_mul(box_item.x, _sign(local.x)), radius + dx)
+        } else {
+            (_mul(box_item.y, _sign(local.y)), radius + dy)
+        }
+    };
+    some(_single(n, _shift(center, n, 0.5f64 * depth - radius), depth))
+}
+
+fn _support(_Box b, Point n) -> f64 {
+    b.half.x * math.abs64(_dot(n, b.x)) + b.half.y * math.abs64(_dot(n, b.y))
+}
+
+fn _edge(_Box b, Point n) -> _Edge {
+    let x = _dot(n, b.x);
+    let y = _dot(n, b.y);
+    if math.abs64(x) >= math.abs64(y) {
+        return _Edge(_shift(b.center, b.x, _sign(x) * b.half.x), b.y, b.half.y);
+    }
+    _Edge(_shift(b.center, b.y, _sign(y) * b.half.y), b.x, b.half.x)
+}
+
+fn _clip(_Edge face, _Edge incident, Point n, Point normal, f64 depth) -> option<_Patch> {
+    let offset = _sub(incident.center, face.center);
+    let base = _dot(offset, face.along);
+    let slope = _dot(incident.along, face.along);
+    let mut lo = -incident.radius;
+    let mut hi = incident.radius;
+    if math.abs64(slope) > 1e-14f64 {
+        let left = (-face.radius - base) / slope;
+        let right = (face.radius - base) / slope;
+        lo = math.max64(lo, math.min64(left, right));
+        hi = math.min64(hi, math.max64(left, right));
+    } else if math.abs64(base) > face.radius + 1e-9f64 { return none(); }
+    if hi < lo - 1e-9f64 { return none(); }
+    let p = _shift(incident.center, incident.along, lo);
+    let q = _shift(incident.center, incident.along, hi);
+    let a = _dot(_sub(p, face.center), n);
+    let b = _dot(_sub(q, face.center), n);
+    let first = _shift(p, n, -0.5f64 * a);
+    let last = _shift(q, n, -0.5f64 * b);
+    if a > 1e-9f64 { return some(_single(normal, last, depth)); }
+    if b > 1e-9f64 { return some(_single(normal, first, depth)); }
+    some(_Patch(normal, first, last, depth))
+}
+
+fn _boxes(_Box a, _Box b) -> option<_Patch> {
+    let d = _sub(b.center, a.center);
+    let mut depth = 1e30f64;
+    let mut normal = _zero();
+    let mut flip = false;
+    for i, axis in [a.x, a.y, b.x, b.y] {
+        let distance = _dot(d, axis);
+        let overlap = _support(a, axis) + _support(b, axis) - math.abs64(distance);
+        if overlap < -1e-9f64 { return none(); }
+        if overlap < depth {
+            depth = math.max64(overlap, 0f64);
+            normal = _mul(axis, _sign(distance));
+            flip = i >= 2;
+        }
+    }
+    let reverse = _mul(normal, -1f64);
+    let left = _edge(a, normal);
+    let right = _edge(b, reverse);
+    if flip { return _clip(right, left, reverse, normal, depth); }
+    _clip(left, right, normal, normal, depth)
+}
+
+fn _patch(Body a, Body b) -> option<_Patch> {
+    if a.shape == Shape::Box {
+        if b.shape == Shape::Box { return _boxes(_box(a), _box(b)); }
+        return _round(_box(a), b.position, b.half.x);
+    }
+    if b.shape == Shape::Disc { return _discs(a, b); }
+    let p = _round(_box(b), a.position, a.half.x)?;
+    some(_single(_mul(p.normal, -1f64), p.first, p.depth))
+}
+
+fn _report(Body a, Body b, _Patch p) -> Contact {
+    let center = _mul(_add(p.first, p.last), 0.5f64);
+    Contact(a.id, b.id, p.normal, center, p.depth, 0f64, a.sensor || b.sensor)
+}
+
+// Solve for the entrance to an inflated circle by projecting onto the
+// segment. Measuring lateral distance directly keeps long casts stable.
+fn _circle_time(Point start, Point direction, Point center, f64 radius) -> option<f64> {
+    let offset = _sub(center, start);
+    let length = math.sqrt64(_sq(direction));
+    if length == 0f64 { return none(); }
+    let along = _dot(direction, offset) / length;
+    if along < 0f64 { return none(); }
+    let side = _cross(direction, offset) / length;
+    let chord = radius * radius - side * side;
+    if chord < 0f64 { return none(); }
+    let t = (along - math.sqrt64(chord)) / length;
+    if t < 0f64 || t > 1f64 { return none(); }
+    some(t)
+}
+
+fn _disc_cast(Body item, Point start, Point delta, f64 radius) -> option<Hit> {
+    let sum = radius + item.half.x;
+    let t = if _sq(_sub(start, item.position)) <= sum * sum { 0f64 }
+        else { _circle_time(start, delta, item.position, sum)? };
+    let center = _shift(start, delta, t);
+    let radial = _sub(center, item.position);
+    let d = math.sqrt64(_sq(radial));
+    let n = if d == 0f64 { Point(1f64, 0f64) } else { _mul(radial, 1f64 / d) };
+    some(Hit(item.id, t, center, n, _shift(item.position, n, item.half.x)))
+}
+
+fn _box_cast(Body item, Point start, Point delta, f64 radius) -> option<Hit> {
+    let b = _box(item);
+    if let some(p) = _round(b, start, radius) {
+        let point = _shift(p.first, p.normal, 0.5f64 * p.depth);
+        return some(Hit(item.id, 0f64, start, p.normal, point));
+    }
+    let at = _project(b.x, _sub(start, b.center));
+    let step = _project(b.x, delta);
+    let mut best = 2f64;
+    let mut n = _zero();
+    if step.x != 0f64 {
+        let side = -_sign(step.x);
+        let t = (side * (b.half.x + radius) - at.x) / step.x;
+        if t >= 0f64 && t <= 1f64 && math.abs64(at.y + t * step.y) <= b.half.y {
+            best = t;
+            n = Point(side, 0f64);
+        }
+    }
+    if step.y != 0f64 {
+        let side = -_sign(step.y);
+        let t = (side * (b.half.y + radius) - at.y) / step.y;
+        if t >= 0f64 && t <= 1f64 && t < best && math.abs64(at.x + t * step.x) <= b.half.x {
+            best = t;
+            n = Point(0f64, side);
+        }
+    }
+    // A rounded expansion has four arcs. Extending the slabs alone
+    // would give false positives along the square outer corners.
+    if radius > 0f64 {
+        for x in [-b.half.x, b.half.x] {
+            for y in [-b.half.y, b.half.y] {
+                let corner = Point(x, y);
+                if let some(t) = _circle_time(at, step, corner, radius) {
+                    if t < best {
+                        best = t;
+                        let radial = _sub(_shift(at, step, t), corner);
+                        let length = math.sqrt64(_sq(radial));
+                        n = if length == 0f64 { Point(_sign(x), 0f64) } else { _mul(radial, 1f64 / length) };
+                    }
+                }
+            }
+        }
+    }
+    if best > 1f64 { return none(); }
+    let center = _shift(start, delta, best);
+    let normal = _basis(b.x, n);
+    some(Hit(item.id, best, center, normal, _shift(center, normal, -radius)))
+}
+
+fn _cast(Body item, Point start, Point delta, f64 radius) -> option<Hit> {
+    if item.shape == Shape::Disc { return _disc_cast(item, start, delta, radius); }
+    _box_cast(item, start, delta, radius)
+}

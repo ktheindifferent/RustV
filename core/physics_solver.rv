@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Fixed ticks, adaptive subdivisions and accumulated sequential impulses.
+use std math;
+
+copy struct _Range(int index, f64 left, f64 top, f64 right, f64 bottom);
+copy struct _Pair(int a, int b, _Patch patch);
+copy struct _Row(int a, int b, Point ra, Point rb, Point axis, f64 weight, f64 target,
+    f64 softness, int pair, f64 friction, f64 tangent_weight, f64 total, f64 tangent);
+
+fn _range(Body item, int index) -> _Range {
+    let mut r = item.half;
+    if item.shape == Shape::Box {
+        let box_item = _box(item);
+        r = Point(_support(box_item, Point(1f64,0f64)), _support(box_item, Point(0f64,1f64)));
+    }
+    let c = item.position;
+    _Range(index, c.x - r.x, c.y - r.y, c.x + r.x, c.y + r.y)
+}
+
+// The IEEE sign bit reverses numeric ordering for negative values.
+fn _key(f64 v) -> int {
+    let bits = math.bits64(v);
+    if (bits >> 63) == 1 { ~bits } else { bits ^ (1 << 63) }
+}
+
+fn _pairs(list<Body> items) -> result<list<_Pair>> {
+    let ranges = [for i, item in items { _range(item, i) }];
+    let sorted = sorted_by(ranges, |r| (_key(r.left), r.index));
+    let mut pairs = list<_Pair>();
+    let mut scans = 0;
+    for i, first in sorted {
+        for j in i+1..list_len(sorted) {
+            let next = sorted[j];
+            if next.left > first.right + 1e-9f64 { break; }
+            scans += 1;
+            if scans > 1048576 { return err("physics broad phase limit exceeded"); }
+            if next.top > first.bottom + 1e-9f64 || first.top > next.bottom + 1e-9f64 { continue; }
+            let forward = first.index < next.index;
+            let a = if forward { first.index } else { next.index };
+            let b = if forward { next.index } else { first.index };
+            let left = items[a];
+            let right = items[b];
+            if (left.layer & right.mask) == 0 || (right.layer & left.mask) == 0 { continue; }
+            if left.motion == Motion::Static && right.motion == Motion::Static &&
+                !left.sensor && !right.sensor { continue; }
+            if let some(p) = _patch(left, right) {
+                if list_len(pairs) >= 8192 { return err("physics contact limit exceeded"); }
+                push(pairs, _Pair(a,b,p));
+            }
+        }
+    }
+    ok(sorted_by(pairs, |pair| (pair.a, pair.b)))
+}
+
+fn _speed(Body a, Body b, Point ra, Point rb, Point axis) -> f64 {
+    _dot(_sub(b.velocity, a.velocity), axis) + b.spin * _cross(rb, axis) - a.spin * _cross(ra, axis)
+}
+
+fn _effective(Body a, Body b, Point ra, Point rb, Point axis) -> f64 {
+    let x = _cross(ra, axis);
+    let y = _cross(rb, axis);
+    _inv(a) + _inv(b) + x*x*_inertia(a) + y*y*_inertia(b)
+}
+
+fn _collision(_Pair pair, int index, Body a, Body b, Point point) -> _Row {
+    let axis = pair.patch.normal;
+    let ra = _sub(point, a.position);
+    let rb = _sub(point, b.position);
+    let closing = _speed(a,b,ra,rb,axis);
+    // Suppress tiny rebounds at rest. Separating contacts have no target speed.
+    let bounce = math.max64(a.bounce,b.bounce);
+    let target = if closing < -0.5f64 { -bounce * closing } else { 0f64 };
+    let mass = 1f64 / _effective(a,b,ra,rb,axis);
+    let drag = 1f64 / _effective(a,b,ra,rb,_perp(axis));
+    _Row(pair.a, pair.b, ra, rb, axis, mass, target, 0f64, index,
+        math.sqrt64(a.friction * b.friction), drag, 0f64, 0f64)
+}
+
+fn _link(Joint joint, int i, int j, Body a, Body b, Point ra, Point rb,
+    Point axis, f64 gap, f64 dt) -> _Row {
+    let inv = _effective(a,b,ra,rb,axis);
+    let mut softness = 0f64;
+    let mut target = -0.2f64 * gap / dt;
+    if joint.frequency > 0f64 {
+        let omega = 2f64 * math.pi64() * joint.frequency;
+        let rate = 2f64 * joint.damping + dt * omega;
+        softness = inv / (dt * omega * rate);
+        target = -gap * omega / rate;
+    }
+    _Row(i,j,ra,rb,axis,1f64 / (inv + softness),target,softness,~0,0f64,0f64,0f64,0f64)
+}
+
+fn _constraints(World w, list<_Pair> pairs, f64 dt) -> result<list<_Row>> {
+    let mut rows = list<_Row>();
+    for joint in w.links {
+        let i = option_ok_or(map_get(w.index,joint.a), "missing first joint body")?;
+        let j = option_ok_or(map_get(w.index,joint.b), "missing second joint body")?;
+        let a = w.items[i];
+        let b = w.items[j];
+        if _inv(a) + _inv(b) == 0f64 { continue; }
+        let ra = _basis(_axis(a.angle),joint.anchor_a);
+        let rb = _basis(_axis(b.angle),joint.anchor_b);
+        let delta = _sub(_add(b.position,rb), _add(a.position,ra));
+        if joint.length == 0f64 {
+            // A pin needs two independent constraints even at coincidence.
+            push(rows,_link(joint,i,j,a,b,ra,rb,Point(1f64,0f64),delta.x,dt));
+            push(rows,_link(joint,i,j,a,b,ra,rb,Point(0f64,1f64),delta.y,dt));
+        } else {
+            let length = math.sqrt64(_sq(delta));
+            let n = if length > 1e-12f64 { _mul(delta,1f64/length) } else { Point(1f64,0f64) };
+            push(rows,_link(joint,i,j,a,b,ra,rb,n,length-joint.length,dt));
+        }
+    }
+    for k, pair in pairs {
+        let a = w.items[pair.a];
+        let b = w.items[pair.b];
+        if a.sensor || b.sensor || _inv(a) + _inv(b) == 0f64 { continue; }
+        push(rows,_collision(pair,k,a,b,pair.patch.first));
+        if _sq(_sub(pair.patch.last,pair.patch.first)) > 1e-16f64 {
+            push(rows,_collision(pair,k,a,b,pair.patch.last));
+        }
+    }
+    ok(rows)
+}
+
+fn _solve(mut _Row row, mut Body a, mut Body b) -> (_Row,Body,Body) {
+    let vn = _speed(a,b,row.ra,row.rb,row.axis);
+    let proposal = row.total + (row.target - vn - row.softness * row.total) * row.weight;
+    let total = if row.pair == ~0 { proposal } else { math.max64(0f64,proposal) };
+    if row.total != total {
+        let impulse = _mul(row.axis,total-row.total);
+        a = _impulse(a,_mul(impulse,-1f64),row.ra);
+        b = _impulse(b,impulse,row.rb);
+        row.total = total;
+    }
+    _friction(row, a, b)
+}
+
+fn _friction(mut _Row row, mut Body a, mut Body b) -> (_Row, Body, Body) {
+    if row.friction > 0f64 {
+        let tangent = _perp(row.axis);
+        let limit = row.friction * row.total;
+        let speed = _speed(a,b,row.ra,row.rb,tangent);
+        let drag = math.clamp64(row.tangent - speed*row.tangent_weight,-limit,limit);
+        if row.tangent != drag {
+            let impulse = _mul(tangent,drag-row.tangent);
+            a = _impulse(a,_mul(impulse,-1f64),row.ra);
+            b = _impulse(b,impulse,row.rb);
+            row.tangent = drag;
+        }
+    }
+    (row,a,b)
+}
+
+// Two endpoints on the same face share velocity and spin. Solve their
+// normal impulses together so a level stack does not acquire a torque.
+// Each endpoint can either carry load or separate, never pull the face.
+fn _face(mut _Row x, mut _Row y, mut Body a, mut Body b) -> (_Row, _Row, Body, Body) {
+    let n = x.axis;
+    let ax = _cross(x.ra, n);
+    let ay = _cross(y.ra, n);
+    let bx = _cross(x.rb, n);
+    let by = _cross(y.rb, n);
+    let m = 1f64 / x.weight;
+    let p = 1f64 / y.weight;
+    let h = _inv(a) + _inv(b) + ax * ay * _inertia(a) + bx * by * _inertia(b);
+    let det = m * p - h * h;
+    if det <= 1e-6f64 * m * p {
+        // Locked rotation or coincident points give a redundant equation.
+        let (one,u,v) = _solve(x,a,b);
+        let (two,s,t) = _solve(y,u,v);
+        return (one,two,s,t);
+    }
+    let r = x.target - _speed(a,b,x.ra,x.rb,n) + m*x.total + h*y.total;
+    let s = y.target - _speed(a,b,y.ra,y.rb,n) + h*x.total + p*y.total;
+    let mut left = (p*r - h*s) / det;
+    let mut right = (m*s - h*r) / det;
+    if left < 0f64 || right < 0f64 {
+        if r > 0f64 && h*r >= m*s {
+            left = r / m;
+            right = 0f64;
+        } else if s > 0f64 && h*s >= p*r {
+            left = 0f64;
+            right = s / p;
+        } else {
+            left = 0f64;
+            right = 0f64;
+        }
+    }
+    let dx = left - x.total;
+    let dy = right - y.total;
+    x.total = left;
+    y.total = right;
+    a.velocity = _shift(a.velocity,n,-_inv(a)*(dx+dy));
+    b.velocity = _shift(b.velocity,n,_inv(b)*(dx+dy));
+    a.spin -= _inertia(a)*(ax*dx + ay*dy);
+    b.spin += _inertia(b)*(bx*dx + by*dy);
+    let (one,u,v) = _friction(x,a,b);
+    let (two,first,last) = _friction(y,u,v);
+    (one,two,first,last)
+}
+
+fn _before(Contact a, Contact b) -> bool {
+    a.a < b.a || a.a == b.a && a.b < b.b
+}
+
+fn _events(mut World w, list<Contact> current) -> result<World> {
+    // Merge the two ordered sets. This retains a brief sensor crossing
+    // even if both its boundaries fall in a single display frame.
+    let mut i = 0;
+    let mut j = 0;
+    let old = w.contacts;
+    while i < list_len(old) || j < list_len(current) {
+        if i == list_len(old) || j < list_len(current) && _before(current[j],old[i]) {
+            push(w.changes,Event(w.tick,Phase::Begin,current[j]));
+            j += 1;
+        } else if j == list_len(current) || _before(old[i],current[j]) {
+            push(w.changes,Event(w.tick,Phase::End,old[i]));
+            i += 1;
+        } else {
+            i += 1;
+            j += 1;
+        }
+        if list_len(w.changes) > 32768 { return err("too many contact events in one advance"); }
+    }
+    w.contacts = current;
+    ok(w)
+}
+
+fn _substep(mut World w, f64 dt) -> result<World> {
+    for i in 0..list_len(w.items) {
+        let mut item = w.items[i];
+        if item.motion == Motion::Static { continue; }
+        item.position = _shift(item.position,item.velocity,dt);
+        item.angle += item.spin * dt;
+        if math.abs64(item.angle) > math.pi64() {
+            let turn = 2f64 * math.pi64();
+            item.angle -= math.floor64((item.angle + math.pi64()) / turn) * turn;
+        }
+        w.items[i] = item;
+    }
+    let pairs = _pairs(w.items)?;
+    let mut rows = _constraints(w,pairs,dt)?;
+    for _ in 0..12 {
+        let mut k = 0;
+        while k < list_len(rows) {
+            let entry = rows[k];
+            let first = w.items[entry.a];
+            let second = w.items[entry.b];
+            if entry.pair != ~0 && k + 1 < list_len(rows) && rows[k+1].pair == entry.pair {
+                let (x,y,a,b) = _face(entry,rows[k+1],first,second);
+                rows[k] = x;
+                rows[k+1] = y;
+                w.items[entry.a] = a;
+                w.items[entry.b] = b;
+                k += 2;
+            } else {
+                let (row,a,b) = _solve(entry,first,second);
+                rows[k] = row;
+                w.items[entry.a] = a;
+                w.items[entry.b] = b;
+                k += 1;
+            }
+        }
+    }
+    let mut current = [for pair in pairs { _report(w.items[pair.a],w.items[pair.b],pair.patch) }];
+    for row in rows {
+        if row.pair != ~0 {
+            let mut info = current[row.pair];
+            info.impulse += row.total;
+            current[row.pair] = info;
+        }
+    }
+    // Separate overlapping solids without feeding the positional error
+    // into their velocities. Recompute after each move in a resting stack.
+    for _ in 0..3 {
+        for pair in pairs {
+            let mut a = w.items[pair.a];
+            let mut b = w.items[pair.b];
+            let inv = _inv(a) + _inv(b);
+            if inv == 0f64 || a.sensor || b.sensor { continue; }
+            let some(p) = _patch(a,b) else { continue; };
+            if p.depth <= 1e-5f64 { continue; }
+            let d = 0.8f64 * (p.depth - 1e-5f64) / inv;
+            a.position = _shift(a.position,p.normal,-_inv(a)*d);
+            b.position = _shift(b.position,p.normal,_inv(b)*d);
+            w.items[pair.a] = a;
+            w.items[pair.b] = b;
+        }
+    }
+    for item in w.items { _valid(item)?; }
+    _events(w,current)
+}
+
+fn _tick(mut World w) -> result<World> {
+    if w.tick == ~0 { return err("simulation tick overflow"); }
+    w.tick += 1;
+    let dt = 1f64 / math.real(w.hz);
+    for i in 0..list_len(w.items) {
+        let mut item = w.items[i];
+        if item.motion == Motion::Dynamic {
+            let factor = 1f64 / (1f64 + dt * item.drag);
+            item.velocity = _mul(_shift(item.velocity,w.gravity,item.gravity_scale*dt),factor);
+            item.spin *= factor;
+            _valid(item)?;
+            w.items[i] = item;
+        }
+    }
+    let mut left = dt;
+    for _ in 0..32 {
+        let mut slice = left;
+        for item in w.items {
+            if item.motion == Motion::Static { continue; }
+            let mut speed = math.sqrt64(_sq(item.velocity));
+            if item.shape == Shape::Box {
+                speed += math.abs64(item.spin) * math.sqrt64(_sq(item.half));
+            }
+            let limit = 0.5f64 * math.min64(item.half.x,item.half.y);
+            if speed * slice > limit { slice = limit / speed; }
+        }
+        w = _substep(w,slice)?;
+        left -= slice;
+        if left <= dt * 1e-12f64 { return ok(w); }
+    }
+    err("motion exceeds 32 subdivisions per tick, increase the rate or use a cast")
+}
