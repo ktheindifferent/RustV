@@ -279,6 +279,12 @@ the next rejected level and a split between surrogate escapes. List extra
 module suites explicitly in `EXTRA_MODULE_SUITES` in `tools/contracts.py`
 so utilities imported for test inputs do not inflate direct-call coverage.
 
+Run `python3 tools/contracts.py stdlib.ui stdlib.ui_view --stage 2 --seed 318629 --cases 1024`
+for wheel transfer, page movement, capture and clipping. Keep `ui_view`
+mapped to `ui`. Replay `255` for a slider that extends left of the
+screen. A captured pointer at screen zero can still be inside the
+original track. Calculate its local pixel before applying insets.
+
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.json --stage 2 --cases 2048 --seed 18446744073709551615`
 for virtual rows and table events. Keep row counts independent of
 allocation. A one-row view may end at the maximum coordinate. Only its

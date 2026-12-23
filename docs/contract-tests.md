@@ -391,6 +391,14 @@ library inventory. An unselected suite can account for missing entries.
 
 ## Check Lantern without a display
 
+For [scrollable forms](api/ui.md#scroll-a-form), run
+`python3 tools/contracts.py stdlib.ui stdlib.ui_view --stage 2 --seed 318629 --cases 1024`.
+The [pane tests](../tests/contracts/stdlib/ui_view.rv) check how much
+wheel movement reaches a parent, where a scrollbar thumb lands, and
+whether returning to the grab point restores the exact original offset.
+They also check disabled controls, replacement by name, the smallest
+scrollable size, and the limits of 128 panes and 64-bit coordinates.
+
 Run the `lantern` area to check the RustV module built from
 `core/lantern*.rv` and `core/texture_pixel.rv`. The
 [movement tests](../tests/contracts/lantern/movement.rv) compare a

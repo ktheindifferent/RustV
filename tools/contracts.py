@@ -36,6 +36,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.stats_columns": "stats",
     "stdlib.stats_series": "stats",
     "stdlib.storage_session": "storage",
+    "stdlib.ui_view": "ui",
 }
 # On-disk saves and temporary preview sessions exercise the same public
 # module in separate programs. Preview settings are process-wide.

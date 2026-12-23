@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std ui;
+use std forms;
+use std layout as l;
+use std test;
+
+fn pane_window(ui.View view, text name) -> result<l.Rect> {
+    let port = option_ok_or(ui.viewport(view,name),"lost pane")?;
+    ok(port.window)
+}
+
+fn pane_axis(ui.View view, text name, bool across) -> result<int> {
+    let w = pane_window(view,name)?;
+    ok(if across { w.x } else { w.y })
+}
+
+fn test_ui_grip_geometry_and_capture() -> result<unit> {
+    let model = forms.create(list<forms.Field>())?;
+    let panel = ui.panel(model,list<ui.Control>())?;
+    trials(|n| {
+        let across = n & 1 != 0;
+        let span = 24 + draw(n,1) % 97;
+        let limit = 1 + draw(n,2) % 2048;
+        let length = span + limit;
+        let extent = if across { l.Size(length,25) } else { l.Size(25,length) };
+        let r = if across { l.Rect(40,30,span,37) } else { l.Rect(40,30,37,span) };
+        let pane = ui.Pane("p","",r,extent,list<text>());
+        let base = ui.view(panel,[pane])?;
+        let start = draw(n,3) % (limit+1);
+        let view = ui.view_move(base,"p",start,start)?;
+        let port = option_ok_or(ui.viewport(view,"p"),"missing viewport")?;
+        test.equal(port.limit,if across { l.Size(limit,0) } else { l.Size(0,limit) });
+        test.equal(port.window,if across { l.Rect(start,0,span,25) } else { l.Rect(0,start,25,span) });
+        // Double small products before dividing to round half up.
+        let rounded = (2*span*span+length)/(2*length);
+        let grip = if rounded < 12 { 12 } else { rounded };
+        let travel = span-grip;
+        let off = (2*start*travel+limit)/(2*limit);
+        let track = if across { l.Rect(40,55,span,12) } else { l.Rect(65,30,12,span) };
+        let thumb = if across { l.Rect(40+off,55,grip,12) } else { l.Rect(65,30+off,12,grip) };
+        let bars = ui.scrollbars(view);
+        test.equal(list_len(bars),1);
+        test.equal(bars[0].pane,"p");
+        test.equal(bars[0].horizontal,across);
+        test.equal(bars[0].track,track);
+        test.equal(bars[0].thumb,some(thumb));
+        test.equal(bars[0].dragging,false);
+        let x = thumb.x + draw(n,4)%thumb.width;
+        let y = thumb.y + draw(n,5)%thumb.height;
+        let held = ui.view_step(view,ui.pointer(x,y,true,true,false))?;
+        test.expect(ui.view_captured(held) && ui.scrollbars(held)[0].dragging,"grip must capture");
+        test.equal(ui.view_page(held,across,false),held);
+        test.equal(ui.view_scroll(held,x,y,across,true,MAX_INT),held);
+        test.equal(ui.view_step(held,ui.key(ui.Key::Tab))?,held);
+        let far = ui.view_step(held,ui.pointer(MAX_INT,MAX_INT,false,true,false))?;
+        test.equal(pane_axis(far,"p",across)?,limit);
+        let near = ui.view_step(far,ui.pointer(0,0,false,true,false))?;
+        test.equal(pane_axis(near,"p",across)?,0);
+        let cancelled = ui.view_step(far,ui.key(ui.Key::Escape))?;
+        test.equal(ui.view_captured(cancelled),false);
+        let back = ui.view_step(near,ui.pointer(x,y,false,false,true))?;
+        test.equal(back,view);
+        // A track click moves exactly one page, clamped to the extent.
+        let before = off > 0;
+        let pos = if before { 0 } else { span-1 };
+        let px = if across { track.x+pos } else { track.x };
+        let py = if across { track.y } else { track.y+pos };
+        let click = ui.view_step(view,ui.pointer(px,py,true,true,false))?;
+        let expected = if before { if start < span { 0 } else { start-span } }
+            else if start+span > limit { limit } else { start+span };
+        test.equal(pane_axis(click,"p",across)?,expected);
+        test.equal(ui.scrollbars(click)[0].dragging,false);
+        test.equal(ui.view_captured(click),true);
+        let release = ui.view_step(click,ui.pointer(x,y,false,false,true))?;
+        test.equal(ui.view_captured(release),false);
+        test.equal(pane_axis(release,"p",across)?,expected);
+        test.equal(ui.view_page(view,across,before),release);
+        test.equal(ui.view_page(view,!across,false),view);
+        ok(())
+    })
+}
+
+fn test_ui_nested_scroll_budget() -> result<unit> {
+    trials(|n| {
+        let across = n & 1 != 0;
+        let back = n & 2 != 0;
+        let length = 93 + draw(n,2)%300;
+        let limit = length-80;
+        let origin = draw(n,3)%71;
+        let offset = draw(n,4)%(limit+1);
+        let pixels = if n < 2 || n > MAX_INT-3 || n%5 == 0 { n } else { draw(n,5)%(limit+201) };
+        let anchor = ui.button("last","End",l.Rect(length-8,length-9,8,9));
+        let model = forms.create(list<forms.Field>())?;
+        let panel = ui.panel(model,[anchor])?;
+        let outer = ui.Pane("deck","",l.Rect(100,100,112,112),l.Size(300,300),[]);
+        let child = ui.Pane("list","deck",l.Rect(40,40,92,92),l.Size(length,length),["last"]);
+        let root = ui.view(panel,[outer,child])?;
+        let first = ui.view_move(root,"deck",origin,origin)?;
+        let view = ui.view_move(first,"list",offset,offset)?;
+        let pos = if origin > 40 { 100 } else { 140-origin };
+        let edge = if 220-origin < 200 { 220-origin } else { 200 };
+        let visible = option_ok_or(ui.viewport(view,"list"),"missing child")?.visible;
+        test.equal(visible,l.Rect(pos,pos,edge-pos,edge-pos));
+        // Measure unused space toward the selected edge in both panes.
+        // Spending from this budget avoids adding an unbounded delta.
+        let inner_space = if back { offset } else { limit-offset };
+        let outer_space = if back { origin } else { 200-origin };
+        let moved = if pixels < inner_space+outer_space { pixels } else { inner_space+outer_space };
+        let used = if moved < inner_space { moved } else { inner_space };
+        let left = moved-used;
+        let scroll = ui.view_scroll(view,pos,pos,across,back,pixels);
+        let ii = if back { offset-used } else { offset+used };
+        let oo = if back { origin-left } else { origin+left };
+        test.equal(pane_axis(scroll,"list",across)?,ii);
+        test.equal(pane_axis(scroll,"deck",across)?,oo);
+        test.equal(pane_axis(scroll,"list",!across)?,offset);
+        test.equal(pane_axis(scroll,"deck",!across)?,origin);
+        test.equal(ui.view_scroll(view,99,100,across,back,MAX_INT),view);
+        let focused = ui.view_focus(view,some("last"))?;
+        test.equal(ui.focused(ui.view_panel(focused)),some("last"));
+        test.equal(pane_window(focused,"list")?,l.Rect(limit,limit,80,80));
+        // At the child's end a whole page goes to the parent.
+        let page = ui.view_page(focused,across,false);
+        test.equal(pane_axis(page,"list",across)?,limit);
+        test.equal(pane_axis(page,"deck",across)?,pane_axis(focused,"deck",across)?+100);
+        let previous = ui.view_page(page,across,true);
+        test.equal(pane_axis(previous,"list",across)?,if limit < 80 { 0 } else { limit-80 });
+        let smaller = 13 + draw(n,6)%88;
+        let size = l.Size(100+smaller,100+smaller);
+        let deck = ui.Pane("deck","",outer.bounds,size,[]);
+        let named = ui.Pane("new","",l.Rect(220,100,112,112),size,[]);
+        let resized = ui.view_replace(scroll,model,[],[named,deck])?;
+        test.equal(ui.viewport(resized,"list"),none());
+        test.equal(pane_axis(resized,"deck",across)?,if oo < smaller { oo } else { smaller });
+        test.equal(pane_window(resized,"new")?,l.Rect(0,0,100,100));
+        test.equal(pane_window(view,"deck")?,l.Rect(origin,origin,100,100));
+        test.expect(is_err(ui.view_move(resized,"list",0,0)),"removed pane name");
+        ok(())
+    })
+}
+
+fn slider_value(int x, int span, int inset) -> int {
+    let run = span-2*inset;
+    if x <= inset { 0 } else if x >= span-inset { span }
+    else { (2*(x-inset)*span+run)/(2*run) }
+}
+
+fn test_ui_clipped_slider_insets() -> result<unit> {
+    trials(|n| {
+        let width = 36 + draw(n,1)%122;
+        let inset = draw(n,2)%(width/2);
+        let clip = draw(n,3)%(width-35);
+        let pos = draw(n,4)%36;
+        let span = width-1;
+        let model = forms.create([forms.slider("mix","Mix",0,0,span,1)])?;
+        let items = ui.fields(model,[l.Rect(11,7,width,21)])?;
+        let panel = ui.panel(model,items)?;
+        let pane = ui.Pane("p","",l.Rect(40,30,36,40),l.Size(11+width,28),["mix"]);
+        let view = ui.view_move(ui.view(panel,[pane])?,"p",11+clip,0)?;
+        let shown = ui.placements(view);
+        test.equal(list_len(shown),1);
+        test.equal(shown[0].visible,l.Rect(40,37,36,21));
+        test.equal(shown[0].left,clip);
+        let click = ui.pointer(40+pos,37,true,true,false);
+        let target = option_ok_or(ui.view_target(view,click),"missing slider")?;
+        test.equal(target.x,clip+pos);
+        test.equal(target.y,0);
+        test.equal(ui.view_hit(view,76,37),none());
+        for bad in [width/2,MAX_INT] {
+            let err(reason) = ui.view_step_inset(view,click,bad) else { return err("bad slider inset accepted"); };
+            test.equal(reason,"slider inset exceeds track");
+        }
+        let held = ui.view_step_inset(view,click,inset)?;
+        let expected = slider_value(clip+pos,span,inset);
+        test.equal(forms.number(ui.model(ui.view_panel(held)),"mix")?,expected);
+        test.equal(ui.view_scroll(held,40,37,true,false,MAX_INT),held);
+        test.equal(ui.view_captured(held),true);
+        for edge in [0,MAX_INT] {
+            let mut up = ui.pointer(edge,edge,false,false,true);
+            up.inside = false;
+            // At screen x=0 the pointer can still be inside a long
+            // control whose unclipped left edge is offscreen.
+            let local = if edge == MAX_INT { span } else if clip > 40 { clip-40 } else { 0 };
+            let end = option_ok_or(ui.view_target(held,up),"lost slider capture")?;
+            test.equal(end.x,local);
+            test.equal(end.y,if edge == 0 { 0 } else { 20 });
+            let done = ui.view_step_inset(held,up,inset)?;
+            test.equal(ui.view_captured(done),false);
+            test.equal(ui.hovered(ui.view_panel(done)),none());
+            test.equal(forms.number(ui.model(ui.view_panel(done)),"mix")?,slider_value(local,span,inset));
+        }
+        test.equal(forms.number(ui.model(ui.view_panel(view)),"mix")?,0);
+        let disabled = forms.enable(model,"mix",false)?;
+        let inert = ui.view_replace(held,disabled,items,[pane])?;
+        test.equal(ui.view_captured(inert),false);
+        test.equal(ui.view_hit(inert,40+pos,37),none());
+        test.expect(is_err(ui.view_focus(inert,some("mix"))),"focus on disabled field");
+        ok(())
+    })
+}
+
+fn test_ui_pane_capacity_and_minimum_size() -> result<unit> {
+    let panel = ui.panel(forms.create([])?,[])?;
+    let mut panes = [for i in 0..128 {
+        ui.Pane(int_text(i),"",l.Rect(i,0,1,1),l.Size(1,1),list<text>())
+    }];
+    let full = ui.view(panel,panes)?;
+    test.equal(pane_window(full,"127")?,l.Rect(0,0,1,1));
+    push(panes,ui.Pane("extra","",l.Rect(128,0,1,1),l.Size(1,1),[]));
+    test.expect(is_err(ui.view(panel,panes)),"more than 128 panes");
+    trials(|n| {
+        let width = 1 + n%50;
+        let height = 1 + draw(n,1)%50;
+        let r = l.Rect(MAX_INT-width,MAX_INT-height,width,height);
+        let pane = ui.Pane("p","",r,l.Size(width+1,height+1),[]);
+        let made = ui.view(panel,[pane]);
+        // Each overflow needs a 12 pixel strip and at least 24 pixels
+        // for the remaining scrollable length.
+        if width < 36 || height < 36 {
+            let err(reason) = made else { return err("undersized bars"); };
+            test.equal(reason,"pane is too small for its scrollbars");
+        } else {
+            let view = made?;
+            test.equal(pane_window(view,"p")?,l.Rect(0,0,width-12,height-12));
+            let corner = ui.pointer(MAX_INT-1,MAX_INT-1,true,true,false);
+            test.equal(ui.view_step(view,corner)?,view);
+            test.equal(ui.view_move(view,"p",MAX_INT,MAX_INT)?,ui.view_move(view,"p",13,13)?);
+        }
+        let invalid = l.Rect(r.x+1,r.y,width,height);
+        let overlap = ui.Pane("q","",r,l.Size(width,height),[]);
+        let outside = ui.Pane("p","",invalid,l.Size(width,height),[]);
+        test.expect(is_err(ui.view(panel,[outside])),"overflowing right edge");
+        let other = ui.Pane("p","",r,l.Size(1,1),[]);
+        test.expect(is_err(ui.view(panel,[other,overlap])),"overlapping siblings");
+        test.expect(is_err(ui.view(panel,[other,other])),"duplicate names");
+        ok(())
+    })
+}
