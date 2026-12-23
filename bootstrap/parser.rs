@@ -1115,9 +1115,11 @@ impl Parser {
             let default = migration.and_then(|m| m.default.as_deref());
             let optional = (sparse || default.is_some())
                 && self.declarations.optional_field(&self.words.all[start..type_end], &parameters.names);
+            #[cfg(not(rv_scanner))]
             let mut attr = String::new();
             if let Some(migration) = migration {
                 for old in &migration.aliases {
+                    #[cfg(not(rv_scanner))]
                     attr.push_str(&format!(", alias = {old}"));
                     aliases.push(format!("({old},{field:?})"));
                     #[cfg(browser_frontend)]
@@ -1134,25 +1136,56 @@ impl Parser {
                 let mut code = value.literal();
                 #[cfg(browser_frontend)]
                 self.words.metadata.entry(start).or_default().push(format!("@default{code}"));
-                let mut result = match &value {
+                let result = match &value {
                     super::constants::Value::Text(_) => {
                         code = format!("String::from({code})");
                         "String"
                     }
                     super::constants::Value::Integer(_, width) => width.host(),
                     _ => value.ty(),
-                }.to_owned();
+                };
                 if optional {
                     actual = graph.term("option", [actual]);
-                    result = format!("Option<{result}>");
-                    code = format!("Some({code})");
                 }
                 graph.expect(start, expected, actual);
-                let helper = format!("__rv_default_{}_{name}_{}", name.len(), fields.len());
-                defaults.push_str(&format!("fn {helper}() -> {result} {{ {code} }}\n"));
-                attr.push_str(&format!(", default = {helper:?}"));
-                fallback = helper;
+                #[cfg(rv_scanner)]
+                {
+                    let (helper, body) = super::scanner::rv_field_default(
+                        name.clone(), fields.len() as u64, result.to_owned(), code, optional,
+                    );
+                    defaults.push_str(&body);
+                    fallback = helper;
+                }
+                #[cfg(not(rv_scanner))]
+                {
+                    let result = if optional {
+                        code = format!("Some({code})");
+                        format!("Option<{result}>")
+                    } else {
+                        result.to_owned()
+                    };
+                    let helper = format!("__rv_default_{}_{name}_{}", name.len(), fields.len());
+                    defaults.push_str(&format!("fn {helper}() -> {result} {{ {code} }}\n"));
+                    attr.push_str(&format!(", default = {helper:?}"));
+                    fallback = helper;
+                }
             }
+            #[cfg(rv_scanner)]
+            let rename = if format.is_some() {
+                let old = migration.map(|m| m.aliases.clone()).unwrap_or_default();
+                super::scanner::rv_field_attributes(
+                    field.clone(), sparse && optional, super::scanner::RvList::new(old), fallback.clone(),
+                )
+            } else {
+                String::new()
+            };
+            #[cfg(not(rv_scanner))]
+            let rename = if format.is_some() {
+                let skip = if sparse && optional { ", skip_serializing_if = \"Option::is_none\"" } else { "" };
+                format!("#[serde(rename = {:?}{skip}{attr})] ", field)
+            } else {
+                String::new()
+            };
             if format == Some("csv") {
                 if ty.starts_with("RvArray<") || ty.starts_with("RvBox<") || ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
                     || ty.starts_with("Option<Option<") || ty.starts_with('(')
@@ -1168,12 +1201,6 @@ impl Parser {
                 layout_fields.push((field.clone(), ty.clone()));
             }
             args.push(format!("{field}: {ty}"));
-            let rename = if format.is_some() {
-                let skip = if sparse && optional { ", skip_serializing_if = \"Option::is_none\"" } else { "" };
-                format!("#[serde(rename = {:?}{skip}{attr})] ", &field[2..])
-            } else {
-                String::new()
-            };
             fields.push(format!("{rename}{visibility} {field}: {ty}"));
             init.push(field);
             if !self.at(",") {
@@ -1183,27 +1210,40 @@ impl Parser {
         }
         self.expect(")")?;
         self.expect(";")?;
-        let mut attrs = if let Some(abi) = abi {
+        let layout = abi.is_some();
+        if let Some(abi) = abi {
             abi.record(&name, layout_fields)?;
-            String::from("#[repr(C)] ")
-        } else if format.is_some() {
-            // DeserializeOwned already covers every input lifetime. Asking
-            // Serde to infer a second bound on the same parameter is ambiguous.
-            let extra = if declaration.contains("::DeserializeOwned") {
-                let bounds = parameters.names.iter().zip(&parameters.bounds)
-                    .filter(|(_, bound)| !bound.contains("::DeserializeOwned") && !bound.starts_with("const "))
-                    .map(|(name, _)| format!("{name}: rustv_modules::serde::Deserialize<'de>"))
-                    .collect::<Vec<_>>().join(",");
-                format!(", bound(deserialize = {bounds:?})")
+        }
+        #[cfg(rv_scanner)]
+        let attrs = super::scanner::rv_record_attributes(
+            layout, format.is_some(), rules.strict, declaration.clone(),
+            super::scanner::RvList::new(parameters.names), super::scanner::RvList::new(parameters.bounds),
+            data.traits().into(),
+        );
+        #[cfg(not(rv_scanner))]
+        let attrs = {
+            let mut attrs = if layout {
+                String::from("#[repr(C)] ")
+            } else if format.is_some() {
+                // DeserializeOwned already covers every input lifetime. Asking
+                // Serde to infer a second bound on the same parameter is ambiguous.
+                let extra = if declaration.contains("::DeserializeOwned") {
+                    let bounds = parameters.names.iter().zip(&parameters.bounds)
+                        .filter(|(_, bound)| !bound.contains("::DeserializeOwned") && !bound.starts_with("const "))
+                        .map(|(name, _)| format!("{name}: rustv_modules::serde::Deserialize<'de>"))
+                        .collect::<Vec<_>>().join(",");
+                    format!(", bound(deserialize = {bounds:?})")
+                } else {
+                    String::new()
+                };
+                let strict = if rules.strict { ", deny_unknown_fields" } else { "" };
+                format!("#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra}{strict})] ")
             } else {
                 String::new()
             };
-            let strict = if rules.strict { ", deny_unknown_fields" } else { "" };
-            format!("#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] #[serde(crate = \"rustv_modules::serde\"{extra}{strict})] ")
-        } else {
-            String::new()
+            attrs.push_str(&format!("#[derive({})] ", data.traits()));
+            attrs
         };
-        attrs.push_str(&format!("#[derive({})] ", data.traits()));
         self.declarations.record(&name, names)?;
         if let Some(expected) = self.declarations.constructor_fields(&format!("rv_{name}")) {
             if expected != init {

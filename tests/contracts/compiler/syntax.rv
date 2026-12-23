@@ -94,6 +94,43 @@ fn test_compiler_patterns() -> result<unit> {
     })
 }
 
+fn test_compiler_record_attributes() -> result<unit> {
+    trials(|n| {
+        let name = "A" + int_text(n);
+        let traits = if n % 2 == 0 { "Clone" } else { "Clone, PartialEq" };
+        let derive = "#[derive(" + traits + ")] ";
+        test.equal(record_attributes(false, false, false, "", [], [], traits), derive);
+        test.equal(record_attributes(true, false, false, "", [], [], traits), "#[repr(C)] " + derive);
+        let start = "#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] " +
+            "#[serde(crate = \"rustv_modules::serde\"";
+        let end = ")] " + derive;
+        test.equal(record_attributes(false, true, false, "", [], [], traits), start + end);
+        let owned = "rv_A: Clone + rustv_modules::serde::de::DeserializeOwned";
+        let bound = ": rustv_modules::serde::Deserialize<'de>";
+        let prefix = start + ", bound(deserialize = \"";
+        test.equal(record_attributes(false, true, false, "<" + owned + ">", ["rv_A"], [owned], traits),
+                   prefix + "\")" + end);
+        let names = ["rv_A", "rv_B", "rv_N", "rv_C"];
+        let bounds = [owned, "rv_B: Clone", "const rv_N: usize", "rv_C: Clone"];
+        let attrs = record_attributes(false, true, true, "<" + text_join(bounds, ",") + ">",
+                                      names, bounds, traits);
+        test.equal(attrs, prefix + "rv_B" + bound + ",rv_C" + bound + "\"), deny_unknown_fields" + end);
+        let member = "#[serde(rename = \"" + name + "\"";
+        test.equal(field_attributes(name, false, [], ""), member + ")] ");
+        let previous = "\"prior \\\"field\\\"\"";
+        let helper = "__rv_default_" + int_text(text.byte_len(name)) + "_" + name + "_" + int_text(n);
+        test.equal(field_attributes(name, true, [previous,"\"v1\""], helper),
+                   member + ", skip_serializing_if = \"Option::is_none\", alias = " + previous +
+                   ", alias = \"v1\", default = \"" + helper + "\")] ");
+        let number = int_text(n) + "u64";
+        test.equal(field_default(name, n, "u64", number, true),
+                   (helper, "fn " + helper + "() -> Option<u64> { Some(" + number + ") }\n"));
+        test.equal(field_default(name, n, "u64", number, false),
+                   (helper, "fn " + helper + "() -> u64 { " + number + " }\n"));
+        ok(())
+    })
+}
+
 fn test_compiler_records() -> result<unit> {
     let original = ["struct", "A", "(", "list", "<", "int", ">", "x", ",", "text", "y", ")", ";"];
     test.equal(record_layout(original), some([7, 10]));

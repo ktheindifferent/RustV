@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // Find the type and name of each field in a record declaration.
 // Each entry is the offset of a field name in the declaration's token list.
 fn record_layout(list<text> tokens) -> option<list<int>> {
@@ -27,6 +30,67 @@ fn record_layout(list<text> tokens) -> option<list<int>> {
     }
     if pos + 2 != count || tokens[pos] != ")" || tokens[pos + 1] != ";" { return none(); }
     return some(fields);
+}
+
+// Serde must infer each lifetime bound once. An explicit json constraint
+// already covers all input lifetimes. Const parameters are never types.
+fn record_attributes(bool layout, bool serial, bool strict, text declaration,
+                     list<text> names, list<text> bounds, text traits) -> text {
+    let mut out = "";
+    if layout {
+        text_append(out, "#[repr(C)] ");
+    } else if serial {
+        text_append(out, "#[derive(rustv_modules::serde::Serialize,rustv_modules::serde::Deserialize)] ");
+        text_append(out, "#[serde(crate = \"rustv_modules::serde\"");
+        if text_contains(declaration, "::DeserializeOwned") {
+            text_append(out, ", bound(deserialize = \"");
+            let mut comma = false;
+            for i in 0..list_len(names) {
+                if text_contains(bounds[i], "::DeserializeOwned") || utf8.starts_with(bounds[i], "const ") {
+                    continue;
+                }
+                if comma { text_append(out, ","); }
+                text_append(out, names[i]);
+                text_append(out, ": rustv_modules::serde::Deserialize<'de>");
+                comma = true;
+            }
+            text_append(out, "\")");
+        }
+        if strict { text_append(out, ", deny_unknown_fields"); }
+        text_append(out, ")] ");
+    }
+    text_append(out, "#[derive(");
+    text_append(out, traits);
+    text_append(out, ")] ");
+    out
+}
+
+// Fields and generated helpers are identifiers. Alias strings arrive as
+// checked literal tokens, including their quotes and escape sequences.
+fn field_attributes(text name, bool omit, list<text> aliases, text helper) -> text {
+    let mut out = "#[serde(rename = \"";
+    text_append(out, name);
+    text_append(out, "\"");
+    if omit { text_append(out, ", skip_serializing_if = \"Option::is_none\""); }
+    for alias in aliases {
+        text_append(out, ", alias = ");
+        text_append(out, alias);
+    }
+    if helper != "" {
+        text_append(out, ", default = \"");
+        text_append(out, helper);
+        text_append(out, "\"");
+    }
+    text_append(out, ")] ");
+    out
+}
+
+fn field_default(text record, int slot, text kind, text value, bool optional) -> (text, text) {
+    let helper = text_join(["__rv_default_", int_text(utf8.byte_len(record)), "_",
+        record, "_", int_text(slot)], "");
+    let result = if optional { text_join(["Option<", kind, ">"], "") } else { kind };
+    let body = if optional { text_join(["Some(", value, ")"], "") } else { value };
+    (helper, text_join(["fn ", helper, "() -> ", result, " { ", body, " }\n"], ""))
 }
 
 fn render_record(text name, text attributes, bool synchronous, bool restricted,
