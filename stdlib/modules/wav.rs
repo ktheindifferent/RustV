@@ -51,7 +51,7 @@ pub fn rv_encode_pcm16(
     samples: RvList<f32>,
 ) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
-        rustv::rv_encode_pcm16(rate, channels, rustv::RvList::new(samples.into_vec()))
+        rustv::rv_encode_pcm16(rate, channels, rustv::RvList::from_shared(samples.into_shared()))
     }))
 }
 
@@ -63,7 +63,7 @@ pub fn rv_info(path: PathBuf) -> TaskFuture<Result<Info, String>> {
 
 pub fn rv_read_pcm16(path: PathBuf) -> TaskFuture<Result<RvList<f32>, String>> {
     Box::pin(worker(move || {
-        rustv::rv_read_pcm16(path).map(|samples| RvList::new(samples.into_vec()))
+        rustv::rv_read_pcm16(path).map(|samples| RvList::from_shared(samples.into_shared()))
     }))
 }
 

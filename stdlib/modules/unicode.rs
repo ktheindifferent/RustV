@@ -41,7 +41,7 @@ pub async fn rv_iter_graphemes(value: String) -> Graphemes {
 }
 
 pub async fn rv_graphemes(value: String) -> RvList<String> {
-    RvList::new(shared::rv_graphemes(value).into_vec())
+    RvList::from_shared(shared::rv_graphemes(value).into_shared())
 }
 
 pub async fn rv_count(value: String) -> u64 {
@@ -78,15 +78,15 @@ pub async fn rv_replace(
 }
 
 pub async fn rv_words(value: String) -> RvList<String> {
-    RvList::new(shared::rv_words(value).into_vec())
+    RvList::from_shared(shared::rv_words(value).into_shared())
 }
 
 pub async fn rv_word_spans(value: String) -> RvList<(u64, u64)> {
-    RvList::new(shared::rv_word_spans(value).into_vec())
+    RvList::from_shared(shared::rv_word_spans(value).into_shared())
 }
 
 pub async fn rv_sentences(value: String) -> RvList<String> {
-    RvList::new(shared::rv_sentences(value).into_vec())
+    RvList::from_shared(shared::rv_sentences(value).into_shared())
 }
 
 pub async fn rv_width(value: String) -> u64 {
@@ -110,19 +110,19 @@ pub async fn rv_pad(value: String, columns: u64, alignment: String) -> Result<St
 }
 
 pub async fn rv_wrap(value: String, columns: u64) -> Result<RvList<String>, String> {
-    shared::rv_wrap(value, columns).map(|lines| RvList::new(lines.into_vec()))
+    shared::rv_wrap(value, columns).map(|lines| RvList::from_shared(lines.into_shared()))
 }
 
 use super::text::View;
 
 pub async fn rv_grapheme_views(value: View) -> RvList<View> {
     let parts = shared::rv_grapheme_views(value);
-    RvList::from_vec(parts.into_vec())
+    RvList::from_shared(parts.into_shared())
 }
 
 pub async fn rv_word_views(value: View) -> RvList<View> {
     let parts = shared::rv_word_views(value);
-    RvList::from_vec(parts.into_vec())
+    RvList::from_shared(parts.into_shared())
 }
 
 pub async fn rv_grapheme_view(value: View, start: u64, end: u64) -> Option<View> {

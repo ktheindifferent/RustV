@@ -126,6 +126,8 @@
 
 ### Changed
 
+- Passing a list to a RustV implementation of text, bytes, CSV, JSON and other SDK operations can reuse its storage even when the caller keeps a copy. The first write still isolates the modified list.
+
 - RustV checks [clipboard writes and notifications](docs/api/system.md) and formats desktop messages. The helper protocols preserve the same byte limits, Unicode text and escaping.
 
 - The [HTTP client](docs/api/http.md#httpjson_body) uses RustV to encode typed JSON requests and to decode the remaining response text with `json.decode`. Generic callers need the `json` bound. Rust hosts calling `rv_json_body` or `rv_read_json` directly need `Clone + Serialize + DeserializeOwned`.

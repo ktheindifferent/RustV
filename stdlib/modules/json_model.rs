@@ -198,10 +198,10 @@ pub async fn rv_at(value: Value, index: u64) -> Option<Value> {
     model::rv_at(value, index)
 }
 pub async fn rv_array(value: Value) -> Result<super::RvList<Value>, String> {
-    model::rv_array(value).map(|items| super::RvList::new(items.into_vec()))
+    model::rv_array(value).map(|items| super::RvList::from_shared(items.into_shared()))
 }
 pub async fn rv_keys(value: Value) -> Option<super::RvList<String>> {
-    model::rv_keys(value).map(|names| super::RvList::new(names.into_vec()))
+    model::rv_keys(value).map(|names| super::RvList::from_shared(names.into_shared()))
 }
 pub async fn rv_with_field(object: Value, key: String, value: Value) -> Result<Value, String> {
     model::rv_with_field(object, key, value)
@@ -226,8 +226,8 @@ pub async fn rv_redact_keys(
 ) -> Value {
     model::rv_redact_keys(
         value,
-        model::RvList::new(fragments.into_vec()),
-        model::RvList::new(segments.into_vec()),
+        model::RvList::from_shared(fragments.into_shared()),
+        model::RvList::from_shared(segments.into_shared()),
     )
 }
 // SQLite exposes row identifiers as JSON integers and accepts scalar

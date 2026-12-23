@@ -32,11 +32,11 @@ pub async fn rv_decode_bytes<T: serde::de::DeserializeOwned>(
 }
 
 pub async fn rv_pointer_text(parts: super::RvList<String>) -> String {
-    syntax::rv_pointer_text(syntax::RvList::new(parts.into_vec()))
+    syntax::rv_pointer_text(syntax::RvList::from_shared(parts.into_shared()))
 }
 
 pub async fn rv_pointer_parts(pointer: String) -> Result<super::RvList<String>, String> {
-    syntax::rv_pointer_parts(pointer).map(|parts| super::RvList::new(parts.into_vec()))
+    syntax::rv_pointer_parts(pointer).map(|parts| super::RvList::from_shared(parts.into_shared()))
 }
 
 pub async fn rv_decode_at<T: serde::de::DeserializeOwned>(

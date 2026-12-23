@@ -55,7 +55,7 @@ pub async fn rv_sha1(bytes: Arc<[u8]>) -> String {
     hashes::rv_sha1(bytes)
 }
 pub async fn rv_sha1_parts(parts: RvList<Arc<[u8]>>) -> String {
-    hashes::rv_sha1_parts(hashes::RvList::new(parts.into_vec()))
+    hashes::rv_sha1_parts(hashes::RvList::from_shared(parts.into_shared()))
 }
 pub async fn rv_sha1_bucket(value: String, dimensions: u64) -> u64 {
     hashes::rv_sha1_bucket(value, dimensions)
@@ -65,5 +65,5 @@ pub async fn rv_sha256(bytes: Arc<[u8]>) -> String {
     hashes::rv_sha256(bytes)
 }
 pub async fn rv_sha256_parts(parts: RvList<Arc<[u8]>>) -> String {
-    hashes::rv_sha256_parts(hashes::RvList::new(parts.into_vec()))
+    hashes::rv_sha256_parts(hashes::RvList::from_shared(parts.into_shared()))
 }

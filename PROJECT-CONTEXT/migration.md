@@ -22,6 +22,11 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+When adapting a flat list to a second generated runtime, use
+`RvList::from_shared(list.into_shared())` for identical element types.
+This keeps reads constant-space even when the caller retains its list.
+See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
+
 - `core/system.rv` checks clipboard writes and notifications. `core/desktop_messages.rv` encodes display updates, checks readiness and prepares notification text. The host owns process I/O, timeouts and the bounded clipboard read. Run `python3 tests/desktop_actions.py` with the built SDK.
 
 - `core/error.rv` owns the portable details of a structured error and 20 public functions, including result conversion and chain formatting. `core/error_context.rv` adds lazy `with_context` for both callback modes. The compiler provides `here` and `trace` locations. The host retains the original system failure and shared handles. Run `python3 tools/contracts.py stdlib.error --measure-stdlib` and `python3 tests/structured_errors.py`.

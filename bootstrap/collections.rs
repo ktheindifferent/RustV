@@ -3,6 +3,18 @@ impl<T> RvList<T> {
         Self(Arc::new(values))
     }
 
+    // SDK adapters use these to pass a snapshot between independent
+    // generated runtimes. Each list still detaches on the first write.
+    #[doc(hidden)]
+    pub fn from_shared(values: Arc<Vec<T>>) -> Self {
+        Self(values)
+    }
+
+    #[doc(hidden)]
+    pub fn into_shared(self) -> Arc<Vec<T>> {
+        self.0
+    }
+
     /// Borrow a snapshot for read-only SDK algorithms. Comparing a key
     /// should not require cloning it or its enclosing list.
     pub fn as_slice(&self) -> &[T] {

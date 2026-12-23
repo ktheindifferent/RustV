@@ -26,11 +26,11 @@ pub async fn rv_find(pattern: Pattern, text: String) -> Option<String> {
 }
 
 pub async fn rv_find_all(pattern: Pattern, text: String) -> RvList<Match> {
-    RvList::new(engine::rv_find_all(pattern, text).into_vec())
+    RvList::from_shared(engine::rv_find_all(pattern, text).into_shared())
 }
 
 pub async fn rv_captures(pattern: Pattern, text: String) -> Option<RvList<Option<String>>> {
-    engine::rv_captures(pattern, text).map(|groups| RvList::new(groups.into_vec()))
+    engine::rv_captures(pattern, text).map(|groups| RvList::from_shared(groups.into_shared()))
 }
 
 pub async fn rv_matches_bytes(pattern: BytePattern, input: Arc<[u8]>) -> bool {

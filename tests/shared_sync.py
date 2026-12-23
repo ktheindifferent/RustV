@@ -41,6 +41,7 @@ mod sibling {
     include!("child.rs");
 }
 mod nested { pub mod other { include!("plain.rs"); } }
+mod independent { include!("copy.rs"); }
 fn main() {
     use sibling::rustv as child;
     use nested::other::rustv as other;
@@ -54,7 +55,13 @@ fn main() {
     assert_eq!(child::rv_next(None), 9);
     assert_eq!(child::rv_next(Some(4)), 11);
     let pair: rustv::RvList<u64> = other::rv_pair(7);
+    // A distinct SDK runtime has a different list type, even for the
+    // same elements. Reading a shared list must keep its allocation.
+    let mut copy = independent::rustv::RvList::from_shared(pair.clone().into_shared());
+    assert_eq!(copy.as_slice().as_ptr(), pair.as_slice().as_ptr());
+    *copy.element_mut(1) = 11;
     assert_eq!(pair.into_vec(), vec![7, 8]);
+    assert_eq!(copy.into_vec(), vec![7, 11]);
     assert_eq!(other::rv_plus(1), 302);
 }
 """
@@ -81,6 +88,8 @@ def exercise(work, driver):
         (work / (name + ".rv")).write_text(source)
     (work / "main.rs").write_text(MAIN)
     args = ["rustc", "--edition=2018", "main.rs", "-o", "call.exe"]
+    (work / "copy.rv").write_text(PLAIN)
+    emit("copy")
     emit("owner", "--export-runtime")
     emit("child", "--use-root-runtime")
     emit("plain", "--for-cargo", "--use-root-runtime")

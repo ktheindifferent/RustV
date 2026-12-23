@@ -155,7 +155,8 @@ pub async fn rv_load(app: String, key: String) -> Result<Option<String>, String>
 }
 
 pub async fn rv_keys(app: String) -> Result<RvList<String>, String> {
-    worker(move || rules::rv__list_slots(app).map(|keys| RvList::new(keys.into_vec()))).await
+    worker(move || rules::rv__list_slots(app).map(|keys| RvList::from_shared(keys.into_shared())))
+        .await
 }
 
 pub async fn rv_save(app: String, key: String, value: String) -> Result<(), String> {

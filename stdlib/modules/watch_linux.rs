@@ -213,7 +213,7 @@ mod host {
         }
         source.events.push(Change {
             p_kind: kind,
-            p_paths: rustv_std::RvList::from_vec(names.into_vec()),
+            p_paths: rustv_std::RvList::from_shared(names.into_shared()),
             p_message: message,
         });
     }

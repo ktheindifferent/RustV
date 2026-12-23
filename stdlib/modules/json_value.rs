@@ -37,7 +37,7 @@ mod values {
         }
 
         pub(super) async fn rv_array_node(items: super::RvList<Tree>) -> Tree {
-            Tree(Node::v_Array(RvList::new(items.into_vec())))
+            Tree(Node::v_Array(RvList::from_shared(items.into_shared())))
         }
 
         pub(super) async fn rv_object_node(fields: super::RvMap<String, Tree>) -> Tree {

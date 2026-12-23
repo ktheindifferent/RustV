@@ -76,43 +76,43 @@ forward! {
 // The standalone runtime and the SDK use separate list types.
 // Move their vectors between the wrappers without copying elements.
 pub async fn rv_view_split(value: View, separator: String) -> RvList<View> {
-    RvList::new(values::rv_view_split(value, separator).into_vec())
+    RvList::from_shared(values::rv_view_split(value, separator).into_shared())
 }
 
 pub async fn rv_view_join(parts: RvList<View>, separator: String) -> Result<String, String> {
-    values::rv_view_join(shared::RvList::new(parts.into_vec()), separator)
+    values::rv_view_join(shared::RvList::from_shared(parts.into_shared()), separator)
 }
 
 pub async fn rv_codepoints(value: String) -> RvList<u64> {
-    RvList::new(values::rv_codepoints(value).into_vec())
+    RvList::from_shared(values::rv_codepoints(value).into_shared())
 }
 
 pub async fn rv_from_codepoints(values: RvList<u64>) -> Option<String> {
-    values::rv_from_codepoints(shared::RvList::new(values.into_vec()))
+    values::rv_from_codepoints(shared::RvList::from_shared(values.into_shared()))
 }
 
 pub async fn rv_contains_any(value: String, codepoints: RvList<u64>) -> bool {
-    values::rv_contains_any(value, shared::RvList::new(codepoints.into_vec()))
+    values::rv_contains_any(value, shared::RvList::from_shared(codepoints.into_shared()))
 }
 
 pub async fn rv_char_windows(value: String, width: u64, limit: u64) -> RvList<String> {
-    RvList::new(values::rv_char_windows(value, width, limit).into_vec())
+    RvList::from_shared(values::rv_char_windows(value, width, limit).into_shared())
 }
 
 pub async fn rv_identifier_words(value: String) -> RvList<String> {
-    RvList::new(values::rv_identifier_words(value).into_vec())
+    RvList::from_shared(values::rv_identifier_words(value).into_shared())
 }
 
 pub async fn rv_lines(source: String) -> RvList<String> {
-    RvList::new(values::rv_lines(source).into_vec())
+    RvList::from_shared(values::rv_lines(source).into_shared())
 }
 
 pub async fn rv_split_delimiters(value: String, delimiters: String) -> RvList<String> {
-    RvList::new(values::rv_split_delimiters(value, delimiters).into_vec())
+    RvList::from_shared(values::rv_split_delimiters(value, delimiters).into_shared())
 }
 
 pub async fn rv_wrap(value: String, width: u64) -> Result<RvList<String>, String> {
-    Ok(RvList::new(values::rv_wrap(value, width)?.into_vec()))
+    Ok(RvList::from_shared(values::rv_wrap(value, width)?.into_shared()))
 }
 
 pub async fn rv_split_once(value: String, separator: String) -> Result<RvList<String>, String> {

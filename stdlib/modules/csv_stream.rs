@@ -85,7 +85,7 @@ impl<R: Read + Seek> Records<R> {
 }
 
 fn into_row(fields: Fields) -> Row {
-    RvList::new(fields.into_vec())
+    RvList::from_shared(fields.into_shared())
 }
 
 struct Source(Option<File>);
@@ -312,7 +312,7 @@ pub fn rv_index_memory(file: PathBuf, dialect: Dialect) -> TaskFuture<Result<Inp
 
 pub fn rv_lookup(input: Input, positions: RvList<u64>) -> TaskFuture<Result<Rows, String>> {
     input.with(move |c| {
-        codec::rv__lookup(codec::RvList::new(positions.into_vec()), |position| {
+        codec::rv__lookup(codec::RvList::from_shared(positions.into_shared()), |position| {
             c.seek(position)?;
             c.advance()
         })

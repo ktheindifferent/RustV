@@ -17,7 +17,7 @@ pub(crate) fn from_rows<T: Clone>(rows: codec::RvList<codec::RvList<T>>) -> RvLi
     RvList::new(
         rows.into_vec()
             .into_iter()
-            .map(|row| RvList::new(row.into_vec()))
+            .map(|row| RvList::from_shared(row.into_shared()))
             .collect(),
     )
 }
@@ -35,7 +35,7 @@ pub async fn rv_encode_rows(rows: Rows, dialect: Dialect) -> Result<Arc<[u8]>, S
         let rows = rows
             .into_vec()
             .into_iter()
-            .map(|row| codec::RvList::new(row.into_vec()))
+            .map(|row| codec::RvList::from_shared(row.into_shared()))
             .collect();
         codec::rv_encode_rows(codec::RvList::new(rows), dialect)
     })
@@ -43,7 +43,7 @@ pub async fn rv_encode_rows(rows: Rows, dialect: Dialect) -> Result<Arc<[u8]>, S
 }
 
 pub async fn rv_row(cells: RvList<String>) -> String {
-    codec::rv_row(codec::RvList::new(cells.into_vec()))
+    codec::rv_row(codec::RvList::from_shared(cells.into_shared()))
 }
 
 pub async fn rv_align_tabs(data: Arc<[u8]>, width: u64, padding: u64) -> Result<Arc<[u8]>, String> {

@@ -207,7 +207,7 @@ impl State {
                         } else {
                             events.push(Change {
                                 p_kind: edit.p_kind,
-                                p_paths: rustv_std::RvList::from_vec(edit.p_paths.into_vec()),
+                                p_paths: rustv_std::RvList::from_shared(edit.p_paths.into_shared()),
                                 p_message: String::new(),
                             });
                         }

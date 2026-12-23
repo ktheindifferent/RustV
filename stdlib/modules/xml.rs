@@ -75,5 +75,7 @@ pub fn rv_next(stream: Stream) -> TaskFuture<Result<Option<Item>, String>> {
 }
 
 pub fn rv_elements(input: String) -> TaskFuture<Result<RvList<String>, String>> {
-    Box::pin(async move { rustv::rv_elements(input).map(|names| RvList::new(names.into_vec())) })
+    Box::pin(async move {
+        rustv::rv_elements(input).map(|names| RvList::from_shared(names.into_shared()))
+    })
 }

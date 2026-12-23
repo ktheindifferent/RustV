@@ -18,7 +18,7 @@ mod choices {
         use rustv_std::RvList;
 
         pub(super) async fn rv__order(size: u64, count: u64, seed: u64) -> RvList<u64> {
-            RvList::from_vec(super::super::draws::rv__order(size, count, seed).into_vec())
+            RvList::from_shared(super::super::draws::rv__order(size, count, seed).into_shared())
         }
     }
 

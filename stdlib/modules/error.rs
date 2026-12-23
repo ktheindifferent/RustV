@@ -51,7 +51,7 @@ forward! {
 }
 
 pub async fn rv_chain(error: Error) -> RvList<Error> {
-    RvList::from_vec(rustv::rv_chain(error).into_vec())
+    RvList::from_shared(rustv::rv_chain(error).into_shared())
 }
 
 pub async fn rv_capture<T: Clone>(outcome: Result<T, String>) -> Result<T, Error> {

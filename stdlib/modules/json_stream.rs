@@ -32,7 +32,7 @@ pub async fn rv_buffered(stream: Stream) -> u64 {
 }
 
 pub async fn rv_raw_array(text: String) -> Result<super::RvList<String>, String> {
-    syntax::rv_raw_array(text).map(|items| super::RvList::new(items.into_vec()))
+    syntax::rv_raw_array(text).map(|items| super::RvList::from_shared(items.into_shared()))
 }
 
 pub async fn rv_raw_field(text: String, key: String) -> Result<String, String> {

@@ -32,12 +32,12 @@ pub async fn rv_ascii_runs(
     )?;
     Ok(AsciiRuns {
         p_total: report.p_total,
-        p_entries: RvList::new(report.p_entries.into_vec()),
+        p_entries: RvList::from_shared(report.p_entries.into_shared()),
     })
 }
 
 pub async fn rv_from_octets(values: RvList<u64>) -> Option<Arc<[u8]>> {
-    rustv::rv_from_octets(rustv::RvList::new(values.into_vec()))
+    rustv::rv_from_octets(rustv::RvList::from_shared(values.into_shared()))
 }
 
 pub async fn rv_concat(a: Arc<[u8]>, b: Arc<[u8]>) -> Arc<[u8]> {
@@ -45,7 +45,7 @@ pub async fn rv_concat(a: Arc<[u8]>, b: Arc<[u8]>) -> Arc<[u8]> {
 }
 
 pub async fn rv_join(parts: RvList<Arc<[u8]>>, separator: Arc<[u8]>) -> Arc<[u8]> {
-    rustv::rv_join(rustv::RvList::new(parts.into_vec()), separator)
+    rustv::rv_join(rustv::RvList::from_shared(parts.into_shared()), separator)
 }
 
 pub async fn rv_chunks(data: Arc<[u8]>, width: u64) -> Chunks {
@@ -69,11 +69,11 @@ pub async fn rv_iter_line_range(data: Arc<[u8]>, first: u64, last: u64) -> Lines
 }
 
 pub async fn rv_first_lines(data: Arc<[u8]>, count: u64) -> RvList<Arc<[u8]>> {
-    RvList::new(rustv::rv_first_lines(data, count).into_vec())
+    RvList::from_shared(rustv::rv_first_lines(data, count).into_shared())
 }
 
 pub async fn rv_line_range(data: Arc<[u8]>, first: u64, last: u64) -> RvList<Arc<[u8]>> {
-    RvList::new(rustv::rv_line_range(data, first, last).into_vec())
+    RvList::from_shared(rustv::rv_line_range(data, first, last).into_shared())
 }
 
 pub type SplitPair = rustv::rv_SplitPair;
@@ -121,7 +121,7 @@ pub async fn rv_index_range(
 }
 
 pub async fn rv_histogram(value: Arc<[u8]>) -> rustv_std::RvList<u64> {
-    rustv_std::RvList::new(rustv::rv_histogram(value).into_vec())
+    rustv_std::RvList::from_shared(rustv::rv_histogram(value).into_shared())
 }
 
 pub async fn rv_find_byte(data: Arc<[u8]>, start: u64, byte: u64) -> Option<u64> {

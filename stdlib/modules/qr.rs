@@ -74,12 +74,12 @@ pub fn rv_unicode(code: Code, margin: u64, invert: bool) -> TaskFuture<Result<St
 
 pub fn rv_read_bytes(source: Image) -> TaskFuture<Result<RvList<Arc<[u8]>>, String>> {
     Box::pin(worker(move || {
-        Ok(RvList::from_vec(rustv::rv_read_bytes(source)?.into_vec()))
+        Ok(RvList::from_shared(rustv::rv_read_bytes(source)?.into_shared()))
     }))
 }
 
 pub fn rv_read(source: Image) -> TaskFuture<Result<RvList<String>, String>> {
     Box::pin(worker(move || {
-        Ok(RvList::from_vec(rustv::rv_read(source)?.into_vec()))
+        Ok(RvList::from_shared(rustv::rv_read(source)?.into_shared()))
     }))
 }
