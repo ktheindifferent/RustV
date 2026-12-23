@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+use std math;
+use std encoding;
+use std bytes;
+
+fn test_compiler_exponent_scaling() -> result<unit> {
+    // Decimal multiples of one eighth have exact binary representations
+    // in both precisions when the numerator fits the f32 significand.
+    trials(|n| {
+        let numerator = draw(n, 0) % (1 << 24);
+        let digits = int_text(numerator * 125);
+        let zeros = text.repeat("0", n % 48);
+        let exponent = int_text(3 + n % 48);
+        let raw = digits + zeros + "E-" + exponent;
+        for suffix in ["f32", "f64", ""] {
+            let word = raw + suffix;
+            let size = text.byte_len(word);
+            test.expect(float_candidate(size, |i| text_byte_at(word, i)), "missed exponent");
+            let tokens = scan_tokens(encoding.bytes("-" + word + "..=0"));
+            test.equal(list_len(tokens), 4);
+            test.equal((tokens[1].start, tokens[1].end), (1, size + 1));
+            let spelled = float_literal(word)?;
+            let end = text.byte_len(spelled) - 3;
+            let value = spelled[..end];
+            test.equal(float_literal(spelled)?, spelled);
+            test.expect(end > 0 && end <= 24, "unexpected mantissa or exponent length");
+            if suffix == "f64" {
+                test.equal(spelled[end..], "f64");
+                test.equal(text.parse_f64(value), some(math.real(numerator) / 8.0f64));
+            } else {
+                test.equal(spelled[end..], "f32");
+                test.equal(text.parse_f32(value), some(math.from_int(numerator) / 8.0));
+            }
+        }
+        test.equal(float_literal(digits + "_e-3"), err("invalid separator in floating-point literal"));
+        test.equal(float_literal(digits + "E+f64"), err("missing exponent digits"));
+        test.equal(float_literal(digits + "0e-99999"), ok("0.0f32"));
+        test.equal(float_literal("1" + digits + "e99999f64"), err("f64 exceeds native range"));
+        ok(())
+    })
+}
+
+fn test_compiler_float_reader_extent() -> result<unit> {
+    trials(|n| {
+        let raw = sample_bytes(n, n % 80);
+        let length = bytes.len(raw);
+        let end = draw(n, 0) % (length + 1);
+        let prefix = raw[..end];
+        let base = bytes.starts_with(prefix, b"0b") || bytes.starts_with(prefix, b"0o") ||
+            bytes.starts_with(prefix, b"0x");
+        let marker = bytes.contains(prefix, 46) || bytes.contains(prefix, 69) || bytes.contains(prefix, 101);
+        let suffix = bytes.ends_with(prefix, b"f32") || bytes.ends_with(prefix, b"f64");
+        // The callback has no sentinel byte. Reading even one byte past
+        // the declared length will fail the native index check.
+        test.equal(float_candidate(end, |i| prefix[i]), !base && (marker || suffix));
+        let digits = int_text(n % 9 + 1);
+        let zeros = text.repeat("0", n % 300);
+        let count = n % 300;
+        let small = "0.0000" + zeros + digits;
+        let large = digits + "0000000000000000" + zeros;
+        test.equal(float_spelling(small), digits + "e-" + int_text(5 + count));
+        test.equal(float_spelling(large), digits + "e" + int_text(16 + count));
+        ok(())
+    })
+}

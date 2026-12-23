@@ -132,6 +132,22 @@ Fixed assertions outside properties still run. You can also use
 to run a self-contained module directly. Add `compiler/*.rv` when testing
 compiler code.
 
+## Compare numeric literals across compiler stages
+
+```sh
+python3 tools/contracts.py compiler.floats --stage 2 --cases 1024
+python3 tests/compiler_fuzz.py --floats --native --seed 0 --cases 10000
+```
+
+The [RustV tests](../tests/contracts/compiler/floats.rv) check that
+the numeric reader stays within the supplied bytes. They also compare
+emitted literals with exact multiples of one eighth. The second command
+mutates digits, separators, precision suffixes and exponents. It compares
+diagnostics and the code emitted for each accepted program across stages.
+The native checker type-checks batches of accepted functions. Generated
+programs are never executed. To reproduce a difference use the seed in
+the reported source comment with `--cases 1`.
+
 ## Read the evidence
 
 - `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.

@@ -49,6 +49,39 @@ DECLARATIONS = [
 HEADER_POOL = sorted(set(POOL) | set(" ".join(DECLARATIONS).split()))
 
 
+def generate_float(seed):
+    """Keep a valid control every eleven seeds, including rounding ties."""
+    rng = random.Random(seed)
+    wide = rng.choice([False, True])
+    kind = "f64" if wide else "f32"
+    suffix = kind if wide else rng.choice(["", "f32"])
+    sign = rng.choice(["", "-"])
+    edits = 0 if seed % 11 == 0 else rng.randrange(5)
+    samples = ["0.0", "0e-999", "1e-4", "1e-5", "1e15", "1e16", "1_2.5_0E-1",
+               "1.000000059604644775390625", "1.000000059604644775390626"]
+    if wide:
+        samples.extend(["5e-324", "2.4703282292062327e-324", "1.7976931348623157e308",
+                        "1.00000000000000011102230246251565404236316680908203125"])
+    else:
+        samples.extend(["1e-45", "1.17549435e-38", "3.4028234663852886e38"])
+    if not edits and rng.choice([False, True]):
+        number = rng.choice(samples)
+    else:
+        # Fewer than ten integral digits and a bounded exponent guarantee
+        # a finite value before mutation. Keep long tails for sticky bits.
+        exponent = rng.randint(-330, 298) if wide else rng.randint(-50, 28)
+        places = rng.choice([1, 2, 4, 7, 9, 17, 25, 50, 100, 800])
+        fraction = "".join(rng.choices("0123456789", k=places))
+        number = f"{rng.randrange(1_000_000_000)}.{fraction}{rng.choice('eE')}{exponent:+d}"
+    token = number + suffix
+    for _ in range(edits):
+        at = rng.randrange(len(token) + 1)
+        fragment = rng.choice(["", "_", "__", ".", "e", "E-", "e+9999999", "f64", "f32",
+                               "0", "9", "00", "1", "f", "0x", "0b", "i64", "π", "９"])
+        token = token[:at] + fragment + token[at + rng.randrange(3):]
+    return f"// 🫖 seed {seed}\nfn sample() -> {kind} {{ {sign}{token} }}\n", edits
+
+
 def generate(seed, declarations=False):
     rng = random.Random(seed)
     if declarations:
@@ -82,12 +115,14 @@ def generate(seed, declarations=False):
     return "// 🫖 seed " + str(seed) + "\n" + " ".join(tokens) + "\n", edits
 
 
-def exercise(root, drivers, seed, declarations=False):
-    text, edits = generate(seed, declarations)
+def exercise(root, drivers, seed, declarations=False, floats=False):
+    text, edits = generate_float(seed) if floats else generate(seed, declarations)
     raw = text.encode()
     path = root / f"case-{seed}.rv"
     path.write_bytes(raw)
     baseline = None
+    emitted = None
+    output = path.with_suffix(".rs")
     try:
         for driver in drivers:
             proc = subprocess.run([driver, "check", "--fast", "--lib", "--json", path],
@@ -106,10 +141,20 @@ def exercise(root, drivers, seed, declarations=False):
                 assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
+            if floats and response["ok"]:
+                # Compare lowering too. The seed rounds using native
+                # conversions, later stages use the RustV decimal parser.
+                subprocess.run([driver, "emit-sync", "--inline", path, "-o", output],
+                               check=True, capture_output=True, timeout=10)
+                code = output.read_bytes()
+                output.unlink()
+                assert emitted is None or emitted == code, (driver, emitted[-160:], code[-160:])
+                emitted = code
     except Exception as exc:
         raise AssertionError(f"{text}{exc}") from exc
     finally:
         path.unlink()
+        output.unlink(missing_ok=True)
     return text if response["ok"] else None
 
 
@@ -129,7 +174,9 @@ def check_native(root, driver, seed, text):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--declarations", action="store_true", help="mutate headers, constraints and array sizes")
+    corpus = cli.add_mutually_exclusive_group()
+    corpus.add_argument("--declarations", action="store_true", help="mutate headers, constraints and array sizes")
+    corpus.add_argument("--floats", action="store_true", help="mutate numeric literals and compare emitted code")
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
@@ -142,7 +189,7 @@ def main():
     with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
         seeds = range(args.seed, args.seed + args.cases)
         root = Path(tmp)
-        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations), seeds)
+        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -153,8 +200,18 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        for seed, text in distinct.values():
-            check_native(root, args.drivers[-1], seed, text)
+        if args.floats:
+            # The literal cases each define a single function. Type-check
+            # them together to bound the number of native invocations.
+            unique = list(distinct.values())
+            for i in range(0, len(unique), 64):
+                group = unique[i:i + 64]
+                body = "".join(text.replace("fn sample(", f"fn sample_{j}(", 1)
+                               for j, (_, text) in enumerate(group))
+                check_native(root, args.drivers[-1], group[0][0], body)
+        else:
+            for seed, text in distinct.values():
+                check_native(root, args.drivers[-1], seed, text)
     cases = "case" if args.cases == 1 else "cases"
     stages = "stage" if len(args.drivers) == 1 else "stages"
     print(f"{args.cases} {cases} from seed {args.seed} across {len(args.drivers)} {stages}, "
