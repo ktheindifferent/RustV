@@ -246,6 +246,11 @@ in `core/matrix.rv`. A mixed target can also include the largest finite
 value, so fit normal and subnormal contributions separately in that case.
 The storage test checks invalid extents before arithmetic or allocation.
 
+Run `python3 tools/contracts.py stdlib.datagrid stdlib.json --stage 2 --cases 2048 --seed 18446744073709551615`
+for virtual rows and table events. Keep row counts independent of
+allocation. A one-row view may end at the maximum coordinate. Only its
+visible cells accept hits. The 257th column is invalid even if it fits.
+
 Run `python3 tools/contracts.py stdlib.layout --seed 3011534 --cases 16384`
 for track allocation, pixel clipping and the exact grid and visible row
 limits. Replay `0` includes an 11 by 12 image in a 10 by 10 box. A

@@ -235,3 +235,206 @@ fn test_table_stable_permutations() -> result<unit> {
         ok(())
     })
 }
+
+// Push the right and bottom edges up to the largest representable
+// coordinate. Even a one-column grid reserves the sixteen-pixel gutter.
+fn test_table_generated_geometry() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%256;
+        let w = 1+draw(n,0)%19;
+        let h = 2+draw(n,1)%31;
+        let width = count*w+16;
+        let x = MAX_INT-width;
+        let y = MAX_INT-2*h;
+        let frame = l.Rect(x,y,width,2*h);
+        let column = d.Column("Value"+int_text(n),l.fixed(w),true);
+        let fields = [column;count];
+        let grid = d.create(frame,h,fields,n)?;
+        test.equal(d.columns(grid),fields);
+        let heads = d.headers(grid);
+        test.equal(list_len(heads),count);
+        for i in 0..count {
+            let left = x+i*w;
+            test.equal(heads[i],l.Rect(left,y,w,h));
+            let expected = if n == 0 { none() } else { some(d.Cell(0,i)) };
+            test.equal(d.hit(grid,left,MAX_INT-h),expected);
+            test.equal(d.hit(grid,left+(w-1),MAX_INT-1),expected);
+        }
+        test.equal(d.hit(grid,MAX_INT-16,MAX_INT-1),none());
+        test.equal(d.hit(grid,x,MAX_INT),none());
+        test.equal(d.bounds(grid,d.Cell(0,count)),none());
+        test.equal(d.window(grid).capacity,1);
+        for bad in [l.Rect(x+1,y,width,2*h),l.Rect(x,y+1,width,2*h),
+                    l.Rect(x,y,width-1,2*h),l.Rect(x,y,width,2*h-1)] {
+            test.expect(is_err(d.create(bad,h,fields,n)) && is_err(d.resize(grid,bad,h,n)),
+                        "invalid or clipped table extent");
+        }
+        test.expect(is_err(d.create(l.Rect(0,0,257*w+16,2*h),h,[column;257],n)),
+                    "one column above the limit even with enough room");
+        test.equal(d.window(grid).bounds,frame);
+        ok(())
+    })
+}
+
+fn test_table_virtual_selection() -> result<unit> {
+    trials(|n| {
+        let g = d.focus(table_fixture(n)?,true);
+        let all_rows = d.step(g,ui.key(ui.Key::All));
+        let bottom = if n <= 4 { 0 } else { n-4 };
+        test.equal(d.window(d.scroll(g,true,MAX_INT)).first,bottom);
+        test.equal(d.window(d.scroll(d.offset(g,bottom),false,MAX_INT)).first,0);
+        test.expect(is_err(d.select(g,d.Cell(n,0),false)) && is_err(d.select(g,d.Cell(0,3),false)),
+                    "row and column bounds");
+        if n == 0 {
+            for key in [ui.Key::Tab,ui.Key::Enter,ui.Key::All,ui.Key::End] {
+                test.equal(d.step(g,ui.key(key)),g);
+            }
+            test.equal(d.page(g,true,true),g);
+            return ok(());
+        }
+        let whole = option_ok_or(d.selected(all_rows),"all rows")?;
+        test.equal((whole.first_row,whole.end_row,whole.first_column,whole.end_column),(0,n,0,3));
+        test.equal(d.active(all_rows),some(d.Cell(n-1,2)));
+        test.equal(d.window(all_rows).first,bottom);
+        let a = d.Cell(draw(n,0)%n,draw(n,1)%3);
+        let b = d.Cell(draw(n,2)%n,draw(n,3)%3);
+        let base = d.select(g,a,false)?;
+        let span = d.select(base,b,true)?;
+        let area = option_ok_or(d.selected(span),"missing selection")?;
+        let reverse = d.select(d.select(g,b,false)?,a,true)?;
+        test.equal(d.selected(reverse),some(area));
+        test.equal(d.active(reverse),some(a));
+        test.equal(d.active(span),some(b));
+        for cell in [a,b,d.Cell(n,0),d.Cell(0,3),d.Cell(n-1,2),
+                     d.Cell(draw(n,4)%n,draw(n,5)%3)] {
+            let rows = (a.row <= cell.row && cell.row <= b.row) || (b.row <= cell.row && cell.row <= a.row);
+            let cols = (a.column <= cell.column && cell.column <= b.column) ||
+                       (b.column <= cell.column && cell.column <= a.column);
+            test.equal(d.includes(area,cell),rows && cols);
+        }
+        let moved = d.scroll(span,true,MAX_INT);
+        test.equal((d.active(moved),d.selected(moved)),(some(b),some(area)));
+        test.equal(d.window(moved).first,bottom);
+        let frame = l.Rect(0,0,156,60);
+        let shrunk = d.resize(moved,frame,20,area.end_row-1)?;
+        let fits = d.resize(moved,frame,20,area.end_row)?;
+        test.equal((d.selected(shrunk),d.active(shrunk)),(none(),none()));
+        test.equal((d.selected(fits),d.active(fits)),(some(area),some(b)));
+        test.expect(d.window(fits).end <= area.end_row,"resized view");
+        let activated = d.step(span,ui.key(ui.Key::Enter));
+        test.equal(d.opened(activated),some(b));
+        test.equal(d.opened(d.step(activated,ui.key(ui.Key::Idle))),none());
+        let cleared = d.clear(moved);
+        test.expect(d.focused(cleared) && is_none(d.selected(cleared)) && is_none(d.active(cleared)),
+                    "clear preserves focus");
+        test.equal(d.window(cleared),d.window(moved));
+        let single = option_ok_or(d.selected(base),"anchor")?;
+        test.equal((single.first_row,single.end_row,single.first_column,single.end_column),
+                   (a.row,a.row+1,a.column,a.column+1));
+        test.expect(is_none(d.active(g)) && is_none(d.selected(g)),"original grid");
+        ok(())
+    })
+}
+
+fn test_table_navigation_paths() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%30;
+        let origin = d.focus(table_fixture(count)?,true);
+        let row = draw(n,0)%count;
+        let col = draw(n,1)%3;
+        let selected = d.select(origin,d.Cell(row,col),false)?;
+        for back in [false,true] {
+            let index = row*3+col;
+            let leaving = if back { index == 0 } else { index+1 == count*3 };
+            let moved = d.step(selected,table_key(ui.Key::Tab,back,false));
+            let next = if leaving { index } else if back { index-1 } else { index+1 };
+            test.equal(d.active(moved),some(d.Cell(next/3,next%3)));
+            test.equal(d.focused(moved),!leaving);
+            let start = d.step(origin,table_key(ui.Key::Tab,back,false));
+            let first = if back { d.Cell(d.window(origin).end-1,2) } else { d.Cell(0,0) };
+            test.equal(d.active(start),some(first));
+            let page = d.page(selected,!back,true);
+            let target = if back { if row < 4 { 0 } else { row-4 } }
+                         else if row+4 >= count { count-1 } else { row+4 };
+            test.equal(d.active(page),some(d.Cell(target,col)));
+            let view = d.window(page);
+            test.expect(view.first <= target && target < view.end && view.end <= count,"page target visible");
+            let range = option_ok_or(d.selected(page),"page selection")?;
+            test.expect(d.includes(range,d.Cell(row,col)) && d.includes(range,d.Cell(target,col)),"page anchor");
+        }
+        let mut current = selected;
+        let mut r = row;
+        let mut c = col;
+        for i in 0..20 {
+            let direction = draw(n,2+i)%6;
+            let key = [ui.Key::Left,ui.Key::Right,ui.Key::Up,ui.Key::Down,ui.Key::Home,ui.Key::End][direction];
+            let edge = draw(n,22+i)%3 == 0;
+            if direction == 0 && c > 0 { c -= 1; }
+            if direction == 1 && c < 2 { c += 1; }
+            if direction == 2 && r > 0 { r -= 1; }
+            if direction == 3 && r+1 < count { r += 1; }
+            if direction == 4 || (edge && direction == 0) { c = 0; }
+            if direction == 5 || (edge && direction == 1) { c = 2; }
+            if edge && (direction == 2 || direction == 4) { r = 0; }
+            if edge && (direction == 3 || direction == 5) { r = count-1; }
+            current = d.step(current,table_key(key,true,edge));
+            test.equal(d.active(current),some(d.Cell(r,c)));
+            let span = option_ok_or(d.selected(current),"extended selection")?;
+            test.expect(d.includes(span,d.Cell(row,col)) && d.includes(span,d.Cell(r,c)),"keyboard anchor");
+            test.expect(is_some(d.bounds(current,d.Cell(r,c))),"cursor must be visible");
+        }
+        test.equal(d.step(current,ui.key(ui.Key::Escape)),d.clear(current));
+        ok(())
+    })
+}
+
+fn test_table_pointer_and_sorting() -> result<unit> {
+    trials(|n| {
+        let count = 4+n%37;
+        let grid = d.offset(table_fixture(count)?,draw(n,0)%count);
+        let first = d.window(grid).first;
+        let i = draw(n,1)%4;
+        let j = draw(n,2)%3;
+        let cell = d.Cell(first+i,j);
+        let x = [3,63,113][j]+draw(n,3)%[60,50,30][j];
+        let y = 25+20*i+draw(n,4)%20;
+        let press = d.step(grid,ui.pointer(x,y,true,true,false));
+        test.expect(d.captured(press) && d.focused(press),"captured cell press");
+        test.equal((d.active(press),d.hovered(press)),(some(cell),some(cell)));
+        test.equal(d.active(d.step(press,ui.key(ui.Key::Down))),some(cell));
+        let released = d.step(press,ui.pointer(x,y,false,false,true));
+        test.expect(!d.captured(released) && d.focused(released),"released selection");
+        let lost = d.step(press,ui.pointer(MAX_INT,MAX_INT,false,false,false));
+        test.expect(!d.captured(lost) && is_none(d.hovered(lost)),"lost release");
+        let resized = d.resize(press,l.Rect(5,4,163,123),20,count)?;
+        test.expect(!d.captured(resized) && is_none(d.hovered(resized)),"resize during drag");
+        test.equal(d.active(resized),some(cell));
+        let column = draw(n,5)%2;
+        let head_x = [3,63][column]+draw(n,6)%50;
+        let mut sorted = released;
+        for order in [some(d.Sort(column,false)),some(d.Sort(column,true)),none()] {
+            let clicked = d.step(sorted,ui.pointer(head_x,6,true,true,false));
+            test.expect(d.captured(clicked),"heading press");
+            test.equal(d.sorting(d.step(clicked,ui.pointer(x,y,false,false,true))),d.sorting(sorted));
+            let from_pointer = d.step(clicked,ui.pointer(head_x,6,false,false,true));
+            let focus = d.select(sorted,d.Cell(cell.row,column),false)?;
+            let shortcut = d.step(focus,table_key(ui.Key::Space,false,true));
+            sorted = d.sort(sorted,order)?;
+            for state in [from_pointer,shortcut,sorted] {
+                test.equal(d.sorting(state),order);
+                test.equal(d.window(state).first,0);
+                test.expect(!d.captured(state) && is_none(d.active(state)) && is_none(d.selected(state)),
+                            "changed order drops selection");
+            }
+            let saved = d.select(sorted,cell,false)?;
+            test.equal(d.sort(saved,order)?,saved);
+            sorted = saved;
+        }
+        for bad in [2,3,MAX_INT] {
+            test.expect(is_err(d.sort(sorted,some(d.Sort(bad,false)))),"disabled or invalid sort key");
+        }
+        test.expect(!d.captured(d.step(sorted,ui.pointer(113,5,true,true,false))),"disabled heading");
+        test.equal(d.sorting(grid),none());
+        ok(())
+    })
+}
