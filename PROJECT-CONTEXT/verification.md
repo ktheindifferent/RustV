@@ -976,6 +976,15 @@ executing the operation. `stdlib.text` checks exact field widths and a
 round trip through scientific notation. Lantern reuses generated pixels
 across two PPM encodings. Check these with
 `python3 tools/contracts.py stdlib.math stdlib.text lantern --stage 2 --cases 256`.
+Use `python3 tools/contracts.py stdlib.packed stdlib.http_request stdlib.http_content --stage 2 --seed 801233 --cases 512 --sdk-coverage`.
+In `packed.rv`, check both field orders at a nested record's padding
+boundary and count unique emitted definitions independently of input
+layouts. Compare signed and unsigned stores with `buffer.patch`.
+In `http_request.rv` pass lower-case names as the transport does.
+`test_download_generated_files` reuses a local listener and counts one
+connection per trial. Keep each reader's expected range independent
+of the bytes it returns, including malformed short and long replies.
+
 The HTTP server routes in `tests/contracts/stdlib/http.rv` run in the
 listener task while `test_http_generated_boundaries` varies client requests.
 Form lengths apply to decoded scalars. Multipart limits count wire and

@@ -391,3 +391,164 @@ fn test_download_generated_intervals() -> result<unit> {
         ok(())
     })
 }
+
+// Select separated spans in either order. Force zero through eight
+// candidate boundary collisions in the selected bytes, never in the gap.
+fn test_download_generated_parts() -> result<unit> {
+    trials(|n| {
+        let collisions = n%9;
+        let mut prefix = "";
+        for i in 0..collisions { text_append(prefix,f"--rustv-byte-range-{i}"); }
+        let left = buf.concat(encoding.bytes(prefix),sample_bytes(n,1+draw(n,1)%16));
+        let right = sample_bytes(draw(n,4),1+draw(n,2)%16);
+        let gap = buffer.fill(1+draw(n,3)%17,0xee)?;
+        let source = buf.join([left,gap,right],b"");
+        let size = buf.len(source);
+        let end = buf.len(left)-1;
+        let start = end+1+buf.len(gap);
+        let last = size-1;
+        let reverse = (draw(n,5)&1) == 1;
+        let a = f"0-{end}";
+        let b = f"{start}-{last}";
+        let ranges = if reverse { b+","+a } else { a+","+b };
+        let wire = down_sample("Range: bytes="+ranges+","+a+"\r\n",source)?;
+        let body = down_body(wire)?;
+        if collisions == 8 {
+            down_assert(wire,"HTTP/1.1 200 OK\r\n")?;
+            if body != source { return err("ambiguous boundary fallback"); }
+        } else {
+            let boundary = f"rustv-byte-range-{collisions}";
+            let marker = "--"+boundary;
+            let header = marker+"\r\nContent-Type: audio/wav\r\nContent-Range: bytes ";
+            let first = buf.join([encoding.bytes(header+a+f"/{size}\r\n\r\n"),left,b"\r\n"],b"");
+            let second = buf.join([encoding.bytes(header+b+f"/{size}\r\n\r\n"),right,b"\r\n"],b"");
+            let parts = if reverse { [second,first] } else { [first,second] };
+            let expected = buf.concat(buf.join(parts,b""),encoding.bytes(marker+"--\r\n"));
+            down_assert(wire,"HTTP/1.1 206 Partial Content\r\n")?;
+            down_assert(wire,"Content-Type: multipart/byteranges; boundary="+boundary+"\r\n")?;
+            if body != expected { return err("multipart bytes or order"); }
+        }
+        down_assert(wire,f"Content-Length: {buf.len(body)}\r\n")
+    })
+}
+
+fn test_download_generated_frames() -> result<unit> {
+    trials(|n| {
+        let count = draw(n,0)%9+1;
+        let data = sample_bytes(n,count);
+        let reply = down.reply(200,"application/octet-stream",data)?;
+        let stream = if (n&2) == 0 { down.events()? } else { down.stream(200,"application/octet-stream")? };
+        let producer = down.Producer(|i| {
+            if i == 0 { return ok(some(data)); }
+            if i == 1 { return ok(none()); }
+            err("read after final chunk")
+        });
+        let fixed = down.fixed(reply)?;
+        if down_all(fixed,false)? != down.start(reply,false,DOWN_DATE+60)? { return err("fixed response"); }
+        let chunks = down.chunks(stream,producer)?;
+        if is_ok(down.chunks(reply,producer)) || is_ok(down.fixed(stream)) { return err("wrong framing"); }
+        let number = int_text(n);
+        for content in [fixed,chunks] {
+            let extended = down.field(content,"X-Item",number)?;
+            let headers = down_all(extended,true)?;
+            down_assert(headers,"X-Item: "+number+"\r\n")?;
+            if down_body(headers)? != b"" { return err("body in HEAD response"); }
+            for name in ["Content-Length","Transfer-Encoding","Bad\r\nName"] {
+                if is_ok(down.field(extended,name,number)) { return err("accepted framing or invalid name"); }
+            }
+            if is_ok(down.field(extended,"X-Item",number+"\r\nX-Other: 1")) { return err("line break in value"); }
+        }
+        let expected = buf.join([encoding.bytes(f"{count}\r\n"),data,b"\r\n0\r\n\r\n"],b"");
+        if down_body(down_all(fixed,false)?)? != data || down_body(down_all(chunks,false)?)? != expected {
+            return err("body size or final chunk");
+        }
+
+        let offset = draw(n,1)%128;
+        let info = down_record(offset+count);
+        let request = down_request("GET",f"Range: bytes={offset}-\r\n")?;
+        let no_reads = down.Reader(down_unread);
+        for bad in [down.Resource("audio/wav",offset+count,"weak",none(),false),
+                    down.Resource("audio/wav",offset+count,info.tag,some(DOWN_DATE+1),false)] {
+            if is_ok(down.download(request,bad,DOWN_DATE,no_reads)) { return err("bad validator"); }
+        }
+        let method = down_request("POST","")?;
+        let refused = down.download(method,info,DOWN_DATE,no_reads)?;
+        down_assert(down_all(refused,false)?,"HTTP/1.1 405 ")?;
+        for delta in [0,1,2] {
+            let reader = down.Reader(|at,wanted| {
+                if at != offset || wanted != count { return err("range reader arguments"); }
+                buffer.fill(count-1+delta,n&255)
+            });
+            let result = down.download(request,info,DOWN_DATE,reader)?;
+            let frame = down.begin(result,false,DOWN_DATE)?;
+            if delta == 1 {
+                let some(part) = down.next(frame)? else { return err("missing final range"); };
+                if part.data != buffer.fill(count,n&255)? || is_some(down.next(part)?) {
+                    return err("range extent");
+                }
+            } else if is_ok(down.next(frame)) { return err("accepted a short or long read"); }
+            if is_ok(down.field(result,"eTag",number)) { return err("duplicate representation field"); }
+        }
+        ok(())
+    })
+}
+
+// One file and local listener per test. Each input starts a fresh
+// one-connection service and checks both the packet and worker summary.
+fn test_download_generated_files() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"sample.bin");
+    let data = sample_bytes(82311,257);
+    let size = buf.len(data);
+    down_write(file,data)?;
+    let stamp = fs.file_stamp(file)?;
+    let info = down_record(size);
+    let handler = down.Handler(|request| http.file_content(request,info,file,stamp));
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    trials(|n| {
+        let at = draw(n,0)%size;
+        let last = at + draw(n,1)%(size-at);
+        let range = f"Range: bytes={at}-{last}\r\n";
+        let date = "Sun, 06 Nov 1994 08:49:37 GMT";
+        let old = "Sun, 06 Nov 1994 08:49:36 GMT";
+        let mode = n%12;
+        let method = if mode == 1 { "HEAD" } else { "GET" };
+        let (status,fields) = match mode {
+            0 { (206,range) }
+            1 { (200,range) }
+            2 { (416,f"Range: bytes={size}-\r\n") }
+            3 { (412,f"If-Match: \"old-{n}\"\r\n"+range) }
+            4 { (304,"If-None-Match: W/\"mix,1\"\r\n"+range) }
+            5 { (304,"If-Modified-Since: "+date+"\r\n") }
+            6 { (412,"If-Unmodified-Since: "+old+"\r\n") }
+            7 { (206,"If-Range: "+date+"\r\n"+range) }
+            8 { (200,"If-Range: "+old+"\r\n"+range) }
+            9 { (206,"If-Match: \"mix,1\"\r\nIf-Unmodified-Since: "+old+"\r\n"+range) }
+            10 { (206,f"If-None-Match: \"old-{n}\"\r\nIf-Modified-Since: "+date+"\r\n"+range) }
+            _ { (200,"If-Range: W/\"mix,1\"\r\n"+range) }
+        };
+        let request = down_request(method,fields)?;
+        if is_ok(http.file_content(request,down_record(size+1+at),file,stamp)) {
+            return err("declared length differs from file");
+        }
+        let limits = down.Limits(1+draw(n,2)%128,0,8000,8000,20000);
+        let jobs: task.Group<result<down.Summary>> = task.group();
+        let stop = task.cancellation();
+        task.submit(jobs,room,|socket| http.serve_content(socket,1,limits,stop,handler));
+        let packet = down_exchange(room,method,"/sample",fields)?;
+        let some(waited) = task.next_timeout(jobs,20000)? else { return err("worker timed out"); };
+        let some(summary) = waited else { return err("worker missing"); };
+        if summary? != down.Summary(1,1,0,0,0) { return err("worker counts"); }
+        down_assert(packet,f"HTTP/1.1 {status} ")?;
+        let expected = if status == 206 { data[at..last+1] }
+            else if status == 200 && method == "GET" { data } else { b"" };
+        if down_body(packet)? != expected { return err("selected file bytes"); }
+        if status == 206 {
+            down_assert(packet,f"Content-Range: bytes {at}-{last}/{size}\r\n")?;
+            down_assert(packet,f"Content-Length: {last-at+1}\r\n")?;
+        } else if status == 416 { down_assert(packet,f"Content-Range: bytes */{size}\r\n")?; }
+        else if status == 200 { down_assert(packet,f"Content-Length: {size}\r\n")?; }
+        ok(())
+    })
+}

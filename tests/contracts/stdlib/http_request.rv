@@ -84,3 +84,45 @@ fn test_link_headers() -> result<unit> {
         ok(())
     })
 }
+
+// The adapter supplies lower-case field names. Check exact matches and
+// lookalikes separately so prefixes cannot reserve unrelated headers.
+fn test_request_header_names() -> result<unit> {
+    trials(|n| {
+        let transport = ["connection", "content-length", "host", "keep-alive",
+            "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"];
+        let credentials = ["authorization", "proxy-authorization", "cookie"];
+        let reserved = transport[draw(n, 0) % list_len(transport)];
+        let secret = credentials[draw(n, 1) % list_len(credentials)];
+        test.expect(is_err(_sensitive_header(reserved)), "transport field accepted");
+        test.expect(_sensitive_header(secret)?, "credential left visible");
+        let tag = "x-" + int_text(draw(n, 2)) + "-";
+        for name in [reserved, secret] {
+            test.expect(!_sensitive_header(tag + name)?, "reserved suffix");
+            test.expect(!_sensitive_header(name + tag)?, "reserved prefix");
+        }
+        ok(())
+    })
+}
+
+fn test_link_header_framing() -> result<unit> {
+    trials(|n| {
+        let label = "r" + int_text(n);
+        let path = "/part=" + int_text(draw(n, 1)) + ",a;b";
+        let gap = [" ", "\t", " \t  "][draw(n, 2)%3];
+        let prefix = "<ignored>; title=\"text, \\\"; rel=" + label + "\"; rel=old, " +
+            gap + "<" + path + ">" + gap + "; ReL" + gap + "=" + gap;
+        let first = if (n&1) == 0 { label + gap + "prev" } else { "first" + gap + label };
+        let valid = prefix + "\"" + first + "\"" + gap + ";flag, <later>; rel=" + label;
+        test.equal(target(valid, label), some(path));
+        test.equal(target(valid, "R" + int_text(n)), some(path));
+        test.equal(target(valid, label + "x"), none());
+        test.equal(target(prefix + "\"\\r" + int_text(n) + "\"", label), some(path));
+        for tail in ["", "\"", "\""+label, "\""+label+"\\", "\""+label+"\\\"",
+                     "\""+label+"\"\"\"", "x"+label, "\""+gap+"\""] {
+            test.equal(target(prefix + tail, label), none());
+        }
+        test.equal(target(" \t,   ", label), none());
+        ok(())
+    })
+}

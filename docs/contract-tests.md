@@ -247,6 +247,14 @@ the total size. The [event stream tests](../tests/contracts/stdlib/sse.rv)
 vary UTF-8 splits and line endings, check when an ID becomes visible and
 count inherited IDs against the 16 MiB output limit.
 
+The generated [HTTP header cases](../tests/contracts/stdlib/http_request.rv)
+check exact transport and credential names, lookalike prefixes and
+quoted link parameters. The [download tests](../tests/contracts/stdlib/http_content.rv)
+compare multipart bytes in request order, including payloads that collide
+with every candidate boundary. They reject short and long reads and
+check file slices, conditional requests and worker counts on loopback.
+Run `python3 tools/contracts.py stdlib.http_request stdlib.http_content --stage 2 --seed 801233 --cases 512`.
+
 The [HTTP codec tests](../tests/contracts/stdlib/http_stream.rv) split
 requests inside fields, chunks and trailers. They compare responses with
 the expected wire bytes and check the field, header, date and body limits.
@@ -544,7 +552,10 @@ python3 tools/contracts.py language.packed kernel.records --replay 1844674407370
 ```
 
 The [layout tests](../tests/contracts/stdlib/packed.rv) vary signed
-widths, array lengths, offsets and fields sharing a byte. The
+widths, array lengths, offsets and fields sharing a byte. Generated
+cases compare aligned writes with `buffer.patch`, check the padding
+reserved by nested records and verify the combined limit of 32
+record definitions, including dependencies. The
 [source tests](../tests/contracts/stdlib/source.rv) check which names
 can be used as fields. The other two suites compile fresh readers and
 writers from the [same declaration](../tests/contracts/packed_fixture.rv).

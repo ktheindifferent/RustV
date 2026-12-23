@@ -420,3 +420,144 @@ fn test_packed_nested_offsets() -> result<unit> {
         ok(())
     })
 }
+
+// Child padding is reserved even when no leaf occupies it. Place an
+// independent byte on either side and then move it across the boundary.
+fn test_packed_nested_boundaries() -> result<unit> {
+    trials(|n| {
+        let size = 3 + draw(n, 0) % 31;
+        let count = 1 + draw(n, 1) % 12;
+        let start = 1 + draw(n, 2) % 6;
+        let end = start + size * count;
+        let total = end + 1;
+        let repeated = (n & 1) != 0;
+        let field = if repeated { f"rows[{count}]" } else { "row" };
+        let limit = if repeated { end } else { start + size };
+        let child = f"packed struct Cell({size}) " + "{ u8 value at 1; } ";
+        let prefix = child + f"packed struct Table({total}) " + "{ ";
+        let body = f"Cell {field} at {start}; ";
+        let before = (n & 2) != 0;
+        let adjacent = if before { start - 1 } else { limit };
+        let invalid = if before { start } else { limit - 1 };
+        let tag = f"u8 flag at {adjacent}; ";
+        let overlap = f"u8 flag at {invalid}; ";
+        let members = if before { tag + body } else { body + tag };
+        let group = p.parse_all(prefix + members + "}")?;
+        test.expect(is_err(p.parse_all(prefix + overlap + body + "}")), "child swallowed a field");
+        test.expect(is_err(p.parse_all(prefix + body + overlap + "}")), "child padding reused");
+
+        let native = (n & 4) != 0;
+        let program = p.emit_all([group[1], group[0], group[1]], native)?;
+        test.equal(program, p.emit(group[1], native));
+        test.expect(text.byte_len(program) < 8192, "unbounded generated record");
+        let row = if repeated { "rows[i]" } else { "row" };
+        let address = f"offset + {start}" + (if repeated { f" + i * {size}" } else { "" });
+        test.expect(text_contains(program, f"read_Cell(data, {address})"), "read stride");
+        test.expect(text_contains(program, f"valid_Cell(value.{row})"), "missing child validation");
+        let guard = option_ok_or(text.find(program, "if !valid_Table(value)"), "missing parent guard")?;
+        let store = option_ok_or(text.find(program, f"write_Cell(data, {address}, value.{row})"), "write stride")?;
+        test.expect(guard < store, "child store before validation");
+        let other = p.parse(f"packed struct Cell({size}) " + "{ u8 value at 0; }")?;
+        test.expect(is_err(p.emit_all([other, group[1]], native)), "conflicting child layout");
+        ok(())
+    })
+}
+
+// Cross-check each aligned integer against the buffer module, including
+// signed minima and maxima and the unclaimed bytes before and after it.
+fn test_packed_aligned_storage() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%8;
+        let bits = width*8;
+        let little = draw(n, 0)%2 == 0;
+        let order = if width == 1 { "" } else if little { "le" } else { "be" };
+        let count = 1+draw(n, 1)%4;
+        let index = draw(n, 2)%count;
+        let offset = draw(n, 3)%6;
+        let middle = width*count;
+        let size = middle*2;
+        let record = f"packed struct Words({size}) " + "{ " +
+            f"u{bits}{order} high[{count}] at 0; i{bits}{order} low[{count}] at {middle};" + " }";
+        let schema = p.parse(record)?;
+        let generated = p.emit(schema, (n&8) != 0);
+        test.expect(text_contains(generated, "math.i64_from_bits(") &&
+                    text_contains(generated, "math.i64_bits("), "signed conversion");
+        let mask = if bits == 64 { ~0 } else { (1<<bits)-1 };
+        let sign = 1<<(bits-1);
+        let high = if n%3 == 0 { mask } else { draw(n, 4)&mask };
+        let raw = [sign, sign-1, mask, 0, draw(n, 5)&mask][draw(n, 6)%5];
+        let low = packed_integer(raw, bits);
+        let seed = sample_bytes(n, offset+size+1);
+        let at = offset+width*index;
+        let reference = buffer.patch(seed, [buffer.uint(at, high, width, little)?,
+            buffer.signed(at+middle, low, width, little)?])?;
+        let first = p.write(schema, seed, offset, "high", index, high)?;
+        let both = p.write_signed(schema, first, offset, "low", index, low)?;
+        test.equal(both, reference);
+        test.equal(p.read(schema, reference, offset, "high", index)?, high);
+        test.equal(p.read_signed(schema, reference, offset, "low", index)?, low);
+        test.expect(is_err(p.read_signed(schema, reference, offset, "low", count)), "array bound");
+        test.expect(is_err(p.write_signed(schema, reference, offset+2, "low", 0, low)), "record extent");
+
+        for (pos, begin, span) in [(at, 8, bits), (at, 0, 0), (at, 0, 65),
+                                   (offset+size+2-width, 0, bits), (MAX_INT, 0, bits)] {
+            test.expect(is_none(p.read_bits(seed, pos, begin, span, little)), "invalid bit range");
+            test.expect(is_none(p.put_bits(seed, pos, begin, high, span, little)), "write outside record");
+        }
+        ok(())
+    })
+}
+
+fn test_packed_declaration_limits() -> result<unit> {
+    trials(|n| {
+        let width = (1+draw(n, 0)%8)*8;
+        let name = "Block" + int_text(n);
+        let header = f"packed struct {name}(64) " + "{ ";
+        let field = f"lsb(0,{width}) word[1] at 0;";
+        let code = header + field + " }";
+        test.expect(is_err(p.parse_all(code + code)), "duplicate record");
+        test.expect(is_err(p.parse(code + "packed struct Tail(1) { u8 flag at 0; }")), "multiple records");
+        let cut = draw(n, 1)%text.byte_len(code);
+        test.expect(is_err(p.parse(text.take_chars(code, cut))), "accepted incomplete layout");
+        let too_late = 65-width/8;
+        for invalid in [f"msb(0,{width}) word at {too_late};", "u8 private at 0;",
+            "u8 slot[0] at 0;", "u8 slot[129] at 0;", "lsb(0,0) word at 0;",
+            "i09le word at 0;", "u16xx word at 0;", "i99le word at 0;", "x16le word at 0;"] {
+            test.expect(is_err(p.parse(header + invalid + " }")), invalid);
+        }
+        let schema = p.parse(code)?;
+        if n < 2 {
+            // Independent schemas may each satisfy the definition limit
+            // while their combined dependencies exceed it.
+            let mut left = "";
+            let mut right = "";
+            for i in 0..33 {
+                let item = f"packed struct D{i}(1) " + "{ u8 flag at 0; } ";
+                if i < 16 { text_append(left, item); } else { text_append(right, item); }
+            }
+            // Group two of the declarations under a single parent.
+            let parent = "packed struct Both(2) { D0 first at 0; D1 second at 1; }";
+            let records = p.parse_all(left + parent)?;
+            let rest = p.parse_all(right)?;
+            let mut group = [records[16]];
+            for i in 2..16 { push(group, records[i]); }
+            for i in 0..15 { push(group, rest[i]); }
+            test.expect(is_ok(p.emit_all(group, n == 1)), "32 definitions");
+            push(group, rest[15]);
+            test.expect(is_err(p.parse_all(left + right)), "33 records");
+            test.expect(is_err(p.emit_all(group, n == 1)), "33 emitted definitions from 31 layouts");
+            let mut depth = "packed struct R0(1) { u8 flag at 0; } ";
+            for i in 1..9 {
+                text_append(depth, f"packed struct R{i}(1) " + "{ " + f"R{i-1} previous at 0;" + " } ");
+            }
+            test.expect(is_err(p.parse_all(depth)), "ninth level");
+        }
+        let mut copies = list<p.Layout>();
+        for i in 0..32 { push(copies, schema); }
+        let native = (n&1) != 0;
+        test.equal(p.emit_all(copies, native)?, p.emit(schema, native));
+        push(copies, schema);
+        test.expect(is_err(p.emit_all(copies, native)), "layout count");
+        ok(())
+    })
+}
