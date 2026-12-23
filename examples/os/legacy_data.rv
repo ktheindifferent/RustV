@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build a data image with two primary partitions in slots one and four.
+// Compile alongside the hosted helpers generated from partition.rvp.
+use std buffer;
+use std disk;
+use std fat;
+use std io;
+
+fn address(int lba) -> Chs {
+    let track = lba / 63;
+    let cylinder = track / 16;
+    Chs(track % 16, 1 + lba % 63, cylinder >> 8, cylinder & 255)
+}
+
+fn partition(int start, int count) -> PrimarySlot {
+    PrimarySlot(0, address(start), 1, address(start + count - 1), start, count)
+}
+
+fn legacy_disk() -> result<bytes> {
+    let zero = Chs(0, 0, 0, 0);
+    let unused = PrimarySlot(0, zero, 0, zero, 0, 0);
+    let west = partition(64, 192);
+    let east = partition(768, 256);
+    let table = BootSector(0x20565201, array[west, unused, unused, east], 0xaa55);
+    let blank = buffer.fill(size_BootSector(), 0)?;
+    let some(header) = write_BootSector(blank, 0, table) else { return err("MBR encoding"); };
+    if read_BootSector(header, 0) != some(table) { return err("MBR round trip"); }
+    let first = fat.build(12, west.sectors, west.start, 1, "WEST", [
+        fat.Source("Records/Levels.csv", false, b"time,depth\n12,4.5\n13,4.9\n")
+    ])?;
+    let last = fat.build(12, east.sectors, east.start, 2, "EAST", [
+        fat.Source("Read me.txt", false, b"East station online\n")
+    ])?;
+    let image = buffer.build(1024 * 512, 0, [
+        buffer.Patch(0, header), buffer.Patch(west.start * 512, first), buffer.Patch(east.start * 512, last)
+    ])?;
+    let parts = disk.mbr(image, 512)?;
+    if list_len(parts) != 2 || parts[0].slot != 1 || parts[0].start != west.start ||
+        parts[1].slot != 4 || parts[1].start != east.start || parts[1].sectors != east.sectors {
+        return err("partition bounds");
+    }
+    ok(image)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 1 { return err("legacy_data OUTPUT.raw"); }
+    let image = legacy_disk()?;
+    let writer = io.stage(files[0])?;
+    io.write(writer, image)?;
+    io.commit(writer)?;
+    print("MBR   1024 sectors   2 FAT12 volumes");
+    ok(())
+}

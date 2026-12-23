@@ -256,6 +256,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Disk Survey](docs/kernels.md#read-a-second-disk) | Boot a read-only RustV disk sampler in QEMU. Read a separate ATA drive after firmware exit and plot nonzero byte counts and display two checksums. |
 | [Serial monitor](docs/kernels.md#run-an-interactive-serial-monitor) | Boot a RustV prompt in QEMU, inspect memory and PCI devices, and browse the sample volume with `ls` and `cat`. |
 | [Cabinet](examples/os/cabinet.rv) | [Browse a FAT volume](docs/kernels.md#read-a-fat-volume-after-boot) and preview files in a kernel. |
+| [Partition table](docs/kernels.md#describe-a-partition-table) | Generate RustV code for nested records and write a data disk with two primary partitions. |
 | [Temperature display](examples/os/scope.rv) | [Share a packed record](docs/kernels.md#share-a-binary-record) between a hosted program and a kernel, then boot a chart of the readings. |
 | [System inventory](examples/os/inventory.rv) | Display PCI addresses, interrupt capacities and memory totals with a [freestanding console](docs/kernels.md#print-a-boot-log). |
 | [Boot log](examples/os/logbook.rv) | [Run cooperative jobs](docs/kernels.md#run-cooperative-jobs) and route UTF-8 messages through a bounded mailbox. |

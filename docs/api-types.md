@@ -616,11 +616,11 @@ Use `mqtt.Client client` for the next operation. Send `list<bytes> writes` in or
 
 ### `packed.Layout`
 
-An opaque validated record description. Use `packed.name`, `packed.size` and `packed.fields` to inspect it.
+An opaque validated record description. Use `packed.name`, `packed.size` and `packed.fields` to inspect it. Nested layouts include their dependencies so `packed.emit` can generate a complete source file.
 
 ### `packed.Field`
 
-Read `text name`, `int offset` in bytes, `int first` within the first byte, `int width` in bits per element, `bool little` for low-bit-first order, `bool signed` for two's complement, `int count` and `bool repeated` for a declared array. A one-element array keeps `repeated` true.
+Read `text name` (including the path for a nested field), `int offset` in bytes from the outer record, `int first` within the first byte, `int width` in bits per element, `bool little` for low-bit-first order, `bool signed` for two's complement, `int count` and `bool repeated` for a declared array. A one-element array keeps `repeated` true.
 
 ### `source.Kind`
 

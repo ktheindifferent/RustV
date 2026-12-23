@@ -52,7 +52,23 @@ build/rustv-os examples/os/scope.rv examples/os/samples.rvp --paging --stack 655
 
 The host gets a `Samples` record, `size_Samples()`, `read_Samples` and `write_Samples`. In the kernel, the reader takes a `native.View` and the writer takes a `native.Buffer`. The writer checks all values before changing any byte. It preserves gaps, so start with cleared storage to keep reserved bits zero. See [`std packed`](api/packed.md) for the complete grammar, dynamic access and signed-width limits.
 
-Pass up to 32 `.rvp` files alongside the `.rv` sources. Each file declares one record. `rustv-os` generates the freestanding helpers in its temporary build directory. For a standalone archive or to inspect the generated code, use `build/rustv-os --emit-layout native examples/os/samples.rvp -o build/kernel_samples.rv` and compile that file alongside the kernel instead. Give each record a distinct name. Use one generated variant per program.
+Pass up to 32 record declarations across the `.rvp` files alongside the `.rv` sources. To use a record as a field, declare it earlier in the same file. `rustv-os` generates the freestanding helpers in its temporary build directory. For a standalone archive or to inspect the generated code, use `build/rustv-os --emit-layout native examples/os/samples.rvp -o build/kernel_samples.rv` and compile that file alongside the kernel instead. Give each record a distinct name. Use one generated variant per program.
+
+## Describe a partition table
+
+The [partition declaration](../examples/os/partition.rvp) describes a 512-byte boot sector with four primary slots. Each slot contains two three-byte addresses. The [image builder](../examples/os/legacy_data.rv) uses those types to write a sample disk with FAT12 volumes in slots 1 and 4. The middle two slots are empty.
+
+```sh
+make compiler-os
+build/rustv-os --emit-layout hosted examples/os/partition.rvp -o build/host_partitions.rv
+build/rustv1 run build/host_partitions.rv examples/os/legacy_data.rv -- build/legacy.raw
+```
+
+Read a sector with `read_BootSector(data, 0)`. After matching `some(header)`, `header.slots[3].start` is the LBA of slot 4 and `header.slots[3].last.sector` is its last sector number in the legacy address. The generated writer checks each field before changing the buffer. The first 440 bytes and bytes 444 and 445 belong to no field and survive a write.
+
+A successful decode only checks that all the bytes are present. Validate the signature, partition types and extents before using them. The sample checks the result with [`disk.mbr`](api/disk.md#build-and-inspect-a-small-disk). A kernel can use [`native.mbr_table`](api/native.md#inspect-primary-mbr-slots) and `native.mbr_entry` for the same checks.
+
+The [packed record API](api/packed.md#embed-one-record-in-another) also lets a tool read or update an individual field by name. For the start of the last slot, use `slots[3].start` with index zero. See [the UEFI partition format](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html) for the legacy and protective MBR layouts.
 
 ## Pack named boot files
 

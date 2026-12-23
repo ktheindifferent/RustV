@@ -556,6 +556,32 @@ fn named_files(path sdk, path volume, path target, path log, path message) -> re
     ok(())
 }
 
+fn nested_files(path sdk, path root, path volume, path target, path log) -> result<unit> {
+    let schema = path("examples/os/partition.rvp");
+    let types = packed.parse_all(fs.read_text_bounded(schema,65536)?)?;
+    let generated = fs.join(root,"slot helpers.rv");
+    let raw = fs.join(root,"primary partitions.raw");
+    let header = fs.join(root,"first sector");
+    let out = path("-o");
+    if command(sdk,[path("--emit-layout"),path("hosted"),schema,out,generated])? != 0 ||
+        list_len(types) != 3 || fs.read_text_bounded(generated,65536)? != packed.emit(types[2],false) {
+        return err("nested record generation");
+    }
+    if command(path("build/rustv1"),[path("run"),generated,path("examples/os/legacy_data.rv"),
+        path("--"),raw])? != 0 { return err("hosted partition builder"); }
+    let image = fs.read_regular_bounded(raw,524288)?;
+    if buf.len(image) != 524288 || list_len(disk.mbr(image,512)?) != 2 ||
+        packed.read(types[2],image,0,"slots[3].last.sector",0)? != 16 ||
+        packed.read(types[2],image,0,"slots[0].sectors",0)? != 192 {
+        return err("nested partition fields");
+    }
+    write_fixture(header,image[..512])?;
+    let args = [path("tests/native_records.rv"),schema,path("--paging"),path("--stack"),
+        path("65536"),path("--emulator"),path("--resource"),header,out,target];
+    if command(sdk,args)? != 0 { return err("nested record compilation"); }
+    boot(volume,log,false,67,"EPK")
+}
+
 fn packed_files(path sdk, path root, path volume, path target, path log) -> result<unit> {
     let layout = path("examples/os/samples.rvp");
     let schema = packed.parse(fs.read_text_bounded(layout, 65536)?)?;
@@ -703,6 +729,7 @@ fn main() -> result<unit> {
     boot(esp, log, true, 23, "EPK")?;
     named_files(sdk, esp, target, log, resource)?;
     packed_files(sdk, root.path, esp, target, log)?;
+    nested_files(sdk, root.path, esp, target, log)?;
     boot_filesystem(sdk, root.path, esp, target, log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;

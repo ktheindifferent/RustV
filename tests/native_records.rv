@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare generated field access with the native slot parser. The last
+// invalid child must reject the entire write, including earlier siblings.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let source = native.boot_resource(boot);
+    if native.length(source) != size_BootSector() || size_PrimarySlot() != 16 ||
+        size_Chs() != 3 || native.capacity(work) < 514 { return 76; }
+    let some(header) = read_BootSector(source,0) else { return 77; };
+    let some(table) = native.mbr_table(source,1024) else { return 78; };
+    if header.signature != 0xaa55 || header.disk_id != 0x20565201 || table.count != 2 ||
+        table.protective || read_BootSector(source,1) != none() ||
+        read_BootSector(source,~0) != none() { return 79; }
+    for i in 0..4 {
+        let value = header.slots[i];
+        let some(slot) = native.mbr_entry(source,1024,i+1) else {
+            if value.kind != 0 { return 80; }
+            continue;
+        };
+        if slot.kind != value.kind || slot.start != value.start || slot.sectors != value.sectors {
+            return 81;
+        }
+    }
+    if header.slots[3].first.head != 12 || header.slots[3].last.sector != 16 ||
+        header.slots[3].last.cylinder_low != 1 { return 82; }
+    let mut bad = header;
+    bad.disk_id = 0;
+    bad.slots[3].last.sector = 64;
+    native.fill_u8(work,0,514,0xa5);
+    let bytes = native.view(work);
+    if valid_BootSector(bad) || write_BootSector(work,1,bad) ||
+        write_BootSector(native.region(work,0,512),1,header) { return 83; }
+    for i in 0..514 { if native.u8(bytes,i) != 0xa5 { return 84; } }
+    if !write_BootSector(work,1,header) || read_BootSector(bytes,1) != some(header) ||
+        !native.equal(native.slice(bytes,447,66),native.slice(source,446,66)) { return 85; }
+    for i in 0..441 { if native.u8(bytes,i) != 0xa5 { return 86; } }
+    if native.u16(bytes,445) != 0xa5a5 || native.u8(bytes,513) != 0xa5 { return 87; }
+    67
+}

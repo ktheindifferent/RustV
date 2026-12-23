@@ -157,3 +157,42 @@ two readers for Axis
 Generate a complete RustV source file. For `Axis` it defines `copy struct Axis`, `size_Axis()`, `read_Axis(data, offset)` and `write_Axis(data, offset, value)`. Unsigned fields become `int`, signed fields become `i64` and declared arrays keep their lengths, including one. Both readers return `option<Axis>`.
 
 Pass `true` to read from `native.View` and write into `native.Buffer`. The writer returns `bool` and checks all values and the full record before its first store. Pass `false` to read from `bytes` and return `option<bytes>` on write. Both preserve unclaimed bits. Initialize reserved bits explicitly, for example by starting with zeroed bytes. Supply separate declarations with distinct names to avoid collisions with other source files.
+
+## Embed one record in another
+
+Use an earlier type in a later declaration. An array of records has a stride equal to the declared byte size of its element, including padding. Here each three-byte sample leaves its last byte untouched. The two readings start at offsets 1 and 4.
+
+```rustv playground
+use std packed;
+use std buffer;
+
+fn main() -> result<unit> {
+    let code = "packed struct Sample(3) { i16be reading at 0; } " +
+        "packed struct Row(7) { u8 kind at 0; Sample channels[2] at 1; }";
+    let types = packed.parse_all(code)?;
+    let row = types[1];
+    let empty = buffer.fill(packed.size(row), 0)?;
+    let data = packed.write_signed(row, empty, 0, "channels[1].reading", 0, -12i64)?;
+    let value = packed.read_signed(types[0], data, 4, "reading", 0)?;
+    let helpers = packed.emit_all(types, true)?;
+    if !text_contains(helpers, "array<Sample, 2> channels") { return err("missing array"); }
+    print(f"second channel {value}");
+    ok(())
+}
+```
+
+```text
+second channel -12
+```
+
+### `packed.parse_all`
+
+Parse one to 32 records in declaration order. Each name must be unique. Refer to earlier types in the same input. Child records occupy whole bytes, including their gaps. A second field overlapping any of these bytes fails validation. A record may have up to eight levels including itself and 128 scalar elements after expanding all children.
+
+`packed.fields` lists the scalar fields in declaration order. Their byte offsets are relative to the outer record. Use `channels[1].reading` to address a member of the second child. If the leaf itself is an array, select its element with the separate index argument of `packed.read` or `packed.write`. The signed variants use the same names and offsets.
+
+### `packed.emit_all`
+
+Generate a single RustV source file for one to 32 layouts and all their dependencies. Shared declarations appear once. Conflicting definitions of the same name or more than 32 distinct records fail. Use `packed.emit` on a single outer record to include only the declarations it needs.
+
+Each embedded member keeps its record type. A multi-record program also defines `valid_Name(value)` for each record. The writer checks the whole value, including every array element, before storing anything. This checks the field widths. Applications still need to check signatures, counts and other format rules. See [the partition table example](../kernels.md#describe-a-partition-table).

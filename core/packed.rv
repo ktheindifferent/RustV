@@ -9,7 +9,11 @@ use std math;
 
 eq struct Field(text name, int offset, int first, int width, bool little,
     bool signed, int count, bool repeated);
-eq struct Layout(private text name, private int size, private list<Field> members);
+// Direct fields retain the declared record types for code generation.
+// Public fields describe scalar leaves with absolute byte offsets.
+eq struct _Record(text name, int size, list<Field> members, list<text> types);
+eq struct Layout(private text name, private int size, private list<Field> members,
+    private list<_Record> definitions, private int depth, private int elements);
 struct _Shape(int first, int width, bool little, bool signed, int next);
 
 fn _word(list<src.Token> words, int i) -> text {
@@ -63,8 +67,7 @@ fn _shape(list<src.Token> words, int at) -> result<_Shape> {
     err(f"{_at(words, at)}: expected a packed field type such as u8, i24be or lsb(1, 3)")
 }
 
-fn _field(list<src.Token> words, int at, int size) -> result<(Field, int)> {
-    let kind = _shape(words, at)?;
+fn _field(list<src.Token> words, _Shape kind, int size) -> result<(Field, int)> {
     let name = _word(words, kind.next);
     if !src.identifier(name) || text.byte_len(name) > 64 || name == "private" {
         return err(f"{_at(words, kind.next)}: expected a field name of up to 64 bytes");
@@ -87,50 +90,118 @@ fn _field(list<src.Token> words, int at, int size) -> result<(Field, int)> {
     ok((Field(name, offset, kind.first, kind.width, kind.little, kind.signed, count, repeated), i + 3))
 }
 
-fn parse(text code) -> result<Layout> {
-    if text.byte_len(code) > 65536 { return err("layout exceeds 65536 source bytes"); }
-    let words = src.tokenize(code)?;
-    _expect(words, 0, "packed")?;
-    _expect(words, 1, "struct")?;
-    let record = _word(words, 2);
+fn _previous(list<Layout> records, text name) -> option<Layout> {
+    for record in records { if record.name == name { return some(record); } }
+    none()
+}
+
+fn _end(Field field) -> int {
+    field.offset + (field.first + field.count * field.width + 7) / 8
+}
+
+fn _record(list<src.Token> words, int start, list<Layout> records) -> result<(Layout, int)> {
+    _expect(words, start, "packed")?;
+    _expect(words, start + 1, "struct")?;
+    let record = _word(words, start + 2);
     if !src.identifier(record) || text.byte_len(record) > 64 ||
         encoding.bytes(record)[0] < 65 || encoding.bytes(record)[0] > 90 {
-        return err(f"{_at(words, 2)}: expected a capitalized record name of up to 64 bytes");
+        return err(f"{_at(words, start + 2)}: expected a capitalized record name of up to 64 bytes");
     }
-    _expect(words, 3, "(")?;
-    let size = _number(words, 4, 65536)?;
-    if size == 0 { return err(f"{_at(words, 4)}: a record needs at least one byte"); }
-    _expect(words, 5, ")")?;
-    _expect(words, 6, "{")?;
-    let mut i = 7;
+    if is_some(_previous(records, record)) {
+        return err(f"{_at(words, start + 2)}: duplicate record {record}");
+    }
+    _expect(words, start + 3, "(")?;
+    let size = _number(words, start + 4, 65536)?;
+    if size == 0 { return err(f"{_at(words, start + 4)}: a record needs at least one byte"); }
+    _expect(words, start + 5, ")")?;
+    _expect(words, start + 6, "{")?;
+    let mut i = start + 7;
     let mut members = list<Field>();
+    let mut types = list<text>();
+    let mut leaves = list<Field>();
     let mut owner = map<int, int>();
+    let mut definitions = list<_Record>();
+    let mut included = set<text>();
     let mut total = 0;
+    let mut depth = 1;
     while _word(words, i) != "}" {
         if list_len(members) >= 48 { return err(f"{_at(words, i)}: more than 48 fields"); }
-        let (field, next) = _field(words, i, size)?;
-        for previous in members {
+        let nested = _previous(records, _word(words, i));
+        let kind = if let some(child) = nested { _Shape(0, child.size * 8, true, false, i + 1) }
+            else { _shape(words, i)? };
+        let (field, next) = _field(words, kind, size)?;
+        for j, previous in members {
             if field.name == previous.name { return err(f"{_at(words, i)}: duplicate field {field.name}"); }
-        }
-        total += field.count;
-        if total > 128 { return err(f"{_at(words, i)}: more than 128 scalar elements"); }
-        // Compare physical bit numbers. The same byte may legitimately
-        // hold two disjoint fields with opposite numbering directions.
-        for bit in field.first..field.first + field.width * field.count {
-            let b = if field.little { bit % 8 } else { 7 - bit % 8 };
-            let key = (field.offset + bit / 8) * 8 + b;
-            if let some(old) = map_get(owner, key) {
-                let other = members[old].name;
-                return err(f"{_at(words, i)}: {field.name} overlaps {other} at byte {key / 8} bit {b}");
+            // Embedded records reserve whole bytes including gaps. Never
+            // populate the bit map for large ranges of reserved bytes.
+            if (is_some(nested) || types[j] != "") && previous.offset < _end(field) &&
+                field.offset < _end(previous) {
+                return err(f"{_at(words, i)}: {field.name} overlaps {previous.name}");
             }
-            put(owner, key, list_len(members));
+        }
+        if let some(child) = nested {
+            if child.depth >= 8 { return err(f"{_at(words, i)}: more than eight record levels"); }
+            if depth <= child.depth { depth = child.depth + 1; }
+            total += child.elements * field.count;
+        } else { total += field.count; }
+        if total > 128 { return err(f"{_at(words, i)}: more than 128 scalar elements"); }
+        if let some(child) = nested {
+            push(types, child.name);
+            for definition in child.definitions {
+                if !set_contains(included, definition.name) {
+                    set_insert(included, definition.name);
+                    push(definitions, definition);
+                }
+            }
+            for index in 0..field.count {
+                let prefix = if field.repeated { f"{field.name}[{index}]." } else { field.name + "." };
+                let base = field.offset + index * child.size;
+                for member in child.members {
+                    push(leaves, Field(prefix + member.name, base + member.offset, member.first,
+                        member.width, member.little, member.signed, member.count, member.repeated));
+                }
+            }
+        } else {
+            push(types, "");
+            push(leaves, field);
+            // Compare physical bits even across opposite numbering directions.
+            for bit in field.first..field.first + field.width * field.count {
+                let b = if field.little { bit % 8 } else { 7 - bit % 8 };
+                let key = (field.offset + bit / 8) * 8 + b;
+                if let some(old) = map_get(owner, key) {
+                    let other = members[old].name;
+                    return err(f"{_at(words, i)}: {field.name} overlaps {other} at byte {key / 8} bit {b}");
+                }
+                put(owner, key, list_len(members));
+            }
         }
         push(members, field);
         i = next;
     }
     if list_len(members) == 0 { return err(f"{_at(words, i)}: empty packed record"); }
-    if i + 1 != list_len(words) { return err(f"{_at(words, i + 1)}: trailing input after packed record"); }
-    ok(Layout(record, size, members))
+    push(definitions, _Record(record, size, members, types));
+    ok((Layout(record, size, leaves, definitions, depth, total), i + 1))
+}
+
+fn parse_all(text code) -> result<list<Layout>> {
+    if text.byte_len(code) > 65536 { return err("layout exceeds 65536 source bytes"); }
+    let words = src.tokenize(code)?;
+    if list_len(words) == 0 { return err("expected a packed record"); }
+    let mut records = list<Layout>();
+    let mut i = 0;
+    while i < list_len(words) {
+        if list_len(records) >= 32 { return err(f"{_at(words, i)}: more than 32 records"); }
+        let (schema, next) = _record(words, i, records)?;
+        push(records, schema);
+        i = next;
+    }
+    ok(records)
+}
+
+fn parse(text code) -> result<Layout> {
+    let records = parse_all(code)?;
+    if list_len(records) != 1 { return err("expected one packed record, use packed.parse_all for several"); }
+    ok(records[0])
 }
 
 fn name(Layout schema) -> text { schema.name }
@@ -318,7 +389,42 @@ fn _access(Field field, int n, bool kernel, bool writing) -> text {
     code
 }
 
-fn emit(Layout schema, bool freestanding) -> text {
+fn _nested_read(Field field, text child, int n) -> text {
+    let call = "read_" + child + "(data, ";
+    let at = f"offset + {field.offset}";
+    let first = if field.repeated { f"head{n}" } else { f"v{n}" };
+    let mut code = "    let some(" + first + ") = " + call + at + ") else { return none(); };\n";
+    if field.repeated {
+        text_append(code, f"    let mut v{n} = array[{first}; {field.count}];\n");
+        text_append(code, f"    for i in 1..{field.count}" + " {\n");
+        text_append(code, "        let some(element) = " + call + _address(field, true) +
+            ") else { return none(); };\n");
+        text_append(code, f"        v{n}[i] = element;\n" + "    }\n");
+    }
+    code
+}
+
+fn _nested_write(Field field, text child, int n, bool checking, bool kernel) -> text {
+    let value = "value." + field.name + (if field.repeated { "[i]" } else { "" });
+    let indent = if field.repeated { "        " } else { "    " };
+    let mut code = "";
+    if field.repeated { text_append(code, f"    for i in 0..{field.count}" + " {\n"); }
+    if checking {
+        text_append(code, indent + "if !valid_" + child + "(" + value + ") { return false; }\n");
+    } else {
+        let call = "write_" + child + "(data, " + _address(field, true) + ", " + value + ")";
+        if kernel {
+            text_append(code, indent + "if !" + call + " { return false; }\n");
+        } else {
+            text_append(code, indent + f"let some(updated{n}) = " + call + " else { return none(); };\n");
+            text_append(code, indent + f"data = updated{n};\n");
+        }
+    }
+    if field.repeated { text_append(code, "    }\n"); }
+    code
+}
+
+fn _definition(_Record schema, bool freestanding, bool grouped) -> text {
     let record = schema.name;
     let width = schema.size;
     let input = if freestanding { "native.View" } else { "bytes" };
@@ -328,25 +434,36 @@ fn emit(Layout schema, bool freestanding) -> text {
     let capacity = if freestanding { "native.capacity" } else { "buf.len" };
     let fail = if freestanding { "false" } else { "none()" };
     let success = if freestanding { "true" } else { "some(data)" };
-    let mut signed = false;
     let mut params = list<text>();
     let mut values = list<text>();
     let mut read = "";
     let mut bounds = "";
     let mut write = "";
     for i, field in schema.members {
-        if field.signed { signed = true; }
-        push(params, _type(field) + " " + field.name);
         push(values, f"v{i}");
-        let suffix = if field.repeated { "[i]" } else { "" };
-        text_append(read, _access(field, i, freestanding, false));
-        text_append(bounds, _bounds(field, "value." + field.name + suffix, fail));
-        text_append(write, _access(field, i, freestanding, true));
+        let child = schema.types[i];
+        if child != "" {
+            let kind = if field.repeated { f"array<{child}, {field.count}>" } else { child };
+            push(params, kind + " " + field.name);
+            text_append(read, _nested_read(field, child, i));
+            text_append(bounds, _nested_write(field, child, i, true, freestanding));
+            text_append(write, _nested_write(field, child, i, false, freestanding));
+        } else {
+            push(params, _type(field) + " " + field.name);
+            let suffix = if field.repeated { "[i]" } else { "" };
+            let reject = if grouped { "false" } else { fail };
+            text_append(read, _access(field, i, freestanding, false));
+            text_append(bounds, _bounds(field, "value." + field.name + suffix, reject));
+            text_append(write, _access(field, i, freestanding, true));
+        }
     }
-    let imports = if freestanding { "use native;\n" } else { "use std bytes as buf;\nuse std packed;\n" };
-    let numbers = if signed { "use std math;\n" } else { "" };
-    "// Generated by std packed. Edit the packed struct declaration.\n" +
-        imports + numbers + "\ncopy struct " + record + "(" + text_join(params, ", ") + ");\n\n" +
+    // Check every descendant before changing the caller's first byte.
+    let mut validation = "";
+    if grouped {
+        validation = f"fn valid_{record}({record} value) -> bool" + " {\n" + bounds + "    true\n}\n\n";
+        bounds = "    if !valid_" + record + "(value) { return " + fail + "; }\n";
+    }
+    "copy struct " + record + "(" + text_join(params, ", ") + ");\n\n" + validation +
         f"fn size_{record}() -> int" + " { " + f"{width}" + " }\n\n" +
         f"fn read_{record}({input} data, int offset) -> option<{record}>" + " {\n" +
         f"    if offset > {length}(data) || {width} > {length}(data) - offset" +
@@ -355,4 +472,41 @@ fn emit(Layout schema, bool freestanding) -> text {
         f"fn write_{record}({output} data, int offset, {record} value) -> {written}" + " {\n" +
         f"    if offset > {capacity}(data) || {width} > {capacity}(data) - offset" +
         " { return " + fail + "; }\n" + bounds + write + "    " + success + "\n}\n"
+}
+
+fn _program(list<_Record> records, bool freestanding) -> text {
+    let mut signed = false;
+    for record in records {
+        for field in record.members { if field.signed { signed = true; } }
+    }
+    let imports = if freestanding { "use native;\n" } else { "use std bytes as buf;\nuse std packed;\n" };
+    let numbers = if signed { "use std math;\n" } else { "" };
+    let mut output = "// Generated by std packed. Edit the packed struct declaration.\n" + imports + numbers;
+    for record in records {
+        text_append(output, "\n");
+        text_append(output, _definition(record, freestanding, list_len(records) > 1));
+    }
+    output
+}
+
+fn emit(Layout schema, bool freestanding) -> text {
+    _program(schema.definitions, freestanding)
+}
+
+fn emit_all(list<Layout> schemas, bool freestanding) -> result<text> {
+    if list_len(schemas) == 0 || list_len(schemas) > 32 { return err("expected 1 to 32 layouts"); }
+    let mut records = list<_Record>();
+    let mut names = map<text, int>();
+    for schema in schemas {
+        for record in schema.definitions {
+            if let some(previous) = map_get(names, record.name) {
+                if records[previous] != record { return err("conflicting layouts for " + record.name); }
+            } else {
+                if list_len(records) == 32 { return err("more than 32 record definitions"); }
+                put(names, record.name, list_len(records));
+                push(records, record);
+            }
+        }
+    }
+    ok(_program(records, freestanding))
 }

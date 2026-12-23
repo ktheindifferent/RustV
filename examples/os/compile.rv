@@ -15,9 +15,9 @@ use std text;
 use std uefi;
 use std uuid;
 
-fn declaration(path file) -> result<packed.Layout> {
+fn declarations(path file) -> result<list<packed.Layout>> {
     let code = fs.read_text_bounded(file, 65536)?;
-    match packed.parse(code) {
+    match packed.parse_all(code) {
         ok(schema) { ok(schema) }
         err(message) { err(path_text(file)? + ": " + message) }
     }
@@ -76,21 +76,26 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     }
     fs.replace_text(adapter, adapter_text)?;
     let mut arguments = [path("build-lib"), adapter];
-    let mut layouts = 0;
+    let mut schemas = list<packed.Layout>();
+    let mut sources_seen = 0;
     for source in sources {
         let ext = fs.extension(source);
         if ext == some(path("rvp")) {
-            if layouts >= 32 { return err("at most 32 packed record declarations per kernel"); }
-            let schema = declaration(source)?;
-            let helpers = fs.join(dir.path, f"packed_{layouts}.rv");
-            fs.replace_text(helpers, packed.emit(schema, true))?;
-            push(arguments, helpers);
-            layouts += 1;
+            for schema in declarations(source)? {
+                if list_len(schemas) >= 32 { return err("at most 32 packed record declarations per kernel"); }
+                push(schemas, schema);
+            }
         } else if ext == some(path("rv")) {
             push(arguments, fs.canonical(source)?);
+            sources_seen += 1;
         } else { return err("pass .rv sources with optional .rvp declarations or a single .a or .o file"); }
     }
-    if layouts == list_len(sources) { return err("a .rvp declaration needs a .rv kernel source"); }
+    if sources_seen == 0 { return err("a .rvp declaration needs a .rv kernel source"); }
+    if list_len(schemas) != 0 {
+        let helpers = fs.join(dir.path, "records.rv");
+        fs.replace_text(helpers, packed.emit_all(schemas, true)?)?;
+        push(arguments, helpers);
+    }
     push(arguments, path("-o"));
     push(arguments, archive);
     let build = process.start_program(compiler, arguments)?;
@@ -221,8 +226,8 @@ fn run(cli.Matches flags) -> result<unit> {
             if cli.has(flags, key) { return err("kernel options cannot be combined with --emit-layout"); }
         }
         distinct(files[0], output)?;
-        let schema = declaration(files[0])?;
-        let generated = packed.emit(schema, target == "native");
+        let schemas = declarations(files[0])?;
+        let generated = packed.emit_all(schemas, target == "native")?;
         return save(output, encoding.bytes(generated));
     }
     if kind != "efi" && kind != "img" && kind != "cpio" { return err("use .efi, .img or .cpio output"); }

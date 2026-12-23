@@ -107,7 +107,18 @@ Run `python3 tools/contracts.py kernel.pci stdlib.uefi --stage 2 --cases 256` an
 
 ## Packed record generation
 
-`core/packed.rv` parses one `.rvp` with `std source`. It checks overlap by physical bit position because adjacent low-first and high-first fields can share a byte. The private `packed.Layout` is the boundary between source text and the emitter. Only validated names and normalized numbers enter generated RustV. Preserve the signed-width and full-record preflight before any native store. Both writers leave padding intact.
+`core/packed.rv` parses `.rvp` files with `std source`. It checks overlap by physical bit position because adjacent low-first and high-first fields can share a byte. The private `packed.Layout` is the boundary between source text and the emitter. Only validated names and normalized numbers enter generated RustV. Preserve the signed-width and full-record preflight before any native store. Both writers leave padding intact.
+
+`packed.parse_all` resolves types in declaration order within one file.
+Each layout keeps the definitions needed for typed code and the paths
+and offsets of its scalar fields for dynamic access. Reserve the full
+width of any embedded record including gaps. The eight-level and
+128-element bounds apply after expansion. `packed.emit_all` merges
+shared definitions and checks for conflicts before emitting code. The
+grouped writer calls `valid_Name` for every child before making changes.
+`tests/native_records.rv` checks failure on the last slot of the
+[partition table](../docs/kernels.md#describe-a-partition-table) and
+compares the generated reader with the native decoder in QEMU.
 
 The [shared record example](../docs/kernels.md#share-a-binary-record) uses `examples/os/samples.rvp` with `scope_data.rv` on the host and `scope.rv` in a freestanding kernel. Keep `.rvp` examples in `SDK_GUIDES`, `tools/package_backend.py` and `tools/build_portable_sdk.py`. Run `python3 tools/contracts.py stdlib.source stdlib.packed --stage 2 --cases 256` for parser and byte checks. `make check-os` exercises generation through `examples/os/compile.rv` and boots the graph and a malformed final frame in `tests/uefi_qemu.rv`.
 

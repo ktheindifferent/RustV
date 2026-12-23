@@ -326,3 +326,97 @@ fn test_packed_generated_helpers() -> result<unit> {
         ok(())
     })
 }
+
+fn test_packed_nested_records() -> result<unit> {
+    let source = "packed struct Axis(6) { lsb_signed(2,5) delta[3] at 0; u16be gain at 4; }" +
+        "packed struct Pair(13) { Axis values[2] at 1; }" +
+        "packed struct Unit(34) { Axis first at 0; Pair pair[2] at 7; u8 sequence at 33; }";
+    let group = p.parse_all(source)?;
+    if list_len(group) != 3 || p.name(group[1]) != "Pair" || p.size(group[2]) != 34 ||
+        list_len(p.fields(group[2])) != 11 || is_ok(p.parse(source)) { return err("nested metadata"); }
+    let final = "pair[1].values[1].delta";
+    let some(field) = p.find(group[2], final) else { return err("no nested field"); };
+    if field.offset != 27 || field.first != 2 || field.width != 5 || !field.signed ||
+        !field.little || !field.repeated || field.count != 3 { return err("nested metadata offset"); }
+    let initial = buffer.fill(36, 0x5a)?;
+    let a = p.write_signed(group[2], initial, 1, final, 2, -16i64)?;
+    let b = p.write(group[2], a, 1, "pair[1].values[1].gain", 0, 0x73b2)?;
+    if b[..28] != initial[..28] || b[31] != 0x5a || b[32..] != hex"73b25a5a" ||
+        p.read_signed(group[2], b, 1, final, 2)? != -16i64 ||
+        p.read_signed(group[0], b, 28, "delta", 2)? != -16i64 ||
+        p.read(group[1], b, 21, "values[1].gain", 0)? != 0x73b2 ||
+        is_ok(p.write_signed(group[2], b, 1, final, 3, 1i64)) ||
+        is_ok(p.read(group[2], b, 1, "pair[0].values[2].gain", 0)) {
+        return err("nested offsets or signed array indexes");
+    }
+    for target in [true, false] {
+        let program = p.emit_all(group, target)?;
+        if program != p.emit(group[2], target) ||
+            program != p.emit_all([group[2], group[0], group[1]], target)? ||
+            !text_contains(program, "array<Pair, 2> pair") ||
+            !text_contains(program, "valid_Axis(value.first)") ||
+            text_contains(p.emit(group[1], target), "struct Unit") {
+            return err("nested generation order");
+        }
+    }
+    ok(())
+}
+
+fn test_packed_invalid_records() -> result<unit> {
+    let leaf = "packed struct Child(16) { u8 number at 0; }";
+    let parent = "packed struct Parent(32) { Child slots[2] at 0; }";
+    for code in ["", leaf + leaf, parent, parent + leaf,
+        "packed struct Loop(8) { Loop self at 0; }",
+        leaf + "packed struct Past(31) { Child slots[2] at 0; }",
+        leaf + "packed struct Gap(16) { Child first at 0; lsb(3,2) extra at 15; }",
+        leaf + "packed struct Gap(16) { msb(0,3) extra at 14; Child last at 0; }",
+        leaf + "packed struct Same(32) { Child x at 0; Child y at 15; }",
+        leaf + parent + "packed struct Same(33) { Pair target at 0; }",
+        leaf + parent + "packed struct Huge(4096) { Parent part[65] at 0; }"] {
+        if is_ok(p.parse_all(code)) { return err("accepted invalid packed record group"); }
+    }
+    let left = p.parse_all(leaf + parent)?;
+    let right = p.parse("packed struct Child(16) { i8 number at 0; }")?;
+    if is_ok(p.emit_all([], false)) || is_ok(p.emit_all([left[1], right], true)) {
+        return err("conflicting or absent definitions");
+    }
+    let mut chain = "packed struct R0(1) { u8 byte at 0; }";
+    let mut independent = "";
+    for i in 1..33 {
+        text_append(independent, f"packed struct Name{i}(1)" + " { u8 x at 0; } ");
+        if i <= 8 {
+            text_append(chain, f"packed struct R{i}(1)" + " { " + f"R{i-1} prev at 0;" + " }");
+            if i == 7 && list_len(p.parse_all(chain)?) != 8 { return err("nesting limit"); }
+        }
+    }
+    if is_ok(p.parse_all(chain)) || list_len(p.parse_all(independent)?) != 32 ||
+        is_ok(p.parse_all(independent + leaf)) { return err("declaration limit"); }
+    ok(())
+}
+
+fn test_packed_nested_offsets() -> result<unit> {
+    trials(|n| {
+        let count = draw(n, 0) % 13 + 1;
+        let width = draw(n, 1) % 31 + 1;
+        let first = draw(n, 2) % 8;
+        let little = draw(n, 3) % 2 == 1;
+        let kind = if little { "lsb" } else { "msb" };
+        let size = 3 + (first + 4 * width + 7) / 8;
+        let offset = draw(n, 4) % 5;
+        let total = count * size + 3;
+        let group = p.parse_all(f"packed struct Channel({size}) " + "{ " +
+            f"{kind}({first},{width}) ticks[4] at 2;" + " } " +
+            f"packed struct Bank({total}) " + "{ " + f"Channel row[{count}] at 1;" + " }")?;
+        let seed = sample_bytes(n, offset + total + 2);
+        let row = draw(n, 5) % count;
+        let index = draw(n, 6) % 4;
+        let value = draw(n, 7) & ((1 << width) - 1);
+        let path = f"row[{row}].ticks";
+        let actual = p.write(group[1], seed, offset, path, index, value)?;
+        let expected = p.write(group[0], seed, offset + 1 + row * size, "ticks", index, value)?;
+        test.equal(actual, expected);
+        test.equal(p.read(group[1], actual, offset, path, index)?, value);
+        test.expect(is_err(p.write(group[1], seed, offset, path, 4, 0)), "nested array bound");
+        ok(())
+    })
+}
