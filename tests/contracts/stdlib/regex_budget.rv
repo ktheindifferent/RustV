@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std regex;
+use std test;
+use std encoding;
+use std bytes;
+use std text;
+
+// Supply the sole host conversion needed by core/regex_api.rv.
+fn text_data(text value) -> bytes { encoding.bytes(value) }
+
+fn test_regex_output_budget() -> result<unit> {
+    let expressions = ["(?P<word>é)","(?P<word>[é])","(?P<word>é|Ø)"];
+    let choices = ["","xx","水","$0","$$","<$word>","$2","$1-$1","🙂$1"];
+    let values = ["","xx","水","é","$","<é>","","é-é","🙂é"];
+    trials(|n| {
+        let expression = expressions[draw(n,6)%list_len(expressions)];
+        let pattern = compile(expression)?;
+        let native = regex.compile(expression)?;
+        let length = draw(n,0)%12;
+        let literal = n & 1 != 0;
+        let index = draw(n,1)%list_len(choices);
+        let replacement = choices[index];
+        let value = if literal { replacement } else { values[index] };
+        let prefix = text.repeat("a",draw(n,2)%8);
+        let tail = text.repeat("💡",draw(n,3)%6);
+        let limit = draw(n,4)%13;
+        let count = if limit == 0 || limit > length { length } else { limit };
+        let input = prefix+text.repeat("é",length)+tail;
+        let expected = prefix+text.repeat(value,count)+text.repeat("é",length-count)+tail;
+        let size = text.byte_len(expected);
+        test.equal(regex.replace(native,input,replacement,limit,literal),expected);
+        test.equal(_replace_text(pattern,input,replacement,limit,literal,size),some(expected));
+        test.equal(_replace_text(pattern,input,replacement,limit,literal,size+1),some(expected));
+        if size > 0 {
+            test.equal(_replace_text(pattern,input,replacement,limit,literal,size-1),none());
+            test.equal(_replace_text(pattern,input,replacement,limit,literal,draw(n,5)%size),none());
+        }
+        ok(())
+    })
+}
+
+fn test_regex_replacement_blocks() -> result<unit> {
+    let expressions = ["(a)","([ab])","(a|b)"];
+    let boundary = 128*1024;
+    let full = text.repeat("x",boundary-2);
+    trials(|n| {
+        let expression = expressions[draw(n,2)%list_len(expressions)];
+        let text_rule = compile(expression)?;
+        let byte_rule = regex.compile_bytes(expression,false,false,false)?;
+        let native = regex.compile(expression)?;
+        if n%64 == 0 {
+            // A final multibyte scalar reaches the browser limit exactly.
+            let suffix = ["é","水","💡"][draw(n,3)%3];
+            let long = full[..boundary-text.byte_len(suffix)];
+            test.equal(_replace_text(text_rule,"a"+suffix,long,1,true,boundary),some(long+suffix));
+            test.equal(_replace_text(text_rule,"a"+suffix+"!",long,1,true,boundary),none());
+            test.equal(_replace_text(text_rule,"aa",long,0,true,boundary),none());
+        }
+        // Each replacement emits a capture and a literal. Sweep the
+        // join at 512 pieces both with and without an unfinished tail.
+        let edges = [255,256,257,511,512,513];
+        let size = if n%8 == 0 { edges[draw(n,0)%6] } else { draw(n,0)%24 };
+        let limit = if n%4 == 0 { 0 } else { draw(n,1)%(size+2) };
+        let count = if limit == 0 || limit > size { size } else { limit };
+        let tail = if n & 16 == 0 { "" } else { "!" };
+        let prefix = text.repeat("a",size);
+        let input = prefix+tail;
+        let untouched = text.repeat("a",size-count)+tail;
+        let expected = text.repeat("a-",count)+untouched;
+        test.equal(regex.replace(native,input,"$1-",limit,false),expected);
+        test.equal(_replace_text(text_rule,input,"$1-",limit,false,text.byte_len(expected)),some(expected));
+        let copy = regex.replace_bytes(byte_rule,text_data(input),hex"2431ff",limit,false);
+        let parts = [for _ in 0..count { hex"61ff" }];
+        test.equal(copy,bytes.concat(bytes.join(parts,b""),text_data(untouched)));
+        test.equal(bytes.len(copy),text.byte_len(input)+count);
+        ok(())
+    })
+}
+
+fn test_regex_record_failures() -> result<unit> {
+    trials(|n| {
+        let rule = compile_bytes("(a)",n & 16 != 0,false,false)?;
+        let sep = if n%8 == 0 { 256 } else if n%8 == 1 { MAX_INT } else { draw(n,0)%256 };
+        let delimiter = to_u8(sep);
+        let size = 1+draw(n,1)%9;
+        let stop = draw(n,2)%size;
+        let fail_read = n%3 == 0;
+        let fail_write = n%3 == 1;
+        let has_end = n & 8 != 0;
+        let mut calls = 0;
+        let mut writes = 0;
+        let result = replace_records(rule, |end| {
+            test.equal(some(end),delimiter);
+            let i = calls;
+            calls += 1;
+            if fail_read && i == stop { return err("source failure"); }
+            if i == size { return ok(none()); }
+            let field = if i%2 == 0 { b"aaa" } else { b"" };
+            ok(some((field,i+1 < size || has_end)))
+        }, |field,end| {
+            let i = writes;
+            writes += 1;
+            test.equal(field,if i%2 == 0 { b"<a>aa" } else { b"" });
+            test.equal(end,if i+1 < size || has_end { delimiter } else { none() });
+            if fail_write && i == stop { return err("sink failure"); }
+            ok(())
+        },sep,b"<$1>",1,false);
+        if sep > 255 {
+            test.equal(result,err("expected a byte delimiter"));
+            test.equal((calls,writes),(0,0));
+        } else if fail_read {
+            test.equal(result,err("source failure"));
+            test.equal((calls,writes),(stop+1,stop));
+        } else if fail_write {
+            test.equal(result,err("sink failure"));
+            test.equal((calls,writes),(stop+1,stop+1));
+        } else {
+            test.equal(result,ok(size));
+            test.equal((calls,writes),(size+1,size));
+        }
+        ok(())
+    })
+}

@@ -247,6 +247,12 @@ Run `python3 tools/contracts.py stdlib.regex --stage 1 --cases 1024 --seed 67812
 to compare anchored expressions with reachable prefix lengths in a small
 alphabet. Keep its class tables independent of the engine. The offset
 tests distinguish one Unicode scalar from one byte on empty matches.
+Run `python3 tools/contracts.py stdlib.regex_budget --stage 2 --cases 1024 --seed 678124 --sdk-coverage`
+for the browser byte cap and streaming failures. Keep the companion list
+in `tools/contracts.py` aligned with `REGEX_TEMPLATE_SOURCES` in the
+Makefile. Only `text_data` needs a local implementation. Direct RustV
+calls can supply a byte limit and failing callbacks that the public
+native wrapper cannot express. They count separately from SDK probes.
 
 Run `python3 tools/contracts.py stdlib.buffer compiler.reads --seed 401702 --cases 4096`
 and `python3 tests/value_transfers.py`. Buffer tests reach 262,144 chunks
@@ -495,8 +501,11 @@ Run `python3 tools/contracts.py stdlib.bytes compiler.types compiler.literals la
 
 The `kernel` area uses [checked slice tests](../tests/contracts/kernel/fields.rv).
 Keep `tools/contract_kernels.py` aligned with `SDL_KERNELS`, the rendering
-and audio sources and the `native_algorithms` prelude. Probe the native
-module separately from the outer source modules. Count a hit inside the
+and audio sources and the `native_algorithms` prelude. `core/native_core.rv`
+imports the shared runtime for `emit-sync --export-runtime`. Retain it
+in snapshots but omit it from the native algorithm list. Run
+`python3 tests/contract_runner.py` to compare the two inventories.
+Probe the native module separately from the outer source modules. Count a hit inside the
 body and exclude adapters, the random generator and test fixtures.
 `tests/contracts/kernel_host.rs` gives each input fresh storage. Export
 `test_kernel_*` for byte slices or `test_kernel_typed_*` for typed arrays.

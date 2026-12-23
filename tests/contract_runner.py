@@ -626,6 +626,9 @@ fn test_fixed() -> bool { "trials(" != "" }
                   "core/texture_pixel.rv", "tests/contracts/lantern/routes.rv"):
         assert (frozen / entry).read_bytes() == (ROOT / entry).read_bytes()
     assert contract_kernels.functions(frozen) == contract_kernels.functions(ROOT)
+    runtime = frozen / "core/native_core.rv"
+    assert runtime.is_file() and runtime not in contract_kernels.native_sources(frozen)
+    assert runtime in set(contracts.source_files(frozen))
     native = (ROOT / "bootstrap/synchronous.rs").read_text(encoding="utf-8")
     native = native.split("fn native_algorithms(", 1)[1].split("let items =", 1)[0]
     assert set(contract_kernels.native_sources(frozen)) == {

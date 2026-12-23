@@ -35,6 +35,7 @@ DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 EXTRA_MODULE_SUITES = {
     "stdlib.json_limits": "json",
     "stdlib.mqtt_session": "mqtt",
+    "stdlib.regex_budget": "regex",
     "stdlib.stats_columns": "stats",
     "stdlib.stats_series": "stats",
     "stdlib.storage_session": "storage",
@@ -64,6 +65,14 @@ COMPANIONS = {
     "stdlib.inotify": ("inotify",),
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
     "stdlib.platform": ("archive", "glob_walk"),
+    # Exercise the browser byte budget and inject read/write failures
+    # using the actual regex engine, without staging a real file.
+    "stdlib.regex_budget": (
+        "byte_search", "utf8_decode", "regex_template", "regex_unicode",
+        "regex_ranges", "regex_escape", "regex_class", "regex_groups",
+        "regex_parse", "regex_program", "regex_assert", "regex_search",
+        "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
+    ),
     "stdlib.system": ("desktop_messages", "json_path"),
     "stdlib.playback": ("audio", "wav"),
     "stdlib.watch_snapshot": ("watch_snapshot",),
@@ -90,6 +99,7 @@ FRAGMENTS = {
             ("fn _field(", "fn _oem("), ("fn _fsinfo(", "fn build(")),
     "fs": (("use std fs;", "host fn install("), ("fn _watch_roots(", "fn watch_paths(")),
     "fsevents": (("const SCAN =", None),),
+    "regex_api": (("use std bytes ", "host fn text_data("), ("struct Pattern(", None)),
     "system": (("use std text;", "host fn write_clipboard("), ("fn copy_text(", None)),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),

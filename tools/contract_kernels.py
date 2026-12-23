@@ -23,9 +23,11 @@ def sources(root):
 
 
 def native_sources(root):
-    # Share the allocation table and archive readers with the hosted modules.
-    return [*sorted((root / "core").glob("native_*.rv")), root / "core/cpio.rv",
-            root / "core/disk_tables.rv", root / "core/fat_tables.rv"]
+    # native_core.rv imports the synchronous runtime for --export-runtime.
+    # It is built separately from the native ABI's allocation-free kernels.
+    kernels = (p for p in (root / "core").glob("native_*.rv") if p.name != "native_core.rv")
+    return [*sorted(kernels), root / "core/cpio.rv", root / "core/disk_tables.rv",
+            root / "core/fat_tables.rv"]
 
 
 def functions(root):
