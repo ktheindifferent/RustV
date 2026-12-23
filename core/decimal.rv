@@ -1,8 +1,88 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Decimal fields round once at the destination precision. Work in the
+// Text and CSV fields round once at the destination precision. Work in the
 // same base 10^9 as the formatter when an exact short conversion fails.
 use std math;
-use std bytes as buf;
+use std text as utf8;
+
+// Classify the spelling directly. Rounding a large exponent or integer is
+// unnecessary and non-finite spellings are valid for non_numeric quoting.
+fn _sign(int c) -> bool { c == 43 || c == 45 }
+
+fn _numeric(int n, fn(int) -> int read) -> bool {
+    let mut i = 0;
+    if n > 0 && _sign(read(0)) { i += 1; }
+    if i == n { return false; }
+    let first = read(i);
+    if first == 78 || first == 110 || first == 73 || first == 105 {
+        let suffix = if n - i == 8 { "infinity" }
+            else if first == 78 || first == 110 { "nan" } else { "inf" };
+        if n - i != utf8.byte_len(suffix) { return false; }
+        for j in 0..utf8.byte_len(suffix) {
+            let c = read(i + j);
+            let lower = text_byte_at(suffix, j);
+            if c != lower && c + 32 != lower { return false; }
+        }
+        return true;
+    }
+    let mut digits = false;
+    let mut point = false;
+    let mut exponent = false;
+    while i < n {
+        let c = read(i);
+        i += 1;
+        if c >= 48 && c <= 57 { digits = true; }
+        else if c == 46 && !point && !exponent { point = true; }
+        else if (c == 101 || c == 69) && digits && !exponent {
+            exponent = true;
+            digits = false;
+            if i < n && _sign(read(i)) { i += 1; }
+        } else { return false; }
+    }
+    digits
+}
+
+fn _power10(int places) -> int {
+    let mut scale = 1;
+    for i in 0..places { scale *= 10; }
+    scale
+}
+
+// Represent a binary fraction as an integer times a power of ten. Store
+// base 10^9 limbs from least significant to most significant. Each partial
+// product and carry fits in an unsigned 64-bit word.
+fn _scaled(int value, int power, bool fraction) -> list<int> {
+    let base = 1000000000;
+    let mut limbs = [value % base];
+    if value >= base { push(limbs, value / base); }
+    _multiply(limbs, power, fraction)
+}
+
+fn _multiply(mut list<int> limbs, mut int power, bool fraction) -> list<int> {
+    let base = 1000000000;
+    let chunk = if fraction { 14 } else { 33 };
+    while power > 0 {
+        let mut factor = 1;
+        if power >= chunk {
+            factor = if fraction { 6103515625 } else { 8589934592 };
+            power -= chunk;
+        } else {
+            let radix = if fraction { 5 } else { 2 };
+            for j in 0..power { factor *= radix; }
+            power = 0;
+        }
+        let mut carry = 0;
+        for i in 0..list_len(limbs) {
+            let next = limbs[i] * factor + carry;
+            limbs[i] = next % base;
+            carry = next / base;
+        }
+        while carry > 0 {
+            push(limbs, carry % base);
+            carry /= base;
+        }
+    }
+    limbs
+}
 
 fn _coefficient(list<int> digits, int zeros) -> list<int> {
     let mut limbs = list<int>();
@@ -110,14 +190,13 @@ fn _number_bits(list<int> digits, int point, bool small) -> int {
     _round_binary(digits, point, small)
 }
 
-fn _decimal(bytes field, bool small) -> option<int> {
-    if !_numeric(field) { return none(); }
-    let size = buf.len(field);
-    let first = byte_at(field, 0);
+fn _decimal(int size, bool small, fn(int) -> int read) -> option<int> {
+    if !_numeric(size, |i| read(i)) { return none(); }
+    let first = read(0);
     let sign = if first == 45 { 1 << (if small { 31 } else { 63 }) } else { 0 };
     let infinity = if small { 0x7f800000 } else { 0x7ff0000000000000 };
     let mut i = if _sign(first) { 1 } else { 0 };
-    let start = byte_at(field, i);
+    let start = read(i);
     if start == 78 || start == 110 {
         return some(sign | (if small { 0x7fc00000 } else { 0x7ff8000000000000 }));
     }
@@ -131,7 +210,7 @@ fn _decimal(bytes field, bool small) -> option<int> {
     let mut point = false;
     let mut tail = false;
     while i < size {
-        let c = byte_at(field, i);
+        let c = read(i);
         i += 1;
         if c == 69 || c == 101 { break; }
         if c == 46 { point = true; continue; }
@@ -148,11 +227,11 @@ fn _decimal(bytes field, bool small) -> option<int> {
         list_truncate(digits, n);
     }
     if i < size {
-        let direction = byte_at(field, i);
+        let direction = read(i);
         if _sign(direction) { i += 1; }
         let mut amount = 0;
         while i < size && amount <= size + 400 {
-            amount = amount * 10 + (byte_at(field, i) - 48);
+            amount = amount * 10 + (read(i) - 48);
             i += 1;
         }
         if direction == 45 { skip += amount; } else { before += amount; }

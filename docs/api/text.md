@@ -716,15 +716,15 @@ fn main() -> result<unit> {
 
 ### `text.parse_f64`
 
-Parse a finite double, including scientific notation. Surrounding whitespace, nonfinite names and overflow to infinity yield `none()`.
+Parse a finite double, including scientific notation. Text and numeric CSV fields round once at their declared precision. A value too small to round to a nonzero double retains its sign as zero. Surrounding whitespace, nonfinite names and overflow to infinity yield `none()`.
 
 ### `text.decimal`
 
-Format an `f64` using its default decimal representation, without forcing trailing zeroes. Use `text.fixed` for aligned decimal places.
+Format an `f64` without an exponent or extra trailing fractional zeroes. For finite values, parsing that spelling as a double recovers the original bits, including the sign of zero. Use `text.fixed` for aligned decimal places.
 
 ### `text.fixed`
 
-Round a finite double to the specified number of decimal places and retain trailing zeroes. Precision above 20 or a nonfinite input returns an error.
+Round a finite double to the specified number of decimal places and retain trailing zeroes. Fixed and scientific output round halfway cases to an even final digit. For example, `text.fixed(0.625f64, 2)?` returns `"0.62"`. Precision above 20 or a nonfinite input returns an error.
 
 ### `text.scientific`
 
@@ -751,7 +751,7 @@ fn main() -> result<unit> {
 
 ### `text.parse_f32`
 
-Parse decimal text directly to a finite `f32`, including optional sign and exponent. Whitespace, malformed input, infinity, NaN and overflow to infinity give `none()`. Use [`text.parse_f64`](#control-decimal-precision) for double precision.
+Parse decimal text directly to a finite `f32`, including optional sign and exponent. For example, `"1.000000059604644775390626"` rounds to the next single above `1`, even though an intermediate double would place it exactly halfway. Whitespace, malformed input, infinity, NaN and overflow to infinity give `none()`. Use [`text.parse_f64`](#control-decimal-precision) for double precision.
 
 ### `text.escape_html`
 

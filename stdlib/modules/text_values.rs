@@ -17,6 +17,11 @@ macro_rules! forward {
 }
 
 forward! {
+    rv_decimal(value: f64) -> String;
+    rv_fixed(value: f64, places: u64) -> Result<String, String>;
+    rv_scientific(value: f64, places: u64) -> Result<String, String>;
+    rv_parse_f32(value: String) -> Option<f32>;
+    rv_parse_f64(value: String) -> Option<f64>;
     rv_view_find(value: View, needle: String) -> Option<u64>;
     rv_view_trim(value: View) -> View;
     rv_lower(value: String) -> String;

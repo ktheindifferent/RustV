@@ -31,6 +31,9 @@ def dependencies(name):
         if item == "text":
             sources.append(ROOT / "core/text_case.rv")
             sources.append(ROOT / "core/text_views.rv")
+            sources.append(ROOT / "core/decimal.rv")
+            sources.append(ROOT / "core/decimal_shortest.rv")
+            sources.append(ROOT / "core/text_decimal.rv")
         if item == "bytes":
             sources.extend(ROOT / "core" / part for part in ("byte_runs.rv", "byte_segments.rv", "utf8_decode.rv"))
         if item == "music":

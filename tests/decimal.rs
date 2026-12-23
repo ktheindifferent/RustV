@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Independent native reference for RustV decimal conversions.
+#[allow(unused, nonstandard_style)]
+mod converted {
+    include!("values.rs");
+}
+use converted::*;
+
+fn check(field: &str) {
+    let single = field.parse::<f32>().ok().filter(|n| n.is_finite());
+    let double = field.parse::<f64>().ok().filter(|n| n.is_finite());
+    assert_eq!(
+        rv_single(field.to_owned()).map(f32::to_bits),
+        single.map(f32::to_bits),
+        "f32 {field:?}"
+    );
+    assert_eq!(
+        rv_double(field.to_owned()).map(f64::to_bits),
+        double.map(f64::to_bits),
+        "f64 {field:?}"
+    );
+}
+
+fn precision(n: f64, p: usize) {
+    let text = rv_decimal(n);
+    assert_eq!(text, n.to_string(), "decimal {n:?}");
+    if n.is_finite() {
+        assert_eq!(rv_double(text).unwrap().to_bits(), n.to_bits());
+    }
+
+    let fixed = rv_fixed(n, p as u64);
+    let scientific = rv_scientific(n, p as u64);
+    if p > 20 {
+        assert_eq!(fixed.unwrap_err(), "decimal precision exceeds 20");
+        assert_eq!(scientific.unwrap_err(), "scientific precision exceeds 20");
+    } else if !n.is_finite() {
+        assert_eq!(fixed.unwrap_err(), "expected a finite number");
+        assert_eq!(scientific.unwrap_err(), "expected a finite number");
+    } else {
+        assert_eq!(
+            fixed.unwrap(),
+            format!("{n:.p$}"),
+            "fixed {n:e} precision {p}"
+        );
+        assert_eq!(
+            scientific.unwrap(),
+            format!("{n:.p$e}"),
+            "scientific {n:e} precision {p}"
+        );
+    }
+}
+
+fn main() {
+    for n in [
+        0.,
+        -0.,
+        0.1,
+        0.5,
+        0.25,
+        0.125,
+        0.375,
+        0.99999,
+        1.,
+        1.5,
+        2.5,
+        3.5,
+        9.95,
+        9.995,
+        99.5,
+        100.,
+        1e8,
+        1e-8,
+        1e-19,
+        1e-20,
+        1e-21,
+        1e-80,
+        1e100,
+        -1.0,
+        -0.625,
+        -2.5,
+        -9.99,
+        -0.0000009,
+        -1.23e-14,
+        f64::from_bits(1),
+        f64::from_bits(0xfffffffffffff),
+        f64::MIN_POSITIVE,
+        f64::MIN,
+        f64::MAX,
+        f64::NAN,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+    ] {
+        for p in 0..22 {
+            precision(n, p)
+        }
+    }
+    for field in [
+        "",
+        " ",
+        "+",
+        "-",
+        ".",
+        ".0E+1",
+        "1.e-5",
+        "-e0",
+        "+000e0",
+        "-0.",
+        "-0.0e+999",
+        "NaN",
+        "infinity",
+        "-Inf",
+        "+nan",
+        "\u{a0}1",
+        "01 ",
+        "1_0",
+        ".e-2",
+        "2e",
+        "2e+",
+        "2.4.5",
+        "1\0",
+        "3.4028235677973366e38",
+        "3.4028235677973367e38",
+        "-1.7976931348623159e308",
+        "1.7976931348623158e308",
+        "1.7976931348623157e308",
+        "1.1754943508222875e-38",
+        "1e-45",
+        "7.006492321624085e-46",
+        "2.4703282292062327e-324",
+        "2.4703282292062328e-324",
+        "2.2250738585072014e-308",
+        "1.000000059604644775390625",
+        "1.000000059604644775390626",
+        "1.000000178813934326171874",
+        "1.00000000000000011102230246251565404236316680908203125",
+    ] {
+        check(field);
+    }
+    let zeros = "0".repeat(65536);
+    check(&format!(".{zeros}1e65537"));
+    check(&format!("+1{zeros}e-65536"));
+    check(&format!("-1e{}x", "9".repeat(65536)));
+    check(&format!("1.000000059604644775390625{zeros}1"));
+    check(&format!(
+        "1.00000000000000011102230246251565404236316680908203125{zeros}1"
+    ));
+    let rounds = std::env::args()
+        .nth(1)
+        .map_or(4096, |n| n.parse::<usize>().unwrap());
+    let mut state = 0x455849775876277fu64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for i in 0..rounds {
+        let bits = next();
+        let wide = f64::from_bits(bits);
+        precision(wide, i % 21);
+        let narrow = f32::from_bits(bits as u32);
+        check(&format!("{wide:e}"));
+        check(&format!("{narrow:e}"));
+        check(&format!(
+            "{}.{}e{}",
+            next(),
+            next(),
+            (next() % 720) as i64 - 360
+        ));
+        if i % 64 == 0 {
+            let digits: String = (0..(1 + next() % 1000))
+                .map(|_| (b'0' + (next() % 10) as u8) as char)
+                .collect();
+            check(&format!("-.{digits}E{}", (next() % 700) as i64 - 350));
+        }
+        if i % 8 == 0 {
+            let chars = b"eE++---..00112233456789iN \t";
+            let field: String = (0..(1 + next() % 18))
+                .map(|_| chars[next() as usize % chars.len()] as char)
+                .collect();
+            check(&field);
+        }
+    }
+    println!(
+        "Checked decimal text and f32 and f64 parsing over {rounds} random trials and fixed edge cases."
+    );
+}

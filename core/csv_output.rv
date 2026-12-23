@@ -40,44 +40,6 @@ fn _width(option<int> first, int count, bool flexible, text where) -> result<opt
     ok(some(count))
 }
 
-// Classify the spelling directly. Rounding a large exponent or integer is
-// unnecessary and non-finite spellings are valid for non_numeric quoting.
-fn _sign(int c) -> bool { c == 43 || c == 45 }
-
-fn _numeric(bytes field) -> bool {
-    let n = buf.len(field);
-    let mut i = 0;
-    if n > 0 && _sign(byte_at(field, 0)) { i += 1; }
-    if i == n { return false; }
-    let first = byte_at(field, i);
-    if first == 78 || first == 110 || first == 73 || first == 105 {
-        let suffix = if n - i == 8 { b"infinity" }
-            else if first == 78 || first == 110 { b"nan" } else { b"inf" };
-        if n - i != buf.len(suffix) { return false; }
-        for j in 0..buf.len(suffix) {
-            let c = byte_at(field, i + j);
-            let lower = byte_at(suffix, j);
-            if c != lower && c + 32 != lower { return false; }
-        }
-        return true;
-    }
-    let mut digits = false;
-    let mut point = false;
-    let mut exponent = false;
-    while i < n {
-        let c = byte_at(field, i);
-        i += 1;
-        if c >= 48 && c <= 57 { digits = true; }
-        else if c == 46 && !point && !exponent { point = true; }
-        else if (c == 101 || c == 69) && digits && !exponent {
-            exponent = true;
-            digits = false;
-            if i < n && _sign(byte_at(field, i)) { i += 1; }
-        } else { return false; }
-    }
-    digits
-}
-
 fn _special(int c, _Output format) -> bool {
     if c == format.delimiter || c == format.quote || c == format.end { return true; }
     if !format.double_quote && c == format.escape { return true; }
@@ -98,7 +60,7 @@ fn _line(list<bytes> row, _Output format) -> bytes {
             // _scan consumes a leading UTF-8 signature before reading fields.
             let mut wrap = format.style == _Style::Always ||
                 (format.style == _Style::Necessary && column == 0 && buf.starts_with(field, hex"efbbbf")) ||
-                (format.style == _Style::NonNumeric && !_numeric(field));
+                (format.style == _Style::NonNumeric && !_numeric(buf.len(field), |i| byte_at(field, i)));
             length += buf.len(field);
             if wrap || format.style == _Style::Necessary {
                 for i in 0..buf.len(field) {

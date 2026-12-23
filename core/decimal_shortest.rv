@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Find the shortest decimal inside the exact binary rounding interval.
+use std text as utf8;
+
+// Keep at most 18 central digits and remember whether anything nonzero
+// followed them. The adjacent bounds use the same scale as the centre.
+copy struct _Prefix(int digits, bool tail);
+
+fn _prefix(list<int> limbs, int drop) -> _Prefix {
+    let base = 1000000000;
+    let skip = drop / 9;
+    let divide = _power10(drop % 9);
+    let mut carry = 0;
+    let mut digits = 0;
+    let mut i = list_len(limbs);
+    while i > skip {
+        i -= 1;
+        let current = carry * base + limbs[i];
+        digits = digits * base + current / divide;
+        carry = current % divide;
+    }
+    let mut tail = carry != 0;
+    for j in 0..skip {
+        if limbs[j] != 0 {
+            tail = true;
+            break;
+        }
+    }
+    _Prefix(digits, tail)
+}
+
+// At the shortest length the centre can be exactly halfway between
+// two valid outputs. Text prefers the larger magnitude. CSV keeps
+// its ties-to-even rule. Both always read back to the original bits.
+fn _shortest(int bits, bool small, bool ties_up,
+             fn(int, int, int) -> text spell) -> text {
+    let width = if small { 23 } else { 52 };
+    let bias = if small { 127 } else { 1023 };
+    let mask = 2 * bias + 1;
+    let implicit = 1 << width;
+    let exponent = (bits >> width) & mask;
+    let mantissa = bits & (implicit - 1);
+    let sign = if bits >> (if small { 31 } else { 63 }) == 0 { "" } else { "-" };
+    if exponent == mask {
+        if mantissa > 0 { return "NaN"; }
+        return sign + "inf";
+    }
+    if exponent == 0 && mantissa == 0 { return sign + spell(0, 0, 0); }
+
+    // Work in quarter units of the last place. At an exact power of
+    // two the previous representable number may be only half as far.
+    let m = if exponent == 0 { mantissa } else { implicit + mantissa };
+    // Whole numbers with at most one unit between adjacent values have
+    // an exact, unique integer spelling within the fixed-point range.
+    if exponent >= bias && exponent <= bias + width {
+        let unit = 1 << (bias + width - exponent);
+        if m % unit == 0 { return sign + spell(m / unit, 0, 0); }
+    }
+    let distance = if mantissa == 0 && exponent > 1 { 1 } else { 2 };
+    let inclusive = m % 2 == 0;
+    let base = bias + width + 2;
+    let e = if exponent == 0 { 1 } else { exponent };
+    let fraction = e < base;
+    let power = if fraction { base - e } else { e - base };
+    let scale = if fraction { power } else { 0 };
+    let limbs = _scaled(4 * m, power, fraction);
+    let last = list_len(limbs) - 1;
+    let size = last * 9 + utf8.byte_len(int_text(limbs[last]));
+    let drop = if size > 18 { size - 18 } else { 0 };
+    let center = _prefix(limbs, drop);
+    let low = _prefix(_scaled(4 * m - distance, power, fraction), drop);
+    let high = _prefix(_scaled(4 * m + 2, power, fraction), drop);
+    let mut extra = size - drop - 1;
+    let mut unit = _power10(extra);
+    loop {
+        let down = center.digits / unit;
+        let lower = down > low.digits / unit ||
+            (inclusive && !low.tail && low.digits % unit == 0);
+        let upper = down + 1 < high.digits / unit ||
+            (down + 1 == high.digits / unit && (inclusive || high.tail || high.digits % unit != 0));
+        if lower || upper {
+            let twice = (center.digits % unit) * 2;
+            let up = twice > unit || (twice == unit && (ties_up || center.tail || down % 2 != 0));
+            let mut value = if !lower || (upper && up) { down + 1 } else { down };
+            let mut zeros = drop + extra;
+            while value % 10 == 0 {
+                value /= 10;
+                zeros += 1;
+            }
+            return sign + spell(value, zeros, scale);
+        }
+        extra -= 1;
+        unit /= 10;
+    }
+}

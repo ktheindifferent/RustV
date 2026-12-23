@@ -377,7 +377,7 @@ delimiters, malformed input and deep nesting, including installed drivers.
 ## Typed CSV
 
 Both SDK builders compile the synchronous codec from `core/csv.rv`,
-`core/csv_columns.rv`, `core/csv_cursor.rv`, `core/csv_decimal.rv`,
+`core/csv_columns.rv`, `core/csv_cursor.rv`, `core/decimal.rv`, `core/decimal_shortest.rv`,
 `core/csv_float.rv`, `core/csv_input.rv` and `core/csv_output.rv`.
 It runs inside workers without an async runtime.
 `stdlib/modules/csv_format.rs` adapts lists and native workers.
@@ -415,8 +415,11 @@ headers, lookups and reads after errors.
 
 The compiler emits `Record::csv_fields` in declaration order. Each
 `Cell::encode` copies text or passes scalar bits to the codec.
-`core/csv_float.rv` uses exact midpoint bounds to produce the shortest
-decimal at the original precision. Promoting a single to a double first
+`core/decimal_shortest.rv` uses exact midpoint bounds to produce the
+shortest decimal at the original precision. If two candidates are
+equally close, `core/csv_float.rv` prefers the even digit. The plain
+`text.decimal` spelling rounds that tie away from zero. Both candidates
+read back to the same value. Promoting a single to a double first
 would change its spelling. `tests/csv_typed.rv` checks signed zero,
 subnormals, exponents and non-finite values on native and compiled web
 targets. `_append` checks the first record width across write batches.
@@ -429,10 +432,20 @@ scalar and passes bits and text between RustV and generated records.
 `core/csv_columns.rv` checks input names and values in file order, then
 returns values in declaration order. `_Layout` is cached by record type
 on a stream. Preserve the one-based record number including any header.
-`core/csv_decimal.rv` converts decimal input at the field's precision.
+`core/decimal.rv` reads bytes from a callback for typed CSV and text.
+`core/text_decimal.rv` borrows the UTF-8 input and rejects nonfinite
+results. Keep support for nonfinite spellings in CSV. Check both widths
+with `python3 tests/decimal.py` and `python3 tools/contracts.py stdlib.text`.
 For exact rounding, keep a prefix longer than any binary64 midpoint
 and a sticky digit for a nonzero suffix. The largest midpoint numerator
 has 54 bits and the largest power of five is 1075, so 780 digits suffice.
+
+`core/text_decimal.rv` formats fixed and scientific fields from the
+exact coefficient, rounding the final digit to nearest with ties to
+even. A carry past the first digit increments the scientific exponent.
+`tests/decimal.rs` checks text against native conversions, including
+subnormals, negative zero, each precision from 0 through 20 and a
+nonzero digit beyond the retained input prefix.
 
 In-memory operations also build in `web/lib.rs`. The host in
 `csv_stream.rs` supplies byte blocks, file handles and locks.

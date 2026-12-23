@@ -42,7 +42,3 @@ pub async fn rv_ends_with(value: String, suffix: String) -> bool {
 pub async fn rv_starts_with(value: String, prefix: String) -> bool {
     value.starts_with(&prefix)
 }
-
-#[path = "decimal.rs"]
-mod decimal;
-pub use decimal::{rv_decimal, rv_fixed, rv_parse_f32, rv_parse_f64, rv_scientific};

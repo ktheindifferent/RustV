@@ -88,7 +88,6 @@ fn text_module() -> String {
         .replace("use rustv_std::", "use super::super::super::");
     let storage = include_str!("../stdlib/modules/text_storage.rs")
         .replace("use rustv_std::", "use super::super::super::");
-    let decimal = include_str!("../stdlib/modules/decimal.rs");
     include_str!("../stdlib/modules/text.rs")
         .replace("\r\n", "\n")
         .replace("use rustv_std::", "use super::super::")
@@ -99,10 +98,6 @@ fn text_module() -> String {
         .replace(
             "#[path = \"text_storage.rs\"]\nmod storage;",
             &format!("mod storage {{\n{storage}\n}}"),
-        )
-        .replace(
-            "#[path = \"decimal.rs\"]\nmod decimal;",
-            &format!("mod decimal {{\n{decimal}\n}}"),
         )
         .replace("pub async fn ", "pub fn ")
 }
@@ -226,6 +221,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 let source = Path::new("core/text_case.rv");
                 inputs.push((source, include_str!("../core/text_case.rv")));
                 inputs.push((Path::new("core/text_views.rv"), include_str!("../core/text_views.rv")));
+                inputs.push((Path::new("core/decimal.rv"), include_str!("../core/decimal.rv")));
+                inputs.push((Path::new("core/decimal_shortest.rv"), include_str!("../core/decimal_shortest.rv")));
+                inputs.push((Path::new("core/text_decimal.rv"), include_str!("../core/text_decimal.rv")));
                 dependencies.assets = super::assets::Assets::bundled(
                     source,
                     "unicode_case.bin",

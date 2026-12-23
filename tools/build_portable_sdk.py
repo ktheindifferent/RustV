@@ -82,7 +82,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     unicode_sources += [ROOT / f"core/unicode_{part}.rv" for part in
                         ("properties", "grapheme", "words", "sentences", "views", "width", "columns", "normalize")]
     translate("unicode_text", unicode_sources, "emit-sync", "--inline")
-    csv_sources = ("csv", "csv_columns", "csv_cursor", "csv_decimal", "csv_float", "csv_input", "csv_output")
+    csv_sources = ("csv", "csv_columns", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")
     translate("regex_template", [ROOT / "core/regex_template.rv", ROOT / "core/utf8_decode.rv"], "emit-sync", "--inline")
     translate("csv", [ROOT / f"core/{name}.rv" for name in csv_sources], "emit-sync", "--inline")
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api")
