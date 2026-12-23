@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_packed_records(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let offset = n % 5;
+    let middle = math.i64_from_bits((n >> 7) & 511) - 256i64;
+    let value = Sample(n & 65535, (n >> 16) & 7, (n >> 19) & 15,
+                       array[-256i64, middle, 255i64], math.i64_from_bits(n));
+    let row = native.region(work, 0, 20);
+    let short = native.region(work, 0, offset + 15);
+    // Even the last element must fit before the writer makes its first store.
+    let mut bad = value;
+    bad.readings[2] = if n % 2 == 0 { 256i64 } else { -257i64 };
+    if write_Sample(row, offset, bad) || !guard(work, 0) {
+        return violation(report, b"signed overflow changed destination");
+    }
+    bad = value;
+    bad.high = 16;
+    if write_Sample(row, offset, bad) || !guard(work, 0) {
+        return violation(report, b"unsigned overflow changed destination");
+    }
+    if size_Sample() != 16 || write_Sample(short, offset, value) ||
+        write_Sample(row, 5, value) || write_Sample(row, ~0, value) ||
+        is_some(read_Sample(native.view(short), offset)) ||
+        is_some(read_Sample(native.view(row), ~0)) || !guard(work, 0) {
+        return violation(report, b"record bounds or partial store");
+    }
+    native.fill_u8(row, 0, 20, 0xad);
+    if !write_Sample(row, offset, value) || !guard(work, 20) ||
+        read_Sample(native.view(row), offset) != some(value) {
+        return violation(report, b"record round trip or guard");
+    }
+    for i in 0..20 {
+        if native.u8(native.view(row), i) != sample_octet(n, offset, i) {
+            return violation(report, b"wrong wire image or padding");
+        }
+    }
+    return 0;
+}

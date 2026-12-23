@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+use std env;
+use std fs;
+use std packed as p;
+use std process;
+use std test;
+use std text;
+
+// Build one closed program per run. Only decimal trial values enter argv.
+fn sample_program() -> result<text> {
+    let generated = p.emit(sample_layout()?, false);
+    ok(text_join(["use std encoding;", generated,
+        "fn main() -> result<unit> {",
+        "    let input = hex\"adadadadadadadadadadadadadadadadadadadad\";",
+        "    if size_Sample() != 16 { return err(\"record stride\"); }",
+        "    for arg in args() {",
+        "        let n = parse_int(path_text(arg)?)?;",
+        "        let offset = n % 5;",
+        "        let middle = math.i64_from_bits((n >> 7) & 511) - 256i64;",
+        "        let value = Sample(n & 65535, (n >> 16) & 7, (n >> 19) & 15,",
+        "                           array[-256i64, middle, 255i64], math.i64_from_bits(n));",
+        "        let some(out) = write_Sample(input, offset, value) else { return err(\"rejected value\"); };",
+        "        if read_Sample(out, offset) != some(value) { return err(\"round trip\"); }",
+        "        let mut bad = value;",
+        "        bad.readings[2] = 256i64;",
+        "        if is_some(write_Sample(out, offset, bad)) { return err(\"signed overflow\"); }",
+        "        bad = value;",
+        "        bad.low = 8;",
+        "        if is_some(write_Sample(out, offset, bad)) { return err(\"unsigned overflow\"); }",
+        "        for at in [5, ~0] {",
+        "            if is_some(read_Sample(out, at)) || is_some(write_Sample(out, at, value)) {",
+        "                return err(\"record end\");",
+        "            }",
+        "        }",
+        "        print(encoding.hex(out));",
+        "    }",
+        "    ok(())",
+        "}"], "\n"))
+}
+
+fn test_language_packed_records() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.packed")?;
+    let dir = fs.temporary()?;
+    let source = fs.join(dir.path, "sample.rv");
+    let binary = fs.join(dir.path, "sample.exe");
+    fs.replace_text(source, sample_program()?)?;
+    let build = process.capture_command(path(driver),
+        ["build", "--sdk-only", path_text(source)?, "-o", path_text(binary)?])?;
+    if !build.success { return err("compiling packed helpers: " + build.stderr); }
+    let inputs = trial_inputs()?;
+    let mut start = 0;
+    while start < list_len(inputs) {
+        // Bound argv even when each number needs twenty digits.
+        let end = if list_len(inputs)-start > 512 { start+512 } else { list_len(inputs) };
+        let batch = inputs[start..end];
+        let run = process.capture_command(binary, [for n in batch { int_text(n) }])?;
+        let lines = text.lines(run.stdout);
+        let mut pos = 0;
+        trial_group(batch, |n| {
+            let octets = [for i in 0..20 { sample_octet(n,n%5,i) }];
+            let want = encoding.hex(option_ok_or(buf.from_octets(octets), "expected bytes")?);
+            let got = option_ok_or(list_get(lines,pos), "no record: " + run.stderr)?;
+            test.equal(got,want);
+            pos += 1;
+            ok(())
+        })?;
+        if !run.success { return err("running packed helpers: " + run.stderr); }
+        test.equal(list_len(lines),pos);
+        start = end;
+    }
+    ok(())
+}

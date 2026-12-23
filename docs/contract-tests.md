@@ -239,6 +239,25 @@ which operands overflow a generic eight-bit addition. Each check requires
 the expected exit status and diagnostic. A crash, timeout or unexpected success fails the
 case. Valid controls must continue normally.
 
+## Check packed records
+
+```sh
+python3 tools/contracts.py stdlib.source stdlib.packed language.packed kernel.records --stage 2 --cases 4096
+python3 tools/contracts.py language.packed kernel.records --replay 18446744073709551615
+```
+
+The [layout tests](../tests/contracts/stdlib/packed.rv) vary signed
+widths, array lengths, offsets and fields sharing a byte. The
+[source tests](../tests/contracts/stdlib/source.rv) check which names
+can be used as fields. The other two suites compile fresh readers and
+writers from the [same declaration](../tests/contracts/packed_fixture.rv).
+They compare every byte with an [independent calculation](../tests/contracts/packed_reference.rv),
+including padding, unclaimed bits and bytes outside the record.
+
+Use `language.packed` for a hosted program and `kernel.records` for a
+native buffer. The native test checks that a bad final element cannot
+change even the first byte. Use `kernel.packed` for SDL pixel formats.
+
 ## Check native and SDL kernels
 
 ```sh

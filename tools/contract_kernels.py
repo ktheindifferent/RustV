@@ -60,12 +60,21 @@ def declarations(cases, root):
     return f"const EDGES: &[u64] = &[{literals}];\nconst CASES: &[(&str, Case)] = &[\n{table}\n];\n"
 
 
-def build(work, suites, stage, invoke, timeout, root, names):
-    driver = ROOT / "build" / f"rustv{stage}"
+def build(work, suites, stage, invoke, timeout, root, names, sdk):
+    driver = sdk / f"rustv{stage}"
+    env = dict(os.environ, TMPDIR=str(work))
+    fixtures = [root / TESTS / "kernel_support.rv"]
+    if any(s["name"] == "kernel.records" for s in suites):
+        # Generate the actual native reader and writer in the private work directory.
+        generator = [driver, "run", "--sdk-only", root / TESTS / "packed_fixture.rv",
+                     root / TESTS / "packed_kernel.rv"]
+        code, (_, details) = invoke(generator, work, env, timeout)
+        if code or not (work / "sample.rv").is_file():
+            return details or f"Packed fixture generation failed (exit {code})"
+        fixtures.extend([root / TESTS / "packed_reference.rv", work / "sample.rv"])
     module = work / "kernel.rs"
     command = [driver, "emit-sync", "--slices", *sources(root), root / "core/random_draw.rv",
-               root / TESTS / "kernel_support.rv", *(root / s["source"] for s in suites), "-o", module]
-    env = dict(os.environ, TMPDIR=str(work))
+               *fixtures, *(root / s["source"] for s in suites), "-o", module]
     code, (_, details) = invoke(command, work, env, timeout)
     if code:
         return details or f"Kernel emission failed (exit {code})"
@@ -97,14 +106,14 @@ def build(work, suites, stage, invoke, timeout, root, names):
     return ""
 
 
-def run(suites, args, invoke, root):
+def run(suites, args, invoke, root, sdk=ROOT / "build"):
     names = functions(root)
     public = {"kernel." + name for name, exported in names.items() if exported}
     helpers = {"kernel." + name for name, exported in names.items() if not exported}
     with tempfile.TemporaryDirectory(dir=ROOT / "build/contracts") as tmp:
         work = Path(tmp)
         try:
-            problem = build(work, suites, args.stage, invoke, args.timeout, root, names)
+            problem = build(work, suites, args.stage, invoke, args.timeout, root, names, sdk)
         except (OSError, ValueError) as error:
             problem = f"Kernel adapter build failed: {error}"
         hits = set()

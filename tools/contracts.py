@@ -546,10 +546,12 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     compiler = suites[0]["name"].startswith("compiler.")
     if compiler:
         command.extend(sorted((root / "compiler").glob("*.rv")))
+    if any(suite["name"] == "language.packed" for suite in suites):
+        command.extend([tests / "packed_fixture.rv", tests / "packed_reference.rv"])
     command.extend(root / suite["source"] for suite in suites)
     env = dict(os.environ, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
                RUSTV_TRIAL_TRACE="1")
-    if any(suite["name"] in ("language.programs", "language.diagnostics") for suite in suites):
+    if any(suite["name"] in ("language.programs", "language.diagnostics", "language.packed") for suite in suites):
         # Use the selected compiler and SDK for every generated program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
     env.pop("RUSTV_REPLAY", None)
@@ -743,7 +745,8 @@ def execute(report, args, measurement, root=ROOT):
         group = [s for s in suites if s["name"].startswith(area + ".")]
         for batch in batches(group, area):
             if area == "kernel":
-                kernel = report["kernel"] = contract_kernels.run(batch, args, invoke, root)
+                sdk = measurement.sdk if measurement is not None else ROOT / "build"
+                kernel = report["kernel"] = contract_kernels.run(batch, args, invoke, root, sdk)
                 if args.strict and kernel["missing"]:
                     success = False
                 if not args.json:

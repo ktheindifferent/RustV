@@ -378,6 +378,14 @@ changes. `make check-contracts CONTRACT_FLAGS=--require-all` also fails on
 unobserved helpers, compiler lines or branch outcomes. Keep the native
 platform and emulator checks for behavior outside the slice adapter.
 
+Run `python3 tools/contracts.py stdlib.source stdlib.packed language.packed kernel.records --stage 2 --cases 4096`.
+Both programs use `tests/contracts/packed_fixture.rv`. Keep the byte
+calculation in `packed_reference.rv` independent of bit-field helpers.
+`tools/contract_kernels.py` runs `packed_kernel.rv` in the temporary
+directory with the selected SDK, then includes the generated source
+in the slice build. Check the whole destination after rejected writes.
+`kernel.packed` separately tests SDL pixel conversion.
+
 The declaration fuzzer found a stage disagreement with
 `python3 tests/compiler_fuzz.py --declarations --seed 20344765 --cases 1`.
 When a closing angle is missing, the type parser can see an interpolation

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Calculate the wire image directly without using the bit-field helpers.
+// Byte 2 keeps bit 3, bytes 3..7 keep the high bit and low nibble,
+// and byte 7 is padding. All unclaimed bits start at 0xad.
+fn sample_octet(int n, int offset, int pos) -> int {
+    if pos < offset || pos >= offset + 16 { return 0xad; }
+    let i = pos - offset;
+    if i == 0 { return (n >> 8) & 255; }
+    if i == 1 { return n & 255; }
+    if i == 2 { return 8 | ((n >> 16) & 7) | (((n >> 19) & 15) << 4); }
+    if i < 7 {
+        // Subtracting 256 toggles just the sign bit in a nine-bit field.
+        let middle = ((n >> 7) & 511) ^ 256;
+        let readings = 0x8000000d | (256 << 22) | (middle << 13) | (255 << 4);
+        return (readings >> ((6-i)*8)) & 255;
+    }
+    if i == 7 { return 0xad; }
+    return (n >> ((i-8)*8)) & 255;
+}

@@ -186,3 +186,143 @@ fn test_packed_generated_arrays() -> result<unit> {
         ok(())
     })
 }
+
+fn packed_integer(int bits, int width) -> i64 {
+    let limit = 1 << (width-1);
+    if bits < limit { return math.i64_from_bits(bits); }
+    if bits == 1 << 63 { return -9223372036854775808i64; }
+    return -math.i64_from_bits(limit-(bits-limit));
+}
+
+fn test_packed_signed_arrays() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%64;
+        let first = draw(n,0)%8;
+        let little = draw(n,1)%2 == 0;
+        let kind = if little { "lsb_signed" } else { "msb_signed" };
+        let count = 1+draw(n,2)%5;
+        let size = 2+(first+width*count+7)/8;
+        let offset = draw(n,3)%6;
+        let name = "Samples" + int_text(n);
+        let body = f"{kind}({first},{width}) samples[{count}] at 1;";
+        let schema = p.parse(f"packed struct {name}({size}) " + "{ " + body + " }")?;
+        let members = p.fields(schema);
+        test.equal(list_len(members),1);
+        let field = members[0];
+        test.equal((field.name,field.offset,field.first,field.width),("samples",1,first,width));
+        test.equal((field.little,field.signed,field.count,field.repeated),(little,true,count,true));
+        test.equal((p.name(schema),p.size(schema)),(name,size));
+        test.equal(p.find(schema,"samples"),some(field));
+        test.equal(p.find(schema,"sample"),none());
+        let source = sample_bytes(n,offset+size);
+        let mut actual = source;
+        let mut expected = source;
+        let sign = 1 << (width-1);
+        let mask = MAX_INT >> (64-width);
+        for i in 0..count {
+            let bits = [sign,sign-1,mask,0,draw(n,4+i)&mask][(n%5+i)%5];
+            let value = packed_integer(bits,width);
+            let start = first+i*width;
+            let at = offset+1+start/8;
+            let previous = actual;
+            actual = p.write_signed(schema,actual,offset,"samples",i,value)?;
+            for j in 0..width {
+                let index = start+j;
+                let byte = offset+1+index/8;
+                let position = if little { index%8 } else { 7-index%8 };
+                let bit = if little { j } else { width-1-j };
+                let selected = ((bits >> bit) & 1) << position;
+                expected[byte] = (expected[byte] & ~(1 << position)) | selected;
+            }
+            test.equal(actual,expected);
+            test.equal(p.put_bits(previous,at,start%8,bits,width,little),some(expected));
+            test.equal(p.read_bits(actual,at,start%8,width,little),some(bits));
+            test.equal(p.read_signed(schema,actual,offset,"samples",i)?,value);
+        }
+        if width < 64 {
+            let over = math.i64_from_bits(sign);
+            for invalid in [over,-over-1i64] {
+                test.expect(is_err(p.write_signed(schema,actual,offset,"samples",0,invalid)),"signed overflow");
+            }
+        }
+        for k in [count,MAX_INT] {
+            test.expect(is_err(p.read_signed(schema,actual,offset,"samples",k)) &&
+                is_err(p.write_signed(schema,actual,offset,"samples",k,0i64)),"signed array bound");
+        }
+        for start in [offset+1,MAX_INT] {
+            test.expect(is_err(p.read_signed(schema,actual,start,"samples",0)) &&
+                is_err(p.write_signed(schema,actual,start,"samples",0,0i64)),"short signed record");
+        }
+        test.expect(is_err(p.read(schema,actual,offset,"samples",0)) &&
+            is_err(p.write(schema,actual,offset,"samples",0,0)),"unsigned operation on signed data");
+        test.equal(source,sample_bytes(n,offset+size));
+        ok(())
+    })
+}
+
+fn test_packed_shared_octet() -> result<unit> {
+    trials(|n| {
+        let lower = 1+draw(n,0)%7;
+        let upper = [8-lower,9-lower,1+draw(n,1)%7][n%3];
+        let front = "packed struct Flags(3) { ";
+        let low = f"lsb(0,{lower}) low at 1; ";
+        let high = f"msb(0,{upper}) high at 1; ";
+        let a = p.parse(front+low+high+"}");
+        let b = p.parse(front+high+low+"}");
+        if lower+upper > 8 {
+            test.expect(is_err(a) && is_err(b),"physical overlap across bit orders");
+            return ok(());
+        }
+        let left = a?;
+        let right = b?;
+        let low_mask = (1 << lower)-1;
+        let high_mask = (1 << upper)-1;
+        let x = draw(n,2) & low_mask;
+        let y = draw(n,3) & high_mask;
+        let shift = 8-upper;
+        let input = sample_bytes(n,7);
+        let mut expected = input;
+        expected[3] = (input[3] & ~(low_mask | (high_mask << shift))) | x | (y << shift);
+        let one = p.write(left,p.write(left,input,2,"low",0,x)?,2,"high",0,y)?;
+        let two = p.write(right,p.write(right,input,2,"high",0,y)?,2,"low",0,x)?;
+        test.equal(one,expected);
+        test.equal(two,expected);
+        test.equal(p.read(left,two,2,"low",0)?,x);
+        test.equal(p.read(right,one,2,"high",0)?,y);
+        test.expect(is_err(p.write(left,one,2,"low",0,low_mask+1)) &&
+                    is_err(p.write(right,two,2,"high",0,high_mask+1)),"narrow unsigned write");
+        ok(())
+    })
+}
+
+fn test_packed_generated_helpers() -> result<unit> {
+    trials(|n| {
+        let name = "Block"+int_text(n);
+        let count = 1+draw(n,0)%8;
+        let width = 1+draw(n,1)%63;
+        let sign = 1 << (width-1);
+        let offset = 1+draw(n,2)%7;
+        let bytes = 1+offset+(width*count+7)/8;
+        let kind = if n%2 == 0 { "msb_signed" } else { "lsb_signed" };
+        let source = f"packed struct {name}({bytes}) " + "{ u8 flags at 0; " +
+            f"{kind}(1,{width}) values[{count}] at {offset};" + " }";
+        let schema = p.parse(source)?;
+        for native in [false,true] {
+            let program = p.emit(schema,native);
+            let reader = if native { "native.View" } else { "bytes" };
+            let writer = if native { "native.Buffer" } else { "mut bytes" };
+            let write = if native { "native.put_uint(" } else { "packed.put_bits(" };
+            let bounds = f"value.values[i] < -{sign}i64 || value.values[i] > {sign-1}i64";
+            test.expect(text.byte_len(program) < 8192,"unbounded output");
+            test.expect(text_contains(program,f"copy struct {name}(int flags, array<i64, {count}> values);") &&
+                        text_contains(program,f"fn read_{name}({reader} data") &&
+                        text_contains(program,f"fn write_{name}({writer} data"),"generated signature");
+            // A late invalid array element must be rejected before storing
+            // even the first, independent field in a caller-owned buffer.
+            let check = option_ok_or(text.find(program,bounds),"missing signed guard")?;
+            let store = option_ok_or(text.find(program,write),"missing store")?;
+            test.expect(check < store,"generated store before range check");
+        }
+        ok(())
+    })
+}
