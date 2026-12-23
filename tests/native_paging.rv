@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build page tables inside a booted kernel. Inspect the actual little-
+// endian entries independently in a workspace separate from active tables.
+use native;
+
+fn table_limits(native.Buffer bytes) -> bool {
+    let view = native.view(bytes);
+    if !native.x64_canonical(0) || !native.x64_canonical(0x7fffffffffff) ||
+        native.x64_canonical(0x800000000000) || native.x64_canonical(0xffff7fffffffffff) ||
+        !native.x64_canonical(0xffff800000000000) || !native.x64_canonical(~0) ||
+        native.x64_flags(true, true, false, false, 0) != none() ||
+        native.x64_flags(false, true, true, true, 0) != none() ||
+        native.x64_flags(false, true, false, false, 8) != none() ||
+        native.x64_init(bytes, 1, 36) || native.x64_init(bytes, 0, 31) ||
+        native.x64_init(bytes, 0, 53) || native.x64_init(bytes, 0xfffff000, 32) ||
+        native.x64_init(native.region(bytes, 0, 8191), 0, 36) ||
+        native.x64_init(native.region(bytes, 0, 8193), 0, 36) { return false; }
+    let some(code) = native.x64_flags(false, true, false, true, 0) else { return false; };
+    if !native.x64_init(bytes, 0, 52) ||
+        native.x64_map(bytes, 0, 0, 4096, ~0, code) ||
+        native.x64_map(bytes, 0, 0, 4096, 0, code) ||
+        native.x64_map(bytes, 0, 0, 8192, 1, code) ||
+        native.x64_map(bytes, 1, 0, 4096, 1, code) ||
+        native.x64_map(bytes, 0, 1, 4096, 1, code) ||
+        native.x64_map(bytes, ~4095, 0, 4096, 2, code) ||
+        native.x64_map(bytes, 0, 1 << 52, 4096, 1, code) ||
+        native.x64_map(bytes, 0x7ffffffff000, 0, 4096, 2, code) ||
+        native.x64_map(bytes, 0, (1 << 52) - 4096, 4096, 2, code) ||
+        !native.x64_map(bytes, ~4095, (1 << 52) - 4096, 4096, 1, code) ||
+        native.x64_translate(view, ~0) != some((1 << 52) - 1) ||
+        native.x64_translate(view, 0xffff7fffffffffff) != none() { return false; }
+    let some(last) = native.x64_walk(view, ~0) else { return false; };
+    if last.flags != code || last.start != ~4095 || last.size != 4096 || last.dirty ||
+        last.accessed || native.u64(view, 8192 - 8) != 8199 ||
+        native.u64(view, 12288 - 8) != 12295 || native.u64(view, 16384 - 8) != 16391 ||
+        native.u64(view, 20480 - 8) != ((1 << 52) - 4096) + 257 { return false; }
+    // Four available tables. A range crossing a PT boundary needs five.
+    if !native.x64_unmap(bytes, ~4095, 4096, 1) ||
+        native.x64_map(bytes, 0x1ff000, 0, 4096, 2, code) ||
+        native.x64_walk(view, 0x1ff000) != none() ||
+        !native.x64_map(bytes, 0, 0, 4096, 512, code) { return false; }
+    let some(used) = native.x64_stats(view) else { return false; };
+    return used.capacity == 4 && used.tables == 4 && used.small == 512 && used.large == 0 &&
+        used.huge == 0 && native.x64_translate(view, 0x1fffff) == some(0x1fffff) &&
+        native.x64_unmap(bytes, 0, 4096, 512);
+}
+
+fn table_range(native.Buffer work, int base) -> bool {
+    let view = native.view(work);
+    let some(data) = native.x64_flags(true, false, true, false, 5) else { return false; };
+    let some(code) = native.x64_flags(false, true, false, false, 2) else { return false; };
+    let start = 0xffff807fffffe000;
+    let count = 1030;
+    // The third page needs a different PML4 entry. Cover a full PT
+    // between two partial ones. Try failures on the last requested leaf.
+    if !native.x64_init(work, base, 40) ||
+        !native.x64_map(work, start, 0x8000, 4096, count, data) ||
+        native.x64_protect(work, start, 4096, count + 1, code) ||
+        native.x64_unmap(work, start, 4096, count + 1) ||
+        native.x64_map(work, start - 8192, 0, 4096, 3, code) ||
+        native.x64_translate(view, start - 1) != none() ||
+        native.x64_translate(view, start + count * 4096) != none() ||
+        native.x64_unmap(work, start + 8192, 2097152, 1) ||
+        native.x64_map(work, start + 8192, 0, 1073741824, 1, code) { return false; }
+    let some(stats) = native.x64_stats(view) else { return false; };
+    if stats.tables != 9 || stats.small != count || stats.physical_bits != 40 ||
+        stats.root != base + 4096 { return false; }
+    for i in 0..count {
+        let at = start + 4096 * i;
+        let some(m) = native.x64_walk(view, at + 777) else { return false; };
+        if m.start != at || m.flags != data ||
+            native.x64_translate(view, at + 4095) != some(0x8fff + 4096 * i) { return false; }
+    }
+    if !native.x64_protect(work, start + 4096, 4096, count - 2, code) ||
+        !native.x64_unmap(work, start, 4096, 1) ||
+        !native.x64_unmap(work, start + 4096 * (count - 1), 4096, 1) { return false; }
+    for i in 1..count - 1 {
+        let some(m) = native.x64_walk(view, start + 4096 * i) else { return false; };
+        if m.flags != code || m.physical != 0x8000 + 4096 * i { return false; }
+    }
+    if !native.x64_unmap(work, start + 4096, 4096, count - 2) { return false; }
+    let some(empty) = native.x64_stats(view) else { return false; };
+    return empty.tables == 1 && empty.small == 0 && empty.large == 0 && empty.huge == 0;
+}
+
+fn table_huge(native.Buffer work) -> bool {
+    let view = native.view(work);
+    let gig = 1 << 30;
+    let big = 1 << 21;
+    let some(data) = native.x64_flags(true, false, false, true, 7) else { return false; };
+    let some(read_only) = native.x64_flags(false, false, false, true, 7) else { return false; };
+    if !native.x64_init(work, 0x100000, 36) ||
+        !native.x64_map(work, 0, gig, gig, 1, data) ||
+        native.u64(view, 4096) != 0x102007 ||
+        native.u64(view, 8192) != 0x800000004000119b ||
+        native.x64_map(work, big, 0, 4096, 1, data) ||
+        native.x64_protect(work, big, big, 1, read_only) ||
+        native.x64_split(work, 0, big) || native.x64_merge(work, 0, gig) { return false; }
+    native.put_u64(work, 8192, native.u64(view, 8192) | 96);
+    if !native.x64_split(work, 0, gig) || !native.x64_split(work, big, big) ||
+        native.x64_split(work, big, 4096) || native.x64_merge(work, 0, gig) ||
+        native.u64(view, 12288) != 0x80000000400011fb ||
+        native.u64(view, 16384) != 0x80000000402001fb ||
+        !native.x64_protect(work, big + 4096, 4096, 1, read_only) ||
+        native.x64_merge(work, big, big) ||
+        !native.x64_protect(work, big + 4096, 4096, 1, data) ||
+        !native.x64_unmap(work, big + 4096, 4096, 1) ||
+        native.x64_merge(work, big, big) ||
+        !native.x64_map(work, big + 4096, 0, 4096, 1, data) ||
+        native.x64_merge(work, big, big) ||
+        !native.x64_unmap(work, big + 4096, 4096, 1) ||
+        !native.x64_map(work, big + 4096, gig + big + 4096, 4096, 1, data) { return false; }
+    let some(mix) = native.x64_stats(view) else { return false; };
+    if mix.tables != 4 || mix.small != 512 || mix.large != 511 || mix.huge != 0 ||
+        native.x64_translate(view, gig - 1) != some(2 * gig - 1) ||
+        !native.x64_merge(work, big, big) || !native.x64_merge(work, 0, gig) { return false; }
+    let some(m) = native.x64_walk(view, big + 777) else { return false; };
+    return m.size == gig && m.physical == gig && m.flags == data && m.dirty && m.accessed &&
+        native.u64(view, 8192) == 0x80000000400011fb;
+}
+
+fn table_integrity(native.Buffer work) -> bool {
+    let view = native.view(work);
+    let some(data) = native.x64_flags(false, false, false, false, 0) else { return false; };
+    if !native.x64_init(work, 0, 40) ||
+        !native.x64_map(work, 0, 0, 2097152, 1, data) { return false; }
+    let offsets = native.table_u64(0, 8, 16, 24, 4096, 4096, 8192, 12288, 12288, 12288, 12288);
+    let corrupt = native.table_u64(1, 7, 1, 0, 4103, 8205, 4103, 0x2081, 0x83, 0x10000000081, 128);
+    for i in 0..11 {
+        let at = native.u64(offsets, 8 * i);
+        let saved = native.u64(view, at);
+        native.put_u64(work, at, native.u64(corrupt, 8 * i));
+        if native.x64_stats(view) != none() || native.x64_walk(view, 0) != none() ||
+            native.x64_unmap(work, 0, 2097152, 1) ||
+            native.x64_map(work, 4096, 0, 4096, 1, data) { return false; }
+        native.put_u64(work, at, saved);
+    }
+    // A second link to the same child, even in a disjoint virtual range,
+    // makes the arena invalid. Reject the edit without losing the mapping.
+    native.put_u64(work, 4104, native.u64(view, 4096));
+    if native.x64_walk(view, 1 << 39) != none() || native.x64_stats(view) != none() ||
+        native.x64_split(work, 0, 2097152) { return false; }
+    native.put_u64(work, 4104, 0);
+    return native.x64_translate(view, 999) == some(999) && native.x64_stats(view) != none();
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let some(info) = native.boot_info(boot) else { return 1; };
+    let tiny = native.region(work, 0, 5 * 4096);
+    if !table_limits(tiny) { return 2; }
+    if !table_range(work, info.workspace) { return 3; }
+    if !table_huge(tiny) { return 4; }
+    if !table_integrity(tiny) { return 5; }
+    return 31;
+}

@@ -24,12 +24,28 @@ with TemporaryDirectory(prefix="RustV language guide ") as tmp:
         source = folder / "main.rv"
         source.write_text(code, encoding="utf-8")
         inputs = [source]
-        if "use local deliveries" in code:
-            # The previous code block supplies the private helper and public API.
-            day = folder / "day.rv"
-            day.write_text(guide[:match.start()].rsplit("```rustv\n", 1)[1].split("```", 1)[0],
-                           encoding="utf-8")
-            inputs.append(day)
+        if "use local deliveries" in code or "use local climate" in code:
+            # These two examples define their module in the preceding block.
+            helper = folder / "helper.rv"
+            helper.write_text(guide[:match.start()].rsplit("```rustv\n", 1)[1].split("```", 1)[0],
+                              encoding="utf-8")
+            inputs.append(helper)
+        if "use local east.config" in code:
+            # emit-module takes a file list. This example needs the package
+            # graph, so compare the actual project output on every stage.
+            prefix = guide[:match.start()]
+            for name, block in zip(("east", "west"), examples.findall(prefix)[-2:]):
+                library = folder.parent / name
+                library.mkdir()
+                (library / "lib.rv").write_text(block[1], encoding="utf-8")
+            manifest = prefix.rsplit("```toml\n", 1)[1].split("```", 1)[0]
+            (folder / "RustV.toml").write_text(manifest, encoding="utf-8")
+            for driver in STAGES:
+                subprocess.run([driver, "check", "--fast", folder], check=True, timeout=45)
+                assert run(work, folder, driver) == expected, f"{driver} at docs/language.md:{line}"
+            checked += 1
+            executed += 1
+            continue
         if "assets=ferry" in options.split():
             (folder / "ferry").mkdir()
             shutil.copyfile(ROOT / "docs/tutorials/ferry/greeting.txt", folder / "ferry/greeting.txt")

@@ -18,7 +18,7 @@ const INFO = 160;
 
 copy struct Options(int workspace, int stack, int map_capacity, bool emulator);
 eq struct Kernel(private bytes code, private bytes constants, private bytes globals,
-    private int entry, private int ro, private int rw, private list<int> pointers);
+    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare);
 copy struct Summary(int entry, int code, int constants, int globals, int relocations);
 
 fn defaults() -> Options { Options(4194304, 262144, 262144, false) }
@@ -196,12 +196,35 @@ fn _relocate(_Input input, _Layout layout, elf.Relocation r, int symbol) -> resu
 }
 
 fn link(bytes object, text entry) -> result<Kernel> {
+    _link(object, entry, "")
+}
+
+fn link_paged(bytes object, text entry, text prepare) -> result<Kernel> {
+    if prepare == "" || prepare == entry { return err("expected a separate page setup function"); }
+    _link(object, entry, prepare)
+}
+
+fn _link(bytes object, text entry, text prepare) -> result<Kernel> {
     let input = _select(object, entry)?;
     let layout = _layout(input)?;
     let start = _resolve(input, layout, input.entry)?;
     let function = input.symbols[input.entry];
     if start < CODE || start >= layout.ro || function.value >= input.sections[function.section].size {
         return err("entry outside executable bytes");
+    }
+    let mut setup = 0;
+    if prepare != "" {
+        for i, symbol in input.symbols {
+            if symbol.name != prepare || symbol.section == 0 ||
+                symbol.kind != 2 || symbol.binding != 1 { continue; }
+            if setup != 0 { return err("ambiguous page setup function"); }
+            setup = _resolve(input, layout, i)?;
+            if setup == start || setup < CODE || setup >= layout.ro ||
+                symbol.value >= input.sections[symbol.section].size {
+                return err("invalid page setup function");
+            }
+        }
+        if setup == 0 { return err("page setup must be defined alongside the entry function"); }
     }
     let mut chunks = [b.uint(layout.ro, BASE, 8, true)?];
     let mut pointers = [layout.ro];
@@ -226,7 +249,7 @@ fn link(bytes object, text entry) -> result<Kernel> {
     }
     let file = b.patch(b.build(layout.size, 0, chunks)?, patches)?;
     ok(Kernel(file[CODE..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
-        start, layout.ro, layout.rw, pointers))
+        start, layout.ro, layout.rw, pointers, setup))
 }
 
 // Layout of the first code page. Relative instructions are placed from
@@ -374,11 +397,44 @@ fn _next_table() -> _Block {
     _emit(x, hex"c3")
 }
 
+// Opt-in four-level handoff. The setup function receives a read-only
+// boot record, an exclusive 1 MiB window, section page indices and the
+// CPU's physical address width. It must return exactly the PML4 address.
+// Use a separate stop path after ExitBootServices, even on CPU mismatch.
+fn _activate(_Block block, Kernel program, _Addresses a, bool emulator) -> _Block {
+    let reject = ENTER + 384;
+    let tables = a.work - 1048576;
+    let layout = (program.ro >> 12) | (program.rw << 4) | (a.info << 20);
+    let mut x = _emit(block, hex"0f20e0a900108200"); // CR4.LA57, PCIDE or CET
+    x = _relative(x, hex"0f85", reject);
+    x = _emit(x, hex"b8000000800fa23d08000080"); // highest extended CPUID leaf
+    x = _relative(x, hex"0f82", reject);
+    x = _emit(x, hex"b8010000800fa2f7c200001000"); // execute-disable support
+    x = _relative(x, hex"0f84", reject);
+    x = _emit(x, hex"b8080000800fa2440fb6c8"); // R9D = MAXPHYADDR
+    x = _emit(x, hex"49b8");
+    x = _emit(x, encoding.u64_le(layout)); // R8 = three 16-bit page indices
+    x = _emit(x, hex"4c89f7498b763049037638"); // RDI,RSI = record and map
+    x = _relative(x, hex"488d15", tables); // RDX = table storage
+    x = _emit(x, hex"b900001000"); // ECX = storage length
+    x = _relative(x, hex"e8", program.prepare);
+    x = _emit(x, hex"4989c2"); // R10 = proposed root
+    x = _relative(x, hex"488d05", tables + PAGE);
+    x = _emit(x, hex"4c39d0");
+    x = _relative(x, hex"0f85", reject);
+    x = _emit(x, hex"b9800000c00f320d000800000f30"); // set EFER.NXE
+    x = _emit(x, hex"0f20e048257fffffff0f22e0"); // clear PGE, drop global translations
+    x = _emit(x, hex"4c89d00f22d8"); // CR3 = validated root
+    x = _emit(x, hex"0f20c0480d000001000f22c0"); // CR0.WP
+    _signal(x, emulator, 80) // P
+}
+
 // No firmware calls below this point. Establish a 16-byte aligned stack
 // and pass three two-word spans using the AMD64 System V convention.
 fn _enter(Kernel program, Options options, _Addresses addresses) -> _Block {
     let mut x = _Block(ENTER, hex"fafc"); // CLI, CLD
     x = _relative(x, hex"488d25", addresses.top);
+    if program.prepare != 0 { x = _activate(x, program, addresses, options.emulator); }
     x = _signal(x, options.emulator, 75); // K
     x = _emit(x, hex"498b7e10498b7618"); // RDI,RSI framebuffer
     x = _emit(x, hex"4c89f2498b4e3049034e38"); // RDX,RCX header through map end
@@ -407,7 +463,7 @@ fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes>
     let copy = hex"4889f84889d1f3a4c3";
     let move = hex"4889f84889d14839f7760b488d7c17ff488d7416fffdf3a4fcc3";
     let compare = hex"31c04889d14885c9740ef3a6740a0fb647ff0fb656ff29d0c3";
-    b.build(PAGE, 0xcc, [
+    let mut parts = [
         _part(_start(program, options, addresses)),
         _part(_video()), _part(_Block(VIDEO + 496, hex"c3")),
         _part(_tables()), _part(_legacy_table()), _part(_next_table()),
@@ -418,7 +474,12 @@ fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes>
         _part(_Block(GOP_GUID, hex"dea94290dc23384a96fb7aded080516a")),
         b.Patch(0xc00, halt), b.Patch(0xc40, set), b.Patch(0xc80, copy),
         b.Patch(0xcc0, move), b.Patch(0xd00, compare)
-    ])
+    ];
+    if program.prepare != 0 {
+        let stop = if options.emulator { hex"b058e6e9b07ce6f4faf4ebfd" } else { hex"faf4ebfd" };
+        push(parts, _part(_Block(ENTER + 384, stop)));
+    }
+    b.build(PAGE, 0xcc, parts)
 }
 
 fn _addresses(Kernel program, Options options, int length) -> result<_Addresses> {
@@ -427,10 +488,11 @@ fn _addresses(Kernel program, Options options, int length) -> result<_Addresses>
         options.workspace % PAGE != 0 || options.stack % PAGE != 0 || options.map_capacity % PAGE != 0 {
         return err("invalid workspace, stack, memory map or resource size");
     }
-    let info = b.align(program.rw + buf.len(program.globals), 16)?;
+    let paged = program.prepare != 0;
+    let info = b.align(program.rw + buf.len(program.globals), if paged { PAGE } else { 16 })?;
     let map_at = b.align(info + INFO + length, PAGE)?;
-    let work = map_at + options.map_capacity;
-    let top = work + options.workspace + options.stack;
+    let work = map_at + options.map_capacity + if paged { 1048576 } else { 0 };
+    let top = work + options.workspace + options.stack + if paged { PAGE } else { 0 };
     if top > 134217728 - PAGE { return err("UEFI image exceeds 128 MiB"); }
     ok(_Addresses(info, map_at, work, top))
 }

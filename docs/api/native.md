@@ -805,3 +805,96 @@ Return a live allocation to the same heap and merge neighboring free spans. A st
 ### `native.heap_stats`
 
 Walk the block chain, check its bounds and sizes, and report current use, peak use and remaining space. Every operation walks this chain, so cost grows with the number of spans. Keep metadata private and serialize access. Scope every handle to one initialization of one buffer.
+
+## Prepare x86-64 page tables
+
+Use an exclusive, inactive buffer. This example splits one 2 MiB mapping, changes permissions for one 4 KiB page, then restores the original mapping. Give it a 20 KiB buffer. The declared base is a physical address for the table storage. It need not equal the virtual address of the host buffer.
+
+```rustv
+use native;
+
+export fn plan(native.Buffer tables, int base) -> bool {
+    let address = 0xffff800000000000;
+    let size = 2097152;
+    let some(data) = native.x64_flags(true, false, false, false, 0) else { return false; };
+    let some(read) = native.x64_flags(false, false, false, false, 0) else { return false; };
+    if !native.x64_canonical(address) || !native.x64_init(tables, base, 40) ||
+        !native.x64_map(tables, address, 0x400000, size, 1, data) ||
+        !native.x64_split(tables, address, size) ||
+        !native.x64_protect(tables, address + 4096, 4096, 1, read) { return false; }
+    let view = native.view(tables);
+    let some(page) = native.x64_walk(view, address + 4097) else { return false; };
+    if page.flags != read || native.x64_translate(view, address + 4097) != some(0x401001) ||
+        !native.x64_protect(tables, address + 4096, 4096, 1, data) ||
+        !native.x64_merge(tables, address, size) ||
+        !native.x64_unmap(tables, address, size, 1) { return false; }
+    let some(stats) = native.x64_stats(view) else { return false; };
+    return stats.tables == 1 && stats.root == base + 4096;
+}
+```
+
+### `native.x64_canonical`
+
+Check that bits 63 through 48 repeat bit 47. This describes four-level paging. The gap between the low and high halves cannot be mapped.
+
+### `native.x64_init`
+
+Initialize 2 through 1025 whole 4 KiB pages on a little-endian host. The first page holds bookkeeping and the second holds the PML4 root. Additional pages are cleared on first use. Supply a 4 KiB aligned physical base and a physical address width from 32 through 52 bits. Initialization invalidates previous mappings.
+
+### `native.x64_flags`
+
+Choose writable, executable, user and global bits plus a page attribute table index from 0 through 7. Writable executable leaves and global user leaves are rejected. The PAT index selects a hardware configuration. These checks apply to individual translations. The caller controls physical aliases and cache consistency.
+
+### `native.x64_map`
+
+Map `count` consecutive virtual pages starting at `start` to consecutive physical pages starting at `physical`. Both addresses must be multiples of `size`. Choose 4 KiB, 2 MiB or 1 GiB in bytes. Use 1 through 524288 pages, all in one canonical half, and check hardware support before using large pages. A conflicting leaf or subtable fails even if the mapping would be identical.
+
+Map, protect and unmap check the tree and the entire range before changing any entry. Use a batch for adjacent pages. All edits require one owner. Never edit live processor tables with these operations. They do not synchronize processors or invalidate cached translations.
+
+### `native.x64_walk`
+
+Read the mapping covering any byte address. The result includes the base of each page, flags and access history. An absent page or invalid path gives `none()`. Use `x64_stats` to inspect the rest of the tree.
+
+### `native.x64_translate`
+
+Translate a virtual byte address, including the offset within the mapped page. The resulting integer does not grant access to memory.
+
+### `native.x64_stats`
+
+Audit the full tree. Check reverse links, table ownership, reserved bits and leaf alignment, and count table pages and mappings by size. A malformed tree gives `none()`.
+
+### `native.x64_protect`
+
+Replace the flags for a range of existing leaves. All pages must have the specified size. Preserve the accessed and dirty bits.
+
+### `native.x64_unmap`
+
+Remove the requested leaves and return empty intermediate tables to the arena. Physical frames remain the caller's responsibility.
+
+### `native.x64_split`
+
+Subdivide a 1 GiB or 2 MiB leaf into 512 smaller leaves, preserving translations, flags and access history. Supply the original start and size. Requires one unused table.
+
+### `native.x64_merge`
+
+Coalesce 512 consecutive, equally protected mappings. Supply the larger start and size. Both virtual and physical spans must be aligned to that size. Aggregate accessed and dirty bits from the smaller leaves.
+
+## Set up a paged EFI handoff
+
+The [OS command](../kernels.md#use-four-level-paging) generates the equivalent of this setup function when you select `--paging`. Its first argument holds the boot record and the second is reserved by the adapter. A custom handoff can use the same function with [`uefi.link_paged`](uefi.md#link-a-page-setup-function).
+
+```rustv
+use native;
+
+export fn prepare(native.View boot, native.Buffer arena, int layout, int bits) -> int {
+    let ro = (layout & 65535) * 4096;
+    let rw = ((layout >> 16) & 65535) * 4096;
+    let record = (layout >> 32) * 4096;
+    let some(root) = native.x64_boot_map(arena, boot, ro, rw, record, bits) else { return 0; };
+    return root;
+}
+```
+
+### `native.x64_boot_map`
+
+Prepare an identity mapping for the current EFI image and its optional framebuffer. Supply the 1 MiB arena immediately below the workspace, the boot record, three page-aligned image-relative byte offsets for constants, writable globals and the boot record, and the CPU physical width. The stack begins one guard page above the workspace. Returns the root address on success. Discard the entire arena on failure. The EFI adapter installs the tables after this call returns.

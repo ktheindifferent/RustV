@@ -155,3 +155,32 @@ fn test_uefi_generated_handoff() -> result<unit> {
         ok(())
     })
 }
+
+fn test_uefi_paged_entry() -> result<unit> {
+    let body = elf.Part(".text", 6, 16, hex"31c0c331c0c3", 0);
+    let value = elf.Part(".data", 3, 16, hex"00020000", 0);
+    let symbols = [elf.Symbol("main", 1, 2, 0, 1, 0, 3),
+        elf.Symbol("prepare", 1, 2, 0, 1, 3, 3), elf.Symbol("alias", 1, 2, 0, 1, 0, 3),
+        elf.Symbol("wrong", 1, 2, 0, 2, 0, 1)];
+    let obj = elf.relocatable64(62, true, [body, value], symbols, list<elf.Relocation>())?;
+    for invalid in ["", "main", "alias", "wrong", "missing"] {
+        if is_ok(uefi.link_paged(obj, "main", invalid)) { return err("invalid setup accepted"); }
+    }
+    let flat = uefi.link(obj, "main")?;
+    let paged = uefi.link_paged(obj, "main", "prepare")?;
+    if uefi.summary(flat) != uefi.summary(paged) { return err("entry changed"); }
+    let options = uefi.Options(4096, 65536, 65536, true);
+    let raw = uefi.application(flat, options, b"file")?;
+    let file = uefi.application(paged, options, b"file")?;
+    let exe = pe.parse(file)?;
+    let extra = 1048576 + 4096 + 4096;
+    if pe.header(exe).image_size != pe.header(pe.parse(raw)?).image_size + extra ||
+        uefi_word(exe, file, 0x4000, 4)? != 512 ||
+        uefi_word(exe, file, 0x5000 + 112, 8)? != 4096 ||
+        uefi_word(exe, file, 0x5000 + 160, 4)? != 0x656c6966 ||
+        !is_some(buf.find(file, hex"0f22d8")) || is_some(buf.find(raw, hex"0f22d8")) ||
+        pe.offset(exe, 0x6000, 1) != none() {
+        return err("paging storage, section alignment or activation");
+    }
+    ok(())
+}

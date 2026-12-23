@@ -2302,6 +2302,24 @@ Heap size includes metadata. `blocks` counts live allocations. `used` and `peak`
 
 `int base` · `int size` · `int blocks` · `int used` · `int peak` · `int available` · `int largest`
 
+### `native.PageFlags`
+
+Translation permissions and page attribute table index for a leaf, created by `native.x64_flags`. The private encoding allows checks before a mapping is changed.
+
+`bool writable` · `bool executable` · `bool user` · `bool global_page` · `int pat`
+
+### `native.Mapping`
+
+One page from `native.x64_walk`. The virtual and physical addresses refer to the start of the page. Size is in bytes. The access bits describe the entry at the time of the walk.
+
+`int start` · `int physical` · `int size` · `native.PageFlags flags` · `bool accessed` · `bool dirty`
+
+### `native.PageStats`
+
+The physical PML4 address, width and allocation counts from `native.x64_stats`. Capacity and table counts include the root and exclude the metadata page. Small, large and huge count 4 KiB, 2 MiB and 1 GiB leaves respectively.
+
+`int root` · `int physical_bits` · `int capacity` · `int tables` · `int small` · `int large` · `int huge`
+
 ### `native.Surface`
 
 A checked 32-bit pixel layout, independent of the backing buffer. Pitch counts pixels and size counts bytes. Use `native.surface` or `native.boot_surface` to obtain a layout.

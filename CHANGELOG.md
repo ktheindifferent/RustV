@@ -9,6 +9,7 @@
 ### Added
 
 - [Boot a RustV kernel](docs/kernels.md) with `make compiler-os` and `build/rustv-os` on x86-64 Linux. The [UEFI linker](docs/api/uefi.md) supplies the memory map, framebuffer, resource bytes, workspace and stack. The [boot report](examples/os/boot_card.rv) runs after firmware boot services exit. Choose [`.img` output](docs/kernels.md#build-a-boot-disk) for a GPT disk with a FAT32 EFI System Partition or `.efi` for the application alone.
+- Experimental [`rustv-os --paging`](docs/kernels.md#use-four-level-paging) runs a source kernel with its own four-level x86-64 page tables and a stack guard in QEMU. [Native table operations](docs/api/native.md#prepare-x86-64-page-tables) map, translate, protect, split, merge and release ranges in caller-owned storage.
 - [Disk tools](docs/api/disk.md) read primary MBR slots, validate both GPT copies and build partitioned images. [FAT tools](docs/api/fat.md) create and inspect FAT12, FAT16 and FAT32 volumes with long names and file-range reads. The [inspector](examples/os/inspect.rv) checks an image without mounting it.
 - The browser playground supports the five [UTF-16 conversions](docs/api/unicode.md#convert-utf-16-positions) from `std unicode`.
 - The [native module](docs/api/native.md#read-packed-fields-without-a-heap) reads packed fields in either bit order, checks boot records, manages physical frames and draws to pitched RGBX and BGRX surfaces. A [workspace heap](docs/api/native.md#allocate-temporary-buffers-in-a-workspace) supplies aligned zeroed storage with checked resize and release. The same RustV routines work in freestanding archives and synchronous modules.
@@ -183,6 +184,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- The [language guide](docs/language.md#import-a-module-from-a-dependency) now includes both libraries, the manifest and expected output for same-named modules. The guide tests include the private-field helper and the two-package project.
 
 - Compiler helpers reject stale byte and token ranges during scanning, signature parsing, recovery and borrowed reads. Missing declaration IDs trigger a full recheck, and unresolved or over-budget calls stay indirect. Parameter scanning stops if a default expression cursor moves backwards. Format digit parsing consumes long numbers without overflowing even at the maximum integer limit.
 

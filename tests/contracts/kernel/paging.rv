@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The slice harness is smaller than two page frames. Exercise the
+// rejection path here and full hierarchy edits in tests/native_paging.rv.
+use native;
+
+export fn test_kernel_paging_address(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let low = n & 0x00007fffffffffff;
+    let high = low | 0xffff800000000000;
+    let gap = low | (1 << 47);
+    let expected = n <= 0x7fffffffffff || n >= 0xffff800000000000;
+    if !native.x64_canonical(low) || !native.x64_canonical(high) ||
+        native.x64_canonical(gap) || native.x64_canonical(~gap) ||
+        native.x64_canonical(n) != expected { return violation(report, b"canonical halves"); }
+    let write = n & 1 != 0;
+    let execute = n & 2 != 0;
+    let user = n & 4 != 0;
+    let global_page = n & 8 != 0;
+    let pat = (n >> 4) & 15;
+    let flags = native.x64_flags(write, execute, user, global_page, pat);
+    if (write && execute) || (user && global_page) || pat > 7 {
+        if flags != none() { return violation(report, b"conflicting leaf flags"); }
+        return 0;
+    }
+    let some(f) = flags else { return violation(report, b"missing leaf flags"); };
+    if f.writable != write || f.executable != execute || f.user != user ||
+        f.global_page != global_page || f.pat != pat { return violation(report, b"leaf flag fields"); }
+    return 0;
+}
+
+export fn test_kernel_paging_short(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = n % 4097;
+    let space = native.region(out, 0, size);
+    let view = native.view(space);
+    let some(flags) = native.x64_flags(true, false, false, false, n & 7)
+        else { return violation(report, b"data leaf"); };
+    let bits = 32 + n % 21;
+    let start = (n << 30) & 0x7fffffffffff;
+    if native.x64_init(space, 0, bits) || native.x64_stats(view) != none() ||
+        native.x64_stats(data) != none() || native.x64_walk(view, start) != none() ||
+        native.x64_translate(data, n) != none() || native.x64_map(space, start, 0, 4096, 1, flags) ||
+        native.x64_protect(space, start, 4096, 1, flags) || native.x64_unmap(space, start, 4096, 1) ||
+        native.x64_split(space, start, 2097152) || native.x64_merge(space, start, 1073741824) ||
+        native.x64_boot_map(space, data, 8192, 12288, 12288, bits) != none() || !guard(out, 0) {
+        return violation(report, b"short arena accepted or modified");
+    }
+    return 0;
+}

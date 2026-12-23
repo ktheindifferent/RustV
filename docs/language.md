@@ -121,6 +121,10 @@ fn main() -> result<unit> {
 }
 ```
 
+```text
+42 pct
+```
+
 An `int` is unsigned, so the factory accepts exactly 0 through 100.
 Any private field restricts direct construction, named construction and
 record updates to the defining module. Other modules can still use public
@@ -600,9 +604,37 @@ to see how a test inside a module exercises private helpers.
 ### Import a module from a dependency
 
 If two libraries both declare `module config;`, select one by the key in
-your [project manifest](toolchain.md#rustv-projects). Each library can
-publish its own `pub struct Settings(int value);` and `pub fn load()`
-and keep its own `fn parse()` private.
+your [project manifest](toolchain.md#rustv-projects). Create sibling
+directories named `east`, `west` and `app`. Put this in `east/lib.rv`.
+
+```rustv
+module config;
+
+pub struct Settings(int value);
+fn parse() -> int { 19 }
+pub fn load() -> Settings { Settings(parse()) }
+```
+
+The second library in `west/lib.rv` can use the same names.
+
+```rustv
+module config;
+
+pub struct Settings(int value);
+fn parse() -> int { 23 }
+pub fn load() -> Settings { Settings(parse()) }
+```
+
+Use `app/RustV.toml` to select the two libraries.
+
+```toml
+[dependencies]
+east = "../east"
+west-kit = "../west"
+```
+
+Put the following program in `app/main.rv` and run `rustv run app`
+from the parent directory.
 
 ```rustv
 use local east.config as coast;
@@ -613,6 +645,10 @@ fn main() {
     let second: hills.Settings = hills.load();
     print(int_text(first.value + second.value));
 }
+```
+
+```text
+42
 ```
 
 The first name selects a direct dependency of the importing package.

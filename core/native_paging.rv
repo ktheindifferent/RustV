@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build inactive x86-64 four-level page tables in a caller-owned window.
+// Page 0 holds a header and a reverse link for each table, page 1 the PML4.
+// An owner is a byte offset of the parent entry, 1 for the root, 0 for free.
+// No instruction here changes CR3 or depends on the current address space.
+use native;
+
+copy struct PageFlags(bool writable, bool executable, bool user, bool global_page, int pat,
+    private int bits);
+copy struct Mapping(int start, int physical, int size, PageFlags flags, bool accessed, bool dirty,
+    private int slot);
+copy struct PageStats(int root, int physical_bits, int capacity, int tables, int small, int large,
+    int huge, private int limit);
+
+fn x64_canonical(int address) -> bool {
+    let upper = address >> 47;
+    upper == 0 || upper == 0x1ffff
+}
+
+fn x64_flags(bool writable, bool executable, bool user, bool global_page, int pat) -> option<PageFlags> {
+    // A leaf cannot request write and execute together. Never retain
+    // process-local user pages across switches as global translations.
+    if writable && executable || user && global_page || pat > 7 { return none(); }
+    let mut bits = 1 | ((pat & 3) << 3);
+    if writable { bits |= 2; }
+    if user { bits |= 4; }
+    if global_page { bits |= 256; }
+    if !executable { bits |= 1 << 63; }
+    some(PageFlags(writable, executable, user, global_page, pat, bits))
+}
+
+fn _x64_page_flags(int word, int level) -> option<PageFlags> {
+    let high = if level == 0 { 7 } else { 12 };
+    let pat = ((word >> 3) & 3) | (((word >> high) & 1) << 2);
+    x64_flags(word & 2 != 0, word >> 63 == 0, word & 4 != 0, word & 256 != 0, pat)
+}
+
+fn _x64_level(int size) -> int {
+    if size == 4096 { return 0; }
+    if size == 2097152 { return 1; }
+    if size == 1073741824 { return 2; }
+    3
+}
+
+fn _x64_span(int level) -> int { 1 << (12 + 9 * level) }
+
+fn _x64_leaf(int level, int physical, PageFlags flags) -> int {
+    let pat = (flags.pat >> 2) & 1;
+    let attrs = if level == 0 { pat << 7 } else { 128 | (pat << 12) };
+    physical | flags.bits | attrs
+}
+
+fn _x64_shape(int bytes_count, int base, int bits) -> bool {
+    native.little_endian() && bytes_count >= 8192 && bytes_count <= 1025 * 4096 &&
+        bytes_count % 4096 == 0 && bits >= 32 && bits <= 52 &&
+        base % 4096 == 0 && base <= (1 << bits) - bytes_count
+}
+
+fn _x64_owner(native.View view, int index) -> int {
+    // The highest slot offset fits in 23 bits. An overlapping fourth
+    // byte is always inside the metadata page and is masked off.
+    native.u32(view, 32 + index * 3) & 0xffffff
+}
+
+fn _x64_set_owner(native.Buffer space, int index, int owner) {
+    put_uint(space, 32 + index * 3, owner, 3, true);
+}
+
+fn x64_init(native.Buffer space, int base, int physical_bits) -> bool {
+    let size = native.capacity(space);
+    if !_x64_shape(size, base, physical_bits) { return false; }
+    native.fill_u8(space, 0, 8192, 0);
+    native.copy(space, 0, b"RVPTBL64", 0, 8);
+    native.put_u64(space, 8, base);
+    native.put_u64(space, 16, size);
+    native.put_u64(space, 24, physical_bits);
+    _x64_set_owner(space, 1, 1);
+    true
+}
+
+fn _x64_info(native.View view) -> option<PageStats> {
+    let size = native.length(view);
+    if size < 8192 || !native.equal(native.slice(view, 0, 8), b"RVPTBL64") ||
+        native.u64(view, 16) != size || _x64_owner(view, 1) != 1 { return none(); }
+    let base = native.u64(view, 8);
+    let bits = native.u64(view, 24);
+    if !_x64_shape(size, base, bits) { return none(); }
+    some(PageStats(base + 4096, bits, size / 4096 - 1, 0, 0, 0, 0, 1 << bits))
+}
+
+fn _x64_child(native.View view, PageStats info, int slot, int word) -> int {
+    // Non-leaves are permissive. Only the processor-set accessed bit
+    // may vary. Leaves determine write, user and execute permissions.
+    if word & 0xfdf != 7 { return 0; }
+    let address = word & ~4095;
+    if address <= info.root || address - info.root >= info.capacity * 4096 { return 0; }
+    let child = 1 + (address - info.root) / 4096;
+    if _x64_owner(view, child) != slot { return 0; }
+    child
+}
+
+fn _x64_table_level(native.View view, PageStats info, int index) -> option<int> {
+    let mut page = index;
+    let mut level = 3;
+    while page != 1 {
+        if level == 0 { return none(); }
+        let link = _x64_owner(view, page);
+        if link < 4096 || link >= native.length(view) || link % 8 != 0 ||
+            _x64_child(view, info, link, native.u64(view, link)) != page { return none(); }
+        page = link / 4096;
+        level = level - 1;
+    }
+    some(level)
+}
+
+fn _x64_physical(PageStats info, int level, int word) -> int {
+    word & (info.limit - _x64_span(level))
+}
+
+fn _x64_read_flags(PageStats info, int level, int word) -> option<PageFlags> {
+    if level > 2 { return none(); }
+    let some(flags) = _x64_page_flags(word, level) else { return none(); };
+    let address = _x64_physical(info, level, word);
+    // Permit accessed and dirty bits. Re-encoding also checks reserved
+    // positions, the page-size flag and the physical address width.
+    if _x64_leaf(level, address, flags) != (word & ~96) { return none(); }
+    some(flags)
+}
+
+fn x64_stats(native.View view) -> option<PageStats> {
+    let some(header) = _x64_info(view) else { return none(); };
+    let mut info = header;
+    for index in 1..info.capacity + 1 {
+        if _x64_owner(view, index) == 0 { continue; }
+        let some(level) = _x64_table_level(view, info, index) else { return none(); };
+        info.tables += 1;
+        let mut empty = true;
+        for i in 0..512 {
+            let slot = index * 4096 + i * 8;
+            let word = native.u64(view, slot);
+            if word == 0 { continue; }
+            empty = false;
+            if level != 0 && word & 128 == 0 {
+                if _x64_child(view, info, slot, word) == 0 { return none(); }
+            } else {
+                if _x64_read_flags(info, level, word) == none() { return none(); }
+                if level == 0 { info.small += 1; }
+                else if level == 1 { info.large += 1; }
+                else { info.huge += 1; }
+            }
+        }
+        if empty && index != 1 { return none(); }
+    }
+    some(info)
+}
+
+fn _x64_slot(int index, int level, int address) -> int {
+    index * 4096 + ((address >> (12 + 9 * level)) & 511) * 8
+}
+
+fn x64_walk(native.View view, int address) -> option<Mapping> {
+    if !x64_canonical(address) { return none(); }
+    let some(info) = _x64_info(view) else { return none(); };
+    let mut index = 1;
+    let mut level = 3;
+    loop {
+        let slot = _x64_slot(index, level, address);
+        let word = native.u64(view, slot);
+        if word == 0 { return none(); }
+        if level == 0 || word & 128 != 0 {
+            let some(flags) = _x64_read_flags(info, level, word) else { return none(); };
+            let size = _x64_span(level);
+            return some(Mapping(address & ~(size - 1), _x64_physical(info, level, word), size,
+                flags, word & 32 != 0, word & 64 != 0, slot));
+        }
+        index = _x64_child(view, info, slot, word);
+        if index == 0 { return none(); }
+        level = level - 1;
+    }
+}
+
+fn x64_translate(native.View view, int address) -> option<int> {
+    let some(mapping) = x64_walk(view, address) else { return none(); };
+    some(mapping.physical + (address - mapping.start))
+}
+
+fn _x64_range(int start, int size, int count) -> bool {
+    if _x64_level(size) > 2 || count == 0 || count > 524288 || start % size != 0 ||
+        !x64_canonical(start) || count * size - 1 > ~start { return false; }
+    // A range must lie entirely within one canonical half.
+    (start >> 47) == ((start + (count * size - 1)) >> 47)
+}
+
+fn _x64_valid_flags(PageFlags flags) -> bool {
+    x64_flags(flags.writable, flags.executable, flags.user, flags.global_page, flags.pat) == some(flags)
+}
+
+// A zero result means conflict. 1..3 report the level of the first
+// missing table link. Larger results are existing leaf slot offsets.
+fn _x64_probe(native.View view, PageStats info, int start, int target) -> int {
+    let mut index = 1;
+    let mut level = 3;
+    while level > target {
+        let slot = _x64_slot(index, level, start);
+        let word = native.u64(view, slot);
+        if word == 0 { return level; }
+        if word & 128 != 0 { return 0; }
+        index = _x64_child(view, info, slot, word);
+        if index == 0 { return 0; }
+        level = level - 1;
+    }
+    _x64_slot(index, level, start)
+}
+
+fn _x64_free_index(native.View view, int begin) -> int {
+    let mut index = begin;
+    while _x64_owner(view, index) != 0 { index += 1; }
+    index
+}
+
+fn _x64_attach(native.Buffer space, PageStats info, int index, int slot) {
+    native.fill_u8(space, index * 4096, 4096, 0);
+    _x64_set_owner(space, index, slot);
+    native.put_u64(space, slot, (info.root + (index - 1) * 4096) | 7);
+}
+
+fn x64_map(native.Buffer space, int start, int physical, int size, int count, PageFlags flags) -> bool {
+    if !_x64_range(start, size, count) || physical % size != 0 || !_x64_valid_flags(flags) {
+        return false;
+    }
+    let view = native.view(space);
+    let some(info) = x64_stats(view) else { return false; };
+    if physical >= info.limit || count * size > info.limit - physical { return false; }
+    let target = _x64_level(size);
+    // Preflight every leaf and count each missing prefix once. Adjacent
+    // pages sharing a prefix will use the same child table.
+    let mut needed = 0;
+    for i in 0..count {
+        let at = start + i * size;
+        let mut slot = _x64_probe(view, info, at, target);
+        if slot == 0 { return false; }
+        if slot >= 4096 {
+            if native.u64(view, slot) != 0 { return false; }
+        } else {
+            while slot > target {
+                if i == 0 || at % _x64_span(slot) == 0 { needed += 1; }
+                slot = slot - 1;
+            }
+            if needed > info.capacity - info.tables { return false; }
+        }
+    }
+    let mut next = 2;
+    for i in 0..count {
+        let at = start + i * size;
+        let mut level = 3;
+        let mut index = 1;
+        while level > target {
+            let slot = _x64_slot(index, level, at);
+            let word = native.u64(view, slot);
+            if word == 0 {
+                index = _x64_free_index(view, next);
+                next = index + 1;
+                _x64_attach(space, info, index, slot);
+            } else {
+                index = _x64_child(view, info, slot, word);
+            }
+            level = level - 1;
+        }
+        native.put_u64(space, _x64_slot(index, target, at),
+            _x64_leaf(target, physical + i * size, flags));
+    }
+    true
+}
+
+fn _x64_occupied(native.View view, PageStats info, int start, int size, int count) -> bool {
+    for i in 0..count {
+        let target = _x64_level(size);
+        let slot = _x64_probe(view, info, start + i * size, target);
+        if slot < 4096 { return false; }
+        let word = native.u64(view, slot);
+        if word == 0 || target != 0 && word & 128 == 0 { return false; }
+    }
+    true
+}
+
+fn x64_protect(native.Buffer space, int start, int size, int count, PageFlags flags) -> bool {
+    if !_x64_range(start, size, count) || !_x64_valid_flags(flags) { return false; }
+    let view = native.view(space);
+    let some(info) = x64_stats(view) else { return false; };
+    if !_x64_occupied(view, info, start, size, count) { return false; }
+    let target = _x64_level(size);
+    for i in 0..count {
+        let slot = _x64_probe(view, info, start + i * size, target);
+        let word = native.u64(view, slot);
+        let at = _x64_physical(info, target, word);
+        native.put_u64(space, slot, _x64_leaf(target, at, flags) | (word & 96));
+    }
+    true
+}
+
+fn _x64_prune(native.Buffer space, int page) {
+    let view = native.view(space);
+    let mut index = page;
+    while index != 1 {
+        for j in 0..512 {
+            if native.u64(view, index * 4096 + j * 8) != 0 { return; }
+        }
+        let parent = _x64_owner(view, index);
+        native.put_u64(space, parent, 0);
+        _x64_set_owner(space, index, 0);
+        index = parent / 4096;
+    }
+}
+
+fn x64_unmap(native.Buffer space, int start, int size, int count) -> bool {
+    if !_x64_range(start, size, count) { return false; }
+    let view = native.view(space);
+    let some(info) = x64_stats(view) else { return false; };
+    if !_x64_occupied(view, info, start, size, count) { return false; }
+    let target = _x64_level(size);
+    for i in 0..count {
+        let slot = _x64_probe(view, info, start + i * size, target);
+        native.put_u64(space, slot, 0);
+        if i + 1 == count || slot % 4096 == 4088 { _x64_prune(space, slot / 4096); }
+    }
+    true
+}
+
+// Change one hierarchy level at a time. PAT moves between bits 12
+// and 7 when the leaf size crosses the 4 KiB boundary.
+fn x64_split(native.Buffer space, int start, int size) -> bool {
+    if !_x64_range(start, size, 1) || size == 4096 { return false; }
+    let view = native.view(space);
+    let some(info) = x64_stats(view) else { return false; };
+    if info.tables == info.capacity { return false; }
+    let some(parent) = x64_walk(view, start) else { return false; };
+    if parent.size != size { return false; }
+    let old = native.u64(view, parent.slot);
+    let next = _x64_free_index(view, 2);
+    _x64_attach(space, info, next, parent.slot);
+    let step = size / 512;
+    let level = _x64_level(step);
+    for i in 0..512 {
+        let word = _x64_leaf(level, parent.physical + step * i, parent.flags);
+        native.put_u64(space, next * 4096 + 8 * i, word | (old & 96));
+    }
+    true
+}
+
+fn x64_merge(native.Buffer space, int start, int size) -> bool {
+    if !_x64_range(start, size, 1) || size == 4096 { return false; }
+    let view = native.view(space);
+    let some(info) = x64_stats(view) else { return false; };
+    let some(first) = x64_walk(view, start) else { return false; };
+    let step = size / 512;
+    if first.size != step || first.physical % size != 0 { return false; }
+    let index = first.slot / 4096;
+    let slot = _x64_owner(view, index);
+    let mut history = native.u64(view, slot) & 32;
+    let level = _x64_level(step);
+    for i in 0..512 {
+        let word = native.u64(view, first.slot + 8 * i);
+        if (word & ~96) != _x64_leaf(level, first.physical + step * i, first.flags) {
+            return false;
+        }
+        history |= word & 96;
+    }
+    native.put_u64(space, slot, _x64_leaf(level + 1, first.physical, first.flags) | history);
+    _x64_set_owner(space, index, 0);
+    native.fill_u8(space, index * 4096, 4096, 0);
+    true
+}
+
+// The paged EFI adapter reserves 1 MiB immediately below the workspace.
+// The application never receives a writable window into live page tables.
+// Section boundaries are RVAs, all aligned by the EFI image builder.
+fn _x64_identity(native.Buffer space, int start, int end, PageFlags flags) -> bool {
+    if start == end { return true; }
+    end > start && end % 4096 == 0 && x64_map(space, start, start, 4096, (end - start) / 4096, flags)
+}
+
+fn x64_boot_map(native.Buffer space, native.View boot, int ro, int rw, int record,
+    int physical_bits) -> option<int> {
+    let some(info) = boot_info(boot) else { return none(); };
+    let base = info.image_base;
+    let work = info.workspace;
+    let size = native.capacity(space);
+    let guard = work + info.workspace_size;
+    if size != 1048576 || base == 0 || work - base < size || ro <= 4096 ||
+        ro >= rw || rw > record || record > work - base - size ||
+        ro % 4096 != 0 || rw % 4096 != 0 || record % 4096 != 0 ||
+        native.length(boot) > work - base - size - record ||
+        base + info.image_size - guard - info.stack_size < 4096 { return none(); }
+    let stack = guard + 4096;
+    let some(read) = x64_flags(false, false, false, false, 0) else { return none(); };
+    let some(code) = x64_flags(false, true, false, false, 0) else { return none(); };
+    let some(data) = x64_flags(true, false, false, false, 0) else { return none(); };
+    let some(video) = x64_flags(true, false, false, false, 3) else { return none(); };
+    if !x64_init(space, work - size, physical_bits) ||
+        !_x64_identity(space, base, base + 4096, read) ||
+        !_x64_identity(space, base + 4096, base + ro, code) ||
+        !_x64_identity(space, base + ro, base + rw, read) ||
+        !_x64_identity(space, base + rw, base + record, data) ||
+        !_x64_identity(space, base + record, work, read) ||
+        !_x64_identity(space, work, guard, data) ||
+        !_x64_identity(space, stack, stack + info.stack_size, data) { return none(); }
+    if info.framebuffer_size != 0 {
+        let first = info.framebuffer & ~4095;
+        let last = info.framebuffer + info.framebuffer_size - 1;
+        if first == 0 || last > ~4096 || !_x64_identity(space, first, (last | 4095) + 1, video) {
+            return none();
+        }
+    }
+    let view = native.view(space);
+    let some(stats) = x64_stats(view) else { return none(); };
+    if x64_translate(view, guard) != none() { return none(); }
+    some(stats.root)
+}

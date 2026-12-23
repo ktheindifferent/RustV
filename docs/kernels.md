@@ -146,6 +146,30 @@ fn kernel(native.Buffer screen, native.View boot, native.Buffer work) -> int {
 
 The [workspace heap](api/native.md#allocate-temporary-buffers-in-a-workspace) supplies writable storage. Its metadata needs a 48-byte header plus 40 bytes per span and any alignment padding. It walks the spans before mutation. Keep it under a single owner and discard any outstanding windows before changing a block. The frame pool already excludes the whole boot image, so the two allocators manage disjoint resources.
 
+## Use four-level paging
+
+By default the kernel continues using firmware translations. On a QEMU x64 guest you can give a source kernel its own address space with `--paging`. The kernel signature stays the same. Build the image and use the raw disk command from [Run in QEMU](#run-in-qemu).
+
+```sh
+build/rustv-os --paging examples/os/boot_card.rv -o build/boot.img
+```
+
+The adapter calls a RustV [page setup function](api/native.md#set-up-a-paged-efi-handoff) after leaving firmware boot services. It reserves 1 MiB for the tables below the workspace and one 4 KiB unmapped guard page between the workspace and stack. It uses 4 KiB identity mappings, so mapped bytes keep the same numeric addresses.
+
+| Region | Kernel access |
+| --- | --- |
+| EFI header, constants, boot record, resource, memory map, page tables | Read |
+| Adapter and kernel code | Read and execute |
+| Globals, workspace and stack | Read and write |
+| Direct framebuffer, when present | Read and write with page attribute table index 3 |
+| Null page, stack guard and other physical memory | Unmapped |
+
+The setup function checks address width and alignment. The adapter checks for execute-disable support, rejects active five-level paging, PCID or CET, enables `EFER.NXE`, clears global translations, installs the new root in `CR3` and sets `CR0.WP`. The [Intel system programming guide](https://cdrdv2-public.intel.com/922486/325384-092-sdm-vol-3abcd.pdf) describes the page-table format in the paging chapter. This example assumes QEMU's firmware cache settings and has no page fault handler. An access to an unmapped page can stop the guest. Firmware and ACPI addresses in the boot record are informational.
+
+Use a QEMU monitor to run `info registers`, `info mem` and `info tlb` after the report appears. In emulator mode a successful handoff prints `EPK` on the debug console. A setup failure prints `EX` and exits with code 124 through the debug device. Without the debug device the failure path halts. The CLI generates the setup function for RustV source files. For custom objects see [`uefi.link_paged`](api/uefi.md#link-a-page-setup-function).
+
+The [table builder](api/native.md#prepare-x86-64-page-tables) also works without booting. It supports ranges of 4 KiB, 2 MiB and 1 GiB leaves, splits, merges and checked permission changes. Use it on separate, inactive table storage. The active arena is outside the kernel's writable workspace.
+
 ## Set memory limits
 
 Pass values in bytes, in multiples of 4,096. Increase the map budget if firmware reports that the buffer is too small.
@@ -156,4 +180,4 @@ Pass values in bytes, in multiples of 4,096. Increase the map budget if firmware
 | `--stack` | 256 KiB | 64 KiB through 8 MiB |
 | `--map` | 256 KiB | 4 KiB through 4 MiB |
 
-This is an unsigned development image tested with QEMU and OVMF. Use disposable virtual machines. Hardware boot, Secure Boot signing, changing the display mode, loading additional objects, installing new page tables and enabling interrupts are outside this example.
+This is an unsigned development image tested with QEMU and OVMF. Use disposable virtual machines. Hardware boot, Secure Boot signing, changing the display mode, loading additional objects, editing live page tables and enabling interrupts are outside this example.
