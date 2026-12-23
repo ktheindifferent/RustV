@@ -44,6 +44,7 @@ TARGET_SOURCES = {
 # adapters or require very large files. Keep these out of the SDK tally.
 COMPANIONS = {
     **TARGET_SOURCES,
+    "stdlib.desktop_input": ("system",),
     "stdlib.digest_bytes": ("digest_blocks", "sha256"),
     "stdlib.fs": ("fs",),
     "stdlib.fsevents": ("fsevents",),
@@ -77,6 +78,7 @@ FRAGMENTS = {
     "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
     "fs": (("use std fs;", "host fn install("), ("fn _watch_roots(", "fn watch_paths(")),
     "fsevents": (("const SCAN =", None),),
+    "system": (("use std text;", "host fn write_clipboard("), ("fn copy_text(", None)),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
             ("fn _le(", "fn _invalid("), ("fn _signed(", None)),

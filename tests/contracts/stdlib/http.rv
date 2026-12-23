@@ -703,3 +703,68 @@ fn test_stream_generated_exchange() -> result<unit> {
         ok(())
     })
 }
+
+json strict struct HttpSample(text label, int id, list<int> readings);
+
+fn echo_http_bytes(http.Request request) -> result<http.Reply> {
+    // Keep the original bytes so decoding and re-encoding at the server
+    // cannot conceal a different representation on the wire.
+    let media = option_unwrap_or(http.request_header(request,"Content-Type"),"application/octet-stream");
+    http.reply(200,media,request.body)
+}
+
+fn test_http_json_bytes_and_limits() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",2048)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,|site| http.serve(site,0,echo_http_bytes));
+    // A failed or exhausted stream must release the only client slot.
+    let client = http.client(1,5000)?;
+    let base = http.request("POST","http://"+server.address+"/echo")?;
+    let checks = trials(|n| {
+        let label = sample_text(n) + "雪\0\"\\";
+        let readings = [for i in 0..n%8 { draw(n,i) }];
+        let packet = HttpSample(label,n,readings);
+        let quoted = json.encode(json.value(label)?);
+        let numbers = text_join([for r in readings { int_text(r) }],",");
+        let prefix = "{\"label\":"+quoted+",\"id\":"+int_text(n)+",\"readings\":[";
+        let expected = prefix+numbers+"]}";
+        let size = text.byte_len(expected);
+        let call = http.json_body(http.text_body(base,"old"),packet)?;
+        let response = http.send(client,call,size)?;
+        test.equal(response.status,200);
+        test.equal(http.header(response,"Content-Type"),some("application/json"));
+        test.equal(response.body,expected);
+        let err(limit) = http.open(client,call,size-1) else { return err("accepted a short limit"); };
+        test.equal(limit,"response exceeds byte limit");
+
+        // Consume a binary prefix in reads of varying length. Only the
+        // remaining bytes belong to the JSON document.
+        let header = sample_bytes(n,1+n%19);
+        let framed = wire.concat(header,encoding.bytes(expected));
+        let stream = http.open(client,http.bytes_body(base,framed),wire.len(framed))?;
+        let mut at = 0;
+        while at < wire.len(header) {
+            let count = 1+draw(n,at)%(wire.len(header)-at);
+            let some(part) = http.read_chunk(stream,count)? else { return err("short prefix"); };
+            let length = wire.len(part);
+            test.expect(length > 0 && length <= count,"read outside requested prefix");
+            test.equal(part,header[at..at+length]);
+            at += length;
+        }
+        let decoded: HttpSample = http.read_json(stream)?;
+        test.equal(decoded.label,label);
+        test.equal(decoded.id,n);
+        test.equal(decoded.readings,readings);
+        test.equal(http.read_bytes(stream)?,b"");
+
+        let bad = prefix+int_text(n)+",false]}";
+        let stream_bad = http.open(client,http.text_body(base,bad),text.byte_len(bad))?;
+        let err(message) = http.read_json::<HttpSample>(stream_bad) else { return err("accepted a boolean reading"); };
+        let err(expected_error) = json.decode::<HttpSample>(bad) else { return err("decoded a boolean reading"); };
+        test.equal(message,expected_error);
+        test.expect(text_contains(message,"$.readings[1]"),"wrong JSON field path");
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
+}

@@ -774,7 +774,18 @@ chunk. Compare `http_stream.start` with independent wire bytes including
 HEAD and the last supported GMT second. The 32 KiB response header
 allowance reserves 256 bytes plus the media type. Test HTML fragments
 against escaped values and the assembled page.
+For typed JSON the echo handler must return the original bytes. A single
+client slot exercises release on a size error before the next request.
+Read only the binary prefix before calling `http.read_json` and check the
+field path on a type mismatch.
 Run `python3 tools/contracts.py stdlib.http stdlib.http_stream stdlib.html stdlib.multipart stdlib.sse --cases 256`.
+
+Keep `stdlib.system` desktop requests on the rejected side of validation.
+`stdlib.desktop_input` links the checks from `core/system.rv` directly to
+in-memory stand-ins through `COMPANIONS` and `FRAGMENTS` in
+`tools/contracts.py`. This checks valid forwarding and host errors without
+starting a clipboard or notification helper. Reproduce with
+`python3 tools/contracts.py stdlib.system stdlib.desktop_input --cases 256`.
 
 For callback input projections the final type slot holds the output.
 Check the arity before subtracting one. Incrementing an unchecked index

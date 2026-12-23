@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Link the production input checks with in-memory stand-ins. Their
+// distinctive errors let us compare the exact arguments and verify
+// propagation without calling any desktop service.
+use std test;
+use std text;
+
+fn write_clipboard(text value) -> result<unit> {
+    if value == "" { return ok(()); }
+    err("copy " + value)
+}
+
+fn send_notice(text title, text body) -> result<unit> {
+    if title == "Ready" && body == "" { return ok(()); }
+    err("notice " + title + "\0" + body)
+}
+
+fn test_desktop_clipboard_bytes() -> result<unit> {
+    let issue = "clipboard text must fit in 1 MiB and contain no NUL";
+    copy_text("")?;
+    let limit = text.repeat("🍵",262144);
+    test.expect(copy_text(limit) == err("copy " + limit),"exact clipboard limit");
+    test.equal(copy_text(limit+"!"),err(issue));
+    trials(|n| {
+        let input = sample_text(n);
+        let clean = text_replace(input,"\0","␀");
+        test.equal(copy_text("X"+clean),err("copy X"+clean));
+        test.equal(copy_text(clean+"\0"+clean),err(issue));
+        ok(())
+    })
+}
+
+fn test_desktop_notice_bytes() -> result<unit> {
+    let issue = "notification needs a title up to 128 bytes, a body up to 4096 bytes and no NUL";
+    notify("Ready","")?;
+    trials(|n| {
+        let plain = text_replace(sample_text(n),"\0","␀");
+        let title = "A" + text.repeat("é",n%62);
+        let body = plain + text.repeat("🍵",draw(n,0)%900);
+        let full_title = title + text.repeat("x",128-text.byte_len(title));
+        let full_body = body + text.repeat("y",4096-text.byte_len(body));
+        test.equal(notify(title,body),err("notice "+title+"\0"+body));
+        test.equal(notify(full_title,full_body),err("notice "+full_title+"\0"+full_body));
+        for (a,b) in [(full_title+"!",body),(title,full_body+"!"),(" \t\u{3000}",body),
+                      (title+"\0",body),(title,body+"\0")] {
+            test.equal(notify(a,b),err(issue));
+        }
+        ok(())
+    })
+}

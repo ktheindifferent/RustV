@@ -178,10 +178,19 @@ the expected wire bytes and check the field, header, date and body limits.
 The [server tests](../tests/contracts/stdlib/http.rv) use local loopback.
 They compare the bytes received with the counts of completed, rejected and
 failed connections. A producer that returns an error must leave the final
-chunk absent. The [HTML cases](../tests/contracts/stdlib/html.rv) check
+chunk absent. A local echo server returns the original JSON bytes. The
+client checks the exact byte limit and a one-byte shortfall, consumes a
+binary prefix, then decodes the remaining record. An invalid reading must
+name the failing array index. The [HTML cases](../tests/contracts/stdlib/html.rv) check
 escaped page fragments, exact progress values, finite meter ranges and
 chart coordinates. Run
 `python3 tools/contracts.py stdlib.multipart stdlib.sse stdlib.http stdlib.http_stream stdlib.html --cases 256`.
+
+The [desktop tests](../tests/contracts/stdlib/desktop_input.rv) use
+in-memory replacements for the clipboard and notification services. They
+check the exact text passed on, host errors, NUL characters, blank titles
+and UTF-8 byte limits. Run
+`python3 tools/contracts.py stdlib.system stdlib.desktop_input --cases 256`.
 
 The [archive](../tests/contracts/stdlib/archive.rv) and
 [filesystem](../tests/contracts/stdlib/filesystem.rv) cases check what
