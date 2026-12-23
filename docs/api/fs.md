@@ -491,7 +491,7 @@ Create a native change watcher with no paths registered. Failure to initialize t
 
 ### `fs.watch_paths`
 
-Replace the watched roots with recursive and shallow lists. Redundant roots can be combined. The result is true if any paths are watched. Registration failures propagate.
+Replace the watched roots with recursive and shallow lists. A recursive root covers its descendants. To watch two nested directories without monitoring an entire tree, include both in the shallow list. Either order works. The result is true if any paths are watched. Registration failures propagate.
 
 ### `fs.watch_change`
 

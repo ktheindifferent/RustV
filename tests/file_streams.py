@@ -22,17 +22,17 @@ with tempfile.TemporaryDirectory() as directory:
     for driver in stages:
         subprocess.run([driver, "build", ROOT / "tests/file_streams.rv", "-o", app],
                        check=True, timeout=120)
-        assert subprocess.check_output([app], cwd=work, text=True, timeout=25) == "streams\n"
+        assert subprocess.check_output([app], cwd=work, encoding="utf-8", timeout=25) == "streams\n"
         (work / "edits/note").unlink()
 
-    doc = (ROOT / "docs/api/fs.md").read_text()
+    doc = (ROOT / "docs/api/fs.md").read_text(encoding="utf-8")
     example = work / "example.rv"
     for heading in ("Stream a file in the background", "Watch for edits"):
         body = doc.split(f"## {heading}\n", 1)[1]
-        example.write_text(re.search(r"^\x60{3}rustv\n(.*?)^\x60{3}$", body, re.M | re.S)[1])
+        example.write_text(re.search(r"^\x60{3}rustv\n(.*?)^\x60{3}$", body, re.M | re.S)[1], encoding="utf-8")
         subprocess.run([stages[-1], "build", example, "-o", app], check=True, timeout=120)
         if heading.startswith("Stream"):
-            output = subprocess.check_output([app, "notes"], cwd=work, text=True, timeout=15)
+            output = subprocess.check_output([app, "notes"], cwd=work, encoding="utf-8", timeout=15)
             assert output == f"seed\n🌱\n\nend\n{len(text.encode())} bytes\n", output
 
 print("Bounded reads, line limits, closing, invalid data, native edits and both guide examples passed")

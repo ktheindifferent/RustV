@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "geo", "glob", "graph", "grid", "history", "html", "http", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "option", "parallel", "pcm", "pe", "qr", "random", "ranges", "regex", "resample", "result", "seq", "source", "stats", "streams", "task", "tensor", "terminal", "test", "time", "toml", "text", "tween", "uefi", "ui", "unicode", "url", "uuid", "wav", "webapp", "wire", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "http", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "option", "parallel", "pcm", "pe", "qr", "random", "ranges", "regex", "resample", "result", "seq", "source", "stats", "streams", "task", "tensor", "terminal", "test", "time", "toml", "text", "tween", "uefi", "ui", "unicode", "url", "uuid", "wav", "webapp", "wire", "xml")
 
 
 # These RustV records replace read-only host results. Keep their fields

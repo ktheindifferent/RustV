@@ -188,6 +188,8 @@
 
 ### Fixed
 
+- [`fs.watch_paths`](docs/api/fs.md#fswatch_paths) now keeps nested shallow watches in either order. Previously, listing a parent first could hide edits inside its child directory. Installed SDK checks exercise both orders, streamed JSON and Unicode interpolation.
+
 - The [language guide](docs/language.md#import-a-module-from-a-dependency) now includes both libraries, the manifest and expected output for same-named modules. The guide tests include the private-field helper and the two-package project.
 
 - Compiler helpers reject stale byte and token ranges during scanning, signature parsing, recovery and borrowed reads. Missing declaration IDs trigger a full recheck, and unresolved or over-budget calls stay indirect. Parameter scanning stops if a default expression cursor moves backwards. Format digit parsing consumes long numbers without overflowing even at the maximum integer limit.

@@ -36,6 +36,7 @@ def main():
             "text.lower", "text.upper", "text.identifier_words", "text.is_alphanumeric",
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert {"json.pointer_parts", "json.pointer_text", "json.fixed", "json.number_between"} <= set(functions["json"]["rustv"])
+    assert "fs.watch_paths" in functions["fs"]["rustv"]
     assert "regex.escape" in functions["regex"]["rustv"]
     assert not functions["archive"]["other"]
     assert len(functions["archive"]["rustv"]) == 5

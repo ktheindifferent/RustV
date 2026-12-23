@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+
+host fn install(fs.Watcher w, map<path, bool> roots) -> result<bool>;
+
+// Native paths sort by component. Descendants follow their parent in one
+// run, so only the most recent recursive root can cover the next path.
+// A shallow directory cannot report edits inside a child directory.
+fn _watch_roots(list<path> recursive, list<path> shallow) -> map<path, bool> {
+    let mut requested = map<path, bool>();
+    for name in shallow { put(requested, name, false); }
+    for name in recursive { put(requested, name, true); }
+    let mut roots = map<path, bool>();
+    let mut ancestor = none();
+    for name, tree in requested {
+        if let some(parent) = ancestor {
+            if is_some(fs.relative_to(name, parent)) { continue; }
+        }
+        put(roots, name, tree);
+        ancestor = if tree { some(name) } else { none() };
+    }
+    roots
+}
+
+fn watch_paths(fs.Watcher w, list<path> recursive, list<path> shallow) -> result<bool> {
+    install(w, _watch_roots(recursive, shallow))
+}

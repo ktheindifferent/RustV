@@ -929,7 +929,13 @@ fallback publication.
 
 Run `python3 tests/file_ops.py` for competing edits, native names, exchanged temporary directories, bounds, link and special file rejection, and reference examples. `python3 tests/standard.py` exercises the original staged publication API.
 
-`fs.read_text_bounded` decodes the owned buffer from a regular file after the same one-byte limit probe as `read_regular_bounded`. `stdlib/modules/file_stream.rs` uses the shared `io.Reader` and a bounded task queue. The producer waits for space outside the blocking worker. Bad input sends a final error before closing. `stdlib/modules/watch.rs` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/file_streams.py` and `python3 tests/streams.py`.
+`fs.read_text_bounded` decodes the owned buffer from a regular file after the same one-byte limit probe as `read_regular_bounded`. `stdlib/modules/file_stream.rs` uses the shared `io.Reader` and a bounded task queue. The producer waits for space outside the blocking worker. Bad input sends a final error before closing.
+
+`core/fs.rv` combines duplicate paths and removes roots already covered
+by a recursive ancestor. Native path keys sort by component, so a tree
+and its descendants occupy a single run. Use `fs.relative_to` for the
+prefix check to preserve non-UTF-8 paths and component boundaries. Keep
+both shallow roots when one contains the other. `stdlib/modules/watch_events.rs` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/file_streams.py` and `python3 tests/streams.py`.
 
 ## Tasks
 

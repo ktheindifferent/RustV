@@ -2,6 +2,20 @@ use std fs;
 use std task;
 use std test;
 
+fn check_shallow(list<path> roots, path leaf) -> result<unit> {
+    let w = fs.watcher()?;
+    test.expect(fs.watch_paths(w, [], roots)?, "nested shallow roots");
+    fs.replace_text(leaf, "new")?;
+    for attempt in 0..32 {
+        let some(event) = fs.watch_next(w, 5000) else { break; };
+        if event.kind == "rescan" { return err(event.message); }
+        for name in event.paths {
+            if fs.file_name(name) == fs.file_name(leaf) { return ok(()); }
+        }
+    }
+    err("missed edit under nested shallow root")
+}
+
 fn main() -> result<unit> {
     test.equal(fs.read_text_bounded(path("notes"), 15)?, "seed\r\n🌱\n\nend");
     test.equal(fs.read_text_bounded(path("empty"), 0)?, "");
@@ -38,6 +52,12 @@ fn main() -> result<unit> {
     if let ok(stream) = fs.chunks(path("notes"), 0, 1) { return err("zero size"); }
     if let ok(stream) = fs.lines(path("notes"), 1, 0) { return err("zero slots"); }
     if let ok(stream) = fs.chunks(path("notes"), 16777217, 1) { return err("large chunk"); }
+
+    let parent = path("edits");
+    let child = fs.join(parent, "nested");
+    fs.create_dirs(child)?;
+    check_shallow([parent, child], fs.join(child, "one"))?;
+    check_shallow([child, parent], fs.join(child, "two"))?;
 
     let watcher = fs.watcher()?;
     test.expect(fs.watch_paths(watcher, [], [path("edits")])?, "install watcher");
