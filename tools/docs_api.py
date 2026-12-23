@@ -124,6 +124,7 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "io.next_line", "io.next_line_bounded", "io.read_until",
     "io.read_chunk", "io.read_chunk_detailed", "io.read_up_to", "io.read_exact",
     "io.read_all", "io.seek_tail", "io.skip",
     "glob.open", "glob.next",

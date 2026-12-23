@@ -9,7 +9,6 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const CLOSED: &str = "input already closed";
 
 #[derive(Clone)]
@@ -166,20 +165,24 @@ pub fn rv_read_all(reader: Reader, limit: u64) -> TaskFuture<Result<Arc<[u8]>, S
     }))
 }
 
+fn suffix(data: &[u8]) -> rustv::rv__Suffix {
+    let mut iter = data.iter().rev().copied();
+    rustv::rv__Suffix {
+        p_count: data.len() as u64,
+        p_last: iter.next().unwrap_or_default().into(),
+        p_prior: iter.next().unwrap_or_default().into(),
+    }
+}
+
 pub fn rv_next_line(reader: Reader) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(worker(move || {
         reader.with_reader(|input| {
             let mut line = String::new();
-            if input.read_line(&mut line)? == 0 {
-                return Ok(None);
-            }
-            if line.ends_with('\n') {
-                line.pop();
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-            }
-            Ok(Some(line))
+            input.read_line(&mut line)?;
+            Ok(rustv::rv_next_line(suffix(line.as_bytes())).map(|count| {
+                line.truncate(count as usize);
+                line
+            }))
         })
     }))
 }
@@ -248,9 +251,6 @@ pub fn rv_read_byte(reader: Reader) -> TaskFuture<Result<Option<u64>, String>> {
     single(reader, true)
 }
 
-// The byte limit excludes the terminator. A UTF-8 line can end in CRLF.
-// A caller retaining a cursor may resume at the following record. The
-// background producer stops at the first error, so it can fail immediately.
 fn bounded_record(
     input: &mut dyn BufRead,
     delimiter: u8,
@@ -259,32 +259,19 @@ fn bounded_record(
     recover: bool,
 ) -> io::Result<Option<Vec<u8>>> {
     let mut data = Vec::new();
-    let extra = if line { 2 } else { 1 };
-    if input
-        .take((limit + extra) as u64)
-        .read_until(delimiter, &mut data)?
-        == 0
-    {
-        return Ok(None);
-    }
-    let terminated = data.last() == Some(&delimiter);
-    if terminated {
-        data.pop();
-        if line && data.last() == Some(&b'\r') {
-            data.pop();
+    let length = rustv::rv__record(delimiter.into(), limit as u64, line, recover, |budget| {
+        match budget {
+            Some(n) => input.take(n).read_until(delimiter, &mut data),
+            None => input.skip_until(delimiter),
         }
-    }
-    if data.len() > limit {
-        if recover && !terminated {
-            input.skip_until(delimiter)?;
-        }
-        let kind = if line { "line" } else { "record" };
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{kind} exceeds {limit} bytes"),
-        ));
-    }
-    Ok(Some(data))
+        .map_err(|e| e.to_string())?;
+        Ok(suffix(&data))
+    })
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    Ok(length.map(|count| {
+        data.truncate(count as usize);
+        data
+    }))
 }
 
 pub(crate) fn bounded_line(
@@ -303,10 +290,9 @@ pub fn rv_next_line_bounded(
     max_bytes: u64,
 ) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(worker(move || {
-        if !(1..=MAX_BYTES).contains(&max_bytes) {
-            return Err("line limit must be between 1 byte and 16 MiB".into());
-        }
-        reader.with_reader(|input| bounded_line(input, max_bytes as usize, true))
+        rustv::rv_next_line_bounded(max_bytes, |limit| {
+            reader.with_reader(|input| bounded_line(input, limit as usize, true))
+        })
     }))
 }
 
@@ -316,12 +302,10 @@ pub fn rv_read_until(
     max_bytes: u64,
 ) -> TaskFuture<Result<Option<Arc<[u8]>>, String>> {
     Box::pin(worker(move || {
-        let byte = u8::try_from(delimiter).map_err(|_| "delimiter must fit in one byte")?;
-        if !(1..=MAX_BYTES).contains(&max_bytes) {
-            return Err("record limit must be between 1 byte and 16 MiB".into());
-        }
-        reader.with_reader(|input| {
-            Ok(bounded_record(input, byte, max_bytes as usize, false, true)?.map(Arc::from))
+        rustv::rv_read_until(delimiter, max_bytes, |byte, limit| {
+            reader.with_reader(|input| {
+                Ok(bounded_record(input, byte, limit as usize, false, true)?.map(Arc::from))
+            })
         })
     }))
 }

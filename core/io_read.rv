@@ -80,3 +80,44 @@ fn skip(option<i64> distance, int length,
     };
     ok(count)
 }
+
+// Inspect only the last two bytes. The buffer stays on the worker and
+// transfers directly to the result after the size check.
+copy struct _Suffix(int count, int last, int prior);
+
+fn _content(_Suffix end, int delimiter, bool line) -> option<int> {
+    if end.count == 0 { return none(); }
+    if end.last != delimiter { return some(end.count); }
+    if line && end.count >= 2 && end.prior == 13 { return some(end.count - 2); }
+    some(end.count - 1)
+}
+
+fn next_line(_Suffix end) -> option<int> {
+    _content(end,10,true)
+}
+
+// A retained cursor can resume after an oversized record. A producer
+// terminating on the first error has no reason to wait for a delimiter.
+fn _record(int delimiter, int limit, bool line, bool recover,
+           mut fn(option<int>) -> result<_Suffix> receive) -> result<option<int>> {
+    let extra = if line { 2 } else { 1 };
+    let end = receive(some(limit + extra))?;
+    let some(count) = _content(end,delimiter,line) else { return ok(none()); };
+    if count <= limit { return ok(some(count)); }
+    if recover && end.last != delimiter { receive(none())?; }
+    let kind = if line { "line" } else { "record" };
+    err(f"{kind} exceeds {limit} bytes")
+}
+
+fn next_line_bounded(int maximum, mut fn(int) -> result<option<text>> read)
+    -> result<option<text>> {
+    if !_positive(maximum) { return err("line limit must be between 1 byte and 16 MiB"); }
+    read(maximum)
+}
+
+fn read_until(int delimiter, int maximum, mut fn(u8,int) -> result<option<bytes>> read)
+    -> result<option<bytes>> {
+    let some(byte) = to_u8(delimiter) else { return err("delimiter must fit in one byte"); };
+    if !_positive(maximum) { return err("record limit must be between 1 byte and 16 MiB"); }
+    read(byte,maximum)
+}

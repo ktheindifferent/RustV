@@ -410,7 +410,7 @@ Read exactly the requested byte count, up to 16 MiB. A zero-length request succe
 
 ### `io.read_until`
 
-Read a binary field up to a single delimiter byte. The delimiter is consumed and excluded from the result. Two successive delimiters enclose an empty field. EOF with no bytes left returns `none`. Supply a limit from 1 byte through 16 MiB. An oversized field is discarded through the delimiter or EOF before returning an error. This limits buffering. A live stream can still take time to reach its next delimiter.
+Read a binary field up to a single delimiter byte. The delimiter is consumed and excluded from the result. With delimiter `10`, a preceding CR stays in the field and counts toward the limit. Use `io.next_line_bounded` to remove CRLF. Two successive delimiters enclose an empty field. EOF with no bytes left returns `none`. Supply a limit from 1 byte through 16 MiB. An oversized field is discarded through the delimiter or EOF before returning an error. This limits buffering. A live stream can still take time to reach its next delimiter.
 
 ### `io.tell`
 

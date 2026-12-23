@@ -13,22 +13,6 @@ pub use stream::*;
 mod writer;
 pub use writer::*;
 
-pub fn rv_read_line() -> TaskFuture<Result<Option<String>, String>> {
-    Box::pin(worker(|| {
-        let mut line = String::new();
-        if io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-            return Ok(None);
-        }
-        if line.ends_with('\n') {
-            line.pop();
-            if line.ends_with('\r') {
-                line.pop();
-            }
-        }
-        Ok(Some(line))
-    }))
-}
-
 pub fn rv_write_line(line: String) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
         let mut out = io::stdout().lock();

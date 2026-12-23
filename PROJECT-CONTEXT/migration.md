@@ -177,7 +177,10 @@ after concurrent configuration changes.
 chunks, and chooses when to consume a non-seekable stream. A file may seek
 past EOF. Standard input can consume a full unsigned length. The adapter
 in `stdlib/modules/io_stream.rs` holds the cursor lock across retries and
-seek fallback and keeps native errors intact. Run
+seek fallback and keeps native errors intact. RustV uses the last two
+bytes to remove LF or CRLF without a second allocation. Passing `none()`
+to the record callback discards through the next delimiter. A background
+`fs.lines` producer stops immediately on overflow instead. Run
 `python3 tools/contracts.py stdlib.io` and `python3 tests/streams.py`.
 
 ### Terminal
