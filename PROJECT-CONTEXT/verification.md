@@ -214,7 +214,10 @@ The [contract runner](../tools/contracts.py) maps direct calls in
 `tests/contracts/stdlib/MODULE.rv` to `stdlib_progress.functions()`.
 Add assertions for successful results, rejection or safe boundary behavior
 and output extents. Use `trials` in `tests/contracts/support.rv` for bounded
-generated inputs. Keep test names unique across files. The compiler suites
+generated inputs. Include the support file when running the application
+library tests directly, for example
+`build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv`.
+Keep test names unique across files. The compiler suites
 pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
@@ -258,9 +261,12 @@ Some private helpers are only called by Windows or real devices. The
 runner's `COMPANIONS` links source files directly, using `FRAGMENTS`
 for files that also contain embedded host declarations. Keep the body
 and source line numbers intact. Test adapters live in
-`tests/contracts/stdlib/{platform,playback,xml_input}.rv`. They provide
-directory entries and a bounded byte reader without opening a device.
-Use `python3 tools/contracts.py stdlib.platform stdlib.playback stdlib.xml_input --measure-stdlib`
+`tests/contracts/stdlib/{identity,platform,playback,xml_input}.rv`. They
+provide file identities, directory entries and a bounded byte reader
+without opening a device. In the identity tests, sentinel errors show
+which removals were attempted. Real handle checks stay in
+`stdlib/temporary/tests.rs`.
+Use `python3 tools/contracts.py stdlib.identity stdlib.platform stdlib.playback stdlib.xml_input --measure-stdlib`
 and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.
 

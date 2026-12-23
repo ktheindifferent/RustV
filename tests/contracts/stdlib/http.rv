@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 // Accept actual connections on an ephemeral loopback port. The task group
 // cancels its listener on early return, even when a client check fails.
 use std http;
@@ -161,4 +162,76 @@ fn test_http_conditional_assets() -> result<unit> {
     }
     task.cancel_group(jobs);
     ok(())
+}
+
+// The request type belongs to the server. Exercise the real handler on a
+// private loopback listener, varying one request for each replay input.
+fn test_http_generated_boundaries() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 2048)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, http_contract_serve);
+    let client = http.client(2, 5000)?;
+    let root = "http://" + server.address;
+    let checks = trials(|n| {
+        let value = sample_text(n);
+        let encoded = json.value(value)?;
+        for code in [n, 199 + n % 402, 204, 205, 304, 599, 600] {
+            let payload = code >= 200 && code < 600 && code != 204 && code != 205 && code != 304;
+            test.equal(is_ok(http.html_reply(code, html.plain("x" + value))), payload);
+            test.equal(is_ok(http.json_reply(code, encoded)), payload);
+        }
+        let id = int_text(n);
+        match n % 5 {
+            0 {
+                let start = draw(n, 1) % 12;
+                let call = http.request("GET", root + "/file")?;
+                let res = http.send(client, http.set_header(call, "Range", f"bytes={start}-{id}000")?, 8)?;
+                if start > 0 && n == 0 {
+                    test.equal((res.status, res.body), (200, "abcdefgh"));
+                } else if start >= 8 {
+                    test.equal((res.status, res.body), (416, ""));
+                } else {
+                    let end = if n == 0 {
+                        1
+                    } else {
+                        8
+                    };
+                    test.equal((res.status, res.body), (206, option_ok_or(text.slice_chars("abcdefgh", start, end), "invalid slice")?));
+                }
+            }
+            1 {
+                let call = http.request("PUT", root + "/data")?;
+                let res = http.send(client, http.json_body(call, value)?, 2048)?;
+                test.equal((res.status, json.text(json.parse(res.body)?)), (200, some(value)));
+            }
+            2 {
+                let call = http.request("POST", root + "/save")?;
+                let res = http.send(client, http.form_body(call, [("title", id)]), 4096)?;
+                if text.byte_len(id) <= 12 {
+                    test.equal((res.status, res.body), (201, id));
+                } else {
+                    test.equal(res.status, 422);
+                }
+            }
+            3 {
+                let url = root + "/page/" + id + "?tag=" + id + "&tag=C%2B%26";
+                let call = http.request("GET", url)?;
+                let res = http.send(client, http.set_header(call, "Accept", "application/json")?, 256)?;
+                test.equal((res.status, json.text(json.parse(res.body)?)), (200, some(id + ": " + id + " + C+&")));
+            }
+            _ {
+                let method = ["POST", "OPTIONS", "PUT"][draw(n, 0) % 3];
+                let res = http.send(client, http.request(method, root + "/page/" + id)?, 128)?;
+                test.equal(res.status, if method == "OPTIONS" {
+                    204
+                } else {
+                    405
+                });
+                test.equal(http.header(res, "Allow"), some("GET, HEAD, OPTIONS"));
+            }
+        }
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
 }

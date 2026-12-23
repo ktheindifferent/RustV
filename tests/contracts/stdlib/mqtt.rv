@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std mqtt as m;
 use std bytes as buf;
 use std text;
@@ -291,4 +292,78 @@ fn test_mqtt_telemetry_conversions() -> result<unit> {
         return err("conversion mismatch");
     }
     ok(())
+}
+
+fn test_mqtt_generated_streams() -> result<unit> {
+    trials(|n| {
+        let id = 1 + n % 65535;
+        let name = "readings/" + int_text(n) + "/雪";
+        test.expect(m.topic_matches("readings/+/雪", name)?, "single level");
+        test.expect(!m.topic_matches("readings/+", name)?, "extra level");
+        let value = m.Message(name, sample_bytes(n, n % 191), 1, n % 2 == 1);
+        let data = m.publish(value, id, false)?;
+        let packet = m.parse(data)?;
+        test.equal((packet.id, packet.message), (id, some(value)));
+        test.equal(is_ok(m.receipt(m.Kind::PubAck, n)), n > 0 && n <= 65535);
+        test.equal(is_ok(m.decoder(n)), n <= 1048576);
+        let now = m.decoder(256)?;
+        let cut = draw(n, 191) % buf.len(data);
+        let partial = m.feed(now, data[..cut])?;
+        test.equal(list_len(partial.packets), 0);
+        test.equal(is_ok(m.finish(partial.next)), cut == 0);
+        let rest = m.feed(partial.next, data[cut..])?;
+        test.equal(rest.packets, [packet]);
+        m.finish(rest.next)?;
+        test.expect(is_err(m.feed(m.decoder(1)?, data)), "excess remaining length");
+        let noise = sample_bytes(n, n % 75);
+        if let ok(batch) = m.feed(m.decoder(32)?, noise) {
+            test.expect(list_len(batch.packets) <= buf.len(noise) / 2, "more packets than bytes allow");
+            for p in batch.packets {
+                test.expect(p.id <= 65535, "invalid packet identifier");
+                if let some(msg) = p.message {
+                    test.expect(buf.len(msg.payload) <= 32, "payload limit");
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_mqtt_generated_session() -> result<unit> {
+    trials(|n| {
+        let name = "node" + int_text(n);
+        let settings = m.Options(name, false, 1, none(), none(), none());
+        let start = draw(n, 1) & 0xffffffff;
+        let opening = m.start(settings, start)?;
+        test.equal(opening.writes, [m.connect(settings)?]);
+        let joined = m.receive(opening.client, m.parse(m.connack(false, 0)?)?, start)?;
+        let topic = "a/" + name;
+        let filters = [("a/+", n % 3)];
+        let watch = m.watch(joined.client, filters, start)?;
+        test.equal(watch.writes, [m.subscribe(watch.issued, filters)?]);
+        let confirmed = m.receive(watch.client, m.parse(m.suback(watch.issued, [0])?)?, start)?;
+        let unwatch = m.unwatch(confirmed.client, ["a/+"], start)?;
+        test.equal(unwatch.writes, [m.unsubscribe(unwatch.issued, ["a/+"])?]);
+        let done = m.receive(unwatch.client, m.parse(m.receipt(m.Kind::UnsubAck, unwatch.issued)?)?, start)?;
+        test.equal(m.in_flight(done.client), (0, 0));
+        let message = m.Message(topic, sample_bytes(n, n % 32), 1, false);
+        let sent = m.send(done.client, message, start)?;
+        test.equal(m.in_flight(sent.client), (1, 0));
+        test.equal(sent.writes, [m.publish(message, sent.issued, false)?]);
+        let reconnect = m.reconnect(sent.client, start + 1)?;
+        let again = m.receive(reconnect.client, m.parse(m.connack(true, 0)?)?, start + 1)?;
+        test.equal(again.writes, [m.publish(message, sent.issued, true)?]);
+        let receipt = m.parse(m.receipt(m.Kind::PubAck, sent.issued)?)?;
+        let ack = m.receive(again.client, receipt, start + 2)?;
+        test.equal(m.in_flight(ack.client), (0, 0));
+        test.expect(is_err(m.receive(ack.client, receipt, start + 3)), "duplicate acknowledgement");
+        test.expect(is_err(m.advance(ack.client, start)), "backward clock");
+        let keep = m.advance(ack.client, start + 1001)?;
+        test.equal(keep.writes, [m.ping()]);
+        let alive = m.receive(keep.client, m.parse(m.pong())?, start + 1002)?;
+        let closed = m.stop(alive.client, start + 1003)?;
+        test.equal((m.phase(closed.client), closed.writes), (m.Phase::Closed, [m.disconnect()]));
+        test.expect(is_err(m.send(closed.client, message, MAX_INT)), "published after disconnect");
+        ok(())
+    })
 }

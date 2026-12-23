@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std ui;
 use std layout as l;
 use std forms as f;
@@ -197,4 +198,59 @@ fn test_ui_selection() -> result<unit> {
         return err("invalid view");
     }
     ok(())
+}
+
+fn test_ui_replacement_and_cursor_bounds() -> result<unit> {
+    trials(|n| {
+        let w = 2 + draw(n, 0) % 78;
+        let start = draw(n, 1) % 100;
+        let x = start + n % w;
+        let limit = 1 + draw(n, 2) % 16;
+        let data = f.create([f.input("a", "Name", "", limit),
+            f.slider("s", "Range", 0, 0, w - 1, 1)])?;
+        let entry = l.Rect(start, 0, w, 10);
+        let track = l.Rect(start, 10, w, 10);
+        let mut items = ui.fields(data, [entry, track])?;
+        test.equal(items[0], ui.control("a", entry));
+        push(items, ui.button("button", int_text(n), l.Rect(start, 20, w, 10)));
+        push(items, ui.submit("send", "OK", l.Rect(start, 30, w, 10)));
+        push(items, ui.reset("cancel", "Undo", l.Rect(start, 40, w, 10)));
+        let panel = ui.panel(data, items)?;
+        test.equal(ui.hit(panel, x, 29), some("button"));
+        test.equal(ui.hit(panel, start + w, 29), none());
+        let pressed = ui.step(panel, ui.pointer(x, 29, true, true, false))?;
+        test.equal(ui.hovered(pressed), some("button"));
+        test.equal(ui.captured(pressed), some("button"));
+        let release = ui.pointer(x, 29, false, false, true);
+        test.equal(ui.action(ui.step(pressed, release)?), some("button"));
+        let rebuilt = ui.replace(pressed, ui.model(pressed), ui.controls(pressed))?;
+        test.equal(ui.focused(rebuilt), some("button"));
+        test.equal(ui.captured(rebuilt), none());
+        test.equal(ui.action(ui.step(rebuilt, release)?), none());
+        let moved = ui.step(panel, ui.pointer(x, 10, true, false, true))?;
+        test.equal(ui.slider_position(moved, "s")?, x - start);
+        test.equal(f.number(ui.model(moved), "s")?, x - start);
+
+        let mut name = "";
+        for _ in 0..limit {
+            name += "猫";
+        }
+        let editing = ui.focus(moved, some("a"))?;
+        let typed = ui.step(editing, ui.typing(name + "🦊"))?;
+        test.equal(f.value(ui.model(typed), "a")?, name);
+        test.equal(option_ok_or(ui.selection(typed), "selection")?.caret, limit);
+        let columns = 1 + n % limit;
+        let lines = ui.lines(typed, "a", columns, 1)?;
+        test.equal(lines[0].caret, some(columns));
+        test.equal(ui.line_index(lines, 0, 0), some(limit - columns));
+        test.equal(ui.line_index(lines, n, MAX_INT), some(limit));
+        let mut forged = lines;
+        forged[0].start = n;
+        test.equal(is_some(ui.line_index(forged, 1, 0)), n < MAX_INT);
+        test.equal(is_ok(ui.lines(typed, "a", 1, n)), n > 0 && n <= 4096);
+        let select_all = ui.step(typed, ui.key(ui.Key::All))?;
+        let cleared = ui.step(select_all, ui.key(ui.Key::Backspace))?;
+        test.equal(f.value(ui.model(cleared), "a")?, "");
+        ok(())
+    })
 }

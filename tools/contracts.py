@@ -29,6 +29,7 @@ DECLARATION = re.compile(r"^(?:pub )?fn (\w+)\b", re.M)
 COMPANIONS = {
     "stdlib.digest_bytes": ("digest_blocks", "sha256"),
     "stdlib.http_retry": ("calendar", "http_retry"),
+    "stdlib.identity": ("file_identity",),
     "stdlib.platform": ("archive", "glob_walk"),
     "stdlib.playback": ("audio", "wav"),
     "stdlib.windows_arguments": ("windows_arguments",),
@@ -41,6 +42,9 @@ COMPANIONS = {
 FRAGMENTS = {
     "archive": (("use std bytes ", "host fn zeroes("), ("fn _portable(", "fn _short(")),
     "audio": (("fn _interpolate(", "fn play_wav("),),
+    "file_identity": (("copy struct Info(", "struct Identity("), ("fn _kind(", "fn identify("),
+                      ("fn matches(", "host fn child("), ("fn _name_piece(", "// Each attempt"),
+                      ("fn verify(", None)),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
             ("fn _le(", "fn _invalid("), ("fn _signed(", None)),

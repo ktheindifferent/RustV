@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std neural as n;
 use std tensor as t;
 use std bytes as buf;
@@ -194,4 +195,82 @@ fn test_neural_checkpoint_validation() -> result<unit> {
         return err("negative variance");
     }
     ok(())
+}
+
+fn test_neural_linear_classifier_and_recovery() -> result<unit> {
+    trials(|seed| {
+        let hidden = n.Activation::Linear;
+        let net = n.initialize([1, 2], hidden, seed)?;
+        let weights = n.parameters(net);
+        test.equal(n.widths(net), [1, 2]);
+        test.equal(n.activation(net), hidden);
+        test.equal(n.parameter_count([1, 2])?, 4);
+        test.equal(n.from_parameters([1, 2], hidden, weights)?, net);
+        let value = math.real(draw(seed, 0) % 17) - 8f64;
+        let input = t.from_rows([[value]])?;
+        let a = value * weights[0] + weights[2];
+        let b = value * weights[1] + weights[3];
+        test.equal(t.data(n.forward(net, input)?), [a, b]);
+        let label = seed % 2;
+        let target = n.one_hot([label], 2)?;
+        test.equal(is_ok(n.one_hot([seed], 2)), seed < 2);
+        let predicted = if a >= b {
+            0
+        } else {
+            1
+        };
+        test.equal(n.classify(net, input)?, [predicted]);
+        test.equal(n.accuracy([label], [predicted])?, if label == predicted {
+            1f64
+        } else {
+            0f64
+        });
+        let counts = t.data(n.confusion([label], [predicted], 2)?);
+        test.equal(counts[label * 2 + predicted], 1f64);
+        test.equal(is_ok(n.confusion([label], [seed], 2)), seed < 2);
+        let p = 1f64 / (1f64 + math.exp64(b - a));
+        let probabilities = t.data(n.probabilities(net, input)?);
+        test.expect(neural_close(probabilities[0], p) && neural_close(probabilities[1], 1f64 - p),
+            "two-class probability");
+        let loss = n.Loss::CrossEntropy;
+        let gradient = n.gradients(net, input, target, loss)?;
+        let expected = if label == 0 {
+            math.ln64(1f64 + math.exp64(b - a))
+        }
+        else {
+            math.ln64(1f64 + math.exp64(a - b))
+        };
+        test.expect(neural_close(gradient.loss, expected) &&
+            neural_close(n.loss(net, input, target, loss)?, expected), "cross entropy");
+        let delta = if label == 0 {
+            p - 1f64
+        } else {
+            p
+        };
+        for i, v in [value * delta, -value * delta, delta, -delta] {
+            test.expect(neural_close(gradient.parameters[i], v), "linear gradient");
+        }
+        let pair = t.from_rows([[value], [value + 2f64]])?;
+        let scale = n.fit_scaler(pair)?;
+        let normalized = n.standardize(scale, pair)?;
+        let scaled = t.data(normalized);
+        test.expect(neural_close(scaled[0], -1f64) && neural_close(scaled[1], 1f64), "scaled pair");
+        let restored = t.data(n.unscale(scale, normalized)?);
+        test.expect(neural_close(restored[0], value) && neural_close(restored[1], value + 2f64), "unscaled pair");
+
+        let start = n.adam(net);
+        let next = n.step(start, input, target, loss, 0.01f64, 1f64)?;
+        test.equal(n.epoch(start, input, target, loss, 1, 0.01f64, 1f64, seed)?, next);
+        test.equal(n.updates(next), 1);
+        let stored = n.checkpoint(next);
+        let encoded = n.encode(n.model(next));
+        test.equal(n.resume(stored)?, next);
+        test.equal(n.decode(encoded)?, n.model(next));
+        test.expect(is_err(n.resume(stored[0..seed % buf.len(stored)])), "short trainer");
+        test.expect(is_err(n.decode(encoded[0..seed % buf.len(encoded)])), "short model");
+        let junk = sample_bytes(seed, 1 + seed % 31);
+        test.expect(is_err(n.resume(buf.concat(stored, junk))) &&
+            is_err(n.decode(buf.concat(encoded, junk))), "trailing data");
+        ok(())
+    })
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std devices as d;
 
 fn test_devices_scheduling_and_wrap() -> result<unit> {
@@ -158,4 +159,82 @@ fn test_devices_calibration_and_filtering() -> result<unit> {
         return err("window order and statistics");
     }
     ok(())
+}
+
+fn test_devices_generated_counters() -> result<unit> {
+    trials(|n| {
+        let mask = 0xffffffff;
+        let start = n & mask;
+        let period = 1 + draw(n, 0) % 0x7fffffff;
+        let delta = draw(n, 1) & mask;
+        let now = (start + delta) & mask;
+        test.equal(d.elapsed(n, now), delta);
+        test.equal(is_ok(d.timer(start, n, true)), n > 0 && n < 0x80000000);
+        let state = d.restart(d.timer(0, period, true)?, start);
+        let report = d.poll(state, now);
+        if delta >= 0x80000000 {
+            test.expect(is_err(report), "ambiguous wrap");
+        } else {
+            let tick = report?;
+            test.equal((tick.count, tick.remaining), (delta / period, some(period - delta % period)));
+        }
+        let active_low = n % 2 == 0;
+        let button = d.button(start, active_low, active_low, 2)?;
+        let changed = d.sample(button, start + 1, !active_low)?;
+        test.expect(!changed.down && !changed.pressed, "bounce");
+        let pressed = d.sample(changed.button, start + 3, !active_low)?;
+        test.expect(pressed.pressed && pressed.down && !pressed.released, "debounce");
+        let length = n % 100;
+        let hold = d.sample(pressed.button, start + 3 + length, !active_low)?;
+        test.equal(hold.duration, length);
+        let encoder = d.encoder(active_low, !active_low, [1, 2, 4][n % 3])?;
+        let skipped = d.rotate(encoder, !active_low, active_low);
+        test.expect(skipped.missed && skipped.turn == d.Turn::Still, "missed phase");
+        let raw = n % 21;
+        test.equal(d.hysteresis(active_low, raw, 5, 15)?, raw >= 15 || raw > 5 && active_low);
+        ok(())
+    })
+}
+
+fn test_devices_generated_filter_and_conversion() -> result<unit> {
+    trials(|n| {
+        let bits = 1 + n % 32;
+        let limit = (1 << bits) - 1;
+        let raw = draw(n, 1) & limit;
+        let target = 3300000;
+        let converted = (raw * target + limit / 2) / limit;
+        test.equal(d.voltage(raw, bits, target)?, converted);
+        test.expect(is_err(d.voltage(limit + 1, bits, target)), "ADC upper bound");
+        test.equal(d.scale(raw, 0, limit, 0, target)?, converted);
+        let level = n % 10001;
+        test.equal(d.pwm(level, bits)?, (level * limit + 5000) / 10000);
+        test.equal(is_ok(d.pwm(n, bits)), n <= 10000);
+        let curve = d.calibration([(0, 0), (limit, target)])?;
+        test.equal(d.convert(curve, raw), converted);
+        test.equal(d.convert(curve, MAX_INT), target);
+        test.equal(is_ok(d.window(n)), n > 0 && n <= 4096);
+        let size = n % 9 + 1;
+        let mut filter = d.window(size)?;
+        test.equal(d.average(filter), none());
+        let mut last = list<int>();
+        let mut total = 0;
+        for i in 0..size * 3 {
+            let x = draw(n, i) & 0xffffffff;
+            filter = d.observe(filter, x)?;
+            if i >= 2 * size {
+                push(last, x);
+                total += x;
+            }
+        }
+        test.expect(is_err(d.observe(filter, 0x100000000)), "sample width");
+        let some(stats) = d.summarize(filter) else {
+            return err("no summary");
+        };
+        list_sort(last);
+        test.equal((stats.count, stats.minimum, stats.maximum), (size, last[0], last[size - 1]));
+        test.equal(stats.mean, (total + size / 2) / size);
+        test.equal(d.average(filter), some(stats.mean));
+        test.equal(stats.median, (last[size / 2] + last[(size - 1) / 2] + 1) / 2);
+        ok(())
+    })
 }

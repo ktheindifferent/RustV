@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std navigation as nav;
 use std grid;
 use std math;
@@ -167,4 +168,64 @@ fn test_navigation_vision_and_footprint() -> result<unit> {
         }
     }
     ok(())
+}
+
+fn test_navigation_random_boards() -> result<unit> {
+    trials(|n| {
+        let w = 1 + n % 4;
+        let h = 1 + draw(n, 0) % 4;
+        let mut cells = [for i in 0..w * h {
+            draw(n, i + 1) % 4
+        }];
+        cells[0] = 1;
+        cells[w * h - 1] = 1;
+        let board = grid.Grid(w, h, cells);
+        let diagonal = draw(n, 17) % 2 == 0;
+        let area = nav.terrain(board, diagonal)?;
+        let start = grid.Cell(0, 0);
+        let end = grid.Cell(w - 1, h - 1);
+        let distances = navigation_oracle(board, diagonal, 0);
+        let field = nav.field(area, [end])?;
+        let points = nav.reachable(area, start, n)?;
+        test.expect(list_len(points) <= w * h, "more reachable points than cells");
+        let radius = n % 3;
+        let wide = nav.clearance(area, radius);
+        for i, cost in distances {
+            let p = grid.Cell(i % w, i / w);
+            test.equal(list_contains(points, p), cost != MAX_INT && cost <= n);
+            let mut fits = p.x >= radius && p.y >= radius && p.x + radius < w && p.y + radius < h;
+            for j, v in cells {
+                if v == 0 && math.abs_diff(p.x, j % w) <= radius && math.abs_diff(p.y, j / w) <= radius {
+                    fits = false;
+                }
+            }
+            test.equal(nav.walkable(wide, p), fits);
+        }
+        let path = nav.astar(area, start, end)?;
+        let route = nav.route(field, start);
+        let price = distances[w * h - 1];
+        test.equal(is_some(path), price != MAX_INT);
+        test.equal(is_some(route), is_some(path));
+        test.equal(nav.distance(field, start), if price == MAX_INT {
+            none()
+        } else {
+            some(price)
+        });
+        if let some(best) = path && let some(flow) = route {
+            test.equal((best.cost, nav.cost(area, best.cells)?, flow.cost), (price, price, price));
+            test.expect(list_len(best.cells) <= w * h && list_len(flow.cells) <= w * h, "cyclic path");
+            test.equal(nav.next_step(field, start), list_get(flow.cells, 1));
+            let stops = nav.waypoints(area, best.cells)?;
+            test.equal((list_first(stops), list_last(stops)), (some(start), some(end)));
+            for i in 1..list_len(stops) {
+                test.expect(nav.line_clear(area, stops[i - 1], stops[i]), "shortcut through a wall");
+            }
+        }
+        let mask = nav.visible(area, start, 8)?;
+        test.equal(list_len(mask.cells), w * h);
+        test.equal(mask.cells[w * h - 1], is_none(nav.first_wall(area, start, end)?));
+        let outside = grid.Cell(w, n);
+        test.expect(!nav.walkable(area, outside) && is_err(nav.astar(area, start, outside)), "board extent");
+        ok(())
+    })
 }

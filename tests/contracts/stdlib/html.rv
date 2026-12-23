@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std html as h;
 use std forms as f;
 use std text;
@@ -93,4 +94,52 @@ fn test_html_forms_and_errors() -> result<unit> {
         return err("form validation");
     }
     ok(())
+}
+
+// Each character is replaced once. Insert the ampersand escape first
+// so the reference never escapes an entity it just wrote.
+fn html_escaped(text value) -> text {
+    let mut out = value;
+    for (raw, safe) in [("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("\"", "&quot;"),
+        ("'", "&#39;"), ("\0", "&#xfffd;")] {
+        out = text_replace(out, raw, safe);
+    }
+    out
+}
+
+fn test_html_generated_contexts() -> result<unit> {
+    trials(|n| {
+        let value = sample_text(n) + "</p>\"'&\0";
+        let safe = html_escaped(value);
+        test.equal(h.escape(value), safe);
+        test.expect(text.byte_len(safe) <= 8 * text.byte_len(value), "escape expansion");
+        let plain = h.plain(value);
+        let pair = h.join([plain, h.block("strong", value)?]);
+        test.equal(h.render(pair), safe + "<strong>" + safe + "</strong>");
+        let node = h.element("div", [("data-tag", value)], [plain])?;
+        test.equal(h.render(node), "<div data-tag=\"" + safe + "\">" + safe + "</div>");
+        let path = "/item/" + int_text(n) + "?x=A&y=B";
+        let address = html_escaped(path);
+        test.equal(h.render(h.link(path, value)?), "<a href=\"" + address + "\">" + safe + "</a>");
+        let photo = h.image(path, value, n, 1);
+        if n == 0 {
+            test.expect(is_err(photo), "zero image width");
+        } else {
+            test.equal(h.render(photo?), "<img src=\"" + address + "\" alt=\"" + safe +
+                "\" width=\"" + int_text(n) + "\" height=\"1\">");
+        }
+        let doc = h.render(h.page("en", value, [node], some(path))?);
+        test.expect(text_contains(doc, "<title>" + safe + "</title>"), "escaped title");
+        let id = "item" + int_text(n);
+        let form = f.create([f.input("x", "X", "", 12)])?;
+        let input = h.render(h.field(form, "x", id)?);
+        let view = h.render(h.form(form, id, path, value)?);
+        test.expect(text_contains(view, input) && text_contains(view, ">" + safe + "</button>"),
+            "field or submit label escaped incorrectly");
+        let bad = ["//host/", "/%2f/", "/%00/", "/%5c/", "/%2e%2e/", "/#/", "/\t/"][n % 7] + id;
+        test.expect(is_err(h.link(bad, value)) && is_err(h.image(bad, value, 1, 1)) &&
+            is_err(h.page("en", value, [node], some(bad))) && is_err(h.form(form, id, bad, "go")),
+            "invalid path accepted");
+        ok(())
+    })
 }

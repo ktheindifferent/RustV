@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std webapp as w;
 use std forms as f;
 use std text;
@@ -174,4 +175,52 @@ fn test_webapp_media_types() -> result<unit> {
         return err("media selection");
     }
     ok(())
+}
+
+fn test_webapp_generated_routes_and_headers() -> result<unit> {
+    let form = f.create([f.required(f.input("number", "Value", "0", 20))])?;
+    let table = w.router([w.Route("item", "GET", "/items/:id")])?;
+    trials(|n| {
+        let label = int_text(n);
+        let id = label + " 雪%?#";
+        let path = w.build_path(table, "item", map["id" => id])?;
+        test.equal(w.segments(path)?, ["items", id]);
+        let hit = w.dispatch(table, "GET", path)?;
+        test.equal(w.parameter(hit, "id")?, id);
+        test.equal(w.dispatch(table, "OPTIONS", path)?.allowed, ["GET", "HEAD", "OPTIONS"]);
+        let bad = ["%C0%AF", "%F4%90%80%80", "%2F", "%5C", "%00", "%1F", "%7f"][n % 7];
+        test.expect(is_err(w.dispatch(table, "GET", path + bad)), "invalid segment in route");
+        test.expect(is_err(w.router([w.Route("entry" + label, "GET", "/items/" + bad)])), "invalid pattern");
+        let raw = sample_text(n);
+        let pairs = [("item", raw), ("item", id), ("id", label)];
+        let encoded = w.encode_query(pairs)?;
+        test.equal(w.query(encoded)?, pairs);
+        test.equal(w.values(pairs, "item"), [raw, id]);
+        test.equal(w.single(pairs, "id")?, some(label));
+        test.expect(is_err(w.single(pairs, "item")), "duplicate parameter");
+        let body = "number=" + label;
+        test.equal(w.encode_form(w.bind_form(form, body)?)?, body);
+        test.expect(is_err(w.bind_form(form, body + "&" + body)), "duplicate form field");
+        let tag = "\"" + label + "\"";
+        test.expect(w.etag_matches("W/" + tag, tag, false) && !w.etag_matches("W/" + tag, tag, true),
+            "weak versus strong tag comparison");
+        let media = "text/x-" + label;
+        test.equal(w.content_type("TEXT/X-" + label + "; charset=\"UTF-8\"")?, media);
+        test.expect(is_err(w.content_type(media + "\r\n")), "line break in content type");
+        test.equal(w.negotiate(media + ";q=0,text/*;q=1", [media, "text/html"])?, some("text/html"));
+        let total = draw(n, 1);
+        let part = w.byte_range("bytes=" + label + "-", total);
+        if total == 0 {
+            test.equal((part.kind, part.start, part.end), (w.RangeKind::Whole, 0, 0));
+        } else if n >= total {
+            test.equal(part.kind, w.RangeKind::Unsatisfiable);
+        } else {
+            test.equal((part.kind, part.start, part.end), (w.RangeKind::Partial, n, total));
+        }
+        for header in ["bytes=-" + label, "bytes=" + raw, "bytes=1-" + label + "000"] {
+            let range = w.byte_range(header, total);
+            test.expect(range.start <= range.end && range.end <= total, "range outside content");
+        }
+        ok(())
+    })
 }

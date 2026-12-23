@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// A stable observation without a real OS handle. Only the identity fields
+// are read by the checks below. Every removal returns a distinct sentinel.
+struct Identity(Info info);
+
+fn observe(path name) -> result<Info> {
+    if name == path("missing") {
+        return err("not found");
+    }
+    let folder = name == path("dir");
+    ok(Info(folder, !folder, name == path("link"), 7, 11, 13, true))
+}
+
+fn remove_entry(path name, bool directory) -> result<unit> {
+    err(if directory {
+        "removed directory"
+    } else {
+        "removed file"
+    })
+}
+
+fn test_identity_compare_before_cleanup() -> result<unit> {
+    let file = path("file");
+    let original = Identity(observe(file)?);
+    let check: fn(Identity, path) -> bool = owned;
+    test.expect(check(original, file), "same entry");
+    test.equal(discard(Temporary(file, original)), err("removed file"));
+    test.equal(discard(Temporary(path("dir"), Identity(observe(path("dir"))?))), err("removed directory"));
+    for other in [path("missing"), path("link"), path("dir")] {
+        test.expect(!check(original, other), "inaccessible or replaced entry");
+        test.expect(is_err(verify(Temporary(other, original))), "unverified entry accepted");
+    }
+    trials(|n| {
+        let different = n | 1;
+        for info in [Info(false, true, false, 7 ^ different, 11, 13, true),
+            Info(false, true, false, 7, 11 ^ different, 13, true),
+            Info(false, true, false, 7, 11, 13 ^ different, true),
+            Info(false, true, false, 7, 11, 13, false)] {
+            let stale = Identity(info);
+            test.expect(!matches(stale, file)? && !check(stale, file), "partial identity match");
+            test.equal(discard(Temporary(file, stale)), err("temporary entry changed"));
+        }
+        let base = "row-" + int_text(n);
+        test.expect(_name_piece(base), "valid path component");
+        for bad in ["/", "\\", "\0", ":"] {
+            test.expect(!_name_piece(base + bad + base), "component separator");
+        }
+        ok(())
+    })
+}
+
+fn test_identity_publish_order() -> result<unit> {
+    let file = path("file");
+    let target = path("published");
+    let entry = Temporary(file, Identity(observe(file)?));
+    trials(|n| {
+        let replace = n % 2 == 0;
+        let supported = n % 3 != 1;
+        let mut attempts = list<int>();
+        let result = publish(entry, target, replace, |mode, source, destination| {
+            test.equal((source, destination), (file, target));
+            match mode {
+                Install::Replace {
+                    push(attempts, 1);
+                    ok(supported)
+                }
+                Install::Exclusive {
+                    push(attempts, 2);
+                    ok(supported)
+                }
+                Install::Link {
+                    push(attempts, 3);
+                    ok(true)
+                }
+            }
+        });
+        if replace {
+            test.equal(attempts, [1]);
+            test.equal(is_ok(result), supported);
+        } else {
+            test.equal(attempts, if supported {
+                [2]
+            } else {
+                [2, 3]
+            });
+            test.equal(result, ok(supported));
+        }
+        let missing = Temporary(path("missing"), entry.original);
+        let mut calls = 0;
+        let invalid = publish(missing, target, replace, |mode, source, destination| {
+            calls += 1;
+            ok(true)
+        });
+        test.expect(is_err(invalid) && calls == 0, "publish after failed observation");
+        ok(())
+    })
+}

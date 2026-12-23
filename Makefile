@@ -885,10 +885,10 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/iter_pipelines.py
 	python3 tests/validation.py
 	python3 tests/matrix.py
-	build/rustv1 test tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/neural.rv
-	build/rustv1 test tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
-	build/rustv1 test tests/contracts/stdlib/ui.rv
-	build/rustv1 test tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/neural.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv
 	python3 tests/numeric.py
 	python3 tests/stream_traits.py
 	python3 tests/stats_numeric.py
@@ -945,7 +945,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/synchronous_utf16.py
 	python3 tests/encoding_core.py
 	python3 tests/checksums.py
-	build/rustv1 test tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/http.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/http.rv
 	python3 tests/http_server.py
 	python3 tests/http_client.py
 	python3 tests/streams.py

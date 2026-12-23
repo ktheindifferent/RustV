@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std layout as l;
 use std random;
 
@@ -145,4 +146,52 @@ fn test_layout_scrolling() -> result<unit> {
         }
     }
     ok(())
+}
+
+fn test_layout_tiles_and_window() -> result<unit> {
+    trials(|n| {
+        let w = 2 + draw(n, 0) % 63;
+        let h = 2 + draw(n, 1) % 47;
+        let x = n % 100;
+        let y = draw(n, 2) % 100;
+        let box = l.Rect(x, y, w, h);
+        let wide = l.Rect(n, y, w, h);
+        test.equal(l.valid(wide), n <= MAX_INT - w);
+        test.equal(l.contains(wide, n, y), l.valid(wide));
+        test.equal(l.intersect(box, box), some(box));
+        test.equal(l.hit([box, box], x + w, y), none());
+        test.equal(l.hit([box, box], x + w - 1, y + h - 1), some(1));
+
+        let left = 1 + draw(n, 3) % (w - 1);
+        let top = 1 + draw(n, 4) % (h - 1);
+        let corner = l.Rect(x + left, y + top, w - left, h - top);
+        let size = l.Size(w - left, h - top);
+        let a = [l.fixed(left), l.flex(0, 1)];
+        let b = [l.fixed(top), l.flex(0, 1)];
+        test.equal(l.sizes(w, a, 0)?, [left, w - left]);
+        test.equal(l.grid(box, a, b, 0, 0)?[3], corner);
+        test.equal(l.intersect(l.columns(box, a, 0)?[1], l.rows(box, b, 0)?[1]), some(corner));
+        test.equal(l.inset(box, left, top, 0, 0)?, corner);
+        test.equal(l.place(box, size, l.Align::End, l.Align::End)?, corner);
+        test.equal(l.fit(corner, size)?, corner);
+        test.equal(l.wrap(box, [l.Size(w, top), l.Size(left, h - top), size], 0, 0)?[2], corner);
+        test.expect(is_err(l.inset(box, left, top, w - left + 1, 0)), "overlapping insets");
+
+        let count = 1 + draw(n, 5) % 32;
+        let stride = 1 + draw(n, 6) % h;
+        let index = draw(n, 7) % count;
+        let view = l.reveal(h, count, stride, n, index)?;
+        test.equal(l.scroll(h, count, stride, view.offset)?, view);
+        test.expect(view.offset <= index * stride &&
+            view.offset + h >= (index + 1) * stride, "clipped revealed row");
+        let rows = l.visible_rows(box, count, stride, view.offset)?;
+        test.equal(list_len(rows), view.end - view.first);
+        let row = rows[index - view.first];
+        test.equal(row.index, index);
+        test.equal(row.bounds, l.Rect(x, y + index * stride - view.offset, w, stride));
+        test.equal(l.row_at(box, count, stride, view.offset, x, row.bounds.y), some(index));
+        test.equal(l.row_at(box, count, stride, view.offset, x + w, row.bounds.y), none());
+        test.equal(is_ok(l.scroll(h, n, stride, 0)), n <= MAX_INT / stride);
+        ok(())
+    })
 }

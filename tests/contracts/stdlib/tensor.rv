@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std math;
 use std tensor as t;
 
@@ -166,4 +167,75 @@ fn test_tensor_invalid_inputs() -> result<unit> {
         return err("invalid arithmetic or operator dimensions");
     }
     ok(())
+}
+
+fn test_tensor_random_rows() -> result<unit> {
+    trials(|n| {
+        let rows = 1 + n % 6;
+        let values = [for i in 0..rows * 2 {
+            math.real(draw(n, i) % 31) - 15f64
+        }];
+        let a = t.create([rows, 2], values)?;
+        let i = draw(n, 20) % rows;
+        let j = draw(n, 21) % 2;
+        test.equal(t.rank(a), 2);
+        test.equal(t.size(a), rows * 2);
+        test.equal(t.shape(a), [rows, 2]);
+        test.equal(t.at(a, [i, j]), some(values[i * 2 + j]));
+        test.equal(t.at(t.permute(a, [1, 0])?, [j, i]), t.at(a, [i, j]));
+        test.equal(is_some(t.at(a, [n, j])), n < rows);
+        test.equal(is_ok(t.with_value(a, [i, n], 5f64)), n < 2);
+        test.equal(is_ok(t.slice(a, 1, 0, n)), n > 0 && n <= 2);
+        test.equal(is_ok(t.gather(a, 0, [n])), n < rows);
+        test.equal(t.concat([t.slice(a, 1, 0, 1)?, t.slice(a, 1, 1, 2)?], 1)?, a);
+        test.equal(is_ok(t.create([n, 2], values)), n == rows);
+
+        let k = t.from_rows([[2f64, 1f64]])?;
+        let scale = t.broadcast(k, [rows, 2])?;
+        let b = t.multiply(a, k)?;
+        test.equal(t.divide(b, scale)?, a);
+        test.equal(t.subtract(t.add(a, scale)?, k)?, a);
+        test.equal(t.map_values(a, |v| v + v)?, t.add(a, a)?);
+        let sums = t.data(t.sum(a, 1)?);
+        let means = t.data(t.mean(a, 1)?);
+        let maxima = t.data(t.maximum(a, 1)?);
+        let indices = t.argmax(a, 1)?;
+        let dot = t.data(t.matmul(a, t.reshape(k, [2, 1])?)?);
+        let weights = t.data(t.softmax(a, 1)?);
+        let logs = t.data(t.log_softmax(a, 1)?);
+        let norm = t.data(t.layer_norm(a, 1e-6f64)?);
+        for row in 0..rows {
+            let left = values[2 * row];
+            let right = values[2 * row + 1];
+            test.equal(sums[row], left + right);
+            test.equal(means[row], (left + right) / 2f64);
+            test.equal(maxima[row], if left >= right {
+                left
+            } else {
+                right
+            });
+            test.equal(indices[row], if left >= right {
+                0
+            } else {
+                1
+            });
+            test.equal(dot[row], 2f64 * left + right);
+            let p = weights[2 * row];
+            let q = weights[2 * row + 1];
+            test.expect(p >= 0f64 && q >= 0f64 && math.abs64(p + q - 1f64) < 1e-12f64,
+                "probabilities outside simplex");
+            test.expect(math.abs64((logs[2 * row] - logs[2 * row + 1]) - (left - right)) < 1e-11f64,
+                "log odds");
+            test.expect(math.abs64(norm[2 * row] + norm[2 * row + 1]) < 1e-11f64, "centering");
+        }
+        let image_data = t.reshape(a, [1, rows, 2, 1])?;
+        let identity = t.filled([1, 1, 1, 1], 1f64)?;
+        test.equal(t.conv2d(image_data, identity, 1, 0)?, image_data);
+        test.equal(t.max_pool2d(image_data, 1, 1)?, image_data);
+        let zero = t.filled([rows, 1], 0f64)?;
+        let uniform = t.attention(zero, zero, a, false)?;
+        let average = t.broadcast(t.mean(a, 0)?, [rows, 2])?;
+        test.expect(tensor_near(uniform, t.data(average)), "uniform attention");
+        ok(())
+    })
 }

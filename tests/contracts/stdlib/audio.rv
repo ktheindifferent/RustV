@@ -17,3 +17,22 @@ fn test_audio_empty_playback() -> result<unit> {
     io.commit(writer)?;
     audio.play_wav(file)
 }
+
+fn test_audio_truncated_inputs() -> result<unit> {
+    let temp = fs.temporary()?;
+    let path = fs.join(temp.path, "sample.wav");
+    // Keep the file shorter than a RIFF/WAVE header on every bad trial.
+    // Even an all-zero or coincidentally well-formed prefix must fail.
+    trials(|n| {
+        let writer = io.stage(path)?;
+        io.write(writer, sample_bytes(n, n % 12))?;
+        io.commit(writer)?;
+        test.expect(is_err(audio.play_wav(path)), "truncated file reached playback");
+        let rate = [8000, 16000, 22050, 44100, 48000][n % 5];
+        let empty = wav.encode_pcm16(rate, 1 + draw(n, 0) % 2, [])?;
+        let output = io.stage(path)?;
+        io.write(output, empty)?;
+        io.commit(output)?;
+        audio.play_wav(path)
+    })
+}

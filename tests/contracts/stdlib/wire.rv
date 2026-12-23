@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std wire as s;
 use std bytes as buf;
 
@@ -118,4 +119,41 @@ fn test_wire_recovery() -> result<unit> {
         return err("packet limit");
     }
     ok(())
+}
+
+fn test_wire_generated_inputs() -> result<unit> {
+    trials(|n| {
+        let data = sample_bytes(n, n % 300);
+        let size = buf.len(data);
+        let split = draw(n, 300) % (size + 1);
+        let checksum = s.crc16(data);
+        test.expect(checksum <= 65535, "CRC width");
+        test.equal(s.extend_crc16(s.crc16(data[..split]), data[split..])?, checksum);
+        for kind in [s.Format::Cobs, s.Format::Slip] {
+            test.equal(is_ok(s.decoder(kind, n, true)), n <= 65535);
+            let stuffed = s.stuff(kind, data)?;
+            test.equal(s.unstuff(kind, stuffed)?, data);
+            test.expect(buf.len(stuffed) <= 2 * size + 1, "stuffed length");
+            let frame = s.frame(kind, data, true)?;
+            let cut = draw(n, 301) % (buf.len(frame) + 1);
+            let first = s.feed(s.decoder(kind, size, true)?, frame[..cut])?;
+            let last = s.feed(first.next, frame[cut..])?;
+            let mut output = first.frames;
+            list_extend(output, last.frames);
+            test.equal(output, [data]);
+            test.equal(s.pending(last.next), 0);
+            s.finish(last.next)?;
+            if size > 0 {
+                let small = s.feed(s.decoder(kind, size - 1, true)?, frame)?;
+                test.expect(list_len(small.frames) == 0 && small.oversized == 1, "payload larger than limit");
+            }
+            let limit = n % 13;
+            let noise = s.feed(s.decoder(kind, limit, false)?, data)?;
+            test.expect(s.pending(noise.next) <= 2 * limit + 1, "partial frame larger than budget");
+            for item in noise.frames {
+                test.expect(buf.len(item) <= limit, "oversized decoded frame");
+            }
+        }
+        ok(())
+    })
 }

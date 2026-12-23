@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std forms as f;
 
 fn forms_sample() -> result<f.Form> {
@@ -127,4 +128,52 @@ fn test_forms_schema_and_dates() -> result<unit> {
         return err("full range number");
     }
     ok(())
+}
+
+fn test_forms_bind_and_revalidate() -> result<unit> {
+    trials(|n| {
+        let key = "id" + int_text(n);
+        let limit = 1 + draw(n, 0) % 12;
+        let mut value = "";
+        for _ in 0..limit {
+            value += "🦊";
+        }
+        let chosen = n % 2 == 0;
+        let amount = n % 11;
+        let field = f.required(f.hint(f.input(key, "Label", "", limit), "Required"));
+        let schema = [field, f.memo("memo", "Memo", "", 8), f.toggle("on", "Enabled", chosen),
+            f.integer("id", "Serial", n, 0, MAX_INT), f.slider("a", "Amount", amount * 3, 0, 30, 3),
+            f.choice("pick", "Pick", key, [(key, "Item")]), f.date("d", "Date", "")];
+        let base = f.create(schema)?;
+        test.equal(f.field(base, key), some(field));
+        test.equal(f.fields(base), schema);
+        test.expect(is_err(f.create([field, field])), "duplicate name");
+        test.expect(is_err(f.create([f.input(key + "\0", "x", "", limit)])), "control in name");
+        test.expect(!f.valid(base) && !f.dirty(base), "empty required field");
+        test.expect(is_some(f.message(f.touch(base, key)?, key)), "touch reveals problem");
+        let saved = f.commit(f.edit(base, key, value)?)?;
+        test.equal(f.value(saved, key)?, value);
+        test.equal(f.checked(saved, "on")?, chosen);
+        test.equal(f.number(saved, "id")?, n);
+        test.equal(f.number(saved, "a")?, amount * 3);
+        let pairs = f.pairs(saved)?;
+        test.equal(pairs[0], (key, value));
+        test.equal(f.pairs(f.bind(base, pairs)?)?, pairs);
+        test.expect(is_err(f.bind(base, [(key, value), (key, value)])), "repeated key");
+
+        let long = f.edit(saved, key, value + "a")?;
+        test.equal(f.changes(long), [key]);
+        test.equal(list_len(f.issues(long)), 1);
+        test.expect(is_some(f.message(f.submit(long), key)), "missing overflow message");
+        test.expect(is_err(f.commit(long)) && is_err(f.pairs(long)), "overlong draft escaped");
+        test.equal(f.reset(long), saved);
+        let hidden = f.enable(long, key, false)?;
+        test.expect(!f.enabled(hidden, key) && f.valid(hidden), "disabled field still required");
+        test.expect(!f.valid(f.enable(hidden, key, true)?), "lost draft");
+        let rejected = f.reject(saved, key, "unavailable")?;
+        test.equal(f.message(rejected, key), some("unavailable"));
+        test.expect(!f.valid(f.edit(saved, "a", int_text(amount * 3 + 1))?), "invalid step");
+        test.expect(!f.valid(f.edit(saved, "id", int_text(MAX_INT) + int_text(n))?), "integer overflow");
+        ok(())
+    })
 }
