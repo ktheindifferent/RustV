@@ -3,6 +3,7 @@ use std test;
 use std html as h;
 use std forms as f;
 use std text;
+use std math;
 
 fn test_html_composition() -> result<unit> {
     let special = "<b>&'\"雪";
@@ -147,6 +148,40 @@ fn test_html_generated_contexts() -> result<unit> {
         test.expect(is_err(h.link(bad, value)) && is_err(h.image(bad, value, 1, 1)) &&
             is_err(h.page("en", value, [node], some(bad))) && is_err(h.form(form, id, bad, "go")),
             "invalid path accepted");
+        ok(())
+    })
+}
+
+fn test_html_generated_upload_form() -> result<unit> {
+    trials(|n| {
+        let caption = "Csv <" + sample_text(n) + "\">";
+        let file = h.file_input("pick", "files", caption, [".CsV", "text/csv", "image/*"], true, true)?;
+        let form = h.upload_form("data", "/send?q=1&more=2", [file], caption)?;
+        let page = h.render(form);
+        if !text_contains(page, "enctype=\"multipart/form-data\"") ||
+            !text_contains(page, "action=\"/send?q=1&amp;more=2\"") ||
+            !text_contains(page, "accept=\".csv,text/csv,image/*\" multiple required") ||
+            !text_contains(page, ">" + html_escaped(caption) + "</label>") ||
+            !text_contains(page, ">" + html_escaped(caption) + "</button>") ||
+            is_ok(h.upload_form("nest","/post",[form],"Send")) ||
+            is_ok(h.upload_form("wrong","//host",[file],"Post")) {
+            return err("invalid multipart form or escaping");
+        }
+        for spec in ["", ".", "bad type", ",", ".bad\n", "text/html; charset=UTF-8", "*/*", "a/*", ".a.exe\""] {
+            if is_ok(h.file_input("id","x",caption,[spec],false,false)) { return err("bad file type"); }
+        }
+        if is_ok(h.file_input("id","x",caption,[".abc", ".ABC"],false,false)) { return err("duplicate accept"); }
+        let scale = math.real(1 + n % 1000);
+        let line = h.render(h.sparkline(caption,[-scale,scale,0f64],100,60)?);
+        if !text_contains(line, "points=\"4,56 50,4 96,30\"") ||
+            !text_contains(line, "<title>" + html_escaped(caption) + "</title>") ||
+            text_contains(line, "<script") ||
+            line != h.render(h.sparkline(caption,[-1e308f64,1e308f64,0f64],100,60)?) ||
+            !text_contains(h.render(h.sparkline(caption,[scale,scale],100,60)?), "4,30 96,30") ||
+            is_ok(h.sparkline(caption,[scale],100,60)) || is_ok(h.sparkline(caption,[scale,scale],11,60)) ||
+            is_ok(h.sparkline(caption,[scale,math.from_bits64(0x7ff0000000000000)],100,60)) {
+            return err("sparkline scaling or bounds");
+        }
         ok(())
     })
 }

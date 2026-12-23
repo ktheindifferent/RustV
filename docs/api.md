@@ -175,7 +175,9 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`lfs` · Update a Git LFS checkout](api/lfs.md)
 - [`local_http` · Serve a page on loopback](api/local_http.md)
 - [`mqtt` · Exchange sensor messages with MQTT](api/mqtt.md)
+- [`multipart` · Upload files with multipart forms](api/multipart.md)
 - [`net` · Connect with TCP, UDP and WebSockets](api/net.md)
+- [`sse` · Read and write server-sent events](api/sse.md)
 - [`url` · Parse and resolve URLs](api/url.md)
 - [`webapp` · Route requests and decode form data](api/webapp.md)
 

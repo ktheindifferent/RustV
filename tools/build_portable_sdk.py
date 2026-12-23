@@ -58,8 +58,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
-    for name in ("algorithms", "arduino", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "music", "navigation", "neural", "numeric", "object_id", "option", "parallel", "pcm", "pe", "physics", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "safetensors", "seq", "source", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "toml", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
+    for name in ("algorithms", "arduino", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "object_id", "option", "parallel", "pcm", "pe", "physics", "random", "random_native", "ranges",
+                 "regex", "resample", "result", "safetensors", "seq", "source", "sse", "stats", "stats_table", "streams", "task", "tensor", "terminal", "test", "time", "toml", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))

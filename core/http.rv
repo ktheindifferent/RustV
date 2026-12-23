@@ -4,6 +4,8 @@ use std http;
 use std webapp;
 use std html;
 use std forms;
+use std multipart;
+use std sse;
 use std json;
 use std text;
 use std bytes as buf;
@@ -110,4 +112,53 @@ fn asset(http.Request request, text media_type, bytes data, text tag) -> result<
         }
     }
     _asset_reply(200, media_type, data, tag)
+}
+
+// The full SDK transport enforces its request limit before dispatch.
+// The form decoder also bounds the number and size of individual parts.
+fn upload(http.Request request, int max_parts, int max_part_bytes) -> result<list<multipart.Part>> {
+    let kind = option_ok_or(http.request_header(request, "Content-Type"), "missing content type")?;
+    let coding = option_unwrap_or(http.request_header(request, "Content-Encoding"), "identity");
+    if text.ascii_lower(text.trim(coding)) != "identity" { return err("unsupported content encoding"); }
+    multipart.parse(kind, request.body, max_parts, max_part_bytes)
+}
+
+fn multipart_body(http.Call call, text boundary, list<multipart.Part> parts) -> result<http.Call> {
+    let form = multipart.encode(boundary, parts)?;
+    http.set_header(http.bytes_body(call, form.body), "Content-Type", form.content_type)
+}
+
+// A finite event log fits the SDK's complete-response server. The client
+// can also read live EventSource responses, including chunked bodies.
+fn event_reply(list<sse.Event> events) -> result<http.Reply> {
+    let response = http.reply(200, "text/event-stream; charset=utf-8", sse.encode(events)?)?;
+    http.with_header(response, "Cache-Control", "no-cache")
+}
+
+fn event_stream(http.Client client, http.Call call, sse.Decoder state, int max_bytes) -> result<http.Stream> {
+    let accept = http.set_header(call, "Accept", "text/event-stream")?;
+    let mut next = http.set_header(accept, "Cache-Control", "no-cache")?;
+    let previous = sse.last_id(state);
+    if previous != "" { next = http.set_header(next, "Last-Event-ID", previous)?; }
+    let response = http.open(client, next, max_bytes)?;
+    if response.status == 204 { return ok(response); }
+    let types = http.header_values(response, "Content-Type");
+    if response.status != 200 || list_len(types) != 1 ||
+        webapp.content_type(types[0]) != ok("text/event-stream") {
+        http.close(response);
+        return err("expected a successful event stream");
+    }
+    ok(response)
+}
+
+fn read_events(http.Stream stream, sse.Decoder state, int max_chunk_bytes) -> result<option<sse.Batch>> {
+    if max_chunk_bytes == 0 || max_chunk_bytes > 4194304 {
+        return err("expected an SSE read size from 1 byte through 4 MiB");
+    }
+    if stream.status == 204 { http.close(stream); return ok(none()); }
+    let some(data) = http.read_chunk(stream, max_chunk_bytes)? else { return ok(none()); };
+    match sse.feed(state, data) {
+        ok(batch) { ok(some(batch)) }
+        err(reason) { http.close(stream); err(reason) }
+    }
 }

@@ -53,6 +53,8 @@ pub mod uuid;
 pub mod math;
 pub mod matrix;
 pub mod fat;
+pub mod sse;
+pub mod multipart;
 pub mod physics;
 pub mod safetensors;
 pub mod autodiff;

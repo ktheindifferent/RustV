@@ -12,7 +12,9 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | --- | --- |
 | [`cli`](api/cli.md) | Declare arguments, parse native paths, inspect diagnostics and generate [completion scripts](cli.md#declare-the-interface). |
 | [`webapp`](api/webapp.md) | Route by method and path, bind URL-encoded forms, choose media types and parse byte ranges. |
-| [`html`](api/html.md) | Combine escaped text, structured elements, local links and forms into an HTML page. |
+| [`html`](api/html.md) | Combine escaped text, structured elements, local links, forms and SVG charts into a page. |
+| [`multipart`](api/multipart.md) | Encode file uploads, read complete or chunked forms and bind text controls. |
+| [`sse`](api/sse.md) | Encode server-sent events and decode streams with resumable IDs. |
 | [`arduino`](api/arduino.md) | Create AVR firmware, check pin capabilities and choose UART settings. |
 | [`firmware`](api/firmware.md) | Sparse byte images, differential flash pages, Intel HEX and UF2 files. |
 | [`disk`](api/disk.md) | Check both GPT copies, read MBR entries and put a filesystem on an EFI system disk. |

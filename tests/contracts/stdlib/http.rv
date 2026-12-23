@@ -3,6 +3,10 @@ use std test;
 // Accept actual connections on an ephemeral loopback port. The task group
 // cancels its listener on early return, even when a client check fails.
 use std http;
+use std net;
+use std bytes as wire;
+use std multipart;
+use std sse;
 use std html;
 use std forms;
 use std webapp as w;
@@ -234,4 +238,141 @@ fn test_http_generated_boundaries() -> result<unit> {
     });
     task.cancel_group(jobs);
     checks
+}
+
+fn http_files_route(http.Request request) -> result<http.Reply> {
+    if request.path == "/upload" {
+        let ok(parts) = http.upload(request, 4, 256) else { return http.plain(400, "bad upload"); };
+        let some(label) = multipart.value(parts, "title")? else { return http.plain(400, "no title"); };
+        let files = multipart.files(parts, "file");
+        if list_len(files) != 2 || files[0].data != files[1].data ||
+            files[1].filename != some("copy.bin") { return http.plain(400, "files changed"); }
+        return http.with_header(http.reply(201,"application/octet-stream",files[0].data)?, "X-Title", label);
+    }
+    if request.path == "/end" { return http.plain(204, ""); }
+    if request.path != "/events" { return http.plain(200, "plain"); }
+    if http.request_header(request,"Accept") != some("text/event-stream") ||
+        http.request_header(request,"Cache-Control") != some("no-cache") { return http.plain(406,"accept"); }
+    let id = option_unwrap_or(http.request_header(request, "Last-Event-ID"), "start");
+    http.event_reply([sse.Event("begin", id, "1"), sse.Event("done", "α\nβ", "2")])
+}
+
+fn http_files_serve(http.Listener listener) -> result<unit> {
+    http.serve(listener, 0, http_files_route)
+}
+
+fn test_http_generated_uploads_and_events() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 4096)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, http_files_serve);
+    let client = http.client(1, 10000)?;
+    let root = "http://" + server.address;
+    let send = http.request("POST", root + "/upload")?;
+    let get = http.request("GET", root + "/events")?;
+    let checks = trials(|n| {
+        let label = int_text(n);
+        let payload = sample_bytes(n, n % 251);
+        let input = [multipart.field("title",label),
+            multipart.file("file","input.bin","application/octet-stream",payload),
+            multipart.file("file","copy.bin","application/octet-stream",payload)];
+        let call = http.multipart_body(send,"test-" + label,input)?;
+        let result = http.open(client,call,4096)?;
+        if result.status != 201 || http.stream_header(result,"X-Title") != some(label) ||
+            http.read_bytes(result)? != payload { return err("binary upload did not round trip"); }
+        let previous = if n % 2 == 0 { "" } else { label };
+        let mut state = sse.decoder(512,previous)?;
+        let stream = http.event_stream(client, get, state, 1024)?;
+        let mut messages = list<sse.Event>();
+        while let some(batch) = http.read_events(stream, state, 1 + draw(n, 1) % 45)? {
+            state = batch.next;
+            for item in batch.events { push(messages,item); }
+        }
+        let expected = if previous == "" { "start" } else { label };
+        if messages != [sse.Event("begin",expected,"1"),sse.Event("done","α\nβ","2")] ||
+            sse.last_id(state) != "2" { return err("SSE response or resumption"); }
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
+}
+
+fn test_http_event_cleanup() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 2048)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, http_files_serve);
+    let client = http.client(1, 10000)?;
+    let root = "http://" + server.address;
+    let send = http.request("POST", root + "/upload")?;
+    let cause = http.multipart_body(send, "slice", [multipart.file("f","x","",sample_bytes(33,257))])?;
+    let encoded = http.set_header(cause, "Content-Encoding", "gzip")?;
+    for call in [send, cause, encoded] {
+        if http.send(client, call, 1024)?.status != 400 { return err("accepted malformed upload"); }
+    }
+    let tiny = sse.decoder(1,"")?;
+    let wrong = http.request("GET",root + "/plain")?;
+    if is_ok(http.event_stream(client,wrong,tiny,256)) { return err("accepted a text response"); }
+    let stream = http.event_stream(client,http.request("GET",root + "/events")?,tiny,256)?;
+    if is_ok(http.read_events(stream,tiny,0)) || is_ok(http.read_events(stream,tiny,4194305)) {
+        return err("invalid event read size");
+    }
+    let mut current = tiny;
+    loop {
+        match http.read_events(stream,current,128) {
+            err(_) { break; }
+            ok(part) {
+                let some(batch) = part else { return err("ignored small event budget"); };
+                current = batch.next;
+            }
+        }
+    }
+    // A leaked response would still hold the only connection permit.
+    let last = http.event_stream(client,http.request("GET",root + "/end")?,tiny,256)?;
+    if last.status != 204 || is_some(http.read_events(last,tiny,128)?) { return err("204 event end"); }
+    task.cancel_group(jobs);
+    ok(())
+}
+
+fn http_chunked_events(net.Listener room) -> result<unit> {
+    let some(peer) = net.tcp_accept(room, 10000)? else { return err("event client timed out"); };
+    net.listener_close(room);
+    let mut headers = b"";
+    while !is_some(wire.find(headers,b"\r\n\r\n")) {
+        let some(chunk) = net.tcp_read(peer,1024,10000)? else { return err("short event request"); };
+        headers = wire.concat(headers,chunk);
+        if wire.len(headers) > 8192 { return err("long event request"); }
+    }
+    net.tcp_write(peer,b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n",10000)?;
+    net.tcp_write(peer,b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n",10000)?;
+    // Split the BOM, UTF-8, CRLF and an ID across HTTP chunks. Include an
+    // incomplete final event. Its ID must not replace the last committed one.
+    let data = wire.concat(hex"efbbbf",b"retry: 90\r\nid: 41\r\ndata: caf");
+    let sent = wire.concat(wire.concat(data,hex"c3a9"),b"\r\n\r\nid: 42\ndata: cut");
+    for i in 0..wire.len(sent) {
+        let part = wire.concat(wire.concat(b"1\r\n",sent[i..i+1]),b"\r\n");
+        net.tcp_write(peer,part,10000)?;
+    }
+    net.tcp_write(peer,b"0\r\n\r\n",10000)?;
+    net.tcp_finish(peer,10000)?;
+    net.tcp_close(peer);
+    ok(())
+}
+
+fn test_http_chunked_event_source() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,room,http_chunked_events);
+    let client = http.client(1,10000)?;
+    let call = http.request("GET","http://" + room.address + "/events")?;
+    let mut state = sse.decoder(4096,"40")?;
+    let stream = http.event_stream(client,call,state,8192)?;
+    let mut messages = list<sse.Event>();
+    while let some(batch) = http.read_events(stream,state,7)? {
+        state = batch.next;
+        for item in batch.events { push(messages,item); }
+    }
+    if let some(done) = task.next(jobs)? { done?; }
+    state = sse.restart(state);
+    if messages != [sse.Event("message","café","41")] || sse.last_id(state) != "41" ||
+        sse.retry_ms(state) != some(90) { return err("chunked event data or reconnect state"); }
+    ok(())
 }

@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std multipart as mp;
+use std forms;
+use std bytes as buf;
+use std encoding;
+use std text;
+
+fn mp_chunks(mp.Message message, int width) -> result<list<mp.Part>> {
+    let n = buf.len(message.body);
+    let mut state = mp.decoder(message.content_type,n,8,1024)?;
+    let mut result_parts = list<mp.Part>();
+    let mut contents = list<bytes>();
+    let mut size = 0;
+    let mut at = 0;
+    loop {
+        let end = if n - at <= width { n } else { at + width };
+        let batch = mp.feed(state, message.body[at..end], end == at)?;
+        state = batch.next;
+        for piece in batch.pieces {
+            if piece.index != list_len(result_parts) || piece.offset != size {
+                return err("noncontiguous multipart fragments");
+            }
+            push(contents, piece.part.data);
+            size += buf.len(piece.part.data);
+            if piece.last {
+                let mut part = piece.part;
+                part.data = buf.join(contents, b"");
+                push(result_parts, part);
+                contents = list<bytes>();
+                size = 0;
+            }
+        }
+        if end == at { break; }
+        at = end;
+    }
+    if size != 0 || is_ok(mp.feed(state, b"", true)) { return err("bad end state"); }
+    ok(result_parts)
+}
+
+fn test_multipart_browser_form() -> result<unit> {
+    let kind = "Multipart/Form-Data; charset=UTF-8; BOUNDARY=\"a+b:z\"";
+    let raw = buf.join([b"preamble\r\n--a+b:z \t\r\nContent-Disposition: Form-Data; name=\"item\"\r\n",
+        b"Content-Type: text/plain; charset=\"UTF-8\"\r\n\r\n",
+        encoding.bytes("α:β"), b"\r\n--a+b:z\r\ncontent-disposition: form-data; name=item; ",
+        encoding.bytes("filename=\"a;\\\"雪.dat\""), b"\r\ncontent-type: application/octet-stream\r\n\r\n",
+        hex"fe000d0a", b"--a+b:z-extra\r\n--a+b:z-- \t\r\nepilogue"], b"");
+    let parts = mp.parse(kind,raw,2,120)?;
+    let body = buf.concat(hex"fe000d0a", b"--a+b:z-extra");
+    if mp.boundary(kind)? != "a+b:z" || mp.values(parts,"item")? != ["α:β"] ||
+        mp.files(parts,"item") != [mp.file("item","a;\"雪.dat","application/octet-stream",body)] {
+        return err("browser encoding, quoted header or false delimiter");
+    }
+    for width in 1..buf.len(raw) + 1 {
+        if mp_chunks(mp.Message(kind, raw), width)? != parts { return err(f"split at width {width}"); }
+    }
+    let empty = mp.encode("boundary",list<mp.Part>())?;
+    if list_len(mp.parse(empty.content_type,empty.body,1,0)?) != 0 { return err("empty form"); }
+    ok(())
+}
+
+fn test_multipart_delivery_and_bounds() -> result<unit> {
+    let kind = "multipart/form-data; boundary=x";
+    let prefix = b"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\"\r\n\r\n";
+    let start = mp.decoder(kind, 1024, 1, 5)?;
+    let first = mp.feed(start, buf.concat(prefix,b"abc\r\n--"), false)?;
+    if list_len(first.pieces) != 1 || first.pieces[0].part.data != b"abc" ||
+        first.pieces[0].last || first.pieces[0].offset != 0 { return err("held complete payload bytes"); }
+    let end = mp.feed(first.next, b"x--", true)?;
+    if list_len(end.pieces) != 1 || end.pieces[0].offset != 3 || !end.pieces[0].last ||
+        end.pieces[0].part.data != b"" { return err("lost empty closing fragment"); }
+    let short = buf.concat(prefix,b"abc\r\n--x--");
+    if is_ok(mp.feed(first.next, b"x-\r\n", true)) ||
+        is_ok(mp.feed(mp.decoder(kind,buf.len(short)-1,1,3)?, short,true)) ||
+        is_ok(mp.feed(mp.decoder(kind,1024,1,2)?, short,true)) ||
+        is_ok(mp.feed(start,buf.concat(prefix,b"abcdef"),false)) ||
+        is_ok(mp.parse(kind,buf.concat(prefix,b"--x--"),1,10)) {
+        return err("byte budget, partial close or line break");
+    }
+    for stop in 0..buf.len(short) {
+        if is_ok(mp.parse(kind,short[..stop],1,100)) { return err("truncated form succeeded"); }
+    }
+    let file = mp.file("file","","",b"abc");
+    if mp.parse(kind,short,1,3)? != [file] || mp.files([file],"file") != [file] ||
+        list_len(mp.values([file],"file")?) != 0 { return err("empty filename collapsed"); }
+    let encoded = mp.encode("x", [file,file])?;
+    if is_ok(mp.parse(kind,encoded.body,1,20)) { return err("part count"); }
+    ok(())
+}
+
+fn test_multipart_rejections() -> result<unit> {
+    let kind = "multipart/form-data; boundary=x";
+    for suffix in ["", "x ", "x\r", "x%", "x\";boundary=\"x", "x\\",
+        "12345678901234567890123456789012345678901234567890123456789012345678901"] {
+        if is_ok(mp.boundary("multipart/form-data; boundary=\"" + suffix + "\"")) {
+            return err("malformed boundary");
+        }
+    }
+    for bad in ["text/plain; boundary=x","multipart/form-data","multipart/form-data; boundary=a:b",
+        "multipart/form-data; boundary=x; Boundary=y","multipart/form-data;\r\nboundary=x"] {
+        if is_ok(mp.decoder(bad,1000,1,20)) { return err("malformed content type"); }
+    }
+    for tail in ["attachment; name=x","form-data; rogue=y","form-data; name=x; Name=y",
+        "form-data; name=x; filename*=abc","form-data; name=\"open","form-data; name=\"a\tb\"",
+        "form-data; name=x\r\nContent-Disposition: form-data; name=x",
+        "form-data; name=x\r\nContent-Transfer-Encoding: base64","form-data; name=x\nX: fake",
+        "form-data; name=x\r\nContent-Type: multipart/mixed; boundary=y",
+        "form-data; name=x\r\nContent-Type: image/png\r\nContent-Type: text/plain"] {
+        let data = encoding.bytes("--x\r\nContent-Disposition: " + tail + "\r\n\r\na\r\n--x--\r\n");
+        if is_ok(mp.parse(kind,data,1,16)) { return err(f"accepted {tail}"); }
+    }
+    if is_ok(mp.encode("x", [mp.field("name","part\r\n--x\r\nstuff")])) ||
+        is_ok(mp.encode("x", [mp.file("x","a\r\nBad: value","image/png",b"")])) ||
+        is_ok(mp.encode("x", [mp.file("x","y","text/plain\nBad: value",b"")])) ||
+        is_ok(mp.values([mp.Part("k",none(),"text/plain; charset=latin1",b"a")],"k")) ||
+        is_ok(mp.values([mp.Part("k",none(),"",hex"ff")],"k")) { return err("unsafe field"); }
+    ok(())
+}
+
+fn test_multipart_generated_roundtrip() -> result<unit> {
+    trials(|n| {
+        let key = f"介;\"\\{n}";
+        let label = sample_text(n);
+        let bytes_read = sample_bytes(draw(n,1), n % 171);
+        let marker = "case/" + int_text(draw(n,2)) + " end";
+        let blob = mp.file(key, "Δ.bin", "application/octet-stream", bytes_read);
+        let form = [mp.field(key,label),blob,mp.field(key,"again"),mp.file(key,"","",b""),mp.field("n",int_text(n))];
+        let wire = mp.encode(marker, form)?;
+        let data = mp.parse(wire.content_type,wire.body,5,1024)?;
+        let pieces = mp_chunks(wire,1 + draw(n,3) % 67)?;
+        if mp.boundary(wire.content_type)? != marker || data != form || pieces != form ||
+            mp.values(data,key)? != [label,"again"] || is_ok(mp.value(data,key)) ||
+            mp.files(data,key) != [blob,form[3]] || mp.value(data,"n")? != some(int_text(n)) ||
+            mp.value(data,"absent")? != none() { return err("form data changed"); }
+        let model = forms.create([forms.required(forms.input("n","Code","",24))])?;
+        let bound = mp.bind(model,[blob,form[4]])?;
+        if !forms.valid(bound) || forms.value(bound,"n")? != int_text(n) ||
+            is_ok(mp.bind(model,[form[4],form[4]])) || is_ok(mp.bind(model,[mp.file("n","x","",bytes_read)])) {
+            return err("scalar binding or duplicate control");
+        }
+        let short = draw(n,4) % (buf.len(wire.body) - 2);
+        if is_ok(mp.parse(wire.content_type,wire.body[..short],5,1024)) {
+            return err("incomplete multipart body");
+        }
+        ok(())
+    })
+}

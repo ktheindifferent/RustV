@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sse;
+use std bytes as buf;
+use std text;
+use std encoding;
+
+fn sse_chunks(bytes data, int width, text previous) -> result<(sse.Decoder, list<sse.Event>)> {
+    let mut state = sse.decoder(4096, previous)?;
+    let mut rows = list<sse.Event>();
+    let mut at = 0;
+    while at < buf.len(data) {
+        let end = if at + width < buf.len(data) { at + width } else { buf.len(data) };
+        let batch = sse.feed(state, data[at..end])?;
+        for item in batch.events { push(rows, item); }
+        state = batch.next;
+        at = end;
+    }
+    ok((state, rows))
+}
+
+fn test_sse_line_boundaries() -> result<unit> {
+    let stream = encoding.bytes("\u{feff}retry: 0013\r: ping\r\nevent: arrival\nid: é\r\n" +
+        "data:  ferry 😀\rdata:no-space\n\r\nevent: ignored\r\n\r\n" +
+        "id: forbidden\0id\nDATA: skip\ndata\n\nid\n\ndata: last: part\n\ndata: unfinished\n");
+    let expected = [sse.Event("arrival", " ferry 😀\nno-space", "é"),
+        sse.Event("message", "", "é"), sse.Event("message", "last: part", "")];
+    for width in 1..buf.len(stream) + 1 {
+        let (got_state, got_events) = sse_chunks(stream, width, "resume")?;
+        if got_events != expected || sse.last_id(got_state) != "" || sse.retry_ms(got_state) != some(13) {
+            return err(f"incorrect SSE delivery for {width}-byte reads");
+        }
+    }
+    let (_, lossy_events) = sse_chunks(hex"646174613ae2820a0a", 1, "previous")?;
+    if lossy_events != [sse.Event("message", "\u{fffd}", "previous")] {
+        return err("incomplete UTF-8 or ID inheritance");
+    }
+    ok(())
+}
+
+fn test_sse_restart_and_limits() -> result<unit> {
+    let before = sse.decoder(80, "seen")?;
+    let replied = sse.feed(before, b"retry: 45\nretry: -1\nretry: 9999999999999999999999\n\nid: saved\n\n")?;
+    if sse.last_id(replied.next) != "saved" || sse.retry_ms(replied.next) != some(45) ||
+        list_len(replied.events) != 0 || sse.last_id(before) != "seen" { return err("control frame"); }
+    let partial = sse.feed(replied.next, b"id: lost\ndata: never\nretry: 7")?;
+    let fresh = sse.restart(partial.next);
+    let empty = sse.feed(fresh, b"data:\n\n")?;
+    if sse.retry_ms(fresh) != some(45) || sse.last_id(fresh) != "saved" ||
+        empty.events != [sse.Event("message", "", "saved")] { return err("partial event committed"); }
+    let tiny = sse.decoder(7, "")?;
+    let pending = sse.feed(tiny, b"data:ab")?;
+    if is_ok(sse.feed(pending.next, b"x")) || is_ok(sse.feed(pending.next, b"\n:")) ||
+        sse.feed(pending.next, b"\n\n")?.events != [sse.Event("message", "ab", "")] ||
+        is_ok(sse.decoder(0, "")) || is_ok(sse.decoder(1048577, "")) || is_ok(sse.decoder(8, "bad\n")) ||
+        is_ok(sse.retry(2147483648)) || is_ok(sse.comment("a\rdata: b")) ||
+        is_ok(sse.block("data\nbad", "x", none())) || is_ok(sse.block("", "x", some("a\0b"))) {
+        return err("SSE bounds or field injection");
+    }
+    let mut many = list<bytes>();
+    for _ in 0..4097 { push(many, b":\n"); }
+    if is_ok(sse.feed(sse.decoder(8192, "")?, buf.join(many,b""))) { return err("line cap"); }
+    ok(())
+}
+
+fn test_sse_generated_roundtrip() -> result<unit> {
+    trials(|n| {
+        let delay = draw(n, 1) & 0x7fffffff;
+        let id = "step/" + int_text(n);
+        let kind = if n % 2 == 0 { "update" } else { "message" };
+        let body = sample_text(n);
+        let expected = text_replace(text_replace(body, "\r\n", "\n"), "\r", "\n");
+        let wire = buf.join([sse.comment("alive")?, sse.retry(delay)?,
+            sse.block(kind, body, some(id))?, sse.block("", "\n", none())?,
+            sse.encode([sse.Event("fin", "done", "")])?], b"");
+        let (stream_state, stream_events) = sse_chunks(wire, 1 + draw(n, 2) % 37, "")?;
+        let check = sse.feed(sse.decoder(4096, "")?, wire)?;
+        if stream_events != [sse.Event(kind, expected, id), sse.Event("message", "\n", id),
+            sse.Event("fin", "done", "")] || (stream_state, stream_events) != (check.next, check.events) || sse.last_id(stream_state) != "" ||
+            sse.retry_ms(sse.restart(stream_state)) != some(delay) {
+            return err("split SSE delivery changed");
+        }
+        ok(())
+    })
+}

@@ -2,6 +2,7 @@
 // Construct text, links and standard form controls without passing raw
 // markup between functions. Program-provided URLs are site-local paths.
 use std text;
+use std math;
 use std forms;
 use std webapp;
 
@@ -267,4 +268,92 @@ fn form(forms.Form data, text id, text action, text submit_label) -> result<Mark
     }
     text_append(out, "<button type=\"submit\">" + escape(submit_label) + "</button></form>");
     ok(Markup(out))
+}
+
+fn _accept(text spec) -> bool {
+    if spec == "image/*" || spec == "video/*" || spec == "audio/*" { return true; }
+    if text.starts_with(spec, ".") {
+        if text.byte_len(spec) < 2 || text.ends_with(spec, ".") || text_contains(spec, "..") {
+            return false;
+        }
+        for c in text.codepoints(spec) {
+            if c != 46 && c != 45 && c != 95 && !(c >= 48 && c <= 57 || c >= 97 && c <= 122) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if text_contains(spec, ";") || text_contains(spec, ",") { return false; }
+    webapp.content_type(spec) == ok(spec)
+}
+
+fn file_input(text id, text name, text label, list<text> accept, bool multiple, bool required) -> result<Markup> {
+    if !_name(id) || !_name(name) || text.trim(label) == "" || list_len(accept) > 64 {
+        return err("invalid file control");
+    }
+    let mut types = list<text>();
+    for item in accept {
+        let spec = text.ascii_lower(item);
+        if text.byte_len(spec) > 128 || !_accept(spec) || list_contains(types, spec) {
+            return err("invalid or duplicate file type");
+        }
+        push(types, spec);
+    }
+    let mut src = "<div class=\"field\"><label" + _attr("for", id) + ">" + escape(label) +
+        "</label><input type=\"file\"" + _attr("id", id) + _attr("name", name);
+    if list_len(types) > 0 { text_append(src, _attr("accept", text_join(types, ","))); }
+    if multiple { text_append(src, " multiple"); }
+    if required { text_append(src, " required"); }
+    ok(Markup(src + "></div>"))
+}
+
+fn upload_form(text id, text action, list<Markup> controls, text submit_label) -> result<Markup> {
+    if !_name(id) || text.trim(submit_label) == "" { return err("missing form id or button label"); }
+    let mut src = "<form method=\"post\" enctype=\"multipart/form-data\"" + _attr("id", id) +
+        " action=\"" + _local(action)? + "\">";
+    for item in controls {
+        if text_contains(item.source, "<form ") { return err("nested forms are not allowed"); }
+        text_append(src, item.source);
+    }
+    ok(Markup(src + "<button type=\"submit\">" + escape(submit_label) + "</button></form>"))
+}
+
+// Keep all interpolated coordinates numeric. Scale before subtracting
+// when the two finite endpoints span more than the largest finite f64.
+fn sparkline(text label, list<f64> samples, int width, int height) -> result<Markup> {
+    let n = list_len(samples);
+    if n < 2 || n > 4096 || width < 12 || height < 12 || width > 16384 || height > 16384 ||
+        text.trim(label) == "" { return err("invalid sparkline dimensions, sample count or label"); }
+    let mut low = samples[0];
+    let mut high = low;
+    for value in samples {
+        if !math.finite64(value) { return err("nonfinite sparkline sample"); }
+        if value < low { low = value; }
+        if value > high { high = value; }
+    }
+    let scale = if math.finite64(high - low) { 1f64 } else { 0.5f64 };
+    let range = high*scale - low*scale;
+    let mut line = "";
+    let mut last_x = 0;
+    let mut last_y = 0;
+    for i, value in samples {
+        let unit = if range == 0f64 { 0.5f64 } else { (high*scale - value*scale) / range };
+        let x = 4 + (i*(width - 8) + (n - 1)/2)/(n - 1);
+        let y = 4 + option_ok_or(math.floor_int(unit*math.real(height - 8) + 0.5f64), "invalid point")?;
+        if i > 0 { text_append(line, " "); }
+        text_append(line, f"{x},{y}");
+        last_x = x;
+        last_y = y;
+    }
+    let box = f"0 0 {width} {height}";
+    let area = "4," + int_text(height) + " " + line + " " + int_text(last_x) + "," + int_text(height);
+    let start = "<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\"" + _attr("aria-label",label) +
+        _attr("width",int_text(width)) + _attr("height",int_text(height)) + _attr("viewBox",box) +
+        "><title>" + escape(label) + "</title>";
+    let fill = "<polygon fill=\"currentColor\" fill-opacity=\"0.12\"" + _attr("points",area) + "/>";
+    let stroke = "<polyline fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\"" +
+        " stroke-linecap=\"round\" stroke-linejoin=\"round\"" + _attr("points",line) + "/>";
+    let mark = "<circle fill=\"currentColor\" r=\"4\"" + _attr("cx",int_text(last_x)) +
+        _attr("cy",int_text(last_y)) + "/>";
+    ok(Markup(start + fill + stroke + mark + "</svg>"))
 }

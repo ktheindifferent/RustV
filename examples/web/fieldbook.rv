@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run with the full SDK. All observations stay in this request.
+use std csv;
+use std encoding;
+use std forms;
+use std html as h;
+use std http;
+use std io;
+use std math;
+use std multipart;
+use std sse;
+use std stats;
+use std text;
+use std webapp as w;
+
+csv struct Reading(text label, f64 value);
+
+fn sample(int index) -> list<Reading> {
+    let mut rows = list<Reading>();
+    for hour in 0..24 {
+        let t = math.real(hour);
+        let light = math.sin64((t - 7f64) * 0.2618f64);
+        let ripple = math.sin64(t*2.3f64);
+        let mut value = 18f64 + 4.2f64*light + 0.9f64*ripple;
+        if index == 1 { value = 65f64 - 11f64*light + 3.4f64*math.cos64(t*1.4f64); }
+        if index == 2 { value = 45f64 - 0.8f64*t + ripple + if hour >= 14 { 19f64 } else { 0f64 }; }
+        push(rows, Reading(f"{hour:02}:00",value));
+    }
+    rows
+}
+
+fn metric(text name, f64 value) -> result<h.Markup> {
+    h.element("div",list<(text,text)>(),[h.block("dt",name)?,h.block("dd",f"{value:.2}")?])
+}
+
+fn card(text name, list<Reading> rows) -> result<h.Markup> {
+    let n = list_len(rows);
+    if n < 2 || n > 4096 { return err("Expected 2 to 4,096 readings per file."); }
+    let mut values = list<f64>();
+    for row in rows {
+        if !math.finite64(row.value) || math.abs64(row.value) > 1000000000f64 {
+            return err("Use finite numbers between −1 billion and 1 billion.");
+        }
+        if text.trim(row.label) == "" || text.byte_len(row.label) > 48 {
+            return err("Each reading needs a short label of up to 48 UTF-8 bytes.");
+        }
+        push(values,row.value);
+    }
+    let qs = stats.quantiles(values,[0f64,0.5f64,1f64])?;
+    let begin = rows[0].label;
+    let finish = rows[n - 1].label;
+    let latest = values[n - 1];
+    let title = h.element("div",[("class","title")],[h.block("h2",name)?,h.block("small",f"{n} pts")?])?;
+    let graph = h.sparkline(f"{name}, {begin} to {finish}. Last reading {latest:.2}.",values,360,106)?;
+    let ends = h.element("div",[("class","axis")],[h.block("span",begin)?,h.block("span",finish)?])?;
+    let summary = h.element("dl",list<(text,text)>(),[metric("Low",qs[0])?,metric("Mean",stats.mean(values)?)?,
+        metric("Median",qs[1])?,metric("High",qs[2])?])?;
+    h.element("article",list<(text,text)>(),[title,h.block("strong",f"{latest:.2}")?,graph,ends,summary])
+}
+
+fn form() -> result<forms.Form> {
+    forms.create([forms.required(forms.input("title","Collection name","Field notes",48))])
+}
+
+fn read_files(list<multipart.Part> parts) -> result<(text,list<h.Markup>)> {
+    let model = multipart.bind(form()?,parts)?;
+    if !forms.valid(model) { return err("Give the collection a name of up to 48 characters."); }
+    let files = multipart.files(parts,"files");
+    if list_len(files) < 1 || list_len(files) > 4 || list_len(parts) != list_len(files) + 1 {
+        return err("Choose one to four CSV files and name the collection.");
+    }
+    let mut cards = list<h.Markup>();
+    for file in files {
+        let name = option_unwrap_or(file.filename,"");
+        if text.trim(name) == "" || text.byte_len(name) > 160 { return err("Choose a file with a short name."); }
+        let ok(source) = encoding.text(file.data) else { return err("Export the file as UTF-8 text."); };
+        let ok(rows) = csv.decode::<Reading>(source) else {
+            return err("Check the label,value header and the number in each row.");
+        };
+        push(cards,card(name,rows)?);
+    }
+    ok((forms.value(model,"title")?,cards))
+}
+
+fn page(int status, text title, list<h.Markup> cards, text note) -> result<http.Reply> {
+    let brand = h.element("header",list<(text,text)>(),[
+        h.link("/","Fieldbook")?,h.block("small","Local workspace")?])?;
+    let mut parts = [h.block("p",if status == 200 { "Observation log" } else { "Upload error" })?,
+        h.block("h1",title)?];
+    if note != "" { push(parts,h.element("p",[("role","alert")],[h.plain(note)])?); }
+    if list_len(cards) > 0 { push(parts,h.element("section",[("class","charts")],cards)?); }
+    let upload = h.upload_form("upload","/view",[
+        h.field(form()?,"title","book")?,
+        h.file_input("pick","files","CSV files",[".csv","text/csv"],true,true)?
+    ],"Plot readings")?;
+    let panel = h.element("section",[("class","panel")],[
+        h.block("h2","Compare your own data")?,upload,
+        h.element("p",list<(text,text)>(),[h.plain("Choose 1–4 CSV files, up to 128 KiB each. Use "),
+            h.block("code","label,value")?,h.plain(" and 2–4,096 rows per file. "),h.link("/sample.csv","Sample CSV")?])?
+    ])?;
+    push(parts,panel);
+    let main = h.element("main",list<(text,text)>(),parts)?;
+    let foot = h.element("footer",list<(text,text)>(),[h.plain("RustV  /  No files saved"),h.link("/","Reset workspace")?])?;
+    let document = h.page("en",title + " | Fieldbook",[brand,main,foot],some("/base.css"))?;
+    http.with_header(http.html_reply(status,document)?,"Cache-Control","no-store")
+}
+
+fn events(http.Request request) -> result<http.Reply> {
+    let prior = option_unwrap_or(http.request_header(request,"Last-Event-ID"),"0");
+    let ok(cursor) = parse_int(prior) else { return http.plain(400,"Invalid event ID"); };
+    if prior != int_text(cursor) { return http.plain(400,"Invalid event ID"); }
+    let rows = sample(0);
+    if cursor >= list_len(rows) { return http.plain(204,""); }
+    let mut updates = list<sse.Event>();
+    for i, row in rows {
+        if i >= cursor { push(updates,sse.Event("reading",f"{row.label},{row.value:.2}",int_text(i + 1))); }
+    }
+    http.event_reply(updates)
+}
+
+fn service(http.Request request) -> result<http.Reply> {
+    let routes = w.router([
+        w.Route("home","GET","/"), w.Route("view","POST","/view"),
+        w.Route("style","GET","/base.css"), w.Route("csv","GET","/sample.csv"),
+        w.Route("events","GET","/events"), w.Route("icon","GET","/favicon.ico")
+    ])?;
+    let ok(route) = http.dispatch(request,routes) else { return http.plain(400,"Invalid path"); };
+    if route.status != w.Status::Found { return http.route_reply(route); }
+    if route.name == "icon" { return http.plain(204,""); }
+    if route.name == "events" { return events(request); }
+    if route.name == "style" { return http.asset(request,"text/css; charset=utf-8",css(),"\"fieldbook-1\""); }
+    if route.name == "csv" {
+        let data = encoding.bytes(csv.encode(sample(0))?);
+        return http.asset(request,"text/csv; charset=utf-8",data,"\"" + encoding.sha256(data) + "\"");
+    }
+    if route.name == "view" {
+        let ok(parts) = http.upload(request,5,131072) else {
+            return page(400,"Check the upload",list<h.Markup>(),"Expected a multipart form with up to four small files.");
+        };
+        match read_files(parts) {
+            ok(data) { return page(200,data.0,data.1,""); }
+            err(message) { return page(422,"Check the readings",list<h.Markup>(),message); }
+        }
+    }
+    page(200,"A day in the greenhouse",[
+        card("Air temperature · °C",sample(0))?,card("Humidity · %",sample(1))?,card("Soil moisture · %",sample(2))?
+    ],"")
+}
+
+fn main() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",557056)?;
+    io.write_line("http://" + server.address + "/")?;
+    http.serve(server,0,service)
+}
+
+fn css() -> bytes {
+    encoding.bytes(text_join([
+        "*{box-sizing:border-box}",
+        "body{margin:auto;max-width:1240px;padding:0 clamp(18px,5vw,64px);background:#f5f4ec;color:#162f29;font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}",
+        "header,footer,.title,.axis{display:flex;align-items:center;justify-content:space-between;gap:10px}",
+        "header,footer{padding:22px 0}",
+        "header{border-bottom:1px solid #c9d0bf}",
+        "a{color:#12584d;text-underline-offset:4px}",
+        "header a{font-size:22px;letter-spacing:-1px;color:inherit;text-decoration:none;font-weight:780;display:flex;align-items:center;gap:10px}",
+        "header a:before{content:'';width:31px;height:31px;border-radius:50% 50% 50% 4px;background:repeating-linear-gradient(135deg,#1e594e 0 6px,#f5f4ec 6px 8px)}",
+        "header small,.title small{white-space:nowrap;border-radius:20px;padding:4px 11px;font-size:12px;font-weight:600}",
+        "header small{color:#225245;background:#dfe8d6}",
+        "header small:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#477e55;margin:0 7px 1px 0}",
+        "main>p:first-child{margin:36px 0 4px;text-transform:uppercase;letter-spacing:.15em;color:#517064;font-weight:700;font-size:12px}",
+        "h1{font:500 clamp(36px,5vw,64px)/1.11 Georgia,serif;letter-spacing:-.045em;margin:0 0 28px}",
+        ".charts{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}",
+        ".charts:has(article:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}",
+        "article,.panel{border:1px solid #d9dcce;border-radius:18px;padding:clamp(16px,1.7vw,24px);background:#fffffa}",
+        "article{--ink:#b24923;--tint:#ffe8cd;min-width:0;box-shadow:0 3px #ecece2;font-variant-numeric:tabular-nums}",
+        "article:nth-child(2){--ink:#265ba0;--tint:#e4edff}article:nth-child(3){--ink:#007465;--tint:#d7f3e9}article:nth-child(4){--ink:#834896;--tint:#f3e3ff}",
+        ".title small{color:var(--ink);background:var(--tint)}",
+        "h2{font-weight:650;font-size:17px;letter-spacing:-.02em;margin:0}",
+        "article strong{font-size:40px;font-weight:520;letter-spacing:-.045em}",
+        "svg{display:block;width:100%;height:auto;max-height:195px;color:var(--ink);background:linear-gradient(#dae2da 1px,transparent 1px) 0 1px/100% 33%}",
+        ".axis,dt{font:12px/1.4 ui-monospace,monospace;color:#546960}",
+        ".axis{margin:8px 0 16px}.axis span:last-child{text-align:right}",
+        "dl{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin:0;padding-top:16px;border-top:1px solid #d9dcce}",
+        "dd{font-size:15px;font-weight:625;line-height:1.65;margin:0}",
+        ".panel{margin-top:24px;background:#e5eadf;border-color:transparent;padding:22px 26px}",
+        ".panel p,footer{font-size:14px;color:#43594f}.panel p{margin:14px 0 0}",
+        "form{display:grid;grid-template-columns:1fr 1.25fr auto;gap:18px;align-items:end;margin-top:14px}",
+        ".field{min-width:0}label{display:block;font-size:14px;font-weight:580;margin-bottom:5px}",
+        "input,button{font:inherit;color:inherit;border-radius:9px;background:#fffffa;height:46px}",
+        "input{width:100%;min-width:0;border:1px solid #bdc9b6;padding:8px 12px}",
+        "input[type=file]{font-size:14px;padding:6px}",
+        "::file-selector-button,button{cursor:pointer;border:none;font-weight:600;padding:0 22px}",
+        "::file-selector-button{background:#e5eadf;border-radius:6px;height:32px;padding:0 14px;color:inherit;margin-right:12px}",
+        "button{background:#194a40;color:#fff}button:hover{background:#31695a}",
+        ":focus-visible{outline:3px solid #b24923;outline-offset:3px}",
+        "[role=alert]{background:#ffe3d6;color:#7d3019;border-radius:12px;padding:18px}",
+        "@media(max-width:800px){form,.charts:has(article:nth-child(4)){grid-template-columns:1fr}.panel{padding:18px}main>p:first-child{margin-top:24px}}",
+        "@media(max-width:405px){header a{font-size:18px}header small{font-size:11px;padding:4px 7px}header a:before{width:22px;height:22px}footer{font-size:12px}}"
+    ],"\n"))
+}

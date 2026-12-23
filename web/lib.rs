@@ -72,6 +72,10 @@ pub mod math;
 pub mod matrix;
 #[path = "../stdlib/modules/fat.rs"]
 pub mod fat;
+#[path = "../stdlib/modules/sse.rs"]
+pub mod sse;
+#[path = "../stdlib/modules/multipart.rs"]
+pub mod multipart;
 #[path = "../stdlib/modules/physics.rs"]
 pub mod physics;
 #[path = "../stdlib/modules/safetensors.rs"]

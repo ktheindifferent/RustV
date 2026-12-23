@@ -417,3 +417,97 @@ Serialize a `json.Value` to an `application/json` response. Use `json.value` to 
 ### `http.asset`
 
 Serve a byte string for GET or HEAD. Supply a media type and a quoted, strong ASCII entity tag such as `"\"logo-v2\""`. Change the tag when the representation changes. A failed `If-Match` produces 412. A matching `If-None-Match` gives 304. A GET with a [single byte range](webapp.md#choose-a-representation) can return 206 with a slice or 416 with the full length. Only an exact strong tag satisfies `If-Range`. Date validators are unsupported. HEAD returns the full representation's headers without a body. The server buffers the representation and reads one value per request header.
+
+## Submit a file
+
+Use the full SDK for the multipart and event helpers in this section. This example sends a file to a one-request server on an ephemeral loopback port.
+
+```rustv
+use std http;
+use std multipart as mp;
+use std bytes;
+use std task;
+
+fn view(http.Request request) -> result<http.Reply> {
+    let ok(parts) = http.upload(request,2,1024) else { return http.plain(400,"Bad form"); };
+    let files = mp.files(parts,"data");
+    if list_len(files) != 1 { return http.plain(422,"Select one file"); }
+    let size = bytes.len(files[0].data);
+    http.plain(200,f"{size} bytes")
+}
+
+fn serve(http.Listener listener) -> result<unit> {
+    http.serve(listener,1,view)
+}
+
+fn main() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",4096)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,serve);
+    let client = http.client(1,5000)?;
+    let post = http.request("POST","http://" + server.address + "/")?;
+    let file = mp.file("data","pixel.bin","application/octet-stream",hex"ff0000");
+    let call = http.multipart_body(post,"pixel-123",[file])?;
+    print(http.send(client,call,1024)?.body);
+    if let some(done) = task.next(jobs)? { done?; }
+    ok(())
+}
+```
+
+### `http.multipart_body`
+
+Set a call's bytes and Content-Type using [multipart.encode](multipart.md#round-trip-a-form). Supply the boundary and list of parts. Pick another boundary if encoding reports a collision.
+
+### `http.upload`
+
+Parse a buffered form with limits on the number of parts and the bytes in each part. The request must have a multipart form Content-Type with a boundary and no content coding other than identity. Set a total size limit at `http.listen` as well. Use [multipart.bind](multipart.md#bind-text-controls) to populate a form model and validate the files independently.
+
+## Read an event stream
+
+Read a server-sent event stream in small chunks. A read may consume data without completing an event. Keep reading until `none()` and carry the decoder forward on each successful read.
+
+```rustv
+use std http;
+use std sse;
+use std task;
+
+fn updates(http.Request request) -> result<http.Reply> {
+    let previous = http.request_header(request,"Last-Event-ID");
+    if previous == some("2") { return http.plain(204,""); }
+    let end = sse.Event("progress","done","2");
+    if previous == some("1") { return http.event_reply([end]); }
+    http.event_reply([sse.Event("progress","ready","1"),end])
+}
+
+fn serve(http.Listener listener) -> result<unit> {
+    http.serve(listener,1,updates)
+}
+
+fn main() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",1024)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,serve);
+    let client = http.client(1,5000)?;
+    let get = http.request("GET","http://" + server.address + "/")?;
+    let mut state = sse.decoder(512,"")?;
+    let stream = http.event_stream(client,get,state,4096)?;
+    while let some(batch) = http.read_events(stream,state,11)? {
+        state = batch.next;
+        for event in batch.events { print(f"{event.id} {event.data}"); }
+    }
+    if let some(done) = task.next(jobs)? { done?; }
+    ok(())
+}
+```
+
+### `http.event_reply`
+
+Return a finite batch with `text/event-stream` and `Cache-Control: no-cache`. The server buffers the complete reply. A browser's EventSource can reconnect after receiving it. Check Last-Event-ID to send only new events. Return 204 to end reconnection.
+
+### `http.event_stream`
+
+Open a response with `Accept: text/event-stream` and `Cache-Control: no-cache`. Start with a fresh call. A nonempty decoder ID sets Last-Event-ID. Expect status 200 with one event-stream Content-Type, optionally marked UTF-8, or status 204. Other responses are closed and rejected. The client's deadline covers the entire response. The byte limit covers the whole body.
+
+### `http.read_events`
+
+Read at most 1 byte to 4 MiB at a time and decode a [batch](sse.md#send-a-sequence). End of stream or status 204 returns `none()`. Decoder errors close the stream. Close it explicitly with `http.close` if stopping early. To retry after an interruption, pass `sse.restart(state)` to the next connection and apply a delay in the caller.

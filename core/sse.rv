@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Server-sent events. Keep bytes until the end of each line so a fragment
+// can split any UTF-8 scalar, the optional BOM or the CRLF itself.
+use std text;
+use std bytes as buf;
+use std encoding;
+
+const MAX_EVENT = 1048576;
+const MAX_READ = 4194304;
+const MAX_LINES = 4096;
+const MAX_BATCH = 16384;
+
+eq struct Event(text kind, text data, text id);
+eq struct Decoder(private int limit, private bool start, private bool cr,
+    private list<bytes> partial, private int size, private int rows,
+    private list<text> lines, private text kind, private text pending_id,
+    private text committed, private option<int> delay);
+eq struct Batch(Decoder next, list<Event> events);
+
+fn _single(text value) -> bool {
+    !text_contains(value, "\r") && !text_contains(value, "\n")
+}
+
+fn _id(text value) -> bool {
+    _single(value) && !text_contains(value, "\0") && text.byte_len(value) <= 8192
+}
+
+fn decoder(int max_event_bytes, text last_id) -> result<Decoder> {
+    if max_event_bytes < 1 || max_event_bytes > MAX_EVENT || !_id(last_id) ||
+        text.byte_len(last_id) > max_event_bytes { return err("invalid SSE limit or event ID"); }
+    ok(Decoder(max_event_bytes, true, false, list<bytes>(), 0, 0, list<text>(),
+        "", last_id, last_id, none()))
+}
+
+fn last_id(Decoder state) -> text { state.committed }
+
+fn retry_ms(Decoder state) -> option<int> { state.delay }
+
+// At EOF, drop the unfinished event, including any uncommitted ID.
+// A retry field applies as soon as its complete line has arrived.
+fn restart(Decoder state) -> Decoder {
+    Decoder(state.limit, true, false, list<bytes>(), 0, 0, list<text>(),
+        "", state.committed, state.committed, state.delay)
+}
+
+fn _retry(text value) -> option<int> {
+    if value == "" { return none(); }
+    let mut n = 0;
+    let data = encoding.bytes(value);
+    for i in 0..buf.len(data) {
+        let digit = data[i];
+        if digit < 48 || digit > 57 { return none(); }
+        n = n * 10 + digit - 48;
+        if n > 2147483647 { return none(); }
+    }
+    some(n)
+}
+
+// Keep partial lines in decreasing size classes. Even a caller feeding
+// one byte at a time copies a given fragment only logarithmically often.
+fn _append(mut Decoder state, bytes fragment) -> result<Decoder> {
+    let n = buf.len(fragment);
+    if n == 0 { return ok(state); }
+    if n > state.limit - state.size { return err("SSE event exceeds byte limit"); }
+    state.size += n;
+    let mut chunk = fragment;
+    while list_len(state.partial) > 0 {
+        let last = state.partial[list_len(state.partial) - 1];
+        if buf.len(last) / 2 > buf.len(chunk) { break; }
+        let _ = list_pop(state.partial);
+        chunk = buf.concat(last, chunk);
+    }
+    push(state.partial, chunk);
+    ok(state)
+}
+
+fn _field(bytes line) -> (text, text) {
+    let value = buf.utf8_lossy(line);
+    if let ok(pair) = text.split_once(value, ":") {
+        return (pair[0], option_unwrap_or(text.strip_prefix(pair[1], " "), pair[1]));
+    }
+    (value, "")
+}
+
+fn feed(mut Decoder state, bytes chunk) -> result<Batch> {
+    let size = buf.len(chunk);
+    if size > MAX_READ { return err("SSE read exceeds four MiB"); }
+    let mut events = list<Event>();
+    let mut first = 0;
+    let mut delivered = 0;
+    for i in 0..size {
+        let c = chunk[i];
+        if state.cr {
+            state.cr = false;
+            if c == 10 { first = i + 1; continue; }
+        }
+        if c != 10 && c != 13 { continue; }
+        state.cr = c == 13;
+        if i - first > state.limit - state.size { return err("SSE event exceeds byte limit"); }
+        state.size += i - first;
+        let mut line = chunk[first..i];
+        first = i + 1;
+        if list_len(state.partial) > 0 {
+            push(state.partial, line);
+            line = buf.join(state.partial, b"");
+            state.partial = list<bytes>();
+        }
+        if state.start {
+            line = option_unwrap_or(buf.strip_prefix(line, hex"efbbbf"), line);
+            state.start = false;
+        }
+        if buf.len(line) == 0 {
+            state.committed = state.pending_id;
+            if list_len(state.lines) > 0 {
+                let kind = if state.kind == "" { "message" } else { state.kind };
+                let data = text_join(state.lines, "\n");
+                // An ID can be inherited by many small messages. Account
+                // for each copy even if it appeared only once on the wire.
+                delivered += text.byte_len(kind) + text.byte_len(data) + text.byte_len(state.committed);
+                if list_len(events) >= MAX_BATCH || delivered > MAX_READ * 4 {
+                    return err("too much SSE output in one read");
+                }
+                push(events, Event(kind, data, state.committed));
+            }
+            state.kind = "";
+            state.lines = list<text>();
+            state.size = 0;
+            state.rows = 0;
+        } else {
+            state.rows += 1;
+            if state.rows > MAX_LINES { return err("too many SSE lines"); }
+            if line[0] == 58 { continue; }
+            let (field, data) = _field(line);
+            if field == "data" { push(state.lines, data); }
+            else if field == "id" && !text_contains(data, "\0") {
+                if !_id(data) { return err("SSE ID too long"); }
+                state.pending_id = data;
+            }
+            else if field == "event" { state.kind = data; }
+            else if field == "retry" {
+                if let some(ms) = _retry(data) { state.delay = some(ms); }
+            }
+        }
+    }
+    if first < size { state = _append(state, chunk[first..size])?; }
+    ok(Batch(state, events))
+}
+
+fn _lines(text value) -> result<list<text>> {
+    let clean = text_replace(text_replace(value, "\r\n", "\n"), "\r", "\n");
+    let raw = encoding.bytes(clean);
+    let mut count = 1;
+    for i in 0..buf.len(raw) {
+        if raw[i] == 10 {
+            count += 1;
+            if count > MAX_LINES { return err("too many SSE lines"); }
+        }
+    }
+    ok(text_split(clean, "\n"))
+}
+
+fn block(text kind, text data, option<text> id) -> result<bytes> {
+    if !_single(kind) || text.byte_len(kind) > MAX_EVENT || text.byte_len(data) > MAX_EVENT {
+        return err("invalid event type or body length");
+    }
+    let mut lines = list<text>();
+    if let some(value) = id {
+        if !_id(value) { return err("invalid event ID"); }
+        push(lines, "id: " + value);
+    }
+    if kind != "" && kind != "message" { push(lines, "event: " + kind); }
+    for row in _lines(data)? {
+        if list_len(lines) == MAX_LINES { return err("too many SSE lines"); }
+        push(lines, "data: " + row);
+    }
+    let payload = text_join(lines, "\n") + "\n\n";
+    if text.byte_len(payload) > MAX_EVENT { return err("encoded event exceeds one MiB"); }
+    ok(encoding.bytes(payload))
+}
+
+fn encode(list<Event> events) -> result<bytes> {
+    if list_len(events) > MAX_BATCH { return err("too many events"); }
+    let mut buffers = list<bytes>();
+    let mut size = 0;
+    for event in events {
+        let data = block(event.kind, event.data, some(event.id))?;
+        size += buf.len(data);
+        if size > MAX_READ { return err("encoded stream exceeds four MiB"); }
+        push(buffers, data);
+    }
+    ok(buf.join(buffers, b""))
+}
+
+fn comment(text value) -> result<bytes> {
+    if !_single(value) || text.byte_len(value) > MAX_EVENT - 4 { return err("invalid SSE comment"); }
+    ok(encoding.bytes(": " + value + "\n\n"))
+}
+
+fn retry(int milliseconds) -> result<bytes> {
+    if milliseconds > 2147483647 { return err("retry time too large"); }
+    ok(encoding.bytes(f"retry: {milliseconds}\n\n"))
+}

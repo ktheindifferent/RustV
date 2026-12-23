@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Browser form uploads. Delimiters are byte sequences, never UTF-8
+// searches over a file. A filename is untrusted display metadata.
+use std bytes as buf;
+use std text;
+use std encoding;
+use std forms;
+
+const MAX_BYTES = 67108864;
+const MAX_PARTS = 256;
+const MAX_HEAD = 16384;
+const MAX_PAD = 1024;
+
+eq struct Part(text name, option<text> filename, text content_type, bytes data);
+eq struct Message(text content_type, bytes body);
+eq struct Piece(int index, int offset, bool last, Part part);
+copy enum _Phase { Preamble, Headers, Data, Epilogue, Done }
+eq struct Decoder(private bytes marker, private int remaining, private int parts,
+    private int part_limit, private _Phase phase, private bytes pending,
+    private Part current, private int count, private int size);
+eq struct Batch(Decoder next, list<Piece> pieces);
+
+fn _alnum(int c) -> bool {
+    c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122
+}
+
+fn _token(int c) -> bool {
+    _alnum(c) || c == 33 || c >= 35 && c <= 39 || c == 42 || c == 43 ||
+        c == 45 || c == 46 || c >= 94 && c <= 96 || c == 124 || c == 126
+}
+
+fn _space(bytes data, int at) -> int {
+    let mut i = at;
+    while i < buf.len(data) && (data[i] == 32 || data[i] == 9) { i += 1; }
+    i
+}
+
+fn _word(bytes data, int at) -> int {
+    let mut i = at;
+    while i < buf.len(data) && _token(data[i]) { i += 1; }
+    i
+}
+
+fn _clean(bytes data, bool tab) -> bool {
+    for i in 0..buf.len(data) {
+        let c = data[i];
+        if c == 127 || c < 32 && (!tab || c != 9) { return false; }
+    }
+    true
+}
+
+fn _parameter(bytes data, int at) -> result<(text, int)> {
+    let n = buf.len(data);
+    if at == n { return err("missing MIME parameter value"); }
+    if data[at] != 34 {
+        let end = _word(data, at);
+        if at == end { return err("expected a MIME token or quoted string"); }
+        return ok((encoding.text(data[at..end])?, end));
+    }
+    let mut i = at + 1;
+    let mut value = list<int>();
+    while i < n {
+        let c = data[i];
+        if c == 34 {
+            let raw = option_ok_or(buf.from_octets(value), "invalid quoted value")?;
+            return ok((encoding.text(raw)?, i + 1));
+        }
+        if c == 92 {
+            i += 1;
+            if i == n { break; }
+        }
+        push(value, data[i]);
+        i += 1;
+    }
+    err("unterminated MIME parameter")
+}
+
+fn _parameters(text value, bool media) -> result<(text, map<text, text>)> {
+    if text.byte_len(value) > MAX_HEAD { return err("MIME header too large"); }
+    let data = encoding.bytes(value);
+    if !_clean(data, true) { return err("invalid MIME header"); }
+    let n = buf.len(data);
+    let start = _space(data, 0);
+    let mut i = _word(data, start);
+    if start == i { return err("missing MIME type"); }
+    if media {
+        if i == n || data[i] != 47 { return err("missing MIME subtype"); }
+        let sub = i + 1;
+        i = _word(data, sub);
+        if sub == i { return err("empty MIME subtype"); }
+    }
+    let name = text.ascii_lower(encoding.text(data[start..i])?);
+    if media && text_contains(name, "*") { return err("wildcard MIME type"); }
+    let mut fields = map<text, text>();
+    i = _space(data, i);
+    while i < n {
+        if data[i] != 59 || map_len(fields) >= 32 { return err("invalid MIME parameter list"); }
+        let pos = _space(data, i + 1);
+        let end = _word(data, pos);
+        if pos == end { return err("missing MIME parameter name"); }
+        let key = text.ascii_lower(encoding.text(data[pos..end])?);
+        if is_some(map_get(fields, key)) { return err("duplicate MIME parameter"); }
+        i = _space(data, end);
+        if i == n || data[i] != 61 { return err("expected = after MIME parameter"); }
+        let (field, next) = _parameter(data, _space(data, i + 1))?;
+        put(fields, key, field);
+        i = _space(data, next);
+    }
+    ok((name, fields))
+}
+
+fn _boundary(text token) -> result<unit> {
+    let n = text.byte_len(token);
+    if n == 0 || n > 70 { return err("expected a 1 to 70 byte multipart boundary"); }
+    let data = encoding.bytes(token);
+    for i in 0..n {
+        let c = data[i];
+        if !_alnum(c) && !(c == 32 && i + 1 < n) &&
+            !list_contains([39,40,41,43,44,45,46,47,58,61,63,95], c) {
+            return err("invalid multipart boundary");
+        }
+    }
+    ok(())
+}
+
+fn boundary(text content_type) -> result<text> {
+    let (kind, params) = _parameters(content_type, true)?;
+    if kind != "multipart/form-data" { return err("expected multipart/form-data"); }
+    for key in map_keys(params) {
+        if text.starts_with(key, "boundary*") { return err("extended boundary parameters are unsupported"); }
+    }
+    let name = option_ok_or(map_get(params, "boundary"), "missing multipart boundary")?;
+    _boundary(name)?;
+    ok(name)
+}
+
+fn _metadata(Part part) -> result<unit> {
+    if text.byte_len(part.name) > 4096 || !_clean(encoding.bytes(part.name), false) {
+        return err("invalid form control name");
+    }
+    if let some(file) = part.filename {
+        if text.byte_len(file) > 4096 || !_clean(encoding.bytes(file), false) {
+            return err("invalid upload filename");
+        }
+    }
+    if part.content_type != "" {
+        let raw = encoding.bytes(part.content_type);
+        let end = buf.len(raw) - 1;
+        if _space(raw, 0) != 0 || raw[end] == 32 || raw[end] == 9 {
+            return err("unexpected whitespace around part Content-Type");
+        }
+        let (media, _) = _parameters(part.content_type, true)?;
+        if text.starts_with(media, "multipart/") { return err("nested multipart content"); }
+    }
+    ok(())
+}
+
+fn _headers(bytes data) -> result<Part> {
+    let mut disposition = none::<text>();
+    let mut kind = none::<text>();
+    let rows = text_split(encoding.text(data)?, "\r\n");
+    if list_len(rows) > 32 { return err("too many part headers"); }
+    for row in rows {
+        let raw = encoding.bytes(row);
+        let at = _word(raw, 0);
+        if at == 0 || at == buf.len(raw) || raw[at] != 58 || !_clean(raw, true) {
+            return err("invalid part header");
+        }
+        let key = text.ascii_lower(encoding.text(raw[..at])?);
+        let first = _space(raw, at + 1);
+        let mut end = buf.len(raw);
+        while end > first && (raw[end - 1] == 32 || raw[end - 1] == 9) { end -= 1; }
+        let value = encoding.text(raw[first..end])?;
+        if key == "content-disposition" {
+            if is_some(disposition) { return err("duplicate Content-Disposition"); }
+            disposition = some(value);
+        } else if key == "content-type" {
+            if is_some(kind) || value == "" { return err("invalid part Content-Type"); }
+            kind = some(value);
+        } else if key == "content-transfer-encoding" || key == "content-encoding" {
+            return err("encoded multipart parts are unsupported");
+        }
+    }
+    let header = option_ok_or(disposition, "missing Content-Disposition")?;
+    let (mode, params) = _parameters(header, false)?;
+    if mode != "form-data" {
+        return err("expected form-data disposition with plain names");
+    }
+    for key in map_keys(params) {
+        if text.starts_with(key, "filename*") || text.starts_with(key, "name*") {
+            return err("extended form control parameters are unsupported");
+        }
+    }
+    let name = option_ok_or(map_get(params, "name"), "missing form control name")?;
+    let part = Part(name, map_get(params, "filename"), option_unwrap_or(kind, ""), b"");
+    _metadata(part)?;
+    ok(part)
+}
+
+fn field(text name, text value) -> Part {
+    Part(name, none(), "", encoding.bytes(value))
+}
+
+fn file(text name, text filename, text content_type, bytes data) -> Part {
+    Part(name, some(filename), content_type, data)
+}
+
+fn _quote(text value) -> text {
+    "\"" + text_replace(text_replace(value, "\\", "\\\\"), "\"", "\\\"") + "\""
+}
+
+fn encode(text token, list<Part> parts) -> result<Message> {
+    _boundary(token)?;
+    if list_len(parts) > MAX_PARTS { return err("too many multipart parts"); }
+    let prefix = "--" + token;
+    let marker = encoding.bytes("\r\n" + prefix);
+    let mut size = text.byte_len(prefix) + 4;
+    let mut body = list<bytes>();
+    for part in parts {
+        _metadata(part)?;
+        let mut head = "Content-Disposition: form-data; name=" + _quote(part.name);
+        if let some(filename) = part.filename { head += "; filename=" + _quote(filename); }
+        if part.content_type != "" { head += "\r\nContent-Type: " + part.content_type; }
+        if text.byte_len(head) > MAX_HEAD { return err("part headers too large"); }
+        let line = encoding.bytes(prefix + "\r\n" + head + "\r\n\r\n");
+        size += buf.len(line) + 2;
+        if size > MAX_BYTES || buf.len(part.data) > MAX_BYTES - size {
+            return err("multipart body exceeds 64 MiB");
+        }
+        if buf.starts_with(part.data, encoding.bytes(prefix)) || is_some(buf.find(part.data, marker)) {
+            return err("boundary occurs in part data, choose a different boundary");
+        }
+        size += buf.len(part.data);
+        push(body, line);
+        push(body, part.data);
+        push(body, b"\r\n");
+    }
+    push(body, encoding.bytes(prefix + "--\r\n"));
+    ok(Message("multipart/form-data; boundary=" + _quote(token), buf.join(body, b"")))
+}
+
+fn decoder(text content_type, int max_bytes, int max_parts, int max_part_bytes) -> result<Decoder> {
+    if max_bytes > MAX_BYTES || max_bytes == 0 || max_parts == 0 || max_parts > MAX_PARTS ||
+        max_part_bytes > MAX_BYTES { return err("invalid multipart limits"); }
+    // Supply the leading line break for the initial delimiter only.
+    let marker = encoding.bytes("\r\n--" + boundary(content_type)?);
+    ok(Decoder(marker, max_bytes, max_parts, max_part_bytes, _Phase::Preamble,
+        b"\r\n", field("", ""), 0, 0))
+}
+
+// A partial match stays pending. A complete prefix with an invalid
+// suffix belongs to the data, so continue looking for the next CRLF.
+copy enum _End { Pending, More, Close }
+copy struct _Edge(int start, int next, _End kind);
+
+fn _edge(bytes data, int at, bytes marker, bool eof) -> result<_Edge> {
+    let n = buf.len(data);
+    let width = buf.len(marker);
+    let mut pos = at;
+    while let some(first) = buf.find_byte(data, pos, 13) {
+        pos = first + 1;
+        let mut j = 1;
+        while j < width && first + j < n && data[first + j] == marker[j] { j += 1; }
+        if first + j == n { return ok(_Edge(first, first, _End::Pending)); }
+        if j != width { continue; }
+        let mut end = first + width;
+        let mut kind = _End::More;
+        if data[end] == 45 {
+            if end + 1 == n { return ok(_Edge(first, first, _End::Pending)); }
+            if data[end + 1] != 45 { continue; }
+            end += 2;
+            kind = _End::Close;
+        }
+        let next = _space(data, end);
+        if next - end > MAX_PAD { return err("excessive multipart delimiter padding"); }
+        if next == n {
+            if eof && kind == _End::Close { return ok(_Edge(first, n, kind)); }
+            return ok(_Edge(first, first, _End::Pending));
+        }
+        if data[next] != 13 { continue; }
+        if next + 1 == n { return ok(_Edge(first, first, _End::Pending)); }
+        if data[next + 1] == 10 { return ok(_Edge(first, next + 2, kind)); }
+    }
+    ok(_Edge(n, n, _End::Pending))
+}
+
+fn _head_end(bytes data, int first, int prior) -> result<option<int>> {
+    let n = buf.len(data);
+    let mut i = if first == 0 && prior > 3 { prior - 3 } else { first };
+    while i + 3 < n && i - first <= MAX_HEAD {
+        if data[i] == 13 && data[i + 1] == 10 && data[i + 2] == 13 && data[i + 3] == 10 {
+            return ok(some(i));
+        }
+        i += 1;
+    }
+    if n - first > MAX_HEAD + 3 { return err("part headers too large"); }
+    ok(none())
+}
+
+fn feed(mut Decoder state, bytes chunk, bool eof) -> result<Batch> {
+    if state.phase == _Phase::Done { return err("multipart decoder is finished"); }
+    if buf.len(chunk) > state.remaining { return err("multipart byte limit exceeded"); }
+    state.remaining -= buf.len(chunk);
+    let mut parts = list<Piece>();
+    let prior = buf.len(state.pending);
+    let data = if prior == 0 { chunk } else { buf.concat(state.pending, chunk) };
+    state.pending = b"";
+    let n = buf.len(data);
+    let mut at = 0;
+    while at < n && state.phase != _Phase::Epilogue {
+        if state.phase == _Phase::Headers {
+            let some(end) = _head_end(data, at, prior)? else {
+                state.pending = data[at..n];
+                break;
+            };
+            state.current = _headers(data[at..end])?;
+            state.count += 1;
+            state.size = 0;
+            state.phase = _Phase::Data;
+            at = end + 4;
+            continue;
+        }
+        let edge = _edge(data, at, state.marker, eof)?;
+        if state.phase == _Phase::Data {
+            let bytes_read = edge.start - at;
+            if bytes_read > state.part_limit - state.size { return err("individual part too large"); }
+            let last = edge.kind != _End::Pending;
+            if bytes_read > 0 || last {
+                let mut part = state.current;
+                part.data = data[at..edge.start];
+                push(parts, Piece(state.count - 1, state.size, last, part));
+                state.size += bytes_read;
+            }
+        }
+        if edge.kind == _End::Pending {
+            state.pending = data[edge.start..n];
+            break;
+        }
+        at = edge.next;
+        if edge.kind == _End::Close {
+            state.phase = _Phase::Epilogue;
+        } else {
+            if state.count >= state.parts { return err("multipart part limit exceeded"); }
+            state.phase = _Phase::Headers;
+        }
+    }
+    if eof {
+        if state.phase != _Phase::Epilogue { return err("incomplete multipart body"); }
+        state.phase = _Phase::Done;
+    }
+    ok(Batch(state, parts))
+}
+
+fn parse(text content_type, bytes body, int max_parts, int max_part_bytes) -> result<list<Part>> {
+    let state = decoder(content_type, MAX_BYTES, max_parts, max_part_bytes)?;
+    let batch = feed(state, body, true)?;
+    ok([for piece in batch.pieces { piece.part }])
+}
+
+fn files(list<Part> parts, text name) -> list<Part> {
+    [for part in parts if part.name == name && is_some(part.filename) { part }]
+}
+
+fn _value(Part part) -> result<text> {
+    if part.content_type != "" {
+        let (_, params) = _parameters(part.content_type, true)?;
+        let charset = option_unwrap_or(map_get(params, "charset"), "utf-8");
+        if text.ascii_lower(charset) != "utf-8" { return err("expected UTF-8 form field"); }
+    }
+    encoding.text(part.data)
+}
+
+fn bind(forms.Form model, list<Part> parts) -> result<forms.Form> {
+    let mut pairs = list<(text, text)>();
+    for part in parts {
+        if is_some(part.filename) {
+            if is_some(forms.field(model, part.name)) { return err("file in place of a text control"); }
+        } else {
+            push(pairs, (part.name, _value(part)?));
+        }
+    }
+    forms.bind(model, pairs)
+}
+
+// Only fields requested as text need be valid UTF-8. A field with a
+// filename, even the empty string, is always a file.
+fn values(list<Part> parts, text name) -> result<list<text>> {
+    let mut out = list<text>();
+    for part in parts {
+        if is_some(part.filename) || part.name != name { continue; }
+        push(out, _value(part)?);
+    }
+    ok(out)
+}
+
+fn value(list<Part> parts, text name) -> result<option<text>> {
+    let items = values(parts, name)?;
+    if list_len(items) > 1 { return err("duplicate form field"); }
+    if list_len(items) == 0 { return ok(none()); }
+    ok(some(items[0]))
+}

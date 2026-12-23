@@ -370,6 +370,38 @@ A [panel snapshot](api/ui.md) holds the form, controls, interaction state and on
 
 The visible `text value` begins at `int start` in the original value. Selection extends from `int left` to `int right`, exclusive. The optional `option<int> caret` is relative to the visible text. Positions count Unicode scalars.
 
+### `multipart.Part`
+
+One [form entry](api/multipart.md) has `text name`, `option<text> filename`, `text content_type` and `bytes data`. A present filename distinguishes a file from a text field.
+
+### `multipart.Message`
+
+A `text content_type` including its boundary and the encoded `bytes body`.
+
+### `multipart.Decoder`
+
+Opaque parser state created by [multipart.decoder](api/multipart.md#process-a-body-in-chunks).
+
+### `multipart.Piece`
+
+The zero-based `int index` counts parts. The `int offset` counts preceding bytes in this part. A `bool last` marks the final piece. The `multipart.Part part` repeats the metadata and carries this piece's bytes.
+
+### `multipart.Batch`
+
+The `multipart.Decoder next` and `list<multipart.Piece> pieces` produced by this read.
+
+### `sse.Event`
+
+A [server-sent event](api/sse.md) contains `text kind`, `text data` and `text id`. A decoded event carries the most recently committed ID.
+
+### `sse.Decoder`
+
+Opaque incremental event state. Read the committed ID and retry interval with `sse.last_id` and `sse.retry_ms`.
+
+### `sse.Batch`
+
+The `sse.Decoder next` and all complete `list<sse.Event> events` from the read, in order.
+
 ### `webapp.Route`
 
 A route has a unique `text name`, an uppercase `text method` and a `text pattern` such as `/items/:id`.

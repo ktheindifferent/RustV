@@ -897,9 +897,19 @@ renders the standard form model. Both modules use all five targets.
 `stdlib/modules/http_server.rs` so the standalone HTTP client and portable
 kit have no server dependency. The transport owns connection framing,
 including HEAD suppression. Rebuild the SDK and run
-`build/rustv1 test tests/contracts/stdlib/{webapp,html,http}.rv`. The last
+`build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{webapp,html,multipart,sse,http}.rv`. The last
 suite opens ephemeral loopback listeners. Run
 `build/rustv1 run examples/web/horizon_press.rv` for a browser session.
+
+`core/multipart.rv` retains only unfinished headers or delimiters across
+reads. An empty final piece can close a file. Finish with `eof=true` before
+using the result. `core/sse.rv` commits IDs on blank lines. Restart drops
+unfinished messages and preserves retry delays. These modules and the
+HTML file controls and SVG plots use all five targets. Only the full HTTP
+module connects them to a transport. Keep server replies finite and read
+event streams with the existing response deadline. Run
+`build/rustv1 run examples/web/fieldbook.rv` and follow the
+[upload and reconnect checks](../docs/web-forms.md).
 
 `emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/bridge.rs` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/synchronous_ip.py` and compare `tests/url_segments.rv` with `python3 tests/language_programs.py --playground`.
 

@@ -30,6 +30,8 @@ COMPILER_SOURCES += core/initrd.rv core/cpio.rv stdlib/modules/initrd_types.rs
 COMPILER_SOURCES += core/physics.rv core/physics_contacts.rv core/physics_solver.rv stdlib/modules/physics_types.rs
 COMPILER_SOURCES += core/autodiff.rv core/autodiff_ops.rv stdlib/modules/autodiff_types.rs
 COMPILER_SOURCES += core/safetensors.rv stdlib/modules/safetensors_types.rs
+COMPILER_SOURCES += core/multipart.rv stdlib/modules/multipart_types.rs
+COMPILER_SOURCES += core/sse.rv stdlib/modules/sse_types.rs
 COMPILER_SOURCES += core/fat.rv stdlib/modules/fat_types.rs
 COMPILER_SOURCES += core/disk.rv stdlib/modules/disk_types.rs
 COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
@@ -92,7 +94,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt music navigation neural numeric object_id option parallel pcm pe physics random random_native ranges regex resample result safetensors seq source stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid devices disk docopt editing elf encoding fat firmware forms fs geo glob graph grid history html http ids initrd io iter json layout math matrix mqtt multipart music navigation neural numeric object_id option parallel pcm pe physics random random_native ranges regex resample result safetensors seq source sse stats stats_table streams task tensor terminal test time toml tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -530,6 +532,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/matrix.rs build/matrix-stage2.rs
 	build/rustv2 emit-module core/fat.rv -o build/fat-stage2.rs
 	cmp build/fat.rs build/fat-stage2.rs
+	build/rustv2 emit-module core/sse.rv -o build/sse-stage2.rs
+	cmp build/sse.rs build/sse-stage2.rs
+	build/rustv2 emit-module core/multipart.rv -o build/multipart-stage2.rs
+	cmp build/multipart.rs build/multipart-stage2.rs
 	build/rustv2 emit-module core/physics.rv core/physics_contacts.rv core/physics_solver.rv -o build/physics-stage2.rs
 	cmp build/physics.rs build/physics-stage2.rs
 	build/rustv2 emit-module core/safetensors.rv -o build/safetensors-stage2.rs
@@ -1038,7 +1044,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/synchronous_utf16.py
 	python3 tests/encoding_core.py
 	python3 tests/checksums.py
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/http.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/multipart.rv tests/contracts/stdlib/sse.rv tests/contracts/stdlib/http.rv
+	build/rustv1 check examples/web/fieldbook.rv
 	python3 tests/http_server.py
 	python3 tests/http_client.py
 	python3 tests/streams.py

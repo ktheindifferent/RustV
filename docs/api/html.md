@@ -95,3 +95,37 @@ Build a labeled input, textarea, number, range, checkbox, date or select control
 ### `html.form`
 
 Generate a URL-encoded POST form with the specified ID, local action and submit caption. Fields appear in declaration order. Choose different IDs for multiple forms on a page. Use [http.form](http.md#dispatch-a-request) to validate the submitted data on the server.
+
+## Upload files and plot readings
+
+Use a file control inside a multipart form. Parse the submitted bytes with [multipart](multipart.md) and draw a small chart from the validated data.
+
+```rustv playground
+use std html as h;
+
+fn main() -> result<unit> {
+    let choose = h.file_input("pick","files","Readings",[".csv","text/csv"],true,true)?;
+    let form = h.upload_form("upload","/plot",[choose],"Compare")?;
+    let chart = h.sparkline("Wind & rain",[1f64,3f64,2f64],120,42)?;
+    if text_contains(h.render(form),"multipart/form-data") { print("file form"); }
+    if text_contains(h.render(chart),"Wind &amp; rain") { print("labelled chart"); }
+    ok(())
+}
+```
+
+```text
+file form
+labelled chart
+```
+
+### `html.file_input`
+
+Make a labelled file picker. The two flags enable multiple selection and make a selection required. Supply up to 64 distinct file extensions or media types, or pass `list<text>()` to omit the filter. Always validate the files on the server.
+
+### `html.upload_form`
+
+Compose a local multipart POST form from an ID, an action, control fragments and a submit label. Combine file controls with `html.field`. Nested forms fail.
+
+### `html.sparkline`
+
+Draw a line and the area beneath it in inline SVG. Supply a nonempty accessible label, 2 to 4,096 finite samples and width and height from 12 through 16,384. The chart uses the current text color. Samples are equally spaced. A constant series runs along the center line.
