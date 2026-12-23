@@ -82,3 +82,46 @@ fn test_io_lines() -> result<unit> {
         ok(())
     })
 }
+
+fn test_io_generated_lines() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path, "generated");
+    trials(|n| {
+        let prefix = "雪" + int_text(n);
+        let lines = [prefix + "a", "", "end"];
+        let writer = io.stage(file)?;
+        io.write_text_to(writer, prefix)?;
+        io.write_line_to(writer, "a")?;
+        io.write_lines(writer, lines[1..])?;
+        io.commit(writer)?;
+        test.expect(is_err(io.write_text_to(writer, prefix)), "writer reused after commit");
+        let bound = text.byte_len(lines[0]);
+        let input = io.open(file)?;
+        test.expect(is_err(io.next_line_bounded(input, bound - 1)), "overlong line");
+        test.equal(io.next_line_bounded(input, bound)?, some(""));
+        let folded = io.fold_lines(io.open(file)?, bound, list<text>(), |total, i, line| {
+            let mut out = total;
+            test.equal(i, list_len(out) + 1);
+            push(out, line);
+            ok(out)
+        })?;
+        test.equal(folded, lines);
+        let stop = 1 + n % 3;
+        let reader = io.open(file)?;
+        let status = io.for_each_line(reader, bound, |i, line| {
+            test.equal(line, lines[i - 1]);
+            if i == stop {
+                err::<unit>("done")
+            } else {
+                ok(())
+            }
+        });
+        test.equal(status, err(f"line {stop}: done"));
+        test.equal(io.next_line_bounded(reader, bound)?, if stop < 3 {
+            some(lines[stop])
+        } else {
+            none()
+        });
+        ok(())
+    })
+}

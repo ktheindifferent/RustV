@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,7 +17,6 @@ import time
 import stdlib_progress
 
 ROOT = Path(__file__).resolve().parents[1]
-TESTS = ROOT / "tests/contracts"
 BUILD = ROOT / "build/contracts"
 MAX_INT = (1 << 64) - 1
 # Ignore comments and strings when counting explicit calls. Conservatively
@@ -36,15 +36,15 @@ COMPANIONS = {
     "stdlib.xml_input": ("xml",),
     "stdlib.zip_layout": ("zip_layout",),
 }
+# Qualified host imports can bind to a local RustV module. Include the
+# fixture in the build but never count its lines toward source coverage.
+HOST_MODULES = {"file_identity": "identity_host.rv"}
 # Some helpers share a file with host declarations, which require an
 # embedded module. Copy complete declarations unchanged, retaining line
 # numbers. The suites provide in-memory file and directory operations.
 FRAGMENTS = {
     "archive": (("use std bytes ", "host fn zeroes("), ("fn _portable(", "fn _short(")),
     "audio": (("fn _interpolate(", "fn play_wav("),),
-    "file_identity": (("copy struct Info(", "struct Identity("), ("fn _kind(", "fn identify("),
-                      ("fn matches(", "fn observe("), ("struct Temporary(", "// Each attempt"),
-                      ("fn verify(", None)),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
             ("fn _le(", "fn _invalid("), ("fn _signed(", None)),
@@ -52,8 +52,27 @@ FRAGMENTS = {
 }
 
 
-def companion(name, work):
-    source = ROOT / "core" / f"{name}.rv"
+def snapshot(destination, source=ROOT):
+    """Use the same test and frontend sources for discovery and execution."""
+    files = list((source / "tests/contracts").rglob("*.rv"))
+    files.extend((source / "compiler").glob("*.rv"))
+    files.extend(source / "core" / f"{name}.rv"
+                 for name in set().union(*COMPANIONS.values()))
+    for path in files:
+        copy = destination / path.relative_to(source)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, copy)
+
+
+def companion(name, work, root=ROOT):
+    source = root / "core" / f"{name}.rv"
+    if name in HOST_MODULES:
+        code = source.read_text(encoding="utf-8")
+        if code.splitlines().count("use host;") != 1:
+            raise ValueError(f"Expected one host import in {source}")
+        target = work / source.name
+        target.write_text(re.sub(r"^use host;$", "use local host;", code, flags=re.M), encoding="utf-8")
+        return target
     if name not in FRAGMENTS:
         return source
     lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
@@ -93,17 +112,17 @@ def function_spans(paths):
     return spans
 
 
-def compiler_functions():
-    return function_spans(sorted((ROOT / "compiler").glob("*.rv")))
+def compiler_functions(root=ROOT):
+    return function_spans(sorted((root / "compiler").glob("*.rv")))
 
 
-def catalog():
+def catalog(root=ROOT):
     public = {key: set(group["rustv"]) for key, group in stdlib_progress.functions().items()}
-    compiler = compiler_functions()
+    compiler = compiler_functions(root)
     suites = []
     seen = set()
     covered = set()
-    for path in sorted(TESTS.glob("*/*.rv")):
+    for path in sorted((root / "tests/contracts").glob("*/*.rv")):
         area = path.parent.name
         name = f"{area}.{path.stem}"
         source = NON_CODE.sub('""', path.read_text(encoding="utf-8"))
@@ -125,7 +144,7 @@ def catalog():
                     pattern = rf"\b{alias or mod}\.(\w+)\s*(?:::<|\()"
                     calls |= {f"{mod}.{fn}" for fn in re.findall(pattern, source)} & public.get(mod, set())
         covered.update(calls)
-        suites.append(dict(name=name, source=path.relative_to(ROOT).as_posix(),
+        suites.append(dict(name=name, source=path.relative_to(root).as_posix(),
                            cases=cases, calls=sorted(calls)))
     std = set().union(*public.values())
     frontend = {"compiler." + name for name in compiler}
@@ -199,7 +218,10 @@ def read_results(log, measurement=None):
         if marker:
             trial = marker[1]
         elif status:
-            ok = status[1] == "ok"
+            duplicate = status[2] in results
+            ok = status[1] == "ok" and not duplicate
+            if duplicate:
+                details = "Duplicate result for " + status[2] + "\n"
             results[status[2]] = dict(passed=ok, trial=None if ok else trial,
                                       detail="" if ok else (details + line)[-4096:])
             trial = None
@@ -211,14 +233,34 @@ def read_results(log, measurement=None):
     return results, details.strip()
 
 
-def run_batch(suites, args, measurement=None):
+def record_results(suites, code, results, details, complete=True):
+    expected = {case for suite in suites for case in suite["cases"]}
+    problems = []
+    if missing := expected - results.keys():
+        problems.append("Missing results: " + ", ".join(sorted(missing)))
+    if extra := results.keys() - expected:
+        problems.append("Unexpected results: " + ", ".join(sorted(extra)))
+    if not complete:
+        problems.append("Missing coverage report")
+    if code and all(row["passed"] for row in results.values()):
+        problems.append(f"Runner exited with status {code}")
+    if problems and details:
+        problems.append(details)
+    for suite in suites:
+        suite["results"] = {key: results[key] for key in suite["cases"] if key in results}
+        suite["error"] = "\n".join(problems)
+        suite["passed"] = not problems and all(row["passed"] for row in suite["results"].values())
+
+
+def run_batch(suites, args, measurement=None, root=ROOT):
     sdk = measurement.sdk if measurement is not None else ROOT / "build"
     driver = sdk / f"rustv{args.stage}"
-    command = [driver, "test", TESTS / "support.rv"]
+    tests = root / "tests/contracts"
+    command = [driver, "test", tests / "support.rv"]
     compiler = suites[0]["name"].startswith("compiler.")
     if compiler:
-        command.extend(sorted((ROOT / "compiler").glob("*.rv")))
-    command.extend(ROOT / suite["source"] for suite in suites)
+        command.extend(sorted((root / "compiler").glob("*.rv")))
+    command.extend(root / suite["source"] for suite in suites)
     env = dict(os.environ, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
                RUSTV_TRIAL_TRACE="1")
     env.pop("RUSTV_REPLAY", None)
@@ -234,15 +276,16 @@ def run_batch(suites, args, measurement=None):
     with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
-        companions = [companion(name, work) for s in suites for name in COMPANIONS.get(s["name"], ())]
+        companions = [companion(name, work, root) for s in suites for name in COMPANIONS.get(s["name"], ())]
         command.extend(companions)
+        command.extend(tests / HOST_MODULES[p.stem] for p in companions if p.stem in HOST_MODULES)
         measure = compiler or (measurement is not None and bool(companions))
         lcov = work / "contracts.info"
         if measure:
             command.extend(["--lcov", lcov])
         code, (results, details) = invoke(command, work, env, args.timeout, measurement)
         if measure and lcov.is_file():
-            functions = compiler_functions() if compiler else function_spans(companions)
+            functions = compiler_functions(root) if compiler else function_spans(companions)
             hits = read_coverage(lcov, functions)
             if compiler:
                 coverage = hits
@@ -250,15 +293,7 @@ def run_batch(suites, args, measurement=None):
                 for name in functions.keys() - set(hits["missed"]):
                     measurement.source_hits.add(f"core/{functions[name][0].name}/{name}")
         complete = not measure or lcov.is_file()
-    expected = {case for suite in suites for case in suite["cases"]}
-    problem = ""
-    if (results.keys() != expected or (code and all(r["passed"] for r in results.values()))
-            or not complete):
-        problem = details or f"Incomplete runner output (exit {code})"
-    for suite in suites:
-        suite["results"] = {key: results[key] for key in suite["cases"] if key in results}
-        suite["error"] = problem
-        suite["passed"] = not problem and all(row["passed"] for row in suite["results"].values())
+    record_results(suites, code, results, details, complete)
     return coverage
 
 
@@ -282,7 +317,7 @@ def batches(group, area):
     # names, such as _end. Keep each host boundary in its own program.
     normal = []
     for suite in group:
-        if any(name in FRAGMENTS for name in COMPANIONS.get(suite["name"], ())):
+        if any(name in FRAGMENTS or name in HOST_MODULES for name in COMPANIONS.get(suite["name"], ())):
             yield [suite]
         else:
             normal.append(suite)
@@ -290,14 +325,14 @@ def batches(group, area):
         yield normal[offset:offset + 8]
 
 
-def execute(report, args, measurement):
+def execute(report, args, measurement, root=ROOT):
     success = True
     suites = report["suites"]
     start = time.monotonic()
     for area in ("compiler", "language", "stdlib"):
         group = [s for s in suites if s["name"].startswith(area + ".")]
         for batch in batches(group, area):
-            coverage = run_batch(batch, args, measurement)
+            coverage = run_batch(batch, args, measurement, root)
             if coverage:
                 report["coverage"] = coverage
                 if args.strict and coverage["missed"]:
@@ -323,7 +358,8 @@ def execute(report, args, measurement):
     passed = sum(r["passed"] for s in suites for r in s["results"].values())
     total = sum(len(s["cases"]) for s in suites)
     if not args.json:
-        print(f'{passed}/{total} tests passed in {report["seconds"]}s')
+        failed = sum(not s["passed"] for s in suites)
+        print(f'{passed}/{total} tests passed in {report["seconds"]}s, {failed} failed suites')
     if measurement is not None:
         library = report["library"] = measurement.report()
         if args.strict and library["missing"]:
@@ -363,7 +399,19 @@ def main():
         parser.error("--report needs a new file in an existing directory")
     if not args.list and not (ROOT / "build" / f"rustv{args.stage}").is_file():
         parser.error(f"build/rustv{args.stage} is missing. Run make compiler build/rustv2")
-    report = catalog()
+    try:
+        if args.list:
+            return run(args, parser, ROOT)
+        BUILD.mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+            snapshot(Path(tmp))
+            return run(args, parser, Path(tmp))
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
+
+
+def run(args, parser, root):
+    report = catalog(root)
     try:
         suites = select(report["suites"], args.suites)
     except ValueError as exc:
@@ -383,16 +431,12 @@ def main():
             for s in suites:
                 print(f'{s["name"]:30} {len(s["cases"]):3} tests, {len(s["calls"]):3} direct calls')
     else:
-        BUILD.mkdir(exist_ok=True, parents=True)
         context = nullcontext()
         if args.measure_stdlib:
             from contract_coverage import measure
             context = measure(args.stage)
-        try:
-            with context as measurement:
-                success &= execute(report, args, measurement)
-        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-            parser.error(str(exc))
+        with context as measurement:
+            success &= execute(report, args, measurement, root)
     if args.report:
         # The dashboard owns a private temporary directory for each run.
         # Exclusive creation also protects an existing file or a symlink.

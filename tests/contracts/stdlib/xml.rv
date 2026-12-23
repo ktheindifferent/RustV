@@ -37,3 +37,37 @@ fn test_xml_fragments() -> result<unit> {
         ok(())
     })
 }
+
+fn test_xml_generated_events() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path, "events.xml");
+    trials(|n| {
+        let depth = 1 + n % 17;
+        let tag = "row" + int_text(n);
+        let start = text.repeat("<" + tag + ">", depth);
+        let end = text.repeat("</" + tag + ">", depth);
+        let valid = start + "<leaf/>" + end;
+        fs.replace_text(file, valid)?;
+        let reader = xml.open(file)?;
+        for i in 0..(depth * 2 + 1) {
+            let item = option_ok_or(xml.next(reader)?, "missing event")?;
+            let kind = if i < depth {
+                "start"
+            } else if i == depth {
+                "empty"
+            } else {
+                "end"
+            };
+            test.equal(item.kind, kind);
+            test.equal(item.value, if i == depth {
+                "leaf"
+            } else {
+                tag
+            });
+        }
+        test.expect(is_none(xml.next(reader)?), "event after EOF");
+        test.expect(is_none(xml.next(reader)?), "event after EOF");
+        test.expect(is_err(xml.elements(start + "<leaf/>" + end + "</extra>")), "unmatched end");
+        ok(())
+    })
+}

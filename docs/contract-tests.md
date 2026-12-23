@@ -54,8 +54,11 @@ build/contracts/test-lab --export build/contracts/math-run.json
 Each suite lives under `tests/contracts` and uses the
 [shared test helpers](../tests/contracts/support.rv). The native
 test runner starts every `test_` function in a fresh process. The suite
-runs in a temporary directory under `build/contracts`. A compile error,
-failed assertion, panic, timeout or missing case fails the command.
+runs in a temporary directory under `build/contracts`. The runner copies
+the tests, compiler and directly linked library sources before discovering
+the cases. Edits during a run take effect on the next run. Rebuild the SDK
+after editing the library. A compile error, failed assertion, panic,
+timeout, duplicate, missing or unexpected result fails the command.
 Use `--timeout 300` for a five-minute budget per compile-and-test batch.
 
 Each standard library module has its own suite. For example, the
@@ -97,7 +100,11 @@ Some test programs also link library source files directly. For instance,
 the [playback checks](../tests/contracts/stdlib/playback.rv) use a byte
 buffer in place of a device and the [platform checks](../tests/contracts/stdlib/platform.rv)
 provide a directory in memory. They can exercise Windows path rules on
-Linux and check sample conversion without playing sound. The JSON
+Linux and check sample conversion without playing sound. The
+[temporary-file checks](../tests/contracts/stdlib/identity.rv) simulate
+collisions, failed opens and replacement between publication attempts
+through a [local host module](../tests/contracts/identity_host.rv).
+The JSON
 `library.source_only` list identifies helpers whose only hit came from
 these direct source tests. They count toward the additional bodies.
 Public entry counts always require a hit in the instrumented SDK.

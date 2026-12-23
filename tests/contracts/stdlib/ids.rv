@@ -58,3 +58,40 @@ fn test_identifier_generation() -> result<unit> {
     test.expect(!ids.is_cuid1("") && !ids.is_cuid2("!"), "invalid CUID");
     ok(())
 }
+
+fn test_identifier_generated_limits() -> result<unit> {
+    trials(|n| {
+        let size = 1 + n % 81;
+        test.equal(text.byte_len(ids.nanoid(size)?), size);
+        test.expect(is_err(ids.nanoid(65537 + n % 1024)), "length cap");
+        let alphabet = if n % 2 == 0 {
+            "abc"
+        } else {
+            "ab"
+        };
+        let id = ids.nanoid_with(size, alphabet)?;
+        test.equal(text.byte_len(id), size);
+        for code in text.codepoints(id) {
+            test.expect(code >= 97 && code < 97 + text.byte_len(alphabet), "alphabet bounds");
+        }
+        test.expect(is_err(ids.nanoid_with(size, alphabet + "a")), "duplicate symbol");
+        let sequence = ids.sequence();
+        let first = ids.next(sequence)?;
+        test.expect(first < ids.next(sequence)?, "monotonic sequence");
+        let fresh = ids.ulid();
+        test.equal(ids.parse_ulid(ids.ulid_text(fresh))?, fresh);
+        let object = ids.object_id();
+        test.equal(ids.parse_object(ids.object_text(object))?, object);
+        let cuid = ids.cuid1()?;
+        let newer = ids.cuid2();
+        test.expect(ids.is_cuid1(cuid) && ids.is_cuid2(newer), "CUID encoding");
+        // CUID1 deliberately accepts punctuation in saved ASCII identifiers.
+        let width = n % 35;
+        let suffix = text.repeat("!", width);
+        test.equal(ids.is_cuid1("c" + suffix), width == 24 || width == 25);
+        test.expect(!ids.is_cuid1("c" + suffix + "雪"), "non-ASCII CUID1");
+        test.equal(ids.is_cuid2("z" + text.repeat("0", width)), width >= 1 && width <= 31);
+        test.expect(!ids.is_cuid2("!" + newer), "CUID2 invalid prefix");
+        ok(())
+    })
+}

@@ -148,3 +148,95 @@ fn test_cli_command_errors() -> result<unit> {
         ok(())
     })
 }
+
+fn test_cli_generated_specifications() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let leaf = "copy" + suffix;
+        let alias = "cp" + suffix;
+        let name = "file" + suffix;
+        let from = cli.required_unless(cli.file(name, "f", "PATH", "Read"), ["stream"]);
+        let stream = cli.conflicts(cli.flag("stream", "s", "Input"), [name]);
+        let check = cli.requires(cli.flag("check", "c", "Verify"), name);
+        let quick = cli.overrides(cli.flag("quick", "q", "Skip check"), "check");
+        let out = cli.required(cli.path_hint(cli.operand("to", "OUT", "Target")));
+        let sub = cli.command_alias(cli.command(leaf, "1", "Copy", [from, stream, check, quick, out]), alias);
+        let root = cli.command("app" + suffix, "1", "Root", []);
+        let tree = cli.require_command(cli.subcommand(root, sub));
+        let input = path("in " + suffix);
+        let target = path("雪" + suffix);
+        let head = path(if n % 2 == 0 {
+            leaf
+        } else {
+            alias
+        });
+        let m = cli_matches(tree, [head, path("-cqf"), input, target])?;
+        test.equal(cli.selected(m), some(leaf));
+        let child = option_ok_or(cli.child(m, leaf), "missing child")?;
+        test.equal(cli.get_path(child, name), some(input));
+        test.equal(cli.paths(child, "to"), [target]);
+        test.expect(cli.has(child, "quick") && !cli.has(child, "check"), "ignored override");
+        cli_reject(tree, [head, path("-sf"), input, target])?;
+        cli_reject(tree, [head, path("-sc"), target])?;
+        cli_reject(tree, [head, path("-f"), input])?;
+        cli_reject(tree, [head, target])?;
+        test.equal(is_ok(cli.parse_args(root)), list_len(args()) == 0);
+
+        let cap = n % 100 + 1;
+        let amount = cli.nonzero(cli.range(cli.number("limit", "l", "N", "Limit"), 0, cap));
+        let tag = cli.allow_hyphen(cli.value("tag", "t", "TEXT", "Tag"));
+        let rest = cli.repeat(cli.positional("rest", "FILE", "Names"));
+        let spec = cli.command("flags", "1", "Check", [amount, tag, rest]);
+        let got = cli_matches(spec, [path("-l" + int_text(cap)), path("-t"), path("-" + suffix),
+            path("--"), input, target])?;
+        test.equal(cli.get_int(got, "limit"), some(cap));
+        test.equal(cli.get(got, "tag"), some("-" + suffix));
+        test.equal(cli.values(got, "rest"), ["in " + suffix, "雪" + suffix]);
+        cli_reject(spec, [path("--limit=" + int_text(cap + 1))])?;
+        cli_reject(spec, [path("-l0")])?;
+        test.equal(is_ok(cli.parse(cli.help_width(spec, n), [])), n > 0 && n <= 4096);
+        test.equal(is_ok(cli.parse(cli.fixed_width(spec, n), [])), n <= 4096);
+        ok(())
+    })
+}
+
+fn test_cli_generated_help() -> result<unit> {
+    trials(|n| {
+        let serial = int_text(n);
+        let word = "item" + serial;
+        let name = "show" + serial;
+        let alias = "display" + serial;
+        let flag = cli.visible_alias(cli.alias(cli.flag(name, "s", "Shown"), "view", ""), alias, "e");
+        let hidden = cli.hidden(cli.flag("secret", "p", "Hidden"));
+        let brief = cli.summary(cli.short_only(cli.count("level", "l", "Details")), "Brief");
+        let choice = cli.choices(cli.value("style", "", "STYLE", "Layout"), [word, "none"]);
+        let details = cli.describe_choices(choice, ["First", "Second"]);
+        let mode = cli.ignore_case(cli.choice_alias(details, word, "selected"));
+        let style = cli.hide_choices(cli.hide_default(cli.default_value(mode, word)));
+        let root = cli.command("report", "1.0", "Preview", [flag, style, hidden, brief]);
+        let child = cli.hidden_command(cli.command("unused", "", "Hidden command", []));
+        let named = cli.display_name(cli.subcommand(root, child), "Reports" + serial);
+        let spec = cli.author(cli.long_about(cli.after_help(named, "Footer" + serial), "Description"), "Team" + serial);
+        let layout = cli.fixed_width(cli.alphabetical(spec), 48 + n % 48);
+        let m = cli_matches(layout, [path("--" + alias), path("--style=SELECTED")])?;
+        test.expect(cli.has(m, name) && cli.get(m, "style") == some(word), "alias mismatch");
+        let custom = cli.help_template(layout, "Header" + serial + "\n{usage}\n{all-args}");
+        let err(help) = cli.parse(custom, [path("-h")]) else {
+            return err("missing help");
+        };
+        test.expect(text.starts_with(help.message, "Header" + serial + "\n") && !help.stderr, "template");
+        test.expect(!text_contains(help.message, word) && !text_contains(help.message, "secret"), "hidden help");
+        let page = cli.manpage(layout)?;
+        test.expect(text_contains(page, "Team" + serial) && !text_contains(page, "Hidden command"), "manual");
+        let shells = ["bash", "elvish", "fish", "powershell", "zsh"];
+        let script = cli.completion(layout, shells[n % 5])?;
+        test.expect(text_contains(script, "--" + alias) && !text_contains(script, "--secret"), "completion");
+        if n == 0 || n == MAX_INT {
+            let err(version) = cli.parse(layout, [path("-V")]) else {
+                return err("missing version");
+            };
+            test.equal(cli.report(version), 0);
+        }
+        ok(())
+    })
+}

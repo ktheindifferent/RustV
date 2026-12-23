@@ -24,6 +24,17 @@ fn test_stats_finite_data() -> result<unit> {
         let x = math.real(n % 4096) - 2048f64;
         let d = math.real(draw(n, 0) % 100 + 1);
         let sample = [x+d, x-2f64*d, x, x+2f64*d, x-d];
+        test.close64(s.mean(sample)?, x, 1e-10f64);
+        test.equal(s.quantile(sample,0.5f64)?, x);
+        test.equal(s.ranks(sample)?, [4f64,1f64,3f64,5f64,2f64]);
+        let table = s.table([0],false,true,true)?;
+        let count = 1+n%12;
+        s.accumulate(table,[for i in 0..count { if i%2==0 { [b"1"] } else { [b"3"] } }])?;
+        let rows = s.describe(table,n)?;
+        test.equal(list_len(rows),1);
+        test.equal(rows[0].count,count);
+        let expected = 1f64+math.real((count/2)*2)/math.real(count);
+        test.close64(option_ok_or(rows[0].mean,"mean")?,expected,1e-12f64);
         let qs = [0f64, 0.25f64, 0.5f64, 0.75f64, 1f64];
         test.equal(s.quantiles(sample, qs)?, [x-2f64*d, x-d, x, x+d, x+2f64*d]);
         test.equal(s.iqr(sample)?, 2f64*d);

@@ -1,33 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
-
-// A stable observation without a real OS handle. Only the identity fields
-// are read by the checks below. Every removal returns a distinct sentinel.
-struct Identity(Info info);
-
-fn observe(path name) -> result<Info> {
-    if name == path("missing") {
-        return err("not found");
-    }
-    let folder = name == path("dir");
-    ok(Info(folder, !folder, name == path("link"), 7, 11, 13, true))
-}
-
-fn remove_entry(path name, bool directory) -> result<unit> {
-    err(if directory {
-        "removed directory"
-    } else {
-        "removed file"
-    })
-}
+use local host;
+use std fs;
+use std text;
 
 fn test_identity_compare_before_cleanup() -> result<unit> {
     let file = path("file");
-    let original = Identity(observe(file)?);
+    let original = capture(file, false)?;
     let check: fn(Identity, path) -> bool = owned;
     test.expect(check(original, file), "same entry");
     test.equal(discard(Temporary(file, original)), err("removed file"));
-    test.equal(discard(Temporary(path("dir"), Identity(observe(path("dir"))?))), err("removed directory"));
+    test.equal(discard(Temporary(path("dir"), capture(path("dir"), true)?)), err("removed directory"));
     for other in [path("missing"), path("link"), path("dir")] {
         test.expect(!check(original, other), "inaccessible or replaced entry");
         test.expect(is_err(verify(Temporary(other, original))), "unverified entry accepted");
@@ -38,7 +21,7 @@ fn test_identity_compare_before_cleanup() -> result<unit> {
             Info(false, true, false, 7, 11 ^ different, 13, true),
             Info(false, true, false, 7, 11, 13 ^ different, true),
             Info(false, true, false, 7, 11, 13, false)] {
-            let stale = Identity(info);
+            let stale = Identity(original.handle, info);
             test.expect(!matches(stale, file)? && !check(stale, file), "partial identity match");
             test.equal(discard(Temporary(file, stale)), err("temporary entry changed"));
         }
@@ -54,7 +37,7 @@ fn test_identity_compare_before_cleanup() -> result<unit> {
 fn test_identity_publish_order() -> result<unit> {
     let file = path("file");
     let target = path("published");
-    let entry = Temporary(file, Identity(observe(file)?));
+    let entry = Temporary(file, capture(file, false)?);
     trials(|n| {
         let replace = n % 2 == 0;
         let supported = n % 3 != 1;
@@ -96,4 +79,152 @@ fn test_identity_publish_order() -> result<unit> {
         test.expect(is_err(invalid) && calls == 0, "publish after failed observation");
         ok(())
     })
+}
+
+fn test_identity_capture_path_kind() -> result<unit> {
+    trials(|n| {
+        let directory = n % 2 == 1;
+        let name = if directory {
+            path("dir")
+        } else {
+            path("file")
+        };
+        let original = capture(name, directory)?;
+        test.expect(matches(original, name)?, "capture changed observed identity");
+        test.expect(is_err(capture(name, !directory)), "wrong kind of entry");
+        test.expect(is_err(capture(path("link"), directory)), "symbolic link accepted");
+        test.expect(is_err(capture(path("missing"), directory)), "open failure ignored");
+        ok(())
+    })
+}
+
+fn test_identity_exclusive_creation() -> result<unit> {
+    let parent = path("scratch");
+    let file = open_entry(path("file"))?;
+    let mut attempts = 0;
+    let all_taken = temporary(parent, "x", "", false, || ok(Suffix(0, 1)), |name| {
+        test.equal(name, fs.join(parent, "x00000000000000000000000000000001"));
+        attempts += 1;
+        ok(none())
+    });
+    test.expect(is_err(all_taken) && attempts == 128, "collision limit");
+    let failed = temporary(parent, "x", "", false, || err("entropy"), |name| {
+        attempts += 1;
+        ok(some(file))
+    });
+    test.expect(is_err(failed) && attempts == 128, "create after failed entropy");
+    let invalid = host.Handle(Info(false, true, false, MAX_INT, 0, 0, true));
+    test.expect(is_err(identify(invalid, false)), "metadata error ignored");
+    trials(|n| {
+        let mut draws = 0;
+        let mut creates = 0;
+        let collisions = n % 4;
+        let result = temporary(parent, "pre-", ".tmp", false, || {
+            draws += 1;
+            ok(Suffix(n, draws))
+        }, |name| {
+            creates += 1;
+            let spelling = f"pre-{n:016x}{creates:016x}.tmp";
+            test.equal(text.byte_len(spelling), 40);
+            test.equal(name, fs.join(parent, spelling));
+            if creates <= collisions {
+                ok(none())
+            } else {
+                ok(some(file))
+            }
+        })?;
+        test.equal(creates, collisions + 1);
+        test.equal(draws, creates);
+        verify(result)?;
+        let mut calls = 0;
+        for (prefix, suffix) in [("../", ""), ("", "/extra"), ("x:", ""), ("", "bad\0")] {
+            let bad = temporary(parent, prefix, suffix, false, || {
+                calls += 1;
+                ok(Suffix(0, n))
+            }, |name| ok(some(file)));
+            test.expect(is_err(bad) && calls == 0, "unsafe component reached name generator");
+        }
+        let collision = temporary(parent, "", "", false, || ok(Suffix(n, 0)), |name| {
+            calls += 1;
+            err("create failed")
+        });
+        test.expect(is_err(collision) && calls == 1, "retried a non-collision");
+        ok(())
+    })
+}
+
+fn test_identity_anonymous_cleanup() -> result<unit> {
+    let parent = path("parent");
+    let file = capture(path("file"), false)?;
+    let directory = capture(path("dir"), true)?;
+    trials(|n| {
+        let automatic = n % 2 == 0;
+        let mut calls = 0;
+        let unnamed = anonymous(parent, automatic, |p| ok(some(file.handle)), |p| {
+            calls += 1;
+            err("unexpected fallback")
+        })?;
+        test.expect(matches(identify(unnamed, false)?, path("file"))? && calls == 0, "unnamed file");
+        let failed = anonymous(parent, automatic, |p| err("open failed"), |p| {
+            calls += 1;
+            err("unexpected retry")
+        });
+        test.expect(is_err(failed) && calls == 0, "retried open failure");
+        for name in [path("file"), path("unlinked"), path("missing")] {
+            let staged = anonymous(parent, automatic, |p| ok(none()), |p| {
+                test.equal(p, parent);
+                ok(Temporary(name, file))
+            });
+            test.equal(is_ok(staged), automatic || name == path("unlinked"));
+        }
+        let folder = anonymous(parent, automatic, |p| ok(none()), |p| ok(Temporary(path("dir"), directory)));
+        test.expect(is_err(folder), "returned directory as writable file");
+        ok(())
+    })
+}
+
+fn test_identity_publication_failures() -> result<unit> {
+    let parent = fs.temporary()?;
+    let source = fs.join(parent.path, "replacement");
+    let target = fs.join(parent.path, "dest");
+    let entry = Temporary(source, capture(source, false)?);
+    let directory = Temporary(path("dir"), capture(path("dir"), true)?);
+    let failed = temporary(parent.path, "", "", false, || ok(Suffix(0, 0)),
+        |p| ok(some(directory.original.handle)));
+    test.expect(is_err(failed), "wrong file type after creation");
+    let stopped = anonymous(parent.path, false, |p| ok(none()), |p| err("create failed"));
+    test.expect(is_err(stopped), "staging error ignored");
+    let mut calls = 0;
+    test.equal(publish(directory, target, true, |mode, a, b| {
+        calls += 1;
+        ok(true)
+    }), err("expected a staged file"));
+    test.equal(calls, 0);
+    for replace in [true, false] {
+        calls = 0;
+        let status = publish(entry, target, replace, |mode, a, b| {
+            calls += 1;
+            err("permission denied")
+        });
+        test.equal(status, err("permission denied"));
+        test.equal(calls, 1);
+    }
+    test.equal(publish(entry, target, false, |mode, a, b| ok(false)), err("file publication unavailable"));
+    test.equal(publish(entry, target, false, |mode, a, b| match mode {
+        Install::Link {
+            err("link failed")
+        }
+        _ {
+            ok(false)
+        }
+    }), err("link failed"));
+    calls = 0;
+    let changed = publish(entry, target, false, |mode, a, b| {
+        calls += 1;
+        fs.create_text(source, "changed")?;
+        ok(false)
+    });
+    test.equal(changed, err("temporary entry changed"));
+    test.equal(calls, 1);
+    ok(())
 }

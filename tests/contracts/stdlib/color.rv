@@ -119,3 +119,37 @@ fn test_color_optimized_palette() -> result<unit> {
     }
     ok(())
 }
+
+fn test_color_generated_palettes() -> result<unit> {
+    trials(|n| {
+        let rgb = n & 0xffffff;
+        let base = c.from_rgb(rgb);
+        let other = c.from_rgb(rgb ^ 0xffffff);
+        test.equal(c.rgb(n >> 16 & 255, n >> 8 & 255, n & 255), base);
+        test.equal(c.packed(c.complement(c.complement(base))), rgb);
+        test.equal(c.composite(base, c.from_rgba(rgb << 8)), base);
+        test.equal(c.composite(base, other), other);
+        test.equal(c.packed(c.mix(base, other, 0f64, "rgb")?), rgb);
+        test.equal(c.packed(c.mix(base, other, 1f64, "rgb")?), rgb ^ 0xffffff);
+        let ink = c.text_color(base);
+        test.expect(ink == c.gray(0f64) || ink == c.gray(1f64), "text color");
+        test.expect(c.contrast(base, ink) > 4.5f64, "text contrast");
+        test.equal(c.simulate(base, "deuter")?, c.simulate(base, "deuteranopia")?);
+        test.equal(c.paint(sample_text(n), some(base), none(), "off", true, true, true)?, sample_text(n));
+        test.expect(text.starts_with(c.ansi(base, n % 2 == 0), "\u{1b}["), "ANSI prefix");
+        let palette = c.distinct(2, "cie76", [base, other], false)?;
+        test.equal(palette.minimum, c.distance(base, other, "cie76")?);
+        test.expect(is_err(c.distinct(257 + n % 5, "cie76", [base, other], false)), "palette maximum");
+        let names = c.named();
+        let target = names[n % list_len(names)].value;
+        let count = n % 10 + 1;
+        let matches = c.nearest(target, count);
+        test.equal(list_len(matches), count);
+        test.equal(matches[0].value, target);
+        let strategies = ["rgb", "gray", "vivid", "lch_hue"];
+        let random = c.random(strategies[n % 4])?;
+        test.equal(c.packed_rgba(random) & 255, 255);
+        test.equal(c.packed(c.parse(c.hex(random))?), c.packed(random));
+        ok(())
+    })
+}

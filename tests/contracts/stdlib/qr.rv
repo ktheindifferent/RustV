@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std qr;
+use std encoding;
 use std raster;
 use std text;
 use std test;
@@ -51,6 +52,20 @@ fn test_qr_symbols() -> result<unit> {
         test.equal(image_width(picture),(size+8)*scale);
         test.equal(image_height(picture),image_width(picture));
         test.equal(qr.read_bytes(picture)?,[data]);
+        test.equal(qr.level(symbol),["low","medium","quartile","high"][n%4]);
+        if let ok(message) = encoding.text(data) {
+            test.equal(qr.read(picture)?,[message]);
+        } else {
+            test.expect(is_err(qr.read(picture)), "invalid UTF-8 QR message");
+        }
+        let margin = n%9;
+        let edge = size+2*margin;
+        let width = int_text(edge*8);
+        let drawing = qr.svg(symbol,margin,n%2==0)?;
+        test.expect(text_contains(drawing,"viewBox=\"0 0 "+width+" "+width+"\""), "SVG size");
+        let art_rows = text_split(qr.unicode(symbol,margin,n%2==1)?,"\n");
+        test.equal(list_len(art_rows),(edge+1)/2);
+        for row in art_rows { test.equal(text.char_count(row),edge); }
         ok(())
     })
 }

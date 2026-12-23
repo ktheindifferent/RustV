@@ -156,3 +156,31 @@ fn test_binary_frames() -> result<unit> {
         ok(())
     })
 }
+
+fn test_binary_generated_layouts() -> result<unit> {
+    trials(|n| {
+        let width = 1 + n % 8;
+        let count = draw(n, 0) % 6;
+        let data = sample_bytes(n, count * (width + 1) + 1);
+        let key = bin.bytes_layout(width);
+        let pair = read_binary(bin.pair_layout(key, bin.bytes_layout(1)))?;
+        let swap = bin.Mapping(|p: (bytes, bytes)| (p.1, p.0), |p: (bytes, bytes)| (p.1, p.0));
+        let batch = read_binary(bin.list_layout(bin.map_layout(pair, swap), count))?;
+        let decoded = read_binary(bin.read_layout(bin.reader(data), batch))?;
+        test.equal(decoded.rest.offset, bytes.len(data) - 1);
+        test.equal(list_len(decoded.value), count);
+        for i, item in decoded.value {
+            let start = i * (width + 1);
+            let mid = start + width;
+            test.equal(item, (data[mid..mid + 1], data[start..mid]));
+        }
+        let encoded = read_binary(bin.write_layout(batch, decoded.value))?;
+        test.equal(encoded, data[..bytes.len(data) - 1]);
+        test.equal(is_ok(bin.list_layout(bin.bytes_layout(0), n)), n == 0);
+        test.equal(is_ok(bin.list_layout(key, n)), n <= MAX_INT / width);
+        test.equal(is_ok(bin.pair_layout(key, bin.bytes_layout(n))), n <= MAX_INT - width);
+        test.equal(is_ok(bin.write_layout(bin.bytes_layout(n), data)), n == bytes.len(data));
+        test.equal(is_ok(bin.read_layout(bin.reader(data), bin.bytes_layout(n))), n <= bytes.len(data));
+        ok(())
+    })
+}

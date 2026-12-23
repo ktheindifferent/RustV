@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// In-memory substitute for the file identity host. Removal errors are
+// sentinels so tests can distinguish an attempted removal from a refusal.
+module host;
+use std fs;
+
+pub struct Handle(Info info);
+
+pub fn open_entry(path name) -> result<Handle> {
+    ok(Handle(observe(name)?))
+}
+pub fn information(Handle handle) -> result<Info> {
+    if handle.info.volume == ~0 {
+        return err("no metadata");
+    }
+    ok(handle.info)
+}
+
+pub fn child(path parent, text leaf) -> path {
+    fs.join(parent, leaf)
+}
+
+pub fn observe(path name) -> result<Info> {
+    if name == path("missing") {
+        return err("not found");
+    }
+    // The test installs a marker between the two publication attempts.
+    if fs.file_name(name) == some(path("replacement")) && fs.exists(name)? {
+        return ok(Info(false, true, false, 7, 12, 13, true));
+    }
+    let folder = name == path("dir");
+    ok(Info(folder, !folder, name == path("link"), 7, 11, 13, true))
+}
+
+pub fn remove_entry(path name, bool directory) -> result<unit> {
+    if name == path("unlinked") && !directory {
+        return ok(());
+    }
+    err(if directory {
+        "removed directory"
+    } else {
+        "removed file"
+    })
+}

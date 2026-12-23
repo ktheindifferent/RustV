@@ -222,6 +222,15 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
 
+The runner snapshots the RustV test files, compiler and directly linked
+helpers before discovery. A port can add tests while an instrumented SDK
+is compiling. Keep discovery and execution on the same copy and reject
+any mismatch in test names. `python3 tests/contract_runner.py` simulates
+this edit. Rebuild the SDK before running against a new library revision.
+When changing the files embedded by `bootstrap/synchronous.rs`, update
+the shared input list in `tools/contract_coverage.py` for the text module
+inside `build/unicode_text.rs`. The SDK calls those definitions directly.
+
 The declaration fuzzer found a stage disagreement with
 `python3 tests/compiler_fuzz.py --declarations --seed 20344765 --cases 1`.
 When a closing angle is missing, the type parser can see an interpolation
@@ -261,11 +270,16 @@ Some private helpers are only called by Windows or real devices. The
 runner's `COMPANIONS` links source files directly, using `FRAGMENTS`
 for files that also contain embedded host declarations. Keep the body
 and source line numbers intact. Test adapters live in
-`tests/contracts/stdlib/{identity,platform,playback,xml_input}.rv`. They
-provide file identities, directory entries and a bounded byte reader
-without opening a device. In the identity tests, sentinel errors show
-which removals were attempted. Real handle checks stay in
-`stdlib/temporary/tests.rs`.
+`tests/contracts/stdlib/{platform,playback,xml_input}.rv`. They provide
+directory entries and a bounded byte reader without opening a device.
+For a qualified host API, prefer `HOST_MODULES`. In
+`core/file_identity.rv`, change only the import to `use local host;` in the
+temporary copy. The [fixture](../tests/contracts/identity_host.rv)
+reports simulated observations and sentinel removal errors. The
+[identity suite](../tests/contracts/stdlib/identity.rv) changes an
+observation during the exclusive install callback to test revalidation
+before the link fallback. The real OS checks stay in
+`stdlib/temporary/tests.rs`. Never credit a fixture line as a source hit.
 Use `python3 tools/contracts.py stdlib.identity stdlib.platform stdlib.playback stdlib.xml_input --measure-stdlib`
 and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.

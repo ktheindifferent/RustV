@@ -50,3 +50,48 @@ fn test_uuid_generators() -> result<unit> {
     }
     ok(())
 }
+
+fn test_uuid_node_and_namespace_bounds() -> result<unit> {
+    trials(|n| {
+        let node = sample_bytes(n, 6);
+        let wrong = sample_bytes(n, n % 18);
+        test.equal(is_ok(u.v1_with_node(wrong)), n % 18 == 6);
+        test.equal(is_ok(u.v6_with_node(wrong)), n % 18 == 6);
+        test.equal(u.node(u.v1_with_node(node)?), some(node));
+        test.equal(u.node(u.v6_with_node(node)?), some(node));
+        let random = u.random_node();
+        test.equal(bytes.len(random), 6);
+        test.equal(byte_at(random, 0) & 1, 1);
+        let space = u.namespace(["dns", "URL", "oid", "X500"][n % 4])?;
+        test.equal(u.namespace(u.hyphenated(space))?, space);
+        let data = sample_bytes(n, n % 97);
+        let digest3 = u.v3(space, data);
+        let digest5 = u.v5(space, data);
+        test.equal(u.version_name(digest3), some("Md5"));
+        test.equal(u.version_name(digest5), some("Sha1"));
+        let blank = if n % 2 == 0 {
+            u.nil()
+        } else {
+            u.max()
+        };
+        let raw = u.bytes(blank);
+        for i in 0..16 {
+            test.equal(byte_at(raw, i), if n % 2 == 0 {
+                0
+            } else {
+                255
+            });
+        }
+        for (id, v) in [(u.v1(), 1), (digest3, 3), (u.v4(), 4), (digest5, 5), (u.v6(), 6), (u.v7(), 7)] {
+            test.equal(u.variant(id), "RFC4122");
+            test.equal(u.version(id), v);
+            let stamp = u.timestamp(id);
+            test.equal(is_some(stamp), v == 1 || v == 6 || v == 7);
+            if let some(t) = stamp {
+                test.expect(t.nanos < 1000000000, "nanosecond range");
+                test.equal(u.unix_ms(id), some(t.seconds * 1000 + t.nanos / 1000000));
+            }
+        }
+        ok(())
+    })
+}

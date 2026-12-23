@@ -26,6 +26,11 @@ for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--mea
 
 results, detail = contracts.read_results(BytesIO(b"RustV trial 1\nok  test_a\nRustV trial 2\ninterrupted\n"))
 assert results["test_a"]["passed"] and "Last input 2" in detail and "interrupted" in detail
+results, detail = contracts.read_results(BytesIO(b"FAILED  test_a\nok  test_a\n"))
+assert not results["test_a"]["passed"] and "Duplicate" in results["test_a"]["detail"]
+incomplete = dict(cases=["test_a"])
+contracts.record_results([incomplete], 0, {"test_a": dict(passed=True)}, "", complete=False)
+assert not incomplete["passed"] and "Missing coverage" in incomplete["error"]
 
 # Only probe the current output, including specialized scalar code. For
 # boxed async functions the body runs when polled, after construction.
@@ -70,6 +75,11 @@ with tempfile.TemporaryDirectory(dir=contracts.BUILD) as directory:
         assert len(src) == len(excerpt) and any(excerpt)
         assert all(not line or line == src[i] for i, line in enumerate(excerpt))
         assert all(not line.startswith("host fn ") for line in excerpt)
+    for module, fixture in contracts.HOST_MODULES.items():
+        original = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8")
+        adapted = contracts.companion(module, work).read_text(encoding="utf-8")
+        assert adapted != original and adapted.replace("use local host;", "use host;") == original
+        assert (ROOT / "tests/contracts" / fixture).is_file()
     dest = work / "report.json"
     command = [sys.executable, contracts.__file__, "--list", "--report", dest]
     saved = subprocess.run(command, capture_output=True, timeout=30, check=True)
@@ -108,7 +118,23 @@ fn test_third() -> bool { true }
             assert "maximum input" in row["test_first"]["detail"], row
             assert "returned reason" in row["test_second"]["detail"], row
             assert row["test_first"]["trial"] == row["test_second"]["trial"] == str(contracts.MAX_INT)
+    # New cases arriving between discovery and execution only affect
+    # the next snapshot. Exercise the drift diagnostics separately.
+    first = work / "first"
+    frozen = work / "frozen"
+    contracts.snapshot(first)
+    suite["source"] = "tests/contracts/language/probe.rv"
+    source = first / suite["source"]
+    source.write_text("fn test_original() -> bool { true }", encoding="utf-8")
+    contracts.snapshot(frozen, first)
+    suite = contracts.select(contracts.catalog(frozen)["suites"], ["language.probe"])[0]
+    source.write_text("fn test_replaced() -> bool { true }", encoding="utf-8")
+    contracts.run_batch([suite], options, root=frozen)
+    assert suite["passed"] and list(suite["results"]) == ["test_original"], suite
+    contracts.run_batch([suite], options, root=first)
+    assert not suite["passed"] and "Missing results: test_original" in suite["error"], suite
+    assert "Unexpected results: test_replaced" in suite["error"], suite
     source.write_text("fn test_broken( {", encoding="utf-8")
-    contracts.run_batch([suite], options)
+    contracts.run_batch([suite], options, root=first)
     assert suite["error"] and not suite["passed"], suite
 print("Contract discovery, invalid inputs, isolation, replay and incomplete runs passed")

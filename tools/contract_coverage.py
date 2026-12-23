@@ -107,7 +107,10 @@ class Measurement:
                     # embedded in unicode_text.rs. Its wrap and _word have
                     # namesakes in the outer Unicode module.
                     inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
-                    inputs_text.append("core/byte_search.rv")
+                    # Shared helpers in bootstrap/synchronous.rs belong to
+                    # both this embedded module and other generated outputs.
+                    inputs_text.extend(["core/byte_search.rv", "core/decimal.rv",
+                                        "core/decimal_shortest.rv"])
                     start = code.index("pub mod text {")
                     end = code.index(f"pub use self::source_{len(inputs_text)-1}::", start)
                     embedded = symbols(inputs_text)
