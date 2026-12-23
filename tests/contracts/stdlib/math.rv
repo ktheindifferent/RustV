@@ -2,6 +2,53 @@
 use std math as m;
 use std test;
 
+fn test_math_integer_policies() -> result<unit> {
+    let low = -9223372036854775808i64;
+    let high = 9223372036854775807i64;
+    test.equal(m.abs_diff(low, high), MAX_INT);
+    test.equal(m.saturating_mul(low, -1i64), high);
+    test.equal(m.saturating_sub(0u8, 1u8), 0u8);
+    test.equal(m.saturating_add(-128i8, -1i8), -128i8);
+    test.equal(m.wrapping_add(255u8, 1u8), 0u8);
+    test.equal(m.wrapping_sub(0u16, 1u16), 65535u16);
+    test.equal(m.wrapping_mul(64i8, 2i8), -128i8);
+    test.equal(m.checked_shl(1i8, 7), some(-128i8));
+    test.equal(m.checked_shr(-1i32, 31), some(-1i32));
+    test.equal(m.checked_shl(1u16, 16), none());
+    test.equal(m.checked_shr(1u32, MAX_INT), none());
+    test.equal(m.count_zeros(-128i8), 7);
+    test.equal(m.rotate_left(-128i8, 1), 1i8);
+    test.equal(m.rotate_right(1i8, MAX_INT), 2i8);
+    for a in [low, low + 1i64, -7i64, -1i64, 0i64, 1i64, 7i64, high] {
+        for b in [low, -3i64, -1i64, 0i64, 1i64, 3i64, high] {
+            test.equal(m.add_i64(a, b), m.checked_add(a, b));
+            test.equal(m.sub_i64(a, b), m.checked_sub(a, b));
+            test.equal(m.mul_i64(a, b), m.checked_mul(a, b));
+            test.equal(m.div_i64(a, b), m.checked_div(a, b));
+            test.equal(m.rem_i64(a, b), m.checked_rem(a, b));
+            test.equal(m.div_euclid_i64(a, b), m.checked_div_euclid(a, b));
+            test.equal(m.rem_euclid_i64(a, b), m.checked_rem_euclid(a, b));
+        }
+    }
+    test.equal(m.div_euclid_i64(-7i64, -3i64), some(3i64));
+    test.equal(m.rem_euclid_i64(-7i64, low), some(high - 6i64));
+    test.equal(m.rem_euclid_i64(low, -1i64), none());
+    test.equal(m.div_i64(low, -1i64), none());
+    trials(|n| {
+        let a = m.i64_from_bits(n);
+        let b = m.i64_from_bits(draw(n, 2));
+        test.equal(m.rotate_left(m.rotate_right(a, n), n), a);
+        test.equal(m.abs_diff(a, b), m.abs_diff(b, a));
+        test.equal(m.wrapping_sub(m.wrapping_add(a, b), b), a);
+        if let some(r) = m.checked_rem_euclid(a, b) {
+            let q = option_ok_or(m.checked_div_euclid(a, b), "missing quotient")?;
+            test.expect(r >= 0i64 && m.magnitude(r) < m.magnitude(b), "Euclidean range");
+            test.equal(m.wrapping_add(m.wrapping_mul(q, b), r), a);
+        }
+        ok(())
+    })
+}
+
 fn test_math_integer_bounds() -> result<unit> {
     test.equal(m.mul_high(MAX_INT, MAX_INT), MAX_INT - 1);
     test.equal(m.mul_high(0, MAX_INT), 0);

@@ -214,21 +214,9 @@ function standard(vm) {
     def("math.magnitude", "i64", n => mathWord(vm.wasm.math_magnitude(n.value)));
     def("math.floor_multiple_i64", "i64 i64", (n, step) =>
         vm.wasm.math_floor_multiple_i64(n.value, step.value) ? some(new Signed(vm.wasm.math_value())) : none);
-    for (const [name, op] of [["add", "+"], ["sub", "-"], ["mul", "*"], ["div", "/"], ["rem", "%"]]) {
-        def("math." + name + "_i64", "i64 i64", (a, b, at) => {
-            try { return some(binary(vm, a, op, b, at)); }
-            catch (error) { if (error instanceof Diagnostic) return none; throw error; }
-        });
-    }
-    for (const operation of ["div_euclid", "rem_euclid"]) {
-        def("math." + operation + "_i64", "i64 i64", (lhs, rhs) => {
-            const a = lhs.value, b = rhs.value;
-            if (b === 0n || (a === MIN_I64 && b === -1n)) return none;
-            const raw = a % b;
-            const residue = raw < 0n ? raw + (b < 0n ? -b : b) : raw;
-            const result = operation === "rem_euclid" ? residue : (a - residue) / b;
-            return result < MIN_I64 || result > MAX_I64 ? none : some(new Signed(result));
-        });
+    for (const op of ["add", "sub", "mul", "div", "rem", "div_euclid", "rem_euclid"]) {
+        def("math." + op + "_i64", "i64 i64", (a, b) =>
+            vm.wasm["math_" + op + "_i64"](a.value, b.value) ? some(new Signed(vm.wasm.math_value())) : none);
     }
     def("math.widen", "f32", n => new Double(n));
     def("math.narrow", "f64", n => Math.fround(n.value));
@@ -250,75 +238,37 @@ function standard(vm) {
     def("math.saturating_int64", "f64", n => saturate(n.value, 0n, MAX_INT));
     def("math.atan2_64", "f64 f64", (y, x) => new Double(Math.atan2(y.value, x.value)));
     def("math.hypot64", "f64 f64", (x, y) => new Double(Math.hypot(x.value, y.value)));
-    // Use exact integer intermediates and reduce once at the operand's width.
-    // Never convert a user-supplied shift count to a JS Number.
-    function widthOf(x, at) {
+    // Dispatch to the same generic implementation as the native SDK.
+    // Width carries the sign. Counts and data remain 64-bit BigInts.
+    function integerMath(name, x, y, at) {
         const fixed = x instanceof FixedInteger;
-        const bits = fixed ? x.bits : 64;
-        const n = fixed ? x.value : requireType(x, "int", at);
-        const width = BigInt(bits);
-        const signed = fixed && x.type[0] === "i";
-        const low = signed ? -(1n << (width - 1n)) : 0n;
-        const high = (1n << width) + low - 1n;
-        const make = v => fixed ? x.with(x.wrap(v), at) : v & MAX_INT;
-        return {bits, width, n, low, high, make};
+        const width = fixed ? (x.type[0] === "i" ? -x.bits : x.bits) : 64;
+        const left = fixed ? x.value : requireType(x, "int", at);
+        const right = y instanceof FixedInteger ? y.value : y;
+        const make = v => fixed ? x.with(x.wrap(v), at) : mathWord(v);
+        const result = vm.wasm["math_" + name](width, left, right);
+        if (name.startsWith("checked_")) return result ? some(make(vm.wasm.math_value())) : none;
+        if (name.startsWith("overflowing_")) return tupleValue([make(vm.wasm.math_value()), Boolean(result)]);
+        if (name === "abs_diff" || name.startsWith("count_") || name.endsWith("_zeros")) return mathWord(result);
+        return make(result);
+    }
+    function sameWidth(name) {
+        def("math." + name, "* *", (x, y, at) => {
+            requireType(y, kind(x), at);
+            return integerMath(name, x, y, at);
+        });
     }
     for (const op of ["add", "sub", "mul"]) {
-        for (const mode of ["checked", "wrapping", "saturating", "overflowing"]) {
-            def("math." + mode + "_" + op, "* *", (x, y, at) => {
-                requireType(y, kind(x), at);
-                const {n, low, high, make} = widthOf(x, at);
-                const rhs = y instanceof FixedInteger ? y.value : y;
-                const raw = op === "add" ? n + rhs : op === "sub" ? n - rhs : n * rhs;
-                const overflow = raw < low || raw > high;
-                if (mode === "checked") return overflow ? none : some(make(raw));
-                if (mode === "saturating") return make(raw < low ? low : raw > high ? high : raw);
-                if (mode === "overflowing") return tupleValue([make(raw), overflow]);
-                return make(raw);
-            });
-        }
+        for (const mode of ["checked", "wrapping", "saturating", "overflowing"]) sameWidth(mode + "_" + op);
     }
-    def("math.abs_diff", "* *", (x, y, at) => {
-        requireType(y, kind(x), at);
-        const a = widthOf(x, at).n, b = widthOf(y, at).n;
-        return a < b ? b - a : a - b;
-    });
-    for (const operation of ["div", "rem", "div_euclid", "rem_euclid"]) {
-        def("math.checked_" + operation, "* *", (x, y, at) => {
-            requireType(y, kind(x), at);
-            const {n, low, make} = widthOf(x, at);
-            const rhs = y instanceof FixedInteger ? y.value : y;
-            if (!rhs || (n === low && rhs === -1n)) return none;
-            const residue = n % rhs;
-            if (operation === "div") return some(make(n / rhs));
-            if (operation === "rem") return some(make(residue));
-            const r = residue < 0n ? residue + (rhs < 0n ? -rhs : rhs) : residue;
-            return some(make(operation === "rem_euclid" ? r : (n - r) / rhs));
-        });
+    for (const op of ["abs_diff", "checked_div", "checked_rem", "checked_div_euclid", "checked_rem_euclid"]) {
+        sameWidth(op);
     }
-    for (const operation of ["checked_shl", "checked_shr", "rotate_left", "rotate_right"]) {
-        def("math." + operation, "* int", (x, count, at) => {
-            const {n, bits, width, make} = widthOf(x, at);
-            if (operation.startsWith("checked")) {
-                if (count >= width) return none;
-                return some(make(operation === "checked_shl" ? n << count : n >> count));
-            }
-            const unsigned = BigInt.asUintN(bits, n);
-            const left = (operation === "rotate_left" ? count : -count) & (width - 1n);
-            return make((unsigned << left) | (unsigned >> (width - left)));
-        });
+    for (const op of ["checked_shl", "checked_shr", "rotate_left", "rotate_right"]) {
+        def("math." + op, "* int", (x, count, at) => integerMath(op, x, count, at));
     }
-    for (const operation of ["count_ones", "count_zeros", "leading_zeros", "trailing_zeros", "reverse_bits", "swap_bytes64"]) {
-        def("math." + operation, "*", (x, at) => {
-            const {n, bits, make} = widthOf(x, at);
-            const raw = BigInt.asUintN(bits, n).toString(2).padStart(bits, "0");
-            if (operation === "leading_zeros") return BigInt(raw.match(/^0*/)[0].length);
-            if (operation === "trailing_zeros") return BigInt(raw.match(/0*$/)[0].length);
-            if (operation === "count_ones") return BigInt(raw.replaceAll("0", "").length);
-            if (operation === "count_zeros") return BigInt(raw.replaceAll("1", "").length);
-            const parts = operation === "reverse_bits" ? [...raw] : raw.match(/.{8}/g);
-            return make(BigInt("0b" + parts.reverse().join("")));
-        });
+    for (const op of ["count_ones", "count_zeros", "leading_zeros", "trailing_zeros", "reverse_bits", "swap_bytes64"]) {
+        def("math." + op, "*", (x, at) => integerMath(op, x, 0n, at));
     }
     def("math.isqrt", "int", n => vm.wasm.math_isqrt(n));
     def("math.hypot_int", "int int", (x, y) => mathOption(vm.wasm.math_hypot_int(x, y)));

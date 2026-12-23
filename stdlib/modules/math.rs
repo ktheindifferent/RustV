@@ -4,13 +4,6 @@ use rustv_std::RvInteger;
 pub async fn rv_from_int(value: u64) -> f32 { value as f32 }
 pub async fn rv_real(value: u64) -> f64 { value as f64 }
 pub async fn rv_real_i64(value: i64) -> f64 { value as f64 }
-pub async fn rv_add_i64(a: i64, b: i64) -> Option<i64> { a.checked_add(b) }
-pub async fn rv_sub_i64(a: i64, b: i64) -> Option<i64> { a.checked_sub(b) }
-pub async fn rv_mul_i64(a: i64, b: i64) -> Option<i64> { a.checked_mul(b) }
-pub async fn rv_div_i64(a: i64, b: i64) -> Option<i64> { a.checked_div(b) }
-pub async fn rv_rem_i64(a: i64, b: i64) -> Option<i64> { a.checked_rem(b) }
-pub async fn rv_div_euclid_i64(a: i64, b: i64) -> Option<i64> { a.checked_div_euclid(b) }
-pub async fn rv_rem_euclid_i64(a: i64, b: i64) -> Option<i64> { a.checked_rem_euclid(b) }
 pub async fn rv_widen(value: f32) -> f64 { f64::from(value) }
 pub async fn rv_narrow(value: f64) -> f32 { value as f32 }
 pub async fn rv_bits(value: f32) -> u64 { u64::from(value.to_bits()) }
@@ -26,44 +19,15 @@ pub async fn rv_swap_bytes64<T: RvInteger>(bits: T) -> T {
 pub async fn rv_clamp64(value: f64, lower: f64, upper: f64) -> f64 { value.clamp(lower, upper) }
 pub async fn rv_trunc_i64(value: f64) -> i64 { value as i64 }
 pub async fn rv_saturating_int64(value: f64) -> u64 { value as u64 }
-pub async fn rv_checked_add<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_add(b) }
-pub async fn rv_checked_sub<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_sub(b) }
-pub async fn rv_checked_mul<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_mul(b) }
-pub async fn rv_checked_div<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_div(b) }
-pub async fn rv_checked_rem<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_rem(b) }
-pub async fn rv_checked_div_euclid<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_div_euclid(b) }
-pub async fn rv_checked_rem_euclid<T: RvInteger>(a: T, b: T) -> Option<T> { a.checked_rem_euclid(b) }
-pub async fn rv_saturating_add<T: RvInteger>(a: T, b: T) -> T { a.saturating_add(b) }
-pub async fn rv_saturating_sub<T: RvInteger>(a: T, b: T) -> T { a.saturating_sub(b) }
-pub async fn rv_saturating_mul<T: RvInteger>(a: T, b: T) -> T { a.saturating_mul(b) }
-pub async fn rv_wrapping_add<T: RvInteger>(a: T, b: T) -> T { a.wrapping_add(b) }
-pub async fn rv_wrapping_sub<T: RvInteger>(a: T, b: T) -> T { a.wrapping_sub(b) }
-pub async fn rv_wrapping_mul<T: RvInteger>(a: T, b: T) -> T { a.wrapping_mul(b) }
 pub async fn rv_overflowing_add<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overflowing_add(b) }
 pub async fn rv_overflowing_sub<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overflowing_sub(b) }
 pub async fn rv_overflowing_mul<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overflowing_mul(b) }
-pub async fn rv_abs_diff<T: RvInteger>(a: T, b: T) -> u64 { a.abs_diff(b) }
 
-pub async fn rv_checked_shl<T: RvInteger>(value: T, count: u64) -> Option<T> {
-    (count < T::WIDTH).then(|| value << count)
-}
-pub async fn rv_checked_shr<T: RvInteger>(value: T, count: u64) -> Option<T> {
-    (count < T::WIDTH).then(|| value >> count)
-}
 pub async fn rv_count_ones<T: RvInteger>(value: T) -> u64 { value.integer().count_ones() as u64 }
-pub async fn rv_count_zeros<T: RvInteger>(value: T) -> u64 { T::WIDTH - value.integer().count_ones() as u64 }
 pub async fn rv_leading_zeros<T: RvInteger>(value: T) -> u64 { value.integer().leading_zeros() as u64 - (64 - T::WIDTH) }
 pub async fn rv_trailing_zeros<T: RvInteger>(value: T) -> u64 { (value.integer().trailing_zeros() as u64).min(T::WIDTH) }
 pub async fn rv_reverse_bits<T: RvInteger>(value: T) -> T {
     T::rv_from_bits(value.integer().reverse_bits() >> (64 - T::WIDTH))
-}
-pub async fn rv_rotate_left<T: RvInteger>(value: T, count: u64) -> T {
-    let n = count % T::WIDTH;
-    T::rv_from_bits(value.integer() << n | value.integer() >> ((T::WIDTH - n) % T::WIDTH))
-}
-pub async fn rv_rotate_right<T: RvInteger>(value: T, count: u64) -> T {
-    let n = count % T::WIDTH;
-    T::rv_from_bits(value.integer() >> n | value.integer() << ((T::WIDTH - n) % T::WIDTH))
 }
 
 pub async fn rv_from_i64(value: i64) -> f32 { value as f32 }

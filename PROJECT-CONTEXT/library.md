@@ -115,9 +115,9 @@ erased message.
 
 ## Integer arithmetic
 
-The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight integer types. Shifts reduce the count modulo `T::WIDTH`. Preserve unsigned bit patterns at the source width for base formatting and use signed mathematical values for checked conversions. `stdlib/modules/math.rs` delegates overflow decisions to the matching integer primitive. Keep integer operations above the hosted floating-point boundary for `no_std` slices. Both embedded emitters map the trait import into the generated module. Register generic host functions with `native_parameters` in `tools/standard_signatures.py` so both the solver and editor know their bounds.
+The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight integer types. Shifts reduce the count modulo `T::WIDTH`. Preserve unsigned bit patterns at the source width for base formatting and use signed mathematical values for checked conversions. `stdlib/modules/math.rs` exposes the primitive overflow flags, bit counts and permutations. Keep overflow policies in `core/math.rv`. Keep integer operations above the hosted floating-point boundary for `no_std` slices. Both embedded emitters map the trait import into the generated module. Register generic host functions with `native_parameters` in `tools/standard_signatures.py` so both the solver and editor know their bounds.
 
-Run `python3 tests/widths.py` for all six narrow widths, C type spellings, constants, checked conversions, rotations and signed arithmetic. Use `python3 tests/integer_math.py` for three-stage equality, 4,096 pairs on each 64-bit type against a wide-integer reference, shifts up to the largest `int`, and freestanding code. Use `python3 tests/native_library.py` for C99 and C++17 and `tests/language_programs.py` for native and compiled WebAssembly.
+Run `python3 tests/widths.py` for all six narrow widths, C type spellings, constants, checked conversions, rotations and signed arithmetic. Use `python3 tests/integer_math.py` for three-stage equality, every 8-bit pair, boundary cases at 16 and 32 bits, 4,096 pairs on each 64-bit type against a wide-integer reference, shifts up to the largest `int`, and freestanding code. Use `python3 tests/native_library.py` for C99 and C++17 and `tests/language_programs.py` for native and compiled WebAssembly.
 
 ## Text algorithms
 
@@ -491,6 +491,13 @@ checks the carry out of the two-word sum of squares before comparing
 candidate squares. Keep float classification bitwise so Clippy accepts
 the generated source. Use the correct rounded constant at each precision.
 
+For integer arithmetic, `leading_zeros` of a zero word gives the width
+without a cast. Preserve signed shift semantics and mask the sign bits
+when rotating. Guard both division and remainder against zero and the
+signed minimum divided by minus one. Adjust the Euclidean remainder
+without negating the divisor. Split distances at zero so even the full
+signed range fits in `int`.
+
 `_integral` clears fractional bits directly. Retain the sign when
 rounding to zero and the payload when the input is NaN. A tie in
 `min` or `max` selects the second operand. The browser uses the same
@@ -503,9 +510,10 @@ compile the scalar source using `math_algorithms` in
 `bootstrap/synchronous.rs`. Keep that source independent of strings,
 collections and hosted math so `bootstrap/abi.rs` can include it in
 a `no_std` library. The playground calls the compiled functions directly
-through `playground/math_calls.rs`. For optional integers the boolean
-indicates presence. Read the word immediately on success. All 64 bits
-can be significant, including for negative floor multiples.
+through `playground/math_calls.rs`. A negative width selects a signed
+operand. The boolean returned by a checked call indicates presence.
+Read the word on success. An overflowing call always sets the word
+and returns the overflow flag. Read it before the next call.
 
 Run `python3 tests/integer_math.py` for the wide reference, all short
 float encodings and a freestanding compile. Check `tests/synchronous.py`

@@ -186,6 +186,100 @@ fn rounding() {
     }
 }
 
+// The host supplies the expected width and signedness for each RustV
+// instantiation. Include both signs of the divisor and the top shift bit.
+macro_rules! compare_width {
+    ($ty:ty, $x:expr, $y:expr) => {{
+        let (a, b) = ($x as $ty, $y as $ty);
+        let (add, sub, mul, distance) = rv_changes(a, b);
+        assert_eq!(
+            add,
+            (
+                a.checked_add(b),
+                a.saturating_add(b),
+                a.wrapping_add(b),
+                a.overflowing_add(b)
+            )
+        );
+        assert_eq!(
+            sub,
+            (
+                a.checked_sub(b),
+                a.saturating_sub(b),
+                a.wrapping_sub(b),
+                a.overflowing_sub(b)
+            )
+        );
+        assert_eq!(
+            mul,
+            (
+                a.checked_mul(b),
+                a.saturating_mul(b),
+                a.wrapping_mul(b),
+                a.overflowing_mul(b)
+            )
+        );
+        assert_eq!(distance, a.abs_diff(b) as u64);
+        assert_eq!(
+            rv_divide(a, b),
+            (
+                a.checked_div(b),
+                a.checked_rem(b),
+                a.checked_div_euclid(b),
+                a.checked_rem_euclid(b),
+            )
+        );
+        let count = $y as u64;
+        let n = count as u32;
+        let width = u64::from(<$ty>::BITS);
+        assert_eq!(
+            rv_bits(a, count),
+            (
+                (count < width).then(|| a << n),
+                (count < width).then(|| a >> n),
+                a.rotate_left(n),
+                a.rotate_right(n),
+                a.reverse_bits(),
+                a.swap_bytes(),
+                u64::from(a.count_ones()),
+                u64::from(a.count_zeros()),
+                u64::from(a.leading_zeros()),
+                u64::from(a.trailing_zeros()),
+            )
+        );
+    }};
+}
+
+fn narrow_widths(inputs: &[u64]) {
+    for x in 0u16..256 {
+        for y in 0u16..256 {
+            compare_width!(u8, x, y);
+            compare_width!(i8, x, y);
+        }
+    }
+    let mut all = inputs.to_vec();
+    for width in [16, 32] {
+        let sign = 1u64 << (width - 1);
+        all.extend([
+            width - 1,
+            width,
+            width + 1,
+            sign - 1,
+            sign,
+            sign + 1,
+            2 * sign - 1,
+        ]);
+    }
+    for &x in &all {
+        for &y in &all {
+            compare_width!(u16, x, y);
+            compare_width!(i16, x, y);
+            compare_width!(u32, x, y);
+            compare_width!(i32, x, y);
+        }
+    }
+}
+
 fn main() {
     rounding();
     short_formats();
@@ -199,6 +293,7 @@ fn main() {
         state ^= state << 17;
         inputs.push(state);
     }
+    narrow_widths(&inputs);
     for &a in &inputs {
         for &b in &inputs {
             signed(a as i64, b as i64);

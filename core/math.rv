@@ -2,6 +2,119 @@
 // Scalar algorithms shared with the allocation-free native interfaces.
 use std math as raw;
 
+// Use the source width for all operations, including shifts on signed
+// operands. A zero word has one leading zero per bit of its type.
+
+fn _checked<T: integer>((T, bool) pair) -> option<T> {
+    if pair.1 { none() } else { some(pair.0) }
+}
+
+fn checked_add<T: integer>(T a, T b) -> option<T> { _checked(raw.overflowing_add(a, b)) }
+fn checked_sub<T: integer>(T a, T b) -> option<T> { _checked(raw.overflowing_sub(a, b)) }
+fn checked_mul<T: integer>(T a, T b) -> option<T> { _checked(raw.overflowing_mul(a, b)) }
+fn wrapping_add<T: integer>(T a, T b) -> T { raw.overflowing_add(a, b).0 }
+fn wrapping_sub<T: integer>(T a, T b) -> T { raw.overflowing_sub(a, b).0 }
+fn wrapping_mul<T: integer>(T a, T b) -> T { raw.overflowing_mul(a, b).0 }
+
+fn _saturate<T: integer>((T, bool) pair, bool low, int width) -> T {
+    if !pair.1 { return pair.0; }
+    let zero = pair.0 & ~pair.0;
+    let last = width - 1;
+    let least = if ~zero < zero { ~zero << last } else { zero };
+    if low { least } else { ~least }
+}
+
+fn saturating_add<T: integer>(T a, T b) -> T {
+    let zero = a & ~a;
+    _saturate(raw.overflowing_add(a, b), a < zero, raw.leading_zeros(zero))
+}
+
+fn saturating_sub<T: integer>(T a, T b) -> T {
+    _saturate(raw.overflowing_sub(a, b), a < b, raw.leading_zeros(a & ~a))
+}
+
+fn saturating_mul<T: integer>(T a, T b) -> T {
+    let zero = a & ~a;
+    _saturate(raw.overflowing_mul(a, b), (a ^ b) < zero, raw.leading_zeros(zero))
+}
+
+// Both division and remainder reject a zero divisor and signed MIN / -1.
+fn _divides<T: integer>(T a, T b) -> bool {
+    let zero = a & ~a;
+    if b == zero { return false; }
+    if a >= zero || b != ~zero { return true; }
+    // Only the most negative value loses all its set bits in one shift.
+    return (a << 1) != zero;
+}
+
+fn checked_div<T: integer>(T a, T b) -> option<T> {
+    if _divides(a, b) { some(a / b) } else { none() }
+}
+
+fn checked_rem<T: integer>(T a, T b) -> option<T> {
+    if _divides(a, b) { some(a % b) } else { none() }
+}
+
+fn checked_div_euclid<T: integer>(T a, T b) -> option<T> {
+    if !_divides(a, b) { return none(); }
+    let zero = a & ~a;
+    let q = a / b;
+    if a % b >= zero { return some(q); }
+    let one = ~(~zero << 1);
+    some(if b < zero { q + one } else { q - one })
+}
+
+fn checked_rem_euclid<T: integer>(T a, T b) -> option<T> {
+    if !_divides(a, b) { return none(); }
+    let zero = a & ~a;
+    let r = a % b;
+    if r >= zero { return some(r); }
+    // Avoid negating the divisor, which may be the most negative value.
+    some(if b < zero { r - b } else { r + b })
+}
+
+fn abs_diff<T: integer>(T a, T b) -> int {
+    let (high, low) = if a >= b { (a, b) } else { (b, a) };
+    let zero = a & ~a;
+    if high >= zero && low < zero {
+        return option_unwrap_or(to_int(high), 0) + option_unwrap_or(to_int(~low), 0) + 1;
+    }
+    option_unwrap_or(to_int(high - low), 0)
+}
+
+fn checked_shl<T: integer>(T value, int count) -> option<T> {
+    if count < raw.leading_zeros(value & ~value) { some(value << count) } else { none() }
+}
+
+fn checked_shr<T: integer>(T value, int count) -> option<T> {
+    if count < raw.leading_zeros(value & ~value) { some(value >> count) } else { none() }
+}
+
+fn count_zeros<T: integer>(T value) -> int { raw.count_ones(~value) }
+
+fn rotate_left<T: integer>(T value, int count) -> T {
+    let zero = value & ~value;
+    let width = raw.leading_zeros(zero);
+    let n = count % width;
+    if n == 0 { return value; }
+    // Strip sign extension from the part brought down from the top.
+    let mask = ~(~zero << n);
+    (value << n) | ((value >> (width - n)) & mask)
+}
+
+fn rotate_right<T: integer>(T value, int count) -> T {
+    let width = raw.leading_zeros(value & ~value);
+    raw.rotate_left(value, width - count % width)
+}
+
+fn add_i64(i64 a, i64 b) -> option<i64> { raw.checked_add(a, b) }
+fn sub_i64(i64 a, i64 b) -> option<i64> { raw.checked_sub(a, b) }
+fn mul_i64(i64 a, i64 b) -> option<i64> { raw.checked_mul(a, b) }
+fn div_i64(i64 a, i64 b) -> option<i64> { raw.checked_div(a, b) }
+fn rem_i64(i64 a, i64 b) -> option<i64> { raw.checked_rem(a, b) }
+fn div_euclid_i64(i64 a, i64 b) -> option<i64> { raw.checked_div_euclid(a, b) }
+fn rem_euclid_i64(i64 a, i64 b) -> option<i64> { raw.checked_rem_euclid(a, b) }
+
 fn magnitude(i64 value) -> int {
     let word = raw.i64_bits(value);
     if value < 0i64 { (~word) + 1 } else { word }
@@ -126,7 +239,11 @@ fn _integral(int bits, int sign, int fraction, int bias, bool nearest, bool up) 
         if one { return negative | (bias << fraction); }
         return negative;
     }
-    let unit_bit = 1 << (bias + fraction - exponent);
+    _whole_bits(bits, magnitude, bias + fraction - exponent, nearest, outward)
+}
+
+fn _whole_bits(int bits, int magnitude, int shift, bool nearest, bool outward) -> int {
+    let unit_bit = 1 << shift;
     let mask = unit_bit - 1;
     let tail = magnitude & mask;
     if tail == 0 { return bits; }

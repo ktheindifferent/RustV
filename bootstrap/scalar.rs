@@ -157,7 +157,6 @@ macro_rules! impl_integer_arithmetic {
     ($int:ty, $($op:ident -> $result:ty),+) => {
         impl RvIntegerArithmetic for $int {
             $(#[inline] fn $op(self, other: Self) -> $result { <$int>::$op(self, other) })+
-            #[inline] fn abs_diff(self, other: Self) -> u64 { <$int>::abs_diff(self, other) as u64 }
         }
     };
 }
@@ -165,7 +164,6 @@ macro_rules! integer_arithmetic {
     ($($op:ident -> $result:ty),+ $(,)?) => {
         pub trait RvIntegerArithmetic: Sized {
             $(fn $op(self, other: Self) -> $result;)+
-            fn abs_diff(self, other: Self) -> u64;
         }
         impl_integer_arithmetic!(u64, $($op -> $result),+);
         impl_integer_arithmetic!(i64, $($op -> $result),+);
@@ -178,19 +176,6 @@ macro_rules! integer_arithmetic {
     };
 }
 integer_arithmetic! {
-    checked_add -> Option<Self>,
-    checked_sub -> Option<Self>,
-    checked_mul -> Option<Self>,
-    checked_div -> Option<Self>,
-    checked_rem -> Option<Self>,
-    checked_div_euclid -> Option<Self>,
-    checked_rem_euclid -> Option<Self>,
-    saturating_add -> Self,
-    saturating_sub -> Self,
-    saturating_mul -> Self,
-    wrapping_add -> Self,
-    wrapping_sub -> Self,
-    wrapping_mul -> Self,
     overflowing_add -> (Self, bool),
     overflowing_sub -> (Self, bool),
     overflowing_mul -> (Self, bool),

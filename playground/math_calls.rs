@@ -81,10 +81,88 @@ macro_rules! optional {
 }
 
 optional! {
+    math_add_i64(a: i64, b: i64) = rv_add_i64;
+    math_sub_i64(a: i64, b: i64) = rv_sub_i64;
+    math_mul_i64(a: i64, b: i64) = rv_mul_i64;
+    math_div_i64(a: i64, b: i64) = rv_div_i64;
+    math_rem_i64(a: i64, b: i64) = rv_rem_i64;
+    math_div_euclid_i64(a: i64, b: i64) = rv_div_euclid_i64;
+    math_rem_euclid_i64(a: i64, b: i64) = rv_rem_euclid_i64;
     math_floor_multiple_i64(value: i64, step: i64) = rv_floor_multiple_i64;
     math_hypot_int(x: u64, y: u64) = rv_hypot_int;
     math_mul_div(value: u64, multiplier: u64, divisor: u64) = rv_mul_div;
     math_floor_int(value: f64) = rv_floor_int;
     math_truncate_u64(value: f64) = rv_truncate_u64;
     math_integer(value: f64) = rv_integer;
+}
+
+fn checked<T: crate::RvInteger>(value: Option<T>) -> bool {
+    if let Some(bits) = value {
+        VALUE.set(bits.integer());
+        true
+    } else {
+        false
+    }
+}
+
+fn overflowing<T: crate::RvInteger>((value, overflow): (T, bool)) -> bool {
+    VALUE.set(value.integer());
+    overflow
+}
+
+// A negative width denotes a signed operand. Narrow the right operand
+// only for same-type calls. Shift counts keep the full unsigned word.
+macro_rules! integer {
+    ($($export:ident($x:ident, $y:ident, $n:ident) -> $out:ty = $body:expr;)*) => {$(
+        #[no_mangle]
+        pub extern "C" fn $export(width: i32, left: u64, right: u64) -> $out {
+            fn call<T: crate::RvInteger>(left: u64, right: u64) -> $out {
+                let $x = T::rv_from_bits(left);
+                let $y = T::rv_from_bits(right);
+                let $n = right;
+                ready(async { Ok($body) }).expect("synchronous integer math")
+            }
+            match width {
+                8 => call::<u8>(left, right),
+                -8 => call::<i8>(left, right),
+                16 => call::<u16>(left, right),
+                -16 => call::<i16>(left, right),
+                32 => call::<u32>(left, right),
+                -32 => call::<i32>(left, right),
+                64 => call::<u64>(left, right),
+                -64 => call::<i64>(left, right),
+                _ => unreachable!(),
+            }
+        }
+    )*};
+}
+
+integer! {
+    math_checked_add(a, b, _n) -> bool = checked(math::rv_checked_add(a, b).await);
+    math_checked_sub(a, b, _n) -> bool = checked(math::rv_checked_sub(a, b).await);
+    math_checked_mul(a, b, _n) -> bool = checked(math::rv_checked_mul(a, b).await);
+    math_checked_div(a, b, _n) -> bool = checked(math::rv_checked_div(a, b).await);
+    math_checked_rem(a, b, _n) -> bool = checked(math::rv_checked_rem(a, b).await);
+    math_checked_div_euclid(a, b, _n) -> bool = checked(math::rv_checked_div_euclid(a, b).await);
+    math_checked_rem_euclid(a, b, _n) -> bool = checked(math::rv_checked_rem_euclid(a, b).await);
+    math_overflowing_add(a, b, _n) -> bool = overflowing(math::rv_overflowing_add(a, b).await);
+    math_overflowing_sub(a, b, _n) -> bool = overflowing(math::rv_overflowing_sub(a, b).await);
+    math_overflowing_mul(a, b, _n) -> bool = overflowing(math::rv_overflowing_mul(a, b).await);
+    math_wrapping_add(a, b, _n) -> u64 = math::rv_wrapping_add(a, b).await.integer();
+    math_wrapping_sub(a, b, _n) -> u64 = math::rv_wrapping_sub(a, b).await.integer();
+    math_wrapping_mul(a, b, _n) -> u64 = math::rv_wrapping_mul(a, b).await.integer();
+    math_saturating_add(a, b, _n) -> u64 = math::rv_saturating_add(a, b).await.integer();
+    math_saturating_sub(a, b, _n) -> u64 = math::rv_saturating_sub(a, b).await.integer();
+    math_saturating_mul(a, b, _n) -> u64 = math::rv_saturating_mul(a, b).await.integer();
+    math_abs_diff(a, b, _n) -> u64 = math::rv_abs_diff(a, b).await;
+    math_checked_shl(x, _b, n) -> bool = checked(math::rv_checked_shl(x, n).await);
+    math_checked_shr(x, _b, n) -> bool = checked(math::rv_checked_shr(x, n).await);
+    math_rotate_left(x, _b, n) -> u64 = math::rv_rotate_left(x, n).await.integer();
+    math_rotate_right(x, _b, n) -> u64 = math::rv_rotate_right(x, n).await.integer();
+    math_count_ones(x, _b, _n) -> u64 = math::rv_count_ones(x).await;
+    math_count_zeros(x, _b, _n) -> u64 = math::rv_count_zeros(x).await;
+    math_leading_zeros(x, _b, _n) -> u64 = math::rv_leading_zeros(x).await;
+    math_trailing_zeros(x, _b, _n) -> u64 = math::rv_trailing_zeros(x).await;
+    math_reverse_bits(x, _b, _n) -> u64 = math::rv_reverse_bits(x).await.integer();
+    math_swap_bytes64(x, _b, _n) -> u64 = math::rv_swap_bytes64(x).await.integer();
 }

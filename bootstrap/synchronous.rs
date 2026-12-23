@@ -129,7 +129,7 @@ pub(super) fn math_algorithms() -> Result<String> {
     };
     let source = include_str!("../core/math.rv");
     let items = compile_sources(&[(Path::new("core/math.rv"), source)], &mut libraries)?;
-    Ok(format!("\nuse super::super::{{rustv_modules, RvAdd}};\n{items}\n"))
+    Ok(format!("\nuse super::super::{{rustv_modules, rv_option_unwrap_or, rv_to_int, RvAdd}};\n{items}\n"))
 }
 
 // Register the same allocation-free RustV helpers for both native ABIs.
