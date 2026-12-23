@@ -439,8 +439,10 @@ fn _reason(int code) -> text {
     if code == 404 { return "Not Found"; }
     if code == 405 { return "Method Not Allowed"; }
     if code == 408 { return "Request Timeout"; }
+    if code == 412 { return "Precondition Failed"; }
     if code == 413 { return "Content Too Large"; }
     if code == 414 { return "URI Too Long"; }
+    if code == 416 { return "Range Not Satisfiable"; }
     if code == 417 { return "Expectation Failed"; }
     if code == 431 { return "Request Header Fields Too Large"; }
     if code == 500 { return "Internal Server Error"; }
@@ -453,6 +455,10 @@ fn _reason(int code) -> text {
 // A fixed response includes the complete body. HEAD uses the same
 // framing headers as GET but never sends content or the final chunk.
 fn start(Reply response, bool head, int unix_seconds) -> result<bytes> {
+    _render(response,head,unix_seconds,none())
+}
+
+fn _render(Reply response, bool head, int unix_seconds, option<int> length) -> result<bytes> {
     let code = response.status;
     let stamp = _stamp(unix_seconds)?;
     let phrase = _reason(code);
@@ -460,7 +466,9 @@ fn start(Reply response, bool head, int unix_seconds) -> result<bytes> {
         "Content-Type: "+response.media];
     for (name,value) in response.fields { push(lines,name+": "+value); }
     if response.streamed { push(lines,"Transfer-Encoding: chunked"); }
-    else if code != 204 && code != 304 { push(lines,"Content-Length: "+int_text(buf.len(response.data))); }
+    else if code != 204 && code != 304 {
+        push(lines,"Content-Length: "+int_text(option_unwrap_or(length,buf.len(response.data))));
+    }
     let fields = encoding.bytes(text_join(lines,"\r\n")+"\r\n\r\n");
     if head || response.streamed { return ok(fields); }
     ok(buf.concat(fields,response.data))

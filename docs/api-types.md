@@ -434,6 +434,32 @@ A checked [fixed or streaming response](api/http_stream.md#write-replies). Add c
 
 Two callbacks serve each request. Use `fn(http_stream.Request) -> result<http_stream.Reply> respond` to choose the response and `fn(http_stream.Request, int) -> result<option<bytes>> produce` to supply successive chunks.
 
+### `http_stream.Resource`
+
+Metadata for a [download](api/http_stream.md#resume-a-download). Use whole Unix seconds for the modification time. Set `unique_second` only if the representation can change at most once per second.
+
+`text media` · `int size` · `text tag` · `option<int> modified` · `bool unique_second`
+
+### `http_stream.Reader`
+
+A random-access source. The `fn(int, int) -> result<bytes> read` callback receives a byte offset and an exact count.
+
+### `http_stream.Producer`
+
+One stream's `fn(int) -> result<option<bytes>> produce` callback. It receives a zero-based chunk index.
+
+### `http_stream.Handler`
+
+An application callback `fn(http_stream.Request) -> result<http_stream.Content> respond` for [http.serve_content](api/http.md#serve-a-file).
+
+### `http_stream.Content`
+
+A prepared response with a fixed body, bounded reader or producer. Add headers with `http_stream.field`. Start transmission with `http_stream.begin`.
+
+### `http_stream.Frame`
+
+One write of `bytes data` and private continuation state. Pass the whole frame to `http_stream.next` after the write succeeds.
+
 ### `http_stream.Limits`
 
 Set `int workers` and `int max_body` to bound concurrent exchanges and request content. The three deadlines in milliseconds are `int read_ms` per request, `int write_ms` per write and `int total_ms` per exchange.

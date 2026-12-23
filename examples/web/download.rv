@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Serve just the file selected on the command line to local clients.
+// A later replacement requires a new stamp and validator.
+use std fs;
+use std http;
+use std http_stream as wire;
+use std io;
+use std net;
+use std task;
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 1 { return err("usage: download FILE"); }
+    let file = files[0];
+    let stamp = fs.file_stamp(file)?;
+    let tag = "\"" + fs.sha256_stamped(file,stamp)? + "\"";
+    let info = wire.Resource("application/octet-stream",stamp.size,tag,none(),false);
+    let handler = wire.Handler(|req| {
+        if req.path != "/download" { return wire.fixed(wire.reply(404,"text/plain",b"Not found")?); }
+        let selected = http.file_content(req,info,file,stamp)?;
+        let content = wire.field(selected,"Content-Disposition","attachment; filename=\"recording.bin\"")?;
+        wire.field(content,"Cache-Control","private, no-cache")
+    });
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    io.write_line("http://" + listener.address + "/download")?;
+    let limits = wire.Limits(4,0,5000,10000,300000);
+    let _ = http.serve_content(listener,0,limits,task.cancellation(),handler)?;
+    net.listener_close(listener);
+    ok(())
+}

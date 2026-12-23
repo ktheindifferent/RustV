@@ -976,7 +976,16 @@ For typed JSON the echo handler must return the original bytes. A single
 client slot exercises release on a size error before the next request.
 Read only the binary prefix before calling `http.read_json` and check the
 field path on a type mismatch.
-Run `python3 tools/contracts.py stdlib.http stdlib.http_stream stdlib.html stdlib.multipart stdlib.sse --cases 256`.
+Run `python3 tools/contracts.py stdlib.http stdlib.http_stream stdlib.http_content stdlib.html stdlib.multipart stdlib.sse --cases 256`.
+The content suite uses a virtual reader for offsets above 4 GiB, changes
+a stamped file between two reads and checks ten real loopback requests.
+For an independent transfer, run
+`build/rustv1 run examples/web/download.rv -- build/rustv-sdk.tar.gz`.
+Set `URL` to the printed address. Fetch a prefix with
+`curl -fsS -r 0-4095 "$URL" -o build/part`, then resume with
+`curl -fsS -C - "$URL" -o build/part` and run
+`cmp build/part build/rustv-sdk.tar.gz`. Restart the example if you
+replace the archive.
 
 Keep `stdlib.system` desktop requests on the rejected side of validation.
 `stdlib.desktop_input` links the checks from `core/system.rv` directly to

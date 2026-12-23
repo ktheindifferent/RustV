@@ -172,3 +172,116 @@ Pass a response callback and a chunk producer. Both can capture application stat
 ### `http_stream.Summary`
 
 Construct or compare the counts returned by the server. Each accepted connection ends as completed, rejected during parsing or read, failed during handling or delivery, or cancelled on shutdown. An application response such as 404 counts as completed if successfully sent.
+
+## Resume a download
+
+Select a range from a recording with a strong entity tag. The first frame includes the HTTP headers. The second carries the selected bytes. Change the tag after `If-Range` and the same request will fetch the entire recording.
+
+```rustv playground
+use std http_stream as wire;
+use std bytes as buf;
+
+fn main() -> result<unit> {
+    let req = wire.parse(b"GET /song HTTP/1.1\r\nHost: radio\r\nRange: bytes=4-\r\nIf-Range: \"v3\"\r\n\r\n",0)?;
+    let track = b"beatwave";
+    let info = wire.Resource("application/octet-stream",8,"\"v3\"",some(15),true);
+    let source = wire.Reader(|offset,n| ok(track[offset..offset+n]));
+    let selection = wire.download(req,info,20,source)?;
+    let reply = wire.field(selection,"Cache-Control","max-age=60")?;
+    let mut frame = wire.begin(reply,false,20)?;
+    print(buf.utf8_lossy(frame.data[..12]));
+    while let some(block) = wire.next(frame)? {
+        print(buf.utf8_lossy(block.data));
+        frame = block;
+    }
+    ok(())
+}
+```
+
+```text
+HTTP/1.1 206
+wave
+```
+
+### `http_stream.Resource`
+
+Describe one representation. Supply its media type, byte length, a quoted strong ASCII entity tag, optional modification time in whole Unix seconds and a `unique_second` flag. Use a new tag whenever the bytes change. Set the flag only when you know the representation never changes twice in one second. If that guarantee is unavailable, set it to `false`. Tag-based resumption still works.
+
+### `http_stream.Reader`
+
+Pass a function of byte offset and byte count. Return exactly the requested bytes or an error. One read requests at most 65,536 bytes. Keep the selected data stable across reads. On the full SDK, [http.file_content](http.md#serve-a-file) checks a file stamp throughout the transfer.
+
+### `http_stream.download`
+
+Choose a response for an existing resource. Pass the request, metadata, current Unix seconds and reader. A future modification time or an invalid validator returns an error. GET and HEAD are supported. Other methods receive 405 with an Allow field.
+
+Apply [HTTP preconditions in order](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.2.2). `If-Match` uses strong comparison and takes precedence over `If-Unmodified-Since`. `If-None-Match` uses weak comparison and takes precedence over `If-Modified-Since`. The reader stays idle for HEAD, 304, 412 and 416. Date conditions use Gregorian calendar dates from 1970 to 9999. Repeated or invalid date conditions are ignored. A date in `If-Range` must match exactly and requires `unique_second`. An invalid, repeated, weak or stale `If-Range` selects the whole representation.
+
+For GET, a satisfiable byte range produces 206 with inclusive endpoints on the wire. Suffixes and open ends are supported. An entirely unsatisfiable set for a nonempty resource produces 416 with the full length in `Content-Range`. Malformed, repeated or unsupported ranges, more than 16 entries and empty representations use the full response. Adjacent and overlapping intervals merge before any data is read.
+
+A single interval streams in bounded blocks with no aggregate limit. For [multipart byte ranges](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7.2), read up to 4 MiB of selected bytes before sending headers. Each part carries its own media type and byte interval. The sender checks each candidate separator against the data. If all eight candidates occur in the data or the total is larger, the server sends a full response.
+
+### `http_stream.field`
+
+Add an application header to prepared content. The same checks as `http_stream.with_header` apply. A second ETag, Last-Modified, Accept-Ranges or Content-Range is rejected.
+
+### `http_stream.begin`
+
+Generate the first wire frame from prepared content, a HEAD flag and a Date timestamp in Unix seconds. A fixed reply includes its entire body. A streamed or ranged transfer includes just its headers. Set the flag for a HEAD request to suppress all data. Downloads remember their own HEAD request too.
+
+### `http_stream.next`
+
+After each successful write, pass its frame to obtain the next one. Stop on `none()`. A chunked reply sends its final zero chunk on normal completion. If a read or producer fails, close the connection without adding bytes. [http.serve_content](http.md#serve-a-file) drives this loop for you.
+
+## Mix response types
+
+A handler chooses a complete reply for each request. Capture local variables once inside a producer. A different request can use a different producer or return a fixed reply.
+
+```rustv playground
+use std http_stream as wire;
+use std bytes as buf;
+
+fn main() -> result<unit> {
+    let app = wire.Handler(|req| {
+        if req.path == "/ping" { return wire.fixed(wire.reply(200,"text/plain",b"OK")?); }
+        let produce = wire.Producer(|i| {
+            if i == 0 { return ok(some(b"first")); }
+            if i == 1 { return ok(some(b"last")); }
+            ok(none())
+        });
+        wire.chunks(wire.stream(200,"text/plain")?,produce)
+    });
+    for line in [b"GET /ping HTTP/1.1\r\nHost: radio\r\n\r\n",b"GET /live HTTP/1.1\r\nHost: radio\r\n\r\n"] {
+        let req = wire.parse(line,0)?;
+        let mut frame = wire.begin(app.respond(req)?,false,0)?;
+        let mut count = 1;
+        while let some(part) = wire.next(frame)? {
+            if buf.len(part.data) > 0 { count += 1; }
+            frame = part;
+        }
+        print(f"{req.path} {count}");
+    }
+    ok(())
+}
+```
+
+```text
+/ping 1
+/live 4
+```
+
+### `http_stream.Handler`
+
+Supply a function from a request to `result<http_stream.Content>`. One server can mix file transfers, fixed messages and chunk producers. Each successful call prepares the content of a single response.
+
+### `http_stream.Producer`
+
+Supply a function from the zero-based chunk index to `result<option<bytes>>`. Return a nonempty chunk of at most 1 MiB, `none()` at the end, or an error to stop the transfer.
+
+### `http_stream.fixed`
+
+Prepare a nonstreaming reply. Passing a streaming reply is an error.
+
+### `http_stream.chunks`
+
+Pair a streaming reply with a producer. Passing a fixed reply is an error. The producer runs only for requests that need the body.

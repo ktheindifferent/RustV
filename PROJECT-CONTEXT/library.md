@@ -1071,6 +1071,22 @@ reader, deadlines, cancellation and a producer gated by the client's
 first read. Try [Weather relay](../docs/web-forms.md#watch-a-recording-arrive)
 to exercise the same recording as HTML, CSV and events.
 
+`core/http_content.rv` gives a request its own bounded reader or chunk
+producer. Stored callbacks live in records because an ordinary borrowed
+callback cannot outlive its call. Send `begin` and then call `next` once
+after each successful write. Keep the file stamp with the path and tag.
+`http.file_content` validates it even for a HEAD request. The server
+selects metadata before writing. A later error closes the peer without
+a final chunk or a second status line.
+
+The [range guide](../docs/api/http_stream.md#resume-a-download) records
+the bounds. Overlapping and adjacent ranges merge. For multiple parts,
+buffer at most 4 MiB of data to check for boundary collisions before
+committing the headers. Use `core/http_date.rv` in both HTTP modules.
+Include the date and content sources in embedded, portable and browser
+builds when changing their source lists. Run
+`python3 tools/contracts.py stdlib.http_content stdlib.http_stream stdlib.http stdlib.http_retry`.
+
 `emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/bridge.rs` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/synchronous_ip.py` and compare `tests/url_segments.rv` with `python3 tests/language_programs.py --playground`.
 
 `core/url_scope.rv` checks continuations on normalized components. `stdlib/modules/url_scope.rs` reads the parsed paths, credentials and fragment flags and compares origins using the same library as the HTTP client. Avoid basing the decision on a string prefix of the whole URL. Keep the path prefix case sensitive, trim trailing slashes only on the base and require a component boundary. Run `build/rustv1 run tests/url_scope.rv` and `make build/gitbox && python3 tests/gitbox_pagination.py build/gitbox` after a change.

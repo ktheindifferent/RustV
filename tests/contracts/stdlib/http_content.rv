@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std http_stream as down;
+use std http;
+use std bytes as buf;
+use std buffer;
+use std text;
+use std encoding;
+use std net;
+use std task;
+use std fs;
+use std io;
+
+const DOWN_DATE = 784111777;
+
+fn down_request(text method, text fields) -> result<down.Request> {
+    down.parse(encoding.bytes(method+" /audio HTTP/1.1\r\nHost: station\r\n"+fields+"\r\n"),0)
+}
+
+fn down_record(int size) -> down.Resource {
+    down.Resource("audio/wav",size,"\"mix,1\"",some(DOWN_DATE),true)
+}
+
+fn down_unread(int offset, int count) -> result<bytes> {
+    err(f"unexpected source read at {offset} for {count}")
+}
+
+fn down_all(down.Content content, bool head) -> result<bytes> {
+    let mut frame = down.begin(content,head,DOWN_DATE+60)?;
+    let mut chunks = [frame.data];
+    while let some(part) = down.next(frame)? {
+        if buf.len(part.data) == 0 || list_len(chunks) > 4096 { return err("empty or endless frame"); }
+        push(chunks,part.data);
+        frame = part;
+    }
+    ok(buf.join(chunks,b""))
+}
+
+fn down_assert(bytes received, text wanted) -> result<unit> {
+    if is_none(buf.find(received,encoding.bytes(wanted))) {
+        return err(f"missing {wanted} in {buf.utf8_lossy(received)}");
+    }
+    ok(())
+}
+
+fn down_sample(text fields, bytes source) -> result<bytes> {
+    let reader = down.Reader(|at,n| ok(source[at..at+n]));
+    let req = down_request("GET",fields)?;
+    down_all(down.download(req,down_record(buf.len(source)),DOWN_DATE+60,reader)?,false)
+}
+
+fn test_download_no_body() -> result<unit> {
+    let info = down_record(127);
+    let source = down.Reader(down_unread);
+    let head = down_request("HEAD","Range: bytes=10-12\r\n")?;
+    let meta = down.download(head,info,DOWN_DATE+60,source)?;
+    let expected = "HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:50:37 GMT\r\n"+
+        "Connection: close\r\nContent-Type: audio/wav\r\nETag: \"mix,1\"\r\n"+
+        "Last-Modified: Sun, 06 Nov 1994 08:49:37 GMT\r\nAccept-Ranges: bytes\r\n"+
+        "Content-Length: 127\r\n\r\n";
+    for flag in [true,false] {
+        if down_all(meta,flag)? != encoding.bytes(expected) { return err("HEAD payload or header"); }
+    }
+    let a = down_request("GET","")?;
+    if down_all(down.download(a,info,DOWN_DATE,source)?,true)? != encoding.bytes(expected) {
+        return err("wire HEAD override");
+    }
+    let blank = down.download(a,down_record(0),DOWN_DATE,source)?;
+    down_assert(down_all(blank,false)?,"Content-Length: 0\r\n\r\n")?;
+    let bad = down.download(down_request("POST","")?,info,DOWN_DATE,source)?;
+    down_assert(down_all(bad,false)?,"Allow: GET, HEAD\r\n")?;
+    for field in ["eTag","Last-Modified","ACCEPT-ranges","Date","Content-Length","Transfer-Encoding"] {
+        if is_ok(down.field(meta,field,"1")) { return err("duplicate validator or framing"); }
+    }
+    down_assert(down_all(down.field(meta,"Vary","Accept")?,true)?,"Vary: Accept\r\n")?;
+    for bad_info in [
+        down.Resource("x",1,"\"mix\"",none(),false),
+        down.Resource("text/plain",1,"W/\"a\"",none(),false),
+        down.Resource("text/plain",1,"unquoted",none(),false),
+        down.Resource("text/plain",1,"\"é\"",none(),false),
+        down.Resource("text/plain",1,"\"mix\"",some(DOWN_DATE+1),false)
+    ] {
+        if is_ok(down.download(a,bad_info,DOWN_DATE,source)) { return err("invalid representation"); }
+    }
+    if is_ok(down.download(a,info,253402300800,source)) { return err("out of range Date"); }
+    ok(())
+}
+
+fn test_download_preconditions() -> result<unit> {
+    let info = down_record(12);
+    let source = down.Reader(down_unread);
+    let past = "Sun, 06 Nov 1994 08:49:36 GMT";
+    let same = "Sun, 06 Nov 1994 08:49:37 GMT";
+    let future = "Sun, 06 Nov 1994 08:49:38 GMT";
+    let match_one = "If-Match: \"mix,1\"\r\n";
+    let known = "If-None-Match: W/\"mix,1\"\r\n";
+    let changed = "If-Modified-Since: "+future+"\r\n";
+    let prior = "If-Unmodified-Since: "+past+"\r\n";
+    for (fields,code) in [
+        ("If-Match: W/\"mix,1\"\r\n",412),
+        ("If-Match: \"else\"\r\n"+known,412),
+        (prior+known,412),(prior+changed,412),
+        ("If-Match: *\r\n"+prior+known,304),
+        (match_one+prior+changed,304),("If-None-Match: *\r\n",304),
+        ("If-None-Match: \"b\"\r\n"+known+"Range: bytes=1-2\r\n",304),
+        ("If-Match: \"c\"\r\n"+match_one+known,304),
+        ("If-Modified-Since: "+same+"\r\n",304),
+        ("If-Modified-Since: Sunday, 06-Nov-94 08:49:37 GMT\r\n",304),
+        ("If-Modified-Since: Sun Nov  6 08:49:37 1994\r\n",304),
+        ("Range: bytes=24-38,12-,-0\r\n",416)
+    ] {
+        for verb in ["GET","HEAD"] {
+            if verb == "HEAD" && code == 416 { continue; }
+            let req = down_request(verb,fields)?;
+            let result = down.download(req,info,DOWN_DATE+1,source)?;
+            let data = down_all(result,false)?;
+            down_assert(data,f"HTTP/1.1 {code} ")?;
+            let end = option_ok_or(buf.find(data,b"\r\n\r\n"),"missing header terminator")?;
+            if end+4 != buf.len(data) { return err("unexpected response data"); }
+            if code == 304 && is_some(buf.find(data,b"Content-Length:")) { return err("304 length"); }
+            if code == 416 { down_assert(data,"Content-Range: bytes */12\r\n")?; }
+        }
+    }
+    for fields in [match_one+prior,"If-None-Match: \"else\"\r\n"+changed,
+        changed+changed, "If-Modified-Since: "+past+"\r\n",
+        "If-Unmodified-Since: "+same+"\r\n", "If-Modified-Since: Sunday, 06-Nov-94T08:49:37 GMT\r\n",
+        "If-Modified-Since: Mon, 06 Nov 1994 08:50:37 GMT\r\n", "If-Unmodified-Since: never\r\n"] {
+        let data = down_sample(fields,b"wave")?;
+        down_assert(data,"HTTP/1.1 200 ")?;
+        down_assert(data,"\r\n\r\nwave")?;
+    }
+    ok(())
+}
+
+fn test_download_range_validator() -> result<unit> {
+    let range = "Range: bytes=2-5\r\n";
+    let date = "Sun, 06 Nov 1994 08:49:37 GMT";
+    for field in ["\"mix,1\"",date,"Sunday, 06-Nov-94 08:49:37 GMT"] {
+        let data = down_sample(range+"If-Range: "+field+"\r\n",b"abcdefgh")?;
+        down_assert(data,"HTTP/1.1 206 Partial Content\r\n")?;
+        down_assert(data,"Content-Range: bytes 2-5/8\r\nContent-Length: 4\r\n\r\ncdef")?;
+    }
+    for field in ["W/\"mix,1\"","*","\"old\"",date+"\r\nIf-Range: "+date,
+        "Sun, 06 Nov 1994 08:49:38 GMT","Sun, 06 Nov 1994 08:49:36 GMT","bad"] {
+        down_assert(down_sample(range+"If-Range: "+field+"\r\n",b"abcdefgh")?,
+            "Content-Length: 8\r\n\r\nabcdefgh")?;
+    }
+    for stamp in [some(DOWN_DATE),none()] {
+        let info = down.Resource("audio/wav",8,"\"mix,1\"",stamp,false);
+        let req = down_request("GET",range+"If-Range: "+date+"\r\n")?;
+        let source = down.Reader(down_unread);
+        let data = down_all(down.download(req,info,DOWN_DATE,source)?,true)?;
+        down_assert(data,"HTTP/1.1 200 ")?;
+        if is_some(buf.find(data,b"Last-Modified:")) != is_some(stamp) { return err("missing timestamp"); }
+    }
+    ok(())
+}
+
+
+fn test_download_ranges() -> result<unit> {
+    let all = b"abcdefghij";
+    for range in ["bytes=9-8","items=1-2","bytes=2-x","bytes=1-2,4-2","bytes=1-2\r\nRange: bytes=3-4",
+        "bytes="+text.repeat("1-2,",16)+"4-9"] {
+        let data = down_sample("Range: "+range+"\r\n",all)?;
+        down_assert(data,"HTTP/1.1 200 OK")?;
+        down_assert(data,"\r\n\r\nabcdefghij")?;
+    }
+    for (range,expected) in [
+        ("bytes=4-6,0-2,3-3","0-6/10\r\nContent-Length: 7\r\n\r\nabcdefg"),
+        ("BYTES=-3, 7-8, 99-","7-9/10\r\nContent-Length: 3\r\n\r\nhij"),
+        ("bytes=-200","0-9/10\r\nContent-Length: 10\r\n\r\nabcdefghij"),
+        ("bytes=5-99999999999999999999999999","5-9/10\r\nContent-Length: 5\r\n\r\nfghij"),
+        ("bytes=0-0,0-0","0-0/10\r\nContent-Length: 1\r\n\r\na")
+    ] {
+        down_assert(down_sample("Range: "+range+"\r\n",all)?,"Content-Range: bytes "+expected)?;
+    }
+    let double = down_sample("Range: bytes=8-, 2-2,4-5,3-3,30-\r\n",all)?;
+    let marker = "--rustv-byte-range-0";
+    let expected = marker+"\r\nContent-Type: audio/wav\r\nContent-Range: bytes 8-9/10\r\n\r\nij\r\n"+
+        marker+"\r\nContent-Type: audio/wav\r\nContent-Range: bytes 2-5/10\r\n\r\ncdef\r\n"+
+        marker+"--\r\n";
+    let size = text.byte_len(expected);
+    down_assert(double,"Content-Type: multipart/byteranges; boundary=rustv-byte-range-0\r\n")?;
+    down_assert(double,f"Content-Length: {size}\r\n\r\n"+expected)?;
+    let end = option_ok_or(buf.find(double,b"\r\n\r\n"),"missing multipart headers")?;
+    if is_some(buf.find(double[..end],b"Content-Range:")) { return err("top-level multipart range"); }
+    let payload = b"--rustv-byte-range-0---more";
+    let collision = down_sample("Range: bytes=0-19,23-\r\n",payload)?;
+    down_assert(collision,"boundary=rustv-byte-range-1")?;
+    down_assert(collision,"\r\n\r\n--rustv-byte-range-0\r\n--rustv-byte-range-1\r\n")?;
+    let mut repeated = "";
+    for i in 0..8 { text_append(repeated,f"--rustv-byte-range-{i}"); }
+    let fallback = down_sample("Range: bytes=0-159,163-\r\n",encoding.bytes(repeated+" | more"))?;
+    down_assert(fallback,"HTTP/1.1 200 OK")?;
+    down_assert(fallback,"\r\n\r\n"+repeated+" | more")?;
+    ok(())
+}
+
+fn test_download_bounded_reads() -> result<unit> {
+    let req = down_request("GET","Range: bytes=4294967296-\r\n")?;
+    let offset = 4294967296;
+    let size = offset+131073;
+    let source = down.Reader(|pos,count| {
+        if pos < offset || count > 65536 || pos+count > size { return err("read outside selection"); }
+        buffer.fill(count,(pos-offset)/65536+1)
+    });
+    let result = down.download(req,down_record(size),DOWN_DATE,source)?;
+    let mut frame = down.begin(result,false,DOWN_DATE)?;
+    down_assert(frame.data,"Content-Range: bytes 4294967296-4295098368/4295098369\r\n")?;
+    down_assert(frame.data,"Content-Length: 131073\r\n\r\n")?;
+    for i in 0..3 {
+        let some(part) = down.next(frame)? else { return err("truncated source"); };
+        if part.data != buffer.fill(if i < 2 { 65536 } else { 1 },i+1)? {
+            return err("offset, block length or read order");
+        }
+        frame = part;
+    }
+    if is_some(down.next(frame)?) { return err("extra bytes"); }
+    let large = down_request("GET","Range: bytes=0-4194303,4194310-\r\n")?;
+    let ignored = down.download(large,down_record(4194320),DOWN_DATE,down.Reader(down_unread))?;
+    down_assert(down.begin(ignored,false,DOWN_DATE)?.data,"HTTP/1.1 200 OK")?;
+    let multi = down_request("GET","Range: bytes=0-65537,65539-65540\r\n")?;
+    for wrong in [0,1,3] {
+        let reader = down.Reader(|at,n| buffer.fill(wrong,1));
+        let bad = down.download(req,down_record(offset+2),DOWN_DATE,reader)?;
+        if is_ok(down.next(down.begin(bad,false,DOWN_DATE)?)) { return err("invalid read length"); }
+        if is_ok(down.download(multi,down_record(65541),DOWN_DATE,reader)) {
+            return err("invalid multi-part reader");
+        }
+    }
+    let split = down.Reader(|at,n| {
+        if n > 65536 || at == 65538 { return err("read size or unwanted gap"); }
+        buffer.fill(n,if at == 0 { 97 } else { 98 })
+    });
+    let combined = down_all(down.download(multi,down_record(65541),DOWN_DATE,split)?,false)?;
+    down_assert(combined,"aaabb\r\n--rustv-byte-range-0")?;
+    down_assert(combined,"\r\n\r\nbb\r\n--rustv-byte-range-0--\r\n")?;
+    ok(())
+}
+
+fn test_download_frame_kinds() -> result<unit> {
+    let plain = down.reply(200,"text/plain",b"test")?;
+    let live = down.stream(200,"text/plain")?;
+    let produce = down.Producer(|i| {
+        if i == 0 { return ok(some(b"one")); }
+        if i == 1 { return ok(some(b"two")); }
+        if i == 2 { return ok(none()); }
+        err("called after the end")
+    });
+    if is_ok(down.fixed(live)) || is_ok(down.chunks(plain,produce)) { return err("wrong frame source"); }
+    for head in [false,true] {
+        let content = down.fixed(plain)?;
+        if down_all(content,head)? != down.start(plain,head,DOWN_DATE+60)? { return err("fixed content"); }
+        let chunks = down.chunks(live,produce)?;
+        let extra = if head { b"" } else { b"3\r\none\r\n3\r\ntwo\r\n0\r\n\r\n" };
+        if down_all(chunks,head)? != buf.concat(down.start(live,head,DOWN_DATE+60)?,extra) {
+            return err("chunked content");
+        }
+    }
+    let fail = down.chunks(live,down.Producer(|i| err("stopped")))?;
+    if is_ok(down_all(fail,false)) { return err("producer error hidden"); }
+    down_all(fail,true)?;
+    ok(())
+}
+
+
+fn down_write(path file, bytes data) -> result<unit> {
+    let writer = io.stage(file)?;
+    io.write(writer,data)?;
+    io.commit(writer)
+}
+
+fn test_download_file_identity() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"broadcast");
+    let data = buffer.fill(131072,11)?;
+    down_write(file,data)?;
+    let stamp = fs.file_stamp(file)?;
+    let info = down_record(stamp.size);
+    let req = down_request("GET","")?;
+    if is_ok(http.file_content(req,down_record(9),file,stamp)) { return err("wrong length"); }
+    let content = http.file_content(req,info,file,stamp)?;
+    let first = down.begin(content,false,DOWN_DATE)?;
+    let some(chunk) = down.next(first)? else { return err("missing first file read"); };
+    if chunk.data != data[..65536] { return err("wrong first block"); }
+    down_write(file,buffer.fill(131072,12)?)?;
+    if is_ok(down.next(chunk)) || is_ok(http.file_content(req,info,file,stamp)) {
+        return err("file replaced mid-transfer");
+    }
+    ok(())
+}
+
+fn down_exchange(net.Listener room, text method, text route, text fields) -> result<bytes> {
+    let peer = net.tcp_connect(room.address,8000)?;
+    net.tcp_write(peer,encoding.bytes(method+" "+route+" HTTP/1.1\r\nHost: radio\r\n"+fields+"\r\n"),8000)?;
+    let mut parts = list<bytes>();
+    loop {
+        let some(data) = net.tcp_read(peer,32768,8000)? else { return err("slow response"); };
+        if buf.len(data) == 0 { break; }
+        push(parts,data);
+    }
+    net.tcp_close(peer);
+    ok(buf.join(parts,b""))
+}
+
+fn down_body(bytes data) -> result<bytes> {
+    let end = option_ok_or(buf.find(data,b"\r\n\r\n"),"missing headers")?;
+    ok(data[end+4..])
+}
+
+fn test_download_socket() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"mix.wav");
+    let source = buf.concat(buffer.fill(65536,97)?,buf.concat(buffer.fill(65536,98)?,b"end"));
+    down_write(file,source)?;
+    let stamp = fs.file_stamp(file)?;
+    let info = down_record(stamp.size);
+    let handler = down.Handler(|request| {
+        if request.path == "/live" {
+            let frames = down.Producer(|i| if i < 2 { ok(some(b"go")) } else { ok(none()) });
+            return down.chunks(down.events()?,frames);
+        }
+        if request.path == "/cut" {
+            let read = down.Reader(|at,count| {
+                if at > 0 { return err("no more data"); }
+                buffer.fill(count,7)
+            });
+            return down.download(request,info,DOWN_DATE,read);
+        }
+        if request.path != "/track" { return down.fixed(down.reply(404,"text/plain",b"missing")?); }
+        let response = http.file_content(request,info,file,stamp)?;
+        down.field(response,"Cache-Control","public, max-age=60")
+    });
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let jobs: task.Group<result<down.Summary>> = task.group();
+    let budgets = down.Limits(3,0,8000,8000,20000);
+    let stop = task.cancellation();
+    task.submit(jobs,room,|socket| http.serve_content(socket,10,budgets,stop,handler));
+    let all = down_exchange(room,"GET","/track","")?;
+    down_assert(all,"Cache-Control: public, max-age=60\r\nContent-Length: 131075\r\n")?;
+    if down_body(all)? != source { return err("full response"); }
+    let range = down_exchange(room,"GET","/track","Range: bytes=65531-65540\r\n")?;
+    down_assert(range,"Content-Range: bytes 65531-65540/131075\r\n")?;
+    if down_body(range)? != b"aaaaabbbbb" { return err("single range"); }
+    let partial = "Range: bytes=0-4, -3\r\n";
+    let many = down_exchange(room,"GET","/track",partial)?;
+    if down_body(many)? != down_body(down_sample(partial,source)?)? { return err("multipart transfer"); }
+    let head = down_exchange(room,"HEAD","/track",partial)?;
+    down_assert(head,"Content-Length: 131075\r\n")?;
+    if down_body(head)? != b"" { return err("unexpected HEAD body"); }
+    let cached = down_exchange(room,"GET","/track","If-None-Match: \"mix,1\"\r\n")?;
+    down_assert(cached,"304 Not Modified")?;
+    let error = down_exchange(room,"GET","/track","Range: bytes=999999-\r\n")?;
+    down_assert(error,"416 Range Not Satisfiable")?;
+    let cut = down_exchange(room,"GET","/cut","")?;
+    down_assert(cut,"Content-Length: 131075\r\n")?;
+    if down_body(cut)? != buffer.fill(65536,7)? { return err("truncated response appeared complete"); }
+    let packets = down_exchange(room,"GET","/live","")?;
+    if down_body(packets)? != b"2\r\ngo\r\n2\r\ngo\r\n0\r\n\r\n" { return err("chunked framing"); }
+    down_assert(down_exchange(room,"GET","/other","")?,"404 Not Found")?;
+    down_write(file,b"other")?;
+    down_assert(down_exchange(room,"GET","/track","")?,"500 Internal Server Error")?;
+    let some(waited) = task.next_timeout(jobs,20000)? else { return err("server did not stop"); };
+    net.listener_close(room);
+    let some(summary) = waited else { return err("missing worker exit"); };
+    if summary? != down.Summary(10,8,0,2,0) { return err("worker accounting"); }
+    ok(())
+}
+
+
+fn test_download_generated_intervals() -> result<unit> {
+    trials(|n| {
+        let length = draw(n,1) % 384+2;
+        let data = sample_bytes(n,length);
+        let first = draw(n,2) % length;
+        let span = draw(n,3) % (length-first)+1;
+        let last = first+span-1;
+        let middle = first+span/2;
+        let ranges = [
+            f"bytes={first}-{last}",
+            f"bytes={middle}-{last}, {first}-{middle}",
+            f"bytes={length}-,{first}-{last},{first}-{first}"
+        ];
+        for range in ranges {
+            let packet = down_sample("Range: "+range+"\r\n",data)?;
+            down_assert(packet,f"Content-Range: bytes {first}-{last}/{length}\r\nContent-Length: {span}\r\n")?;
+            if down_body(packet)? != data[first..last+1] { return err("interval bytes"); }
+        }
+        let count = draw(n,4) % length+1;
+        let suffix = down_sample(f"Range: bytes=-{count}\r\n",data)?;
+        if down_body(suffix)? != data[length-count..] { return err("suffix bytes"); }
+        ok(())
+    })
+}

@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// At most one read per step for a full response or a single range.
+// Keep transport, file names and clocks out of the selection logic.
+use std bytes as buf;
+use std encoding;
+use std text;
+use std webapp;
+
+eq struct Resource(text media, int size, text tag, option<int> modified, bool unique_second);
+struct Reader(fn(int,int) -> result<bytes> read);
+struct Producer(fn(int) -> result<option<bytes>> produce);
+struct Handler(fn(Request) -> result<Content> respond);
+struct Content(private Reply response, private bool suppress, private int first, private option<int> count,
+    private option<Reader> reader, private option<Producer> producer);
+struct Frame(bytes data, private Content source, private int cursor, private bool done);
+
+const _BLOCK_BYTES = 65536;
+const _MULTI_LIMIT = 4194304;
+
+fn fixed(Reply response) -> result<Content> {
+    if streaming(response) { return err("a streaming reply needs a producer"); }
+    ok(Content(response,false,0,none(),none(),none()))
+}
+
+fn chunks(Reply response, Producer producer) -> result<Content> {
+    if !streaming(response) { return err("a chunk producer needs a streaming reply"); }
+    ok(Content(response,false,0,none(),none(),some(producer)))
+}
+
+fn field(mut Content source, text name, text value) -> result<Content> {
+    let key = text.ascii_lower(name);
+    if set_contains(set["etag","last-modified","accept-ranges","content-range"],key) {
+        for (k,v) in source.response.fields {
+            if text.ascii_lower(k) == key { return err("duplicate representation field"); }
+        }
+    }
+    source.response = with_header(source.response,name,value)?;
+    ok(source)
+}
+
+// A fixed reply includes its body in the initial frame, as in start().
+// The final chunk belongs only to a producer which returned none().
+fn begin(Content source, bool head, int unix_seconds) -> result<Frame> {
+    let skip = head || source.suppress;
+    let data = _render(source.response,skip,unix_seconds,source.count)?;
+    let done = skip || (!source.response.streamed && option_unwrap_or(source.count,0) == 0);
+    ok(Frame(data,source,0,done))
+}
+
+fn _exact(Reader reader, int first, int count) -> result<bytes> {
+    let part = reader.read(first,count)?;
+    if buf.len(part) != count { return err("reader returned a different length"); }
+    ok(part)
+}
+
+fn next(Frame frame) -> result<option<Frame>> {
+    if frame.done { return ok(none()); }
+    let source = frame.source;
+    if let some(length) = source.count {
+        let left = length-frame.cursor;
+        let n = if left < _BLOCK_BYTES { left } else { _BLOCK_BYTES };
+        let reader = option_ok_or(source.reader,"missing range reader")?;
+        let data = _exact(reader,source.first+frame.cursor,n)?;
+        return ok(some(Frame(data,source,frame.cursor+n,n == left)));
+    }
+    let producer = option_ok_or(source.producer,"missing chunk producer")?;
+    let some(data) = producer.produce(frame.cursor)? else {
+        return ok(some(Frame(finish(),source,0,true)));
+    };
+    ok(some(Frame(chunk(data)?,source,frame.cursor+1,false)))
+}
+
+fn _tags(Request request, text key) -> option<text> {
+    let values = headers(request,key);
+    if list_len(values) == 0 { return none(); }
+    some(text_join(values,","))
+}
+
+// Conditional date fields are singletons. Use a rolling century for
+// RFC 850 and require the separator between date and time to be a space.
+fn _when(Request request, text key, int latest) -> option<int> {
+    let values = headers(request,key);
+    if list_len(values) != 1 { return none(); }
+    _parse_date(values[0],latest,false)
+}
+
+// RFC 9110 section 13.2.2. A tag condition displaces the corresponding
+// date condition, even when both are present and give opposite answers.
+fn _preconditions(Request request, Resource info, int latest) -> int {
+    if let some(tags) = _tags(request,"if-match") {
+        if !webapp.etag_matches(tags,info.tag,true) { return 412; }
+    } else if let some(at) = info.modified {
+        if let some(limit) = _when(request,"if-unmodified-since",latest) {
+            if at > limit { return 412; }
+        }
+    }
+    if let some(tags) = _tags(request,"if-none-match") {
+        if webapp.etag_matches(tags,info.tag,false) { return 304; }
+    } else if let some(at) = info.modified {
+        if let some(limit) = _when(request,"if-modified-since",latest) {
+            if at <= limit { return 304; }
+        }
+    }
+    200
+}
+
+fn _allow_range(Request request, Resource info, int latest) -> bool {
+    if request.method != "GET" { return false; }
+    let values = headers(request,"if-range");
+    if list_len(values) == 0 { return true; }
+    if list_len(values) != 1 { return false; }
+    if values[0] == info.tag { return true; }
+    if !info.unique_second || is_none(info.modified) { return false; }
+    _parse_date(values[0],latest,false) == info.modified
+}
+
+fn _metadata(int status, Resource info, bytes data) -> result<Reply> {
+    let mut answer = with_header(reply(status,info.media,data)?,"ETag",info.tag)?;
+    if let some(seconds) = info.modified {
+        answer = with_header(answer,"Last-Modified",_stamp(seconds)?)?;
+    }
+    with_header(answer,"Accept-Ranges","bytes")
+}
+
+copy struct _Span(int first, int end);
+
+// Previous intervals are disjoint and nonadjacent. Place the combined
+// interval at the first matching position, retaining request order.
+fn _include(list<_Span> spans, mut _Span part) -> list<_Span> {
+    let mut joined = list<_Span>();
+    let mut at = list_len(spans);
+    for old in spans {
+        if old.end < part.first || part.end < old.first { push(joined,old); }
+        else {
+            if at == list_len(spans) { at = list_len(joined); push(joined,part); }
+            if old.first < part.first { part.first = old.first; }
+            if old.end > part.end { part.end = old.end; }
+        }
+    }
+    if at == list_len(spans) { push(joined,part); }
+    else { joined[at] = part; }
+    joined
+}
+
+// None selects a normal full response. An empty set means every
+// syntactically valid range was outside the selected representation.
+fn _intervals(Request request, int length) -> option<list<_Span>> {
+    let values = headers(request,"range");
+    if length == 0 || list_len(values) != 1 || text.byte_len(values[0]) > 8192 { return none(); }
+    let raw = text.strip_prefix(text.ascii_lower(values[0]),"bytes=")?;
+    let parts = text_split(raw,",");
+    if list_len(parts) > 16 { return none(); }
+    let mut spans = list<_Span>();
+    for value in parts {
+        let part = webapp.byte_range("bytes="+text.trim(value),length);
+        if part.kind == webapp.RangeKind::Whole { return none(); }
+        if part.kind == webapp.RangeKind::Partial {
+            spans = _include(spans,_Span(part.start,part.end));
+        }
+    }
+    some(spans)
+}
+
+fn _content_range(_Span part, int size) -> text {
+    let last = part.end-1;
+    f"bytes {part.first}-{last}/{size}"
+}
+
+fn _collect_part(Reader reader, _Span span) -> result<bytes> {
+    let mut at = span.first;
+    let mut parts = list<bytes>();
+    while at < span.end {
+        let left = span.end-at;
+        let n = if left < _BLOCK_BYTES { left } else { _BLOCK_BYTES };
+        push(parts,_exact(reader,at,n)?);
+        at += n;
+    }
+    ok(buf.join(parts,b""))
+}
+
+// Bound aggregate work before the first read. Buffer a small multipart
+// response so the boundary can be checked against the actual bytes and
+// the complete Content-Length is known before we send the status line.
+fn _multipart(Resource info, Reader reader, list<_Span> spans) -> result<option<Content>> {
+    let mut budget = _MULTI_LIMIT;
+    for span in spans {
+        let size = span.end-span.first;
+        if size > budget { return ok(none()); }
+        budget -= size;
+    }
+    let mut parts = list<bytes>();
+    for span in spans { push(parts,_collect_part(reader,span)?); }
+    for trial in 0..8 {
+        let marker = f"rustv-byte-range-{trial}";
+        let bytes_marker = encoding.bytes("--"+marker);
+        let mut collision = false;
+        for part in parts {
+            if is_some(buf.find(part,bytes_marker)) { collision = true; break; }
+        }
+        if collision { continue; }
+        let mut out = list<bytes>();
+        for i, span in spans {
+            let range = _content_range(span,info.size);
+            push(out,encoding.bytes("--"+marker+"\r\nContent-Type: "+info.media+
+                "\r\nContent-Range: "+range+"\r\n\r\n"));
+            push(out,parts[i]);
+            push(out,b"\r\n");
+        }
+        push(out,encoding.bytes("--"+marker+"--\r\n"));
+        let mut answer = _metadata(206,info,buf.join(out,b""))?;
+        let media = "multipart/byteranges; boundary="+marker;
+        answer.used = answer.used-text.byte_len(answer.media)+text.byte_len(media);
+        answer.media = media;
+        return ok(some(fixed(answer)?));
+    }
+    ok(none())
+}
+
+fn _read_content(Request request, Resource info, int code, _Span span, Reader reader) -> result<Content> {
+    let mut response = _metadata(code,info,b"")?;
+    if code == 206 {
+        response = with_header(response,"Content-Range",_content_range(span,info.size))?;
+    }
+    ok(Content(response,request.method == "HEAD",span.first,some(span.end-span.first),some(reader),none()))
+}
+
+fn download(Request request, Resource info, int unix_seconds, Reader reader) -> result<Content> {
+    if request.method != "GET" && request.method != "HEAD" {
+        return fixed(with_header(reply(405,"text/plain",b"Method not allowed")?,"Allow","GET, HEAD")?);
+    }
+    let now = _stamp(unix_seconds)?;
+    if !webapp.etag_matches(info.tag,info.tag,true) ||
+        text.byte_len(info.tag) != text.char_count(info.tag) {
+        return err("expected a strong quoted ASCII entity tag");
+    }
+    if let some(modified) = info.modified {
+        if modified > unix_seconds { return err("last modification must not be in the future"); }
+    }
+    // Validate the metadata even when all ranges would be unsatisfiable.
+    let _ = _metadata(200,info,b"")?;
+    let latest = parse_int(now[12..16])?+50;
+    let status = _preconditions(request,info,latest);
+    if status != 200 { return fixed(_metadata(status,info,b"")?); }
+    if _allow_range(request,info,latest) {
+        if let some(spans) = _intervals(request,info.size) {
+            if list_len(spans) == 0 {
+                let response = _metadata(416,info,b"")?;
+                return fixed(with_header(response,"Content-Range",f"bytes */{info.size}")?);
+            }
+            if list_len(spans) == 1 { return _read_content(request,info,206,spans[0],reader); }
+            if let some(answer) = _multipart(info,reader,spans)? { return ok(answer); }
+        }
+    }
+    _read_content(request,info,200,_Span(0,info.size),reader)
+}

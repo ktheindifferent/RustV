@@ -552,3 +552,53 @@ Accept up to the given number of connections on a [TCP listener](net.md), or pas
 A request must pass [the codec's checks](http_stream.md#read-a-request) before `respond` runs. The service sees the original method. Handle `HEAD` like `GET` when choosing the reply. The server omits all content for HEAD. For a streamed GET it writes the headers first and calls `produce` only after the previous write succeeds. An error from `respond` returns an empty 500. An error after headers closes the stream without a completion marker.
 
 Call `task.cancel(stop)` to interrupt acceptance and active exchanges, including pending RustV network or channel waits. The returned [summary](http_stream.md#set-connection-limits) accounts for each connection. Application callbacks must cooperate with cancellation. Use finite operations in foreign code. This local server speaks cleartext HTTP/1.1. It offers no TLS, keep-alive, protocol upgrade or pipelining. See [Weather relay](../web-forms.md#watch-a-recording-arrive) for a page and a resumable event feed.
+
+## Serve a file
+
+A content handler can choose a different reader for every request. This example serves the last four bytes of a fixed sample file over loopback. The path comes from the program. Never turn request paths directly into file names.
+
+```rustv
+use std fs;
+use std http;
+use std http_stream as wire;
+use std io;
+use std net;
+use std task;
+
+fn main() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"mix");
+    let output = io.stage(file)?;
+    io.write(output,b"beatwave")?;
+    io.commit(output)?;
+    let stamp = fs.file_stamp(file)?;
+    let info = wire.Resource("text/plain",stamp.size,"\"v3\"",none(),false);
+    let app = wire.Handler(|req| http.file_content(req,info,file,stamp));
+    let limits = wire.Limits(2,0,5000,5000,15000);
+    let stop = task.cancellation();
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let jobs: task.Group<result<wire.Summary>> = task.group();
+    task.submit(jobs,listener,|room| http.serve_content(room,1,limits,stop,app));
+    let get = http.request("GET","http://"+listener.address+"/mix")?;
+    let tail = http.set_header(get,"Range","bytes=-4")?;
+    let response = http.send(http.client(1,10000)?,tail,64)?;
+    print(f"{response.status} {response.body}");
+    if let some(done) = task.next(jobs)? { let _ = done?; }
+    net.listener_close(listener);
+    ok(())
+}
+```
+
+```text
+206 wave
+```
+
+### `http.file_content`
+
+Prepare [a download](http_stream.md#resume-a-download) from a regular file. Supply the request, resource metadata, application-selected file path and a [file stamp](fs.md). The stamp must match the declared length. A preliminary empty read checks the stamp even for HEAD and conditional requests. Each data read checks it again. A changed or missing file returns an error. Rebuild the metadata and tag before serving a new version.
+
+### `http.serve_content`
+
+Run a [handler](http_stream.md#mix-response-types) under the same connection limits, deadlines and cancellation rules as [http.serve_streams](#stream-a-response). One request can return a fixed reply, a chunk producer or a download. The server writes each frame before requesting the next. Failure before the first frame returns 500. A failed read after headers closes the connection with an incomplete body.
+
+See [the file server](../../examples/web/download.rv) for a catalog with one entry. The example computes an entity tag once and limits access to the loopback interface. Local clients can read the entire selected file.

@@ -406,6 +406,8 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if name == "http_stream" {
                 inputs.push((Path::new("core/calendar.rv"), include_str!("../core/calendar.rv")));
                 inputs.push((Path::new("core/utc.rv"), include_str!("../core/utc.rv")));
+                inputs.push((Path::new("core/http_date.rv"), include_str!("../core/http_date.rv")));
+                inputs.push((Path::new("core/http_content.rv"), include_str!("../core/http_content.rv")));
             }
             if name == "encoding" {
                 inputs.push((Path::new("core/encoding_sync.rv"), include_str!("../core/encoding_sync.rv")));

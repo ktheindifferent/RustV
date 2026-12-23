@@ -37,7 +37,7 @@ COMPILER_SOURCES += core/sensors.rv stdlib/modules/sensors_types.rs
 COMPILER_SOURCES += core/datagrid.rv stdlib/modules/datagrid_types.rs
 COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/tokenizer_types.rs
 COMPILER_SOURCES += core/transformer.rv stdlib/modules/transformer_types.rs
-COMPILER_SOURCES += core/http_stream.rv core/calendar.rv core/utc.rv stdlib/modules/http_stream_types.rs
+COMPILER_SOURCES += core/http_stream.rv core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv stdlib/modules/http_stream_types.rs
 COMPILER_SOURCES += core/dsp.rv stdlib/modules/dsp_types.rs
 COMPILER_SOURCES += core/fat.rv core/fat_tables.rv stdlib/modules/fat_types.rs
 COMPILER_SOURCES += core/disk.rv core/disk_tables.rv stdlib/modules/disk_types.rs
@@ -241,7 +241,7 @@ build/music.rs: core/notes.rv
 build/json.rs: core/record_values.rv core/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
 build/arduino.rs: core/arduino_blocks.rv core/arduino_avr.rv
-build/http_stream.rs: core/calendar.rv core/utc.rv
+build/http_stream.rs: core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv
 build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
 build/disk.rs: core/disk_tables.rv
@@ -275,7 +275,7 @@ DIGEST_SOURCES := core/digest_blocks.rv core/sha1.rv core/sha1_api.rv core/uuid_
 build/digests.rs: $(DIGEST_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
 
-HTTP_POLICY := core/calendar.rv core/http_link.rv core/http_request.rv core/http_retry.rv
+HTTP_POLICY := core/calendar.rv core/http_link.rv core/http_request.rv core/http_date.rv core/http_retry.rv
 build/http_policy.rs: $(HTTP_POLICY) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(HTTP_POLICY))
 
@@ -618,7 +618,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/dsp.rs build/dsp-stage2.rs
 	build/rustv2 emit-module core/transformer.rv -o build/transformer-stage2.rs
 	cmp build/transformer.rs build/transformer-stage2.rs
-	build/rustv2 emit-module core/http_stream.rv core/calendar.rv core/utc.rv -o build/http_stream-stage2.rs
+	build/rustv2 emit-module core/http_stream.rv core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv -o build/http_stream-stage2.rs
 	cmp build/http_stream.rs build/http_stream-stage2.rs
 	build/rustv2 emit-module core/tokenizer.rv -o build/tokenizer-stage2.rs
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs
@@ -1169,7 +1169,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/encoding_core.py
 	python3 tests/checksums.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/multipart.rv tests/contracts/stdlib/sse.rv tests/contracts/stdlib/http.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/http_stream.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/http_stream.rv tests/contracts/stdlib/http_content.rv
 	build/rustv1 check examples/web/fieldbook.rv
 	build/rustv1 check examples/web/relay.rv
 	build/rustv1 check examples/web/observe.rv

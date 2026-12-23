@@ -14,7 +14,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`webapp`](api/webapp.md) | Route by method and path, bind URL-encoded forms, choose media types and parse byte ranges. |
 | [`html`](api/html.md) | Combine escaped text, structured elements, local links, forms and SVG charts into a page. |
 | [`multipart`](api/multipart.md) | Encode file uploads, read complete or chunked forms and bind text controls. |
-| [`http_stream`](api/http_stream.md) | Decode HTTP/1.1 requests in pieces and frame fixed or streaming replies. |
+| [`http_stream`](api/http_stream.md) | Decode HTTP/1.1 requests in pieces, frame fixed and chunked replies, and [resume a download](api/http_stream.md#resume-a-download) with validators and byte ranges. |
 | [`sse`](api/sse.md) | Encode server-sent events and decode streams with resumable IDs. |
 | [`arduino`](api/arduino.md) | Create AVR firmware with [timers and nonblocking serial I/O](boards.md#schedule-a-reading-without-blocking), check pin capabilities and choose UART settings. |
 | [`firmware`](api/firmware.md) | Sparse byte images, differential flash pages, Intel HEX and UF2 files. |

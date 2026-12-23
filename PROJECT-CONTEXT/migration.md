@@ -358,9 +358,11 @@ form parity with `webapp`. Run `python3 tests/http_client.py` for wire bytes,
 multiple Link headers and quoted delimiters.
 
 `core/calendar.rv` counts Gregorian days starting at year zero.
-`core/http_retry.rv` checks the three [HTTP date forms](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7),
+`core/http_date.rv` checks the three [HTTP date forms](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7),
 including weekdays. Preserve the 1970–2069 two-digit year window and the
-old single-byte separator tolerance for RFC 850 responses. The bounded
+old single-byte separator tolerance in `core/http_retry.rv`. Conditional
+requests share the calendar but use a rolling window and strict separators.
+The bounded
 client takes the first numeric header. The all-errors policy takes the last
 header and accepts dates or signed-64-bit-range decimal prefixes. Only a
 server hint is capped at six hours. `stdlib/modules/http.rs` supplies header

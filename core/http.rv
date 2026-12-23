@@ -5,6 +5,7 @@ use std http_stream;
 use std net;
 use std task;
 use std time;
+use std fs;
 use std webapp;
 use std html;
 use std forms;
@@ -205,31 +206,23 @@ fn _read_stream_request(net.Connection peer, http_stream.Limits limits)
 }
 
 fn _exchange(net.Connection peer, http_stream.Limits limits,
-    http_stream.Service service) -> result<bool> {
+    http_stream.Handler service) -> result<bool> {
     let some(req) = _read_stream_request(peer,limits)? else { return ok(false); };
     let ok(response) = service.respond(req) else {
         _reject_stream(peer,500,limits.write_ms)?;
         return err("stream handler failed");
     };
-    let head = req.method == "HEAD";
-    let first = http_stream.start(response,head,time.unix_ms()?/1000)?;
-    net.tcp_write(peer,first,limits.write_ms)?;
-    if !head && http_stream.streaming(response) {
-        let mut index = 0;
-        // A failed write or producer error leaves a visibly incomplete
-        // response. Only send the zero chunk on normal completion.
-        while let some(data) = service.produce(req,index)? {
-            let frame = http_stream.chunk(data)?;
-            net.tcp_write(peer,frame,limits.write_ms)?;
-            index += 1;
-        }
-        net.tcp_write(peer,http_stream.finish(),limits.write_ms)?;
+    let mut frame = http_stream.begin(response,req.method == "HEAD",time.unix_ms()?/1000)?;
+    loop {
+        net.tcp_write(peer,frame.data,limits.write_ms)?;
+        let some(more) = http_stream.next(frame)? else { break; };
+        frame = more;
     }
     ok(true)
 }
 
 fn _stream_job(net.Connection peer, http_stream.Limits limits, task.Cancellation stop,
-    http_stream.Service service) -> int {
+    http_stream.Handler service) -> int {
     let deadline = task.deadline(stop,limits.total_ms);
     let outcome = task.run_until(peer,deadline,|socket| _exchange(socket,limits,service));
     net.tcp_close(peer);
@@ -247,8 +240,8 @@ fn _count_stream(mut http_stream.Summary count, int outcome) -> http_stream.Summ
     count
 }
 
-fn serve_streams(net.Listener listener, int max_connections, http_stream.Limits limits,
-    task.Cancellation stop, http_stream.Service service) -> result<http_stream.Summary> {
+fn serve_content(net.Listener listener, int max_connections, http_stream.Limits limits,
+    task.Cancellation stop, http_stream.Handler service) -> result<http_stream.Summary> {
     if limits.workers == 0 || limits.workers > 128 || limits.max_body > 16777216 ||
         limits.read_ms == 0 || limits.write_ms == 0 || limits.total_ms == 0 ||
         limits.read_ms > 86400000 || limits.write_ms > 86400000 || limits.total_ms > 86400000 {
@@ -269,4 +262,27 @@ fn serve_streams(net.Listener listener, int max_connections, http_stream.Limits 
     }
     for done in task.gather(jobs)? { count = _count_stream(count,done); }
     ok(count)
+}
+
+// Adapt the original callbacks once per request. A producer can use the
+// request that selected its headers without sharing state across peers.
+fn serve_streams(net.Listener listener, int max_connections, http_stream.Limits limits,
+    task.Cancellation stop, http_stream.Service service) -> result<http_stream.Summary> {
+    let handler = http_stream.Handler(|request| {
+        let response = service.respond(request)?;
+        if http_stream.streaming(response) {
+            http_stream.chunks(response,http_stream.Producer(|i| service.produce(request,i)))
+        } else { http_stream.fixed(response) }
+    });
+    serve_content(listener,max_connections,limits,stop,handler)
+}
+
+// Validate the identity before sending metadata and again on each
+// bounded read. The path comes from the application's own catalog.
+fn file_content(http_stream.Request request, http_stream.Resource info, path file, fs.FileStamp stamp)
+    -> result<http_stream.Content> {
+    if info.size != stamp.size { return err("resource length does not match the file stamp"); }
+    let _ = fs.read_range_stamped(file,stamp,0,0)?;
+    let reader = http_stream.Reader(|at,n| fs.read_range_stamped(file,stamp,at,n));
+    http_stream.download(request,info,time.unix_ms()?/1000,reader)
 }
