@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_frame_splits() -> result<unit> {
+    trials(|n| {
+        let data = "雪" + int_text(n) + "\r";
+        let length = text.byte_len(data);
+        let raw = local_write_line(data) + "after\n";
+        let size = text.byte_len(raw);
+        let split = 1 + draw(n,1) % length;
+        let part = local_read_line(length,0,false,split,|i| text_byte_at(raw,i))?;
+        test.equal((part.copied,part.consumed,part.finished),(split,split,false));
+        let cr = text_byte_at(raw,split-1) == 13;
+        let last = local_read_line(length,split,cr,size-split,|i| text_byte_at(raw,split+i))?;
+        test.equal((last.copied,last.consumed),(length-split,length-split+1));
+        test.expect(last.trim && last.finished && !last.empty_eof,"split CRLF");
+        test.expect(is_err(local_read_line(length-1,0,false,size,|i| text_byte_at(raw,i))),"include CR");
+        let end = local_read_line(length,split,cr,0,|i| 0)?;
+        test.equal((end.trim,end.finished,end.empty_eof),(cr,true,false));
+        let empty = local_read_line(0,0,false,0,|i| 0)?;
+        test.expect(empty.finished && empty.empty_eof,"no data");
+        let blank = local_read_line(0,0,false,1,|i| 10)?;
+        test.equal((blank.consumed,blank.finished,blank.empty_eof),(1,true,false));
+        test.expect(is_err(local_read_line(MAX_INT,MAX_INT,false,1,|i| 65)),"no unsigned wrap");
+        ok(())
+    })
+}

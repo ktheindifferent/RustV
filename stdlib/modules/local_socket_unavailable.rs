@@ -19,9 +19,6 @@ pub async fn rv_local_write_line(_: LocalStream, _: String) -> Result<(), String
 pub async fn rv_local_read_line(_: LocalStream, _: u64) -> Result<Option<String>, String> {
     Err(MESSAGE.into())
 }
-pub async fn rv_local_exchange_line(_: LocalStream, _: String) -> Result<String, String> {
-    Err(MESSAGE.into())
-}
 pub async fn rv_local_forward_stdin(_: LocalStream) -> Result<(), String> {
     Err(MESSAGE.into())
 }

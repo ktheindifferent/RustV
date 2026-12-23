@@ -71,6 +71,7 @@ COMPANIONS = {
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
     "stdlib.platform": ("archive", "glob_walk", "glob_cursor"),
     "stdlib.output_steps": ("io_write",),
+    "stdlib.io_frame": ("io_frame",),
     # Exercise the browser byte budget and inject read/write failures
     # using the actual regex engine, without staging a real file.
     "stdlib.regex_budget": (

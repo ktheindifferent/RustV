@@ -194,6 +194,13 @@ retain their causes. `stdlib.output_steps` injects each operation failure.
 Run
 `python3 tools/contracts.py stdlib.io stdlib.output_steps` and `python3 tests/streams.py`.
 
+`core/io_frame.rv` advances a local stream by one buffered slice at a time.
+The reader in `stdlib/modules/local_frames.rs` lends access to its bytes,
+retains data after LF and holds the lock and timeout for one message.
+`core/io.rv` sets the reply budget for `local_exchange_line`. Check both
+a connected pair and split frames with
+`python3 tools/contracts.py stdlib.io stdlib.io_frame`.
+
 ### Terminal
 
 `core/terminal.rv` formats ANSI foreground escapes. Keep unpadded channels

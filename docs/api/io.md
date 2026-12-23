@@ -320,7 +320,7 @@ Change the shared stream’s read and write timeout in milliseconds. Zero disabl
 
 ### `io.local_read_line`
 
-Read one UTF-8 message with at most `max_bytes` before LF. A trailing CR counts toward the limit and is removed. Empty EOF yields `none()`. An oversized frame, timeout or decoding failure yields an error.
+Read one UTF-8 message with at most `max_bytes` before LF. A trailing CR counts toward the limit and is removed, even if the LF arrives separately. A lone LF gives `some("")` and empty EOF gives `none()`. An oversized frame, timeout or decoding failure yields an error.
 
 ### `io.local_write_line`
 

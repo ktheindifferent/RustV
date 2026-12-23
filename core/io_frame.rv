@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The transport keeps the socket or pipe locked for a whole message.
+// Never consume bytes in the next message, even if the OS returned both.
+copy struct _Frame(int copied, int consumed, bool trim, bool finished, bool empty_eof);
+
+fn local_read_line(int maximum, int size, bool cr, int available,
+                   fn(int) -> int byte) -> result<_Frame> {
+    if available == 0 { return ok(_Frame(0,0,cr,true,size == 0)); }
+    let mut count = 0;
+    while count < available && byte(count) != 10 {
+        // A CR counts against the limit even when it is stripped below.
+        if size >= maximum || count >= maximum - size {
+            return err("local socket frame exceeds size limit");
+        }
+        count += 1;
+    }
+    if count == available { return ok(_Frame(count,count,false,false,false)); }
+    let trim = if count == 0 { cr } else { byte(count - 1) == 13 };
+    ok(_Frame(count,count+1,trim,true,false))
+}
+
+fn local_write_line(text line) -> text {
+    line + "\n"
+}
