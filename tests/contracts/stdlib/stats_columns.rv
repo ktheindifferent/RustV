@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std stats as s;
 use std test;
+use std bytes as buf;
+use std encoding;
+use std math;
 
 // Count each distinct value with a linear scan. Rank it by counting
 // how many other keys must precede it, without sorting or using a map.
@@ -159,6 +162,188 @@ fn test_stats_table_capacity() -> result<unit> {
         test.equal(list_len(prior),1);
         test.equal(prior[0].value,b"a");
         test.equal(prior[0].count,MAX_INT-1);
+        ok(())
+    })
+}
+
+// Store half units with a bias of 20 so both signs fit unsigned
+// arithmetic. The same spelling works for observations and their sum.
+fn column_half(int units, int bias) -> text {
+    let distance = if units < bias { bias-units } else { units-bias };
+    let sign = if units < bias { "-" } else { "" };
+    sign+int_text(distance/2)+(if distance%2 == 1 { ".5" } else { "" })
+}
+
+fn check_column_shape(s.Column col, list<bytes> fields, bool counts) -> result<unit> {
+    let mut min_size: option<int> = none();
+    let mut max_size: option<int> = none();
+    let mut missing = 0;
+    let mut mode: option<bytes> = none();
+    let mut top = 1;
+    let mut keys = list<bytes>();
+    for field in fields {
+        let size = buf.len(field);
+        if size == 0 { missing += 1; }
+        if size <= option_unwrap_or(min_size,MAX_INT) { min_size = some(size); }
+        if size >= option_unwrap_or(max_size,0) { max_size = some(size); }
+        if !counts || list_contains(keys,field) { continue; }
+        push(keys,field);
+        let mut rank = 0;
+        for other in fields { if other == field { rank += 1; } }
+        if rank > top { mode = some(field); top = rank; }
+        else if rank == top { mode = none(); }
+    }
+    test.equal(col.count,list_len(fields));
+    test.equal(col.missing,missing);
+    test.equal(col.min_length,min_size);
+    test.equal(col.max_length,max_size);
+    test.equal(col.mode,mode);
+    test.equal(col.distinct,if counts { some(list_len(keys)) } else { none() });
+    ok(())
+}
+
+fn check_absent_numbers(s.Column col) -> result<unit> {
+    test.equal(col.sum,none());
+    test.equal(col.mean,none());
+    test.equal(col.variance,none());
+    test.equal(col.stddev,none());
+    test.equal(col.median,none());
+    ok(())
+}
+
+fn check_column_numbers(s.Column col, list<int> units, bool real, bool zeros, bool median) -> result<unit> {
+    let count = list_len(units);
+    if count == 0 {
+        test.equal(col.kind,"empty");
+        test.equal(col.minimum,none());
+        test.equal(col.maximum,none());
+        return check_absent_numbers(col);
+    }
+    test.equal(col.kind,if real { "float" } else { "integer" });
+    let mut total = 0;
+    let mut ordered = list<int>();
+    for candidate in 0..41 {
+        for value in units {
+            if candidate == value { push(ordered,value); total += value; }
+        }
+    }
+    test.equal(col.sum,some(column_half(total,20*count)));
+    test.equal(col.minimum,some(encoding.bytes(column_half(ordered[0],20))));
+    test.equal(col.maximum,some(encoding.bytes(column_half(ordered[count-1],20))));
+    if median {
+        let mid = ordered[(count-1)/2]+ordered[count/2];
+        test.equal(col.median,some((math.real(mid)-40f64)/4f64));
+    } else { test.equal(col.median,none()); }
+
+    // The sum of squared distances over unordered pairs is N^2
+    // times the population variance. Missing fields affect only
+    // the moments, even when the median is requested as well.
+    let mut sample = units;
+    if zeros { for _ in 0..col.missing { push(sample,20); } }
+    let size = list_len(sample);
+    let mut pairs = 0;
+    for i, a in sample {
+        for j in 0..i {
+            let b = sample[j];
+            let diff = if b > a { b-a } else { a-b };
+            pairs += diff*diff;
+        }
+    }
+    let mean = (math.real(total)-math.real(20*count))/math.real(2*size);
+    let variance = math.real(pairs)/math.real(4*size*size);
+    test.close64(option_ok_or(col.mean,"missing column mean")?,mean,1e-12f64);
+    test.close64(option_ok_or(col.variance,"missing column variance")?,variance,1e-11f64);
+    let deviation = option_ok_or(col.stddev,"missing column stddev")?;
+    test.expect(deviation >= 0f64,"negative standard deviation");
+    test.close64(deviation*deviation,variance,1e-11f64);
+    ok(())
+}
+
+fn test_stats_mixed_numeric_columns() -> result<unit> {
+    trials(|n| {
+        let size = draw(n,0)%20;
+        let counts = n & 1 != 0;
+        let median = n & 2 != 0;
+        let fractions = n & 4 != 0;
+        let mut fields = list<bytes>();
+        let mut units = list<int>();
+        let mut real = false;
+        for i in 0..size {
+            let word = draw(n,i+1);
+            if word%5 == 0 || n%17 == 0 { push(fields,b""); continue; }
+            let value = if fractions { word%41 } else { 2*(word%21) };
+            let decimal = fractions && value%2 == 0 && word%3 == 0;
+            let suffix = if decimal { ".0" } else { "" };
+            if decimal || value%2 == 1 { real = true; }
+            push(units,value);
+            push(fields,encoding.bytes(column_half(value,20)+suffix));
+        }
+        let empty = [for _ in 0..size { b"" }];
+        let rows = [for field in fields { [b"",field] }];
+        let split = draw(n,size+1)%(size+1);
+        for zeros in [false,true] {
+            let left = s.table([1,0,1],zeros,median,counts)?;
+            let right = s.table([1,0,1],zeros,median,counts)?;
+            s.accumulate(left,rows[..split])?;
+            s.accumulate(right,rows[split..])?;
+            let combined = s.merge([right,left])?;
+            s.accumulate(left,rows[split..])?;
+            for table in [combined,left] {
+                // A short row must reject the whole batch, even after
+                // a complete row would have changed both column kinds.
+                let err(message) = s.accumulate(table,[[b"x",hex"ff"],[b"y"]])
+                    else { return err("accepted incomplete statistics batch"); };
+                test.equal(message,"missing column 1 in statistics batch");
+                let columns = s.describe(table,1)?;
+                test.equal(list_len(columns),3);
+                check_column_shape(columns[1],empty,counts)?;
+                check_column_numbers(columns[1],[],false,zeros,median)?;
+                for slot in [0,2] {
+                    check_column_shape(columns[slot],fields,counts)?;
+                    check_column_numbers(columns[slot],units,real,zeros,median)?;
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_stats_overflow_then_text() -> result<unit> {
+    trials(|n| {
+        let positive = [b"1e308",b"1.5e308",b"1.79e308"];
+        let negative = [b"-1e308",b"-1.5e308",b"-1.79e308"];
+        let pick = draw(n,1)%3;
+        let a = positive[pick];
+        let b = if n%2 == 0 { a } else { negative[pick] };
+        let left = s.table([0],false,true,true)?;
+        let right = s.table([0],false,true,true)?;
+        s.accumulate(left,[[a]])?;
+        s.accumulate(right,[[b]])?;
+        let joined = s.merge([left,right])?;
+        s.accumulate(left,[[b]])?;
+        for table in [joined,left] {
+            let err(message) = s.describe(table,1) else { return err("accepted statistical overflow"); };
+            test.equal(message,"statistical overflow");
+            // Numeric overflow should no longer affect a bytewise
+            // summary. Preserve raw keys and count the new empty field.
+            let low = if b < a { b } else { a };
+            let words = [b"z",b"NaN",b"Inf",b"9e9999",b"0x10"];
+            let word = words[draw(n,2)%list_len(words)];
+            s.accumulate(table,[[word],[b""]])?;
+            let col = s.describe(table,1)?[0];
+            test.equal(col.kind,"text");
+            test.equal(col.minimum,some(if word < low { word } else { low }));
+            test.equal(col.maximum,some(if word > a { word } else { a }));
+            check_absent_numbers(col)?;
+            check_column_shape(col,[a,b,word,b""],true)?;
+            s.accumulate(table,[[hex"ff"],[hex"00"]])?;
+            let raw = s.describe(table,1)?[0];
+            test.equal(raw.kind,"bytes");
+            test.equal(raw.minimum,some(hex"00"));
+            test.equal(raw.maximum,some(hex"ff"));
+            check_absent_numbers(raw)?;
+            check_column_shape(raw,[a,b,word,b"",hex"ff",hex"00"],true)?;
+        }
         ok(())
     })
 }

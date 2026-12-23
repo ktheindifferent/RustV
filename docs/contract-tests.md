@@ -303,7 +303,11 @@ The [column tests](../tests/contracts/stdlib/stats_columns.rv) rank raw
 bytes by counting how many keys should precede each one. They include
 empty fields, invalid UTF-8, duplicate selections and ties. A rejected
 batch must leave the counts intact, and later updates must leave earlier
-snapshots unchanged. Run all three suites with
+snapshots unchanged. Mixed integer and fractional columns check how the
+zero option affects means and variance while leaving the median and
+extrema unchanged. A column with an overflowing sum or variance must
+report an error while numeric and retain the original fields if it
+later widens to text or bytes. Run all three suites with
 `python3 tools/contracts.py stdlib.stats stdlib.stats_series stdlib.stats_columns --stage 2 --seed 171114 --cases 1024`.
 
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare

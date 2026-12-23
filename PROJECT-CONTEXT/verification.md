@@ -334,6 +334,10 @@ in `tools/contracts.py` so direct references count. Compute variance from
 integer offsets before adding a large origin, which can round the mean.
 Double equal-key histograms to test the last two row counts in constant
 space per snapshot. Keep median tracking off for these large counts.
+For small `core/stats_fields.rv` examples, store half units with a bias of
+20 and derive population variance from unordered pair distances. Check
+both direct updates and merges. A numeric overflow must stop a numerical
+summary but must leave the raw byte extrema available for later text.
 
 Run `python3 tools/contracts.py language.ranges language.formatting --stage 2 --seed 3482130 --cases 2048`
 for endpoint order, inclusive maxima and formatted output. Reference
