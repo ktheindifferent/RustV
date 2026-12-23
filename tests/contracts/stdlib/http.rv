@@ -210,11 +210,17 @@ fn test_http_generated_boundaries() -> result<unit> {
             }
             2 {
                 let call = http.request("POST", root + "/save")?;
-                let res = http.send(client, http.form_body(call, [("title", id)]), 4096)?;
-                if text.byte_len(id) <= 12 {
-                    test.equal((res.status, res.body), (201, id));
-                } else {
-                    test.equal(res.status, 422);
+                // The limit counts Unicode scalars after form decoding, including a
+                // literal plus, ampersand and equals sign inside a single value.
+                let title = "雪+=&" + text.repeat("🍐", 8 + n % 2);
+                for field in [id, title] {
+                    let res = http.send(client, http.form_body(call, [("title", field)]), 4096)?;
+                    let fits = if field == id { text.byte_len(id) <= 12 } else { n % 2 == 0 };
+                    if fits {
+                        test.equal((res.status, res.body), (201, field));
+                    } else {
+                        test.equal(res.status, 422);
+                    }
                 }
             }
             3 {

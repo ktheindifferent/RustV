@@ -88,6 +88,15 @@ inputs are reproducible. OS-provided values and worker completion
 order can vary, so the corresponding tests
 check the allowed range of results.
 
+The [multipart tests](../tests/contracts/stdlib/multipart.rv) construct an
+upload independently of the encoder. They compare each fragment with the
+original bytes and account for framing, the preamble and the epilogue in
+the total size. The [event stream tests](../tests/contracts/stdlib/sse.rv)
+vary UTF-8 splits and line endings, check when an ID becomes visible and
+count inherited IDs against the 16 MiB output limit. The HTTP cases use
+local loopback. The HTML cases check chart coordinates with integer
+arithmetic. Run `python3 tools/contracts.py stdlib.multipart stdlib.sse stdlib.http stdlib.html --cases 256`.
+
 The [archive](../tests/contracts/stdlib/archive.rv) and
 [filesystem](../tests/contracts/stdlib/filesystem.rv) cases check what
 remains after a failed operation. An invalid link must leave the old

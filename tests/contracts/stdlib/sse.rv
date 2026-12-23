@@ -82,3 +82,88 @@ fn test_sse_generated_roundtrip() -> result<unit> {
         ok(())
     })
 }
+
+fn test_sse_generated_byte_budgets() -> result<unit> {
+    trials(|n| {
+        let ending = ["\r", "\r\n", "\n"][draw(n, 1) % 3];
+        let id = "Δ" + int_text(n);
+        let data = "é🍐" + int_text(draw(n, 2));
+        let rows = [":ok", "other:x", "id:" + id, "data:" + data];
+        let size = text.byte_len(text_join(rows, ""));
+        let pending = encoding.bytes(text_join(rows, ending));
+        let split = draw(n, 3) % (buf.len(pending) + 1);
+        let start = sse.decoder(size, "old")?;
+        let left = sse.feed(start, pending[..split])?;
+        let right = sse.feed(left.next, pending[split..])?;
+        let complete = sse.feed(right.next, encoding.bytes(ending))?;
+        if list_len(left.events) != 0 || list_len(right.events) != 0 || list_len(complete.events) != 0 ||
+            sse.last_id(complete.next) != "old" || sse.restart(complete.next) != start ||
+            is_ok(sse.feed(right.next, b"x")) ||
+            is_ok(sse.feed(sse.decoder(size - 1, "old")?, pending)) {
+            return err("SSE byte budget or uncommitted event");
+        }
+        let sent = sse.feed(complete.next, encoding.bytes(ending))?;
+        if sent.events != [sse.Event("message", data, id)] || sse.last_id(sent.next) != id ||
+            sse.restart(sent.next) != sse.decoder(size, id)? {
+            return err("SSE commit at the exact byte limit");
+        }
+        ok(())
+    })
+}
+
+fn test_sse_exact_caps() -> result<unit> {
+    let id = text.repeat("é", 4096);
+    let initial = sse.decoder(8192, id)?;
+    if is_ok(sse.decoder(8191, id)) || is_ok(sse.decoder(8193, id + "x")) ||
+        is_ok(sse.block("", "", some(id + "x"))) ||
+        is_ok(sse.feed(sse.decoder(9000, "")?, encoding.bytes("id:" + id + "x\n\n"))) ||
+        sse.retry(2147483647)? != b"retry: 2147483647\n\n" {
+        return err("SSE ID or retry cap");
+    }
+    let retried = sse.feed(initial, b"retry:2147483647\rretry:2147483648\nretry:\nretry:+1\n\n")?;
+    let rows = text.repeat(":\n", 4095);
+    let full = sse.feed(retried.next, encoding.bytes(rows + "data:a\n\n"))?;
+    if full.events != [sse.Event("message", "a", id)] || sse.retry_ms(full.next) != some(2147483647) ||
+        is_ok(sse.feed(initial, encoding.bytes(rows + ":\ndata:a\n\n"))) {
+        return err("SSE decoder line or retry cap");
+    }
+    let lines = text.repeat("\n", 4095);
+    if is_ok(sse.block("", lines, some(""))) || is_ok(sse.block("", lines + "\n", none())) ||
+        sse.feed(sse.decoder(32768, "")?, sse.block("", lines, none())?)?.events !=
+            [sse.Event("message", lines, "")] {
+        return err("SSE encoded line cap");
+    }
+
+    // Each encoded event has 13 framing bytes including an empty ID line.
+    let event = sse.Event("message", text.repeat("b", 1048576 - 13), "");
+    let stream = sse.encode([event, event, event, event])?;
+    let large = sse.decoder(1048576, "")?;
+    if buf.len(stream) != 4194304 || is_ok(sse.block("", event.data + "x", some(""))) ||
+        is_ok(sse.encode([event, event, event, event, sse.Event("", "", "")])) ||
+        sse.feed(large, stream)?.events != [event, event, event, event] ||
+        is_ok(sse.feed(large, buf.concat(stream, b"\n"))) { return err("SSE stream byte cap"); }
+    ok(())
+}
+
+fn test_sse_bounded_output() -> result<unit> {
+    let item = b"data:a\n\n";
+    let stream = encoding.bytes(text.repeat("data:a\n\n", 16384));
+    let start = sse.decoder(8, "")?;
+    let batch = sse.feed(start, stream)?;
+    if list_len(batch.events) != 16384 || batch.events[0] != sse.Event("message", "a", "") ||
+        batch.events[16383] != batch.events[0] || is_ok(sse.feed(start, buf.concat(stream, item))) ||
+        sse.feed(batch.next, item)?.events != [batch.events[0]] {
+        return err("SSE event count per read");
+    }
+
+    // 2,048 deliveries of 8,192 bytes each, including the inherited ID.
+    let id = text.repeat("z", 8184);
+    let inherited = sse.decoder(8192, id)?;
+    let before = encoding.bytes(text.repeat("data:a\n\n", 2047));
+    let full = sse.feed(inherited, buf.concat(before, item))?;
+    if list_len(full.events) != 2048 || full.events[2047] != sse.Event("message", "a", id) ||
+        is_ok(sse.feed(inherited, buf.concat(before, b"data:ab\n\n"))) {
+        return err("SSE inherited ID output bytes");
+    }
+    ok(())
+}

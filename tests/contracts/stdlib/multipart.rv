@@ -144,3 +144,104 @@ fn test_multipart_generated_roundtrip() -> result<unit> {
         ok(())
     })
 }
+
+fn test_multipart_generated_wire_limits() -> result<unit> {
+    trials(|n| {
+        let marker = "data-" + int_text(draw(n, 1));
+        let name = "件" + int_text(n);
+        let key = "multipart/form-data; boundary=" + marker;
+        let data = buf.concat(b"@", sample_bytes(n, draw(n, 2) % 270));
+        let blob = mp.file(name, "x", "", data);
+        // Construct the frame separately so parser and serializer cannot agree on a wrong length.
+        let head = encoding.bytes("--" + marker + "\r\nContent-Disposition: form-data; name=\"" +
+            name + "\"; filename=\"x\"\r\n\r\n");
+        let wire = buf.join([head, data, encoding.bytes("\r\n--" + marker + "--\r\n")], b"");
+        let size = buf.len(data);
+        if mp.encode(marker, [blob])?.body != wire || mp.parse(key, wire, 1, size)? != [blob] ||
+            is_ok(mp.parse(key, wire, 1, size - 1)) { return err("multipart payload limit"); }
+        let body = buf.join([b"preamble\r\n", wire, b"trailer"], b"");
+        let total = buf.len(body);
+        let at = draw(n, 3) % (total + 1);
+        let start = mp.decoder(key, total, 1, size)?;
+        let left = mp.feed(start, body[..at], false)?;
+        if is_ok(mp.feed(left.next, buf.concat(body[at..], b"!"), true)) ||
+            is_ok(mp.feed(mp.decoder(key, total - 1, 1, size)?, body, true)) {
+            return err("preamble or epilogue excluded from wire budget");
+        }
+        let right = mp.feed(left.next, body[at..], true)?;
+        let mut offset = 0;
+        let mut done = false;
+        for pieces in [left.pieces, right.pieces] {
+            for piece in pieces {
+                let count = buf.len(piece.part.data);
+                if done || piece.index != 0 || piece.offset != offset || count > size - offset ||
+                    piece.part != mp.file(name, "x", "", data[offset..offset + count]) {
+                    return err("multipart output data, metadata or offset");
+                }
+                done = piece.last;
+                offset += count;
+            }
+        }
+        if !done || offset != size || is_ok(mp.feed(right.next, b"", false)) {
+            return err("missing or repeated final piece");
+        }
+        ok(())
+    })
+}
+
+fn test_multipart_exact_caps() -> result<unit> {
+    let token = text.repeat("a", 70);
+    let name = text.repeat("é", 2048);
+    let file = mp.file(name, name, "", b"");
+    let message = mp.encode(token, [file])?;
+    let kind = message.content_type;
+    if mp.boundary(kind)? != token || mp.parse(kind, message.body, 1, 0)? != [file] ||
+        is_ok(mp.encode(token + "a", [file])) || is_ok(mp.encode(token, [mp.field(name + "a", "")])) ||
+        is_ok(mp.encode(token, [mp.file("x", name + "a", "", b"")])) {
+        return err("multipart name, filename or boundary byte limit");
+    }
+    let _ = mp.decoder(kind, 67108864, 256, 67108864)?;
+    if is_ok(mp.decoder(kind, 0, 1, 0)) || is_ok(mp.decoder(kind, 67108865, 1, 1)) ||
+        is_ok(mp.decoder(kind, 1, 0, 1)) || is_ok(mp.decoder(kind, 1, 257, 1)) ||
+        is_ok(mp.decoder(kind, 1, 1, 67108865)) {
+        return err("multipart decoder caps");
+    }
+    let mut fields = list<mp.Part>();
+    for i in 0..256 { push(fields, mp.field(int_text(i), "")); }
+    let many = mp.encode(token, fields)?;
+    if mp.parse(kind, many.body, 256, 0)? != fields || is_ok(mp.parse(kind, many.body, 255, 0)) {
+        return err("multipart empty parts");
+    }
+    push(fields, file);
+    if is_ok(mp.encode(token, fields)) { return err("multipart part count"); }
+    ok(())
+}
+
+fn test_multipart_header_bounds() -> result<unit> {
+    let kind = "multipart/form-data; boundary=x";
+    let pad = text.repeat("\t", 1024);
+    let start = "--x" + pad;
+    let head = "Content-Disposition: form-data; name=x" + text.repeat("\r\nX: y", 30) + "\r\nLast: ";
+    let filled = head + text.repeat("a", 16384 - text.byte_len(head));
+    let end = "\r\n\r\n\r\n--x--" + pad + "\r\n";
+    let valid = encoding.bytes(start + "\r\n" + filled + end);
+    let expected = [mp.field("x", "")];
+    if mp.parse(kind, valid, 1, 0)? != expected ||
+        is_ok(mp.parse(kind, encoding.bytes(start + " \r\n" + head + end), 1, 0)) ||
+        is_ok(mp.parse(kind, encoding.bytes(start + "\r\n" + head + "\r\nNext: z" + end), 1, 0)) ||
+        is_ok(mp.parse(kind, encoding.bytes(start + "\r\n" + filled + "a" + end), 1, 0)) {
+        return err("multipart delimiter padding, header count or byte cap");
+    }
+    // Split each byte of the CRLF pair that terminates a maximum-size header.
+    let cursor = text.byte_len(start) + 2 + 16384;
+    for split in cursor..cursor + 4 {
+        let initial = mp.decoder(kind, buf.len(valid), 1, 0)?;
+        let before = mp.feed(initial, valid[..split], false)?;
+        let after = mp.feed(before.next, valid[split..], true)?;
+        if list_len(before.pieces) != 0 || list_len(after.pieces) != 1 ||
+            after.pieces[0].part != expected[0] || !after.pieces[0].last {
+            return err("split header terminator");
+        }
+    }
+    ok(())
+}

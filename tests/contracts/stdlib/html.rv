@@ -185,3 +185,49 @@ fn test_html_generated_upload_form() -> result<unit> {
         ok(())
     })
 }
+
+fn test_html_generated_point_bounds() -> result<unit> {
+    trials(|n| {
+        let width = 12 + draw(n, 1) % 16373;
+        let height = 12 + draw(n, 2) % 16373;
+        let mid = n % 17;
+        // A span of 16 makes every intermediate ratio exact in binary.
+        let samples = [-8f64, math.real(mid) - 8f64, 8f64];
+        let line = h.render(h.sparkline("chart", samples, width, height)?);
+        let x = (width + 1) / 2;
+        let y = height - 4 - (mid * (height - 8) + 7) / 16;
+        let points = "4," + int_text(height - 4) + f" {x},{y} " + int_text(width - 4) + ",4";
+        if !text_contains(line, "points=\"" + points + "\"") ||
+            !text_contains(line, f"points=\"4,{height} " + points + " " + int_text(width - 4) + f",{height}\"") ||
+            !text_contains(line, "cx=\"" + int_text(width - 4) + "\" cy=\"4\"") ||
+            is_ok(h.sparkline("chart", samples, width, 16385)) ||
+            is_ok(h.sparkline("chart", samples, MAX_INT, height)) {
+            return err("sparkline rounding, filled area or terminal coordinates");
+        }
+        ok(())
+    })
+}
+
+fn test_html_upload_and_chart_caps() -> result<unit> {
+    let long = "." + text.repeat("a", 127);
+    let mut types = [long];
+    for i in 1..64 { push(types, "." + int_text(i)); }
+    let field = h.render(h.file_input("id", "file", "Upload", types, false, false)?);
+    push(types, ".extra");
+    if !text_contains(field, "accept=\"" + long + ",.1,") || !text_contains(field, ",.63\">") ||
+        is_ok(h.file_input("id", "file", "Upload", types, false, false)) ||
+        is_ok(h.file_input("id", "file", "Upload", [long + "z"], false, false)) {
+        return err("file type count or length");
+    }
+    let mut samples = list<f64>();
+    for i in 0..4096 { push(samples, math.real(i)); }
+    let chart = h.render(h.sparkline("readings", samples, 16384, 12)?);
+    let stroke = text.split_once(chart, "<polyline")?[1];
+    let points = text.split_once(stroke, "points=\"")?[1];
+    let coords = text.split_once(points, "\"")?[0];
+    let pairs = text_split(coords, " ");
+    push(samples, 0f64);
+    if list_len(pairs) != 4096 || pairs[0] != "4,8" || pairs[4095] != "16380,4" ||
+        is_ok(h.sparkline("readings", samples, 16384, 12)) { return err("sparkline sample count"); }
+    ok(())
+}

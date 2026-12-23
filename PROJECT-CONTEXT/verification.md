@@ -420,6 +420,11 @@ across two PPM encodings. Check these with
 `python3 tools/contracts.py stdlib.math stdlib.text lantern --stage 2 --cases 256`.
 The HTTP server routes in `tests/contracts/stdlib/http.rv` run in the
 listener task while `test_http_generated_boundaries` varies client requests.
+Form lengths apply to decoded scalars. Multipart limits count wire and
+payload bytes separately. SSE charges inherited IDs on every delivery.
+Keep the large line, event and byte limits in fixed cases so generated
+trials can vary fragment offsets without allocating megabytes per input.
+Run `python3 tools/contracts.py stdlib.http stdlib.html stdlib.multipart stdlib.sse --cases 256`.
 
 For callback input projections the final type slot holds the output.
 Check the arity before subtracting one. Incrementing an unchecked index
