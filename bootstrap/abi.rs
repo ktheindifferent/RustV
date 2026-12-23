@@ -13,9 +13,7 @@ const BUFFER: &str = "rustv_modules::native::Buffer";
 // C and borrowed-slice interfaces cannot depend on a string allocator.
 fn scalar_math() -> String {
     include_str!("../stdlib/modules/math.rs")
-        .split_once("// Text formatting requires an allocator.")
-        .expect("missing allocating math boundary")
-        .0.replace("use rustv_std::", "use super::super::")
+        .replace("use rustv_std::", "use super::super::")
 }
 
 // A Rust slice host can be a no_std library. Even an unused function must
@@ -290,7 +288,7 @@ impl Interface {
             "rustv_modules::math::",
         ));
         if items.contains("rustv_modules::math::") {
-            code.push_str(&super::synchronous::math_algorithms()?);
+            code.push_str(&super::synchronous::math_algorithms(false)?);
         }
         code.push_str("\nuse core::convert::TryFrom as _;\n} }\n");
         code.push_str(items);
@@ -352,7 +350,7 @@ impl Interface {
         code.push_str("\n} pub mod math {\n");
         code.push_str(&scalar_math().replace("pub async fn ", "pub fn "));
         if items.contains("rustv_modules::math::") {
-            code.push_str(&super::synchronous::math_algorithms()?);
+            code.push_str(&super::synchronous::math_algorithms(false)?);
         }
         code.push_str("\nuse super::super::FloatMath;\nuse core as std;\n} }\n");
         code.push_str(items);

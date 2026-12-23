@@ -4,7 +4,7 @@
 mod host;
 pub use host::*;
 
-#[allow(non_camel_case_types, non_snake_case, unused_parens, unused_braces)]
+#[allow(non_camel_case_types, non_snake_case, unused_imports, unused_parens, unused_braces)]
 mod values {
     use crate as rustv_modules;
     use rustv_std::prelude::{rv_option_unwrap_or, rv_to_int, RvAdd, RvInteger};

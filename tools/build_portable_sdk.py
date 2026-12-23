@@ -75,6 +75,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/arduino_avr.rv")
         if name == "source":
             sources.extend(ROOT / "compiler" / part for part in ("scanner.rv", "integers.rv", "escapes.rv"))
+        if name == "math":
+            sources.append(ROOT / "core/math_text.rv")
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")

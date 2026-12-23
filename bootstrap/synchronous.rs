@@ -120,15 +120,18 @@ fn bytes_module() -> String {
 }
 
 // Shared by standalone, C and borrowed-slice backends. These algorithms
-// use only the scalar prelude and the non-allocating math primitives.
-pub(super) fn math_algorithms() -> Result<String> {
+// use only the scalar prelude unless a hosted caller requests fixed64.
+pub(super) fn math_algorithms(with_text: bool) -> Result<String> {
     let mut libraries = Libraries {
         synchronous: true,
         host_declarations: true,
         ..Default::default()
     };
-    let source = include_str!("../core/math.rv");
-    let items = compile_sources(&[(Path::new("core/math.rv"), source)], &mut libraries)?;
+    let mut inputs = vec![(Path::new("core/math.rv"), include_str!("../core/math.rv"))];
+    if with_text {
+        inputs.push((Path::new("core/math_text.rv"), include_str!("../core/math_text.rv")));
+    }
+    let items = compile_sources(&inputs, &mut libraries)?;
     Ok(format!("\nuse super::super::{{rustv_modules, rv_option_unwrap_or, rv_to_int, RvAdd}};\n{items}\n"))
 }
 
@@ -378,6 +381,12 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         imports.extend(core.standard);
         Some(code)
     } else { None };
+    // Exported runtimes must support consumers that use fixed64 even
+    // when the owner only calls scalar math. Keep standalone numeric
+    // programs free of the text module and its Unicode data.
+    if imports.contains("math") && (export || items.contains("rustv_modules::math::rv_fixed64")) {
+        imports.insert("text".to_owned());
+    }
     let mut embedded = compile_imports(&mut imports)?;
     if imports.contains("error") {
         code.push_str("pub mod error {\n");
@@ -417,7 +426,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     if imports.contains("math") {
         code.push_str("pub mod math {\n");
         code.push_str(&synchronous_values(include_str!("../stdlib/modules/math.rs")));
-        code.push_str(&math_algorithms()?);
+        code.push_str(&math_algorithms(text)?);
         code.push_str("\nuse std::convert::TryFrom as _;\n");
         code.push_str("\n}\n");
     }

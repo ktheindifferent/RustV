@@ -67,12 +67,3 @@ pub async fn rv_rem_euclid64(value: f64, divisor: f64) -> f64 { value.rem_euclid
 pub async fn rv_tan(angle: f32) -> f32 { angle.tan() }
 pub async fn rv_asin(value: f32) -> f32 { value.asin() }
 pub async fn rv_acos(value: f32) -> f32 { value.acos() }
-
-// Text formatting requires an allocator.
-/// Format a finite double with a bounded number of fractional digits.
-pub async fn rv_fixed64(value: f64, places: u64) -> Option<String> {
-    if !value.is_finite() || places > 18 {
-        return None;
-    }
-    Some(format!("{value:.prec$}", prec = places as usize))
-}

@@ -515,6 +515,13 @@ operand. The boolean returned by a checked call indicates presence.
 Read the word on success. An overflowing call always sets the word
 and returns the overflow flag. Read it before the next call.
 
+Keep `fixed64` in `core/math_text.rv` so its string allocation stays
+outside both native ABIs. It limits the precision to 18 places and
+converts `text.fixed` errors to `none`. A standalone math caller pulls
+in text when it refers to this function. A shared runtime exporting
+math must also support consumers that format values. Check both paths
+with `python3 tests/decimal_text.py`.
+
 Run `python3 tests/integer_math.py` for the wide reference, all short
 float encodings and a freestanding compile. Check `tests/synchronous.py`
 with Clippy, `tests/native_library.py` for C and C++ callers and

@@ -53,6 +53,8 @@ with TemporaryDirectory(prefix="RustV decimal ") as directory:
     work = Path(directory)
     source = work / "example.rv"
     source.write_text("""use std text as t;
+use std math as m;
+fn fixed64(f64 value, int places) -> option<text> { m.fixed64(value, places) }
 fn single(text field) -> option<f32> { t.parse_f32(field) }
 fn double(text field) -> option<f64> { t.parse_f64(field) }
 fn decimal32(f32 value) -> text { t.decimal32(value) }
@@ -72,3 +74,29 @@ fn scientific(f64 value, int places) -> result<text> { t.scientific(value, place
     subprocess.run(["rustc", "--edition=2021", "-C", "opt-level=1", "-C", "overflow-checks=on",
                     probe, "-o", app], check=True, timeout=120)
     subprocess.run([app], check=True, timeout=90)
+
+    # A math-only owner must provide fixed64 to consumers. Ordinary
+    # scalar programs should stay free of the decimal and Unicode code.
+    owner = work / "owner.rs"
+    source.write_text("use std math; fn square(int x) -> int { math.isqrt(x) }\n", encoding="utf-8")
+    consumer = work / "consumer.rv"
+    consumer.write_text("use std math; fn label(f64 x) -> option<text> { math.fixed64(x, 2) }\n",
+                        encoding="utf-8")
+    modules = set()
+    for driver in STAGES:
+        subprocess.run([driver, "emit-sync", source, "-o", owner], check=True, timeout=60)
+        assert b"rv_fixed64" not in owner.read_bytes() and b"rv_fixed(" not in owner.read_bytes()
+        subprocess.run([driver, "emit-sync", "--export-runtime", source, "-o", owner], check=True, timeout=60)
+        subprocess.run([driver, "emit-sync", "--use-root-runtime", consumer, "-o", code], check=True, timeout=60)
+        modules.add((owner.read_bytes(), code.read_bytes()))
+    assert len(modules) == 1
+    probe.write_text("""#![deny(warnings)]
+include!("owner.rs");
+mod child { include!("values.rs"); }
+fn main() {
+    assert_eq!(child::rustv::rv_label(-0.0).as_deref(), Some("-0.00"));
+    assert_eq!(child::rustv::rv_label(f64::NAN), None);
+}
+""", encoding="utf-8")
+    subprocess.run(["rustc", "--edition=2021", probe, "-o", app], check=True, timeout=120)
+    subprocess.run([app], check=True, timeout=60)

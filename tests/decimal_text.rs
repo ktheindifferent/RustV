@@ -36,6 +36,11 @@ fn precision(n: f64, p: usize) {
         assert_eq!(rv_double(text).unwrap().to_bits(), n.to_bits());
     }
 
+    assert_eq!(
+        rv_fixed64(n, p as u64),
+        (p <= 18 && n.is_finite()).then(|| format!("{n:.p$}")),
+        "fixed64 {n:e} precision {p}"
+    );
     let fixed = rv_fixed(n, p as u64);
     let scientific = rv_scientific(n, p as u64);
     if p > 20 {
