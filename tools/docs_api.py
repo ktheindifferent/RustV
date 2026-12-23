@@ -120,6 +120,14 @@ def module_sources(source, directory):
 RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "datagrid", "devices", "disk", "docopt", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "history", "html", "http", "http_stream", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "parallel", "pcm", "pe", "physics", "qr", "random", "ranges", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "wav", "webapp", "wire", "xml")
 
 
+# These workers and codecs borrow callbacks, record metadata or streams.
+# Take the user-facing parameter names and types from the SDK adapter
+# while retaining the RustV implementation for source links and tests.
+ADAPTER_SIGNATURES = {
+    "regex.replace_records",
+    "csv.columns", "csv.decode", "csv.decode_with", "csv.encode", "csv.encode_with",
+}
+
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
@@ -166,6 +174,8 @@ def rustv_sources():
     yield "bytes", ROOT / "core/byte_runs.rv"
     yield "bytes", ROOT / "core/byte_segments.rv"
     yield "csv", ROOT / "core/csv_file.rv"
+    yield "csv", ROOT / "core/csv_columns.rv"
+    yield "csv", ROOT / "core/csv_output.rv"
     for part in ("grapheme", "words", "sentences", "views", "width", "columns", "normalize"):
         yield "unicode", ROOT / f"core/unicode_{part}.rv"
     yield "color", ROOT / "core/color_spaces.rv"
@@ -230,10 +240,6 @@ def rustv_exports(source, group=None, records=None):
             # A mutable value parameter is still passed by value, but a
             # stateful callback borrows captures across invocations.
             types.append(typ if typ.startswith("mut fn(") else typ.removeprefix("mut "))
-        # The worker lends the synchronous matcher two callbacks while
-        # the caller passes normal I/O handles to the public operation.
-        if group == "regex" and match[2] == "replace_records":
-            types[1:3] = ["io.Reader", "io.Writer"]
         if match[1] != "fn":
             result = match[2]
             # The presence of a private field removes the constructor.
@@ -379,7 +385,13 @@ def collect(*, records=None, rustv_functions=None):
 
     def add_rustv(group, entries):
         entries = list(entries)
-        add(group, entries)
+        for entry in entries:
+            full = f"{group}.{entry[0]}"
+            if full in ADAPTER_SIGNATURES:
+                if full not in index:
+                    raise ValueError(f"Missing public signature for {full}")
+            else:
+                add(group, [entry])
         if rustv_functions is not None:
             rustv_functions.update(f"{group}.{name}" for name, *_ in entries if name[0].islower())
 

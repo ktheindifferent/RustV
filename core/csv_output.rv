@@ -139,12 +139,47 @@ fn _labels(list<text> names) -> list<bytes> {
     fields
 }
 
-// Fetch rows on demand and send each encoded line to the caller. The
-// declaration provides the header even when there are no records.
-fn _encode_records(Dialect spec, list<text> names, int count, fn(int) -> list<bytes> fields,
-                   mut fn(bytes) -> result<unit> write) -> result<unit> {
+// Group short lines before the final copy. Keep at most 512 individual
+// rows live, even when encoding millions of one-byte fields.
+struct _Lines(list<bytes> blocks, list<bytes> pending);
+
+fn _lines() -> _Lines { _Lines([], []) }
+
+fn _add_line(mut _Lines lines, bytes line) -> _Lines {
+    push(lines.pending, line);
+    if list_len(lines.pending) == 512 {
+        push(lines.blocks, buf.join(lines.pending, b""));
+        lines.pending = [];
+    }
+    lines
+}
+
+fn _finish_lines(mut _Lines lines) -> bytes {
+    if list_len(lines.blocks) == 0 { return buf.join(lines.pending, b""); }
+    list_extend(lines.blocks, lines.pending);
+    if list_len(lines.blocks) == 1 { return lines.blocks[0]; }
+    buf.join(lines.blocks, b"")
+}
+
+host fn encoded_text(bytes output) -> result<text>;
+
+fn encode(list<text> names, int count, fn(int) -> list<bytes> fields) -> result<text> {
+    encoded_text(encode_with(names, count, fields, dialect())?)
+}
+
+// Fetch each record on demand. The declaration supplies the header even
+// for an empty input. The same output buffer also serves untyped rows.
+fn encode_with(list<text> names, int count, fn(int) -> list<bytes> fields,
+               Dialect spec) -> result<bytes> {
     let format = _output(spec)?;
-    if spec.headers { write(_line(_labels(names), format))?; }
-    for i in 0..count { write(_line(fields(i), format))?; }
-    ok(())
+    let mut lines = _lines();
+    if spec.headers {
+        let header = _line(_labels(names), format);
+        lines = _add_line(lines, header);
+    }
+    for i in 0..count {
+        let line = _line(fields(i), format);
+        lines = _add_line(lines, line);
+    }
+    ok(_finish_lines(lines))
 }

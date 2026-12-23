@@ -435,9 +435,15 @@ Only a successful finish may publish a staged file.
 `Record::COLUMNS` and `Record::csv_record` alongside the JSON derives.
 `stdlib/modules/csv_typed.rs` restricts each cell to one scalar or optional
 scalar and passes bits and text between RustV and generated records.
-`core/csv_columns.rv` checks input names and values in file order, then
-returns values in declaration order. `_Layout` is cached by record type
-on a stream. Preserve the one-based record number including any header.
+`core/csv_columns.rv` checks names and values in input order, calls
+the constructor in declaration order and collects the results. Transfer
+its completed list to the SDK with `into_shared`. A stream caches
+`_Layout` by record type. Preserve the one-based record number including
+any header. `core/csv_output.rv` combines groups of 512 rows before
+the final byte copy. Pass a local line to `_add_line` so the compiler
+can move the accumulator. `tools/docs_api.py` uses adapter signatures
+for calls whose codecs borrow callbacks. Test with
+`python3 tests/csv_typed.py` and `python3 tools/contracts.py stdlib.csv`.
 `core/byte_integer.rv` checks signed and unsigned field ranges, with an
 optional hexadecimal prefix only for typed CSV. Statistics accepts decimal
 integers, then tries the finite binary64 reader.

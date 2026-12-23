@@ -497,7 +497,7 @@ pub fn rv_write_record<T: Record + Send + 'static>(
 ) -> TaskFuture<Result<(), String>> {
     output.with(Layout::Typed(TypeId::of::<T>()), move |writer, header| {
         if header {
-            let names = codec::RvList::new(column_names::<T>());
+            let names = column_names::<T>();
             writer.row(codec::rv__labels(names))?;
         }
         writer.row(Fields::new(record.csv_fields()))

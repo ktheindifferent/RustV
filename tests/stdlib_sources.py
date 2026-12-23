@@ -79,6 +79,15 @@ def main():
     assert not any(item["name"] == "csv.Dialect" for item in api)
     assert {"csv.open", "csv.open_flexible", "csv.next"} <= set(functions["csv"]["rustv"])
     assert not any(item["name"] == "csv.Reader" for item in api)
+    assert {"csv.columns", "csv.encode", "csv.encode_with", "csv.decode", "csv.decode_with"} <= set(
+        functions["csv"]["rustv"])
+    typed = {item["name"]: item for item in api if item["name"].startswith("csv.")}
+    assert typed["csv.columns"]["args"] == []
+    assert typed["csv.columns"]["returns"] == "list<text>"
+    assert typed["csv.decode"]["args"] == ["text"]
+    assert typed["csv.decode_with"]["types"] == ["bytes", "csv.Dialect"]
+    assert typed["csv.encode_with"]["types"] == ["list<T>", "csv.Dialect"]
+    assert typed["csv.encode"]["returns"] == "result<text>"
     assert functions["xml"]["rustv"] == ["xml.elements", "xml.next", "xml.open"]
     assert not {"xml.Item", "xml.Stream"} & {item["name"] for item in api}
     assert not functions["unicode"]["other"]

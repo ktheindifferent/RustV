@@ -4,7 +4,7 @@ import argparse
 import re
 from pathlib import Path
 
-from docs_api import ROOT, collect, lantern_sources, rustv_headers, rustv_sources, split_args
+from docs_api import ADAPTER_SIGNATURES, ROOT, collect, lantern_sources, rustv_headers, rustv_sources, split_args
 
 DESTINATION = Path(__file__).resolve().parents[1] / "bootstrap/standard.api"
 EDITOR = DESTINATION.parent / "lsp/catalog.api"
@@ -53,7 +53,7 @@ def render(api):
     for module, path in rustv_sources():
         source = path.read_text(encoding="utf-8")
         for match, names in rustv_headers(source):
-            if names:
+            if names and f"{module}.{match[2]}" not in ADAPTER_SIGNATURES:
                 parameters[module, match[2]] = "".join(match[3].split())
     rows = []
     names = set()

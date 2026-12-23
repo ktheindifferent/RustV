@@ -103,21 +103,34 @@ fn _cells(_Layout layout, list<bytes> row, int record) -> result<list<_Value>> {
     ok(values)
 }
 
-fn _decode_records(bytes input, mut Dialect spec, _Schema schema,
-                   mut fn(list<_Value>) -> result<unit> record) -> result<unit> {
+// Borrow column names and a constructor from the compiler's record
+// implementation. Neither the header nor the row loop needs a host type.
+fn columns(int count, fn(int) -> text name) -> list<text> {
+    let mut labels = list<text>();
+    for i in 0..count { push(labels, name(i)); }
+    labels
+}
+
+fn decode<T>(text input, _Schema schema, fn(list<_Value>) -> result<T> record) -> result<list<T>> {
+    decode_with(text_data(input), dialect(), schema, record)
+}
+
+fn decode_with<T>(bytes data, mut Dialect spec, _Schema schema,
+                  fn(list<_Value>) -> result<T> record) -> result<list<T>> {
     // Check width here even when the caller allows variable-width rows.
     spec.flexible = true;
-    let mut reader = _supply(_decoder(_input(spec)?), input, true);
+    let mut reader = _supply(_decoder(_input(spec)?), data, true);
     let mut header: option<list<bytes>> = none();
     if spec.headers {
         reader = _scan(reader);
         header = some(reader.fields);
     }
     let layout = _layout(schema, header)?;
+    let mut rows = list<T>();
     loop {
         reader = _scan(reader);
         if !reader.ready { break; }
-        record(_cells(layout, reader.fields, reader.start.record)?)?;
+        push(rows, record(_cells(layout, reader.fields, reader.start.record)?)?);
     }
-    ok(())
+    ok(rows)
 }

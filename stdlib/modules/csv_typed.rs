@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Adapt compiler-generated records to the synchronous RustV codec.
-use crate::csv_format::{codec, rv_dialect, Dialect};
+use crate::csv_format::{codec, Dialect};
 use rustv_std::RvList;
 use std::sync::Arc;
 
@@ -102,12 +102,14 @@ macro_rules! integers {
 integers!(true, i8, i16, i32, i64);
 integers!(false, u8, u16, u32, u64);
 
-pub(crate) fn column_names<T: Record>() -> Vec<String> {
-    T::COLUMNS.iter().map(|c| c.name.to_owned()).collect()
+pub(crate) fn column_names<T: Record>() -> codec::RvList<String> {
+    codec::rv_columns(T::COLUMNS.len() as u64, |i| {
+        T::COLUMNS[i as usize].name.to_owned()
+    })
 }
 
 pub async fn rv_columns<T: Record>() -> RvList<String> {
-    RvList::new(column_names::<T>())
+    RvList::from_shared(column_names::<T>().into_shared())
 }
 
 pub(crate) fn schema<T: Record>() -> codec::rv__Schema {
@@ -130,48 +132,35 @@ pub(crate) fn decode_record<T: Record>(values: codec::RvList<Value>) -> Result<T
     T::csv_record(Decoded(values.into_vec().into_iter()))
 }
 
-fn decode<T: Record + Clone>(bytes: Arc<[u8]>, dialect: Dialect) -> Result<RvList<T>, String> {
-    let mut rows = Vec::new();
-    codec::rv__decode_records(bytes, dialect, schema::<T>(), |values| {
-        rows.push(decode_record(values)?);
-        Ok(())
-    })?;
-    Ok(RvList::new(rows))
-}
-
 pub async fn rv_decode<T: Record + Clone>(text: String) -> Result<RvList<T>, String> {
-    decode(text.into_bytes().into(), rv_dialect().await)
+    let rows = codec::rv_decode(text, schema::<T>(), decode_record::<T>)?;
+    Ok(RvList::from_shared(rows.into_shared()))
 }
 
 pub async fn rv_decode_with<T: Record + Clone>(
     data: Arc<[u8]>,
     dialect: Dialect,
 ) -> Result<RvList<T>, String> {
-    decode(data, dialect)
-}
-
-fn encode<T: Record>(records: RvList<T>, dialect: Dialect) -> Result<Vec<u8>, String> {
-    let mut data = Vec::new();
-    codec::rv__encode_records(
-        dialect,
-        codec::RvList::new(column_names::<T>()),
-        records.as_slice().len() as u64,
-        |i| codec::RvList::new(records.as_slice()[i as usize].csv_fields()),
-        |line| {
-            data.extend_from_slice(&line);
-            Ok(())
-        },
-    )?;
-    Ok(data)
+    let rows = codec::rv_decode_with(data, dialect, schema::<T>(), decode_record::<T>)?;
+    Ok(RvList::from_shared(rows.into_shared()))
 }
 
 pub async fn rv_encode<T: Record>(records: RvList<T>) -> Result<String, String> {
-    String::from_utf8(encode(records, rv_dialect().await)?).map_err(|e| e.to_string())
+    let rows = records.as_slice();
+    codec::rv_encode(column_names::<T>(), rows.len() as u64, |i| {
+        codec::RvList::new(rows[i as usize].csv_fields())
+    })
 }
 
 pub async fn rv_encode_with<T: Record>(
     records: RvList<T>,
     dialect: Dialect,
 ) -> Result<Arc<[u8]>, String> {
-    encode(records, dialect).map(Arc::from)
+    let rows = records.as_slice();
+    codec::rv_encode_with(
+        column_names::<T>(),
+        rows.len() as u64,
+        |i| codec::RvList::new(rows[i as usize].csv_fields()),
+        dialect,
+    )
 }

@@ -64,6 +64,12 @@ mod host {
         input.into_bytes().into()
     }
 
+    pub(super) fn rv_encoded_text(output: Arc<[u8]>) -> Result<String, String> {
+        std::str::from_utf8(&output)
+            .map(str::to_owned)
+            .map_err(|e| e.to_string())
+    }
+
     pub(super) fn rv_spaces(count: u64) -> Arc<[u8]> {
         vec![b' '; count as usize].into()
     }
