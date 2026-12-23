@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn test_lantern_slabs() -> result<unit> {
+    let low = art.Vec3(-1.0, -1.0, -1.0);
+    let high = art.Vec3(1.0, 1.0, 1.0);
+    let box = art.Aabb(low, high);
+    let invalid = art.Aabb(high, low);
+    let nan = math.from_bits(0x7fc00000);
+    let bad = art.Vec3(0.0, nan, 1.0);
+    if !art.finite3(low) || art.finite3(bad) || !art.aabb_valid(box) || art.aabb_valid(invalid) ||
+        art.aabb_valid(art.Aabb(low, bad)) || !art.aabb_contains(box, high) || art.aabb_contains(box, bad) ||
+        art.aabb_intersects(box, invalid) || is_some(art.ray_aabb(box, low, bad, 1.0)) ||
+        is_some(art.ray_aabb(box, low, high, -1.0)) || is_some(art.ray_aabb(box, low, high, nan)) ||
+        is_some(art.sweep_aabb(box, bad, box)) || art.clip_aabb(box, bad, [box]) != art.Vec3(0.0, 0.0, 0.0) {
+        return err("reversed, non-finite or inclusive box boundary");
+    }
+    trials(|n| {
+        let axis = n % 3;
+        let sign = if draw(n, 1) & 1 == 1 { 1.0 } else { -1.0 };
+        let gap = math.from_int(draw(n, 2) % 15 + 1);
+        let step = art.along_axis3(axis, sign);
+        let want = if axis == 0 { art.Vec3(sign, 0.0, 0.0) }
+            else if axis == 1 { art.Vec3(0.0, sign, 0.0) } else { art.Vec3(0.0, 0.0, sign) };
+        let delta = art.scale3(step, 16.0);
+        let wall = art.translate_aabb(box, art.scale3(step, gap + 2.0));
+        let end = art.scale3(step, gap);
+        let contact = art.translate_aabb(box, end);
+        if step != want || art.axis3(step, axis) != sign ||
+            art.axis3(step, (axis + 1) % 3) != 0.0 || art.aabb_intersects(box, wall) ||
+            !art.aabb_intersects(contact, wall) || art.ray_aabb(wall, step, step, gap) != some(gap) ||
+            is_some(art.ray_aabb(wall, step, step, gap - 0.5)) ||
+            is_some(art.ray_aabb(wall, step, art.along_axis3((axis+1)%3, 1.0), gap)) {
+            return err("axis selection, parallel ray or exact ray limit");
+        }
+        let some(hit) = art.sweep_aabb(box, delta, wall) else { return err("missed sweep"); };
+        let farther = art.translate_aabb(wall, step);
+        if hit.fraction != gap / 16.0 || hit.normal != art.scale3(step, -1.0) ||
+            is_some(art.sweep_aabb(contact, art.scale3(step, -1.0), wall)) ||
+            art.aabb_axis_limit(box, wall, axis, 16.0*sign, 16.0*sign, true) != sign*gap ||
+            art.aabb_axis_limit(box, wall, axis, 16.0*sign, 16.0*sign, false) != 0.0 ||
+            art.clip_aabb(box, delta, [farther, invalid, wall]) != end ||
+            art.clip_aabb(box, delta, [wall, farther]) != end {
+            return err("sweep fraction, direction or nearest stop");
+        }
+        ok(())
+    })
+}
+
+fn test_lantern_rectangles() -> result<unit> {
+    let v = art.Vec2(3.0, -4.0);
+    let nan = math.from_bits(0x7fc00000);
+    let collapsed = art.Rect2(math.from_bits(0x7f7fffff), 0.0, 1.0, 1.0);
+    if art.rect_valid(collapsed) || art.rect_valid(art.Rect2(0.0, 0.0, nan, 1.0)) ||
+        art.reflect(v, art.Vec2(nan, 1.0)) != v || art.reflect(v, art.Vec2(0.0, 0.0)) != v ||
+        art.reflect(v, art.Vec2(math.from_bits(1), 0.0)) != art.Vec2(-3.0, -4.0) {
+        return err("collapsed edge or invalid reflection");
+    }
+    trials(|n| {
+        let x = math.from_int(n % 96) - 48.0;
+        let width = math.from_int(draw(n, 1) % 30 + 1);
+        let y = math.from_int(draw(n, 2) % 64) - 32.0;
+        let area = art.Rect2(x, y, width, 4.0);
+        let side = art.translate_rect(area, art.Vec2(width, 0.0));
+        let seam = art.Vec2(x + width, y);
+        let step = art.Vec2(0.0, 8.0);
+        let wall = art.Rect2(x, y + 7.0, width, 1.0);
+        if !art.rect_valid(area) || art.rect_center(area) != art.Vec2(x + width*0.5, y + 2.0) ||
+            art.rect_contains(area, seam) || !art.rect_contains(side, seam) ||
+            !art.circle_touches_rect(seam, 0.0, area) || art.circle_touches_rect(seam, -1.0, area) ||
+            is_some(art.rect_overlap(area, side)) ||
+            art.rect_overlap(area, art.Rect2(x, y + 2.0, width + 1.0, 4.0)) != some(art.Rect2(x, y + 2.0, width, 2.0)) ||
+            art.extrude_rect(area, 1.0, 3.0).max != art.Vec3(x + width, y + 4.0, 4.0) {
+            return err("pick seam, tangency, extrusion or intersection");
+        }
+        let some(hit) = art.sweep_rect(area, step, wall) else { return err("missed landing"); };
+        if hit.fraction != 0.375 || hit.normal != art.Vec2(0.0, -1.0) ||
+            art.clip_rect(area, step, [collapsed, wall]) != art.Vec2(0.0, 3.0) ||
+            art.reflect(step, hit.normal) != art.Vec2(0.0, -8.0) {
+            return err("landing time, contact point or direction");
+        }
+        ok(())
+    })
+}

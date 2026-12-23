@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use lantern as art;
+
+fn point2(art.Vec2 p, f32 x, f32 y) -> bool {
+    math.abs(p.x - x) < 0.0001 && math.abs(p.y - y) < 0.0001
+}
+fn point3(art.Vec3 p, f32 x, f32 y, f32 z) -> bool {
+    math.abs(p.x - x) < 0.0001 && math.abs(p.y - y) < 0.0001 && math.abs(p.z - z) < 0.0001
+}
+
+fn test_lantern_vectors() -> result<unit> {
+    let origin = art.Vec2(0.0, 0.0);
+    let v = art.Vec2(3.0, 4.0);
+    if !point2(art.normalize(origin), 0.0, 0.0) || !point2(art.normalize(v), 0.6, 0.8) ||
+        !point2(art.limit_length(v, -1.0), 0.0, 0.0) || !point2(art.limit_length(v, 2.5), 1.5, 2.0) ||
+        !point2(art.dead_zone(art.Vec2(0.1, 0.0), math.from_bits(0x7fc00000)), 0.0, 0.0) ||
+        !point2(art.dead_zone(art.Vec2(1.0, 0.0), 2.0), 1.0, 0.0) ||
+        !art.circles_touch(origin, 2.0, v, 3.0) || art.circles_touch(origin, 100.0, v, -1.0) {
+        return err("zero vector, limit, radial mapping or tangency");
+    }
+    trials(|n| {
+        let x = math.from_int(n % 65) - 32.0;
+        let y = math.from_int(draw(n, 1) % 65) - 32.0;
+        let a = art.Vec2(x, y);
+        let b = art.add(a, v);
+        let step = math.from_int(draw(n, 2) % 17) - 2.0;
+        let fraction = clamp(step, 0.0, 5.0) / 5.0;
+        if !point2(b, x + 3.0, y + 4.0) || !point2(art.sub(b, a), 3.0, 4.0) ||
+            !point2(art.scale(a, -0.5), -x * 0.5, -y * 0.5) ||
+            art.dot(a, v) != 3.0 * x + 4.0 * y || art.vec2_dot(y, x, -x, y) != 0.0 ||
+            art.distance(a, b) != 5.0 || art.length(a) != sqrt(x*x + y*y) ||
+            !point2(art.lerp(a, b, 0.5), x + 1.5, y + 2.0) ||
+            !point2(art.move_toward(a, b, step), x + fraction*3.0, y + fraction*4.0) ||
+            art.circles_touch(a, step, b, 2.0) != (step >= 3.0) {
+            return err("vector translation, projection, movement or separation");
+        }
+        let limited = art.dead_zone(a, step);
+        if !(art.length(limited) <= 1.00001) { return err("bounded stick response"); }
+        ok(())
+    })
+}
+
+fn test_lantern_planes() -> result<unit> {
+    let tiny = art.Vec3(0.0000001, 0.0, 0.0);
+    let zero = art.plane_new(0.0, 0.0, 0.0, 8.0);
+    if !point3(art.normalize3(tiny), 0.0, 0.0, 0.0) || art.plane_distance(zero, tiny) != 8.0 ||
+        !point3(art.normalize3(art.Vec3(0.0, -2.0, 0.0)), 0.0, -1.0, 0.0) {
+        return err("degenerate plane or normal");
+    }
+    trials(|n| {
+        let x = math.from_int(n % 65) - 32.0;
+        let y = math.from_int(draw(n, 1) % 65) - 32.0;
+        let z = math.from_int(draw(n, 2) % 65) - 32.0;
+        let a = art.Vec3(x, y, z);
+        let b = art.Vec3(2.0, -3.0, 6.0);
+        let p = art.add3(a, b);
+        let c = art.cross(a, b);
+        let plane = art.plane_new(0.0, 0.0, 4.0, -4.0*x);
+        if !point3(p, x + 2.0, y - 3.0, z + 6.0) ||
+            !point3(art.sub3(p, b), x, y, z) || !point3(art.scale3(a, 2.0), 2.0*x, 2.0*y, 2.0*z) ||
+            !point3(c, 6.0*y + 3.0*z, 2.0*z - 6.0*x, -3.0*x - 2.0*y) ||
+            art.dot3(c, a) != 0.0 || art.dot3(c, b) != 0.0 ||
+            art.length3(b) != 7.0 || art.distance3(p, a) != 7.0 ||
+            art.plane_distance(plane, a) != z - x ||
+            !point3(art.lerp3(a, p, 0.5), x + 1.0, y - 1.5, z + 3.0) {
+            return err("cross product, signed distance or midpoint");
+        }
+        ok(())
+    })
+}

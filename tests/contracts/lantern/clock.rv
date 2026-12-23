@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn test_lantern_day_cycle() -> result<unit> {
+    let nan = math.from_bits(0x7fc00000);
+    let limit = math.from_bits(0x7f800000);
+    let defaults = art.clock_defaults();
+    let bad = art.world_clock(art.WorldClockConfig(-1.0, nan, 8.0, 32.0, limit));
+    let clock = art.world_clock(art.WorldClockConfig(24.0, -1.0, 6.0, 18.0, 2.0));
+    let edge = art.clock_position(clock, MAX_INT, -1.0f64);
+    let next = art.clock_advance(edge, 1.0);
+    if bad.config != defaults || bad.hour != 8.0f64 || art.clock_hour(limit) != 0.0 ||
+        clock.hour != 23.0f64 || art.clock_advance(clock, -1.0) != clock ||
+        art.clock_advance(clock, nan) != clock || art.clock_position(clock, 7, math.widen(nan)) != clock ||
+        art.clock_restore(clock, -0.25f64) != clock || next.day_index != MAX_INT || next.hour != 0.0f64 {
+        return err("invalid time, wraparound or day counter overflow");
+    }
+    let dawn = art.day_cycle(art.clock_position(clock, 3, 6.0f64));
+    let dusk = art.day_cycle(art.clock_position(clock, 3, 18.0f64));
+    if dawn.phase != art.DayPhase::Dawn || dusk.phase != art.DayPhase::Dusk ||
+        dawn.daylight != 0.5 || dawn.night != 0.5 || dusk.twilight != 1.0 {
+        return err("twilight at the transition midpoint");
+    }
+    trials(|n| {
+        let ticks = n % 32768;
+        let elapsed = math.from_int(ticks) / 8.0;
+        let advanced = art.clock_advance(clock, elapsed);
+        let instant = 23*8 + ticks;
+        let expected = math.real(instant % 192) / 8.0f64;
+        let sample = art.day_cycle(advanced);
+        let restored = art.clock_restore(clock, art.clock_elapsed(advanced));
+        if advanced.day_index != instant / 192 || advanced.hour != expected ||
+            restored.day_index != advanced.day_index || math.abs64(restored.hour - expected) > 0.0000001f64 ||
+            sample.day_index != advanced.day_index || math.widen(sample.hour) != expected ||
+            !(sample.day_fraction >= 0.0 && sample.day_fraction < 1.0) ||
+            !(sample.daylight >= 0.0 && sample.daylight <= 1.0) || sample.daylight + sample.night != 1.0 ||
+            !(sample.twilight >= 0.0 && sample.twilight <= 1.0) ||
+            (sample.hour > 7.0 && sample.hour < 17.0 && sample.phase != art.DayPhase::Day) ||
+            ((sample.hour < 5.0 || sample.hour > 19.0) && sample.phase != art.DayPhase::Night) {
+            return err("day counter, resume position, phase or light range");
+        }
+        let value = math.from_bits(draw(n, 0) & 0xffffffff);
+        let wrapped = art.clock_hour(value);
+        if !(wrapped >= 0.0 && wrapped < 24.0) { return err("invalid clock hour"); }
+        ok(())
+    })
+}
+
+fn test_lantern_beat_clock() -> result<unit> {
+    let bad = math.from_bits(0x7f800000);
+    let start = art.metronome(120)?;
+    if is_ok(art.metronome(0)) || start.pulses != 1 || start.beat != 0 ||
+        is_ok(art.advance_beats(art.BeatClock(0, 0, 0.0f64, 0), 1.0)) ||
+        is_ok(art.advance_beats(start, -1.0)) || is_ok(art.advance_beats(start, bad)) ||
+        is_ok(art.advance_beats(art.BeatClock(1, 0, 1.0f64, 0), 0.0)) ||
+        is_ok(art.advance_beats(art.BeatClock(120, MAX_INT, 0.5f64, 0), 0.25)) {
+        return err("invalid tempo, phase, elapsed time or overflow");
+    }
+    trials(|n| {
+        let total = n % 32768;
+        let split = draw(n, 0) % (total + 1);
+        let bpm = 60 * (1 + draw(n, 1) % 8);
+        let clock = art.metronome(bpm)?;
+        let first = art.advance_beats(clock, math.from_int(split) / 16.0)?;
+        let last = art.advance_beats(first, math.from_int(total - split) / 16.0)?;
+        let ticks = total * (bpm / 60);
+        let expected = math.real(ticks % 16) / 16.0f64;
+        if last.bpm != bpm || last.beat != ticks / 16 || first.pulses + last.pulses != last.beat ||
+            last.phase != expected || !(last.phase >= 0.0f64 && last.phase < 1.0f64) {
+            return err("pulse count or fractional phase after a split update");
+        }
+        let boundary = art.BeatClock(60, n, 0.5f64, 0);
+        match art.advance_beats(boundary, 0.5) {
+            err(_) { if n != MAX_INT { return err("early beat overflow"); } }
+            ok(tick) {
+                if n == MAX_INT || tick.beat != n + 1 || tick.pulses != 1 || tick.phase != 0.0f64 {
+                    return err("beat overflow or carry");
+                }
+            }
+        }
+        ok(())
+    })
+}

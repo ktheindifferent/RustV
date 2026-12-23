@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn test_lantern_sparks() -> result<unit> {
+    let at = art.Vec2(16384.0, -16384.0);
+    let standard = art.burst(at, 0x884433, MAX_INT);
+    let nan = math.from_bits(0x7fc00000);
+    let limit = art.Burst(at, 0xffffff, 1, 256, 1.0, 0.0, 0.0, 0.0, 0.0, 64.0);
+    let outside = art.Burst(at, 0, 1, 1, 1.0, 4.0, 0.0, 0.0, 0.0, 1.0);
+    if standard.count != 18 || standard.duration != 0.8 || standard.origin != at ||
+        standard.seed != MAX_INT || standard.color != 0x884433 || standard.spread != 2.0 * math.pi() ||
+        list_len(art.sparks(limit, 0.0)?) != 256 || is_ok(art.sparks(outside, 0.5)) ||
+        is_ok(art.sparks(limit, nan)) || list_len(art.sparks(limit, -1.0)?) != 0 ||
+        list_len(art.sparks(limit, 1.0)?) != 0 {
+        return err("burst defaults, lifetime or coordinate bounds");
+    }
+    let mut bad = limit;
+    bad.count = 257;
+    if is_ok(art.sparks(bad, 0.0)) { return err("excessive spark count"); }
+    bad.count = 0;
+    bad.speed = -1.0;
+    if is_ok(art.sparks(bad, 0.0)) { return err("negative launch speed"); }
+    bad.speed = 0.0;
+    bad.spread = 7.0;
+    if is_ok(art.sparks(bad, 0.0)) { return err("spread beyond a full turn"); }
+    bad.spread = 0.0;
+    bad.radius = 0.0;
+    if is_ok(art.sparks(bad, 0.0)) { return err("zero radius"); }
+    trials(|n| {
+        let start = art.Vec2(3.0, 4.0);
+        let count = n % 17;
+        let speed = math.from_int(1 + draw(n, 0) % 64);
+        let t = math.from_int(draw(n, 1) % 64) / 64.0;
+        let arc = art.Burst(start, n & 0xffffff, n, count, 1.0, speed, 16.0, 0.0, 0.0, 2.0);
+        let group = art.sparks(arc, t)?;
+        let initial = art.sparks(arc, 0.0)?;
+        if list_len(group) != count || list_len(initial) != count || group != art.sparks(arc, t)? {
+            return err("burst size or sample changed across rewind");
+        }
+        for i in 0..count {
+            let p = group[i];
+            if initial[i].position != start || initial[i].tail != start ||
+                !(p.position.x >= 3.0 + 0.45 * speed * t && p.position.x <= 3.0 + speed * t) ||
+                p.position.y != 4.0 + 8.0 * t * t || p.tail.x < start.x || p.tail.x > p.position.x ||
+                p.tail.y < start.y || p.tail.y > p.position.y || !(p.radius > 0.0 && p.radius <= 2.0) ||
+                p.radius != initial[i].radius * (1.0 - t * t) {
+                return err("spark direction, gravity, trail or shrinkage");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_lantern_emission() -> result<unit> {
+    let zero = art.Vec2(0.0, 0.0);
+    let default = art.emitter(zero, 0x345678, MAX_INT);
+    let mut limits = art.Emitter(zero, zero, zero, zero, 0.0, 1.0, 64.0, 0xffffff, 0, 256, 0);
+    if default.origin != zero || default.seed != MAX_INT || default.color != 0x345678 ||
+        default.end_color != default.color || default.count != 24 || default.duration != 1.5 ||
+        list_len(art.particles(limits, 0.0)?) != 256 || list_len(art.particles(default, -1.0)?) != 0 ||
+        is_ok(art.particles(default, math.from_bits(0x7f7fffff))) ||
+        is_ok(art.particles(default, math.from_bits(0x7f800000))) {
+        return err("emitter configuration, count or clock bounds");
+    }
+    limits.count = MAX_INT;
+    if is_ok(art.particles(limits, 0.0)) { return err("particle count above 256"); }
+    limits.count = 1;
+    limits.end_color = 0x1000000;
+    if is_ok(art.particles(limits, 0.0)) { return err("color above RGB"); }
+    limits.end_color = 0;
+    limits.area = art.Vec2(-1.0, 0.0);
+    if is_ok(art.particles(limits, 0.0)) { return err("negative area"); }
+    limits.area = zero;
+    limits.velocity = art.Vec2(32770.0, 0.0);
+    if is_ok(art.particles(limits, 0.5)) { return err("particle position outside supported range"); }
+    trials(|n| {
+        // With no scatter and eight slots, every phase and channel weight
+        // is a multiple of 1/256, even after a large number of cycles.
+        let tick = n % 256;
+        let elapsed = math.from_int(draw(n, 0) % 8192) + math.from_int(tick) / 256.0;
+        let motion = art.Emitter(zero, zero, art.Vec2(2.0, -3.0), zero, 4.0, 1.0, 8.0,
+                                 0xff0000, 0x00ff00, 8, n);
+        let group = art.particles(motion, elapsed)?;
+        if list_len(group) != 8 || group != art.particles(motion, elapsed + 1.0)? {
+            return err("cycle or stagger not preserved");
+        }
+        for i in 0..8 {
+            let p = group[i];
+            let slot = (tick + 32 * i) % 256;
+            let t = math.from_int(slot) / 256.0;
+            let green = if slot <= 128 { slot } else { slot - 1 };
+            let red = if slot < 128 { 255 - slot } else { 256 - slot };
+            if p.phase != t || p.color != ((red << 16) | (green << 8)) ||
+                p.position != art.Vec2(2.0 * t, -3.0 * t + 2.0 * t * t) ||
+                p.tail.x < 0.0 || p.tail.x > p.position.x || p.radius != 8.0 * (1.0 - t * t) {
+                return err("stagger, phase wrap, rounded color, gravity or radius");
+            }
+        }
+        let scatter = art.emitter(zero, 0x345678, n);
+        let at = art.particles(scatter, elapsed)?;
+        if at != art.particles(scatter, elapsed)? || list_len(at) != 24 {
+            return err("seeded particle replay");
+        }
+        for point in at {
+            if !(point.phase >= 0.0 && point.phase < 1.0 && point.radius > 0.0 && point.radius <= 2.0) ||
+                point.color != 0x345678 || math.abs(point.position.x) > 25.5 || math.abs(point.position.y) > 68.0 {
+                return err("random scatter out of range");
+            }
+        }
+        ok(())
+    })
+}

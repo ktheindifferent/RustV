@@ -12,6 +12,7 @@ fn group_name(text area) -> text {
         "stdlib" { "Standard library" }
         "compiler" { "Compiler" }
         "kernel" { "Kernels" }
+        "lantern" { "Lantern" }
         _ { "Language" }
     }
 }
@@ -46,7 +47,8 @@ fn metrics(Report catalog, Report shown) -> text {
         else if failed > 0 { f"{failed} suites need review" }
         else { f"{list_len(shown.suites)} of {list_len(catalog.suites)} suites run" };
     let kernels = option_unwrap_or(catalog.kernels,0);
-    let count = catalog.stdlib + catalog.compiler + kernels;
+    let lantern = option_unwrap_or(catalog.lantern_exports,0);
+    let count = catalog.stdlib + catalog.compiler + kernels + lantern;
     let covered = count - list_len(catalog.missing);
     let mut out = metric("Tests passed","check",tone,passed,cases,detail);
     if let some(lib) = shown.library {
@@ -54,11 +56,15 @@ fn metrics(Report catalog, Report shown) -> text {
             f"{lib.observed} of {lib.helpers} additional bodies hit");
     } else {
         out += metric("Direct calls","branch","blue",covered,count,
-            f"{catalog.stdlib} std · {kernels} kernel · {catalog.compiler} compiler");
+            f"{catalog.stdlib} std · {kernels} kernel · {lantern} Lantern · {catalog.compiler} compiler");
     }
     if let some(kernel) = shown.kernel {
         out += metric("Kernel entries","kernel","teal",kernel.executed,kernel.public,
             f"{kernel.observed} of {kernel.helpers} additional bodies hit");
+    }
+    if let some(light) = shown.lantern {
+        out += metric("Lantern entries","lantern","rose",light.executed,light.public,
+            "Core graphics and motion");
     }
     if let some(cov) = shown.coverage {
         out += metric("Compiler lines","code","purple",cov.hit,cov.lines,
@@ -69,7 +75,9 @@ fn metrics(Report catalog, Report shown) -> text {
         out += metric("Compiler lines","code","purple",0,0,"Run a compiler suite");
         out += metric("Branch outcomes","fork","amber",0,0,"Run a compiler suite");
     }
-    let layout = if is_some(shown.kernel) { "metrics with-kernels" } else { "metrics" };
+    let layout = if is_some(shown.kernel) && is_some(shown.lantern) { "metrics expanded six" }
+        else if is_some(shown.kernel) || is_some(shown.lantern) { "metrics expanded five" }
+        else { "metrics" };
     f"<section class='{layout}' aria-label='Coverage'>" + out + "</section>"
 }
 
@@ -173,6 +181,9 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     if let some(kernel) = shown.kernel {
         for name in kernel.missing { push(missing,"No measured hit in "+name); }
         for name in kernel.untouched { push(untouched,name); }
+    }
+    if let some(light) = shown.lantern {
+        for name in light.missing { push(missing,"No measured hit in "+name); }
     }
     if list_len(missing) > 0 {
         push(out,f"<details class='gaps'><summary>{list_len(missing)} coverage gaps</summary><div class='chips'>");

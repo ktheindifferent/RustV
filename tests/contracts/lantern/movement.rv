@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn test_lantern_reflection() -> result<unit> {
+    let left = art.Rect2(-1.0, -2.0, 1.0, 6.0);
+    let right = art.Rect2(9.0, -2.0, 1.0, 6.0);
+    let body = art.Rect2(1.0, 0.0, 1.0, 1.0);
+    let v = art.Vec2(8.0, 0.0);
+    let inf = math.from_bits(0x7f800000);
+    if is_ok(art.move_rect(body, v, 1.0, [body], 0.0)) ||
+        is_ok(art.move_rect(body, v, 0.0, [art.Rect2(0.0, 0.0, 0.0, 1.0)], 1.0)) ||
+        is_ok(art.move_rect(body, v, -1.0, [left], 1.0)) ||
+        is_ok(art.move_rect(body, v, 1.0, [right], 1.5)) ||
+        is_ok(art.move_rect(body, v, inf, [left], 0.0)) ||
+        is_ok(art.move_rect(body, v, math.from_bits(0x7f7fffff), [right], 0.5)) ||
+        is_ok(art.move_rect(body, art.Vec2(inf, 0.0), 0.0, [right], 1.0)) {
+        return err("overlap, invalid body, velocity, time, displacement or restitution");
+    }
+    trials(|n| {
+        // Unfold the reflected path into adjacent rooms eight pixels wide.
+        // Finish between integer positions so rounding cannot decide a tie.
+        let start = 1 + draw(n, 0) % 7;
+        let distance = n % 97;
+        let total = start + distance;
+        let elapsed = (math.from_int(distance) + 0.5) / 8.0;
+        let start_body = art.Rect2(math.from_int(start), 0.0, 1.0, 1.0);
+        let first = art.move_rect(start_body, v, elapsed, [left, right], 1.0)?;
+        let second = art.move_rect(start_body, v, elapsed, [right, left], 1.0)?;
+        let contacts = if total >= 64 { 8 } else { total / 8 };
+        let remains = if total >= 64 { (math.from_int(total - 64) + 0.5) / 8.0 } else { 0.0 };
+        let offset = math.from_int(total % 8) + 0.5;
+        let x = if total >= 64 { 0.0 } else if contacts % 2 == 0 { offset } else { 8.0 - offset };
+        let vx = if contacts % 2 == 0 { 8.0 } else { -8.0 };
+        if first != second || first.contacts != contacts || first.grounded ||
+            first.body.x < 0.0 || first.body.x > 8.0 || math.abs(first.body.x - x) > 0.00005 ||
+            first.body.y != 0.0 || first.velocity != art.Vec2(vx, 0.0) ||
+            math.abs(first.remaining - remains) > 0.00001 {
+            return err("reflection parity, position, wall order or eight-contact limit");
+        }
+        let wall = art.Rect2(math.from_int(draw(n, 1) % 33) / 10.0, 0.1, 1.0, 1.0);
+        let snap = art.rect_against(start_body, wall, art.Vec2(-1.0, -1.0));
+        if snap.x + snap.width > wall.x || snap.y + snap.height > wall.y ||
+            wall.x - (snap.x + snap.width) > 0.000001 || wall.y - (snap.y + snap.height) > 0.000001 {
+            return err("fractional contact overlaps or leaves a gap");
+        }
+        ok(())
+    })
+}
+
+fn test_lantern_platform() -> result<unit> {
+    let floor = art.Rect2(-20.0, 8.0, 40.0, 1.0);
+    let body = art.Rect2(0.0, 7.0, 1.0, 1.0);
+    let initial = art.platformer(body, [floor])?;
+    let defaults = art.platform_defaults();
+    let bad = art.PlatformSettings(1.0, 1.0, -1.0, 10.0, 0.0, 0.0);
+    if !initial.grounded || initial.jumped || initial.landed || defaults.speed != 112.0 ||
+        defaults.jump != 230.0 || defaults.gravity != 620.0 || defaults.fall_speed != 460.0 ||
+        defaults.grace != 0.08 || defaults.buffer != 0.10 || is_ok(art.platformer(body, [body])) ||
+        is_ok(art.step_platformer(initial, bad, 1.0, false, 1.0, [floor])) ||
+        is_ok(art.step_platformer(initial, defaults, math.from_bits(0x7fc00000), false, 0.0, [floor])) ||
+        is_ok(art.step_platformer(initial, defaults, 0.0, true, -0.01, [floor])) {
+        return err("platform initialization, settings or invalid step");
+    }
+    trials(|n| {
+        let speed = math.from_int(1 + n % 256);
+        let jump = math.from_int(1 + draw(n, 0) % 128);
+        let rules = art.PlatformSettings(speed, jump, 0.0, 32.0, 0.125, 0.0625);
+        let sign = if draw(n, 1) & 1 == 0 { 1.0 } else { -1.0 };
+        let dt = 1.0 / 64.0;
+        let walk = art.step_platformer(initial, rules, sign * 3.0, false, dt, [floor])?;
+        let up = art.step_platformer(walk, rules, 0.0, true, dt, [floor])?;
+        let paused = art.step_platformer(up, rules, 1.0, true, 0.0, [floor])?;
+        if walk.velocity != art.Vec2(sign * speed, 0.0) || walk.body.x != sign * speed * dt ||
+            !walk.grounded || !up.jumped || up.grounded || up.landed || up.velocity.y != -jump ||
+            up.body.y != 7.0 - jump * dt || paused.jumped || paused.landed || paused.body != up.body {
+            return err("axis clamp, launch speed, position or repeated event");
+        }
+        // Buffer a press in the air, land on the last tick, then take off.
+        let fall = art.Platformer(art.Rect2(0.0, 6.75, 1.0, 1.0), art.Vec2(0.0, 64.0),
+                                  false, 0.0, 0.0, false, false);
+        let land = art.step_platformer(fall, rules, 0.0, true, dt, [floor])?;
+        let again = art.step_platformer(land, rules, 0.0, false, dt, [floor])?;
+        if !land.landed || !land.grounded || land.jumped || land.body != body || land.buffered != 0.0625 - dt ||
+            !again.jumped || again.landed || again.grounded || again.velocity.y != -jump || again.buffered != 0.0 {
+            return err("buffered press was lost or repeated");
+        }
+        ok(())
+    })
+}
+
+fn test_lantern_walking() -> result<unit> {
+    let nan = math.from_bits(0x7fc00000);
+    let start = art.Vec3(0.0, 0.0, 0.0);
+    let ground = art.WalkMotion(start, true);
+    let forward = art.Vec3(0.0, 0.5, -3.0);
+    let right = art.Vec3(4.0, -3.0, 0.0);
+    let stick = art.Vec2(3.0, 4.0);
+    let rules = art.WalkSettings(10.0, 100.0, 10.0, 5.0, 20.0);
+    if art.walk_velocity(ground, rules, stick, forward, right, true, nan) != start ||
+        art.walk_heading(art.Vec3(0.00001, 1.0, 0.0)) != art.Vec3(0.00001, 0.0, 0.0) ||
+        art.walk_approach(4.0, -1.0, -5.0) != 4.0 || art.walk_approach(4.0, -1.0, 10.0) != -1.0 ||
+        art.walk_support(start, -5.0, nan).grounded {
+        return err("nonfinite time, nearly vertical heading, step bound or missing floor");
+    }
+    trials(|n| {
+        let scale = math.from_int(n % 64 + 1);
+        let heading = art.walk_heading(art.Vec3(3.0 * scale, scale, 4.0 * scale));
+        let launch = art.walk_velocity(ground, rules, stick, forward, right, true, scale);
+        let air = art.walk_support(launch, scale, 0.0);
+        let brake = art.walk_velocity(air, rules, art.Vec2(nan, 1.0), forward, right, true, 0.1);
+        let stop = art.walk_support(brake, 0.0, 0.0);
+        if heading != art.Vec3(0.6, 0.0, 0.8) || air.grounded || !stop.grounded ||
+            launch != art.Vec3(6.0, 3.0, -8.0) || brake != art.Vec3(5.0, 1.0, -7.0) ||
+            stop.velocity != art.Vec3(5.0, 0.0, -7.0) || art.walk_approach(scale, scale + 3.0, 1.0) != scale + 1.0 {
+            return err("heading, diagonal speed, gravity, airborne braking or support");
+        }
+        ok(())
+    })
+}

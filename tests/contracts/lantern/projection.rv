@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use lantern as art;
+
+fn test_lantern_camera() -> result<unit> {
+    let zero = art.Vec2(0.0, 0.0);
+    let pivot = art.Vec2(9.0, 7.0);
+    let nan = math.from_bits(0x7fc00000);
+    let invalid = art.Camera2(zero, zero, 0.0, 0.0);
+    let extent = art.Rect2(0.0, 0.0, 64.0, 32.0);
+    if art.camera_valid(invalid) || art.world_to_screen(invalid, pivot) != pivot ||
+        art.screen_to_world(invalid, pivot) != pivot || is_some(art.camera_bounds(invalid, extent)) ||
+        is_some(art.fit_camera(extent, art.Rect2(0.0, 0.0, nan, 1.0))) {
+        return err("invalid camera or viewport");
+    }
+    trials(|n| {
+        let x = math.from_int(n % 128) - 64.0;
+        let y = math.from_int(draw(n, 0) % 128) - 64.0;
+        let world = art.Rect2(x, y, 32.0, 16.0);
+        let some(view) = art.fit_camera(world, extent) else { return err("fit failed"); };
+        let point = art.Vec2(x + 4.5, y + 3.5);
+        let shifted = art.pan_camera(view, art.Vec2(3.0, -1.0));
+        let angle = math.from_int(draw(n, 1) % 128) / 16.0;
+        let turned = art.turn_at(view, pivot, angle);
+        let zoomed = art.zoom_at(turned, pivot, 0.5);
+        let combined = art.focus_camera(view, pivot, 1.0, angle);
+        if view.zoom != 2.0 || view.target != art.Vec2(x+16.0, y+8.0) || view.anchor != art.Vec2(32.0, 16.0) ||
+            art.world_to_screen(view, point) != pivot || art.screen_to_world(view, pivot) != point ||
+            art.camera_bounds(view, extent) != some(world) ||
+            art.world_to_screen(shifted, point) != art.Vec2(12.0, 6.0) ||
+            art.zoom_at(view, pivot, 0.0) != view || art.turn_at(view, pivot, nan) != view ||
+            art.pan_camera(view, art.Vec2(0.0, nan)) != view {
+            return err("camera fit, inverse transform, invalid drag or zoom");
+        }
+        for camera in [turned, zoomed, combined] {
+            let screen = art.world_to_screen(camera, point);
+            let back = art.screen_to_world(camera, screen);
+            let some(bounds) = art.camera_bounds(camera, extent) else { return err("rotated bounds"); };
+            if !(art.distance(pivot, screen) < 0.0001 && art.distance(point, back) < 0.0001) ||
+                !art.rect_contains(bounds, point) {
+                return err("rotating or zooming displaced the pivot");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_lantern_mesh() -> result<unit> {
+    let last = MAX_INT / 3 - 1;
+    let empty = list<int>();
+    if art.mesh_triangle_count(MAX_INT, 0) != MAX_INT / 3 ||
+        art.mesh_triangle(MAX_INT, empty, last) != some(art.MeshTriangle(MAX_INT-3, MAX_INT-2, MAX_INT-1)) ||
+        is_some(art.mesh_triangle(MAX_INT, empty, last + 1)) || is_some(art.mesh_triangle(4, [0,1,4], 0)) ||
+        is_some(art.mesh_triangle(3, [1, 2], 0)) || art.mesh_island(6, empty, 1) != [1] {
+        return err("last face, trailing pair or invalid vertex");
+    }
+    trials(|n| {
+        let first = n % 16;
+        let vertices = first + 8;
+        let indices = [first, first+1, first+2, first+2, first+3, first+4, first+5, first+6, first+7,
+                       first, vertices, first+7, first, first+5];
+        let count = art.mesh_triangle_count(vertices, list_len(indices));
+        let selected = [1, 0, 1, 3, MAX_INT, 4];
+        if count != 4 || art.mesh_triangle(vertices, indices, 1) != some(art.MeshTriangle(first+2,first+3,first+4)) ||
+            is_some(art.mesh_triangle(vertices, indices, MAX_INT)) ||
+            art.mesh_island(vertices, indices, 0) != [0, 1] ||
+            art.mesh_island(vertices, indices, 2) != [2] || art.mesh_island(vertices, indices, 3) != empty ||
+            art.mesh_vertices(vertices, indices, selected) != [first,first+1,first+2,first+3,first+4] ||
+            art.mesh_selection(count, selected) != [0, 1, 3] {
+            return err("connectivity crossed an invalid face, or selection was not unique");
+        }
+        ok(())
+    })
+}
+
+fn test_lantern_pick() -> result<unit> {
+    let screen = art.Vec2(64.0, 64.0);
+    let a = art.ClipPoint(-1.0, 1.0, 0.5, 1.0);
+    let b = art.ClipPoint(1.0, 1.0, 0.5, 1.0);
+    let c = art.ClipPoint(-1.0, -1.0, 0.5, 1.0);
+    if is_some(art.screen_pick(screen, screen)) || is_some(art.screen_pick(art.Vec2(-1.0, 4.0), screen)) ||
+        is_some(art.projected_triangle(art.ScreenPick(0.0f64, 0.0f64), a, b, a)) ||
+        is_some(art.projected_triangle(art.ScreenPick(-1.1f64, 0.0f64), a, b, c)) {
+        return err("screen or clip boundaries");
+    }
+    trials(|n| {
+        let x = n % 64;
+        let y = draw(n, 0) % 64;
+        let point = art.Vec2(math.from_int(x), math.from_int(y));
+        let some(sample) = art.screen_pick(point, screen) else { return err("visible pixel"); };
+        let hit = art.projected_triangle(sample, a, b, c);
+        if sample.x != math.real(x)/32.0f64 - 1.0f64 || sample.y != 1.0f64 - math.real(y)/32.0f64 ||
+            is_some(hit) != (x+y <= 64) { return err("pixel center or triangle inclusion"); }
+        if let some(p) = hit {
+            let weights = art.Vec3(math.from_int(64-x-y)/64.0, point.x/64.0, point.y/64.0);
+            if p.depth != 0.5 || p.weights != weights { return err("depth or barycentric coordinates"); }
+        }
+        ok(())
+    })
+}

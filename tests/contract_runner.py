@@ -15,8 +15,12 @@ import contract_coverage
 import contract_kernels
 
 report = contracts.catalog()
-assert report["stdlib"] and report["compiler"] and report["kernels"]
-assert not [name for name in report["missing"] if name.startswith(("compiler.", "kernel."))], report["missing"]
+assert report["stdlib"] and report["compiler"] and report["kernels"] and report["lantern_exports"]
+assert not [name for name in report["missing"]
+            if name.startswith(("compiler.", "kernel.", "lantern."))], report["missing"]
+routes, = contracts.select(report["suites"], ["lantern.routes"])
+assert {"lantern.grid_neighbor", "lantern.routes_for"} <= set(routes["calls"])
+assert "test_lantern_neighbors" in routes["cases"]
 fields, = contracts.select(report["suites"], ["kernel.fields"])
 assert "kernel.native.put_bits" in fields["calls"]
 assert "test_kernel_bit_fields" in fields["cases"]
@@ -60,20 +64,22 @@ else:
 measured = contract_coverage.Measurement(None)
 measured.public = {"example.size", "example.identity"}
 measured.helpers = {"core/example.rv/defer"}
-log = BytesIO(b"RustV trial 7\nRustV measured example.size\nRustV measured example.size\n"
+measured.lantern = {"first": "lantern.first", "last": "lantern.last"}
+log = BytesIO(b"RustV trial 7\nRustV measured example.size\nRustV measured example.size\nRustV measured lantern.first\n"
               b"RustV measured core/example.rv/defer\nproblem\nFAILED  test_size\n")
 results, detail = contracts.read_results(log, measured)
 assert results["test_size"]["trial"] == "7" and results["test_size"]["detail"] == "problem\nFAILED  test_size"
 assert measured.report() == dict(public=2, executed=1, helpers=1, observed=1,
                                  missing=["example.identity"], untouched=[], source_only=[])
+assert measured.lantern_report() == dict(public=2, executed=1, missing=["lantern.last"])
 measured.source_hits.update(["core/example.rv/defer", "example.identity", "core/extra.rv/f"])
 measured.helpers.add("core/extra.rv/f")
 assert measured.report()["source_only"] == ["core/extra.rv/f"]
 assert measured.report()["executed"] == 1 and measured.report()["observed"] == 2
-incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1),
+incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1), lantern=dict(public=1),
                   library=dict(public=2, untouched=["first"]), kernel=dict(public=1, untouched=["second"]))
 assert len(contracts.coverage_gaps(incomplete)) == 4
-assert len(contracts.coverage_gaps({})) == 3
+assert len(contracts.coverage_gaps({})) == 4
 incomplete["coverage"].update(hit=5, taken=2)
 for key in ("library", "kernel"):
     incomplete[key]["untouched"].clear()
@@ -158,9 +164,14 @@ fn test_third() -> bool { true }
     source.write_text("fn test_original() -> bool { true }", encoding="utf-8")
     contracts.snapshot(frozen, first)
     for entry in ("tests/contracts/kernel_host.rs", "core/native_fields.rv", "core/random_draw.rv",
-                  "tests/contracts/kernel/boot.rv", "core/light_pass.rv"):
+                  "tests/contracts/kernel/boot.rv", "core/light_pass.rv", "core/lantern_grid.rv",
+                  "core/texture_pixel.rv", "tests/contracts/lantern/routes.rv"):
         assert (frozen / entry).read_bytes() == (ROOT / entry).read_bytes()
     assert contract_kernels.functions(frozen) == contract_kernels.functions(ROOT)
+    assert contract_coverage.lantern_functions(frozen) == contract_coverage.lantern_functions(ROOT)
+    (first / "core/lantern_probe.rv").write_text("fn unreached() {}", encoding="utf-8")
+    assert "lantern.unreached" in contracts.catalog(first)["missing"]
+    assert "unreached" not in contract_coverage.lantern_functions(frozen)
     # A target-only function has no generated native SDK body. Credit its
     # own source lines, with a stable denominator even for a partial run.
     direct = contract_coverage.Measurement(ROOT / "build")

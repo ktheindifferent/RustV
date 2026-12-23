@@ -300,6 +300,13 @@ an earlier test SDK unable to load its modules when Cargo rewrote a
 dependency. The runner regression replaces and removes artifacts after
 copying. The tests themselves can still run concurrently.
 
+The `lantern` suites use the same source list as `docs_api.lantern_sources`.
+The measured build instruments `build/lantern.rs` and links a private
+`librustv_lantern.rlib` against the measured libraries. Count it separately
+from the migration tracker's `std` inventory. Verify with
+`python3 tools/contracts.py lantern --stage 2 --measure-stdlib`. Keep
+`lantern_exports` and `lantern` optional in Test Lab for older saved reports.
+
 Some private helpers are only called by Windows or real devices. The
 runner's `COMPANIONS` links source files directly, using `FRAGMENTS`
 for files that also contain embedded host declarations. Keep the body

@@ -31,6 +31,8 @@ def export(work):
     fixture["kernel"] = dict(public=fixture["kernels"], executed=fixture["kernels"] - 1,
                              helpers=3, observed=2, missing=["kernel.example"],
                              untouched=["kernel._fixture"])
+    fixture["lantern"] = dict(public=fixture["lantern_exports"], executed=fixture["lantern_exports"] - 1,
+                              missing=["lantern.example"])
     suite.update(passed=False, results={
         suite["cases"][0]: dict(passed=False, trial=LIMIT,
                                 detail="</pre><script>bad()</script> & '\"")
@@ -47,6 +49,8 @@ def export(work):
     assert "No measured hit in kernel.example" in html and "kernel._fixture" in html
     assert "Kernel entries" in html and "data-area='kernel'" in html
     assert 'data-group="kernel"' in html
+    assert "Lantern entries" in html and "No measured hit in lantern.example" in html
+    assert 'data-group="lantern"' in html and "data-area='lantern'" in html
     assert "data-trial='" + LIMIT + "'" in html and "data-state='failed'" in html
     assert "data-state='ready'" in html and "<style>" in html and "<script defer>" in html
     assert "src=" not in html and 'href="/lab.css"' not in html
@@ -62,11 +66,25 @@ def export(work):
     assert failed.returncode and b"Invalid kernel coverage" in failed.stderr, failed
     assert page.read_text(encoding="utf-8") == html
     fixture.pop("kernel")
+    fixture["lantern"]["executed"] += 1
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+    assert failed.returncode and b"Invalid Lantern coverage" in failed.stderr, failed
+    assert page.read_text(encoding="utf-8") == html
+    fixture.pop("lantern")
+    fixture.pop("lantern_exports")
     fixture["coverage"] = dict(lines=1, hit=2, branches=0, taken=0, missed=[])
     source.write_text(json.dumps(fixture), encoding="utf-8")
     failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
     assert failed.returncode and b"Invalid compiler coverage" in failed.stderr, failed
     assert page.read_text(encoding="utf-8") == html
+    # A previous report can predate both new inventory counts.
+    fixture.pop("coverage")
+    fixture.pop("kernels")
+    source.write_text(json.dumps(fixture), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    legacy = page.read_text(encoding="utf-8")
+    assert "Direct calls" in legacy and "class='metric rose'" not in legacy
 
 
 def exercise(work, server):

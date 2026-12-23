@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn test_lantern_transitions() -> result<unit> {
+    let title = art.scene("title");
+    let infinity = math.from_bits(0x7f800000);
+    if !title.entered || title.age != 0.0 || art.change_scene(title, "ready", infinity) != art.scene("ready") ||
+        art.transition_alpha(title) != 0.0 || art.slide_offset(title, infinity) != 0.0 ||
+        is_ok(art.pop_scene(art.scene_stack("last"))) {
+        return err("startup, instant switch or empty stack");
+    }
+    trials(|n| {
+        let span = 1 + draw(n, 0) % 32;
+        let elapsed = n % (3 * span + 1);
+        let t = math.from_int(elapsed) / 8.0;
+        let duration = math.from_int(2 * span) / 8.0;
+        let half = duration * 0.5;
+        let start = art.change_scene(art.advance_scene(title, 5.0), "ready", duration);
+        let state = art.advance_scene(start, t);
+        let switched = elapsed >= span;
+        let expected_age = if switched { t - half } else { 5.0 + t };
+        let width = 200.0;
+        let offset = art.slide_offset(state, width);
+        let alpha = art.transition_alpha(state);
+        if art.change_scene(start, "other", 0.0) != start || state.entered != switched ||
+            state.name != (if switched { "ready" } else { "title" }) || state.age != expected_age ||
+            !(alpha >= 0.0 && alpha <= 1.0) || math.abs(offset) != width * alpha ||
+            (if switched { offset < 0.0 } else { offset > 0.0 }) ||
+            (elapsed == span && alpha != 1.0) ||
+            (elapsed >= 2*span && (state.duration != 0.0 || alpha != 0.0)) {
+            return err("scene changed early or lost time past midpoint");
+        }
+        let off = art.advance_scene(state, -1.0);
+        if off.entered || off.age != state.age { return err("one-shot entry or negative step"); }
+        let running = art.advance_stack(art.scene_stack("play"), t);
+        let paused = art.push_scene(running, "map");
+        let doubly = art.push_scene(art.advance_stack(paused, 2.0), "help");
+        let previous = art.pop_scene(art.advance_stack(doubly, t))?;
+        let resumed = art.pop_scene(previous)?;
+        if previous.current.name != "map" || previous.current.age != 2.0 ||
+            previous.current.entered || resumed != running || list_len(paused.paused) != 1 ||
+            list_len(running.paused) != 0 { return err("paused clock or stack snapshot"); }
+        ok(())
+    })
+}
+
+fn test_lantern_animation() -> result<unit> {
+    let once = art.Animation("once", [2, 4, 9, 6], 4.0, false);
+    let cycle = art.Animation("cycle", [99, 1, 3], 2.0, true);
+    let state = art.animator([once, cycle])?;
+    let nan = math.from_bits(0x7fc00000);
+    if is_ok(art.animator(list<art.Animation>())) || is_ok(art.animator([once, once])) ||
+        is_ok(art.animator([art.Animation("", [1], 1.0, false)])) ||
+        is_ok(art.animator([art.Animation("bad", [], 1.0, true)])) ||
+        is_ok(art.animator([art.Animation("bad", [1], nan, false)])) ||
+        is_ok(art.play_animation(state, "missing")) || is_ok(art.queue_animation(state, "missing")) ||
+        is_ok(art.advance_animation(state, nan)) || is_ok(art.advance_animation(state, -1.0)) {
+        return err("bad clip, name or time accepted");
+    }
+    let active = art.play_animation(state, "cycle")?;
+    let queued = art.queue_animation(state, "cycle")?;
+    trials(|n| {
+        let ticks = n % 8192;
+        let t = math.from_int(ticks) * 0.25;
+        let run = art.advance_animation(active, t)?;
+        let held = art.advance_animation(state, t)?;
+        let stopped = ticks >= 4;
+        let index = if stopped { 3 } else { ticks };
+        if run.frame != cycle.frames[(ticks / 2) % 3] || run.position != math.real(ticks % 6) / 2.0f64 ||
+            run.looped != (ticks >= 6) || run.finished || held.finished != stopped ||
+            held.frame != once.frames[index] || held.looped || art.restart_animation(held) != state ||
+            art.play_animation(held, "once")? != held {
+            return err("playhead, wrapping or last frame");
+        }
+        let next = art.advance_animation(queued, t)?;
+        if stopped {
+            let expected = art.advance_animation(active, t - 1.0)?;
+            if next != expected || art.queue_animation(held, "once")? != state {
+                return err("queued clip lost excess time or failed to restart");
+            }
+        } else if next.frame != held.frame || next.next != some("cycle") {
+            return err("queued clip replaced current too early");
+        }
+        let bad = art.Animator::{position: math.real(3 + n % 100), ..active};
+        if is_ok(art.advance_animation(bad, 0.0)) { return err("stale frame cursor"); }
+        ok(())
+    })
+}

@@ -37,7 +37,7 @@ def inputs():
     for target in sorted(targets):
         sources = [name for name in rules[target].split()
                    if name.startswith("core/") and name.endswith(".rv")]
-        # The pinned SDL kernels and Lantern bindings have their own test builds.
+        # The pinned SDL kernels have their own test build.
         if target == "build/sdl_slices.rs":
             sources = []
         yield ROOT / target, sources
@@ -72,10 +72,22 @@ def instrument(generated, names):
     return generated[:start] + body
 
 
+def lantern_functions(root=ROOT):
+    """The headless core module is separate from the optional window bindings."""
+    names = {}
+    for source in docs_api.lantern_sources(root):
+        for name in FUNCTION.findall(source.read_text(encoding="utf-8")):
+            if name in names:
+                raise ValueError(f"Duplicate Lantern function {source}/{name}")
+            names[name] = "lantern." + name
+    return names
+
+
 class Measurement:
-    def __init__(self, sdk):
+    def __init__(self, sdk, root=ROOT):
         self.sdk = sdk
         self.public = set().union(*(set(g["rustv"]) for g in stdlib_progress.functions().values()))
+        self.lantern = lantern_functions(root)
         self.helpers = set()
         self.hits = set()
         self.source_hits = set()
@@ -122,6 +134,12 @@ class Measurement:
         if missing := self.public - entries:
             raise ValueError("No native probe for " + ", ".join(sorted(missing)))
         self.helpers = entries - self.public
+        code = (BUILD / "lantern.rs").read_text(encoding="utf-8")
+        (self.sdk / "lantern.rs").write_text(instrument(code, self.lantern), encoding="utf-8")
+
+    def lantern_report(self):
+        names = set(self.lantern.values())
+        return dict(public=len(names), executed=len(names & self.hits), missing=sorted(names - self.hits))
 
     def report(self):
         source_only = (self.helpers & self.source_hits) - self.hits
@@ -188,6 +206,14 @@ def compile_sdk(sdk, stage):
         library = f"lib{name}.rlib"
         directory = sdk / "packages" if name in packages else sdk
         shutil.copy2(target / "debug" / library, directory / library)
+    # This RustV module links against the two measured libraries. An
+    # ordinary SDK's copy would bring in a different set of dependencies.
+    subprocess.run(["rustc", "--edition=2021", "-A", "unused", "-A", "nonstandard_style",
+                    "--crate-type=rlib", "--crate-name", "rustv_lantern",
+                    "--extern", f"rustv_std={sdk}/librustv_std.rlib",
+                    "--extern", f"rustv_modules={sdk}/librustv_modules.rlib",
+                    "-L", sdk, "-L", sdk / "stdlib-deps", source / "lantern.rs",
+                    "-o", sdk / "librustv_lantern.rlib"], check=True, cwd=ROOT)
     driver = f"rustv{stage}"
     shutil.copy2(BUILD / driver, sdk / driver)
     # Give the driver a separate identity to avoid sharing normal build cache entries.
@@ -195,10 +221,10 @@ def compile_sdk(sdk, stage):
 
 
 @contextmanager
-def measure(stage):
+def measure(stage, root=ROOT):
     CACHE.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as directory:
-        result = Measurement(Path(directory))
+        result = Measurement(Path(directory), root)
         result.generate()
         # Cargo releases its own lock before we can copy its outputs. Keep
         # writers out until this SDK is independent, then run tests in parallel.

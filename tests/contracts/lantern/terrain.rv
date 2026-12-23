@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std math;
+
+fn test_lantern_terrain() -> result<unit> {
+    let zero = art.Vec2(0.0, 0.0);
+    let corner = art.Vec2(8.0, 8.0);
+    let nan = math.from_bits(0x7fc00000);
+    let invalid = art.TerrainCell(zero, corner, 0.0, 1.0, nan, 3.0);
+    let cell = art.TerrainCell(zero, corner, 0.0, 8.0, 16.0, 32.0);
+    let none_dir = art.Vec3(0.0, 0.0, 0.0);
+    let down = art.Vec3(0.0, -1.0, 0.0);
+    let span = art.RayInterval(0.0f64, 8.0f64);
+    let bad = art.RayInterval(8.0f64, 2.0f64);
+    if !art.terrain_valid(cell) || art.terrain_valid(invalid) ||
+        art.terrain_valid(art.TerrainCell(corner, corner, 1.0, 2.0, 3.0, 4.0)) ||
+        is_some(art.terrain_surface(invalid, 0.0f64, 0.0f64)) ||
+        is_some(art.terrain_surface(cell, math.widen(nan), 0.0f64)) ||
+        is_some(art.ray_terrain(cell, none_dir, down, bad)) ||
+        is_some(art.ray_terrain(cell, none_dir, none_dir, span)) ||
+        is_some(art.ray_terrain(cell, none_dir, down, art.RayInterval(-1.0f64, 0.0f64))) ||
+        is_some(art.ray_terrain(cell, art.Vec3(-1.0, 10.0, 1.0), down, span)) ||
+        art.terrain_coordinate(0.0, 8.0, -1.0f64) != 0.0f64 ||
+        art.terrain_coordinate(0.0, 8.0, 9.0f64) != 1.0f64 ||
+        art.slope_normal(0.0f64, 0.0f64) != art.Vec3(0.0, 1.0, 0.0) {
+        return err("collapsed or nonfinite terrain, ray limits or coordinate clamp");
+    }
+    trials(|n| {
+        // Two planes meet along x + z = 8. Test points beyond both edges too.
+        let ox = math.from_int(n % 13) - 2.0;
+        let oz = math.from_int(draw(n, 0) % 13) - 2.0;
+        let x = math.max(0.0, math.min(8.0, ox));
+        let z = math.max(0.0, math.min(8.0, oz));
+        let y = x + 2.0 * z + math.max(0.0, x + z - 8.0);
+        let first = x + z <= 8.0;
+        let dx = if first { 1.0 } else { 2.0 };
+        let dz = if first { 2.0 } else { 3.0 };
+        let some(at) = art.terrain_surface(cell, math.widen(ox), math.widen(oz))
+            else { return err("missing clamped surface"); };
+        let normal = at.normal;
+        let square = normal.x * normal.x + normal.y * normal.y + normal.z * normal.z;
+        let u = art.terrain_coordinate(0.0, 8.0, math.widen(ox));
+        let v = art.terrain_coordinate(0.0, 8.0, math.widen(oz));
+        if at.point != art.Vec3(x, y, z) || at.triangle != (if first { 0 } else { 1 }) ||
+            u != math.widen(x / 8.0) || v != math.widen(z / 8.0) || art.terrain_height(cell, u, v) != math.widen(y) ||
+            !(normal.y > 0.0 && math.abs(square - 1.0) < 0.000001) ||
+            math.abs(normal.x + dx * normal.y) > 0.000001 || math.abs(normal.z + dz * normal.y) > 0.000001 {
+            return err("height, seam owner or upward unit normal");
+        }
+        let height = math.from_int(1 + draw(n, 1) % 8);
+        let origin = art.Vec3(x, y + height, z);
+        let exact = art.RayInterval(0.0f64, math.widen(height));
+        let short = art.RayInterval(0.0f64, math.widen(height - 0.25));
+        let some(hit) = art.ray_terrain(cell, origin, down, exact) else { return err("missed end point"); };
+        if hit.distance != height || hit.surface != at || is_some(art.ray_terrain(cell, origin, down, short)) {
+            return err("ray left its interval or returned a different surface");
+        }
+        ok(())
+    })
+}
+
+fn test_lantern_ridge() -> result<unit> {
+    // Both ends of a horizontal ray lie above the surface. The center is higher.
+    let ridge = art.TerrainCell(art.Vec2(0.0, 0.0), art.Vec2(8.0, 8.0), 0.0, 8.0, 8.0, 0.0);
+    let span = art.RayInterval(0.0f64, 8.0f64);
+    let last = art.RayInterval(4.0f64, 8.0f64);
+    let direction = art.Vec3(1.0, 0.0, 1.0);
+    let nan = math.widen(math.from_bits(0x7fc00000));
+    if is_some(art.clip_ray_axis(span, 1.0, 0.0, 0.0, 1.0)) ||
+        is_some(art.clip_ray_axis(span, 0.0, 8.0, -1.0, 0.0)) ||
+        art.clip_ray_axis(span, 0.0, 8.0, 8.0, 0.0) != some(span) ||
+        art.clip_ray_axis(span, 2.0, 4.0, 8.0, -1.0) != some(art.RayInterval(4.0f64, 6.0f64)) ||
+        is_some(art.ray_crossing(span, nan, 0.0f64)) || is_some(art.ray_crossing(span, -1.0f64, -2.0f64)) {
+        return err("parallel or reversed slab, invalid crossing or same-side distances");
+    }
+    trials(|n| {
+        let height = math.from_int(n % 129) / 16.0;
+        let origin = art.Vec3(0.0, height, 0.0);
+        let near = height * 0.5;
+        let far = 8.0 - near;
+        let some(first) = art.ray_terrain(ridge, origin, direction, span) else { return err("missing rising face"); };
+        let some(other) = art.ray_terrain(ridge, origin, direction, last) else { return err("missing falling face"); };
+        if first.distance != near || other.distance != far ||
+            first.surface.point != art.Vec3(near, height, near) || other.surface.point != art.Vec3(far, height, far) ||
+            art.ray_crossing(span, math.widen(height), math.widen(height - 16.0)) != some(math.widen(near)) {
+            return err("wrong contact across a two-triangle ridge");
+        }
+        ok(())
+    })
+}

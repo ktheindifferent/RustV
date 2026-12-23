@@ -15,6 +15,14 @@ constructor with a runnable example in `docs/api/lantern.md` and add the
 fields of new records to `docs/api-types.md`. The [manual](../docs/lantern.md)
 links the examples to game development tasks.
 
+Run `python3 tools/contracts.py lantern --stage 2 --cases 256` after
+rebuilding the SDK. [RustV contracts](../docs/contract-tests.md#check-lantern-without-a-display)
+cover the shared algorithms and asset access without an engine handle.
+`tests/contracts/lantern/routes.rv` checks every direction against row
+and column bounds. Keep the divisibility check in `grid_neighbor`. With
+five cells and width three, moving east from index four used to return
+the invalid index five.
+
 ## Scenes and movement
 
 - `core/lantern_scene.rv` advances from caller-provided seconds so a replay

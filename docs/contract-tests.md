@@ -11,6 +11,7 @@ python3 tools/contracts.py --strict
 python3 tools/contracts.py compiler language --stage 2
 python3 tools/contracts.py stdlib.bytes stdlib.encoding --seed 781273 --cases 1024
 python3 tools/contracts.py kernel.fields kernel.heap --stage 2 --cases 256
+python3 tools/contracts.py lantern --stage 2 --cases 256
 ```
 
 Run `make check-contracts` to build the SDK, check the runner, test the
@@ -31,8 +32,8 @@ Selections survive filtering. **Run all** runs the entire catalog when
 there is no selection. **Run failed** uses the report you are viewing.
 Use **Configure** to choose a stage, seed, trial count or replay input.
 The dashboard accepts up to 10,000 generated trials per property.
-Select **Measure library execution** to build a separate SDK with runtime
-probes. Allow time for the first Cargo build.
+Select **Measure standard library and Lantern execution** to build a
+separate SDK with runtime probes. Allow time for the first Cargo build.
 
 Test Lab runs one job at a time. It keeps the six most recent reports
 in memory and saves the latest one in `build/contracts/last.json` and
@@ -109,6 +110,30 @@ Every kernel run measures entry into public native functions and exports
 from the SDL, rendering and audio sources. The JSON `kernel` object
 reports these entries separately from helpers and from the standard
 library inventory. An unselected suite can account for missing entries.
+
+## Check Lantern without a display
+
+Run the `lantern` area to check the RustV module built from
+`core/lantern*.rv` and `core/texture_pixel.rv`. The
+[movement tests](../tests/contracts/lantern/movement.rv) compare a
+reflected path with the distance traveled across a row of rooms.
+The [terrain tests](../tests/contracts/lantern/terrain.rv) check both
+crossings of a ridge and the endpoints of a ray.
+
+```sh
+python3 tools/contracts.py lantern.routes lantern.movement --seed 314 --cases 1024
+python3 tools/contracts.py lantern.models lantern.textures --replay 18446744073709551615
+python3 tools/contracts.py lantern --stage 2 --measure-stdlib
+```
+
+The [model](../tests/contracts/lantern/models.rv) and
+[texture](../tests/contracts/lantern/textures.rv) suites build their
+own triangle, palettes, PNG and PPM files in temporary storage. Invalid
+pixel and vertex access must stop a child process with the expected
+diagnostic. The JSON `lantern_exports` count comes from the core module.
+With measurement enabled, `lantern` reports its executed functions and
+missing names. These tests require no window or downloaded assets.
+The optional engine bindings under `native/lantern` are separate.
 
 ## Measure the standard library
 
@@ -190,6 +215,6 @@ the reported source comment with `--cases 1`.
 
 - `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
-- `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV library function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
+- `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
 - `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and also requires a hit on each measured helper, compiler line and reported branch outcome. Review the report for the scope of the measurement. A hit alone does not establish correctness or safety on other inputs.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

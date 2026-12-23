@@ -14,7 +14,9 @@ import sys
 import tempfile
 import time
 
+import contract_coverage
 import contract_kernels
+import docs_api
 import stdlib_progress
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +67,7 @@ def snapshot(destination, source=ROOT):
     files = list((source / "tests/contracts").rglob("*.rv"))
     files.extend((source / "compiler").glob("*.rv"))
     files.extend(contract_kernels.sources(source))
+    files.extend(docs_api.lantern_sources(source))
     files.extend((source / "core").glob("native_*.rv"))
     files.extend([source / "core/random_draw.rv", source / "tests/contracts/kernel_host.rs"])
     files.extend(source / "core" / f"{name}.rv"
@@ -131,6 +134,7 @@ def catalog(root=ROOT):
     public = {key: set(group["rustv"]) for key, group in stdlib_progress.functions().items()}
     compiler = compiler_functions(root)
     kernels = {name for name, public_fn in contract_kernels.functions(root).items() if public_fn}
+    lantern = contract_coverage.lantern_functions(root)
     suites = []
     seen = set()
     covered = set()
@@ -139,7 +143,7 @@ def catalog(root=ROOT):
         name = f"{area}.{path.stem}"
         source = NON_CODE.sub('""', path.read_text(encoding="utf-8"))
         cases = (contract_kernels.CASE if area == "kernel" else CASE).findall(source)
-        if not cases or not re.fullmatch(r"(stdlib|compiler|language|kernel)\.[a-z][a-z0-9_]*", name):
+        if not cases or not re.fullmatch(r"(stdlib|compiler|language|kernel|lantern)\.[a-z][a-z0-9_]*", name):
             raise ValueError(f"invalid or empty contract suite {path}")
         for case in cases:
             if case in seen:
@@ -152,6 +156,10 @@ def catalog(root=ROOT):
         elif area == "kernel":
             direct = set(re.findall(r"(?<![\w.])((?:native\.)?\w+)\s*\(", source))
             calls = {"kernel." + fn for fn in direct & kernels}
+        elif area == "lantern":
+            for alias in re.findall(r"\buse lantern(?: as (\w+))?;", source):
+                pattern = rf"\b{alias or 'lantern'}\.(\w+)\s*(?:::<|\()"
+                calls.update(lantern[fn] for fn in re.findall(pattern, source) if fn in lantern)
         elif area == "stdlib":
             mod = path.stem
             for module, alias in re.findall(r"\buse std (\w+)(?: as (\w+))?;", source):
@@ -165,7 +173,8 @@ def catalog(root=ROOT):
     frontend = {"compiler." + name for name in compiler}
     exports = {"kernel." + name for name in kernels}
     return dict(suites=suites, stdlib=len(std), compiler=len(frontend), kernels=len(exports),
-                missing=sorted((std | frontend | exports) - covered))
+                lantern_exports=len(lantern),
+                missing=sorted((std | frontend | exports | set(lantern.values())) - covered))
 
 
 def read_coverage(report, functions):
@@ -360,6 +369,8 @@ def coverage_gaps(report):
             gaps.append(f"No {area} coverage")
         elif entries["untouched"]:
             gaps.append(f"No {area} helper hit: " + ", ".join(entries["untouched"]))
+    if not report.get("lantern", {}).get("public"):
+        gaps.append("No Lantern coverage")
     return gaps
 
 
@@ -371,7 +382,7 @@ def execute(report, args, measurement, root=ROOT):
         for sources in TARGET_SOURCES.values():
             functions = function_spans(root / "core" / f"{name}.rv" for name in sources)
             measurement.helpers.update(f"core/{path.name}/{name}" for name, (path, _, _) in functions.items())
-    for area in ("compiler", "language", "kernel", "stdlib"):
+    for area in ("compiler", "language", "kernel", "lantern", "stdlib"):
         group = [s for s in suites if s["name"].startswith(area + ".")]
         for batch in batches(group, area):
             if area == "kernel":
@@ -414,9 +425,13 @@ def execute(report, args, measurement, root=ROOT):
         print(f'{passed}/{total} tests passed in {report["seconds"]}s, {failed} failed suites')
     if measurement is not None:
         library = report["library"] = measurement.report()
-        if args.strict and library["missing"]:
+        lantern = report["lantern"] = measurement.lantern_report()
+        if args.strict and (library["missing"] or lantern["missing"]):
             success = False
         if not args.json:
+            print("Lantern entries {executed}/{public}".format(**lantern))
+            if lantern["missing"] and args.strict:
+                print("No Lantern hit:", ", ".join(lantern["missing"]))
             print("Library entries {executed}/{public}, additional bodies {observed}/{helpers}".format(**library))
             print(f'{len(library["source_only"])} additional bodies reached only through direct source tests')
             if library["missing"] and args.strict:
@@ -434,7 +449,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suites", nargs="*", help="area or suite, e.g. compiler stdlib.bytes")
     parser.add_argument("--list", action="store_true", help="show inventory without running tests")
-    parser.add_argument("--strict", action="store_true", help="require all std, kernel and compiler functions")
+    parser.add_argument("--strict", action="store_true", help="require all std, kernel, Lantern and compiler functions")
     parser.add_argument("--require-all", action="store_true",
                         help="include --strict --measure-stdlib and require all measured helpers, "
                              "compiler lines and branch outcomes")
@@ -485,7 +500,8 @@ def run(args, parser, root):
                   replay=None if args.replay is None else str(args.replay))
     success = bool(suites) and not (args.strict and report["missing"])
     if not args.json:
-        print(f'{report["stdlib"]} std, {report["kernels"]} kernel and {report["compiler"]} compiler functions, '
+        print(f'{report["stdlib"]} std, {report["kernels"]} kernel, {report["lantern_exports"]} Lantern '
+              f'and {report["compiler"]} compiler functions, '
               f'{len(report["missing"])} without direct calls in the full inventory', flush=True)
         if args.strict and report["missing"]:
             print("Missing:", ", ".join(report["missing"]))
@@ -496,8 +512,7 @@ def run(args, parser, root):
     else:
         context = nullcontext()
         if args.measure_stdlib:
-            from contract_coverage import measure
-            context = measure(args.stage)
+            context = contract_coverage.measure(args.stage, root)
         with context as measurement:
             success &= execute(report, args, measurement, root)
     if args.report:

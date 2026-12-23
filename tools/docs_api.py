@@ -162,8 +162,8 @@ def rustv_sources():
     yield "stats", ROOT / "core/stats_table.rv"
 
 
-def lantern_sources():
-    core = ROOT / "core"
+def lantern_sources(root=ROOT):
+    core = root / "core"
     yield from sorted(core.glob("lantern*.rv"))
     yield core / "texture_pixel.rv"
 

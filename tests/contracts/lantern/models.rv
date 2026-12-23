@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std fs;
+use std bytes;
+use std encoding;
+use std math;
+use std process;
+
+// Three positions and UV pairs, normalized RGBA values, one indexed
+// triangle, an embedded PNG and a second primitive with no attributes
+// beyond positions. GLB chunks include padding, buffer views do not.
+fn triangle_asset(int n) -> result<bytes> {
+    let coordinates = hex"0000000000000000000000000000803f0000000000000000000000000000803f000000c0";
+    let uv = hex"00000000000000000000803f00000000000000000000803f";
+    let colors = sample_bytes(n, 12);
+    let first = n % 3;
+    let order = option_ok_or(bytes.from_octets([first, (first+1)%3, (first+2)%3, 0]), "triangle indices")?;
+    let png = art.texture_encode_png(image_rgba(1, 1, colors[8..12])?);
+    let size = 76 + bytes.len(png);
+    let padding = (4 - size % 4) % 4;
+    let blob = bytes.join([coordinates, uv, colors, order, png, hex"000000"[..padding]], b"");
+    let doc = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":" + int_text(size) + "}]," +
+        "\"bufferViews\":[" +
+            "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}," +
+            "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":24}," +
+            "{\"buffer\":0,\"byteOffset\":60,\"byteLength\":12}," +
+            "{\"buffer\":0,\"byteOffset\":72,\"byteLength\":3}," +
+            "{\"buffer\":0,\"byteOffset\":76,\"byteLength\":" + int_text(bytes.len(png)) + "}]," +
+        "\"accessors\":[" +
+            "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,-2],\"max\":[1,1,0]}," +
+            "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"}," +
+            "{\"bufferView\":2,\"componentType\":5121,\"count\":3,\"type\":\"VEC4\",\"normalized\":true}," +
+            "{\"bufferView\":3,\"componentType\":5121,\"count\":3,\"type\":\"SCALAR\"}]," +
+        "\"meshes\":[{\"primitives\":[" +
+            "{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":1,\"COLOR_0\":2},\"indices\":3,\"material\":0}," +
+            "{\"attributes\":{\"POSITION\":0}}]}]," +
+        "\"images\":[{\"bufferView\":4,\"mimeType\":\"image/png\"}]," +
+        "\"textures\":[{\"source\":0}]," +
+        "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}]}";
+    let json = encoding.bytes(doc);
+    let body = bytes.concat(json, b"   "[..(4 - bytes.len(json) % 4) % 4]);
+    return ok(bytes.join([b"glTF", hex"02000000", encoding.uint_le(28 + bytes.len(body) + bytes.len(blob), 4)?,
+                          encoding.uint_le(bytes.len(body), 4)?, b"JSON", body,
+                          encoding.uint_le(bytes.len(blob), 4)?, b"BIN\0", blob], b""));
+}
+
+fn test_lantern_model() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = path_text(fs.join(temp.path, "triangle.glb"))?;
+    let vertices = [art.Vec3(0.0, 0.0, 0.0), art.Vec3(1.0, 0.0, 0.0), art.Vec3(0.0, 1.0, -2.0)];
+    trials(|n| {
+        write_bytes(file, triangle_asset(n)?);
+        let asset = art.model_load_glb(file);
+        let colors = sample_bytes(n, 12);
+        let first = n % 3;
+        let face = art.model_triangle(asset, 0, 0, 0);
+        let plain = art.model_triangle(asset, 0, 1, 0);
+        if face.a != vertices[first] || face.b != vertices[(first+1)%3] || face.c != vertices[(first+2)%3] ||
+            plain.a != vertices[0] || plain.b != vertices[1] || plain.c != vertices[2] {
+            return err("indexed or implicit triangle order");
+        }
+        for i in 0..3 {
+            let v = vertices[i];
+            let white = art.model_color(asset, 0, 1, i);
+            if art.model_position(asset, 0, 0, i) != v || art.model_uv(asset, 0, 0, i, 0) != art.Vec2(v.x, v.y) ||
+                art.model_uv(asset, 0, 0, i, 1) != art.Vec2(0.0, 0.0) ||
+                white.r != 1.0 || white.g != 1.0 || white.b != 1.0 || white.a != 1.0 {
+                return err("position, UV set, missing channel or missing color");
+            }
+            let color = art.model_color(asset, 0, 0, i);
+            let channels = [color.r, color.g, color.b, color.a];
+            for j in 0..4 {
+                let actual = channels[j];
+                if !(actual >= 0.0 && actual <= 1.0) ||
+                    math.abs(actual * 255.0 - math.from_int(colors[4*i+j])) > 0.00002 {
+                    return err("vertex channel or normalization");
+                }
+            }
+        }
+        let tex = art.model_base_texture(asset, 0, 0);
+        if image_width(tex) != 1 || image_height(tex) != 1 || image_bytes(tex) != colors[8..12] {
+            return err("base texture offset, size or alpha");
+        }
+        ok(())
+    })
+}
+
+
+// These APIs have an infallible signature. Require the documented stop
+// in a separate native process, without aborting the remaining tests.
+fn asset_access(text op, text file, int n) -> result<unit> {
+    if op == "png" { art.texture_load_png(file); }
+    else if op == "ppm" { art.texture_load_ppm(file); }
+    else if op == "x" || op == "y" {
+        let single = image_rgba(1, 1, hex"12345678")?;
+        if op == "x" { art.texture_pixel(single, n, 0); }
+        else { art.texture_pixel(single, 0, n); }
+    } else {
+        let asset = art.model_load_glb(file);
+        match op {
+            "vertex" { art.model_position(asset, 0, 0, n); }
+            "color" { art.model_color(asset, 0, 0, n); }
+            "triangle" { art.model_triangle(asset, 0, 0, n); }
+            "set" { art.model_uv(asset, 0, 0, 0, n); }
+            "uv" { art.model_uv(asset, 0, 0, n, 0); }
+            "texture" { art.model_base_texture(asset, 0, 1); }
+            "glb" {}
+            _ { return err("unknown asset access"); }
+        }
+    }
+    print("past asset guard");
+    ok(())
+}
+
+fn asset_guard(text op, text file, int n, text message) -> result<unit> {
+    let child = process.start_self([path(op), path(file), path(int_text(n))])?;
+    let mut lines = list<text>();
+    while let some(line) = process.next_line(child)? { push(lines, line); }
+    let status = process.finish(child)?;
+    let output = text_join(lines, "\n");
+    if status != 101 || !text_contains(output, message) || text_contains(output, "past asset guard") {
+        return err(f"{op}({n}) expected {message}, got exit {status}, {output}");
+    }
+    ok(())
+}
+
+fn test_lantern_asset_guards() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 0 {
+        if list_len(argv) != 3 { return err("unexpected asset arguments"); }
+        return asset_access(path_text(argv[0])?, path_text(argv[1])?, parse_int(path_text(argv[2])?)?);
+    }
+    let temp = fs.temporary()?;
+    let file = path_text(fs.join(temp.path, "bounds.glb"))?;
+    write_bytes(file, b"glTF");
+    asset_guard("glb", file, 0, "invalid GLB v2 header")?;
+    asset_guard("png", file, 0, "invalid PNG signature")?;
+    write_bytes(file, b"P6\n1 1\n255\nab");
+    asset_guard("ppm", file, 0, "truncated PPM raster")?;
+    write_bytes(file, b"P3\n1 1\n255\n0 0 256\n");
+    asset_guard("ppm", file, 0, "invalid PPM channel")?;
+    write_bytes(file, triangle_asset(3)?);
+    asset_guard("texture", file, 0, "no base-color texture")?;
+    asset_guard("triangle", file, 1, "index outside primitive")?;
+    asset_guard("triangle", file, MAX_INT, "overflow")?;
+    let limits = [("x", 1, "pixel outside image"), ("y", 1, "pixel outside image"),
+                  ("vertex", 3, "vertex coordinate out of bounds"), ("color", 3, "vertex outside primitive"),
+                  ("set", 2, "expected UV set zero or one"), ("uv", 3, "vertex outside primitive")];
+    for (op, first, message) in limits {
+        asset_guard(op, file, first, message)?;
+        asset_guard(op, file, MAX_INT, message)?;
+    }
+    trials(|n| {
+        let (op, first, message) = limits[draw(n, 0) % list_len(limits)];
+        asset_guard(op, file, if n < first { first } else { n }, message)
+    })
+}

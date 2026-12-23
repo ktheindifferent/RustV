@@ -2067,7 +2067,7 @@ Convert a point to `y * width + x`. An out-of-bounds point or a distance list in
 
 ### `lantern.grid_neighbor`
 
-Find an adjacent index on a rectangular grid with the given total cell count. Sides `0`, `1`, `2` and `3` mean east, west, south and north. An invalid side, invalid index or move across an edge gives `none()`. This checks geometry only, so a neighbor can be a wall.
+Find an adjacent index on a rectangular grid with the given total cell count. Sides `0`, `1`, `2` and `3` mean east, west, south and north. Zero width, an incomplete row, an invalid side or index, or a move across an edge gives `none()`. This checks geometry only, so a neighbor can be a wall.
 
 ## Measure alignment
 

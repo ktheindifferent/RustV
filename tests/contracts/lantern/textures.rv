@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std bytes;
+use std fs;
+use std text;
+
+fn test_lantern_palette() -> result<unit> {
+    let maximal = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xaabbcc, 11, 12, 13, 14, 0xffffff];
+    let sample = art.pixel_art(["aAfF. "], maximal)?;
+    if image_bytes(sample) != hex"aabbccffaabbccffffffffffffffffff0000000000000000" ||
+        is_ok(art.pixel_art([], [0])) || is_ok(art.pixel_art([""], [0])) ||
+        is_ok(art.pixel_art(["0"], [])) || is_ok(art.pixel_art(["0"], [0x1000000])) ||
+        is_ok(art.pixel_art(["1"], [0])) || is_ok(art.pixel_art(["é"], maximal)) ||
+        is_ok(art.pixel_art(["00", "0"], maximal)) || is_ok(art.pixel_art([text.repeat("0", 513)], [0])) {
+        return err("palette letters, transparency, row lengths or color bounds");
+    }
+    let mut palette = maximal;
+    push(palette, 0);
+    let mut tall = list<text>();
+    for i in 0..512 { push(tall, "0"); }
+    if is_ok(art.pixel_art(["0"], palette)) || image_height(art.pixel_art(tall, [0])?) != 512 ||
+        image_width(art.pixel_art([text.repeat("0", 512)], [0])?) != 512 {
+        return err("palette and row limits");
+    }
+    push(tall, "0");
+    if is_ok(art.pixel_art(tall, [0])) { return err("accepted 513 rows"); }
+    trials(|n| {
+        let count = n % 16 + 1;
+        let mut colors = list<int>();
+        let marks = "0123456789ABCDEF";
+        for i in 0..count { push(colors, draw(n, i) & 0xffffff); }
+        let img = art.pixel_art([marks[..count], text.repeat(".", count)], colors)?;
+        if image_width(img) != count || image_height(img) != 2 || bytes.len(image_bytes(img)) != 8 * count {
+            return err("palette output extent");
+        }
+        for x in 0..count {
+            if art.texture_pixel(img, x, 0) != (colors[x] * 256 + 255) || art.texture_pixel(img, x, 1) != 0 {
+                return err("palette index or transparent row");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_lantern_pixels() -> result<unit> {
+    let wide = image_rgba(513, 1, sample_bytes(27, 513 * 4))?;
+    let small = art.pattern(1, 1, |x,y| 0xffffffff)?;
+    if is_ok(art.pattern(0, 1, |x,y| 0)) || is_ok(art.pattern(1, 0, |x,y| 0)) ||
+        is_ok(art.pattern(MAX_INT, 1, |x,y| 0)) || is_ok(art.pattern(1, 513, |x,y| 0)) ||
+        is_ok(art.pattern(1, 1, |x,y| 0x100000000)) || is_ok(art.shade(wide, |x,y,p| p)) ||
+        is_ok(art.shade(small, |x,y,p| p + 1)) || image_width(art.pattern(512, 1, |x,y| x)?) != 512 ||
+        image_height(art.pattern(1, 512, |x,y| y)?) != 512 {
+        return err("image dimensions or RGBA range");
+    }
+    trials(|n| {
+        let w = 1 + n % 9;
+        let h = 1 + draw(n, 0) % 7;
+        let color = n & 0xffff;
+        let source = art.pattern(w, h, |x,y| (x << 24) | (y << 16) | color)?;
+        let original = image_bytes(source);
+        let result = art.shade(source, |x,y,p| (p ^ 0xff) + x * 256 + y * 65536)?;
+        if image_width(result) != w || image_height(result) != h || bytes.len(original) != w * h * 4 ||
+            image_bytes(source) != original { return err("shade size or source mutation"); }
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y*w+x)*4;
+                let expected = x * 16777216 + y * 131072 + (color ^ 255) + x * 256;
+                if original[i] != x || original[i+1] != y || original[i+2] != color / 256 ||
+                    original[i+3] != color % 256 || art.texture_pixel(result, x, y) != expected {
+                    return err("row order, channel order or shader input");
+                }
+            }
+        }
+        let encoded = art.texture_encode_png(result);
+        let roundtrip = decode_png(encoded)?;
+        if encoded[..8] != hex"89504e470d0a1a0a" || image_width(roundtrip) != w ||
+            image_height(roundtrip) != h || image_bytes(roundtrip) != image_bytes(result) ||
+            is_ok(decode_png(encoded[..bytes.len(encoded) - 1])) {
+            return err("PNG size, RGBA round trip or truncated end marker");
+        }
+        ok(())
+    })
+}
+
+fn test_lantern_files() -> result<unit> {
+    let temp = fs.temporary()?;
+    let png = path_text(fs.join(temp.path, "alpha.png"))?;
+    let ppm = path_text(fs.join(temp.path, "pair.ppm"))?;
+    write_bytes(ppm, b"P3\n# dimensions\n2 1\n255\n0 128 255 255 1 0\n");
+    let decimal = art.texture_load_ppm(ppm);
+    write_bytes(ppm, bytes.concat(b"P6\r\n2 1\r\n255\r\n", hex"0080ffff0100"));
+    let binary = art.texture_load_ppm(ppm);
+    if image_bytes(decimal) != hex"0080ffffff0100ff" || image_bytes(binary) != image_bytes(decimal) ||
+        image_width(binary) != 2 || image_height(binary) != 1 { return err("text or binary PPM raster"); }
+    trials(|n| {
+        let w = 1 + n % 8;
+        let h = 1 + draw(n, 0) % 4;
+        let rgba = sample_bytes(n, 4 * w * h);
+        let img = image_rgba(w, h, rgba)?;
+        art.texture_save_png(img, png);
+        let loaded = art.texture_load_png(png);
+        if image_width(loaded) != w || image_height(loaded) != h || image_bytes(loaded) != rgba {
+            return err("saved PNG size, channels or stale file bytes");
+        }
+        ok(())
+    })
+}
