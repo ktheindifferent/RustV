@@ -47,7 +47,7 @@ Look up a digital pin to get its input register's data-space address, bit number
 
 ### `arduino.serial`
 
-Choose a UART divisor for the requested baud rate. The routine considers normal and double speed and prefers normal on ties. It rejects an error above three percent. The returned `actual` rate is rounded to the nearest whole baud. Check that the receiving device tolerates the difference.
+Choose a UART divisor for the requested baud rate. The routine considers normal and double speed and prefers normal on ties. The requested rate must be between 1 and 2,000,000 baud. The routine rejects an error above three percent before rounding the returned `actual` rate to the nearest whole baud. On the supported 16 MHz boards, 238 baud is the lowest accepted request. It selects divider 4095 at normal speed and reports 244 baud. Check that the receiving device tolerates the difference.
 
 ## Generate program bytes
 

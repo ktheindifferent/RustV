@@ -173,6 +173,8 @@
 
 ### Fixed
 
+- The [AVR serial rate selector](docs/api/arduino.md#choose-a-board-and-pin) now checks the full divider range and applies the three percent error limit before rounding. At 16 MHz, rates from 238 through 244 baud now use divider 4095 at normal speed.
+
 - [CSV writers](docs/api/csv.md) preserve a first field beginning with U+FEFF. The text and default byte encoders now quote it so the reader cannot mistake it for a file signature. Explicitly disabling quoting keeps the previous byte output.
 
 - The portable SDK tests now check opaque Unix path bytes on filesystems that require valid UTF-8 names, including macOS volumes.

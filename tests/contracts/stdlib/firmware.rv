@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std test;
 use std firmware as fw;
 use std bytes as buf;
 
@@ -117,4 +118,77 @@ fn test_firmware_round_trips() -> result<unit> {
         }
     }
     ok(())
+}
+
+fn test_firmware_generated_memory() -> result<unit> {
+    trials(|n| {
+        let size = 4 * (1 + draw(n, 0) % 16);
+        let bytes = sample_bytes(n, size);
+        let start = if n % 3 == 0 {
+            0x100000000 - size
+        } else {
+            ((n & 0x7fff) << 16) + 0xfffc
+        };
+        let cut = 1 + draw(n, 1) % (size - 1);
+        let left = fw.Region(start, bytes[..cut]);
+        let right = fw.Region(start + cut, bytes[cut..]);
+        let data = fw.image([right, left], none())?;
+        test.equal(fw.size(data), size);
+        test.equal(fw.entry(data), none());
+        test.equal(fw.regions(data), [fw.Region(start, bytes)]);
+        test.equal(fw.read(data, start, size, 255)?, bytes);
+        test.equal(is_ok(fw.read(data, n, 1, 0)), n < 0x100000000);
+        test.equal(is_ok(fw.read(data, start, 1, n)), n <= 255);
+        test.equal(is_ok(fw.image([fw.Region(n, bytes)], none())), n <= 0x100000000 - size);
+        test.expect(is_err(fw.image([left, left], none())), "overlapping regions");
+        let width = 1 << (n % 6);
+        let fill = draw(n, 2) % 256;
+        let pages = fw.pages(data, width, fill)?;
+        let first = start - start % width;
+        test.equal(list_len(pages), (start - first + size + width - 1) / width);
+        for i, page in pages {
+            test.equal(page.address, first + i * width);
+            test.equal(buf.len(page.data), width);
+            for j in 0..width {
+                let address = page.address + j;
+                let present = start <= address && address - start < size;
+                test.equal(byte_at(page.data, j), if present {
+                    byte_at(bytes, address - start)
+                } else {
+                    fill
+                });
+            }
+        }
+        let mut changed = bytes;
+        changed[cut] ^= 1;
+        let patch = fw.image([fw.Region(start + cut, changed[cut..cut + 1])], none())?;
+        let updates = fw.changed_pages(data, patch, width, fill)?;
+        test.equal(list_len(updates), 1);
+        let address = start + cut;
+        test.equal(updates[0].address + address % width, address);
+        let mut expected = pages[(address - first) / width];
+        expected.data[address % width] ^= 1;
+        test.equal(updates[0], expected);
+
+        let wire = fw.ihex(data, 1 + n % 255)?;
+        test.equal(fw.read_ihex(wire)?, data);
+        test.expect(is_err(fw.read_ihex(text_replace(wire, ":00000001FF", ":00000001FE"))), "invalid EOF checksum");
+        test.equal(is_ok(fw.ihex(data, n)), n >= 1 && n <= 255);
+        let family = if n % 2 == 0 {
+            none()
+        } else {
+            some(n & 0xffffffff)
+        };
+        let payload = 4 * (1 + draw(n, 3) % 15);
+        let blocks = fw.uf2(data, family, payload)?;
+        test.equal(buf.len(blocks), 512 * ((size + payload - 1) / payload));
+        let read = fw.read_uf2(blocks)?;
+        test.equal(read.image, data);
+        test.equal(read.family, family);
+        test.expect(is_err(fw.read_uf2(blocks[..buf.len(blocks) - 1])), "truncated UF2");
+        let mut bad = blocks;
+        bad[508 + n % 4] ^= 1;
+        test.expect(is_err(fw.read_uf2(bad)), "modified UF2 trailer");
+        ok(())
+    })
 }

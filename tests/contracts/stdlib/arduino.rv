@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std test;
 use std arduino as a;
 use std bytes as buf;
 use std encoding;
@@ -155,4 +157,136 @@ fn test_arduino_sampling() -> result<unit> {
         return err("sampling program resources");
     }
     ok(())
+}
+
+// Compare the two-speed search to every divider representable by UBRR.
+fn arduino_check_rate(a.Board board, int baud) -> result<unit> {
+    let port = a.serial(board, baud);
+    if baud == 0 || baud > 2000000 {
+        test.expect(is_err(port), "outside UART range");
+        return ok(());
+    }
+    let requested = math.real(baud);
+    let mut best = 16000000f64;
+    let mut fast = false;
+    for factor in [16, 8] {
+        for divisor in 1..4097 {
+            let rate = 16000000f64 / math.real(factor * divisor);
+            let delta = math.abs64(rate - requested);
+            if delta < best {
+                best = delta;
+                fast = factor == 8;
+            }
+        }
+    }
+    if is_ok(port) != (best * 100f64 <= 3f64 * requested) {
+        return err(f"UART rate {baud} outside expected acceptance range");
+    }
+    if let ok(settings) = port {
+        test.expect(settings.divider < 4096, "UART divider overflow");
+        test.equal(settings.double_speed, fast);
+        let period = (settings.divider + 1) * (if fast {
+            8
+        } else {
+            16
+        });
+        let actual = 16000000f64 / math.real(period);
+        test.close64(math.abs64(actual - requested), best, 1e-9f64);
+        test.equal(math.floor_int(actual + 0.5f64), some(settings.actual));
+    }
+    ok(())
+}
+
+fn test_arduino_uart_limits() -> result<unit> {
+    for rate in [236, 237, 238, 244, 245, 488, 489, 1000000, 2000000, 2000001] {
+        arduino_check_rate(a.Board::Uno, rate)?;
+    }
+    trials(|n| {
+        let board = [a.Board::Uno, a.Board::Nano, a.Board::Duemilanove168, a.Board::Mega2560][n % 4];
+        let baud = if n % 2 == 0 {
+            n
+        } else {
+            draw(n, 0) % 2000001
+        };
+        arduino_check_rate(board, baud)
+    })
+}
+
+fn test_arduino_generated_pin_programs() -> result<unit> {
+    trials(|n| {
+        let board = [a.Board::Uno, a.Board::Nano, a.Board::Duemilanove168, a.Board::Mega2560][n % 4];
+        let profile = a.profile(board);
+        test.equal(profile.clock_hz, 16000000);
+        test.equal(profile.digital, if board == a.Board::Mega2560 {
+            70
+        } else {
+            20
+        });
+        test.equal(is_ok(a.pin(board, n)), n < profile.digital);
+        let pin = draw(n, 1) % profile.digital;
+        let descriptor = a.pin(board, pin)?;
+        let prefix = "host fn pin_output(int n); fn setup() { pin_output(";
+        let suffix = "); } fn cycle() {}";
+        let code = prefix + int_text(pin) + suffix;
+        let image = a.compile(board, code)?;
+        test.equal(image.target, board);
+        let size = buf.len(image.flash);
+        test.expect(size > 24 && size % 2 == 0 && size <= profile.flash, "program extent");
+        test.expect(image.static_ram + image.stack <= profile.ram, "RAM budget");
+        test.equal(image.stack, if board == a.Board::Mega2560 {
+            3
+        } else {
+            2
+        });
+        if descriptor.input < 0x3f {
+            // PWM pins disconnect the timer first. The port change
+            // immediately precedes the two return instructions.
+            let set = byte_at(image.flash, size - 6) + 256 * byte_at(image.flash, size - 5);
+            test.equal(set >> 8, 0x9a);
+            test.equal((set >> 3) & 31, descriptor.input + 1 - 32);
+            test.equal(set & 7, descriptor.bit);
+        }
+        let bad = if n < profile.digital {
+            profile.digital
+        } else {
+            n
+        };
+        test.expect(is_err(a.compile(board, prefix + int_text(bad) + suffix)), "unknown digital pin");
+        test.equal(a.compile(board, "// 雪\n" + code)?, image);
+        let literal = "fn setup() {} fn cycle() { let x = " + int_text(n) + "u16; }";
+        test.equal(is_ok(a.compile(board, literal)), n <= 65535);
+        ok(())
+    })
+}
+
+fn test_arduino_arithmetic_guards() -> result<unit> {
+    trials(|n| {
+        let x = n & 65535;
+        let y = (n >> 16) & 65535;
+        let code = "fn setup() {} fn cycle() { let x = " + int_text(x) +
+            "u16; let y = " + int_text(y) + "u16; let product = x * y; " +
+            "let quotient = x / y; let rest = x % y; }";
+        let program = a.compile(a.Board::Uno, code)?;
+        test.equal(program.static_ram, 10);
+        test.equal(program.stack, 4);
+        let flash = program.flash;
+        let size = buf.len(flash);
+        test.expect(size % 2 == 0 && size <= a.profile(program.target).flash, "word-aligned image");
+        let mut guards = 0;
+        let mut multiplies = 0;
+        for i in 0..size / 2 {
+            let at = 2 * i;
+            let op = byte_at(flash, at) + 256 * byte_at(flash, at + 1);
+            if (op & 0xfc00) == 0x9c00 { multiplies += 1; }
+            // SBIW r24,0 then BRNE over a stopped loop. Both / and % need this.
+            if op == 0x9700 {
+                test.expect(size - at >= 6, "truncated zero guard");
+                test.equal(flash[at + 2..at + 6], hex"09f4ffcf");
+                guards += 1;
+            }
+        }
+        test.equal(guards, 2);
+        test.equal(multiplies, 3);
+        ok(())
+    })
 }

@@ -23,11 +23,15 @@ fn run_board(a.Board board, text machine, text name, text code) -> result<bytes>
     // Clear any previous capture so a failed launch cannot pass.
     let stream = io.stage(path(capture))?;
     io.commit(stream)?;
-    let report = process.capture_command(path("timeout"), ["-k", "2", "2", "qemu-system-avr",
-        "-machine", machine, "-bios", file + ".bin", "-nographic", "-monitor", "none",
-        "-serial", "file:" + capture])?;
+    let job = process.start_program(path("timeout"), [path("-k"), path("2"), path("2"),
+        path("qemu-system-avr"), path("-machine"), path(machine), path("-bios"), path(file + ".bin"),
+        path("-nographic"), path("-monitor"), path("none"), path("-serial"), path("file:" + capture)])?;
+    let mut last = "";
+    while let some(line) = process.next_line(job)? { last = line; }
+    let status = process.finish(job)?;
+    if status != 124 { return err(f"{machine} exited early ({status}). {last}"); }
     let data = fs.read_regular_bounded(path(capture), 65536)?;
-    if data == b"" { return err(f"{machine} produced no data. {report.stderr}"); }
+    if data == b"" { return err(f"{machine} produced no data. {last}"); }
     ok(data)
 }
 
@@ -72,6 +76,16 @@ fn main() -> result<unit> {
         let actual = run_board(board, machine, machine, program)?;
         if encoding.bytes(expected) != actual { return err(f"{machine} arithmetic or UART mismatch"); }
         print(f"{machine} matched all 48 vectors");
+    }
+    for pair in [("divide", "/"), ("remainder", "%")] {
+        let (name, op) = pair;
+        let source = "host fn serial_begin(int baud); host fn serial_text(text value); " +
+            "fn setup() { serial_begin(9600); serial_text(\"ready\"); let zero = 0u16; " +
+            "let value = 65535u16 " + op + " zero; serial_text(\"continued\"); } " +
+            "fn cycle() { serial_text(\"unexpected\"); }";
+        let actual = run_board(a.Board::Uno, "uno", name, source)?;
+        if actual != b"ready" { return err(f"{name} by zero did not stop the board"); }
+        print(f"{name} by zero stopped the board");
     }
     let code = fs.read_text_bounded(path("examples/arduino/light_probe.rv"), 65536)?;
     let data = run_board(a.Board::Uno, "uno", "light-probe", code)?;

@@ -54,20 +54,26 @@ fn serial(Board target, int baud) -> result<Serial> {
     }
     let clock = profile(target).clock_hz;
     let mut best = Serial(0, false, 0);
-    let mut error = ~0;
+    // Compare the rate errors as fractions before rounding the display
+    // value. The largest period is 65536, so both cross products fit.
+    let mut error = clock;
+    let mut period = 1;
     for factor in [16, 8] {
         let n = clock / (baud * factor);
-        for divisor in [n, n + 1] {
+        let first = if n > 4096 { 4096 } else { n };
+        for divisor in [first, n + 1] {
             if divisor == 0 || divisor > 4096 { continue; }
-            let actual = (clock + factor * divisor / 2) / (factor * divisor);
-            let delta = if actual >= baud { actual - baud } else { baud - actual };
-            if delta < error {
+            let ticks = factor * divisor;
+            let wanted = ticks * baud;
+            let delta = if clock >= wanted { clock - wanted } else { wanted - clock };
+            if delta * period < error * ticks {
                 error = delta;
-                best = Serial(divisor - 1, factor == 8, actual);
+                period = ticks;
+                best = Serial(divisor - 1, factor == 8, (clock + ticks / 2) / ticks);
             }
         }
     }
-    if error == ~0 || error * 100 > baud * 3 {
+    if error * 100 > baud * period * 3 {
         return err("UART baud error exceeds three percent");
     }
     ok(best)
