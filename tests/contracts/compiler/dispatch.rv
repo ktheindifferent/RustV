@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_saved_receiver() -> result<unit> {
+    trials(|n| {
+        let call = MethodCall(n,2,3,4,5,[],0,0,false);
+        let some(checked) = check_method(call,0,false,true,true) else { return err("empty method"); };
+        let base = "get"+int_text(n)+"()";
+        // The saved receiver must be defined even if a later pass
+        // removes the last argument temporary from the setup string.
+        let actual = method_expression(checked,base,"read","","","",0);
+        let expected = "{ let __receiver = "+base+"; (__receiver).rv_read() }";
+        if actual != expected { return err("receiver emitted as "+actual); }
+        ok(())
+    })
+}
+
+fn test_compiler_method_inputs() -> result<unit> {
+    trials(|n| {
+        let arity = 2+n%13;
+        let last = arity-1;
+        let known = 1+draw(n,0)%100;
+        let params = [for i in 0..last { if i == 0 { 0 } else { known+i } }];
+        let ready = MethodCall(n,0,known,known+1,0,params,0,arity,false);
+        let pending = MethodCall(n,0,known,known+1,0,params,7,arity,false);
+        test.equal(method_receiver(ready),some((n,known+1,known)));
+        test.equal(method_receiver(pending),none());
+        for i in 0..arity {
+            let slot = if i == 0 || i == last { MethodInput::Opaque } else { MethodInput::Known(known+i) };
+            test.equal(method_input(ready,i),slot);
+            test.equal(method_input(pending,i),MethodInput::Project(7,i));
+        }
+        for extra in [arity,arity+1,MAX_INT] {
+            test.equal(method_input(ready,extra),MethodInput::Opaque);
+            test.equal(method_input(pending,extra),MethodInput::Opaque);
+        }
+        for bad in [0,last,arity+1,MAX_INT] {
+            test.expect(is_none(check_method(ready,bad,true,true,true)),"method arity");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_method_spelling() -> result<unit> {
+    trials(|n| {
+        let base = "M"+int_text(n);
+        let tag = "::<T"+int_text(draw(n,0))+">";
+        let name = "make"+int_text(draw(n,1));
+        for associated in [true,false] {
+            let call = MethodCall(1,0,2,3,4,[7],0,1,associated);
+            for mask in 0..8 {
+                let defaults = mask&1 != 0;
+                let setup = mask&2 != 0;
+                let sync = mask&4 != 0;
+                let some(plan) = check_method(call,1,defaults,setup,sync) else {
+                    return err("valid method plan");
+                };
+                test.equal(plan.snapshot,setup && !associated);
+                let owner = if associated { base+"::" } else if setup { "(__receiver)." }
+                            else { "("+base+")." };
+                let entry = if defaults { "__defaults_rv_" } else { "rv_" };
+                let args = if setup { "arg" } else { "init()" };
+                let prelude = if setup { "let arg = init(); " } else { "" };
+                let value = owner+entry+name+tag+"("+args+")";
+                let mut expected = if n == 0 { value }
+                    else { "rustv_std::trace::located(&__RUSTV_SITES["+int_text(n-1)+"], "+value+")" };
+                if !sync { expected = "Box::pin("+expected+").await"; }
+                if setup {
+                    let save = if associated { "" } else { "let __receiver = "+base+"; " };
+                    expected = "{ "+save+prelude+expected+" }";
+                }
+                test.equal(method_expression(plan,base,name,tag,args,prelude,n),expected);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_widening_calls() -> result<unit> {
+    trials(|n| {
+        let bits = [8,16,32,64][n%4];
+        let mut invalid = n;
+        if n == 8 || n == 16 || n == 32 || n == 64 { invalid += 1; }
+        let source = CallInteger::Unsigned(bits);
+        test.expect(call_width(bits),"known integer");
+        for width in [0,1,7,33,65,invalid,MAX_INT] {
+            test.expect(!call_width(width),"unsupported integer width");
+            for bad in [CallInteger::Signed(width),CallInteger::Unsigned(width)] {
+                test.expect(!fits_integer(source,bad) && !fits_integer(bad,source) &&
+                            !fits_integer(bad,bad),"unknown width used for widening");
+            }
+        }
+        for mask in 0..8 {
+            let scalar = mask&1 != 0;
+            let sync = mask&2 != 0;
+            let direct = mask&4 != 0;
+            let ordinary = if scalar { Invocation::Scalar } else if sync { Invocation::Plain }
+                           else if direct { Invocation::Direct } else { Invocation::Indirect };
+            for target in [CallInteger::Unknown,CallInteger::Unsigned(invalid),CallInteger::Signed(bits)] {
+                test.equal(plan_call(source,target,scalar,sync,direct),ordinary);
+            }
+            test.equal(plan_call(source,CallInteger::Unsigned(64),scalar,sync,direct),Invocation::Widen);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_target_columns() -> result<unit> {
+    trials(|n| {
+        let column = n%5;
+        let available = "FPSWB";
+        let host = "-----";
+        let graphics = n%2 == 1;
+        let lantern = (n>>1)%2 == 1;
+        let installed = (n>>2)%2 == 1;
+        for kind in ["lantern","graphics","package","http",""] {
+            let absent = if column >= 2 { "" }
+                else if kind == "lantern" && !lantern { "lantern" }
+                else if (kind == "graphics" || kind == "lantern") && !graphics { "graphics" }
+                else if (kind == "package" || kind == "http") && !installed { kind }
+                else { "" };
+            test.equal(target_access(available,column,kind,graphics,lantern,installed),absent);
+            for i in [0,1] {
+                test.equal(target_access(available,i,kind,false,false,false),kind);
+                test.equal(target_access(available,i,"lantern",false,true,false),"graphics");
+                test.equal(target_access(available,i,kind,true,true,true),"");
+            }
+            for i in [2,3,4] {
+                test.equal(target_access("FP---",i,kind,true,true,true),"portable");
+                test.equal(target_access("F----",i,kind,true,true,true),"full");
+                test.equal(target_access(host,i,kind,true,true,true),"host");
+            }
+        }
+        for modes in [available[..column],available+"B",""] {
+            test.equal(target_access(modes,column,"",true,true,true),"host");
+        }
+        for index in [5,6,MAX_INT] {
+            test.equal(target_access(available,index,"",true,true,true),"host");
+        }
+        for reserved in ["_","self","Self","async","await","dyn","gen","try","abstract"] {
+            test.expect(!runtime_component(reserved),"reserved host token");
+            test.expect(runtime_component(reserved+int_text(n)),"ordinary identifier");
+        }
+        for bad in ["",int_text(n),"é"+int_text(n),"rv-"+int_text(n),"rv::"+int_text(n)] {
+            test.expect(!runtime_component(bad),"invalid runtime path component");
+        }
+        ok(())
+    })
+}

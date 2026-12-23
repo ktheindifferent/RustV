@@ -425,6 +425,13 @@ token positions across shifted prefixes and truncated lists. In
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
 
+Run `python3 tools/contracts.py compiler.dispatch compiler.calls compiler.callbacks compiler.parameters compiler.types --seed 524122 --cases 1024`
+plus `python3 tests/method_checks.py`, `python3 tests/invocations.py` and
+`python3 tests/capabilities.py`. Match the saved receiver in
+`bootstrap/ir.rs` even if setup is empty. Keep `call_width` aligned with
+`Integer::named` and the five columns in `compiler/targets.rv` aligned
+with `TARGETS` in `bootstrap/capabilities.rs`.
+
 Run `python3 tools/contracts.py compiler.expressions compiler.operators compiler.syntax --seed 582010 --cases 1024`
 and `python3 tests/binary_expressions.py`. `binary_expression` returns
 empty text for invalid postorder plans. Reject forward references and

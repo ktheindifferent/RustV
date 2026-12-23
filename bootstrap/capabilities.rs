@@ -62,6 +62,9 @@ fn access(rule: Rule, target: Target, installed: bool) -> String {
 #[cfg(not(rv_scanner))]
 fn access(rule: Rule, target: Target, installed: bool) -> String {
     let modes = rule.modes.as_bytes();
+    if modes.len() != TARGETS.len() || target.column >= TARGETS.len() {
+        return "host".into();
+    }
     if modes[target.column] == b'-' {
         return (if modes[1] != b'-' {
             "portable"
