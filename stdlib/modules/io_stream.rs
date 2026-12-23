@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shared cursors for byte streams. All OS I/O and locks stay on workers.
 //! Stdin already has a process-wide buffer, so never wrap it in a second one.
-use super::handle::Handle;
+use super::{handle::Handle, read::rustv};
 use crate::error::Error;
 use rustv_std::{prelude::TaskFuture, worker};
 use std::fs::File;
@@ -56,55 +56,60 @@ pub fn rv_open_detailed(path: PathBuf) -> TaskFuture<Result<Reader, Error>> {
     }))
 }
 
+fn chunk(reader: &Reader, size: u64) -> Result<Arc<[u8]>, Error> {
+    let read = |input: &mut dyn BufRead| {
+        let mut buf = vec![0; size as usize];
+        let count = rustv::rv__retry(|| match input.read(&mut buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
+            Err(e) => Err(Error::native("read input", e)),
+            Ok(n) => Ok(Some(n as u64)),
+        })?;
+        Ok(Arc::from(&buf[..count as usize]))
+    };
+    if let Some(handle) = &reader.0 {
+        let closed = |message| Error::failure("read input", "closed", message);
+        let state = handle.state(CLOSED).map_err(closed)?;
+        let mut guard = state.lock().map_err(|e| closed(e.to_string()))?;
+        read(guard.as_mut().ok_or_else(|| closed(CLOSED.to_owned()))?)
+    } else {
+        read(&mut io::stdin().lock())
+    }
+}
+
 pub fn rv_read_chunk(reader: Reader, size: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
-    Box::pin(async move {
-        rv_read_chunk_detailed(reader, size)
-            .await
-            .map_err(Error::plain)
-    })
+    Box::pin(worker(move || {
+        rustv::rv_read_chunk(size, |n| chunk(&reader, n))
+    }))
 }
 
 pub fn rv_read_chunk_detailed(reader: Reader, size: u64) -> TaskFuture<Result<Arc<[u8]>, Error>> {
     Box::pin(worker(move || {
-        if !(1..=MAX_BYTES).contains(&size) {
-            return Err(Error::failure(
-                "read input",
-                "invalid_input",
-                "read size must be between 1 byte and 16 MiB",
-            ));
-        }
-        let read = |input: &mut dyn BufRead| {
-            let mut buf = vec![0; size as usize];
-            loop {
-                match input.read(&mut buf) {
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(Error::native("read input", e)),
-                    Ok(n) => return Ok(Arc::from(&buf[..n])),
-                }
-            }
-        };
-        if let Some(handle) = &reader.0 {
-            let closed = |message| Error::failure("read input", "closed", message);
-            let state = handle.state(CLOSED).map_err(closed)?;
-            let mut guard = state.lock().map_err(|e| closed(e.to_string()))?;
-            read(guard.as_mut().ok_or_else(|| closed(CLOSED.to_owned()))?)
-        } else {
-            read(&mut io::stdin().lock())
-        }
+        rustv::rv_read_chunk_detailed(size, |n| chunk(&reader, n))
     }))
 }
 
-/// Unlike read_chunk, keep reading after a short read until EOF or size.
+fn block(reader: &Reader, size: u64, exact: bool) -> Result<Arc<[u8]>, String> {
+    reader.with_reader(|input| {
+        let mut data = Vec::new();
+        if exact {
+            data.resize(size as usize, 0);
+            input.read_exact(&mut data)?;
+        } else {
+            input.take(size).read_to_end(&mut data)?;
+        }
+        Ok(data.into())
+    })
+}
+
 pub fn rv_read_up_to(reader: Reader, size: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
-        if size > MAX_BYTES {
-            return Err("read size exceeds 16 MiB".into());
-        }
-        reader.with_reader(|input| {
-            let mut bytes = Vec::new();
-            input.take(size).read_to_end(&mut bytes)?;
-            Ok(Arc::from(bytes))
-        })
+        rustv::rv_read_up_to(size, |n, exact| block(&reader, n, exact))
+    }))
+}
+
+pub fn rv_read_exact(reader: Reader, size: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_read_exact(size, |n, exact| block(&reader, n, exact))
     }))
 }
 
@@ -117,44 +122,47 @@ pub fn rv_seek(reader: Reader, offset: u64) -> TaskFuture<Result<u64, String>> {
 }
 
 pub fn rv_seek_tail(reader: Reader, length: u64) -> TaskFuture<Result<u64, String>> {
-    match i64::try_from(length) {
-        Ok(n) => position(reader, SeekFrom::End(-n)),
-        Err(_) => Box::pin(async { Err("tail length exceeds the signed seek range".into()) }),
-    }
+    Box::pin(worker(move || {
+        rustv::rv_seek_tail(length, |offset| {
+            reader.with_file(|cursor| cursor.seek(SeekFrom::End(offset)))
+        })
+    }))
 }
 
-/// Return the distance traversed. A pipe may reach EOF early. A seekable
-/// file can seek past EOF. Do not bypass bytes already in the read buffer.
 pub fn rv_skip(reader: Reader, length: u64) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
-        fn consume(input: &mut dyn BufRead, length: u64) -> io::Result<u64> {
-            io::copy(&mut input.take(length), &mut io::sink())
-        }
-        if reader.0.is_none() {
-            return consume(&mut io::stdin().lock(), length).map_err(|e| e.to_string());
-        }
-        let distance = i64::try_from(length).map_err(|_| "skip exceeds the signed seek range")?;
-        reader.with_file(|cursor| match cursor.seek(SeekFrom::Current(distance)) {
-            Ok(_) => Ok(length),
-            Err(e) if e.kind() == io::ErrorKind::NotSeekable => consume(cursor, length),
-            Err(e) => Err(e),
+        let distance = rustv::rv__distance(reader.0.is_none(), length)?;
+        let consume = |input: &mut dyn BufRead, count: u64| {
+            io::copy(&mut input.take(count), &mut io::sink())
+                .map(Some)
+                .map_err(|e| e.to_string())
+        };
+        let Some(handle) = &reader.0 else {
+            return rustv::rv_skip(distance, length, |_, n| consume(&mut io::stdin().lock(), n));
+        };
+        let state = handle.state(CLOSED)?;
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let file = guard.as_mut().ok_or(CLOSED)?;
+        rustv::rv_skip(distance, length, |offset, count| {
+            let Some(offset) = offset else {
+                return consume(file, count);
+            };
+            match file.seek(SeekFrom::Current(offset)) {
+                Ok(_) => Ok(Some(count)),
+                Err(e) if e.kind() == io::ErrorKind::NotSeekable => Ok(None),
+                Err(e) => Err(e.to_string()),
+            }
         })
     }))
 }
 
 pub fn rv_read_all(reader: Reader, limit: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
-        let bytes = reader.with_reader(|input| {
-            let mut bytes = Vec::new();
-            input
-                .take(limit.saturating_add(1))
-                .read_to_end(&mut bytes)?;
-            Ok(bytes)
+        let mut bytes = Vec::new();
+        rustv::rv_read_all(limit, |budget| {
+            reader.with_reader(|input| input.take(budget).read_to_end(&mut bytes).map(|n| n as u64))
         })?;
-        if bytes.len() as u64 > limit {
-            return Err(format!("input exceeds {limit} bytes"));
-        }
-        Ok(Arc::from(bytes))
+        Ok(bytes.into())
     }))
 }
 
@@ -217,19 +225,6 @@ pub async fn rv_with_reader<T>(
 pub fn rv_tell(reader: Reader) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
         reader.with_file(|input| input.stream_position())
-    }))
-}
-
-pub fn rv_read_exact(reader: Reader, size: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
-    Box::pin(worker(move || {
-        if size > MAX_BYTES {
-            return Err("read size exceeds 16 MiB".into());
-        }
-        reader.with_reader(|input| {
-            let mut data = vec![0; size as usize];
-            input.read_exact(&mut data)?;
-            Ok(Arc::from(data))
-        })
     }))
 }
 

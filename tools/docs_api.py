@@ -124,6 +124,8 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "io.read_chunk", "io.read_chunk_detailed", "io.read_up_to", "io.read_exact",
+    "io.read_all", "io.seek_tail", "io.skip",
     "glob.open", "glob.next",
     "fs.application_dir", "fs.checked_join", "fs.child_directories", "fs.directory", "fs.link_kind",
     "fs.permissions", "fs.sibling",
@@ -158,6 +160,7 @@ def rustv_sources():
     yield "fs", ROOT / "core/fs_paths.rv"
     yield "fs", ROOT / "core/fs_read.rv"
     yield "fs", ROOT / "core/fs_write.rv"
+    yield "io", ROOT / "core/io_read.rv"
     yield "glob", ROOT / "core/glob_cursor.rv"
     yield "raster", ROOT / "core/raster_resize.rv"
     yield "raster", ROOT / "core/raster_format.rv"

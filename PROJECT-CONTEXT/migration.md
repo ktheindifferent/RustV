@@ -171,6 +171,15 @@ the 32-bit subscript limit in the playground. Run
 `python3 tests/gitbox_mcp_registration.py PATH_TO_GITBOX` for rollback
 after concurrent configuration changes.
 
+### Buffered readers
+
+`core/io_read.rv` checks read sizes and seek distances, retries interrupted
+chunks, and chooses when to consume a non-seekable stream. A file may seek
+past EOF. Standard input can consume a full unsigned length. The adapter
+in `stdlib/modules/io_stream.rs` holds the cursor lock across retries and
+seek fallback and keeps native errors intact. Run
+`python3 tools/contracts.py stdlib.io` and `python3 tests/streams.py`.
+
 ### Terminal
 
 `core/terminal.rv` formats ANSI foreground escapes. Keep unpadded channels

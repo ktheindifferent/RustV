@@ -117,7 +117,7 @@ Read the next UTF-8 line from a reader, stripping an LF or CRLF ending. EOF retu
 
 ### `io.read_all`
 
-Read the remaining bytes and fail if they exceed `limit`. Detecting overflow can consume one additional byte.
+Read the remaining bytes and fail if they exceed `limit`. Detecting overflow consumes one additional byte. A subsequent read on the same handle starts after that byte. The maximum `int` limit reads through EOF.
 
 ### `io.write_bytes`
 

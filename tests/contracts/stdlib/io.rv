@@ -125,3 +125,38 @@ fn test_io_generated_lines() -> result<unit> {
         ok(())
     })
 }
+
+fn test_io_block_positions() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"blocks");
+    trials(|n| {
+        let size = 2 + n % 97;
+        let data = sample_bytes(n,size);
+        io.with_writer(file, |out| io.write(out,data))?;
+        let input = io.open(file)?;
+        let offset = draw(n,4) % size;
+        test.equal(io.read_exact(input,0)?,data[..0]);
+        test.equal(io.skip(input,offset)?,offset);
+        test.equal(io.read_up_to(input,size + 1)?,data[offset..]);
+        test.equal(io.seek_tail(input,size)?,0);
+        test.equal(io.read_exact(input,offset)?,data[..offset]);
+        test.expect(is_err(io.read_exact(input,size + 1)),"a short read cannot satisfy read_exact");
+        test.equal(io.tell(input)?,size);
+        test.equal(io.seek_tail(input,MAX_INT),err("tail length exceeds the signed seek range"));
+        test.equal(io.skip(input,MAX_INT),err("skip exceeds the signed seek range"));
+        io.seek(input,0)?;
+        test.equal(io.read_all(input,offset),err(f"input exceeds {offset} bytes"));
+        test.equal(io.tell(input)?,offset + 1);
+        test.equal(io.read_all(input,MAX_INT)?,data[offset+1..]);
+        io.seek(input,0)?;
+        test.equal(io.read_chunk(input,0),err("read size must be between 1 byte and 16 MiB"));
+        test.expect(is_err(io.read_chunk_detailed(input,16777217)),"very large chunk");
+        test.equal(io.read_up_to(input,16777217),err("read size exceeds 16 MiB"));
+        test.equal(io.read_exact(input,MAX_INT),err("read size exceeds 16 MiB"));
+        test.equal(io.read_chunk(input,1)?,data[..1]);
+        test.expect(is_ok(io.read_chunk_detailed(input,1)),"valid detailed chunk");
+        io.close(input)?;
+        test.equal(io.read_exact(input,0),err("input already closed"));
+        ok(())
+    })
+}

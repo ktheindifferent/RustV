@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run synchronously on the worker. The callbacks own the OS buffers and
+// keep the reader locked across short reads and interrupted system calls.
+use std error;
+
+host fn invalid_size(text message) -> error.Error;
+host fn plain(error.Error issue) -> text;
+
+const MAX_BYTES = 16777216;
+
+fn _positive(int size) -> bool {
+    size > 0 && size <= MAX_BYTES
+}
+
+fn _retry(mut fn() -> result<option<int>,error.Error> attempt) -> result<int,error.Error> {
+    loop {
+        if let some(count) = attempt()? { return ok(count); }
+    }
+}
+
+fn read_chunk_detailed(int size, mut fn(int) -> result<bytes,error.Error> read)
+    -> result<bytes,error.Error> {
+    if !_positive(size) {
+        return err(invalid_size("read size must be between 1 byte and 16 MiB"));
+    }
+    read(size)
+}
+
+fn read_chunk(int size, mut fn(int) -> result<bytes,error.Error> read) -> result<bytes> {
+    match read_chunk_detailed(size,read) {
+        ok(value) { ok(value) }
+        err(issue) { err(plain(issue)) }
+    }
+}
+
+// Zero-length requests still visit the handle to check its lifetime.
+fn _block(int size, bool exact, mut fn(int,bool) -> result<bytes> receive) -> result<bytes> {
+    if size > MAX_BYTES { return err("read size exceeds 16 MiB"); }
+    receive(size,exact)
+}
+
+fn read_up_to(int size, mut fn(int,bool) -> result<bytes> receive) -> result<bytes> {
+    _block(size,false,receive)
+}
+
+fn read_exact(int size, mut fn(int,bool) -> result<bytes> receive) -> result<bytes> {
+    _block(size,true,receive)
+}
+
+fn read_all(int limit, mut fn(int) -> result<int> receive) -> result<unit> {
+    let budget = if limit == 0xffffffffffffffff { limit } else { limit + 1 };
+    if receive(budget)? > limit { return err(f"input exceeds {limit} bytes"); }
+    ok(())
+}
+
+fn seek_tail(int length, mut fn(i64) -> result<int> seek) -> result<int> {
+    let some(distance) = to_i64(length) else {
+        return err("tail length exceeds the signed seek range");
+    };
+    seek(-distance)
+}
+
+// A file position may move past EOF. A pipe instead reports the number
+// of bytes actually consumed. Only a non-seekable file triggers fallback.
+fn _distance(bool standard, int length) -> result<option<i64>> {
+    if standard { return ok(none()); }
+    let some(distance) = to_i64(length) else {
+        return err("skip exceeds the signed seek range");
+    };
+    ok(some(distance))
+}
+
+fn skip(option<i64> distance, int length,
+        mut fn(option<i64>,int) -> result<option<int>> advance) -> result<int> {
+    if is_some(distance) {
+        if let some(count) = advance(distance,length)? { return ok(count); }
+    }
+    let some(count) = advance(none(),length)? else {
+        return err("stream did not report the number of bytes consumed");
+    };
+    ok(count)
+}

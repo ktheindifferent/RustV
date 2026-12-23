@@ -4,6 +4,8 @@ use std::io::{self, BufRead, Read, Write};
 
 #[path = "io_handle.rs"]
 mod handle;
+#[path = "io_read.rs"]
+mod read;
 #[path = "io_stream.rs"]
 mod stream;
 pub use stream::*;
