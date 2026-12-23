@@ -13,6 +13,11 @@ mod host {
     use super::transforms::native::{Buffer, View};
     use super::{size, Image};
 
+    pub(super) fn rv_scratch(count: u64, apply: impl Fn(super::transforms::native::F32Buffer)) {
+        let mut temp = vec![0.0; count as usize];
+        apply(super::transforms::native::F32Buffer::new(&mut temp));
+    }
+
     pub(super) fn rv_dimensions(width: u64, height: u64) -> Result<(), String> {
         size(width, height).map(|_| ())
     }
@@ -101,4 +106,17 @@ pub fn rv_rotate(source: Image, degrees: u64) -> TaskFuture<Result<Image, String
 
 pub fn rv_flip(source: Image, horizontal: bool) -> TaskFuture<Result<Image, String>> {
     Box::pin(worker(move || transforms::rv_flip(source, horizontal)))
+}
+
+pub fn rv_resize(
+    source: Image,
+    width: u64,
+    height: u64,
+    filter: String,
+) -> TaskFuture<Result<Image, String>> {
+    Box::pin(worker(move || transforms::rv_resize(source, width, height, filter)))
+}
+
+pub fn rv_thumbnail(source: Image, width: u64, height: u64) -> TaskFuture<Result<Image, String>> {
+    Box::pin(worker(move || transforms::rv_thumbnail(source, width, height)))
 }

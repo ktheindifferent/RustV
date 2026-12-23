@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Still-image codecs and transforms shared by CLI tools and Lantern sprites.
-use image::{imageops, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 #[cfg(not(target_family = "wasm"))]
 use resvg::{tiny_skia, usvg};
 use rustv_std::{prelude::TaskFuture, worker, Image};
@@ -146,41 +146,6 @@ pub fn rv_encode(source: Image, format: String) -> TaskFuture<Result<Arc<[u8]>, 
             .write_to(&mut output, codec)
             .map_err(|e| e.to_string())?;
         Ok(Arc::from(output.into_inner()))
-    }))
-}
-
-pub fn rv_resize(
-    source: Image,
-    width: u64,
-    height: u64,
-    filter: String,
-) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        let (w, h) = size(width, height)?;
-        let sample = match filter.as_str() {
-            "nearest" => imageops::Nearest,
-            "triangle" => imageops::Triangle,
-            "catmull-rom" => imageops::CatmullRom,
-            "gaussian" => imageops::Gaussian,
-            "lanczos3" => imageops::Lanczos3,
-            _ => return Err(format!("unknown resize filter '{filter}'")),
-        };
-        let input = pixels(source)?;
-        // The vertical pass uses a temporary image with the original width.
-        size(input.width().into(), height)?;
-        texture(imageops::resize(&input, w, h, sample))
-    }))
-}
-
-pub fn rv_thumbnail(source: Image, width: u64, height: u64) -> TaskFuture<Result<Image, String>> {
-    Box::pin(worker(move || {
-        let (w, h) = size(width, height)?;
-        let image = DynamicImage::ImageRgba8(pixels(source)?);
-        texture(
-            image
-                .thumbnail(w.min(image.width()), h.min(image.height()))
-                .into_rgba8(),
-        )
     }))
 }
 

@@ -78,3 +78,28 @@ fn test_raster_coordinates() -> result<unit> {
         ok(())
     })
 }
+
+fn test_raster_resampling() -> result<unit> {
+    let source = image_from_pixels(2,1,[0xff000000,0x0000ffff])?;
+    test.equal(image_bytes(raster.thumbnail(source,1,1)?),hex"80008080");
+    test.equal(image_bytes(raster.resize(source,1,1,"nearest")?),hex"0000ffff");
+    test.expect(is_err(raster.resize(source,1,1,"other")), "filter");
+    test.expect(is_err(raster.resize(source,0,1,"nearest")), "size");
+    test.expect(is_err(raster.thumbnail(source,MAX_INT,1)), "thumbnail size");
+    trials(|n| {
+        let w = 1 + n % 11;
+        let h = 1 + draw(n,1) % 9;
+        let tw = 1 + draw(n,2) % 12;
+        let th = 1 + draw(n,3) % 13;
+        let color = draw(n,4) & 0xffffffff;
+        let original = image_from_pixels(w,h,[color;w*h])?;
+        let filters = ["nearest","triangle","catmull-rom","gaussian","lanczos3"];
+        let scaled = raster.resize(original,tw,th,filters[n%5])?;
+        test.equal(image_bytes(scaled),image_bytes(image_from_pixels(tw,th,[color;tw*th])?));
+        let small = raster.thumbnail(original,tw,th)?;
+        test.expect(image_width(small) <= tw && image_width(small) <= w, "thumbnail width");
+        test.expect(image_height(small) <= th && image_height(small) <= h, "thumbnail height");
+        test.equal(image_pixel(small,0,0),color);
+        ok(())
+    })
+}

@@ -154,7 +154,7 @@
 
 - The [ZIP writer](docs/api/zip_writer.md) validates file names, compresses data and writes ZIP and ZIP64 records in RustV. Applications and the SDK share the record layout. Packages still expose the precompiled Rust `zip` library to host programs. ZIP bytes can change across SDKs. Compare member names and contents when checking older archives.
 
-- Native programs, compiled WebAssembly and the playground use the same RustV [image filters](docs/api/raster.md#rastergrayscale) for grayscale, threshold, tint, invert, clipped overlays, blur, pixelation, crops, flips and right-angle rotations. Identity blurs and single-pixel blocks share the original image.
+- Native programs, compiled WebAssembly and the playground use the same RustV [image filters](docs/api/raster.md#rastergrayscale) for grayscale, threshold, tint, invert, clipped overlays, blur, pixelation, crops, flips and right-angle rotations. Identity blurs and single-pixel blocks share the original image. RustV resizing uses one floating-point row and filter weights in place of a full intermediate image. Thumbnail averages use 64-bit sums.
 
 - The [gzip package](docs/api/gzip.md) uses RustV for compression, decompression and checksums. The byte limit covers all concatenated members. [SVGZ images](docs/api/raster.md#rasterdecode_svg) use the same reader for the first member with an 8 MiB limit. Compressed bytes can differ from earlier SDKs. Compare decompressed content when checking archives across SDK versions.
 

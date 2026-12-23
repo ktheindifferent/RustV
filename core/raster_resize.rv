@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Resize straight RGBA samples. The full-precision intermediate only
+// needs one input-width row, plus weights shared across adjacent rows.
+use native;
+use std math;
+
+host fn scratch(int count, fn(native.F32Buffer) -> unit apply);
+
+copy struct _Window(int start, int count, int at);
+
+fn _sinc(f32 x) -> f32 {
+    if x == 0.0 { return 1.0; }
+    let angle = 3.141592653589793 * x;
+    math.sin(angle) / angle
+}
+
+fn _kernel(int method, f32 distance) -> f32 {
+    let a = math.abs(distance);
+    if method == 1 { return math.max(0.0, 1.0 - a); }
+    if method == 2 {
+        let square = a * a;
+        let cube = square * a;
+        if a < 1.0 { return (9.0 * cube - 15.0 * square + 6.0) / 6.0; }
+        if a < 2.0 { return (15.0 * square - 3.0 * cube - 24.0 * a + 12.0) / 6.0; }
+        return 0.0;
+    }
+    if method == 3 {
+        // Normal density with sigma 0.5.
+        return 0.7978845608028654 * math.exp(0.0 - 2.0 * (a * a));
+    }
+    if a >= 3.0 { return 0.0; }
+    _sinc(a) * _sinc(a / 3.0)
+}
+
+fn _weights(native.F32Buffer temp, int at, int method, int pixel, int size, int output) -> _Window {
+    let step = math.from_int(size) / math.from_int(output);
+    let scale = math.max(1.0, step);
+    let center = (math.from_int(pixel) + 0.5) * step;
+    let support = math.from_int(_min(method, 3)) * scale;
+    let start = _min(math.saturating_int(center - support), size - 1);
+    let end = _max(start + 1, _min(size, math.saturating_int(math.ceil(center + support))));
+    let mut total = 0.0;
+    for p in start..end {
+        let weight = _kernel(method, (math.from_int(p) - (center - 0.5)) / scale);
+        native.f32_set(temp, at + p - start, weight);
+        total = total + weight;
+    }
+    let weights = native.f32_view(temp);
+    for i in at..(at + end - start) {
+        native.f32_set(temp, i, native.f32_get(weights, i) / total);
+    }
+    _Window(start, end - start, at)
+}
+
+fn _color_byte(f32 value) -> int {
+    _min(255, math.saturating_int(math.round(value)))
+}
+
+fn _row(native.View data, int w, _Window vertical, native.F32Buffer temp) {
+    let weights = native.f32_view(temp);
+    for x in 0..w {
+        let mut r = 0.0;
+        let mut g = 0.0;
+        let mut b = 0.0;
+        let mut a = 0.0;
+        for i in 0..vertical.count {
+            let p = _word(native.u32(data, ((vertical.start + i) * w + x) * 4));
+            let weight = native.f32_get(weights, vertical.at + i);
+            r = r + math.from_int(p >> 24) * weight;
+            g = g + math.from_int((p >> 16) & 255) * weight;
+            b = b + math.from_int((p >> 8) & 255) * weight;
+            a = a + math.from_int(p & 255) * weight;
+        }
+        native.f32_set(temp, x * 4, r);
+        native.f32_set(temp, x * 4 + 1, g);
+        native.f32_set(temp, x * 4 + 2, b);
+        native.f32_set(temp, x * 4 + 3, a);
+    }
+}
+
+fn _resample(native.F32View row, _Window horizontal) -> int {
+    let mut r = 0.0;
+    let mut g = 0.0;
+    let mut b = 0.0;
+    let mut a = 0.0;
+    for i in 0..horizontal.count {
+        let offset = (horizontal.start + i) * 4;
+        let weight = native.f32_get(row, horizontal.at + i);
+        r = r + native.f32_get(row, offset) * weight;
+        g = g + native.f32_get(row, offset + 1) * weight;
+        b = b + native.f32_get(row, offset + 2) * weight;
+        a = a + native.f32_get(row, offset + 3) * weight;
+    }
+    _word((_color_byte(r) << 24) | (_color_byte(g) << 16) | (_color_byte(b) << 8) | _color_byte(a))
+}
+
+fn _nearest(native.View data, native.Buffer out, int w, int h, int width, int height) {
+    let dx = math.from_int(w) / math.from_int(width);
+    let dy = math.from_int(h) / math.from_int(height);
+    for y in 0..height {
+        let sy = _min(h - 1, math.saturating_int((math.from_int(y) + 0.5) * dy));
+        for x in 0..width {
+            let sx = _min(w - 1, math.saturating_int((math.from_int(x) + 0.5) * dx));
+            native.put_u32(out, (y * width + x) * 4, native.u32(data, (sy * w + sx) * 4));
+        }
+    }
+}
+
+fn resize(image source, int width, int height, text filter) -> result<image> {
+    dimensions(width, height)?;
+    let method = match filter {
+        "nearest" { 0 }
+        "triangle" { 1 }
+        "catmull-rom" { 2 }
+        "gaussian" { 3 }
+        "lanczos3" { 4 }
+        _ { return err("unknown resize filter '" + filter + "'"); }
+    };
+    let (old_width, old_height) = shape(source)?;
+    // Retain the previous intermediate-size guard on cross-axis scaling.
+    dimensions(old_width, height)?;
+    if width == old_width && height == old_height { return ok(source); }
+    rebuild(source, width, height, |data, out, w, h| {
+        if method == 0 {
+            _nearest(data, out, w, h, width, height);
+        } else {
+            // A kernel covers at most six scale factors plus two boundary
+            // samples. Reserve one vertical window and all horizontal ones.
+            scratch(w * 4 + h + 8 * _max(width, w), |temp| {
+                let mut columns = list<_Window>();
+                let mut at = w * 4 + h;
+                for x in 0..width {
+                    let span = _weights(temp, at, method, x, w, width);
+                    at = at + span.count;
+                    push(columns, span);
+                }
+                let row = native.f32_view(temp);
+                for y in 0..height {
+                    let vertical = _weights(temp, w * 4, method, y, h, height);
+                    _row(data, w, vertical, temp);
+                    for x in 0..width {
+                        native.put_u32(out, (y * width + x) * 4, _resample(row, columns[x]));
+                    }
+                }
+            });
+        }
+    })
+}
+
+fn _interval(int index, f32 step, int size) -> (int, int) {
+    let point = math.from_int(index) * step;
+    let start = _min(size - 1, math.saturating_int(math.ceil(point)));
+    let end = _min(size, math.saturating_int(math.ceil(point + step)));
+    (start, _max(start + 1, end))
+}
+
+// Thumbnail channels are independent, including the colors of fully
+// transparent pixels. The output never enlarges either dimension.
+fn thumbnail(image source, int width, int height) -> result<image> {
+    dimensions(width, height)?;
+    let (sw, sh) = shape(source)?;
+    let scale = math.min64(math.real(_min(sw, width)) / math.real(sw),
+                           math.real(_min(sh, height)) / math.real(sh));
+    let tw = _max(1, math.saturating_int64(math.round64(math.real(sw) * scale)));
+    let th = _max(1, math.saturating_int64(math.round64(math.real(sh) * scale)));
+    if tw == sw && th == sh { return ok(source); }
+    rebuild(source, tw, th, |data, out, w, h| {
+        let dx = math.from_int(w) / math.from_int(tw);
+        let dy = math.from_int(h) / math.from_int(th);
+        for y in 0..th {
+            let (top, bottom) = _interval(y, dy, h);
+            for x in 0..tw {
+                let (left, right) = _interval(x, dx, w);
+                let count = (right - left) * (bottom - top);
+                let mut r = count / 2;
+                let mut g = count / 2;
+                let mut b = count / 2;
+                let mut a = count / 2;
+                for sy in top..bottom {
+                    for sx in left..right {
+                        let p = _word(native.u32(data, (sy * w + sx) * 4));
+                        r = r + (p >> 24);
+                        g = g + ((p >> 16) & 255);
+                        b = b + ((p >> 8) & 255);
+                        a = a + (p & 255);
+                    }
+                }
+                let color = ((r / count) << 24) | ((g / count) << 16) | ((b / count) << 8) | (a / count);
+                native.put_u32(out, (y * tw + x) * 4, _word(color));
+            }
+        }
+    })
+}

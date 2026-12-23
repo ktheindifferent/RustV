@@ -66,7 +66,7 @@ Copy a rectangle starting at the zero-based upper-left pixel `x`, `y`. Width and
 
 ### `raster.resize`
 
-Produce exact dimensions using `nearest`, `triangle`, `catmull-rom`, `gaussian` or `lanczos3` filtering. An unsupported filter or invalid target size returns an error.
+Produce exact dimensions using `nearest`, `triangle`, `catmull-rom`, `gaussian` or `lanczos3` filtering. Filtering treats all four channels independently, including RGB values in transparent pixels. An unsupported filter or invalid target size returns an error.
 
 ### `raster.thumbnail`
 

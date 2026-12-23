@@ -133,7 +133,8 @@ def main():
     assert not any(item["name"] == "qr.Code" for item in api)
     assert {"raster.grayscale", "raster.threshold", "raster.invert", "raster.tint",
             "raster.overlay", "raster.blur", "raster.pixelate",
-            "raster.crop", "raster.flip", "raster.rotate"} <= set(functions["raster"]["rustv"])
+            "raster.crop", "raster.flip", "raster.rotate", "raster.resize",
+            "raster.thumbnail"} <= set(functions["raster"]["rustv"])
     assert len(functions["cli"]["rustv"]) == 57 and not functions["cli"]["other"]
     assert {"cli.parse", "cli.parse_args", "cli.report"} <= set(functions["cli"]["rustv"])
     assert {"cli.command", "cli.subcommand", "cli.flag", "cli.visible_alias", "cli.manpage", "cli.completion"} <= set(functions["cli"]["rustv"])
