@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Raw Snappy blocks used by Parquet. There is no stream identifier,
+// checksum or chunk envelope. The first integer is the output byte count.
+use native;
+
+copy struct SnappySize(bool valid, int size, int prefix);
+
+export fn snappy_size(native.View data) -> SnappySize {
+    let mut size = 0;
+    for i in 0..5 {
+        if i >= native.length(data) { break; }
+        let byte = native.u8(data, i);
+        if i == 4 && byte > 15 { break; }
+        size = size | ((byte & 127) << (7 * i));
+        if byte < 128 { return SnappySize(true, size, i + 1); }
+    }
+    SnappySize(false, 0, 0)
+}
+
+fn _word(native.View data, int at, int count) -> int {
+    let mut value = 0;
+    for i in 0..count {
+        value = value | (native.u8(data, at + i) << (8 * i));
+    }
+    value
+}
+
+fn _repeat(native.Buffer output, int at, int distance, int length) {
+    let source = at - distance;
+    if distance == 1 {
+        native.fill_u8(output, at, length, native.u8(native.view(output), source));
+        return;
+    }
+    let mut copied = 0;
+    while copied < length {
+        let available = distance + copied;
+        let n = if available < length - copied { available } else { length - copied };
+        native.copy(output, at + copied, native.view(output), source, n);
+        copied += n;
+    }
+}
+
+// Reserve zero for malformed input, including a zero offset, truncated
+// copy, incorrect decoded length or unused data after the declared end.
+export fn snappy_unpack(native.View data, native.Buffer output) -> int {
+    let header = snappy_size(data);
+    if !header.valid || header.size > native.capacity(output) { return 0; }
+    let end = native.length(data);
+    let mut pos = header.prefix;
+    let mut written = 0;
+    while pos < end {
+        let tag = native.u8(data, pos);
+        let kind = tag & 3;
+        pos += 1;
+        let mut length = (tag >> 2) + 1;
+        if kind == 0 {
+            if length > 60 {
+                let width = length - 60;
+                if width > end - pos { return 0; }
+                length = _word(data, pos, width) + 1;
+                pos += width;
+            }
+            if length > end - pos || length > header.size - written { return 0; }
+            native.copy(output, written, data, pos, length);
+            pos += length;
+        } else {
+            let width = if kind == 3 { 4 } else { kind };
+            if width > end - pos { return 0; }
+            let mut distance = _word(data, pos, width);
+            pos += width;
+            if kind == 1 {
+                distance += (tag >> 5) << 8;
+                length = 4 + ((tag >> 2) & 7);
+            }
+            if distance == 0 || distance > written || length > header.size - written {
+                return 0;
+            }
+            _repeat(output, written, distance, length);
+        }
+        written += length;
+    }
+    if written != header.size { return 0; }
+    written + 1
+}
+
+// The encoder can always fall back to one long literal. A 32-bit length
+// prefix and a literal tag with four length bytes cost at most ten bytes.
+export fn snappy_bound(int size) -> int {
+    if size > 0xffffffff { 0 } else { size + 10 }
+}
+
+export fn snappy_space() -> int { 16384 * 4 }
+
+fn _header(native.Buffer output, mut int size) -> int {
+    let mut pos = 0;
+    while size >= 128 {
+        native.put_u8(output, pos, (size & 127) | 128);
+        size = size >> 7;
+        pos += 1;
+    }
+    native.put_u8(output, pos, size);
+    pos + 1
+}
+
+fn _literal(native.Buffer output, mut int at, native.View data, int start, int length) -> int {
+    if length == 0 { return at; }
+    let last = length - 1;
+    if length <= 60 {
+        native.put_u8(output, at, last << 2);
+        at += 1;
+    } else {
+        let width = if last <= 255 { 1 } else if last <= 65535 { 2 }
+                    else if last <= 16777215 { 3 } else { 4 };
+        native.put_u8(output, at, (59 + width) << 2);
+        for i in 0..width { native.put_u8(output, at + 1 + i, last >> (8 * i)); }
+        at += width + 1;
+    }
+    native.copy(output, at, data, start, length);
+    at + length
+}
+
+fn _copy(native.Buffer output, mut int at, int distance, mut int length) -> int {
+    while length > 0 {
+        let n = if length > 64 { 64 } else { length };
+        if distance < 2048 && n >= 4 && n <= 11 {
+            native.put_u8(output, at, 1 | ((n - 4) << 2) | ((distance >> 8) << 5));
+            native.put_u8(output, at + 1, distance);
+            at += 2;
+        } else {
+            native.put_u8(output, at, 2 | ((n - 1) << 2));
+            native.put_u8(output, at + 1, distance);
+            native.put_u8(output, at + 2, distance >> 8);
+            at += 3;
+        }
+        length -= n;
+    }
+    at
+}
+
+export fn snappy_pack(native.View data, native.Buffer output, native.Buffer work) -> int {
+    let size = native.length(data);
+    let bound = snappy_bound(size);
+    if bound == 0 || native.capacity(output) < bound ||
+       native.capacity(work) < snappy_space() { return 0; }
+    let prefix = _header(output, size);
+    if size < 5 { return _literal(output, prefix, data, 0, size); }
+    native.fill_u8(work, 0, snappy_space(), 0);
+    let mut pos = 0;
+    let mut at = prefix;
+    let mut start = 0;
+    while pos + 4 <= size && at < bound {
+        let word = _word(data, pos, 4);
+        let slot = 4 * (((word * 2654435761) >> 18) & 16383);
+        let previous = native.u32(native.view(work), slot);
+        native.put_u32(work, slot, pos + 1);
+        if previous == 0 || pos + 1 - previous > 65535 ||
+           _word(data, previous - 1, 4) != word {
+            pos += 1;
+            continue;
+        }
+        let distance = pos + 1 - previous;
+        let mut end = pos + 4;
+        while end + 8 <= size && native.u64(data, end) == native.u64(data, end - distance) {
+            end += 8;
+        }
+        while end < size && native.u8(data, end) == native.u8(data, end - distance) {
+            end += 1;
+        }
+        at = _literal(output, at, data, start, pos - start);
+        at = _copy(output, at, distance, end - pos);
+        start = end;
+        pos = end;
+    }
+    at = _literal(output, at, data, start, size - start);
+    if at > size + prefix { return _literal(output, prefix, data, 0, size); }
+    at
+}

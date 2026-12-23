@@ -295,6 +295,9 @@ ZSTD_SOURCES := core/zstd_tables.rv core/zstd_write.rv core/zstd_bits.rv core/zs
 build/zstandard.rs: $(ZSTD_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $(ZSTD_SOURCES))
 
+build/snappy.rs: core/snappy.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --slices $<)
+
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
@@ -396,7 +399,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
-SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/zstandard.rs build/digests.rs build/native_core.rs
+SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
@@ -879,6 +882,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/rustv2 emit-sync --slices $(ZSTD_SOURCES) -o build/zstandard-stage2.rs
 	cmp build/zstandard.rs build/zstandard-stage2.rs
 	python3 tests/zstandard.py
+	build/rustv2 emit-sync --slices core/snappy.rv -o build/snappy-stage2.rs
+	cmp build/snappy.rs build/snappy-stage2.rs
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O -C overflow-checks=yes --test tests/snappy.rs -o build/test-snappy
+	build/test-snappy
 	build/rustv2 emit-sync $(ZIP_SOURCES) -o build/zip_writer-stage2.rs
 	cmp build/zip_writer.rs build/zip_writer-stage2.rs
 	build/rustv2 emit-sync $(DIGEST_SOURCES) -o build/digests-stage2.rs

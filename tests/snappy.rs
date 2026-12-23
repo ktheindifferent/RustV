@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![forbid(unsafe_code)]
+
+#[path = "../stdlib/snap/lib.rs"]
+mod snappy;
+use snappy::raw::{decompress_len, max_compress_len, Decoder, Encoder};
+
+fn decode(data: &[u8], expected: &[u8]) {
+    assert_eq!(decompress_len(data).unwrap(), expected.len());
+    let mut out = vec![0xff; expected.len() + 1];
+    let n = Decoder::new().decompress(data, &mut out).unwrap();
+    assert_eq!(n, expected.len());
+    assert_eq!(&out[..n], expected);
+    assert_eq!(out[n], 0xff);
+}
+
+#[test]
+fn literals_and_copies() {
+    decode(&[0], b"");
+    decode(&[7, 8, b'a', b'b', b'c', 1, 3], b"abcabca");
+    decode(&[5, 0, b'x', 14, 1, 0], b"xxxxx");
+    decode(&[11, 0, b'a', 39, 1, 0, 0, 0], b"aaaaaaaaaaa");
+    // A 65536-byte literal and a four-byte offset outside the 16-bit range.
+    let bytes = [b'A', b'B', b'C', b'D'].repeat(16384);
+    let mut encoded = vec![0x84, 0x80, 4, 244, 255, 255];
+    encoded.extend_from_slice(&bytes);
+    encoded.extend_from_slice(&[15, 0, 0, 1, 0]);
+    decode(&encoded, &[bytes.as_slice(), b"ABCD"].concat());
+    // The long literal forms are also legal for short strings.
+    for bytes in 1..=4 {
+        let mut literal = vec![3, (59 + bytes) << 2, 2];
+        literal.resize(bytes as usize + 2, 0);
+        literal.extend_from_slice(b"abc");
+        decode(&literal, b"abc");
+    }
+}
+
+#[test]
+fn bounded_round_trips() {
+    let mut encoder = Encoder::new();
+    for n in [0, 1, 4, 5, 60, 61, 127, 128, 257, 65535, 65536, 131073] {
+        for pattern in [1, 19, 251] {
+            let data: Vec<u8> = (0..n).map(|i| (i % pattern) as u8).collect();
+            let mut encoded = vec![0; max_compress_len(n)];
+            let size = encoder.compress(&data, &mut encoded).unwrap();
+            decode(&encoded[..size], &data);
+            if n > 4096 {
+                assert!(size < n / 4);
+            }
+            assert!(encoder.compress(&data, &mut []).is_err());
+        }
+    }
+}
+
+#[test]
+fn reject_invalid_blocks() {
+    let invalid: &[&[u8]] = &[
+        &[],
+        &[128],
+        &[128, 128, 128, 128, 16],
+        &[0, 0, 0],
+        &[1, 0],
+        &[1, 240],
+        &[1, 252, 255, 255, 255, 255],
+        &[4, 1, 0],
+        &[5, 0, 3, 1, 2],
+        &[5, 0, 3, 14, 0, 0],
+        &[5, 0, 3, 15, 1, 0, 0],
+        &[5, 0, 3, 15, 1, 0, 0, 1],
+        &[2, 0, 3, 1, 1],
+    ];
+    for data in invalid {
+        assert!(
+            Decoder::new().decompress(data, &mut [0; 8]).is_err(),
+            "{data:?}"
+        );
+    }
+    assert!(Decoder::new().decompress(&[1, 0, 7], &mut []).is_err());
+}

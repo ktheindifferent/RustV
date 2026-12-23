@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as td:
     # Every platform uses the RustV watcher, including the fallback.
     assert "notify" not in {p["name"] for p in vendor_sdk.packages(ROOT / "stdlib")}
     resolved = {p["name"] for p in vendor_sdk.packages(ROOT / "stdlib")}
-    assert resolved.isdisjoint({"zstd", "zstd-safe", "zstd-sys"})
+    assert resolved.isdisjoint({"snap", "zstd", "zstd-safe", "zstd-sys"})
     # Native build tooling and tree-sitter still use regex transitively.
     assert "regex" not in {name for name, _, _ in listed}
     assert not {"regex", "regex-automata", "regex-syntax", "aho-corasick"} & {
