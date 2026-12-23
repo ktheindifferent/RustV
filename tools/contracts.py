@@ -25,9 +25,15 @@ MAX_INT = (1 << 64) - 1
 NON_CODE = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"')
 CASE = re.compile(r"^fn (test_\w+)\(\)", re.M)
 DECLARATION = re.compile(r"^(?:pub )?fn (\w+)\b", re.M)
+# The embedded and interpreted targets replace a few native operations.
+# Count these bodies even on a partial run, separately from SDK exports.
+TARGET_SOURCES = {
+    "stdlib.adapters": ("encoding_sync", "source_playground", "disk_playground"),
+}
 # Link pure sources for helpers which normally run behind platform
 # adapters or require very large files. Keep these out of the SDK tally.
 COMPANIONS = {
+    **TARGET_SOURCES,
     "stdlib.digest_bytes": ("digest_blocks", "sha256"),
     "stdlib.http_request": ("http_link", "http_request"),
     "stdlib.http_retry": ("calendar", "http_retry"),
@@ -327,7 +333,9 @@ def batches(group, area):
     # names, such as _end. Keep each host boundary in its own program.
     normal = []
     for suite in group:
-        if any(name in FRAGMENTS or name in HOST_MODULES for name in COMPANIONS.get(suite["name"], ())):
+        name = suite["name"]
+        if name in TARGET_SOURCES or any(module in FRAGMENTS or module in HOST_MODULES
+                                         for module in COMPANIONS.get(name, ())):
             yield [suite]
         else:
             normal.append(suite)
@@ -359,6 +367,10 @@ def execute(report, args, measurement, root=ROOT):
     success = True
     suites = report["suites"]
     start = time.monotonic()
+    if measurement is not None:
+        for sources in TARGET_SOURCES.values():
+            functions = function_spans(root / "core" / f"{name}.rv" for name in sources)
+            measurement.helpers.update(f"core/{path.name}/{name}" for name, (path, _, _) in functions.items())
     for area in ("compiler", "language", "kernel", "stdlib"):
         group = [s for s in suites if s["name"].startswith(area + ".")]
         for batch in batches(group, area):

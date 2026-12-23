@@ -136,8 +136,10 @@ Linux and check sample conversion without playing sound. The
 [temporary-file checks](../tests/contracts/stdlib/identity.rv) simulate
 collisions, failed opens and replacement between publication attempts
 through a [local host module](../tests/contracts/identity_host.rv).
-The JSON
-`library.source_only` list identifies helpers whose only hit came from
+The [target adapters](../tests/contracts/stdlib/adapters.rv) check the
+embedded UTF-8 conversions and the playground byte reader and CRC-32
+implementation with `python3 tools/contracts.py stdlib.adapters`.
+The JSON `library.source_only` list identifies helpers whose only hit came from
 these direct source tests. They count toward the additional bodies.
 Public entry counts always require a hit in the instrumented SDK.
 Run these suites through the Python runner so it includes their inputs.

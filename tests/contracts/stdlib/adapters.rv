@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Core adapters used when the embedded target has no UTF-8 host calls
+// or when the playground supplies its own byte reader and checksum.
+use std test;
+use std bytes as buf;
+use std encoding;
+
+fn test_adapter_utf8() -> result<unit> {
+    for invalid in [hex"eda080", hex"f4908080", hex"c080", hex"e282", hex"ff"] {
+        test.equal(text(invalid), err("invalid UTF-8"));
+    }
+    test.equal(text(b""), ok(""));
+    test.equal(bytes("Aé🌱\0"), hex"41c3a9f09f8cb100");
+    trials(|n| {
+        let word = sample_text(n);
+        let raw = encoding.bytes(word);
+        test.equal(bytes(word), raw);
+        test.equal(text(raw)?, word);
+        for i in 0..buf.len(raw) { test.equal(text_byte_at(word, i), raw[i]); }
+        test.equal(text_byte_at(word, buf.len(raw)), 256);
+        test.equal(text_byte_at(word, MAX_INT), 256);
+        let packet = sample_bytes(n, n % 89);
+        match encoding.text(packet) {
+            ok(valid) { test.equal(text(packet)?, valid); }
+            err(_) { test.equal(text(packet), err("invalid UTF-8")); }
+        }
+        ok(())
+    })
+}
+
+fn test_adapter_checksum() -> result<unit> {
+    test.equal(_crc(b""), 0);
+    test.equal(_crc(b"123456789"), 0xcbf43926);
+    trials(|n| {
+        let packet = sample_bytes(n, n % 71);
+        let mut value = 0xffffffff;
+        for at in 0..buf.len(packet) {
+            value ^= packet[at];
+            for i in 0..8 {
+                value = (value >> 1) ^ (if value & 1 == 0 { 0 } else { 0xedb88320 });
+            }
+        }
+        test.equal(_crc(packet), value ^ 0xffffffff);
+        ok(())
+    })
+}

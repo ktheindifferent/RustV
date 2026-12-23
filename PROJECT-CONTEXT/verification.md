@@ -318,6 +318,14 @@ Use `python3 tools/contracts.py stdlib.identity stdlib.platform stdlib.playback 
 and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.
 
+`TARGET_SOURCES` in `tools/contracts.py` identifies helpers specific to
+other targets. Include them in the helper denominator even on a partial
+run. `stdlib.adapters` tests `encoding_sync`, `source_playground` and
+`disk_playground` in isolation because they define names also used by the
+prelude. Check accepted UTF-8 and rejection separately. The embedded
+decoder uses a fixed error while the native one reports a byte position.
+Run `python3 tools/contracts.py stdlib.adapters --cases 2048`.
+
 The [guard cases](../tests/contracts/language/guards.rv) use
 `process.start_self` to exercise checked failures. Require both the
 diagnostic and exit code, with valid control runs for the same operations.

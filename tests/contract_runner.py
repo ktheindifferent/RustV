@@ -161,6 +161,18 @@ fn test_third() -> bool { true }
                   "tests/contracts/kernel/boot.rv", "core/light_pass.rv"):
         assert (frozen / entry).read_bytes() == (ROOT / entry).read_bytes()
     assert contract_kernels.functions(frozen) == contract_kernels.functions(ROOT)
+    # A target-only function has no generated native SDK body. Credit its
+    # own source lines, with a stable denominator even for a partial run.
+    direct = contract_coverage.Measurement(ROOT / "build")
+    adapters = dict(suites=contracts.select(report["suites"], ["stdlib.adapters"]))
+    native = Namespace(stage=1, seed=42, cases=8, replay=None, timeout=90,
+                       strict=False, require_all=False, json=True)
+    assert contracts.execute(adapters, native, direct, frozen)
+    assert adapters["library"]["executed"] == 0
+    assert adapters["library"]["source_only"] == [
+        "core/disk_playground.rv/_crc", "core/encoding_sync.rv/bytes",
+        "core/encoding_sync.rv/text", "core/source_playground.rv/text_byte_at"]
+    assert not adapters["library"]["untouched"]
     suite = contracts.select(contracts.catalog(frozen)["suites"], ["language.probe"])[0]
     source.write_text("fn test_replaced() -> bool { true }", encoding="utf-8")
     contracts.run_batch([suite], options, root=frozen)
