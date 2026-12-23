@@ -400,3 +400,349 @@ fn test_mqtt_generated_delivery() -> result<unit> {
         ok(())
     })
 }
+
+// Generate levels before joining them. The expected answer depends on
+// the construction, without interpreting wildcards or splitting text.
+fn test_mqtt_topic_levels() -> result<unit> {
+    let names = ["","alarm","A","a","$SYS","温度","e\u{301}","é","💡"];
+    trials(|n| {
+        let size = 2+draw(n,0)%7;
+        let levels = [for i in 0..size { names[draw(n,i+1)%list_len(names)] }];
+        let topic = text_join(levels,"/");
+        let suffix = n & 1 != 0;
+        let prefix = if suffix { draw(n,9)%(size+1) } else { size };
+        let mut rules = list<text>();
+        let mut matches = true;
+        for i in 0..prefix {
+            let kind = draw(n,i+10)%6;
+            if kind == 0 {
+                push(rules,"+");
+                if i == 0 && levels[0] == "$SYS" { matches = false; }
+            } else if kind == 1 {
+                push(rules,"other");
+                matches = false;
+            } else { push(rules,levels[i]); }
+        }
+        if suffix {
+            push(rules,"#");
+            if prefix == 0 && levels[0] == "$SYS" { matches = false; }
+        }
+        let filter = text_join(rules,"/");
+        test.equal(m.topic_matches(filter,topic)?,matches);
+        test.equal(m.topic_matches(topic,topic)?,true);
+        test.equal(m.topic_matches(topic+"/#",topic)?,true);
+        test.equal(m.topic_matches(topic+"/+",topic)?,false);
+        test.equal(m.topic_matches(topic+"/+",topic+"/")?,true);
+        test.equal(m.topic_matches(topic,topic+"/")?,false);
+        let id = 1+draw(n,19)%65535;
+        let entries = [(filter,n%3),(topic,0)];
+        test.equal(m.parse(m.subscribe(id,entries)?)?.filters,entries);
+        test.equal(m.parse(m.unsubscribe(id,[filter,topic])?)?.filters,[(filter,0),(topic,0)]);
+
+        let plane = draw(n,20)%17;
+        let bad_points = [0,0xfdd0+draw(n,21)%32,65536*plane+65534+n%2];
+        let forbidden = option_ok_or(text.from_codepoint(bad_points[draw(n,22)%3]),"noncharacter")?;
+        for bad in ["",topic+"/+x","a/#/"+topic,"+#",topic+"x#",forbidden+topic] {
+            test.expect(is_err(m.topic_matches(bad,topic)), "invalid topic filter");
+            test.expect(is_err(m.topic_matches(filter,bad)), "invalid topic name");
+            test.expect(is_err(m.publish(m.Message(bad,b"",0,false),0,false)), "invalid publish name");
+            test.expect(is_err(m.subscribe(id,[(bad,0)])) && is_err(m.unsubscribe(id,[bad])),
+                        "invalid subscription");
+        }
+        ok(())
+    })
+}
+
+// Encode MQTT's two different length formats from the wire layout.
+// Body lengths here span at most three base-128 digits.
+fn mqtt_word(int value) -> bytes {
+    option_unwrap_or(buf.from_octets([value/256,value%256]),b"")
+}
+
+fn mqtt_field(bytes value) -> bytes {
+    buf.concat(mqtt_word(buf.len(value)),value)
+}
+
+fn mqtt_frame(int first, bytes body) -> bytes {
+    let size = buf.len(body);
+    let header = if size < 128 { [first,size] }
+        else if size < 16384 { [first,128+size%128,size/128] }
+        else { [first,128+size%128,128+(size/128)%128,size/16384] };
+    buf.concat(option_unwrap_or(buf.from_octets(header),b""),body)
+}
+
+fn test_mqtt_connect_layout() -> result<unit> {
+    trials(|n| {
+        let keep = draw(n,0)%65536;
+        let clean = n & 1 != 0;
+        let id = if clean && n & 2 == 0 { "" } else { "c/雪"+int_text(n) };
+        let has_will = n & 4 != 0;
+        let retain = n & 8 != 0;
+        let qos = draw(n,1)%3;
+        let has_name = n & 16 != 0;
+        let has_pass = has_name && n & 32 != 0;
+        let payload = sample_bytes(n,7);
+        let password = sample_bytes(n,11);
+        let name = if n & 64 == 0 { "" } else { "低温" };
+        let will = m.Message("灯/entry",payload,qos,retain);
+        let opts = m.Options(id,clean,keep,if has_name { some(name) } else { none() },
+            if has_pass { some(password) } else { none() },if has_will { some(will) } else { none() });
+        let mut flags = if clean { 2 } else { 0 };
+        let mut parts = [hex"00044d51545404",b"",mqtt_word(keep),mqtt_field(encoding.bytes(id))];
+        if has_will {
+            flags += 4+8*qos+(if retain { 32 } else { 0 });
+            push(parts,mqtt_field(encoding.bytes(will.topic)));
+            push(parts,mqtt_field(payload));
+        }
+        if has_name {
+            flags += 128;
+            push(parts,mqtt_field(encoding.bytes(name)));
+        }
+        if has_pass { flags += 64; push(parts,mqtt_field(password)); }
+        parts[1] = option_ok_or(buf.from_octets([flags]),"CONNECT options")?;
+        let body = buf.join(parts,b"");
+        let expected = mqtt_frame(16,body);
+        test.equal(m.connect(opts)?,expected);
+        test.equal(m.parse(expected)?.connection,some(opts));
+        // Keep the outer remaining length correct while damaging a single
+        // inner field, flag or the final byte. The frame alone is valid.
+        let end = buf.len(body);
+        test.expect(is_err(m.parse(mqtt_frame(16,body[..end-1]))),"short CONNECT");
+        test.expect(is_err(m.parse(mqtt_frame(16,buf.concat(body,b"!")))),"extra CONNECT field");
+        for invalid in [flags+1,64,8,16,32,28,60] {
+            parts[1] = option_ok_or(buf.from_octets([invalid]),"invalid CONNECT option")?;
+            test.expect(is_err(m.parse(mqtt_frame(16,buf.join(parts,b"")))),"reserved CONNECT flags");
+        }
+        let bad = if n%2 == 0 { 65536 } else { MAX_INT };
+        test.expect(is_err(m.connect(m.Options(id,clean,bad,none(),none(),none()))),"keep alive width");
+        test.expect(is_err(m.connect(m.Options("",false,keep,none(),none(),none()))),"persistent id");
+        test.expect(is_err(m.connect(m.Options(id,clean,keep,none(),some(password),none()))),"absent user");
+        for invalid in [m.Message("a/#",payload,qos,retain),m.Message("a",payload,3+n%7,retain)] {
+            test.expect(is_err(m.connect(m.Options(id,clean,keep,none(),none(),some(invalid)))),"will fields");
+        }
+        test.expect(is_err(m.connect(m.Options(id+"\0",clean,keep,none(),none(),none()))),"client NUL");
+        test.expect(is_err(m.connect(m.Options(id,clean,keep,some(name+"\0"),none(),none()))),"user NUL");
+        ok(())
+    })
+}
+
+fn test_mqtt_length_boundaries() -> result<unit> {
+    trials(|n| {
+        let edges = [16382,16383,16384,16385];
+        let small = [6,7,126,127,128,129,255,256];
+        let size = if n%8 == 0 { edges[draw(n,0)%4] } else { small[draw(n,0)%8] };
+        let qos = draw(n,1)%3;
+        let retain = n & 1 != 0;
+        let duplicate = qos != 0 && n & 2 != 0;
+        let first = 48+qos*2+(if retain { 1 } else { 0 })+(if duplicate { 8 } else { 0 });
+        let id = if qos == 0 { 0 } else { 1+draw(n,2)%65535 };
+        let mark = if qos == 0 { b"" } else { mqtt_word(id) };
+        let payload = encoding.bytes(text.repeat("v",size-3-buf.len(mark)));
+        let msg = m.Message("x",payload,qos,retain);
+        let body = buf.join([hex"000178",mark,payload],b"");
+        let wanted = mqtt_frame(first,body);
+        test.equal(m.publish(msg,id,duplicate)?,wanted);
+        let header = buf.len(wanted)-size;
+        let cut = draw(n,3)%(header+1);
+        let start = m.decoder(size)?;
+        let left = m.feed(start,wanted[..cut])?;
+        test.equal(list_len(left.packets),0);
+        let more = m.feed(left.next,wanted[cut..header])?;
+        test.equal(list_len(more.packets),0);
+        test.equal(m.finish(more.next),err("truncated MQTT packet"));
+        let last = m.feed(more.next,body)?;
+        test.equal(list_len(last.packets),1);
+        let packet = last.packets[0];
+        test.equal((packet.id,packet.duplicate),(id,duplicate));
+        test.equal(packet.message,some(msg));
+        m.finish(last.next)?;
+        // A too-small decoder must fail from just the header, before
+        // any allocation or delivery based on the advertised body.
+        test.expect(is_err(m.feed(m.decoder(size-1)?,wanted[..header])),"accepted over-limit header");
+        let wrong = option_ok_or(buf.from_octets([first,128+n%128,0]),"overlong length")?;
+        test.equal(m.feed(m.decoder(1048576)?,wrong),err("nonminimal remaining length"));
+        test.expect(is_err(m.publish(msg,if qos == 0 { 1 } else { 0 },duplicate)),"bad identifier");
+        test.expect(is_err(m.publish(m.Message("x",payload,3+n%5,retain),id,false)),"bad QoS");
+        test.expect(is_err(m.publish(m.Message("x",payload,0,retain),0,true)),"duplicate QoS zero");
+        ok(())
+    })
+}
+
+fn test_mqtt_packet_codes() -> result<unit> {
+    let kinds = [m.Kind::PubAck,m.Kind::PubRec,m.Kind::PubRel,m.Kind::PubComp,m.Kind::UnsubAck];
+    let first = [64,80,98,112,176];
+    trials(|n| {
+        let i = draw(n,0)%5;
+        let id = 1+draw(n,1)%65535;
+        let value = m.receipt(kinds[i],id)?;
+        test.equal(value,mqtt_frame(first[i],mqtt_word(id)));
+        let packet = m.parse(value)?;
+        test.equal(packet.kind,kinds[i]);
+        test.equal(packet.id,id);
+        let altered = first[i]^(1+draw(n,2)%15);
+        test.expect(is_err(m.parse(mqtt_frame(altered,mqtt_word(id)))),"reserved receipt flags");
+        test.expect(is_err(m.receipt(m.Kind::Connect,id)),"invalid receipt kind");
+        let invalid = [0,65536,MAX_INT][draw(n,3)%3];
+        test.expect(is_err(m.receipt(kinds[i],invalid)) && is_err(m.subscribe(invalid,[("#",0)])) &&
+                    is_err(m.unsubscribe(invalid,["#"])) && is_err(m.suback(invalid,[0])),
+                    "identifier outside 1 through 65535");
+        let code = n%7;
+        let present = n & 8 != 0;
+        let ack = m.connack(present,code);
+        let valid = code == 0 || (!present && code <= 5);
+        test.equal(is_ok(ack),valid);
+        let body = option_ok_or(buf.from_octets([if present { 1 } else { 0 },code]),"CONNACK")?;
+        let wire = mqtt_frame(32,body);
+        test.equal(is_ok(m.parse(wire)),valid);
+        if valid { test.equal(ack,ok(wire)); }
+        let allowed = [0,1,2,128];
+        let codes = [for j in 0..(1+n%10) { allowed[draw(n,j+5)%4] }];
+        let result = m.parse(m.suback(id,codes)?)?;
+        test.equal(result.codes,codes);
+        let bad = [3,127,129,255][draw(n,4)%4];
+        let payload = option_ok_or(buf.from_octets([..codes,bad]),"SUBACK")?;
+        test.expect(is_err(m.parse(mqtt_frame(144,buf.concat(mqtt_word(id),payload)))),"bad SUBACK");
+        test.expect(is_err(m.suback(id,[..codes,bad])) && is_err(m.subscribe(id,[("x",bad)])),
+                    "outbound code");
+        ok(())
+    })
+}
+
+fn test_mqtt_field_widths() -> result<unit> {
+    // The two-byte prefix measures encoded bytes.
+    let name = text.repeat("灯",21845);
+    let extra = name+"!";
+    let binary = buf.concat(hex"ff00",encoding.bytes(text.repeat("p",65533)));
+    let long = buf.concat(binary,b"x");
+    let message = m.Message(name,binary,2,true);
+    let options = m.Options(name,false,65535,some(name),some(binary),some(message));
+    let encoded = m.connect(options)?;
+    let decoded = m.parse(encoded)?;
+    test.expect(decoded.connection == some(options),"maximum CONNECT fields");
+    test.equal(buf.len(encoded),4+10+5*65537);
+    let packet = m.publish(message,65535,true)?;
+    test.expect(m.parse(packet)?.message == some(message),"maximum PUBLISH fields");
+    test.equal(packet[4..6],hex"ffff");
+    trials(|n| {
+        let clean = n%2 == 0;
+        let keep = n%65536;
+        let qos = draw(n,0)%3;
+        let topic = "a"+int_text(n);
+        let bad_string = "MQTT string exceeds 65535 bytes";
+        let bad_data = "binary field exceeds 65535 bytes";
+        test.equal(m.topic_matches(extra,topic),err(bad_string));
+        test.equal(m.topic_matches(topic,extra),err(bad_string));
+        test.equal(m.connect(m.Options(extra,clean,keep,none(),none(),none())),err(bad_string));
+        test.equal(m.connect(m.Options(topic,clean,keep,some(extra),none(),none())),err(bad_string));
+        test.equal(m.connect(m.Options(topic,clean,keep,some(""),some(long),none())),err(bad_data));
+        let will = m.Message(topic,long,qos,n & 2 != 0);
+        test.equal(m.connect(m.Options(topic,clean,keep,none(),none(),some(will))),err(bad_data));
+        test.equal(m.subscribe(1,[(extra,qos)]),err(bad_string));
+        test.equal(m.unsubscribe(1,[extra]),err(bad_string));
+        ok(())
+    })
+}
+
+fn test_mqtt_packet_limits() -> result<unit> {
+    let bound = 1048576;
+    let max = encoding.bytes(text.repeat("p",bound-3));
+    let over = buf.concat(max,b"!");
+    let full = m.publish(m.Message("a",max,0,false),0,false)?;
+    test.equal(buf.len(full),bound+4);
+    test.equal(full[..4],hex"30808040");
+    let message = option_ok_or(m.parse(full)?.message,"maximum packet")?;
+    test.expect(message.payload == max,"maximum packet data");
+    // Exactly five bytes beyond the remaining-length cap may be read.
+    // A single initial byte of the next packet is not a complete packet.
+    let together = buf.concat(full,hex"c0");
+    let batch = m.feed(m.decoder(bound)?,together)?;
+    test.equal(list_len(batch.packets),1);
+    test.equal(m.finish(batch.next),err("truncated MQTT packet"));
+    let done = m.feed(batch.next,hex"00")?;
+    test.equal(done.packets[0].kind,m.Kind::PingReq);
+    m.finish(done.next)?;
+    let oversized = buf.concat(together,hex"00");
+    let at_limit = [for _ in 0..4096 { m.ping() }];
+    let many = buf.join(at_limit,b"");
+    let overflow = buf.concat(many,m.pong());
+    let maximum = m.feed(m.decoder(0)?,many)?;
+    test.equal(list_len(maximum.packets),4096);
+    m.finish(maximum.next)?;
+    test.equal(m.feed(m.decoder(0)?,overflow),err("more than 4096 MQTT packets in one read"));
+    trials(|n| {
+        test.equal(m.publish(m.Message("a",over,0,n%2 == 0),0,false),
+                   err("remaining length exceeds one MiB"));
+        test.equal(m.feed(m.decoder(n%(bound+1))?,oversized),err("MQTT read exceeds one MiB plus header"));
+        let size = if n%64 == 0 { 4097 } else { 2+draw(n,0)%36 };
+        let input = overflow[(2*(4097-size))..];
+        let cut = if n%128 == 0 { 1 } else { 1+draw(n,1)%(buf.len(input)-1) };
+        // Either chunk may end halfway through a control packet. The
+        // limit applies to complete packets returned in one call.
+        let left = m.feed(m.decoder(0)?,input[..cut])?;
+        let right = m.feed(left.next,input[cut..]);
+        if size-cut/2 > 4096 {
+            test.equal(right,err("more than 4096 MQTT packets in one read"));
+        } else {
+            let rest = right?;
+            test.equal(list_len(left.packets),cut/2);
+            test.equal(list_len(rest.packets),size-cut/2);
+            test.equal(rest.packets[size-1-cut/2].kind,m.Kind::PingResp);
+            m.finish(rest.next)?;
+        }
+        ok(())
+    })
+}
+
+fn test_mqtt_subscription_capacity() -> result<unit> {
+    let topics = [for _ in 0..4096 { "a" }];
+    let fields = [for _ in 0..4096 { ("a",2) }];
+    let codes = [for _ in 0..4096 { 128 }];
+    let encoded = m.subscribe(65535,fields)?;
+    let removed = m.unsubscribe(65535,topics)?;
+    let granted = m.suback(65535,codes)?;
+    test.equal(buf.len(encoded),4+2+4*4096);
+    test.equal(buf.len(removed),3+2+3*4096);
+    test.equal(buf.len(granted),3+2+4096);
+    test.expect(m.parse(encoded)?.filters == fields,"maximum subscriptions");
+    test.expect(m.parse(granted)?.codes == codes,"maximum grant count");
+    test.equal(list_len(m.parse(removed)?.filters),4096);
+    // Build over-limit input independently of the outbound checks.
+    let too_many = mqtt_frame(130,buf.concat(encoded[4..],hex"00016102"));
+    let too_many_removals = mqtt_frame(162,buf.concat(removed[3..],hex"000161"));
+    let too_many_codes = mqtt_frame(144,buf.concat(granted[3..],hex"80"));
+    test.equal(m.parse(too_many),err("too many filters"));
+    test.equal(m.parse(too_many_removals),err("too many filters"));
+    test.equal(m.parse(too_many_codes),err("expected 1 to 4096 entries"));
+
+    // Sixteen valid fields can fill the one MiB body even though
+    // every field and the number of entries are individually allowed.
+    let large = text.repeat("x",65535);
+    let base = [for _ in 0..15 { large }];
+    let sub = [for field in base { (field,1) }];
+    let left = 1048576-2-15*65535;
+    let last = large[..left-16*3];
+    let final = large[..left-16*2];
+    test.equal(buf.len(m.subscribe(1,[..sub,(last,2)])?),1048580);
+    test.equal(buf.len(m.unsubscribe(1,[..base,final])?),1048580);
+    test.equal(m.subscribe(1,[..sub,(last+"x",2)]),err("subscription packet too large"));
+    test.equal(m.unsubscribe(1,[..base,final+"x"]),err("unsubscribe packet too large"));
+    let extra = [..fields,("x",1)];
+    let extra_names = [..topics,"+"];
+    let extra_codes = [..codes,0];
+    trials(|n| {
+        let id = 1+n%65535;
+        let limit = "expected 1 to 4096 entries";
+        test.equal(m.subscribe(id,extra),err(limit));
+        test.equal(m.unsubscribe(id,extra_names),err(limit));
+        test.equal(m.suback(id,extra_codes),err(limit));
+        test.equal(m.subscribe(id,[]),err(limit));
+        test.equal(m.unsubscribe(id,[]),err(limit));
+        test.equal(m.suback(id,[]),err(limit));
+        let malformed = [hex"00022361",hex"0001610002",hex"00017f0000",hex"000300ff23"];
+        let invalid = malformed[draw(n,2)%list_len(malformed)];
+        let body = buf.concat(mqtt_word(id),invalid);
+        test.expect(is_err(m.parse(mqtt_frame(162,body))),"invalid removal entry");
+        test.expect(is_err(m.parse(mqtt_frame(130,buf.concat(body,hex"00")))),"invalid subscription entry");
+        ok(())
+    })
+}

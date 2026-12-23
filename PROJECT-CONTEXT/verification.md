@@ -293,6 +293,9 @@ Keep the independent linear calibration and recompute the scratchpad
 CRC before testing a bad DS18B20 configuration or temperature.
 
 Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512 --sdk-coverage`.
+The packet tests build independent length prefixes and use 16 filters
+to reach a one-MiB body. The limit on 4,096 completed packets applies
+to one call to `feed`, including any packet started on a previous read.
 Map the extra suite to `mqtt` in `tools/contracts.py`. Prepare full
 queues before the trials. Reuse the immutable client in each trial,
 then check that releases change only the requested direction. The 8 MiB

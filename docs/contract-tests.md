@@ -173,7 +173,11 @@ without a network. The tests supply broker replies and timestamps,
 compare reconnect writes in order, and check that repeated releases do
 not deliver a message twice. They fill all 256 slots in each direction,
 test the combined 8 MiB budget, then check exactly how much space each
-acknowledgement releases.
+acknowledgement releases. The [packet tests](../tests/contracts/stdlib/mqtt.rv)
+build expected bytes independently and exercise Unicode topic levels,
+length prefixes, reserved flags, the 65,535-byte field limit and the
+one-MiB body limit. They check up to 4,096 subscription entries per
+packet and 4,096 complete packets per read.
 
 Run `python3 tools/contracts.py stdlib.regex stdlib.regex_budget --stage 2 --cases 1024 --seed 678124 --sdk-coverage`
 to check regular expressions. The [replacement tests](../tests/contracts/stdlib/regex_budget.rv)
