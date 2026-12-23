@@ -55,15 +55,25 @@ fn worker(task.Slot<Session> slot, Assets assets) {
         let some(saved) = task.slot_read(slot).value else { return; };
         let mut state = saved;
         let some(plan) = state.active else { sleep(120); continue; };
-        match execute(slot,state,plan) {
+        let outcome = execute(slot,state,plan);
+        // The checkout can move while a long measured run uses its snapshot.
+        // Refresh once per run, keeping the last usable suite list on error.
+        match inventory() {
+            ok(current) { state.catalog = current; }
+            err(reason) {
+                state.catalog.source_id = none();
+                state.error = "Could not refresh the suite list. " + reason;
+            }
+        }
+        match outcome {
             ok(report) {
                 list_insert(state.history,0,report);
                 list_truncate(state.history,6);
                 if let err(reason) = save_report(assets,state.catalog,report) {
-                    state.error = "Could not save the local report. " + reason;
+                    state.error += "Could not save the local report. " + reason;
                 }
             }
-            err(problem) { state.error = problem; }
+            err(problem) { state.error += problem; }
         }
         state.active = none();
         state.completed = 0;

@@ -49,20 +49,23 @@ fn metrics(Report catalog, Report shown) -> text {
     let mut detail = if !tested { f"{case_total(catalog)} cases available" }
         else if failed == 1 { "1 suite needs review" }
         else if failed > 0 { f"{failed} suites need review" }
+        else if is_none(shown.source_id) || shown.source_id != catalog.source_id {
+            if list_len(shown.suites) == 1 { "1 suite run" } else { f"{list_len(shown.suites)} suites run" }
+        }
         else { f"{list_len(shown.suites)} of {list_len(catalog.suites)} suites run" };
     if inputs == 1 { detail += "<br>1 property input"; }
     else if inputs > 1 { detail += f"<br>{inputs} property inputs"; }
-    let kernels = option_unwrap_or(catalog.kernels,0);
-    let lantern = option_unwrap_or(catalog.lantern_exports,0);
-    let count = catalog.stdlib + catalog.compiler + kernels + lantern;
-    let covered = count - list_len(catalog.missing);
     let mut out = metric("Tests passed","check",tone,passed,cases,detail);
     if let some(lib) = shown.library {
         out += metric("Library entries","branch","blue",lib.executed,lib.public,
             f"{lib.observed} of {lib.helpers} additional bodies hit");
     } else {
-        out += metric("Direct calls","branch","blue",covered,count,
-            f"{catalog.stdlib} std · {kernels} kernel · {lantern} Lantern · {catalog.compiler} compiler");
+        let count = entry_count(shown);
+        let mut hint = f"{shown.stdlib} std";
+        if let some(kernels) = shown.kernels { hint += f" · {kernels} kernel"; }
+        if let some(lantern) = shown.lantern_exports { hint += f" · {lantern} Lantern"; }
+        out += metric("Direct calls","branch","blue",count-list_len(shown.missing),count,
+            hint + f" · {shown.compiler} compiler");
     }
     if let some(kernel) = shown.kernel {
         out += metric("Kernel entries","kernel","teal",kernel.executed,kernel.public,
@@ -87,7 +90,7 @@ fn metrics(Report catalog, Report shown) -> text {
     f"<section class='{layout}' aria-label='Coverage'>" + out + "</section>"
 }
 
-fn suite_row(Suite suite, int i) -> text {
+fn suite_row(Suite suite, int i, bool archived) -> text {
     let parts = text_split(suite.name,".");
     let area = escape(parts[0]);
     let label = escape(parts[1]);
@@ -96,8 +99,10 @@ fn suite_row(Suite suite, int i) -> text {
     let total = list_len(suite.cases);
     let hits = if state == "ready" { "—" } else { int_text(passed_cases(suite)) };
     let calls = if area == "language" { "—" } else { int_text(list_len(suite.calls)) };
+    let control = if archived { "<span class='archived' title='Archived suite'>" + icon("recent") + "</span>" }
+        else { f"<input type='checkbox' aria-label='Select {name}' value='{name}'>" };
     f"<tr data-i='{i}' data-name='{name}' data-area='{area}' data-state='{state}'>" +
-        f"<td><input type='checkbox' aria-label='Select {name}' value='{name}'></td>" +
+        f"<td>{control}</td>" +
         f"<td><button class='name'><span class='suite-kind {area}'>{icon(area)}</span>{label}</button></td>" +
         f"<td class='area'>{group_name(area)}</td><td class='nums'>{hits} / {total}</td>" +
         f"<td class='nums ref'>{calls}</td><td>{badge(state)}</td><td>{icon("right")}</td></tr>"
@@ -115,7 +120,7 @@ fn case_entries(Check check, list<text> entries) -> text {
     "<div class='chips'>" + text_join(chips,"") + "</div>"
 }
 
-fn case_row(text name, option<Check> item) -> text {
+fn case_row(text name, option<Check> item, bool archived) -> text {
     let title = text_replace(escape(name),"_","_<wbr>");
     let some(check) = item else {
         return f"<li>{icon("dot")}<code>{title}</code></li>";
@@ -140,26 +145,31 @@ fn case_row(text name, option<Check> item) -> text {
     let mut detail = f"<pre>{escape(check.detail)}</pre>";
     if let some(input) = check.trial {
         let n = escape(input);
-        detail += f"<button class='replay' data-trial='{n}'>{icon("repeat")} Replay {n}</button>";
+        if archived { detail += f"<code>Input {n}</code>"; }
+        else { detail += f"<button class='replay' data-trial='{n}'>{icon("repeat")} Replay {n}</button>"; }
     }
     f"<li class='failed'>{icon("cross")}<div>{heading}{detail}</div></li>"
 }
 
-fn inspector(Suite suite, int i, bool measured) -> text {
+fn inspector(Suite suite, int i, bool measured, bool archived) -> text {
     let label = escape(suite.name);
     let state = state_of(suite);
     let results = option_unwrap_or(suite.results,map<text,Check>());
     let mut details = list<text>();
     push(details,f"<section class='inspector' id='detail-{i}' hidden>" +
         f"<header><h2>{label}</h2>{badge(state)}</header>" +
-        f"<code class='source'>{escape(suite.source)}</code>" +
-        "<div class='actions'><button class='launch live-only'>" + icon("play") +
-        "Run suite</button><button class='copy'>" + icon("copy") + "Copy command</button></div>");
+        f"<code class='source'>{escape(suite.source)}</code>");
+    if archived {
+        push(details,"<p class='archived'>Archived suite · Unavailable in the loaded catalog</p>");
+    } else {
+        push(details,"<div class='actions'><button class='launch live-only'>" + icon("play") +
+            "Run suite</button><button class='copy'>" + icon("copy") + "Copy command</button></div>");
+    }
     if let some(problem) = suite.error {
         if problem != "" { push(details,f"<pre class='error'>{escape(problem)}</pre>"); }
     }
     push(details,f"<h3>Test cases <span>{list_len(suite.cases)}</span></h3><ul>");
-    for name in suite.cases { push(details,case_row(name,map_get(results,name))); }
+    for name in suite.cases { push(details,case_row(name,map_get(results,name),archived)); }
     push(details,"</ul>");
     if list_len(suite.calls) > 0 {
         let total = list_len(suite.calls);
@@ -235,6 +245,23 @@ fn source_summary(Sources src, list<text> direct, list<text> untouched, option<T
         source_group("Shared across targets",src.shared) + "</details>"
 }
 
+fn source_label(text id) -> text {
+    f"<code class='source-id' title='{escape(id)}'>{escape(text.take_chars(id,12))}</code>"
+}
+
+fn source_notice(Report catalog, Report shown) -> text {
+    if is_none(shown.seconds) { return ""; }
+    let some(id) = shown.source_id else {
+        return "<p class='source-note'>This run predates source tracking. Its sources cannot be compared.</p>";
+    };
+    let some(current) = catalog.source_id else {
+        return "<p class='source-note'>The current source identifier is unavailable.</p>";
+    };
+    if id == current { return ""; }
+    "<p class='source-note'><strong>Sources differ.</strong> The loaded catalog uses " + source_label(current) +
+        ". This run covers a different set of RustV sources or tests. Rebuild and rerun to check the current files.</p>"
+}
+
 fn render(Report catalog, list<Report> history, int index) -> text {
     let shown = option_unwrap_or(list_get(history,index),catalog);
     let reports = map[for suite in shown.suites { (suite.name,suite) }];
@@ -243,8 +270,10 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     let measured = if is_some(shown.library) { "true" } else { "false" };
     push(out,f"<div id='snapshot' data-measure='{measured}' data-stage='{shown.stage}' data-seed='{escape(shown.seed)}' " +
         f"data-timeout='{option_unwrap_or(shown.timeout,180)}' data-trials='{shown.trials}' data-replay='{replay}' " +
-        f"data-version='{escape(option_unwrap_or(catalog.version,""))}'>");
-    push(out,"<div class='run-info'><div class='summary'>"+summary(shown)+"</div>");
+        f"data-version='{escape(option_unwrap_or(shown.version,""))}'>");
+    push(out,"<div class='run-info'><div class='summary'>"+summary(shown));
+    if let some(id) = shown.source_id { push(out," · <span>Sources " + source_label(id) + "</span>"); }
+    push(out,"</div>");
     if is_some(shown.full_check) {
         push(out,"<button class='small' id='copy-check'>" + icon("copy") + "Copy full check</button>");
     }
@@ -260,7 +289,7 @@ fn render(Report catalog, list<Report> history, int index) -> text {
         }
         push(out,"</select></label>");
     }
-    push(out,"</div>" + metrics(catalog,shown));
+    push(out,"</div>" + source_notice(catalog,shown) + metrics(catalog,shown));
     if let some(check) = shown.full_check {
         if list_len(check.gaps) > 0 {
             push(out,f"<details class='gaps requirements'><summary>Unmet requirements ({list_len(check.gaps)})</summary>");
@@ -308,10 +337,18 @@ fn render(Report catalog, list<Report> history, int index) -> text {
              "<thead><tr><th><input id='select-all' type='checkbox' aria-label='Select visible suites'></th>" +
              "<th>Suite</th><th class='area'>Area</th><th class='nums'>Tests</th><th class='nums ref'>Calls</th>" +
              "<th>Result</th><th></th></tr></thead><tbody>");
+    let current_names = set[for s in catalog.suites { s.name }];
+    let measured_calls = is_some(shown.trial_calls);
     for i, current in catalog.suites {
         let suite = option_unwrap_or(map_get(reports,current.name),current);
-        push(out,suite_row(suite,i));
-        push(panels,inspector(suite,i,is_some(shown.trial_calls)));
+        push(out,suite_row(suite,i,false));
+        push(panels,inspector(suite,i,measured_calls,false));
+    }
+    for suite in shown.suites {
+        if set_contains(current_names,suite.name) { continue; }
+        let i = list_len(panels);
+        push(out,suite_row(suite,i,true));
+        push(panels,inspector(suite,i,measured_calls,true));
     }
     push(out,"</tbody></table><div id='empty' hidden>No matching suites. <button id='clear'>Clear filters</button></div>" +
              "</div><footer><span id='visible'></span><button id='deselect' hidden>Clear selection</button></footer></section>");

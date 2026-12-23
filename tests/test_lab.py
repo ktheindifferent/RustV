@@ -19,9 +19,13 @@ LIMIT = str((1 << 64) - 1)
 
 
 def export(work):
-    fixture = json.loads(subprocess.check_output(
-        [sys.executable, "tools/contracts.py", "stdlib.bytes", "--list", "--json"],
-        cwd=work, timeout=45))
+    # Freeze the list across imports, then change it during the second
+    # server run to exercise refresh and archived results.
+    catalog = subprocess.check_output(
+        [sys.executable, ROOT / "tools/contracts.py", "--list", "--json"], cwd=work, timeout=45)
+    (work / "catalog.json").write_bytes(catalog)
+    fixture = json.loads(catalog)
+    fixture["suites"] = [s for s in fixture["suites"] if s["name"] == "stdlib.bytes"]
     suite, = fixture["suites"]
     fixture["seconds"] = 0.01
     fixture["library"] = dict(public=fixture["stdlib"], executed=fixture["stdlib"] - 1,
@@ -48,6 +52,19 @@ def export(work):
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     page = work / "build/contracts/index.html"
     html = page.read_text(encoding="utf-8")
+    identity = fixture["source_id"]
+    assert f"title='{identity}'>{identity[:12]}</code>" in html and "Sources differ." not in html
+    for invalid in ("", "a" * 63, "A" * 64, "f" * 65, "a" * 63 + "g"):
+        source.write_text(json.dumps({**fixture, "source_id": invalid}), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid source identifier" in failed.stderr
+        assert page.read_text(encoding="utf-8") == html
+    for change in (dict(compiler=(1 << 64) - 1), dict(compiler=0, stdlib=0, kernels=0,
+                                                       lantern_exports=0, missing=["extra"])):
+        source.write_text(json.dumps({**fixture, **change}), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid source inventory" in failed.stderr
+        assert page.read_text(encoding="utf-8") == html
     assert "<script>bad()" not in html and "&lt;script&gt;bad()&lt;/script&gt;" in html
     assert "core/example.rv/&lt;b&gt;hidden&lt;/b&gt;" in html
     assert "core/example.rv/source_only" in html
@@ -91,6 +108,9 @@ def export(work):
         assert failed.returncode and b"Invalid run timeout" in failed.stderr
     for change, message in [
         (dict(cases=suite["cases"] * 2), b"Inconsistent suite results"),
+        (dict(name="removed"), b"Inconsistent suite results"),
+        (dict(name="stdlib.9invalid"), b"Inconsistent suite results"),
+        (dict(name="stdlib.<old>"), b"Inconsistent suite results"),
         (dict(results={**original, "extra": next(iter(original.values()))}), b"Unexpected test case"),
     ]:
         source.write_text(json.dumps({**fixture, "suites": [{**suite, **change}]}), encoding="utf-8")
@@ -172,10 +192,15 @@ def export(work):
     # A previous report can predate both new inventory counts.
     fixture.pop("coverage")
     fixture.pop("kernels")
+    fixture.pop("source_id")
+    fixture["version"] = "old-version"
+    fixture["stdlib"] = 42
     source.write_text(json.dumps(fixture), encoding="utf-8")
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     legacy = page.read_text(encoding="utf-8")
     assert "Direct calls" in legacy and "class='metric rose'" not in legacy
+    assert "predates source tracking" in legacy and "42 std" in legacy
+    assert "data-version='old-version'" in legacy
 
 
 def exercise(work, server):
@@ -260,10 +285,17 @@ def exercise(work, server):
     assert state["generation"] == 2 and not state["error"], state
     offline = (work / "build/contracts/index.html").read_text(encoding="utf-8")
     for view in (request("GET", "/view?0", 200), offline):
+        assert "Sources differ." in view and "0123456789ab</code>" in view
+        assert "Archived suite · Unavailable" in view and "data-name='stdlib.replacement'" in view
+        assert "data-name='stdlib.bytes'" in view and "Select stdlib.bytes" not in view
+        assert "1 suite run" in view
         assert "Full check failed" in view and "Unmet requirements (1)" in view
         assert "No input trial reached" in view and "core/test.rv/&lt;missing&gt;" in view
         assert "id='copy-check'" in view and "data-state='failed'" not in view
     assert "Full check failed" not in request("GET", "/view?1", 200).split("<select id='history'")[0]
+    archived = request("GET", "/view?2", 200)
+    assert f"<code>Input {LIMIT}</code>" in archived and "data-trial=" not in archived
+    request("POST", "/run", 400, plan)
 
 
 with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
@@ -275,11 +307,20 @@ with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
     (work / "tools/contracts.py").write_text(f"""
 import json, os, sys
 from pathlib import Path
+if "--list" in sys.argv:
+    print(Path("catalog.json").read_text(encoding="utf-8"))
+    sys.exit(0)
 if "--require-all" not in sys.argv:
     os.execv(sys.executable, [sys.executable, {str(ROOT / "tools/contracts.py")!r}, *sys.argv[1:]])
 assert "--measure-stdlib" not in sys.argv and "stdlib.bytes" not in sys.argv
 report = json.loads(Path("build/contracts/last.json").read_text(encoding="utf-8"))
 assert all(s["passed"] for s in report["suites"])
+catalog = json.loads(Path("catalog.json").read_text(encoding="utf-8"))
+catalog["source_id"] = "0123456789abcdef" * 4
+for suite in catalog["suites"]:
+    if suite["name"] == "stdlib.bytes":
+        suite["name"] = "stdlib.replacement"
+Path("catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
 report["full_check"] = dict(passed=False, gaps=["No input trial reached: core/test.rv/<missing>"])
 Path(sys.argv[sys.argv.index("--report") + 1]).write_text(json.dumps(report), encoding="utf-8")
 sys.exit(1)

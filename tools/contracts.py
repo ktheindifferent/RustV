@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from contextlib import nullcontext
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,6 @@ import time
 import contract_coverage
 import contract_kernels
 import docs_api
-import stdlib_progress
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build/contracts"
@@ -83,11 +83,25 @@ def source_files(root):
         yield from (root / folder).rglob("*.rv")
 
 
+def snapshot_files(root):
+    yield from source_files(root)
+    yield from (root / "tests/contracts").rglob("*.rv")
+    yield root / "tests/contracts/kernel_host.rs"
+
+
+def source_id(root):
+    """Identify a set of sources across checkouts, including uncommitted edits."""
+    digest = hashlib.sha256()
+    for path in sorted(snapshot_files(root)):
+        name = path.relative_to(root).as_posix().encode("utf-8")
+        digest.update(name + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def snapshot(destination, source=ROOT):
     """Use the same RustV sources for discovery, attribution and execution."""
-    files = [*source_files(source), *(source / "tests/contracts").rglob("*.rv"),
-             source / "tests/contracts/kernel_host.rs"]
-    for path in files:
+    for path in snapshot_files(source):
         copy = destination / path.relative_to(source)
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, copy)
@@ -148,7 +162,7 @@ def compiler_functions(root=ROOT):
 
 
 def catalog(root=ROOT):
-    public = {key: set(group["rustv"]) for key, group in stdlib_progress.functions().items()}
+    public = contract_coverage.standard_functions(root)
     compiler = compiler_functions(root)
     kernels = {name for name, public_fn in contract_kernels.functions(root).items() if public_fn}
     lantern = contract_coverage.lantern_functions(root)
@@ -190,7 +204,7 @@ def catalog(root=ROOT):
     frontend = {"compiler." + name for name in compiler}
     exports = {"kernel." + name for name in kernels}
     return dict(suites=suites, stdlib=len(std), compiler=len(frontend), kernels=len(exports),
-                lantern_exports=len(lantern),
+                lantern_exports=len(lantern), source_id=source_id(root),
                 missing=sorted((std | frontend | exports | set(lantern.values())) - covered))
 
 

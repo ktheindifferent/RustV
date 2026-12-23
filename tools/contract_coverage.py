@@ -13,7 +13,6 @@ import tempfile
 import cargo_build
 import docs_api
 import prepare_libgit2
-import stdlib_progress
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
@@ -106,6 +105,18 @@ def instrument(generated, names):
     return generated[:start] + body
 
 
+def standard_functions(root=ROOT):
+    """Use the registry's paths but read declarations from this run's copy."""
+    functions = {}
+    for module, path in docs_api.rustv_sources():
+        source = root / path.relative_to(ROOT)
+        names = functions.setdefault(module, set())
+        for name, *_ in docs_api.rustv_exports(source, module):
+            if name[0].islower():
+                names.add(f"{module}.{name}")
+    return functions
+
+
 def lantern_functions(root=ROOT):
     """The headless core module is separate from the optional window bindings."""
     names = {}
@@ -122,7 +133,7 @@ class Measurement:
         self.sdk = sdk
         self.root = root
         self.origins = {}
-        self.public = set().union(*(set(g["rustv"]) for g in stdlib_progress.functions().values()))
+        self.public = set().union(*standard_functions(root).values())
         self.lantern = lantern_functions(root)
         self.helpers = set()
         self.hits = set()

@@ -24,7 +24,8 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<text> version, option<text> started, option<Library> library,
                           option<int> kernels, option<Library> kernel,
                           option<int> lantern_exports, option<Entries> lantern, option<Sources> sources,
-                          option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls);
+                          option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls,
+                          option<text> source_id);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
                         option<bool> require_all);
 
@@ -109,8 +110,33 @@ fn complete_measurement(Report report) -> bool {
         light.public > 0 && light.executed == light.public && src.trial_executed == some(src.total)
 }
 
+// A saved report can contain suites that have since left the catalog.
+// Only structured names may become area icons or command arguments.
+fn valid_suite_name(text name) -> bool {
+    let parts = text_split(name,".");
+    if list_len(parts) != 2 || parts[1] == "" ||
+       !list_contains(["stdlib","compiler","kernel","lantern","language"],parts[0]) { return false; }
+    for i, c in text.codepoints(parts[1]) {
+        if c >= 97 && c <= 122 { continue; }
+        if i == 0 || (c != 95 && (c < 48 || c > 57)) { return false; }
+    }
+    true
+}
+
+fn entry_count(Report report) -> int {
+    report.stdlib + report.compiler + option_unwrap_or(report.kernels,0) + option_unwrap_or(report.lantern_exports,0)
+}
+
 fn read_report(path file) -> result<Report> {
     let report = json.decode::<Report>(fs.read_text_bounded(file, 8388608)?)?;
+    if let some(id) = report.source_id {
+        if text.byte_len(id) != 64 || !text.ascii_hex(id) || id != text.lower(id) {
+            return err("Invalid source identifier.");
+        }
+    }
+    if report.stdlib > 1000000000 || report.compiler > 1000000000 ||
+       option_unwrap_or(report.kernels,0) > 1000000000 || option_unwrap_or(report.lantern_exports,0) > 1000000000 ||
+       list_len(report.missing) > entry_count(report) { return err("Invalid source inventory."); }
     if report.stage > 2 || report.trials == 0 || report.trials > 100000 || !decimal(report.seed) {
         return err("Invalid run settings.");
     }
@@ -157,7 +183,8 @@ fn read_report(path file) -> result<Report> {
     let mut seen = set<text>();
     for suite in report.suites {
         let names = set_from(suite.cases);
-        if !set_insert(seen,suite.name) || is_none(suite.passed) || set_len(names) != list_len(suite.cases) ||
+        if !valid_suite_name(suite.name) || !set_insert(seen,suite.name) ||
+           is_none(suite.passed) || set_len(names) != list_len(suite.cases) ||
            list_len(suite.cases) == 0 || (suite.passed == some(true) && passed_cases(suite) != list_len(suite.cases)) {
             return err("Inconsistent suite results.");
         }

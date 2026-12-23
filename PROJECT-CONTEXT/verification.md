@@ -256,9 +256,13 @@ when changing either output format.
 
 The runner snapshots the RustV tests and all RustV files under `core`,
 `compiler` and `stdlib` before discovery. A port can add tests while an
-instrumented SDK is compiling. Keep discovery and execution on the same copy and reject
-any mismatch in test names. `python3 tests/contract_runner.py` simulates
-this edit. Rebuild the SDK before running against a new library revision.
+instrumented SDK is compiling. `standard_functions` in `tools/contract_coverage.py`
+reads the registered module paths from the copy so public names, probes
+and direct calls agree. `source_id` in `tools/contracts.py` identifies the
+snapshot by sorted relative paths and file contents, including the kernel
+test adapter. `python3 tests/contract_runner.py` checks edits and renames
+and compares the export set with `tools/stdlib_progress.py`. The ID excludes
+compiled outputs. Rebuild the SDK before running against a new library revision.
 When changing the files embedded by `bootstrap/synchronous.rs`, update
 the shared input list in `tools/contract_coverage.py` for the text module
 inside `build/unicode_text.rs`. The SDK calls those definitions directly.
@@ -358,7 +362,9 @@ Powers through 10^22 are exact in binary64 and exercise
 
 Use `make check-contracts` for the stage 2 gate and offline report, or
 `make test-lab` for interactive selection. [Test Lab](../tools/test_lab/main.rv)
-reads the catalog at startup. Its RustV server validates an explicit
+reads the catalog at startup and again after a job. Saved runs use their
+own counts and may have a different or absent `source_id`. Keep removed
+suites reviewable but exclude them from run selection. Its RustV server validates an explicit
 suite list, compiler stage and unsigned inputs, then passes arguments
 directly to the Python runner. Keep 64-bit input values as decimal
 strings across the browser boundary. Run `python3 tests/test_lab.py`

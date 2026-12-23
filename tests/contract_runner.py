@@ -14,8 +14,12 @@ sys.path.insert(0, str(ROOT / "tools"))
 import contracts
 import contract_coverage
 import contract_kernels
+import stdlib_progress
 
 report = contracts.catalog()
+assert re.fullmatch("[0-9a-f]{64}", report["source_id"])
+assert set().union(*contract_coverage.standard_functions().values()) == {
+    name for group in stdlib_progress.functions().values() for name in group["rustv"]}
 assert report["stdlib"] and report["compiler"] and report["kernels"] and report["lantern_exports"]
 assert not [name for name in report["missing"]
             if name.startswith(("compiler.", "kernel.", "lantern."))], report["missing"]
@@ -307,6 +311,31 @@ fn test_third() -> bool { true }
     source = first / suite["source"]
     source.write_text("fn test_original() -> bool { true }", encoding="utf-8")
     contracts.snapshot(frozen, first)
+    baseline = contracts.catalog(frozen)
+    identity = baseline["source_id"]
+    assert contracts.source_id(first) == identity
+    (first / "build.log").write_text("outside the source set", encoding="utf-8")
+    assert contracts.source_id(first) == identity
+    # Check content, including a body-only edit and the kernel adapter.
+    for relative in ("core/bytes.rv", "tests/contracts/kernel_host.rs", suite["source"]):
+        file = first / relative
+        original = file.read_bytes()
+        file.write_bytes(original + b"\n")
+        assert contracts.source_id(first) != identity
+        file.write_bytes(original)
+    renamed = source.rename(source.with_name("renamed.rv"))
+    assert contracts.source_id(first) != identity
+    renamed.rename(source)
+    assert contracts.source_id(first) == identity
+    # Discovery and instrumentation must agree about declarations even
+    # when the copied SDK and the live checkout have different exports.
+    with (first / "core/bytes.rv").open("a", encoding="utf-8") as output:
+        output.write("\nfn new_export() -> int { 1 }\n")
+    changed = contracts.catalog(first)
+    assert changed["stdlib"] == baseline["stdlib"] + 1 and "bytes.new_export" in changed["missing"]
+    assert "bytes.new_export" in contract_coverage.Measurement(None, first).public
+    assert "bytes.new_export" not in contract_coverage.Measurement(None, frozen).public
+    assert contracts.catalog(frozen) == baseline and changed["source_id"] != identity
     for entry in ("tests/contracts/kernel_host.rs", "core/native_fields.rv", "core/random_draw.rv",
                   "tests/contracts/kernel/boot.rv", "core/light_pass.rv", "core/lantern_grid.rv",
                   "core/texture_pixel.rv", "tests/contracts/lantern/routes.rv"):

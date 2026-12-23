@@ -40,7 +40,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     toast('Command copied');
   }
-  const failures = () => rows.filter(r => r.state === 'failed').map(r => r.name);
+  const failures = () => rows.filter(r => r.box && r.state === 'failed').map(r => r.name);
   function controls() {
     const disabled = busy || submitting || !rows.length;
     $('#failed').disabled = disabled || !failures().length;
@@ -50,14 +50,14 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const button of all('#detail .launch, #detail .replay')) button.disabled = disabled;
   }
   function selection() {
-    const visible = rows.filter(r => !r.row.hidden);
+    const visible = rows.filter(r => r.box && !r.row.hidden);
     const checked = visible.filter(r => selected.has(r.name)).length;
-    for (const r of rows) r.box.checked = selected.has(r.name);
+    for (const r of rows) if (r.box) r.box.checked = selected.has(r.name);
     $('#select-all').checked = checked > 0 && checked === visible.length;
     $('#select-all').indeterminate = checked > 0 && checked < visible.length;
     $('#select-all').disabled = !visible.length;
     $('#deselect').hidden = !selected.size;
-    $('#visible').textContent = visible.length + ' of ' + rows.length + ' suites' +
+    $('#visible').textContent = $('#suite-count').textContent + ' of ' + rows.length + ' suites' +
       (selected.size ? ' · ' + selected.size + ' selected' : '');
     controls();
   }
@@ -132,6 +132,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return {...row.dataset, row, panel, box: row.querySelector('input'),
               calls, search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
+    const available = new Set(rows.filter(r => r.box).map(r => r.name));
+    for (const name of selected) if (!available.has(name)) selected.delete(name);
     if (!live) {
       for (const button of all('.replay')) button.lastChild.textContent = 'Copy replay ' + button.dataset.trial;
     }
@@ -264,7 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (field.type !== 'checkbox') return;
     for (const r of rows) {
-      if (r.box === field || (field.id === 'select-all' && !r.row.hidden)) {
+      if (r.box && (r.box === field || (field.id === 'select-all' && !r.row.hidden))) {
         if (field.checked) selected.add(r.name);
         else selected.delete(r.name);
       }

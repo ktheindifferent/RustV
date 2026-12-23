@@ -64,11 +64,18 @@ for functions with no such hit in *any* suite that names them.
 
 Test Lab runs one job at a time. It keeps the six most recent reports
 in memory and saves the latest one in `build/contracts/last.json` and
-`build/contracts/index.html`. Restart it after changing the SDK or test
-inventory. The saved HTML opens offline. It can filter tests, show
+`build/contracts/index.html`. The saved HTML opens offline. It can filter tests, show
 diagnostics and copy replay commands. Open the live runner to start a
 new job. Review failures for local paths or sensitive test data before
 sharing a report.
+
+**Sources** shows the first 12 digits of the selected run’s `source_id`.
+The full value is in the JSON report. Test Lab compares the run with the
+catalog it loaded at startup, after a run or at export. **Sources differ**
+means a RustV source or test changed. The report keeps its original totals.
+You can still inspect a removed suite and its failing inputs. **Run failed**
+skips these archived suites. Rebuild the SDK and restart Test Lab after
+an SDK change. An offline page retains the comparison made at export.
 
 To keep a named JSON result, choose a new file in an existing directory.
 Exporting it replaces the latest saved report.
@@ -91,6 +98,11 @@ timeout, duplicate, missing or unexpected result fails the command.
 Use `--timeout 300` for a five-minute budget per compile-and-test batch.
 For kernels the deadline applies separately to emission, compilation and
 each case.
+
+The source identifier covers the relative paths and contents of those
+RustV files, the RustV tests and `tests/contracts/kernel_host.rs`. It
+includes uncommitted edits. It does not identify the compiler binary,
+generated SDK, Rust host code outside the test adapter or build flags.
 
 Each standard library module has its own suite. For example, the
 [graph tests](../tests/contracts/stdlib/graph.rv) compare paths against
