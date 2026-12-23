@@ -28,7 +28,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - `core/json.rv` implements numeric range checks and decimal formatting. `core/json_path.rv` shares the strict pointer parser and builds typed diagnostics. The SDK no longer depends on `serde_path_to_error`. The host still stores values and captures Serde events. See [typed JSON](library.md#typed-json-and-streaming).
 
-- `core/fs.rv` selects watch roots. On Linux and Android, `core/inotify.rv` tracks recursive directories and classifies kernel events. `stdlib/modules/watch_linux.rs` owns descriptors, directory reads and thread lifetime. On Windows, `core/watch_windows.rv` decodes names and pairs renames. `stdlib/modules/watch_windows.rs` manages the completion port and directory handles. Other targets still use `notify`. See [file notifications](library.md#file-notifications).
+- `core/fs.rv` selects watch roots. On Linux and Android, `core/inotify.rv` tracks recursive directories and classifies kernel events. `stdlib/modules/watch_linux.rs` owns descriptors, directory reads and thread lifetime. On Windows, `core/watch_windows.rv` decodes names and pairs renames. `stdlib/modules/watch_windows.rs` manages the completion port and directory handles. On macOS, `core/fsevents.rv` filters event paths and maps combined changes. `stdlib/modules/watch_apple.rs` owns the FSEvents stream. Other targets still use `notify`. See [file notifications](library.md#file-notifications).
 
 - `core/regex.rv` quotes literal patterns. `core/regex_template.rv` parses capture references for text, binary and streamed replacements. The host still compiles patterns and performs searches with `regex`. See [replacement templates](library.md#replacement-templates).
 

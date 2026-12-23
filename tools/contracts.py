@@ -38,6 +38,7 @@ TARGET_SOURCES = {
 COMPANIONS = {
     **TARGET_SOURCES,
     "stdlib.digest_bytes": ("digest_blocks", "sha256"),
+    "stdlib.fsevents": ("fsevents",),
     "stdlib.http_request": ("http_link", "http_request"),
     "stdlib.http_retry": ("calendar", "http_retry"),
     "stdlib.identity": ("file_identity",),
@@ -58,6 +59,7 @@ HOST_MODULES = {"file_identity": "identity_host.rv", "inotify": "inotify_host.rv
 FRAGMENTS = {
     "archive": (("use std bytes ", "host fn zeroes("), ("fn _portable(", "fn _short(")),
     "audio": (("fn _interpolate(", "fn play_wav("),),
+    "fsevents": (("const SCAN =", None),),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
             ("fn _le(", "fn _invalid("), ("fn _signed(", None)),

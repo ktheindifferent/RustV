@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+
+fn parent(path name) -> option<path> { fs.parent(name) }
+
+fn test_apple_root_filters() -> result<unit> {
+    let root = path("edits");
+    let nest = fs.join(root, "child");
+    let sub = fs.join(nest, "sub");
+    let file = fs.join(sub, "name");
+    let mut roots = map<path, bool>();
+    put(roots, root, false);
+    test.expect(_observed(roots, root) && _observed(roots, nest), "shallow");
+    test.expect(!_observed(roots, sub) && !_observed(roots, file), "depth");
+    put(roots, nest, false);
+    test.expect(_observed(roots, sub) && !_observed(roots, file), "two shallow roots");
+    put(roots, root, true);
+    test.expect(_observed(roots, file), "recursive alias");
+    test.expect(!_observed(roots, path("edits-other/child")), "component boundary");
+    test.equal(changes(roots, path("unrelated"), 0x100), list<text>());
+    test.equal(changes(roots, file, 0x10), list<text>());
+    test.equal(changes(roots, file, 0x40), ["other"]);
+    for flag in [1, 2, 4, 32, 128] {
+        test.equal(changes(roots, path("unrelated"), flag | 0x100), ["rescan"]);
+    }
+    ok(())
+}
+
+fn test_apple_combined_notifications() -> result<unit> {
+    let file = path("data");
+    let mut roots = map<path, bool>();
+    put(roots, file, false);
+    test.equal(changes(roots, file, 0x410100), ["create"]);
+    test.equal(changes(roots, file, 0x1ff00), ["create", "remove", "rename", "modify"]);
+    trials(|n| {
+        let flags = (draw(n, 0) & 255) << 8;
+        let kinds = changes(roots, file, flags);
+        test.equal(list_contains(kinds, "create"), flags & 0x0100 != 0);
+        test.equal(list_contains(kinds, "remove"), flags & 0x0200 != 0);
+        test.equal(list_contains(kinds, "rename"), flags & 0x0800 != 0);
+        test.equal(list_contains(kinds, "modify"), flags & 0xf400 != 0);
+        test.equal(list_contains(kinds, "other"), flags == 0);
+        ok(())
+    })
+}

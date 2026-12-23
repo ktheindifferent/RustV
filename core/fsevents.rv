@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// macOS reports absolute paths. An immediate child matches either
+// kind of root. Further ancestors must have recursive monitoring.
+use host;
+host fn parent(path name) -> option<path>;
+
+const SCAN = 0x01;
+const DROPPED = 0x06;
+const HISTORY_DONE = 0x10;
+const ROOT_CHANGED = 0x20;
+const UNMOUNT = 0x80;
+const CREATED = 0x100;
+const REMOVED = 0x200;
+const METADATA = 0x400;
+const RENAMED = 0x800;
+const MODIFIED = 0x1000;
+const FINDER_INFO = 0x2000;
+const CHANGE_OWNER = 0x4000;
+const EXTENDED = 0x8000;
+const CLONED = 0x00400000;
+
+fn _observed(map<path, bool> roots, path name) -> bool {
+    if map_contains(roots, name) { return true; }
+    let mut at = parent(name);
+    let mut direct = true;
+    while let some(folder) = at {
+        if let some(tree) = map_get(roots, folder) {
+            if direct || tree { return true; }
+        }
+        at = parent(folder);
+        direct = false;
+    }
+    false
+}
+
+// A single entry can combine creation, writes and a rename. Deliver
+// each kind once. Loss and root changes affect the whole subscription,
+// even when the reported path falls outside its shallow filters.
+fn changes(map<path, bool> roots, path name, int flags) -> list<text> {
+    if flags & (SCAN | DROPPED | ROOT_CHANGED | UNMOUNT) != 0 { return ["rescan"]; }
+    if flags & HISTORY_DONE != 0 || !_observed(roots, name) { return list<text>(); }
+    let mut events = list<text>();
+    if flags & (CREATED | CLONED) != 0 { push(events, "create"); }
+    if flags & REMOVED != 0 { push(events, "remove"); }
+    if flags & RENAMED != 0 { push(events, "rename"); }
+    if flags & (MODIFIED | METADATA | FINDER_INFO | CHANGE_OWNER | EXTENDED) != 0 {
+        push(events, "modify");
+    }
+    if list_len(events) == 0 { push(events, "other"); }
+    events
+}

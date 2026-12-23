@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert subprocess.check_output([app], cwd=work, encoding="utf-8", timeout=25) == "streams\n"
         (work / "edits/note").unlink()
 
-    if os.name == "nt" or sys.platform.startswith("linux"):
+    if os.name == "nt" or sys.platform in ("linux", "darwin"):
         subprocess.run([stages[-1], "build", ROOT / "tests/watch_tree.rv", "-o", app],
                        check=True, timeout=120)
         assert subprocess.check_output([app], cwd=work, encoding="utf-8", timeout=25) == "watched\n"

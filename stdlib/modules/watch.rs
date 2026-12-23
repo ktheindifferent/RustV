@@ -6,7 +6,15 @@ mod backend;
 #[cfg(windows)]
 #[path = "watch_windows.rs"]
 mod backend;
-#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+#[cfg(target_os = "macos")]
+#[path = "watch_apple.rs"]
+mod backend;
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+)))]
 #[path = "watch_notify.rs"]
 mod backend;
 

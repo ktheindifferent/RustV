@@ -962,7 +962,18 @@ on shutdown and partial registration. Each completion returns one
 allocation. Keep the shutdown packet null. Run `python3 tests/file_streams.py`
 on Windows for recursive edits, replacement and file filtering. Use a
 native Windows runner for existing subdirectories. Wine can miss edits
-below them. Other platforms still use `watch_notify.rs`.
+below them.
+
+On macOS, `core/fsevents.rv` checks ancestors against canonical roots.
+A shallow root also matches its direct children. Watch the containing
+directory for a file and keep the file itself in the filter. Coalesced
+flags can describe multiple changes. Report drops and root moves as
+rescan events even outside the filter. `watch_apple.rs` schedules the
+stream on a serial dispatch queue. FSEvents retains the shared context
+for its callbacks. Mark delivery inactive before stopping, invalidating
+and releasing the stream. Use `python3 tools/contracts.py stdlib.fsevents`
+on any host and `python3 tests/file_streams.py` on macOS. Other platforms
+still use `watch_notify.rs`.
 
 ## Tasks
 

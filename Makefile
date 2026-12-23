@@ -295,7 +295,7 @@ build/audio.rs: core/audio.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 # Export one private runtime for synchronous standard library modules.
-NATIVE_CORE := build/archive.rs build/csv_index.rs build/glob_walk.rs build/inotify.rs build/random_stream.rs build/wav.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
+NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/glob_walk.rs build/inotify.rs build/random_stream.rs build/wav.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
 build/table_summary.rs: core/table_summary.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
