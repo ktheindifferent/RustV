@@ -97,7 +97,11 @@ The [bit-field tests](../tests/contracts/kernel/fields.rv) check each
 changed bit and both neighboring ranges. The [frame tests](../tests/contracts/kernel/frames.rv)
 compare an exact workspace with a buffer one byte too short. The
 [boot tests](../tests/contracts/kernel/boot.rv) build synthetic memory
-maps and check which pages can be allocated. These tests exercise the
+maps and check which pages can be allocated. Run
+`python3 tools/contracts.py kernel.paging kernel.pages --stage 2` to check
+[page table edits](../tests/contracts/kernel/pages.rv), including failed
+operations that must preserve the entire table, permission changes and
+the unmapped stack guard. These tests exercise the
 algorithms through checked slices. Use the platform checks for the host
 bindings, hardware interfaces and complete images.
 

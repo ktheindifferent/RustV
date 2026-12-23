@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Inactive x64 page tables. Addresses are numbers in a byte buffer.
+// The host gives these cases the same fixed 1 MiB as the EFI adapter.
+use native;
+
+export fn test_kernel_pages_ranges(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bytes = 6 * 4096;
+    let pool = native.region(out, 0, bytes);
+    let saved = native.region(out, bytes, bytes);
+    let view = native.view(pool);
+    let bits = 32 + n % 21;
+    let base = (1 << bits) - bytes;
+    if native.x64_init(pool, base + 4096, bits) || native.x64_init(pool, base + 1, bits) ||
+        native.x64_init(native.region(pool, 0, bytes - 1), 0, bits) || !guard(pool, 0) {
+        return violation(report, b"unaligned or out-of-range arena changed storage");
+    }
+    if !native.little_endian() { return 0; }
+    let some(flags) = native.x64_flags(true, false, true, false, n & 7)
+        else { return violation(report, b"data flags"); };
+    let some(code) = native.x64_flags(false, true, false, false, (n >> 3) & 7)
+        else { return violation(report, b"code flags"); };
+    // Cross a 2 MiB boundary, allocating a second last-level table.
+    let start = (if n & 1 == 0 { 0 } else { 0xffff800000000000 }) + 0x1ff000;
+    let count = 3 + _draw(n, 0) % 30;
+    let address = (1 + _draw(n, 1) % 512) * 4096;
+    let limit = start + count * 4096;
+    if !native.x64_init(pool, base, bits) || !native.x64_map(pool, start, address, 4096, count, flags) ||
+        !native.copy(saved, 0, view, 0, bytes) ||
+        native.x64_map(pool, start - 4096, 0, 4096, 2, code) ||
+        native.x64_protect(pool, start, 4096, count + 1, code) ||
+        native.x64_unmap(pool, start, 4096, count + 1) ||
+        !native.equal(view, native.view(saved)) || native.x64_translate(view, start - 1) != none() ||
+        native.x64_translate(view, limit) != none() {
+        return violation(report, b"map conflict or partial range edit changed original table");
+    }
+    let some(stats) = native.x64_stats(view) else { return violation(report, b"valid hierarchy"); };
+    if stats.capacity != 5 || stats.tables != 5 || stats.small != count || stats.root != base + 4096 ||
+        stats.physical_bits != bits || !native.x64_protect(pool, start + 4096, 4096, count - 2, code) {
+        return violation(report, b"table budget or partial permission change");
+    }
+    for i in 0..count {
+        let offset = 4096 * i;
+        let access = if i == 0 || i == count - 1 { flags } else { code };
+        let some(page) = native.x64_walk(view, start + offset) else { return violation(report, b"lost page"); };
+        if page.start != start + offset || page.physical != address + offset ||
+            page.size != 4096 || page.flags != access || page.dirty || page.accessed ||
+            native.x64_translate(view, start + offset + 4095) != some(address + offset + 4095) {
+            return violation(report, b"page origin, last byte, flags or neighbor");
+        }
+    }
+    if !native.x64_unmap(pool, start, 4096, count) || native.x64_translate(view, start) != none() ||
+        !guard(native.region(out, 2 * bytes, 64), 0) {
+        return violation(report, b"unmap or output extent");
+    }
+    let some(empty) = native.x64_stats(view) else { return violation(report, b"invalid empty root"); };
+    if empty.tables != 1 || empty.small != 0 || empty.large != 0 || empty.huge != 0 {
+        return violation(report, b"table chain not reclaimed");
+    }
+    return 0;
+}
+
+export fn test_kernel_pages_sizes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = 5 * 4096;
+    let pool = native.region(out, 0, size);
+    let view = native.view(pool);
+    let huge = 1 << 30;
+    let big = 1 << 21;
+    let leaf = _draw(n, 0) % 512 * big;
+    let at = leaf + (n % 512) * 4096;
+    let origin = (1 + _draw(n, 1) % 47) * huge;
+    let some(first) = native.x64_flags(true, false, false, true, n & 7)
+        else { return violation(report, b"large page flags"); };
+    let some(other) = native.x64_flags(false, false, false, true, n & 7)
+        else { return violation(report, b"read-only flags"); };
+    if !native.little_endian() { return 0; }
+    if !native.x64_init(pool, 0x100000, 36) || !native.x64_map(pool, 0, origin, huge, 1, first) ||
+        native.x64_split(pool, 0, big) || !native.x64_split(pool, 0, huge) ||
+        !native.x64_split(pool, leaf, big) || native.x64_merge(pool, 0, huge) {
+        return violation(report, b"page size transitions");
+    }
+    let some(mixed) = native.x64_stats(view) else { return violation(report, b"invalid split"); };
+    if mixed.tables != 4 || mixed.small != 512 || mixed.large != 511 || mixed.huge != 0 ||
+        native.x64_translate(view, at + 4095) != some(origin + at + 4095) ||
+        !native.x64_protect(pool, at, 4096, 1, other) || native.x64_merge(pool, leaf, big) ||
+        !native.x64_protect(pool, at, 4096, 1, first) || !native.x64_merge(pool, leaf, big) ||
+        !native.x64_merge(pool, 0, huge) {
+        return violation(report, b"merge allowed different flags or lost translation");
+    }
+    let some(merged) = native.x64_walk(view, at) else { return violation(report, b"missing large page"); };
+    if merged.size != huge || merged.flags != first || merged.physical != origin ||
+        native.x64_translate(view, huge-1) != some(origin+huge-1) || native.x64_walk(view, huge) != none() ||
+        !guard(native.region(out, size, 64), 0) {
+        return violation(report, b"merged page limit or PAT");
+    }
+    return 0;
+}
+
+export fn test_kernel_pages_boot(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let record = native.region(work, 0, 264);
+    boot_fixture(record, n);
+    let boot = native.view(record);
+    let base = (1 + n % 128) << 21;
+    let workspace = base + 5 * 4096 + 1048576;
+    let window = (1 + _draw(n, 0) % 8) * 4096;
+    let gap = workspace + window;
+    let stack = gap + 4096;
+    let end = stack + 65536;
+    let bits = 32 + n % 21;
+    native.put_u64(record, 88, base);
+    native.put_u64(record, 96, end - base);
+    native.put_u64(record, 104, workspace);
+    native.put_u64(record, 112, window);
+    if native.capacity(out) != 1048576 ||
+        native.x64_boot_map(out, boot, 8193, 12288, 16384, bits) != none() ||
+        native.x64_boot_map(out, boot, 8192, 12288, 20480, bits) != none() ||
+        native.x64_boot_map(native.region(out, 0, 1048575), boot, 8192, 12288, 16384, bits) != none() ||
+        !guard(native.region(out, 0, 8192), 0) {
+        return violation(report, b"EFI section offsets, record extent or short page storage");
+    }
+    let root = native.x64_boot_map(out, boot, 8192, 12288, 16384, bits);
+    if !native.little_endian() {
+        if root != none() { return violation(report, b"unsupported boot byte order"); }
+        return 0;
+    }
+    let view = native.view(out);
+    if root != some(workspace - 1048576 + 4096) || native.x64_translate(view, base - 1) != none() ||
+        native.x64_translate(view, gap) != none() || native.x64_translate(view, stack - 1) != none() ||
+        native.x64_translate(view, end) != none() || !guard(work, 264) {
+        return violation(report, b"EFI root or unmapped stack boundary");
+    }
+    for i in 0..11 {
+        let address = if i < 5 { base + i * 4096 } else if i == 5 { workspace - 1 }
+            else if i == 6 { workspace } else if i == 7 { gap - 1 } else if i == 8 { stack }
+            else if i == 9 { end - 1 } else { 20 * 4096 + 15 };
+        let write = i == 3 || i >= 6;
+        let some(entry) = native.x64_walk(view, address) else { return violation(report, b"missing EFI page"); };
+        if native.x64_translate(view, address) != some(address) || entry.size != 4096 ||
+            entry.flags.user || entry.flags.global_page || entry.flags.writable != write ||
+            entry.flags.executable != (i == 1) || entry.flags.pat != (if i == 10 { 3 } else { 0 }) {
+            return violation(report, b"identity mapping, section permissions or framebuffer flags");
+        }
+    }
+    return 0;
+}

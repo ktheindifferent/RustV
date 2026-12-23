@@ -11,7 +11,7 @@ enum Case {
 }
 include!("cases.rs");
 
-fn trial(case: Case, input: u64) -> Result<(), String> {
+fn trial(case: Case, input: u64, capacity: usize) -> Result<(), String> {
     const GUARD: usize = 16;
     const LENGTH: usize = 4096;
     let size = (input % 513) as usize;
@@ -21,14 +21,14 @@ fn trial(case: Case, input: u64) -> Result<(), String> {
         chunk.copy_from_slice(&word[..chunk.len()]);
     }
     let mut report = [0u8; 256];
-    let mut output = [0xa5; GUARD + LENGTH + GUARD];
+    let mut output = vec![0xa5; GUARD + capacity + GUARD];
     let mut work = [0xa5; GUARD + LENGTH + GUARD];
     let scratch = &mut work[GUARD..GUARD + LENGTH];
     let length = match case {
         Case::Bytes(run) => run(
             input,
             &data[..size],
-            &mut output[GUARD..GUARD + LENGTH],
+            &mut output[GUARD..GUARD + capacity],
             scratch,
             &mut report,
         ),
@@ -46,8 +46,8 @@ fn trial(case: Case, input: u64) -> Result<(), String> {
             )
         }
     };
-    for storage in [&output, &work] {
-        if storage[..GUARD] != [0xa5; GUARD] || storage[GUARD + LENGTH..] != [0xa5; GUARD] {
+    for storage in [&output[..], &work[..]] {
+        if storage[..GUARD] != [0xa5; GUARD] || storage[storage.len() - GUARD..] != [0xa5; GUARD] {
             return Err("kernel modified guard bytes".into());
         }
     }
@@ -68,9 +68,16 @@ fn main() {
         .expect("unknown kernel test");
     let seed: u64 = env::var("RUSTV_SEED").unwrap().parse().unwrap();
     let count: u64 = env::var("RUSTV_CASES").unwrap().parse().unwrap();
+    // The EFI page builder takes exactly 1 MiB of private table storage.
+    // Only these cases get a larger output. Inputs never control its size.
+    let capacity = if name.starts_with("test_kernel_pages_") {
+        1 << 20
+    } else {
+        4096
+    };
     let run = |n| {
         eprintln!("RustV trial {n}");
-        if let Err(error) = trial(*case, n) {
+        if let Err(error) = trial(*case, n, capacity) {
             panic!("{error}");
         }
     };
