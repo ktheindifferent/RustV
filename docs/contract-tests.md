@@ -50,9 +50,10 @@ draw, on replays and on reports with more than 10,000 trials.
 
 Select **Measure standard library and Lantern execution** to build a
 separate SDK with runtime probes. Allow time for the first Cargo build.
-For finer detail, choose **Include SDK lines and branch outcomes by function**.
-This also enables entry measurement. The extra results appear under
-**SDK coverage by function** in both the live and offline views.
+For finer detail, choose **Include SDK and direct source coverage by function**.
+This also enables entry measurement. Both the live and offline views
+show SDK coverage. When a suite links RustV sources directly, its
+coverage appears in a separate section.
 
 Choose **Configure** and **Run full check** to run every suite with
 measurement and the requirements of `--require-all`. This uses your stage,
@@ -89,8 +90,9 @@ includes its name. **Source only** means there is no recorded hit in
 that test. The location is a starting point for review. A test may
 enter the function at a different call site.
 
-Search **Compiler coverage by function** or **SDK coverage by function**
-by name or source file. Each section has its own filters.
+Search **Compiler coverage by function**, **SDK coverage by function**
+or **Direct source coverage by function** by name or source file.
+Each section has its own filters.
 The list shows partial coverage first, then untouched and complete functions.
 A complete function has hits on every measured line and branch outcome in
 this run. Choose **Show coverage gaps** for the uncovered lines and
@@ -503,9 +505,21 @@ of a module also count once.
 These figures cover RustV code in the measured native SDK and Lantern.
 A platform helper may be exercised only by a separate source test and
 still appear untouched in the SDK. Kernel tests also run separately.
-Missing SDK lines and outcomes do not fail `--require-all`. Use them
-to find inputs to add. The full check still requires the compiler
-lines and outcomes, body entries and named calls described below.
+
+Try `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`.
+Expand **Direct source coverage by function** and search for
+`core/regex_rewrite.rv/_rewrite`. Selecting that function shows the
+results for both builds. The separate test program can pass a byte
+budget directly to the replacement engine. It can reach outcomes
+that the public native API cannot request.
+
+The optional JSON `direct_coverage` object has the same fields as
+`sdk_coverage`. It covers only the source files or fragments linked
+into the selected test programs, excluding test fixtures. A helper
+can appear in both builds, so adding their counts would overstate
+coverage. Gaps in either section do not fail `--require-all`. The
+full check still requires the compiler lines and outcomes, body
+entries and named calls described below.
 
 ### Interpret function entries
 

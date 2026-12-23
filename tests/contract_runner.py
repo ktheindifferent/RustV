@@ -376,6 +376,28 @@ fn main() {
     assert [site["label"] for site in b["unobserved"]] == ["match arm 1", "match arm 2"]
     assert stats["trial_lines"] == 1 and "trial_taken" not in stats
     assert b["example_lines"] == [] and "example_outcomes" not in b
+    # A companion has the original core source name even when only a
+    # fragment was linked. Never merge these counts into SDK coverage.
+    standalone = contract_coverage.Measurement(None, detailed=True)
+    assert standalone.direct_report() is None
+    linked = {name: dict(inputs=case.get("inputs", 0), trial_hits=[]) for name, case in rows.items()}
+    direct = contracts.read_coverage(lcov, functions, notes, linked, False, detailed=True)
+    assert linked["test_a"]["trial_hits"] == ["core/two  words.rv/last"]
+    left, right = direct["functions"]
+    assert left == dict(a, name="core/two  words.rv/first", source="core/two  words.rv")
+    assert right == dict(b, name="core/two  words.rv/last", source="core/two  words.rv")
+    standalone.record_direct([right])
+    for repeated in [[left, right], [left, left]]:
+        try:
+            standalone.record_direct(repeated)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted duplicate direct coverage")
+    assert standalone.direct_report()["functions"] == [right]
+    standalone.record_direct([left])
+    assert standalone.direct_report() == direct and not standalone.hits
+    assert "functions" not in contracts.read_coverage(lcov, functions, notes, linked, False)
     # The optional trial trailer distinguishes fixed examples from hits
     # inside a property. Only outcomes already taken in LCOV are eligible.
     site = "    2:4  example only if true  0,0"
@@ -397,6 +419,14 @@ fn main() {
     sampled = trial_report("    trial outcomes 1/4")
     assert sampled["trial_taken"] == sampled["functions"][0]["trial_taken"] == 1
     assert not sampled["functions"][0]["example_outcomes"]
+    # Do not report totals for a phase that an older driver omitted.
+    legacy = dict(left, name="core/two  words.rv/old", hit=0, uncovered=[2, 3])
+    del legacy["trial_lines"], legacy["example_lines"]
+    standalone.record_direct([legacy])
+    combined = standalone.direct_report()
+    assert combined["missed"] == [legacy["name"]] and "trial_lines" not in combined
+    assert all("example_lines" not in row for row in combined["functions"])
+    assert left["example_lines"] == [2]
     for inconsistent in [(counts,), (site,), (site, site, counts), (site, counts, counts),
                          (site, "    trial outcomes 1/4"), (site, "    trial outcomes 0/5"),
                          (site.replace("0,0", "0,1"), counts), (site.replace("2:4", "3:4"), counts),

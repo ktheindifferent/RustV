@@ -448,7 +448,13 @@ the private SDK. `bootstrap/test_coverage.rs` labels each line or decision
 by source location. `tools/contract_sites.py` unions the generated tables
 across embedded module copies before any tests run. This keeps unvisited
 outcomes in the total. Keep direct source tests and kernels separate
-because they run in other builds. The extra SDK figures are informational.
+because they run in other builds. The extra figures are informational.
+With `--sdk-coverage`, `read_coverage` also attributes LCOV from directly
+linked companions by original file and function. The `direct_coverage`
+section counts only linked declarations. Keep each companion in one test
+program so repeated builds cannot duplicate counts. Test the shared
+function dialog with `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`
+and search for `core/regex_rewrite.rv/_rewrite` in the exported report.
 Rebuild stage 0 after changing the emitter. Check ordinary LCOV with
 `python3 tests/test_coverage.py` and live, saved and older results with
 `python3 tests/test_lab.py --browser`.

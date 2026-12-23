@@ -114,6 +114,20 @@ async function test(browser) {
     await page.click(".copy:visible");
     assert.match(await page.evaluate(() => window.copied), / --sdk-coverage /);
 
+    await page.goto(pathToFileURL("direct.html").href);
+    for (const section of await page.locator(".by-function > summary").all()) await section.click();
+    await page.fill("#direct-path-search", "length");
+    await page.fill("#sdk-path-search", "missing");
+    await page.selectOption("#direct-path-status", "outside");
+    assert.equal(await page.textContent("#direct-path-count"), "1 of 1");
+    assert.equal(await page.textContent("#sdk-path-count"), "0 of 1");
+    await page.click(".by-function[data-area='Direct source'] .path-row .lookup");
+    const totals = page.locator("#function-suites .path-counts");
+    assert.equal(await totals.count(), 2);
+    assert.match(await totals.nth(0).textContent(), /SDK.*2 lines and 0 outcomes in input trials/);
+    assert.match(await totals.nth(1).textContent(), /Direct source.*1 line and 0 outcomes in input trials/);
+    await page.keyboard.press("Escape");
+
     // The live runner has since renamed the suite. An old report may
     // still show its hits, but cannot select it or launch an empty plan.
     await page.goto(fs.readFileSync(0, "utf8"));

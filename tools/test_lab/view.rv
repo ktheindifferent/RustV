@@ -334,10 +334,10 @@ fn function_locations(FunctionCoverage item) -> text {
     "<div class='path-info'><div class='path-counts'>" + summary + "</div>" + detail + "</div>"
 }
 
-fn coverage_summary(Coverage cov, bool sdk) -> text {
-    let area = if sdk { "SDK" } else { "Compiler" };
-    let filter_name = if sdk { "SDK" } else { "compiler" };
-    let prefix = if sdk { "sdk-path" } else { "path" };
+fn coverage_summary(Coverage cov, text area) -> text {
+    let filter_name = if area == "SDK" { area } else { text.lower(area) };
+    let prefix = if area == "SDK" { "sdk-path" }
+        else if area == "Direct source" { "direct-path" } else { "path" };
     let some(items) = cov.functions else { return ""; };
     if list_len(items) == 0 { return ""; }
     let mut partial = list<text>();
@@ -371,10 +371,12 @@ fn coverage_summary(Coverage cov, bool sdk) -> text {
     let filter = if is_some(cov.trial_lines) || outside > 0 {
         f"<option value='outside'>Outside trials only ({outside})</option>"
     } else { "" };
-    let scope = if sdk {
+    let scope = if area == "SDK" {
         "Counts cover the measured SDK and Lantern. Direct source tests and kernels run separately. SDK gaps do not fail the full check."
+    } else if area == "Direct source" {
+        "Only RustV sources linked directly into the selected tests appear here. A function can also run inside the SDK. Its counts stay separate."
     } else { "Line and outcome counts include all tests in this run." };
-    f"<details class='gaps by-function {tone}'><summary>{summary}{gaps}</summary>" + sampled +
+    f"<details class='gaps by-function {tone}' data-area='{area}'><summary>{summary}{gaps}</summary>" + sampled +
         f"<p>{scope} Locations use the recorded source version.</p>" +
         f"<div class='path-filters'><input id='{prefix}-search' type='search' placeholder='Find a function or file' aria-label='Find {filter_name} function or file'>" +
         f"<select id='{prefix}-status' aria-label='{area} coverage status'><option value='all'>All functions</option>" +
@@ -461,9 +463,10 @@ fn render(Report catalog, list<Report> history, int index) -> text {
     }
     let mut missing = shown.missing;
     let mut untouched = list<text>();
-    if let some(paths) = shown.sdk_coverage { push(out,coverage_summary(paths,true)); }
+    if let some(paths) = shown.sdk_coverage { push(out,coverage_summary(paths,"SDK")); }
+    if let some(direct) = shown.direct_coverage { push(out,coverage_summary(direct,"Direct source")); }
     if let some(cov) = shown.coverage {
-        push(out,coverage_summary(cov,false));
+        push(out,coverage_summary(cov,"Compiler"));
         if is_none(cov.functions) {
             for name in cov.missed { push(missing,"No measured hit in compiler."+name); }
         }

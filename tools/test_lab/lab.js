@@ -211,8 +211,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     showName($('#function-name'), name);
     const count = suites.childElementCount;
-    const item = all('.path-row').find(node => node.dataset.key === name);
-    if (item) suites.prepend(item.querySelector('.path-info').cloneNode(true));
+    // A private function can run both inside the SDK and in a program
+    // that links the RustV source directly. Keep the two scopes distinct.
+    const locations = all('.path-row').filter(node => node.dataset.key === name);
+    suites.prepend(...locations.map(row => {
+      const info = row.querySelector('.path-info').cloneNode(true);
+      const label = document.createElement('strong');
+      label.textContent = row.closest('.by-function').dataset.area;
+      info.querySelector('.path-counts').prepend(label);
+      return info;
+    }));
     const summary = [count + (count === 1 ? ' suite' : ' suites')];
     if (referenced) summary.push(referenced + (referenced === 1 ? ' test references it' : ' tests reference it'));
     if (!total) summary.push('No recorded test hits');

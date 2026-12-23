@@ -187,9 +187,37 @@ class Measurement:
         self.helpers = set()
         self.hits = set()
         self.source_hits = set()
+        self.direct = {}
         self.trial_probes = False
         self.detailed = detailed
         self.sites = None
+
+    def record_direct(self, rows):
+        # A companion belongs to one test program. Summing repeated
+        # builds of the same body would overstate both lines and hits.
+        batch = {}
+        for row in rows:
+            name = row["name"]
+            if name in self.direct or name in batch:
+                raise ValueError(f"Repeated direct coverage for {name}")
+            batch[name] = row
+        self.direct.update(batch)
+
+    def direct_report(self):
+        """Keep LCOV from separately linked RustV sources out of the SDK totals."""
+        if not self.direct:
+            return None
+        rows = [self.direct[name] for name in sorted(self.direct)]
+        totals = {key: sum(row[key] for row in rows)
+                  for key in ("lines", "hit", "branches", "taken")}
+        # Older stage binaries lack trial details. Show only phases
+        # measured for every batch instead of treating omissions as zero.
+        for key, extra in (("trial_lines", "example_lines"), ("trial_taken", "example_outcomes")):
+            if all(key in row for row in rows):
+                totals[key] = sum(row[key] for row in rows)
+            else:
+                rows = [{k: v for k, v in row.items() if k not in (key, extra)} for row in rows]
+        return dict(totals, functions=rows, missed=[row["name"] for row in rows if not row["hit"]])
 
     def generate(self):
         public_sources = {path.relative_to(ROOT).as_posix(): module

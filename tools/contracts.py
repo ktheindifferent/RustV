@@ -369,12 +369,17 @@ class CoverageTrace(list):
         return examples
 
 
-def compiler_coverage(functions, owners, sampled, traces, contents):
+def coverage_name(path, name, compiler):
+    return "compiler." + name if compiler else f"core/{path.name}/{name}"
+
+
+def function_coverage(functions, owners, sampled, traces, contents, compiler):
     """Attribute LCOV lines and decisions to their declaring RustV function."""
     rows = {}
     for name, (path, start, _) in functions.items():
-        key = "compiler." + name
-        rows[key] = dict(name=key, source="compiler/" + path.name, start=start, lines=0, hit=0,
+        key = coverage_name(path, name, compiler)
+        source = ("compiler/" if compiler else "core/") + path.name
+        rows[key] = dict(name=key, source=source, start=start, lines=0, hit=0,
                          branches=0, taken=0, uncovered=[], unobserved=[])
         if sampled is not None:
             rows[key].update(trial_lines=0, example_lines=[])
@@ -384,7 +389,7 @@ def compiler_coverage(functions, owners, sampled, traces, contents):
         def owner(number):
             key = owners[path].get(number)
             if key is None:
-                raise ValueError(f"Compiler coverage outside a function at {path.name}:{number}")
+                raise ValueError(f"Coverage outside a function at {path.name}:{number}")
             return rows[key]
 
         for line, count in line_counts.items():
@@ -426,7 +431,7 @@ def case_coverage(traces, functions, results, compiler):
     """Map each covered source line to the test that reached it and its function."""
     owners = {}
     for name, (path, start, stop) in functions.items():
-        key = "compiler." + name if compiler else f"core/{path.name}/{name}"
+        key = coverage_name(path, name, compiler)
         owners.setdefault(path, {}).update(dict.fromkeys(range(start, stop), key))
     counts = Counter()
     cases = {case: set() for case in results}
@@ -476,7 +481,7 @@ def case_coverage(traces, functions, results, compiler):
     return counts, cases, sampled, owners, trial_lines
 
 
-def read_coverage(report, functions, traces, results, compiler):
+def read_coverage(report, functions, traces, results, compiler, *, detailed=False):
     """Only count lines in the requested files, never the harness."""
     files = {path: set() for path, _, _ in functions.values()}
     counts, cases, sampled, owners, trial_lines = case_coverage(traces, functions, results, compiler)
@@ -524,8 +529,8 @@ def read_coverage(report, functions, traces, results, compiler):
     missed = [name for name, (path, start, end) in functions.items()
               if not any(start <= n < end for n in files.get(path, ()))]
     coverage = dict(lines=lines, hit=hits, branches=branches, taken=taken, missed=sorted(missed))
-    if compiler:
-        rows = coverage["functions"] = compiler_coverage(functions, owners, trial_lines, traces, contents)
+    if compiler or detailed:
+        rows = coverage["functions"] = function_coverage(functions, owners, trial_lines, traces, contents, compiler)
         if trial_lines is not None:
             coverage["trial_lines"] = sum(row["trial_lines"] for row in rows)
             if getattr(traces, "outcomes", None):
@@ -721,7 +726,10 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         elif measure:
             functions = compiler_functions(root) if compiler else function_spans(companions)
             try:
-                hits = read_coverage(lcov, functions, traces, results, compiler)
+                hits = read_coverage(lcov, functions, traces, results, compiler,
+                                     detailed=not compiler and measurement.detailed)
+                if not compiler and measurement.detailed:
+                    measurement.record_direct(hits["functions"])
             except ValueError as error:
                 coverage_error = f"Inconsistent coverage: {error}"
             else:
@@ -948,10 +956,18 @@ def execute(report, args, measurement, root=ROOT):
         calls = report["trial_calls"] = trial_calls(suites)
         if measurement.sites is not None:
             paths = report["sdk_coverage"] = measurement.sites.report()
+            direct = measurement.direct_report()
+            if direct:
+                report["direct_coverage"] = direct
             if not args.json:
                 print("SDK lines {hit}/{lines}, branches {taken}/{branches}".format(**paths))
                 print("During SDK input trials {trial_lines}/{lines} lines, "
                       "{trial_taken}/{branches} outcomes".format(**paths))
+                if direct:
+                    print("Direct source lines {hit}/{lines}, branches {taken}/{branches}".format(**direct))
+                    if "trial_taken" in direct:
+                        print("During direct source trials {trial_lines}/{lines} lines, "
+                              "{trial_taken}/{branches} outcomes".format(**direct))
         if args.strict and (library["missing"] or lantern["missing"]):
             success = False
         if not args.json:
@@ -991,7 +1007,7 @@ def main():
                         help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--sdk-coverage", action="store_true",
                         help="include --measure-stdlib and record lines and branch outcomes "
-                             "by function in the private SDK and Lantern")
+                             "by function in the private SDK, Lantern and separate direct source tests")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--report", type=Path, help="write a new JSON file and keep console progress")
     parser.add_argument("--stage", choices=(0, 1, 2), type=int, default=1)

@@ -284,6 +284,28 @@ def export(work):
         assert page.read_text(encoding="utf-8") == html
     if "--browser" in sys.argv:
         (work / "sdk.html").write_text(html, encoding="utf-8")
+    # One body can appear in the SDK and in direct source tests with
+    # different sets of trial hits. Preserve both in the function dialog.
+    helper = dict(entry, name="core/bytes.rv/length")
+    direct = dict(sdk, functions=[helper])
+    other = dict(helper, trial_lines=2, example_lines=[])
+    point = dict(detailed, direct_coverage=direct,
+                 sdk_coverage=dict(sdk, functions=[other], trial_lines=2))
+    source.write_text(json.dumps(point), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    html = page.read_text(encoding="utf-8")
+    assert "Direct source coverage by function" in html
+    assert html.count("id='direct-path-search'") == 1
+    assert html.count("data-key='core/bytes.rv/length'") == 2
+    if "--browser" in sys.argv:
+        (work / "direct.html").write_text(html, encoding="utf-8")
+    for bad in (dict(lines=4), dict(trial_taken=2), dict(trial_lines=0), dict(functions=[entry]),
+                dict(functions=[dict(helper, name="core/x.rv/length")]), dict(functions=[helper, helper]),
+                dict(functions=[dict(helper, name="core/bytes.rv/")]), dict(functions=[sample])):
+        source.write_text(json.dumps(dict(point, direct_coverage={**direct, **bad})), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid direct source" in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
     verify_full_trial_gate(work, source, page)
     # A previous report can predate both new inventory counts.
     fixture.pop("coverage")

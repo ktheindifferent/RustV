@@ -36,7 +36,8 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<int> kernels, option<Library> kernel,
                           option<int> lantern_exports, option<Entries> lantern, option<Sources> sources,
                           option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls,
-                          option<text> source_id, option<text> from_draw, option<Coverage> sdk_coverage);
+                          option<text> source_id, option<text> from_draw, option<Coverage> sdk_coverage,
+                          option<Coverage> direct_coverage);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
                         option<bool> require_all, option<text> from_draw, option<bool> sdk_coverage);
 
@@ -281,6 +282,21 @@ fn read_report(path file) -> result<Report> {
         if report.lantern_exports != some(light.public) || light.public > 1000000000 ||
            light.executed > light.public || light.public - light.executed != list_len(light.missing) {
             return err("Invalid Lantern coverage.");
+        }
+    }
+    if let some(direct) = report.direct_coverage {
+        let some(items) = direct.functions else { return err("Missing direct source functions."); };
+        if is_none(report.sdk_coverage) || list_len(items) == 0 ||
+           direct.hit > direct.lines || direct.taken > direct.branches ||
+           direct.lines > 1000000000 || direct.branches > 1000000000 ||
+           !valid_functions(direct,list_len(items),true) {
+            return err("Invalid direct source coverage.");
+        }
+        for item in items {
+            let parts = text_split(item.name,"/");
+            if list_len(parts) != 3 || parts[2] == "" || !text.starts_with(item.name,item.source+"/") {
+                return err("Invalid direct source name.");
+            }
         }
     }
     if let some(paths) = report.sdk_coverage {
