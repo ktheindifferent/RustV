@@ -310,6 +310,13 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
 
+Run `python3 tools/contracts.py language.ranges language.formatting --stage 2 --seed 3482130 --cases 2048`
+for endpoint order, inclusive maxima and formatted output. Reference
+sequences use a known span before narrowing. Never advance beyond the last
+value. For percentages, the largest numerator is 65535 so its product
+with 100 and division by eight stay exact in both float widths. Check
+evaluation order with slot revisions even if the field value repeats.
+
 Run `python3 tools/contracts.py compiler.operators compiler.literals language.programs --stage 2 --seed 10021 --cases 1536`
 for the expression and interpolation oracles. Run
 `python3 tools/contracts.py language.conditions --stage 2 --cases 8192 --seed 4194263`

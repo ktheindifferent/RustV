@@ -625,6 +625,28 @@ their exact order, the first propagated error or final value and a single
 deferred cleanup before the result. Replay one input to skip the initial
 sweep. Inputs 0 through 767 reproduce every case in that sweep.
 
+## Check ranges and formatted text
+
+```sh
+python3 tools/contracts.py language.ranges language.formatting --stage 2 --seed 3482130 --cases 2048
+python3 tools/contracts.py language.ranges language.formatting --stage 1 --replay 18446744073709551615
+```
+
+The [range tests](../tests/contracts/language/ranges.rv) build a reference
+sequence with a known length and a `while` loop. They compare exclusive,
+inclusive and descending ranges across all eight integer widths, including
+equal endpoints, signed minima and the last representable value. Two loops
+span the full 64-bit domain and break after at most 31 values.
+
+The [formatting tests](../tests/contracts/language/formatting.rv) compute
+digits by repeated division. They check signs, base prefixes and padding,
+including a 1,024-scalar field filled with four-byte characters. Integer
+arithmetic predicts ties to even for fixed-point and percentage output
+using exact eighths in both floating-point widths.
+
+Both suites record evaluation order. An error in a bound or a field must
+propagate unchanged and prevent later expressions from running.
+
 ## Check pattern matching and diagnostics
 
 ```sh

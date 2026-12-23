@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std task;
+use std test;
+use std text;
+
+// Derive padding from the scalar sequence, including combining marks,
+// zero-width joiners and embedded NULs.
+fn field_padding(int width, int size) -> int {
+    if size < width { width - size } else { 0 }
+}
+
+fn test_language_field_widths() -> result<unit> {
+    let empty = "";
+    let full = f"{empty:🌱^1024}";
+    test.equal(text.byte_len(full), 4096);
+    test.equal(full, text.repeat("🌱", 1024));
+    let longer = full + "!";
+    test.equal(f"{longer:·>1024}", longer);
+    trials(|n| {
+        let label = sample_text(n);
+        let length = list_len(text.codepoints(label));
+        let gap = field_padding(13, length);
+        let left = text.repeat("🌱", gap / 2);
+        let right = text.repeat("🌱", gap - gap / 2);
+        test.equal(f"{label:🌱^13}", left + label + right);
+        test.equal(f"{label:13}", label + text.repeat(" ", gap));
+        test.equal(f"{label:·>13}", text.repeat("·", gap) + label);
+        test.equal(f"{label:雪<13}", label + text.repeat("雪", gap));
+        test.equal(f"{{{label:1}}}", "{" + (if length == 0 { " " } else { label }) + "}");
+        let flag = n % 2 == 1;
+        test.equal(f"{flag:7}", if flag { "true   " } else { "false  " });
+        ok(())
+    })
+}
+
+fn field_digits(mut int value, int base) -> text {
+    let alphabet = "0123456789abcdef";
+    let mut digits = "";
+    loop {
+        let digit = value % base;
+        digits = alphabet[digit..digit+1] + digits;
+        value /= base;
+        if value == 0 { break; }
+    }
+    digits
+}
+
+fn field_zeros(text prefix, text digits, int width) -> text {
+    prefix + text.repeat("0", field_padding(width, text.byte_len(prefix) + text.byte_len(digits))) + digits
+}
+
+fn test_language_integer_fields() -> result<unit> {
+    trials(|n| {
+        let byte = n & 255;
+        let low16 = n & 65535;
+        let low32 = n & 0xffffffff;
+        let a = option_ok_or(to_i8(option_ok_or(to_i64(byte), "byte")? - 128i64), "i8")?;
+        let b = option_ok_or(to_i16(option_ok_or(to_i64(low16), "word")? - 32768i64), "i16")?;
+        let c = option_ok_or(to_i32(option_ok_or(to_i64(low32), "half")? - 2147483648i64), "i32")?;
+        let low = option_ok_or(to_i64(n & 0x7fffffffffffffff), "low bits")?;
+        let d = if n >> 63 == 0 { low } else { -9223372036854775808i64 + low };
+        test.equal(f"{a:#06x}", field_zeros("0x", field_digits(byte ^ 128, 16), 6));
+        test.equal(f"{b:#b}", "0b" + field_digits(low16 ^ 32768, 2));
+        test.equal(f"{c:#o}", "0o" + field_digits(low32 ^ 2147483648, 8));
+        let p = option_ok_or(to_u8(byte), "u8")?;
+        let q = option_ok_or(to_u16(low16), "u16")?;
+        let r = option_ok_or(to_u32(low32), "u32")?;
+        test.equal(f"{p:#010b}", field_zeros("0b", field_digits(byte, 2), 10));
+        test.equal(f"{q:#04o}", field_zeros("0o", field_digits(low16, 8), 4));
+        test.equal(f"{r:08X}", field_zeros("", text.upper(field_digits(low32, 16)), 8));
+        let hex_digits = field_digits(n, 16);
+        test.equal(f"{d:#018X}", field_zeros("0x", text.upper(hex_digits), 18));
+        test.equal(f"{n:x}", hex_digits);
+        test.equal(f"{d:b}", field_digits(n, 2));
+        let minus = n >> 63 == 1;
+        let magnitude = if minus { MAX_INT - n + 1 } else { n };
+        let digits = field_digits(magnitude, 10);
+        test.equal(f"{d:+05}", field_zeros(if minus { "-" } else { "+" }, digits, 5));
+        test.equal(f"{d:020}", field_zeros(if minus { "-" } else { "" }, digits, 20));
+        ok(())
+    })
+}
+
+fn nearest_eighth(int value) -> int {
+    let floor = value / 8;
+    let rem = value % 8;
+    if rem > 4 || (rem == 4 && floor % 2 == 1) { floor + 1 } else { floor }
+}
+
+fn decimal_fraction(int value, int scale, int precision) -> text {
+    int_text(value / scale) + "." + field_zeros("", int_text(value % scale), precision)
+}
+
+fn test_language_real_fields() -> result<unit> {
+    // Eighths and their products with 100 are exactly representable
+    // in both widths for this domain. Compute the ties using integers.
+    trials(|n| {
+        let k = n % 65536;
+        let value = math.real(k) / 8.0f64;
+        let small = math.from_int(k) / 8.0;
+        let whole = int_text(nearest_eighth(k));
+        let hundredths = nearest_eighth(k * 100);
+        let fixed = decimal_fraction(hundredths, 100, 2);
+        test.equal(f"{value:.0}", whole);
+        test.equal(f"{small:.0}", whole);
+        test.equal(f"{value:.2}", fixed);
+        test.equal(f"{small:.2f}", fixed);
+        let negative = -value;
+        test.equal(f"{negative:09.2f}", field_zeros("-", fixed, 9));
+        let exact = decimal_fraction(k * 125, 1000, 3) + text.repeat("0", 17);
+        test.equal(f"{value:.20}", exact);
+        test.equal(f"{small:.20f}", exact);
+        let percent = int_text(hundredths) + "%";
+        let tenth = decimal_fraction(nearest_eighth(k * 1000), 10, 1) + "%";
+        test.equal(f"{small:%}", percent);
+        test.equal(f"{negative:+.1%}", "-" + tenth);
+        test.equal(f"{value:+010.1%}", field_zeros("+", tenth, 10));
+        test.equal(f"{small:.<10.1%}", tenth + text.repeat(".", field_padding(10, text.byte_len(tenth))));
+        let powers = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000];
+        let exponent = draw(n, 0) % 10;
+        let digit = n % 9 + 1;
+        let science = math.real(digit * powers[exponent]);
+        test.equal(f"{science:.2e}", int_text(digit) + ".00e" + int_text(exponent));
+        test.equal(f"{science:.3E}", int_text(digit) + ".000E" + int_text(exponent));
+        ok(())
+    })
+}
+
+fn field_call(task.Slot<int> trace, int index, int value, int fault) -> result<int, int> {
+    test.expect(task.slot_publish(trace, index, value), "field order or duplicate call");
+    if index == fault { return err(index); }
+    ok(value)
+}
+
+fn field_sequence(task.Slot<int> trace, int n, int fault) -> result<text, int> {
+    let label = f"{{{field_call(trace, 0, n, fault)?:04}}} {field_call(trace, 1, n ^ 1, fault)?:#x} {field_call(trace, 2, n ^ 2, fault)?}";
+    ok(label)
+}
+
+fn test_language_field_effects() -> result<unit> {
+    trials(|n| {
+        let a = field_zeros("", int_text(n), 4);
+        let b = field_digits(n ^ 1, 16);
+        let c = int_text(n ^ 2);
+        for fault in [0,1,2,3] {
+            let trace: task.Slot<int> = task.slot();
+            let output = field_sequence(trace, n, fault);
+            if fault < 3 { test.equal(output, err(fault)); }
+            else { test.equal(output, ok("{" + a + "} 0x" + b + " " + c)); }
+            let final = task.slot_read(trace);
+            let last = if fault == 3 { 2 } else { fault };
+            test.equal(final.revision, last + 1);
+            test.equal(final.value, some(n ^ last));
+        }
+        ok(())
+    })
+}
