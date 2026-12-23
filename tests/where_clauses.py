@@ -17,6 +17,7 @@ BAD = [
     ('fn f<T>(T a) where T: flaat {}', 'unknown bound flaat'),
     ('fn f<T>(T a) where T: integer + float {}', 'float cannot be combined'),
     ('fn f(int a) where T: integer {}', 'where requires'),
+    ('fn first where T: eq {}', 'where requires'),
     ('fn f<T>(T a) where T: integer {} fn g(){ f("a"); }', 'requires an integer'),
     ('fn f<T>(T a) -> T where T: eq { a + a }', 'T: eq + add'),
     ('struct V<T>(T x) where T: integer; fn g(){ V(false); }', 'requires an integer'),
@@ -48,6 +49,8 @@ fn main() { print(label(data.Item("hello"))); }
             assert output.returncode == 1, (snippet, output)
             issue = json.loads(output.stdout)["diagnostics"][0]
             assert reason in issue["message"], (snippet, issue)
+            if reason == "where requires":
+                assert issue["location"]["column"] == snippet.index("where") + 1, issue
             if "flaat" in snippet:
                 assert "float" in str(issue["help"]) and issue["location"]["column"] == snippet.index("flaat") + 1, issue
     print("RustV predicates, combined bounds and source positions agree")

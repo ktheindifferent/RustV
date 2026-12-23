@@ -7,6 +7,7 @@ struct WhereClause(int keyword, int end, list<WhereBound> bounds, text error);
 // Find the next top-level comma, closing angle or end of a predicate.
 // A function pointer can include a tuple and an arrow in its arguments.
 fn bound_end(list<text> tokens, int start, int end) -> int {
+    if end > list_len(tokens) { return list_len(tokens); }
     let mut depth = 0;
     for i in start..end {
         let token = tokens[i];
@@ -22,6 +23,11 @@ fn bound_end(list<text> tokens, int start, int end) -> int {
 
 fn where_predicates(list<text> tokens, int open, int keyword, int end) -> WhereClause {
     let mut bounds = list<WhereBound>();
+    // A misplaced 'where' may itself occupy the first slot after
+    // the name. Diagnose it at the keyword, just like the seed.
+    if open > keyword || keyword >= end || end > list_len(tokens) {
+        return WhereClause(0, 0, bounds, "invalid where clause range");
+    }
     let mut parameters = map<text, (int, bool)>();
     if type_token(tokens, open) != "<" {
         return WhereClause(keyword, keyword, bounds, "where requires a generic declaration");

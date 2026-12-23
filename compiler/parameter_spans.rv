@@ -5,6 +5,7 @@
 fn parameter_spans(int open, int close, fn(int) -> int punctuation,
                    fn(int) -> int after_default) -> list<(int, int, int)> {
     let mut spans = list<(int, int, int)>();
+    if open >= close { return spans; }
     let mut first = open + 1;
     let mut parens = 0;
     let mut angles = 0;
@@ -15,7 +16,11 @@ fn parameter_spans(int open, int close, fn(int) -> int punctuation,
         // parameter available for editor navigation.
         if pos == close || (parens == 0 && angles == 0 && (c == 44 || c == 61)) {
             let end = if c == 61 { after_default(pos + 1) } else { pos };
+            // Keep only complete spans if a default scanner returned
+            // a stale position. A backward jump can revisit the same '='.
+            if c == 61 && (end <= pos || end > close) { return spans; }
             if pos > first { push(spans, (first, pos - 1, end)); }
+            if end == close { break; }
             first = end + 1;
             pos = first;
             continue;

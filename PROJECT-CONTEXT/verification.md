@@ -241,6 +241,12 @@ example in `tests/const_lengths.py` and the token checks in
 `tests/contracts/compiler/types.rv`. The pattern and inference suites
 also call the internal parsers and solvers with stale cursors, missing
 fields and invalid links. Those states need not be reachable from source.
+`tests/contracts/compiler/cursors.rv` checks ranges from a longer snapshot
+against a shorter one and a default scanner that fails to advance. Keep
+complete spans and stop at a bad callback. In `compiler/formats.rv`,
+convert the digit before adding it and saturate on overflow, even for a
+limit of `~0`. The ordinary formatting limits remain 1024 and 20.
+Run `python3 tools/contracts.py compiler.cursors compiler.literals --stage 2`.
 
 In `tests/contracts/language/control.rv`, slot snapshots make order and
 cleanup observable across `defer`, `?`, loop exits and default arguments.

@@ -15,6 +15,7 @@ fn word_byte(int c) -> bool {
 }
 
 fn string_span(bytes source, int start) -> Span {
+    if byte_at(source, start) == 256 { return Span(3, start); }
     let mut pos = start + 1;
     loop {
         let c = byte_at(source, pos);
@@ -25,6 +26,7 @@ fn string_span(bytes source, int start) -> Span {
 }
 
 fn word_span(bytes source, int start) -> Span {
+    if byte_at(source, start) == 256 { return Span(3, start); }
     let mut pos = start + 1;
     while word_byte(byte_at(source, pos)) { pos += 1; }
     return Span(2, pos);
@@ -40,6 +42,7 @@ fn digits_end(bytes source, int start) -> int {
 }
 
 fn number_span(bytes source, int start, int first) -> Span {
+    if byte_at(source, start) == 256 { return Span(3, start); }
     // Base prefixes 0b, 0o and 0x. Consume the entire candidate so the parser
     // can reject invalid digits or an overflowing literal at its source location.
     let prefix = byte_at(source, start + 1);
@@ -73,6 +76,7 @@ fn number_span(bytes source, int start, int first) -> Span {
 }
 
 fn comment_span(bytes source, int start) -> Span {
+    if byte_at(source, start) == 256 || byte_at(source, start + 1) == 256 { return Span(3, start); }
     let mut pos = start + 2;
     loop {
         let c = byte_at(source, pos);
@@ -86,7 +90,8 @@ fn operator_end(int c, int next, int start) -> int {
     // expression parser combines it with = when comparing two operands.
     let comparison = c == 60 || c == 61 || c == 33;
     let arithmetic = c == 43 || c == 45 || c == 42 || c == 47 || c == 37;
-    return if (comparison || arithmetic) && next == 61 || (c == 38 || c == 124) && next == c { start + 2 } else { start + 1 };
+    let width = if (comparison || arithmetic) && next == 61 || (c == 38 || c == 124) && next == c { 2 } else { 1 };
+    return if start > ~width { start } else { start + width };
 }
 
 // All tokens are nonempty. A zero-width span marks the first invalid

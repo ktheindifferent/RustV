@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes;
+
+// Edit a shorter snapshot while the index still points into the old one.
+// Invalid token spans keep the cursor in place. No byte can be consumed.
+fn test_scanner_stale_byte_positions() -> result<unit> {
+    trials(|n| {
+        let input = sample_bytes(n, n % 41);
+        let size = bytes.len(input);
+        let stale = if n < size { size } else { n };
+        for start in [stale, size, size + 1, MAX_INT - 1, MAX_INT] {
+            for span in [word_span(input, start), string_span(input, start),
+                comment_span(input, start), number_span(input, start, 48)] {
+                test.equal((span.kind, span.end), (3, start));
+            }
+            test.equal(digits_end(input, start), start);
+            test.equal(suffix_end(input, start), start);
+            test.equal(field_escape(input, start), (start, 0));
+            test.equal(interpolation_end(input, start), none());
+        }
+        test.equal(comment_span(b"/", 0).kind, 3);
+        test.equal(operator_end(61, 61, n), if n > MAX_INT - 2 { n } else { n + 2 });
+        test.equal(operator_end(33, 33, n), if n == MAX_INT { n } else { n + 1 });
+        ok(())
+    })
+}
+
+fn test_compiler_stale_read_ranges() -> result<unit> {
+    let word = ReadToken("s", "p_s", true, true, false, "");
+    trials(|n| {
+        let count = n % 12;
+        let tokens = [for _ in 0..count { word }];
+        let start = draw(n, 0) % (count + 1);
+        let end = if n > count { n } else { count + 1 };
+        test.equal(read_end(tokens, start, end), count);
+        test.equal(read_comma(tokens, start, end), count);
+        test.equal(read_comma(tokens, end, start), start);
+        test.equal(read_field("p_s", tokens, start, end), none());
+        test.equal(read_field("p_s", tokens, end, start), none());
+        test.equal(read_place(tokens, start, end), none());
+        test.equal(read_reference(tokens, start, end), none());
+        test.equal(read_text(tokens, start, end), none());
+        test.equal(read_text(tokens, end, start), none());
+        test.equal(read_piece(true, tokens, start, end), none());
+        test.expect(!read_offset(tokens, start, end), "stale index expression");
+        let pos = if end > 1 { end } else { 2 };
+        test.equal(literal_code(["=="], pos, "\"x\"", ";", false), "String::from(\"x\")");
+        ok(())
+    })
+}
+
+fn test_compiler_stale_headers() -> result<unit> {
+    let misplaced = where_predicates(["fn", "first", "where"], 2, 2, 3);
+    test.equal(misplaced.error, "where requires a generic declaration");
+    test.equal((misplaced.keyword, misplaced.end), (2, 2));
+    let full = ["<", "T", ">", "where", "T", ":", "eq"];
+    trials(|n| {
+        let size = n % (list_len(full) + 1);
+        let tokens = full[..size];
+        let end = if n > size { n } else { size + 1 };
+        test.equal(bound_end(tokens, 0, end), size);
+        test.equal(default_end(tokens, 0, end), size);
+        test.equal(default_end(tokens, end, size), size);
+        test.equal(signature_layout(tokens, 0, end).count, 0);
+        test.equal(after_arguments(tokens, 0, end), size);
+        test.equal(implementation_owner(tokens, 0, end), 0);
+        test.equal(list_len(type_spans(tokens, 0, end)), 0);
+        test.equal(list_len(variant_spans(tokens, end)), 0);
+        for keyword in [0, 3, end] {
+            let invalid = where_predicates(tokens, 0, keyword, end);
+            test.expect(invalid.error != "", "missing predicate range error");
+            test.equal(list_len(invalid.bounds), 0);
+            test.expect(invalid.keyword <= size && invalid.end <= size, "predicate diagnostic range");
+        }
+        let Recovery::Body = recovery_plan(tokens, 0, end, size, false)
+            else { return err("accepted incomplete recovery range"); };
+        let Recovery::Body = recovery_plan(tokens, end, end, 0, true)
+            else { return err("accepted missing opening brace"); };
+        ok(())
+    })
+}
+
+fn test_compiler_default_scanner_progress() -> result<unit> {
+    test.equal(list_len(parameter_spans(MAX_INT, MAX_INT, |i| 0, |i| 0)), 0);
+    test.equal(parameter_spans(MAX_INT - 2, MAX_INT, |i| 0, |i| 0),
+        [(MAX_INT - 1, MAX_INT - 1, MAX_INT)]);
+    trials(|n| {
+        // Keep the first parameter if the default scanner fails to
+        // advance past '=' or tries to cross the closing delimiter.
+        let end = if n % 2 == 0 { n % 5 } else if n < 7 { 7 } else { n };
+        let spans = parameter_spans(0, 6, |i| if i == 2 { 44 } else if i == 4 { 61 } else { 0 },
+            |i| end);
+        test.equal(spans, [(1, 1, 2)]);
+        ok(())
+    })
+}

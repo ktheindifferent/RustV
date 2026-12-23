@@ -178,6 +178,8 @@
 
 ### Fixed
 
+- Compiler helpers reject stale byte and token ranges during scanning, signature parsing, recovery and borrowed reads. Parameter scanning stops if a default expression cursor moves backwards. Format digit parsing consumes long numbers without overflowing even at the maximum integer limit.
+
 - The [AVR serial rate selector](docs/api/arduino.md#choose-a-board-and-pin) now checks the full divider range and applies the three percent error limit before rounding. At 16 MHz, rates from 238 through 244 baud now use divider 4095 at normal speed.
 
 - [CSV writers](docs/api/csv.md) preserve a first field beginning with U+FEFF. The text and default byte encoders now quote it so the reader cannot mistake it for a file signature. Explicitly disabling quoting keeps the previous byte output.
