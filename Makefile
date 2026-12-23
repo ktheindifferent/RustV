@@ -144,10 +144,14 @@ check-arduino: compiler-arduino
 	build/rustv1 check --fast --lib examples/arduino/blink.rv
 	build/rustv1 check --fast --lib examples/arduino/register_reader.rv
 	build/rustv1 check --fast --lib examples/arduino/climate.rv
+	build/rustv1 check --fast --lib examples/arduino/trace.rv
+	build/rustv1 check --fast --lib tests/fixtures/arduino_clock.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_arrays.rv
 	build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
 	sed '/^host fn /d' examples/arduino/climate.rv > build/arduino-climate.rv
 	build/rustv1 run tests/arduino_bus.rv build/arduino-climate.rv
+	sed '/^host fn /d' examples/arduino/trace.rv > build/arduino-trace.rv
+	build/rustv1 run tests/arduino_timing.rv build/arduino-trace.rv
 	build/rustv1 run tests/arduino_qemu.rv
 	build/rustv1 run examples/iot/climate_log.rv -- sht3x temperature build/avr-climate.out build/temperature.csv
 
@@ -1069,6 +1073,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 check --fast examples/iot/climate_log.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/source.rv tests/contracts/stdlib/firmware.rv tests/contracts/stdlib/arduino.rv
 	build/rustv1 check --fast --lib examples/arduino/light_probe.rv
+	build/rustv1 check --fast --lib examples/arduino/trace.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv tests/contracts/stdlib/disk.rv tests/contracts/stdlib/fat.rv tests/contracts/stdlib/initrd.rv tests/contracts/stdlib/packed.rv
 	build/rustv1 check --fast examples/os/compile.rv
 	build/rustv1 check --fast examples/os/inspect.rv

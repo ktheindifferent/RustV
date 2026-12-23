@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare with the full-width integer reference in tests/arduino_qemu.rv.
+use std math as m;
+
+host fn serial_begin(int baud);
+host fn serial_put(u16 octet);
+host fn serial_poll() -> u16;
+host fn serial_writable() -> bool;
+host fn millis() -> u16;
+host fn micros() -> u16;
+
+fn send(u16 n) {
+    serial_put(n & 255u16);
+    serial_put(n >> 8);
+}
+
+fn row(u16 a, u16 b) {
+    let shift: int = option_unwrap_or(to_int(b), 0);
+    send(m.wrapping_add(a, b));
+    send(m.wrapping_sub(a, b));
+    send(m.wrapping_mul(a, b));
+    send(m.saturating_add(a, b));
+    send(m.saturating_sub(a, b));
+    send(m.saturating_mul(a, b));
+    send(option_unwrap_or(m.checked_add(a, b), 12345u16));
+    send(option_unwrap_or(m.checked_sub(a, b), 12345u16));
+    send(option_unwrap_or(m.checked_mul(a, b), 12345u16));
+    send(option_unwrap_or(m.checked_div(a, b), 12345u16));
+    send(option_unwrap_or(m.checked_rem(a, b), 12345u16));
+    send(option_unwrap_or(m.checked_div_euclid(a, b), 12345u16));
+    send(option_unwrap_or(m.checked_rem_euclid(a, b), 12345u16));
+    send(option_unwrap_or(m.checked_shl(a, shift), 12345u16));
+    send(option_unwrap_or(m.checked_shr(a, shift), 12345u16));
+    let value = m.checked_mul(a,b);
+    if is_none(value) { send(0u16); }
+    else { send(m.wrapping_add(option_unwrap_or(value, 0u16), 1u16)); }
+}
+
+fn setup() {
+    serial_begin(115200);
+    let values = array[0u16,1u16,2u16,7u16,8u16,15u16,16u16,127u16,
+        255u16,256u16,257u16,1023u16,32767u16,32768u16,65534u16,65535u16];
+    for x in values {
+        for y in values { row(x,y); }
+    }
+    if serial_poll() != 65535u16 { return; }
+    let start = millis();
+    let mut previous = micros();
+    let mut wraps = 0u16;
+    while m.wrapping_sub(millis(),start) < 140u16 {
+        let now = micros();
+        if m.wrapping_sub(now,previous) > 1000u16 { return; }
+        if now < previous { wraps += 1u16; }
+        previous = now;
+    }
+    if wraps >= 2u16 && wraps <= 3u16 && serial_writable() { send(0x1234u16); }
+}
+
+fn cycle() {}

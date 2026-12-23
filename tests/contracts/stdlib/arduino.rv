@@ -306,6 +306,82 @@ fn arduino_register(bytes flash, int address) -> result<int> {
     err(f"missing register write at {address}")
 }
 
+fn test_arduino_interrupt_clock() -> result<unit> {
+    let timer = "host fn millis() -> u16; host fn micros() -> u16; ";
+    let pwm = "host fn analog_write(int pin,u16 duty); ";
+    for board in [a.Board::Uno, a.Board::Nano, a.Board::Duemilanove168, a.Board::Mega2560] {
+        let mega = board == a.Board::Mega2560;
+        let program = a.compile(board, timer + "fn setup() { millis(); } fn cycle() { micros(); }")?;
+        let image = program.flash;
+        let slots = if mega { 57 } else { 26 };
+        let tick = if mega { 17 } else { 11 };
+        if program.static_ram != 2 || program.stack != (if mega { 9 } else { 7 }) {
+            return err("clock slot or interrupted stack bound");
+        }
+        for i in 0..slots {
+            let at = 4 * i;
+            let target = option_ok_or(encoding.read_uint_le(image,at+2,2),"no vector")?;
+            if image[at..at+2] != hex"0c94" { return err("expected an absolute jump"); }
+            if i == 0 {
+                if target < slots*2 || target >= buf.len(image)/2 ||
+                    image[2*target-2..2*target+2] != hex"1895f894" {
+                    return err("reset must follow the interrupt return");
+                }
+            } else if target != (if i == tick { slots*2 } else { i*2 }) {
+                return err(f"incorrect timer or reserved vector {i}");
+            }
+        }
+        if arduino_register(image,0x89)? != 7 || arduino_register(image,0x88)? != 207 ||
+            arduino_register(image,0x6f)? != 2 ||
+            !buf.contains_window(image,6,hex"0ae000938100") {
+            return err("expected Timer1 compare A every 2000 timer ticks");
+        }
+        let pins = if mega { [11,12] } else { [9,10] };
+        for n in pins {
+            let body = pwm + "fn setup() {} fn cycle() { analog_write(" + int_text(n) + ",42u16); }";
+            let _ = a.compile(board, body)?;
+            if is_ok(a.compile(board, timer + body)) { return err("accepted PWM on Timer1"); }
+        }
+        let _ = a.compile(board, timer + pwm +
+            "fn setup() {} fn cycle() { analog_write(3,42u16); }")?;
+        let code = "host fn eeprom_update(int at,u16 n); " +
+            "fn setup() { eeprom_update(0,12u16); } fn cycle() {}";
+        let protected = a.compile(board,timer+code)?;
+        if !buf.contains_window(protected.flash,10,hex"0fb7f894fa9af99a0fbf") {
+            return err("EEPROM write enable can be interrupted");
+        }
+    }
+    let full = "fn setup() { let a = array[0u16; 1020]; } fn cycle() {}";
+    let _ = a.compile(a.Board::Uno,full)?;
+    if is_ok(a.compile(a.Board::Uno,timer+full)) { return err("interrupt stack exceeds SRAM"); }
+    ok(())
+}
+
+fn test_arduino_math_imports() -> result<unit> {
+    for bad in [
+        "use std io;", "use std math as setup;", "use std math as cycle;",
+        "use std math as _;", "use std math; use std math;", "use math;",
+        "host fn millis(int rate) -> u16;", "host fn micros() -> int;",
+        "host fn serial_writable() -> u16;", "host fn serial_poll() -> bool;"
+    ] {
+        if is_ok(a.compile(a.Board::Uno,bad+" fn setup() {} fn cycle() {}")) {
+            return err(f"accepted {bad}");
+        }
+    }
+    for bad in ["m.checked_add(4,1)", "m.checked_shr(1u16,3u16)", "m.checked_div(true,2u16)",
+        "m.saturating_sub(1u16)", "m.wrapping_add(1u16,2)", "m.wrapping_add(1u16,2u16,3u16)",
+        "math.checked_sub(1u16,2u16)", "m.unknown(1u16,2u16)", "m.checked_mul(3u16,2u16)+1u16"] {
+        let code = "use std math as m; fn setup() { let a = "+bad+"; } fn cycle() {}";
+        if is_ok(a.compile(a.Board::Uno,code)) { return err(f"accepted {bad}"); }
+    }
+    let code = "fn setup() { let t = math.wrapping_sub(0u16,1u16); } fn cycle() {}";
+    if is_ok(a.compile(a.Board::Uno,code)) { return err("missing math import"); }
+    let wrapped = a.compile(a.Board::Uno,"use std math; "+code)?;
+    let direct = a.compile(a.Board::Uno,"fn setup() { let t = 0u16-1u16; } fn cycle() {}")?;
+    if wrapped != direct { return err("unexpected wrapping overhead"); }
+    ok(())
+}
+
 fn test_arduino_generated_peripherals() -> result<unit> {
     let header = "host fn spi_begin(int hz, int mode); host fn spi_transfer(u16 n) -> u16; " +
         "host fn i2c_begin(int hz); host fn i2c_start(int addr, bool read) -> bool; " +

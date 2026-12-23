@@ -21,7 +21,7 @@ In an installed SDK, use the included [command source](../examples/arduino/compi
 - Use `let`, `let mut`, assignments and arithmetic compound assignments. Names cannot shadow a local or constant. Use `if`, `else` with a block, `for`, `while`, `loop`, `break`, `continue`, `return` and a final value expression. A value-returning helper must cover all paths.
 - Use `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `~`, `<<` and `>>` on `u16`. Arithmetic wraps at sixteen bits. Shift counts are constants from 0 through 15. Division or remainder by zero halts execution. Comparisons are unsigned. Booleans support equality, `!`, `&&` and `||` with short-circuit evaluation.
 - Declare a runtime index with `let mut cursor: int = 0;`. On AVR a runtime `int` ranges from 0 through 65,535. It supports arithmetic, `&`, `|`, `^` and comparisons. Overflow and underflow halt execution. Keep larger constant arguments such as baud rates in their board calls.
-- The limits are 128 KiB of source, 32,768 tokens, 128 functions, 24 nested blocks and 40 nested expression levels. The browser has smaller [playground limits](playground.md). Imports, dynamic collections, heap allocation, interrupts and general host calls are outside this target.
+- The limits are 128 KiB of source, 32,768 tokens, 128 functions, 24 nested blocks and 40 nested expression levels. The browser has smaller [playground limits](playground.md). The board compiler accepts the [math subset](#choose-the-arithmetic-for-a-board-value) below. Other imports, dynamic collections, heap allocation, user-defined interrupts and general host calls are outside this target.
 
 ## Keep samples in a fixed array
 
@@ -65,6 +65,67 @@ build/rustv-arduino uno examples/arduino/climate.rv build/climate.bin
 
 Holding D2 low at reset replays three valid readings and two damaged packets, then idles. Only three frames should arrive. The first contains `66 66 93 80 00 A2`, corresponding to 25 °C and about 50% relative humidity. With D2 high, use a sensor at the configured address. A missing acknowledgement, failed read or bad checksum drops that measurement. The next sampling cycle tries again.
 
+## Schedule a reading without blocking
+
+Declare `millis` or `micros` to start a Timer1 clock before `setup`. The first counts milliseconds and wraps every 65.536 seconds. The second counts microseconds and wraps every 65.536 milliseconds. Read often enough that the elapsed time, including any delay between polls, stays below a full counter period. Subtract timestamps with `math.wrapping_sub`. A deadline comparison like `now >= last + 20u16` can fire early at rollover.
+
+```rustv
+use std math;
+
+host fn millis() -> u16;
+host fn serial_begin(int rate);
+host fn serial_writable() -> bool;
+host fn serial_put(u16 octet);
+
+fn setup() { serial_begin(115200); }
+
+fn cycle() {
+    let mut last = millis();
+    loop {
+        let now = millis();
+        let age = math.wrapping_sub(now, last);
+        if age >= 20u16 && serial_writable() {
+            last = math.wrapping_sub(now, age % 20u16);
+            serial_put(46u16);
+        }
+    }
+}
+```
+
+This sends one dot every 20 ms. If a full transmit buffer delays a dot, the next deadline stays on the original schedule. Keep persistent variables outside the loop. Returning from `cycle` starts a new invocation with fresh locals.
+
+The compiler reserves two bytes of SRAM and accounts for the interrupt handler on the stack. Timer1 is then unavailable to `analog_write` on D9 and D10 of Uno, Nano and Duemilanove 168, or D11 and D12 of Mega 2560. Digital I/O still works on those pins. A declaration reserves the timer even if the function is unused. Programs with neither clock declaration keep their original startup code.
+
+### Choose the arithmetic for a board value
+
+Begin a file with `use std math;` or `use std math as m;` to use these [integer operations](api/math.md#choose-an-overflow-policy) with two `u16` arguments. Each call compiles to AVR instructions.
+
+| Functions | Result |
+| --- | --- |
+| `wrapping_add`, `wrapping_sub`, `wrapping_mul` | Keep the low 16 bits. These match ordinary `u16` operators on the board and make wraparound explicit when testing on a desktop. |
+| `saturating_add`, `saturating_sub`, `saturating_mul` | Limit the result to 0 through 65,535. |
+| `checked_add`, `checked_sub`, `checked_mul` | Return `none()` on overflow or underflow. |
+| `checked_div`, `checked_rem`, `checked_div_euclid`, `checked_rem_euclid` | Return `none()` on a zero divisor. |
+| `checked_shl`, `checked_shr` | Take a `u16` value and a runtime `int` count. Return `none()` for a count of 16 or more. |
+
+For example, `option_unwrap_or(math.checked_div(total, count), 0u16)` handles an empty sample window. The board subset supports `is_some`, `is_none` and `option_unwrap_or` on the checked results.
+
+## Capture two channels
+
+[Trace](../examples/arduino/trace.rv) reads ADC channels A0 and A1 in sequence. It starts at one pair every 4 ms. At 115200 baud, send `p` to pause after the current packet, `r` to resume, `-` to double the interval or `+` to halve it. The interval stays between 4 and 128 ms. The loop checks for input between outgoing bytes and never overwrites a frame in progress.
+
+For a reproducible capture, hold D2 low at reset. The board sends 256 pairs of triangle waves with a 12-sample offset, then stops transmitting. The Linux emulator test uses this mode. Run `make check-arduino` to write `build/avr-trace-uno.out`, `build/avr-trace-2009.out` and `build/avr-trace-mega2560.out`. QEMU uses an instruction clock for repeatable interrupts. Measured durations in the emulator do not predict physical ADC timing.
+
+Read the capture with [`wire.decoder(wire.Format::Slip, 12, true)`](api/wire.md). Validate each packet length before reading six little-endian 16-bit fields. The wire decoder removes the trailing big-endian CRC-16.
+
+| Byte | Field |
+| --- | --- |
+| 0 | Sequence number starting at zero, wrapping after 65,535 |
+| 2 | Millisecond timestamp at the start of the reading |
+| 4, 6 | Channel A and B readings from 0 to 1,023 |
+| 8 | Microseconds spent acquiring both readings |
+| 10 | Low byte for the interval in milliseconds. Flags `0x1000` for a missed period, `0x2000` for resuming, `0x4000` for demo data and `0x8000` for an input error. |
+
 ## Board operations
 
 Declare only the functions you need. For example, `host fn digital_write(int pin, bool high);` and `host fn analog_read(int channel) -> u16;`. Parameter names can differ. Types and arity must match this table.
@@ -77,6 +138,9 @@ Declare only the functions you need. For example, `host fn digital_write(int pin
 | `digital_read(int pin) -> bool` | Sample the pin's input register. |
 | `analog_read(int channel) -> u16` | Read ten bits using AVCC as the reference. |
 | `analog_write(int pin, u16 duty)` | Drive fast PWM at a clock divisor of 64. Zero is continuously low and 255 or more is continuously high. |
+| `millis() -> u16` and `micros() -> u16` | Read a [wrapping Timer1 clock](#schedule-a-reading-without-blocking). |
+| `serial_writable() -> bool` | Report whether UART0 can accept another byte. |
+| `serial_poll() -> u16` | Return 65535 immediately when empty. Otherwise consume one byte. Values 0 through 255 are clean. Higher values carry the byte in the low eight bits and [status flags](https://onlinedocs.microchip.com/oxy/GUID-EC8D3BAB-0B5E-454F-AB6E-6A7C91C6F103-en-US-3/GUID-292AFB57-4F86-4BAB-A5D3-FA137047A790.html) for parity (`0x100`), overrun (`0x200`) and framing (`0x400`). |
 | `delay_ms(u16 duration)` and `delay_us(u16 duration)` | Busy-wait for approximately the requested duration at 16 MHz. Instruction overhead matters for short delays. |
 | `serial_begin(int baud)` | Configure UART0 for eight data bits, no parity and one stop bit. |
 | `serial_ready() -> bool` and `serial_get() -> u16` | Check for a byte or block for one. Call `serial_begin` before using UART0. |

@@ -16,7 +16,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`multipart`](api/multipart.md) | Encode file uploads, read complete or chunked forms and bind text controls. |
 | [`http_stream`](api/http_stream.md) | Decode HTTP/1.1 requests in pieces and frame fixed or streaming replies. |
 | [`sse`](api/sse.md) | Encode server-sent events and decode streams with resumable IDs. |
-| [`arduino`](api/arduino.md) | Create AVR firmware, check pin capabilities and choose UART settings. |
+| [`arduino`](api/arduino.md) | Create AVR firmware with [timers and nonblocking serial I/O](boards.md#schedule-a-reading-without-blocking), check pin capabilities and choose UART settings. |
 | [`firmware`](api/firmware.md) | Sparse byte images, differential flash pages, Intel HEX and UF2 files. |
 | [`disk`](api/disk.md) | Check both GPT copies, read MBR entries and put a filesystem on an EFI system disk. A kernel can [scan partitions](api/native.md#read-gpt-sectors-on-demand) one sector at a time. |
 | [`fat`](api/fat.md) | Create FAT12, FAT16 and FAT32 volumes, read long names and check cluster ownership. A kernel can [stream file ranges](api/native.md#stream-a-fat-file-from-disk). |

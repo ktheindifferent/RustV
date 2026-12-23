@@ -132,15 +132,15 @@ fn main() {
 
 ### `math.wrapping_sub`
 
-Compute subtraction modulo 2⁶⁴. Subtracting one from the smallest value gives the largest value of that type.
+Subtract at the operand width, discarding any borrow. Subtracting one from the smallest value gives the largest value of that type.
 
 ### `math.wrapping_add`
 
-Compute addition modulo 2⁶⁴. The carry beyond the highest bit is discarded.
+Add at the operand width. The carry beyond the highest bit is discarded.
 
 ### `math.wrapping_mul`
 
-Compute the product modulo 2⁶⁴. Use this when the algorithm explicitly discards high bits of a multiplication.
+Keep the low bits of the product at the operand width. Use this when the algorithm explicitly discards high bits of a multiplication.
 
 ## Choose an overflow policy
 

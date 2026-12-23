@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Sample A0 and A1 without waiting on the UART. Ground D2 at reset
+// for a 256-frame demonstration. At 115200 baud send p, r, + or -.
+use std math;
+
+host fn pin_input(int pin, bool pullup);
+host fn digital_read(int pin) -> bool;
+host fn analog_read(int channel) -> u16;
+host fn millis() -> u16;
+host fn micros() -> u16;
+host fn serial_begin(int baud);
+host fn serial_put(u16 value);
+host fn serial_writable() -> bool;
+host fn serial_poll() -> u16;
+
+const BYTES = 14;
+
+fn checksum(u16 previous, u16 octet) -> u16 {
+    let mut crc = previous ^ (octet << 8);
+    for _ in 0..8 {
+        let high = (crc & 32768u16) != 0u16;
+        crc = crc << 1;
+        if high { crc = crc ^ 0x1021u16; }
+    }
+    crc
+}
+
+fn triangle(u16 index) -> u16 {
+    let phase = index & 63u16;
+    if phase < 32u16 { return 32u16 * phase; }
+    32u16 * (63u16 - phase)
+}
+
+fn setup() {
+    pin_input(2, true);
+    serial_begin(115200);
+}
+
+fn capture(bool demo, u16 limit) {
+    let mut period = 4u16;
+    let mut last = millis();
+    let mut count = 0u16;
+    let mut paused = false;
+    let mut flags = 0u16;
+    let mut frame = array[0u16; BYTES];
+    let mut cursor: int = BYTES + 1;
+    let mut escaped = 0u16;
+    loop {
+        let key = serial_poll();
+        if key != 65535u16 {
+            if key > 255u16 { flags = flags | 0x8000u16; }
+            if key == 112u16 { paused = true; }
+            if key == 114u16 {
+                if paused { last = millis(); flags = flags | 0x2000u16; }
+                paused = false;
+            }
+            if key == 43u16 && period > 4u16 { period /= 2u16; }
+            if key == 45u16 && period < 128u16 { period *= 2u16; }
+        }
+
+        // Keep polling between bytes. A pause completes the current frame.
+        if cursor <= BYTES {
+            if !serial_writable() { continue; }
+            if escaped != 0u16 {
+                serial_put(escaped);
+                escaped = 0u16;
+                continue;
+            }
+            if cursor == BYTES {
+                serial_put(192u16);
+                cursor += 1;
+                continue;
+            }
+            let octet = frame[cursor];
+            cursor += 1;
+            if octet == 192u16 || octet == 219u16 {
+                serial_put(219u16);
+                escaped = 220u16;
+                if octet == 219u16 { escaped = 221u16; }
+            } else {
+                serial_put(octet);
+            }
+            continue;
+        }
+        if limit != 0u16 && count == limit { return; }
+        if paused { continue; }
+        let now = millis();
+        let age = math.wrapping_sub(now, last);
+        if age < period { continue; }
+        if age >= period * 2u16 { flags = flags | 0x1000u16; }
+        last = math.wrapping_sub(now, age % period);
+
+        let start = micros();
+        let mut a = 0u16;
+        let mut b = 0u16;
+        if demo {
+            a = triangle(count);
+            b = triangle(count + 12u16);
+            flags = flags | 0x4000u16;
+        } else {
+            a = analog_read(0);
+            b = analog_read(1);
+        }
+        let duration = math.wrapping_sub(micros(), start);
+        // Six little-endian fields, then the wire module's big-endian CRC.
+        let words = array[count, now, a, b, duration, period | flags];
+        let mut crc = 65535u16;
+        for i in 0..6 {
+            let low = words[i] & 255u16;
+            let high = words[i] >> 8;
+            frame[2 * i] = low;
+            frame[2 * i + 1] = high;
+            crc = checksum(checksum(crc, low), high);
+        }
+        frame[12] = crc >> 8;
+        frame[13] = crc & 255u16;
+        count = math.wrapping_add(count, 1u16);
+        flags = 0u16;
+        cursor = 0;
+    }
+}
+
+fn cycle() {
+    if !digital_read(2) {
+        capture(true, 256u16);
+        loop {}
+    }
+    capture(false, 0u16);
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Lower statements and allocate statically sized local variables. Frame
 // offsets grow monotonically, including both arms of a conditional.
+use std text;
 
 fn _find(_Code src, int start, int end, text symbol) -> int {
     let mut i = start;
@@ -421,4 +422,33 @@ fn _for_block(_Context ctx, mut map<text, _Symbol> scope, int at, int body,
     w = _finish(_jump_to(branch.w, step), skip);
     for exit in branch.breaks { w = _finish(w, exit); }
     ok(_Body(w, branch.next, _max(peak, branch.stack), list<int>(), false))
+}
+
+fn _board_math(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
+    list<int> w) -> result<_Expr> {
+    let src = ctx.tree.code;
+    if ctx.tree.math_name == "" || _word(src, start) != ctx.tree.math_name {
+        return err(_error(src, start, "expected the name from 'use std math;'"));
+    }
+    let method = _word(src, start + 2);
+    let op = match method {
+        "checked_add" | "saturating_add" | "wrapping_add" { "+" }
+        "checked_sub" | "saturating_sub" | "wrapping_sub" { "-" }
+        "checked_mul" | "saturating_mul" | "wrapping_mul" { "*" }
+        "checked_div" | "checked_div_euclid" { "/" }
+        "checked_rem" | "checked_rem_euclid" { "%" }
+        "checked_shl" { "<<" }
+        "checked_shr" { ">>" }
+        _ { return err(_error(src, start + 2, "unsupported board math function")); }
+    };
+    let args = _arguments(src, start + 3, end - 1, 2)?;
+    let a = _expr(ctx, scope, args[0].0, args[0].1, depth + 1, w)?;
+    if a.kind != "u16" { return err(_error(src, args[0].0, "board math expects a u16")); }
+    let b = _expr(ctx, scope, args[1].0, args[1].1, depth + 1, _save(a.w))?;
+    let right = if op == "<<" || op == ">>" { "int" } else { "u16" };
+    if b.kind != right { return err(_error(src, args[1].0, f"expected a {right}")); }
+    let checked = text.starts_with(method, "checked_");
+    let kind = if checked { "option<u16>" } else { "u16" };
+    let code = _fixed_math(_restore(b.w), op, checked, text.starts_with(method, "wrapping_"));
+    ok(_Expr(code, kind, _max(a.stack, 2 + b.stack)))
 }

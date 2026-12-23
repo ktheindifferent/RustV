@@ -159,7 +159,7 @@ fn _multiply(mut list<int> w) -> list<int> {
 }
 
 // Unsigned restoring division. The partial remainder may need 17 bits.
-// A zero divisor enters a stopped loop with interrupts disabled.
+// A zero divisor stops the foreground program.
 fn _divide(mut list<int> w, bool remainder) -> list<int> {
     push(w, 0x9700); // sbiw r24, 0
     push(w, _branch(false, 1, 1));
@@ -273,6 +273,20 @@ fn _read_bit(mut list<int> w, int address, int bit) -> list<int> {
     push(w, 0xfd00 | bit); // sbrc r16
     push(w, _ldi(24, 1));
     w
+}
+
+// Capture UPE, DOR and FE before reading the byte clears its status.
+// An empty UART returns 65535 without consuming the data register.
+fn _serial_poll(mut list<int> w) -> list<int> {
+    w = _load(w, 25, 0xc0);
+    push(w, 0xff97); // sbrs r25, RXC0
+    push(w, 0xc006);
+    push(w, _imm(0x7000, 25, 28));
+    push(w, 0x9596); // lsr r25
+    push(w, 0x9596);
+    w = _load(w, 24, 0xc6);
+    push(w, 0xc002);
+    _pair(w, 24, 65535)
 }
 
 fn _tx(mut list<int> w) -> list<int> {
@@ -479,9 +493,9 @@ fn _i2c_stop(mut list<int> w) -> list<int> {
     _recover(w, [timeout], 0)
 }
 
-// Read before writing to avoid unnecessary erase cycles. Interrupts stay
-// disabled. The second SBI is inside the four-cycle write-enable window.
-fn _eeprom(mut list<int> w, option<int> constant, bool update) -> list<int> {
+// Keep the two SBI instructions inside the four-cycle write-enable
+// window, even on a program with the timer interrupt enabled.
+fn _eeprom(mut list<int> w, option<int> constant, bool update, bool clock) -> list<int> {
     w = _wait(w, 0x3f, 1, false);
     if let some(address) = constant {
         w = _write(w, 0x42, address >> 8);
@@ -502,8 +516,13 @@ fn _eeprom(mut list<int> w, option<int> constant, bool update) -> list<int> {
     let same = list_len(w);
     w = _jump(w, JMP, 0);
     w = _store(w, 0x40, 24);
+    if clock {
+        push(w, 0xb70f); // in r16, SREG
+        push(w, 0x94f8); // cli
+    }
     w = _bit(w, 0x3f, 2, true);
     w = _bit(w, 0x3f, 1, true);
+    if clock { push(w, 0xbf0f); } // out SREG, r16
     w = _wait(w, 0x3f, 1, false);
     _finish(w, same)
 }
@@ -689,5 +708,145 @@ fn _take_default(mut list<int> w) -> list<int> {
     push(w, _test(20));
     push(w, _branch(true, 1, 1)); // keep the fallback when absent
     push(w, 0x01c9); // movw r24, r18
+    w
+}
+
+// Opt in by declaring either clock. Only Timer1 compare A is unmasked.
+// Keep the original reset sequence for programs that need no timebase.
+fn _clock_reset(int sp, int base, bool mega) -> list<int> {
+    let slots = if mega { 57 } else { 26 };
+    let tick = if mega { 17 } else { 11 };
+    let mut w = _jump_to(list<int>(), 0);
+    for i in 1..slots {
+        // An unexpected interrupt stays at its vector.
+        w = _jump_to(w, if i == tick { 2 * slots } else { 2 * i });
+    }
+
+    // The handler can interrupt any instruction, including a carry chain.
+    // Three pushes in addition to the hardware return address.
+    w = _save(w);
+    push(w, 0xb78f); // in r24, SREG
+    push(w, 0x938f); // push r24
+    w = _read_pair(w, 24, base);
+    push(w, 0x9601); // adiw r24, 1
+    w = _store_value(w, base);
+    push(w, 0x918f); // pop r24
+    push(w, 0xbf8f); // out SREG, r24
+    push(w, 0x919f); // pop r25
+    push(w, 0x918f); // pop r24
+    push(w, 0x9518); // reti
+
+    w = _finish(w, 0);
+    let reset = _reset(sp);
+    for i in 0..6 { push(w, reset[i]); }
+    w = _store(w, base, 1);
+    w = _store(w, base + 1, 1);
+    // CTC, F_CPU/8. Count 2000 half-microseconds per millisecond.
+    w = _write(w, 0x81, 0); // stop before changing mode
+    w = _write(w, 0x80, 0);
+    w = _write(w, 0x85, 0);
+    w = _write(w, 0x84, 0);
+    w = _write(w, 0x89, 1999 >> 8);
+    w = _write(w, 0x88, 1999 & 255);
+    w = _write(w, 0x36, 2); // clear a stale compare flag
+    w = _write(w, 0x6f, 2); // OCIE1A
+    w = _write(w, 0x81, 10);
+    push(w, 0x9478); // sei
+    for i in 6..11 { push(w, reset[i]); }
+    w
+}
+
+fn _clock_read(mut list<int> w, int base, bool fine) -> list<int> {
+    // Timer1 interrupts stay enabled. The handler never touches the
+    // timer's high-byte latch. Retry if it ran between either pair of
+    // loads, including a carry from the low millisecond byte.
+    let start = list_len(w);
+    w = _read_pair(w, 24, base);
+    if fine { w = _read_pair(w, 20, 0x84); }
+    w = _load(w, 18, base);
+    push(w, _rr(CP, 24, 18));
+    w = _back(w, false, 1, start);
+    if fine {
+        // A wall-clock emulator can service the compare after TOP.
+        // Hold the last valid sub-tick until that interrupt arrives.
+        w = _pair(w, 18, 1999);
+        push(w, _rr(CP, 18, 20));
+        push(w, _rr(CPC, 19, 21));
+        push(w, _branch(false, 0, 1));
+        push(w, 0x01a9); // movw r20, r18
+        push(w, 0x9556); // lsr r21
+        push(w, 0x9547); // ror r20
+        w = _multiply(_pair(w, 18, 1000));
+        push(w, _rr(ADD, 24, 20));
+        push(w, _rr(ADC, 25, 21));
+    }
+    w
+}
+
+// The result occupies r25:r24. Checked operations also set r20 to
+// one on success. Invalid inputs use a zero payload and a zero flag.
+fn _checked_shift(mut list<int> w, bool right) -> list<int> {
+    push(w, _ldi(21, 16));
+    push(w, _rr(CP, 24, 21));
+    push(w, _rr(CPC, 25, 1));
+    push(w, _branch(true, 0, 5)); // count < 16
+    w = _pair(w, 24, 0);
+    push(w, _ldi(20, 0));
+    let done = list_len(w);
+    w = _jump_to(w, 0);
+    push(w, _rr(0x2c00, 21, 24)); // mov r21, r24
+    push(w, 0x01c9); // movw r24, r18
+    push(w, _ldi(20, 1));
+    push(w, _test(21));
+    push(w, _branch(true, 1, 4));
+    let start = list_len(w);
+    w = _shift(w, right, 1);
+    push(w, 0x955a); // dec r21
+    w = _back(w, false, 1, start);
+    _finish(w, done)
+}
+
+fn _product_flags(mut list<int> w) -> list<int> {
+    // Any nonzero high product or carry from a cross product sets
+    // the overflow marker in r21. Restore the zero register afterward.
+    push(w, _rr(MUL, 19, 25));
+    push(w, _rr(0x2c00, 21, 0));
+    push(w, _rr(0x2800, 21, 1));
+    push(w, _rr(MUL, 18, 24));
+    push(w, 0x01b0); // movw r22, r0
+    for pair in [(19,24),(18,25)] {
+        push(w, _rr(MUL, pair.0, pair.1));
+        push(w, _rr(0x2800, 21, 1));
+        push(w, _rr(ADD, 23, 0));
+        push(w, _branch(false, 0, 1));
+        push(w, _ldi(21, 1));
+    }
+    push(w, _rr(0x2400, 1, 1));
+    push(w, 0x01cb); // movw r24, r22
+    push(w, _test(21));
+    w
+}
+
+fn _fixed_math(mut list<int> w, text op, bool checked, bool wrapping) -> list<int> {
+    if wrapping { return _math(w, op); }
+    if op == "<<" || op == ">>" { return _checked_shift(w, op == ">>"); }
+    if op == "/" || op == "%" {
+        push(w, _ldi(20, 0));
+        push(w, 0x9700); // sbiw r24, 0
+        push(w, _branch(false, 1, 2));
+        let done = list_len(w);
+        w = _jump_to(w, 0);
+        w = _divide(w, op == "%");
+        push(w, _ldi(20, 1));
+        return _finish(w, done);
+    }
+    let product = op == "*";
+    w = if product { _product_flags(w) } else { _math(w, op) };
+    // Multiplication fits if the marker is zero. Addition and
+    // subtraction fit when the final carry or borrow is clear.
+    if checked { push(w, _ldi(20, 1)); }
+    push(w, _branch(product, if product { 1 } else { 0 }, if checked { 3 } else { 2 }));
+    w = _pair(w, 24, if checked || op == "-" { 0 } else { 65535 });
+    if checked { push(w, _ldi(20, 0)); }
     w
 }

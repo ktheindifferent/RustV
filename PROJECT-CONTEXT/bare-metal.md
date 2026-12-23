@@ -15,3 +15,33 @@ Run `make compiler-arduino` and `build/rustv1 test tests/contracts/support.rv te
 On Linux with GNU timeout and QEMU's AVR emulator, `make check-arduino` compares 48 arithmetic vectors and the [array fixture](../tests/fixtures/arduino_arrays.rv) against desktop output per machine. It checks nine runtime guards and decodes the light and climate traces. `tests/arduino_bus.rv` links the same climate sampling code with simulated host functions and checks 71 traces, including each single-bit error in a six-octet reply, failed commands, short reads and STOP recovery. `tests/arduino_qemu.rv` places the Mega entry points above 128 KiB. The Uno tests also check that division and remainder by zero stop transmission at a known marker. Require the emulator to stay alive until timeout so an early exit cannot masquerade as a stopped board. Pass `build/avr-light-probe.out` as the second argument to `examples/iot/sensor_node.rv` after the loopback port. Expect ADC medians 113, 510 and 913. To cross-check HEX, run `avr-objcopy -I binary -O ihex build/avr-light-probe.bin build/reference.hex` and normalize line endings.
 
 QEMU covers CPU and USART behavior. SimAVR 1.6 also exercised digital output, pull-ups, PWM endpoints, ADC, EEPROM read-back and the no-device I²C path on the three MCU types. For that last case run `build/rustv-arduino uno examples/arduino/register_reader.rv build/register.hex` and `timeout 2s simavr -m atmega328p -f 16000000 build/register.hex`. Expect repeated `No response` output. For an EEPROM loop, check nested `eeprom_update(i, eeprom_read(j))` across byte 255. SimAVR read all 24 test values back on the three chips. Physical pin behavior, timing and transactions with attached SPI and I²C devices remain unverified.
+
+## AVR clocks and arithmetic
+
+A `millis` or `micros` declaration selects the interrupt reset path in
+`core/arduino_avr.rv`. Timer1 compare A runs at 16 MHz / 8 / 2000.
+Use vector 11 on the [168 and 328P](https://www.microchip.com/content/dam/mchp/documents/MCU08/ProductDocuments/DataSheets/ATmega48A-PA-88A-PA-168A-PA-328-P-DS-DS40002061B.pdf)
+and 17 on the [2560](https://www.microchip.com/bin/mchp/product-ds.ATmega2560.pdf).
+Read the software count before the latched timer and recheck the low
+millisecond byte. Leave interrupts enabled so a compare forces a retry.
+Do not depend on a pending flag being cleared on interrupt entry. The
+[QEMU Timer16 model](https://github.com/qemu/qemu/blob/master/hw/timer/avr_timer16.c)
+and AVR hardware handle flag writes differently. Bound the sub-tick at
+TOP if emulation delivers a late compare. Save SREG around the EEPROM
+write-enable pair. The handler only touches SREG and r25:r24.
+
+Keep the import parser beside the lexer alias in `core/arduino.rv`,
+expression lowering in `core/arduino_blocks.rv` and arithmetic emitters
+in `core/arduino_avr.rv` to fit the per-file playground limit. Board
+`math` calls use `u16` data so host tests see the same width. Count
+the left operand on the stack and keep checked presence in r20.
+
+Run `make check-arduino`. The [clock fixture](../tests/fixtures/arduino_clock.rv)
+compares 256 operand pairs with a full-width reference on three emulators.
+Use instruction counting to decouple timer checks from host load.
+The UART test waits for a firmware greeting, then exchanges all 256
+input bytes one at a time. Real parity and framing errors need hardware.
+[Trace](../examples/arduino/trace.rv) sends 256 timed frames per machine.
+`tests/arduino_timing.rv` links the same loop with simulated pins, ADC,
+serial stalls and wrapping clocks. Exercise failures in the middle of a
+packet as well as between samples. Hardware timing remains unverified.

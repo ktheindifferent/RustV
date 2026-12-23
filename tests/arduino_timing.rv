@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run the actual firmware loop on the host. Advance each clock and
+// the UART independently, including stalls in the middle of escapes.
+use std bytes as buf;
+use std io;
+use std process;
+use std wire;
+
+fn exchange(text request) -> u16 {
+    print(request);
+    let ok(line) = io.read_line() else { return 65535u16; };
+    let some(value) = line else { return 65535u16; };
+    let ok(n) = parse_int(value) else { return 65535u16; };
+    option_unwrap_or(to_u16(n), 65535u16)
+}
+
+fn pin_input(int pin, bool pullup) { print(f"pin {pin} {pullup}"); }
+fn digital_read(int pin) -> bool { print(f"read {pin}"); true }
+fn serial_begin(int rate) { print(f"uart {rate}"); }
+fn serial_writable() -> bool { exchange("space") == 1u16 }
+fn serial_poll() -> u16 { exchange("poll") }
+fn serial_put(u16 value) { print(f"put {value}"); }
+fn analog_read(int channel) -> u16 { exchange(f"adc {channel}") }
+fn millis() -> u16 { exchange("ms") }
+fn micros() -> u16 { exchange("us") }
+
+fn main() -> result<unit> {
+    if list_len(args()) > 0 {
+        setup();
+        capture(false, 4u16);
+        return ok(());
+    }
+    // Replies of 65536 mark output-only operations.
+    let mut steps = [("pin 2 true",65536), ("uart 115200",65536),
+        ("ms",65532), ("poll",65535), ("ms",65534)];
+    for i, stamp in [0,11,24,27] {
+        if i == 1 {
+            // Paused after draining frame zero. A damaged resume byte
+            // cannot unpause the device. The next valid one restarts it.
+            push(steps,("poll",0x272));
+            push(steps,("poll",114));
+            push(steps,("ms",3));
+            push(steps,("ms",10));
+        }
+        if i == 3 {
+            // The late third reading must preserve the original phase.
+            push(steps,("poll",65535));
+            push(steps,("ms",26));
+        }
+        push(steps,("poll",65535));
+        push(steps,("ms",stamp));
+        push(steps,("us",65530));
+        push(steps,("adc 0",192));
+        push(steps,("adc 1",987));
+        push(steps,("us",8));
+        let flag = [0,160,16,0][i];
+        let period = if i == 1 { 8 } else { 4 };
+        let bytes_out = buf.from_octets([i,0,stamp,0,192,0,219,3,14,0,period,flag]);
+        let raw = option_ok_or(bytes_out,"invalid expected byte")?;
+        let packet = wire.frame(wire.Format::Slip,raw,true)?;
+        // The board uses a single END between consecutive frames.
+        for j in 1..buf.len(packet) {
+            if j % 2 == 0 {
+                push(steps,("poll",65535));
+                push(steps,("space",0));
+            }
+            let mut key = 65535;
+            if i == 0 && j == 2 { key = 112; } // pause during output
+            if i == 0 && j == 3 { key = 45; }  // slow to 8 ms
+            if i == 1 && j == 1 { key = 43; }  // back to 4 ms
+            push(steps,("poll",key));
+            push(steps,("space",1));
+            push(steps,(f"put {packet[j]}",65536));
+        }
+    }
+    push(steps,("poll",65535));
+    let child = process.pipe_self([path("board")])?;
+    for i, step in steps {
+        let line = option_ok_or(process.pipe_read(child)?, "device ended early")?;
+        let (wanted, value) = step;
+        if line != wanted+"\n" { return err(f"operation {i} expected {wanted}, got {line}"); }
+        if value < 65536 { process.pipe_write(child,int_text(value))?; }
+    }
+    if process.pipe_read(child)? != none() || !process.pipe_wait(child)? {
+        return err("unexpected output or device failure");
+    }
+    print(f"{list_len(steps)} timed operations matched four checked frames");
+    ok(())
+}

@@ -86,7 +86,7 @@ copy struct _Literal(int n, bool narrow);
 struct _Signature(list<text> types, text output);
 struct _Routine(text name, list<text> names, list<option<int>> lengths, _Signature sig, int body, int end);
 struct _Module(_Code code, Board board, map<text, _Literal> constants,
-    map<text, _Signature> hosts, list<_Routine> functions);
+    map<text, _Signature> hosts, list<_Routine> functions, text math_name);
 struct _Symbol(text kind, int slot, bool mutable, option<int> length);
 struct _Function(_Signature sig, int entry, list<_Symbol> args, int peak);
 struct _Context(_Module tree, map<text, _Function> functions, int tx, int decimal);
@@ -106,6 +106,22 @@ fn _error(_Code src, int i, text why) -> text {
 fn _need(_Code src, int i, text want) -> result<unit> {
     if _word(src, i) == want { return ok(()); }
     err(_error(src, i, f"expected '{want}'"))
+}
+
+// Resolve the same explicit import and optional short name as a hosted
+// program. Keep this subset small enough to link entirely as AVR code.
+fn _board_import(_Code src) -> result<(text, int)> {
+    if _word(src, 0) != "use" { return ok(("", 0)); }
+    _need(src, 1, "std")?;
+    _need(src, 2, "math")?;
+    if _word(src, 3) == ";" { return ok(("math", 4)); }
+    _need(src, 3, "as")?;
+    let name = _name(src, 4)?;
+    if name == "setup" || name == "cycle" || !lex.identifier(name) {
+        return err(_error(src, 4, "invalid board module name"));
+    }
+    _need(src, 5, ";")?;
+    ok((name, 6))
 }
 
 fn _name(_Code src, int i) -> result<text> {
@@ -136,8 +152,8 @@ fn _interface(text name) -> option<_Signature> {
         "analog_write" | "eeprom_update" { some(_Signature(["int", "u16"], "unit")) }
         "delay_ms" | "delay_us" | "serial_put" | "serial_u16" { some(_Signature(["u16"], "unit")) }
         "serial_text" { some(_Signature(["text"], "unit")) }
-        "serial_ready" { some(_Signature(list<text>(), "bool")) }
-        "serial_get" { some(_Signature(list<text>(), "u16")) }
+        "serial_ready" | "serial_writable" { some(_Signature(list<text>(), "bool")) }
+        "serial_get" | "serial_poll" | "millis" | "micros" { some(_Signature(list<text>(), "u16")) }
         _ { none() }
     }
 }
@@ -230,7 +246,9 @@ fn _parse(Board target, text source) -> result<_Module> {
     let mut hosts = map<text, _Signature>();
     let mut functions = list<_Routine>();
     let mut seen = set<text>();
-    let mut i = 0;
+    let (math_name, first) = _board_import(src)?;
+    if math_name != "" { set_insert(seen, math_name); }
+    let mut i = first;
     while i < list_len(src.tokens) {
         let keyword = _word(src, i);
         let host = keyword == "host";
@@ -284,7 +302,7 @@ fn _parse(Board target, text source) -> result<_Module> {
         map_contains(constants, "setup") || map_contains(constants, "cycle") {
         return err("board program requires fn setup() and fn cycle()");
     }
-    ok(_Module(src, target, constants, hosts, functions))
+    ok(_Module(src, target, constants, hosts, functions, math_name))
 }
 
 fn _max(int a, int b) -> int {
@@ -331,6 +349,10 @@ fn _arguments(_Code src, int open, int end, int expected) -> result<list<(int, i
     ok(result)
 }
 
+fn _clocked(_Module tree) -> bool {
+    map_contains(tree.hosts, "millis") || map_contains(tree.hosts, "micros")
+}
+
 fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
     mut list<int> w) -> result<(list<int>, int)> {
     let src = ctx.tree.code;
@@ -372,7 +394,7 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
             if fixed >= profile(board).eeprom {
                 return err(_error(src, at, "byte address outside EEPROM"));
             }
-            w = _eeprom(w, some(fixed), name == "eeprom_update");
+            w = _eeprom(w, some(fixed), name == "eeprom_update", _clocked(ctx.tree));
         }
         "analog_read" {
             if fixed >= profile(board).analog {
@@ -391,6 +413,9 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
                 let some(timer) = _timer(board == Board::Mega2560, fixed) else {
                     return err(_error(src, at, f"D{fixed} has no PWM output"));
                 };
+                if timer.control == 0x80 && _clocked(ctx.tree) {
+                    return err(_error(src, at, f"PWM on D{fixed} conflicts with the Timer1 clock"));
+                }
                 w = _pwm(w, pad.input, pad.bit, timer);
             } else {
                 w = _disconnect(w, board == Board::Mega2560, fixed);
@@ -400,6 +425,7 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
                 if name != "pin_output" { w = _drive(w, pad.input + 2, pad.bit); }
             }
         }
+        "millis" | "micros" { w = _clock_read(w, _base(board), name == "micros"); }
         "delay_ms" | "delay_us" { w = _pause(w, name == "delay_ms"); }
         "serial_begin" {
             let uart = match serial(board, fixed) {
@@ -431,6 +457,8 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
             stack = _return_bytes(board) * 2;
         }
         "serial_ready" { w = _read_bit(w, 0xc0, 7); }
+        "serial_writable" { w = _read_bit(w, 0xc0, 5); }
+        "serial_poll" { w = _serial_poll(w); }
         "serial_get" {
             w = _wait(w, 0xc0, 7, true);
             w = _load(w, 24, 0xc6);
@@ -451,12 +479,12 @@ fn _indexed_eeprom(_Context ctx, map<text, _Symbol> scope, list<(int, int)> args
     w = _guard_flag(_bounds(address.w, profile(ctx.tree.board).eeprom), true, 0);
     if list_len(args) == 1 {
         push(w, 0x019c); // movw r18,r24
-        return ok(_Expr(_eeprom(w, none(), false), "u16", address.stack));
+        return ok(_Expr(_eeprom(w, none(), false, false), "u16", address.stack));
     }
     let value = _expr(ctx, scope, args[1].0, args[1].1, depth + 1, _save(w))?;
     if value.kind != "u16" { return err(_error(src, args[1].0, "expected a u16 EEPROM value")); }
     let peak = _max(address.stack, 2 + value.stack);
-    ok(_Expr(_eeprom(_restore(value.w), none(), true), "unit", peak))
+    ok(_Expr(_eeprom(_restore(value.w), none(), true, _clocked(ctx.tree)), "unit", peak))
 }
 
 fn _call(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
@@ -612,6 +640,10 @@ fn _expr(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     if first == "(" && src.pair[start] == end - 1 {
         return _expr(ctx, scope, start + 1, end - 1, depth + 1, w);
     }
+    if start + 4 < end && _word(src, start + 1) == "." && _word(src, start + 3) == "(" &&
+        src.pair[start + 3] == end - 1 {
+        return _board_math(ctx, scope, start, end, depth, w);
+    }
     if src.tokens[start].kind == lex.Kind::Name && _word(src, start + 1) == "(" &&
         src.pair[start + 1] == end - 1 {
         return _call(ctx, scope, start, end, depth, w);
@@ -687,7 +719,9 @@ fn compile(Board target, text source) -> result<Program> {
     let sp = base + info.ram - 1;
     // Disable interrupts, establish the stack, zero r1, run setup once
     // and call cycle repeatedly. All code is placed below the boot area.
-    let mut w = _reset(sp);
+    let clock = _clocked(tree);
+    let mut w = if clock { _clock_reset(sp, base, target == Board::Mega2560) } else { _reset(sp) };
+    let setup = list_len(w) - 5;
     let tx = list_len(w);
     let numbers = map_contains(tree.hosts, "serial_u16");
     if numbers || map_contains(tree.hosts, "serial_put") || map_contains(tree.hosts, "serial_text") {
@@ -696,7 +730,7 @@ fn compile(Board target, text source) -> result<Program> {
     let decimal = list_len(w);
     if numbers { w = _decimal(w, tx); }
     let mut functions = map<text, _Function>();
-    let mut next = base;
+    let mut next = if clock { base + 2 } else { base };
     let mut stack = 0;
     for routine in tree.functions {
         let start = list_len(w);
@@ -726,12 +760,13 @@ fn compile(Board target, text source) -> result<Program> {
             w = _ret(w);
         }
         if routine.name == "setup" || routine.name == "cycle" {
-            w = _patch(w, if routine.name == "setup" { 6 } else { 8 }, start);
+            w = _patch(w, if routine.name == "setup" { setup } else { setup + 2 }, start);
             stack = _max(stack, _return_bytes(target) + block.stack);
         } else {
             put(functions, routine.name, _Function(routine.sig, start, args, block.stack));
         }
     }
+    if clock { stack += _return_bytes(target) + 3; }
     if list_len(w) * 2 > info.flash { return err("program exceeds board flash"); }
     if next - base + stack > info.ram { return err("static variables and stack exceed SRAM"); }
     ok(Program(target, _binary(w)?, next - base, stack))

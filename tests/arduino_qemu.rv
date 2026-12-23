@@ -2,6 +2,7 @@
 // Optional integration test. QEMU's AVR machines can run the emitted
 // instructions and UART without requiring a physical board.
 use std arduino as a;
+use std bytes as buf;
 use std firmware as fw;
 use std process;
 use std fs;
@@ -9,8 +10,13 @@ use std io;
 use std text;
 use std encoding;
 use std wire;
+use std net;
 
 fn run_board(a.Board board, text machine, text name, text code) -> result<bytes> {
+    simulate(board, machine, name, code, false)
+}
+
+fn simulate(a.Board board, text machine, text name, text code, bool timed) -> result<bytes> {
     let program = a.compile(board, code)?;
     let memory = fw.image([fw.Region(0, program.flash)], none())?;
     let decoded = fw.read_ihex(fw.ihex(memory, 16)?)?;
@@ -23,9 +29,16 @@ fn run_board(a.Board board, text machine, text name, text code) -> result<bytes>
     // Clear any previous capture so a failed launch cannot pass.
     let stream = io.stage(path(capture))?;
     io.commit(stream)?;
-    let job = process.start_program(path("timeout"), [path("-k"), path("2"), path("2"),
+    let seconds = if timed { "8" } else { "2" };
+    let mut options = [path("-k"), path("2"), path(seconds),
         path("qemu-system-avr"), path("-machine"), path(machine), path("-bios"), path(file + ".bin"),
-        path("-nographic"), path("-monitor"), path("none"), path("-serial"), path("file:" + capture)])?;
+        path("-nographic"), path("-monitor"), path("none"), path("-serial"), path("file:" + capture)];
+    // Let guest instructions advance Timer1 independently of host scheduling.
+    if timed {
+        push(options, path("-icount"));
+        push(options, path("shift=7,align=off,sleep=off"));
+    }
+    let job = process.start_program(path("timeout"), options)?;
     let mut last = "";
     while let some(line) = process.next_line(job)? { last = line; }
     let status = process.finish(job)?;
@@ -68,6 +81,105 @@ fn arithmetic(bool far) -> (text, text) {
     (source, expected + "13")
 }
 
+// Use full-width desktop integers to model all input pairs. A final
+// marker requires both timer wraps and an empty UART before it is sent.
+fn clock_reference() -> result<bytes> {
+    let values = [0,1,2,7,8,15,16,127,255,256,257,1023,32767,32768,65534,65535];
+    let mut out = list<int>();
+    for a in values {
+        for b in values {
+            let total = a + b;
+            let difference = (65536 + a - b) & 65535;
+            let product = a * b;
+            let q = if b == 0 { 12345 } else { a / b };
+            let r = if b == 0 { 12345 } else { a % b };
+            let row = [
+                total & 65535, difference, product & 65535,
+                if total > 65535 { 65535 } else { total },
+                if a < b { 0 } else { difference },
+                if product > 65535 { 65535 } else { product },
+                if total > 65535 { 12345 } else { total },
+                if a < b { 12345 } else { difference },
+                if product > 65535 { 12345 } else { product },
+                q, r, q, r,
+                if b >= 16 { 12345 } else { (a << b) & 65535 },
+                if b >= 16 { 12345 } else { a >> b },
+                if product > 65535 { 0 } else { (product + 1) & 65535 }
+            ];
+            for n in row { push(out,n & 255); push(out,n >> 8); }
+        }
+    }
+    push(out,0x34);
+    push(out,0x12);
+    option_ok_or(buf.from_octets(out),"invalid clock reference")
+}
+
+fn verify_wave(bytes data) -> result<unit> {
+    let samples = wire.feed(wire.decoder(wire.Format::Slip, 12, true)?, data)?;
+    wire.finish(samples.next)?;
+    if samples.corrupt + samples.oversized + samples.invalid != 0 ||
+        list_len(samples.frames) != 256 {
+        return err("expected 256 waveform packets with valid checksums");
+    }
+    for i, row in samples.frames {
+        let mut fields = list<int>();
+        for j in 0..6 {
+            push(fields, option_ok_or(encoding.read_uint_le(row, 2*j, 2), "short sample")?);
+        }
+        if fields[0] != i || fields[1] != 4 * (i + 1) || fields[4] == 0 || fields[4] >= 1000 ||
+            fields[5] != 0x4004 {
+            return err(f"bad waveform timing or flags at {i}");
+        }
+        for ch in 0..2 {
+            let phase = (i + 12*ch) % 64;
+            let expected = 32 * (if phase < 32 { phase } else { 63 - phase });
+            if fields[2+ch] != expected { return err(f"channel {ch} mismatch at {i}"); }
+        }
+    }
+    ok(())
+}
+
+// Connect one byte at a time so the next one never arrives until
+// firmware has read both the status register and the data register.
+fn poll_roundtrip(net.Connection tty) -> result<unit> {
+    if net.tcp_read_exact(tty, 4, 5000)? != some(b"poll") { return err("missing UART greeting"); }
+    let mut input = b" ";
+    for i in 0..256 {
+        input[0] = i;
+        net.tcp_write(tty, input, 5000)?;
+        let some(output) = net.tcp_read_exact(tty, 2, 5000)?
+            else { return err(f"no UART response for {i}"); };
+        if output[0] != i || output[1] != 0 { return err(f"UART data or status mismatch for {i}"); }
+    }
+    ok(())
+}
+
+fn receive_board(a.Board board, text machine) -> result<unit> {
+    let source = "host fn serial_begin(int baud); host fn serial_text(text value); " +
+        "host fn serial_poll() -> u16; host fn serial_put(u16 value); host fn millis() -> u16; " +
+        "fn setup() { serial_begin(115200); while millis() == 0u16 {} " +
+        "if serial_poll() == 65535u16 { serial_text(\"poll\"); } } " +
+        "fn cycle() { let n = serial_poll(); if n != 65535u16 { serial_put(n); serial_put(n >> 8); } }";
+    let program = a.compile(board, source)?;
+    let file = "build/avr-input-" + machine + ".bin";
+    let writer = io.stage(path(file))?;
+    io.write(writer, program.flash)?;
+    io.commit(writer)?;
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let serial = "tcp:" + room.address + ",nodelay=on";
+    // Scope the emulator handle to this call. Dropping it stops and
+    // reaps the guest, including on a failed handshake or assertion.
+    let guest = process.start_program(path("qemu-system-avr"), [path("-machine"), path(machine),
+        path("-bios"), path(file), path("-nographic"), path("-monitor"), path("none"),
+        path("-serial"), path(serial), path("-icount"), path("shift=7,align=off,sleep=off")])?;
+    let peer = net.tcp_accept(room, 12000)?;
+    net.listener_close(room);
+    let some(tty) = peer else { return err(f"{machine} did not connect to the UART"); };
+    let outcome = poll_roundtrip(tty);
+    net.tcp_close(tty);
+    outcome
+}
+
 fn main() -> result<unit> {
     for pair in [(a.Board::Uno, "uno"), (a.Board::Duemilanove168, "2009"),
         (a.Board::Mega2560, "mega2560")] {
@@ -85,6 +197,21 @@ fn main() -> result<unit> {
         let actual = run_board(board, machine, "arrays-" + machine, arrays)?;
         if actual != trace { return err(f"{machine} array trace differs from desktop RustV"); }
         print(f"{machine} matched the desktop array trace");
+    }
+    let clocks = fs.read_text_bounded(path("tests/fixtures/arduino_clock.rv"), 65536)?;
+    let expected = clock_reference()?;
+    let sampler = fs.read_text_bounded(path("examples/arduino/trace.rv"), 65536)?;
+    for pair in [(a.Board::Uno, "uno"), (a.Board::Duemilanove168, "2009"),
+        (a.Board::Mega2560, "mega2560")] {
+        let (board, machine) = pair;
+        let numbers = simulate(board, machine, "clock-" + machine, clocks, true)?;
+        if numbers != expected { return err(f"{machine} arithmetic, timer or polling mismatch"); }
+        print(f"{machine} matched 4096 arithmetic results and crossed the clock boundary");
+        let wave = simulate(board, machine, "trace-" + machine, sampler, true)?;
+        verify_wave(wave)?;
+        print(f"{machine} matched 256 timed dual-channel samples");
+        receive_board(board, machine)?;
+        print(f"{machine} matched all 256 UART inputs and status flags");
     }
     let before = "host fn serial_begin(int baud); host fn serial_text(text value); " +
         "host fn eeprom_update(int address, u16 value); " +
