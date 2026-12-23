@@ -539,10 +539,13 @@ Make a request token with `task.deadline(parent, milliseconds)` once. Pass it to
 ```sh
 rustv test --coverage
 rustv test --filter parse --coverage
+rustv test --coverage-by-test --lcov coverage.info
 rustv test --lcov coverage.info --min-coverage 80 --min-branch-coverage 75
 ```
 
 The native test runner shows the number of covered RustV lines in each file, the missed line ranges and the project total. `--lcov` and `--min-coverage` turn coverage on automatically. The minimum is a whole percentage from 0 to 100. RustV checks it against the exact fraction after writing the report. For example, 7 of 11 lines falls short of 64%.
+
+Use `--coverage-by-test` to turn on coverage and print the lines each case reached. A row such as `covered  test_empty  lib.rv  3-4, 7-8` means that case ran lines 3, 4, 7 and 8. Each file with a hit has its own row. Use `--filter` to narrow the list. The LCOV file still contains the combined counts for all selected tests.
 
 A line counts when a statement or a single-expression callback starts there. A loop executed repeatedly and several statements on one line count once per test. A covered line can still contain an untested branch. The report identifies missing outcomes by line and column. Each `if` contributes true and false paths, including an implicit fallthrough. Each `match` arm contributes one path when its guard succeeds. Each `?` counts continuing and propagating separately, even inside a local `try` block. `--min-branch-coverage` sets an independent minimum percentage when branches exist. Declarations, empty bodies, blank lines and comments alone add no lines.
 

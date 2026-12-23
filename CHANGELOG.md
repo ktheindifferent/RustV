@@ -76,7 +76,7 @@
 
 - [Task deadlines](docs/api/task.md#wait-for-readings-or-configuration) share one time budget through child tokens, blocked sends, group joins, retries and staged file publication. `task.select_pair` waits on two message types, cancellation and a timer. A losing branch leaves its message queued.
 
-- [Virtual time](docs/toolchain.md#control-time-in-tests) lets native tests advance the scheduler, record checkpoints and replay the sequence in fresh processes. `rustv test --coverage` counts both outcomes of `if` and `?` and each `match` arm. Use `--workspace --lcov FILE` for one report and `--min-branch-coverage` for an independent threshold.
+- [Virtual time](docs/toolchain.md#control-time-in-tests) lets native tests advance the scheduler, record checkpoints and replay the sequence in fresh processes. `rustv test --coverage` counts both outcomes of `if` and `?` and each `match` arm. Use `--workspace --lcov FILE` for one report and `--min-branch-coverage` for an independent threshold. [`--coverage-by-test`](docs/toolchain.md#measure-line-coverage) shows the source lines reached by each test. Test Lab can search the measured functions for each case.
 
 - Native panic reports include [RustV frames and spawn sites](docs/toolchain.md#trace-a-native-failure). Use `rustv run --tasks FILE` and `rustv tasks [--json] FILE` to inspect live waits, parent tasks and queue capacity. Set `RUSTV_RAW_ERRORS=1` for the backend report.
 

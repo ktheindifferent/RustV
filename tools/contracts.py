@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Discover and run RustV contract suites against a source SDK."""
 import argparse
+from collections import Counter
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
@@ -121,8 +122,10 @@ def function_spans(paths):
             name = match[1]
             if name in spans:
                 raise ValueError(f"duplicate function {name} in {path}")
-            spans[name] = (path, source.count("\n", 0, match.start()) + 1,
-                           source.count("\n", 0, stop) + 1)
+            end = source.count("\n", 0, stop) + 1
+            if stop == len(source) and not source.endswith("\n"):
+                end += 1
+            spans[name] = (path, source.count("\n", 0, match.start()) + 1, end)
     return spans
 
 
@@ -177,9 +180,45 @@ def catalog(root=ROOT):
                 missing=sorted((std | frontend | exports | set(lantern.values())) - covered))
 
 
-def read_coverage(report, functions):
+def case_coverage(traces, functions, results, compiler):
+    """Map each covered source line to the test that reached it and its function."""
+    owners = {}
+    for name, (path, start, stop) in functions.items():
+        key = "compiler." + name if compiler else f"core/{path.name}/{name}"
+        owners.setdefault(path, {}).update(dict.fromkeys(range(start, stop), key))
+    counts = Counter()
+    cases = {case: set() for case in results}
+    seen = set()
+    for trace in traces:
+        case, _, rest = trace.partition("  ")
+        filename, _, ranges = rest.rpartition("  ")
+        path = Path(filename)
+        if path not in owners:
+            continue  # Support functions and the tests themselves.
+        if case not in cases or (case, path) in seen:
+            raise ValueError(f"Unexpected coverage for {case} in {path.name}")
+        seen.add((case, path))
+        last = 0
+        end = max(owners[path], default=0)
+        for interval in ranges.split(", "):
+            pair = re.fullmatch(r"(\d+)(?:-(\d+))?", interval)
+            if not pair:
+                raise ValueError(f"Invalid line numbers for {case} in {path.name}")
+            first, final = int(pair[1]), int(pair[2] or pair[1])
+            if not last < first <= final <= end:
+                raise ValueError(f"Invalid coverage range for {case} in {path.name}")
+            last = final
+            for line in range(first, final + 1):
+                counts[path, line] += 1
+                if key := owners[path].get(line):
+                    cases[case].add(key)
+    return counts, cases
+
+
+def read_coverage(report, functions, traces, results, compiler):
     """Only count lines in the requested files, never the harness."""
     files = {path: set() for path, _, _ in functions.values()}
+    counts, cases = case_coverage(traces, functions, results, compiler)
     lines = branches = hits = taken = 0
     current = None
     for row in report.read_text(encoding="utf-8").splitlines():
@@ -189,6 +228,8 @@ def read_coverage(report, functions):
         elif current is not None:
             if row.startswith("DA:"):
                 number, count = map(int, row[3:].split(","))
+                if counts.pop((path, number), 0) != count:
+                    raise ValueError(f"Case coverage disagrees with LCOV at {path.name}:{number}")
                 lines += 1
                 if count:
                     hits += 1
@@ -196,12 +237,16 @@ def read_coverage(report, functions):
             elif row.startswith("BRDA:"):
                 branches += 1
                 taken += row.rsplit(",", 1)[-1] not in ("-", "0")
+    if counts:
+        raise ValueError("Case coverage contains lines absent from LCOV")
+    for case, entries in cases.items():
+        results[case]["hits"] = sorted(entries.union(results[case].get("hits", ())))
     missed = [name for name, (path, start, end) in functions.items()
               if not any(start <= n < end for n in files.get(path, ()))]
     return dict(lines=lines, hit=hits, branches=branches, taken=taken, missed=sorted(missed))
 
 
-def invoke(command, work, env, timeout, measurement=None):
+def invoke(command, work, env, timeout, measurement=None, traces=None):
     """Set a deadline for the driver and the test processes it starts."""
     with tempfile.TemporaryFile(dir=work) as log:
         proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
@@ -222,21 +267,25 @@ def invoke(command, work, env, timeout, measurement=None):
                 raise
             log.write(f"\nTimed out after {timeout}s\n".encode())
         log.seek(0)
-        return proc.returncode, read_results(log, measurement)
+        return proc.returncode, read_results(log, measurement, traces)
 
 
-def read_results(log, measurement=None):
+def read_results(log, measurement=None, traces=None):
     # Keep a single trial number per process, even on a long run. A compiler
     # error or interrupted test has no status line, so retain its output too.
     results = {}
     details = ""
     trial = None
+    entries = set()
     for raw in log:
         line = raw.decode("utf-8", "replace").rstrip("\r\n")
         if line.startswith("RustV line coverage"):
             break
-        if measurement is not None and line.startswith("RustV measured "):
-            measurement.hits.add(line.removeprefix("RustV measured "))
+        if traces is not None and line.startswith("covered  "):
+            traces.append(line.removeprefix("covered  "))
+            continue
+        if measurement is not None and line.startswith(contract_coverage.MARK):
+            entries.add(line.removeprefix(contract_coverage.MARK))
             continue
         marker = re.fullmatch(r"RustV trial (\d+)", line)
         status = re.fullmatch(r"(ok|FAILED)  (test_\w+)(?: \(defined at .*)?", line)
@@ -249,6 +298,10 @@ def read_results(log, measurement=None):
                 details = "Duplicate result for " + status[2] + "\n"
             results[status[2]] = dict(passed=ok, trial=None if ok else trial,
                                       detail="" if ok else (details + line)[-4096:])
+            if measurement is not None:
+                measurement.hits.update(entries)
+                results[status[2]]["hits"] = sorted(entries)
+                entries.clear()
             trial = None
             details = ""
         elif not re.fullmatch(r"Running \d+ tests?", line):
@@ -258,15 +311,15 @@ def read_results(log, measurement=None):
     return results, details.strip()
 
 
-def record_results(suites, code, results, details, complete=True):
+def record_results(suites, code, results, details, coverage_error=""):
     expected = {case for suite in suites for case in suite["cases"]}
     problems = []
     if missing := expected - results.keys():
         problems.append("Missing results: " + ", ".join(sorted(missing)))
     if extra := results.keys() - expected:
         problems.append("Unexpected results: " + ", ".join(sorted(extra)))
-    if not complete:
-        problems.append("Missing coverage report")
+    if coverage_error:
+        problems.append(coverage_error)
     if code and all(row["passed"] for row in results.values()):
         problems.append(f"Runner exited with status {code}")
     if problems and details:
@@ -306,19 +359,26 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         command.extend(tests / HOST_MODULES[p.stem] for p in companions if p.stem in HOST_MODULES)
         measure = compiler or (measurement is not None and bool(companions))
         lcov = work / "contracts.info"
+        traces = [] if measure else None
         if measure:
-            command.extend(["--lcov", lcov])
-        code, (results, details) = invoke(command, work, env, args.timeout, measurement)
-        if measure and lcov.is_file():
+            command.extend(["--coverage-by-test", "--lcov", lcov])
+        code, (results, details) = invoke(command, work, env, args.timeout, measurement, traces)
+        coverage_error = ""
+        if measure and not lcov.is_file():
+            coverage_error = "Missing coverage report"
+        elif measure:
             functions = compiler_functions(root) if compiler else function_spans(companions)
-            hits = read_coverage(lcov, functions)
-            if compiler:
-                coverage = hits
+            try:
+                hits = read_coverage(lcov, functions, traces, results, compiler)
+            except ValueError as error:
+                coverage_error = f"Inconsistent coverage: {error}"
             else:
-                for name in functions.keys() - set(hits["missed"]):
-                    measurement.source_hits.add(f"core/{functions[name][0].name}/{name}")
-        complete = not measure or lcov.is_file()
-    record_results(suites, code, results, details, complete)
+                if compiler:
+                    coverage = hits
+                else:
+                    for name in functions.keys() - set(hits["missed"]):
+                        measurement.source_hits.add(f"core/{functions[name][0].name}/{name}")
+    record_results(suites, code, results, details, coverage_error)
     return coverage
 
 

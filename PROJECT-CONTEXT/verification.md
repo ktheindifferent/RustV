@@ -223,6 +223,17 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
 
+The native `--coverage-by-test` option prints line ranges before each
+case status. `bootstrap/test_coverage.rs` derives them from the same
+probe vector as the LCOV counters and discards them after each file.
+`tools/contracts.py` maps the lines to compiler and companion functions.
+Check each line's test count against the LCOV record before accepting
+those hits. Entry probes in the SDK and kernel adapters emit once per
+case process. Keep `hits` optional in `tools/test_lab/model.rv` for
+unmeasured cases and older reports. Rebuild the three drivers and run
+`python3 tests/test_coverage.py` and `python3 tests/contract_runner.py`
+when changing either output format.
+
 The runner snapshots the RustV test files, compiler and directly linked
 helpers before discovery. A port can add tests while an instrumented SDK
 is compiling. Keep discovery and execution on the same copy and reject

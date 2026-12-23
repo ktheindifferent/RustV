@@ -35,6 +35,14 @@ The dashboard accepts up to 10,000 generated trials per property.
 Select **Measure standard library and Lantern execution** to build a
 separate SDK with runtime probes. Allow time for the first Cargo build.
 
+Expand the **reached** count beside a case to see the measured functions
+it entered. Search for a name such as `compiler.direct_calls` or
+`core/json_path.rv/_diagnostic` to highlight matching cases. Compiler
+and kernel runs include these details automatically. For the standard
+library and Lantern, enable measurement. Direct calls show which names
+appear in the suite source. A measured hit can also come from a call
+inside another function.
+
 Test Lab runs one job at a time. It keeps the six most recent reports
 in memory and saves the latest one in `build/contracts/last.json` and
 `build/contracts/index.html`. Restart it after changing the SDK or test
@@ -156,6 +164,13 @@ through another function. The report separates tracked public entries from
 additional bodies such as internal helpers and platform-specific code.
 A focused run still compares hits with the full inventory. Unselected
 modules normally appear among the missing names.
+
+In a JSON report, each measured case has a `hits` list under
+`suites[].results`. The runner matches compiler and directly linked
+source lines to their enclosing functions and checks the per-test
+counts against [LCOV](toolchain.md#measure-line-coverage). A missing or
+inconsistent count fails the batch. A function can appear in several
+cases and contributes once to the corresponding total.
 
 Some test programs also link library source files directly. For instance,
 the [playback checks](../tests/contracts/stdlib/playback.rv) use a byte

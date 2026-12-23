@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::Instant;
 
 const USAGE: &str =
-    "usage: rustv test [--workspace [--package NAME]] [PROJECT | SOURCE...] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]";
+    "usage: rustv test [--workspace [--package NAME]] [PROJECT | SOURCE...] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--coverage-by-test] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]";
 
 pub(super) struct Case {
     location: String,
@@ -198,6 +198,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     let minimum = launch::option(&mut args, "--min-coverage")?;
     let branch_minimum = launch::option(&mut args, "--min-branch-coverage")?;
     let (mut list, mut bench, mut measure) = (false, direct, false);
+    let mut by_test = false;
     let mut paths = vec![];
     for arg in args {
         match arg.to_str() {
@@ -206,6 +207,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
             Some("--list") if !list => list = true,
             Some("--history") if direct && !history => history = true,
             Some("--coverage") if !measure => measure = true,
+            Some("--coverage-by-test") if !by_test => by_test = true,
             Some("--bench") if !bench => bench = true,
             Some("--help" | "-h") => {
                 println!("{usage}");
@@ -221,7 +223,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     if time.traced() && workspace::Group::requested(&paths) {
         return Err("choose a single project to record or replay time".into());
     }
-    measure |= lcov.is_some() || minimum.is_some() || branch_minimum.is_some();
+    measure |= by_test || lcov.is_some() || minimum.is_some() || branch_minimum.is_some();
     if measure && (list || bench) {
         return Err("coverage cannot be combined with --list or --bench".into());
     }
@@ -251,6 +253,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
         list,
         bench,
         measure,
+        by_test,
         lcov,
         minimum,
         branch_minimum,
@@ -331,6 +334,7 @@ struct Request {
     list: bool,
     bench: bool,
     measure: bool,
+    by_test: bool,
     lcov: Option<OsString>,
     minimum: Option<OsString>,
     branch_minimum: Option<OsString>,
@@ -462,7 +466,8 @@ fn suite(
         }
         let status = clock.run(&mut command, name, &scratch.0, index)?;
         if let Some(coverage) = &mut runner.coverage {
-            if let Err(error) = coverage.collect(&hits) {
+            let trace = request.by_test.then_some((name.as_str(), root.as_path()));
+            if let Err(error) = coverage.collect(&hits, trace) {
                 incomplete.get_or_insert(format!("{name}: {error}"));
             }
             let _ = fs::remove_file(&hits);

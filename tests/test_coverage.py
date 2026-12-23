@@ -92,14 +92,29 @@ fn helper_in_tests() { print("not measured"); }
         result = invoke(driver, package, "--coverage", "--lcov", report, "--min-coverage", "81")
         assert "4 passed" in result and "Total  9/11 lines (81.82%)" in result, result
         assert "lib.rv  6/8  missed 13-14" in result and "other" not in result, result
+        assert not any(row.startswith("covered  ") for row in result.splitlines())
         assert records(report) == expected, (report.read_text(), expected)
+        result = invoke(driver, package, "--coverage-by-test", "--lcov", report)
+        assert sorted(row for row in result.splitlines() if row.startswith("covered  ")) == [
+            "covered  branch.test_inline  branch.rv  4-6",
+            "covered  test_empty  branch.rv  4-6",
+            "covered  test_empty  lib.rv  3-4, 7-8",
+            "covered  test_many  lib.rv  3-5, 7, 10",
+            "covered  test_n  lib.rv  3-5, 7, 10",
+        ], result
+        assert records(report) == expected
     driver = STAGES[-1]
+    result = invoke(driver, package, "--coverage-by-test", "--filter", "test_inline")
+    assert "covered  branch.test_inline  branch.rv  4-6" in result and "covered  test_empty" not in result
+    assert "Total  3/11 lines" in result
     result = invoke(driver, package, "--filter", "test_empty", "--min-coverage", "64",
                     "--lcov", report, error="coverage below the required 64%")
     assert "7/11 lines (63.64%)" in result and "missed 5, 10, 13-14" in result, result
     assert records(report)[main] == {3: 1, 4: 1, 5: 0, 7: 1, 8: 1, 10: 0, 13: 0, 14: 0}
     invoke(driver, package, "--coverage", "--list", error="cannot be combined")
     invoke(driver, package, "--coverage", "--bench", error="cannot be combined")
+    invoke(driver, package, "--coverage-by-test", "--list", error="cannot be combined")
+    invoke(driver, package, "--coverage-by-test", "--bench", error="cannot be combined")
     invoke(driver, package, "--min-coverage", "101", error="0 to 100")
     invoke(driver, package, "--lcov", main, error="aliases source")
     other = work / "important.info"

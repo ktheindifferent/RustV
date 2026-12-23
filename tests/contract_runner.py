@@ -37,7 +37,7 @@ assert results["test_a"]["passed"] and "Last input 2" in detail and "interrupted
 results, detail = contracts.read_results(BytesIO(b"FAILED  test_a\nok  test_a\n"))
 assert not results["test_a"]["passed"] and "Duplicate" in results["test_a"]["detail"]
 incomplete = dict(cases=["test_a"])
-contracts.record_results([incomplete], 0, {"test_a": dict(passed=True)}, "", complete=False)
+contracts.record_results([incomplete], 0, {"test_a": dict(passed=True)}, "", "Missing coverage report")
 assert not incomplete["passed"] and "Missing coverage" in incomplete["error"]
 
 # Only probe the current output, including specialized scalar code. For
@@ -69,6 +69,7 @@ log = BytesIO(b"RustV trial 7\nRustV measured example.size\nRustV measured examp
               b"RustV measured core/example.rv/defer\nproblem\nFAILED  test_size\n")
 results, detail = contracts.read_results(log, measured)
 assert results["test_size"]["trial"] == "7" and results["test_size"]["detail"] == "problem\nFAILED  test_size"
+assert results["test_size"]["hits"] == ["core/example.rv/defer", "example.size", "lantern.first"]
 assert measured.report() == dict(public=2, executed=1, helpers=1, observed=1,
                                  missing=["example.identity"], untouched=[], source_only=[])
 assert measured.lantern_report() == dict(public=2, executed=1, missing=["lantern.last"])
@@ -87,6 +88,32 @@ assert not contracts.coverage_gaps(incomplete)
 contracts.BUILD.mkdir(exist_ok=True, parents=True)
 with tempfile.TemporaryDirectory(dir=contracts.BUILD) as directory:
     work = Path(directory)
+    # Check source attribution independently of the compiler. The last
+    # function has no trailing newline and the path includes two spaces.
+    example = work / "two  words.rv"
+    example.write_text("fn first() {\n    last();\n}\nfn last() { print(\"ok\"); }", encoding="utf-8")
+    functions = contracts.function_spans([example])
+    lcov = work / "fixture.info"
+    lcov.write_text(f"SF:{example}\nDA:2,1\nDA:4,2\nend_of_record\n", encoding="utf-8")
+    trace = []
+    log = BytesIO((f"RustV measured example.size\nRustV measured example.size\n"
+                   f"covered  test_a  {example}  2, 4\nok  test_a\n"
+                   f"covered  test_b  {example}  4\nok  test_b\n").encode())
+    rows, detail = contracts.read_results(log, measured, trace)
+    assert not detail and rows["test_b"]["hits"] == []
+    stats = contracts.read_coverage(lcov, functions, trace, rows, True)
+    assert stats["hit"] == 2 and not stats["missed"]
+    assert rows["test_a"]["hits"] == ["compiler.first", "compiler.last", "example.size"]
+    assert rows["test_b"]["hits"] == ["compiler.last"]
+    for bad in [trace[:-1], trace * 2, [trace[0], trace[1].replace("test_b", "test_c")],
+                [trace[0], trace[1] + "-"],
+                [trace[0], trace[1] + "-18446744073709551615"], [trace[0] + ", 4", trace[1]]]:
+        try:
+            contracts.read_coverage(lcov, functions, bad, rows, True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted inconsistent case coverage {bad}")
     # Simulate two measured runs sharing a Cargo target directory. An
     # in-place rewrite and a replacement must both leave the first SDK usable.
     lib, plugin = work / "libdependency.rlib", work / "libplugin.so"
@@ -184,6 +211,8 @@ fn test_third() -> bool { true }
         "core/disk_playground.rv/_crc", "core/encoding_sync.rv/bytes",
         "core/encoding_sync.rv/text", "core/source_playground.rv/text_byte_at"]
     assert not adapters["library"]["untouched"]
+    actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
+    assert actual == set(adapters["library"]["source_only"])
     suite = contracts.select(contracts.catalog(frozen)["suites"], ["language.probe"])[0]
     source.write_text("fn test_replaced() -> bool { true }", encoding="utf-8")
     contracts.run_batch([suite], options, root=frozen)
@@ -221,6 +250,7 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
     kernel = contract_kernels.run([suite], options, exercise, frozen)
     assert not suite["passed"] and not suite["error"], suite
     assert suite["results"]["test_kernel_probe"]["trial"] == str(contracts.MAX_INT)
+    assert suite["results"]["test_kernel_probe"]["hits"] == ["kernel.native.contains_range"]
     assert kernel["executed"] == 1 and "kernel.native.contains_range" not in kernel["missing"]
     assert kernel["public"] == report["kernels"] and kernel["untouched"]
     contract_kernels.run([suite], options, lambda *a: (1, ({}, "emission failed")), frozen)

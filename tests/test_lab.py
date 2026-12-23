@@ -34,7 +34,7 @@ def export(work):
     fixture["lantern"] = dict(public=fixture["lantern_exports"], executed=fixture["lantern_exports"] - 1,
                               missing=["lantern.example"])
     suite.update(passed=False, results={
-        suite["cases"][0]: dict(passed=False, trial=LIMIT,
+        suite["cases"][0]: dict(passed=False, trial=LIMIT, hits=["bytes.len", "core/example.rv/<tag>"],
                                 detail="</pre><script>bad()</script> & '\"")
     })
     source = work / "fixture.json"
@@ -45,6 +45,8 @@ def export(work):
     assert "<script>bad()" not in html and "&lt;script&gt;bad()&lt;/script&gt;" in html
     assert "core/example.rv/&lt;b&gt;hidden&lt;/b&gt;" in html
     assert "core/example.rv/source_only" in html
+    assert "2 reached" in html and "core/example.rv/&lt;tag&gt;" in html
+    assert "class='entries'" in html and "core/example.rv/<tag>" not in html
     assert "No measured hit in stdlib.example.size" in html
     assert "No measured hit in kernel.example" in html and "kernel._fixture" in html
     assert "Kernel entries" in html and "data-area='kernel'" in html

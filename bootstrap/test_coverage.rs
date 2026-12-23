@@ -153,7 +153,7 @@ impl Coverage {
         code.push_str(include_str!("test_hits.rs"));
     }
 
-    pub(super) fn collect(&mut self, path: &Path) -> Result<()> {
+    pub(super) fn collect(&mut self, path: &Path, trace: Option<(&str, &Path)>) -> Result<()> {
         let mut hits = Vec::new();
         fs::File::open(path)
             .and_then(|file| file.take(self.count as u64 + 1).read_to_end(&mut hits))
@@ -161,14 +161,28 @@ impl Coverage {
         if hits.len() != self.count || hits.iter().any(|&n| n > 1) {
             return Err("invalid test coverage data".into());
         }
-        for source in self.files.values_mut() {
-            let arms = source
-                .decisions
-                .values_mut()
-                .flat_map(|d| d.arms.iter_mut());
-            for line in source.lines.values_mut().chain(arms) {
-                if line.probes.iter().any(|&id| hits[id] == 1) {
+        // Report each case while its probes are available. Retain only
+        // aggregate counts across tests, even for a large workspace.
+        let reached = |line: &Line| line.probes.iter().any(|&id| hits[id] == 1);
+        for (file, source) in &mut self.files {
+            let mut covered = Vec::new();
+            for (&number, line) in &mut source.lines {
+                if reached(line) {
                     line.tests += 1;
+                    if trace.is_some() {
+                        covered.push(number);
+                    }
+                }
+            }
+            for arm in source.decisions.values_mut().flat_map(|d| &mut d.arms) {
+                if reached(arm) {
+                    arm.tests += 1;
+                }
+            }
+            if let Some((test, root)) = trace {
+                if !covered.is_empty() {
+                    let name = file.strip_prefix(root).unwrap_or(file).display();
+                    println!("covered  {test}  {name}  {}", ranges(&covered));
                 }
             }
         }
@@ -194,7 +208,11 @@ impl Coverage {
             let hits = lines.len() - missed.len();
             total += lines.len();
             covered += hits;
-            let label = ranges(&missed);
+            let label = if missed.is_empty() {
+                String::new()
+            } else {
+                format!("  missed {}", ranges(&missed))
+            };
             println!("  {name}  {hits}/{}{label}", lines.len());
             let mut records = String::new();
             let (mut found, mut hit) = (0usize, 0usize);
@@ -278,9 +296,9 @@ impl Coverage {
     }
 }
 
-fn ranges(missed: &[usize]) -> String {
+fn ranges(numbers: &[usize]) -> String {
     let mut parts = Vec::new();
-    let mut rest = missed;
+    let mut rest = numbers;
     while let [first, tail @ ..] = rest {
         let mut end = *first;
         rest = tail;
@@ -294,11 +312,7 @@ fn ranges(missed: &[usize]) -> String {
             format!("{first}-{end}")
         });
     }
-    if parts.is_empty() {
-        String::new()
-    } else {
-        format!("  missed {}", parts.join(", "))
-    }
+    parts.join(", ")
 }
 
 // Reports are often regenerated. Never replace an unrelated file or follow

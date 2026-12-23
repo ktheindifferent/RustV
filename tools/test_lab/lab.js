@@ -70,6 +70,24 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#detail').scrollTop = 0;
     active = item?.name;
     if (!item) return;
+    // Expand measured functions matching the search. Leave manually
+    // opened cases alone when clearing the filter.
+    const term = $('#search-box').value.trim().toLowerCase();
+    for (const group of item.panel.querySelectorAll('.entries')) {
+      let found = false;
+      for (const chip of group.querySelectorAll('.chips code')) {
+        const match = term.length > 1 && chip.textContent.toLowerCase().includes(term);
+        chip.classList.toggle('match', match);
+        found ||= match;
+      }
+      if (found && !group.open) {
+        group.dataset.auto = 'true';
+        group.open = true;
+      } else if (!found && group.dataset.auto) {
+        delete group.dataset.auto;
+        group.open = false;
+      }
+    }
     if (clicked && matchMedia('(max-width: 840px)').matches) {
       $('#detail').scrollIntoView({block: 'start'});
     } else if (!clicked) {
@@ -92,7 +110,8 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#suite-count').textContent = shown.length;
     $('#empty').hidden = shown.length > 0;
     $('.scroll').scrollTop = 0;
-    inspect(shown.find(r => r.name === active) || shown.find(r => r.state === 'failed') ||
+    inspect(shown.find(r => r.calls.has(term)) || shown.find(r => r.name === active) ||
+            shown.find(r => r.state === 'failed') ||
             shown.find(r => r.state === 'passed') || shown[0]);
     selection();
   }
@@ -107,8 +126,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const panel = $('#detail-' + row.dataset.i);
       row.querySelector('.name').setAttribute('aria-controls', panel.id);
       const terms = Array.from(panel.querySelectorAll('code'), code => code.textContent);
+      const calls = new Set(Array.from(panel.querySelectorAll(':scope > .chips code'),
+                                       code => code.textContent.toLowerCase()));
       return {...row.dataset, row, panel, box: row.querySelector('input'),
-              search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
+              calls, search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
     if (!live) {
       for (const button of all('.replay')) button.lastChild.textContent = 'Copy replay ' + button.dataset.trial;
