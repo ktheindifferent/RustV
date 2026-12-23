@@ -345,6 +345,10 @@ fn coverage_summary(Coverage cov, text area) -> text {
     let mut absent = list<text>();
     let mut complete = list<text>();
     let mut outside = 0;
+    let mut trial_gaps = 0;
+    // Older reports can have line measurements without branch evidence.
+    // Rank those by the combined counts, keeping one basis per section.
+    let trials = is_some(cov.trial_lines) && is_some(cov.trial_taken);
     for item in items {
         let state = if item.hit == 0 { "untouched" }
             else if item.hit < item.lines || item.taken < item.branches { "partial" }
@@ -353,7 +357,11 @@ fn coverage_summary(Coverage cov, text area) -> text {
                     option_unwrap_or(item.trial_taken,item.taken) < item.taken;
         if extra { outside += 1; }
         let flag = if extra { " data-outside" } else { "" };
-        let row = f"<div class='path-row' data-state='{state}' data-key='{escape(item.name)}'{flag}><div class='chips'>" +
+        let lines = item.lines - (if trials { option_unwrap_or(item.trial_lines,0) } else { item.hit });
+        let outcomes = item.branches - (if trials { option_unwrap_or(item.trial_taken,0) } else { item.taken });
+        if lines > 0 || outcomes > 0 { trial_gaps += 1; }
+        let row = f"<div class='path-row' data-state='{state}' data-key='{escape(item.name)}'{flag} " +
+            f"data-lines='{lines}' data-outcomes='{outcomes}'><div class='chips'>" +
             function_chip(item.name,false) + "</div>" + function_locations(item) + "</div>";
         if state == "untouched" { push(absent,row); }
         else if state == "partial" { push(partial,row); }
@@ -369,6 +377,12 @@ fn coverage_summary(Coverage cov, text area) -> text {
         let note = if outside == 0 { "" } else { " Some hits came only from setup or fixed examples." };
         sampled = f"<p>Input trials reached {detail}.{note}</p>";
     }
+    let trial_status = if trials {
+        f"<option value='trial-gaps'>Missed in trials ({trial_gaps})</option>" +
+        f"<option value='trial-full'>Full in trials ({list_len(items)-trial_gaps})</option>"
+    } else { "" };
+    let basis = if trials { "Gap counts use input trials, excluding setup and fixed examples." }
+                else { "Gap counts use all recorded hits." };
     let filter = if is_some(cov.trial_lines) || outside > 0 {
         f"<option value='outside'>Outside trials only ({outside})</option>"
     } else { "" };
@@ -380,12 +394,19 @@ fn coverage_summary(Coverage cov, text area) -> text {
         "Only RustV sources linked directly into the selected tests appear here. A function can also run inside the SDK. Its counts stay separate."
     } else { "Line and outcome counts include all tests in this run." };
     f"<details class='gaps by-function {tone}' data-area='{area}'><summary>{summary}{gaps}</summary>" + sampled +
-        f"<p>{scope} Locations use the recorded source version.</p>" +
+        f"<p>{scope} {basis} Locations use the recorded source version.</p>" +
         f"<div class='path-filters'><input id='{prefix}-search' type='search' placeholder='Find a function or file' aria-label='Find {filter_name} function or file'>" +
         f"<select id='{prefix}-status' aria-label='{area} coverage status'><option value='all'>All functions</option>" +
         "<option value='partial'>Partial</option><option value='untouched'>Untouched</option><option value='complete'>Complete</option>" +
-        filter + "</select>" +
-        f"<output id='{prefix}-count'>{list_len(items)} of {list_len(items)}</output></div>" +
+        trial_status + filter + "</select>" +
+        f"<select id='{prefix}-order' aria-label='{area} coverage order'><option value='status'>Group by status</option>" +
+        "<option value='lines'>Most missed lines</option><option value='outcomes'>Most missed outcomes</option>" +
+        "<option value='name'>Function name</option></select>" +
+        f"<output id='{prefix}-count'>{list_len(items)} of {list_len(items)}</output>" +
+        f"<div class='path-pages' role='group' aria-label='{area} function pages' hidden>" +
+        f"<button aria-label='Previous {filter_name} page'>{icon("right")}</button>" +
+        f"<select id='{prefix}-page' aria-label='{area} function range'></select>" +
+        f"<button aria-label='Next {filter_name} page'>{icon("right")}</button></div></div>" +
         f"<div class='paths' tabindex='0' role='region' aria-label='{area} functions'>" +
         text_join(partial,"") + text_join(absent,"") + text_join(complete,"") + "</div></details>"
 }

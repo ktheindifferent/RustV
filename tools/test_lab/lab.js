@@ -7,6 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const all = selector => Array.from(document.querySelectorAll(selector));
   const live = !$('#snapshot');
   const selected = new Set();
+  const locations = new Map();
   let rows = [], active, group = 'all', generation, timer, fade;
   let busy = live, submitting = false, key, viewId = 0;
 
@@ -213,11 +214,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const count = suites.childElementCount;
     // A private function can run both inside the SDK and in a program
     // that links the RustV source directly. Keep the two scopes distinct.
-    const locations = all('.path-row').filter(node => node.dataset.key === name);
-    suites.prepend(...locations.map(row => {
+    suites.prepend(...(locations.get(name) || []).map(({row, area}) => {
       const info = row.querySelector('.path-info').cloneNode(true);
       const label = document.createElement('strong');
-      label.textContent = row.closest('.by-function').dataset.area;
+      label.textContent = area;
       info.querySelector('.path-counts').prepend(label);
       return info;
     }));
@@ -250,6 +250,59 @@ document.addEventListener('DOMContentLoaded', () => {
     lookup.showModal();
     suites.scrollTop = 0;
   }
+  function prepareCoverage(section) {
+    const area = section.dataset.area;
+    const query = section.querySelector('input'), [status, order, page] = section.querySelectorAll('select');
+    const paths = section.querySelector('.paths'), pages = section.querySelector('.path-pages');
+    const [prev, next] = pages.querySelectorAll('button');
+    const size = 50;
+    const entries = Array.from(paths.children, row => {
+      const name = row.dataset.key;
+      if (!locations.has(name)) locations.set(name, []);
+      locations.get(name).push({row, area});
+      return {
+        row, name, lines: Number(row.dataset.lines), outcomes: Number(row.dataset.outcomes),
+        search: (name + ' ' + row.querySelector('.path-counts code').textContent).toLowerCase()
+      };
+    });
+    let matches = [];
+    function display(index) {
+      const start = index * size;
+      page.selectedIndex = index;
+      prev.disabled = index <= 0;
+      next.disabled = start + size >= matches.length;
+      // The other rows remain searchable and available to the function
+      // dialog. Reuse the nodes so expanded details survive a page change.
+      paths.replaceChildren(...matches.slice(start, start + size).map(entry => entry.row));
+      paths.scrollTop = 0;
+    }
+    function apply() {
+      const term = query.value.trim().toLowerCase();
+      const filter = status.value;
+      matches = entries.filter(({row, search, lines, outcomes}) => {
+        if (!search.includes(term)) return false;
+        if (filter === 'outside') return row.hasAttribute('data-outside');
+        if (filter === 'trial-gaps') return lines > 0 || outcomes > 0;
+        if (filter === 'trial-full') return lines === 0 && outcomes === 0;
+        return filter === 'all' || row.dataset.state === filter;
+      });
+      const key = order.value;
+      if (key === 'name') matches.sort((a, b) => a.name.localeCompare(b.name));
+      if (key === 'lines' || key === 'outcomes') matches.sort((a, b) => b[key] - a[key]);
+      section.querySelector('output').textContent = matches.length + ' of ' + entries.length;
+      pages.hidden = matches.length <= size;
+      page.replaceChildren();
+      for (let i = 0; i < matches.length; i += size) {
+        page.add(new Option((i + 1) + '–' + Math.min(i + size, matches.length)));
+      }
+      display(0);
+    }
+    query.oninput = status.onchange = order.onchange = apply;
+    page.onchange = () => display(page.selectedIndex);
+    prev.onclick = () => display(page.selectedIndex - 1);
+    next.onclick = () => display(page.selectedIndex + 1);
+    apply();
+  }
   function mount(fresh) {
     // A completed job or a history change replaces the report nodes.
     lookup.close();
@@ -270,25 +323,8 @@ document.addEventListener('DOMContentLoaded', () => {
       return {...row.dataset, row, panel, box: row.querySelector('input'),
               calls, gaps: !!panel.querySelector('.call-gap'), search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
-    for (const section of all('.by-function')) {
-      const query = section.querySelector('input'), status = section.querySelector('select');
-      const entries = [...section.querySelectorAll('.path-row')].map(row => ({
-        row, search: (row.dataset.key + ' ' + row.querySelector('.path-counts code').textContent).toLowerCase()
-      }));
-      const apply = () => {
-        const term = query.value.trim().toLowerCase();
-        let count = 0;
-        for (const {row, search} of entries) {
-          const matches = status.value === 'outside' ? row.hasAttribute('data-outside')
-            : status.value === 'all' || row.dataset.state === status.value;
-          row.hidden = !search.includes(term) || !matches;
-          if (!row.hidden) count++;
-        }
-        section.querySelector('output').textContent = count + ' of ' + entries.length;
-        section.querySelector('.paths').scrollTop = 0;
-      };
-      query.oninput = status.onchange = apply;
-    }
+    locations.clear();
+    for (const section of all('.by-function')) prepareCoverage(section);
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     for (const name of selected) if (!available.has(name)) selected.delete(name);
     if (!live) {

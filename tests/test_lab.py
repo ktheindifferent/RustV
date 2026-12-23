@@ -230,6 +230,8 @@ def export(work):
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     html = page.read_text(encoding="utf-8")
     assert "1 partial" in html and "compiler/example.rv:8" in html
+    assert "Gap counts use all recorded hits" in html and "value='trial-gaps'" not in html
+    assert "data-lines='1' data-outcomes='1'" in html
     assert "9:17 if false" in html and "2/3 lines" in html and "1/2 outcomes" in html
     assert "<b>Missed lines</b> 11" in html and "1 line in input trials" in html
     if "--browser" in sys.argv:
@@ -262,6 +264,27 @@ def export(work):
         assert page.read_text(encoding="utf-8") == html
     if "--browser" in sys.argv:
         (work / "trials.html").write_text(html, encoding="utf-8")
+    # The largest line gap is a function whose setup hit every line.
+    # The largest branch gap belongs to a different function.
+    partial = dict(sample, name="compiler.branch", trial_lines=2, example_lines=[])
+    outside = dict(sample, name="compiler.setup", lines=5, hit=5, uncovered=[], trial_lines=2,
+                   example_lines=[10, 11, 12], taken=2, trial_taken=2, unobserved=[], example_outcomes=[])
+    full = dict(outside, name="compiler.all", lines=3, hit=3, trial_lines=3, example_lines=[])
+    ranked = dict(coverage, lines=11, hit=10, trial_lines=7, branches=6, taken=5,
+                  trial_taken=4, functions=[partial, outside, full])
+    source.write_text(json.dumps(dict(focused, compiler=3, coverage=ranked)), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    html = page.read_text(encoding="utf-8")
+    assert "Missed in trials (2)" in html and "Full in trials (1)" in html
+    assert "data-lines='3' data-outcomes='0'" in html and "data-lines='1' data-outcomes='2'" in html
+    if "--browser" in sys.argv:
+        (work / "ranking.html").write_text(html, encoding="utf-8")
+        rows = [dict(full, name=f"compiler.fn{i:03d}") for i in range(100)]
+        large = dict(coverage, lines=303, hit=302, trial_lines=302, branches=202,
+                     taken=201, trial_taken=200, functions=[partial, *rows])
+        source.write_text(json.dumps(dict(focused, compiler=101, coverage=large)), encoding="utf-8")
+        subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+        (work / "pages.html").write_bytes(page.read_bytes())
     # The SDK and compiler can both report the same numeric block IDs.
     # Keep the two inventories and their trial evidence independent.
     entry = dict(sample, name="bytes.len", source="core/bytes.rv")

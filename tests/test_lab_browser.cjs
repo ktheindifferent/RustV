@@ -86,6 +86,70 @@ async function test(browser) {
     await page.keyboard.press("Escape");
     await page.setViewportSize({width: 1280, height: 800});
 
+    await page.goto(pathToFileURL("ranking.html").href);
+    await page.click(".by-function > summary");
+    const visibleNames = () => page.locator(".path-row:visible").evaluateAll(rows => rows.map(r => r.dataset.key));
+    const names = ["compiler.branch", "compiler.setup", "compiler.all"];
+    assert.deepEqual(await visibleNames(), names);
+    await page.click(".path-row[data-key='compiler.setup'] summary");
+    await page.selectOption("#path-order", "lines");
+    assert.deepEqual(await visibleNames(), [names[1], names[0], names[2]]);
+    assert.equal(await page.locator(".path-row:first-child details[open]").count(), 1);
+    await page.selectOption("#path-status", "trial-gaps");
+    assert.equal(await page.textContent("#path-count"), "2 of 3");
+    await page.selectOption("#path-order", "outcomes");
+    assert.deepEqual(await visibleNames(), names.slice(0, 2));
+    await page.fill("#path-search", "setup");
+    assert.deepEqual(await visibleNames(), [names[1]]);
+    await page.selectOption("#path-status", "trial-full");
+    assert.equal(await page.textContent("#path-count"), "0 of 3");
+    await page.fill("#path-search", "");
+    assert.deepEqual(await visibleNames(), [names[2]]);
+    await page.selectOption("#path-status", "all");
+    await page.selectOption("#path-order", "name");
+    assert.deepEqual(await visibleNames(), names.slice().sort());
+    await page.selectOption("#path-order", "status");
+    assert.deepEqual(await visibleNames(), names);
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({width, height: 720});
+      assert.ok(await page.evaluate(() => {
+        const bar = document.querySelector(".path-filters");
+        return bar.scrollWidth <= bar.clientWidth + 1;
+      }), width);
+    }
+
+    // Every page participates in searches. Reordering resets the range
+    // but must leave expanded details intact when returning to a row.
+    await page.goto(pathToFileURL("pages.html").href);
+    await page.click(".by-function > summary");
+    const previous = page.getByRole("button", {name: "Previous compiler page"});
+    const next = page.getByRole("button", {name: "Next compiler page"});
+    assert.equal(await page.textContent("#path-count"), "101 of 101");
+    assert.equal((await visibleNames()).length, 50);
+    assert.ok(await previous.isDisabled());
+    await page.click(".path-row:first-child summary");
+    await next.click();
+    assert.equal((await visibleNames())[0], "compiler.fn049");
+    await page.selectOption("#path-page", {index: 2});
+    assert.deepEqual(await visibleNames(), ["compiler.fn099"]);
+    assert.ok(await next.isDisabled());
+    await previous.click();
+    await page.selectOption("#path-order", "lines");
+    assert.equal(await page.locator(".path-row:first-child details[open]").count(), 1);
+    await page.fill("#path-search", "FN099");
+    assert.deepEqual(await visibleNames(), ["compiler.fn099"]);
+    assert.ok(await page.locator("#path-page").isHidden());
+    await page.click(".path-row .lookup");
+    assert.equal(await page.textContent("#function-name"), "compiler.fn099");
+    await page.keyboard.press("Escape");
+    await page.fill("#path-search", "");
+    await page.selectOption("#path-status", "trial-full");
+    assert.equal(await page.textContent("#path-count"), "100 of 101");
+    assert.equal(await page.locator("#path-page option").count(), 2);
+    assert.ok(await previous.isDisabled());
+    await page.selectOption("#path-status", "trial-gaps");
+    assert.deepEqual(await visibleNames(), ["compiler.branch"]);
+
     await page.goto(pathToFileURL("trials.html").href);
     await page.click(".by-function > summary");
     await page.selectOption("#path-status", "outside");

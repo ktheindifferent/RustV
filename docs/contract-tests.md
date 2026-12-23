@@ -100,6 +100,18 @@ column 5 was never taken. If column labels are unavailable, the report
 shows the line and zero-based LCOV block and arm instead. Locations
 belong to the source snapshot in the report.
 
+Choose **Missed in trials** to find functions with at least one line or
+outcome missing from input trials, or **Full in trials** to see those
+with every measured line and outcome reached. Sort by **Most missed lines**
+or **Most missed outcomes** to review the largest gaps first. Both sorts
+use trial counts when present. Older reports without both measurements
+use overall hits and omit the two trial filters.
+
+Each section shows up to 50 functions at a time. Choose a range or use
+the arrows beside it to turn the page. Changing the search, filter or
+order returns to the first matching page. Function details remain
+available across pages, including hits from another section.
+
 For a measured run, choose **Outside trials only** to find functions
 where setup, final checks or fixed examples reached additional lines
 or outcomes. A function can be complete across all tests and still

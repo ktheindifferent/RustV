@@ -552,6 +552,14 @@ the same missed functions as the kernel entry probes. The standalone
 Rust host satisfies the site hook locally. Kernel cases run exclusively
 inside trials. Check the SDL search filter and stale report rejection
 with `python3 tests/test_lab.py --browser`.
+`tools/test_lab/view.rv` ranks gaps from trial counts only if the report
+has both line and outcome totals for that phase. For older runs use
+the combined counts. `lab.js` keeps the complete function index for
+searches and cross-section lookups but displays only 50 rows per page.
+Laying out thousands of SDK entries on every filter change made large
+reports slow. The browser regression checks the partial final page,
+a hidden SDK match from a direct-source lookup, and mobile widths.
+
 `tests/contracts/kernel_host.rs` gives each input fresh storage. Export
 `test_kernel_*` for byte slices or `test_kernel_typed_*` for typed arrays.
 Return zero on success or the byte count from `violation` on failure.
