@@ -32,7 +32,7 @@ A complete `**` component can cross directories. Use `src/**/*.rv` for files dir
 
 ### `glob.next`
 
-Advance the shared cursor by one path. Entries are sorted by native name within each directory. At the end the result is `ok(none())`. Propagate traversal errors before testing the option. If you handle an error and continue, the cursor can still visit other directories.
+Advance the shared cursor by one path. Entries are sorted by native name within each directory. At the end the result is `ok(none())`. All copies stay exhausted and release the stored pattern when the last pending entry is consumed. Propagate traversal errors before testing the option. If you handle an error and continue, the cursor can still visit other directories.
 
 ## Filter a list of names
 

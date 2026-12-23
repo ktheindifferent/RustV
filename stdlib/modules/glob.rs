@@ -14,26 +14,18 @@ mod host {
         RvList::from_vec(text.chars().map(u64::from).collect())
     }
 
-    // Leave the rest of the pattern untouched. Path::components would
-    // normalize explicit dots and repeated separators in the search.
-    pub(super) fn root(pattern: &str) -> (PathBuf, u64, bool) {
-        let mut bytes = 0;
+    // Ask the platform about drive, UNC and verbatim prefixes. RustV
+    // retains every separator and explicit dot after that prefix.
+    pub(super) fn prefix(pattern: &str) -> (u64, bool, bool) {
         let path = Path::new(pattern);
+        let mut size = 0;
         if let Some(Component::Prefix(prefix)) = path.components().next() {
             if prefix.kind().is_verbatim() && !matches!(prefix.kind(), Prefix::VerbatimDisk(_)) {
-                return (PathBuf::new(), 0, false);
+                return (0, false, false);
             }
-            bytes = prefix.as_os_str().len();
+            size = prefix.as_os_str().len() as u64;
         }
-        if path.has_root() && pattern[bytes..].starts_with(std::path::is_separator) {
-            bytes += 1;
-        }
-        if bytes == 0 {
-            (PathBuf::from("."), 0, true)
-        } else {
-            let root = &pattern[..bytes];
-            (PathBuf::from(root), root.chars().count() as u64, true)
-        }
+        (size, path.has_root(), true)
     }
 
     pub(super) fn rv_joined(folder: PathBuf, leaf: String, keep_dot: bool) -> PathBuf {
@@ -85,8 +77,8 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/glob_walk.rs"));
 
 #[cfg(windows)]
 pub(crate) fn command_matches(pattern: String) -> rustv::RvList<PathBuf> {
-    let (root, skip, supported) = host::root(&pattern);
-    rustv::rv_command_matches(host::scalars(&pattern), true, root, skip, supported)
+    let (prefix, rooted, supported) = host::prefix(&pattern);
+    rustv::rv__arguments(pattern, prefix, rooted, supported)
 }
 
 #[derive(Clone)]
@@ -94,14 +86,8 @@ pub struct Paths(Arc<Mutex<Option<rustv::rv_Walk>>>);
 
 pub fn rv_open(pattern: String) -> TaskFuture<Result<Paths, String>> {
     Box::pin(worker(move || {
-        let (root, skip, supported) = host::root(&pattern);
-        let walk = rustv::rv_prepare(
-            host::scalars(&pattern),
-            cfg!(windows),
-            root,
-            skip,
-            supported,
-        )?;
+        let (prefix, rooted, supported) = host::prefix(&pattern);
+        let walk = rustv::rv_open(pattern, cfg!(windows), prefix, rooted, supported)?;
         Ok(Paths(Arc::new(Mutex::new(Some(walk)))))
     }))
 }
@@ -110,8 +96,8 @@ pub fn rv_next(paths: Paths) -> TaskFuture<Result<Option<PathBuf>, String>> {
     Box::pin(worker(move || {
         let mut cursor = paths.0.lock().map_err(|_| "glob iterator unavailable")?;
         // Move the work stack through RustV without copying queued paths.
-        let (next, outcome) = rustv::rv_advance(cursor.take().ok_or("glob iterator unavailable")?);
-        *cursor = Some(next);
+        let (next, outcome) = rustv::rv_next(cursor.take());
+        *cursor = next;
         outcome
     }))
 }

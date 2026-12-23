@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Native path prefixes are counted in bytes. The glob walker indexes
+// Unicode scalars. Keep the original separator spelling after the root.
+use std text;
+
+fn _root(text pattern, bool windows, mut int prefix, bool rooted) -> (path,int) {
+    if rooted && _separator(text_byte_at(pattern,prefix),windows) { prefix += 1; }
+    if prefix == 0 { return (path("."),0); }
+    let name = pattern[..prefix];
+    (path(name),text.char_count(name))
+}
+
+fn open(text pattern, bool windows, int prefix, bool rooted, bool supported) -> result<Walk> {
+    let (root,skip) = _root(pattern,windows,prefix,rooted);
+    prepare(text.codepoints(pattern),windows,root,skip,supported)
+}
+
+// The host moves the cursor while holding the lock. Always return the
+// remaining work with an error so the following read can try a sibling.
+fn next(option<Walk> cursor) -> (option<Walk>,result<option<path>>) {
+    let some(state) = cursor else { return (none(),err("glob iterator unavailable")); };
+    if list_len(state.stack) == 0 { return (some(state),ok(none())); }
+    let (remaining,outcome) = advance(state);
+    if list_len(remaining.stack) == 0 {
+        // Long-lived aliases need only the exhausted state after the
+        // last match, even for a large pattern.
+        return (some(Walk([],false,false,[])),outcome);
+    }
+    (some(remaining),outcome)
+}
+
+fn _arguments(text pattern, int prefix, bool rooted, bool supported) -> list<path> {
+    let (root,skip) = _root(pattern,true,prefix,rooted);
+    command_matches(text.codepoints(pattern),true,root,skip,supported)
+}

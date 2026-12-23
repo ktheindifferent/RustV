@@ -125,7 +125,8 @@ def main():
     assert functions["audio"]["rustv"] == ["audio.play_wav"]
     assert functions["wav"]["rustv"] == ["wav.encode_pcm16", "wav.info", "wav.read_pcm16"]
     assert "wav.Info" not in {item["name"] for item in api}
-    assert functions["glob"]["rustv"] == ["glob.matches_segments", "glob.paths"]
+    assert functions["glob"]["rustv"] == ["glob.matches_segments", "glob.next", "glob.open", "glob.paths"]
+    assert not functions["glob"]["other"]
     assert len(functions["ids"]["rustv"]) == 21 and not functions["ids"]["other"]
     assert len(functions["uuid"]["rustv"]) == 25 and not functions["uuid"]["other"]
     for record in ("ids.Ulid", "ids.Sequence", "ids.ObjectId", "uuid.Value", "uuid.Timestamp"):

@@ -203,10 +203,12 @@ reachable end position and pass a compiler path to check a previous SDK.
 Unicode patterns before splitting components, then sorts each directory
 and advances an explicit stack. Preserve the separate directory-only
 meaning of a final `**` and resume the cursor after a read failure.
-`stdlib/modules/glob.rs` binds native path operations and holds the shared
-cursor. Take the cursor out of the mutex while still holding the guard
-to avoid copying pending paths. The two public adapters count as Rust
-functions. The `glob` archive remains for `clang-sys`.
+`core/glob_cursor.rv` maps native byte prefixes to Unicode scalar positions,
+opens a walk and returns both its next outcome and remaining work. Drop the
+pattern when the stack empties. `stdlib/modules/glob.rs` obtains the platform
+prefix and moves the walk under the cursor lock, avoiding copies of pending
+paths. All four public operations use RustV. `clang-sys` still needs the
+`glob` archive. Run `python3 tools/contracts.py stdlib.glob stdlib.platform`.
 The root length is a Unicode scalar count. If it exceeds the pattern
 length, leave the stack empty. An invalid starting position previously
 queued the root as a match with no components. Check the internal boundary

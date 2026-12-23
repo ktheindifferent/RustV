@@ -345,13 +345,17 @@ build/audio.rs: core/audio.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 # Export one private runtime for synchronous standard library modules.
-NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/glob_walk.rs build/fs_paths.rs build/fs_write.rs build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/wav.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
+NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_paths.rs build/fs_write.rs build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/wav.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
 build/native_core.rs: core/native_core.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
 STATS_COLUMNS := core/stats_columns.rv core/table_summary.rv core/decimal.rv core/byte_integer.rv core/stats_fields.rv
 build/stats_columns.rs: $(STATS_COLUMNS) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(STATS_COLUMNS))
+
+GLOB_WALK_SOURCES := core/glob_walk.rv core/glob_cursor.rv
+build/glob_walk.rs: $(GLOB_WALK_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GLOB_WALK_SOURCES))
 
 $(NATIVE_CORE): build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
@@ -378,7 +382,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/zip_writer.rs build/stats_columns.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT += build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
@@ -877,6 +881,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/qr.rs build/qr-stage2.rs
 	build/rustv2 emit-sync --inline $(RASTER_SOURCES) -o build/raster-stage2.rs
 	cmp build/raster.rs build/raster-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(GLOB_WALK_SOURCES) -o build/glob_walk-stage2.rs
+	cmp build/glob_walk.rs build/glob_walk-stage2.rs
 	@set -eu; for module in $(basename $(notdir $(NATIVE_CORE))); do \
 	    build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/$$module.rv -o build/$$module-stage2.rs; \
 	    cmp build/$$module.rs build/$$module-stage2.rs; \
