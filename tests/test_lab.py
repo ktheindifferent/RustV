@@ -34,10 +34,14 @@ def export(work):
     fixture["lantern"] = dict(public=fixture["lantern_exports"], executed=fixture["lantern_exports"] - 1,
                               missing=["lantern.example"])
     fixture["sources"] = dict(total=20, executed=18, missing=["core/streams.rv/Output.write"],
-                              unassigned=["core/<new>.rv/probe"], shared=["core/notes.rv/note_number"])
+                              unassigned=["core/<new>.rv/probe"], shared=["core/notes.rv/note_number"],
+                              examples_only=["core/fixture.rv/<only>"])
     suite.update(passed=False, results={
-        suite["cases"][0]: dict(passed=False, trial=LIMIT, hits=["bytes.len", "core/example.rv/<tag>"],
-                                detail="</pre><script>bad()</script> & '\"")
+        suite["cases"][0]: dict(passed=False, trial=LIMIT, inputs=86,
+                                hits=["bytes.len", "core/example.rv/<tag>"],
+                                detail="</pre><script>bad()</script> & '\""),
+        suite["cases"][1]: dict(passed=True, trial=None, inputs=0, detail=""),
+        suite["cases"][2]: dict(passed=True, trial=None, inputs=1, detail="")
     })
     source = work / "fixture.json"
     source.write_text(json.dumps(fixture), encoding="utf-8")
@@ -51,6 +55,8 @@ def export(work):
     assert "18 of 20 RustV functions reached" in html and "1 without a probe" in html
     assert "core/&lt;new&gt;.rv/probe" in html and "core/notes.rv/note_number" in html
     assert "core/streams.rv/Output.write" in html and "Shared across targets" in html
+    assert "86 property inputs" in html and "1 property input" in html and "Fixed example" in html
+    assert "Reached only by fixed examples" in html and "core/fixture.rv/&lt;only&gt;" in html
     assert "class='entries'" in html and "core/example.rv/<tag>" not in html
     assert "No measured hit in stdlib.example.size" in html
     assert "No measured hit in kernel.example" in html and "kernel._fixture" in html

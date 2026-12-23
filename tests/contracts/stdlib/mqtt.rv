@@ -367,3 +367,36 @@ fn test_mqtt_generated_session() -> result<unit> {
         ok(())
     })
 }
+
+fn test_mqtt_generated_delivery() -> result<unit> {
+    trials(|n| {
+        let id = 1 + n % 65535;
+        let topic = "reading/" + int_text(n) + "/温度";
+        let payload = sample_bytes(n, n % 137);
+        let value = m.Message(topic, payload, 2, n % 2 == 0);
+        let config = m.Options("station", false, n & 65535, some("台"), some(payload), some(value));
+        let frame = m.connect(config)?;
+        test.equal(m.parse(frame)?.connection, some(config));
+        test.expect(is_err(m.parse(frame[..draw(n, 138) % buf.len(frame)])), "truncated connection");
+        let opening = m.start(config, 0)?;
+        let online = m.receive(opening.client, m.parse(m.connack(false, 0)?)?, 0)?;
+        let first = m.receive(online.client, m.parse(m.publish(value, id, false)?)?, 1)?;
+        let retry = m.receive(first.client, m.parse(m.publish(value, id, true)?)?, 2)?;
+        test.equal(first.writes, [m.receipt(m.Kind::PubRec, id)?]);
+        test.equal(retry.writes, first.writes);
+        test.equal(list_len(first.deliveries) + list_len(retry.deliveries), 0);
+        test.equal(m.in_flight(retry.client), (0, 1));
+        let conflict = m.Message(topic + "/other", payload, 2, value.retain);
+        let reused = m.parse(m.publish(conflict, id, false)?)?;
+        test.expect(is_err(m.receive(retry.client, reused, 3)), "in-flight id reuse");
+        let release = m.parse(m.receipt(m.Kind::PubRel, id)?)?;
+        let accepted = m.receive(retry.client, release, 4)?;
+        let repeated = m.receive(accepted.client, release, 5)?;
+        test.equal(accepted.deliveries, [value]);
+        test.equal(accepted.writes, [m.receipt(m.Kind::PubComp, id)?]);
+        test.equal(repeated.writes, accepted.writes);
+        test.equal(list_len(repeated.deliveries), 0);
+        test.equal(m.in_flight(repeated.client), (0, 0));
+        ok(())
+    })
+}

@@ -44,3 +44,30 @@ fn test_apple_combined_notifications() -> result<unit> {
         ok(())
     })
 }
+
+fn test_apple_generated_filters() -> result<unit> {
+    trials(|n| {
+        let mut nodes = [path("edit")];
+        for i in 0..6 { push(nodes, fs.join(nodes[i], "d" + int_text(i))); }
+        let mut roots = map<path, bool>();
+        let depth = draw(n, 0) % list_len(nodes);
+        let mut visible = false;
+        for i, node in nodes {
+            if (n & (1 << i)) != 0 {
+                let tree = (n & (1 << (i + 7))) != 0;
+                put(roots, node, tree);
+                // A shallow root includes itself and its immediate children.
+                if i <= depth && (tree || depth <= i + 1) { visible = true; }
+            }
+        }
+        let name = nodes[depth];
+        test.equal(_observed(roots, name), visible);
+        test.expect(!_observed(roots, path("editor/d0")), "shared text prefix");
+        let edits = if visible { ["create", "rename", "modify"] } else { list<text>() };
+        test.equal(changes(roots, name, 0x401800), edits);
+        test.equal(changes(roots, name, 0x401810), list<text>());
+        let loss = [1, 2, 4, 32, 128][n % 5];
+        test.equal(changes(roots, name, 0x401810 | loss), ["rescan"]);
+        ok(())
+    })
+}

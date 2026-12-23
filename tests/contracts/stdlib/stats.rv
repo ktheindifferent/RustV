@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std stats as s;
+use std encoding;
 use std math;
 use std test;
 
@@ -134,5 +135,28 @@ fn test_stats_combined_table() -> result<unit> {
     let huge = s.table([0],false,false,false)?;
     s.accumulate(huge,[[b"1e300"],[b"-1e300"]])?;
     test.expect(is_err(s.describe(huge,1)), "variance overflow");
-    ok(())
+    trials(|n| {
+        let size = 1 + n % 24;
+        let split = draw(n,1) % (size+1);
+        let mut rows = list<list<bytes>>();
+        let mut sum = 0;
+        let mut squares = 0;
+        for i in 0..size {
+            let x = draw(n,i+2) % 256;
+            push(rows,[encoding.bytes(int_text(x))]);
+            sum += x;
+            squares += x*x;
+        }
+        let first = s.table([0],false,false,false)?;
+        let second = s.table([0],false,false,false)?;
+        s.accumulate(first,rows[..split])?;
+        s.accumulate(second,rows[split..])?;
+        let merged = s.describe(s.merge([second,first])?,1)?[0];
+        test.equal((merged.count,merged.missing),(size,0));
+        let mean = math.real(sum) / math.real(size);
+        let variance = math.real(size*squares - sum*sum) / math.real(size*size);
+        test.close64(option_ok_or(merged.mean,"missing mean")?,mean,1e-10f64);
+        test.close64(option_ok_or(merged.variance,"missing variance")?,variance,1e-8f64);
+        ok(())
+    })
 }

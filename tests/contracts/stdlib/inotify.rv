@@ -74,3 +74,45 @@ fn test_inotify_reconfigure_and_errors() -> result<unit> {
     test.expect(is_err(listen(source, nodes)), "read failure");
     ok(())
 }
+
+fn test_inotify_generated_moves() -> result<unit> {
+    trials(|n| {
+        let source = host.Source(task.channel_of(3)?, task.channel_of(8)?, task.channel_of(3)?);
+        let mut roots = map<path, bool>();
+        put(roots, path("dir"), true);
+        let nodes = register(source, roots)?;
+        test.equal(map_len(nodes), 3);
+        let cookie = 1 + n % 0xffffffff;
+        let matches = (n & 1) != 0;
+        let interrupted = (n & 2) != 0;
+        let dest = if matches { cookie } else { 1 + cookie % 0xffffffff };
+        let leaf = "leaf-" + int_text(n);
+        task.send(source.input.sender, [
+            Event(1, DIRECTORY | MOVED_FROM, cookie, path("old")),
+            Event(2, MODIFY, 0, path(leaf)), Event(3, CREATE, 0, path(leaf))
+        ])?;
+        if interrupted {
+            let mask = if n & 4 == 0 { OVERFLOW } else { UNMOUNT };
+            task.send(source.input.sender, [Event(0, mask, 0, path(""))])?;
+        }
+        let actions = [CREATE, DELETE, MODIFY, ATTRIB];
+        let i = draw(n, 0) % 4;
+        task.send(source.input.sender, [
+            Event(1, DIRECTORY | MOVED_TO, dest, path("new")),
+            Event(4, actions[i], 0, path(leaf)),
+            Event(4, IGNORED, 0, path("")), Event(4, MODIFY, 0, path(leaf))
+        ])?;
+        listen(source, nodes)?;
+        next_change(source, "rename", [path("dir/old")])?;
+        if interrupted { next_change(source, "rescan", [])?; }
+        let old = path("dir/old");
+        let new = path("dir/new");
+        next_change(source, "rename", if matches && !interrupted { [old, new] } else { [new] })?;
+        next_change(source, ["create", "remove", "modify", "modify"][i], [path("dir/new/" + leaf)])?;
+        test.expect(is_none(task.try_receive(source.output.receiver)?), "event after detach");
+        test.equal(task.try_receive(source.retired.receiver)?, some(2));
+        test.equal(task.try_receive(source.retired.receiver)?, some(3));
+        test.equal(task.try_receive(source.retired.receiver)?, none());
+        ok(())
+    })
+}

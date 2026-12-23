@@ -254,3 +254,60 @@ fn test_ui_replacement_and_cursor_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_ui_keyboard_navigation() -> result<unit> {
+    let initial = ui_fixture()?;
+    trials(|n| {
+        let order = ["name", "notify", "level", "mode", "count", "memo", "help", "cancel", "ok"];
+        let mut p = ui.step(initial, ui.key(ui.Key::Tab))?;
+        let mut index = 0;
+        for i in 0..9 {
+            let mut tab = ui.key(ui.Key::Tab);
+            tab.shift = (n & (1 << i)) != 0;
+            index = (index + if tab.shift { 8 } else { 1 }) % 9;
+            p = ui.step(p, tab)?;
+            test.equal(ui.focused(p), some(order[index]));
+        }
+        p = ui.focus(p, some("name"))?;
+        p = ui.step(p, ui.typing("雪"))?;
+        p = ui.step(p, ui.key(ui.Key::Enter))?;
+        test.equal(ui.action(p), some("ok"));
+        p = ui.focus(p, some("mode"))?;
+        let mut selected = 0;
+        for i in 0..6 {
+            let right = (n & (1 << i)) != 0;
+            selected = (selected + if right { 1 } else { 2 }) % 3;
+            p = ui.step(p, ui.key(if right { ui.Key::Right } else { ui.Key::Left }))?;
+            test.equal(f.value(ui.model(p), "mode")?, ["", "a", "b"][selected]);
+            test.equal(ui.action(p), none());
+        }
+        p = ui.step(p, ui.key(ui.Key::Tab))?;
+        let mut count = 1;
+        for i in 0..6 {
+            let up = (n & (1 << (i+6))) != 0;
+            if up && count < 3 { count += 1; }
+            if !up && count > 1 { count -= 1; }
+            p = ui.step(p, ui.key(if up { ui.Key::Up } else { ui.Key::Down }))?;
+            test.equal(f.number(ui.model(p), "count")?, count);
+        }
+        p = ui.step(p, ui.key(ui.Key::Tab))?;
+        let a = n % 19;
+        let b = draw(n, 1) % 19;
+        let mut first = "";
+        let mut second = "";
+        for _ in 0..a { first += "🐈"; }
+        for _ in 0..b { second += "雪"; }
+        p = ui.step(p, ui.typing(first + "\0\r\n" + second + "\u{7f}"))?;
+        test.equal(f.value(ui.model(p), "memo")?, first + "\n" + second);
+        let lines = ui.lines(p, "memo", 19, 2)?;
+        test.equal(list_len(lines), 2);
+        test.equal((lines[0].value, lines[1].value), (first, second));
+        test.equal((lines[1].start, lines[1].caret), (a + 1, some(b)));
+        let col = if a < b { a } else { b };
+        p = ui.step(p, ui.key(ui.Key::Up))?;
+        test.equal(option_ok_or(ui.selection(p), "up")?.caret, col);
+        p = ui.step(p, ui.key(ui.Key::Down))?;
+        test.equal(option_ok_or(ui.selection(p), "down")?.caret, a + 1 + col);
+        ok(())
+    })
+}

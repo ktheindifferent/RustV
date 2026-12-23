@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 
+fn retry_two(int value) -> text {
+    if value < 10 { "0" + int_text(value) } else { int_text(value) }
+}
+
 fn test_retry_dates_and_clock_bounds() -> result<unit> {
     let instant = 784111777;
     for value in ["Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT",
@@ -23,7 +27,23 @@ fn test_retry_dates_and_clock_bounds() -> result<unit> {
     test.equal(_day_number(1,1,MAX_INT),none());
     test.equal(_retry_after("9223372036854775807 seconds",none()),some(MAX_INT>>1));
     test.equal(_retry_after("9223372036854775808",none()),none());
-    ok(())
+    trials(|n| {
+        let seconds = n % 604800;
+        let day = seconds / 86400;
+        let weekday = ["Thursday","Friday","Saturday","Sunday","Monday","Tuesday","Wednesday"][day];
+        let stamp = retry_two(day+1) + "-Jan-70 ";
+        let clock = retry_two(seconds/3600 % 24) + ":" + retry_two(seconds/60 % 60) +
+            ":" + retry_two(seconds % 60);
+        let prefix = weekday + ", " + stamp;
+        let value = prefix + clock + " GMT";
+        let now = draw(n,1) % 604800;
+        test.equal(_http_date(value),some(seconds));
+        test.equal(_retry_after(value,some(now)),some(if seconds > now { seconds-now } else { 0 }));
+        test.equal(_http_date(prefix + "24:00:00 GMT"),none());
+        test.equal(_http_date(prefix + "00:60:00 GMT"),none());
+        test.equal(_http_date(prefix + "00:00:60 GMT"),none());
+        ok(())
+    })
 }
 
 fn test_retry_delay_limits() -> result<unit> {

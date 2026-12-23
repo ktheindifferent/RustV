@@ -35,6 +35,13 @@ for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--mea
 
 results, detail = contracts.read_results(BytesIO(b"RustV trial 1\nok  test_a\nRustV trial 2\ninterrupted\n"))
 assert results["test_a"]["passed"] and "Last input 2" in detail and "interrupted" in detail
+assert results["test_a"]["inputs"] == 1
+results, detail = contracts.read_results(BytesIO(
+    b"RustV trial 2\nRustV trial 8\nRustV trials done\nlater check\nFAILED  test_a\n"
+    b"ok  test_b\nRustV trial 7\nFAILED  test_c\n"))
+assert results["test_a"]["inputs"] == 2 and results["test_a"]["trial"] is None
+assert results["test_a"]["detail"] == "later check\nFAILED  test_a"
+assert results["test_b"]["inputs"] == 0 and results["test_c"]["trial"] == "7"
 results, detail = contracts.read_results(BytesIO(b"FAILED  test_a\nok  test_a\n"))
 assert not results["test_a"]["passed"] and "Duplicate" in results["test_a"]["detail"]
 incomplete = dict(cases=["test_a"])
@@ -92,11 +99,13 @@ assert measured.report()["source_only"] == ["core/extra.rv/f"]
 assert measured.report()["executed"] == 1 and measured.report()["observed"] == 2
 incomplete = dict(coverage=dict(lines=5, hit=4, branches=2, taken=1), lantern=dict(public=1),
                   library=dict(public=2, untouched=["first"]), kernel=dict(public=1, untouched=["second"]),
-                  sources=dict(total=2, executed=0, missing=["third"], unassigned=["fourth"]))
-assert len(contracts.coverage_gaps(incomplete)) == 6
+                  sources=dict(total=3, executed=1, missing=["third"], unassigned=["fourth"],
+                               examples_only=["fifth"]))
+assert len(contracts.coverage_gaps(incomplete)) == 7
+assert "No property test reached: fifth" in contracts.coverage_gaps(incomplete)
 assert len(contracts.coverage_gaps({})) == 5
 incomplete["coverage"].update(hit=5, taken=2)
-incomplete["sources"].update(executed=2, missing=[], unassigned=[])
+incomplete["sources"].update(executed=3, missing=[], unassigned=[], examples_only=[])
 for key in ("library", "kernel"):
     incomplete[key]["untouched"].clear()
 assert not contracts.coverage_gaps(incomplete)
@@ -192,10 +201,26 @@ fn test_third() -> bool { true }
         assert not suite["error"] and suite["passed"] == (replay == 7), suite
         row = suite["results"]
         assert row["test_third"]["passed"]
+        assert row["test_third"]["inputs"] == 0
+        assert row["test_first"]["inputs"] == (22 if replay is None else 1)
         if replay != 7:
             assert "maximum input" in row["test_first"]["detail"], row
             assert "returned reason" in row["test_second"]["detail"], row
             assert row["test_first"]["trial"] == row["test_second"]["trial"] == str(contracts.MAX_INT)
+    # No replay input should be offered for an independent error after
+    # the property has already finished, including a single-input replay.
+    source.write_text('''fn test_later() -> result<unit> {
+    trials(|n| ok(()))?;
+    err("after inputs")
+}
+''', encoding="utf-8")
+    suite["cases"] = ["test_later"]
+    for replay in (None, 99):
+        options.replay = replay
+        contracts.run_batch([suite], options)
+        later = suite["results"]["test_later"]
+        assert not later["passed"] and later["trial"] is None
+        assert "after inputs" in later["detail"] and later["inputs"] == (23 if replay is None else 1)
     # New cases arriving between discovery and execution only affect
     # the next snapshot. Exercise the drift diagnostics separately.
     first = work / "first"
@@ -238,10 +263,12 @@ impl<T: Writer> Writer for Buffer<T> {
     note = "core/notes.rv/note_number"
     measured.origins = {note: note}
     sources = contracts.source_coverage(extra_copy,
-        [dict(results=dict(a=dict(hits=[note]), b=dict(hits=["kernel.note_number"])))], measured)
-    assert sources["executed"] == 1 and note in sources["shared"]
+        [dict(results=dict(a=dict(hits=[note, "kernel.note_frequency"], inputs=0),
+                           b=dict(hits=["kernel.note_number"], inputs=1)))], measured)
+    assert sources["executed"] == 2 and note in sources["shared"]
+    assert sources["examples_only"] == ["core/notes.rv/note_frequency"]
     assert {relative + name for name in ["future", *methods]} <= set(sources["unassigned"])
-    assert sources["total"] == 1 + len(sources["missing"]) + len(sources["unassigned"])
+    assert sources["total"] == 2 + len(sources["missing"]) + len(sources["unassigned"])
     assert not (frozen / "stdlib/new/module.rv").exists()
     measured.origins["unknown"] = "core/removed.rv/body"
     try:

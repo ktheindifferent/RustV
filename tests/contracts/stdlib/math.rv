@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std math as m;
 use std test;
+use std text;
 
 fn test_math_integer_policies() -> result<unit> {
     let low = -9223372036854775808i64;
@@ -98,7 +99,21 @@ fn test_math_fixed_precision() -> result<unit> {
     test.equal(m.fixed64(0.0f64, MAX_INT), none());
     test.equal(m.fixed64(m.from_bits64(0x7ff0000000000000), 3), none());
     test.equal(m.fixed64(m.from_bits64(0x7ff8000000000001), 3), none());
-    ok(())
+    trials(|n| {
+        // Quarters are exactly representable. Build the expected digits
+        // with integers, including zero padding and ties to even.
+        let whole = n % 1000000;
+        let q = draw(n,1) % 4;
+        let places = 2 + draw(n,2) % 17;
+        let value = m.real(whole) + m.real(q) / 4f64;
+        let digits = int_text(whole) + "." + ["00","25","50","75"][q] + text.repeat("0",places-2);
+        test.equal(m.fixed64(value,places),some(digits));
+        test.equal(m.fixed64(-value,places),some("-" + digits));
+        let round_up = q == 3 || (q == 2 && whole % 2 == 1);
+        test.equal(m.fixed64(value,0),some(int_text(if round_up { whole+1 } else { whole })));
+        test.equal(m.fixed64(value,19 + draw(n,3) % 999),none());
+        ok(())
+    })
 }
 
 fn test_math_float_classes() -> result<unit> {

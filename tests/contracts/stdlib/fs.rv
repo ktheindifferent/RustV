@@ -16,3 +16,43 @@ fn test_watch_roots() -> result<unit> {
     test.expect(!fs.watch_paths(w, [], [])?, "clear watcher");
     ok(())
 }
+
+// The model uses node indices, independent of platform path ordering.
+// "a" and "aa" share a text prefix but have disjoint descendants.
+fn test_watch_root_combinations() -> result<unit> {
+    let temp = fs.temporary()?;
+    let a = fs.join(temp.path,"a");
+    let inner = fs.join(a,"inner");
+    let aa = fs.join(temp.path,"aa");
+    let nodes = [a,inner,fs.join(inner,"leaf"),fs.join(a,"other"),aa,fs.join(aa,"inner")];
+    let ancestors = [0,1,3,1,0,16];
+    for node in nodes { fs.create_dirs(node)?; }
+    let watcher = fs.watcher()?;
+    trials(|n| {
+        let recursive = n & 63;
+        let shallow = (n >> 6) & 63;
+        let mut tree = list<path>();
+        let mut local = list<path>();
+        let mut expected = map<path,bool>();
+        for i,node in nodes {
+            let bit = 1 << i;
+            if (recursive & bit) != 0 { push(tree,node); }
+            if (shallow & bit) != 0 { push(local,node); }
+            if ((recursive | shallow) & bit) != 0 && (recursive & ancestors[i]) == 0 {
+                put(expected,node,(recursive & bit) != 0);
+            }
+        }
+        test.equal(_watch_roots(tree,local),expected);
+        // Duplicates and ordering must have no effect. Shallow watches
+        // never erase a recursive request on the same directory.
+        for i in 0..6 {
+            let k = 5-i;
+            if (recursive & (1 << k)) != 0 { push(tree,nodes[k]); push(local,nodes[k]); }
+            if (shallow & (1 << k)) != 0 { push(local,nodes[k]); }
+        }
+        test.equal(_watch_roots(tree,local),expected);
+        test.equal(fs.watch_paths(watcher,tree,local)?,map_len(expected) != 0);
+        test.expect(!fs.watch_paths(watcher,[],[])?,"old registrations");
+        ok(())
+    })
+}

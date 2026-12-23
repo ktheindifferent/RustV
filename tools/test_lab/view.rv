@@ -103,12 +103,17 @@ fn case_row(text name, option<Check> item) -> text {
         return f"<li>{icon("dot")}<code>{title}</code></li>";
     };
     let mut heading = f"<code>{title}</code>";
+    if let some(n) = check.inputs {
+        let label = if n == 0 { "Fixed example" }
+            else if n == 1 { "1 property input" } else { f"{n} property inputs" };
+        heading = f"<span class='test-name'>{heading}<small>{label}</small></span>";
+    }
     if let some(entries) = check.hits {
         let count = list_len(entries);
         if count > 0 {
             let chips = [for entry in entries { "<code>" + escape(entry) + "</code>" }];
             heading = "<details class='entries'><summary>" + heading +
-                f"<span>{count} reached{icon("right")}</span></summary>" +
+                f"<span class='reach-count'>{count} reached{icon("right")}</span></summary>" +
                 "<div class='chips'>" + text_join(chips,"") + "</div></details>";
         }
     }
@@ -168,13 +173,16 @@ fn source_group(text heading, list<text> names) -> text {
 }
 
 fn source_summary(Sources src, list<text> direct, list<text> untouched) -> text {
-    let tone = if src.executed == src.total { "helpers" } else { "incomplete" };
+    let examples = option_unwrap_or(src.examples_only,list<text>());
+    let tone = if src.executed == src.total && list_len(examples) == 0 { "helpers" } else { "incomplete" };
     let info = if list_len(src.unassigned) > 0 { f" · {list_len(src.unassigned)} without a probe" }
+        else if list_len(examples) > 0 { f" · {list_len(examples)} only in fixed examples" }
         else if list_len(direct) > 0 { f" · {list_len(direct)} helpers reached only through direct source tests" }
         else { "" };
     f"<details class='gaps sources {tone}'><summary>{src.executed} of {src.total} RustV functions reached{info}</summary>" +
         "<p>Each function in core, stdlib and compiler counts once, including methods and private helpers.</p>" +
         source_group("Missing a probe",src.unassigned) + source_group("No test reached these functions",src.missing) +
+        source_group("Reached only by fixed examples",examples) +
         source_group("Additional bodies without a hit on their target",untouched) +
         source_group("Reached only through direct source tests",direct) +
         source_group("Shared across targets",src.shared) + "</details>"

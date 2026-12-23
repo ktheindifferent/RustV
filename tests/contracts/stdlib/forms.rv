@@ -127,7 +127,24 @@ fn test_forms_schema_and_dates() -> result<unit> {
     if f.number(all, "n")? != ~0 {
         return err("full range number");
     }
-    ok(())
+    trials(|n| {
+        let year = 1600 + n % 8400;
+        let month = 1 + draw(n,1) % 12;
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let february = if leap { 29 } else { 28 };
+        let end = [31,february,31,30,31,30,31,31,30,31,30,31][month-1];
+        let prefix = int_text(year) + (if month < 10 { "-0" } else { "-" }) + int_text(month) + "-";
+        let last = prefix + int_text(end);
+        let after = prefix + int_text(end+1);
+        let good = f.edit(calendar,"d",last)?;
+        let bad = f.edit(good,"d",after)?;
+        test.expect(f.valid(good) && !f.valid(bad),"month boundary");
+        test.expect(is_ok(f.commit(good)) && is_err(f.commit(bad)),"date validation at commit");
+        test.equal(f.value(bad,"d")?,after);
+        test.equal(f.value(good,"d")?,last);
+        test.equal(f.value(calendar,"d")?,"");
+        ok(())
+    })
 }
 
 fn test_forms_bind_and_revalidate() -> result<unit> {

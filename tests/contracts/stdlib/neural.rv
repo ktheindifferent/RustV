@@ -274,3 +274,35 @@ fn test_neural_linear_classifier_and_recovery() -> result<unit> {
         ok(())
     })
 }
+
+fn test_neural_generated_sigmoid() -> result<unit> {
+    // A single hidden unit and a linear output give a closed form for
+    // every derivative, independent of the library's backpropagation.
+    let params = [1f64,0f64,1f64,0f64];
+    let net = n.from_parameters([1,1,1],n.Activation::Sigmoid,params)?;
+    trials(|seed| {
+        let x = math.real(seed % 2049) / 64f64 - 16f64;
+        let y = math.real(draw(seed,0) % 257) / 256f64;
+        let values = t.from_rows([[x]])?;
+        let targets = t.from_rows([[y]])?;
+        let pred = 1f64 / (1f64 + math.exp64(-x));
+        let actual = t.data(n.forward(net,values)?);
+        test.equal(list_len(actual),1);
+        test.expect(actual[0] >= 0f64 && actual[0] <= 1f64,"sigmoid range");
+        test.close64(actual[0],pred,1e-12f64);
+        let result_grad = n.gradients(net,values,targets,n.Loss::Squared)?;
+        let d = 2f64 * (pred-y);
+        let dx = d * pred * (1f64-pred);
+        test.close64(result_grad.loss,(pred-y)*(pred-y),1e-12f64);
+        test.equal(list_len(result_grad.parameters),4);
+        for i,expected in [dx*x,dx,d*pred,d] {
+            test.close64(result_grad.parameters[i],expected,1e-11f64);
+        }
+        let inputs = t.data(result_grad.inputs);
+        test.equal(list_len(inputs),1);
+        test.close64(inputs[0],dx,1e-12f64);
+        test.expect(is_err(n.gradients(net,values,targets,n.Loss::CrossEntropy)),"single-class objective");
+        test.equal(n.parameters(net),params);
+        ok(())
+    })
+}

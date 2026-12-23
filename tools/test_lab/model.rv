@@ -6,12 +6,14 @@ use std text;
 
 // The protocol is shared with tools/contracts.py. Large integers arrive as
 // decimal strings so browser clients cannot round seeds and replay inputs.
-json sparse struct Check(bool passed, option<text> trial, text detail, option<list<text>> hits);
+json sparse struct Check(bool passed, option<text> trial, text detail, option<list<text>> hits,
+                         option<int> inputs);
 json sparse struct Suite(text name, text source, list<text> cases, list<text> calls,
                          option<bool> passed, option<text> error, option<map<text, Check>> results);
 json struct Coverage(int lines, int hit, int branches, int taken, list<text> missed);
 json struct Entries(int public, int executed, list<text> missing);
-json struct Sources(int total, int executed, list<text> missing, list<text> unassigned, list<text> shared);
+json sparse struct Sources(int total, int executed, list<text> missing, list<text> unassigned,
+                           list<text> shared, option<list<text>> examples_only);
 json sparse struct Library(int public, int executed, int helpers, int observed, list<text> missing,
                            list<text> untouched, option<list<text>> source_only);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
@@ -60,7 +62,8 @@ fn read_report(path file) -> result<Report> {
     if let some(src) = report.sources {
         if src.total == 0 || src.total > 1000000000 || src.executed > src.total ||
            src.total - src.executed != list_len(src.missing) + list_len(src.unassigned) ||
-           list_len(src.shared) > src.total - list_len(src.unassigned) {
+           list_len(src.shared) > src.total - list_len(src.unassigned) ||
+           list_len(option_unwrap_or(src.examples_only,list<text>())) > src.executed {
             return err("Invalid RustV source coverage.");
         }
     }

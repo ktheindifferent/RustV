@@ -59,3 +59,40 @@ fn test_windows_notification_bounds() -> result<unit> {
     }
     ok(())
 }
+
+fn test_windows_generated_chains() -> result<unit> {
+    trials(|n| {
+        let length = 1 + n % 21;
+        let mut units = list<u16>();
+        let mut pieces = list<bytes>();
+        for i in 0..length {
+            let unit = 1 + draw(n, i) % 65535;
+            push(units, option_unwrap_or(to_u16(unit), 0u16));
+            push(pieces, encoding.uint_le(unit, 2)?);
+        }
+        let name = bytes.join(pieces, b"");
+        let size = length * 2;
+        let padding = if n & 4 == 0 { b"" } else { hex"feff" };
+        let offset = 12 + size + bytes.len(padding);
+        let from = bytes.join([hex"04000000", encoding.uint_le(size, 4)?, name, padding], b"");
+        let to = hex"000000000500000004000000760000d8";
+        let pair = bytes.join([encoding.uint_le(offset, 4)?, from, to], b"");
+        let (events, pending) = notices(pair, none())?;
+        test.equal(list_len(events), 2);
+        test.equal(events[0].name, units);
+        test.equal(events[1].previous, some(units));
+        test.equal(events[1].name, [118u16, 0xd800u16]);
+        test.equal(pending, none());
+        let (_, remembered) = notices(bytes.concat(hex"00000000", from), none())?;
+        let (split, end) = notices(to, remembered)?;
+        test.equal(list_len(split), 1);
+        test.equal(split[0].previous, events[1].previous);
+        test.equal(end, pending);
+        test.expect(is_err(notices(pair[..offset + draw(n, 22) % 16], none())), "short destination");
+        for bad in [offset - 1, 12 + size - 2, bytes.len(pair), 0xfffffffe] {
+            let malformed = bytes.join([encoding.uint_le(bad, 4)?, from, to], b"");
+            test.expect(is_err(notices(malformed, none())), "offset outside a record boundary");
+        }
+        ok(())
+    })
+}

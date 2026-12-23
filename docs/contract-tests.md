@@ -41,7 +41,8 @@ it entered. Search for a name such as `compiler.direct_calls` or
 and kernel runs include these details automatically. For the standard
 library and Lantern, enable measurement. Direct calls show which names
 appear in the suite source. A measured hit can also come from a call
-inside another function.
+inside another function. Each case shows how many property inputs it
+tried. For a failed property, use **Replay** to repeat the failing input.
 
 Test Lab runs one job at a time. It keeps the six most recent reports
 in memory and saves the latest one in `build/contracts/last.json` and
@@ -192,8 +193,12 @@ count includes private helpers and methods, such as the default
 `Writer.flush` and the separate `Output.flush` file operation. A trait
 requirement without a body adds no entry. The runner scans RustV files
 under `core`, `stdlib` and `compiler` independently of the build lists.
-In the JSON `sources` object, `unassigned` lists bodies without probes
-and `missing` lists probed bodies no selected test reached. A function
+In the JSON `sources` object, `unassigned` lists bodies without probes,
+`missing` lists probed bodies no selected test reached and `examples_only`
+lists bodies reached only in cases with zero property inputs. Attribution
+is per test. A measured case can also call a function during setup or a
+final assertion, so the count cannot tell you which particular inputs
+entered a function. A function
 shared across targets counts once here. For example, both the standard
 library and the boot kernel must run the shared CPIO reader.
 
@@ -205,6 +210,15 @@ Linux and check sample conversion without playing sound. The
 [temporary-file checks](../tests/contracts/stdlib/identity.rv) simulate
 collisions, failed opens and replacement between publication attempts
 through a [local host module](../tests/contracts/identity_host.rv).
+The [palette checks](../tests/contracts/stdlib/palette.rv) compare a
+proposed color change with a full search for the closest pair. The
+[watcher checks](../tests/contracts/stdlib/fs.rv) compare directory
+coverage with a tree model. The [notification checks](../tests/contracts/stdlib/inotify.rv)
+simulate events arriving in separate batches, including a rescan
+between a move and its destination. The [Windows records](../tests/contracts/stdlib/watch_windows.rv)
+check chained UTF-16 names and padding. The [macOS filters](../tests/contracts/stdlib/fsevents.rv)
+check the depth of a watch and the priority of rescan events. These
+tests run on any host and do not exercise the platform's native driver.
 The [target adapters](../tests/contracts/stdlib/adapters.rv) check the
 embedded UTF-8 conversions and the playground byte reader and CRC-32
 implementation with `python3 tools/contracts.py stdlib.adapters`.
@@ -221,6 +235,11 @@ by default. Choose 1 through 100,000 with `--cases`. Trial *i* receives
 `random.int_at(seed, i)` and the default seed is 42. Input values use
 the full unsigned 64-bit range. Data generators keep allocations small
 even when testing large declared sizes and offsets.
+
+The `inputs` field of each case result counts attempts, including repeated
+values, boundary inputs and the input that failed. A single replay
+contributes one attempt per property. If a later assertion fails after the
+property finishes, the report leaves the replay input empty.
 
 Copy the replay command printed on failure. For example, this exercises
 the largest callback input index in the compiler's type checker.
@@ -256,5 +275,5 @@ the reported source comment with `--cases 1`.
 - `--list --json` reports cases, source files, explicit function calls and missing names. The standard library denominator comes from the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
-- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires a probe and a hit on every RustV body in the source inventory. It also requires each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.
+- `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires a probe and a hit from a test with property inputs on every RustV body in the source inventory. It also requires each measured helper, compiler line and reported branch outcome. A hit alone does not establish correctness or safety on other inputs.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

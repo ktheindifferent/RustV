@@ -205,6 +205,17 @@ fn test_webapp_generated_routes_and_headers() -> result<unit> {
         test.expect(w.etag_matches("W/" + tag, tag, false) && !w.etag_matches("W/" + tag, tag, true),
             "weak versus strong tag comparison");
         let media = "text/x-" + label;
+        let profile = media + ";profile=\"" + label + ",;v\"";
+        test.equal(w.negotiate(profile,[media,profile])?,some(profile));
+        test.expect(is_err(w.negotiate(profile + ";PROFILE=other",[profile])),"duplicate parameter");
+        let literal = w.Route("fixed","GET","/items/" + label);
+        let capture = w.Route("named","GET","/items/:value");
+        let fallback = w.Route("tail","GET","/items/*more");
+        let routes = if n % 2 == 0 { [literal,capture,fallback] } else { [fallback,capture,literal] };
+        let ordered = w.router(routes)?;
+        test.equal(w.dispatch(ordered,"GET","/items/" + label)?.name,"fixed");
+        test.equal(w.dispatch(ordered,"GET","/items/x" + label)?.name,"named");
+        test.equal(w.dispatch(ordered,"GET","/items/" + label + "/x")?.name,"tail");
         test.equal(w.content_type("TEXT/X-" + label + "; charset=\"UTF-8\"")?, media);
         test.expect(is_err(w.content_type(media + "\r\n")), "line break in content type");
         test.equal(w.negotiate(media + ";q=0,text/*;q=1", [media, "text/html"])?, some("text/html"));

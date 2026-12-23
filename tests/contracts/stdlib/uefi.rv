@@ -184,3 +184,31 @@ fn test_uefi_paged_entry() -> result<unit> {
     }
     ok(())
 }
+
+fn test_uefi_generated_paged_relocations() -> result<unit> {
+    trials(|n| {
+        let (external,address) = [("abort",0x1c00),("memset",0x1c40),("memcpy",0x1c80),
+            ("memmove",0x1cc0),("memcmp",0x1d00),("bcmp",0x1d00)][n % 6];
+        let setup = "prepare_" + int_text(n);
+        let at = draw(n,1) % 13;
+        let section = elf.Part(".text",6,16,b.fill(32,0)?,0);
+        let symbols = [elf.Symbol("main",1,2,0,1,0,16),elf.Symbol(setup,1,2,0,1,16,16),
+                       elf.Symbol(external,1,2,0,0,0,0)];
+        let fix = elf.Relocation(1,at,3,4,some(-4i64));
+        let obj = elf.relocatable64(62,true,[section],symbols,[fix])?;
+        test.expect(is_err(uefi.link_paged(obj,"main",setup + "x")),"unknown paging entry");
+        let kernel = uefi.link_paged(obj,"main",setup)?;
+        let options = uefi.Options(4096,65536,65536,n % 2 == 0);
+        let file = uefi.application(kernel,options,sample_bytes(n,n % 21))?;
+        let exe = pe.parse(file)?;
+        let entry = uefi.summary(kernel).entry;
+        let displacement = uefi_word(exe,file,entry+at,4)?;
+        // A negative PC-relative displacement is stored modulo 2^32.
+        test.equal(displacement + entry + at + 4,0x100000000 + address);
+        let pos = option_ok_or(pe.offset(exe,entry,32),"missing .text")?;
+        test.equal(file[pos..pos+at],b.fill(at,0)?);
+        test.equal(file[pos+at+4..pos+32],b.fill(28-at,0)?);
+        test.expect(is_some(buf.find(file,hex"0f22d8")),"missing paging activation");
+        ok(())
+    })
+}

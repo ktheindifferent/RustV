@@ -5,22 +5,32 @@ use std raster;
 use std text;
 use std test;
 
-fn test_qr_repair() -> result<unit> {
-    // The bottom-right module is the first bit of the first data codeword.
-    // Flip it before scaling the image so the decoder sees a full bad module.
-    let data = hex"00ff80";
+fn check_repaired_symbol(bytes data, int flips) -> result<unit> {
+    // The two rightmost columns start with 24 data bits, read in pairs
+    // from bottom to top. Damage full modules before scaling the image.
     let symbol = qr.encode(data, "H")?;
     test.equal(qr.size(symbol), 21);
     let mut pixels = [0xffffffff; 29 * 29];
     for y in 0..21 {
         for x in 0..21 {
             let dark = qr.dark(symbol, x, y) == some(true);
-            if dark != (x == 20 && y == 20) { pixels[(4+y)*29+4+x] = 0xff; }
+            let flip = x >= 19 && y >= 9 && (flips & (1 << (2*(20-y)+(20-x)))) != 0;
+            if dark != flip { pixels[(4+y)*29+4+x] = 0xff; }
         }
     }
     let damaged = raster.resize(image_from_pixels(29,29,pixels)?,116,116,"nearest")?;
     test.equal(qr.read_bytes(damaged)?, [data]);
     ok(())
+}
+
+fn test_qr_repair() -> result<unit> {
+    check_repaired_symbol(hex"00ff80", 1)?;
+    trials(|n| {
+        // Version 1-H can recover three damaged codewords, including
+        // several changed bits within each word. Force at least one.
+        let flips = (n & 0xffffff) | (1 << (draw(n, 8) % 24));
+        check_repaired_symbol(sample_bytes(n, 1 + n % 7), flips)
+    })
 }
 
 fn test_qr_symbols() -> result<unit> {

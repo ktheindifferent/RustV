@@ -199,3 +199,34 @@ fn test_elf_generated_symbols() -> result<unit> {
         ok(())
     })
 }
+
+fn test_elf_generated_long_names() -> result<unit> {
+    trials(|n| {
+        // GNU offsets count bytes, not Unicode scalar values. The name
+        // table and the member are padded independently to even lengths.
+        let first = encoding.bytes("unused Ω " + int_text(draw(n,1)) + "/\n");
+        let name = "object 🌐 " + int_text(n) + ".o";
+        let table = buf.concat(first,encoding.bytes(name + "/\n"));
+        let length = buf.len(table);
+        let padding = if length % 2 == 0 { b"" } else { b"\n" };
+        let header = elf_header(b"//",encoding.bytes(int_text(length)))?;
+        let library = buf.join([b"!<arch>\n",header,table,padding],b"");
+        let size = n % 79;
+        let data = sample_bytes(n,size);
+        let offset = buf.len(first);
+        let index = encoding.bytes("/" + int_text(offset));
+        let member = elf_header(index,encoding.bytes(int_text(size)))?;
+        let end = if size % 2 == 0 { b"" } else { b"\n" };
+        let all = buf.join([library,member,data,end],b"");
+        let records = elf.archive(all)?;
+        test.equal(list_len(records),1);
+        test.equal(records[0].name,name);
+        test.equal(records[0].data,data);
+        test.expect(is_err(elf.archive(all[..buf.len(all)-1])),"truncated member or missing padding");
+        for bad in [offset-1,offset+1,length] {
+            let invalid = elf_header(encoding.bytes("/" + int_text(bad)),b"0")?;
+            test.expect(is_err(elf.archive(buf.concat(library,invalid))),"offset outside a name boundary");
+        }
+        ok(())
+    })
+}

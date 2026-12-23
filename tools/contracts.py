@@ -38,11 +38,13 @@ TARGET_SOURCES = {
 COMPANIONS = {
     **TARGET_SOURCES,
     "stdlib.digest_bytes": ("digest_blocks", "sha256"),
+    "stdlib.fs": ("fs",),
     "stdlib.fsevents": ("fsevents",),
     "stdlib.http_request": ("http_link", "http_request"),
     "stdlib.http_retry": ("calendar", "http_retry"),
     "stdlib.identity": ("file_identity",),
     "stdlib.inotify": ("inotify",),
+    "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
     "stdlib.platform": ("archive", "glob_walk"),
     "stdlib.playback": ("audio", "wav"),
     "stdlib.watch_windows": ("watch_windows",),
@@ -59,6 +61,8 @@ HOST_MODULES = {"file_identity": "identity_host.rv", "inotify": "inotify_host.rv
 FRAGMENTS = {
     "archive": (("use std bytes ", "host fn zeroes("), ("fn _portable(", "fn _short(")),
     "audio": (("fn _interpolate(", "fn play_wav("),),
+    "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
+    "fs": (("use std fs;", "host fn install("), ("fn _watch_roots(", "fn watch_paths(")),
     "fsevents": (("const SCAN =", None),),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
@@ -281,6 +285,7 @@ def read_results(log, measurement=None, traces=None):
     results = {}
     details = ""
     trial = None
+    inputs = 0
     entries = set()
     for raw in log:
         line = raw.decode("utf-8", "replace").rstrip("\r\n")
@@ -296,18 +301,24 @@ def read_results(log, measurement=None, traces=None):
         status = re.fullmatch(r"(ok|FAILED)  (test_\w+)(?: \(defined at .*)?", line)
         if marker:
             trial = marker[1]
+            inputs += 1
+        elif line == "RustV trials done":
+            # A separate check after the property can still fail. The last
+            # successful input would be a misleading replay in that case.
+            trial = None
         elif status:
             duplicate = status[2] in results
             ok = status[1] == "ok" and not duplicate
             if duplicate:
                 details = "Duplicate result for " + status[2] + "\n"
-            results[status[2]] = dict(passed=ok, trial=None if ok else trial,
+            results[status[2]] = dict(passed=ok, trial=None if ok else trial, inputs=inputs,
                                       detail="" if ok else (details + line)[-4096:])
             if measurement is not None:
                 measurement.hits.update(entries)
                 results[status[2]]["hits"] = sorted(entries)
                 entries.clear()
             trial = None
+            inputs = 0
             details = ""
         elif not re.fullmatch(r"Running \d+ tests?", line):
             details = (details + line + "\n")[-4096:]
@@ -444,11 +455,17 @@ def source_coverage(root, suites, measurement):
         raise ValueError("Unknown probe source: " + ", ".join(sorted(stale)))
     # Credit only the results of individual tests. A directly linked
     # companion already uses its source name, including for public bodies.
-    hits = {origins.get(key, key) for suite in suites for row in suite["results"].values()
-            for key in row.get("hits", ())}
-    reached = registered.keys() & hits
+    reached = set()
+    sampled = set()
+    for suite in suites:
+        for row in suite["results"].values():
+            bodies = {origins.get(key, key) for key in row.get("hits", ())} & registered.keys()
+            reached.update(bodies)
+            if row.get("inputs", 0):
+                sampled.update(bodies)
     return dict(total=len(declared), executed=len(reached), missing=sorted(registered.keys() - reached),
                 unassigned=sorted(declared - registered.keys()),
+                examples_only=sorted(reached - sampled),
                 shared=sorted(name for name, count in registered.items() if count > 1))
 
 
@@ -479,6 +496,8 @@ def coverage_gaps(report):
             gaps.append("No probe for: " + ", ".join(sources["unassigned"]))
         if sources["missing"]:
             gaps.append("No test reached: " + ", ".join(sources["missing"]))
+        if sources["examples_only"]:
+            gaps.append("No property test reached: " + ", ".join(sources["examples_only"]))
     return gaps
 
 
@@ -531,6 +550,8 @@ def execute(report, args, measurement, root=ROOT):
     if not args.json:
         failed = sum(not s["passed"] for s in suites)
         print(f'{passed}/{total} tests passed in {report["seconds"]}s, {failed} failed suites')
+        inputs = [row["inputs"] for s in suites for row in s["results"].values() if row.get("inputs")]
+        print(f"{sum(inputs)} property inputs across {len(inputs)} tests")
     if measurement is not None:
         library = report["library"] = measurement.report()
         lantern = report["lantern"] = measurement.lantern_report()
@@ -545,6 +566,7 @@ def execute(report, args, measurement, root=ROOT):
             print(f'{len(library["source_only"])} additional bodies reached only through direct source tests')
             print("Unique RustV bodies {executed}/{total}".format(**sources),
                   f'({len(sources["unassigned"])} without probes)')
+            print(f'{len(sources["examples_only"])} reached only by fixed examples')
             if library["missing"] and args.strict:
                 print("No library hit:", ", ".join(library["missing"]))
     if args.require_all:
@@ -562,8 +584,8 @@ def main():
     parser.add_argument("--list", action="store_true", help="show inventory without running tests")
     parser.add_argument("--strict", action="store_true", help="require all std, kernel, Lantern and compiler functions")
     parser.add_argument("--require-all", action="store_true",
-                        help="include --strict --measure-stdlib and require all RustV bodies, "
-                             "compiler lines and branch outcomes")
+                        help="include --strict --measure-stdlib and require property tests to reach "
+                             "all RustV bodies, plus all compiler lines and branch outcomes")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--json", action="store_true")

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std math;
+
+fn expected_channel(int old, int bits) -> int {
+    let step = (bits % 256) % 10;
+    if (bits & 256) == 0 { return math.saturating_sub(old, step); }
+    if step > 255 - old { 255 } else { old + step }
+}
+
+// Exercise individual proposals without asking the host for entropy or
+// running 300,000 annealing steps on every test input.
+fn test_palette_incremental_distance() -> result<unit> {
+    trials(|n| {
+        let count = 2 + n % 8;
+        let fixed = draw(n, 10) % count;
+        let weighted = (n & 8) != 0;
+        let metric = if weighted { "ciede2000" } else { "cie76" };
+        let mut colors = list<Value>();
+        let mut labs = list<Components>();
+        for i in 0..count {
+            let value = from_rgb(draw(n, i) & 0xffffff);
+            push(colors, value);
+            push(labs, _lab(value));
+        }
+        let mut nearest = _neighbors(labs, weighted);
+        for i in 0..4 {
+            let score = _score(nearest, fixed);
+            let bits = draw(n, 11 + i);
+            let moved = _movable(score, fixed, bits);
+            test.expect(moved >= fixed && moved < count, "fixed color moved");
+            test.expect(moved == score.first || moved == score.second, "move closest pair");
+            let old = packed(colors[moved]);
+            let proposal = _nearby(colors[moved], bits);
+            let word = packed(proposal);
+            for channel in 0..3 {
+                let before = (old >> (16 - 8*channel)) & 255;
+                let after = (word >> (16 - 8*channel)) & 255;
+                test.equal(after, expected_channel(before, bits >> (9*channel)));
+            }
+            colors[moved] = proposal;
+            labs[moved] = _lab(proposal);
+            nearest = _trial(labs, nearest, moved, weighted);
+            test.equal(list_len(nearest), count);
+
+            // Compare the incremental update with a full pairwise scan.
+            // Ties may choose either index with that distance.
+            let mut minimum = 1e30f64;
+            let mut total = 0f64;
+            for j in 0..count {
+                let found = nearest[j];
+                test.expect(found.index < count && found.index != j, "neighbor index");
+                let mut best = 1e30f64;
+                for k in 0..count {
+                    if k != j { best = math.min64(best, distance(colors[j], colors[k], metric)?); }
+                }
+                test.expect(math.abs64(found.distance - best) < 1e-9f64, "stale distance");
+                let actual = distance(colors[j], colors[found.index], metric)?;
+                test.expect(math.abs64(actual - best) < 1e-9f64, "wrong neighbor");
+                if j >= fixed || found.index >= fixed {
+                    minimum = math.min64(minimum, best);
+                    total += best;
+                }
+            }
+            let next = _score(nearest, fixed);
+            test.expect(math.abs64(next.minimum - minimum) < 1e-9f64, "wrong minimum");
+            test.expect(math.abs64(next.mean * math.real(count - fixed) - total) < 1e-8f64, "wrong mean");
+        }
+        ok(())
+    })
+}
