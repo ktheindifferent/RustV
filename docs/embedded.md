@@ -495,7 +495,7 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 | Convert UTF-8, UTF-16, integers, hex and Base64 | [encoding](api/encoding.md) (conversions only) |
 | Compile firmware and process sensor readings | [arduino](api/arduino.md), [firmware](api/firmware.md), [devices](api/devices.md), [sensors](api/sensors.md), [wire](api/wire.md), [mqtt](api/mqtt.md) |
 | Inspect ELF, build UEFI images and read disks | [disk](api/disk.md), [fat](api/fat.md), [initrd](api/initrd.md), [elf](api/elf.md), [pe](api/pe.md), [uefi](api/uefi.md) |
-| Build forms, panels and web pages | [forms](api/forms.md), [layout](api/layout.md), [datagrid](api/datagrid.md), [ui](api/ui.md), [html](api/html.md), [webapp](api/webapp.md), [multipart](api/multipart.md), [sse](api/sse.md) |
+| Build forms, panels and web pages | [forms](api/forms.md), [layout](api/layout.md), [datagrid](api/datagrid.md), [ui](api/ui.md), [html](api/html.md), [webapp](api/webapp.md), [http_stream](api/http_stream.md), [multipart](api/multipart.md), [sse](api/sse.md) |
 | Generate sound and motion | [music](api/music.md), [pcm](api/pcm.md), [resample](api/resample.md), [tween](api/tween.md) and the portable Lantern vector library |
 
 With `use std url;`, an embedded module can call `url.ip` to read a bare address without DNS or a third-party URL library. It returns an optional `url.Ip` with canonical text, version and octets. Use `url.segment` or `url.decode_segment` to work with one path component. Parsing and resolving full addresses, including `url.Value`, require the native runtime.

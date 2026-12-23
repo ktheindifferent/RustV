@@ -248,6 +248,7 @@ embedded_modules! {
     "datagrid" => include_str!("../stdlib/modules/datagrid_types.rs"),
     "tokenizer" => include_str!("../stdlib/modules/tokenizer_types.rs"),
     "transformer" => include_str!("../stdlib/modules/transformer_types.rs"),
+    "http_stream" => include_str!("../stdlib/modules/http_stream_types.rs"),
     "fat" => include_str!("../stdlib/modules/fat_types.rs"),
     "disk" => include_str!("../stdlib/modules/disk_types.rs"),
     "buffer" => include_str!("../stdlib/modules/buffer_types.rs"),
@@ -335,6 +336,10 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             if name == "physics" {
                 inputs.push((Path::new("core/physics_contacts.rv"), include_str!("../core/physics_contacts.rv")));
                 inputs.push((Path::new("core/physics_solver.rv"), include_str!("../core/physics_solver.rv")));
+            }
+            if name == "http_stream" {
+                inputs.push((Path::new("core/calendar.rv"), include_str!("../core/calendar.rv")));
+                inputs.push((Path::new("core/utc.rv"), include_str!("../core/utc.rv")));
             }
             if name == "encoding" {
                 inputs.push((Path::new("core/encoding_sync.rv"), include_str!("../core/encoding_sync.rv")));

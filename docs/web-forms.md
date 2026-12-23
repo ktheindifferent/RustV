@@ -50,3 +50,37 @@ Expect IDs 23 and 24. Repeat with ID 24 for a 204 response. The server sends a c
 ## Try a different output
 
 Run `build/rustv1 run examples/web/horizon_press.rv` for a print designer. Its form reuses the same [validation model](api/forms.md) with URL-encoded data. The result is available as an HTML page or as JSON according to the Accept header. Its PNG route supports conditional and byte range requests.
+
+## Watch a recording arrive
+
+Weather relay serves the same recording as a progressively rendered page, a CSV download and a resumable event feed. It sends readings from a recording at regular intervals. It does not require a connected sensor.
+
+![Weather relay showing the latest reading, trend and completed recording](assets/relay.png)
+
+Run the server in a terminal. Open its printed URL to watch 12 samples arrive, one every 380 milliseconds. Choose **Replay** to start over. Each new HTML fragment contains a reading, summary, chart and progress bar. The stylesheet shows the latest summary. No browser script is needed.
+
+```sh
+build/rustv1 run examples/web/relay.rv
+```
+
+Use `/?fast` to shorten the delay to 50 milliseconds. To replay your own data, stop the server and run the following command with a temperature file from the [climate logger](api/sensors.md). The CSV must use the same `label,value` columns as above. Supply 1 through 64 readings between −50 and 150 °C, with nonblank labels of at most 80 UTF-8 bytes. Input is limited to 64 KiB.
+
+```sh
+build/rustv1 run examples/web/relay.rv -- temperature.csv
+```
+
+In another terminal, use the current printed address in place of the example port. The observer prints one JSON record per reading. Run the second command with the last ID you saved to resume after that reading.
+
+```sh
+build/rustv1 run examples/web/observe.rv -- http://127.0.0.1:8000/
+build/rustv1 run examples/web/observe.rv -- http://127.0.0.1:8000/ 7
+```
+
+With the sample recording the second call returns IDs 8 through 12. Passing 12 stops immediately. The observer sends Last-Event-ID to `/events`. The server checks the offset, returns 204 at the end, and otherwise emits one `reading` event per remaining row. IDs count from one within the current recording. Start from zero after changing recordings.
+
+### Build a streaming handler
+
+1. Bind `net.tcp_listen` on loopback and pass it to [http.serve_streams](api/http.md#stream-a-response). The example allows eight simultaneous exchanges and no request body.
+2. Capture the parsed recording in both callbacks of [http_stream.Service](api/http_stream.md#set-connection-limits). The response callback selects a fixed download, a streamed page or an event feed from the path and headers.
+3. Return the next fragment for each zero-based index. Use [html.page_parts](api/html.md#show-progress-as-data-arrives) around escaped markup or [sse.block](api/sse.md#send-a-sequence) around JSON. Return `ok(none())` after the last fragment. The server handles chunk boundaries and closes the connection.
+4. Stop the example with Ctrl+C. In a larger application, keep the cancellation token and call `task.cancel` to stop accepting clients and interrupt active work. Wait for the summary before closing the listener.

@@ -242,6 +242,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Night Ferry](examples/lantern/night_ferry.rv) | Click a beacon to chart a course around the islands. Press Space to visit the nearest reachable beacon. |
 | [Print Studio](examples/lantern/print_studio.rv) | Edit a poster with a mouse or keyboard, change inks and save an edition locally. |
 | [Signal Desk](examples/lantern/signal_desk.rv) | Filter and sort a [virtual table](docs/api/datagrid.md), pin a detail chart and copy a range as CSV. |
+| [Weather relay](docs/web-forms.md#watch-a-recording-arrive) | Watch a temperature chart update as data arrives, download a CSV or resume the same readings in a RustV client. |
 | [Fieldbook](docs/web-forms.md) | Plot sensor readings from several CSV files, validate uploads and resume an event feed in a local RustV server. |
 | [Horizon Press](examples/web/horizon_press.rv) | Run `build/rustv1 run examples/web/horizon_press.rv` with the full SDK, then open the printed address to design a landscape and download its PNG. |
 | [Causal transformers](docs/api/transformer.md) | [Train a flag predictor](docs/text-models.md#try-a-trained-model), inspect probabilities in Lantern and try two questions it gets wrong. |

@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pass the local URL printed by relay, optionally followed by the last ID
+// you have processed. Each output line is a separate JSON record.
+use std http;
+use std io;
+use std json;
+use std sse;
+use std text;
+
+json struct Sample(text label, f64 celsius);
+json struct Observation(int id, text label, f64 celsius);
+
+fn main() -> result<unit> {
+    let options = args();
+    if list_len(options) < 1 || list_len(options) > 2 { return err("observe URL [LAST_ID]"); }
+    let base = text.trim_end_slashes(path_text(options[0])?);
+    let start = if list_len(options) == 2 { parse_int(path_text(options[1])?)? } else { 0 };
+    if start > 64 { return err("expected a recording ID from 0 to 64"); }
+    let mut state = sse.decoder(4096,int_text(start))?;
+    let call = http.request("GET",base+"/events")?;
+    let stream = http.event_stream(http.client(1,60000)?,call,state,131072)?;
+    let mut last = start;
+    while let some(batch) = http.read_events(stream,state,1024)? {
+        state = batch.next;
+        for event in batch.events {
+            if event.kind != "reading" || last >= 64 || event.id != int_text(last+1) {
+                return err("missing or unexpected reading");
+            }
+            let row: Sample = json.decode(event.data)?;
+            last += 1;
+            io.write_line(json.encode_record(Observation(last,row.label,row.celsius))?)?;
+        }
+    }
+    ok(())
+}

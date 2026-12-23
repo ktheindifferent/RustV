@@ -14,6 +14,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`webapp`](api/webapp.md) | Route by method and path, bind URL-encoded forms, choose media types and parse byte ranges. |
 | [`html`](api/html.md) | Combine escaped text, structured elements, local links, forms and SVG charts into a page. |
 | [`multipart`](api/multipart.md) | Encode file uploads, read complete or chunked forms and bind text controls. |
+| [`http_stream`](api/http_stream.md) | Decode HTTP/1.1 requests in pieces and frame fixed or streaming replies. |
 | [`sse`](api/sse.md) | Encode server-sent events and decode streams with resumable IDs. |
 | [`arduino`](api/arduino.md) | Create AVR firmware, check pin capabilities and choose UART settings. |
 | [`firmware`](api/firmware.md) | Sparse byte images, differential flash pages, Intel HEX and UF2 files. |
@@ -79,6 +80,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`http`](api/http.md) | `get_text(url)` performs an async GET using a shared client, checks HTTP error status and returns `result<text>`. HTTPS uses platform TLS. |
 | [`http`](api/http.md#reuse-a-client) | Reuse `client(maximum_active, timeout_ms)` across native requests. Add headers and query pairs or a text, binary, JSON or form body. Use `send` for a bounded text response, or `open` to read headers and stream bytes. |
 | [`http`](api/http.md) | `listen(address, max_bytes)` binds an HTTP/1 listener. `serve(listener, max_connections, handler)` accepts requests and calls a named RustV handler. [Build a local service](api/http.md#serve-a-local-route). |
+| [`http`](api/http.md#stream-a-response) | `serve_streams` writes live responses over a TCP listener with concurrency limits, deadlines, cancellation and per-connection outcomes. |
 | [`parallel`](api/parallel.md) | Map, filter or reduce iterators with a reusable worker pool. Use `iter.try_collect` to collect ordered values and propagate errors. |
 | [`task`](api/task.md) | `channel(capacity)` queues text. `channel_of(capacity)` queues any one message type. Use `select` to wait on several queues and `cancellation` to wake waiting tasks. `parallel_map(list, function)` schedules bounded concurrent calls and preserves input order. |
 | [`test`](api/test.md) | Check exact and approximate results. Read fixtures, check tables of inputs and [reproduce and reduce failing properties](api/test.md#generate-repeatable-inputs) in native tests. |

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Application-layer helpers for the full SDK's existing HTTP/1 transport.
 use std http;
+use std http_stream;
+use std net;
+use std task;
+use std time;
 use std webapp;
 use std html;
 use std forms;
@@ -161,4 +165,108 @@ fn read_events(http.Stream stream, sse.Decoder state, int max_chunk_bytes) -> re
         ok(batch) { ok(some(batch)) }
         err(reason) { http.close(stream); err(reason) }
     }
+}
+
+// Streaming responses run over the same bounded std net operations as
+// ordinary RustV programs. Each exchange owns exactly one connection.
+fn _reject_stream(net.Connection peer, int code, int timeout) -> result<unit> {
+    let response = http_stream.reply(code,"text/plain",b"")?;
+    let data = http_stream.start(response,false,time.unix_ms()?/1000)?;
+    net.tcp_write(peer,data,timeout)
+}
+
+fn _read_stream_request(net.Connection peer, http_stream.Limits limits)
+    -> result<option<http_stream.Request>> {
+    let start = time.monotonic_ms();
+    let mut state = http_stream.decoder(limits.max_body)?;
+    while is_none(http_stream.request(state)) {
+        let elapsed = time.monotonic_ms() - start;
+        if elapsed >= limits.read_ms {
+            _reject_stream(peer,408,limits.write_ms)?;
+            return ok(none());
+        }
+        let some(data) = net.tcp_read(peer,16384,limits.read_ms-elapsed)? else {
+            _reject_stream(peer,408,limits.write_ms)?;
+            return ok(none());
+        };
+        if buf.len(data) == 0 {
+            _reject_stream(peer,400,limits.write_ms)?;
+            return ok(none());
+        }
+        match http_stream.feed(state,data) {
+            err(code) {
+                _reject_stream(peer,code,limits.write_ms)?;
+                return ok(none());
+            }
+            ok(next) { state = next; }
+        }
+    }
+    ok(http_stream.request(state))
+}
+
+fn _exchange(net.Connection peer, http_stream.Limits limits,
+    http_stream.Service service) -> result<bool> {
+    let some(req) = _read_stream_request(peer,limits)? else { return ok(false); };
+    let ok(response) = service.respond(req) else {
+        _reject_stream(peer,500,limits.write_ms)?;
+        return err("stream handler failed");
+    };
+    let head = req.method == "HEAD";
+    let first = http_stream.start(response,head,time.unix_ms()?/1000)?;
+    net.tcp_write(peer,first,limits.write_ms)?;
+    if !head && http_stream.streaming(response) {
+        let mut index = 0;
+        // A failed write or producer error leaves a visibly incomplete
+        // response. Only send the zero chunk on normal completion.
+        while let some(data) = service.produce(req,index)? {
+            let frame = http_stream.chunk(data)?;
+            net.tcp_write(peer,frame,limits.write_ms)?;
+            index += 1;
+        }
+        net.tcp_write(peer,http_stream.finish(),limits.write_ms)?;
+    }
+    ok(true)
+}
+
+fn _stream_job(net.Connection peer, http_stream.Limits limits, task.Cancellation stop,
+    http_stream.Service service) -> int {
+    let deadline = task.deadline(stop,limits.total_ms);
+    let outcome = task.run_until(peer,deadline,|socket| _exchange(socket,limits,service));
+    net.tcp_close(peer);
+    if let some(result) = outcome {
+        if let ok(done) = result { return if done { 0 } else { 1 }; }
+    } else if task.is_cancelled(stop) { return 3; }
+    2
+}
+
+fn _count_stream(mut http_stream.Summary count, int outcome) -> http_stream.Summary {
+    if outcome == 0 { count.completed += 1; }
+    else if outcome == 1 { count.rejected += 1; }
+    else if outcome == 2 { count.failed += 1; }
+    else { count.cancelled += 1; }
+    count
+}
+
+fn serve_streams(net.Listener listener, int max_connections, http_stream.Limits limits,
+    task.Cancellation stop, http_stream.Service service) -> result<http_stream.Summary> {
+    if limits.workers == 0 || limits.workers > 128 || limits.max_body > 16777216 ||
+        limits.read_ms == 0 || limits.write_ms == 0 || limits.total_ms == 0 ||
+        limits.read_ms > 86400000 || limits.write_ms > 86400000 || limits.total_ms > 86400000 {
+        return err("invalid stream concurrency, body limit or timeout");
+    }
+    let mut count = http_stream.Summary(0,0,0,0,0);
+    let jobs: task.Group<int> = task.group();
+    while !task.is_cancelled(stop) && (max_connections == 0 || count.accepted < max_connections) {
+        if task.pending(jobs) >= limits.workers {
+            if let some(done) = task.next(jobs)? { count = _count_stream(count,done); }
+            continue;
+        }
+        let some(accepted) = task.run_until(listener,stop,|room| net.tcp_accept(room,60000))
+            else { break; };
+        let some(peer) = accepted? else { continue; };
+        count.accepted += 1;
+        task.submit(jobs,peer,|socket| _stream_job(socket,limits,stop,service));
+    }
+    for done in task.gather(jobs)? { count = _count_stream(count,done); }
+    ok(count)
 }

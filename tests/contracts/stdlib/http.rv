@@ -3,6 +3,9 @@ use std test;
 // Accept actual connections on an ephemeral loopback port. The task group
 // cancels its listener on early return, even when a client check fails.
 use std http;
+use std http_stream as protocol;
+use std time;
+use std encoding;
 use std net;
 use std bytes as wire;
 use std multipart;
@@ -380,5 +383,257 @@ fn test_http_chunked_event_source() -> result<unit> {
     state = sse.restart(state);
     if messages != [sse.Event("message","café","41")] || sse.last_id(state) != "41" ||
         sse.retry_ms(state) != some(90) { return err("chunked event data or reconnect state"); }
+    ok(())
+}
+
+// Real, ephemeral loopback sockets. Gate the producer on the first read
+// to check delivery before the handler has finished.
+
+fn stream_server(net.Listener room, int count, protocol.Limits limits, task.Cancellation stop,
+    protocol.Service service) -> task.Group<result<protocol.Summary>> {
+    let jobs: task.Group<result<protocol.Summary>> = task.group();
+    task.submit(jobs,room,|listener| http.serve_streams(listener,count,limits,stop,service));
+    jobs
+}
+
+fn stream_done(net.Listener room, task.Group<result<protocol.Summary>> jobs) -> result<protocol.Summary> {
+    let some(item) = task.next_timeout(jobs,12000)? else { return err("server failed to stop"); };
+    net.listener_close(room);
+    let some(outcome) = item else { return err("missing stream count"); };
+    outcome
+}
+
+fn stream_defaults() -> protocol.Limits { protocol.Limits(3,4096,5000,5000,15000) }
+
+fn test_stream_gated_delivery() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let gate: task.Channel<int> = task.channel_of(1)?;
+    let service = protocol.Service(|req| {
+        if protocol.header(req,"Last-Event-ID") == some("8") { return protocol.reply(204,"text/plain",b""); }
+        protocol.events()
+    },|req,index| {
+        if protocol.header(req,"Last-Event-ID") != some("6") { return err("lost resume ID"); }
+        if index == 0 { return ok(some(sse.block("sample","north",some("7"))?)); }
+        if index == 1 {
+            if task.receive_timeout(gate.receiver,8000) != some(7) { return err("read never arrived"); }
+            return ok(some(sse.block("sample","south",some("8"))?));
+        }
+        ok(none())
+    });
+    let jobs = stream_server(room,2,stream_defaults(),task.cancellation(),service);
+    let client = http.client(1,12000)?;
+    let mut state = sse.decoder(128,"6")?;
+    let get = http.request("GET","http://"+room.address+"/live")?;
+    let stream = http.event_stream(client,get,state,1024)?;
+    let mut messages = list<text>();
+    while let some(batch) = http.read_events(stream,state,1)? {
+        state = batch.next;
+        for event in batch.events {
+            push(messages,event.data);
+            if event.id == "7" { task.send(gate.sender,7)?; }
+        }
+    }
+    let end = http.event_stream(client,get,sse.restart(state),1024)?;
+    if end.status != 204 || is_some(http.read_events(end,state,8)?) ||
+        messages != ["north","south"] || sse.last_id(state) != "8" ||
+        stream_done(room,jobs)? != protocol.Summary(2,2,0,0,0) { return err("gated stream or resume"); }
+    ok(())
+}
+
+fn stream_receive(net.Connection peer) -> result<bytes> {
+    let mut out = list<bytes>();
+    loop {
+        let some(data) = net.tcp_read(peer,8192,10000)? else { return err("socket stalled"); };
+        if wire.len(data) == 0 { break; }
+        push(out,data);
+    }
+    net.tcp_close(peer);
+    ok(wire.join(out,b""))
+}
+
+fn stream_raw(net.Listener room, bytes request) -> result<bytes> {
+    let client = net.tcp_connect(room.address,5000)?;
+    net.tcp_write(client,request,5000)?;
+    stream_receive(client)
+}
+
+fn test_stream_headers_and_faults() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let service = protocol.Service(|req| {
+        if req.path == "/down" { return err("internal test detail"); }
+        if req.path == "/echo" { return protocol.reply(201,"text/plain",req.body); }
+        protocol.stream(200,"application/octet-stream")
+    },|req,i| {
+        if req.method == "HEAD" { return err("unexpected producer call"); }
+        if i == 0 { return ok(some(b"first")); }
+        if req.path == "/short" { return err("producer failed"); }
+        if req.path == "/empty" { return ok(some(b"")); }
+        ok(none())
+    });
+    let jobs = stream_server(room,8,stream_defaults(),task.cancellation(),service);
+    let head = stream_raw(room,b"HEAD / HTTP/1.1\r\nHost: test\r\n\r\n")?;
+    if !wire.ends_with(head,b"Transfer-Encoding: chunked\r\n\r\n") {
+        return err("HEAD included content");
+    }
+    let uploaded = stream_raw(room,b"POST /echo HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nA\r\n2\r\nBC\r\n0\r\n\r\n")?;
+    if !wire.starts_with(uploaded,b"HTTP/1.1 201 ") ||
+        !wire.ends_with(uploaded,b"Content-Length: 3\r\n\r\nABC") { return err("chunked POST"); }
+    for suffix in ["short","empty"] {
+        let input = encoding.bytes(f"GET /{suffix} HTTP/1.1\r\nHost: test\r\n\r\n");
+        let cut = stream_raw(room,input)?;
+        if !wire.ends_with(cut,b"\r\n5\r\nfirst\r\n") { return err("false success on error"); }
+    }
+    for (code,request) in [(400,b"GET / HTTP/1.1\r\n\r\n"),
+        (413,b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 4097\r\n\r\n"),
+        (500,b"GET /down HTTP/1.1\r\nHost: test\r\n\r\n")] {
+        let bad = stream_raw(room,request)?;
+        if !wire.starts_with(bad,encoding.bytes(f"HTTP/1.1 {code} ")) ||
+            !wire.ends_with(bad,b"Content-Length: 0\r\n\r\n") { return err("error response"); }
+    }
+    let whole = stream_raw(room,b"GET / HTTP/1.1\r\nHost: test\r\n\r\n")?;
+    if !wire.ends_with(whole,b"5\r\nfirst\r\n0\r\n\r\n") ||
+        stream_done(room,jobs)? != protocol.Summary(8,3,2,3,0) { return err("failed connection isolation"); }
+    ok(())
+}
+
+fn test_stream_cancel_producer() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let stop = task.cancellation();
+    let started: task.Channel<int> = task.channel_of(1)?;
+    let service = protocol.Service(|req| protocol.events(),|req,i| {
+        task.send(started.sender,i)?;
+        time.sleep(60000);
+        ok(some(b"late"))
+    });
+    let jobs = stream_server(room,0,stream_defaults(),stop,service);
+    let peer = net.tcp_connect(room.address,5000)?;
+    net.tcp_write(peer,b"GET / HTTP/1.1\r\nHost: local\r\n\r\n",5000)?;
+    if task.receive_timeout(started.receiver,8000) != some(0) { return err("producer idle"); }
+    task.cancel(stop);
+    let out = stream_receive(peer)?;
+    if !wire.ends_with(out,b"Transfer-Encoding: chunked\r\n\r\n") ||
+        stream_done(room,jobs)? != protocol.Summary(1,0,0,0,1) { return err("cancellation"); }
+    ok(())
+}
+
+fn test_stream_bound_and_deadlines() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let gate: task.Channel<int> = task.channel_of(1)?;
+    let started: task.Channel<text> = task.channel_of(2)?;
+    let service = protocol.Service(|req| protocol.stream(200,"text/plain"),|req,i| {
+        if i != 0 { return ok(none()); }
+        task.send(started.sender,req.path)?;
+        if req.path == "/one" {
+            if is_none(task.receive_timeout(gate.receiver,8000)) { return err("missing release"); }
+        }
+        if req.path == "/long" { time.sleep(60000); }
+        ok(some(b"ok"))
+    });
+    let stop = task.cancellation();
+    for bad in [protocol.Limits(0,1,1,1,1),protocol.Limits(129,0,1,1,1),
+        protocol.Limits(1,16777217,1,1,1),protocol.Limits(2,0,1,1,0),protocol.Limits(2,0,1,86400001,5)] {
+        if is_ok(http.serve_streams(room,1,bad,stop,service)) { return err("invalid limits"); }
+    }
+    let jobs = stream_server(room,2,protocol.Limits(1,8,5000,5000,15000),stop,service);
+    let a = net.tcp_connect(room.address,5000)?;
+    net.tcp_write(a,b"GET /one HTTP/1.1\r\nHost: a\r\n\r\n",5000)?;
+    if task.receive_timeout(started.receiver,8000) != some("/one") { return err("first start"); }
+    let b = net.tcp_connect(room.address,5000)?;
+    net.tcp_write(b,b"GET /two HTTP/1.1\r\nHost: a\r\n\r\n",5000)?;
+    if is_some(task.receive_timeout(started.receiver,40)) { return err("worker limit"); }
+    task.send(gate.sender,1)?;
+    if !wire.ends_with(stream_receive(a)?,protocol.finish()) || !wire.ends_with(stream_receive(b)?,protocol.finish()) ||
+        task.receive_timeout(started.receiver,8000) != some("/two") ||
+        stream_done(room,jobs)? != protocol.Summary(2,2,0,0,0) { return err("second start"); }
+
+    let timed = net.tcp_listen("127.0.0.1:0")?;
+    let waits = stream_server(timed,2,protocol.Limits(2,0,300,3000,2000),stop,service);
+    let slow = net.tcp_connect(timed.address,5000)?;
+    net.tcp_write(slow,b"GET / HTTP/1.1\r\n",5000)?;
+    let reply = stream_receive(slow)?;
+    if !wire.starts_with(reply,b"HTTP/1.1 408 ") { return err("no read deadline"); }
+    let long = stream_raw(timed,b"GET /long HTTP/1.1\r\nHost: local\r\n\r\n")?;
+    if !wire.ends_with(long,b"Transfer-Encoding: chunked\r\n\r\n") ||
+        stream_done(timed,waits)? != protocol.Summary(2,0,1,1,0) { return err("session deadline"); }
+    ok(())
+}
+
+fn stream_block() -> bytes {
+    let line = wire.join([for _ in 0..1024 { b"w" }],b"");
+    wire.join([for _ in 0..256 { line }],b"")
+}
+
+fn test_stream_disconnect() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let release: task.Channel<int> = task.channel_of(1)?;
+    let data = stream_block();
+    let service = protocol.Service(|req| protocol.stream(200,"application/octet-stream"),|req,i| {
+        if i == 0 { return ok(some(b"now")); }
+        if i == 1 {
+            if is_none(task.receive_timeout(release.receiver,7000)) { return ok(none()); }
+        }
+        if i == 128 { return ok(none()); }
+        ok(some(data))
+    });
+    let limits = protocol.Limits(1,0,5000,3000,15000);
+    let jobs = stream_server(room,1,limits,task.cancellation(),service);
+    let peer = net.tcp_connect(room.address,5000)?;
+    net.tcp_write(peer,b"GET / HTTP/1.1\r\nHost: here\r\n\r\n",5000)?;
+    let mut out = b"";
+    while !wire.ends_with(out,b"3\r\nnow\r\n") {
+        let some(chunk) = net.tcp_read(peer,16384,5000)? else { return err("first write stalled"); };
+        if wire.len(chunk) == 0 || wire.len(out) > 1024 { return err("first write failed"); }
+        out = wire.concat(out,chunk);
+    }
+    net.tcp_close(peer);
+    task.send(release.sender,1)?;
+    if stream_done(room,jobs)? != protocol.Summary(1,0,0,1,0) { return err("lost disconnect"); }
+    ok(())
+}
+
+fn test_stream_slow_reader() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let data = stream_block();
+    let started: task.Channel<int> = task.channel_of(1)?;
+    let service = protocol.Service(|req| {
+        if req.path == "/next" { return protocol.reply(200,"text/plain",b"next"); }
+        protocol.stream(200,"application/octet-stream")
+    },|req,i| {
+        if i == 0 { task.send(started.sender,1)?; }
+        if i == 512 { return ok(none()); }
+        ok(some(data))
+    });
+    // Deliberately leave the first connection unread. A write deadline
+    // must release the only worker so the next client can make progress.
+    let limits = protocol.Limits(1,0,5000,600,30000);
+    let jobs = stream_server(room,2,limits,task.cancellation(),service);
+    let slow = net.tcp_connect(room.address,5000)?;
+    net.tcp_write(slow,b"GET / HTTP/1.1\r\nHost: test\r\n\r\n",5000)?;
+    if task.receive_timeout(started.receiver,8000) != some(1) { return err("no producer"); }
+    let next = stream_raw(room,b"GET /next HTTP/1.1\r\nHost: test\r\n\r\n")?;
+    net.tcp_close(slow);
+    if !wire.ends_with(next,b"\r\n\r\nnext") ||
+        stream_done(room,jobs)? != protocol.Summary(2,1,0,1,0) { return err("write deadline"); }
+    ok(())
+}
+
+fn test_http_stream_reuse_listener() -> result<unit> {
+    // A stopped server must leave the caller's listening socket open.
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let stop = task.cancellation();
+    let service = protocol.Service(|req| protocol.reply(200,"text/plain",b"ok"),
+        |req,i| err("a fixed response must not call the producer"));
+    task.cancel(stop);
+    if http.serve_streams(room,0,stream_defaults(),stop,service)? != protocol.Summary(0,0,0,0,0) {
+        return err("accepted after cancellation");
+    }
+    for i in 0..2 {
+        let jobs = stream_server(room,1,stream_defaults(),task.cancellation(),service);
+        let reply = stream_raw(room,b"GET / HTTP/1.1\r\nHost: sample\r\n\r\n")?;
+        if !wire.ends_with(reply,b"\r\n\r\nok") { return err("missing response after restart"); }
+        let some(done) = task.next(jobs)? else { return err("missing server summary"); };
+        if done? != protocol.Summary(1,1,0,0,0) { return err(f"unexpected summary for run {i}"); }
+    }
+    net.listener_close(room);
     ok(())
 }

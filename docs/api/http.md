@@ -511,3 +511,44 @@ Open a response with `Accept: text/event-stream` and `Cache-Control: no-cache`. 
 ### `http.read_events`
 
 Read at most 1 byte to 4 MiB at a time and decode a [batch](sse.md#send-a-sequence). End of stream or status 204 returns `none()`. Decoder errors close the stream. Close it explicitly with `http.close` if stopping early. To retry after an interruption, pass `sse.restart(state)` to the next connection and apply a delay in the caller.
+
+## Stream a response
+
+Start a local HTTP/1.1 server with [http_stream](http_stream.md) when the first bytes should reach the client while more are being produced. This example makes one connection and then stops.
+
+```rustv
+use std http;
+use std http_stream as wire;
+use std net;
+use std task;
+
+fn main() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let limits = wire.Limits(2,0,5000,5000,15000);
+    let stop = task.cancellation();
+    let service = wire.Service(|req| wire.stream(200,"text/plain"),|req,index| {
+        if index == 0 { return ok(some(b"first\n")); }
+        if index == 1 { return ok(some(b"last\n")); }
+        ok(none())
+    });
+    let jobs: task.Group<result<wire.Summary>> = task.group();
+    task.submit(jobs,listener,|room| http.serve_streams(room,1,limits,stop,service));
+    let get = http.request("GET","http://"+listener.address+"/")?;
+    let response = http.send(http.client(1,10000)?,get,128)?;
+    print(response.body);
+    if let some(done) = task.next(jobs)? {
+        let stats = done?;
+        print(int_text(stats.completed));
+    }
+    net.listener_close(listener);
+    ok(())
+}
+```
+
+### `http.serve_streams`
+
+Accept up to the given number of connections on a [TCP listener](net.md), or pass zero to continue until cancelled. The caller owns the listener. The server closes each accepted peer after one exchange. The service can produce fixed and chunked replies on different routes. It runs at most `limits.workers` exchanges concurrently. Set a total deadline that allows the last chunk to reach the client.
+
+A request must pass [the codec's checks](http_stream.md#read-a-request) before `respond` runs. The service sees the original method. Handle `HEAD` like `GET` when choosing the reply. The server omits all content for HEAD. For a streamed GET it writes the headers first and calls `produce` only after the previous write succeeds. An error from `respond` returns an empty 500. An error after headers closes the stream without a completion marker.
+
+Call `task.cancel(stop)` to interrupt acceptance and active exchanges, including pending RustV network or channel waits. The returned [summary](http_stream.md#set-connection-limits) accounts for each connection. Application callbacks must cooperate with cancellation. Use finite operations in foreign code. This local server speaks cleartext HTTP/1.1. It offers no TLS, keep-alive, protocol upgrade or pipelining. See [Weather relay](../web-forms.md#watch-a-recording-arrive) for a page and a resumable event feed.

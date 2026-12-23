@@ -76,6 +76,8 @@ pub mod matrix;
 pub mod fat;
 #[path = "../stdlib/modules/transformer.rs"]
 pub mod transformer;
+#[path = "../stdlib/modules/http_stream.rs"]
+pub mod http_stream;
 #[path = "../stdlib/modules/tokenizer.rs"]
 pub mod tokenizer;
 #[path = "../stdlib/modules/packed.rs"]

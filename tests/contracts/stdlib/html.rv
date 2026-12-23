@@ -231,3 +231,25 @@ fn test_html_upload_and_chart_caps() -> result<unit> {
         is_ok(h.sparkline("readings", samples, 16384, 12)) { return err("sparkline sample count"); }
     ok(())
 }
+
+fn test_html_streaming_and_gauges() -> result<unit> {
+    let (prefix,suffix) = h.page_parts("en","Five & six",some("/app.css?a=1&b=2"))?;
+    let p = h.progress("Load & run",some(2),5)?;
+    let m = h.meter("Room \"A\"",12.5f64,-10f64,18f64)?;
+    let all = h.page("en","Five & six",[p,m],some("/app.css?a=1&b=2"))?;
+    if prefix+h.render(p)+h.render(m)+suffix != h.render(all) ||
+        h.render(p) != "<progress aria-label=\"Load &amp; run\" max=\"5\" value=\"2\">2 / 5</progress>" ||
+        !text_contains(h.render(m),"Room &quot;A&quot;") || !text_contains(h.render(m),"value=\"12.5\"") ||
+        text_contains(h.render(h.progress("Loading",none(),6)?),"value=") {
+        return err("page fragments or measurement labels");
+    }
+    if is_ok(h.progress("x",some(9),8)) || is_ok(h.progress("",some(0),1)) ||
+        is_ok(h.progress("x",none(),0)) || is_ok(h.progress("x",none(),9007199254740992)) ||
+        is_ok(h.meter(" ",1f64,0f64,1f64)) || is_ok(h.meter("Too cold",0f64,1f64,2f64)) ||
+        is_ok(h.meter("Flat",0f64,1f64,1f64)) ||
+        is_ok(h.meter("Invalid",math.from_bits64(0x7ff8000000000000),0f64,1f64)) ||
+        is_ok(h.page_parts("en","Hi",some("//remote"))) {
+        return err("invalid page parts or reading");
+    }
+    ok(())
+}

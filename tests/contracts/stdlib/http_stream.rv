@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std http_stream as wire;
+use std bytes as buf;
+use std encoding;
+use std webapp;
+
+fn wire_parts(wire.Decoder state, bytes data) -> result<wire.Decoder> {
+    match wire.feed(state,data) {
+        ok(continued) { ok(continued) }
+        err(code) { err(f"unexpected HTTP {code}") }
+    }
+}
+
+fn wire_boundaries(bytes data, bytes body) -> result<wire.Request> {
+    let n = buf.len(data);
+    let reader = wire.decoder(buf.len(body))?;
+    let reference = wire.parse(data,buf.len(body))?;
+    if reference.body != body { return err("body mismatch"); }
+    for i in 0..n+1 {
+        let start = wire_parts(reader,data[..i])?;
+        if i < n && is_some(wire.request(start)) { return err(f"early completion at {i}"); }
+        if wire.request(wire_parts(start,data[i..])?) != some(reference) {
+            return err(f"split at {i}");
+        }
+    }
+    let mut state = reader;
+    for i in 0..n {
+        state = wire_parts(state,data[i..i+1])?;
+        state = wire_parts(state,b"")?;
+    }
+    if wire.request(state) != some(reference) { return err("one byte reads"); }
+    if wire.feed(state,b"G") != err(400) { return err("accepted another request"); }
+    ok(reference)
+}
+
+fn test_http_stream_request() -> result<unit> {
+    let data = b"PATCH /a/%C3%A9?q=%26&x=? HTTP/1.1\r\nHost: [2001:db8::7]:8000\r\nX-Note: a:b \t\r\nx-note:\tb\r\nContent-Length: 007\r\n\r\n";
+    let body = hex"000d0a0d0aff01";
+    let input = wire_boundaries(buf.concat(data,body),body)?;
+    if input.method != "PATCH" || input.path != "/a/%C3%A9" || input.query != "q=%26&x=?" ||
+        wire.header(input,"X-NOTE") != some("a:b") || wire.headers(input,"x-note") != ["a:b","b"] ||
+        wire.header(input,"missing") != none() || list_len(wire.trailers(input)) != 0 ||
+        webapp.segments(input.path)? != ["a","é"] { return err("request fields"); }
+    let empty = wire_boundaries(b"OPTIONS * HTTP/1.1\r\nHost: dev.example.\r\n\r\n",b"")?;
+    if empty.method != "OPTIONS" || empty.path != "*" { return err("server options"); }
+    let _ = wire_boundaries(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:0\r\n\r\n",b"")?;
+    if is_ok(wire.parse(data,7)) || is_ok(wire.decoder(16777217)) { return err("truncated or large"); }
+    ok(())
+}
+
+fn test_http_stream_chunks() -> result<unit> {
+    let first = b"POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: ChUnKeD\r\nTrailer: X-Note\r\n\r\n";
+    let body = b"0003;foo=\"a;b\";flag\r\n123\r\na ;bar = x\r\nABCDEFGHIJ\r\n0;done\r\nX-Note: enough\r\n\r\n";
+    let request = wire_boundaries(buf.concat(first,body),b"123ABCDEFGHIJ")?;
+    if wire.header(request,"X-Note") != none() || wire.trailers(request) != [("x-note","enough")] {
+        return err("trailer became an initial header");
+    }
+    let reader = wire_parts(wire.decoder(13)?,first)?;
+    for broken in [b"\r\n",b"+1\r\n",b"0x2\r\n",b"3;f=\r\n",b"2;bad name\r\n",
+        b"2;f=\"incomplete\r\n",b"1\r\nZ!\r\n",b"0\r\nHost: bad\r\n\r\n",
+        b"0\r\nContent-Length: 2\r\n\r\n",b"0\r\n\r\n!"] {
+        if wire.feed(reader,broken) != err(400) { return err("bad chunk framing"); }
+    }
+    if wire.feed(reader,b"1\r\nA\r\nd\r\n") != err(413) ||
+        wire.feed(reader,b"10000000000000000\r\n") != err(413) { return err("chunk limit"); }
+    for partial in [b"1",b"1\r",b"1\r\n",b"1\r\n!\r",b"0\r\n",b"0\r\n\r"] {
+        if is_ok(wire.parse(buf.concat(first,partial),13)) { return err("truncated chunk"); }
+    }
+    ok(())
+}
+
+fn test_http_stream_errors() -> result<unit> {
+    let state = wire.decoder(10)?;
+    for input in [b"GET / HTTP/1.1\r\n\r\n",b"GET / HTTP/1.1\nHost: a\n\n",
+        b"GET / HTTP/1.1\rHost: a\r\n\r\n",b"GET  / HTTP/1.1\r\n",b"GET /%A HTTP/1.1\r\n",
+        b"GET /%23# HTTP/1.1\r\n",b"GET * HTTP/1.1\r\n",b"GET http://a/ HTTP/1.1\r\n",
+        b"GET / HTTP/1.1\r\nHost : a\r\n",b"GET / HTTP/1.1\r\n host: a\r\n"] {
+        if wire.feed(state,input) != err(400) { return err("bad request syntax"); }
+    }
+    let first = wire_parts(state,b"GET / HTTP/1.1\r\n")?;
+    for host in ["","-name",".example","m..org","@a","example:","[::1","[::1]:65536",
+        "[::1]tail","[127.0.0.1]","a:1:2","a:-1","a/a","a b","a,b","x\r\nHost: y"] {
+        if wire.feed(first,encoding.bytes("Host: "+host+"\r\n\r\n")) != err(400) {
+            return err(f"invalid host {host}");
+        }
+    }
+    let good = wire_parts(first,b"Host: a\r\n")?;
+    for fields in ["Content-Length: +1","Content-Length:","Content-Length: 2, 2","X: a\0b",
+        "Content-Length: 2\r\nContent-Length: 2","Transfer-Encoding: chunked\r\nContent-Length: 0",
+        "Content-Length: 0\r\nTransfer-Encoding: chunked","Trailer: X-Note"] {
+        if wire.feed(good,encoding.bytes(fields+"\r\n\r\n")) != err(400) { return err("bad fields"); }
+    }
+    if wire.feed(state,b"GET / HTTP/1.0\r\n") != err(505) ||
+        wire.feed(state,b"CONNECT a:80 HTTP/1.1\r\n") != err(501) ||
+        wire.feed(good,b"Upgrade: other\r\n\r\n") != err(501) ||
+        wire.feed(good,b"Transfer-Encoding: gzip\r\n\r\n") != err(501) ||
+        wire.feed(good,b"Expect: 100-continue\r\n\r\n") != err(417) ||
+        wire.feed(good,b"Content-Length: 18446744073709551615\r\n\r\n") != err(413) {
+        return err("wrong rejection status");
+    }
+    ok(())
+}
+
+fn test_http_stream_bounds() -> result<unit> {
+    let state = wire.decoder(8)?;
+    let prefix = wire_parts(state,b"GET / HTTP/1.1\r\nHost: a\r\n")?;
+    let long = buf.join([for _ in 0..8192 { b"x" }],b"");
+    if wire.feed(wire_parts(state,b"GET /")?,long) != err(414) ||
+        wire.feed(wire_parts(prefix,b"X:")?,long) != err(431) { return err("line limits"); }
+    let mut count = prefix;
+    for _ in 0..99 { count = wire_parts(count,b"x: 9\r\n")?; }
+    if wire.feed(count,b"y: more\r\n") != err(431) ||
+        is_none(wire.request(wire_parts(count,b"\r\n")?)) { return err("field count"); }
+    let big = buf.join([b"x:",long[..8189],b"\r\n"],b"");
+    if wire.feed(prefix,buf.join([big,big,big,big],b"")) != err(431) {
+        return err("aggregate header bytes");
+    }
+    let mut chunked = wire_parts(prefix,b"Transfer-Encoding: chunked\r\n\r\n")?;
+    chunked = wire_parts(chunked,b"1;tag=")?;
+    if wire.feed(chunked,long) != err(400) { return err("chunk line limit"); }
+    ok(())
+}
+
+fn test_http_stream_responses() -> result<unit> {
+    let response = wire.with_header(wire.reply(200,"text/plain",b"data")?,"X-Type","sample")?;
+    let fields = b"HTTP/1.1 200 OK\r\nDate: Thu, 01 Jan 1970 00:00:00 GMT\r\nConnection: close\r\nContent-Type: text/plain\r\nX-Type: sample\r\nContent-Length: 4\r\n\r\n";
+    if wire.streaming(response) || wire.start(response,true,0)? != fields ||
+        wire.start(response,false,0)? != buf.concat(fields,b"data") { return err("fixed response"); }
+    let events = wire.events()?;
+    let opened = wire.start(events,false,784111777)?;
+    if !wire.streaming(events) || opened != wire.start(events,true,784111777)? ||
+        !buf.starts_with(opened,b"HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n") ||
+        !buf.ends_with(opened,b"Cache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n\r\n") ||
+        is_ok(wire.start(events,false,MAX_INT)) { return err("stream headers or date"); }
+    for code in [204,205,304] {
+        if is_ok(wire.stream(code,"text/plain")) || is_ok(wire.reply(code,"text/plain",b"x")) {
+            return err("unexpected content");
+        }
+        let head = wire.start(wire.reply(code,"text/plain",b"")?,false,253402300799)?;
+        if is_some(buf.find(head,b"Content-Length:")) != (code == 205) ||
+            is_none(buf.find(head,b"Fri, 31 Dec 9999 23:59:59 GMT")) { return err("empty reply"); }
+    }
+    for name in ["Date","Content-Type","transfer-Encoding","Trailer","TE","CONNECTION",
+        "content-length","Upgrade","keep-alive","a b","a:bad",""] {
+        if is_ok(wire.with_header(response,name,"test")) { return err(f"accepted {name}"); }
+    }
+    if is_ok(wire.with_header(response,"a","b\r\nBad: yes")) ||
+        is_ok(wire.reply(100,"text/plain",b"")) || is_ok(wire.stream(600,"text/plain")) ||
+        is_ok(wire.stream(200,"text/plain\r\n")) || wire.finish() != b"0\r\n\r\n" ||
+        is_ok(wire.chunk(b"")) || wire.chunk(b"0123456789")? != b"a\r\n0123456789\r\n" {
+        return err("reply framing");
+    }
+    let block = buf.join([for _ in 0..1024 { b"z" }],b"");
+    let largest = buf.join([for _ in 0..1024 { block }],b"");
+    if !buf.starts_with(wire.chunk(largest)?,b"100000\r\n") ||
+        is_ok(wire.chunk(buf.concat(largest,b"!"))) { return err("chunk limit"); }
+    ok(())
+}
+
+fn test_http_stream_fixed_fragments() -> result<unit> {
+    trials(|n| {
+        let count = n%777;
+        let body = sample_bytes(n,count);
+        let head = encoding.bytes(f"PUT /edit?item={n} HTTP/1.1\r\nHost: editor\r\nContent-Length: {count}\r\n\r\n");
+        let data = buf.concat(head,body);
+        let mut state = wire.decoder(count)?;
+        let mut at = 0;
+        while at < buf.len(data) {
+            let end = at+1+draw(n,at)%37;
+            let stop = if end > buf.len(data) { buf.len(data) } else { end };
+            state = wire_parts(state,data[at..stop])?;
+            at = stop;
+        }
+        let req = option_ok_or(wire.request(state),"incomplete fixed body")?;
+        if req.body != body || req.query != f"item={n}" { return err("fragment mismatch"); }
+        if count != 0 && wire.feed(wire.decoder(count-1)?,data) != err(413) {
+            return err("request length ignored");
+        }
+        ok(())
+    })
+}
+
+fn test_http_stream_chunk_fragments() -> result<unit> {
+    trials(|n| {
+        let mut parts = list<bytes>();
+        let mut stream = [b"POST /log HTTP/1.1\r\nHost: meter\r\nTransfer-Encoding: chunked\r\n\r\n"];
+        for i in 0..n%17 {
+            let size = 1+draw(n,i)%47;
+            let data = sample_bytes(draw(n,50+i),size);
+            push(parts,data);
+            push(stream,wire.chunk(data)?);
+        }
+        push(stream,wire.finish());
+        let data = buf.join(stream,b"");
+        let ref_body = buf.join(parts,b"");
+        let mut state = wire.decoder(buf.len(ref_body))?;
+        for part in buf.chunks(data,1+draw(n,101)%31) { state = wire_parts(state,part)?; }
+        let req = option_ok_or(wire.request(state),"expected decoded chunks")?;
+        if req.body != ref_body || is_ok(wire.parse(data[..buf.len(data)-1],4096)) {
+            return err("decoded payload mismatch or early completion");
+        }
+        ok(())
+    })
+}
+
+fn test_http_stream_arbitrary_bytes() -> result<unit> {
+    trials(|n| {
+        let bad = sample_bytes(n,n%99);
+        let prefix = b"POST / HTTP/1.1\r\nHost: meter\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for data in [bad,buf.concat(prefix,bad),buf.concat(b"GET /",bad)] {
+            let full = wire.feed(wire.decoder(128)?,data);
+            let mut split = ok::<wire.Decoder,int>(wire.decoder(128)?);
+            for one in buf.chunks(data,1) {
+                if let ok(reader) = split { split = wire.feed(reader,one); }
+                else { break; }
+            }
+            if let ok(one) = full {
+                let ok(two) = split else { return err("rejected partial input"); };
+                if wire.request(one) != wire.request(two) { return err("inconsistent partial request"); }
+            } else if full != split { return err("inconsistent rejection status"); }
+        }
+        ok(())
+    })
+}

@@ -464,6 +464,8 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "autodiff": [(ROOT / "core/autodiff.rv").read_text(), (ROOT / "core/autodiff_ops.rv").read_text()],
                  "safetensors": [(ROOT / "core/safetensors.rv").read_text()],
                  "sensors": [(ROOT / "core/sensors.rv").read_text()],
+                 "http_stream": [(ROOT / ("core/" + part + ".rv")).read_text()
+                                 for part in ("http_stream", "calendar", "utc")],
                  "multipart": [(ROOT / "core/multipart.rv").read_text()],
                  "sse": [(ROOT / "core/sse.rv").read_text()],
                  "neural": [(ROOT / "core/neural.rv").read_text()],

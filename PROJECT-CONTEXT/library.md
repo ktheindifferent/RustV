@@ -975,10 +975,23 @@ reads. An empty final piece can close a file. Finish with `eof=true` before
 using the result. `core/sse.rv` commits IDs on blank lines. Restart drops
 unfinished messages and preserves retry delays. These modules and the
 HTML file controls and SVG plots use all five targets. Only the full HTTP
-module connects them to a transport. Keep server replies finite and read
-event streams with the existing response deadline. Run
+module connects them to a transport. `http.event_reply` sends a finite
+batch. One client deadline covers the entire event stream. Run
 `build/rustv1 run examples/web/fieldbook.rv` and follow the
 [upload and reconnect checks](../docs/web-forms.md).
+
+`core/http_stream.rv` implements single-request HTTP/1.1 framing on
+all five targets. Keep `core/calendar.rv` and `core/utc.rv` in the same
+module for Date formatting. The decoder buffers bounded bodies. Trailers
+stay separate. `core/http.rv` runs `serve_streams` over `std net` on the
+full SDK. The server writes a chunk before requesting another and ends
+a failed response without the final marker so readers see the failure.
+The caller owns the listener. Run
+`build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{http_stream,http}.rv`.
+The loopback checks include one-byte reads, peer disconnects, a stalled
+reader, deadlines, cancellation and a producer gated by the client's
+first read. Try [Weather relay](../docs/web-forms.md#watch-a-recording-arrive)
+to exercise the same recording as HTML, CSV and events.
 
 `emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/bridge.rs` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/synchronous_ip.py` and compare `tests/url_segments.rv` with `python3 tests/language_programs.py --playground`.
 

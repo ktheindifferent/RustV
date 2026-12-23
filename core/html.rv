@@ -139,7 +139,7 @@ fn image(text address, text alternative, int width, int height) -> result<Markup
         _attr("width", int_text(width)) + _attr("height", int_text(height)) + ">"))
 }
 
-fn page(text language, text title, list<Markup> content, option<text> stylesheet) -> result<Markup> {
+fn page_parts(text language, text title, option<text> stylesheet) -> result<(text,text)> {
     if !_name(language) {
         return err("invalid language code");
     }
@@ -150,11 +150,39 @@ fn page(text language, text title, list<Markup> content, option<text> stylesheet
         text_append(out, "<link rel=\"stylesheet\" href=\"" + _local(href)? + "\">");
     }
     text_append(out, "</head><body>");
-    for item in content {
-        text_append(out, item.source);
-    }
-    text_append(out, "</body></html>");
+    ok((out,"</body></html>"))
+}
+
+fn page(text language, text title, list<Markup> content, option<text> stylesheet) -> result<Markup> {
+    let (start,end) = page_parts(language,title,stylesheet)?;
+    let mut out = start;
+    for item in content { text_append(out,item.source); }
+    text_append(out,end);
     ok(Markup(out))
+}
+
+fn progress(text label, option<int> value, int maximum) -> result<Markup> {
+    if text.trim(label) == "" || maximum == 0 || maximum > 9007199254740991 {
+        return err("expected a progress label and positive exact maximum");
+    }
+    let mut start = "<progress"+_attr("aria-label",label)+_attr("max",int_text(maximum));
+    let mut body = escape(label);
+    if let some(done) = value {
+        if done > maximum { return err("progress exceeds maximum"); }
+        text_append(start,_attr("value",int_text(done)));
+        body = f"{done} / {maximum}";
+    }
+    ok(Markup(start+">"+body+"</progress>"))
+}
+
+fn meter(text label, f64 value, f64 low, f64 high) -> result<Markup> {
+    if text.trim(label) == "" || !math.finite64(value) || !math.finite64(low) ||
+        !math.finite64(high) || low >= high || value < low || value > high {
+        return err("expected a meter label and a reading within a finite range");
+    }
+    let start = "<meter"+_attr("aria-label",label)+_attr("min",f"{low}")+
+        _attr("max",f"{high}")+_attr("value",f"{value}");
+    ok(Markup(start+">"+f"{value}"+"</meter>"))
 }
 
 fn _select(forms.Field f, text value, text attrs) -> text {

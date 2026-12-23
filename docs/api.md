@@ -175,6 +175,8 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 
 - [`git` · Inspect and synchronize Git repositories](api/git.md)
 - [`http` · HTTP clients and local servers](api/http.md)
+
+- [`http_stream` · Frame HTTP requests and streamed replies](api/http_stream.md)
 - [`lfs` · Update a Git LFS checkout](api/lfs.md)
 - [`local_http` · Serve a page on loopback](api/local_http.md)
 - [`mqtt` · Exchange sensor messages with MQTT](api/mqtt.md)

@@ -394,6 +394,30 @@ A [panel snapshot](api/ui.md) holds the form, controls, interaction state and on
 
 The visible `text value` begins at `int start` in the original value. Selection extends from `int left` to `int right`, exclusive. The optional `option<int> caret` is relative to the visible text. Positions count Unicode scalars.
 
+### `http_stream.Decoder`
+
+Opaque state for one [HTTP request](api/http_stream.md#read-a-request). After a successful feed, keep the returned decoder.
+
+### `http_stream.Request`
+
+A decoded `text method`, `text path`, `text query` and `bytes body`. Read fields through `http_stream.header`, `http_stream.headers` and `http_stream.trailers`.
+
+### `http_stream.Reply`
+
+A checked [fixed or streaming response](api/http_stream.md#write-replies). Add custom fields with `http_stream.with_header`.
+
+### `http_stream.Service`
+
+Two callbacks serve each request. Use `fn(http_stream.Request) -> result<http_stream.Reply> respond` to choose the response and `fn(http_stream.Request, int) -> result<option<bytes>> produce` to supply successive chunks.
+
+### `http_stream.Limits`
+
+Set `int workers` and `int max_body` to bound concurrent exchanges and request content. The three deadlines in milliseconds are `int read_ms` per request, `int write_ms` per write and `int total_ms` per exchange.
+
+### `http_stream.Summary`
+
+The [streaming server](api/http.md#stream-a-response) returns `int accepted` and outcome counts `int completed`, `int rejected`, `int failed` and `int cancelled`.
+
 ### `multipart.Part`
 
 One [form entry](api/multipart.md) has `text name`, `option<text> filename`, `text content_type` and `bytes data`. A present filename distinguishes a file from a text field.

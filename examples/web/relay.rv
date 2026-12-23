@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Serve a temperature recording on loopback. The browser renders incoming
+// HTML without a script, and other programs can resume the same data as SSE.
+use std csv;
+use std encoding;
+use std fs;
+use std html as h;
+use std http;
+use std http_stream as wire;
+use std io;
+use std json;
+use std math;
+use std net;
+use std sse;
+use std stats;
+use std task;
+use std text;
+use std time;
+
+csv struct Reading(text label, f64 value);
+json struct Observation(text label, f64 celsius);
+struct Session(text source, list<Reading> rows);
+const TITLE = "Weather relay";
+const END = "/events";
+
+fn recording(text source) -> result<Session> {
+    let rows = csv.decode::<Reading>(source)?;
+    if list_len(rows) == 0 || list_len(rows) > 64 { return err("expected 1 to 64 readings"); }
+    for row in rows {
+        if text.trim(row.label) == "" || text.byte_len(row.label) > 80 {
+            return err("use short, nonempty labels");
+        }
+        if !math.finite64(row.value) || row.value < -50f64 || row.value > 150f64 {
+            return err("expected temperatures from -50 to 150 degrees Celsius");
+        }
+    }
+    ok(Session("CSV recording",rows))
+}
+
+fn demo() -> Session {
+    let values = [14.1f64,14.7f64,14.5f64,15.9f64,16.3f64,17.8f64,
+        17.4f64,18.9f64,19.7f64,19.1f64,20.5f64,21.2f64];
+    let mut rows = list<Reading>();
+    for i, value in values { push(rows,Reading(f"{i+6:02}:00",value)); }
+    Session("Sample recording",rows)
+}
+
+fn page_bounds() -> result<(text,text)> { h.page_parts("en",TITLE,some("/relay.css")) }
+
+fn introduction(Session session, bool fast) -> result<text> {
+    let (prefix,_) = page_bounds()?;
+    let other = if fast { "/" } else { "/?fast" };
+    let speed = if fast { "Normal speed" } else { "Play faster" };
+    let brand = h.element("div",[("class","brand")],[h.block("h1",TITLE)?,h.block("small",session.source)?])?;
+    let links = h.element("nav",[("aria-label","Recording")],[
+        h.link("/","Replay")?,h.link(other,speed)?,h.link("/readings.csv","Get CSV")?])?;
+    let header = h.element("header",list<(text,text)>(),[brand,links])?;
+    let label = h.element("section",[("class","section")],[
+        h.block("h2","Observation log")?,h.block("small","Air temperature   /   °C")?])?;
+    ok(prefix+h.render(header)+h.render(label))
+}
+
+fn measure(text label, text value) -> result<h.Markup> {
+    h.element("div",[("class","measure")],[h.block("small",label)?,h.block("span",value)?])
+}
+
+fn report(Session session, int i) -> result<h.Markup> {
+    let row = session.rows[i];
+    let total = list_len(session.rows);
+    let mut values = [for item in session.rows[..i+1] { item.value }];
+    let mean = stats.mean(values)?;
+    let mut low = row.value;
+    let mut high = row.value;
+    for x in values { low = math.min64(low,x); high = math.max64(high,x); }
+    if i == 0 { push(values,row.value); }
+    let title = if i+1 == total { "Final reading" } else { "Latest reading" };
+    let readout = h.element("div",[("class","reading")],[
+        h.block("small",title)?,h.block("strong",f"{row.value:.1}°")?,
+        h.block("p",row.label)?,h.meter("Temperature in Celsius",row.value,-50f64,150f64)?])?;
+    let chart = h.element("div",[("class","trend")],[
+        h.sparkline("Temperature history in degrees Celsius",values,480,108)?,
+        h.element("div",[("class","measures")],[
+            measure("Low",f"{low:.1}°")?,measure("Mean",f"{mean:.1}°")?,measure("High",f"{high:.1}°")?])?])?;
+    let status = if i+1 == total { "Replay complete" } else { "Streaming" };
+    let line = h.element("div",[("class","line")],[
+        h.block("span",status)?,h.progress("Readings delivered",some(i+1),total)?,
+        h.block("small",f"{i+1:02} / {total:02}")?])?;
+    let panel = h.element("aside",[("aria-label","Recording summary")],[readout,chart,line])?;
+    let mut change = "Start";
+    if i > 0 {
+        let delta = row.value - session.rows[i-1].value;
+        let sign = if delta > 0f64 { "+" } else { "" };
+        change = f"{sign}{delta:.1}°";
+    }
+    let item = h.element("article",[("data-sequence",int_text(i+1))],[
+        h.block("small",f"{i+1:02}")?,h.block("span",row.label)?,
+        h.block("strong",f"{row.value:.1}°")?,h.block("em",change)?])?;
+    ok(h.join([panel,item]))
+}
+
+fn position(wire.Request req, int size) -> result<int> {
+    if list_len(wire.headers(req,"last-event-id")) > 1 { return err("duplicate cursor"); }
+    let raw = option_unwrap_or(wire.header(req,"Last-Event-ID"),"0");
+    let cursor = parse_int(raw)?;
+    if cursor > size || raw != int_text(cursor) { return err("invalid cursor"); }
+    ok(cursor)
+}
+
+fn respond(Session session, wire.Request req) -> result<wire.Reply> {
+    if req.method != "GET" && req.method != "HEAD" {
+        return wire.with_header(wire.reply(405,"text/plain",b"Use GET or HEAD")?,"Allow","GET, HEAD");
+    }
+    if req.path == "/favicon.ico" { return wire.reply(204,"text/plain",b""); }
+    if req.path == "/relay.css" { return wire.reply(200,"text/css",css()); }
+    if req.path == "/readings.csv" {
+        let body = encoding.bytes(csv.encode(session.rows)?);
+        return wire.with_header(wire.reply(200,"text/csv; charset=utf-8",body)?,
+            "Content-Disposition","attachment; filename=readings.csv");
+    }
+    if req.path == END {
+        let n = list_len(session.rows);
+        let ok(first) = position(req,n) else { return wire.reply(400,"text/plain",b"Invalid event ID"); };
+        if first == n { return wire.reply(204,"text/plain",b""); }
+        return wire.events();
+    }
+    if req.path != "/" { return wire.reply(404,"text/plain",b"Unknown page"); }
+    let stream = wire.stream(200,"text/html; charset=utf-8")?;
+    let page = wire.with_header(stream,"Cache-Control","no-store")?;
+    wire.with_header(page,"Content-Security-Policy","default-src 'none'; style-src 'self'; base-uri 'none'")
+}
+
+fn deliver(Session session, wire.Request req, int index) -> result<option<bytes>> {
+    let n = list_len(session.rows);
+    let fast = req.query == "fast";
+    let delay = if fast { 50 } else { 380 };
+    if req.path == END {
+        let pos = position(req,n)?+index;
+        if pos >= n { return ok(none()); }
+        if index > 0 { time.sleep(delay); }
+        let row = session.rows[pos];
+        let data = json.encode_record(Observation(row.label,row.value))?;
+        return ok(some(sse.block("reading",data,some(int_text(pos+1)))?));
+    }
+    if index == 0 { return ok(some(encoding.bytes(introduction(session,fast)?))); }
+    if index <= n {
+        if index > 1 { time.sleep(delay); }
+        return ok(some(encoding.bytes(h.render(report(session,index-1)?))));
+    }
+    if index == n+1 {
+        let (_,suffix) = page_bounds()?;
+        let footer = h.block("footer","Weather relay   /   RustV   /   Local playback")?;
+        return ok(some(encoding.bytes(h.render(footer)+suffix)));
+    }
+    ok(none())
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) > 1 { return err("relay [temperature.csv]"); }
+    let session = if let some(file) = list_first(files) {
+        recording(encoding.text(fs.read_bounded(file,65536)?)?)?
+    } else { demo() };
+    let service = wire.Service(|req| respond(session,req),|req,i| deliver(session,req,i));
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    io.write_line("http://"+room.address+"/")?;
+    let limits = wire.Limits(8,0,5000,5000,60000);
+    let _ = http.serve_streams(room,0,limits,task.cancellation(),service)?;
+    ok(())
+}
+
+fn css() -> bytes {
+    encoding.bytes(text_join([
+        "*{box-sizing:border-box}html{background:#f6f4ee;color:#1d2642;font:16px/1.42 system-ui,sans-serif}",
+        "body{max-width:1090px;margin:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px;padding:0 clamp(16px,4vw,40px) 30px}",
+        "header,aside,section,footer{grid-column:1/-1}header,.brand,nav,.section,.line,.measures{display:flex;align-items:center}",
+        "header,.section,.measures{justify-content:space-between}header{order:-3;flex-wrap:wrap;gap:18px;padding:26px 0 14px}",
+        ".brand{gap:15px;flex-wrap:wrap}.brand:before{content:'';width:33px;height:33px;border-radius:50%;background:repeating-linear-gradient(-48deg,#f25428 0 5px,transparent 5px 8px)}",
+        "h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:-1px}h2{font-size:20px;letter-spacing:-.7px}small{font-weight:590;font-size:13px}",
+        ".brand small,.section small{color:#606478}.brand small{border-left:1px solid #cac9c8;padding:3px 0 3px 15px}",
+        "a{padding:9px 14px;color:inherit;text-decoration:none;font-size:14px;font-weight:640;border-radius:9px}",
+        "a:last-child{margin-left:8px;border:1px solid #babdc5}a:hover,a:focus-visible{background:#fff;outline:2px solid #ec562e}",
+        "aside{order:-2;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:24px 45px;padding:clamp(20px,4vw,42px);background:#19233e;color:#fffcf4;border-radius:24px}",
+        "aside:has(~aside){display:none}.reading{min-width:0}.reading small,.measure small{text-transform:uppercase;letter-spacing:1.65px;color:#c4ccdf;font-size:12px}",
+        ".reading strong{display:block;font-size:clamp(64px,7vw,94px);letter-spacing:-.07em;line-height:1.17;font-weight:570}",
+        ".reading p{overflow-wrap:anywhere;font-size:19px;color:#c4ccdf}meter{margin-top:18px;width:100%;height:10px;accent-color:#ffba71}",
+        "meter::-webkit-meter-bar{background:#414d64;border:none}meter::-webkit-meter-optimum-value{background:#ffba71}meter::-moz-meter-bar{background:#ffba71}",
+        ".trend{min-width:0;align-self:center}.trend svg{width:100%;height:auto;display:block;color:#ff9662;background:repeating-linear-gradient(0deg,#36415c 0 1px,transparent 1px 25%)}",
+        ".measures{margin-top:20px}.measure{display:grid;gap:3px}.measure span{font-size:clamp(18px,2.5vw,26px);font-weight:540;letter-spacing:-.7px}",
+        ".line{grid-column:1/-1;gap:20px;border-top:1px solid #414d64;padding-top:23px;color:#b3f1e2;font-size:14px;font-weight:620}",
+        ".line span:before{content:'';display:inline-block;border-radius:50%;background:currentColor;width:8px;height:8px;margin-right:8px}",
+        "progress{flex:1;min-width:14px;height:6px;accent-color:#83dacb;border:0;border-radius:4px;overflow:hidden;background:#414d64}",
+        "progress::-webkit-progress-bar{background:#414d64}progress::-webkit-progress-value{background:#83dacb}progress::-moz-progress-bar{background:#83dacb}",
+        ".section{order:-1;padding:17px 0 5px;gap:8px;flex-wrap:wrap}.line small,article{font-variant-numeric:tabular-nums}",
+        "article{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:18px;border-radius:13px;background:white;border:1px solid #e7e5df}",
+        "article:last-of-type{border-color:#d8542a;background:#fff3e7}article span{font-size:14px;overflow-wrap:anywhere}article small{color:#687086}",
+        "article strong{font-size:18px;letter-spacing:-.6px;font-weight:650}article em{font:600 13px system-ui;color:#40635d;min-width:48px;text-align:right}",
+        "footer{font-size:13px;color:#696f7d;padding:13px 0}a,small,.line span{white-space:nowrap}",
+        "@media(max-width:950px){body{grid-template-columns:repeat(2,minmax(0,1fr))}aside{gap:28px}.brand{gap:10px}}",
+        "@media(max-width:680px){body{grid-template-columns:minmax(0,1fr);gap:8px}header{padding:21px 0 10px;gap:12px}",
+        "h1{font-size:21px}.brand{gap:8px}.brand small{font-size:11px;padding-left:8px}.brand:before{width:24px;height:24px}",
+        "aside{grid-template-columns:minmax(0,1fr);gap:18px;border-radius:17px}.reading strong{font-size:56px}.reading p{font-size:16px}meter{display:none}",
+        "nav{justify-content:space-between;width:100%}a{padding:8px;font-size:13px}a:last-child{margin-left:0}",
+        ".line{gap:10px;padding-top:16px;font-size:13px}.line small{font-size:12px}.measures{margin-top:12px}",
+        ".section small{font-size:11px}.section h2{font-size:18px}article{gap:9px;padding:13px}}"
+    ],"\n"))
+}

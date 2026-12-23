@@ -145,6 +145,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("history", StandardLibrary::Modules),
     ("html", StandardLibrary::Modules),
     ("http", StandardLibrary::Modules),
+    ("http_stream", StandardLibrary::Modules),
     ("ids", StandardLibrary::Modules),
     ("initrd", StandardLibrary::Modules),
     ("io", StandardLibrary::Modules),

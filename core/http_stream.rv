@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One HTTP/1.1 request per connection. Hold the decoded request until the
+// framing is complete. A caller that sees an error must close the connection.
+use std bytes as buf;
+use std encoding;
+use std text;
+use std url;
+use std webapp;
+
+const _HEAD = 32768;
+const _LINE = 8192;
+const _BODY = 16777216;
+const _FRAME = 1048576;
+
+eq struct Request(text method, text path, text query, bytes body,
+    private list<(text,text)> fields, private list<(text,text)> tail);
+eq struct Reply(private int status, private text media, private bytes data,
+    private bool streamed, private list<(text,text)> fields, private int used);
+struct Service(fn(Request) -> result<Reply> respond,
+    fn(Request,int) -> result<option<bytes>> produce);
+eq struct Limits(int workers, int max_body, int read_ms, int write_ms, int total_ms);
+eq struct Summary(int accepted, int completed, int rejected, int failed, int cancelled);
+
+copy enum _Phase { Start, Headers, Fixed, Size, Data, Break, Trailers, Done }
+eq struct _Store(int size, list<bytes> blocks);
+eq struct Decoder(private int limit, private _Phase phase, private Request request,
+    private _Store line, private bool cr, private int overhead, private _Store body,
+    private int pending, private int chunks);
+
+// Coalesce adjacent fragments geometrically. In particular, a one-byte
+// feed never requires copying the entire accumulated body at every step.
+fn _empty() -> _Store { _Store(0,list<bytes>()) }
+
+fn _append(mut _Store store, mut bytes part) -> _Store {
+    if buf.len(part) == 0 { return store; }
+    store.size += buf.len(part);
+    while let some(prev) = list_last(store.blocks) {
+        if buf.len(prev) > 2 * buf.len(part) { break; }
+        list_pop(store.blocks);
+        part = buf.concat(prev,part);
+    }
+    push(store.blocks,part);
+    store
+}
+
+fn _collect(_Store store) -> bytes {
+    if list_len(store.blocks) == 1 { return store.blocks[0]; }
+    buf.join(store.blocks,b"")
+}
+
+fn _alnum(int c) -> bool {
+    c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122
+}
+
+fn _token(int c) -> bool {
+    _alnum(c) || c == 33 || c >= 35 && c <= 39 || c == 42 || c == 43 ||
+        c == 45 || c == 46 || c >= 94 && c <= 96 || c == 124 || c == 126
+}
+
+fn _name(text name) -> bool {
+    let data = encoding.bytes(name);
+    let n = buf.len(data);
+    if n == 0 || n > 128 { return false; }
+    for i in 0..n { if !_token(data[i]) { return false; } }
+    true
+}
+
+fn _value(text value) -> bool {
+    let data = encoding.bytes(value);
+    let n = buf.len(data);
+    if n > _LINE { return false; }
+    for i in 0..n {
+        let c = data[i];
+        if c > 126 || c < 32 && c != 9 { return false; }
+    }
+    true
+}
+
+fn _hex(int c) -> int {
+    if c >= 48 && c <= 57 { return c-48; }
+    if c >= 65 && c <= 70 { return c-55; }
+    if c >= 97 && c <= 102 { return c-87; }
+    16
+}
+
+fn _target(text value) -> bool {
+    let data = encoding.bytes(value);
+    let n = buf.len(data);
+    if n == 0 || data[0] != 47 { return false; }
+    let mut i = 0;
+    while i < n {
+        let c = data[i];
+        if c == 37 {
+            if i+2 >= n || _hex(data[i+1]) == 16 ||
+                _hex(data[i+2]) == 16 { return false; }
+            i += 3;
+            continue;
+        }
+        if !_alnum(c) && !buf.contains(b"-._~!$&'()*+,;=:@/?",c) { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Keep the origin form so routing can decode one path component at a time.
+fn _start(text line) -> result<Request,int> {
+    let parts = text_split(line," ");
+    if list_len(parts) != 3 || !_name(parts[0]) { return err(400); }
+    if parts[2] != "HTTP/1.1" { return err(505); }
+    if parts[0] == "CONNECT" { return err(501); }
+    if !_target(parts[1]) && !(parts[0] == "OPTIONS" && parts[1] == "*") {
+        return err(400);
+    }
+    let mut path = parts[1];
+    let mut query = "";
+    if let ok(pair) = text.split_once(path,"?") { path = pair[0]; query = pair[1]; }
+    ok(Request(parts[0],path,query,b"",list<(text,text)>(),list<(text,text)>()))
+}
+
+fn _field(text line) -> result<(text,text),int> {
+    let ok(pair) = text.split_once(line,":") else { return err(400); };
+    if !_name(pair[0]) || !_value(pair[1]) { return err(400); }
+    ok((text.ascii_lower(pair[0]),text.trim(pair[1])))
+}
+
+fn headers(Request request, text name) -> list<text> {
+    let key = text.ascii_lower(name);
+    let mut out = list<text>();
+    for (field,value) in request.fields { if key == field { push(out,value); } }
+    out
+}
+
+fn header(Request request, text name) -> option<text> { list_first(headers(request,name)) }
+
+fn trailers(Request request) -> list<(text,text)> { request.tail }
+
+fn _port(text port) -> bool {
+    let data = encoding.bytes(port);
+    let n = buf.len(data);
+    if n == 0 || n > 5 { return false; }
+    let mut value = 0;
+    for i in 0..n {
+        let c = data[i];
+        if c < 48 || c > 57 { return false; }
+        value = value * 10 + (c-48);
+    }
+    value <= 65535
+}
+
+fn _host(text host) -> bool {
+    let n = text.byte_len(host);
+    if n == 0 || n > 260 { return false; }
+    if text.starts_with(host,"[") {
+        let ok(pair) = text.split_once(host[1..],"]") else { return false; };
+        let some(addr) = url.ip(pair[0]) else { return false; };
+        let suffix = pair[1];
+        return addr.version == 6 && (suffix == "" ||
+            text.starts_with(suffix,":") && _port(suffix[1..]));
+    }
+    let mut domain = host;
+    if let ok(pair) = text.split_once(host,":") {
+        domain = pair[0];
+        if !_port(pair[1]) { return false; }
+    }
+    if text.ends_with(domain,".") { domain = domain[..text.byte_len(domain)-1]; }
+    if domain == "" || text.byte_len(domain) > 253 { return false; }
+    for label in text_split(domain,".") {
+        let data = encoding.bytes(label);
+        let size = buf.len(data);
+        if size == 0 || size > 63 || data[0] == 45 ||
+            data[size-1] == 45 { return false; }
+        for i in 0..size {
+            let c = data[i];
+            if !_alnum(c) && c != 45 { return false; }
+        }
+    }
+    true
+}
+
+fn _complete(mut Decoder state) -> Decoder {
+    state.request.body = _collect(state.body);
+    state.body = _empty();
+    state.phase = _Phase::Done;
+    state
+}
+
+fn _begin(mut Decoder state) -> result<Decoder,int> {
+    let req = state.request;
+    let hosts = headers(req,"host");
+    if list_len(hosts) != 1 || !_host(hosts[0]) { return err(400); }
+    let lengths = headers(req,"content-length");
+    let codings = headers(req,"transfer-encoding");
+    if list_len(lengths) + list_len(codings) > 1 { return err(400); }
+    if is_some(header(req,"expect")) { return err(417); }
+    if is_some(header(req,"upgrade")) { return err(501); }
+    state.overhead = 0;
+    if let some(coding) = list_first(codings) {
+        if text.ascii_lower(coding) != "chunked" { return err(501); }
+        state.phase = _Phase::Size;
+        return ok(state);
+    }
+    if is_some(header(req,"trailer")) { return err(400); }
+    if let some(length) = list_first(lengths) {
+        if length == "" { return err(400); }
+        let digits = encoding.bytes(length);
+        for i in 0..buf.len(digits) {
+            let c = digits[i];
+            if c < 48 || c > 57 { return err(400); }
+            state.pending = state.pending * 10 + (c-48);
+            if state.pending > state.limit { return err(413); }
+        }
+        if state.pending > 0 {
+            state.phase = _Phase::Fixed;
+            return ok(state);
+        }
+    }
+    ok(_complete(state))
+}
+
+fn _peek(bytes line, int at) -> int { option_unwrap_or(buf.get(line,at),256) }
+
+fn _spaces(bytes line, mut int i) -> int {
+    while _peek(line,i) == 32 || _peek(line,i) == 9 { i += 1; }
+    i
+}
+
+fn _word(bytes line, mut int i) -> int {
+    while _token(_peek(line,i)) { i += 1; }
+    i
+}
+
+// Ignore well-formed chunk extensions, including quoted semicolons.
+fn _extensions(bytes line, mut int i) -> bool {
+    let n = buf.len(line);
+    while i < n {
+        i = _spaces(line,i);
+        if _peek(line,i) != 59 { return false; }
+        i = _spaces(line,i+1);
+        let name = _word(line,i);
+        if name == i { return false; }
+        i = name;
+        let equal = _spaces(line,i);
+        if _peek(line,equal) != 61 { continue; }
+        i = _spaces(line,equal+1);
+        if _peek(line,i) != 34 {
+            let end = _word(line,i);
+            if end == i { return false; }
+            i = end;
+            continue;
+        }
+        i += 1;
+        while i < n && _peek(line,i) != 34 {
+            if _peek(line,i) == 92 { i += 1; }
+            i += 1;
+        }
+        if i >= n { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn _chunk_size(text raw, int limit) -> result<int,int> {
+    if !_value(raw) { return err(400); }
+    let line = encoding.bytes(raw);
+    let mut size = 0;
+    let mut i = 0;
+    while i < buf.len(line) {
+        let value = _hex(line[i]);
+        if value == 16 { break; }
+        size = size * 16 + value;
+        if size > limit { return err(413); }
+        i += 1;
+    }
+    if i == 0 || !_extensions(line,i) { return err(400); }
+    ok(size)
+}
+
+fn _consume(mut Decoder state) -> result<Decoder,int> {
+    let ok(line) = encoding.text(_collect(state.line)) else { return err(400); };
+    state.line = _empty();
+    state.cr = false;
+    if state.phase == _Phase::Start {
+        state.request = _start(line)?;
+        state.phase = _Phase::Headers;
+    } else if state.phase == _Phase::Headers {
+        if line == "" { return _begin(state); }
+        if list_len(state.request.fields) >= 100 { return err(431); }
+        push(state.request.fields,_field(line)?);
+    } else if state.phase == _Phase::Size {
+        state.pending = _chunk_size(line,state.limit-state.body.size)?;
+        if state.pending == 0 {
+            state.phase = _Phase::Trailers;
+            state.overhead = 0;
+        } else {
+            if state.chunks == 65536 { return err(413); }
+            state.chunks += 1;
+            state.phase = _Phase::Data;
+        }
+    } else if state.phase == _Phase::Break {
+        if line != "" { return err(400); }
+        state.phase = _Phase::Size;
+    } else if state.phase == _Phase::Trailers {
+        if line == "" { return ok(_complete(state)); }
+        if list_len(state.request.tail) >= 32 { return err(431); }
+        let (name,value) = _field(line)?;
+        // Only informational trailers. Never mix them with request headers.
+        if !text.starts_with(name,"x-") && name != "content-digest" &&
+            name != "repr-digest" && name != "digest" { return err(400); }
+        push(state.request.tail,(name,value));
+    } else { return err(400); }
+    ok(state)
+}
+
+fn decoder(int max_body) -> result<Decoder> {
+    if max_body > _BODY { return err("request limit exceeds 16 MiB"); }
+    let empty = Request("","","",b"",list<(text,text)>(),list<(text,text)>());
+    ok(Decoder(max_body,_Phase::Start,empty,_empty(),false,0,_empty(),0,0))
+}
+
+fn feed(mut Decoder state, bytes data) -> result<Decoder,int> {
+    let n = buf.len(data);
+    let mut pos = 0;
+    while pos < n {
+        if state.phase == _Phase::Done { return err(400); }
+        if state.phase == _Phase::Fixed || state.phase == _Phase::Data {
+            let count = if state.pending < n-pos { state.pending } else { n-pos };
+            state.body = _append(state.body,data[pos..pos+count]);
+            state.pending -= count;
+            pos += count;
+            if state.pending == 0 {
+                if state.phase == _Phase::Fixed { state = _complete(state); }
+                else { state.phase = _Phase::Break; }
+            }
+            continue;
+        }
+
+        let first = pos;
+        let chunk = state.phase == _Phase::Size || state.phase == _Phase::Break;
+        let cap = if chunk { 1024 } else { _LINE };
+        if !state.cr {
+            while pos < n && data[pos] != 13 {
+                if data[pos] == 10 { return err(400); }
+                if pos-first >= cap-state.line.size {
+                    if state.phase == _Phase::Start { return err(414); }
+                    if chunk { return err(400); }
+                    return err(431);
+                }
+                pos += 1;
+            }
+            state.line = _append(state.line,data[first..pos]);
+            if pos < n { state.cr = true; pos += 1; }
+        }
+        let done = state.cr && pos < n;
+        if done {
+            if data[pos] != 10 { return err(400); }
+            pos += 1;
+        }
+        state.overhead += pos-first;
+        if chunk && state.overhead > _FRAME { return err(413); }
+        if !chunk && state.overhead > _HEAD { return err(431); }
+        if done { state = _consume(state)?; }
+    }
+    ok(state)
+}
+
+fn request(Decoder state) -> option<Request> {
+    if state.phase == _Phase::Done { return some(state.request); }
+    none()
+}
+
+fn parse(bytes data, int max_body) -> result<Request> {
+    let state = decoder(max_body)?;
+    match feed(state,data) {
+        err(code) { err(f"HTTP request rejected with status {code}") }
+        ok(next) { option_ok_or(request(next),"incomplete HTTP request") }
+    }
+}
+
+fn _empty_status(int status) -> bool {
+    status == 204 || status == 205 || status == 304
+}
+
+fn _reply(int status, text media, bytes data, bool streaming) -> result<Reply> {
+    if status < 200 || status > 599 { return err("expected a final HTTP status"); }
+    if _empty_status(status) && (streaming || buf.len(data) != 0) {
+        return err("this status requires an empty reply");
+    }
+    if !_value(media) || is_err(webapp.content_type(media)) { return err("invalid media type"); }
+    if buf.len(data) > _BODY { return err("fixed reply exceeds 16 MiB"); }
+    ok(Reply(status,media,data,streaming,list<(text,text)>(),text.byte_len(media)+256))
+}
+
+fn reply(int status, text media, bytes body) -> result<Reply> {
+    _reply(status,media,body,false)
+}
+
+fn stream(int status, text media) -> result<Reply> { _reply(status,media,b"",true) }
+
+fn streaming(Reply response) -> bool { response.streamed }
+
+fn with_header(mut Reply response, text name, text value) -> result<Reply> {
+    if !_name(name) || !_value(value) { return err("invalid HTTP header"); }
+    let key = text.ascii_lower(name);
+    if set_contains(set["connection","keep-alive","upgrade","te","transfer-encoding",
+        "content-length","content-type","trailer","proxy-connection","date"],key) {
+        return err("the server sets this header");
+    }
+    let size = text.byte_len(name) + text.byte_len(value) + 4;
+    if size > _LINE || size > _HEAD-response.used || list_len(response.fields) >= 96 {
+        return err("too many reply headers");
+    }
+    response.used += size;
+    push(response.fields,(name,value));
+    ok(response)
+}
+
+fn events() -> result<Reply> {
+    with_header(stream(200,"text/event-stream; charset=utf-8")?,"Cache-Control","no-cache")
+}
+
+// Use the same Gregorian calendar as std time. The wire date has no
+// fractional seconds and always names the UTC zone as GMT.
+fn _stamp(int seconds) -> result<text> {
+    let utc = option_ok_or(_utc(false,seconds,0,false),"date out of range")?;
+    let day = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][(seconds/86400+4)%7];
+    let names = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    let month = names[parse_int(utc[5..7])?-1];
+    ok(day+", "+utc[8..10]+" "+month+" "+utc[..4]+" "+utc[11..19]+" GMT")
+}
+
+fn _reason(int code) -> text {
+    if code == 200 { return "OK"; }
+    if code == 201 { return "Created"; }
+    if code == 204 { return "No Content"; }
+    if code == 205 { return "Reset Content"; }
+    if code == 206 { return "Partial Content"; }
+    if code == 304 { return "Not Modified"; }
+    if code == 400 { return "Bad Request"; }
+    if code == 404 { return "Not Found"; }
+    if code == 405 { return "Method Not Allowed"; }
+    if code == 408 { return "Request Timeout"; }
+    if code == 413 { return "Content Too Large"; }
+    if code == 414 { return "URI Too Long"; }
+    if code == 417 { return "Expectation Failed"; }
+    if code == 431 { return "Request Header Fields Too Large"; }
+    if code == 500 { return "Internal Server Error"; }
+    if code == 501 { return "Not Implemented"; }
+    if code == 503 { return "Service Unavailable"; }
+    if code == 505 { return "HTTP Version Not Supported"; }
+    ""
+}
+
+// A fixed response includes the complete body. HEAD uses the same
+// framing headers as GET but never sends content or the final chunk.
+fn start(Reply response, bool head, int unix_seconds) -> result<bytes> {
+    let code = response.status;
+    let stamp = _stamp(unix_seconds)?;
+    let phrase = _reason(code);
+    let mut lines = [f"HTTP/1.1 {code} {phrase}",f"Date: {stamp}","Connection: close",
+        "Content-Type: "+response.media];
+    for (name,value) in response.fields { push(lines,name+": "+value); }
+    if response.streamed { push(lines,"Transfer-Encoding: chunked"); }
+    else if code != 204 && code != 304 { push(lines,"Content-Length: "+int_text(buf.len(response.data))); }
+    let fields = encoding.bytes(text_join(lines,"\r\n")+"\r\n\r\n");
+    if head || response.streamed { return ok(fields); }
+    ok(buf.concat(fields,response.data))
+}
+
+fn chunk(bytes data) -> result<bytes> {
+    let size = buf.len(data);
+    if size == 0 || size > _FRAME { return err("expected a chunk of 1 byte to 1 MiB"); }
+    ok(buf.join([encoding.bytes(encoding.hex_int(size)),data,b""],b"\r\n"))
+}
+
+fn finish() -> bytes { b"0\r\n\r\n" }

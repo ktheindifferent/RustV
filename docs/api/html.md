@@ -129,3 +129,37 @@ Compose a local multipart POST form from an ID, an action, control fragments and
 ### `html.sparkline`
 
 Draw a line and the area beneath it in inline SVG. Supply a nonempty accessible label, 2 to 4,096 finite samples and width and height from 12 through 16,384. The chart uses the current text color. Samples are equally spaced. A constant series runs along the center line.
+
+## Show progress as data arrives
+
+Send the opening part of a page, then render each fragment as it becomes available. Close the document with the second part. For HTTP delivery, each piece can be a chunk from [http.serve_streams](http.md#stream-a-response).
+
+```rustv playground
+use std html as h;
+
+fn main() -> result<unit> {
+    let (start,end) = h.page_parts("en","Lab & garden",none())?;
+    let progress = h.progress("Samples",some(3),8)?;
+    let gauge = h.meter("Celsius",15f64,-10f64,40f64)?;
+    let whole = start+h.render(progress)+h.render(gauge)+end;
+    let page = h.page("en","Lab & garden",[progress,gauge],none())?;
+    if whole == h.render(page) { print("same page"); }
+    ok(())
+}
+```
+
+```text
+same page
+```
+
+### `html.page_parts`
+
+Return a document prefix through the opening body tag and a suffix that closes the body and HTML. The language, title and optional local stylesheet use the same checks and escaping as `html.page`. Send rendered markup or escaped text between them.
+
+### `html.progress`
+
+Label a progress bar with the number of completed items and a maximum from 1 through 9,007,199,254,740,991. Omit the count with `none()` for work with unknown progress. A value above the maximum fails.
+
+### `html.meter`
+
+Label a gauge with a finite value, minimum and maximum. The minimum must be less than the maximum. Values at either boundary are allowed. The numeric text is also available as a fallback.
