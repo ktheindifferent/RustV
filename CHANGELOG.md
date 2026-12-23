@@ -167,6 +167,8 @@
 
 ### Fixed
 
+- The portable SDK tests now check opaque Unix path bytes on filesystems that require valid UTF-8 names, including macOS volumes.
+
 - An active [CLI argument](docs/api/cli.md#clirequires) now requires its dependency even when another switch conflicts with or overrides the dependency. Remove the requiring argument or supply its dependency without the conflicting switch.
 
 - The playground checks its 128 KiB output limit before copying each part of a regex replacement, including the unchanged suffix.

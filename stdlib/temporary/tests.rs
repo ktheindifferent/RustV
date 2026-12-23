@@ -152,8 +152,27 @@ fn ownership_requires_the_entire_identifier_and_a_live_path() {
 fn parent_need_not_be_utf8() {
     use std::os::unix::ffi::OsStrExt;
     let root = scratch();
-    let parent = root.path().join(std::ffi::OsStr::from_bytes(b"a\xff"));
-    fs::create_dir(&parent).unwrap();
+    let raw = root.path().join(std::ffi::OsStr::from_bytes(b"a\xff"));
+    // Even a filesystem that rejects the name must receive its exact bytes.
+    let mut observed = None;
+    let result = Entry::create(&raw, "", "", false, |path| {
+        observed = path.parent().map(Path::to_owned);
+        Err(io::ErrorKind::PermissionDenied.into())
+    });
+    assert!(result.is_err());
+    assert_eq!(observed.as_ref(), Some(&raw));
+
+    let parent = match fs::create_dir(&raw) {
+        Ok(()) => raw,
+        Err(e) => {
+            // Some macOS volumes only accept well-formed UTF-8.
+            use rustix::io::Errno;
+            assert_eq!(Errno::from_io_error(&e), Some(Errno::ILSEQ));
+            let unicode = root.path().join("雪");
+            fs::create_dir(&unicode).unwrap();
+            unicode
+        }
+    };
     let file = Entry::file(&parent).unwrap();
     assert_eq!(file.path().parent(), Some(parent.as_path()));
     file.close().unwrap();

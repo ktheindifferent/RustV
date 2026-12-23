@@ -647,7 +647,10 @@ does not hold a guard. Verification and removal are separate operations.
 Keep paths stable during final drop.
 
 `stdlib/temporary/tests.rs` covers collisions, error propagation and
-identity. `stdlib/packages/temp_space/lib.rs` checks final drops, Unix
+identity. Check raw Unix parent bytes in the exclusive-create callback.
+If fixture setup reports `EILSEQ`, use a Unicode parent for the disk
+round trip. This lets macOS volumes enforce their filename rules.
+`stdlib/packages/temp_space/lib.rs` checks final drops, Unix
 permissions, replacement entries and links back to moved originals.
 Replacement writers such as
 `fs.replace_text` and `io.stage`/`io.commit` install a new file, so a `File`
