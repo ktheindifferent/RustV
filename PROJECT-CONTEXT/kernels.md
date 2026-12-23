@@ -67,6 +67,14 @@ cached FAT sector and the path. Validate the selected file's full chain
 before exposing data and verify only the visited mirror pages. A step
 may return a final slice and completion together.
 
+Directory listings use the same feed loop and one additional sector.
+Preflight the directory chain, save a sector before yielding an entry
+and keep both names in the workspace. An `entry` step has no pending
+LBA. Consume it with `fat_list_advance` or leave it intact across a serial
+flush. `browser_dialog` checks two escaped names that share a sector
+and exceed the 4 KiB output buffer. `tests/contracts/kernel/fat.rv`
+overwrites each input sector to detect retained borrows.
+
 Run `python3 tools/contracts.py kernel.fat --stage 2 --cases 512` for
 wrong-sector retries, partial ranges, FAT12 links crossing pages, split
 surrogates, active FAT32 tables and corruption. `make check-os` runs

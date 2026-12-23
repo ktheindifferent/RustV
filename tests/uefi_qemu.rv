@@ -405,12 +405,16 @@ fn paired_checks(path sdk, path root, path esp, path target, path log) -> result
     boot(esp,log,false,123,"EAPKU")
 }
 
-fn browser_command(net.Connection tty, bytes command, bytes wanted) -> result<unit> {
+fn browser_reply(net.Connection tty, bytes command) -> result<bytes> {
     net.tcp_write(tty,buf.concat(command,b"\r"),5000)?;
     let packet = serial_until(tty,b"\r\ndisk> ",65536)?;
     // Exclude the interactive echo from the check.
     let start = option_ok_or(buf.find(packet,b"\r\n"),"no command reply")?;
-    if is_none(buf.find(packet[start+2..],wanted)) {
+    ok(packet[start+2..])
+}
+
+fn browser_command(net.Connection tty, bytes command, bytes wanted) -> result<unit> {
+    if is_none(buf.find(browser_reply(tty,command)?,wanted)) {
         return err("unexpected disk browser reply to "+buf.utf8_lossy(command));
     }
     ok(())
@@ -426,6 +430,19 @@ fn browser_dialog(net.Connection tty) -> result<unit> {
     browser_command(tty,b"use 7",b"GPT slot 7")?;
     browser_command(tty,b"use 5",b"No such GPT slot")?;
     browser_command(tty,b"info",b"GPT slot 7")?;
+    browser_command(tty,b"ls",b"<DIR>        Trip log")?;
+    browser_command(tty,b"ls /Trip log",b"11185        Water levels.txt")?;
+    browser_command(tty,b"ls binary.bin",b"FAT error 6")?;
+    browser_command(tty,b"ls Empty",b"End of directory")?;
+    let listing = browser_reply(tty,b"ls Charts")?;
+    let sea = buf.join([for i in 0..255 { b"\\xe6\\xb5\\xb7" }],b"");
+    let mountain = buf.join([for i in 0..169 { b"\\xe5\\xb1\\xb1" }],b"");
+    let first = option_ok_or(buf.find(listing,sea),"incomplete first long name")?;
+    let last = option_ok_or(buf.find(listing,mountain),"incomplete second long name")?;
+    if last < first+buf.len(sea) || buf.len(listing) > 6000 ||
+        is_none(buf.find(listing[last+buf.len(mountain)..],b"End of directory")) {
+        return err("directory continuation lost its position");
+    }
     browser_command(tty,b"stat Trip log/Water levels.txt",b"FAT12   bytes 11185")?;
     browser_command(tty,b"read 506 16 Trip log/Water levels.txt",b"jjjjboundaryjjjj")?;
     browser_command(tty,b"read 11184 2 Trip log/Water levels.txt",b"FAT error 7")?;
@@ -446,10 +463,14 @@ fn browser_checks(path sdk, path root, path esp, path target, path log) -> resul
     let image = fs.join(root,"browser.raw");
     let kind = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
     let label = disk.Partition(7,kind,"193724ea-4f16-4be0-b1fe-3d42742da4a3","Trip records",64,192,0);
-    let source = fat.build(12,label.sectors,label.start,42,"TRIPS",[
-        fat.Source("Trip log/Water levels.txt",false,browser_bytes()?),
-        fat.Source("binary.bin",false,hex"001bff23")
-    ])?;
+    let mut files = [fat.Source("Trip log/Water levels.txt",false,browser_bytes()?),
+        fat.Source("binary.bin",false,hex"001bff23"),fat.Source("Empty",true,b"")];
+    // Two aliases land in the same sector. Their escaped names exceed
+    // one serial buffer. The next callback must resume at the second.
+    for i in 0..10 { push(files,fat.Source(f"Charts/A{i}",false,b"")); }
+    push(files,fat.Source("Charts/"+text_join([for i in 0..255 { "海" }],""),false,b""));
+    push(files,fat.Source("Charts/"+text_join([for i in 0..169 { "山" }],""),false,b""));
+    let source = fat.build(12,label.sectors,label.start,42,"TRIPS",files)?;
     let mut volumes = [disk.Volume(label,source)];
     // More names than a single 4096-byte serial packet can hold.
     for i in 0..109 {

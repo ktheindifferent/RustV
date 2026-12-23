@@ -313,13 +313,18 @@ Wait for `disk> ` after each command. The first selection spans the entire disk.
 ```text
 map
 use 5
+ls
+ls Current
 stat Current/Harbor winds.txt
 read 35 26 Current/Harbor winds.txt
 crc Current/Harbor winds.txt
 use 2
+ls Logs
 cat Logs/Station 01.csv
 quit
 ```
+
+`ls` and `ls /` list the selected root. `ls DIR` shows names with a file size in bytes or `<DIR>`. A short alias in brackets is an alternative spelling. For example, `stat Current/HARBOR~2.TXT` opens the same file as `stat Current/Harbor winds.txt`. The kernel [walks the directory](api/native.md#list-a-fat-directory-from-disk) one sector at a time and can pause between names to flush the serial buffer.
 
 The 26-byte read gives `North channel    8.4 knots`. CRC-32 for the whole file is `167764f8`. `use 0` returns to the raw disk. A failed lookup preserves the previous selection. `info` includes the number of sector reads. `cat` streams the entire file. For large files start with `stat` and use `read OFFSET COUNT PATH` to limit output. The browser escapes binary data and accepts spaces in paths without quotes. A missing disk leaves the console available. In a normal image `quit` stops the kernel. Close QEMU from the host, or use [emulator mode](#run-in-qemu) for an automated exit.
 

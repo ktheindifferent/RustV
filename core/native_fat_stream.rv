@@ -1,24 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A read-only FAT request persists in caller storage. The input sector
-// lasts for one call. A returned slice is borrowed from that same sector.
+// lasts for one call. Payload chunks borrow the sector. Directory names
+// borrow the request storage until the caller advances.
 use native;
 
-copy struct FatStep(int lba, int input, int output, int length, bool done, int fault, private int sector);
+copy struct FatStep(int lba, int input, int output, int length, bool done, int fault, bool entry, private int sector);
 copy struct FatFile(int size, int cluster, int attributes, int bits, int sector_size, int cluster_size,
     int offset, int length, private int base);
+
+copy struct FatItem(int index, int cluster, int size, int attributes, bool directory,
+    bool long_name, int name_size, int alias_size, private int record);
 
 // Fixed storage layout. A 256-byte header, 64 ancestor cluster numbers,
 // the first 512 boot bytes, 21 directory records and 800 bytes of names
 // precede a single FAT sector and a copy of the UTF-8 lookup path.
-copy struct _FatSource(int base, int blocks, int sector, int path, int offset, int count);
+// Directory readers reserve one extra sector for pausing between names.
+copy struct _FatSource(int base, int blocks, int sector, int path, int offset, int count, bool listing);
 copy struct _FatCursor(int kind, int next, int job, int start, int end, int depth,
         int cluster, int ordinal, int part, int anchor, int ended, int mark,
         int first, int size, int length, int saved, int emitted, int page,
-        int mirror, int prefix, int names, int pending, int sum);
+        int mirror, int prefix, int names, int pending, int sum, int slot, int items);
 
 fn fat_stream_bytes(int sector, int path_bytes) -> option<int> {
     if !_disk_sector(sector) || path_bytes == 0 || path_bytes > 16384 { return none(); }
     some(2496+sector+path_bytes)
+}
+
+fn fat_list_bytes(int sector, int path_bytes) -> option<int> {
+    let n = fat_stream_bytes(sector,if path_bytes == 0 { 1 } else { path_bytes })?;
+    some(n+sector)
 }
 
 fn _fs_source(native.View state) -> option<_FatSource> {
@@ -27,9 +37,11 @@ fn _fs_source(native.View state) -> option<_FatSource> {
     let blocks = native.u32(state,16);
     let sector = native.u32(state,20);
     let path = native.u32(state,24);
-    let needed = fat_stream_bytes(sector,path)?;
+    let flag = native.u32(state,132);
+    if flag > 1 || path == 0 { return none(); }
+    let needed = if flag == 1 { fat_list_bytes(sector,path)? } else { fat_stream_bytes(sector,path)? };
     if native.length(state) < needed || blocks == 0 || blocks-1 > ~base { return none(); }
-    some(_FatSource(base,blocks,sector,path,native.u32(state,28),native.u64(state,32)))
+    some(_FatSource(base,blocks,sector,path,native.u32(state,28),native.u64(state,32),flag != 0))
 }
 
 // The cursor contains only indexes and byte counts, never pointers. All
@@ -41,7 +53,8 @@ fn _fs_cursor(native.View state) -> _FatCursor {
         native.u32(state,72), native.u32(state,76), native.u32(state,80), native.u32(state,84),
         native.u32(state,88), native.u32(state,92), native.u32(state,96), native.u32(state,100),
         native.u32(state,104), native.u32(state,108), native.u32(state,112), native.u32(state,116),
-        native.u32(state,120), native.u32(state,124), native.u32(state,128))
+        native.u32(state,120), native.u32(state,124), native.u32(state,128),
+        native.u32(state,136), native.u32(state,140))
 }
 
 fn _fs_store(native.Buffer work, _FatCursor c) {
@@ -68,9 +81,11 @@ fn _fs_store(native.Buffer work, _FatCursor c) {
     native.put_u32(work,120,c.names);
     native.put_u32(work,124,c.pending);
     native.put_u32(work,128,c.sum);
+    native.put_u32(work,136,c.slot);
+    native.put_u32(work,140,c.items);
 }
 
-fn _fs_fault(int code) -> FatStep { FatStep(0,0,0,0,false,code,0) }
+fn _fs_fault(int code) -> FatStep { FatStep(0,0,0,0,false,code,false,0) }
 
 fn _fs_failed(mut _FatCursor c, int code) -> _FatCursor {
     c.kind = 6;
@@ -90,12 +105,17 @@ fn _fs_end(native.View path, int start) -> int {
 
 fn _fs_ready(_FatSource src, _FatCursor c) -> FatStep {
     if c.kind == 6 && c.next >= 3 && c.next <= 7 { return _fs_fault(c.next); }
-    if c.kind == 5 { return FatStep(0,0,0,0,true,0,src.sector); }
-    if c.kind < 1 || c.kind > 4 || c.job > 3 || c.next >= src.blocks ||
-        c.start >= c.end || c.end > src.path || c.depth >= 64 ||
+    if c.kind == 5 { return FatStep(0,0,0,0,true,0,false,src.sector); }
+    if c.start >= c.end || c.end > src.path || c.depth >= 64 ||
         c.names > 20 || c.pending > 20 || c.prefix > 256 || c.mirror > 3 ||
         c.emitted > c.length || c.length > c.size || c.ended > 1 { return _fs_fault(3); }
-    FatStep(src.base+c.next,0,0,0,false,0,src.sector)
+    if c.kind == 7 && src.listing && c.job == 5 && c.slot != 0 && c.slot <= src.sector/32 &&
+        c.items != 0 && c.items <= 65536 {
+        return FatStep(0,0,0,0,false,0,true,src.sector);
+    }
+    if c.kind < 1 || c.kind > 4 || c.job > 5 || (c.job >= 4 && !src.listing) ||
+        c.slot != 0 || c.items > 65536 || c.next >= src.blocks { return _fs_fault(3); }
+    FatStep(src.base+c.next,0,0,0,false,0,false,src.sector)
 }
 
 fn fat_stream_next(native.View state) -> FatStep {
@@ -105,21 +125,33 @@ fn fat_stream_next(native.View state) -> FatStep {
 
 fn fat_stream_begin(native.Buffer work, int base, int blocks, int sector, native.View path,
     int offset, int count) -> FatStep {
+    _fs_begin(work,base,blocks,sector,path,offset,count,false)
+}
+
+fn fat_list_begin(native.Buffer work, int base, int blocks, int sector, native.View path) -> FatStep {
+    let name = if native.length(path) == 0 { b"/" } else { path };
+    _fs_begin(work,base,blocks,sector,name,0,0,true)
+}
+
+fn _fs_begin(native.Buffer work, int base, int blocks, int sector, native.View path,
+    int offset, int count, bool listing) -> FatStep {
     let n = native.length(path);
-    let some(needed) = fat_stream_bytes(sector,n) else { return _fs_fault(1); };
+    let some(needed) = (if listing { fat_list_bytes(sector,n) } else { fat_stream_bytes(sector,n) })
+        else { return _fs_fault(1); };
     if blocks == 0 || blocks-1 > ~base || offset > 0xffffffff ||
         (count != ~0 && count > 0xffffffff) { return _fs_fault(1); }
     if native.capacity(work) < needed { return _fs_fault(2); }
-    let start = if native.u8(path,0) == 47 { 1 } else { 0 };
+    let root = listing && native.equal(path,b"/");
+    let start = if !root && native.u8(path,0) == 47 { 1 } else { 0 };
     let mut pos = start;
     let mut depth = 0;
-    while pos <= n {
+    while !root && pos <= n {
         let end = _fs_end(path,pos);
         if depth >= 64 || !_fat_component(native.slice(path,pos,end-pos)) { return _fs_fault(1); }
         depth += 1;
         pos = end+1;
     }
-    let first_end = _fs_end(path,start);
+    let first_end = if root { 1 } else { _fs_end(path,start) };
     // Copy first so callers can reuse their path buffer for this request.
     if !native.copy(work,2496+sector,path,0,n) { return _fs_fault(2); }
     native.fill_u8(work,0,512,0);
@@ -130,12 +162,13 @@ fn fat_stream_begin(native.Buffer work, int base, int blocks, int sector, native
     native.put_u32(work,24,n);
     native.put_u32(work,28,offset);
     native.put_u64(work,32,count);
+    native.put_u32(work,132,if listing { 1 } else { 0 });
     let mut c = _fs_cursor(native.view(work));
     c.kind = 1;
     c.start = start;
     c.end = first_end;
     _fs_store(work,c);
-    FatStep(base,0,0,0,false,0,sector)
+    FatStep(base,0,0,0,false,0,false,sector)
 }
 
 fn _fs_geometry(native.View state, _FatSource src) -> _FatBpb {
@@ -146,7 +179,7 @@ fn _fs_geometry(native.View state, _FatSource src) -> _FatBpb {
 fn fat_stream_file(native.View state) -> option<FatFile> {
     let src = _fs_source(state)?;
     let c = _fs_cursor(state);
-    if c.kind != 5 || c.mark == 0 || c.mark > 256 || c.emitted != c.length ||
+    if src.listing || c.kind != 5 || c.mark == 0 || c.mark > 256 || c.emitted != c.length ||
         src.offset > c.size || c.length > c.size-src.offset { return none(); }
     let b = _fs_geometry(state,src);
     if b.error != 0 || b.sector != src.sector { return none(); }
@@ -157,6 +190,45 @@ fn fat_stream_file(native.View state) -> option<FatFile> {
 fn fat_stream_chunk(native.View sector, FatStep step) -> native.View {
     if step.fault != 0 || native.length(sector) != step.sector { return native.slice(sector,0,0); }
     native.slice(sector,step.input,step.length)
+}
+
+// While an entry is pending the directory decoder owns the two names.
+// The caller may inspect them repeatedly until advancing the listing.
+fn fat_list_item(native.View state) -> option<FatItem> {
+    if !fat_stream_next(state).entry { return none(); }
+    let cluster = native.u32(state,144);
+    let size = native.u32(state,148);
+    let attr = native.u8(state,152);
+    let long_name = native.u8(state,153);
+    let name = native.u16(state,154);
+    let alias = native.u16(state,156);
+    if name == 0 || name > 765 || alias == 0 || alias > 34 || long_name > 1 { return none(); }
+    some(FatItem(native.u32(state,140)-1,cluster,size,attr,(attr & 16) != 0,
+        long_name == 1,name,alias,native.u32(state,136)))
+}
+
+fn fat_list_name(native.View state) -> native.View {
+    let some(item) = fat_list_item(state) else { return native.slice(state,0,0); };
+    native.slice(state,1696,item.name_size)
+}
+
+fn fat_list_alias(native.View state) -> native.View {
+    let some(item) = fat_list_item(state) else { return native.slice(state,0,0); };
+    native.slice(state,1696+766,item.alias_size)
+}
+
+fn _fs_offer(native.Buffer work, mut _FatCursor c, FatEntry item, int next) -> _FatCursor {
+    if c.items >= 65536 { return _fs_failed(c,5); }
+    native.put_u32(work,144,item.cluster);
+    native.put_u32(work,148,item.size);
+    native.put_u8(work,152,item.attributes);
+    native.put_u8(work,153,if item.long_name { 1 } else { 0 });
+    native.put_u16(work,154,item.name_size);
+    native.put_u16(work,156,item.alias_size);
+    c.kind = 7;
+    c.slot = next;
+    c.items += 1;
+    c
 }
 
 // Cache one sector of the selected table. Verify the used bytes of that
@@ -235,7 +307,8 @@ fn _fs_directory(native.Buffer work, _FatSource src, _FatBpb b, mut _FatCursor c
     let scratch = native.region(work,1696,800);
     let mut places = array[0;20];
     for j in 0..20 { places[j] = 32*j; }
-    for i in 0..slots {
+    if c.slot > slots { return _fs_failed(c,3); }
+    for i in c.slot..slots {
         let at = i*32;
         let code = native.u8(data,at);
         if code == 0 { c.ended = 1; break; }
@@ -256,6 +329,7 @@ fn _fs_directory(native.Buffer work, _FatSource src, _FatBpb b, mut _FatCursor c
         if !native.copy(raw,640,data,at,32) { return _fs_failed(c,3); }
         let some(item) = _fat_record(native.view(raw),b,640,0,0,places,count,c.sum,scratch)
             else { return _fs_failed(c,5); };
+        if c.job == 5 { return _fs_offer(work,c,item,i+1); }
         if native.equal_ascii_case(fat_name(native.view(scratch),item),wanted) ||
             native.equal_ascii_case(fat_alias(native.view(scratch),item),wanted) {
             if c.mark != 0 { return _fs_failed(c,6); }
@@ -264,6 +338,7 @@ fn _fs_directory(native.Buffer work, _FatSource src, _FatBpb b, mut _FatCursor c
             c.size = item.size;
         }
     }
+    c.slot = 0;
     c.part += 1;
     c.kind = 0;
     c
@@ -285,6 +360,15 @@ fn _fs_descend(native.Buffer work, mut _FatCursor c, int first) -> _FatCursor {
     c
 }
 
+// Validate the directory allocation before yielding any names. A fixed
+// FAT12 or FAT16 root has no cluster chain and can be scanned directly.
+fn _fs_list(native.Buffer work, mut _FatCursor c, int first) -> _FatCursor {
+    c = _fs_descend(work,c,first);
+    c.job = if first == 0 { 5 } else { 4 };
+    c.first = first;
+    c
+}
+
 fn _fs_select(native.Buffer work, _FatSource src, mut _FatCursor c) -> _FatCursor {
     if c.mark == 0 { return _fs_failed(c,6); }
     let dir = ((c.mark-1) & 16) != 0;
@@ -300,6 +384,10 @@ fn _fs_select(native.Buffer work, _FatSource src, mut _FatCursor c) -> _FatCurso
         c.end = _fs_end(_fs_path(native.view(work),src),c.start);
         if c.end <= c.start { return _fs_failed(c,3); }
         return _fs_descend(work,c,c.first);
+    }
+    if src.listing {
+        if !dir { return _fs_failed(c,6); }
+        return _fs_list(work,c,c.first);
     }
     if dir { return _fs_failed(c,6); }
     if src.offset > c.size { return _fs_failed(c,7); }
@@ -320,7 +408,8 @@ fn _fs_select(native.Buffer work, _FatSource src, mut _FatCursor c) -> _FatCurso
 }
 
 // Jobs advance through checking the volume (0), directory search (1),
-// file allocation validation (2) and finally payload transfer (3).
+// file allocation validation (2), payload transfer (3), directory
+// allocation validation (4) and directory enumeration (5).
 // Stop at the first missing sector. Cache hits can cover multiple links.
 fn _fs_pump(native.Buffer work, _FatSource src, _FatBpb b, mut _FatCursor c) -> _FatCursor {
     let width = b.sector*b.per_cluster;
@@ -329,12 +418,16 @@ fn _fs_pump(native.Buffer work, _FatSource src, _FatBpb b, mut _FatCursor c) -> 
         if c.page != 1 { return _fs_fetch(b,c,0); }
         let media = native.u8(native.view(work),512+21);
         if _fat_markers(b.bits,0,media,|at,n| _fat_word(cache,at,n)) != 0 { return _fs_failed(c,4); }
-        c = _fs_descend(work,c,b.first);
+        if src.listing && native.equal(_fs_path(native.view(work),src),b"/") {
+            c = _fs_list(work,c,b.first);
+        } else { c = _fs_descend(work,c,b.first); }
     }
     while c.kind == 0 {
-        if c.job == 1 && c.cluster == 0 {
+        if c.job == 5 && c.ended != 0 { c.kind = 5; return c; }
+        if (c.job == 1 || c.job == 5) && c.cluster == 0 {
             if b.bits == 32 { return _fs_failed(c,5); }
             if c.ended != 0 || c.part*(b.sector/32) >= b.roots {
+                if c.job == 5 { c.kind = 5; return c; }
                 c = _fs_select(work,src,c);
                 continue;
             }
@@ -346,9 +439,9 @@ fn _fs_pump(native.Buffer work, _FatSource src, _FatBpb b, mut _FatCursor c) -> 
             return _fs_failed(c,5);
         }
         let sector = _fat_address(b,c.cluster)/b.sector;
-        if c.job == 1 {
+        if c.job == 1 || c.job == 4 || c.job == 5 {
             if c.ordinal >= 2097152/width { return _fs_failed(c,5); }
-            if c.ended == 0 && c.part < b.per_cluster {
+            if c.job != 4 && c.ended == 0 && c.part < b.per_cluster {
                 c.kind = 3;
                 c.next = sector+c.part;
                 return c;
@@ -382,6 +475,12 @@ fn _fs_pump(native.Buffer work, _FatSource src, _FatBpb b, mut _FatCursor c) -> 
             }
         }
         if last {
+            if c.job == 5 { c.kind = 5; return c; }
+            if c.job == 4 {
+                c = _fs_descend(work,c,c.first);
+                c.job = 5;
+                continue;
+            }
             if c.job != 1 { return _fs_failed(c,5); }
             c = _fs_select(work,src,c);
             continue;
@@ -403,7 +502,7 @@ fn fat_stream_feed(native.Buffer work, int lba, native.View sector) -> FatStep {
     let mut c = _fs_cursor(state);
     let step = _fs_ready(src,c);
     if step.fault != 0 { return step; }
-    if step.done || step.lba != lba || native.length(sector) != src.sector { return _fs_fault(3); }
+    if step.entry || step.done || step.lba != lba || native.length(sector) != src.sector { return _fs_fault(3); }
     if c.kind == 1 {
         if c.next != 0 || !native.copy(work,512,sector,0,512) { return _fs_fault(3); }
     }
@@ -417,7 +516,10 @@ fn fat_stream_feed(native.Buffer work, int lba, native.View sector) -> FatStep {
         c.kind = 0;
     } else if c.kind == 2 {
         c = _fs_table(work,b,c,sector);
-    } else if c.kind == 3 && c.job == 1 {
+    } else if c.kind == 3 && (c.job == 1 || c.job == 5) {
+        if c.job == 5 && !native.copy(work,2496+src.sector+src.path,sector,0,src.sector) {
+            return _fs_fault(3);
+        }
         c = _fs_directory(work,src,b,c,sector);
     } else if c.kind == 4 && c.job == 3 {
         input = (src.offset+c.emitted)%b.sector;
@@ -436,4 +538,18 @@ fn fat_stream_feed(native.Buffer work, int lba, native.View sector) -> FatStep {
         next.length = length;
     }
     next
+}
+
+fn fat_list_advance(native.Buffer work) -> FatStep {
+    let state = native.view(work);
+    let some(src) = _fs_source(state) else { return _fs_fault(3); };
+    let mut c = _fs_cursor(state);
+    if !_fs_ready(src,c).entry { return _fs_fault(3); }
+    let b = _fs_geometry(state,src);
+    if b.error != 0 || b.sector != src.sector { return _fs_fault(3); }
+    let held = native.slice(state,2496+src.sector+src.path,src.sector);
+    c = _fs_directory(work,src,b,c,held);
+    if c.kind == 0 { c = _fs_pump(work,src,b,c); }
+    _fs_store(work,c);
+    _fs_ready(src,c)
 }

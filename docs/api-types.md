@@ -2768,7 +2768,11 @@ An occupied [GPT partition](api/native.md#use-a-gpt-partition) has `int slot`, `
 
 ### `native.FatStep`
 
-One [FAT read step](api/native.md#stream-a-fat-file-from-disk). Check `int fault` first. A successful feed may expose `int length` bytes starting at `int input` in the supplied sector and at `int output` in the selected range. Then `bool done` signals completion or `int lba` gives the next absolute sector.
+One [FAT read step](api/native.md#stream-a-fat-file-from-disk). Check `int fault` first. A successful feed may expose `int length` bytes starting at `int input` in the supplied sector and at `int output` in the selected range. Then `bool done` signals completion. For a directory, `bool entry` pauses the listing until `native.fat_list_advance`. Otherwise `int lba` gives the next absolute sector.
+
+### `native.FatItem`
+
+A [pending directory entry](api/native.md#list-a-fat-directory-from-disk) with zero-based `int index`, starting `int cluster`, byte count `int size`, `int attributes` and `bool directory`. When `bool long_name` is true the decoded VFAT name is available. Otherwise the displayed name is the short alias. `int name_size` and `int alias_size` count UTF-8 bytes.
 
 ### `native.FatFile`
 

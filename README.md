@@ -250,7 +250,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Byte pair tokenizer](docs/api/tokenizer.md) | Train a vocabulary and [convert files](examples/ai/tokens.rv) to 16-bit token IDs and back. |
 | [Ink Lab](docs/learning.md) | Train a convolutional network, save its weights and draw on an interactive pad in Lantern. |
 | [Shape classifier](examples/shape_classifier.rv) | Run `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn` to train and reload a small network. |
-| [Disk Browser](docs/kernels.md#browse-a-disk-over-serial) | Use a serial prompt to select a partition, read a file range or check a file on an attached disk. |
+| [Disk Browser](docs/kernels.md#browse-a-disk-over-serial) | Use a serial prompt to select a partition, list directories, read a byte range or check a file on an attached disk. |
 | [File Reader](docs/kernels.md#open-a-file-on-a-second-disk) | Read files from a separate disk after firmware exit. Check the whole file and display a preview with a fixed buffer. |
 | [Partition map](docs/kernels.md#find-partitions-on-a-disk) | Read both GPT copies in a kernel, display the partition layout and inspect a [four-volume data disk](examples/os/volume_data.rv). |
 | [Disk Survey](docs/kernels.md#read-a-second-disk) | Boot a read-only RustV disk sampler in QEMU. Read a separate ATA drive after firmware exit and plot nonzero byte counts and display two checksums. |

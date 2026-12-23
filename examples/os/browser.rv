@@ -8,6 +8,7 @@ const SELECT = 2;
 const SHOW = 3;
 const CHECK = 4;
 const STAT = 5;
+const LIST = 6;
 const STORE = 1280;
 
 fn stop(native.Writer w, int code) -> native.IoReply {
@@ -98,6 +99,35 @@ fn partitions(native.Buffer work, mut Browser state, native.Buffer out,
     prompt(work,state,out,w,b"End of map")
 }
 
+// Each visible name may need up to four bytes per input byte on a
+// terminal. Leave room for the alias, line ending and final prompt.
+fn entries(native.Buffer work, Browser state, native.Buffer out,
+    mut native.Writer w, mut native.FatStep step) -> native.IoReply {
+    let reader = native.view(storage(work));
+    while step.entry {
+        let some(item) = native.fat_list_item(reader) else { return stop(w,27); };
+        if w.size+64+4*(item.name_size+item.alias_size) > native.capacity(out) {
+            if w.size == 0 || !write_Browser(work,0,state) { return stop(w,28); }
+            return native.io_serial(native.serial_more(w));
+        }
+        let begin = w.size;
+        if item.directory { w = native.write_bytes(out,w,b"<DIR>"); }
+        else { w = native.write_number(out,w,item.size,10,1); }
+        let name = native.fat_list_name(reader);
+        let alias = native.fat_list_alias(reader);
+        w = native.write_escaped(out,pad(out,w,begin+13),name,false);
+        if item.long_name && !native.equal_ascii_case(name,alias) {
+            w = native.write_escaped(out,native.write_bytes(out,w,b"   ["),alias,false);
+            w = native.write_byte(out,w,93);
+        }
+        w = native.write_bytes(out,w,b"\r\n");
+        step = native.fat_list_advance(storage(work));
+    }
+    if step.fault != 0 { return fault(work,state,out,w,b"FAT error ",step.fault); }
+    if step.done { return prompt(work,state,out,w,b"End of directory"); }
+    request(work,state,w,step.lba)
+}
+
 fn transfer(native.Buffer work, mut Browser state, native.Buffer out, mut native.Writer w,
     native.AtaEvent disk, native.View sector) -> native.IoReply {
     state.reads += 1;
@@ -108,8 +138,9 @@ fn transfer(native.Buffer work, mut Browser state, native.Buffer out, mut native
         if step.done { return partitions(work,state,out,w); }
         return request(work,state,w,step.lba);
     }
-    if state.job < SHOW || state.job > STAT { return stop(w,16); }
+    if state.job < SHOW || state.job > LIST { return stop(w,16); }
     let step = native.fat_stream_feed(storage(work),disk.lba,sector);
+    if state.job == LIST { return entries(work,state,out,w,step); }
     if step.fault != 0 { return fault(work,state,out,w,b"FAT error ",step.fault); }
     if step.length != 0 {
         if step.output != state.received { return stop(w,17); }
@@ -181,7 +212,7 @@ fn execute(native.Buffer work, mut Browser state, native.Buffer out, mut native.
     }
     if native.equal(verb,b"help") {
         w = native.write_bytes(out,w,b"info   map   use SLOT (0 for raw)   quit\r\n");
-        return prompt(work,state,out,w,b"stat FILE   cat FILE   crc FILE   read OFFSET COUNT FILE");
+        return prompt(work,state,out,w,b"ls [DIR]   stat FILE   cat FILE   crc FILE   read OFFSET COUNT FILE");
     }
     if native.equal(verb,b"quit") { return stop(native.write_bytes(out,w,b"Stopped\r\n"),0); }
     if native.equal(verb,b"info") { return describe(work,state,out,w); }
@@ -207,6 +238,11 @@ fn execute(native.Buffer work, mut Browser state, native.Buffer out, mut native.
         if step.fault != 0 { return fault(work,state,out,w,b"GPT error ",step.fault); }
         return request(work,state,w,step.lba);
     }
+    if native.equal(verb,b"ls") {
+        state.job = LIST;
+        let step = native.fat_list_begin(storage(work),state.first,state.blocks,512,arg);
+        return entries(work,state,out,w,step);
+    }
     open_file(work,state,out,w,verb,arg)
 }
 
@@ -230,6 +266,9 @@ fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.IoEv
     let some(input) = event.serial else { return stop(w,24); };
     if input.more {
         if state.job == MAP { return partitions(work,state,out,w); }
+        if state.job == LIST {
+            return entries(work,state,out,w,native.fat_stream_next(native.view(storage(work))));
+        }
         return stop(w,25);
     }
     if input.errors != 0 {

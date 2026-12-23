@@ -442,6 +442,132 @@ export fn test_kernel_fat_stream_boundaries(int n, native.View data, native.Buff
     0
 }
 
+fn _fs_list_first(native.View image, native.Buffer work, native.View path) -> native.FatStep {
+    let mut step = native.fat_list_begin(work,~7,8,512,path);
+    for i in 0..10 {
+        if step.done || step.entry || step.fault != 0 { break; }
+        if step.lba < ~7 { break; }
+        step = native.fat_stream_feed(work,step.lba,native.slice(image,(step.lba-(~7))*512,512));
+    }
+    step
+}
+
+export fn test_kernel_fat_list(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = _fs_image(out,n);
+    let image = native.view(out);
+    let root = if n%2 == 0 { b"" } else { b"/" };
+    let some(needed) = native.fat_list_bytes(512,native.length(root))
+        else { return violation(report,b"list size"); };
+    if needed != 3521 || native.fat_list_bytes(512,16385) != none() ||
+        native.fat_list_bytes(4096,16384) != some(27072) || native.fat_list_bytes(511,0) != none() ||
+        native.fat_list_begin(native.region(work,0,needed-1),0,8,512,root).fault != 2 ||
+        native.fat_list_begin(work,0,8,512,b"../logs").fault != 1 ||
+        native.fat_list_begin(work,0,8,512,b"//").fault != 1 || !guard(work,0) {
+        return violation(report,b"list argument checks");
+    }
+    let small = native.region(work,0,needed);
+    let memory = native.view(small);
+    let start = native.fat_list_begin(small,~7,8,512,root);
+    if start.fault != 0 || start.done || start.entry || start.lba != ~7 ||
+        native.fat_list_item(memory) != none() || native.length(native.fat_list_name(memory)) != 0 ||
+        native.fat_list_advance(small).fault != 3 || native.fat_stream_next(memory) != start {
+        return violation(report,b"premature advance");
+    }
+    let dir = _fs_list_first(image,small,root);
+    if !dir.entry || dir.fault != 0 || dir.done || dir.length != 0 || native.fat_stream_file(memory) != none() ||
+        native.fat_stream_feed(small,0,native.slice(image,0,512)).fault != 3 ||
+        native.fat_stream_next(memory) != dir { return violation(report,b"directory pause"); }
+    // Clobber the borrowed sector. Both names and the next record must survive.
+    native.fill_u8(out,1536,512,0);
+    let some(d) = native.fat_list_item(memory) else { return violation(report,b"missing directory"); };
+    if !d.directory || d.index != 0 || d.cluster != 5 || d.size != 0 || d.attributes != 16 ||
+        d.long_name || d.name_size != 4 || d.alias_size != 4 ||
+        !native.equal(native.fat_list_name(memory),b"LOGS") ||
+        !native.equal(native.fat_list_alias(memory),b"LOGS") || !native.fat_list_advance(small).entry {
+        return violation(report,b"directory fields");
+    }
+    let some(f) = native.fat_list_item(memory) else { return violation(report,b"missing empty file"); };
+    if f.directory || f.index != 1 || f.cluster != 0 || f.size != 0 || f.attributes != 32 ||
+        !native.equal(native.fat_list_name(memory),b"EMPTY.BIN") || !native.fat_list_advance(small).done ||
+        native.fat_list_item(memory) != none() || native.length(native.fat_list_alias(memory)) != 0 ||
+        native.fat_list_advance(small).fault != 3 || !native.fat_stream_next(memory).done ||
+        native.fat_stream_file(memory) != none() || !guard(work,needed) {
+        return violation(report,b"directory end");
+    }
+    _fs_image(out,n);
+    if !_fs_list_first(image,work,b"/loGs").entry { return violation(report,b"nested listing"); }
+    let some(item) = native.fat_list_item(native.view(work)) else { return violation(report,b"missing file"); };
+    if item.index != 0 || item.directory || item.size != size || item.cluster != 2 ||
+        !native.equal(native.fat_list_name(native.view(work)),b"REPORT.DAT") ||
+        !native.fat_list_advance(work).done || _fs_list_first(image,work,b"empty.bin").fault != 6 ||
+        _fs_list_first(image,work,b"logs/missing").fault != 6 {
+        return violation(report,b"nested file");
+    }
+    native.put_u8(out,3680,0);
+    if !_fs_list_first(image,work,b"logs").done { return violation(report,b"empty directory"); }
+    _fs_image(out,n);
+    _fs_link(out,5,5);
+    if _fs_list_first(image,work,b"logs").fault != 5 { return violation(report,b"cyclic listing"); }
+    _fs_link(out,5,0xfff);
+    _fs_record(out,3712,b"AGAIN      ",16,5,0);
+    if _fs_list_first(image,work,b"logs/again").fault != 5 { return violation(report,b"ancestor"); }
+    _fs_record(out,1632,b"LOGS       ",16,5,0);
+    if _fs_list_first(image,work,b"logs").fault != 6 { return violation(report,b"ambiguous listing"); }
+    0
+}
+
+export fn test_kernel_fat_list_boundaries(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let sector = native.region(out,29,512);
+    let size = 1025+n%512;
+    let full = hex"6162636465666768696a6b6cf09f8c90";
+    for mode in 0..5 {
+        // The same VFAT name crosses a fixed-root boundary (0) or a
+        // cluster boundary in a fragmented three-cluster directory.
+        let path = if mode == 0 { b"/" } else { b"logs" };
+        let damage = if mode == 1 { 0 } else { mode };
+        let mut step = native.fat_list_begin(work,51,709,512,path);
+        let mut turns = 0;
+        let mut count = 0;
+        while !step.done && step.fault == 0 {
+            turns += 1;
+            if turns > 32 { return violation(report,b"stalled listing"); }
+            if step.entry {
+                let state = native.view(work);
+                let some(item) = native.fat_list_item(state) else { return violation(report,b"entry state"); };
+                let name = if mode == 3 { b"GLOBE~1.TXT" } else { full };
+                if item.index != count || item.cluster != 341 || item.size != size || item.attributes != 33 ||
+                    item.long_name != (mode != 3) || !native.equal(native.fat_list_name(state),name) ||
+                    !native.equal(native.fat_list_alias(state),b"GLOBE~1.TXT") {
+                    return violation(report,b"boundary entry");
+                }
+                count += 1;
+                step = native.fat_list_advance(work);
+                continue;
+            }
+            if step.lba < 51 || step.lba >= 760 { return violation(report,b"listing range"); }
+            let block = step.lba-51;
+            let source = if block == 348 { 7 } else if block == 9 { 8 } else { block };
+            if !_fs_split_page(sector,source,size,if damage == 4 { 1 } else { damage }) {
+                return violation(report,b"unexpected listing sector");
+            }
+            if block == 7 && mode != 0 {
+                _fs_record(sector,0,b"LOGS       ",16,341,0);
+                native.put_u8(sector,32,0);
+            }
+            step = native.fat_stream_feed(work,step.lba,native.view(sector));
+            native.fill_u8(sector,0,512,0);
+        }
+        if mode == 2 || mode == 4 {
+            if step.fault != (if mode == 2 { 5 } else { 4 }) || count != 0 {
+                return violation(report,b"damaged chain offered a name");
+            }
+        } else if !step.done || count != 1 { return violation(report,b"missing boundary name"); }
+    }
+    0
+}
+
 // Large synthetic volumes use 1 KiB sectors and 4 KiB clusters. Test
 // a high cluster number, a distant table page and a read spanning the
 // last sector of a cluster and the first two sectors of its successor.

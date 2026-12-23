@@ -1945,20 +1945,20 @@ Return the required capacity for the logical sector size and UTF-8 path length. 
 
 Start a read with caller storage, first LBA, sector count, sector size, path, byte offset and byte count. Use `~0` for the count to read through EOF. A zero-length read still checks the allocation chain. The first request is for the volume boot sector. On success the storage owns a copy of the path and any previous reader in it is invalidated.
 
-Paths are relative to the root with one optional leading slash. Use at most 64 components of up to 255 UTF-16 units each. Short aliases use CP437 and long names use UTF-16. Matching folds ASCII letters only. Empty components, `.`, `..` and trailing separators fail. Use [the in-memory reader](#browse-an-in-memory-fat-volume) for directory listings.
+Paths are relative to the root with one optional leading slash. Use at most 64 components of up to 255 UTF-16 units each. Short aliases use CP437 and long names use UTF-16. Matching folds ASCII letters only. Empty components, `.`, `..` and trailing separators fail. To enumerate a directory use [the listing reader](#list-a-fat-directory-from-disk).
 
 ### `native.fat_stream_next`
 
-Read the outstanding request, terminal fault or completion from an unchanged buffer. This operation never replays a payload. The caller can move the entire work buffer between callbacks. Check `fault` before using any other field.
+Read the outstanding sector request, pending directory entry, terminal fault or completion from an unchanged buffer. This operation never replays a payload. The caller can move the entire work buffer between callbacks. Check `fault` before using any other field.
 
 | Code | Meaning |
 | --- | --- |
 | 1 | Invalid extent, sector size, path or argument outside the file size field's range. |
 | 2 | Insufficient workspace. |
-| 3 | Invalid reader state, unexpected LBA, wrong length or input after completion. |
+| 3 | Invalid reader state, unexpected LBA, wrong length, input after completion or incorrect advance. |
 | 4 | Invalid geometry, reserved entries or mismatched allocation table pages. |
 | 5 | Malformed directory record, cycle, invalid link, incorrect chain size or directory over 2 MiB. |
-| 6 | Missing or ambiguous name, wrong component type or target is a directory. |
+| 6 | Missing or ambiguous name, or a file where a directory was expected or vice versa. |
 | 7 | Byte range extends outside this file. |
 
 ### `native.fat_stream_feed`
@@ -1974,6 +1974,60 @@ When a successful feed reports a nonzero `length`, borrow the indicated bytes fr
 ### `native.fat_stream_file`
 
 Return file metadata and the selected byte range once the entire read succeeds. An empty file has size and starting cluster zero. On failure or while reading, this returns `none()`.
+
+## List a FAT directory from disk
+
+Read one entry at a time, even if the directory is larger than memory. The [disk browser](../kernels.md#browse-a-disk-over-serial) uses this loop with asynchronous disk reads and a serial output buffer. Here a complete image supplies each sector. The result counts files whose short names differ from their displayed names, or gives `~0` on failure.
+
+```rustv
+use native;
+
+export fn named_files(native.View image, native.Buffer work) -> int {
+    let some(size) = native.fat_list_bytes(512,0) else { return ~0; };
+    if native.capacity(work) < size || native.length(image)%512 != 0 { return ~0; }
+    let state = native.view(work);
+    let mut step = native.fat_list_begin(work,0,native.length(image)/512,512,b"/");
+    let mut count = 0;
+    while step.fault == 0 && !step.done {
+        if step.entry {
+            let some(item) = native.fat_list_item(state) else { return ~0; };
+            let name = native.fat_list_name(state);
+            let alias = native.fat_list_alias(state);
+            if !item.directory && !native.equal(name,alias) { count += 1; }
+            step = native.fat_list_advance(work);
+        } else {
+            let sector = native.slice(image,step.lba*512,512);
+            step = native.fat_stream_feed(work,step.lba,sector);
+        }
+    }
+    if step.fault != 0 { return ~0; }
+    count
+}
+```
+
+### `native.fat_list_bytes`
+
+Return the required workspace size given a logical sector size and a UTF-8 path length. Add two sectors and at least one path byte to 2,496 bytes. A root listing on a disk with 512-byte sectors uses 3,521 bytes plus a separate input sector.
+
+### `native.fat_list_begin`
+
+Begin a listing in the given storage, supplying the first LBA, sector count, logical sector size and path. An empty path or `/` names the root. Other paths follow the [file reader rules](#stream-a-fat-file-from-disk). Keep the disk stable and the input sector separate from the workspace. The reader validates the directory allocation chain before showing names. It checks individual records as it reaches them, so a late error can follow valid entries. Opening a file checks its own allocation.
+
+### `native.fat_list_item`
+
+Read the pending [entry](../api-types.md#nativefatitem) when `entry` is true. The zero-based index counts regular files and directories in disk order. Volume labels, deleted entries, `.` and `..` are skipped. Returns `none()` when there is no pending entry.
+
+### `native.fat_list_name`
+
+Borrow the displayed UTF-8 name from the workspace until the next advance. Corrupt long names fall back to the short alias. An empty view means there is no entry.
+
+### `native.fat_list_alias`
+
+Borrow the short alias decoded from CP437 as UTF-8. This has the same lifetime as the displayed name. An empty view means there is no entry.
+
+### `native.fat_list_advance`
+
+Consume one entry. Check `fault`, `done` and `entry` in that order. Only a step with all three clear requests a sector at `lba`. Several names can come from a single sector. After a pause, recover the current step with `native.fat_stream_next`. Advancing without a pending name or feeding a sector while a name is pending returns fault 3 and leaves the valid request in place.
 
 ## Parse commands and format terminal output
 

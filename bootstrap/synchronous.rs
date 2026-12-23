@@ -238,6 +238,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type GptStep = rv_GptStep;
         pub type FatStep = rv_FatStep;
         pub type FatFile = rv_FatFile;
+        pub type FatItem = rv_FatItem;
         pub type IoEvent = rv_IoEvent;
         pub type IoReply = rv_IoReply;
         pub type BootInfo = rv_BootInfo;
