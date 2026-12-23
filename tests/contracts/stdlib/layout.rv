@@ -195,3 +195,181 @@ fn test_layout_tiles_and_window() -> result<unit> {
         ok(())
     })
 }
+
+// At the instant one track reaches its cap, how many extra pixels
+// would all the tracks together have consumed? Compare integer ratios
+// before rounding, independently of the distribution loop in sizes.
+fn layout_shares(list<l.Track> tracks, int spare) -> list<int> {
+    let mut available = spare;
+    let mut total = 0;
+    let mut full = list<bool>();
+    for a in tracks {
+        let delta = a.maximum - a.minimum;
+        let mut demand = 0;
+        for b in tracks {
+            let limit = (b.maximum - b.minimum) * a.weight;
+            let share = delta * b.weight;
+            demand += if limit < share { limit } else { share };
+        }
+        let capped = a.weight > 0 && demand <= spare * a.weight;
+        push(full, capped);
+        if capped { available -= delta; } else { total += a.weight; }
+    }
+    let mut result = list<int>();
+    let mut prefix = 0;
+    for i, a in tracks {
+        if full[i] { push(result, a.maximum); }
+        else if a.weight == 0 { push(result, a.minimum); }
+        else {
+            let before = available * prefix / total;
+            prefix += a.weight;
+            push(result, a.minimum + available * prefix / total - before);
+        }
+    }
+    result
+}
+
+fn test_layout_grid_shares() -> result<unit> {
+    trials(|n| {
+        let count = 1 + n % 7;
+        let gap = draw(n, 0) % 5;
+        let mut tracks = list<l.Track>();
+        let mut minimum = (count - 1) * gap;
+        for i in 0..count {
+            let base = draw(n, 3*i + 1) % 11;
+            let cap = base + draw(n, 3*i + 2) % 25;
+            push(tracks, l.Track(base, cap, draw(n, 3*i + 3) % 8));
+            minimum += base;
+        }
+        let spare = draw(n, 22) % 101;
+        let extent = minimum + spare;
+        let spans = layout_shares(tracks, spare);
+        test.equal(l.sizes(extent, tracks, gap)?, spans);
+        if minimum > 0 {
+            test.expect(is_err(l.sizes(minimum-1, tracks, gap)), "below minimum");
+        }
+        let origin = MAX_INT - extent;
+        let box = l.Rect(origin, origin, extent, extent);
+        let xs = l.columns(box, tracks, gap)?;
+        let ys = l.rows(box, tracks, gap)?;
+        let cells = l.grid(box, tracks, tracks, gap, gap)?;
+        test.equal(list_len(cells), count * count);
+        let mut x = origin;
+        for i, w in spans {
+            if i > 0 { x += gap; }
+            test.equal(xs[i], l.Rect(x, origin, w, extent));
+            test.equal(ys[i], l.Rect(origin, x, extent, w));
+            for j, h in spans {
+                let cell = cells[j * count + i];
+                test.equal(cell, l.Rect(x, ys[j].y, w, h));
+                test.expect(l.valid(cell), "overflowing cell");
+                test.equal(l.contains(cell, cell.x, cell.y), w > 0 && h > 0);
+                test.equal(l.contains(cell, cell.x + w, cell.y), false);
+            }
+            x += w;
+        }
+        ok(())
+    })
+}
+
+fn test_layout_clipped_rows() -> result<unit> {
+    trials(|n| {
+        let count = draw(n, 0) % 19;
+        let stride = 1 + draw(n, 1) % 17;
+        let height = draw(n, 2) % 41;
+        let requested = if n % 2 == 0 { n } else { draw(n, 3) % (count * stride + 1) };
+        let area = l.Rect(MAX_INT-1, MAX_INT-height, 1, height);
+        let extent = count * stride;
+        let limit = if height < extent { extent - height } else { 0 };
+        let offset = if requested < limit { requested } else { limit };
+        let view = l.scroll(height, count, stride, requested)?;
+        test.equal(view.maximum, limit);
+        test.equal(view.offset, offset);
+        test.equal(view.first * stride + view.clipped, offset);
+        test.expect(view.clipped < stride && view.end <= count, "row limits");
+
+        // Count the pixels of each source row inside the viewing interval.
+        let rows = l.visible_rows(area, count, stride, requested)?;
+        let mut seen = 0;
+        for index in 0..count {
+            let mut pixels = 0;
+            let mut clipped = 0;
+            for y in (index * stride)..((index + 1) * stride) {
+                if y < offset { clipped += 1; }
+                else if y < offset + height { pixels += 1; }
+            }
+            if pixels == 0 { continue; }
+            let row = rows[seen];
+            let top = area.y + (index * stride + clipped - offset);
+            test.equal(row.index, index);
+            test.equal(row.index, view.first + seen);
+            test.equal(row.clipped, clipped);
+            test.equal(row.bounds, l.Rect(area.x, top, 1, pixels));
+            seen += 1;
+        }
+        test.equal(list_len(rows), seen);
+        test.equal(view.end, view.first + seen);
+        for y in 0..height {
+            let expected = if offset + y < extent { some((offset + y) / stride) } else { none() };
+            test.equal(l.row_at(area, count, stride, requested, area.x, area.y + y), expected);
+        }
+        test.equal(l.row_at(area, count, stride, requested, area.x, MAX_INT), none());
+        test.expect(is_err(l.reveal(height, count, stride, requested, count)), "index at end");
+        if count > 0 {
+            let index = draw(n, 4) % count;
+            let start = index * stride;
+            let dest = l.reveal(height, count, stride, requested, index)?;
+            let want = if stride > height || start < offset { start }
+                else if start + stride > offset + height { start + stride - height }
+                else { offset };
+            test.equal(dest.offset, want);
+            test.equal(l.reveal(height, count, stride, dest.offset, index)?, dest);
+        }
+        ok(())
+    })
+}
+
+fn test_layout_output_limits() -> result<unit> {
+    let track = l.fixed(1);
+    test.equal(l.sizes(4096, [track; 4096], 0)?, [1; 4096]);
+    test.expect(is_err(l.sizes(4097, [track; 4097], 0)), "track limit");
+    let area = l.Rect(0, 0, 1025, 1024);
+    let side = [track; 1024];
+    test.expect(is_err(l.grid(area, [track; 1025], side, 0, 0)), "grid limit");
+    let cells = l.grid(area, side, side, 0, 0)?;
+    test.equal(list_len(cells), 1048576);
+    test.equal(cells[1048575], l.Rect(1023, 1023, 1, 1));
+
+    let port = l.Rect(0, 0, 1, 1048577);
+    test.expect(is_err(l.visible_rows(port, 1048577, 1, 0)), "visible row limit");
+    let rows = l.visible_rows(port, 1048576, 1, MAX_INT)?;
+    test.equal(list_len(rows), 1048576);
+    let last = rows[1048575];
+    test.equal(last.bounds, l.Rect(0, 1048575, 1, 1));
+    test.equal(last.index, 1048575);
+    test.equal(last.clipped, 0);
+    ok(())
+}
+
+fn test_layout_aspect_limits() -> result<unit> {
+    trials(|n| {
+        let w = draw(n, 0) % 63;
+        let h = draw(n, 1) % 63;
+        let nw = 1 + draw(n, 2) % 127;
+        let nh = 1 + draw(n, 3) % 127;
+        let box = l.Rect(MAX_INT-w, MAX_INT-h, w, h);
+        // Select the limiting axis before truncating either dimension.
+        let across = w * nh <= h * nw;
+        let width = if across { w } else { h * nw / nh };
+        let height = if across { w * nh / nw } else { h };
+        let want = l.Rect(box.x + (w-width)/2, box.y + (h-height)/2, width, height);
+        test.equal(l.fit(box, l.Size(nw, nh))?, want);
+        test.expect(is_err(l.fit(box, l.Size(nw, 0))), "zero aspect");
+        let square = l.Rect(0, 0, 10, 10);
+        test.equal(l.fit(square, l.Size(11, 12))?, l.Rect(0, 0, 9, 10));
+        test.equal(l.fit(square, l.Size(12, 11))?, l.Rect(0, 0, 10, 9));
+        test.equal(l.fit(square, l.Size(MAX_INT-1, MAX_INT))?, l.Rect(0, 0, 9, 10));
+        test.equal(l.fit(square, l.Size(MAX_INT, MAX_INT))?, square);
+        ok(())
+    })
+}

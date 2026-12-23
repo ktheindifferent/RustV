@@ -227,6 +227,12 @@ the shape test distinguish the 16,777,216-element limit from one row
 over it without materializing either shape. The attention test places
 a nonfinite product above the diagonal to check masking before evaluation.
 
+Run `python3 tools/contracts.py stdlib.layout --seed 3011534 --cases 16384`
+for track allocation, pixel clipping and the exact grid and visible row
+limits. Replay `0` includes an 11 by 12 image in a 10 by 10 box. A
+truncated height of 10 can still exceed the box before rounding. In
+`core/layout.rv`, use the height when the computed height ties the limit.
+
 Run `python3 tools/contracts.py stdlib.tween --seed 4484465 --cases 65536`
 for constant lines, polynomial references, keyframe boundaries and motion.
 Replay input `0` includes the maximum finite extrapolation in either

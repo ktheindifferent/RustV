@@ -94,7 +94,7 @@ Divide both dimensions and return a flat list of cells in row-major order. Limit
 
 ### `layout.fit`
 
-Center an image inside the box, preserving the supplied positive aspect ratio and rounding the shorter scaled dimension down to whole pixels.
+Center an image inside the box. Use the largest scale that fits both axes, then round down to whole pixels. For example, an 11 by 12 image fits a 10 by 10 box at 9 by 10. Both input image dimensions must be positive.
 
 ### `layout.place`
 

@@ -202,6 +202,8 @@
 
 ### Fixed
 
+- [`layout.fit`](docs/api/layout.md#layoutfit) chooses the limiting axis before rounding. An 11 by 12 image now fits a 10 by 10 box at 9 by 10. [Layout tests](tests/contracts/stdlib/layout.rv) also check weighted shares, clipped rows and the limits on tracks and grid cells.
+
 - [`tween.lerp`](docs/api/tween.md#tweenlerp) preserves equal finite endpoints even at the largest finite positive and negative amounts. [Curve tests](tests/contracts/stdlib/tween.rv) check extrapolation, easing, Bézier samples, keyframes and motion.
 
 - On Windows the compiler now retries temporary file cleanup for up to two seconds when an executable or library is still in use. Unresolved cleanup errors name the directory in a warning. Published applications and build outputs stay in place.
