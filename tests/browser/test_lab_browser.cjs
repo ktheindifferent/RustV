@@ -130,6 +130,42 @@ async function test(browser) {
     assert.equal(await page.locator(".inspector:visible li:focus").count(), 1);
     await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("legacy.html").href);
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await page.click("#input-preview > summary");
+    const samples = (await page.getAttribute("#input-preview", "data-draws")).split(",");
+    assert.equal(await page.textContent("#preview-value"), samples[0]);
+    assert.ok(await page.isDisabled("#prev-draw"));
+    await page.click("#more-draw");
+    assert.equal(await page.textContent("#preview-value"), samples[1]);
+    await page.fill("#preview-draw", String(samples.length));
+    assert.ok(await page.isDisabled("#copy-value"));
+    assert.ok(await page.isDisabled("#copy-preview"));
+    await page.fill("#preview-draw", String(samples.length - 1));
+    assert.equal(await page.textContent("#preview-value"), samples.at(-1));
+    assert.ok(await page.isDisabled("#more-draw"));
+    assert.equal(await page.locator("#preview-edge option").count(), 23);
+    await page.selectOption("#preview-edge", "18446744073709551615");
+    assert.equal(await page.textContent("#preview-note"), "0xffffffffffffffff");
+    await page.click("#copy-value");
+    assert.equal(await page.evaluate(() => window.copied), "18446744073709551615");
+    await page.fill("#search-box", "stdlib.bytes");
+    await page.click("#copy-preview");
+    const reproduce = await page.evaluate(() => window.copied);
+    assert.match(reproduce, /^python3 tools\/contracts.py stdlib\.bytes /);
+    assert.ok(reproduce.endsWith("--replay 18446744073709551615"), reproduce);
+    assert.ok(!reproduce.includes("--from-draw"), reproduce);
+    assert.equal(await page.isVisible("#load-value"), false);
+    for (const width of [1440, 780, 390, 320]) {
+        await page.setViewportSize({width, height: 740});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            "#input-preview, .preview-grid, #preview-result, .preview-actions"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await page.fill("#search-box", "suite-that-does-not-exist");
+    assert.equal(await page.isVisible("#copy-preview"), false);
+    await page.click("#input-preview > summary");
     await inspect(page, "bytes.len");
     assert.equal(await page.textContent("#function-suites .recorded"), "Failed · Phase unknown");
     assert.match(await page.textContent("#function-summary"), /1 with unknown phase/);
@@ -448,6 +484,23 @@ async function test(browser) {
         value: {writeText: async command => { window.copied = command; }}
     }));
     assert.equal(await page.locator("#next-draws").count(), 0);
+    await page.click("#input-preview > summary");
+    assert.equal(await page.locator("#preview-edge").count(), 0);
+    assert.equal(await page.inputValue("#preview-draw"), last);
+    assert.ok(await page.isDisabled("#prev-draw") && await page.isDisabled("#more-draw"));
+    const exact = await page.textContent("#preview-value");
+    await page.fill("#preview-draw", "18446744073709551614");
+    assert.ok(await page.isDisabled("#load-value"));
+    await page.fill("#preview-draw", last);
+    assert.equal(await page.inputValue("#timeout"), "420");
+    await page.click("#load-value");
+    assert.equal(await page.inputValue("#input"), exact);
+    assert.equal(await page.inputValue("#from-draw"), "");
+    assert.equal(await page.inputValue("#trials"), "1");
+    assert.equal(await page.inputValue("#timeout"), "3600");
+    await page.fill("#input", "");
+    await page.click("#configure");
+    await page.click("#input-preview > summary");
     await page.click("#copy-check");
     const command = await page.evaluate(() => window.copied);
     assert.ok(command.includes("--from-draw " + last + " --cases 1"), command);
@@ -466,7 +519,7 @@ async function test(browser) {
     await page.click("#deselect");
     await page.click("#catalog-edits > summary");
     await page.click("#configure");
-    assert.equal(await page.inputValue("#timeout"), "420");
+    assert.equal(await page.inputValue("#timeout"), "3600");
     for (const value of ["0", "3601", "1.25", ""]) {
         await page.fill("#timeout", value);
         await page.click("#verify");

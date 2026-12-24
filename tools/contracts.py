@@ -484,6 +484,7 @@ def catalog(root=ROOT):
     std = set().union(*public.values())
     return dict(suites=suites, stdlib=len(std), compiler=len(frontend), kernels=len(exports),
                 lantern_exports=len(lantern), source_id=source_id(root),
+                boundary_inputs=list(trial_sequence(0, 0, None)),
                 missing=sorted((std | set(frontend.values()) | set(exports.values()) | set(lantern.values())) - covered))
 
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text;
+use std random;
 
 fn escape(text value) -> text { text.escape_html(value) }
 
@@ -522,6 +523,47 @@ fn source_notice(Report catalog, Report shown, map<text,Suite> reports) -> text 
         catalog_edits(catalog,reports,is_some(shown.full_check))
 }
 
+// Generate values with the same RustV operation as support.rv. Use the
+// recorded boundary order if available. Older reports still have the
+// settings needed for a preview with the current generator.
+fn preview_inputs(Report catalog, Report report) -> text {
+    if is_none(report.seconds) || is_some(report.replay) { return ""; }
+    let ok(seed) = parse_int(report.seed) else { return ""; };
+    let ok(first) = parse_int(option_unwrap_or(report.from_draw,"0")) else { return ""; };
+    let edges = if is_some(report.from_draw) { list<text>() }
+        else { option_unwrap_or(report.boundary_inputs,option_unwrap_or(catalog.boundary_inputs,list<text>())) };
+    let mut choices = list<text>();
+    for value in edges {
+        let label = escape(value);
+        push(choices,f"<option value='{label}'>{label}</option>");
+    }
+    let boundaries = if list_len(choices) == 0 { "" } else {
+        "<label>Boundary input<select id='preview-edge'><option value=''>Use generated draw</option>" +
+        text_join(choices,"") + "</select></label>"
+    };
+    // A draw index can be larger than a JavaScript safe integer. Pass
+    // both the first index and all input values as decimal strings.
+    let end = first + (report.trials-1);
+    let values = [for i in 0..report.trials { int_text(random.int_at(seed,first+i)) }];
+    let draws = text_join(values,",");
+    let limits = if first == end { f"Draw {first}" } else { f"Draws {first} to {end}" };
+    let total = list_len(edges);
+    let label = if total == 0 { limits } else { f"{total} boundary inputs · {limits}" };
+    f"<details class='gaps helpers' id='input-preview' data-first='{first}' data-draws='{draws}'>" +
+        f"<summary>Preview inputs <span>{label}</span></summary>" +
+        "<p>Recreate values from the run settings with this version of the fuzzer. Each test shows how many inputs it tried.</p>" +
+        "<div class='preview-grid'>" + boundaries +
+        "<label>Draw index<span class='preview-step'>" +
+        "<button id='prev-draw' aria-label='Previous draw'>−</button>" +
+        f"<input id='preview-draw' value='{first}' inputmode='numeric' maxlength='20' aria-describedby='preview-note'>" +
+        "<button id='more-draw' aria-label='Next draw'>+</button></span></label>" +
+        "<output id='preview-result' aria-live='polite'><code id='preview-value'></code>" +
+        "<span id='preview-note'></span></output></div>" +
+        "<div class='preview-actions'><button class='small' id='copy-value'>" + icon("copy") + "Copy input</button>" +
+        "<button class='small live-only' id='load-value'>" + icon("repeat") + "Use as replay</button>" +
+        "<button class='small' id='copy-preview'></button></div></details>"
+}
+
 // Prepare another range of the same length, shortening only the final
 // range. The index can exceed the browser's exact integer range.
 fn next_draws(Report report) -> text {
@@ -607,6 +649,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
         }
     }
     push(out,"</div>" + source_notice(catalog,shown,reports) + metrics(catalog,shown));
+    push(out,preview_inputs(catalog,shown));
     if let some(check) = shown.full_check {
         if check.passed && check.require_compiler_trials != some(true) {
             push(out,"<p class='source-note'>This earlier full check allowed fixed examples to cover compiler lines and branch outcomes. Run a new full check to verify coverage during input trials.</p>");

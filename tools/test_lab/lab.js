@@ -24,7 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#toast').hidden = false;
     fade = setTimeout(() => { $('#toast').hidden = true; }, 3200);
   }
-  async function copy(command) {
+  async function copy(command, message = 'Command copied') {
     try {
       await navigator.clipboard.writeText(command);
     } catch {
@@ -39,7 +39,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
     }
-    toast('Command copied');
+    toast(message);
   }
   const failures = () => rows.filter(r => r.box && r.state === 'failed').map(r => r.name);
   function controls() {
@@ -72,6 +72,11 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#no-detail').hidden = Boolean(item);
     $('#detail').scrollTop = 0;
     active = item?.name;
+    const replay = $('#copy-preview');
+    if (replay) {
+      replay.hidden = !item?.box;
+      replay.textContent = item?.box ? 'Copy replay for ' + item.name : '';
+    }
     if (!item) return;
     // Expand measured functions matching the search. Leave manually
     // opened cases alone when clearing the filter.
@@ -369,6 +374,70 @@ document.addEventListener('DOMContentLoaded', () => {
     next.onclick = () => display(page.selectedIndex + 1);
     apply();
   }
+  // Keep the draw and the value separate. Convert to Number only after
+  // bounding the array offset, which is at most 99,999.
+  function prepareInputs() {
+    const preview = $('#input-preview');
+    if (!preview) return;
+    const values = preview.dataset.draws.split(',');
+    const first = BigInt(preview.dataset.first);
+    const last = first + BigInt(values.length - 1);
+    const edge = $('#preview-edge');
+    const index = $('#preview-draw');
+    let value;
+    function refresh() {
+      const boundary = edge?.value;
+      const pos = /^[0-9]{1,20}$/.test(index.value) ? BigInt(index.value) : -1n;
+      const valid = pos >= first && pos <= last;
+      value = boundary || (valid ? values[Number(pos - first)] : null);
+      index.setAttribute('aria-invalid', String(!value));
+      $('#prev-draw').disabled = !!boundary || !valid || pos === first;
+      $('#more-draw').disabled = !!boundary || !valid || pos === last;
+      $('#preview-value').textContent = value || 'Outside this range';
+      $('#preview-note').textContent = value
+        ? '0x' + BigInt(value).toString(16).padStart(16, '0')
+        : 'Enter a draw from ' + first + ' to ' + last;
+      for (const button of preview.querySelectorAll('button.small')) button.disabled = !value;
+    }
+    if (edge) edge.onchange = refresh;
+    index.oninput = () => {
+      if (edge) edge.value = '';
+      refresh();
+    };
+    function step(delta) {
+      index.value = String(BigInt(index.value) + delta);
+      refresh();
+    }
+    $('#prev-draw').onclick = () => step(-1n);
+    $('#more-draw').onclick = () => step(1n);
+    $('#copy-value').onclick = () => copy(value, 'Input copied');
+    $('#copy-preview').onclick = () => {
+      const item = rows.find(row => row.name === active && row.box);
+      if (!item || !value) return;
+      try { reproduce(recorded(value, false, [item.name])); }
+      catch (error) { warn(error.message); }
+    };
+    $('#load-value').onclick = () => {
+      if (!live || !value) return;
+      loadSettings('', 1, value);
+      $('#input').focus();
+    };
+    refresh();
+  }
+
+  function loadSettings(first, count, replay) {
+    const data = $('#snapshot').dataset;
+    $('#seed').value = data.seed;
+    $('#stage').value = data.stage;
+    $('#trials').value = count;
+    $('#timeout').value = data.timeout;
+    $('#from-draw').value = first;
+    $('#input').value = replay;
+    $('#measure').checked = data.measure === 'true';
+    $('#sdk-coverage').checked = data.sdkCoverage === 'true';
+    settings(true);
+  }
+
   function mount(fresh) {
     // A completed job or a history change replaces the report nodes.
     lookup.close();
@@ -390,6 +459,7 @@ document.addEventListener('DOMContentLoaded', () => {
               calls, gaps: !!panel.querySelector('.call-gap'), search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
     locations.clear();
+    prepareInputs();
     for (const section of all('.by-function')) prepareCoverage(section);
     const review = $('#review-sources');
     if (review) review.onclick = () => {
@@ -771,16 +841,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const next = target.closest('#next-draws');
     if (next && live) {
-      const data = $('#snapshot').dataset;
-      $('#seed').value = data.seed;
-      $('#stage').value = data.stage;
-      $('#trials').value = next.dataset.count;
-      $('#timeout').value = data.timeout;
-      $('#from-draw').value = next.dataset.first;
-      $('#input').value = '';
-      $('#measure').checked = data.measure === 'true';
-      $('#sdk-coverage').checked = data.sdkCoverage === 'true';
-      settings(true);
+      loadSettings(next.dataset.first, next.dataset.count, '');
       $('#from-draw').focus();
       return;
     }

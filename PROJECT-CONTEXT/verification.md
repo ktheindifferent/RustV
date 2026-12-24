@@ -658,6 +658,14 @@ error from its callback to include the edit name and original offset.
 checks the 4 KiB fixture limit, 16-byte growth cap, failure propagation,
 token positions, UTF-8 replacement and Base64 padding.
 
+Test Lab builds **Preview inputs** with `random.int_at` and the
+catalog's `boundary_inputs` from `tools/contracts.py`. The generated
+values stay in the HTML preview, outside the saved JSON. Preserve the
+first draw as a decimal string and do interval arithmetic with BigInt
+in the browser. Run `python3 tests/test_lab.py --browser` to compare
+the RustV output against the runner's trial sequence and replay values
+above the JavaScript safe integer limit.
+
 `--from-draw INDEX` sets `RUSTV_FROM_DRAW` in the RustV harness and
 `tests/contracts/kernel_host.rs`. Presence skips the fixed inputs, even
 at index 0. Keep the seed and first draw as separate decimal strings

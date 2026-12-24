@@ -243,6 +243,18 @@ def export(work):
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     page = work / "build/contracts/index.html"
     html = page.read_text(encoding="utf-8")
+    # Compare the RustV draw preview to the runner's independent oracle.
+    sys.path.insert(0, str(ROOT / "tools"))
+    import contracts
+    edges = contracts.trial_sequence(0, 0, None)
+    assert fixture["boundary_inputs"] == list(edges)
+    expected = contracts.trial_sequence(int(fixture["seed"]), fixture["trials"], None, 0)
+    assert f"data-draws='{','.join(expected)}'" in html
+    for bad in ([""], ["-1"], [str(1 << 64)], ["<em>"], ["0"] * 257):
+        source.write_text(json.dumps({**fixture, "boundary_inputs": bad}), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"boundary input" in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
     identity = fixture["source_id"]
     assert "<details id='catalog-edits'>" not in html
     assert f"title='{identity}'>{identity[:12]}</code>" in html and "Sources differ." not in html

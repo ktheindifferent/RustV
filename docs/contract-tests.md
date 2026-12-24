@@ -57,6 +57,15 @@ see the suite names when several run together. A batch counts toward
 completion once its results are available. **Reviewing results** includes
 checking coverage and saving the report.
 
+Expand **Preview inputs** to regenerate values from a run's settings.
+Choose a boundary input or enter a draw index. The preview shows the
+unsigned decimal value used for replay and its hexadecimal form.
+**Copy input** copies the decimal value. **Copy replay** uses the
+suite open in the inspector. In a live session **Use as replay** loads
+the settings without starting a run. Check your suite selection before
+starting. A preview cannot tell you whether a failed test reached that
+input. Use the attempted input count and failure detail for that.
+
 After a run, **Load next range** fills in the following draws under the
 same seed, stage, time limit and measurement setting. It keeps your current suite
 selection. Review those settings before you run again. This control
