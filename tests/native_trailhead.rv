@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the Trailhead model with the same workspace as the visual app.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    if native.capacity(work) != 4096 { return 1; }
+    let data = native.view(work);
+    native.fill_u8(work,3584,512,0x5a);
+    let mut book = start();
+    let long = b"0123456789012345678901234567";
+    for i in 0..32 {
+        put_item(work,i,false,long);
+        book.count += 1;
+    }
+    if edit(work,book,true).notice != 3 { return 2; }
+    for i in 0..96 {
+        book.selected = i%32;
+        book = pack_key(work,book,0,32);
+    }
+    if book.past != 64 || packed_count(book,data) != 32 { return 3; }
+    for i in 0..64 {
+        book = replay(work,book,false);
+        if checked_at(data,31-i%32) != (i>=32) { return 4; }
+    }
+    if replay(work,book,false).notice != 7 { return 5; }
+    for i in 0..64 {
+        book = replay(work,book,true);
+        if checked_at(data,i%32) != (i>=32) { return 6; }
+    }
+    if replay(work,book,true).notice != 9 { return 7; }
+    let capture = native.region(video,0,1118);
+    let dumped = save_list(capture,data,book);
+    if dumped.failed || dumped.size != 1118 { return 8; }
+    for i in 0..32 {
+        book.selected = if i%2 == 0 { 0 } else { book.count-1 };
+        book = pack_key(work,book,0xd3,0);
+    }
+    if book.count != 0 || book.selected != 0 { return 9; }
+    for i in 0..32 { book = replay(work,book,false); }
+    for i in 0..32 {
+        if !checked_at(data,i) || !native.equal(item(data,i),long) { return 10; }
+    }
+    book = pack_key(work,book,0,32);
+    if replay(work,book,true).notice != 9 { return 11; }
+    let some(copy) = restore(work,native.written(native.view(capture),dumped)) else { return 12; };
+    if copy.count != 32 || packed_count(copy,data) != 32 { return 13; }
+    for i in 3584..4096 { if native.u8(data,i) != 0x5a { return 14; } }
+    if is_some(restore(work,b"[x] Valid\n[ ] \t\n")) ||
+        is_some(restore(work,b"[x] 01234567890123456789012345678\n")) ||
+        is_some(restore(work,b"[y] Missing\n")) { return 15; }
+    let some(empty) = restore(work,b"\r\n") else { return 16; };
+    if empty.count != 0 || save_list(capture,data,empty).size != 32 { return 17; }
+    let some(single) = restore(work,b"[ ] Water") else { return 18; };
+    if single.count != 1 || !native.equal(item(data,0),b"Water") { return 19; }
+    for i in 1..9 { book = clock_key(book,108,i*SECOND); }
+    if book.marks != 6 || book.splits[0] != 3*SECOND || book.splits[5] != 8*SECOND { return 20; }
+    book = clock_key(book,32,9*SECOND);
+    if time_of(book,10*SECOND) != 9*SECOND { return 21; }
+    book = clock_key(book,32,11*SECOND);
+    if time_of(book,DAY+3*SECOND) != DAY { return 22; }
+    let stream = b"Boot\t\r\n-- Trailhead --\r\n[x] Old\r\n-- End --\r\n\r\n-- Trailhead --\r\n[ ] New\r\n-- End --\r\n";
+    let some(latest) = restore(work,stream) else { return 23; };
+    if latest.count != 1 || !native.equal(item(data,0),b"New") || checked_at(data,0) { return 24; }
+    let cut = b"\r\n-- Trailhead --\r\n[ ] -- End --\r\n-- End --\r\n\r\n-- Trailhead --\r\n[ ] Lost\r\n-- End --\r";
+    let some(good) = restore(work,cut) else { return 25; };
+    if good.count != 1 || !native.equal(item(data,0),b"-- End --") { return 26; }
+    if is_some(restore(work,b"\r\n-- Trailhead --\r\n[ ] Lost\r\n")) { return 27; }
+    let some(blank) = restore(work,b"\r\n-- Trailhead --\r\n\r\n-- End --\r\n") else { return 28; };
+    if blank.count != 0 { return 29; }
+    let unix = b"-- Trailhead --\n[x] Flask\n-- End --\n";
+    let some(lf) = restore(work,unix) else { return 30; };
+    if lf.count != 1 || !native.equal(item(data,0),b"Flask") || !checked_at(data,0) { return 31; }
+    74
+}

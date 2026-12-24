@@ -221,7 +221,7 @@ fn key_packet(text code, bool down) -> bytes {
         ",\"key\":{\"type\":\"qcode\",\"data\":\""+code+"\"}}}")
 }
 
-fn keyboard_dialog(net.Connection monitor, path log) -> result<unit> {
+fn keyboard_dialog(net.Connection monitor, path log, list<text> taps, int delay) -> result<unit> {
     let greeting = serial_until(monitor,b"\r\n",16384)?;
     if is_none(buf.find(greeting,b"\"QMP\"")) { return err("expected QMP greeting"); }
     net.tcp_write(monitor,b"{\"execute\":\"qmp_capabilities\"}\r\n",5000)?;
@@ -232,19 +232,37 @@ fn keyboard_dialog(net.Connection monitor, path log) -> result<unit> {
         time.sleep(50);
         budget -= 1;
     }
-    for code in ["a","c","d","left","left","b","delete","end","ret"] {
+    if delay > 30 { time.sleep(900); }
+    for i, tap in taps {
+        let code = if tap == "A" { "a" } else { tap };
         let mut keys = [key_packet(code,true),key_packet(code,false)];
-        if code == "a" {
+        if tap == "A" {
             keys = [key_packet("shift",true),keys[0],keys[1],key_packet("shift",false)];
         }
         let packet = buf.join([b"{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[",
             buf.join(keys,b","),b"]}}\r\n"],b"");
         net.tcp_write(monitor,packet,5000)?;
-        if code == "ret" { return ok(()); }
+        if i+1 == list_len(taps) { return ok(()); }
         qmp_return(monitor)?;
-        time.sleep(30);
+        time.sleep(delay);
     }
     err("keyboard input ended early")
+}
+
+fn keyboard_boot(mut list<text> options, path log, list<text> keys, int delay,
+    int code, text trace) -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    list_extend(options,["-qmp","tcp:"+room.address+",nodelay=on"]);
+    let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
+    let outcome = serial_dialog(room,|monitor| { keyboard_dialog(monitor,log,keys,delay) });
+    net.listener_close(room);
+    while let some(line) = process.next_line(child)? { stderr(line); }
+    let status = process.finish(child)?;
+    let debug = fs.read_text_bounded(log,1024)?;
+    if let err(why) = outcome { return err(f"QEMU keyboard exit {status}, trace {debug}, {why}"); }
+    if status != code*2+1 || debug != trace { return err(f"QEMU keyboard exit {status}, trace {debug}"); }
+    print(f"QEMU keyboard   kernel status {code}   trace {debug}");
+    ok(())
 }
 
 fn keyboard_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
@@ -265,23 +283,55 @@ fn keyboard_checks(path sdk, path root, path esp, path target, path log) -> resu
         if command(sdk,flags)? != 0 { return err("keyboard build failed"); }
         let serial = if uart { "null" } else { "none" };
         let drive = if ata { path_text(raw)? } else { "" };
-        let mut options = disk_options(machine(esp,log,true,"max",2,false,serial)?,drive);
-        let room = net.tcp_listen("127.0.0.1:0")?;
-        list_extend(options,["-qmp","tcp:"+room.address+",nodelay=on"]);
-        let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
-        let outcome = serial_dialog(room,|monitor| { keyboard_dialog(monitor,log) });
-        net.listener_close(room);
-        while let some(line) = process.next_line(child)? { stderr(line); }
-        let status = process.finish(child)?;
-        let debug = fs.read_text_bounded(log,1024)?;
-        if let err(why) = outcome {
-            return err(f"QEMU keyboard {mask}, exit {status}, trace {debug}, {why}");
-        }
-        let code = 70+mask;
-        if status != code*2+1 || debug != trace {
-            return err(f"QEMU keyboard exit {status}, trace {debug}");
-        }
-        print(f"QEMU keyboard   kernel status {code}   trace {debug}");
+        let options = disk_options(machine(esp,log,true,"max",2,false,serial)?,drive);
+        let keys = ["A","c","d","left","left","b","delete","end","ret"];
+        keyboard_boot(options,log,keys,30,70+mask,trace)?;
+    }
+    ok(())
+}
+
+fn trailhead_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let base = [path("examples/os/trailhead.rvp"),path("examples/os/trail_model.rv"),
+        path("--stack"),path("65536"),path("--workspace"),path("4096"),path("--paging"),
+        path("--emulator"),path("-o"),target];
+    let mut model = base;
+    push(model,path("tests/native_trailhead.rv"));
+    if command(sdk,model)? != 0 { return err("Trailhead model did not build"); }
+    boot(esp,log,true,74,"EPK")?;
+
+    let data = fs.join(root,"pack.txt");
+    let uart = fs.join(root,"pack.out");
+    fs.replace_text(data,"[ ] Map\n[x] Rope\n")?;
+    let mut program = base;
+    list_extend(program,[path("examples/os/trailhead.rv"),path("--keyboard"),path("--pci"),
+        path("--serial"),path("--resource"),data]);
+    if command(sdk,program)? != 0 { return err("Trailhead did not build"); }
+    let serial = "file:"+text_replace(path_text(uart)?,",",",,");
+    let options = machine(esp,log,true,"max",2,false,serial)?;
+    // Load a list, edit in the middle, remove, undo, redo, export twice,
+    // switch pages, cancel the exit dialog and then confirm.
+    let keys = ["spc","n","A","t","l","s","left","a","ret","delete","u","s","y","s",
+        "tab","l","spc","3","end","1","q","esc","q","ret"];
+    keyboard_boot(options,log,keys,100,0,"EAPKSTB")?;
+    let output = fs.read_regular_bounded(uart,65536)?;
+    let prefix = b"\r\n-- Trailhead --\r\n";
+    let end = b"-- End --\r\n";
+    let first = buf.join([prefix,b"[x] Map\r\n[x] Rope\r\n[ ] Atlas\r\n",end],b"");
+    let second = buf.join([prefix,b"[x] Map\r\n[x] Rope\r\n",end],b"");
+    if !buf.ends_with(output,buf.concat(first,second)) { return err("Trailhead export mismatch"); }
+
+    // Use the serial capture exactly as written, including firmware and
+    // the older export. Send the saved list to a different file.
+    let mut reopen = base;
+    list_extend(reopen,[path("examples/os/trailhead.rv"),path("--keyboard"),path("--pci"),
+        path("--serial"),path("--resource"),uart]);
+    if command(sdk,reopen)? != 0 { return err("Trailhead did not rebuild"); }
+    let again = fs.join(root,"reopened.out");
+    let port = "file:"+text_replace(path_text(again)?,",",",,");
+    let fresh = machine(esp,log,true,"max",2,false,port)?;
+    keyboard_boot(fresh,log,["s","q","ret"],100,0,"EAPKSTB")?;
+    if !buf.ends_with(fs.read_regular_bounded(again,65536)?,second) {
+        return err("Trailhead could not reload the latest export");
     }
     ok(())
 }
@@ -1027,6 +1077,7 @@ fn main() -> result<unit> {
     timer_checks(sdk,esp,target,log)?;
     event_checks(sdk,root.path,esp,target,log)?;
     keyboard_checks(sdk,root.path,esp,target,log)?;
+    trailhead_checks(sdk,root.path,esp,target,log)?;
     split_checks(sdk,root.path,esp,target,log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;

@@ -263,6 +263,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Disk Browser](docs/kernels.md#browse-a-disk-over-serial) | Select GPT and [primary MBR](docs/kernels.md#select-a-primary-mbr-partition) partitions, list directories, read a byte range or check a file over serial. |
 | [File Reader](docs/kernels.md#open-a-file-on-a-second-disk) | Read files from a separate disk after firmware exit. Check the whole file and display a preview with a fixed buffer. |
 | [Partition map](docs/kernels.md#find-partitions-on-a-disk) | Read both GPT copies in a kernel, display the partition layout and inspect a [four-volume data disk](examples/os/volume_data.rv). |
+| [Trailhead](docs/kernels.md#boot-trailhead) | Boot a packing list, stopwatch and PCI browser. Edit with the keyboard, undo changes and reopen the last serial export. |
 | [Split Clock](docs/kernels.md#time-laps-with-split-clock) | Record laps over serial with a live display. Export CSV and load the times as targets on the next boot. |
 | [Cadence](docs/kernels.md#run-periodic-jobs) | Schedule three jobs on the ACPI PM timer after firmware exit and display completed and missed deadlines. |
 | [Disk Survey](docs/kernels.md#read-a-second-disk) | Boot a read-only RustV disk sampler in QEMU. Read a separate ATA drive after firmware exit and plot nonzero byte counts and display two checksums. |

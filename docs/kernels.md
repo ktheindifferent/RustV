@@ -272,6 +272,50 @@ The target is an x86 PC with a firmware-configured [8042 controller](https://wik
 
 Read `event.keyboard` to inspect timeouts and parity errors. [native.read_key](api/native.md#read-the-pc-keyboard) handles both and clears held keys on lost input. Keep the 40-byte state separate from the line editor. The callback can receive a timer wake and a key together. Check `t.ready` independently.
 
+### Boot Trailhead
+
+[Trailhead](../examples/os/trailhead.rv) is a packing list, a stopwatch and a device browser. It runs after firmware exit, draws straight into the framebuffer and keeps its state in 4 KiB of workspace.
+
+![A mountain lake beside a seven-item day pack, with Water filter selected](assets/trailhead.png)
+
+Build a disk from the [record layout](../examples/os/trailhead.rvp), [editing logic](../examples/os/trail_model.rv) and display code. In the SDK use `./rustv-os`. The QEMU window needs an 800 × 600 or larger display.
+
+```sh
+build/rustv-os --keyboard --serial --pci --paging --emulator \
+  --stack 65536 --workspace 4096 \
+  examples/os/trailhead.rvp examples/os/trail_model.rv examples/os/trailhead.rv \
+  -o build/trailhead.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -vga std -display gtk -monitor none -serial file:build/trip.log \
+  -device isa-debug-exit,iobase=0xf4,iosize=4 \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/trailhead.img
+```
+
+Focus the window. Press **1**, **2** or **3** to open a page. Tab and the left and right arrows change pages. Esc returns to Pack.
+
+| Page | Keys |
+| --- | --- |
+| Pack | Move with Up, Down, Home and End. Space checks an item. Press **N** to add, Enter to edit and Delete to remove. In the editor, use arrows and Backspace, then Enter to accept or Esc to cancel. |
+| Pack history | **U** or Ctrl+Z undoes a change. **Y** or Ctrl+Y redoes it. Trailhead remembers 64 changes. A new change clears the redo history. |
+| Clock | Space pauses or resumes, **L** keeps a mark and **R** resets. The clock continues across pages, keeps the six latest distinct marks and stops at 24 hours. |
+| System | Browse the PCI devices with Up, Down, Home and End. |
+
+**Save before quitting.** On Pack, press **S** to send a copy to COM1. Press **Q** and Enter to quit, or Esc to stay. QEMU exits with status 1 for a successful debug exit. No changes go back to the boot disk.
+
+To resume, add `--resource build/trip.log` to the build command. Use a fresh serial file for the next session. Trailhead reads the last complete export from a log up to 1 MiB, including one with firmware output or a later partial save. Only the list is saved.
+
+You can also write your own `pack.txt` and pass `--resource pack.txt`.
+
+```text
+[x] Map
+[ ] Water filter
+[ ] Rain shell
+```
+
+Use one row per item with a space after the closing bracket. A plain file can hold up to 32 rows and 1,100 bytes. Each label needs 1 to 28 printable ASCII characters with at least one non-space character. Use LF or CRLF. A single blank line starts an empty list. A zero-byte resource selects the sample list. A malformed list shows a warning and loads the sample.
+
 ## Run an interactive serial monitor
 
 Use `--serial` when a kernel should accept commands after leaving firmware services. The [monitor](../examples/os/monitor.rv) can inspect memory totals, list the PCI snapshot and read an in-memory FAT volume. It runs without a display or a heap.
