@@ -173,3 +173,237 @@ fn test_stroke_errors() -> result<unit> {
     test.expect(is_err(s.append(full,a)),"point budget");
     ok(())
 }
+
+// Divide the span first. Even the last tick of a 64-bit clock can be
+// checked without a floating conversion or a wide integer product.
+fn stroke_tick(int first, int last, int part, int total) -> int {
+    let span = last-first;
+    first+(span/total)*part+((span%total)*part+total/2)/total
+}
+
+fn test_stroke_tick_precision() -> result<unit> {
+    trials(|n| {
+        let first = if n == 0 { 0 } else { draw(n,0)>>2 };
+        let last = if n == 0 { MAX_INT-2 } else { first+(draw(n,1)%(MAX_INT-first)) };
+        let size = if n == 0 { 2 } else { 2 << (draw(n,2)%10) };
+        let i = 1+draw(n,3)%(size-1);
+        let expected = stroke_tick(first,last,i,size);
+        let path = s.stroke([pen(0,0,first),pen(size,0,last)])?;
+        let sample = option_ok_or(s.at_distance(path,math.real(i)),"point on segment")?;
+        test.equal(sample.tick,expected);
+        test.equal(s.nearest(path,math.real(i),1f64)?.point,sample);
+        let box = s.Bounds(math.real(i),-1f64,math.real(size),1f64);
+        let clips = s.clip(path,box)?;
+        test.equal(list_len(clips),1);
+        test.equal(s.points(clips[0]),[sample,pen(size,0,last)]);
+        test.equal(option_ok_or(s.at_time(path,expected),"time on segment")?.tick,expected);
+        ok(())
+    })
+}
+
+fn test_stroke_small_tick_fractions() -> result<unit> {
+    trials(|n| {
+        let start = if n == 0 { 0 } else { n };
+        let path = s.stroke([pen(0,0,start),pen(1,0,MAX_INT)])?;
+        // Binary fractions with the rounding bit on either side of
+        // the word boundary, including a delta just below half a tick.
+        for shift in [1,2,11,12,13,30,53,63,64,65,66,1022] {
+            let part = math.from_bits64((1023-shift)<<52);
+            let hit = option_ok_or(s.at_distance(path,part),"fractional distance")?;
+            let span = MAX_INT-start;
+            let mut expected = start;
+            if shift < 64 { expected += span>>shift; }
+            if shift <= 64 && ((span>>(shift-1))&1) == 1 { expected += 1; }
+            test.equal(hit.tick,expected);
+        }
+        let tiny = math.from_bits64(1);
+        let segment = s.stroke([s.Point(0f64,0f64,0f64,start),s.Point(tiny*7f64,0f64,1f64,MAX_INT)])?;
+        let sample = option_ok_or(s.at_distance(segment,tiny*3f64),"subnormal distance")?;
+        test.equal(sample.tick,stroke_tick(start,MAX_INT,3,7));
+        ok(())
+    })
+}
+
+// Track the leftover ticks as we go. For an odd number of intervals
+// this oracle never has to round an intermediate floating-point value.
+fn test_stroke_even_spacing() -> result<unit> {
+    trials(|n| {
+        let first = if n == 0 { 0 } else { draw(n,0)>>3 };
+        let last = if n == 0 { MAX_INT } else { MAX_INT-(draw(n,1)>>4) };
+        let parts = if n == 0 { 3 } else { 2+draw(n,2)%31 };
+        for x in [0,7] {
+            let a = s.Point(0f64,2f64,0f64,first);
+            let b = s.Point(math.real(x),2f64,1f64,last);
+            let path = s.stroke([a,b])?;
+            let samples = s.points(s.resample(path,parts+1)?);
+            test.equal(list_len(samples),parts+1);
+            let mut current = first;
+            let mut left = parts/2;
+            for i in 0..parts {
+                test.equal(samples[i].tick,current);
+                test.close64(samples[i].pressure,math.real(i)/math.real(parts),2e-15f64);
+                current += (last-first)/parts;
+                left += (last-first)%parts;
+                if left >= parts { current += 1; left -= parts; }
+            }
+            test.equal(current,last);
+            test.equal(samples[parts],b);
+        }
+        ok(())
+    })
+}
+
+fn test_stroke_tick_ratios() -> result<unit> {
+    trials(|n| {
+        let width = if n == 0 { 10 } else { 2+draw(n,0)%2047 };
+        let step = if n == 0 { 3 } else { 1+draw(n,1)%(width-1) };
+        let first = if n == 0 { 0 } else { draw(n,2)>>2 };
+        let last = if n == 0 { 5 } else { MAX_INT-(draw(n,3)>>2) };
+        let expected = stroke_tick(first,last,step,width);
+        let x = math.real(step);
+        for reverse in [false,true] {
+            let path = if reverse { s.stroke([pen(width,0,first),pen(0,0,last)])? }
+                else { s.stroke([pen(0,0,first),pen(width,0,last)])? };
+            let query = if reverse { math.real(width-step) } else { x };
+            test.equal(option_ok_or(s.at_distance(path,x),"distance")?.tick,expected);
+            test.equal(s.nearest(path,query,0f64)?.point.tick,expected);
+            let left = s.clip(path,s.Bounds(0f64,-1f64,query,1f64))?;
+            let right = s.clip(path,s.Bounds(query,-1f64,math.real(width),1f64))?;
+            test.equal((list_len(left),list_len(right)),(1,1));
+            test.equal(s.points(left[0])[if reverse { 0 } else { 1 }].tick,expected);
+            test.equal(s.points(right[0])[if reverse { 1 } else { 0 }].tick,expected);
+        }
+        ok(())
+    })
+}
+
+fn test_stroke_pauses() -> result<unit> {
+    trials(|n| {
+        let tick = (n>>1);
+        let width = 1+draw(n,1)%1024;
+        let a = s.Point(0f64,3f64,0f64,tick);
+        let b = s.Point(0f64,3f64,1f64,tick);
+        let c = pen(width,3,tick+2);
+        let d = s.Point(math.real(width),3f64,0f64,tick+4);
+        let e = pen(width+1,3,tick+4);
+        let press = s.stroke([a,b])?;
+        let before = s.points(press);
+        let trail = s.append(s.append(s.append(press,c)?,d)?,e)?;
+        test.equal(s.points(press),before);
+        test.equal(s.points(trail),[a,b,c,d,e]);
+        test.equal(s.count(trail),5);
+        test.equal(s.duration(trail),4);
+        test.equal(s.length(trail),math.real(width+1));
+        test.equal(s.at_time(trail,tick),some(b));
+        test.equal(s.at_time(trail,tick+4),some(e));
+        test.equal(s.at_time(trail,tick+5),none());
+        test.equal(s.at_distance(trail,0f64),some(a));
+        test.equal(s.at_distance(trail,math.real(width)),some(d));
+        test.equal(s.at_distance(trail,math.real(width+1)),some(e));
+        test.equal(s.at_distance(trail,math.real(width+2)),none());
+        let paused = option_ok_or(s.at_time(trail,tick+3),"paused pen")?;
+        test.equal(paused,s.Point(c.x,c.y,0.25f64,tick+3));
+        let repeated = s.points(s.resample(press,5)?);
+        test.equal(list_len(repeated),5);
+        for i,p in repeated { test.equal(p,s.Point(0f64,3f64,math.real(i)/4f64,tick)); }
+        let tap = s.resample(s.stroke([a])?,3)?;
+        test.equal(s.points(tap),[a,a,a]);
+        test.equal(s.count(s.simplify(press,0f64,1f64)?),2);
+        test.equal(s.at_time(s.stroke([a])?,tick+1),none());
+        ok(())
+    })
+}
+
+fn test_stroke_fit_and_smoothing() -> result<unit> {
+    trials(|n| {
+        let width = 1+draw(n,0)%256;
+        let height = 1+draw(n,1)%256;
+        let box = s.Bounds(-math.real(width),-math.real(height),math.real(width),math.real(height));
+        let a = s.Point(-1e12f64,0f64,0f64,0);
+        let b = s.Point(0f64,1e12f64,1f64,n>>1);
+        let c = s.Point(1e12f64,0f64,0f64,n);
+        let original = s.stroke([a,b,c])?;
+        let once = s.smooth(original,1)?;
+        test.equal(s.points(once),[a,s.Point(0f64,5e11f64,1f64,b.tick),c]);
+        test.equal(s.points(original),[a,b,c]);
+        let times = draw(n,2)%33;
+        let smooth = s.points(s.smooth(original,times)?);
+        test.equal(smooth[1].y,1e12f64/math.real(1<<times));
+        test.equal(smooth[1].tick,b.tick);
+        test.equal(smooth[1].pressure,b.pressure);
+        let fitted = s.points(s.fit(original,box)?);
+        let half = math.real(if width < 2*height { width } else { 2*height });
+        test.equal(fitted,[s.Point(-half,-half/2f64,0f64,0),s.Point(0f64,half/2f64,1f64,b.tick),
+            s.Point(half,-half/2f64,0f64,c.tick)]);
+        let dot = s.stroke([b])?;
+        test.equal(s.points(s.fit(dot,box)?),[s.Point(0f64,0f64,1f64,b.tick)]);
+        let v = s.fit(s.stroke([pen(0,0,0),pen(0,height,n)])?,box)?;
+        test.equal(s.bounds(v),s.Bounds(0f64,box.top,0f64,box.bottom));
+        let h = s.fit(s.stroke([pen(0,0,0),pen(width,0,n)])?,box)?;
+        test.equal(s.bounds(h),s.Bounds(box.left,0f64,box.right,0f64));
+        let tight = s.clip(original,s.Bounds(-1e12f64,-1f64,1e12f64,1e12f64))?;
+        test.equal(tight,[original]);
+        ok(())
+    })
+}
+
+fn test_stroke_simplification_budget() -> result<unit> {
+    trials(|n| {
+        // At a stationary point each change of pressure splits off
+        // exactly one sample. With 3,072 changes the remaining constant
+        // tail must be kept before all intervals can be examined.
+        let size = if n == 0 { 3073 } else { 3+n%31 };
+        let mut samples = [for i in 0..size { s.Point(3f64,4f64,math.real(i%2),i) }];
+        let last = samples[size-1];
+        push(samples,s.Point(3f64,4f64,last.pressure,size));
+        let end = s.Point(3f64,4f64,last.pressure,size+1);
+        push(samples,end);
+        let path = s.stroke(samples)?;
+        let result_points = s.points(s.simplify(path,0f64,1f64)?);
+        if n == 0 {
+            test.equal(result_points,samples);
+        } else {
+            test.equal(list_len(result_points),size+1);
+            for i in 0..size { test.equal(result_points[i],samples[i]); }
+            test.equal(result_points[size],end);
+        }
+        test.equal(s.points(s.simplify(path,0f64,0f64)?),[samples[0],end]);
+        ok(())
+    })
+}
+
+fn test_stroke_input_limits() -> result<unit> {
+    trials(|n| {
+        let a = pen(0,0,1);
+        let dot = s.stroke([a])?;
+        let nan = math.from_bits64(0x7ff8000000000001|(n&0xffff));
+        let inf = math.from_bits64(0x7ff0000000000000);
+        let large = math.from_bits64(math.bits64(1e12f64)+1);
+        let above = math.from_bits64(math.bits64(1f64)+1);
+        let tiny = math.from_bits64(1);
+        let bad = [nan,inf,-inf,large,-large][n%5];
+        for p in [s.Point(bad,0f64,1f64,2),s.Point(0f64,bad,1f64,2),
+            s.Point(0f64,0f64,-tiny,2),s.Point(0f64,0f64,above,2),s.Point(0f64,0f64,nan,2),pen(1,1,0)] {
+            test.expect(is_err(s.append(dot,p)) && is_err(s.stroke([a,p])),"invalid sample");
+        }
+        for area in [s.Bounds(0f64,0f64,0f64,1f64),s.Bounds(0f64,2f64,1f64,1f64),s.Bounds(-1f64,-1f64,1f64,bad)] {
+            test.expect(is_err(s.fit(dot,area)) && is_err(s.clip(dot,area)),"invalid rectangle");
+        }
+        test.expect(is_err(s.nearest(dot,bad,0f64)) && is_err(s.nearest(dot,0f64,bad)),"invalid query");
+        test.equal(s.at_distance(dot,nan),none());
+        test.equal(s.at_distance(dot,inf),none());
+        test.equal(s.at_distance(dot,-tiny),none());
+        for value in [nan,inf,-tiny] {
+            test.expect(is_err(s.simplify(dot,value,1f64)) && is_err(s.simplify(dot,1f64,value)),"invalid tolerance");
+        }
+        test.expect(is_err(s.smooth(dot,33)) && is_err(s.smooth(dot,MAX_INT)),"pass limit");
+        let over = if n%2 == 0 { 65537 } else { MAX_INT };
+        test.expect(is_err(s.resample(dot,over)) && is_err(s.resample(dot,n%2)),"sample limit");
+        if n == 0 {
+            let full = s.resample(dot,65536)?;
+            test.equal(s.count(full),65536);
+            test.expect(is_err(s.append(full,a)) && is_err(s.stroke([a;65537])),"stroke capacity");
+        }
+        ok(())
+    })
+}

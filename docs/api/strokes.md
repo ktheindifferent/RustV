@@ -64,7 +64,7 @@ Return the last tick minus the first. This includes pauses.
 
 ### `strokes.at_distance`
 
-Search the cumulative distances and interpolate position, pressure and tick. Return `none` for a nonfinite or out-of-range distance. Distance zero selects the first point. A tie at a positive distance selects the last sample there. Interpolated times round to the nearest tick.
+Search the cumulative distances and interpolate position, pressure and tick. Return `none` for a nonfinite or out-of-range distance. Distance zero selects the first point. A tie at a positive distance selects the last sample there. Interpolated times round to the nearest tick. An exact half tick rounds to the later tick, even when the span exceeds the integer precision of a floating-point value.
 
 ### `strokes.at_time`
 

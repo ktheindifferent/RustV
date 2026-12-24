@@ -560,6 +560,27 @@ output range and overflow in both passes of a zero-phase filter. The
 lengths directly to the RustV helper. This covers the 16,777,216-sample
 limit and checks padding without allocating a large signal.
 
+## Check stroke timing and limits
+
+```sh
+python3 tools/contracts.py stdlib.strokes --stage 2 --seed 44817 --cases 512 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.strokes --replay 0
+```
+
+The [stroke trials](../tests/contracts/stdlib/strokes.rv) check timestamps
+on paths drawn in either direction. A sample at a given distance, a hit
+at that position and a cut through it must agree. The expected tick
+comes from integer arithmetic. For equally spaced samples, the test
+carries leftover ticks from one interval to the next.
+
+Input `0` includes a five-tick stroke sampled three tenths of the way
+along it. The expected time is tick 2. It also divides the full 64-bit
+tick range into thirds and checks the 65,536-point limit on a stationary
+press. A second stationary stroke alternates pressure 3,072 times. When
+the simplifier reaches its work limit it must preserve the entire tail.
+Other inputs vary pauses, pressure, clipping bounds and invalid
+coordinates, including values one floating-point step beyond a limit.
+
 ## Check plot limits
 
 ```sh

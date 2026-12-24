@@ -66,17 +66,55 @@ fn _lerp(f64 a, f64 b, f64 u) -> f64 {
     math.clamp64(a+(b-a)*u,math.min64(a,b),math.max64(a,b))
 }
 
-fn _time(int a, int b, f64 u) -> int {
-    if u <= 0f64 { return a; }
-    if u >= 1f64 { return b; }
-    let delta = math.saturating_int64(math.round64(math.real(b-a)*u));
-    if delta >= b-a { b } else { a+delta }
+// Keep the original ratio for tick arithmetic. For example, rounding
+// 3/10 to binary64 before multiplying by five loses an exact half tick.
+copy struct _Ratio(f64 part, f64 total, f64 u);
+
+fn _ratio(f64 part, f64 total) -> _Ratio {
+    if part <= 0f64 { return _Ratio(0f64,1f64,0f64); }
+    if part >= total { return _Ratio(1f64,1f64,1f64); }
+    _Ratio(part,total,part/total)
 }
 
-fn _between(Point a, Point b, f64 u) -> Point {
-    if u <= 0f64 { return a; }
-    if u >= 1f64 { return b; }
-    Point(_lerp(a.x,b.x,u),_lerp(a.y,b.y,u),_lerp(a.pressure,b.pressure,u),_time(a.tick,b.tick,u))
+// Nonnegative finite binary64. Subnormals have the same exponent
+// as the smallest normal and no implicit leading bit.
+fn _parts(f64 value) -> (int,int) {
+    let bits = math.bits64(value);
+    if bits < (1<<52) { return (bits,1); }
+    ((bits&0xfffffffffffff)|(1<<52),bits>>52)
+}
+
+fn _time(int a, int b, _Ratio fraction) -> int {
+    if fraction.u <= 0f64 || a == b { return a; }
+    if fraction.u >= 1f64 { return b; }
+    let (n,ne) = _parts(fraction.part);
+    let (d,de) = _parts(fraction.total);
+    let shift = de-ne;
+    if shift > 65 { return a; }
+    // The ratio is n/d times 2^-shift. Absorb one power of two
+    // into the divisor when possible so n <= divisor. The quotient
+    // of the wide product then fits in the original tick span.
+    let divisor = if shift == 0 { d } else { d*2 };
+    let span = b-a;
+    let whole = option_unwrap_or(math.mul_div(span,n,divisor),span);
+    if shift >= 2 {
+        let pair = whole>>(shift-2);
+        return a+(pair>>1)+(pair&1);
+    }
+    // The remainder is below 2^54, so subtracting the low words
+    // recovers it exactly. A tie goes to the later tick.
+    let rest = math.wrapping_sub(math.wrapping_mul(span,n),math.wrapping_mul(whole,divisor));
+    a+whole+(if rest*2 >= divisor { 1 } else { 0 })
+}
+
+fn _point(Point a, Point b, f64 u, int tick) -> Point {
+    if u <= 0f64 { return Point(a.x,a.y,a.pressure,tick); }
+    if u >= 1f64 { return Point(b.x,b.y,b.pressure,tick); }
+    Point(_lerp(a.x,b.x,u),_lerp(a.y,b.y,u),_lerp(a.pressure,b.pressure,u),tick)
+}
+
+fn _between(Point a, Point b, _Ratio fraction) -> Point {
+    _point(a,b,fraction.u,_time(a.tick,b.tick,fraction))
 }
 
 fn _walk(Stroke s, f64 distance) -> Point {
@@ -88,8 +126,8 @@ fn _walk(Stroke s, f64 distance) -> Point {
         let mid = (low+high)/2;
         if s.offsets[mid] <= distance { low = mid; } else { high = mid; }
     }
-    let u = (distance-s.offsets[low])/(s.offsets[high]-s.offsets[low]);
-    _between(s.data[low],s.data[high],u)
+    let ratio = _ratio(distance-s.offsets[low],s.offsets[high]-s.offsets[low]);
+    _between(s.data[low],s.data[high],ratio)
 }
 
 fn at_distance(Stroke s, f64 distance) -> option<Point> {
@@ -107,9 +145,15 @@ fn at_time(Stroke s, int tick) -> option<Point> {
         if s.data[mid].tick <= tick { low = mid; } else { high = mid; }
     }
     let u = math.real(tick-s.data[low].tick)/math.real(s.data[high].tick-s.data[low].tick);
-    let mut value = _between(s.data[low],s.data[high],u);
-    value.tick = tick;
-    some(value)
+    some(_point(s.data[low],s.data[high],u,tick))
+}
+
+// Here the exact fraction is available. The remainder and index are
+// both below the number of intervals, which is at most 65535.
+fn _sample_tick(int first, int last, int index, int intervals) -> int {
+    let span = last-first;
+    let part = (span%intervals)*index;
+    first+(span/intervals)*index+(part+intervals/2)/intervals
 }
 
 fn resample(Stroke s, int size) -> result<Stroke> {
@@ -123,15 +167,18 @@ fn resample(Stroke s, int size) -> result<Stroke> {
             // A stationary press can still change pressure. Retain its
             // evolution in time, or in sample order on a single tick.
             if duration(s) != 0 {
-                let tick = _time(s.data[0].tick,end.tick,u);
+                let tick = _sample_tick(s.data[0].tick,end.tick,i,size-1);
                 push(samples,option_unwrap_or(at_time(s,tick),end));
             } else {
                 let k = i*(count(s)-1);
                 let lo = k/(size-1);
                 let hi = if lo+1 < count(s) { lo+1 } else { lo };
                 let fraction = math.real(k%(size-1))/math.real(size-1);
-                push(samples,_between(s.data[lo],s.data[hi],fraction));
+                push(samples,_point(s.data[lo],s.data[hi],fraction,end.tick));
             }
+        } else if count(s) == 2 {
+            let tick = _sample_tick(s.data[0].tick,end.tick,i,size-1);
+            push(samples,_point(s.data[0],end,u,tick));
         } else { push(samples,_walk(s,distance*u)); }
     }
     push(samples,end);
@@ -188,37 +235,37 @@ fn smooth(Stroke s, int passes) -> result<Stroke> {
     stroke(points)
 }
 
-fn _fraction(Point a, Point b, Point query) -> f64 {
+fn _fraction(Point a, Point b, Point query) -> _Ratio {
     let dx = b.x-a.x;
     let dy = b.y-a.y;
     let size = math.max64(math.abs64(dx),math.abs64(dy));
-    if size == 0f64 { return 0f64; }
+    if size == 0f64 { return _Ratio(0f64,1f64,0f64); }
     // Scale one factor in both dot products. This avoids squaring
     // tiny components or rounding the length twice at a half tick.
     let ux = dx/size;
     let uy = dy/size;
     let along = (query.x-a.x)*ux+(query.y-a.y)*uy;
-    if along <= 0f64 { return 0f64; }
-    let full = dx*ux+dy*uy;
-    if along >= full { return 1f64; }
-    along/full
+    _ratio(along,dx*ux+dy*uy)
 }
 
 fn nearest(Stroke s, f64 x, f64 y) -> result<Hit> {
     if !_coordinate(x) || !_coordinate(y) { return err("invalid query coordinates"); }
     let q = Point(x,y,0f64,0);
-    let mut best = Hit(s.data[0],0,0f64,0f64,_distance(q,s.data[0]));
+    let mut gap = _distance(q,s.data[0]);
+    let mut best = 0;
+    let mut ratio = _Ratio(0f64,1f64,0f64);
+    // Only the winning projection needs an interpolated timestamp.
     for i in 1..count(s) {
         let a = s.data[i-1];
         let b = s.data[i];
-        let u = _fraction(a,b,q);
-        let point = _between(a,b,u);
-        let error = _distance(q,point);
-        if error < best.gap {
-            best = Hit(point,i-1,u,_lerp(s.offsets[i-1],s.offsets[i],u),error);
-        }
+        let part = _fraction(a,b,q);
+        let error = _distance(q,_point(a,b,part.u,a.tick));
+        if error < gap { gap = error; best = i; ratio = part; }
     }
-    ok(best)
+    if best == 0 { return ok(Hit(s.data[0],0,0f64,0f64,gap)); }
+    let point = _between(s.data[best-1],s.data[best],ratio);
+    let distance = _lerp(s.offsets[best-1],s.offsets[best],ratio.u);
+    ok(Hit(point,best-1,ratio.u,distance,gap))
 }
 
 // Iterative Douglas-Peucker. When the work budget runs low keep every
@@ -243,8 +290,7 @@ fn simplify(Stroke s, f64 tolerance, f64 pressure_scale) -> result<Stroke> {
         let mut split = lo;
         for i in lo+1..hi {
             let p = s.data[i];
-            let u = _fraction(a,b,p);
-            let fit = _between(a,b,u);
+            let fit = _point(a,b,_fraction(a,b,p).u,p.tick);
             let pressure = pressure_scale*math.abs64(p.pressure-fit.pressure);
             let error = math.max64(pressure,_distance(p,fit));
             if error > worst { split = i; worst = error; }
@@ -264,15 +310,15 @@ fn _inside(Bounds box, Point p) -> bool {
     p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom
 }
 
-fn _interval(f64 a, f64 b, f64 low, f64 high) -> option<(f64,f64)> {
+fn _interval(f64 a, f64 b, f64 low, f64 high) -> option<(_Ratio,_Ratio)> {
     if (a < low && b < low) || (a > high && b > high) { return none(); }
-    if a == b { return some((0f64,1f64)); }
-    let mut start = 0f64;
-    let mut end = 1f64;
-    if a < low { start = (low-a)/(b-a); }
-    if a > high { start = (high-a)/(b-a); }
-    if b < low { end = (low-a)/(b-a); }
-    if b > high { end = (high-a)/(b-a); }
+    let span = math.abs64(b-a);
+    let mut start = _Ratio(0f64,1f64,0f64);
+    let mut end = _Ratio(1f64,1f64,1f64);
+    if a < low { start = _ratio(low-a,span); }
+    if a > high { start = _ratio(a-high,span); }
+    if b < low { end = _ratio(a-low,span); }
+    if b > high { end = _ratio(high-a,span); }
     some((start,end))
 }
 
@@ -292,11 +338,11 @@ fn clip(Stroke s, Bounds box) -> result<list<Stroke>> {
         let b = s.data[i];
         let some((x0,x1)) = _interval(a.x,b.x,box.left,box.right) else { continue; };
         let some((y0,y1)) = _interval(a.y,b.y,box.top,box.bottom) else { continue; };
-        let start = math.max64(x0,y0);
-        let end = math.min64(x1,y1);
-        if start > end { continue; }
+        let start = if x0.u >= y0.u { x0 } else { y0 };
+        let end = if x1.u <= y1.u { x1 } else { y1 };
+        if start.u > end.u { continue; }
         if list_len(path_points) == 0 { push(path_points,_clipped(box,_between(a,b,start))); }
-        if end > start { push(path_points,_clipped(box,_between(a,b,end))); }
+        if end.u > start.u { push(path_points,_clipped(box,_between(a,b,end))); }
         if !_inside(box,b) {
             push(runs,stroke(path_points)?);
             path_points = list<Point>();

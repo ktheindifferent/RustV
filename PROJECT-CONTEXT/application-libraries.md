@@ -106,7 +106,12 @@ Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui stdlib.layout`. On the
 
 `core/strokes.rv` has no renderer dependency. Keep original ticks in
 `at_time` so rounding a large absolute timestamp through a float never
-changes it. Distance sampling resolves stationary presses by time, then
+changes it. For distance, clipping and nearest-point queries, `_time`
+takes the two components of the ratio. Rounding 3/10 first can move the
+midpoint between ticks 1 and 2 to the earlier tick. Use the significands
+with `math.mul_div` to round the wide product once. A two-point stroke
+or stationary press has an exact interval count, so `_sample_tick`
+uses integer division. Distance sampling resolves stationary presses by time, then
 by sample order. `clip` splits at every exit, including an excursion
 that re-enters at the exact same position. Simplification uses an
 explicit stack and keeps pending samples when the distance-test budget
@@ -116,6 +121,11 @@ preserving the requested error bound.
 Run `python3 tools/contracts.py stdlib.strokes --stage 2 --cases 256`.
 `tests/contracts/stdlib/strokes.rv` checks distance and pressure interpolation,
 repeated ticks, clipping at corners, resampling, hit tests and bounds.
+Use `--replay 0` for half ticks, thirds of the full tick range, tiny
+fractions, the 65,536-sample limit and the 4,194,304-step budget in
+`simplify`. The alternating pressure fixture forces a split after the
+first sample in each interval. A repeated tail distinguishes the fallback
+from ordinary simplification.
 
 ## Signal plots
 
