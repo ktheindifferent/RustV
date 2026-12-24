@@ -11,7 +11,12 @@ import stdlib_progress
 
 def main():
     functions = stdlib_progress.functions()
-    api = docs_api.collect()
+    records = {}
+    api = docs_api.collect(records=records)
+    docs_api.target_profiles(api)
+    names = {item["name"] for item in api}
+    for name in ("git.StatusReport", "git.StatusPath"):
+        assert records[name] and name not in names, name
     catalog = {item["name"] for item in api
                if item["platform"] == "standard" and item["name"].split(".")[-1][0].islower()}
     found = []
