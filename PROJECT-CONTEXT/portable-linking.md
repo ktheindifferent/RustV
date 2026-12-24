@@ -123,6 +123,10 @@ the destination platform before shipping.
 
 ## Standalone console WebAssembly
 
+Register `http_listener` in `stdlib/modules/lib.rs`. Keep the shared
+`http_stream.rs` independent of the socket adapter. Both WebAssembly
+targets include that codec directly through `web/lib.rs` without Tokio.
+
 After preparing a native portable release kit, run
 `python3 tools/build_console_component.py build/kit HOST --output build/dist`
 before staging Lantern. The independent `web/console/Cargo.toml` and lock
@@ -143,6 +147,12 @@ native executable. Compare sizes per build. The installer suite exercises
 graphical exports and the complete language fixtures after adding Lantern.
 
 ## Optional HTTP client
+
+The release kit builds `local_http` against the shared `rustv_modules`
+decoder. Include `local_page.rs` for page policy. The optional client
+needs only reqwest as a direct external HTTP dependency. Keep the
+separate client build independent of the full server.
+
 
 Use `python3 tools/build_http_component.py build/kit HOST --output build/dist`
 after the native portable release build. Run `python3 tests/http_component.py

@@ -1,0 +1,62 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use std math;
+
+// The same split works for columns and rows. Only the destination
+// borders are rounded. Leave fractional source coordinates intact.
+copy struct SdlGridSlice(f32 source, f32 extent, f32 target, f32 span);
+copy struct SdlGridAxis(SdlGridSlice first, SdlGridSlice middle, SdlGridSlice last);
+
+fn grid_border(f32 size, f32 scale) -> f32 {
+    if scale <= 0.0 || scale == 1.0 { return math.ceil(size); }
+    return math.ceil(size * scale);
+}
+
+export fn sdl_grid_axis(f32 source, f32 extent, f32 target, f32 span,
+                        f32 leading, f32 trailing, f32 scale) -> SdlGridAxis {
+    let first = grid_border(leading, scale);
+    let last = grid_border(trailing, scale);
+    // SDL allows overlapping borders on small panels. The caller draws
+    // the center first, then the corners and finally the four edges.
+    return SdlGridAxis(
+        SdlGridSlice(source, leading, target, first),
+        SdlGridSlice(source + leading, extent - leading - trailing,
+                     target + first, span - first - last),
+        SdlGridSlice(source + extent - trailing, trailing, target + span - last, last)
+    );
+}
+
+// Surface blits use signed integer rectangles. Keep the sums in i64 so a
+// clip beyond either edge of the SDL coordinate space cannot overflow.
+// The texture variant rounds up, but the surface variant rounds to nearest.
+copy struct SdlSurfaceSlice(i64 source, i64 extent, i64 target, i64 span);
+copy struct SdlSurfaceAxis(SdlSurfaceSlice first, SdlSurfaceSlice middle, SdlSurfaceSlice last);
+
+fn grid_int(i64 value) -> i64 {
+    return low_i(high_i(value, -2147483648i64), 2147483647i64);
+}
+
+fn surface_border(i64 size, f32 scale) -> i64 {
+    if scale <= 0.0 || scale == 1.0 { return size; }
+    return grid_int(math.saturating_i64(math.round(math.from_i64(size) * scale)));
+}
+
+export fn sdl_surface_grid_axis(i64 source, i64 extent, i64 target, i64 span,
+                                i64 leading, i64 trailing, f32 scale) -> SdlSurfaceAxis {
+    let src = grid_int(source);
+    let dst = grid_int(target);
+    let length = grid_int(extent);
+    let width = grid_int(span);
+    let start = grid_int(leading);
+    let end = grid_int(trailing);
+    let first = surface_border(start, scale);
+    let last = surface_border(end, scale);
+    return SdlSurfaceAxis(
+        SdlSurfaceSlice(src, start, dst, first),
+        SdlSurfaceSlice(src + start, length - start - end, dst + first, width - first - last),
+        SdlSurfaceSlice(src + length - end, end, dst + width - last, last)
+    );
+}

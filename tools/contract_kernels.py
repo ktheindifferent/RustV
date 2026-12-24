@@ -19,7 +19,7 @@ DECLARATION = re.compile(r"^(export )?fn (\w+)\b", re.M)
 def sources(root):
     # Keep the build order within SDL_KERNELS and each codec.
     codecs = (name for group in contract_coverage.CODEC_MODULES.values() for name in group)
-    extra = ("mesh", "ink", "stamp", "sound", "notes", "light_pass", *codecs)
+    extra = ("mesh", "ink", "stamp", "sound", "notes", "light_pass", "checksum", *codecs)
     return [*sorted((root / "stdlib/sdl/src").glob("*.rv")),
             *(root / "core" / f"{name}.rv" for name in extra)]
 
@@ -36,6 +36,20 @@ def source_prefixes(root):
     files = dict.fromkeys(sources(root), "kernel.")
     files.update(dict.fromkeys(native_sources(root), "kernel.native."))
     return files
+
+
+def origins(root):
+    return {prefix + name: f"{path.relative_to(root).as_posix()}/{name}"
+            for path, prefix in source_prefixes(root).items()
+            for name in contract_coverage.definitions(path)}
+
+
+def source_hits(root, suites):
+    # A kernel wrapper and its native implementation can have identical
+    # names. Resolve the complete probe key before sharing a helper hit.
+    paths = origins(root)
+    return {paths[key] for suite in suites for row in suite["results"].values()
+            for key in row.get("hits", ()) if key in paths}
 
 
 def functions(root):
@@ -107,10 +121,7 @@ def build(work, suites, stage, invoke, timeout, root, names, sdk, sites):
         raise ValueError("No embedded kernel source check. Rebuild the selected compiler.")
     if sites is not None:
         sites.register(body)
-        origins = {prefix + name: f"{path.relative_to(root).as_posix()}/{name}"
-                   for path, prefix in source_prefixes(root).items()
-                   for name in contract_coverage.definitions(path)}
-        sites.index(root, contract_coverage.declaration_lines, origins)
+        sites.index(root, contract_coverage.declaration_lines, origins(root))
     # The native implementation lives inside the compiler's own prelude.
     # Bound its probes to that module even if another import also compiles
     # several source files into a nested source_0, source_1, ... sequence.

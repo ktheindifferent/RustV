@@ -114,3 +114,38 @@ fn checked_responses() {
     assert!(page(200, "text".into(), "x".repeat(MAX_BYTES + 1)).is_err());
     assert!(page(204, "text".into(), "".into()).is_ok());
 }
+
+#[tokio::test]
+async fn strict_loopback_headers_and_empty_bodies() {
+    let site = listen(0).await.unwrap();
+    let port = site.p_port;
+    let line = format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\n");
+    for (request, status) in [
+        (format!("{line}Host: localhost:{port}\r\n\r\n"), 400),
+        (
+            format!("{line}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+            400,
+        ),
+        (format!("{line}{}\r\n", "X-Header: val\r\n".repeat(64)), 431),
+        (
+            format!("GET http://localhost:{port}/ HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
+            400,
+        ),
+        (
+            format!("PUT / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
+            405,
+        ),
+    ] {
+        let text = exchange(port, request).await.unwrap().to_ascii_lowercase();
+        assert!(text.starts_with(&format!("http/1.1 {status}")), "{text}");
+        assert!(text.contains("cache-control: no-store\r\n"));
+        assert!(text.contains("x-content-type-options: nosniff\r\n"));
+        assert!(text.contains("cross-origin-resource-policy: same-origin\r\n"));
+        assert!(text.contains("content-security-policy: default-src 'none'"));
+        if status == 405 {
+            assert!(text.contains("allow: get, head\r\n"));
+        }
+    }
+    assert!(next(site.clone(), 5).await.unwrap().is_none());
+    shutdown(site).await.unwrap();
+}

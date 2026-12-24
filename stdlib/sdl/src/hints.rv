@@ -1,0 +1,33 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// Default, normal and override priorities are 0, 1 and 2. Report
+// environment precedence separately so the adapter can set SDL's error.
+export fn sdl_hint_write(bool environment, int current, int requested) -> int {
+    if environment && requested < 2 { return 2; }
+    if requested < current { return 0; }
+    return 1;
+}
+
+// SDL treats a leading zero as false even in an otherwise nonzero
+// number. Other nonempty names are true unless they fold to "false".
+export fn sdl_hint_boolean(native.View value, bool fallback) -> bool {
+    if native.length(value) == 0 { return fallback; }
+    if native.u8(value, 0) == 48 { return false; }
+    return sdl_text_case_compare(value, b"false", 1) != 0i64;
+}
+
+// 0 uses the caller's fallback, 1 and 2 are the words false and true,
+// 3 delegates the numeric prefix to the platform's SDL_atoi.
+export fn sdl_hint_integer_kind(native.View value) -> int {
+    if native.length(value) == 0 { return 0; }
+    let first = native.u8(value, 0);
+    if first == 45 || (first >= 48 && first <= 57) { return 3; }
+    if sdl_text_case_compare(value, b"false", 1) == 0i64 { return 1; }
+    if sdl_text_case_compare(value, b"true", 1) == 0i64 { return 2; }
+    return 0;
+}

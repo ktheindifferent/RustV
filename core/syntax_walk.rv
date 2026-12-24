@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+copy struct _Visit(int id, int depth, int field, int alias);
+copy struct _Hit(int kind, int field, int depth, _Point start, _Point end);
+
+// Field maps use structural indices. Skipped whitespace and extra nodes
+// such as comments never occupy a slot. A hidden parent passes its field
+// through unless a nearer edge supplies a different field.
+fn _edge(bytes data, int edges, int index, int field) -> (int, int) {
+    for i in 0.._half(|pos_| byte_at(data, pos_), edges) {
+        let offset = edges + 2 + 6 * i;
+        let child = _half(|pos_| byte_at(data, pos_), offset);
+        if child > index { break; }
+        if child == index {
+            let name = _half(|pos_| byte_at(data, pos_), offset + 2);
+            let id = if name == 0 { field } else { name };
+            return (id, _half(|pos_| byte_at(data, pos_), offset + 4));
+        }
+    }
+    (field, 0)
+}
+
+fn _walk(bytes data, list<_Item> arena, list<int> children, int top, _Point end) -> list<_Hit> {
+    let metadata = _word(|pos_| byte_at(data, pos_), 4);
+    let productions = _word(|pos_| byte_at(data, pos_), 20);
+    let mut pending = list<_Visit>();
+    let mut hits = list<_Hit>();
+    // The root spans through EOF and includes leading and trailing extras.
+    let mut root = top;
+    let mut first = end;
+    while arena[root].extra {
+        push(pending, _Visit(root, 1, 0, 0));
+        first = arena[root].start;
+        root = arena[root].prev;
+    }
+    let main = arena[root];
+    if main.count > 0 || main.symbol == 65535 { first = main.start; }
+    let mut prefix = main.prev;
+    while prefix != 0 {
+        first = arena[prefix].start;
+        prefix = arena[prefix].prev;
+    }
+    push(pending, _Visit(root, 0, 0, 0));
+    while list_len(pending) > 0 {
+        let some(visit) = list_pop(pending) else { break; };
+        let item = arena[visit.id];
+        let kind = if visit.alias == 0 { item.symbol } else { visit.alias };
+        let info = metadata + 8 * kind;
+        let flags = if kind == 65535 { 3 } else { _half(|pos_| byte_at(data, pos_), info + 6) };
+        let mut depth = visit.depth;
+        let mut field = visit.field;
+        if visit.id == root {
+            push(hits, _Hit(kind, 0, depth, first, end));
+            depth += 1;
+        } else if (flags & 1) != 0 || visit.alias != 0 {
+            if (flags & 2) != 0 {
+                push(hits, _Hit(kind, field, depth, item.start, item.end));
+                depth += 1;
+            }
+            field = 0;
+        }
+        if item.count > 0 {
+            let edges = _word(|pos_| byte_at(data, pos_), productions + 4 * item.production);
+            let mut index = item.arity;
+            for j in 0..item.count {
+                let at = children[item.last + j];
+                let child = arena[at];
+                if child.extra { push(pending, _Visit(at, depth, 0, 0)); }
+                else {
+                    index -= 1;
+                    let (name, alias) = _edge(data, edges, index, field);
+                    push(pending, _Visit(at, depth, name, alias));
+                }
+            }
+        }
+        if visit.id == root {
+            let mut at = main.prev;
+            while at != 0 {
+                push(pending, _Visit(at, depth, 0, 0));
+                at = arena[at].prev;
+            }
+        }
+    }
+    hits
+}
+
+fn _recognize(bytes data, bytes source, int length) -> option<list<_Hit>> {
+    let parsed = _parse_table(data, source, length);
+    let some((arena, children, root, end)) = parsed else { return none(); };
+    some(_walk(data, arena, children, root, end))
+}

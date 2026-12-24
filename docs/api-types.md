@@ -442,6 +442,22 @@ A popup's `layout.Rect bounds` enclose `list<ui.MenuRow> rows`. The `int first` 
 
 Opaque state for one [HTTP request](api/http_stream.md#read-a-request). After a successful feed, keep the returned decoder.
 
+### `http_stream.Incoming`
+
+Opaque state for [one streaming request](api/http_stream.md#read-a-request-in-blocks). Continue with the returned cursor after each read.
+
+### `http_stream.RequestBlock`
+
+Each block supplies `http_stream.Incoming next`, `option<http_stream.Request> head`, `int offset`, `bytes data`, `bool complete` and `bool send_continue`. The offset counts earlier payload bytes. Read trailers with `http_stream.end_request`.
+
+### `http_stream.UploadHandler`
+
+A callback `fn(http_stream.Request) -> result<http_stream.UploadSink, int> accept` for [http.serve_uploads](api/http.md#stream-an-upload).
+
+### `http_stream.UploadSink`
+
+Use `fn(bytes) -> result<unit, int> write` for body blocks and `fn(http_stream.Request) -> result<http_stream.Content> finish` to prepare the final reply. See [accepting a body](api/http_stream.md#accept-a-body).
+
 ### `http_stream.Request`
 
 A decoded `text method`, `text path`, `text query` and `bytes body`. Read fields through `http_stream.header`, `http_stream.headers` and `http_stream.trailers`.
@@ -3117,6 +3133,14 @@ A `native.Writer output`, a `bool more` continuation flag and an `option<int> st
 ### `native.KeySample`
 
 A [controller sample](api/native.md#read-the-pc-keyboard) exposes `int data`, `bool timeout` and `bool parity`. Check both error flags before using the byte.
+
+### `native.Pointer`
+
+A [pointer](api/native.md#decode-a-pc-mouse) has `int x` and `int y` in screen pixels and a held-button mask `int buttons`.
+
+### `native.MouseEvent`
+
+A [mouse transition](api/native.md#decode-a-pc-mouse) supplies `native.Pointer before`, `native.Pointer after`, `int pressed`, `int released`, `int wheel_up`, `int wheel_down`, `bool lost_x`, `bool lost_y` and `bool cancelled`. A synthetic release on cancellation should abandon any pending click.
 
 ### `native.KeyEvent`
 

@@ -1182,6 +1182,15 @@ batch. One client deadline covers the entire event stream. Run
 `build/rustv1 run examples/web/fieldbook.rv` and follow the
 [upload and reconnect checks](../docs/web-forms.md).
 
+The fixed server uses `_decoder` with the listener limit. The public
+streaming decoder keeps its 16 MiB maximum. Check decimal length overflow
+before multiplying, even at the native maximum. The loopback package
+sets a zero body limit and validates its port before dispatch. Keep
+the 100-continue handshake after the framing and body checks. A streaming
+API caller still receives status 417 for expectations. `tests/http_server.py`
+uses raw peers to check the two protocol versions, response replacement,
+limits, interim replies, trailers and private handler failures.
+
 `core/http_stream.rv` implements single-request HTTP/1.1 framing on
 all five targets. Keep `core/calendar.rv` and `core/utc.rv` in the same
 module for Date formatting. The decoder buffers bounded bodies. Trailers
@@ -1194,6 +1203,29 @@ The loopback checks include one-byte reads, peer disconnects, a stalled
 reader, deadlines, cancellation and a producer gated by the client's
 first read. Try [Weather relay](../docs/web-forms.md#watch-a-recording-arrive)
 to exercise the same recording as HTML, CSV and events.
+
+The [upload path](../docs/api/http.md#stream-an-upload) shares the
+request decoder and connection pool. In streaming mode keep a count
+instead of retaining body blocks in the cursor. `receive_request` returns
+decoded bytes for one feed. `end_request` supplies the final trailers.
+Keep the 16 MiB cap and 417 behavior on the buffered entry points.
+`serve_uploads` accepts a sink before sending 100 Continue and waits for
+each sink write before reading again. Only publish staged data after the
+closing delimiter and trailers have passed validation. Keep the four
+types in `tools/docs_api.py` and the source order in the module lists.
+
+Run `python3 tools/contracts.py stdlib.http_stream stdlib.http stdlib.http_content --stage 2 --cases 256`.
+The loopback tests gate the next block on sink delivery, reject invalid
+trailers and check that cancellation leaves the previous file in place.
+
+[Parcel](../docs/web-forms.md#receive-a-delivery-in-parcel) receives one
+raw PUT or a browser multipart batch. Keep committed items inside a
+temporary directory until final HTTP and form validation. Only the
+generated file names reach `fs.join`. Keep the form URL free of a trailing
+slash. A `no-referrer` policy caused Chromium to send a null Origin on
+form submission. Use `strict-origin` and require an exact origin for POST.
+Run `build/rustv1 test examples/web/parcel.rv`. Check multi-file submission
+and receipt reloads in a browser after changing request headers.
 
 `core/http_response.rv` shares the line scanner, chunk extension grammar
 and trailer policy with `core/http_stream.rv`. The request side caps a

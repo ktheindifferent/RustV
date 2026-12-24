@@ -237,6 +237,12 @@ pub(super) async fn dispatch(op: &str, args: &Value) -> Reply {
         "sdl.crc16" => Ok(json!(sdl::rv_crc16(number(a)?, bytes(b)?).await)),
         "sdl.crc32" => Ok(json!(sdl::rv_crc32(number(a)?, bytes(b)?).await)),
         "sdl.murmur3" => Ok(json!(sdl::rv_murmur3(bytes(a)?, number(b)?).await)),
+        "sdl.nine_slice" => picture(
+            sdl::rv_nine_slice(
+                handle!(a, Picture), number(b)?, number(c)?, number(d)?,
+                number(&args[5])?, number(&args[6])?, number(&args[7])?,
+            ).await?,
+        ),
         "sdl.resize" => {
             picture(sdl::rv_resize(handle!(a, Picture), number(b)?, number(c)?, text(d)?).await?)
         }

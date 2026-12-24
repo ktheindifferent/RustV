@@ -235,6 +235,11 @@ impl Stage {
             false,
         )?;
         self.write(
+            "notices/sdk/LICENSE.syntax.txt",
+            include_bytes!("../core/LICENSE.syntax.txt"),
+            false,
+        )?;
+        self.write(
             "notices/sdk/LICENSE.unicode.txt",
             include_bytes!("../core/LICENSE.unicode.txt"),
             false,

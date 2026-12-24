@@ -22,6 +22,14 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/syntax_tree.rv` owns grammar selection, preorder bounds, queries and UTF-8 truncation. Its name keeps the generated module separate from `compiler/syntax.rv`. `stdlib/modules/syntax.rs` runs the Java, Go, and C parsers in RustV on a worker. It still calls Tree-sitter for the other six languages. Anonymous edges do not count toward the depth. Run `python3 tools/contracts.py stdlib.syntax --stage 2` and `tests/standard.rv`.
+
+  `core/syntax_machine.rv` runs a generalized LR parser. `syntax_arena.rv` shares stack prefixes and follows alternative links on a reduction. `syntax_lexer.rv` reads Unicode scalars, `syntax_repair.rv` tests local insertions and groups rejected spans, and `syntax_walk.rv` applies aliases and hidden fields iteratively. Recovery and ambiguity resolution are independent of Tree-sitter's runtime. The SDK uses precomputed tables with the original grammar licenses in `core/LICENSE.syntax.txt`. To reproduce a table from the exact archive listed in `tools/syntax_tables.py`, run `python3 tools/syntax_tables.py java build/tree-sitter-java-0.23.5.crate --check`. The generator reads only pinned data. Run `python3 tests/vendor_sources.py` to check the shipped files offline.
+
+- `core/parquet.rv` constructs schemas, checks JSON rows and plans projections on the same open file. `core/json_parse.rv` isolates exact integer zero and duplicate-name checks from the default JSON parser. `stdlib/parquet/` adapts Arrow buffers, temporal values and Parquet file I/O. `core/parquet_number.rv` shares the exact rounding logic in `core/decimal_shortest.rv` and keeps the old fixed and exponential spellings. Run `python3 tests/parquet_numbers.py` after generating `build/parquet_number.rs`. Nesting is bounded and rows are streamed into the existing writer to preserve file layout. Run `build/rustv2 build tests/parquet_browser.rv -o build/test-parquet-browser && build/test-parquet-browser`, `python3 tests/vendor_sources.py` and the Gitbox storage checks. Arrow and Parquet remain native dependencies. The SDK no longer uses Arrow's JSON, cast or ordering packages.
+
+- The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/local_page.rv` validates loopback pages. Only the outbound HTTP transport still pulls in Hyper and its body utilities through reqwest. Run `python3 tests/http_server.py` and `python3 tests/local_http.py build/rustv0 build/rustv1`.
+
 - WebSocket upgrades, mask application, length bounds and message decoding run in `core/websocket_upgrade.rv` and `core/websocket_frame.rv`. The native adapter handles entropy, buffering, deadlines, socket I/O and TLS with `tokio-rustls`. Keep `python3 tests/net.py` passing for both roles.
 
 - HMAC-SHA256 and HKDF-SHA256 share the RustV SHA-256 implementation on native and web targets. The SDK retains `constant_time_eq` for verification and AWS-LC for native cryptographic operations and TLS. See [the library notes](library.md).
@@ -383,7 +391,7 @@ The bounded
 client takes the first numeric header. The all-errors policy takes the last
 header and accepts dates or signed-64-bit-range decimal prefixes. Only a
 server hint is capped at six hours. `stdlib/modules/http.rs` supplies header
-values and the host clock. Hyper still needs the `httpdate` archive.
+values and the host clock. The server date formatter also runs in RustV. The `httpdate` archive has been retired.
 
 Run `python3 tests/http_retry.py` for all compiler stages and the fixed-clock
 calendar and policy cases. For real waits against a local peer use

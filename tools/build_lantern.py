@@ -11,6 +11,7 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+import game_sources
 import lantern_package
 import rustv_sdl
 import vendor_sdk
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 SOURCE = BUILD / "lantern-src"
 LOCAL = BUILD / "lantern-local"
-DEFAULT_REVISION = "5051e48af419e791d4fad81bb6693ecb3589789e"
+DEFAULT_REVISION = game_sources.lantern_revision()
 REVISION = os.environ.get("LANTERN_ENGINE_REVISION", DEFAULT_REVISION)
 
 
@@ -47,15 +48,42 @@ def update_pinned_lock(lock):
     return lock
 
 
+def engine_api(name):
+    """Read engine-owned RustV declarations, or the legacy Cargo facade."""
+    native = SOURCE / f"src/native/sdk/{name}.rv"
+    return (native if native.is_file() else SOURCE / f"src/{name}.rs").read_text()
+
+
+def default_repository():
+    return Path(os.environ.get("LANTERN_ENGINE_DIR") or game_sources.LANTERN)
+
+
+def engine_features():
+    return tomllib.loads((SOURCE / "Cargo.toml").read_text()).get("features", {})
+
+
+def worker_api():
+    return "rustv-worker" in engine_features()
+
+
 def rustv_engine():
     """Select the engine's own RustV modules when its manifest offers them."""
-    manifest = tomllib.loads((SOURCE / "Cargo.toml").read_text())
-    return "rustv" in manifest.get("features", {})
+    return "rustv" in engine_features()
 
 
-def engine_artifacts(output):
+def native_features():
+    # Desktop games can import binary scenes directly. The windowless player
+    # uses its portable mesh decoder and has a separate dependency lock.
+    available = engine_features()
+    if "rustv" not in available:
+        return []
+    return [name for name in ("rustv", "gltf-import") if name in available]
+
+
+def engine_artifacts(output, *, worker=False):
     """Check the actual feature graph before accepting either target's libraries."""
     enabled = rustv_engine()
+    importer = not worker and "gltf-import" in native_features()
     found = False
     for event in map(json.loads, output.splitlines()):
         if event["reason"] != "compiler-artifact":
@@ -64,6 +92,10 @@ def engine_artifacts(output):
             found = True
             if ("rustv" in event["features"]) != enabled:
                 raise RuntimeError("LanternEngine built with the wrong RustV feature set")
+            if ("rustv-worker" in event["features"]) != (worker and worker_api()):
+                raise RuntimeError("LanternEngine built with the wrong worker feature set")
+            if enabled and ("gltf-import" in event["features"]) != importer:
+                raise RuntimeError("LanternEngine built with the wrong glTF feature set")
         yield event
     if not found:
         raise RuntimeError("missing LanternEngine library in Cargo output")
@@ -110,6 +142,15 @@ def desktop_sdl(entries):
     wasm32 choice, and use the locked source archive on desktop hosts.
     """
     manifest = entries["Cargo.toml"]
+    # The RustV port has a separate Windows no-link dependency. Combining
+    # it with the static host would activate both incompatible Cargo features.
+    windows = b"""[target.'cfg(target_os = "windows")'.dependencies]
+sdl3-sys = { version = "0.6.8", default-features = false, features = ["no-link", "assert-level-release"] }
+"""
+    if windows in manifest:
+        manifest = manifest.replace(windows, b"")
+    elif b'cfg(target_os = "windows")' in manifest:
+        raise RuntimeError("unrecognized Windows SDL linkage in the engine manifest")
     cfg = b'target_os = "linux"'
     if manifest.count(cfg) != 2:
         raise RuntimeError("unrecognized target conditions in the engine manifest")
@@ -125,6 +166,9 @@ def export(repository, *, static_desktop=False):
     """Read committed objects only, leaving working files and local edits alone."""
     if not re.fullmatch("[a-f0-9]{40}", REVISION):
         raise SystemExit("LANTERN_ENGINE_REVISION must be a full lowercase Git commit ID.")
+    game_sources.check_pin(game_sources.LANTERN, DEFAULT_REVISION)
+    if repository == game_sources.LANTERN and not (repository / ".git").exists():
+        raise SystemExit("Initialize the engine with git submodule update --init stdlib/lantern.")
     obj = subprocess.run(["git", "-C", repository, "cat-file", "-t", REVISION],
                          capture_output=True, text=True)
     if obj.returncode or obj.stdout.strip() != "commit":
@@ -143,13 +187,14 @@ def export(repository, *, static_desktop=False):
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         entries = {entry.name: tar.extractfile(entry).read()
                    for entry in tar.getmembers() if entry.isfile()}
-    if REVISION == DEFAULT_REVISION:
+    if REVISION in (DEFAULT_REVISION, "5051e48af419e791d4fad81bb6693ecb3589789e"):
         entries["Cargo.lock"] = update_pinned_lock(entries["Cargo.lock"])
     # Engines with per-window state already process these events. Installing
     # a second observer there would record each touch and pen stroke twice.
     if "src/rustv/pointer.rv" not in entries:
         add_input_bridge(entries)
-    if b"pub fn stereo_frames(" not in entries["src/audio.rs"]:
+    clip = entries.get("src/native/sdk/audio.rv", entries.get("src/audio.rs", b""))
+    if b"pub fn stereo_frames(" not in clip:
         add_clip_bridge(entries)
     if static_desktop:
         desktop_sdl(entries)
@@ -181,36 +226,40 @@ def compile_engine(folder, *, compiler=None, upstream_sdl=False):
     env = {**os.environ, "CARGO_PROFILE_DEV_OPT_LEVEL": "2", "CARGO_PROFILE_DEV_DEBUG": "0"}
     key, separator = (("CARGO_ENCODED_RUSTFLAGS", "\x1f") if "CARGO_ENCODED_RUSTFLAGS" in env
                       else ("RUSTFLAGS", " "))
+    cargo_config = []
     if not upstream_sdl:
-        sdl_key, object_hash = rustv_sdl.configure(BUILD, SOURCE, env, compiler)
-    # Separate the first fingerprint-aware build from earlier installations
-    # whose SDL build scripts did not yet track RUSTV_SDL_INPUT.
-    flag = "-Cmetadata=rustv_lantern_sdl_v1_" + REVISION[:12]
+        cargo_config, members, direct = rustv_sdl.configure(BUILD, env, compiler)
+    # Distinguish the direct static library from earlier overlay builds.
+    # The Cargo links override fingerprints the complete SDL archive.
+    flag = "-Cmetadata=rustv_lantern_direct_" + REVISION[:12]
     env[key] = separator.join(filter(None, (env.get(key), flag)))
     features = []
-    if rustv_engine():
+    if selected := native_features():
         env["RUSTV_COMPILER"] = str(compiler or BUILD / "rustv1")
-        features = ["--features", "rustv"]
+        features = ["--features", ",".join(selected)]
     output = subprocess.check_output([
         "cargo", "build", "--locked", "--offline", "--config", BUILD / "vendor.toml",
-        "--lib", *features, "--target-dir", BUILD / "lantern-cargo",
+        *cargo_config, "--lib", *features, "--target-dir", BUILD / "lantern-cargo",
         "--message-format=json-render-diagnostics",
     ], cwd=SOURCE, env=env, text=True)
     static_binding = False
     for event in engine_artifacts(output):
         if event["target"]["name"] == "sdl3_sys":
             static_binding = "build-from-source-static" in event["features"] and "no-link" not in event["features"]
+            if not upstream_sdl and Path(event["manifest_path"]).resolve() != (
+                    direct / "rustv/sdl3-sys/Cargo.toml").resolve():
+                raise RuntimeError("Cargo selected unrelated SDL3 bindings")
         for file in map(Path, event["filenames"]):
             if file.suffix == ".rlib" or ("proc-macro" in event["target"]["kind"] and file.suffix in (".dll", ".dylib", ".so")):
                 shutil.copy2(file, folder / file.name)
     if not (folder / "liblantern_engine.rlib").is_file():
         raise RuntimeError("missing compiled LanternEngine library")
+    if not static_binding:
+        raise RuntimeError("LanternEngine must link the locked static SDL3 sources")
     if upstream_sdl:
-        if not static_binding:
-            raise RuntimeError("LanternEngine must link the locked static SDL3 sources")
         (folder / "SDL").write_bytes(f"SDL {rustv_sdl.VERSION} (static upstream)\n".encode())
     else:
-        rustv_sdl.verify_binding(folder, object_hash, sdl_key)
+        rustv_sdl.verify_binding(folder, members)
     lantern_package.stamp(folder, SOURCE, REVISION, before)
 
 
@@ -232,7 +281,8 @@ def snapshot_sdk(staging):
             os.link(BUILD / name, target)
         except OSError:
             shutil.copy2(BUILD / name, target)
-    for name in ("rustv", "rustv1", "rustv-import", "cargo_build.py"):
+    for name in ("rustv", "rustv1", "rustv-import", "cargo_build.py", "native_pack.py",
+                 "native_pack.rv", "native_libraries.py", "native_test.rv"):
         shutil.copy2(BUILD / name, staging / name)
     for line in version.splitlines():
         digest, sep, name = line.partition("  build/")
@@ -263,15 +313,15 @@ def test_contacts(sdk, visual, work):
 
 def bind_engine(staging, visual, tokio, replay_libs):
     # Older compatible engines have no F6 variant in their key enum.
-    input_api = (SOURCE / "src/input.rs").read_text()
+    input_api = engine_api("input")
     key_flags = ["--cfg", "lantern_key_f6"] if re.search(r"^\s*F6\s*=", input_api, re.M) else []
     if (SOURCE / "src/rustv/pointer.rv").is_file():
         key_flags += ["--cfg", "lantern_native_contacts"]
     if "fn set_gamepad_button_down(" in input_api:
         key_flags += ["--cfg", "lantern_gamepad_edges"]
-    if "pub fn from_faces(" in (SOURCE / "src/typeface.rs").read_text():
+    if "pub fn from_faces(" in engine_api("typeface"):
         key_flags += ["--cfg", "lantern_font_stack"]
-    if "pub fn set_clipboard_text(" in (SOURCE / "src/engine.rs").read_text():
+    if "pub fn set_clipboard_text(" in engine_api("engine"):
         key_flags += ["--cfg", "lantern_clipboard"]
     binding = [
         "rustc", "--edition=2021", "--crate-name=rustv_visual",
@@ -291,9 +341,7 @@ def bind_engine(staging, visual, tokio, replay_libs):
 
 
 def build(repository, test=False):
-    if not repository:
-        raise SystemExit("Set LANTERN_ENGINE_DIR to an authorized LanternEngine Git checkout.")
-    export(Path(repository).resolve())
+    export(Path(repository or default_repository()).resolve())
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         staging = Path(directory) / "sdk"
         visual = staging / "lantern-engine"

@@ -1,7 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std parquet;
 
+fn nested() -> result<unit> {
+    let file = path("build/browser-nested.parquet");
+    let item = parquet.record("item", [
+        parquet.boolean("ok", false), parquet.large_utf8("note", true)
+    ], true);
+    let fields = [parquet.utf8("k", false), parquet.int64("n", false),
+                  parquet.record("info", [parquet.boolean("ready", false)], true),
+                  parquet.large_list("items", item, true)];
+    let first = "{\"k\":\"a\\nb\",\"n\":-9223372036854775808,\"info\":null," +
+                "\"items\":[null,{\"ok\":true,\"note\":\"\\\"雪\"}]}";
+    let second = "{\"items\":[],\"info\":{\"ready\":false},\"n\":9223372036854775807,\"k\":\"\"}";
+    let third = "{\"k\":\"x\",\"n\":-0}";
+    parquet.write_with_mode(file, fields, [first, second, third], 0o640)?;
+    let expected = [first,
+        "{\"k\":\"\",\"n\":9223372036854775807,\"info\":{\"ready\":false},\"items\":[]}",
+        "{\"k\":\"x\",\"n\":0,\"info\":null,\"items\":null}"];
+    let all = parquet.read_page(file, 0, ~0, list<text>())?;
+    if all.rows != expected { return err("nested values or integer precision"); }
+    let partial = parquet.read_page(file, 1, 1, ["info","k"])?;
+    if partial.previous != some(0) || partial.next != some(2) ||
+       partial.rows != ["{\"k\":\"\",\"info\":{\"ready\":false}}"] {
+        return err("nested projection in schema order");
+    }
+    let bad = ["", "null", "{}", "[]", first + first, first + "x",
+        "{\"n\":0}", "{\"k\":12,\"n\":1}", "{\"k\":\"x\",\"n\":null}",
+        "{\"k\":\"x\",\"n\":3.5}", "{\"k\":\"x\",\"n\":\"1\"}",
+        "{\"k\":\"x\",\"n\":1e2}", "{\"k\":\"x\",\"n\":9223372036854775808}",
+        "{\"k\":\"x\",\"n\":-9223372036854775809}",
+        "{\"k\":\"x\",\"n\":1,\"\\u006e\":2}", "{\"k\":\"x\",\"n\":1,\"extra\":1}",
+        "{\"k\":\"x\",\"n\":1,\"info\":{}}", "{\"k\":\"x\",\"n\":1,\"items\":true}",
+        "{\"k\":\"x\",\"n\":1,\"items\":[{}]}",
+        "{\"k\":\"x\",\"n\":1,\"items\":[{\"ok\":null}]}",
+        "{\"k\":\"x\",\"n\":1,\"items\":[{\"ok\":true,\"ok\":true}]}",
+        "{\"k\":\"x\",\"n\":1,\"items\":[{\"ok\":false,\"x\":null}]}"];
+    for row in bad {
+        if is_ok(parquet.write(file, fields, [first, row])) { return err("accepted row " + row); }
+    }
+    if is_ok(parquet.write(file, [fields[0], fields[0]], list<text>())) ||
+       is_ok(parquet.write(file, [parquet.record("v",list<parquet.Field>(),true)],list<text>())) ||
+       is_ok(parquet.write_with_mode(file,fields,[first],0o1000)) {
+        return err("invalid schema or mode");
+    }
+    let preserved = parquet.read_page(file, 0, ~0, list<text>())?;
+    if preserved.rows != expected { return err("failed write replaced earlier file"); }
+    parquet.write(file, fields, list<text>())?;
+    let empty = parquet.inspect(file)?;
+    if empty.rows != 0 { return err("empty file"); }
+    parquet.write(file, fields, [first])?;
+    let twice = parquet.required_text_row(file, ["k", "k"])?;
+    if twice != ["a\nb","a\nb"] { return err("repeated required text field"); }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    nested()?;
     let file = path("build/browser-page.parquet");
     let fields = [parquet.utf8("name", false), parquet.int64("value", true)];
     parquet.write(file, fields, [

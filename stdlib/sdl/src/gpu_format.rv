@@ -1,0 +1,72 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+// Numeric values are the SDL_GPUTextureFormat ABI. A block is a single
+// texel except for BC and ASTC. All three ASTC families use the same
+// sequence of fourteen block shapes and sixteen bytes per block.
+copy struct GpuBlock(int width, int height, int bytes);
+
+fn gpu_block(int format) -> GpuBlock {
+    if format >= 63 && format <= 104 {
+        return match (format - 63) % 14 {
+            0 { GpuBlock(4, 4, 16) }
+            1 { GpuBlock(5, 4, 16) }
+            2 { GpuBlock(5, 5, 16) }
+            3 { GpuBlock(6, 5, 16) }
+            4 { GpuBlock(6, 6, 16) }
+            5 { GpuBlock(8, 5, 16) }
+            6 { GpuBlock(8, 6, 16) }
+            7 { GpuBlock(8, 8, 16) }
+            8 { GpuBlock(10, 5, 16) }
+            9 { GpuBlock(10, 6, 16) }
+            10 { GpuBlock(10, 8, 16) }
+            11 { GpuBlock(10, 10, 16) }
+            12 { GpuBlock(12, 10, 16) }
+            _ { GpuBlock(12, 12, 16) }
+        };
+    }
+    return match format {
+        13 | 16 | 54 { GpuBlock(4, 4, 8) }
+        14 | 15 | 17 | 18 | 19 | 20 | 55 | 56 | 57 { GpuBlock(4, 4, 16) }
+        1 | 2 | 21 | 34 | 43 { GpuBlock(1, 1, 1) }
+        3 | 5 | 9 | 10 | 11 | 22 | 24 | 27 | 35 | 37 | 44 | 46 | 58 { GpuBlock(1, 1, 2) }
+        4 | 6 | 8 | 12 | 23 | 25 | 28 | 30 | 33 | 36 | 38 | 40 | 45 | 47 | 49 |
+            52 | 53 | 59 | 60 | 61 { GpuBlock(1, 1, 4) }
+        62 { GpuBlock(1, 1, 5) }
+        7 | 26 | 29 | 31 | 39 | 41 | 48 | 50 { GpuBlock(1, 1, 8) }
+        32 | 42 | 51 { GpuBlock(1, 1, 16) }
+        _ { GpuBlock(1, 1, 0) }
+    };
+}
+
+export fn sdl_gpu_block_bytes(int format) -> int {
+    return gpu_block(format).bytes;
+}
+
+export fn sdl_gpu_storage_write(int format) -> int {
+    if (format >= 2 && format <= 8) || (format >= 21 && format <= 51) { return 1; }
+    return 0;
+}
+
+// Round partial blocks up. Preserve the wrapping of SDL's Uint32
+// additions and multiplications, even on a 64-bit host.
+export fn sdl_gpu_texture_size(int format, int width, int height, int layers) -> int {
+    let block = gpu_block(format);
+    let columns = (((width & 0xffffffff) + block.width - 1) & 0xffffffff) / block.width;
+    let rows = (((height & 0xffffffff) + block.height - 1) & 0xffffffff) / block.height;
+    let plane = (columns * rows) & 0xffffffff;
+    let volume = (plane * (layers & 0xffffffff)) & 0xffffffff;
+    return (volume * block.bytes) & 0xffffffff;
+}
+
+// Transfer buffers take a Uint32 size even when the host uses 64-bit
+// pointers. Unlike the public size query, an allocation must never wrap.
+export fn sdl_gpu_transfer_size(int width, int height, int bytes) -> int {
+    if width == 0 || height == 0 || bytes == 0 { return 0; }
+    if width > 0xffffffff / bytes { return 0; }
+    let row = width * bytes;
+    if height > 0xffffffff / row { return 0; }
+    return row * height;
+}

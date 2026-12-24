@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_sdl_async_bounds(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bytes = native.length(data);
+    let mode = sdl_async_mode(data);
+    if mode > 4 || (mode == 1) != native.equal(data,b"r") || (mode == 2) != native.equal(data,b"w") ||
+        (mode == 3) != native.equal(data,b"r+") || (mode == 4) != native.equal(data,b"w+") ||
+        sdl_async_mode(b"r") != 1 || sdl_async_mode(b"w") != 2 || sdl_async_mode(b"r+") != 3 ||
+        sdl_async_mode(b"w+") != 4 || sdl_async_mode(b"a") != 0 || sdl_async_mode(b"rb") != 0 {
+        return violation(report,b"async mode grammar");
+    }
+    let limit = _draw(n,1);
+    let size = sdl_async_allocation(n,limit);
+    if (n >= limit && size != 0) || (n < limit && (size > limit || size == 0 || size-1 != n)) ||
+        sdl_async_allocation(n,n) != 0 || sdl_async_allocation(~0,~0) != 0 ||
+        sdl_async_allocation(~0-1,~0) != ~0 || sdl_async_workers(n) > 8 ||
+        sdl_async_workers(n%5) != native.u8(hex"0103050708",n%5) {
+        return violation(report,b"terminator allocation and worker ceiling");
+    }
+    let actual = _draw(n,2);
+    if sdl_async_complete(true,n,actual,true) != (n == actual) ||
+        sdl_async_complete(false,n,actual,true) != (actual <= n) ||
+        sdl_async_complete(false,n,actual,false) != (n == actual) ||
+        !sdl_async_complete(true,bytes,bytes,false) || !sdl_async_complete(false,n,n,true) {
+        return violation(report,b"short write or read before EOF");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_clipboard_sizes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let count = n%1024;
+    let pointer = if n%2 == 0 { 4 } else { 8 };
+    let limit = if pointer == 4 { 0x7fffffff } else { 0x7fffffffffffffff };
+    let room = limit-(count+1)*pointer;
+    if sdl_clipboard_size(count,room,pointer) != limit || sdl_clipboard_size(count,room+1,pointer) != 0 ||
+        sdl_clipboard_size(0x1fffffff,0,4) != 0 || sdl_clipboard_size(0x1ffffffe,3,4) != 0x7fffffff ||
+        sdl_clipboard_size(0x80000000,0,8) != 0 || sdl_clipboard_size(~0,n,pointer) != 0 ||
+        sdl_clipboard_size(n,~0,pointer) != 0 || sdl_clipboard_size(count,n,16) != 0 {
+        return violation(report,b"clipboard lengths and pointer table");
+    }
+    let next = sdl_clipboard_sequence(n);
+    if next == 0 || next > 0xffffffff || (n < 0xffffffff && next-1 != n) ||
+        (n >= 0xffffffff && next != 1) || sdl_clipboard_sequence(0xffffffff) != 1 {
+        return violation(report,b"clipboard sequence wrap");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_hint_precedence(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let old = n%3;
+    let next = _draw(n,2)%3;
+    if sdl_hint_write(false,old,next) != (if next >= old { 1 } else { 0 }) ||
+        sdl_hint_write(true,old,next) != (if next == 2 { 1 } else { 2 }) ||
+        !sdl_hint_boolean(b"",true) || sdl_hint_boolean(b"",false) ||
+        sdl_hint_boolean(b"0x10",true) || sdl_hint_boolean(b"FaLsE",true) ||
+        !sdl_hint_boolean(b"false!",false) || sdl_hint_integer_kind(b"TRUE") != 2 ||
+        sdl_hint_integer_kind(b"FalsE") != 1 || sdl_hint_integer_kind(b"-3") != 3 ||
+        sdl_hint_integer_kind(b"+1") != 0 || sdl_hint_integer_kind(b"") != 0 {
+        return violation(report,b"hint priority and vocabulary");
+    }
+    let kind = sdl_hint_integer_kind(data);
+    if kind > 3 || (native.length(data) > 0 && sdl_hint_boolean(data,true) != sdl_hint_boolean(data,false)) ||
+        (kind == 1 && sdl_hint_boolean(data,true)) || (kind == 2 && !sdl_hint_boolean(data,false)) {
+        return violation(report,b"arbitrary hint fallback");
+    }
+    let value = math.i64_from_bits(n);
+    let number = sdl_number_property(value);
+    let flag = sdl_boolean_property(n%2 == 0);
+    let truth = n%2 == 0;
+    let rounded = sdl_float_property(if truth { 2.5 } else { -1.5 });
+    if number.whole != value || number.truth != (n != 0) || number.decimal != math.from_i64(value) ||
+        flag.truth != truth || flag.whole != (if truth { 1i64 } else { 0i64 }) ||
+        flag.decimal != (if truth { 1.0 } else { 0.0 }) || !rounded.truth ||
+        rounded.whole != (if truth { 3i64 } else { -2i64 }) || sdl_float_property(-0.0).truth ||
+        sdl_float_property(math.from_bits(0x7fc00000)).whole != 0i64 ||
+        sdl_float_property(math.from_bits(0x7f800000)).whole != 9223372036854775807i64 {
+        return violation(report,b"numeric property conversion");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_event_deadlines(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let inf = 9223372036854775807i64;
+    let watches = n&1 != 0;
+    let open = n&2 != 0;
+    let sensors = n&4 != 0;
+    let tray = n&8 != 0;
+    let bus = n&16 != 0;
+    let mut expected = inf;
+    if watches || bus { expected = 3000000000i64; }
+    if tray { expected = 50000000i64; }
+    if sensors || (watches && open) { expected = 1000000i64; }
+    let interval = sdl_event_poll_interval(watches,open,sensors,tray,bus);
+    let left = math.i64_from_bits(_draw(n,0)>>1);
+    let elapsed = n>>1;
+    let budget = left-math.i64_from_bits(elapsed);
+    let capped = if budget > interval { interval } else { budget };
+    if interval != expected || sdl_event_delay(left,elapsed,interval) != (if capped < 0i64 { 0i64 } else { capped }) ||
+        sdl_event_delay(-1i64,n,interval) != (if interval == inf { -1i64 } else { interval }) ||
+        sdl_event_delay(0i64,n,interval) != 0i64 || sdl_event_delay(inf,~0,interval) != 0i64 {
+        return violation(report,b"event wait beyond deadline");
+    }
+    let start = hex"0040000020000000100000000002000000200000001000000080000000000100";
+    let stop = hex"0706040305020100";
+    let index = n%8;
+    let opening = sdl_subsystem(index,false);
+    let closing = sdl_subsystem(index,true);
+    let k = native.u8(stop,index);
+    if opening.flag != native.u32(start,4*index) || closing.flag != native.u32(start,4*k) ||
+        closing.dependency != sdl_subsystem(k,false).dependency ||
+        sdl_subsystem(8,false).flag != 0 || sdl_subsystem(~0,true).flag != 0 ||
+        opening.dependency != (if index == 4 { 0x200 } else if index == 0 || index == 5 || index == 6 { 0 } else { 0x4000 }) {
+        return violation(report,b"subsystem order and dependencies");
+    }
+    return 0;
+}

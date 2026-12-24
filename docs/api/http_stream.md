@@ -69,6 +69,89 @@ Collect every matching header in arrival order. Check the count before using a f
 
 Read the separate trailing fields of a chunked body as lowercase names and trimmed values. Up to 32 fields in 32 KiB are allowed. Only `X-` fields, Digest, Content-Digest and Repr-Digest are accepted. Treat these as unverified metadata. They never replace earlier headers.
 
+## Read a request in blocks
+
+Use [http.serve_uploads](http.md#stream-an-upload) with a socket or run the decoder below on your own buffers. This example splits a chunk across two reads and keeps the trailer separate from the initial fields.
+
+```rustv playground
+use std bytes as buf;
+use std http_stream as wire;
+
+fn main() -> result<unit> {
+    let input = wire.incoming(64000000);
+    let data = b"PUT /clip HTTP/1.1\r\nHost: lab\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n";
+    let ok(opened) = wire.receive_request(input,data) else { return err("headers"); };
+    let some(head) = opened.head else { return err("need headers"); };
+    if opened.send_continue { print(head.path); }
+
+    let ok(first) = wire.receive_request(opened.next,b"4\r\nab") else { return err("first"); };
+    let ok(last) = wire.receive_request(first.next,b"cd\r\n0\r\nX-Count: 4\r\n\r\n") else { return err("last"); };
+    print(f"{first.offset} + {buf.len(first.data)}");
+    print(f"{last.offset} + {buf.len(last.data)}");
+    let ok(req) = wire.end_request(last.next) else { return err("incomplete"); };
+    for (name,value) in wire.trailers(req) { print(f"{name} {value}"); }
+    ok(())
+}
+```
+
+```text
+/clip
+0 + 2
+2 + 2
+x-count 4
+```
+
+### `http_stream.incoming`
+
+Start one HTTP/1.1 request with a decoded body budget in bytes. Zero allows only an empty body. You can set a limit above 16 MiB. The cursor retains framing state and metadata. The caller owns any body bytes it decides to keep.
+
+### `http_stream.receive_request`
+
+Pass the previous cursor and the next bytes in wire order. Use `block.next` even when `block.data` is empty. `offset` counts decoded bytes before this block. `data` can span chunks or contain only part of one. A nonempty `head` appears on every block from the end of the headers onward. Open a sink only once. Its request has an empty body and no trailers.
+
+A single [100-continue expectation](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.1) is supported. `send_continue` is true only on the block that completes the headers if more input is needed and no payload has arrived. Check the method, route and headers before acknowledging. Other expectations give 417. The buffered `feed` path rejects all expectations.
+
+On an error, discard the cursor and any provisional output. The [framing rules](#read-a-request) reject extra bytes in the same read. Treat an early EOF as failure. Close the connection after this request.
+
+### `http_stream.end_request`
+
+After `complete`, return the request metadata including trailers. Its body remains empty. Before completion this returns `err(400)`.
+
+## Accept a body
+
+A handler runs as soon as the request headers are available. It can refuse the request or return a pair of callbacks. This endpoint requires an empty body. The example tests how its sink handles an unexpected payload.
+
+```rustv playground
+use std http_stream as wire;
+
+fn main() -> result<unit> {
+    let service = wire.UploadHandler(|head| {
+        if head.method != "PUT" { return err(405); }
+        ok(wire.UploadSink(|part| err(413),|req| {
+            wire.fixed(wire.reply(204,"text/plain",b"")?)
+        }))
+    });
+    let req = wire.parse(b"PUT /clear HTTP/1.1\r\nHost: lab\r\n\r\n",0)?;
+    let accept = service.accept;
+    let ok(sink) = accept(req) else { return err("method"); };
+    let write = sink.write;
+    if let err(status) = write(b"unexpected") { print(int_text(status)); }
+    ok(())
+}
+```
+
+```text
+413
+```
+
+### `http_stream.UploadHandler`
+
+Supply `accept` to select a sink. Return `err(status)` to send a final error before the server acknowledges a pending upload.
+
+### `http_stream.UploadSink`
+
+Supply `write` for successive nonempty byte blocks and `finish` to produce a [reply](#mix-response-types) once framing is complete. Each sink belongs to one request. A body can be empty, so `finish` can run with no writes. Only `finish` receives the final trailers. Rejected or interrupted requests can skip `finish` entirely. Keep work provisional until the request and its contents pass all checks.
+
 ## Read a response
 
 Use [std http](http.md) for an application request. If you already own a byte stream, start a reader with the method you sent. Here a hint arrives before the final headers. The body, chunk sizes and line endings cross packet boundaries. The last packet also carries the response to a second request.
@@ -241,7 +324,7 @@ fn main() -> result<unit> {
 
 ### `http_stream.Limits`
 
-Supply a worker count from 1 to 128, maximum request body bytes from 0 to 16 MiB, then milliseconds for the whole request read, each write and the entire exchange. Each timeout must be between 1 and 86,400,000. Choose the body limit and concurrency together to bound memory.
+Supply a worker count from 1 to 128, the request body budget in bytes, then milliseconds for the whole request read, each write and the entire exchange. Buffered services allow budgets up to 16 MiB. [http.serve_uploads](http.md#stream-an-upload) can accept larger budgets. Each timeout must be between 1 and 86,400,000. Choose the body limit and concurrency together to bound memory.
 
 ### `http_stream.Service`
 
@@ -249,7 +332,7 @@ Pass a response callback and a chunk producer. Both can capture application stat
 
 ### `http_stream.Summary`
 
-Construct or compare the counts returned by the server. Each accepted connection ends as completed, rejected during parsing or read, failed during handling or delivery, or cancelled on shutdown. An application response such as 404 counts as completed if successfully sent.
+Construct or compare the counts returned by the server. Each accepted connection ends as completed, rejected during parsing, reading or upload validation, failed during handling or delivery, or cancelled on shutdown. An application response such as 404 counts as completed if successfully sent.
 
 ## Resume a download
 

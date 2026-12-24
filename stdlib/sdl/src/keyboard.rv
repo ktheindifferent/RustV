@@ -5,6 +5,46 @@
 
 use native;
 
+// Match SDL's case-sensitive substring rules. An empty hint restores
+// the defaults. "none" takes precedence even inside a longer word.
+export fn sdl_key_options(native.View hint) -> int {
+    let size = native.length(hint);
+    if size == 0 { return 6; }
+    if sdl_text_find(hint, b"none", 1) < size { return 0; }
+    let mut flags = 0;
+    if sdl_text_find(hint, b"hide_numpad", 1) < size { flags = flags | 1; }
+    if sdl_text_find(hint, b"french_numbers", 1) < size { flags = flags | 2; }
+    if sdl_text_find(hint, b"latin_letters", 1) < size { flags = flags | 4; }
+    return flags;
+}
+
+copy struct SdlKeyLayout(bool french_numbers, bool thai_keyboard, bool latin_letters);
+
+fn key_digit(int key) -> bool {
+    return key >= 48 && key <= 57;
+}
+
+// The first twenty keycodes are pairs of plain and shifted number-row
+// keys. The last four are the plain keys at physical positions A to D.
+// The first matching letter decides the layout, even on mixed maps.
+export fn sdl_key_layout(native.View sample) -> SdlKeyLayout {
+    if native.length(sample) != 96 { return SdlKeyLayout(false, false, false); }
+    let mut french = true;
+    for i in 0..10 {
+        if key_digit(native.u32(sample, i * 8)) ||
+           !key_digit(native.u32(sample, i * 8 + 4)) {
+            french = false;
+            break;
+        }
+    }
+    for i in 0..4 {
+        let key = native.u32(sample, 80 + i * 4);
+        if key <= 0xff { return SdlKeyLayout(french, false, true); }
+        if key >= 0xe00 && key <= 0xe7f { return SdlKeyLayout(french, true, false); }
+    }
+    return SdlKeyLayout(french, false, false);
+}
+
 // When numeric keypad keys are hidden, SDL exposes the equivalent character
 // or navigation key. Keep unrelated custom keycodes exactly as supplied.
 export fn sdl_key_numpad(int key, bool numlock) -> int {

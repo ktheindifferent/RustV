@@ -2,6 +2,11 @@
 
 Use the release SDK or select `--package local_http` in a [portable SDK](../portable-sdk.md). This [local HTTP listener](../local-http.md) accepts GET and HEAD requests from the same machine. Only serve information that other local users may read.
 
+The listener accepts `GET` and `HEAD` without a body, with a local `Host`
+matching the bound port. Its request line and headers together have a 16 KiB
+limit, with at most 64 fields. The shared [HTTP decoder](http_stream.md)
+checks the request before your program receives it.
+
 ## Answer one request
 
 Run the program and open the address it prints within 30 seconds. The first request gets a plain text greeting or a 404 response. On timeout the program simply closes the listener.

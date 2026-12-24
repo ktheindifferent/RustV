@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PS/2 packets, one byte at a time. Coordinates use a screen origin at
+// the top left. The caller owns one 32-byte region per input stream.
+use native;
+
+copy struct Pointer(int x, int y, int buttons);
+copy struct MouseEvent(Pointer before, Pointer after, int pressed, int released,
+    int wheel_up, int wheel_down, bool lost_x, bool lost_y, bool cancelled);
+
+fn canvas_pick(Canvas c, Point pixel) -> option<Point> {
+    if !_canvas_valid(c) || pixel.x < c.left || pixel.y < c.top { return none(); }
+    let x = (pixel.x-c.left)/c.scale;
+    let y = (pixel.y-c.top)/c.scale;
+    if x >= c.width || y >= c.height { return none(); }
+    some(Point(x,y))
+}
+
+fn _mouse_kind(int id) -> bool { id == 0 || id == 3 || id == 4 }
+
+fn mouse_init(native.Buffer state, int id, int width, int height) -> bool {
+    if native.capacity(state) < 32 || !_mouse_kind(id) || width == 0 || height == 0 ||
+        width > 0xffffffff || height > 0xffffffff { return false; }
+    native.put_u8(state,6,id);
+    native.put_u8(state,7,0);
+    native.put_u32(state,8,width);
+    native.put_u32(state,12,height);
+    native.put_u32(state,16,width/2);
+    native.put_u32(state,20,height/2);
+    native.fill_u8(state,24,8,0);
+    native.copy(state,0,b"RVPTR1",0,6)
+}
+
+fn mouse_pointer(native.View state) -> option<Pointer> {
+    if native.length(state) < 32 || !native.equal(native.slice(state,0,6),b"RVPTR1") {
+        return none();
+    }
+    let id = native.u8(state,6);
+    let pending = native.u8(state,7);
+    let x = native.u32(state,16);
+    let y = native.u32(state,20);
+    let held = native.u8(state,24);
+    if !_mouse_kind(id) || pending > 3 || (id == 0 && pending == 3) ||
+        (pending != 0 && (native.u8(state,25)&8) == 0) ||
+        x >= native.u32(state,8) || y >= native.u32(state,12) ||
+        held > 31 || (id != 4 && held > 7) { return none(); }
+    some(Pointer(x,y,held))
+}
+
+fn mouse_place(native.Buffer state, Point point) -> bool {
+    let data = native.view(state);
+    if mouse_pointer(data) == none() || point.x >= native.u32(data,8) || point.y >= native.u32(data,12) {
+        return false;
+    }
+    native.put_u32(state,16,point.x) && native.put_u32(state,20,point.y)
+}
+
+// A break in the byte stream also breaks a drag. A synthetic release
+// is marked cancelled so a widget cannot mistake it for a click.
+fn mouse_cancel(native.Buffer state) -> option<MouseEvent> {
+    let old = mouse_pointer(native.view(state))?;
+    native.put_u8(state,7,0);
+    native.put_u8(state,24,0);
+    some(MouseEvent(old,Pointer(old.x,old.y,0),0,old.buttons,0,0,false,false,true))
+}
+
+// Nine-bit two's complement displacement. PS/2 positive y points up.
+fn _mouse_axis(int at, int extent, int low, bool negative, bool vertical) -> int {
+    let amount = if negative { 256-low } else { low };
+    if negative != vertical {
+        if amount > at { return 0; }
+        return at-amount;
+    }
+    if amount >= extent-at { return extent-1; }
+    at+amount
+}
+
+fn mouse_step(native.Buffer state, int byte) -> option<MouseEvent> {
+    if byte > 255 { return none(); }
+    let data = native.view(state);
+    let old = mouse_pointer(data)?;
+    let phase = native.u8(data,7);
+    let id = native.u8(data,6);
+    if phase == 0 && (byte & 8) == 0 { return none(); }
+    if phase < 2 || (phase == 2 && id != 0) {
+        native.put_u8(state,25+phase,byte);
+        native.put_u8(state,7,phase+1);
+        return none();
+    }
+    if id == 4 && (byte & 0xc0) != 0 { return mouse_cancel(state); }
+    let flags = native.u8(data,25);
+    let lost_x = (flags & 64) != 0;
+    let lost_y = (flags & 128) != 0;
+    let mut x = old.x;
+    let mut y = old.y;
+    if !lost_x {
+        x = _mouse_axis(x,native.u32(data,8),native.u8(data,26),(flags & 16) != 0,false);
+    }
+    if !lost_y {
+        let low = if id == 0 { byte } else { native.u8(data,27) };
+        y = _mouse_axis(y,native.u32(data,12),low,(flags & 32) != 0,true);
+    }
+    let mut buttons = flags & 7;
+    let mut up = 0;
+    let mut down = 0;
+    if id != 0 {
+        // ID 3 has a signed byte. ID 4 uses a signed low nibble,
+        // then two extra buttons and two reserved bits.
+        let span = if id == 3 { 256 } else { 16 };
+        let wheel = byte & (span-1);
+        if wheel >= span/2 { up = span-wheel; } else { down = wheel; }
+        if id == 4 { buttons |= (byte & 48) >> 1; }
+    }
+    native.put_u8(state,7,0);
+    native.put_u8(state,24,buttons);
+    native.put_u32(state,16,x);
+    native.put_u32(state,20,y);
+    let changed = old.buttons ^ buttons;
+    some(MouseEvent(old,Pointer(x,y,buttons),changed & buttons,changed & old.buttons,
+        up,down,lost_x,lost_y,false))
+}

@@ -1,5 +1,33 @@
 # Lantern in RustV
 
+## PNG fixtures
+
+Run `python3 tests/lantern.py build/lantern-local` with a Lantern SDK. For the source
+card and color study, keep checking chunk metadata, size and CRCs, then
+compare all decoded RGBA bytes using `tests/lantern_rgba.rv`. The PNG
+writer can change row filters without changing a single pixel. Keep the
+independent scanline hash for the unfiltered postcard.
+
+## Engine and SDL revisions
+
+The offline manual embeds both source locks. Keep `.lock` in the
+source types accepted by `tools/build_docs.py`. Run `make docs` and
+check the revision links in [the development build](../docs/lantern.md#build-the-development-sdk).
+
+The authoritative repositories are [LanternEngine](https://github.com/ktheindifferent/LanternEngine) and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL). Use `git submodule update --init stdlib/lantern stdlib/rustv-sdl`. The engine compiles `src/native` with the importer and `src/rustv` with the synchronous compiler. Its web worker feature exposes the mixer queue and excludes the window storage provider. The legacy SDK bridge applies only to older overrides.
+
+For an update, review the upstream commits, check out those commits inside the submodules and stage both paths. Run `python3 tools/game_sources.py` and stage `stdlib/lantern.lock`, `stdlib/sdl.lock` and `stdlib/sdl` together. The script reads the staged gitlinks. The locks keep plain Git archives usable. The only repeated code is a read-only copy of the portable SDL functions and their notices for offline core builds. Make changes in RustV-SDL. The packaging tools reject a different snapshot, adapter or binding. `python3 tools/rustv_sdl.py --direct` checks the SDL inputs without compiling.
+
+The Linux SDK uses the full glibc profile, the generated Cargo links override and the path override for the RustV client declarations. `tools/rustv_sdl.py` compares each static object against the archive member list supplied by the selected profile. macOS and Windows still use the static upstream fallback. The direct source digest covers `port`, `bindings` and the two shell drivers named by `DRIVERS`. The Linux SDK includes the drivers in `sources/rustv-sdl/tools/` so a game can use Cargo for another platform without fetching a separate SDL checkout. This packaging change awaits runtime verification.
+
+The native SDK requests the engine's `gltf-import` feature alongside `rustv`. The importer dependencies already belong to `stdlib/vendor/graphics.lock`. The worker has a separate `web/Cargo.lock` and stays on `rustv-worker`. `tools/build_lantern.py` checks the actual Cargo feature sets. See `tests/lantern_build.py` for the selection cases. Pending build verification.
+
+The native game entry points in `bootstrap/game_host.rs` select `main.rv` for a standalone tree or `lib.rv` when combined with portable logic. `bootstrap/synchronous.rs` supplies the engine and SDL externs. `tests/lantern.py` covers both standalone forms and output protection. `tests/sdl_sources.py` covers changed declarations and stale archive members. `core/stamp.rv` uses the shared grid split for `sdl.nine_slice`. See `tests/sdl.rv` and `tests/web_target.py`.
+
+Keep the helpers copied by `tools/build_lantern.py` in sync with `SDK_HELPERS` in the Makefile. `tests/lantern_build.py` compares them with the originals. For an offline build from a submodule use `python3 tools/check_offline_build.py build/offline --lantern-dir stdlib/lantern`. This mounts the engine object store in a bare repository so the submodule's relative worktree path stays outside the sandbox.
+
+The 0.1.0-dev change received source review only. Runtime, graphics, target packaging and parity remain unverified. Reproduce with `make check-lantern check-lantern-web` after preparing the matching toolchains.
+
 ## Shared helpers
 
 Small pure algorithms live in `core/lantern*.rv`. The native SDK builds
@@ -50,6 +78,18 @@ Run `python3 tools/contracts.py stdlib.physics` for the 360-tick stack, impacts,
 ## Menus and tile maps
 
 `native/lantern/menu.rv` uses a one-column `TileGrid` so a menu and its tap targets share rounded origins and half-open edges. `menu_step` accepts explicit actions to support custom bindings and headless tests. `tile_walls` in `native/lantern/board.rv` joins solid IDs on the same row. Recompute on edits, outside the frame loop. Run `build/rustv1 test tests/lantern_menu.rv` for logic. The same file has a rendering entry point for `tests/docs.py`.
+
+## Sprite sheets
+
+[Reef Roll](../docs/lantern.md#play-reef-roll) separates the atlas and
+course logic from the Lantern texture, so the ordinary SDK can test the
+six seeded courses without a renderer. Compare `build/lantern-local/rustv1 preview --replay examples/lantern/reef_roll.json --frame 165 examples/lantern/reef_roll.rv -o build/reef.png` with the completed
+replay. Expect 18 found and one miss. The replay depends on the first
+eight frames and their alpha masks. Align the hit box with the draw box.
+
+Regenerate `examples/lantern/reef_roll.rvat` with [Cutline](../docs/web-forms.md#pack-sprites-in-cutline).
+Keep the file beside the source in `SDK_GUIDES` and the Lantern package
+list in `tools/package_backend.py`. `make check-lantern` runs the game tests.
 
 ## Image callbacks
 

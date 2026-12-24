@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A keyboard-driven day pack, trail timer and machine inventory.
+// No heap or firmware calls. See docs/kernels.md for storage and keys.
+use native;
+
+const NIGHT = 0x0c272c;
+const DARK = 0x12363a;
+const GREEN = 0x1d4d48;
+const INK = 0x122f32;
+const PALE = 0xd3e8d4;
+const FOAM = 0xabe1c5;
+const PAPER = 0xf8f5e6;
+const GRAY = 0x526d66;
+const DUST = 0xdce2d3;
+const HONEY = 0xffc168;
+const TINT = 0xffe4ae;
+const CORAL = 0xf17e54;
+
+fn smaller(int a, int b) -> int { if a < b { a } else { b } }
+
+fn box(native.Buffer v, native.Canvas p, int x, int y, int w, int h, int color) {
+    native.canvas_fill(v,p,x,y,w,h,color);
+}
+
+fn tile(native.Buffer v, native.Canvas p, int x, int y, int w, int h, int r, int color) {
+    native.canvas_round(v,p,x,y,w,h,r,color);
+}
+
+fn words(native.Buffer v, native.Canvas p, int x, int y, int size, int color, native.View label) {
+    native.canvas_text(v,p,x,y,size,color,label);
+}
+
+fn value(native.Buffer v, native.Canvas p, int x, int y, int size, int color, int number, int digits) {
+    native.canvas_number(v,p,x,y,size,color,number,10,digits);
+}
+
+fn stroke(native.Buffer v, native.Canvas p, int x, int y, int a, int b, int color) {
+    native.canvas_line(v,p,native.Point(x,y),native.Point(a,b),color);
+}
+
+fn peak(native.Buffer v, native.Canvas p, int a, int x, int y, int b, int bottom, int color) {
+    native.canvas_triangle(v,p,native.Point(a,bottom),native.Point(x,y),native.Point(b,bottom),color);
+}
+
+fn pine(native.Buffer v, native.Canvas p, int x, int y, int unit, int color) {
+    box(v,p,x-unit/2,y+unit*4,unit,unit*7,color);
+    for i in 0..4 {
+        let side = unit*(i+3)/2;
+        peak(v,p,x-side,x,y+i*unit*2,x+side,y+(i*2+4)*unit,color);
+    }
+}
+
+fn triangle_logo(native.Buffer v, native.Canvas p) {
+    tile(v,p,0,6,52,52,14,HONEY);
+    peak(v,p,8,23,17,38,43,INK);
+    peak(v,p,21,33,25,44,43,INK);
+    peak(v,p,17,23,22,29,33,PAPER);
+    words(v,p,70,18,3,PAPER,b"TRAILHEAD");
+}
+
+// The postcard is independent of the changing clock underneath.
+fn lake(native.Buffer v, native.Canvas p) {
+    let w = p.width;
+    let h = p.height-136;
+    let shore = h*68/100;
+    let sun = w*7/10;
+    tile(v,p,0,0,w,p.height,20,DARK);
+    tile(v,p,0,0,w,h,20,0xf79769);
+    box(v,p,0,h/8,w,h-h/8,0xfaa56e);
+    box(v,p,0,h/4,w,h-h/4,0xffb879);
+    box(v,p,0,h/3,w,h-h/3,0xffcc8b);
+    box(v,p,0,h*4/9,w,h-h*4/9,0xffdd9f);
+    native.canvas_disk(v,p,native.Point(sun,h*29/100),w/8,0xffefbd);
+    for i in 0..4 {
+        let x = w*(12+i*7)/100;
+        let y = h*(13+((i*7)%11))/100;
+        stroke(v,p,x,y,x+6,y+3,GREEN);
+        stroke(v,p,x+6,y+3,x+12,y-1,GREEN);
+    }
+    for i in 0..3 {
+        let x = w*(62+i*7)/100;
+        box(v,p,x,h*(18+i*8)/100,14+i*13,2,0xffd88f);
+    }
+    peak(v,p,0,w/6,h/3,w*2/3,shore,0xd4745f);
+    peak(v,p,w/3,w*4/5,h*34/100,w-1,shore,0xd4745f);
+    peak(v,p,w*2/3,w-1,h*4/10,w-1,shore,0xd4745f);
+    peak(v,p,0,w*43/100,h/4,w*9/10,shore,0x655572);
+    peak(v,p,w*43/100,w*43/100,h/4,w*9/10,shore,0x9c6375);
+    let snow = h*36/100;
+    peak(v,p,w*32/100,w*43/100,h/4,w*55/100,snow,0xffecd0);
+    peak(v,p,w*33/100,w*37/100,snow-h/40,w*45/100,snow,0x655572);
+    peak(v,p,w*42/100,w*47/100,snow-h/32,w*56/100,snow,0x9c6375);
+    peak(v,p,0,0,h*37/100,w*54/100,shore,0x324960);
+    peak(v,p,0,w/6,h*44/100,w*62/100,shore,0x324960);
+    peak(v,p,w*46/100,w*84/100,h*46/100,w-1,shore,0x324960);
+    peak(v,p,w*65/100,w-1,h*40/100,w-1,shore,0x324960);
+    box(v,p,0,shore,w,h-shore,0x49898a);
+    box(v,p,0,shore,w,3,0xffbd78);
+    for row in 0..18 {
+        let y = shore+5+row*(h-shore-10)/18;
+        let long = 14+row*29%52;
+        let center = sun+((row*13)%23)-11;
+        box(v,p,center-long/2,y,long,2,if row%3 == 0 { HONEY } else { 0xf6d39a });
+        box(v,p,(row*37)%(w-56),y+2,9+row*7%34,1,0x7eae9e);
+    }
+    peak(v,p,0,0,shore-34,w*41/100,shore+11,GREEN);
+    peak(v,p,w*74/100,w-1,shore-34,w-1,shore+7,GREEN);
+    for i in 0..14 {
+        let size = 2+(i*5%3);
+        pine(v,p,12+i*w/45,shore+7-size*10,size,GREEN);
+        pine(v,p,w-13-i*w/80,shore+4-size*9,size,GREEN);
+    }
+    for i in 0..7 {
+        let u = 3+((i*17)%6);
+        pine(v,p,26+i*w/19,h-u*11,u,DARK);
+        pine(v,p,w-26-i*w/25,h-u*11,u,DARK);
+    }
+    peak(v,p,0,0,h-39,w*74/100,h,DARK);
+    peak(v,p,w*54/100,w-1,h-27,w-1,h,DARK);
+    box(v,p,0,h-2,w,3,DARK);
+}
+
+fn digits(native.Buffer v, native.Canvas p, int x, int y, int k, int rgb, int ns) {
+    let seconds = ns/SECOND;
+    value(v,p,x,y,k,rgb,seconds/3600,2);
+    words(v,p,x+12*k,y,k,rgb,b":");
+    value(v,p,x+18*k,y,k,rgb,(seconds/60)%60,2);
+    words(v,p,x+30*k,y,k,rgb,b":");
+    value(v,p,x+36*k,y,k,rgb,seconds%60,2);
+}
+
+fn watch(native.Buffer v, native.Canvas p, Trip book, int now) {
+    let y = p.height-136;
+    box(v,p,0,y,p.width,110,DARK);
+    native.canvas_disk(v,p,native.Point(31,y+31),6,if book.active == 1 { FOAM } else { HONEY });
+    if book.active == 1 { words(v,p,49,y+22,2,FOAM,b"TRAIL TIME"); }
+    else { words(v,p,49,y+22,2,HONEY,b"PAUSED"); }
+    let k = smaller(6,(p.width-44)/48);
+    digits(v,p,24,y+53,k,PAPER,time_of(book,now));
+}
+
+fn menu(native.Buffer v, native.Canvas p, int active) {
+    let x = p.width-432;
+    box(v,p,x,0,432,60,NIGHT);
+    for i in 0..3 {
+        let start = x+i*146;
+        let selected = i == active;
+        let ink = if selected { INK } else { PALE };
+        tile(v,p,start,8,140,48,12,if selected { FOAM } else { DARK });
+        tile(v,p,start+10,18,28,28,7,if selected { NIGHT } else { GREEN });
+        value(v,p,start+18,23,2,PAPER,i+1,1);
+        if i == 0 { words(v,p,start+56,23,2,ink,b"Pack"); }
+        if i == 1 { words(v,p,start+54,23,2,ink,b"Clock"); }
+        if i == 2 { words(v,p,start+48,23,2,ink,b"System"); }
+    }
+}
+
+fn frame(native.View boot) -> option<native.Canvas> {
+    let s = native.boot_surface(boot)?;
+    let scale = smaller(s.width/800,s.height/600);
+    if scale == 0 { return none(); }
+    native.canvas_fit(s,smaller(1120,s.width/scale-32),smaller(676,s.height/scale-32))
+}
+
+fn check_box(native.Buffer v, native.Canvas p, int x, int y, bool on, int paper) {
+    let rim = if on { GREEN } else { GRAY };
+    tile(v,p,x,y,26,26,6,rim);
+    if on {
+        for i in 0..2 {
+            stroke(v,p,x+6,y+12+i,x+11,y+17+i,PAPER);
+            stroke(v,p,x+11,y+17+i,x+20,y+8+i,PAPER);
+        }
+    } else { tile(v,p,x+2,y+2,22,22,4,paper); }
+}
+
+fn pack_panel(native.Buffer v, native.Canvas p, Trip book, native.View state) {
+    let count = packed_count(book,state);
+    let w = p.width;
+    let h = p.height;
+    words(v,p,30,23,4,NIGHT,b"Day pack");
+    value(v,p,w-194,32,2,GREEN,count,2);
+    words(v,p,w-162,32,2,GRAY,b"/");
+    value(v,p,w-142,32,2,GREEN,book.count,2);
+    words(v,p,w-102,32,2,GRAY,b"packed");
+    tile(v,p,30,76,w-60,8,4,DUST);
+    if book.count != 0 && count != 0 {
+        let done = (w-60)*count/book.count;
+        tile(v,p,30,76,done,8,smaller(4,done/2),GREEN);
+    }
+    if book.count == 0 {
+        words(v,p,32,138,3,INK,b"Your pack is empty.");
+        words(v,p,32,192,2,GRAY,b"Press N to add an item.");
+    }
+    let row = (h-147)/7;
+    let start = if book.selected < 7 { 0 } else { book.selected-6 };
+    for i in 0..smaller(7,book.count) {
+        let y = 101+i*row;
+        let current = start+i == book.selected;
+        let on = checked_at(state,start+i);
+        let bg = if current { TINT } else { PAPER };
+        if current {
+            tile(v,p,16,y,w-32,row-2,10,TINT);
+            tile(v,p,16,y+4,5,row-10,2,CORAL);
+        }
+        check_box(v,p,30,y+(row-28)/2,on,bg);
+        let color = if !current && on { GRAY } else { NIGHT };
+        words(v,p,74,y+(row-20)/2,2,color,item(state,start+i));
+        if current {
+            if 86+native.length(item(state,start+i))*12 <= w-94 {
+                words(v,p,w-94,y+(row-20)/2,2,GREEN,b"Edit");
+            }
+            stroke(v,p,w-40,y+row/2-5,w-35,y+row/2,GREEN);
+            stroke(v,p,w-40,y+row/2+5,w-35,y+row/2,GREEN);
+        }
+    }
+    box(v,p,30,h-44,w-60,1,DUST);
+    if book.notice == 1 { words(v,p,30,h-33,2,GREEN,b"List sent to COM1"); }
+    else if book.notice == 2 { words(v,p,30,h-33,2,GRAY,b"Enable --serial to export"); }
+    else if book.notice == 3 { words(v,p,30,h-33,2,GRAY,b"Pack full. Remove an item."); }
+    else if book.notice == 4 { words(v,p,30,h-33,2,GRAY,b"Invalid file. Sample loaded."); }
+    else if book.notice == 6 { words(v,p,30,h-33,2,GREEN,b"Undone. Press Y to redo"); }
+    else if book.notice == 7 { words(v,p,30,h-33,2,GRAY,b"No change to undo"); }
+    else if book.notice == 8 { words(v,p,30,h-33,2,GREEN,b"Redone. Press U to undo"); }
+    else if book.notice == 9 { words(v,p,30,h-33,2,GRAY,b"No change to redo"); }
+    else {
+        words(v,p,30,h-33,2,GRAY,b"N  Add item");
+        words(v,p,202,h-33,2,GRAY,b"U  Undo");
+        if book.serial == 1 { words(v,p,w-140,h-33,2,GRAY,b"S  Export"); }
+    }
+}
+
+fn clock_panel(native.Buffer v, native.Canvas p, Trip book) {
+    let w = p.width;
+    let h = p.height;
+    words(v,p,30,23,4,NIGHT,b"Waypoints");
+    tile(v,p,w-152,24,122,36,10,GREEN);
+    if book.active == 1 { words(v,p,w-133,33,2,PAPER,b"Running"); }
+    else { words(v,p,w-127,33,2,PAPER,b"Paused"); }
+    box(v,p,30,80,w-60,1,DUST);
+    if book.marks == 0 {
+        words(v,p,30,118,3,GREEN,b"Mark your first stop");
+        words(v,p,30,174,2,GRAY,b"Press L to record the trail time.");
+    }
+    let step = (h-152)/6;
+    for i in 0..book.marks {
+        let y = 100+(book.marks-i-1)*step;
+        let center = y+step/2;
+        if i != 0 { box(v,p,44,center,2,step,FOAM); }
+        native.canvas_disk(v,p,native.Point(45,center),10,GREEN);
+        native.canvas_disk(v,p,native.Point(45,center),5,if i+1 == book.marks { HONEY } else { PAPER });
+        digits(v,p,86,center-14,3,INK,book.splits[i]);
+        words(v,p,232,center-5,2,GRAY,b".");
+        value(v,p,246,center-5,2,GRAY,book.splits[i]/1000000%1000,3);
+        if i+1 == book.marks { words(v,p,w-118,center-9,2,GREEN,b"Latest"); }
+    }
+    box(v,p,30,h-44,w-60,1,DUST);
+    if book.elapsed == DAY { words(v,p,30,h-33,2,GRAY,b"24 hours reached. R to reset."); }
+    else { words(v,p,30,h-33,2,GRAY,b"Last six marks in trail time"); }
+}
+
+fn hardware(native.Buffer v, native.Canvas p, Trip book, native.View boot) {
+    let some(info) = native.boot_info(boot) else { return; };
+    let w = p.width;
+    let h = p.height;
+    let x = w/2;
+    words(v,p,30,23,4,NIGHT,b"Machine");
+    words(v,p,w-160,32,2,GREEN,b"UEFI   x64");
+    box(v,p,30,80,w-60,1,DUST);
+    for i in 0..4 {
+        let y = 102+i*40;
+        if i == 0 {
+            words(v,p,30,y,2,GRAY,b"Display");
+            value(v,p,x,y,2,INK,info.width,1);
+            words(v,p,x+74,y,2,GRAY,b"x");
+            value(v,p,x+100,y,2,INK,info.height,1);
+        } else if i == 1 {
+            words(v,p,30,y,2,GRAY,b"Free at boot");
+            if let some(pages) = native.boot_free_pages(boot) {
+                value(v,p,x,y,2,INK,pages/256,1);
+                words(v,p,w-72,y,2,GRAY,b"MiB");
+            }
+        } else if i == 2 {
+            words(v,p,30,y,2,GRAY,b"Memory regions");
+            value(v,p,x,y,2,INK,info.region_count,1);
+        } else {
+            words(v,p,30,y,2,GRAY,b"Timer counter");
+            if let some(pm) = native.pm_timer(native.boot_table(boot,b"FACP",0)) {
+                value(v,p,x,y,2,INK,pm.bits,2);
+                words(v,p,x+38,y,2,INK,b"bit ACPI PM");
+            }
+        }
+    }
+    let y = h-151;
+    tile(v,p,20,y,w-40,130,12,DUST);
+    let some(devices) = native.pci_inventory(boot) else {
+        words(v,p,40,y+26,2,GREEN,b"Add --pci for device details");
+        return;
+    };
+    if devices.count == 0 { words(v,p,40,y+26,2,GREEN,b"No PCI devices"); return; }
+    words(v,p,40,y+19,2,GREEN,b"PCI device");
+    value(v,p,x,y+19,2,INK,book.device+1,2);
+    words(v,p,x+56,y+19,2,GRAY,b"/");
+    value(v,p,x+85,y+19,2,INK,devices.count,2);
+    let some(device) = native.pci_header(native.pci_config(boot,book.device)) else { return; };
+    words(v,p,40,y+55,2,GRAY,b"Vendor + ID");
+    native.canvas_number(v,p,x,y+55,2,INK,device.vendor,16,4);
+    words(v,p,x+56,y+55,2,GRAY,b"/");
+    native.canvas_number(v,p,x+85,y+55,2,INK,device.device,16,4);
+    words(v,p,40,y+90,2,GRAY,b"Class + sub");
+    native.canvas_number(v,p,x,y+90,2,INK,device.class_code,16,2);
+    words(v,p,x+56,y+90,2,GRAY,b"/");
+    native.canvas_number(v,p,x+85,y+90,2,INK,device.subclass,16,2);
+}
+
+fn dialog(native.Buffer v, native.Canvas p, Trip book, native.Buffer work) {
+    let w = p.width;
+    let y = (p.height-190)/2;
+    tile(v,p,12,y+6,w-24,190,16,GREEN);
+    tile(v,p,12,y,w-24,190,16,NIGHT);
+    if book.mode == 3 {
+        words(v,p,42,y+27,3,PAPER,b"End this session?");
+        words(v,p,42,y+82,2,PALE,b"Unsaved changes will be lost.");
+        words(v,p,42,y+137,2,HONEY,b"ENTER  Stop     ESC  Return");
+        return;
+    }
+    if book.mode == 1 { words(v,p,42,y+20,3,FOAM,b"Add an item"); }
+    else { words(v,p,42,y+20,3,FOAM,b"Edit item"); }
+    tile(v,p,34,y+67,w-68,54,8,PAPER);
+    let editor = native.view(line(work));
+    let some(status) = native.line_state(editor) else { return; };
+    words(v,p,54,y+85,2,NIGHT,native.line_text(editor));
+    box(v,p,53+12*status.cursor,y+81,2,26,CORAL);
+    if book.notice == 5 { words(v,p,42,y+140,2,HONEY,b"28 characters maximum"); }
+    else { words(v,p,42,y+140,2,PALE,b"ENTER  Save     ESC  Cancel"); }
+}
+
+fn hints(native.Buffer v, native.Canvas p, int page) {
+    let y = p.height-34;
+    box(v,p,0,y-10,p.width,40,NIGHT);
+    if page == 0 {
+        if p.width >= 940 { words(v,p,0,y,2,PALE,b"UP/DOWN  Move    SPACE  Pack    ENTER  Edit    DEL  Remove"); }
+        else { words(v,p,0,y,2,PALE,b"UP/DN Move   SPACE Pack   ENTER Edit   DEL Remove"); }
+    } else if page == 1 {
+        words(v,p,0,y,2,PALE,b"SPACE  Pause/resume    L  Mark    R  Reset");
+    } else { words(v,p,0,y,2,PALE,b"UP/DOWN  Browse devices"); }
+    words(v,p,p.width-84,y,2,HONEY,b"Q  Quit");
+}
+
+fn display(native.Buffer v, native.View boot, native.Buffer work, Trip book,
+    int now, bool first, bool redraw) -> bool {
+    let some(p) = frame(boot) else { return false; };
+    let a = p.width/3;
+    let some(left) = native.canvas_region(p,0,82,a,p.height-150) else { return false; };
+    let some(right) = native.canvas_region(p,a+22,82,p.width-a-22,p.height-150) else { return false; };
+    if first {
+        let some(s) = native.boot_surface(boot) else { return false; };
+        native.surface_fill(v,s,0,0,s.width,s.height,NIGHT);
+        triangle_logo(v,p);
+        lake(v,left);
+    }
+    if first || redraw {
+        menu(v,p,book.page);
+        hints(v,p,book.page);
+        tile(v,right,0,0,right.width,right.height,20,PAPER);
+        if book.page == 0 { pack_panel(v,right,book,native.view(work)); }
+        if book.page == 1 { clock_panel(v,right,book); }
+        if book.page == 2 { hardware(v,right,book,boot); }
+        if book.mode != 0 { dialog(v,right,book,work); }
+    }
+    watch(v,left,book,now);
+    true
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick t,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let mut w = native.writer();
+    if native.capacity(work) < BACKUP+CHANGE*HISTORY || size_Trip() > 128 { return native.io_exit(w,1); }
+    let keys = native.region(work,128,40);
+    let mut book = start();
+    if t.first {
+        if !native.keyboard_init(keys) { return native.io_exit(w,2); }
+        if let some(custom) = restore(work,native.boot_resource(boot)) { book = custom; }
+        else { book = sample(work); book.notice = 4; }
+        if event.serial != none() { book.serial = 1; }
+    } else {
+        let some(prev) = read_Trip(native.view(work),0) else { return native.io_exit(w,3); };
+        book = prev;
+    }
+    let mut redraw = false;
+    if time_of(book,t.now) == DAY && book.active == 1 {
+        book = clock_key(book,32,t.now);
+        redraw = true;
+    }
+    if let some(key) = native.read_key(keys,event) {
+        if key.pressed && !key.modifiers.alt && !key.modifiers.meta {
+            let devices = if let some(listing) = native.pci_inventory(boot) { listing.count } else { 0 };
+            let old = book;
+            book = action(work,book,key,t.now,devices);
+            if book.mode == 4 { return native.io_exit(w,0); }
+            if book.notice == 1 && !key.repeat && old.mode == 0 && old.page == 0 &&
+                (key.ascii == some(115) || key.ascii == some(83)) {
+                w = save_list(out,native.view(work),book);
+            }
+            redraw = true;
+        }
+    }
+    if t.first || t.ready || redraw {
+        if !display(video,boot,work,book,t.now,t.first,redraw) { return native.io_exit(w,4); }
+        book.refresh = if book.active == 1 { t.now+(SECOND-time_of(book,t.now)%SECOND) } else { ~0 };
+    }
+    if !write_Trip(work,0,book) { return native.io_exit(w,5); }
+    native.io_until(native.io_wait(w),book.refresh)
+}

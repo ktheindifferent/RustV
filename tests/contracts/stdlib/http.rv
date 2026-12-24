@@ -7,6 +7,8 @@ use std http_stream as protocol;
 use std time;
 use std encoding;
 use std net;
+use std fs;
+use std io;
 use std bytes as wire;
 use std multipart;
 use std sse;
@@ -767,4 +769,188 @@ fn test_http_json_bytes_and_limits() -> result<unit> {
     });
     task.cancel_group(jobs);
     checks
+}
+
+fn test_buffered_reply_validation() -> result<unit> {
+    trials(|n| {
+        let location = "/page?number=" + int_text(n);
+        for status in [301,302,303,307,308] {
+            let response = http.redirect(status,location)?;
+            let replaced = http.with_header(response,"LOCATION",location)?;
+            test.expect(is_ok(http.with_header(replaced,"X-Note","a\tb")),"horizontal tab in header");
+        }
+        test.expect(is_err(http.redirect(200,location)),"final status without redirect");
+        for invalid in [""," \t",location+"\r\nLocation: /other",location+"\0"] {
+            test.expect(is_err(http.redirect(302,invalid)),"invalid redirect location");
+        }
+        let response = http.plain(200,"ok")?;
+        for name in ["Connection","TE","trailer","Keep-Alive","Proxy-Connection","Content-Length",
+                     "Transfer-Encoding","Upgrade","has space","",":","a\u{7f}b"] {
+            test.expect(is_err(http.with_header(response,name,"x")),"invalid or reserved header");
+        }
+        test.expect(is_err(http.reply(200,"text/html\r\nBad: line",b"")),"invalid response media");
+        for status in [204,205,304] {
+            test.expect(is_ok(http.plain(status,"")),"empty status");
+            test.expect(is_err(http.plain(status,"data")),"status forbids a body");
+        }
+        ok(())
+    })
+}
+
+// Check header grammar independently of the listener. Give the same
+// byte to a name, a value, a content type and a redirect destination.
+fn test_buffered_header_octets() -> result<unit> {
+    let item = http.plain(200,"ok")?;
+    let full = text.repeat("x",65535);
+    test.expect(is_ok(http.with_header(item,full,"a")),"maximum field name");
+    test.expect(is_err(http.with_header(item,full+"x","a")),"oversized field name");
+    for c in 0..128 {
+        let raw = option_ok_or(wire.from_octets([c]),"ASCII byte")?;
+        let ch = encoding.text(raw)?;
+        let token = text_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~",ch);
+        let value = c == 9 || (c >= 32 && c < 127);
+        test.equal(is_ok(http.with_header(item,"X-"+ch,"ok")),token);
+        test.equal(is_ok(http.with_header(item,"X-Test","a"+ch+"b")),value);
+        test.equal(is_ok(http.reply(200,"a"+ch+"b",b"")),value);
+        test.equal(is_ok(http.redirect(307,"/a"+ch+"b")),value);
+    }
+    trials(|n| {
+        let name = "X"+int_text(n);
+        let value = "雪 "+int_text(draw(n,1));
+        let original = http.with_header(item,name,value)?;
+        let again = http.with_header(original,text.ascii_lower(name),value+"!")?;
+        test.expect(is_ok(http.with_header(again,"CONTENT-TYPE",value)),"replace content type");
+        test.expect(is_err(http.with_header(again,name+"é",value)),"non-ASCII field name");
+        let code = if n%4 == 0 { n } else { draw(n,2)%700 };
+        let data = sample_bytes(n,n%11);
+        let permitted = code >= 200 && code <= 599 &&
+            (wire.len(data) == 0 || (code != 204 && code != 205 && code != 304));
+        test.equal(is_ok(http.reply(code,"application/octet-stream",data)),permitted);
+        let redirect = code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+        test.equal(is_ok(http.redirect(code,"/view?item="+int_text(n))),redirect);
+        ok(())
+    })
+}
+
+fn upload_server(net.Listener room, int connections, protocol.Limits limits, task.Cancellation stop,
+    protocol.UploadHandler service) -> task.Group<result<protocol.Summary>> {
+    let jobs: task.Group<result<protocol.Summary>> = task.group();
+    task.submit(jobs,room,|listener| http.serve_uploads(listener,connections,limits,stop,service));
+    jobs
+}
+
+fn test_upload_flow() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let saved: task.Slot<bytes> = task.slot();
+    let steps: task.Channel<int> = task.channel_of(16)?;
+    let handler = protocol.UploadHandler(|head| {
+        if head.method != "PUT" || head.path != "/new" || head.body != b"" ||
+            list_len(protocol.trailers(head)) != 0 { return err(400); }
+        let write = protocol.UploadSink(|block| {
+            let current = task.slot_read(saved);
+            let next = wire.concat(option_unwrap_or(current.value,b""),block);
+            if !task.slot_publish(saved,current.revision,next) { return err(500); }
+            if is_err(task.send(steps.sender,wire.len(next))) { return err(500); }
+            ok(())
+        },|complete| {
+            if complete.body != b"" || protocol.trailers(complete) != [("x-count","5")] {
+                return err("missing trailer");
+            }
+            let data = option_ok_or(task.slot_read(saved).value,"no upload")?;
+            protocol.fixed(protocol.reply(201,"application/octet-stream",data)?)
+        });
+        ok(write)
+    });
+    let jobs = upload_server(room,1,protocol.Limits(1,83886080,20000,7000,30000),task.cancellation(),handler);
+    let client = net.tcp_connect(room.address,5000)?;
+    let request = b"PUT /new HTTP/1.1\r\nHost: peer\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n";
+    net.tcp_write(client,request,5000)?;
+    let ack = b"HTTP/1.1 100 Continue\r\n\r\n";
+    if net.tcp_read_exact(client,wire.len(ack),9000)? != some(ack) { return err("did not release client"); }
+    net.tcp_write(client,b"2\r\nab\r\n",5000)?;
+    // The second part is withheld until the first reached user code.
+    loop {
+        let some(n) = task.receive_timeout(steps.receiver,8000) else { return err("buffered first part"); };
+        if n == 2 { break; }
+    }
+    net.tcp_write(client,b"3\r\ncde\r\n0\r\nX-Count: 5\r\n\r\n",5000)?;
+    let response = stream_receive(client)?;
+    if !wire.starts_with(response,b"HTTP/1.1 201 ") || !wire.ends_with(response,b"\r\n\r\nabcde") {
+        return err("bad upload response");
+    }
+    if stream_done(room,jobs)? != protocol.Summary(1,1,0,0,0) { return err("flow count"); }
+    ok(())
+}
+
+fn test_upload_rejections() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let calls: task.Slot<int> = task.slot();
+    let finish: task.Slot<int> = task.slot();
+    let handler = protocol.UploadHandler(|head| {
+        let before = task.slot_read(calls);
+        let _ = task.slot_publish(calls,before.revision,1);
+        if head.path == "/deny" { return err(403); }
+        if head.path == "/broken" { return err(1); }
+        ok(protocol.UploadSink(|block| err(422),|req| {
+            let _ = task.slot_publish(finish,0,1);
+            protocol.fixed(protocol.reply(204,"text/plain",b"")?)
+        }))
+    });
+    let jobs = upload_server(room,6,protocol.Limits(2,4,12000,7000,18000),task.cancellation(),handler);
+    let start = b"POST / HTTP/1.1\r\nHost: peer\r\n";
+    for (request,code) in [
+        (wire.concat(start,b"Content-Length: 5\r\nExpect: 100-continue\r\n\r\n"),413),
+        (wire.concat(start,b"Expect: unknown\r\n\r\n"),417),
+        (b"PUT /deny HTTP/1.1\r\nHost: peer\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\n",403),
+        (b"PUT /broken HTTP/1.1\r\nHost: peer\r\nContent-Length: 2\r\n\r\n",500),
+        (wire.concat(start,b"Content-Length: 2\r\n\r\na"),422),
+        (wire.concat(start,b"Content-Length: 0\r\n\r\n"),204)
+    ] {
+        let response = stream_raw(room,request)?;
+        if !wire.starts_with(response,encoding.bytes(f"HTTP/1.1 {code} ")) { return err(f"expected {code}"); }
+    }
+    if stream_done(room,jobs)? != protocol.Summary(6,1,4,1,0) ||
+        task.slot_read(calls).revision != 4 || task.slot_read(finish).revision != 1 {
+        return err("unexpected upload callbacks");
+    }
+    ok(())
+}
+
+fn test_upload_incomplete() -> result<unit> {
+    let dir = fs.temporary()?;
+    let path = fs.join(dir.path,"current");
+    fs.replace_text(path,"before")?;
+    let saved: task.Channel<int> = task.channel_of(4)?;
+    let handler = protocol.UploadHandler(|head| {
+        let ok(file) = io.stage(path) else { return err(500); };
+        ok(protocol.UploadSink(|block| {
+            if is_err(io.write(file,block)) || is_err(task.send(saved.sender,1)) { return err(500); }
+            ok(())
+        },|req| {
+            io.commit(file)?;
+            protocol.fixed(protocol.reply(201,"text/plain",b"stored")?)
+        }))
+    });
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let stop = task.cancellation();
+    let jobs = upload_server(room,2,protocol.Limits(1,6,15000,5000,30000),stop,handler);
+    let prefix = b"PUT /new HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nnew\r\n";
+    for i in 0..2 {
+        let peer = net.tcp_connect(room.address,5000)?;
+        net.tcp_write(peer,prefix,5000)?;
+        if is_none(task.receive_timeout(saved.receiver,8000)) || fs.read_text_bounded(path,6)? != "before" {
+            return err("early publication");
+        }
+        if i == 1 {
+            task.cancel(stop);
+            if stream_receive(peer)? != b"" { return err("response after cancellation"); }
+        }
+        else {
+            net.tcp_write(peer,b"0\r\nContent-Type: text/plain\r\n\r\n",5000)?;
+            if !wire.starts_with(stream_receive(peer)?,b"HTTP/1.1 400 ") { return err("trailer policy"); }
+        }
+    }
+    if stream_done(room,jobs)? != protocol.Summary(2,0,1,0,1) ||
+        fs.read_text_bounded(path,6)? != "before" { return err("upload cancellation"); }
+    ok(())
 }

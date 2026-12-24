@@ -34,6 +34,39 @@ export fn test_kernel_checksums(int n, native.View data, native.Buffer out,
     return 0;
 }
 
+// Exercise the exported slice adapter separately from native.* and
+// std hash. Resume at every input's chosen split, including empty ends.
+export fn test_kernel_checksum_slices(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if crc32(b"123456789") != 0xcbf43926 || adler32(b"Wikipedia") != 0x11e60398 ||
+        crc32(b"") != 0 || adler32(b"") != 1 {
+        return violation(report, b"slice checksum vector");
+    }
+    let size = native.length(data);
+    let split = _draw(n, 71) % (size + 1);
+    let left = native.slice(data, 0, split);
+    let right = native.slice(data, split, size - split);
+    let mut a = n & 65535;
+    let mut b = (n >> 16) & 65535;
+    for i in 0..size {
+        a = (a + native.u8(data, i)) % 65521;
+        b = (b + a) % 65521;
+    }
+    let adler = adler32_append(n, data);
+    let crc = crc32_append(n, data);
+    if adler != (a | (b << 16)) || crc != sdl_crc32(n, data) || crc > 0xffffffff ||
+        adler32_append(adler32_append(n, left), right) != adler ||
+        crc32_append(crc32_append(n, left), right) != crc ||
+        adler32_append(n, b"") != (n & 0xffffffff) || crc32_append(n, b"") != (n & 0xffffffff) {
+        return violation(report, b"slice checksum seed or fragment");
+    }
+    if adler32_append(adler32(left), right) != adler32(data) ||
+        crc32_append(crc32(left), right) != crc32(data) || crc32(data) != sdl_crc32(0, data) {
+        return violation(report, b"slice checksum resume");
+    }
+    return 0;
+}
+
 export fn test_kernel_random(int n, native.View data, native.Buffer out,
     native.Buffer work, native.Buffer report) -> int {
     let draw = sdl_rand_bits(n);

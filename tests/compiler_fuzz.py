@@ -266,6 +266,80 @@ impl<T> Quote<T> {
     return (types, methods)
 
 
+def generate_constructors(seed):
+    rng = random.Random(seed)
+    ty, item = rng.choice([
+        ("int", str(rng.getrandbits(64))), ("bool", "false"), ("text", '"月 🐛"'),
+        ("list<int>", "[1,2,3]"), ("option<list<int>>", "some([1,2])"),
+        ("(text,int)", '("🌊",42)'),
+    ])
+    explicit = f"::<{ty}>" if rng.getrandbits(1) else ""
+    count = rng.choice([0, 1, 65536, 2**64 - 1])
+    head = (f"// constructor seed {seed}\n"
+            "enum Entry<T> { One(T), Pair(T,T), Clear, Named { T value, int count }, "
+            "Names { int title, int table } }\n"
+            f"fn sample(Entry<{ty}> x) {{ let mark = \"雪 🌱\"; ")
+    start = f"let y: Entry<{ty}> = "
+    ctor = f"Entry{explicit}::"
+    owner = f"@Entry@{explicit}::"
+    # The marker indicates the whole erroneous token, including the owner
+    # of a constructor that is missing its payload. Keep two similarly
+    # spelled fields to distinguish a tie from an already supplied name.
+    cases = [
+        (start + ctor + "Clear;", "", ""),
+        (start + ctor + f"One({item});", "", ""),
+        (start + ctor + f"Pair({item},{item},);", "", ""),
+        (start + ctor + f"Named::{{count:{count},value:{item}}};", "", ""),
+        (start + ctor + "Names::{title:2,table:1};", "", ""),
+        ("if let Entry::Named::{value: v,..} = x {}", "", ""),
+        ("if let Entry::Names::{title, table} = x {}", "", ""),
+        ("if let Entry::Pair(_,_) = x {}", "", ""),
+        ("if let Entry::One(_) | Entry::Clear = x {}", "", ""),
+        (start + ctor + "@Clear@();", "Entry::Clear has no payload", ""),
+        (start + owner + "Clear::{};", "Entry::Clear has no payload", ""),
+        (start + ctor + "@One@();", "Entry::One expects 1 argument, got 0", ""),
+        (start + ctor + f"@One@({item},{item});", "Entry::One expects 1 argument, got 2", ""),
+        (start + ctor + f"@Pair@({item});", "Entry::Pair expects 2 arguments, got 1", ""),
+        (start + owner + "Pair;", "Entry::Pair expects 2 arguments in parentheses", ""),
+        (start + ctor + "@Named@(1,2);", "Entry::Named expects named fields", ""),
+        (start + owner + "Named::{};", "missing field count in Entry::Named", ""),
+        (start + owner + f"Named::{{count:{count}}};", "missing field value in Entry::Named", ""),
+        (start + ctor + "Named::{@zebra@:1,apple:2};", "unknown field zebra in Entry::Named", ""),
+        (start + ctor + f"Named::{{@vaule@:{item},count:{count}}};",
+         "unknown field vaule in Entry::Named", "value"),
+        (start + ctor + "Names::{@tible@:1};", "unknown field tible in Entry::Names", ""),
+        (start + ctor + "Names::{@tible@:1,title:3};", "unknown field tible in Entry::Names", "table"),
+        (start + ctor + "Names::{title:1,@title@:2};", "duplicate field title", ""),
+        ("if let @Entry@::Clear(_) = x {}", "Entry::Clear has no payload", ""),
+        ("if let @Entry@::One::{value} = x {}", "Entry::One expects 1 argument in parentheses", ""),
+        ("if let @Entry@::Pair(_,_,_) = x {}", "Entry::Pair expects 2 arguments, got 3", ""),
+        ("if let @Entry@::Named::{value} = x {}", "missing field count in Entry::Named", ""),
+        ("if let Entry::Named::{@coun@,..} = x {}", "unknown field coun in Entry::Named", "count"),
+        ("if let Entry::Names::{table,@tible@,..} = x {}", "unknown field tible in Entry::Names", "title"),
+        ("if let Entry::Names::{table,title,@tible@} = x {}", "unknown field tible in Entry::Names", ""),
+    ]
+    # A guarded arm can fail, even if the guard happens to be literal true.
+    variants = ["One(_)", "Pair(_,_)", "Clear", "Named::{..}", "Names::{..}"]
+    rng.shuffle(variants)
+    name = variants[0].split("(")[0].split(":")[0]
+    arms = " ".join(f"Entry::{v} {{}}" for v in variants[1:])
+    guard = f"Entry::{variants[0]} if true {{}}"
+    message = f"match needs an unconditional arm for Entry::{name} or a final _ arm"
+    cases.extend([
+        (f"match x {{ {arms} Entry::{variants[0]} {{}} }}", "", ""),
+        (f"match x {{ {arms} {guard} _ {{}} }}", "", ""),
+        (f"@match@ x {{ {arms} }}", message, ""),
+        (f"@match@ x {{ {guard} {arms} }}", message, ""),
+    ])
+    source, message, hint = cases[seed % len(cases)]
+    if not message:
+        return head + source + " }\n", None
+    prefix, token, suffix = source.split("@")
+    offset = len((head + prefix).encode())
+    help_lines = [f"did you mean `{hint}`?"] if hint else []
+    return head + prefix + token + suffix + " }\n", (message, help_lines, offset, offset + len(token.encode()))
+
+
 def generate_fields(seed):
     rng = random.Random(seed)
     ns = rng.choice(["m", "catalog", "offers"])
@@ -410,9 +484,12 @@ def generate_shapes(seed):
 
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
-             shapes=False):
+             shapes=False, constructors=False):
     expected = None
-    if shapes:
+    if constructors:
+        text, expected = generate_constructors(seed)
+        edits = expected is not None
+    elif shapes:
         text, expected = generate_shapes(seed)
         edits = expected is not None
     elif modules:
@@ -438,7 +515,14 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if shapes and expected:
+            if constructors and expected:
+                assert len(rows) == 1, (driver, expected, response)
+                issue = rows[0]
+                at = issue["location"]
+                assert issue["severity"] == "error" and issue["code"] is None and Path(at["path"]) == path, issue
+                actual = (issue["message"], issue["help"], at["start"], at["end"])
+                assert actual == expected, (driver, expected, response)
+            elif shapes and expected:
                 actual = [(row["code"], row["message"], row["location"]["start"], row["location"]["end"])
                           for row in rows]
                 assert actual == expected, (driver, expected, response)
@@ -466,7 +550,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
                 assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
-            if (floats or records or arguments or modules or shapes) and response["ok"]:
+            if (floats or records or arguments or modules or shapes or constructors) and response["ok"]:
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, *modules, "-o", output],
@@ -523,6 +607,7 @@ def main():
     corpus.add_argument("--arguments", action="store_true", help="check explicit type counts and aliases")
     corpus.add_argument("--fields", action="store_true", help="check field privacy and diagnostic spans across modules")
     corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
+    corpus.add_argument("--constructors", action="store_true", help="check variant payloads, field hints and matches")
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
@@ -537,7 +622,7 @@ def main():
         root = Path(tmp)
         modules = field_modules(root) if args.fields else ()
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
-                                                 args.records, args.arguments, modules, args.shapes), seeds)
+                                                 args.records, args.arguments, modules, args.shapes, args.constructors), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -548,7 +633,7 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.arguments or args.fields or args.shapes:
+        if args.arguments or args.fields or args.shapes or args.constructors:
             check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within

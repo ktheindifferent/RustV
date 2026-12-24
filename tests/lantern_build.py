@@ -16,6 +16,8 @@ repo = Path(sys.argv[1]).resolve()
 revision = (sdk.LOCAL / "lantern-engine/REVISION").read_text().strip()
 notice = (sdk.LOCAL / "lantern-engine/NOTICE").read_text()
 assert revision == sdk.REVISION and revision in notice
+for helper in ("cargo_build.py", "native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
+    assert (sdk.LOCAL / helper).read_bytes() == (ROOT / "tools" / helper).read_bytes(), helper
 licensed = sdk.lantern_package.verify(sdk.LOCAL / "lantern-engine", sdk.SOURCE)
 if revision == sdk.DEFAULT_REVISION:
     assert licensed and (sdk.SOURCE / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
@@ -40,20 +42,24 @@ if index.is_file():
 
 if (sdk.SOURCE / "src/rustv/pointer.rv").is_file():
     assert not (sdk.SOURCE / "src/rustv_contacts.rs").exists()
-    for name in ["src/lib.rs", "src/input.rs", "src/sdl.rs", "src/audio.rs", "build.rs"]:
+    native = (sdk.SOURCE / "src/native/lib.rv").exists()
+    files = ["src/native/lib.rv", "src/native/input.rv", "src/native/sdl.rv", "src/native/audio.rv",
+             "src/native/storage.rv", "src/native/sdk/audio.rv"] if native else [
+             "src/lib.rs", "src/input.rs", "src/sdl.rs", "src/audio.rs"]
+    for name in [*files, "build.rs"]:
         original = subprocess.check_output(["git", "-C", repo, "show", f"{revision}:{name}"])
         assert original == (sdk.SOURCE / name).read_bytes(), name
 else:
     assert (sdk.SOURCE / "src/rustv_contacts.rs").read_bytes() == (ROOT / "native/contact_stream.rs").read_bytes()
     assert (sdk.SOURCE / "src/sdl.rs").read_bytes().count(b"rustv_contacts::capture(") == 1
-assert (sdk.SOURCE / "src/audio.rs").read_bytes().count(b"pub fn stereo_frames(") == 1
+assert sdk.engine_api("audio").count("pub fn stereo_frames(") == 1
 
 # Check that a build script or a cached library with the opposite feature
 # selection cannot stand in for a correctly configured engine library.
-def artifact(enabled, kind="lib"):
+def artifact(enabled, kind="lib", extra=()):
     return json.dumps({
         "reason": "compiler-artifact", "target": {"name": "lantern_engine", "kind": [kind]},
-        "features": ["rustv"] if enabled else [], "filenames": [],
+        "features": (["rustv"] if enabled else []) + list(extra), "filenames": [],
     })
 
 
@@ -66,4 +72,14 @@ with TemporaryDirectory() as temp:
             list(sdk.engine_artifacts(artifact(not enabled)))
         with checks.assertRaisesRegex(RuntimeError, "missing LanternEngine"):
             list(sdk.engine_artifacts(artifact(enabled, "custom-build")))
+    (sdk.SOURCE / "Cargo.toml").write_text(
+        "[features]\nrustv = []\nrustv-worker = ['rustv']\ngltf-import = []\n")
+    assert sdk.native_features() == ["rustv", "gltf-import"]
+    assert len(list(sdk.engine_artifacts(artifact(True, extra=["gltf-import"])))) == 1
+    with checks.assertRaisesRegex(RuntimeError, "wrong glTF feature"):
+        list(sdk.engine_artifacts(artifact(True)))
+    worker = artifact(True, extra=["rustv-worker"])
+    assert len(list(sdk.engine_artifacts(worker, worker=True))) == 1
+    with checks.assertRaisesRegex(RuntimeError, "wrong glTF feature"):
+        list(sdk.engine_artifacts(artifact(True, extra=["rustv-worker", "gltf-import"]), worker=True))
 print("Verified engine source, input bridge and Cargo feature selection")

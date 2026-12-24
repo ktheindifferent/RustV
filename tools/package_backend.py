@@ -98,6 +98,7 @@ files["rustv1"] = build / "rustv-linux-driver"
 files["rustv"] = files["rustv1"]
 sdl_pin = rustv_sdl.verify()
 files["LICENSE.color.txt"] = root / "core/LICENSE.color.txt"
+files["LICENSE.syntax.txt"] = root / "core/LICENSE.syntax.txt"
 files["LICENSE.unicode.txt"] = root / "core/LICENSE.unicode.txt"
 files["stdlib/sdl.lock"] = rustv_sdl.LOCK
 files["stdlib/sdl/LICENSE.txt"] = rustv_sdl.PORT / "LICENSE.txt"
@@ -118,8 +119,9 @@ if lantern:
     if (visual / "SDL").read_text().strip() != f"RustV-SDL {sdl_pin['sdl']} {sdl_pin['revision']}":
         raise SystemExit("RustV-SDL changed after the engine build. Rebuild with make compiler-lantern.")
     files["sources/rustv-sdl/sdl.lock"] = rustv_sdl.LOCK
-    for name in rustv_sdl.contents(rustv_sdl.PORT):
-        files["sources/rustv-sdl/port/" + name] = rustv_sdl.PORT / name
+    for name in rustv_sdl.direct_files():
+        files["sources/rustv-sdl/" + name] = rustv_sdl.DIRECT / name
+    files["licenses/License.sdl3-sys.md"] = rustv_sdl.DIRECT / "bindings/License.sdl3-sys.md"
     for library in [visual / "REVISION", visual / "NOTICE", visual / "SDL", *visual.glob("*.rlib")]:
         files[f"lantern-engine/{library.name}"] = library
     if "lantern-engine/librustv_visual.rlib" not in files:
@@ -129,6 +131,9 @@ if lantern:
         replay = example.with_suffix(".json")
         if replay.is_file():
             files[str(replay.relative_to(root))] = replay
+        atlas = example.with_suffix(".rvat")
+        if atlas.is_file():
+            files[str(atlas.relative_to(root))] = atlas
     if options.web:
         target = visual.parent / "lantern-web"
         if lantern_package.include_sources(files, target, build / "lantern-web-src", "lantern-web") != licensed:

@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_sdl_environment_sizes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = native.length(data);
+    let mut first = size;
+    for i in 0..size {
+        if native.u8(data,i) == 61 && first == size { first = i; }
+    }
+    if sdl_environment_key(data) != first || sdl_environment_key(b"=C:=disk") != 0 ||
+        sdl_environment_key(b"NAME=x=y") != 4 || sdl_environment_key(b"key") != 3 {
+        return violation(report,b"environment name delimiter");
+    }
+    let width = 1+n%16;
+    let count = _draw(n,0)%256;
+    let used = (count+1)*width;
+    let name = 1+n%255;
+    let end = used+name+size+2;
+    if sdl_environment_entry(used,name,size,end) != end || sdl_environment_entry(used,name,size,end-1) != 0 ||
+        sdl_environment_entry(used,0,n,~0) != 0 || sdl_environment_entry(~0,name,0,~0) != 0 ||
+        sdl_environment_entry(~0-name-2,name,0,~0) != ~0 || sdl_environment_entry(0,1,~0,~0) != 0 ||
+        sdl_environment_block(count,end-used,width,end) != end ||
+        sdl_environment_block(count,end-used,width,end-1) != 0 ||
+        sdl_environment_block(n,size,0,~0) != 0 || sdl_environment_block(~0,size,width,~0) != 0 ||
+        sdl_environment_block(0,0,~0,~0) != ~0 || sdl_environment_block(0,~0,1,n) != 0 {
+        return violation(report,b"environment strings and pointer list");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_storage_paths(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let length = native.length(data);
+    let mut kind = 0;
+    let mut dots = 0;
+    let mut only = true;
+    for i in 0..length+1 {
+        let c = if i == length { 47 } else { native.u8(data,i) };
+        if c == 92 { kind = 1; break; }
+        if c == 47 {
+            if only && (dots == 1 || dots == 2) { kind = 2; }
+            only = true;
+            dots = 0;
+        } else if c == 46 { dots += 1; }
+        else { only = false; }
+    }
+    if sdl_storage_path(data) != kind || sdl_storage_path(b"../x\\y") != 1 ||
+        sdl_storage_path(b"save/.") != 2 || sdl_storage_path(b"/x/../z") != 2 ||
+        sdl_storage_path(b"a//.../.hidden/level.rv") != 0 ||
+        sdl_storage_base(b"C:\\images",true,false,false).prepend ||
+        !sdl_storage_base(b"c:images",true,false,false).prepend ||
+        sdl_storage_base(b"crate",false,true,false).prepend ||
+        sdl_storage_base(b"a\\",false,false,true).separator ||
+        sdl_storage_base(b"",false,false,true).separator {
+        return violation(report,b"storage components and platform roots");
+    }
+    let suffix = sdl_storage_base(data,true,false,false);
+    if length > 0 {
+        let last = native.u8(data,length-1);
+        if suffix.separator != (last != 47 && last != 92) {
+            return violation(report,b"storage separator");
+        }
+    }
+    let options = b"bad,generic,STEAM,generic";
+    let a = sdl_storage_driver(options,0,true);
+    let b = sdl_storage_driver(options,a.next,true);
+    let c = sdl_storage_driver(options,b.next,true);
+    let any = sdl_storage_driver(data,if n%2 == 0 && length > 0 { 0 } else { n },true);
+    if a.kind != 1 || a.next != 12 || b.kind != 2 || b.next != 18 || c.kind != 1 || c.next != 25 ||
+        sdl_storage_driver(options,c.next,true).kind != 0 ||
+        sdl_storage_driver(options,a.next,false).next != 25 ||
+        sdl_storage_driver(b"",0,true).kind != 2 || sdl_storage_driver(b"",1,true).kind != 1 ||
+        sdl_storage_driver(b"",2,true).kind != 0 || sdl_storage_driver(b"",0,false).kind != 1 ||
+        any.kind > 2 || (length > 0 && any.next > length) {
+        return violation(report,b"driver order or offset");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_directories_and_globs(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = native.length(data);
+    let offset = _draw(n,1)%(size+1);
+    let mut end = size;
+    if size > 0 && native.u8(data,size-1) == 47 { end -= 1; }
+    let mut parent = size;
+    for i in offset..size {
+        if i > 0 && native.u8(data,i) == 47 { parent = i; break; }
+    }
+    let windows = sdl_directory_parent(data,offset,true);
+    if sdl_directory_end(data,false) != end || sdl_directory_end(b"x\\",true) != 1 ||
+        sdl_directory_parent(data,offset,false) != parent || sdl_directory_parent(data,~0,true) != size ||
+        windows < offset || windows > size || sdl_directory_parent(b"C:\\root\\leaf",0,true) != 7 ||
+        sdl_directory_parent(b"//server/share/a/b",0,true) != 16 ||
+        sdl_directory_parent(b"//?/UNC/server/share/a/b",0,true) != 22 ||
+        sdl_directory_parent(b"//host/share",0,true) != 12 {
+        return violation(report,b"directory retry and root prefix");
+    }
+    let width = n%64;
+    native.fill_u8(work,0,width,97);
+    native.put_u8(work,width,98);
+    let word = native.slice(native.view(work),0,width+1);
+    if sdl_glob_match(b"*b",word,false) != 1 || sdl_glob_match(b"*c",word,false) != 0 ||
+        sdl_glob_match(b"?*b",word,false) != (if width == 0 { 0 } else { 1 }) ||
+        sdl_glob_match(b"img/*.png",b"img",false) != 2 ||
+        sdl_glob_match(b"img/?.png",b"img\\a.png",true) != 1 ||
+        sdl_glob_match(b"img/?.png",b"img//.png",false) != 0 ||
+        sdl_glob_match(data,word,false) > 2 || sdl_glob_match(b"a?*",data,true) > 2 {
+        return violation(report,b"glob suffix, segment and descent");
+    }
+    let mixed = hex"53747261c39f65";
+    if sdl_glob_fold(mixed,native.region(out,0,8)) != 8 ||
+        !native.equal(native.slice(native.view(out),0,8),b"strasse\0") || !guard(out,8) ||
+        sdl_glob_fold(mixed,native.region(out,0,7)) != 0 ||
+        sdl_glob_fold(data,native.region(work,0,0)) != 0 {
+        return violation(report,b"case fold expansion and terminator");
+    }
+    native.fill_u8(out,0,8,0xa5);
+    let capacity = n%128;
+    let used = sdl_glob_fold(data,native.region(out,0,capacity));
+    if used > capacity || (used > 0 && native.u8(native.view(out),used-1) != 0) || !guard(out,capacity) {
+        return violation(report,b"glob output crossed capacity");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_uri_bytes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = native.length(data);
+    let at = sdl_uri_path(data,b"host");
+    if at > size || sdl_uri_path(b"file:///a",b"host") != 7 || sdl_uri_path(b"file:/a",b"host") != 5 ||
+        sdl_uri_path(b"file://LOCALHOST/a",b"host") != 16 || sdl_uri_path(b"file://Host/a",b"host") != 11 ||
+        sdl_uri_path(b"file://other/a",b"host") != 0 || sdl_uri_path(b"/a:/x",b"host") != 0 ||
+        sdl_uri_path(b"file://host//dir",b"host") != 13 ||
+        !sdl_uri_scheme(b"Z9-.+:path") || sdl_uri_scheme(b"9a:") || sdl_uri_scheme(b"a/b:") ||
+        sdl_uri_scheme(b"text") || sdl_uri_scheme(b":x") {
+        return violation(report,b"scheme or local file authority");
+    }
+    let digits = b"0123456789aBcDeF";
+    for i in 0..size {
+        let x = native.u8(data,i);
+        native.put_u8(out,i*3,37);
+        native.put_u8(out,i*3+1,native.u8(digits,x>>4));
+        native.put_u8(out,i*3+2,native.u8(digits,x&15));
+    }
+    if sdl_uri_decode(native.region(out,0,size*3+1)) != size ||
+        !native.equal(native.slice(native.view(out),0,size),data) ||
+        native.u8(native.view(out),size) != 0 || !guard(out,size*3+1) {
+        return violation(report,b"in-place percent decode");
+    }
+    let sample = b"%GG%2qA+%41%f";
+    native.copy(work,0,sample,0,native.length(sample));
+    if sdl_uri_decode(native.region(work,0,native.length(sample)+1)) != 9 ||
+        !native.equal(native.slice(native.view(work),0,10),b"%GG%2qA+A\0") ||
+        !guard(work,native.length(sample)+1) || sdl_uri_decode(native.region(work,0,0)) != 0 {
+        return violation(report,b"incomplete or malformed URI escape");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_locale_buffers(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = native.length(data);
+    let mut at = 0;
+    let mut count = 0;
+    while at < size {
+        let part = sdl_locale_next(data,at);
+        if part.language < at || part.end < part.language || part.country < part.end ||
+            part.stop < part.country || part.next < part.stop || part.next > size || part.next <= at {
+            return violation(report,b"locale cursor outside original input");
+        }
+        if part.end != part.language { count += 1; }
+        at = part.next;
+    }
+    let sample = b", zh_Hant_TW  , de , ,fr_CA";
+    let first = sdl_locale_next(sample,0);
+    if sdl_locale_count(data) != count || sdl_locale_next(data,~0).next != size ||
+        sdl_locale_count(sample) != 3 || first.language != 2 || first.end != 4 ||
+        first.country != 10 || first.stop != 12 || first.next != 15 {
+        return violation(report,b"locale region and empty preferences");
+    }
+    let cap = 1+n%18;
+    let valid = b"de_DE,fr,en_CA";
+    let want = if cap >= 15 { 14 } else if cap >= 9 { 8 } else if cap >= 6 { 5 } else { 0 };
+    let used = sdl_locale_posix(b"::C:de_DE.UTF-8:fr@latin:en_CA",native.region(out,0,cap),0);
+    if used != want || !native.equal(native.slice(native.view(out),0,want),native.slice(valid,0,want)) ||
+        native.u8(native.view(out),want) != 0 || !guard(out,want+1) ||
+        sdl_locale_posix(data,work,~0) != ~0 || !guard(work,0) {
+        return violation(report,b"locale fit and suffix stripping");
+    }
+    let slots = n%128;
+    let wrote = sdl_locale_posix(data,native.region(work,0,slots),0);
+    if (slots > 0 && (wrote >= slots || native.u8(native.view(work),wrote) != 0)) ||
+        !guard(work,slots) {
+        return violation(report,b"locale terminator");
+    }
+    return 0;
+}

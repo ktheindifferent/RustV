@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import vendor_sdk
 import build_portable_sdk
 import sdk_packages
+import syntax_tables
 
 
 class ShortReads(BytesIO):
@@ -64,6 +65,11 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"snap", "zstd", "zstd-safe", "zstd-sys"})
     assert resolved.isdisjoint({"gif", "color_quant"})
     assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
+    assert resolved.isdisjoint({"arrow-json", "arrow-cast", "arrow-ord", "lexical-core"})
+    assert resolved.isdisjoint({"tree-sitter-java", "tree-sitter-go", "tree-sitter-c"})
+    for language, digest in syntax_tables.TABLES.items():
+        assert vendor_sdk.sha256(ROOT / f"core/syntax_{language}.bin") == digest
+    assert "httpdate" not in resolved
     assert "image-webp" not in resolved
     assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
     assert "tokio-rustls" in resolved

@@ -9,7 +9,7 @@ use std test;
 use std text;
 
 json struct CheckSpan(text path, int start, int end, int line, int column);
-json struct CheckIssue(text severity, option<text> code, text message, CheckSpan location);
+json struct CheckIssue(text severity, option<text> code, text message, CheckSpan location, list<text> help);
 json struct CheckReport(text format, bool ok, list<CheckIssue> diagnostics);
 
 struct MatchSource(text before, text token, text after, text issue);
@@ -281,6 +281,61 @@ fn test_language_record_visibility() -> result<unit> {
             test.equal(at.path,path_text(file)?);
             test.equal((at.line,at.column),(5,1+text.char_count(prefix+before)));
             test.equal((at.start,at.end),(start,start+text.byte_len(token)));
+        }
+        ok(())
+    })
+}
+
+// The payload can contain nested commas. Keep a multibyte marker before
+// the offending token to distinguish source bytes from display columns.
+fn test_language_variant_payloads() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path,"variant.rv");
+    trials(|n| {
+        let (ty,value) = [("text","\"雪\""),("int",int_text(draw(n,0))),
+            ("option<list<int>>","some([1,2])"),("list<int>","[1,2]"),("(int,bool)","(3,true)")][draw(n,1)%5];
+        let head = "enum Entry<T> { Clear, Pair(T,T), Named { T title, int table } }\n"+
+            "fn sample(Entry<"+ty+"> x) {\n";
+        let prefix = "    let label = \"果 🌱\"; ";
+        let start = "let y: Entry<"+ty+"> = ";
+        let suffix = if draw(n,2)%2 == 0 { "::<"+ty+">::" } else { "::" };
+        let ctor = start+"Entry"+suffix;
+        let (before,token,after,message,hint) = match n%16 {
+            0 { (ctor,"Clear","("+value+");","Entry::Clear has no payload","") }
+            1 { (ctor,"Pair","("+value+");","Entry::Pair expects 2 arguments, got 1","") }
+            2 { (start,"Entry",suffix+"Pair;","Entry::Pair expects 2 arguments in parentheses","") }
+            3 { (ctor,"Named","("+value+",0);","Entry::Named expects named fields","") }
+            4 { (start,"Entry",suffix+"Named::{};","missing field table in Entry::Named","") }
+            5 { (ctor+"Named::{","zebra",":0,apple:1};","unknown field zebra in Entry::Named","") }
+            6 { (ctor+"Named::{","tible",":0};","unknown field tible in Entry::Named","") }
+            7 { (ctor+"Named::{","tible",":0,title:"+value+"};","unknown field tible in Entry::Named","table") }
+            8 { ("if let Entry::Named::{table,","tible",",..} = x {}","unknown field tible in Entry::Named","title") }
+            9 { ("if let ","Entry","::Pair(_,_,_) = x {}","Entry::Pair expects 2 arguments, got 3","") }
+            10 { ("","match"," x { Entry::Clear {} Entry::Named::{..} {} Entry::Pair(_,_) if true {} }",
+                "match needs an unconditional arm for Entry::Pair or a final _ arm","") }
+            11 { (ctor+"Clear;","","","","") }
+            12 { (ctor+"Pair("+value+","+value+",);","","","","") }
+            13 { (ctor+"Named::{table:0,title:"+value+"};","","","","") }
+            14 { ("if let Entry::Named::{title,..} = x {}","","","","") }
+            _ { ("match x { Entry::Clear {} Entry::Pair(_,_) if true {} _ {} }","","","","") }
+        };
+        let left = head+prefix+before;
+        let source = left+token+after+"\n}\n";
+        let report = contract_check(driver,file,source)?;
+        if report.ok != (message == "") { return err("unexpected constructor result for "+source); }
+        test.equal(list_len(report.diagnostics),if message == "" { 0 } else { 1 });
+        if message != "" {
+            let issue = report.diagnostics[0];
+            test.equal((issue.severity,issue.message),("error",message));
+            test.equal(issue.code,none());
+            let help = if hint == "" { list<text>() } else { ["did you mean `"+hint+"`?"] };
+            test.equal(issue.help,help);
+            let at = issue.location;
+            let offset = text.byte_len(left);
+            test.equal(at.path,path_text(file)?);
+            test.equal((at.line,at.column),(3,1+text.char_count(prefix+before)));
+            test.equal((at.start,at.end),(offset,offset+text.byte_len(token)));
         }
         ok(())
     })

@@ -19,6 +19,7 @@ import rustv_sdl as sdl
 
 original = sdl.verify()
 source = sdl.PORT
+direct = sdl.DIRECT
 os.environ["CARGO_NET_OFFLINE"] = "true"
 os.environ.setdefault("CARGO_BUILD_JOBS", "4")
 os.environ.setdefault("CARGO_PROFILE_DEV_INCREMENTAL", "false")
@@ -36,22 +37,27 @@ def snapshot(label):
               if not file.name.startswith(("liblantern_engine", "libsdl3_sys-"))}
     assert len(assets) >= 5, assets
     result = (assets, binding.stat().st_mtime_ns, hashlib.sha256(member("rustv_sdl.o")).digest(),
-              b"RustV adapter cache canary" in member("mixer.c.o"))
+              b"RustV adapter cache canary" in member("rustv_native.o"))
     print(f"{label} verified after {time.monotonic() - start:.2f}s", flush=True)
     return result
 
 
 def stamp():
-    before = sdl.LOCK.read_text()
-    text = "\n".join(line for line in before.splitlines() if not line.startswith("sha256 = "))
-    sdl.LOCK.write_text(text + f'\nsha256 = "{sdl.digest(sdl.contents(sdl.PORT))}"\n')
+    pin = sdl.LOCK.read_text().split("sha256 =")[0]
+    files = {f"{dir}/{name}": data for dir in ("port", "bindings")
+             for name, data in sdl.contents(sdl.DIRECT / dir).items()}
+    pin += f'sha256 = "{sdl.digest(sdl.contents(sdl.PORT))}"\n'
+    pin += f'direct_sha256 = "{sdl.digest(files)}"\n'
+    sdl.LOCK.write_text(pin)
 
 
 with tempfile.TemporaryDirectory(dir=engine.BUILD) as tmp:
     build = Path(tmp)
-    for name in ("vendor.toml", "rustv1"):
+    for name in ("vendor.toml", "rustv1", "rustv-import", "sdk.version"):
         (build / name).symlink_to(engine.BUILD / name)
     engine.BUILD = build
+    sdl.include_sources(build / "direct")
+    sdl.DIRECT = build / "direct"
     sdl.PORT = build / "port"
     sdl.LOCK = build / "pin"
     shutil.copytree(source, sdl.PORT)
@@ -63,9 +69,9 @@ with tempfile.TemporaryDirectory(dir=engine.BUILD) as tmp:
     warm = snapshot("no-change")
     assert warm == first, "an unchanged build unexpectedly replaced a library"
 
-    adapter = sdl.PORT / "adapter/mixer.c"
+    adapter = sdl.DIRECT / "port/adapter/abi.rv"
     with adapter.open("a") as out:
-        out.write('\nconst char rustv_adapter_probe[] = "RustV adapter cache canary";\n')
+        out.write('\n#[unsafe(no_mangle)]\npub static rustv_adapter_probe: [u8; 26] = *b"RustV adapter cache canary";\n')
     stamp()
     changed = snapshot("adapter-only")
     assert changed[0] == first[0], "an unrelated Rust dependency was rebuilt"
@@ -74,11 +80,13 @@ with tempfile.TemporaryDirectory(dir=engine.BUILD) as tmp:
     body = sdl.PORT / "src/random.rv"
     with body.open("a") as out:
         out.write("\nexport fn sdl_cache_test(int word) -> int { return word ^ 0x4321; }\n")
+    shutil.copyfile(body, sdl.DIRECT / "port/src/random.rv")
     stamp()
     rustv = snapshot("rustv-only")
     assert rustv[0] == first[0] and rustv[1] != changed[1] and rustv[2] != first[2] and rustv[3]
 
-    shutil.copyfile(source / "adapter/mixer.c", adapter)
+    shutil.copyfile(direct / "port/adapter/abi.rv", adapter)
+    shutil.copyfile(source / "src/random.rv", sdl.DIRECT / "port/src/random.rv")
     shutil.copyfile(source / "src/random.rv", body)
     stamp()
     assert sdl.verify() == original

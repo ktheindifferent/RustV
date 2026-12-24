@@ -1,0 +1,37 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// Zero rejects the mode. The native adapter supplies the corresponding
+// binary C string. Only a plain read opens a read-only handle.
+export fn sdl_async_mode(native.View mode) -> int {
+    let n = native.length(mode);
+    if n == 0 || n > 2 { return 0; }
+    if n == 2 && native.u8(mode, 1) != 43 { return 0; }
+    let first = native.u8(mode, 0);
+    if first == 114 { return n * 2 - 1; }
+    if first == 119 { return n * 2; }
+    return 0;
+}
+
+// Reserve one trailing zero for SDL_LoadFileAsync. Check before adding
+// or converting an SDL 64-bit file size to the host address width.
+export fn sdl_async_allocation(int size, int limit) -> int {
+    if size >= limit { return 0; }
+    return size + 1;
+}
+
+// A partial read at EOF is successful. A partial write never is.
+export fn sdl_async_complete(bool writing, int requested, int actual, bool eof) -> bool {
+    return requested == actual || (!writing && actual < requested && eof);
+}
+
+// The threaded provider keeps at least one worker and grows on demand.
+// Limit the count before multiplication. The browser does no threading.
+export fn sdl_async_workers(int cores) -> int {
+    if cores >= 4 { return 8; }
+    return 1 + cores * 2;
+}

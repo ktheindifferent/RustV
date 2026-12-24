@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+fn slot_reference(int mask, int available, int control) -> i64 {
+    let mut position = 0;
+    for i in 0..32 {
+        if (mask >> i)&1 != 0 {
+            if position >= available { return -1i64; }
+            if i == control { return math.i64_from_bits(position); }
+            position += 1;
+        }
+    }
+    return -1i64;
+}
+
+export fn test_kernel_sdl_virtual_slots(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let count = _draw(n,0)%36;
+    let mask = _draw(n,1);
+    let controls = _draw(n,2)%9;
+    let mut keys = 0;
+    for i in 0..32 {
+        if i < count { keys = keys | (1<<i); }
+    }
+    let axes = native.u8(hex"000003030f0f3f3f3f",controls);
+    let defaulted = sdl_virtual_layout(1<<32,count,0,controls);
+    if defaulted.buttons != keys || defaulted.axes != axes ||
+        defaulted.left_trigger != slot_reference(axes,controls,4) ||
+        defaulted.right_trigger != slot_reference(axes,controls,5) ||
+        sdl_virtual_layout(0,~0,0,~0).buttons != 0xffffffff {
+        return violation(report,b"virtual defaults and axis pairs");
+    }
+    let custom = sdl_virtual_layout(n,count,mask,controls);
+    if (n&0xffffffff != 0 && custom.buttons != (n&0xffffffff)) ||
+        (mask&0xffffffff != 0 && custom.axes != (mask&0xffffffff)) ||
+        custom.left_trigger != slot_reference(custom.axes,controls,4) ||
+        custom.right_trigger != slot_reference(custom.axes,controls,5) ||
+        sdl_virtual_slot(n,count,~0) != -1i64 {
+        return violation(report,b"virtual mask width and trigger ranks");
+    }
+    for i in 0..33 {
+        if sdl_virtual_slot(mask,count,i) != slot_reference(mask,count,i) {
+            return violation(report,b"packed control index outside capacity");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_sensor_and_haptics(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    for capacity in 0..18 {
+        let copied = sdl_sensor_values(n,capacity);
+        let valid = capacity == 3 || capacity == 6 || capacity == 16;
+        if copied > n || copied > capacity || (!valid && copied != 0) ||
+            (valid && copied != n && copied != capacity) || sdl_sensor_values(n,~0) != 0 {
+            return violation(report,b"sensor copy count");
+        }
+    }
+    let gain = math.i64_from_bits(n%101);
+    let ceiling = math.i64_from_bits(_draw(n,2)%101);
+    let answer = sdl_haptic_gain(gain,ceiling);
+    let lost = gain*ceiling-answer*100i64;
+    if answer < 0i64 || answer > gain || lost < 0i64 || lost >= 100i64 ||
+        sdl_haptic_gain(-1i64,ceiling) != -1i64 || sdl_haptic_gain(101i64,ceiling) != -1i64 ||
+        sdl_haptic_gain(gain,-1i64) != 0i64 || sdl_haptic_gain(gain,9223372036854775807i64) != gain {
+        return violation(report,b"gain ceiling");
+    }
+    let amount = n%257;
+    let level = sdl_haptic_level(math.from_int(amount)/256.0);
+    if math.i64_bits(level) != amount*32767/256 || sdl_haptic_level(-1.0) != 0i64 ||
+        sdl_haptic_level(math.from_bits(0x7fc00000)) != 0i64 ||
+        sdl_haptic_level(math.from_bits(0x7f800000)) != 32767i64 {
+        return violation(report,b"actuator quantization");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_keyboard_and_mapping(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if sdl_key_options(b"") != 6 || sdl_key_options(b"latin_letters,hide_numpad,french_numbers") != 7 ||
+        sdl_key_options(b"french_numbers,none") != 0 || sdl_key_options(b"Hide_Numpad") != 0 ||
+        sdl_key_options(b"prefixlatin_letters") != 4 || sdl_key_options(data) > 7 {
+        return violation(report,b"keyboard options");
+    }
+    for i in 0..10 {
+        native.put_u32(work,i*8,33+i);
+        native.put_u32(work,i*8+4,48+i);
+    }
+    for i in 0..4 { native.put_u32(work,80+4*i,0x400+i); }
+    let sample = native.slice(native.view(work),0,96);
+    let initial = sdl_key_layout(sample);
+    if !initial.french_numbers || initial.latin_letters || initial.thai_keyboard ||
+        sdl_key_layout(native.slice(sample,0,n%96)).french_numbers {
+        return violation(report,b"keyboard sample boundaries");
+    }
+    let at = 80+4*(n%4);
+    let thai = n&4 != 0;
+    native.put_u32(work,at,if thai { 0xe01 } else { 97 });
+    native.put_u32(work,8*(n%10),48);
+    let mapped = sdl_key_layout(native.slice(native.view(work),0,96));
+    if mapped.french_numbers || mapped.latin_letters == thai || mapped.thai_keyboard != thai {
+        return violation(report,b"first matching keyboard position");
+    }
+    let mapping = b"x,hint:!FAST:=1,hint:OTHER";
+    if sdl_pad_hint(mapping,native.region(out,0,n%128)).found || !guard(out,0) {
+        return violation(report,b"short hint buffer");
+    }
+    let hint = sdl_pad_hint(mapping,native.region(out,0,128));
+    if !hint.found || !hint.negate || hint.fallback != 14 ||
+        !native.equal(native.slice(native.view(out),0,5),b"FAST\0") || !guard(out,5) {
+        return violation(report,b"mapping hint name or default offset");
+    }
+    native.fill_u8(work,0,256,65);
+    native.copy(work,0,b"hint:",0,5);
+    let long = sdl_pad_hint(native.slice(native.view(work),0,256),out);
+    if !long.found || long.negate || long.fallback != 0 ||
+        native.u8(native.view(out),126) != 65 || native.u8(native.view(out),127) != 0 || !guard(out,128) {
+        return violation(report,b"unterminated mapping hint");
+    }
+    let old = b"abcd1234XXXXXXXXcdef504944564944";
+    native.copy(work,0,old,0,32);
+    if sdl_pad_windows_guid(native.region(work,0,31)) || !native.equal(native.slice(native.view(work),0,32),old) ||
+        !sdl_pad_windows_guid(native.region(work,0,32)) ||
+        !native.equal(native.slice(native.view(work),0,32),b"03000000abcdXXXX1234000000000000") ||
+        sdl_pad_windows_guid(native.region(work,0,32)) {
+        return violation(report,b"legacy controller GUID rewrite");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_hid_packets(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let state = hex"0301ffff0180ff0000ff";
+    let limit = native.region(out,0,80);
+    if sdl_hid_report(true,state,work,native.region(out,0,n%80)) != 0 ||
+        sdl_hid_report(true,state,native.region(work,0,n%64),limit) != 0 ||
+        sdl_hid_report(true,native.slice(state,0,n%10),work,limit) != 0 ||
+        !guard(work,0) || !guard(out,0) {
+        return violation(report,b"short HID buffers modified");
+    }
+    let rows = sdl_hid_report(true,state,work,limit);
+    if rows != 20 || !guard(out,80) || !guard(work,10) ||
+        !native.equal(native.slice(native.view(work),0,10),state) ||
+        native.u8(native.view(out),0) != 2 || native.u16(native.view(out),2) != 3 ||
+        native.u16(native.view(out),58) != 32768 || native.u16(native.view(out),62) != 0 ||
+        native.u16(native.view(out),66) != 32767 || native.u16(native.view(out),70) != 32768 ||
+        native.u16(native.view(out),74) != 32768 || native.u16(native.view(out),78) != 32767 ||
+        sdl_hid_report(true,state,work,limit) != 6 {
+        return violation(report,b"HID state, hat, axis endpoints or duplicate buttons");
+    }
+    if sdl_hid_report(false,hex"0201",work,limit) != 1 || native.u8(native.view(out),1) != 5 ||
+        native.u16(native.view(out),2) != 1 || sdl_hid_report(false,hex"0480",work,limit) != 1 ||
+        native.u8(native.view(out),0) != 3 || native.u16(native.view(out),2) != 50 ||
+        !native.equal(native.slice(native.view(work),0,10),state) {
+        return violation(report,b"short status replaced the previous HID state");
+    }
+    let wired = hex"000000007f007fffff00";
+    let radio = hex"010000007f00ff007f0000ff0301ff7f07";
+    if sdl_hid_report(false,wired,work,limit) != 19 || sdl_hid_report(false,wired,work,limit) != 6 ||
+        sdl_hid_report(false,radio,work,limit) != 18 || sdl_hid_report(false,radio,work,limit) != 6 ||
+        native.u16(native.view(out),18) != 32768 || native.u16(native.view(out),22) != 32767 {
+        return violation(report,b"wired and wireless HID fields");
+    }
+    native.fill_u8(out,0,80,0xa5);
+    native.fill_u8(work,0,64,0xa5);
+    let count = sdl_hid_report(n%2==0,data,work,limit);
+    if count > 20 || !guard(out,count*4) || !guard(work,native.length(data)) ||
+        (count == 0 && !guard(work,0)) {
+        return violation(report,b"arbitrary HID packet range");
+    }
+    return 0;
+}

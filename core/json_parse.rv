@@ -29,6 +29,15 @@ fn _leaf(_Source src, int at) -> result<(int, Value)> {
 }
 
 fn _parse_json(_Source src) -> result<Value> {
+    _document(src, false)
+}
+
+// Parquet row fields are unique and signed integer columns can carry
+// the integer spelling -0. Keep dynamic JSON's real negative zero and
+// last-name-wins semantics unchanged for all other callers.
+fn _parse_row(text source) -> result<Value> { _document(_source(source), true) }
+
+fn _document(_Source src, bool row) -> result<Value> {
     let mut levels = list<_Level>();
     let mut children = list<Value>();
     let mut names = list<text>();
@@ -59,7 +68,11 @@ fn _parse_json(_Source src) -> result<Value> {
             }
         } else {
             let (end, child) = _leaf(src, at)?;
-            push(children, child);
+            if row && ch == 45 && end - at == 2 && _peek(src, at + 1) == 48 {
+                push(children, Value(_Node::Unsigned(0)));
+            } else {
+                push(children, child);
+            }
             at = end;
         }
         loop {
@@ -70,6 +83,13 @@ fn _parse_json(_Source src) -> result<Value> {
             at = _advance(src, at, level.close)?;
             if _peek(src, at) == level.close {
                 let item = _container(level, children, names);
+                if row {
+                    if let _Node::Object(fields) = item.node {
+                        if map_len(fields) != list_len(names) - level.names {
+                            return err(_unexpected(src, at, "duplicate JSON field"));
+                        }
+                    }
+                }
                 list_truncate(children, level.first);
                 list_truncate(names, level.names);
                 push(children, item);

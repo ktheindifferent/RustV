@@ -10,6 +10,16 @@ Keep public implementations and tests in RustV. The [library guide](library.md#a
 
 Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdlib.neural` and `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn`. The contracts include numerical derivatives, a resumed short batch, truncated files, index extremes and an independent batched product. The classifier uses held-out noise on the same set of stroke positions. Use `python3 tests/module_targets.py` and `make docs && node tests/docs_api.cjs` for embedded and playground coverage.
 
+## Sprite editor
+
+[Cutline](../docs/web-forms.md#pack-sprites-in-cutline) builds the export
+set before comparing the form revision and publishing it to a single
+`task.Slot`. Keep the version in the form action and asset URLs. A stale
+tab cannot replace a newer project or fetch an export from another sheet.
+Run `build/rustv1 test examples/web/cutline.rv` for source round trips,
+bad input, Host and Origin checks and stale form revisions. The starter
+art is part of the source. Its RVAT export is also the game fixture.
+
 ## Vision
 
 `core/vision.rv` accepts tightly packed RGBA bytes so model input, feature resizing, mask processing and box association can also run in synchronous imports. The public [vision guide](../docs/api/vision.md) uses NHWC like `tensor.conv2d`. Keep integer resize placement with each frame. Recomputing a single ideal scale loses the rounding on the second dimension. An area filter shrinks the smaller output axis first when the other axis grows. Clip inverse taps to the visible crop before iterating to avoid expanding a long thin image into a giant square.

@@ -1,21 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
-//! Read-only HTTP/1 for local applications. RustV owns route dispatch.
-//! Keep protocol processing and asynchronous connection tasks inside the SDK.
-
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::{
-    body::{Body, Incoming},
-    header::{self, HeaderValue},
-    server::conn::http1,
-    service::service_fn,
-    Method, Response, StatusCode,
-};
-use hyper_util::rt::TokioIo;
+//! Read-only HTTP/1 for local applications. Share the RustV request
+//! decoder and response writer with the native server.
+use rustv_modules::http_listener as wire;
 use rustv_std::prelude::TaskFuture;
 use std::{
-    convert::Infallible,
     net::Ipv4Addr,
     sync::{Arc, Mutex},
     time::Duration,
@@ -27,82 +16,40 @@ use tokio::{
     time::timeout,
 };
 
+#[allow(unused, nonstandard_style)]
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/local_page.rs"));
+}
+
 #[cfg(test)]
 mod tests;
 
 const MAX_CONNECTIONS: usize = 32;
+#[cfg(test)]
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const CONNECTION_TIME: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct Page {
-    status: StatusCode,
-    content_type: &'static str,
-    body: Bytes,
+    status: u64,
+    content_type: String,
+    body: Arc<str>,
 }
 
 /// A prepared response is cheap to clone across RustV calls.
 pub fn page(status: u64, kind: String, body: String) -> Result<Page, String> {
-    let status = u16::try_from(status)
-        .ok()
-        .filter(|s| (200..600).contains(s))
-        .and_then(|s| StatusCode::from_u16(s).ok())
-        .ok_or("expected a final HTTP status between 200 and 599")?;
-    if body.len() > MAX_BYTES {
-        return Err("response exceeds 16 MiB".into());
-    }
-    if matches!(status.as_u16(), 204 | 205 | 304) && !body.is_empty() {
-        return Err("this status requires an empty body".into());
-    }
-    let content_type = match kind.as_str() {
-        "text" => "text/plain; charset=utf-8",
-        "html" => "text/html; charset=utf-8",
-        "json" => "application/json",
-        "css" => "text/css; charset=utf-8",
-        _ => return Err("expected text, html, json or css".into()),
-    };
-    Ok(Page {
-        status,
-        content_type,
-        body: body.into(),
-    })
+    let content_type = policy::rv__page_type(status, kind, body.len() as u64)?;
+    Ok(Page { status, content_type, body: body.into() })
 }
 
-fn plain(status: StatusCode, body: &'static str) -> Page {
+fn plain(status: u64, body: &str) -> Page {
     Page {
         status,
-        content_type: "text/plain; charset=utf-8",
-        body: Bytes::from_static(body.as_bytes()),
+        content_type: "text/plain; charset=utf-8".into(),
+        body: body.into(),
     }
 }
 
-impl Page {
-    fn response(self) -> Response<Full<Bytes>> {
-        let mut response = Response::new(Full::new(self.body));
-        *response.status_mut() = self.status;
-        let headers = response.headers_mut();
-        headers.insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static(self.content_type),
-        );
-        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        headers.insert(
-            header::X_CONTENT_TYPE_OPTIONS,
-            HeaderValue::from_static("nosniff"),
-        );
-        headers.insert(
-            "cross-origin-resource-policy",
-            HeaderValue::from_static("same-origin"),
-        );
-        headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
-            "default-src 'none'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-        ));
-        if self.status == StatusCode::METHOD_NOT_ALLOWED {
-            headers.insert(header::ALLOW, HeaderValue::from_static("GET, HEAD"));
-        }
-        response
-    }
-}
 
 #[derive(Clone)]
 pub struct Request {
@@ -123,53 +70,46 @@ pub fn reply(request: Request, page: Page) -> Result<(), String> {
 }
 
 async fn dispatch(
-    req: hyper::Request<Incoming>,
-    port: u16,
+    input: Result<rustv_modules::http_stream::Request, u64>,
     queue: mpsc::Sender<Request>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    let mut hosts = req.headers().get_all(header::HOST).iter();
-    let host = hosts
-        .next()
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    let valid_host = host == format!("127.0.0.1:{port}")
-        || host.eq_ignore_ascii_case(&format!("localhost:{port}"))
-        || (port == 80 && (host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost")));
-    if !valid_host || hosts.next().is_some() || req.uri().authority().is_some() {
-        return Ok(plain(StatusCode::BAD_REQUEST, "invalid local host").response());
-    }
-    if req.method() != Method::GET && req.method() != Method::HEAD {
-        return Ok(plain(StatusCode::METHOD_NOT_ALLOWED, "read-only listener").response());
-    }
-    if !req.body().is_end_stream() {
-        return Ok(plain(StatusCode::BAD_REQUEST, "unexpected request body").response());
-    }
+) -> Page {
+    let req = match input {
+        Ok(req) => req,
+        Err(status) => {
+            let (code, message) = policy::rv__page_failure(status);
+            return plain(code, &message);
+        }
+    };
     let (tx, rx) = oneshot::channel();
     let request = Request {
-        p_method: req.method().to_string(),
-        p_path: req.uri().path().to_owned(),
-        p_query: req.uri().query().unwrap_or_default().to_owned(),
+        p_method: req.p_method,
+        p_path: req.p_path,
+        p_query: req.p_query,
         send: Arc::new(Mutex::new(Some(tx))),
     };
     if queue.try_send(request).is_err() {
-        return Ok(plain(StatusCode::SERVICE_UNAVAILABLE, "busy").response());
+        return plain(503, "busy");
     }
-    let answer = rx
-        .await
-        .unwrap_or_else(|_| plain(StatusCode::SERVICE_UNAVAILABLE, "unavailable"));
-    Ok(answer.response())
+    rx.await.unwrap_or_else(|_| plain(503, "unavailable"))
 }
 
-async fn connection(stream: TcpStream, port: u16, queue: mpsc::Sender<Request>) {
-    let service = service_fn(move |req| dispatch(req, port, queue.clone()));
-    let mut builder = http1::Builder::new();
-    builder
-        .keep_alive(false)
-        .max_buf_size(16 * 1024)
-        .max_headers(64);
-    let conn = builder.serve_connection(TokioIo::new(stream), service);
-    // A broken or slow client must not terminate the listener.
-    let _ = timeout(CONNECTION_TIME, conn).await;
+async fn connection(mut stream: TcpStream, port: u16, queue: mpsc::Sender<Request>) {
+    let connection = async {
+        let input = wire::read(&mut stream, 0, port).await?;
+        let page = dispatch(input.request, queue).await;
+        let fields = policy::rv__page_headers(page.status).into_vec();
+        wire::write(
+            &mut stream,
+            input.head,
+            input.legacy,
+            page.status,
+            page.content_type,
+            rustv_std::RvList::from_vec(fields),
+            page.body.as_bytes(),
+        )
+        .await
+    };
+    let _ = timeout(CONNECTION_TIME, connection).await;
 }
 
 async fn serve(

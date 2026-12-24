@@ -16,13 +16,13 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Library signatures | `python3 tests/library_catalog.py` checks function values across native modules and translates the synchronous engine references. `tests/catalog_types.py` supplies concrete lengths, stream implementations and the shared `csv struct SampleRow` for generated examples. Use that record for `T:csv` and `T:csv+send` in both named calls and function references. Run `tests/standard_labels.py`, `tests/standard_records.py` and `tests/library_types.py` with Python to exercise reordered calls, fields and type parameters. Add `--engine build/lantern-local/lantern-engine` to compile the engine checks with the pinned library. |
 | Synchronous modules | `python3 tests/module_targets.py` checks imports and emitted modules on all stages. Keep `PARTS` and `LEXER` in sync with the files in `compile_imports` in `bootstrap/synchronous.rs`. For example, `tensor_quantized.rv` brings `bytes` into both tensor and autodiff programs. `python3 tests/synchronous.py` compiles the full callback fixture and uses a short module to test the missing Lantern SDK diagnostic without timing a second translation of the fixture. |
 | Library and interop | `make check-standard` and `make check-interop` |
-| CLI and Lantern starters | `python3 tests/launch.py build` |
+| CLI and Lantern starters | `python3 tests/launch.py build` checks project creation and argument handling. `python3 tests/capabilities.py` closes the only pipe reader before starting each driver. Keep the listing commands on `write_info` in `bootstrap/compiler.rs` so a closed reader is harmless and other output errors reach the caller. Run `make docs` before `node tests/targets.cjs` to verify URL support against the current manual. |
 | SDK diagnostics | `python3 tests/sdk_commands.py build/rustv1` |
 | Offline Linux kit | `make sdk-linux-playground` runs the staged Sky Parade tests and exports the game with an empty PATH. |
 | API guides from source | After `make compiler` and installing the Python documentation dependencies, run `python3 tests/docs_api.py --from-source --check`. This reads the working tree even with a missing or older `build/site`. Add `-j 1` to run one compiler at a time. |
 | Manual and browser | `make docs-toolchain` for setup, then `make docs`, `make check-docs` and `make check-docs-api` |
-| Native engine and compiled web | `make check-lantern` and `make check-lantern-web` with the engine prerequisites |
-| Optional native and web component | After building the single-host release kit with `--release-packages --data-libs --embed-tools --embed-cargo`, run `python3 tools/build_lantern_component.py build/kit HOST --engine ENGINE_CHECKOUT` before packaging the kit. Run `python3 tests/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
+| Native engine and compiled web | `make check-lantern` and `make check-lantern-web` after `git submodule update --init stdlib/lantern stdlib/rustv-sdl`. Linux uses CMake, Ninja and the full direct SDL profile. |
+| Optional native and web component | After building the single-host release kit with `--release-packages --data-libs --embed-tools --embed-cargo`, run `python3 tools/build_lantern_component.py build/kit HOST` before packaging the kit. Run `python3 tests/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
 | Full Linux acceptance | `make check-sdk-linux-full` |
 
 To compare [API examples](../docs/README.md#maintain-the-guides) across the three stages, build `make compiler build/rustv2` and run `python3 tests/docs_api.py --from-source --stages`. With the `0cef5dd` compiler, 562 programs, 21 host callbacks and 16 sets of C headers and slice bindings matched byte for byte. Standalone emission excludes SDK and Cargo imports, so all three stages ran full type checks on the other 17 programs.
@@ -338,6 +338,11 @@ Build the indexed, interlaced and 16-bit inputs independently to reach
 Keep dimensions fixed during QOI payload mutation so the oracle can
 require exactly four output bytes for each declared pixel.
 
+Run `python3 tools/contracts.py stdlib.atlas_inputs stdlib.vision_inputs --stage 2 --cases 512 --seed 608441 --sdk-coverage --timeout 1200`.
+The [sprite and vision properties](../docs/contract-tests.md#check-sprite-atlases-and-vision-inputs)
+check reconstructed pixels and prediction matches. Keep these suites in
+the atlas and vision batches so they share the same measured modules.
+
 Run `python3 tools/contracts.py stdlib.raster_dds stdlib.raster_gif stdlib.raster_ico stdlib.raster_jpeg stdlib.raster_tiff --stage 2 --cases 512 --seed 740337 --sdk-coverage --timeout 1200`.
 The [image trials](../docs/contract-tests.md#check-image-formats) use
 known selectors for DDS, exact bin averages for GIF palette reduction
@@ -580,6 +585,15 @@ Lantern from the snapshot before inserting probes. Only uninstrumented
 ports and the SDL adapter reuse normal build outputs. The kernel tests
 compile their slice sources separately.
 
+Run `python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --sdk-coverage --stage 2 --cases 256 --seed 759415`
+to exercise the page planner, field validation and numeric renderers.
+`tests/contracts/stdlib/parquet_pages.rv` writes raw PLAIN values
+with a compact Thrift header and footer. Keep this fixture separate
+from `parquet.write` since the reader accepts more types. For a new
+column, check the file with an independent reader before adding the
+expected text. The page and schema lengths here must fit one byte
+after zigzag encoding.
+
 Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage`.
 The standalone Parquet codec crates cannot call `rustv_std` probes.
 `tools/contract_coverage.py` emits their normal SDK files from the
@@ -601,8 +615,15 @@ because they run in other builds. The extra figures are informational.
 With `--sdk-coverage`, `read_coverage` also attributes LCOV from directly
 linked companions by original file and function. The `direct_coverage`
 section counts only linked declarations. Keep each companion in one test
-program so repeated builds cannot duplicate counts. Test the shared
-function dialog with `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`
+program so repeated builds cannot duplicate counts. In `tools/contracts.py`,
+`batches` groups the two calendar users and the two digest block users.
+`run_batch` links each companion once, even for a filtered selection.
+Run `python3 tests/contract_runner.py` and
+`python3 tools/contracts.py stdlib.digest_bytes stdlib.websocket stdlib.http_listener stdlib.http_retry --stage 2 --sdk-coverage --cases 256 --timeout 1200`.
+The full run used to report repeated coverage for
+`core/digest_blocks.rv/_digest_word` after both programs had passed.
+
+Test the shared function dialog with `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`
 and search for `core/regex_rewrite.rv/_rewrite` in the exported report.
 Rebuild stage 0 after changing the emitter. Check ordinary LCOV with
 `python3 tests/test_coverage.py` and live, saved and older results with
@@ -611,6 +632,14 @@ Rebuild stage 0 after changing the emitter. Check ordinary LCOV with
 When changing the files embedded by `bootstrap/synchronous.rs`, update
 the shared input list in `tools/contract_coverage.py` for the text module
 inside `build/unicode_text.rs`. The SDK calls those definitions directly.
+
+The two gitlinks in `.gitmodules` contain upstream repositories with their
+own RustV programs. In `tools/contracts.py`, `source_files` prunes only
+`stdlib/lantern` and `stdlib/rustv-sdl` at the top level. Continue to scan
+RustV's `core/lantern*.rv`, `stdlib/sdl/src` and new local subdirectories.
+Otherwise a recursive checkout adds duplicate SDL files and external
+examples with no corresponding SDK probes. Run `python3 tests/contract_runner.py`
+to check both forms of checkout and changes to the compiled sources.
 
 `source_coverage` in `tools/contracts.py` checks that each body in the
 snapshot has both a probe and a recorded hit from an individual test.
@@ -753,6 +782,15 @@ Replay `0` for depth 96 and 97. The bootstrap check runs
 `python3 tests/compiler_fuzz.py --shapes --native`. Use `--seed 9 --cases 1`
 to check separate UTF-8 spans for two identical type arguments. Keep
 the expected spans independent of the compiler's own tokenization.
+
+Run `python3 tools/contracts.py compiler.constructor_inputs language.diagnostics --stage 2 --replay 7`
+and `python3 tests/compiler_fuzz.py --constructors --native --seed 0 --cases 340`.
+The former checks field and variant lookup bounds, spelling ties and
+the JSON `help` array. The latter uses 34 source templates. Payload
+calls highlight the variant, while omitted payloads and missing fields
+highlight the owner. Keep both forms with explicit type arguments.
+`bootstrap/constructor_checks.rs` excludes supplied keys before calling
+the RustV spelling scorer. A second import of the same name is not a tie.
 
 Use `python3 tools/contracts.py language.diagnostics --stage 2 --replay 0`
 for the restricted generic constructor. In `bootstrap/parser.rs`,
@@ -1067,6 +1105,20 @@ Use `python3 tools/contracts.py stdlib.identity stdlib.platform stdlib.playback 
 and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.
 
+Run `python3 tools/contracts.py kernel.sdl_devices kernel.sdl_policy kernel.sdl_paths kernel.sdl_text kernel.sdl_graphics --cases 1024 --seed 892747`.
+Test the pinned SDL cursor's four-byte behavior separately from Unicode
+conversion. The cursor treats NUL as a terminator and masks a payload bit
+in the second byte. The conversion API preserves embedded NULs and must
+round-trip complete scalars. Use a checked transfer size for allocations,
+since the texture ABI truncates products to 32 bits.
+
+Run `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --sdk-coverage --cases 256`.
+The hash module calls `native.adler32` and `native.crc32` directly.
+Keep the four `core/checksum.rv` exports in `contract_kernels.sources`
+to test the slice entry points. The runner maps actual kernel probes
+by full name and source file into `library.source_only` for shared
+helpers. A hit in `core/native_checksum.rv` cannot cover the wrapper.
+
 `TARGET_SOURCES` in `tools/contracts.py` identifies helpers specific to
 other targets. Include them in the helper denominator even on a partial
 run. `stdlib.adapters` tests `encoding_sync`, `source_playground` and
@@ -1108,6 +1160,12 @@ In `http_request.rv` pass lower-case names as the transport does.
 `test_download_generated_files` reuses a local listener and counts one
 connection per trial. Keep each reader's expected range independent
 of the bytes it returns, including malformed short and long replies.
+
+Run `python3 tools/contracts.py stdlib.http_listener stdlib.http --stage 2 --cases 256 --seed 834150`.
+Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder
+with split headers, loopback names and wrong ports. Check the exact page
+limit by length in the RustV policy. Use `tests/local_http.py` for actual
+socket and SDK package behavior.
 
 The HTTP server routes in `tests/contracts/stdlib/http.rv` run in the
 listener task while `test_http_generated_boundaries` varies client requests.

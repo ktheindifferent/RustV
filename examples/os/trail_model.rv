@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Trailhead's model. Pass it to rustv-os along with trailhead.rvp.
+use native;
+
+const ITEMS = 256;
+const BACKUP = 1280;
+const HISTORY = 64;
+const CHANGE = 36;
+const LIMIT = 28;
+const SECOND = 1000000000;
+const DAY = 86400000000000;
+
+fn start() -> Trip { Trip(0,0,0,0,0,0,0,0,0,1,0,0,0,0,SECOND,array[0;6]) }
+
+fn time_of(Trip book, int now) -> int {
+    if book.active == 0 { return book.elapsed; }
+    let delta = now-book.started;
+    if delta >= DAY-book.elapsed { return DAY; }
+    book.elapsed+delta
+}
+
+// Each item has a length, a check mark and up to 28 printable bytes.
+fn slot(int index) -> int { ITEMS+32*index }
+fn line(native.Buffer work) -> native.Buffer { native.region(work,168,24+LIMIT) }
+
+fn item(native.View state, int index) -> native.View {
+    let a = slot(index);
+    native.slice(state,a+2,native.u8(state,a))
+}
+
+fn put_item(native.Buffer work, int index, bool checked, native.View label) {
+    let a = slot(index);
+    native.fill_u8(work,a,32,0);
+    native.put_u8(work,a,native.length(label));
+    native.put_u8(work,a+1,if checked { 1 } else { 0 });
+    native.copy(work,a+2,label,0,native.length(label));
+}
+
+fn checked_at(native.View state, int index) -> bool { native.u8(state,slot(index)+1) == 1 }
+
+fn packed_count(Trip book, native.View state) -> int {
+    let mut count = 0;
+    for i in 0..book.count {
+        if checked_at(state,i) { count += 1; }
+    }
+    count
+}
+
+fn sample(native.Buffer work) -> Trip {
+    let mut book = start();
+    put_item(work,0,true,b"Topo map + compass");
+    put_item(work,1,true,b"Headlamp");
+    put_item(work,2,false,b"Water filter");
+    put_item(work,3,true,b"First aid kit");
+    put_item(work,4,false,b"Rain shell");
+    put_item(work,5,false,b"Trail snacks");
+    put_item(work,6,false,b"Sketchbook");
+    book.count = 7;
+    book.selected = 2;
+    book
+}
+
+// Only accept whole files. The same representation can be written
+// to COM1 with S and supplied as a later boot resource.
+// A raw pack can also be embedded in a COM1 transcript. A second
+// start abandons an unfinished frame. Never merge two exports.
+fn marker(native.View data, int pos, native.View label) -> int {
+    let length = native.length(data);
+    let n = native.length(label);
+    if n >= length-pos || !native.equal(native.slice(data,pos,n),label) { return 0; }
+    let mut end = pos+n;
+    if native.u8(data,end) == 13 { end += 1; }
+    if end >= length || native.u8(data,end) != 10 { return 0; }
+    end+1
+}
+
+fn restore(native.Buffer work, native.View data) -> option<Trip> {
+    let length = native.length(data);
+    if length == 0 { return some(sample(work)); }
+    if length > 1048576 { return none(); }
+    let mut first = 0;
+    let mut newest = data;
+    for pos in 0..length {
+        if native.u8(data,pos) != 45 || (pos > 0 && native.u8(data,pos-1) != 10) { continue; }
+        let start = marker(data,pos,b"-- Trailhead --");
+        if start != 0 { first = start; }
+        else if first != 0 && pos > first && marker(data,pos,b"-- End --") != 0 {
+            newest = native.slice(data,first,pos-first);
+            first = 0;
+        }
+    }
+    rows(work,newest)
+}
+
+fn rows(native.Buffer work, native.View data) -> option<Trip> {
+    if native.length(data) > 1100 { return none(); }
+    let mut book = start();
+    let mut pos = 0;
+    while pos < native.length(data) {
+        let start = pos;
+        while pos < native.length(data) && native.u8(data,pos) != 10 { pos += 1; }
+        let mut end = pos;
+        if pos < native.length(data) { pos += 1; }
+        if end > start && native.u8(data,end-1) == 13 { end -= 1; }
+        if end == start { continue; }
+        if book.count == 32 || end-start < 5 || end-start > LIMIT+4 { return none(); }
+        let tag = native.slice(data,start,4);
+        let on = native.equal(tag,b"[x] ");
+        if !on && !native.equal(tag,b"[ ] ") { return none(); }
+        let label = native.slice(data,start+4,end-start-4);
+        if native.length(native.command_word(label)) == 0 { return none(); }
+        for i in 0..native.length(label) {
+            let b = native.u8(label,i);
+            if b < 32 || b > 126 { return none(); }
+        }
+        put_item(work,book.count,on,label);
+        book.count += 1;
+    }
+    some(book)
+}
+
+fn save_list(native.Buffer dst, native.View state, Trip book) -> native.Writer {
+    let mut w = native.write_bytes(dst,native.writer(),b"\r\n-- Trailhead --\r\n");
+    if book.count == 0 { w = native.write_bytes(dst,w,b"\r\n"); }
+    for i in 0..book.count {
+        if checked_at(state,i) { w = native.write_bytes(dst,w,b"[x] "); }
+        else { w = native.write_bytes(dst,w,b"[ ] "); }
+        w = native.write_bytes(dst,w,item(state,i));
+        w = native.write_bytes(dst,w,b"\r\n");
+    }
+    native.write_bytes(dst,w,b"-- End --\r\n")
+}
+
+// One entry holds the row before an edit, its index, the selection and
+// the previous row count. Swapping these with current state also creates
+// the redo entry. Inserting or deleting shifts only the following rows.
+fn entry(Trip book, int index) -> int {
+    BACKUP+CHANGE*((book.oldest+index)%HISTORY)
+}
+
+fn remember(native.Buffer work, mut Trip book, int index) -> Trip {
+    if book.past == HISTORY {
+        book.oldest = (book.oldest+1)%HISTORY;
+        book.past -= 1;
+    }
+    let at = entry(book,book.past);
+    native.put_u8(work,at,index);
+    native.put_u8(work,at+1,book.selected);
+    native.put_u8(work,at+2,book.count);
+    if index < book.count { native.copy(work,at+4,native.view(work),slot(index),32); }
+    book.past += 1;
+    book.changes = book.past;
+    book
+}
+
+fn replay(native.Buffer work, mut Trip book, bool redo) -> Trip {
+    if redo && book.past == book.changes { book.notice = 9; return book; }
+    if !redo {
+        if book.past == 0 { book.notice = 7; return book; }
+        book.past -= 1;
+    }
+    let at = entry(book,book.past);
+    let state = native.view(work);
+    let index = native.u8(state,at);
+    let selected = native.u8(state,at+1);
+    let count = native.u8(state,at+2);
+    native.put_u8(work,at+1,book.selected);
+    native.put_u8(work,at+2,book.count);
+    let row = slot(index);
+    if count > book.count {
+        native.copy(work,row+32,state,row,(book.count-index)*32);
+        native.copy(work,row,state,at+4,32);
+    } else if count < book.count {
+        native.copy(work,at+4,state,row,32);
+        native.copy(work,row,state,row+32,(count-index)*32);
+    } else {
+        native.copy(work,224,state,row,32);
+        native.copy(work,row,state,at+4,32);
+        native.copy(work,at+4,state,224,32);
+    }
+    book.count = count;
+    book.selected = selected;
+    if redo { book.past += 1; }
+    book.notice = if redo { 8 } else { 6 };
+    book
+}
+
+fn edit(native.Buffer work, mut Trip book, bool adding) -> Trip {
+    if adding && book.count == 32 { book.notice = 3; return book; }
+    let editor = line(work);
+    native.line_init(editor);
+    book.mode = 1;
+    if !adding && book.count > 0 {
+        book.mode = 2;
+        let label = item(native.view(work),book.selected);
+        for i in 0..native.length(label) { native.line_step(editor,native.u8(label,i)); }
+    }
+    book
+}
+
+fn input(native.Buffer work, mut Trip book, native.KeyEvent key) -> Trip {
+    let some(c) = native.key_for_line(key) else { return book; };
+    let editor = line(work);
+    let some(old) = native.line_state(native.view(editor)) else { return book; };
+    if c == 9 { return book; }
+    book.notice = 0;
+    if c >= 32 && old.size >= LIMIT { book.notice = 5; return book; }
+    let some(s) = native.line_step(editor,c) else { return book; };
+    if s.complete {
+        let label = native.line_text(native.view(editor));
+        if !s.cancelled && !s.rejected && native.length(native.command_word(label)) > 0 {
+            if book.mode == 2 && native.equal(label,item(native.view(work),book.selected)) {
+                book.mode = 0;
+                return book;
+            }
+            book = remember(work,book,if book.mode == 1 { book.count } else { book.selected });
+            if book.mode == 1 {
+                book.selected = book.count;
+                book.count += 1;
+                put_item(work,book.selected,false,label);
+            } else {
+                put_item(work,book.selected,checked_at(native.view(work),book.selected),label);
+            }
+        }
+        book.mode = 0;
+    }
+    book
+}
+
+fn navigate(int current, int count, int code) -> int {
+    if count == 0 { return 0; }
+    if code == 0xc7 { return 0; }
+    if code == 0xcf { return count-1; }
+    if code == 0xc8 && current > 0 { return current-1; }
+    if code == 0xd0 && current+1 < count { return current+1; }
+    current
+}
+
+fn pack_key(native.Buffer work, mut Trip book, int code, int c) -> Trip {
+    if c == 110 || c == 13 { return edit(work,book,c == 110); }
+    if c == 117 || c == 26 { return replay(work,book,false); }
+    if c == 121 || c == 25 { return replay(work,book,true); }
+    if c == 115 {
+        book.notice = if book.serial == 1 { 1 } else { 2 };
+        return book;
+    }
+    if book.count == 0 { return book; }
+    let i = book.selected;
+    if c == 32 {
+        book = remember(work,book,i);
+        native.put_u8(work,slot(i)+1,if checked_at(native.view(work),i) { 0 } else { 1 });
+    } else if code == 0xd3 {
+        book = remember(work,book,i);
+        book.count -= 1;
+        native.copy(work,slot(i),native.view(work),slot(i+1),(book.count-i)*32);
+        if i == book.count && i > 0 { book.selected -= 1; }
+    } else { book.selected = navigate(i,book.count,code); }
+    book
+}
+
+fn clock_key(mut Trip book, int c, int now) -> Trip {
+    if c == 114 {
+        book.elapsed = 0;
+        book.started = now;
+        book.active = 0;
+        book.marks = 0;
+    } else if c == 32 {
+        if book.active == 1 {
+            book.elapsed = time_of(book,now);
+            book.active = 0;
+        } else if book.elapsed < DAY {
+            book.active = 1;
+            book.started = now;
+        }
+    } else if c == 108 {
+        let stamp = time_of(book,now);
+        if stamp == 0 || (book.marks > 0 && book.splits[book.marks-1] == stamp) { return book; }
+        if book.marks == 6 {
+            for i in 0..5 { book.splits[i] = book.splits[i+1]; }
+            book.marks = 5;
+        }
+        book.splits[book.marks] = stamp;
+        book.marks += 1;
+    }
+    book
+}
+
+fn action(native.Buffer work, mut Trip book, native.KeyEvent key, int now, int devices) -> Trip {
+    if book.mode == 1 || book.mode == 2 { return input(work,book,key); }
+    let mut c = if let some(byte) = key.ascii { byte } else { 0 };
+    if key.repeat && key.code != 0xc8 && key.code != 0xd0 { return book; }
+    if c >= 65 && c <= 90 { c += 32; }
+    if book.mode == 3 {
+        if key.code == 1 { book.mode = 0; }
+        else if c == 13 { book.mode = 4; }
+        return book;
+    }
+    book.notice = 0;
+    if c == 113 { book.mode = 3; }
+    else if c >= 49 && c <= 51 { book.page = c-49; }
+    else if c == 9 || key.code == 0xcd { book.page = (book.page+1)%3; }
+    else if key.code == 0xcb { book.page = (book.page+2)%3; }
+    else if key.code == 1 { book.page = 0; }
+    else if book.page == 0 { book = pack_key(work,book,key.code,c); }
+    else if book.page == 1 { book = clock_key(book,c,now); }
+    else if book.page == 2 { book.device = navigate(book.device,devices,key.code); }
+    book
+}

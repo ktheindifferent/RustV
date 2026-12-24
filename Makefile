@@ -1,7 +1,7 @@
-COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/assets.rs bootstrap/launch.rs bootstrap/work.rs bootstrap/web.rs web/entry.rs docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern_math.rv stdlib/modules/math.rs stdlib/modules/text.rs stdlib/modules/text_segments.rs stdlib/modules/text_storage.rs bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
+COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/assets.rs bootstrap/launch.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs web/entry.rs docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern_math.rv stdlib/modules/math.rs stdlib/modules/text.rs stdlib/modules/text_segments.rs stdlib/modules/text_storage.rs bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
 COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api
 COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
-COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv tools/application_archive.rv core/zip_layout.rv LICENSE core/LICENSE.color.txt core/LICENSE.unicode.txt
+COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv tools/application_archive.rv core/zip_layout.rv LICENSE core/LICENSE.color.txt core/LICENSE.syntax.txt core/LICENSE.unicode.txt
 COMPILER_SOURCES += bootstrap/api.rs tools/api_diff.rv compiler/scanner.rv compiler/integers.rv compiler/parameters.rv
 COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/constructor_checks.rs bootstrap/flow.rs bootstrap/calls.rs bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/pattern_types.rs bootstrap/list_patterns.rs bootstrap/pattern_matrix.rs bootstrap/coverage.rs bootstrap/inference.rs bootstrap/semantic_types.rs bootstrap/shape_adapter.rs bootstrap/collection_literals.rs bootstrap/sets.rs core/seq.rv stdlib/modules/seq_types.rs
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
@@ -32,7 +32,7 @@ COMPILER_SOURCES += core/autodiff.rv core/autodiff_ops.rv core/autodiff_recurren
 COMPILER_SOURCES += core/safetensors.rv stdlib/modules/safetensors_types.rs
 COMPILER_SOURCES += core/multipart.rv stdlib/modules/multipart_types.rs
 COMPILER_SOURCES += core/sse.rv stdlib/modules/sse_types.rs
-COMPILER_SOURCES += core/packed.rv stdlib/modules/packed_types.rs
+COMPILER_SOURCES += core/parquet.rv core/packed.rv stdlib/modules/packed_types.rs
 COMPILER_SOURCES += core/sensors.rv core/sensors_trace.rv stdlib/modules/sensors_types.rs
 COMPILER_SOURCES += core/datagrid.rv stdlib/modules/datagrid_types.rs
 COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/tokenizer_types.rs
@@ -40,7 +40,7 @@ COMPILER_SOURCES += core/transformer.rv stdlib/modules/transformer_types.rs
 COMPILER_SOURCES += core/http_stream.rv core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv stdlib/modules/http_stream_types.rs
 COMPILER_SOURCES += core/dsp.rv stdlib/modules/dsp_types.rs
 COMPILER_SOURCES += core/plot.rv stdlib/modules/plot_types.rs
-COMPILER_SOURCES += core/strokes.rv stdlib/modules/strokes_types.rs
+COMPILER_SOURCES += core/strokes.rv stdlib/modules/strokes_types.rs core/syntax_tree.rv
 COMPILER_SOURCES += core/sketch.rv stdlib/modules/sketch_types.rs
 COMPILER_SOURCES += core/diff.rv stdlib/modules/diff_types.rs
 COMPILER_SOURCES += core/humanize.rv
@@ -92,7 +92,8 @@ STAGE1 := build/scanner.rs
 STAGE2 := build/scanner-stage2.rs
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
 SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
-SDK_GUIDES := core/LICENSE.color.txt core/LICENSE.unicode.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/ai/*.rv examples/ai/*.safetensors examples/ai/*.json examples/arduino/*.rv examples/os/*.rv examples/os/*.rvp examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
+SDK_GUIDES := core/LICENSE.color.txt core/LICENSE.syntax.txt core/LICENSE.unicode.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/ai/*.rv examples/ai/*.safetensors examples/ai/*.json examples/arduino/*.rv examples/os/*.rv examples/os/*.rvp examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
+SDK_GUIDES += $(wildcard examples/lantern/*.rvat)
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
 # Track only the bootstrap files included by stdlib/lib.rs and runtime.rs.
@@ -110,7 +111,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices diff disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream fuzzy geo glob graph grid history html http http_json http_stream humanize ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics plot random random_native ranges regex resample result safetensors semver sensors seq sketch source sse stats stats_table streams strokes system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices diff disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream fuzzy geo glob graph grid history html http http_json http_stream humanize ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors semver sensors seq sketch source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -298,6 +299,19 @@ build/bytes.rs: $(BYTE_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(BYTE_SOURCES))
 
 ZIP_SOURCES := core/zip_layout.rv core/zip_writer.rv
+SYNTAX_SOURCES := core/utf8_decode.rv core/syntax_lexer.rv core/syntax_arena.rv core/syntax_repair.rv \
+    core/syntax_machine.rv core/syntax_walk.rv core/syntax_engine.rv core/syntax_languages.rv
+SYNTAX_TABLES := core/syntax_java.bin core/syntax_go.bin core/syntax_c.bin
+build/syntax_machine.rs: $(SYNTAX_SOURCES) $(SYNTAX_TABLES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(SYNTAX_SOURCES))
+
+PARQUET_NUMBER_SOURCES := core/decimal.rv core/decimal_shortest.rv core/parquet_number.rv
+build/parquet_number.rs: $(PARQUET_NUMBER_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(PARQUET_NUMBER_SOURCES))
+
+build/local_page.rs: core/local_page.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline core/local_page.rv)
+
 build/zip_writer.rs: $(ZIP_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(ZIP_SOURCES))
 
@@ -434,7 +448,7 @@ $(NATIVE_CORE): build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
 
 SDL_KERNELS := $(sort $(wildcard stdlib/sdl/src/*.rv)) core/mesh.rv core/ink.rv core/stamp.rv
-SDL_SUPPORT := $(wildcard stdlib/sdl/adapter/* stdlib/sdl/cmake/*) stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py
+SDL_SUPPORT := stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py tools/game_sources.py
 build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $(SDL_KERNELS),python3 tools/rustv_sdl.py)
 
@@ -455,7 +469,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
@@ -635,6 +649,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/url.rs build/url-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES) -o build/url_scope-stage2.rs
 	cmp build/url_scope.rs build/url_scope-stage2.rs
+	build/rustv2 emit-sync --inline core/local_page.rv -o build/local_page-stage2.rs
+	cmp build/local_page.rs build/local_page-stage2.rs
 	build/rustv2 emit-sync $(WEBSOCKET_SOURCES) -o build/websocket-stage2.rs
 	cmp build/websocket.rs build/websocket-stage2.rs
 	build/rustv2 emit-module core/encoding.rv -o build/encoding-stage2.rs
@@ -691,6 +707,10 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/fuzzy.rs build/fuzzy-stage2.rs
 	build/rustv2 emit-module core/semver.rv -o build/semver-stage2.rs
 	cmp build/semver.rs build/semver-stage2.rs
+	build/rustv2 emit-module core/syntax_tree.rv -o build/syntax_tree-stage2.rs
+	cmp build/syntax_tree.rs build/syntax_tree-stage2.rs
+	build/rustv2 emit-sync --inline $(SYNTAX_SOURCES) -o build/syntax_machine-stage2.rs
+	cmp build/syntax_machine.rs build/syntax_machine-stage2.rs
 	build/rustv2 emit-module core/plot.rv -o build/plot-stage2.rs
 	cmp build/plot.rs build/plot-stage2.rs
 	build/rustv2 emit-module core/dsp.rv -o build/dsp-stage2.rs
@@ -703,6 +723,11 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs
 	build/rustv2 emit-module core/packed.rv -o build/packed-stage2.rs
 	cmp build/packed.rs build/packed-stage2.rs
+	build/rustv2 emit-module core/parquet.rv -o build/parquet-stage2.rs
+	cmp build/parquet.rs build/parquet-stage2.rs
+	build/rustv2 emit-sync --inline $(PARQUET_NUMBER_SOURCES) -o build/parquet_number-stage2.rs
+	cmp build/parquet_number.rs build/parquet_number-stage2.rs
+	python3 tests/parquet_numbers.py
 	build/rustv2 emit-module core/sensors.rv core/sensors_trace.rv -o build/sensors-stage2.rs
 	cmp build/sensors.rs build/sensors-stage2.rs
 	build/rustv2 emit-module core/datagrid.rv -o build/datagrid-stage2.rs
@@ -895,6 +920,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/compiler_fuzz.py --native --arguments
 	python3 tests/compiler_fuzz.py --native --fields
 	python3 tests/compiler_fuzz.py --native --shapes
+	python3 tests/compiler_fuzz.py --native --constructors
 	python3 tests/standard_records.py
 	python3 tests/library_types.py
 	python3 tests/standard_calls.py
@@ -1276,7 +1302,9 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 check examples/web/observe.rv
 	build/rustv1 check examples/web/download.rv
 	build/rustv1 test examples/web/receive.rv
+	build/rustv1 test examples/web/parcel.rv
 	build/rustv1 test examples/web/listening_room.rv
+	build/rustv1 test examples/web/cutline.rv
 	python3 tests/http_server.py
 	python3 tests/http_client.py
 	python3 tests/streams.py
@@ -1455,20 +1483,23 @@ build/rustv-linux-sdk.tar.gz: $(LINUX_SDK_INPUTS)
 sdk-linux-playground: $(LINUX_SDK_INPUTS) docs
 	python3 tools/package_backend.py --playground
 
-# Selecting an engine is optional. Its pinned manifest controls source packaging.
+# The ordinary compiler stays offline and needs neither native submodule.
+# Restrict the default to Lantern targets so docs-only builds stay independent.
+LANTERN_SOURCE = $(or $(strip $(LANTERN_ENGINE_DIR)),$(CURDIR)/stdlib/lantern)
 .PHONY: compiler-lantern sdk-linux-lantern check-lantern
-compiler-lantern: compiler build/sound.rs build/light_pass.rs build/lantern_api.rs native/lighting.rs native/light_pass.rs native/clips.rs native/lantern.rs native/contact_stream.rs native/gamepad.rs native/effects.rs native/sprites.rs native/typeface.rs native/widgets.rs native/polygons.rs native/replay.rs native/replay_format.rs tools/build_lantern.py tools/rustv_sdl.py tools/lantern_sdl.cmake stdlib/sdl.lock
-	python3 tools/build_lantern.py "$(LANTERN_ENGINE_DIR)" $(LANTERN_BINDING_TESTS)
+compiler-lantern: compiler build/sound.rs build/light_pass.rs build/lantern_api.rs native/lighting.rs native/light_pass.rs native/clips.rs native/lantern.rs native/contact_stream.rs native/gamepad.rs native/effects.rs native/sprites.rs native/typeface.rs native/widgets.rs native/polygons.rs native/replay.rs native/replay_format.rs tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py stdlib/lantern.lock stdlib/sdl.lock
+	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" $(LANTERN_BINDING_TESTS)
 
 check-lantern: LANTERN_BINDING_TESTS := --test
 check-lantern: compiler-lantern
-	python3 tests/lantern_build.py "$(LANTERN_ENGINE_DIR)"
+	python3 tests/lantern_build.py "$(LANTERN_SOURCE)"
 	python3 tests/sdl_sources.py
 	python3 tests/launch.py build/lantern-local
 	python3 tests/lantern.py build/lantern-local
 	build/lantern-local/rustv1 test examples/lantern/tern_atlas.rv
 	build/lantern-local/rustv1 test examples/ai/flags.rv examples/ai/flag_lab.rv
 	build/lantern-local/rustv1 test examples/lantern/trace_scope.rv
+	build/lantern-local/rustv1 test examples/lantern/reef_roll.rv
 	build/lantern-local/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/windpost.rv
 
 sdk-linux-lantern: $(LINUX_SDK_INPUTS) check-lantern
@@ -1477,7 +1508,7 @@ sdk-linux-lantern: $(LINUX_SDK_INPUTS) check-lantern
 # Opt-in cross compiler. Desktop-only builds need no WebAssembly sysroot.
 .PHONY: compiler-lantern-web check-lantern-web sdk-linux-lantern-web
 compiler-lantern-web: compiler-lantern
-	python3 tools/build_lantern_web.py "$(LANTERN_ENGINE_DIR)"
+	python3 tools/build_lantern_web.py "$(LANTERN_SOURCE)"
 
 check-lantern-web: check-lantern compiler-lantern-web docs
 	node tests/typed_json.cjs build/lantern-local

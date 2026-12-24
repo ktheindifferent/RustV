@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Start in state one. A shift consumes the current token. A reduction
+// replaces its children by a new node while retaining the lookahead.
+// At a conflict, record each alternative and join equivalent stacks.
+fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, list<int>, int, _Point)> {
+    let modes = _word(|pos_| byte_at(data, pos_), 12);
+    let actions = _word(|pos_| byte_at(data, pos_), 16);
+    let capture = _word(|pos_| byte_at(data, pos_), 32);
+    let mut origin = _Point(0, 0);
+    if length >= 3 && byte_at(source, 0) == 239 && byte_at(source, 1) == 187 &&
+        byte_at(source, 2) == 191 { origin.at = 3; }
+    let mut arena = list<_Item>();
+    push(arena, _Item(0, 1, 0, false, 0, 0, 0, 0, origin, origin, 0, 1 << 48));
+    let mut children = list<int>();
+    let mut paths = list<_Branch>();
+    push(paths, _Branch(0, none()));
+    let mut routes = list<_Route>();
+    let mut direct = _Route(0, 0, list<int>());
+    let mut winner = 0;
+    let mut finish = origin;
+    let mut steps = 0;
+    let mut blocked: option<_Branch> = none();
+    let mut repair_position = 0;
+    let mut retries = 0;
+    while list_len(paths) > 0 || is_some(blocked) {
+        if list_len(paths) == 0 {
+            if winner != 0 { break; }
+            let some(stopped) = blocked else { break; };
+            blocked = none();
+            let head = arena[stopped.top];
+            let pos = head.end;
+            let unexpected = _unexpected(data, source, length, modes, pos);
+            if pos.at != repair_position {
+                repair_position = pos.at;
+                retries = 0;
+            }
+            if retries == 0 {
+                let missing = _missing(data, modes, actions, arena, stopped.top, unexpected.symbol);
+                if missing != 0 {
+                    retries += 1;
+                    push(paths, _Branch(stopped.top, some(_Token(missing, pos, pos, false))));
+                    continue;
+                }
+            }
+            let mut base = stopped.top;
+            let at_end = unexpected.symbol == 0;
+            if retries < 3 {
+                base = _resume(data, modes, arena, stopped.top, unexpected.symbol);
+            }
+            let offset = list_len(children);
+            let mut start = unexpected.start;
+            let mut end = unexpected.end;
+            let mut arity = 0;
+            if base != stopped.top || at_end {
+                let mut child = stopped.top;
+                if base == stopped.top { base = 0; }
+                while child != base {
+                    let part = arena[child];
+                    if !part.extra { arity += 1; }
+                    start = part.start;
+                    push(children, child);
+                    child = part.prev;
+                }
+                end = pos;
+                retries += 1;
+            } else if unexpected.symbol != 65535 {
+                push(children, list_len(arena));
+                push(arena, _Item(0, 0, unexpected.symbol, false, 0, 0, 0, 0,
+                                  start, end, 0, 1 << 48));
+                arity = 1;
+            }
+            let parent = arena[base];
+            let error = list_len(arena);
+            let size = list_len(children) - offset;
+            let stop = at_end && (stopped.top == 0 || retries > 3 ||
+                       (base == 0 && _cell(data, modes + 8, 0) == 0));
+            if stop { end = unexpected.end; }
+            push(arena, _Item(base, parent.state, 65535, !stop, offset, size, arity,
+                              0, start, end, 0, 1 << 48));
+            if stop {
+                winner = error;
+                finish = end;
+                break;
+            }
+            push(paths, _Branch(error, none()));
+            continue;
+        }
+        steps += 1;
+        if steps > 8192 + 128 * length { return none(); }
+        let index = if list_len(paths) == 1 { 0 } else { _next(arena, paths) };
+        let branch = paths[index];
+        let some(last) = list_pop(paths) else { break; };
+        if index < list_len(paths) { paths[index] = last; }
+        let head = arena[branch.top];
+        let mode = modes + head.state * 8;
+        let implicit = _half(|pos_| byte_at(data, pos_), mode + 4) == 65535;
+        let mut next = branch.token;
+        if !is_some(next) {
+            next = _lookahead(data, source, length, mode, head.end);
+        }
+        let some(raw) = next else {
+            blocked = some(branch);
+            continue;
+        };
+        let mut token = raw;
+        let mut choice = _cell(data, mode, token.symbol);
+        if choice == 0 && token.keyword {
+            token.keyword = false;
+            token.symbol = capture;
+            choice = _cell(data, mode, capture);
+        }
+        if choice == 0 {
+            blocked = some(branch);
+            continue;
+        }
+        let group = _word(|pos_| byte_at(data, pos_), actions + 4 * choice);
+        let choices = _half(|pos_| byte_at(data, pos_), group);
+        for i in 0..choices {
+            let action = group + 2 + 8 * i;
+            let op = byte_at(data, action);
+            if op == 5 {
+                let mut root = branch.top;
+                while root != 0 {
+                    if winner == 0 || _prefer(arena, children, root, winner) {
+                        winner = root;
+                        finish = token.end;
+                    }
+                    root = arena[root].alternative;
+                }
+                continue;
+            }
+            if op != 1 && op != 2 && op != 4 { continue; }
+            let mut count = 1;
+            if op == 4 {
+                // Most stacks have a single route. Reuse its storage until a
+                // reduction crosses a join with multiple possible parents.
+                list_truncate(direct.nodes, 0);
+                direct.at = branch.top;
+                let arity = byte_at(data, action + 1);
+                direct.left = arity;
+                while direct.left != 0 && direct.at != 0 {
+                    let item = arena[direct.at];
+                    if item.alternative != 0 { break; }
+                    push(direct.nodes, direct.at);
+                    if !item.extra { direct.left -= 1; }
+                    direct.at = item.prev;
+                }
+                if direct.left != 0 {
+                    routes = _routes(arena, branch.top, arity);
+                    count = list_len(routes);
+                }
+            }
+            for k in 0..count {
+                let mut path = _Branch(list_len(arena), none());
+                if op == 4 {
+                    let route = if direct.left == 0 { direct } else { routes[k] };
+                    let reduced = _reduce(data, modes, arena, route, list_len(children), action, implicit);
+                    let some((parent, extras)) = reduced else { continue; };
+                    for j in extras..list_len(route.nodes) { push(children, route.nodes[j]); }
+                    push(arena, parent);
+                    if !implicit { path.token = some(token); }
+                    // Extras after the final child stay above the new node.
+                    let mut left = extras;
+                    while left != 0 {
+                        left -= 1;
+                        let mut extra = arena[route.nodes[left]];
+                        extra.prev = path.top;
+                        extra.state = parent.state;
+                        extra.alternative = 0;
+                        path.top = list_len(arena);
+                        push(arena, extra);
+                    }
+                } else {
+                    let state = if op == 2 { head.state } else { _half(|pos_| byte_at(data, pos_), action + 2) };
+                    push(arena, _Item(branch.top, state, token.symbol, op == 2, 0, 0, 0, 0,
+                                      token.start, token.end, 0, 1 << 48));
+                }
+                let mut joined = false;
+                for j in 0..list_len(paths) {
+                    if !_mergeable(arena, path, paths[j]) { continue; }
+                    let fresh = arena[path.top];
+                    let mut old = paths[j].top;
+                    let mut links = 1;
+                    while true {
+                        let prior = arena[old];
+                        if fresh.prev == prior.prev && fresh.symbol == prior.symbol &&
+                           fresh.start.at == prior.start.at && fresh.extra == prior.extra {
+                            if _prefer(arena, children, path.top, old) {
+                                let mut best = fresh;
+                                best.alternative = prior.alternative;
+                                arena[old] = best;
+                            }
+                            break;
+                        }
+                        if links == 8 { break; }
+                        if prior.alternative == 0 {
+                            let mut link = prior;
+                            link.alternative = path.top;
+                            arena[old] = link;
+                            break;
+                        }
+                        old = prior.alternative;
+                        links += 1;
+                    }
+                    joined = true;
+                    break;
+                }
+                if !joined && list_len(paths) < 16 { push(paths, path); }
+            }
+        }
+    }
+    if winner == 0 { return none(); }
+    some((arena, children, winner, finish))
+}

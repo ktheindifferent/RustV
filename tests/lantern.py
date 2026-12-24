@@ -32,6 +32,42 @@ if (sdk / "backend").is_dir():
             assert (sdk / "sources/rustv-sdl/port" / path.relative_to(ROOT / "stdlib/sdl")).read_bytes() == path.read_bytes()
 
 
+# Both native profile entry forms use the actual SDK binding and input
+# alias protection. No Cargo workspace or generated Rust host is required.
+with tempfile.TemporaryDirectory() as tmp:
+    game = Path(tmp) / "src"
+    game.mkdir()
+    main = game / "main.rv"
+    main.write_text("""use rust native;
+mod panel;
+use sdl3_sys::everything::{SDL_GetVersion, SDL_VERSION};
+fn main() {
+    assert_eq!(SDL_GetVersion(), SDL_VERSION);
+    panel::draw();
+}
+""")
+    panel = game / "panel.rv"
+    panel.write_text("""use rust native;
+pub fn draw() {
+    let frame = lantern_engine::Frame::new(4, 3);
+    assert_eq!(frame.pixels().len(), 12);
+}
+""")
+    output = game.parent / "panel"
+    subprocess.run([compiler, "build", "--lantern-host", game, "-o", output], check=True)
+    subprocess.run([output], check=True)
+    protected = panel.read_bytes()
+    failure = subprocess.run([compiler, "build", "--lantern-host", game, "-o", panel],
+                             capture_output=True)
+    assert failure.returncode and b"aliases source" in failure.stderr and panel.read_bytes() == protected
+    main.write_text("""use rust native;
+use sdl3_sys::everything::{SDL_GetVersion, SDL_VERSION};
+fn main() { assert_eq!(SDL_GetVersion(), SDL_VERSION); }
+""")
+    subprocess.run([compiler, "build", "--sdl-host", main, "-o", output], check=True)
+    subprocess.run([output], check=True)
+
+
 def postcard(data):
     _, pixels = png_content(data, 512, 288)
     assert not any(pixels[::2049])
@@ -44,11 +80,22 @@ with tempfile.TemporaryDirectory() as tmp:
     isolated = {"PATH": "", "HOME": tmp, "CARGO_HOME": tmp, "CARGO_NET_OFFLINE": "true"}
     run_env = {**isolated, "SDL_VIDEO_DRIVER": "dummy", "SDL_AUDIO_DRIVER": "dummy"}
 
-    def run(source, *args):
+    def build(source):
         executable = work / source.stem
         subprocess.run([compiler, "build", source, "-o", executable], check=True, cwd=work,
                        env=isolated if (sdk / "backend").is_dir() else None, timeout=90)
-        return subprocess.check_output([executable, *args], cwd=work, env=run_env, timeout=15)
+        return executable
+
+    def run(source, *args):
+        return subprocess.check_output([build(source), *args], cwd=work, env=run_env, timeout=15)
+
+    decode = build(ROOT / "tests/lantern_rgba.rv")
+
+    def snapshot(png, width, height):
+        headers, _ = png_content(png, width, height)
+        pixels = subprocess.check_output([decode], input=png, cwd=work, env=isolated, timeout=30)
+        assert len(pixels) == width * height * 4
+        return headers, pixels
 
     assert run(ROOT / "tests/images.rv") == b""
     assert run(ROOT / "tests/lantern.rv") == b""
@@ -60,12 +107,12 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([sys.executable, ROOT / "tools/lantern_fonts.py", sdk, "--check"], check=True)
     postcard(run(ROOT / "examples/lantern/postcard.rv"))
     card = run(ROOT / "examples/lantern/source_card.rv")
-    expected = png_content((ROOT / "tests/fixtures/source-card.png").read_bytes(), 704, 336)
-    assert png_content(card, 704, 336) == expected, "regenerate the source card"
+    expected = snapshot((ROOT / "tests/fixtures/source-card.png").read_bytes(), 704, 336)
+    assert snapshot(card, 704, 336) == expected, "regenerate the source card"
     study = ROOT / "examples/lantern/color_study.rv"
-    palette = png_content((ROOT / "docs/assets/color-study.png").read_bytes(), 888, 474)
-    assert png_content(run(study), 888, 474) == palette, "regenerate the color study"
-    assert png_content(run(study, "teal", "#ff7510"), 888, 474) != palette
+    palette = snapshot((ROOT / "docs/assets/color-study.png").read_bytes(), 888, 474)
+    assert snapshot(run(study), 888, 474) == palette, "regenerate the color study"
+    assert snapshot(run(study, "teal", "#ff7510"), 888, 474) != palette
     assert run(ROOT / "examples/lantern/window.rv", "--smoke") == b"four frames\n"
     effects = ROOT / "tests/lantern_effects.rv"
     assert run(effects, "silent") == b""
@@ -98,7 +145,7 @@ with tempfile.TemporaryDirectory() as tmp:
         shared.write_text("use std parquet;\n" + (ROOT / "examples/lantern/postcard.rv").read_text())
         postcard(run(shared))
         shared.write_text("use std parquet;\n" + (ROOT / "examples/lantern/source_card.rv").read_text())
-        assert png_content(run(shared), 704, 336) == expected
+        assert snapshot(run(shared), 704, 336) == expected
     print("LanternEngine pixel, texture, input, window and callback checks passed")
 
 subprocess.run([sys.executable, ROOT / "tests/lantern_host.py", sdk], check=True)

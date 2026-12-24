@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Named nodes have stable preorder indices. Every subtree is a half-open
+// range, even if some grammar nodes between a parent and child are anonymous.
+use std text as utf8;
+
+copy enum _Language { C, Cpp, Go, Java, Javascript, Python, Rust, Typescript, Tsx }
+copy struct _Span(int kind, int field, int start, int end, int first_row, int last_row);
+struct Tree(private utf8.View source, private list<_Span> spans, private list<int> ends,
+            private list<text> kinds, private list<text> fields);
+struct Node(private Tree tree, private int slot, int index, int after, int start_line,
+            int end_line, text kind, option<text> field);
+
+// The grammar provider returns positions and named depths, with names
+// interned per input. Field zero means the edge has no field.
+host fn scan(_Language language, utf8.View source)
+    -> result<(list<_Span>, list<int>, list<text>, list<text>)>;
+
+fn _language(text name) -> result<_Language> {
+    match name {
+        "c" { ok(_Language::C) }
+        "cpp" { ok(_Language::Cpp) }
+        "go" { ok(_Language::Go) }
+        "java" { ok(_Language::Java) }
+        "javascript" { ok(_Language::Javascript) }
+        "python" { ok(_Language::Python) }
+        "rust" { ok(_Language::Rust) }
+        "typescript" { ok(_Language::Typescript) }
+        "tsx" { ok(_Language::Tsx) }
+        _ { err("unsupported syntax language " + name) }
+    }
+}
+
+// Reuse the depth buffer. A visit at depth d closes all open nodes from
+// d downwards, so each index is pushed and closed only once.
+fn _ends(mut list<int> depths) -> result<list<int>> {
+    let mut open = list<int>();
+    let count = list_len(depths);
+    for i in 0..count {
+        let depth = depths[i];
+        if depth > list_len(open) { return err("invalid syntax depth"); }
+        while list_len(open) > depth {
+            let some(at) = list_pop(open) else { return err("invalid syntax parent"); };
+            depths[at] = i;
+        }
+        push(open, i);
+    }
+    for at in open { depths[at] = count; }
+    ok(depths)
+}
+
+fn parse(text name, text source) -> result<Tree> {
+    let language = _language(name)?;
+    let input = utf8.view(source);
+    let (spans, depths, kinds, fields) = scan(language, input)?;
+    if list_len(spans) != list_len(depths) { return err("incomplete syntax spans"); }
+    ok(Tree(input, spans, _ends(depths)?, kinds, fields))
+}
+
+fn _node(Tree tree, int i) -> Node {
+    let span = tree.spans[i];
+    let field: option<text> = if span.field == 0 { none() } else { some(tree.fields[span.field-1]) };
+    Node(tree, i, i, tree.ends[i], span.first_row + 1, span.last_row + 1,
+         tree.kinds[span.kind], field)
+}
+
+fn _select(Tree tree, int first, int after, list<text> kinds, int limit) -> list<Node> {
+    let mut output = list<Node>();
+    if limit == 0 { return output; }
+    let all = list_len(kinds) == 0;
+    let mut included = list<bool>();
+    if !all {
+        let mut names = set<text>();
+        for name in kinds { set_insert(names, name); }
+        for kind in tree.kinds { push(included, set_contains(names, kind)); }
+    }
+    for i in first..after {
+        if all || included[tree.spans[i].kind] {
+            push(output, _node(tree, i));
+            if list_len(output) == limit { break; }
+        }
+    }
+    output
+}
+
+fn nodes(Tree tree, list<text> kinds, int limit) -> list<Node> {
+    _select(tree, 0, list_len(tree.spans), kinds, limit)
+}
+
+fn within(Node node, list<text> kinds, int limit) -> list<Node> {
+    _select(node.tree, node.slot, node.tree.ends[node.slot], kinds, limit)
+}
+
+fn children(Node node) -> list<Node> {
+    let mut output = list<Node>();
+    let mut i = node.slot + 1;
+    let end = node.tree.ends[node.slot];
+    while i < end {
+        push(output, _node(node.tree, i));
+        i = node.tree.ends[i];
+    }
+    output
+}
+
+fn field(Node node, text name) -> option<Node> {
+    let mut i = node.slot + 1;
+    let end = node.tree.ends[node.slot];
+    while i < end {
+        let id = node.tree.spans[i].field;
+        if id != 0 && node.tree.fields[id-1] == name { return some(_node(node.tree, i)); }
+        i = node.tree.ends[i];
+    }
+    none()
+}
+
+fn text(Node node, int max_bytes) -> text {
+    let item = node.tree.spans[node.slot];
+    let mut end = item.end;
+    if max_bytes < end - item.start { end = item.start + max_bytes; }
+    while end > item.start {
+        if let some(part) = utf8.subview(node.tree.source, item.start, end) {
+            return utf8.view_text(part);
+        }
+        end -= 1;
+    }
+    ""
+}

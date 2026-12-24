@@ -232,6 +232,37 @@ after marker B in all four modes. Skip asynchronous QMP notifications
 while waiting for replies. See the [boot guide](../docs/kernels.md#read-a-pc-keyboard).
 Hardware support outside emulation is unverified.
 
+### Trailhead
+
+[Trailhead](../docs/kernels.md#boot-trailhead) uses the packed record in
+`examples/os/trailhead.rvp` in a 128-byte slot for its 96 bytes of state,
+followed by key and line buffers, 32 fixed slots and 64 reversible
+changes in a 4 KiB region.
+The clock redraws separately. Edits and tab switches repaint the right
+panel without repainting the landscape. The parser in
+`examples/os/trail_model.rv` reads plain lists and the last complete COM1
+export, so a partial save leaves its predecessor usable. Only COM1
+transmits data. The image and resource stay read-only.
+
+`make check-os` runs `tests/native_trailhead.rv` in a guest, verifying
+history wrap, full lists, export framing, clock limits and a 512-byte
+untouched tail. Two more boots in `tests/uefi_qemu.rv` inject edits,
+compare the serial suffix and rebuild from the unmodified capture.
+
+## Pointer decoding
+
+`core/native_mouse.rv` owns no storage. Reserve 32 bytes per stream.
+A complete packet advances the pointer. Discard incomplete input on
+loss and cancel the gesture to avoid a stale button activating a target.
+Device IDs 0, 3 and 4 use different packet lengths or wheel formats.
+`native.canvas_pick` uses the same geometry checks as drawing for
+consistent selection in nested, scaled views. See [the pointer guide](../docs/api/native.md#decode-a-pc-mouse).
+
+Run `python3 tools/contracts.py kernel.mouse kernel.canvas --stage 2 --cases 256 --timeout 720`.
+`tests/contracts/kernel/mouse.rv` checks partial packets, saturation,
+button transitions, wheel extremes, cancellation, exact buffer bounds
+and a stream against a separate model.
+
 ## Keyboard decoding
 
 `core/native_keys.rv` processes translated scan set 1 in a caller-owned

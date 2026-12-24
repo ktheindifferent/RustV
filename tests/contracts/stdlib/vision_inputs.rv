@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std math;
+use std tensor as t;
+use std test;
+use std vision as v;
+
+fn test_vision_channel_bounds() -> result<unit> {
+    trials(|n| {
+        let w = 1+draw(n,0)%9;
+        let h = 1+draw(n,1)%7;
+        let rgba = sample_bytes(n,w*h*4);
+        let mask = v.alpha(rgba,w,h)?;
+        test.equal(t.shape(mask),[h,w]);
+        test.equal(t.data(mask),[for i in 0..w*h { math.real(rgba[4*i+3])/255f64 }]);
+        test.expect(is_err(v.alpha(rgba[..buf.len(rgba)-1],w,h)),"truncated alpha");
+        test.expect(is_err(v.alpha(buf.concat(rgba,b"!"),w,h)),"extra pixel data");
+        test.expect(is_err(v.alpha(rgba,MAX_INT,h)),"oversized image");
+        let channels = 1+n%5;
+        let shape = [2,h,w,channels];
+        let samples = [for i in 0..2*h*w*channels { math.real(draw(n,2+i)%1024)-512f64 }];
+        let input = t.create(shape,samples)?;
+        let mean = [for i in 0..channels { math.real(i)-2f64 }];
+        let scale = [for i in 0..channels { math.real(1<<i)/4f64 }];
+        let calibrated = v.normalize(input,mean,scale)?;
+        test.equal(t.shape(calibrated),shape);
+        let result = t.data(calibrated);
+        for i, value in result {
+            let k = i%channels;
+            test.equal(value*scale[k]+mean[k],samples[i]);
+        }
+        let restored = v.denormalize(calibrated,mean,scale)?;
+        test.equal(t.shape(restored),shape);
+        test.equal(t.data(restored),samples);
+        test.equal(t.data(input),samples);
+        for bad in [0f64,-1f64,math.from_bits64(0x7ff0000000000000),math.from_bits64(0x7ff8000000000000)] {
+            let mut invalid = scale;
+            invalid[n%channels] = bad;
+            test.expect(is_err(v.normalize(input,mean,invalid)),"invalid channel scale");
+            test.expect(is_err(v.denormalize(input,mean,invalid)),"invalid inverse scale");
+        }
+        test.expect(is_err(v.normalize(input,[..mean,0f64],scale)),"extra center");
+        test.expect(is_err(v.denormalize(input,mean,[])),"missing scale");
+        ok(())
+    })
+}
+
+// Keep the image at its original scale. Padding adds rows and a crop
+// removes columns, or vice versa. An odd difference leaves the extra
+// pixel on the trailing side.
+fn test_vision_restore_edges() -> result<unit> {
+    trials(|n| {
+        let short = 1+draw(n,0)%8;
+        let margin = 1+draw(n,1)%4;
+        let long = short+2*margin+n%2;
+        let across = draw(n,2)%2 == 0;
+        let w = if across { long } else { short };
+        let h = if across { short } else { long };
+        let padded = v.plan(w,h,long,long,v.Fit::Contain)?;
+        let cropped = v.plan(w,h,short,short,v.Fit::Cover)?;
+        let field = [for i in 0..long*long { math.real(i+1) }];
+        let center = [for i in 0..short*short { math.real(i+1) }];
+        let large = t.create([long,long],field)?;
+        let small = t.create([short,short],center)?;
+        let outside = -1f64;
+        for filter in [v.Filter::Nearest,v.Filter::Area,v.Filter::Bilinear] {
+            let big = v.restore(large,padded,filter,outside)?;
+            let little = v.restore(small,cropped,filter,outside)?;
+            test.equal(t.shape(big),[h,w]);
+            test.equal(t.shape(little),[h,w]);
+            let full = t.data(big);
+            let partial = t.data(little);
+            for i in 0..w*h {
+                let x = i%w;
+                let y = i/w;
+                let axis = if across { x } else { y };
+                let source = if across { (y+margin)*long+x } else { y*long+x+margin };
+                test.equal(full[i],field[source]);
+                if axis < margin || axis >= margin+short { test.equal(partial[i],outside); }
+                else {
+                    let at = if across { y*short+(x-margin) } else { (y-margin)*short+x };
+                    test.equal(partial[i],center[at]);
+                }
+            }
+        }
+        test.expect(is_err(v.restore(large,cropped,v.Filter::Nearest,outside)),"wrong model plane");
+        ok(())
+    })
+}
+
+// All prediction boxes span one row. The exact one-dimensional overlap
+// follows from the lengths of the two intervals and their outer span.
+fn prediction_overlap(v.Bounds a, v.Bounds b) -> f64 {
+    let span = math.max64(a.right,b.right)-math.min64(a.left,b.left);
+    let shared = a.right-a.left+b.right-b.left-span;
+    if shared > 0f64 { shared/span } else { 0f64 }
+}
+
+fn prediction_order(list<v.Detection> items) -> list<int> {
+    let mut order = list<int>();
+    let mut used = [false;list_len(items)];
+    for step in 0..list_len(items) {
+        let mut best = list_len(items);
+        for j, d in items {
+            if !used[j] && (best == list_len(items) || d.score > items[best].score) { best = j; }
+        }
+        used[best] = true;
+        push(order,best);
+    }
+    order
+}
+
+fn test_vision_prediction_order() -> result<unit> {
+    trials(|n| {
+        let rows = 1+draw(n,0)%13;
+        let minimum = math.real(draw(n,1)%5)/4f64;
+        let overlap = math.real(draw(n,2)%5)/4f64;
+        let mut boxes = list<f64>();
+        let mut scores = list<f64>();
+        let mut expected = list<v.Detection>();
+        let mut targets = list<v.Target>();
+        for row in 0..rows {
+            let lo = math.real(draw(n,8*row+3)%8);
+            let hi = lo+math.real(draw(n,8*row+4)%5);
+            let left = math.real(draw(n,8*row+5)%5)/4f64;
+            let right = math.real(draw(n,8*row+6)%5)/4f64;
+            list_extend(boxes,[lo,0f64,hi,1f64]);
+            list_extend(scores,[left,right]);
+            let best = math.max64(left,right);
+            if hi > lo && best >= minimum {
+                let label = if right > left { 1 } else { 0 };
+                push(expected,v.Detection(v.Bounds(lo,0f64,hi,1f64),label,best));
+            }
+            let edge = math.real(draw(n,8*row+7)%9);
+            push(targets,v.Target(v.Bounds(edge,0f64,edge+3f64,1f64),draw(n,8*row+8)%2));
+        }
+        let plan = v.plan(12,1,12,1,v.Fit::Stretch)?;
+        let coords = t.create([rows,4],boxes)?;
+        let classes = t.create([rows,2],scores)?;
+        let hits = v.detections(plan,coords,classes,minimum)?;
+        test.equal(hits,expected);
+        let order = prediction_order(expected);
+        let cap = if n%3 == 0 { MAX_INT } else { draw(n,9)%(rows+1) };
+        for aware in [true,false] {
+            let mut keep = list<v.Detection>();
+            for i in order {
+                let d = expected[i];
+                let mut maximum = 0f64;
+                for other in keep {
+                    if !aware || d.label == other.label {
+                        maximum = math.max64(maximum,prediction_overlap(d.region,other.region));
+                    }
+                }
+                if maximum <= overlap && list_len(keep) < cap { push(keep,d); }
+            }
+            test.equal(v.nms(hits,overlap,cap,aware)?,keep);
+        }
+        let mut used = [false;rows];
+        let mut pairs = list<(int,int,f64)>();
+        for i in order {
+            let d = expected[i];
+            let mut score = 0f64;
+            let mut chosen = rows;
+            for j, target in targets {
+                if used[j] || target.label != d.label { continue; }
+                let value = prediction_overlap(target.region,d.region);
+                if value > score { score = value; chosen = j; }
+            }
+            if chosen < rows && score >= overlap {
+                push(pairs,(i,chosen,score));
+                used[chosen] = true;
+            }
+        }
+        let matches = v.assign(hits,targets,overlap)?;
+        test.equal([for m in matches { (m.detection,m.target,m.overlap) }],pairs);
+        let bad = if n%2 == 0 { -1f64 } else { math.from_bits64(0x7ff8000000000000) };
+        test.expect(is_err(v.assign(hits,targets,bad)),"invalid match threshold");
+        test.expect(is_err(v.nms(hits,bad,MAX_INT,false)),"invalid suppression threshold");
+        test.expect(is_err(v.detections(plan,coords,classes,bad)),"invalid score threshold");
+        scores[n%list_len(scores)] = 2f64;
+        test.expect(is_err(v.detections(plan,coords,t.create([rows,2],scores)?,1f64)),"invalid class score");
+        ok(())
+    })
+}

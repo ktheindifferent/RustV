@@ -85,6 +85,37 @@ With the sample recording the second call returns IDs 8 through 12. Passing 12 s
 3. Return the next fragment for each zero-based index. Use [html.page_parts](api/html.md#show-progress-as-data-arrives) around escaped markup or [sse.block](api/sse.md#send-a-sequence) around JSON. Return `ok(none())` after the last fragment. The server handles chunk boundaries and closes the connection.
 4. Stop the example with Ctrl+C. In a larger application, keep the cancellation token and call `task.cancel` to stop accepting clients and interrupt active work. Wait for the summary before closing the listener.
 
+## Receive a delivery in Parcel
+
+[Parcel](../examples/web/parcel.rv) creates a new folder for each delivery. It listens on a temporary loopback port. Use a destination you control. Leave the server running while you open its printed address in your browser.
+
+```sh
+build/rustv1 run examples/web/parcel.rv -- build/inbox
+```
+
+![Parcel with a multiple-file picker and a Save delivery button](assets/parcel.png)
+
+Choose up to 16 files and press **Save delivery**. The 64 MiB budget includes the multipart headers and boundaries, so leave a little room for them. A receipt shows the original names, assigned filenames, sizes and SHA-256 checksums. You can reload that page without submitting the files again.
+
+Every successful delivery creates a `parcel-` directory under `build/inbox`. It contains `receipt.json`, `file-1.bin`, `file-2.bin` and so on. Parcel uses the submitted filenames only in the receipt. Two files with the same original name stay separate. The server keeps recent receipt pages in memory. The saved folders remain after Ctrl+C.
+
+### Send a file from the terminal
+
+In another terminal, set `INBOX` to the exact URL printed on startup. To send one file without a multipart envelope, append `/put`. A raw PUT can use all 64 MiB.
+
+```sh
+printf 'Lake survey\n' > sample.txt
+curl --fail --upload-file sample.txt "$INBOX/put"
+```
+
+The server returns a JSON receipt. Retrying a completed upload creates another folder. Check the destination first if the connection closed while waiting for the reply.
+
+### How publication works
+
+[http.serve_uploads](api/http.md#stream-an-upload) checks the body budget, passes the headers to the application and waits for each write before reading the next block. For browser uploads, [multipart.feed](api/multipart.md#process-a-body-in-chunks) produces file pieces. Each completed file goes in a [temporary directory](api/fs.md#publish-a-complete-directory) beside the destination.
+
+Only after the HTTP message and multipart form are complete does Parcel check the files, write the receipt and publish the whole directory with `fs.publish_dir`. If an upload ends early, the staged files are discarded. A successful save does not check whether a file is safe to open. Keep untrusted uploads separate from programs and configuration.
+
 ## Receive a file
 
 Serve a file in one terminal. In another terminal, replace the example URL with the one printed by the server.
@@ -103,6 +134,35 @@ cmp README.md copy.md
 A complete download requires HTTP 200, explicit framing and no content encoding. Any unexpected bytes before the connection closes fail the transfer. [io.with_writer](api/io.md) discards the staged copy when parsing or reading fails. Stop the server with Ctrl+C.
 
 For general HTTP clients, including HTTPS, use [std http](api/http.md). This example demonstrates the codec on a local socket.
+
+## Pack sprites in Cutline
+
+[Cutline](../examples/web/cutline.rv) turns a PNG into a sprite sheet. Run the local editor and open the printed loopback address. It starts with eight sea creatures drawn in RustV. Pass a file after `--` to start with your own artwork.
+
+```sh
+build/rustv1 run examples/web/cutline.rv
+```
+
+![Cutline showing the original sea creatures, the packed atlas and the download controls](assets/cutline.png)
+
+1. Pick **Alpha islands** to separate shapes by transparency. Lower **Alpha cutoff** to include faint edges or raise **Min. area** to ignore small flecks. Turn off **Join diagonal pixels** to separate shapes touching at a corner.
+2. For a strip of animation frames, choose **Regular grid** instead. Set columns, rows, outer inset and gap. Each cell must contain a whole number of pixels in each direction. **Single sprite** keeps one frame.
+3. Choose **Trim empty borders** to remove transparent margins. Cutline remembers the offsets so the animation keeps its alignment. **Extrude** copies edge pixels around a frame. **Padding** leaves space between frames.
+4. Press **Pack sheet**. Compare the source and output. Toggle **Balance sheet sides** to compare a compact shape with the smallest area found by the packer. Choose a frame name to download that sprite on its original canvas.
+
+**Download RVAT** saves a self-contained [atlas](api/atlas.md). **Sheet PNG** and **JSON** give the image and coordinates separately. **Directory** saves the binary frame table for use with decoded RGBA pixels. Try the result in [Reef Roll](lantern.md#play-reef-roll).
+
+To rebuild the original game art without opening the editor, redirect the starter export to a file.
+
+```sh
+build/rustv1 build examples/web/cutline.rv -o build/cutline
+build/cutline --starter > build/reef_roll.rvat
+cmp build/reef_roll.rvat examples/lantern/reef_roll.rvat
+```
+
+A PNG can use up to 4 MiB and 1,048,576 pixels, with neither side above 2,048. Keep at most 256 frames and fit the packed sheet within 2,048 × 2,048. A failed upload leaves your previous sheet available.
+
+Cutline keeps a single project in memory. A second tab can display an older revision. If a save reports a conflict, reopen the printed address. Download the files you want before repacking or stopping the server with Ctrl+C.
 
 ## Compare a recording in Listening Room
 

@@ -33,6 +33,13 @@ assert "test_lantern_neighbors" in routes["cases"]
 fields, = contracts.select(report["suites"], ["kernel.fields"])
 assert "kernel.native.put_bits" in fields["calls"]
 assert "test_kernel_bit_fields" in fields["cases"]
+checksums, = contracts.select(report["suites"], ["kernel.checksum"])
+assert {"kernel.adler32", "kernel.adler32_append", "kernel.crc32", "kernel.crc32_append"} <= set(checksums["calls"])
+# Distinguish identically named wrapper, native and SDK probes.
+partial = [dict(results=dict(case=dict(hits=["kernel.native.adler32", "kernel.crc32_append", "hash.crc32"])))]
+assert contract_kernels.source_hits(contracts.ROOT, partial) == {
+    "core/native_checksum.rv/adler32", "core/checksum.rv/crc32_append",
+}
 outputs = {output.name: sources for output, sources in contract_coverage.inputs()}
 for target, group in contract_coverage.CODEC_MODULES.items():
     assert outputs[target] == [f"core/{stem}.rv" for stem in group]
@@ -64,6 +71,25 @@ streams, = contracts.select(report["suites"], ["stdlib.io_policy"])
 assert {"test_stream_reply_limits", "test_record_budget_limits", "test_stream_record_recovery",
         "test_stream_seek_fallback", "test_stream_prompt_limits"} <= set(streams["properties"])
 assert contracts.COMPANIONS[streams["name"]] == ("io_read",)
+listener, = contracts.select(report["suites"], ["stdlib.http_listener"])
+assert {"test_listener_limits", "test_local_listener_authority", "test_local_page_bounds",
+        "test_buffered_protocol_flags"} <= set(listener["properties"])
+retry, = contracts.select(report["suites"], ["stdlib.http_retry"])
+assert {"http_stream", "local_page", "utc", "calendar"} == set(contracts.COMPANIONS[listener["name"]])
+# Even selection around the usual eight-program boundary links the
+# calendar only once, with the formatting and parsing tests together.
+digest, = contracts.select(report["suites"], ["stdlib.digest_bytes"])
+upgrade, = contracts.select(report["suites"], ["stdlib.websocket"])
+groups = list(contracts.batches([files] * 7 + [retry, digest, listener, upgrade], "stdlib"))
+assert [group for group in groups if retry in group or listener in group] == [[retry, listener]]
+assert [group for group in groups if digest in group or upgrade in group] == [[digest, upgrade]]
+# No second executable should redeclare a measured source, regardless
+# of how many unrelated suites have been inserted between its users.
+seen = set()
+for group in contracts.batches(contracts.select(report["suites"], ["stdlib"]), "stdlib"):
+    stems = {stem for suite in group for stem in contracts.COMPANIONS.get(suite["name"], ())}
+    assert seen.isdisjoint(stems), (seen & stems, [s["name"] for s in group])
+    seen.update(stems)
 tasks, = contracts.select(report["suites"], ["stdlib.task_policy"])
 assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_capped_delays",
         "test_collector_drains_after_failure", "test_queue_rotation_and_revisions"} <= set(tasks["properties"])
@@ -720,8 +746,17 @@ fn test_fixed() -> bool { "trials(" != "" }
     assert contracts.source_id(first) == identity
     (first / "build.log").write_text("outside the source set", encoding="utf-8")
     assert contracts.source_id(first) == identity
-    # Check content, including a body-only edit and the kernel adapter.
+    # A recursive checkout and a source archive must measure the same
+    # RustV bodies. Submodule examples must not alter the fingerprint.
+    for repo in ("lantern", "rustv-sdl"):
+        example = first / "stdlib" / repo / "examples/demo.rv"
+        example.parent.mkdir(parents=True)
+        example.write_text("fn external_example() -> int { 2 }", encoding="utf-8")
+        assert example not in set(contracts.source_files(first))
+    assert contracts.source_id(first) == identity
+    # Check content, including the local bindings and compiled SDL code.
     for relative in ("core/bytes.rv", "core/unicode_forms.bin", "core/url_idna.bin", "core/url_mappings.bin",
+                     "core/lantern_grid.rv", "stdlib/sdl/src/unicode.rv",
                      "tests/contracts/kernel_host.rs", suite["source"]):
         file = first / relative
         original = file.read_bytes()

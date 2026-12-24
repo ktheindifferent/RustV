@@ -241,6 +241,8 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Tide Pool](docs/lantern.md#bank-a-pearl-through-the-reefs) | Aim a pearl at three stars, use the reef walls for bank shots and navigate moving obstacles. |
 | [Night Ferry](examples/lantern/night_ferry.rv) | Click a beacon to chart a course around the islands. Press Space to visit the nearest reachable beacon. |
 | [Print Studio](examples/lantern/print_studio.rv) | Edit a poster with a mouse or keyboard, change inks and save an edition locally. |
+| [Reef Roll](docs/lantern.md#play-reef-roll) | Search a moving reef using mouse or keyboard. Play three rounds with a sheet built in Cutline. |
+| [Cutline](docs/web-forms.md#pack-sprites-in-cutline) | Cut a PNG into sprites, compare packing options and download a Lantern atlas. |
 | [Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) | Draw island maps with a tile palette, searchable menus, modal settings and 64 undo steps. |
 | [Loop Room](examples/lantern/loop_room.rv) | Paint notes, mix six voices in [nested panes](docs/lantern.md#mix-a-loop-in-nested-panes) and save a loop. |
 | [Signal Desk](examples/lantern/signal_desk.rv) | Filter and sort a [virtual table](docs/api/datagrid.md), pin a detail chart and copy a range as CSV. |
@@ -248,6 +250,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Listening Room](docs/web-forms.md#compare-a-recording-in-listening-room) | Compare two filtered versions of a local WAV with the original, inspect the waveforms and save a take. |
 | [File server](examples/web/download.rv) | Run `build/rustv1 run examples/web/download.rv -- README.md` for a local download with [resumable byte ranges](docs/api/http_stream.md#resume-a-download). |
 | [Weather relay](docs/web-forms.md#watch-a-recording-arrive) | Watch a temperature chart update as data arrives, download a CSV or resume the same readings in a RustV client. |
+| [Parcel](docs/web-forms.md#receive-a-delivery-in-parcel) | Receive a batch of files over loopback, check the receipt and publish the folder in one step. |
 | [Fieldbook](docs/web-forms.md) | Plot sensor readings from several CSV files, validate uploads and resume an event feed in a local RustV server. |
 | [Horizon Press](examples/web/horizon_press.rv) | Run `build/rustv1 run examples/web/horizon_press.rv` with the full SDK, then open the printed address to design a landscape and download its PNG. |
 | [Causal transformers](docs/api/transformer.md) | [Train a flag predictor](docs/text-models.md#try-a-trained-model), inspect probabilities in Lantern and [compare compressed checkpoints](docs/text-models.md#compare-weight-formats). |
@@ -261,6 +264,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Disk Browser](docs/kernels.md#browse-a-disk-over-serial) | Select GPT and [primary MBR](docs/kernels.md#select-a-primary-mbr-partition) partitions, list directories, read a byte range or check a file over serial. |
 | [File Reader](docs/kernels.md#open-a-file-on-a-second-disk) | Read files from a separate disk after firmware exit. Check the whole file and display a preview with a fixed buffer. |
 | [Partition map](docs/kernels.md#find-partitions-on-a-disk) | Read both GPT copies in a kernel, display the partition layout and inspect a [four-volume data disk](examples/os/volume_data.rv). |
+| [Trailhead](docs/kernels.md#boot-trailhead) | Boot a packing list, stopwatch and PCI browser. Edit with the keyboard, undo changes and reopen the last serial export. |
 | [Split Clock](docs/kernels.md#time-laps-with-split-clock) | Record laps over serial with a live display. Export CSV and load the times as targets on the next boot. |
 | [Cadence](docs/kernels.md#run-periodic-jobs) | Schedule three jobs on the ACPI PM timer after firmware exit and display completed and missed deadlines. |
 | [Disk Survey](docs/kernels.md#read-a-second-disk) | Boot a read-only RustV disk sampler in QEMU. Read a separate ATA drive after firmware exit and plot nonzero byte counts and display two checksums. |

@@ -1,58 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Metadata and paged reads for interactive Parquet browsers.
-use super::{worker, Failure, ParquetRecordBatchReaderBuilder, ProjectionMask, RvList, TaskFuture};
-use arrow_json::writer::{LineDelimited, WriterBuilder};
-use std::{
-    collections::BTreeSet,
-    fs::File,
-    path::{Path, PathBuf},
-};
+//! Keep one regular file open from metadata inspection through projection.
+use super::{rv__Window, Column, Failure, ParquetRecordBatchReaderBuilder, ProjectionMask, RvList};
+use std::{fs::File, path::Path};
 
-#[derive(Clone)]
-pub struct Column {
-    pub p_name: String,
-    pub p_data_type: String,
-    pub p_nullable: bool,
-}
+#[path = "values.rs"]
+mod values;
 
-#[derive(Clone)]
-pub struct RowGroup {
-    pub p_start: u64,
-    pub p_rows: u64,
-    pub p_compressed_bytes: u64,
-    pub p_uncompressed_bytes: u64,
-}
+pub(super) type Metadata = (u64, RvList<Column>, RvList<(u64, u64, u64)>);
+pub(super) type Rows = (rv__Window, u64, RvList<String>);
 
-#[derive(Clone)]
-pub struct FileInfo {
-    pub p_rows: u64,
-    pub p_columns: RvList<Column>,
-    pub p_groups: RvList<RowGroup>,
-}
-
-#[derive(Clone)]
-pub struct Page {
-    pub p_offset: u64,
-    pub p_total: u64,
-    pub p_rows: RvList<String>,
-    pub p_previous: Option<u64>,
-    pub p_next: Option<u64>,
-}
-
-fn reader(path: &Path) -> Result<ParquetRecordBatchReaderBuilder<File>, Failure> {
+pub(super) fn reader(path: &Path) -> Result<ParquetRecordBatchReaderBuilder<File>, Failure> {
     if !std::fs::symlink_metadata(path)?.file_type().is_file() {
         return Err("expected a regular Parquet file".into());
     }
     Ok(ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?)
 }
 
-pub fn rv_inspect(path: PathBuf) -> TaskFuture<Result<FileInfo, String>> {
-    Box::pin(worker(move || {
-        inspect(&path).map_err(|e| format!("cannot inspect {}: {e}", path.display()))
-    }))
-}
-
-fn inspect(path: &Path) -> Result<FileInfo, Failure> {
+pub(super) fn inspect(path: &Path) -> Result<Metadata, Failure> {
     let builder = reader(path)?;
     let rows = u64::try_from(builder.metadata().file_metadata().num_rows())?;
     let columns = builder
@@ -66,101 +30,57 @@ fn inspect(path: &Path) -> Result<FileInfo, Failure> {
         })
         .collect();
     let mut groups = Vec::new();
-    let mut start = 0u64;
     for group in builder.metadata().row_groups() {
-        let count = u64::try_from(group.num_rows())?;
-        groups.push(RowGroup {
-            p_start: start,
-            p_rows: count,
-            p_compressed_bytes: group.compressed_size().try_into()?,
-            p_uncompressed_bytes: group.total_byte_size().try_into()?,
-        });
-        start = start.checked_add(count).ok_or("row group size overflow")?;
+        groups.push((
+            group.num_rows().try_into()?,
+            group.compressed_size().try_into()?,
+            group.total_byte_size().try_into()?,
+        ));
     }
-    if start != rows {
-        return Err("row group counts disagree with file metadata".into());
-    }
-    Ok(FileInfo {
-        p_rows: rows,
-        p_columns: RvList::from_vec(columns),
-        p_groups: RvList::from_vec(groups),
-    })
+    Ok((rows, RvList::from_vec(columns), RvList::from_vec(groups)))
 }
 
-pub fn rv_read_page(
-    path: PathBuf,
-    offset: u64,
-    limit: u64,
-    columns: RvList<String>,
-) -> TaskFuture<Result<Page, String>> {
-    Box::pin(worker(move || {
-        read_page(&path, offset, limit, columns)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))
-    }))
-}
-
-fn read_page(
+pub(super) fn read_page(
     path: &Path,
     offset: u64,
     limit: u64,
     columns: RvList<String>,
-) -> Result<Page, Failure> {
-    if limit == 0 {
-        return Err("page size must be positive".into());
-    }
+) -> Result<Rows, Failure> {
     let builder = reader(path)?;
     let total = u64::try_from(builder.metadata().file_metadata().num_rows())?;
-    let offset = offset.min(total);
-    let expected = usize::try_from(limit.min(total - offset))?;
-    let names: Vec<_> = columns.elements().collect();
-    let mut requested = BTreeSet::new();
-    for name in &names {
-        if !requested.insert(name) {
-            return Err(format!("duplicate column {name}").into());
-        }
-    }
-    let mut seen = BTreeSet::new();
-    let mut indices = Vec::new();
-    for (index, field) in builder.schema().fields().iter().enumerate() {
-        if requested.is_empty() || requested.contains(field.name()) {
-            if !seen.insert(field.name()) {
-                return Err(format!("ambiguous column {}", field.name()).into());
-            }
-            indices.push(index);
-        }
-    }
-    if let Some(name) = requested.difference(&seen).next() {
-        return Err(format!("missing column {name}").into());
-    }
+    let available = builder
+        .schema()
+        .fields()
+        .iter()
+        .map(|f| f.name().clone())
+        .collect();
+    let window = rustv_std::block_on(super::rv__window(
+        offset,
+        limit,
+        total,
+        columns,
+        RvList::from_vec(available),
+    ))?;
+    let expected = usize::try_from(window.p_count)?;
     let mut rows = Vec::new();
     if expected > 0 {
+        let indices = window.p_indices.elements().map(|i| i as usize);
         let mask = ProjectionMask::roots(builder.parquet_schema(), indices);
         let batches = builder
             .with_projection(mask)
-            .with_offset(usize::try_from(offset)?)
+            .with_offset(usize::try_from(window.p_offset)?)
             .with_limit(expected)
             .with_batch_size(expected.min(1024))
             .build()?;
         for batch in batches {
             let batch = batch?;
-            let mut writer = WriterBuilder::new()
-                .with_explicit_nulls(true)
-                .build::<_, LineDelimited>(Vec::new());
-            writer.write(&batch)?;
-            writer.finish()?;
-            let lines = String::from_utf8(writer.into_inner())?;
-            rows.extend(lines.lines().map(str::to_owned));
+            for index in 0..batch.num_rows() {
+                let parts = values::row(&batch, index)?;
+                rows.push(rustv_std::block_on(super::rv__render(RvList::from_vec(
+                    parts,
+                )))?);
+            }
         }
     }
-    if rows.len() != expected {
-        return Err("page length disagrees with file metadata".into());
-    }
-    let end = offset + expected as u64;
-    Ok(Page {
-        p_offset: offset,
-        p_total: total,
-        p_rows: RvList::from_vec(rows),
-        p_previous: (offset > 0).then_some(offset.saturating_sub(limit)),
-        p_next: (end < total).then_some(end),
-    })
+    Ok((window, total, RvList::from_vec(rows)))
 }

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The loopback package prepares reusable pages without an executor.
+fn _page_type(int status, text kind, int size) -> result<text> {
+    if status < 200 || status > 599 { return err("expected a final HTTP status between 200 and 599"); }
+    if size > 16777216 { return err("response exceeds 16 MiB"); }
+    if (status == 204 || status == 205 || status == 304) && size != 0 {
+        return err("this status requires an empty body");
+    }
+    match kind {
+        "text" { ok("text/plain; charset=utf-8") }
+        "html" { ok("text/html; charset=utf-8") }
+        "json" { ok("application/json") }
+        "css" { ok("text/css; charset=utf-8") }
+        _ { err("expected text, html, json or css") }
+    }
+}
+
+fn _page_headers(int status) -> list<(text,text)> {
+    let mut fields = [
+        ("Cache-Control","no-store"),
+        ("X-Content-Type-Options","nosniff"),
+        ("Cross-Origin-Resource-Policy","same-origin"),
+        ("Content-Security-Policy","default-src 'none'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    ];
+    if status == 405 { push(fields,("Allow","GET, HEAD")); }
+    return fields;
+}
+
+fn _page_failure(int code) -> (int,text) {
+    match code {
+        405 { (405,"read-only listener") }
+        413 { (400,"unexpected request body") }
+        414 { (414,"request target too long") }
+        431 { (431,"request headers too large") }
+        _ { (400,"invalid local host") }
+    }
+}

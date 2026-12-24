@@ -194,7 +194,7 @@ class Manual:
             return path.relative_to(DOCS).as_posix()
         if path.is_dir():
             path = self.local(path / ("README.md" if (path / "README.md").exists() else "Cargo.toml"))
-        if path.suffix not in {".md", ".toml", ".rs", ".rv", ".rvp", ".py", ".patch", ".sh", ".js", ".json", ".c", ".cmake"}:
+        if path.suffix not in {".md", ".toml", ".lock", ".rs", ".rv", ".rvp", ".py", ".patch", ".sh", ".js", ".json", ".c", ".cmake"}:
             raise ValueError(f"unexpected source file {path}")
         key = path.relative_to(ROOT).as_posix()
         self.sources[key] = path.read_text()

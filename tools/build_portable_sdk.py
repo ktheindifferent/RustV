@@ -58,8 +58,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
-    for name in ("algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "devices", "diff", "disk", "docopt", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "fuzzy", "geo", "glob", "graph", "grid", "history", "html", "http_json", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "object_id", "option", "packed", "parallel", "pcm", "pe", "physics", "plot", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "stats_table", "streams", "strokes", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire"):
+    for name in ("algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "devices", "diff", "disk", "docopt", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "fuzzy", "geo", "glob", "graph", "grid", "history", "html", "http_json", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "object_id", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "random", "random_native", "ranges",
+                 "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
@@ -159,6 +159,12 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("task_state", [ROOT / "core/task_state.rv", ROOT / "core/task_schedule.rv"], "emit-sync", "--inline")
     translate("hash", [ROOT / f"core/{name}.rv" for name in ("hash", "blake3", "blake3_compress", "blake3_files")],
               "emit-sync", "--inline")
+    translate("local_page", [ROOT / "core/local_page.rv"], "emit-sync", "--inline")
+    syntax = ("utf8_decode", "syntax_lexer", "syntax_arena", "syntax_repair", "syntax_machine",
+              "syntax_walk", "syntax_engine", "syntax_languages")
+    translate("syntax_machine", [ROOT / f"core/{x}.rv" for x in syntax], "emit-sync", "--inline")
+    translate("parquet_number", [ROOT / f"core/{part}.rv" for part in
+              ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
     translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
@@ -513,6 +519,7 @@ def main():
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
         shutil.copy2(ROOT / "LICENSE", sdk)
         shutil.copy2(ROOT / "core/LICENSE.color.txt", sdk)
+        shutil.copy2(ROOT / "core/LICENSE.syntax.txt", sdk)
         shutil.copy2(ROOT / "core/LICENSE.unicode.txt", sdk)
         if many:
             shutil.copy2(ROOT / "VERSION", sdk)

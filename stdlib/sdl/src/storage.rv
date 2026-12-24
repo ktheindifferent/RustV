@@ -1,0 +1,88 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+// SDL storage names always use '/' even on Windows. Preserve empty
+// components, file extensions and bytes that aren't valid UTF-8. A
+// backslash anywhere in the name takes priority over a relative component.
+export fn sdl_storage_path(native.View path) -> int {
+    let n = native.length(path);
+    let mut relative = false;
+    let mut start = 0;
+    let mut at = 0;
+    while at < n {
+        let ch = native.u8(path, at);
+        if ch == 92 { return 1; }
+        if ch == 47 {
+            if storage_relative(path, start, at) { relative = true; }
+            start = at + 1;
+        }
+        at += 1;
+    }
+    if relative || storage_relative(path, start, n) { return 2; }
+    return 0;
+}
+
+fn storage_relative(native.View path, int start, int end) -> bool {
+    let n = end - start;
+    if n != 1 && n != 2 { return false; }
+    return native.u8(path, start) == 46 &&
+           (n == 1 || native.u8(path, start + 1) == 46);
+}
+
+copy struct SdlStorageBase(bool prepend, bool separator);
+
+// This is a native filesystem path, unlike the names inside a container.
+// The host supplies the platform default before asking about an empty
+// file root. An explicitly empty title override must stay empty.
+export fn sdl_storage_base(native.View path, bool windows, bool android,
+                           bool title) -> SdlStorageBase {
+    let n = native.length(path);
+    if n == 0 { return SdlStorageBase(false, false); }
+    let tail = native.u8(path, n - 1);
+    let separator = tail != 47 && (!(windows || title) || tail != 92);
+    if title || android { return SdlStorageBase(false, separator); }
+
+    let first = native.u8(path, 0);
+    let mut absolute = first == 47;
+    if windows {
+        let drive = (first >= 65 && first <= 90) || (first >= 97 && first <= 122);
+        if first == 92 { absolute = true; }
+        if drive && n >= 3 && native.u8(path, 1) == 58 {
+            let slash = native.u8(path, 2);
+            absolute = slash == 92 || slash == 47;
+        }
+    }
+    return SdlStorageBase(!absolute, separator);
+}
+
+copy struct SdlStorageDriver(int kind, int next);
+
+// A failed open resumes at next. Keep the order and duplicates in a
+// comma-separated preference. An empty preference uses the host defaults.
+// Kind 1 is the generic filesystem, 2 is Steam user storage, 0 ends the list.
+export fn sdl_storage_driver(native.View hint, int offset, bool steam) -> SdlStorageDriver {
+    let length = native.length(hint);
+    if length == 0 {
+        if steam && offset == 0 { return SdlStorageDriver(2, 1); }
+        if offset == 0 || (steam && offset == 1) { return SdlStorageDriver(1, 2); }
+        return SdlStorageDriver(0, length);
+    }
+    let mut at = offset;
+    while at < length {
+        let start = at;
+        while at < length && native.u8(hint, at) != 44 { at += 1; }
+        let name = native.slice(hint, start, at - start);
+        if at < length { at += 1; }
+        if native.length(name) == 7 && sdl_text_case_compare(name, b"generic", 1) == 0i64 {
+            return SdlStorageDriver(1, at);
+        }
+        if steam && native.length(name) == 5 && sdl_text_case_compare(name, b"steam", 1) == 0i64 {
+            return SdlStorageDriver(2, at);
+        }
+    }
+    return SdlStorageDriver(0, length);
+}

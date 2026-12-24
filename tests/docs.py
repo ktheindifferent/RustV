@@ -162,6 +162,9 @@ assert not api["native.combine_words"]["browser"] and api["native.combine_words"
 assert api["write_bytes"]["browser"] and api["write_bytes"]["types"] == ["text", "bytes"]
 assert api["embed_bytes"]["browser"] and api["embed_text"]["returns"] == "text"
 assert "examples/embedded/glide.c" in manual["sources"]
+for pin in ("stdlib/lantern.lock", "stdlib/sdl.lock"):
+    assert f"#source/{pin}" in manual["pages"]["lantern"]["html"]
+    assert manual["sources"][pin] == (ROOT / pin).read_text()
 contracts = manual["pages"]["contract-tests"]["html"]
 for path in ("tests/contracts/support.rv", "tools/stdlib_progress.py", "tests/compiler_fuzz.py"):
     assert f"#source/{path}" in contracts and path in manual["sources"], path
@@ -297,6 +300,7 @@ assert api["sdl.draw_points"]["types"] == api["sdl.draw_lines"]["types"]
 assert api["sdl.fill_rects"]["types"] == ["image", "list<sdl.Rect>", "int", "text"]
 assert api["sdl.blit"]["types"] == ["image", "image", "sdl.Rect", "int", "text"]
 assert api["sdl.blit_region"]["types"] == ["image", "image", "sdl.Rect", "sdl.Rect", "int", "text"]
+assert api["sdl.nine_slice"]["types"] == ["image"] + ["int"] * 6
 assert api["lantern.draw_region"]["types"] == ["lantern.Frame", "lantern.Sprite", "sdl.Rect", "sdl.Rect", "int", "text"]
 assert api["lantern.cell"]["returns"] == "result<sdl.Rect>"
 assert api["lantern.bezier"]["returns"] == "result<lantern.Route>"

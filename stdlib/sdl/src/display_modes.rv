@@ -1,0 +1,61 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use std math;
+
+// One entry in a display's descending fullscreen mode list. Width and
+// height are signed to match requests passed through SDL's C API.
+copy struct SdlDisplayMode(i64 width, i64 height, int format, f32 refresh, f32 density);
+
+fn mode_bits(int format) -> int {
+    if (format >> 28) != 1 { return 0; }
+    return (format >> 8) & 255;
+}
+
+export fn sdl_format_pixel_size(int format) -> int {
+    if format == 0 || (format >> 28) == 1 { return format & 255; }
+    // SDL's packed 4:2:2 formats and P010 store two bytes per pixel.
+    if format == 0x32595559 || format == 0x59565955 ||
+       format == 0x55595659 || format == 0x30313050 { return 2; }
+    return 1;
+}
+
+// Sort larger sizes, higher depths and faster refresh rates first.
+// Density is the only ascending field. SDL compares hundredths by truncation.
+export fn sdl_compare_modes(SdlDisplayMode a, SdlDisplayMode b) -> i64 {
+    if a.width != b.width { return if a.width > b.width { -1i64 } else { 1i64 }; }
+    if a.height != b.height { return if a.height > b.height { -1i64 } else { 1i64 }; }
+    let ab = mode_bits(a.format);
+    let bb = mode_bits(b.format);
+    if ab != bb { return if ab > bb { -1i64 } else { 1i64 }; }
+    let al = (a.format >> 16) & 15;
+    let bl = (b.format >> 16) & 15;
+    if al != bl { return if al > bl { -1i64 } else { 1i64 }; }
+    let ar = math.saturating_i64(a.refresh * 100.0);
+    let br = math.saturating_i64(b.refresh * 100.0);
+    if ar != br { return if ar > br { -1i64 } else { 1i64 }; }
+    let ad = math.saturating_i64(a.density * 100.0);
+    let bd = math.saturating_i64(b.density * 100.0);
+    if ad == bd { return 0i64; }
+    return if ad < bd { -1i64 } else { 1i64 };
+}
+
+// Walk the sorted list with the previous best mode. Zero skips this mode,
+// one remembers it, and two stops because every remaining mode is too narrow.
+export fn sdl_choose_mode(i64 width, i64 height, f32 refresh, bool high_density,
+                          bool found, SdlDisplayMode best, SdlDisplayMode mode) -> int {
+    if width > mode.width { return 2; }
+    if height > mode.height || (!high_density && mode.density > 1.0) { return 0; }
+    if !found { return 1; }
+    let aspect = if height > 0i64 { math.from_i64(width) / math.from_i64(height) } else { 1.0 };
+    let old = math.from_i64(best.width) / math.from_i64(best.height);
+    let next = math.from_i64(mode.width) / math.from_i64(mode.height);
+    if math.abs(aspect - old) < math.abs(aspect - next) { return 0; }
+    if mode.width == best.width && mode.height == best.height {
+        if math.abs(best.refresh - refresh) < math.abs(mode.refresh - refresh) { return 0; }
+        if sdl_format_pixel_size(best.format) > sdl_format_pixel_size(mode.format) { return 0; }
+    }
+    return 1;
+}

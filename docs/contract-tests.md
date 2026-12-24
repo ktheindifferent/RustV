@@ -494,6 +494,26 @@ paths because they can give different answers. The same [short
 program](../tests/json_numbers.rv) runs on the native compiler, compiled
 WebAssembly and playground targets in `tests/language_programs.py`.
 
+## Check Parquet pages
+
+Run the reader against files built independently of the writer.
+
+```sh
+python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --stage 2 --seed 759415 --cases 256
+```
+
+The [page tests](../tests/contracts/stdlib/parquet_pages.rv) build
+one-column files in memory. They compare finite float values bit for
+bit, including negative zero and subnormals. Infinities and NaNs must
+read back as JSON null. Other columns exercise unsigned integers,
+fixed binary data, decimal scale and intervals where days and time
+have different signs.
+
+Replay `0` to truncate the file, request a page at the largest offset
+and try invalid writes over an existing file. Both the original bytes
+and the saved row must survive. The generated inputs also cover duplicate
+and missing columns, zero page sizes and impossible footer lengths.
+
 ## Check web request limits
 
 ```sh
@@ -513,6 +533,21 @@ Unicode whitespace at token boundaries. A malformed tag must never
 match. A malformed byte range requests the whole representation.
 
 ## Check HTTP response boundaries
+
+Run the listener, retry and response tests together to check both
+uses of the shared calendar. Each suite can also run on its own.
+
+```sh
+python3 tools/contracts.py stdlib.http_listener stdlib.http_retry stdlib.http --stage 2 --cases 256 --seed 834150 --sdk-coverage --timeout 1200
+```
+
+The [listener tests](../tests/contracts/stdlib/http_listener.rv) feed
+request bytes in fragments, test the loopback host and port and check
+the 16 KiB request header, 64-field and 16 MiB page limits. The
+[response tests](../tests/contracts/stdlib/http.rv) try every ASCII
+byte in header names and values and check which status codes allow a body.
+To check real connections, run `python3 tests/http_server.py build/rustv2`
+and `python3 tests/local_http.py build/rustv2` with a full SDK.
 
 ```sh
 python3 tools/contracts.py stdlib.http_stream --stage 2 --seed 957581 --cases 256 --sdk-coverage --timeout 1200
@@ -815,6 +850,21 @@ Replay `2` also checks the root mean square of 79 readings. Only one
 magnitude differs, by four binary64 steps. The result must stay within
 the observed magnitudes and at least as large as the absolute mean.
 
+## Check sprite atlases and vision inputs
+
+Run both groups with the same seed to compare a failing input across stages.
+
+```sh
+python3 tools/contracts.py stdlib.atlas_inputs stdlib.vision_inputs --stage 2 --cases 512 --seed 608441
+```
+
+The [sprite tests](../tests/contracts/stdlib/atlas_inputs.rv) reconstruct
+grid cells, distinguish connected diagonals from isolated pixels and
+look up packed frames through the directory. The [vision tests](../tests/contracts/stdlib/vision_inputs.rv)
+check channel counts, normalization and the placement of cropped or
+padded pixels after restoring a mask. Single-row boxes give an independent
+way to calculate overlaps and check prediction order and matching.
+
 ## Check image formats
 
 ```sh
@@ -1014,6 +1064,27 @@ the same RustV sources with measurement enabled.
 python3 tools/contracts.py kernel --stage 2 --cases 1024
 python3 tools/contracts.py kernel.boot --replay 18446744073709551615
 ```
+
+Use the SDL groups to check input handling, text, file names and rendering
+without starting a window or opening devices.
+
+```sh
+python3 tools/contracts.py kernel.sdl_policy kernel.sdl_devices kernel.sdl_paths kernel.sdl_text kernel.sdl_graphics --stage 2 --cases 1024 --seed 892747
+```
+
+The [text tests](../tests/contracts/kernel/sdl_text.rv) compare aligned
+substring searches with an exhaustive scan and check partial Unicode
+writes. The [graphics tests](../tests/contracts/kernel/sdl_graphics.rv)
+distinguish SDL's 32-bit texture queries from checked transfer sizes.
+They compare each panel pixel with a separate coordinate calculation
+and check row padding and both ends of the output buffer.
+
+Use `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --seed 623901 --cases 2048`
+to test the exported Adler-32 and CRC-32 slice functions and their native
+implementations. The [slice tests](../tests/contracts/kernel/checksum.rv)
+check published vectors, empty chunks, 64-bit starting values and splits
+at arbitrary byte boundaries. They accumulate Adler-32 one byte at a time
+and compare CRC-32 with the separate SDL implementation.
 
 Select **Kernels** in Test Lab to review these suites. Each test is a
 RustV slice function. The runner compiles the selected tests with
@@ -1253,7 +1324,8 @@ The [target adapters](../tests/contracts/stdlib/adapters.rv) check the
 embedded UTF-8 conversions and the playground byte reader and CRC-32
 implementation with `python3 tools/contracts.py stdlib.adapters`.
 The JSON `library.source_only` list identifies helpers whose only hit came from
-these direct source tests. They count toward the additional bodies.
+these direct source tests or a checked kernel slice. A hit on a native
+routine and a hit on a wrapper with the same name count separately.
 Public entry counts always require a hit in the instrumented SDK.
 Run these suites through the Python runner so it includes their inputs.
 
@@ -1377,6 +1449,34 @@ for the [RustV generator](../tests/contracts/language/diagnostics.rv).
 It checks direct calls and function references to `seq.map` and
 `seq.try_map`, including aliases. A Unicode string before each call
 lets the test check both byte offsets and character columns.
+
+## Check enum constructors and spelling hints
+
+```sh
+python3 tools/contracts.py compiler.constructors compiler.constructor_inputs --stage 2 --seed 83401 --cases 1024
+python3 tools/contracts.py language.diagnostics --stage 2 --replay 7
+python3 tests/compiler_fuzz.py --constructors --native --seed 0 --cases 340
+```
+
+The [RustV tests](../tests/contracts/compiler/constructor_inputs.rv) give
+the compiler field names in a different order from their source locations.
+They count every lookup, including empty tables, tied locations and omitted
+fields in rest patterns. They also check argument counts through the largest
+`int` and the first variant missing from a match.
+
+For spelling suggestions, replacing two characters with letters absent from
+the original name takes exactly two edits. The test uses these known costs
+to rank every prefix of a scope. Duplicate imports keep the same best name.
+Distinct names at the same distance suppress a hint until a closer name
+appears. An exact match always suppresses the hint.
+
+The [source tests](../tests/contracts/language/diagnostics.rv) check
+structured errors, hints, byte ranges and columns after Unicode text.
+Replay input `7` for a misspelling equally close to `title` and `table`
+where `title` was already supplied. The only suggestion should be `table`.
+The cross-stage fuzzer also compares emitted code and sends accepted
+programs to the native type checker. Each block of 34 seeds exercises
+all constructor, pattern and match cases with different payloads.
 
 ## Check declaration types and bounds
 
@@ -1601,6 +1701,7 @@ records. To replay a declaration, use its seed with `--cases 1`.
 - `--list --json` reports cases, source files, explicit function calls and missing names. Each suite’s `properties` list identifies test cases that request input trials. Discovery uses the same module registry and export rules as the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
+- The source inventory includes RustV's Lantern bindings and the SDL slices in `stdlib/sdl/src`. Initializing the separate `stdlib/lantern` and `stdlib/rustv-sdl` repositories leaves the inventory and run fingerprint unchanged.
 - `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. Input trials must cover every measured helper, compiler line and reported branch outcome. Each named entry must run during a trial in a test that references it. A hit alone does not establish correctness or safety on other inputs.
 - Reports from `--require-all` include `full_check.passed` for the combined outcome and `full_check.gaps` for unmet coverage requirements. The `full_check.require_compiler_trials` flag identifies runs that require compiler line and branch coverage during trials. The `full_check.require_case_references` flag identifies checks that match references and hits in the same test. Earlier saved checks retain their original result. Check individual suite results for failed cases. The `timeout` field records the per-batch budget in seconds.
 - Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

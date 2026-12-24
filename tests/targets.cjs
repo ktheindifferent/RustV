@@ -63,7 +63,17 @@ const arrays = inspect('fn main() { let a = array[4, 2]; print(int_text(a[0])); 
 assert.ok(arrays.features.has("fixed-arrays") && !arrays.blockers.size);
 assert.ok(!inspect('fn main() { print("spawn submit();"); } // spawn work();').blockers.size);
 assert.ok(inspect('fn main() { spawn send(); }').blockers.has("spawn"));
-assert.ok(inspect('use std url as uri; fn main() { uri.parse("a"); }').excluded.has("url.parse"));
+const addresses = inspect(`use std url as uri;
+fn main() -> result<unit> {
+    let base = uri.parse("https://example.org/")?;
+    let next = uri.resolve(base, "page")?;
+    let host = uri.host(next);
+    let local = uri.scoped(uri.text(base), uri.text(base), "page")?;
+    ok(())
+}`);
+for (const name of ["parse", "host", "resolve", "scoped", "text"]) assert.ok(addresses.calls.has("url." + name));
+assert.equal(addresses.excluded.size, 0);
+assert.equal(addresses.blockers.size, 0);
 assert.ok(!inspect('use std url; fn main() { url.ip("::1"); }').excluded.size);
 assert.ok(!inspect('use std url as u; fn main() { u.decode_segment(u.segment("a/b")); }').excluded.size);
 assert.ok(inspect('use std csv; csv struct Event(text name);').blockers.has("csv-records"));

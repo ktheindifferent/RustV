@@ -303,6 +303,7 @@ pub(super) fn build(options: &targets::Options, host: &Path, mut args: &[OsStrin
         native: false,
         host: true,
         host_tests: options.host_config.tests,
+        game_entry: None,
         shared: false,
         with_engine: false,
         interface: None,

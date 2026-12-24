@@ -1,19 +1,31 @@
-"""Verify the downstream SDL files used by LanternEngine or import a pinned tree."""
+# SPDX-License-Identifier: GPL-3.0-only
+"""Read the portable SDL sources and link the matching direct RustV-SDL library."""
 import argparse
+from collections import Counter
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tarfile
 import tempfile
 import tomllib
 
-ROOT = Path(__file__).resolve().parents[1]
-PORT = ROOT / "stdlib/sdl"
+import game_sources
+
+ROOT = game_sources.ROOT
+PORT = ROOT / "stdlib/sdl"  # Only portable kernels and their notices for offline core builds.
 LOCK = ROOT / "stdlib/sdl.lock"
+DIRECT = Path(os.environ.get("RUSTV_SDL_DIR") or game_sources.SDL).resolve()
+DRIVERS = ("tools/cargo.sh", "tools/cross.sh")
 VERSION = "3.4.14"
 UPSTREAM = "147a8ee32dbf9ac02f3794964490687b6bbda1bc"
 TREE = "727f1804f6c7ca819501f20a402a6e4f821272e9"
+HOSTS = {"x86_64-unknown-linux-gnu": "linux", "aarch64-unknown-linux-gnu": "linux-arm64",
+         "riscv64gc-unknown-linux-gnu": "linux-riscv64"}
 
 
 def contents(folder):
@@ -29,110 +41,130 @@ def contents(folder):
 
 
 def digest(files):
-    # Include names and lengths. A rename, addition or deletion also changes the lock.
     result = hashlib.sha256()
     for name, data in sorted(files.items()):
         result.update(name.encode() + b"\0" + len(data).to_bytes(8, "big") + data)
     return result.hexdigest()
 
 
-def verify():
+def kernels(files):
+    return {name.removeprefix("port/"): data for name, data in files.items()
+            if re.fullmatch(r"port/(?:src/[\w-]+\.rv|LICENSE(?:\.[\w-]+)?\.txt)", name)}
+
+
+def verify(*, pin=True):
     lock = tomllib.loads(LOCK.read_text())
     if (lock.get("sdl") != VERSION or lock.get("upstream") != UPSTREAM
-            or not re.fullmatch("[a-f0-9]{40}", lock.get("revision", ""))
+            or not game_sources.COMMIT.fullmatch(lock.get("revision", ""))
+            or not re.fullmatch("[a-f0-9]{64}", lock.get("direct_sha256", ""))
             or lock.get("sha256") != digest(contents(PORT))):
         raise ValueError("RustV-SDL sources differ from stdlib/sdl.lock")
+    if pin:
+        game_sources.check_pin(game_sources.SDL, lock["revision"])
     return lock
 
 
-def configure(build, engine, env, compiler=None):
-    """Select the downstream sources while preserving the engine's Linux settings."""
+def direct_files():
+    """Ship the port, bindings and their build drivers without the upstream tree."""
     lock = verify()
-    compiler = compiler or (build / "rustv1")
-    toolchain = build / "rustv-sdl.cmake"
-
-    def literal(path):
-        value = str(path)
-        if "]===]" in value:
-            raise ValueError("unsupported CMake source path")
-        return f"[===[{value}]===]"
-
-    loader = ROOT / "tools/lantern_sdl.cmake"
-    settings = "\n".join([
-        f"include({literal(engine / 'build-support/linux-sdl.cmake')})",
-        f"set(RUSTV_COMPILER {literal(compiler)})",
-        f"set(RUSTV_PORT_INCLUDE {literal(PORT / 'cmake/RustVSDL.cmake')})",
-        f"set(CMAKE_PROJECT_SDL3_INCLUDE {literal(loader)})",
-        'set(SDL_SHARED OFF CACHE BOOL "RustV SDK links static SDL3" FORCE)',
-        "",
-    ])
-    if not toolchain.exists() or toolchain.read_text() != settings:
-        toolchain.write_text(settings)
-    host = subprocess.check_output(["rustc", "-vV"], text=True)
-    triple = next(line[6:] for line in host.splitlines() if line.startswith("host: "))
-    if "linux" not in triple:
-        raise RuntimeError("The native Lantern SDK currently builds on Linux")
-    for name in [triple, triple.replace("-", "_")]:
-        env["CMAKE_TOOLCHAIN_FILE_" + name] = str(toolchain)
-
-    # Cargo cannot see a CMake include outside its package. Bind the cache key
-    # to the exact downstream sources and compiler output, then verify that
-    # very object was copied into sdl3-sys's static archive.
-    with tempfile.TemporaryDirectory(dir=build) as tmp:
-        archive = Path(tmp) / "rustv_sdl.a"
-        obj = Path(tmp) / "rustv_sdl.o"
-        subprocess.run([compiler, "build-lib", *sorted((PORT / "src").glob("*.rv")),
-                        "-o", archive], check=True)
-        subprocess.run(["cmake", "-DAR=ar", f"-DARCHIVE={archive}", f"-DOBJECT={obj}",
-                        "-P", PORT / "cmake/Extract.cmake"], check=True)
-        obj_hash = hashlib.sha256(obj.read_bytes()).hexdigest()
-    # Only SDL's build script needs this key. Global Rust flags invalidate
-    # every dependency even when just one input adapter has changed.
-    inputs = [lock["sha256"], obj_hash, settings, loader.read_text(), host,
-              (engine / "build-support/linux-sdl.cmake").read_text()]
-    cache = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
-    env["RUSTV_SDL_INPUT"] = cache
-    print(f"Building LanternEngine with RustV-SDL {VERSION} at {lock['revision']}", flush=True)
-    return cache, obj_hash
+    if not (DIRECT / "port/cmake/CMakeLists.txt").is_file():
+        raise ValueError("Initialize RustV-SDL with git submodule update --init stdlib/rustv-sdl "
+                         "or set RUSTV_SDL_DIR to the pinned checkout.")
+    files = {f"{directory}/{name}": data for directory in ("port", "bindings")
+             for name, data in contents(DIRECT / directory).items()}
+    for name in DRIVERS:
+        script = DIRECT / name
+        if script.parent.is_symlink() or script.is_symlink() or not script.is_file():
+            raise ValueError(f"missing or invalid RustV-SDL driver {name}")
+        files[name] = script.read_bytes()
+    if digest(files) != lock["direct_sha256"] or kernels(files) != contents(PORT):
+        raise ValueError("RustV-SDL implementation, bindings, drivers or portable sources differ from the pin")
+    return files
 
 
-def verify_binding(folder, obj_hash, cache):
+def include_sources(destination):
+    for name, contents in direct_files().items():
+        path = destination / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
+    shutil.copyfile(LOCK, destination / "sdl.lock")
+
+
+def member_digests(archive, expected, *, binding=False):
+    """Compare the bytes in the final rlib, including OS and device drivers."""
+    names = subprocess.check_output(["ar", "t", archive], text=True).splitlines()
+    if binding:
+        names = [name for name in names if name not in ("lib.rmeta", "lib.rmeta-link") and
+                 not re.fullmatch(r"(?:lib)?sdl3_sys[-.][\w.-]+\.rcgu\.o", name)]
+    if not expected or Counter(names) != Counter(expected):
+        difference = (Counter(names) - Counter(expected)) + (Counter(expected) - Counter(names))
+        raise RuntimeError(f"expected one RustV-SDL implementation in {archive}: {sorted(difference)}")
+    return {name: hashlib.sha256(subprocess.check_output(["ar", "p", archive, name])).digest()
+            for name in expected}
+
+
+def configure(build, env, compiler=None):
+    """Build all Linux drivers and ask Cargo to use the same RustV client bindings."""
+    direct_files()
+    lock = verify()
+    compiler = Path(compiler or build / "rustv1").absolute()
+    backend = env.get("RUSTV_NATIVE_RUSTC") or shutil.which("rustc")
+    if not backend:
+        raise RuntimeError("RustV-SDL needs a native Rust backend")
+    version = subprocess.check_output([backend, "-vV"], text=True)
+    triple = next(line[6:] for line in version.splitlines() if line.startswith("host: "))
+    if triple not in HOSTS:
+        raise RuntimeError(f"unsupported RustV-SDL SDK host {triple}")
+    # Isolate native and portable drivers, compiler upgrades and profile
+    # changes. Ninja still handles individual module dependencies within a tree.
+    identity = hashlib.sha256()
+    for item in (compiler, compiler.with_name("rustv-import")):
+        identity.update(hashlib.sha256(item.read_bytes()).digest())
+    identity.update(version.encode())
+    identity.update(lock["direct_sha256"].encode())
+    target = build / "rustv-sdl" / identity.hexdigest()[:24]
+    environment = env.copy()
+    environment.pop("CMAKE_TOOLCHAIN_FILE", None)
+    print(f"Building RustV-SDL {VERSION} at {lock['revision']} for {triple}", flush=True)
+    subprocess.run([
+        "cmake", "-S", DIRECT / "port/cmake", "-B", target, "-G", "Ninja",
+        f"-DRUSTV_SDL_TARGET={HOSTS[triple]}", "-DRUSTV_SDL_PROFILE=full",
+        f"-DRUSTV_COMPILER={compiler}", f"-DRUSTV_NATIVE_RUSTC={backend}",
+        "-DRUSTV_SDL_BINDINGS=ON", "-DRUSTV_SDL_CARGO_BUILD=ON",
+    ], env=environment, check=True)
+    subprocess.run(["cmake", "--build", target, "--target", "SDL3-static", "SDL3-cargo",
+                    "--parallel", env.get("CMAKE_BUILD_PARALLEL_LEVEL") or "4"],
+                   env=environment, check=True)
+    archive = target / "libSDL3.a"
+    config = target / "rustv-sdl.toml"
+    package = target / "rustv-bindings.toml"
+    link = tomllib.loads(config.read_text())["target"][triple]["SDL3"]
+    if (link["rustc-link-lib"] != ["static=SDL3"]
+            or link["rustc-env"]["RUSTV_SDL_LIBRARY_SHA256"] != hashlib.sha256(archive.read_bytes()).hexdigest()):
+        raise RuntimeError("stale RustV-SDL Cargo link configuration")
+    expected = (target / "rustv-sdl.objects").read_text().splitlines()
+    if (len(set(expected)) != len(expected)
+            or not {"rustv_sdl.o", "rustv_native.o", "rustv_hid.o", "rustv_gpu.o",
+                    "rustv_controllers.o", "rustv_vulkan.o"} <= set(expected)
+            or any(not re.fullmatch(r"rustv_[a-z0-9_]+\.o", name) for name in expected)):
+        raise RuntimeError("expected the full RustV-SDL driver profile")
+    return ["--config", config, "--config", package], member_digests(archive, expected), target
+
+
+def verify_binding(folder, members):
     binding, = folder.glob("libsdl3_sys-*.rlib")
-    files = subprocess.check_output(["ar", "t", binding], text=True).splitlines()
-    # Partial translations replace SDL_name.c with RustV_name.c. Independently
-    # list the expected modules here so omissions in CMake cannot go unnoticed.
-    overlays = {"render", "pixels", "surface", "audiocvt", "audioqueue", "gamepad",
-                "events", "windowevents", "systime", "timer",
-                "keyboard", "keymap", "mouse", "touch", "pen", "rotate", "iostream"}
-    whole = {"time", "categories", "rect", "mixer", "wave", "fillrect", "bmp", "triangle", "blit_copy", "blit_slow",
-             "blit_0", "blit_1", "blit_N", "blit_A", "blit", "blit_auto", "RLEaccel", "stretch", "yuv", "yuv_sw", "audiotypecvt", "audioresample",
-             "drawpoint", "drawline", "blendpoint", "blendline", "blendfillrect",
-             "crc16", "crc32", "murmur3", "random"}
-    expected = {"rustv_sdl.o", "RustV_stamp.c.o"}
-    expected.update(f"RustV_{name}.c.o" for name in overlays)
-    expected.update(f"{path.name}.o" for path in (PORT / "adapter").glob("*.c"))
-    replaced = {f"SDL_{name}.c.o" for name in whole | overlays}
-    replaced.update(f"yuv_rgb_{impl}.c.o" for impl in ("lsx", "sse", "std"))
-    errors = [f"{name} occurs {files.count(name)} times"
-              for name in sorted(expected) if files.count(name) != 1]
-    errors.extend(f"unexpected {name}" for name in sorted(replaced.intersection(files)))
-    if errors:
-        raise RuntimeError("expected one RustV-SDL implementation in the SDL3 binding. " + ", ".join(errors))
-    obj = subprocess.check_output(["ar", "p", binding, "rustv_sdl.o"])
-    if hashlib.sha256(obj).hexdigest() != obj_hash:
-        raise RuntimeError("the SDL3 binding contains stale RustV code")
-    stamp = subprocess.check_output(["ar", "p", binding, "RustV_stamp.c.o"])
-    if f"RustV-SDL-{cache}\0".encode() not in stamp:
-        raise RuntimeError("the SDL3 binding contains stale RustV-SDL adapters")
+    if member_digests(binding, list(members), binding=True) != members:
+        raise RuntimeError("the SDL3 binding contains stale RustV-SDL objects")
+    direct_files()
     lock = verify()
     (folder / "SDL").write_text(f"RustV-SDL {VERSION} {lock['revision']}\n")
-    print("Verified the RustV-SDL object in the static LanternEngine binding")
 
 
 def refresh(repository, revision):
-    """Read blobs from a specific downstream commit. Never touch its checkout."""
-    if not re.fullmatch("[a-f0-9]{40}", revision):
+    """Import the portable subset of an immutable source revision for offline builds."""
+    if not game_sources.COMMIT.fullmatch(revision):
         raise ValueError("expected a full commit ID")
+    game_sources.check_pin(game_sources.SDL, revision)
 
     def git(*args):
         return subprocess.check_output(["git", "-C", repository, *args])
@@ -140,39 +172,39 @@ def refresh(repository, revision):
     if (git("cat-file", "-t", revision).strip() != b"commit"
             or git("rev-parse", revision + ":upstream").decode().strip() != TREE):
         raise ValueError("expected a RustV-SDL commit with the original upstream release")
+    archive = git("archive", "--format=tar", revision, "port", "bindings", *DRIVERS)
     files = {}
-    for entry in git("ls-tree", "-r", "-z", revision + ":port").split(b"\0"):
-        if not entry:
-            continue
-        details, path = entry.split(b"\t", 1)
-        mode, kind, obj = details.split()
-        name = path.decode("ascii")
-        if (mode != b"100644" or kind != b"blob" or ".." in name
-                or not re.fullmatch(r"LICENSE(?:\.(?:rotate|yuv2rgb))?\.txt|(?:adapter|cmake|src)/[A-Za-z0-9_.-]+", name)):
-            raise ValueError(f"unexpected RustV-SDL entry {name}")
-        files[name] = git("cat-file", "blob", obj)
-    if files.get("LICENSE.txt") != git("show", revision + ":upstream/LICENSE.txt"):
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
+        for entry in tree:
+            if entry.isdir():
+                continue
+            if (not entry.isfile() or ".." in Path(entry.name).parts
+                    or not (entry.name.startswith(("port/", "bindings/")) or entry.name in DRIVERS)):
+                raise ValueError(f"unexpected RustV-SDL entry {entry.name}")
+            files[entry.name] = tree.extractfile(entry).read()
+    if not all(name in files for name in DRIVERS):
+        raise ValueError("missing RustV-SDL build drivers")
+    snapshot = kernels(files)
+    if snapshot.get("LICENSE.txt") != git("show", revision + ":upstream/LICENSE.txt"):
         raise ValueError("missing or altered SDL license")
-    if "src/rotate.rv" in files:
-        header = git("show", revision + ":upstream/src/video/SDL_rotate.c").split(b"#include", 1)[0]
-        if files.get("LICENSE.rotate.txt") != header:
-            raise ValueError("missing or altered SDL_gfx rotation license")
-    if "src/video_decode.rv" in files:
-        notice = git("show", revision + ":upstream/src/video/yuv2rgb/LICENSE")
-        if files.get("LICENSE.yuv2rgb.txt") != notice:
-            raise ValueError("missing or altered yuv2rgb license")
+    header = git("show", revision + ":upstream/src/video/SDL_rotate.c").split(b"#include", 1)[0]
+    if snapshot.get("LICENSE.rotate.txt") != header:
+        raise ValueError("missing or altered SDL_gfx rotation license")
+    if snapshot.get("LICENSE.yuv2rgb.txt") != git("show", revision + ":upstream/src/video/yuv2rgb/LICENSE"):
+        raise ValueError("missing or altered yuv2rgb license")
+    # A newly staged gitlink necessarily differs from the old lock. Preserve
+    # any uncommitted edits to the portable source snapshot.
     if PORT.exists() or LOCK.exists():
-        verify()  # Preserve local edits before replacing a previous pinned tree.
-    if PORT.is_symlink():
-        raise ValueError("cannot replace a symlink")
+        verify(pin=False)
     with tempfile.TemporaryDirectory(dir=PORT.parent) as tmp:
         new = Path(tmp) / "new"
-        for name, data in files.items():
+        for name, data in snapshot.items():
             target = new / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
         lock = Path(tmp) / "sdl.lock"
-        keys = dict(sdl=VERSION, upstream=UPSTREAM, revision=revision, sha256=digest(files))
+        keys = dict(sdl=VERSION, upstream=UPSTREAM, revision=revision, sha256=digest(snapshot),
+                    direct_sha256=digest(files))
         lock.write_text("".join(f"{key} = {json.dumps(value)}\n" for key, value in keys.items()))
         if PORT.exists():
             PORT.rename(Path(tmp) / "previous")
@@ -184,7 +216,10 @@ def refresh(repository, revision):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--from-git", nargs=2, metavar=("RUSTV_SDL_DIR", "COMMIT"))
+    parser.add_argument("--direct", action="store_true", help="also verify the native implementation and bindings")
     args = parser.parse_args()
     if args.from_git:
         refresh(*args.from_git)
+    if args.direct:
+        direct_files()
     print(f"Verified RustV-SDL {VERSION} at {verify()['revision']}")

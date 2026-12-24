@@ -34,6 +34,7 @@ DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 # utilities used to construct test inputs, do not count toward that target.
 EXTRA_MODULE_SUITES = {
     "stdlib.arduino_math": ("arduino",),
+    "stdlib.atlas_inputs": ("atlas",),
     "stdlib.csv_records": ("csv",),
     "stdlib.fs_bounds": ("fs",),
     "stdlib.fs_stream": ("fs",),
@@ -41,6 +42,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.json_limits": ("json",),
     "stdlib.json_roundtrip": ("json",),
     "stdlib.mqtt_session": ("mqtt",),
+    "stdlib.parquet_pages": ("parquet",),
     "stdlib.quantized": ("tensor", "transformer"),
     "stdlib.raster_farbfeld": ("raster",),
     "stdlib.raster_tga": ("raster",),
@@ -73,6 +75,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.tensor_quantized": ("tensor",),
     "stdlib.text_decimal": ("text",),
     "stdlib.ui_view": ("ui",),
+    "stdlib.vision_inputs": ("vision",),
 }
 # On-disk saves and temporary preview sessions exercise the same public
 # module in separate programs. Preview settings are process-wide.
@@ -93,6 +96,7 @@ COMPANIONS = {
     "stdlib.fs": ("fs",),
     "stdlib.fs_policy": ("fs_paths", "fs_read", "fs_write"),
     "stdlib.fsevents": ("fsevents",),
+    "stdlib.http_listener": ("local_page", "http_stream", "calendar", "utc"),
     "stdlib.http_request": ("http_link", "http_request"),
     "stdlib.http_retry": ("calendar", "http_date", "http_retry"),
     "stdlib.identity": ("file_identity",),
@@ -182,8 +186,19 @@ FRAGMENTS = {
 def source_files(root):
     # Independent of the module registry. A new file still needs tests
     # even when it has not yet been added to a build or a probe list.
-    for folder in ("core", "compiler", "stdlib"):
+    for folder in ("core", "compiler"):
         yield from (root / folder).rglob("*.rv")
+    # A recursive checkout adds two entire upstream repositories. Their
+    # examples and source copies are absent from RustV source archives.
+    # Keep core/lantern*.rv and the compiled slices in stdlib/sdl/src.
+    stdlib = root / "stdlib"
+    for directory, children, files in os.walk(stdlib):
+        here = Path(directory)
+        if here == stdlib:
+            children[:] = [name for name in children if name not in ("lantern", "rustv-sdl")]
+        for name in files:
+            if name.endswith(".rv"):
+                yield here / name
 
 
 def snapshot_files(root):
@@ -791,7 +806,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env.update(RUSTV_STORAGE_DIR=tmp, RUSTV_CONTRACT_STORAGE=tmp)
             if any(suite["name"] == "stdlib.storage_session" for suite in suites):
                 env["RUSTV_LANTERN_RECORD"] = str(work / "session")
-        companions = [companion(name, work, root) for s in suites for name in COMPANIONS.get(s["name"], ())]
+        stems = dict.fromkeys(name for s in suites for name in COMPANIONS.get(s["name"], ()))
+        companions = [companion(name, work, root) for name in stems]
         command.extend(companions)
         command.extend(tests / HOST_MODULES[p.stem] for p in companions if p.stem in HOST_MODULES)
         measure = compiler or (measurement is not None and bool(companions))
@@ -843,13 +859,24 @@ def batches(group, area):
     # Companions and their in-memory adapters can use the same unqualified
     # names, such as _end. Keep each host boundary in its own program.
     normal = []
+    # Link shared sources once. The listener and retry code use calendar,
+    # and WebSocket handshakes and byte digests use digest_blocks. Otherwise
+    # two programs report separate LCOV counters for the same body.
+    shared = {"calendar": [], "digest_blocks": []}
     for suite in group:
         name = suite["name"]
-        if name in STORAGE_SUITES or name in TARGET_SOURCES or any(
-                module in FRAGMENTS or module in HOST_MODULES for module in COMPANIONS.get(name, ())):
+        modules = COMPANIONS.get(name, ())
+        common = next((stem for stem in shared if stem in modules), None)
+        if common:
+            shared[common].append(suite)
+        elif name in STORAGE_SUITES or name in TARGET_SOURCES or any(
+                module in FRAGMENTS or module in HOST_MODULES for module in modules):
             yield [suite]
         else:
             normal.append(suite)
+    for linked in shared.values():
+        if linked:
+            yield linked
     for offset in range(0, len(normal), 8):
         yield normal[offset:offset + 8]
 
@@ -994,6 +1021,8 @@ def execute(report, args, measurement, root=ROOT):
             if area == "kernel":
                 sdk = measurement.sdk if measurement is not None else ROOT / "build"
                 kernel = report["kernel"] = contract_kernels.run(batch, args, invoke, root, sdk)
+                if measurement is not None:
+                    measurement.source_hits.update(contract_kernels.source_hits(root, batch))
                 if "coverage" in kernel:
                     paths = report["kernel_coverage"] = kernel.pop("coverage")
                     if verbose:

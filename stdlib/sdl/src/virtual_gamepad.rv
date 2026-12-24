@@ -1,0 +1,39 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use std math;
+
+copy struct SdlVirtualLayout(int buttons, int axes, i64 left_trigger, i64 right_trigger);
+
+// The mask is in gamepad order. Physical slots are numbered densely,
+// starting at zero. A set bit beyond the available slots has no mapping.
+export fn sdl_virtual_slot(int mask, int available, int control) -> i64 {
+    if control >= 32 || available == 0 { return -1i64; }
+    let bit = 1 << control;
+    if mask & bit == 0 { return -1i64; }
+    let mut before = mask & (bit - 1);
+    let mut slot = 0;
+    while before != 0 {
+        before = before & (before - 1);
+        slot += 1;
+        if slot >= available { return -1i64; }
+    }
+    return math.i64_from_bits(slot);
+}
+
+// Omitted axes appear in complete pairs, first the left stick, then
+// the right stick, then the triggers. Explicit masks can name one axis.
+export fn sdl_virtual_layout(int button_mask, int buttons, int axis_mask, int axes) -> SdlVirtualLayout {
+    let mut keys = button_mask & 0xffffffff;
+    if keys == 0 {
+        keys = if buttons >= 32 { 0xffffffff } else { (1 << buttons) - 1 };
+    }
+    let mut inputs = axis_mask & 0xffffffff;
+    if inputs == 0 {
+        inputs = if axes >= 6 { 63 } else if axes >= 4 { 15 } else if axes >= 2 { 3 } else { 0 };
+    }
+    return SdlVirtualLayout(keys, inputs, sdl_virtual_slot(inputs, axes, 4),
+                            sdl_virtual_slot(inputs, axes, 5));
+}

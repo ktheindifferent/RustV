@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Parquet page numbers use a decimal point even for exact integers.
+// Keep the historical interval and exponent cutoffs of each precision.
+use std text as utf8;
+
+fn _page_digits(int value, int zeros, int scale) -> text {
+    if value == 0 { return "0.0"; }
+    let mut number = value;
+    let mut end = zeros;
+    while number % 10 == 0 {
+        number /= 10;
+        end += 1;
+    }
+    let digits = int_text(number);
+    let size = utf8.byte_len(digits);
+    end += size;
+    if end > scale && end - scale <= 10 {
+        let split = end - scale;
+        if split >= size { return digits + utf8.repeat("0", split - size) + ".0"; }
+        return utf8.take_chars(digits, split) + "." + utf8.drop_chars(digits, split);
+    }
+    if scale >= end && scale - end < 5 {
+        return "0." + utf8.repeat("0", scale - end) + digits;
+    }
+    let suffix = if size == 1 { "0" } else { utf8.drop_chars(digits, 1) };
+    let exp = if scale >= end { "-" + int_text(scale - end + 1) }
+              else { int_text(end - scale - 1) };
+    utf8.take_chars(digits, 1) + "." + suffix + "e" + exp
+}
+
+fn _page_number(int bits, bool small) -> text {
+    let mask = if small { 0x7f800000 } else { 0x7ff0000000000000 };
+    if bits & mask == mask { return "null"; }
+    // At exact powers of two the lower neighbour is closer. Use the
+    // shorter interval's even tie rule for both precisions.
+    let regular = small && (bits & 0x7fffff) != 0;
+    // Preserve the prior writer's choice for large doubles spaced at
+    // least 1024 apart, where the lower midpoint is itself an integer.
+    let wide = !small && ((bits >> 52) & 2047) >= 1085 && (bits & 0xfffffffffffff) != 0;
+    _round_trip(bits, small, regular, regular || wide, _page_digits)
+}

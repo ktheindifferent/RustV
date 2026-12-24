@@ -161,6 +161,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
         (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
         (Path::new("core/native_keys.rv"), include_str!("../core/native_keys.rv")),
+        (Path::new("core/native_mouse.rv"), include_str!("../core/native_mouse.rv")),
         (Path::new("core/native_ata.rv"), include_str!("../core/native_ata.rv")),
         (Path::new("core/native_io.rv"), include_str!("../core/native_io.rv")),
         (Path::new("core/native_blocks.rv"), include_str!("../core/native_blocks.rv")),
@@ -253,6 +254,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type Alarm = rv_Alarm;
         pub type Modifiers = rv_Modifiers;
         pub type KeyEvent = rv_KeyEvent;
+        pub type Pointer = rv_Pointer;
+        pub type MouseEvent = rv_MouseEvent;
         pub type KeySample = rv_KeySample;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
@@ -659,10 +662,10 @@ fn library(backend: &mut Command, name: &str, file: &Path) -> Result<()> {
 }
 
 pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()> {
-    let visual = sdk.join("lantern-engine");
+    let visual = super::lantern_target(sdk, "lantern-engine");
     let engine = visual.join("liblantern_engine.rlib");
     if !engine.is_file() {
-        return Err("--lantern-host requires a private LanternEngine SDK".into());
+        return Err("a native game host requires the Lantern SDK. Check rustv1 --lantern and rustv1 --sdl".into());
     }
     let revision = fs::read_to_string(visual.join("REVISION"))
         .map_err(|e| format!("missing LanternEngine revision: {e}"))?;
@@ -679,6 +682,23 @@ pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()>
     }
     backend.args(["--cfg", "rustv_host"]).arg("-L").arg(&visual);
     library(backend, "lantern_engine", &engine)?;
+    for name in ["sdl3_sys", "png"] {
+        let mut file = None;
+        for entry in fs::read_dir(&visual).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_name().to_str().is_some_and(|n| valid_library(n, name))
+                && file.replace(entry.path()).is_some()
+            {
+                return Err(format!("ambiguous LanternEngine library {name}"));
+            }
+        }
+        library(backend, name, &file.ok_or_else(|| format!("missing LanternEngine library {name}"))?)?;
+    }
+    // The portable game component contains SDL and Lantern. The full SDK
+    // additionally publishes the network and serialization dependencies.
+    if cfg!(portable_sdk) {
+        return Ok(());
+    }
     let libraries = fs::read_to_string(sdk.join("packages/host-libraries.txt"))
         .map_err(|e| format!("missing native host library manifest: {e}"))?;
     let mut required = std::collections::BTreeSet::from(["serde", "serde_json", "reqwest"]);
@@ -694,23 +714,7 @@ pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()>
     if !required.is_empty() {
         return Err("incomplete native host library manifest".into());
     }
-    let mut png = None;
-    for entry in fs::read_dir(&visual).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        if entry
-            .file_name()
-            .to_str()
-            .is_some_and(|n| valid_library(n, "png"))
-            && png.replace(entry.path()).is_some()
-        {
-            return Err("ambiguous LanternEngine PNG library".into());
-        }
-    }
-    library(
-        backend,
-        "png",
-        &png.ok_or("missing LanternEngine PNG library")?,
-    )
+    Ok(())
 }
 
 fn valid_library(file: &str, name: &str) -> bool {

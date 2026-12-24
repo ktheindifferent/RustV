@@ -1,0 +1,168 @@
+// RustV-SDL, an independent port based on SDL 3.4.14 src/stdlib/SDL_iconv.c.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// These format IDs follow the pinned SDL table. ASCII, Latin-1 and UTF-8
+// are 1..3. UTF-16 (4..6) and UTF-32 (7..9) each have automatic, BE and
+// LE forms. UCS-2 (10,11) and UCS-4 (12,13) are fixed-width BE/LE pairs.
+// Status is the magnitude of the SDL_ICONV error, or zero for success.
+copy struct SdlConversion(int source, int target, int consumed, int written, int total, int status);
+
+fn encoding_host(int automatic) -> int {
+    return automatic + (if native.little_endian() { 2 } else { 1 });
+}
+
+fn encoding_order(int format, native.View src) -> int {
+    if format != 4 && format != 7 { return format; }
+    // Preserve SDL 3.4.14's selection for both byte patterns. It searches
+    // all complete units, then converts the marker as ordinary input.
+    let unit = if format == 4 { 2 } else { 4 };
+    let mut pos = 0;
+    while native.length(src) - pos >= unit {
+        let a = native.u8(src, pos);
+        let b = native.u8(src, pos + 1);
+        if unit == 2 {
+            if a == 255 && b == 254 { return 5; }
+            if a == 254 && b == 255 { return 6; }
+        } else {
+            let c = native.u8(src, pos + 2);
+            let d = native.u8(src, pos + 3);
+            if a == 255 && b == 254 && c == 0 && d == 0 { return 8; }
+            if a == 0 && b == 0 && c == 254 && d == 255 { return 9; }
+        }
+        pos += unit;
+    }
+    return encoding_host(format);
+}
+
+// Unlike the null-terminated string API, a zero byte is a real character.
+// A partial character requests more input. A malformed one consumes just
+// its valid prefix and produces a replacement.
+fn encoding_utf8(native.View src, int at) -> SdlRune {
+    let lead = native.u8(src, at);
+    if lead < 128 { return SdlRune(lead, 1); }
+    if lead < 192 || lead >= 248 { return SdlRune(0xfffd, 1); }
+    let size = if lead < 224 { 2 } else if lead < 240 { 3 } else { 4 };
+    if native.length(src) - at < size { return SdlRune(0, 0); }
+    let mut value = lead & (127 >> size);
+    let mut n = 1;
+    while n < size {
+        let byte = native.u8(src, at + n);
+        if (byte & 192) != 128 { return SdlRune(0xfffd, n); }
+        value = (value << 6) | (byte & 63);
+        n += 1;
+    }
+    let minimum = if size == 2 { 128 } else if size == 3 { 2048 } else { 65536 };
+    if value < minimum || value > 0x10ffff || value == 0xfffe || value == 0xffff
+        || (value >= 0xd800 && value <= 0xdfff) { return SdlRune(0xfffd, size); }
+    return SdlRune(value, size);
+}
+
+fn encoding_swap(int format) -> bool {
+    let big = format == 5 || format == 8 || format == 10 || format == 12;
+    return big == native.little_endian();
+}
+
+fn encoding_read(int format, native.View src, int at) -> SdlRune {
+    if format == 1 { return SdlRune(native.u8(src, at) & 127, 1); }
+    if format == 2 { return SdlRune(native.u8(src, at), 1); }
+    if format == 3 { return encoding_utf8(src, at); }
+    let left = native.length(src) - at;
+    let swap = encoding_swap(format);
+    if format == 8 || format == 9 || format >= 12 {
+        if left < 4 { return SdlRune(0, 0); }
+        let word = native.u32(src, at);
+        return SdlRune(if swap { math.swap_bytes32(word) } else { word }, 4);
+    }
+    if left < 2 { return SdlRune(0, 0); }
+    let first = native.u16(src, at);
+    let a = if swap { math.swap_bytes16(first) } else { first };
+    if format >= 10 || a < 0xd800 || a > 0xdfff { return SdlRune(a, 2); }
+    if a >= 0xdc00 { return SdlRune(0xfffd, 2); }
+    if left < 4 { return SdlRune(0, 0); }
+    let second = native.u16(src, at + 2);
+    let b = if swap { math.swap_bytes16(second) } else { second };
+    if b < 0xdc00 || b > 0xdfff { return SdlRune(0xfffd, 4); }
+    return SdlRune(0x10000 + ((a - 0xd800) << 10) + (b - 0xdc00), 4);
+}
+
+fn encoding_half(native.Buffer dst, int at, int word, bool swap) {
+    native.put_u16(dst, at, if swap { math.swap_bytes16(word) } else { word });
+}
+
+// Reserve the entire output character before touching the buffer. A retry
+// must never duplicate half of a pair or observe a partial UTF-8 sequence.
+fn encoding_write(int format, native.Buffer dst, int at, int value) -> int {
+    let left = native.capacity(dst) - at;
+    if left == 0 { return 0; }
+    if format <= 2 {
+        let limit = if format == 1 { 127 } else { 255 };
+        native.put_u8(dst, at, if value > limit { 63 } else { value });
+        return 1;
+    }
+    let limit = if format >= 12 { 0x7fffffff } else if format >= 10 { 0xffff } else { 0x10ffff };
+    let ch = if value > limit { 0xfffd } else { value };
+    if format == 3 {
+        if ch < 128 { native.put_u8(dst, at, ch); return 1; }
+        let size = if ch < 2048 { 2 } else if ch < 65536 { 3 } else { 4 };
+        if left < size { return 0; }
+        let tag = if size == 2 { 192 } else if size == 3 { 224 } else { 240 };
+        let mut bits = ch;
+        let mut i = size - 1;
+        while i > 0 {
+            native.put_u8(dst, at + i, 128 | (bits & 63));
+            bits = bits >> 6;
+            i -= 1;
+        }
+        native.put_u8(dst, at, tag | bits);
+        return size;
+    }
+    let swap = encoding_swap(format);
+    if format == 8 || format == 9 || format >= 12 {
+        if left < 4 { return 0; }
+        native.put_u32(dst, at, if swap { math.swap_bytes32(ch) } else { ch });
+        return 4;
+    }
+    if ch < 65536 {
+        if left < 2 { return 0; }
+        encoding_half(dst, at, ch, swap);
+        return 2;
+    }
+    if left < 4 { return 0; }
+    encoding_half(dst, at, 0xd800 + ((ch - 65536) >> 10), swap);
+    encoding_half(dst, at + 2, 0xdc00 + (ch & 1023), swap);
+    return 4;
+}
+
+export fn sdl_convert_bytes(int from, int to, native.View src, native.Buffer dst) -> SdlConversion {
+    if from < 1 || from > 13 || to < 1 || to > 13 { return SdlConversion(from, to, 0, 0, 0, 1); }
+    if native.capacity(dst) == 0 { return SdlConversion(from, to, 0, 0, 0, 2); }
+    let source = encoding_order(from, src);
+    let mut target = to;
+    let mut input = 0;
+    let mut output = 0;
+    if to == 4 || to == 7 {
+        target = encoding_host(to);
+        output = encoding_write(target, dst, 0, 0xfeff);
+        if output == 0 { return SdlConversion(source, to, 0, 0, 0, 2); }
+    }
+    // The descriptor remembers the selected order even on a short write.
+    // SDL commits both cursors only after the first full character.
+    let mut written = 0;
+    let mut total = 0;
+    while input < native.length(src) {
+        let rune = encoding_read(source, src, input);
+        if rune.bytes == 0 { return SdlConversion(source, target, input, written, total, 4); }
+        let size = encoding_write(target, dst, output, rune.code);
+        if size == 0 { return SdlConversion(source, target, input, written, total, 2); }
+        input += rune.bytes;
+        output += size;
+        written = output;
+        total += 1;
+    }
+    return SdlConversion(source, target, input, written, total, 0);
+}
