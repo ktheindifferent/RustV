@@ -297,3 +297,29 @@ fn test_parquet_timestamp_units() -> result<unit> {
     ]);
     ok(())
 }
+
+// A 4 KiB dictionary entry and a single run of 65,537 indices. A small
+// projection fits. Expanding the entire run would exceed 256 MiB.
+fn parquet_run(text value, bytes nulls, bytes offset) -> bytes {
+    buf.join([b"PAR1",hex"15041588401588404c15021500000000100000",e.bytes(value),
+        hex"1506150a150a5c1582800815",nulls,hex"158280081510150015001200000182800800",
+        hex"1502192c480174150200150c250018017625000016828008191c19",
+        hex"1c26001c150c192500101918017615001682800816e44016e44026",offset,hex"2608000016e440168280080000",
+        hex"45000000",b"PAR1"],b"")
+}
+
+fn test_parquet_dictionary_window() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"run.parquet");
+    let value = t.repeat("x",4096);
+    io.with_writer(file,|out| io.write(out,parquet_run(value,hex"00",hex"ae40")))?;
+    let page = p.read_page(file,65536,1,[])?;
+    test.equal(page.total,65537);
+    test.equal(page.rows,["{\"v\":\""+value+"\"}"]);
+    test.expect(is_err(p.read_page(file,0,MAX_INT,[])),"excessive dictionary expansion");
+    for bad in [parquet_run(value,hex"02",hex"ae40"),parquet_run(value,hex"00",hex"b040")] {
+        io.with_writer(file,|out| io.write(out,bad))?;
+        test.expect(is_err(p.read_page(file,0,1,[])),"wrong null count or data offset");
+    }
+    ok(())
+}

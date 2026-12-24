@@ -35,7 +35,8 @@ pub(super) fn catalog(file: &mut File) -> Result<Catalog, Failure> {
         return Err("invalid Parquet file signature".into());
     }
     let len = u32::from_le_bytes(tail[..4].try_into()?) as u64;
-    if len > 128 * 1024 * 1024 || len + 12 > size {
+    block_on(super::rv__footer_size(len))?;
+    if len + 12 > size {
         return Err("invalid Parquet footer length".into());
     }
     let offset = size - 8 - len;
@@ -152,10 +153,12 @@ impl Decoder {
         let mut pos = chunk.p_start;
         let stop = pos + chunk.p_stored;
         let mut dictionary = None;
+        let mut first_data = true;
         let mut seen = 0;
         let mut count = 0;
         let mut out = Vec::new();
         while pos < stop && count < chunk.p_values {
+            let page = pos;
             let head = header(file, pos, stop - pos)?;
             let data = pos + head.p_header;
             pos = data + head.p_stored;
@@ -163,7 +166,7 @@ impl Decoder {
                 continue;
             }
             if head.p_tag == 2 {
-                if count != 0 || dictionary.is_some() {
+                if !first_data || dictionary.is_some() || page >= chunk.p_data {
                     return Err("unexpected Parquet dictionary".into());
                 }
                 let bytes = self.body(file, data, &head, chunk.p_codec)?;
@@ -173,6 +176,12 @@ impl Decoder {
                     head.p_count,
                 ))?);
                 continue;
+            }
+            if first_data {
+                if page != chunk.p_data {
+                    return Err("wrong Parquet data page offset".into());
+                }
+                first_data = false;
             }
             if head.p_count > chunk.p_values - count {
                 return Err("too many Parquet page values".into());
@@ -199,7 +208,11 @@ impl Decoder {
                 return Err("too many rows in Parquet column".into());
             }
             seen = next;
-            out.extend(items.elements());
+            if out.is_empty() {
+                out = items.into_vec();
+            } else {
+                out.extend(items.into_vec());
+            }
             if high < rows && (seen > high || (seen == high && node.p_repetition == 0)) {
                 break;
             }
@@ -277,7 +290,11 @@ pub(super) fn read_page(
             RvList::from_vec(batch),
             high - low,
         ))?;
-        rows.extend(json.elements());
+        if rows.is_empty() {
+            rows = json.into_vec();
+        } else {
+            rows.extend(json.into_vec());
+        }
     }
     Ok((window, meta.p_rows, RvList::from_vec(rows)))
 }
@@ -299,8 +316,8 @@ pub(super) fn project(path: &Path, names: RvList<String>) -> Result<RvList<Strin
     for index in block_on(super::rv__required(meta.p_fields.clone(), names))?.elements() {
         let column = &meta.p_fields.as_slice()[index as usize];
         let data = decoder.read_column(&mut file, column, group, 0, 1)?;
-        let value = data.as_slice().first().ok_or("missing projected string")?;
-        values.push(block_on(super::rv__text_item(value.clone()))?);
+        let value = data.into_vec().pop().ok_or("missing projected string")?;
+        values.push(block_on(super::rv__text_item(value))?);
     }
     Ok(RvList::from_vec(values))
 }

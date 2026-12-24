@@ -7,7 +7,7 @@ use std bytes as buf;
 struct _Chunk(bytes header, bytes metadata, int plain, int stored);
 
 fn _chunk(_Leaf leaf, int offset, int count, int raw, int compressed) -> result<_Chunk> {
-    if compressed>2147483647 { return err("compressed Parquet page too large"); }
+    _page_sizes(count,raw,compressed)?;
     // One V1 data page per column chunk, PLAIN values and RLE levels.
     let header = buf.join([hex"150015",_pos(raw),hex"15",_pos(compressed),
         hex"2c15",_pos(count),hex"1500150615060000"],b"");
@@ -39,5 +39,9 @@ fn _footer(_Layout layout, int rows, list<bytes> groups, list<(text,text)> entri
     let footer = buf.join([hex"150219",_sequence(12,layout.schema),hex"16",_pos(rows),
         hex"19",_sequence(12,groups),hex"19",_sequence(12,extra),hex"18",
         _blob("RustV parquet 1"),hex"00"],b"");
+    _footer_size(buf.len(footer))?;
+    // At least one byte per node. For a large footer, check the same
+    // structural bound that the reader enforces before publication.
+    if buf.len(footer)>_metadata_nodes() { _thrift(footer)?; }
     ok(buf.join([footer,_word32(buf.len(footer))?,b"PAR1"],b""))
 }

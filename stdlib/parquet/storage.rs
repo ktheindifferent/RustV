@@ -131,8 +131,8 @@ impl Reader {
                 .decoder
                 .read_column(&mut self.file, &fields[i], group, self.row, self.row + 1)
                 .map_err(|e| e.to_string())?;
-            let value = values.as_slice().first().ok_or("missing Parquet row")?;
-            cells[i] = block_on(crate::rv__storage_cell(value.clone()))?;
+            let value = values.into_vec().pop().ok_or("missing Parquet row")?;
+            cells[i] = block_on(crate::rv__storage_cell(value))?;
         }
         Ok(Record {
             schema: self.schema(),

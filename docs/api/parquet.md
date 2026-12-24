@@ -93,9 +93,12 @@ Zstandard. It reads plain, dictionary, delta, run-length and byte-stream
 split values. Map keys must be strings. It checks column ranges before
 seeking, reads only selected columns and returns a whole JSON object per
 row. A single page header may use up to 16 MiB. Each encoded and decoded
-page may use up to 256 MiB and describe up to 16,777,216 values including
-nulls. The reconstructed bytes in a delta string page have the same
-256 MiB limit. Split larger pages when creating the file.
+page may use up to 320 MiB and describe up to 16,777,216 values including
+nulls. The writer enforces both limits before it publishes the file.
+A delta string page can reconstruct up to 256 MiB. A dictionary page
+can supply up to 256 MiB of repeated string or binary data per selected
+data page window. Request fewer rows to reduce dictionary expansion.
+Split larger pages when creating the file.
 
 Named timestamps use the IANA 2025b offset data from the previous SDK.
 A time zone in the embedded schema refines a Parquet timestamp when the
