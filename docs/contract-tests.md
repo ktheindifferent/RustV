@@ -400,6 +400,13 @@ The [compression cases](../tests/contracts/stdlib/compression.rv) check
 repeated blocks against exact and one-byte-short output limits. Run
 `python3 tools/contracts.py stdlib.archive stdlib.filesystem stdlib.compression --seed 6630 --cases 128`.
 
+Run `python3 tools/contracts.py stdlib.platform stdlib.archive --stage 2 --cases 256 --seed 970312 --sdk-coverage --timeout 1200`.
+The [record tests](../tests/contracts/stdlib/platform.rv) check
+512-byte tar headers and padding without writing files. Replay `0`
+and `1` for the largest octal size and the first binary size. These
+tests also check that a multibyte name is never cut within a character
+and that the long name and link records precede the member header.
+
 The [integer checks](../tests/contracts/stdlib/math.rv) determine which
 signed operations fit before comparing the ordinary, checked and
 saturating results. They include division by zero, the smallest signed

@@ -193,7 +193,7 @@ HOST_MODULES = {
 # numbers. The suites provide in-memory file and directory operations.
 FRAGMENTS = {
     "git_history": (("use std bytes as buf;", "host fn query("), ("fn _deadline(", None)),
-    "archive": (("use std bytes ", "host fn zeroes("), ("fn _portable(", "fn _short(")),
+    "archive": (("use std bytes ", "host fn zeroes("), ("struct _Field(", "struct Writer(")),
     "audio": (("fn _interpolate(", None),),
     "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
     "dsp": (("fn _frames(", "fn process("),),

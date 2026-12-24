@@ -569,6 +569,14 @@ Run
 `python3 tools/contracts.py stdlib.physics --seed 30981 --cases 512`
 for world capacity, contact, clock and query checks. The clock oracle
 uses exact multiples of 1/1024 second for integer ticks and remainders.
+Run `python3 tools/contracts.py stdlib.platform stdlib.archive --stage 2 --cases 256 --seed 970312 --sdk-coverage --timeout 1200`.
+The `archive` fragment in `tools/contracts.py` includes the GNU tar
+record builder from `core/archive.rv`. The platform fixture supplies
+only zeroed fields and padding of up to 512 bytes. Test binary sizes
+through the header alone to avoid allocating the payload. The regular
+archive suite still exercises the host writer and staged publication.
+A child path below a regular file must leave the original bytes intact.
+
 Run `python3 tools/contracts.py stdlib.platform stdlib.windows_arguments --seed 9381 --cases 128`
 for the Windows wildcard and UTF-16 checks. Supply paths from the fixture
 so the same ordered substitutions run on every host.

@@ -152,3 +152,136 @@ fn test_platform_bad_prefix() -> result<unit> {
         ok(())
     })
 }
+
+// The standalone record builder only asks the host for zeroed fields
+// and padding. A binary size field does not allocate the corresponding
+// file contents, even at the largest unsigned size.
+fn zeroes(int count) -> bytes {
+    test.expect(count <= 512, "oversized tar allocation");
+    encoding.bytes(text.repeat("\0", count))
+}
+
+fn tar_octal(bytes field) -> int {
+    let end = bytes.len(field)-1;
+    test.equal(field[end], 0);
+    let mut value = 0;
+    for i in 0..end {
+        let digit = field[i];
+        test.expect(digit >= 48 && digit <= 55, "non-octal tar field");
+        value = value*8 + digit-48;
+    }
+    value
+}
+
+fn test_platform_tar_header() -> result<unit> {
+    trials(|n| {
+        let limit = 1 << 33;
+        let size = if n == 0 { limit-1 } else if n == 1 { limit } else { n };
+        let header = _header(b"item", b"", 48, n, size);
+        test.equal(bytes.len(header), 512);
+        test.equal(header[..5], b"item\0");
+        test.equal(tar_octal(header[100..108]), n & 0o777);
+        test.equal(header[156], 48);
+        test.equal(header[257..265], b"ustar  \0");
+        if size < limit {
+            test.equal(tar_octal(header[124..136]), size);
+        } else {
+            test.equal(header[124..128], hex"80000000");
+            test.equal(encoding.read_uint_be(header, 128, 8), some(size));
+        }
+        let mut sum = 0;
+        for i in 0..512 {
+            sum += if i >= 148 && i < 156 { 32 } else { header[i] };
+        }
+        test.equal(tar_octal(header[148..156]), sum);
+        let padding = _pad(size);
+        test.expect(padding < 512, "excess tar padding");
+        test.equal((size%512 + padding)%512, 0);
+        ok(())
+    })
+}
+
+fn test_platform_tar_records() -> result<unit> {
+    trials(|n| {
+        let count = 97 + n%4;
+        let stem = text.repeat("a", count);
+        let name = encoding.bytes(stem + "雪");
+        let target = encoding.bytes(text.repeat("b", 101 + draw(n, 0)%60));
+        let data = sample_bytes(n, [0, 1, 511, 512, 513][n%5]);
+        let file = bytes.join(_records(name, none(), data, 0o755, false)?, b"");
+        let link = bytes.join(_records(name, some(target), b"", 0, false)?, b"");
+        let long = count > 97;
+        let at = if long { 1024 } else { 0 };
+        if long {
+            test.equal(file[..1024], link[..1024]);
+            test.equal(file[156], 76);
+            test.equal(tar_octal(file[124..136]), bytes.len(name)+1);
+            test.equal(file[512..512 + bytes.len(name)], name);
+            test.equal(file[512 + bytes.len(name)..1024], zeroes(512-bytes.len(name)));
+        }
+        // The 100-byte fallback cannot retain only part of a scalar.
+        let short = if long { encoding.bytes(stem) } else { name };
+        test.equal(file[at..at+100], bytes.concat(short, zeroes(100-bytes.len(short))));
+        let size = bytes.len(data);
+        let first = at+512;
+        let padded = (size+511)/512*512;
+        test.equal(bytes.len(file), first+padded);
+        test.equal(tar_octal(file[at+124..at+136]), size);
+        test.equal(file[first..first+size], data);
+        test.equal(file[first+size..], zeroes(padded-size));
+
+        test.equal(bytes.len(link), at+1536);
+        test.equal(link[at+156], 75);
+        test.equal(tar_octal(link[at+124..at+136]), bytes.len(target)+1);
+        test.equal(link[first..first+bytes.len(target)], target);
+        test.equal(link[first+bytes.len(target)..at+1024], zeroes(512-bytes.len(target)));
+        test.equal(link[at+1024..at+1124], file[at..at+100]);
+        test.equal(link[at+1024+156], 50);
+        test.equal(tar_octal(link[at+1024+124..at+1024+136]), 0);
+        ok(())
+    })
+}
+
+fn test_platform_archive_components() -> result<unit> {
+    trials(|n| {
+        let dir = "d" + int_text(n);
+        let leaf = encoding.bytes(dir + "/leaf/");
+        let raw = encoding.bytes(dir + "\\\\.\\leaf\\");
+        let parts = _records(raw, none(), b"", 0o644, true)?;
+        test.equal(parts[0][..bytes.len(leaf)+1], bytes.concat(leaf, hex"00"));
+        for bad in [b"", b".", b"./x", b"a\\..\\b", b"\\root", b"\\\\host\\share", b"Z:x", b"a\0b"] {
+            test.expect(is_err(_records(bad, none(), b"", 0, true)), "accepted invalid member");
+        }
+        let drive = encoding.bytes("D:/" + dir);
+        test.equal(_prefix(drive), 2);
+        test.expect(!_relative(drive, true), "drive member accepted on Windows");
+        test.expect(_relative(drive, false), "colon rejected on POSIX");
+        let server = encoding.bytes("//" + dir + "/share");
+        let path = bytes.concat(server, b"/x");
+        test.equal(_prefix(path), bytes.len(server));
+        test.equal(_prefix(server), bytes.len(server));
+        for invalid in [b"//", b"///", b"//x", b"//x/", b"//x//share"] {
+            test.equal(_prefix(invalid), 0);
+        }
+        // A prefix can fit the field by itself yet leave too little
+        // space for the root and next component.
+        let share = encoding.bytes("//h/" + text.repeat("s", 95+n%4));
+        let absolute = bytes.concat(share, b"/x");
+        let field = _link(absolute, true);
+        test.expect(bytes.len(field.short) <= 100, "UNC link overran its header");
+        test.equal(field.extended, absolute);
+        let root = _link(b"/relative//./leaf/", false);
+        test.equal((root.short, root.extended), (b"/relative/leaf/", b""));
+        let boundary = encoding.bytes(text.repeat("b", 100));
+        for separator in [b"/", b"/x"] {
+            let full = bytes.concat(boundary, separator);
+            let item = _member(full);
+            test.equal((item.short, item.extended), (boundary, full));
+        }
+        let redundant = encoding.bytes("d/" + text.repeat("/", 100) + dir + "/" + text.repeat("z", 110));
+        let member = _member(redundant);
+        test.equal(member.extended, redundant);
+        test.equal(_label(member), "d/");
+        ok(())
+    })
+}
