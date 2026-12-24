@@ -6,16 +6,97 @@
 use rustv_std::{worker, Image, RvList};
 use std::sync::Arc;
 
-mod generated {
-    include!(env!("RUSTV_SDL_SLICES_RS"));
-}
-use generated::rustv as port;
-
 // The same RustV sources implement the optional SDL C bindings. Borrow
 // byte slices only for the duration of one synchronous call.
 #[allow(non_snake_case)]
 mod host {
-    use super::policy::native::{Buffer, View};
+    use super::{
+        policy::native::{Buffer, View},
+        Image,
+    };
+    pub(super) fn rv__names<T>(
+        from: String,
+        input: String,
+        to: String,
+        output: String,
+        call: impl Fn(View, View, View, View) -> T,
+    ) -> T {
+        call(
+            View::Read(from.as_bytes()),
+            View::Read(input.as_bytes()),
+            View::Read(to.as_bytes()),
+            View::Read(output.as_bytes()),
+        )
+    }
+
+    pub(super) fn rv__draw_limit() -> u64 {
+        super::DRAW_LIMIT
+    }
+
+    pub(super) fn rv__sized(w: u64, h: u64) -> Result<(), String> {
+        super::super::raster::size(w, h).map(|_| ())
+    }
+
+    pub(super) fn rv__shape(source: Image) -> Result<(u64, u64), String> {
+        let (w, h) = source.dimensions();
+        rv__sized(w as u64, h as u64)?;
+        Ok((w as u64, h as u64))
+    }
+
+    pub(super) fn rv__from_rgba(w: u64, h: u64, data: Arc<[u8]>) -> Result<Image, String> {
+        Image::from_rgba(w, h, &data)
+    }
+
+    pub(super) fn rv__rgba<T>(
+        source: Image,
+        read: impl Fn(View, u64, u64) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let (w, h, data) = source.rgba_pixels();
+        drop(source);
+        rv__sized(w as u64, h as u64)?;
+        read(View::Read(&data), w as u64, h as u64)
+    }
+
+    pub(super) fn rv__canvas(
+        w: u64,
+        h: u64,
+        work: u64,
+        draw: impl Fn(Buffer, Buffer) -> Result<(), String>,
+    ) -> Result<Image, String> {
+        rv__sized(w, h)?;
+        let mut out = vec![0; (w * h * 4) as usize];
+        let mut scratch = vec![0; work as usize];
+        draw(Buffer::new(&mut out), Buffer::new(&mut scratch))?;
+        Image::from_rgba(w, h, &out)
+    }
+
+    pub(super) fn rv__edit(
+        source: Image,
+        work: u64,
+        draw: impl Fn(Buffer, u64, u64, Buffer) -> Result<(), String>,
+    ) -> Result<Image, String> {
+        let (w, h, mut data) = source.rgba_pixels();
+        drop(source);
+        let (w, h) = (w as u64, h as u64);
+        rv__sized(w, h)?;
+        let mut scratch = vec![0; work as usize];
+        draw(Buffer::new(&mut data), w, h, Buffer::new(&mut scratch))?;
+        Image::from_rgba(w, h, &data)
+    }
+
+    pub(super) fn rv__tiles(
+        canvas: Image,
+        source: Image,
+        plan: super::policy::rv_StampPlan,
+        draw: impl Fn(View, Buffer) -> Result<(), String>,
+    ) -> Result<Image, String> {
+        let [from, visible] = super::stamp::rects(plan);
+        let sprite = source.rgba_region(from)?;
+        let mut dest = canvas.rgba_region(visible)?;
+        draw(View::Read(&sprite), Buffer::new(&mut dest))?;
+        canvas.with_rgba_region(visible, &dest)
+    }
+
     use std::sync::Arc;
 
     pub(super) fn rv__string_view<T>(text: String, read: impl Fn(View) -> T) -> T {
@@ -77,6 +158,7 @@ mod host {
 }
 #[allow(unused, nonstandard_style)]
 mod policy {
+    use super::Image;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_api.rs"));
 }
 pub use policy::{rv_DateTime as DateTime, rv_DayInfo as DayInfo, rv_Roll as Roll};
@@ -88,13 +170,8 @@ mod audio_stream;
 pub use audio_stream::AudioStream;
 #[path = "sdl_bitmap.rs"]
 pub(super) mod bitmap;
-#[path = "sdl_draw.rs"]
-mod draw;
 #[path = "sdl_index.rs"]
 pub mod index;
-#[path = "sdl_pixels.rs"]
-mod pixels;
-use pixels::packed_format as details;
 #[path = "sdl_mesh.rs"]
 pub mod mesh;
 #[path = "sdl_stamp.rs"]
@@ -167,35 +244,21 @@ const DRAW_LIMIT: u64 = if cfg!(target_family = "wasm") {
     64 * 1024 * 1024
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Point {
-    pub p_x: f32,
-    pub p_y: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rect {
-    pub p_x: f32,
-    pub p_y: f32,
-    pub p_width: u64,
-    pub p_height: u64,
-}
+pub use policy::{
+    rv_IndexSpec as IndexSpec, rv_PixelSpec as PixelSpec, rv_Point as Point, rv_Rect as Rect,
+    rv_Vertex as Vertex,
+};
 
 pub async fn rv_point(x: f32, y: f32) -> Point {
-    Point { p_x: x, p_y: y }
+    policy::rv_point(x, y)
 }
 
 pub async fn rv_rect(x: f32, y: f32, width: u64, height: u64) -> Rect {
-    Rect {
-        p_x: x,
-        p_y: y,
-        p_width: width,
-        p_height: height,
-    }
+    policy::rv_rect(x, y, width, height)
 }
 
 pub async fn rv_surface(width: u64, height: u64, rgba: u64) -> Result<Image, String> {
-    worker(move || draw::surface(width, height, rgba)).await
+    worker(move || policy::rv_surface(width, height, rgba)).await
 }
 
 pub async fn rv_blit(
@@ -205,7 +268,7 @@ pub async fn rv_blit(
     tint: u64,
     mode: String,
 ) -> Result<Image, String> {
-    worker(move || stamp::copy(canvas, source, None, target, tint, &mode)).await
+    worker(move || policy::rv_blit(canvas, source, target, tint, mode)).await
 }
 
 pub async fn rv_blit_region(
@@ -216,7 +279,7 @@ pub async fn rv_blit_region(
     tint: u64,
     mode: String,
 ) -> Result<Image, String> {
-    worker(move || stamp::copy(canvas, source, Some(crop), target, tint, &mode)).await
+    worker(move || policy::rv_blit_region(canvas, source, crop, target, tint, mode)).await
 }
 
 pub async fn rv_draw_points(
@@ -225,7 +288,15 @@ pub async fn rv_draw_points(
     rgba: u64,
     mode: String,
 ) -> Result<Image, String> {
-    worker(move || draw::paint(canvas, draw::Batch::Points(points), rgba, &mode)).await
+    worker(move || {
+        policy::rv_draw_points(
+            canvas,
+            policy::RvList::from_shared(points.into_shared()),
+            rgba,
+            mode,
+        )
+    })
+    .await
 }
 
 pub async fn rv_draw_lines(
@@ -234,7 +305,15 @@ pub async fn rv_draw_lines(
     rgba: u64,
     mode: String,
 ) -> Result<Image, String> {
-    worker(move || draw::paint(canvas, draw::Batch::Lines(points), rgba, &mode)).await
+    worker(move || {
+        policy::rv_draw_lines(
+            canvas,
+            policy::RvList::from_shared(points.into_shared()),
+            rgba,
+            mode,
+        )
+    })
+    .await
 }
 
 pub async fn rv_fill_rects(
@@ -243,26 +322,19 @@ pub async fn rv_fill_rects(
     rgba: u64,
     mode: String,
 ) -> Result<Image, String> {
-    worker(move || draw::paint(canvas, draw::Batch::Rects(rects), rgba, &mode)).await
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Vertex {
-    pub p_x: f32,
-    pub p_y: f32,
-    pub p_u: f32,
-    pub p_v: f32,
-    pub p_rgba: u64,
+    worker(move || {
+        policy::rv_fill_rects(
+            canvas,
+            policy::RvList::from_shared(rects.into_shared()),
+            rgba,
+            mode,
+        )
+    })
+    .await
 }
 
 pub async fn rv_vertex(x: f32, y: f32, u: f32, v: f32, rgba: u64) -> Vertex {
-    Vertex {
-        p_x: x,
-        p_y: y,
-        p_u: u,
-        p_v: v,
-        p_rgba: rgba,
-    }
+    policy::rv_vertex(x, y, u, v, rgba)
 }
 
 pub async fn rv_geometry(
@@ -272,13 +344,12 @@ pub async fn rv_geometry(
     indices: RvList<u64>,
 ) -> Result<Image, String> {
     worker(move || {
-        let (w, h, mut data) = canvas.rgba_pixels();
-        let (sw, sh, texture) = source.rgba_pixels();
-        super::raster::size(w as u64, h as u64)?;
-        super::raster::size(sw as u64, sh as u64)?;
-        let (v, i) = mesh::pack(vertices, indices)?;
-        mesh::rgba(&v, &i, (&texture, sw, sh), (&mut data, w, h))?;
-        Image::from_rgba(w as u64, h as u64, &data)
+        policy::rv_geometry(
+            canvas,
+            source,
+            policy::RvList::from_shared(vertices.into_shared()),
+            policy::RvList::from_shared(indices.into_shared()),
+        )
     })
     .await
 }
@@ -307,10 +378,6 @@ pub async fn rv_murmur3(data: Arc<[u8]>, seed: u64) -> u64 {
     worker(move || policy::rv_murmur3(data, seed)).await
 }
 
-fn plane(w: u64, h: u64) -> port::rv_SdlPlane {
-    port::rv_SdlPlane(w, h, w * 4)
-}
-
 pub async fn rv_nine_slice(
     source: Image,
     width: u64,
@@ -320,27 +387,7 @@ pub async fn rv_nine_slice(
     right: u64,
     bottom: u64,
 ) -> Result<Image, String> {
-    super::raster::size(width, height)?;
-    worker(move || {
-        let (w, h, bytes) = source.rgba_pixels();
-        let mut out = vec![0; (width * height * 4) as usize];
-        if !port::rv_stamp_panel(
-            &bytes,
-            plane(w as u64, h as u64),
-            &mut out,
-            plane(width, height),
-            left,
-            top,
-            right,
-            bottom,
-        ) {
-            return Err(
-                "nine-slice borders must leave a source center and fit the destination".into(),
-            );
-        }
-        Image::from_rgba(width, height, &out)
-    })
-    .await
+    worker(move || policy::rv_nine_slice(source, width, height, left, top, right, bottom)).await
 }
 
 pub async fn rv_resize(
@@ -349,27 +396,7 @@ pub async fn rv_resize(
     height: u64,
     filter: String,
 ) -> Result<Image, String> {
-    super::raster::size(width, height)?;
-    if !matches!(filter.as_str(), "nearest" | "linear") {
-        return Err("sdl.resize expects nearest or linear".into());
-    }
-    worker(move || {
-        let (w, h, bytes) = source.rgba_pixels();
-        let from = plane(w as u64, h as u64);
-        let to = plane(width, height);
-        let mut out = vec![0; (width * height * 4) as usize];
-        // Choose full intermediate precision on every platform.
-        let ok = if filter == "nearest" {
-            port::rv_sdl_nearest(&bytes, from, &mut out, to, 4, true)
-        } else {
-            port::rv_sdl_bilinear(&bytes, from, &mut out, to, true, true)
-        };
-        if !ok {
-            return Err("unsupported SDL image layout".into());
-        }
-        Image::from_rgba(width, height, &out)
-    })
-    .await
+    worker(move || policy::rv_resize(source, width, height, filter)).await
 }
 
 // Rotation samples all four channels independently. Lantern can pass its
@@ -396,113 +423,45 @@ pub(crate) fn rotate_checked(
     filter: &str,
     fits: impl Fn(u64, u64) -> bool,
 ) -> Result<(usize, usize, Vec<u8>), String> {
+    use policy::native::{Buffer, View};
     let (w, h) = (w as u64, h as u64);
     if !fits(w, h) {
         return Err("invalid image dimensions".into());
     }
-    if bytes.len() != (w * h * 4) as usize {
-        return Err("invalid rotation source".into());
-    }
-    if !degrees.is_finite() {
-        return Err("rotation expects a finite angle in degrees".into());
-    }
-    let smooth = match filter {
-        "nearest" => false,
-        "linear" => true,
-        _ => return Err("rotation expects nearest or linear".into()),
-    };
-    let center = port::rv_SdlPoint2(w as f32 * 0.5, h as f32 * 0.5);
-    let turn = port::rv_sdl_rotation(w, h, degrees.into(), center);
-    let (width, height) = (turn.p_bounds.p_w as u64, turn.p_bounds.p_h as u64);
+    let src = View::Read(bytes);
+    let turn = policy::rv__turn(src, w, h, degrees, filter.into())?;
+    let (width, height) = (turn.p_width, turn.p_height);
     if !fits(width, height) {
         return Err("invalid image dimensions".into());
     }
     let mut out = vec![0; (width * height * 4) as usize];
-    if !port::rv_sdl_rotate(
-        bytes,
-        plane(w, h),
-        &mut out,
-        plane(width, height),
-        4,
-        turn,
-        center,
-        false,
-        false,
-        smooth,
-    ) {
-        return Err("unsupported SDL rotation layout".into());
-    }
+    policy::rv__rotate_into(src, w, h, turn, Buffer::new(&mut out))?;
     Ok((width as usize, height as usize, out))
 }
 
 pub async fn rv_rotate(source: Image, degrees: f32, filter: String) -> Result<Image, String> {
-    worker(move || {
-        let (w, h, bytes) = source.rgba_pixels();
-        let (width, height, out) = rotate_pixels(&bytes, w, h, degrees, &filter)?;
-        Image::from_rgba(width as u64, height as u64, &out)
-    })
-    .await
+    worker(move || policy::rv_rotate(source, degrees, filter)).await
 }
 
 pub async fn rv_flip(source: Image, horizontal: bool, vertical: bool) -> Result<Image, String> {
-    if !horizontal && !vertical {
-        return Ok(source);
-    }
-    worker(move || {
-        let (w, h, mut pixels) = source.rgba_pixels();
-        let pitch = (w * 4) as u64;
-        if horizontal && !port::rv_sdl_flip_horizontal(&mut pixels, pitch, w as u64, 4)
-            || vertical && !port::rv_sdl_flip_vertical(&mut pixels, pitch)
-        {
-            return Err("unsupported SDL image layout".into());
-        }
-        Image::from_rgba(w as u64, h as u64, &pixels)
-    })
-    .await
-}
-
-// Palette entries include alpha, so quantization can change transparency.
-fn palette_bytes(palette: RvList<u64>) -> Result<Vec<u8>, String> {
-    if !(1..=256).contains(&palette.len()) {
-        return Err("an SDL palette needs 1 to 256 RGBA colors".into());
-    }
-    let mut values = Vec::with_capacity(palette.len() * 4);
-    for pixel in palette.elements() {
-        let packed = u32::try_from(pixel).map_err(|_| "expected RGBA colors in 0xRRGGBBAA form")?;
-        values.extend_from_slice(&packed.to_be_bytes());
-    }
-    Ok(values)
+    worker(move || policy::rv_flip(source, horizontal, vertical)).await
 }
 
 pub async fn rv_closest(palette: RvList<u64>, rgba: u64) -> Result<u64, String> {
-    if rgba > u32::MAX as u64 {
-        return Err("expected an RGBA color in 0xRRGGBBAA form".into());
-    }
-    Ok(port::rv_sdl_find_color(&palette_bytes(palette)?, rgba))
+    policy::rv_closest(policy::RvList::from_shared(palette.into_shared()), rgba)
 }
 
 pub async fn rv_quantize(source: Image, palette: RvList<u64>) -> Result<Image, String> {
-    let colors = palette_bytes(palette)?;
-    worker(move || index::quantize(source, &colors)).await
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct IndexSpec {
-    pub p_bits: u64,
-    pub p_order: String,
+    worker(move || policy::rv_quantize(source, policy::RvList::from_shared(palette.into_shared())))
+        .await
 }
 
 pub async fn rv_index_spec(bits: u64, order: String) -> Result<IndexSpec, String> {
-    let spec = IndexSpec {
-        p_bits: bits,
-        p_order: order,
-    };
-    spec.bitmap()?;
-    Ok(spec)
+    policy::rv_index_spec(bits, order)
 }
 
 pub async fn rv_index_bytes(width: u64, height: u64, spec: IndexSpec) -> Result<u64, String> {
-    spec.bytes(width, height)
+    policy::rv_index_bytes(width, height, spec)
 }
 
 pub async fn rv_pack_indices(
@@ -511,7 +470,7 @@ pub async fn rv_pack_indices(
     height: u64,
     spec: IndexSpec,
 ) -> Result<Arc<[u8]>, String> {
-    worker(move || index::pack(&indices, width, height, &spec).map(Into::into)).await
+    worker(move || policy::rv_pack_indices(indices, width, height, spec)).await
 }
 
 pub async fn rv_unpack_indices(
@@ -520,7 +479,7 @@ pub async fn rv_unpack_indices(
     height: u64,
     spec: IndexSpec,
 ) -> Result<Arc<[u8]>, String> {
-    worker(move || index::unpack(&data, width, height, &spec).map(Into::into)).await
+    worker(move || policy::rv_unpack_indices(data, width, height, spec)).await
 }
 
 pub async fn rv_encode_indexed(
@@ -528,8 +487,14 @@ pub async fn rv_encode_indexed(
     spec: IndexSpec,
     palette: RvList<u64>,
 ) -> Result<Arc<[u8]>, String> {
-    let colors = palette_bytes(palette)?;
-    worker(move || index::encode(source, &spec, &colors).map(Into::into)).await
+    worker(move || {
+        policy::rv_encode_indexed(
+            source,
+            spec,
+            policy::RvList::from_shared(palette.into_shared()),
+        )
+    })
+    .await
 }
 
 pub async fn rv_indexed_image(
@@ -539,32 +504,28 @@ pub async fn rv_indexed_image(
     spec: IndexSpec,
     palette: RvList<u64>,
 ) -> Result<Image, String> {
-    let colors = palette_bytes(palette)?;
-    worker(move || index::expand(&data, width, height, &spec, &colors)).await
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PixelSpec {
-    pub p_format: String,
-    pub p_space: String,
+    worker(move || {
+        policy::rv_indexed_image(
+            data,
+            width,
+            height,
+            spec,
+            policy::RvList::from_shared(palette.into_shared()),
+        )
+    })
+    .await
 }
 
 pub async fn rv_pixel_spec(format: String, space: String) -> Result<PixelSpec, String> {
-    let spec = PixelSpec {
-        p_format: format,
-        p_space: space,
-    };
-    spec.layout()?;
-    Ok(spec)
+    policy::rv_pixel_spec(format, space)
 }
 
 pub async fn rv_pixel_bytes(width: u64, height: u64, spec: PixelSpec) -> Result<u64, String> {
-    spec.bytes(width, height)
+    policy::rv_pixel_bytes(width, height, spec)
 }
 
 pub async fn rv_pixel_pitch(width: u64, spec: PixelSpec) -> Result<u64, String> {
-    spec.bytes(width, 1)?;
-    Ok(port::rv_sdl_row_bytes(spec.p_format.as_bytes(), width))
+    policy::rv_pixel_pitch(width, spec)
 }
 
 pub async fn rv_pack_rows(
@@ -574,13 +535,7 @@ pub async fn rv_pack_rows(
     pitch: u64,
     spec: PixelSpec,
 ) -> Result<Arc<[u8]>, String> {
-    let area = Rect {
-        p_x: 0.0,
-        p_y: 0.0,
-        p_width: width,
-        p_height: height,
-    };
-    worker(move || pixels::update(None, width, height, spec, area, data, pitch)).await
+    worker(move || policy::rv_pack_rows(data, width, height, pitch, spec)).await
 }
 
 pub async fn rv_update_pixels(
@@ -592,11 +547,11 @@ pub async fn rv_update_pixels(
     patch: Arc<[u8]>,
     pitch: u64,
 ) -> Result<Arc<[u8]>, String> {
-    worker(move || pixels::update(Some(data), width, height, spec, area, patch, pitch)).await
+    worker(move || policy::rv_update_pixels(data, width, height, spec, area, patch, pitch)).await
 }
 
 pub async fn rv_encode_pixels(source: Image, to: PixelSpec) -> Result<Arc<[u8]>, String> {
-    worker(move || pixels::encode(source, to)).await
+    worker(move || policy::rv_encode_pixels(source, to)).await
 }
 
 pub async fn rv_decode_pixels(
@@ -605,7 +560,7 @@ pub async fn rv_decode_pixels(
     height: u64,
     from: PixelSpec,
 ) -> Result<Image, String> {
-    worker(move || pixels::decode(data, width, height, from)).await
+    worker(move || policy::rv_decode_pixels(data, width, height, from)).await
 }
 
 pub async fn rv_convert_pixels(
@@ -615,22 +570,15 @@ pub async fn rv_convert_pixels(
     from: PixelSpec,
     to: PixelSpec,
 ) -> Result<Arc<[u8]>, String> {
-    worker(move || pixels::transcode(data, width, height, from, to)).await
+    worker(move || policy::rv_convert_pixels(data, width, height, from, to)).await
 }
 
 pub async fn rv_pack(format: String, rgba: u64) -> Result<u64, String> {
-    if rgba > u32::MAX as u64 {
-        return Err("expected an RGBA color in 0xRRGGBBAA form".into());
-    }
-    Ok(port::rv_sdl_pack(&details(&format)?, rgba, true))
+    policy::rv_pack(format, rgba)
 }
 
 pub async fn rv_unpack(format: String, pixel: u64) -> Result<u64, String> {
-    let layout = details(&format)?;
-    if pixel >= 1u64 << layout[4] {
-        return Err("pixel exceeds the selected SDL format".into());
-    }
-    Ok(port::rv_sdl_unpack(&layout, pixel))
+    policy::rv_unpack(format, pixel)
 }
 
 const AUDIO_MIB: u64 = if cfg!(target_arch = "wasm32") { 8 } else { 32 };
@@ -653,6 +601,8 @@ macro_rules! debug_record {
 
 debug_record!(AudioSpec, p_format, p_channels, p_rate);
 debug_record!(Wave, p_spec, p_frames, p_encoding, p_bits, p_samples);
+debug_record!(PixelSpec, p_format, p_space);
+debug_record!(IndexSpec, p_bits, p_order);
 
 pub async fn rv_load_wav(data: Arc<[u8]>) -> Result<Wave, String> {
     worker(move || policy::rv_load_wav(data, AUDIO_MIB)).await

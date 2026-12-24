@@ -26,7 +26,7 @@ def generate(kit):
 
 def assemble(kit, host, repository, stage, work):
     source = BUILD / "portable-generated" / host
-    if not (source / "sdl_slices.rs").is_file():
+    if not (source / "sdl_api.rs").is_file():
         raise ValueError("build the native portable SDK in this checkout first")
     generate(kit)
     upstream = "-linux-" not in host

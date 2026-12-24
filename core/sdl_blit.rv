@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Plan a clipped sprite copy before reading either image. The host
+// needs only the selected source and destination rectangles.
+use native;
+use std math;
+
+host fn _tiles(image canvas, image source, StampPlan plan,
+               fn(native.View, native.Buffer) -> result<unit> draw) -> result<image>;
+
+fn _request(Rect r) -> StampRect { StampRect(r.x, r.y, r.width, r.height) }
+
+fn _stamp(int sw, int sh, int w, int h, Rect crop, Rect target,
+          int tint, native.View mode) -> result<StampPlan> {
+    let plan = stamp_plan(sw, sh, w, h, _request(crop), _request(target), tint, mode, _draw_limit());
+    match plan.error {
+        0 { ok(plan) }
+        1 { err("invalid sprite or canvas size") }
+        2 { err("use finite positions within ±16384 and rectangle sides from 1 to 16384") }
+        3 { err("expected a tint in 0xRRGGBBAA form") }
+        4 { err("use none, blend, add, mod, mul, blend-premultiplied or add-premultiplied") }
+        5 { err("source rectangle must fit inside the sprite") }
+        _ { err("sprite exceeds the drawing budget") }
+    }
+}
+
+fn _tile_rows(SdlRect r) -> SdlRows {
+    SdlRows(_plane(math.i64_bits(r.w), math.i64_bits(r.h)), false)
+}
+
+fn _paint_stamp(StampPlan plan, native.View src, native.Buffer dst) -> result<unit> {
+    let from = _tile_rows(plan.crop);
+    let to = _tile_rows(plan.visible);
+    if math.i64_bits(plan.crop.w * plan.crop.h) * 4 != native.length(src) ||
+       math.i64_bits(plan.visible.w * plan.visible.h) * 4 != native.capacity(dst) {
+        return err("invalid SDL sprite surface");
+    }
+    let format = _packed_format("rgba32")?;
+    let done = _byte_view(format, |fmt| {
+        sdl_blit_window(src, from, fmt, b"", dst, to, fmt, b"", plan.op,
+                        native.region(dst, 0, 0), plan.window)
+    });
+    if !done { return err("invalid SDL sprite surface"); }
+    ok(())
+}
+
+fn blit_region(image canvas, image source, Rect crop, Rect target, int tint, text mode) -> result<image> {
+    let (sw, sh) = _shape(source)?;
+    let (w, h) = _shape(canvas)?;
+    let plan = _string_view(mode, |name| _stamp(sw, sh, w, h, crop, target, tint, name))?;
+    if plan.visible.w <= 0i64 { return ok(canvas); }
+    _tiles(canvas, source, plan, |src, dst| _paint_stamp(plan, src, dst))
+}
+
+fn blit(image canvas, image source, Rect target, int tint, text mode) -> result<image> {
+    let (sw, sh) = _shape(source)?;
+    blit_region(canvas, source, rect(0.0, 0.0, sw, sh), target, tint, mode)
+}

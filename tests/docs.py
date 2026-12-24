@@ -546,6 +546,7 @@ extra = [
                    "byte_search", "byte_runs", "byte_segments", "text_segments", "integer_fields", "ordered_search", "sequence_groups", "sparks",
                    "scene_motion", "animation", "platformer"]),
     ("portable-sdl", (ROOT / "tests/sdl.rv").read_text()),
+    ("sdl-pixels", (ROOT / "tests/sdl_pixels.rv").read_text()),
     ("sdl-streams", (ROOT / "tests/sdl_streams.rv").read_text()),
     ("sdl-clock", (ROOT / "tests/sdl_time.rv").read_text()),
     ("indexed-writes", (ROOT / "tests/index_writes.rv").read_text()),

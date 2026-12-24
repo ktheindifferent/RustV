@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Flatten drawing commands explicitly. Pinned SDL kernels operate on
+// byte slices, without depending on record padding in the host.
+use native;
+use std math;
+
+copy struct Point(f32 x, f32 y);
+copy struct Rect(f32 x, f32 y, int width, int height);
+copy struct Vertex(f32 x, f32 y, f32 u, f32 v, int rgba);
+
+host fn _draw_limit() -> int;
+
+fn point(f32 x, f32 y) -> Point { Point(x, y) }
+
+fn rect(f32 x, f32 y, int width, int height) -> Rect { Rect(x, y, width, height) }
+
+fn vertex(f32 x, f32 y, f32 u, f32 v, int rgba) -> Vertex { Vertex(x, y, u, v, rgba) }
+
+fn _draw_count() -> text {
+    "use up to 4096 points or rectangles and at least two points in a line strip"
+}
+
+fn _ink(native.Buffer pixels, int w, int h, native.Buffer batch, int kind, int rgba, text mode)
+    -> result<unit> {
+    let name = if native.little_endian() { "abgr8888" } else { "rgba8888" };
+    let code = _byte_view(_packed_format(name)?, |fmt| _string_view(mode, |blend| {
+        ink_draw(pixels, _plane(w, h), fmt, batch, kind, rgba, blend, _draw_limit())
+    }));
+    match code {
+        0 { ok(()) }
+        1 { err(_draw_count()) }
+        2 { err("drawing positions must be finite and within ±16384 pixels") }
+        3 { err("rectangle dimensions cannot exceed 16384 pixels") }
+        4 { err("batch exceeds the drawing budget") }
+        5 { err("expected a drawing color in 0xRRGGBBAA form") }
+        6 { err("use none, blend, add, mod, mul, blend-premultiplied or add-premultiplied") }
+        _ { err("invalid drawing surface") }
+    }
+}
+
+fn surface(int width, int height, int rgba) -> result<image> {
+    _canvas(width, height, 0, |dst, work| _ink(dst, width, height, work, 0, rgba, "none"))
+}
+
+fn _draw(image canvas, list<Point> points, int rgba, text mode, int kind) -> result<image> {
+    let n = list_len(points);
+    if n > 4096 { return err(_draw_count()); }
+    _edit(canvas, 8 * n, |dst, w, h, work| {
+        for i in 0..n {
+            native.put_f32(work, 8 * i, points[i].x);
+            native.put_f32(work, 8 * i + 4, points[i].y);
+        }
+        _ink(dst, w, h, work, kind, rgba, mode)
+    })
+}
+
+fn draw_points(image canvas, list<Point> points, int rgba, text mode) -> result<image> {
+    _draw(canvas, points, rgba, mode, 1)
+}
+
+fn draw_lines(image canvas, list<Point> points, int rgba, text mode) -> result<image> {
+    _draw(canvas, points, rgba, mode, 2)
+}
+
+fn fill_rects(image canvas, list<Rect> rects, int rgba, text mode) -> result<image> {
+    let n = list_len(rects);
+    if n > 4096 { return err(_draw_count()); }
+    _edit(canvas, 24 * n, |dst, w, h, work| {
+        for i in 0..n {
+            let r = rects[i];
+            native.put_f32(work, 24 * i, r.x);
+            native.put_f32(work, 24 * i + 4, r.y);
+            native.put_u64(work, 24 * i + 8, r.width);
+            native.put_u64(work, 24 * i + 16, r.height);
+        }
+        _ink(dst, w, h, work, 3, rgba, mode)
+    })
+}
+
+fn _topology() -> text { "use 3 to 4096 vertices and up to 12288 indices in groups of three" }
+
+fn _mesh_data(list<Vertex> vertices, list<int> indices) -> result<(bytes, bytes)> {
+    let n = list_len(vertices);
+    let m = list_len(indices);
+    if n > 4096 || m > 12288 { return err(_topology()); }
+    let points = _render(n * 24, 0, |dst, work| {
+        for i in 0..n {
+            let v = vertices[i];
+            native.put_f32(dst, i * 24, v.x);
+            native.put_f32(dst, i * 24 + 4, v.y);
+            native.put_f32(dst, i * 24 + 8, v.u);
+            native.put_f32(dst, i * 24 + 12, v.v);
+            native.put_u64(dst, i * 24 + 16, v.rgba);
+        }
+        ok(())
+    })?;
+    let order = _render(m * 8, 0, |dst, work| {
+        for i in 0..m { native.put_u64(dst, i * 8, indices[i]); }
+        ok(())
+    })?;
+    ok((points, order))
+}
+
+fn _mesh_plan(native.View vertices, native.View indices, int w, int h) -> result<MeshPlan> {
+    let plan = mesh_plan(vertices, indices, w, h, _draw_limit());
+    match plan.error {
+        0 { ok(plan) }
+        1 { err(_topology()) }
+        2 { err("mesh positions must be finite and within ±16384 pixels") }
+        3 { err("mesh texture coordinates must be finite and between 0 and 1") }
+        4 { err("expected a mesh tint in 0xRRGGBBAA form") }
+        5 { err("mesh index is outside the vertex list") }
+        _ { err("mesh exceeds the drawing budget") }
+    }
+}
+
+fn _mesh_paint(native.View points, native.View order, native.View src, SdlPlane from,
+               native.Buffer dst, SdlPlane to, int x, int y) -> result<unit> {
+    if !mesh_paint(points, order, src, from, dst, to, x, y, _draw_limit()) {
+        return err("invalid mesh surface");
+    }
+    ok(())
+}
+
+fn geometry(image canvas, image source, list<Vertex> vertices, list<int> indices) -> result<image> {
+    let (w, h) = _shape(canvas)?;
+    _shape(source)?;
+    let (v, i) = _mesh_data(vertices, indices)?;
+    _byte_view(v, |points| _byte_view(i, |order| {
+        let plan = _mesh_plan(points, order, w, h)?;
+        if plan.work == 0 { return ok(canvas); }
+        _rgba(source, |src, sw, sh| _edit(canvas, 0, |dst, width, height, work| {
+            _mesh_paint(points, order, src, _plane(sw, sh), dst, _plane(width, height), 0, 0)
+        }))
+    }))
+}

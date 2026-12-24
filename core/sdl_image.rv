@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The host owns image handles. RustV chooses the layout and requests
+// just the buffers needed for the operation.
+use native;
+use std math;
+
+host fn _sized(int width, int height) -> result<unit>;
+host fn _shape(image source) -> result<(int, int)>;
+host fn _from_rgba(int width, int height, bytes data) -> result<image>;
+host fn _rgba<T>(image source, fn(native.View, int, int) -> result<T> read) -> result<T>;
+host fn _canvas(int width, int height, int work,
+                fn(native.Buffer, native.Buffer) -> result<unit> draw) -> result<image>;
+host fn _edit(image source, int work,
+              fn(native.Buffer, int, int, native.Buffer) -> result<unit> draw) -> result<image>;
+
+fn _plane(int width, int height) -> SdlPlane { SdlPlane(width, height, width * 4) }
+
+fn nine_slice(image source, int width, int height, int left, int top, int right, int bottom)
+    -> result<image> {
+    _sized(width, height)?;
+    _rgba(source, |src, w, h| _canvas(width, height, 0, |dst, work| {
+        if !stamp_panel(src, _plane(w, h), dst, _plane(width, height), left, top, right, bottom) {
+            return err("nine-slice borders must leave a source center and fit the destination");
+        }
+        ok(())
+    }))
+}
+
+fn resize(image source, int width, int height, text filter) -> result<image> {
+    _sized(width, height)?;
+    if filter != "nearest" && filter != "linear" { return err("sdl.resize expects nearest or linear"); }
+    _rgba(source, |src, w, h| _canvas(width, height, 0, |dst, work| {
+        let from = _plane(w, h);
+        let to = _plane(width, height);
+        let done = if filter == "nearest" {
+            sdl_nearest(src, from, dst, to, 4, true)
+        } else { sdl_bilinear(src, from, dst, to, true, true) };
+        if !done { return err("unsupported SDL image layout"); }
+        ok(())
+    }))
+}
+
+fn flip(image source, bool horizontal, bool vertical) -> result<image> {
+    if !horizontal && !vertical { return ok(source); }
+    _edit(source, 0, |pixels, w, h, work| {
+        let pitch = w * 4;
+        if (horizontal && !sdl_flip_horizontal(pixels, pitch, w, 4)) ||
+           (vertical && !sdl_flip_vertical(pixels, pitch)) {
+            return err("unsupported SDL image layout");
+        }
+        ok(())
+    })
+}
+
+// The same turn works on straight RGBA and Lantern's native ARGB
+// words because the sampler handles the four channels independently.
+copy struct _Turn(SdlPoint2 center, SdlRotation rotation, bool smooth, int width, int height);
+
+fn _turn(native.View src, int w, int h, f32 degrees, text filter) -> result<_Turn> {
+    if native.length(src) != w * h * 4 { return err("invalid rotation source"); }
+    if !math.finite(degrees) { return err("rotation expects a finite angle in degrees"); }
+    if filter != "nearest" && filter != "linear" { return err("rotation expects nearest or linear"); }
+    let center = SdlPoint2(math.from_int(w) * 0.5, math.from_int(h) * 0.5);
+    let angle = sdl_rotation(w, h, math.widen(degrees), center);
+    ok(_Turn(center, angle, filter == "linear", math.i64_bits(angle.bounds.w),
+             math.i64_bits(angle.bounds.h)))
+}
+
+fn _rotate_into(native.View src, int w, int h, _Turn turn, native.Buffer dst) -> result<unit> {
+    if !sdl_rotate(src, _plane(w, h), dst, _plane(turn.width, turn.height), 4,
+                   turn.rotation, turn.center, false, false, turn.smooth) {
+        return err("unsupported SDL rotation layout");
+    }
+    ok(())
+}
+
+fn rotate(image source, f32 degrees, text filter) -> result<image> {
+    _rgba(source, |src, w, h| {
+        let turn = _turn(src, w, h, degrees, filter)?;
+        _canvas(turn.width, turn.height, 0, |dst, work| _rotate_into(src, w, h, turn, dst))
+    })
+}
+
+fn _bmp_decode(native.View src) -> result<image> {
+    let file = sdl_bmp_open(src);
+    if file.error != 0 { return err(_message(sdl_bmp_message(file.error))); }
+    _sized(file.width, file.height)?;
+    if sdl_bmp_required(file) > native.length(src) { return err(_message(sdl_bmp_message(2))); }
+    _canvas(file.width, file.height, sdl_bmp_workspace(file), |dst, work| {
+        let code = sdl_bmp_decode(src, dst, work);
+        if code != 0 { return err(_message(sdl_bmp_message(code))); }
+        ok(())
+    })
+}
+
+fn _bmp_encode(image source) -> result<bytes> {
+    _rgba(source, |src, w, h| {
+        let plan = sdl_bmp_save_plan(w, h, 32, 0, false);
+        _render(plan.size, 0, |dst, work| {
+            if !sdl_bmp_encode(w, h, src, dst) { return err(_message(sdl_bmp_message(12))); }
+            ok(())
+        })
+    })
+}

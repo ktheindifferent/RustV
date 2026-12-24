@@ -166,7 +166,8 @@ READ_ONLY = {"autodiff": ("Carry",),
              "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
              "pcm": ("Level",),
-             "sdl": ("DateTime", "DayInfo", "Roll", "Wave", "AudioSpec"),
+             "sdl": ("DateTime", "DayInfo", "Roll", "Wave", "AudioSpec", "Rect", "Point", "Vertex",
+                     "PixelSpec", "IndexSpec"),
              "sensors": ("Plan", "Climate", "Probe", "Environment", "Observation", "TraceBatch"),
              "plot": ("Mark", "Summary", "Point", "Crossing"),
              "atlas": ("Cut",),
@@ -210,12 +211,9 @@ def rustv_sources():
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
     yield "service", ROOT / "core/service.rv"
-    yield "sdl", ROOT / "core/sdl_time.rv"
-    yield "sdl", ROOT / "core/sdl_controls.rv"
-    yield "sdl", ROOT / "core/sdl_stream.rv"
-    yield "sdl", ROOT / "core/sdl_audio.rv"
-    yield "sdl", ROOT / "core/sdl_audio_stream.rv"
-    yield "sdl", ROOT / "core/sdl_audio_frames.rv"
+    for name in ("time", "controls", "stream", "audio", "audio_stream", "audio_frames",
+                 "draw", "index", "pixels", "image", "blit"):
+        yield "sdl", ROOT / "core" / f"sdl_{name}.rv"
     yield "system", ROOT / "core/system.rv"
     yield "vault", ROOT / "core/vault.rv"
     yield "uefi", ROOT / "core/uefi_link.rv"

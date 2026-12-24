@@ -101,8 +101,8 @@ def inputs(root=ROOT):
         sources = [name for name in rules[target].split()
                    if name.startswith("core/") and name.endswith(".rv")]
         # The pinned SDL kernels have their own test build.
-        if target == "build/sdl_slices.rs":
-            sources = []
+        if target == "build/sdl_api.rs":
+            sources = [name for name in sources if name.startswith("core/sdl_")]
         yield root / target, sources
 
 
@@ -353,7 +353,7 @@ def compile_sdk(sdk, stage):
                 if not source.is_dir():
                     raise
     env = dict(os.environ, RUSTV_CORE_DIR=str(source), RUSTV_LIBGIT2_WORKTREE_MODES="1",
-               RUSTV_SDL_SLICES_RS=str(source / "sdl_slices.rs"), RUSTV_GLOB_RS=str(source / "glob.rs"),
+               RUSTV_GLOB_RS=str(source / "glob.rs"),
                RUSTV_TIME_RS=str(source / "time.rs"))
     env.pop("LIBGIT2_NO_VENDOR", None)
     env.setdefault("CARGO_BUILD_JOBS", "4")

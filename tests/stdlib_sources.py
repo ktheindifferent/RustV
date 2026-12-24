@@ -50,7 +50,13 @@ def main():
             "sdl.contents", "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
             "sdl.write_uint", "sdl.write_int", "sdl.audio_spec", "sdl.audio_frames", "sdl.audio_stream",
             "sdl.push_audio", "sdl.finish_audio", "sdl.remap_audio", "sdl.load_wav", "sdl.save_wav",
-            "sdl.convert_audio", "sdl.mix"} <= set(functions["sdl"]["rustv"])
+            "sdl.convert_audio", "sdl.mix", "sdl.surface", "sdl.point", "sdl.rect", "sdl.vertex", "sdl.geometry",
+            "sdl.blit", "sdl.blit_region", "sdl.draw_points", "sdl.draw_lines", "sdl.fill_rects", "sdl.nine_slice",
+            "sdl.resize", "sdl.rotate", "sdl.flip", "sdl.closest", "sdl.quantize", "sdl.index_spec",
+            "sdl.index_bytes", "sdl.pack_indices", "sdl.unpack_indices", "sdl.encode_indexed", "sdl.indexed_image",
+            "sdl.pixel_spec", "sdl.pixel_bytes", "sdl.pixel_pitch", "sdl.pack_rows", "sdl.update_pixels",
+            "sdl.encode_pixels", "sdl.decode_pixels", "sdl.convert_pixels", "sdl.pack", "sdl.unpack"
+            } == set(functions["sdl"]["rustv"])
     assert {"vault.delete", "vault.get", "vault.merge", "vault.names", "vault.set"} == set(functions["vault"]["rustv"])
     assert set(functions["log"]["rustv"]) == {"log.error", "log.debug", "log.info", "log.warn"}
     assert {"tracing.filter", "tracing.enabled", "tracing.event", "tracing.span",

@@ -480,9 +480,8 @@ build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 Makefile
 
 SDL_API := core/sdl_time.rv core/sdl_controls.rv core/sdl_stream.rv \
            core/sdl_audio.rv core/sdl_audio_stream.rv core/sdl_audio_frames.rv \
-           $(addprefix stdlib/sdl/src/,$(addsuffix .rv,audio audio_convert audio_queue audio_stream \
-           calendar casefold channels checksum clip color gamepad iostream mixer random resample string timer \
-           unicode wave wave_clip wave_decode wave_scan wave_write))
+           core/sdl_draw.rv core/sdl_index.rv core/sdl_pixels.rv core/sdl_image.rv core/sdl_blit.rv \
+           $(SDL_KERNELS)
 build/sdl_api.rs: $(SDL_API) $(SDL_SUPPORT) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(SDL_API),python3 tools/rustv_sdl.py)
 
@@ -502,7 +501,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/service.rs build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
-SDK_SUPPORT += build/sdl_api.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
+SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
@@ -556,7 +555,7 @@ vsix:
 docs-toolchain:
 	python3 tools/build_web_frontend.py --fetch
 
-WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,auth.rs cli.rs color.rs csv_format.rs docopt.rs hash.rs json_value.rs record_values.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs uuid.rs) bootstrap/texture.rs
+WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,auth.rs cli.rs color.rs csv_format.rs docopt.rs hash.rs json_value.rs record_values.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_index.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_storage.rs byte_segments.rs url.rs seq.rs seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += build/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs build/raster.rs
@@ -597,7 +596,7 @@ build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lant
 build/lantern_art.rs: core/lantern_art.rv core/lantern_math.rv core/lantern_burst.rv core/lantern_sparks.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
-build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_api.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
+build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
 	python3 tools/build_web_frontend.py
 
 docs: build/rustv-frontend.wasm build/rustv0
@@ -662,7 +661,7 @@ build/librustv_sys.rlib: native/sys.rs native/statvfs.c build/toolchain.id
 bootstrap-report: build/rustv2
 	python3 tools/bootstrap_report.py
 
-check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report
+check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report
 	python3 tests/release_consistency.py
 	build/rustv2 emit-module $(LANTERN_API) -o build/lantern_api-stage2.rs
 	cmp build/lantern_api.rs build/lantern_api-stage2.rs
@@ -1164,7 +1163,7 @@ check-examples: compiler
 	build/tasks
 
 .PHONY: check-standard check-interop
-check-standard: compiler build/rustv0 build/rustv2
+check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/seeded.py
 	@set -eu; for stage in 0 1; do \
 		build/rustv$$stage build tests/report_values.rv -o build/test-report-values; \
@@ -1208,6 +1207,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	done
 	build/rustv1 build tests/sdl.rv -o build/test-sdl
 	build/test-sdl
+	build/rustv1 build tests/sdl_pixels.rv -o build/test-sdl-pixels
+	build/test-sdl-pixels
 	build/rustv1 build tests/sdl_streams.rv -o build/test-streams
 	build/test-streams
 	build/rustv1 build tests/sdl_time.rv -o build/test-sdl-time

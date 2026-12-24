@@ -1,0 +1,234 @@
+use std sdl;
+use std raster;
+use std math;
+
+fn pixels() -> result<unit> {
+    let rgba = sdl.pixel_spec("rgba32", "srgb")?;
+    let rgb = sdl.pixel_spec("rgb24", "srgb")?;
+    let bgr = sdl.pixel_spec("bgr24", "srgb")?;
+    let bgra = sdl.pixel_spec("bgra32", "srgb")?;
+    let half = sdl.pixel_spec("rgba64_float", "linear")?;
+    let hdr = sdl.pixel_spec("rgba128_float", "hdr10")?;
+    let packed = sdl.pixel_spec("rgb565", "srgb")?;
+    let strip = image_from_pixels(3, 1, [0x11223300, 0x0077ff80, 0xffffffff])?;
+    let source = hex"112233000077ff80ffffffff";
+    if rgba.space != "srgb" || hdr.format != "rgba128_float" ||
+       sdl.pixel_bytes(3, 1, half)? != 24 || sdl.pixel_bytes(2, 3, hdr)? != 96 ||
+       sdl.pixel_bytes(1, 1, sdl.pixel_spec("rgb48", "linear")?)? != 6 ||
+       sdl.pixel_bytes(1, 1, sdl.pixel_spec("bgr96_float", "linear")?)? != 12 {
+        return err("pixel sizes");
+    }
+    if sdl.encode_pixels(strip, rgba)? != source ||
+       sdl.encode_pixels(strip, bgra)? != hex"33221100ff770080ffffffff" ||
+       sdl.encode_pixels(strip, rgb)? != hex"1122330077ffffffff" ||
+       sdl.convert_pixels(source, 3, 1, rgba, bgr)? != hex"332211ff7700ffffff" ||
+       image_pixel(sdl.decode_pixels(hex"332211", 1, 1, bgr)?, 0, 0) != 0x112233ff {
+        return err("channel order");
+    }
+    let working = sdl.encode_pixels(strip, half)?;
+    let wide = sdl.convert_pixels(working, 3, 1, half, hdr)?;
+    if sdl.convert_pixels(working, 3, 1, half, rgba)? != source ||
+       image_bytes(sdl.decode_pixels(wide, 3, 1, hdr)?) != source {
+        return err("linear half and wide gamut round trip");
+    }
+    let primaries = hex"ff000000ff000000ff";
+    if sdl.convert_pixels(sdl.convert_pixels(primaries, 3, 1, rgb, packed)?, 3, 1, packed, rgb)? != primaries {
+        return err("RGB565 row");
+    }
+    let bits = hex"ffffffff00000080000000000000c07f";
+    if sdl.convert_pixels(bits, 1, 1, hdr, hdr)? != bits { return err("float identity"); }
+    let flat = sdl.surface(16, 16, 0x406080fe)?;
+    let saved = sdl.encode_pixels(flat, half)?;
+    if image_bytes(sdl.decode_pixels(saved, 16, 16, half)?) != image_bytes(flat) {
+        return err("sRGB table conversion");
+    }
+    let err(space) = sdl.pixel_spec("rgb24", "weird") else { return err("bad space"); };
+    let err(layout) = sdl.pixel_spec("index8", "srgb") else { return err("palette required"); };
+    let err(size) = sdl.pixel_bytes(0xffffffffffffffff, 4, rgba) else { return err("oversize width"); };
+    let err(limit) = sdl.pixel_bytes(8192, 8192, hdr) else { return err("buffer limit"); };
+    let err(short) = sdl.convert_pixels(b"abc", 1, 1, rgba, rgba) else { return err("short identity"); };
+    let err(long) = sdl.decode_pixels(source, 1, 1, rgb) else { return err("long input"); };
+    let err(wide_pixel) = sdl.pack("rgb48", 0) else { return err("single word too wide"); };
+    let mut changed = rgba;
+    changed.space = "bad";
+    let err(stale) = sdl.encode_pixels(strip, changed) else { return err("changed space"); };
+    changed = rgba;
+    changed.format = "";
+    let err(empty) = sdl.convert_pixels(source, 3, 1, changed, rgba) else { return err("changed type"); };
+    return ok(());
+}
+
+fn bitmap_files() -> result<unit> {
+    // RLE4. Two odd-width rows with a repeated pair and a padded literal.
+    let compressed = hex"424d52000000000000004600000028000000050000000200000001000400020000000c0000000000000000000000040000000000000038220c6344c3ff63cfe52063543dfa6305120000000501232fee0001";
+    let colors = hex"0c2238ffffc344ff20e5cffffa3d54ff20e5cfffffc344ff20e5cfffffc344ff20e5cfffffc344ff";
+    let found = raster.decode(compressed)?;
+    if image_width(found) != 5 || image_height(found) != 2 || image_bytes(found) != colors {
+        return err("packed BMP run and literal");
+    }
+    let pixels = hex"abcdef000000007fff2300ff12030400";
+    let file = raster.encode(image_rgba(2, 2, pixels)?, "BMP")?;
+    if file[0..2] != b"BM" || file[10] != 138 || file[14] != 124 || file[30] != 3 ||
+       file[138..] != hex"0023ffff04031200efcdab000000007f" ||
+       image_bytes(raster.decode_as(file, "bmp")?) != pixels {
+        return err("V5 BMP file header or color order");
+    }
+    let hidden = hex"ab23df00feab1200";
+    let clear = raster.encode(image_rgba(2, 1, hidden)?, "bmp")?;
+    if image_bytes(raster.decode(clear)?) != hidden { return err("transparent BMP"); }
+    let mut bad = compressed;
+    bad[70] = 6;
+    if let ok(pic) = raster.decode(bad) { return err("run outside row"); }
+    if let ok(pic) = raster.decode(file[0..152]) { return err("partial bitmap"); }
+    if let ok(pic) = raster.decode_as(b"other", "bmp") { return err("missing bitmap signature"); }
+    let mut huge = file;
+    huge[20] = 1;
+    if let ok(pic) = raster.decode(huge) { return err("enormous bitmap"); }
+    return ok(());
+}
+
+fn row_uploads() -> result<unit> {
+    let rgb = sdl.pixel_spec("rgb24", "srgb")?;
+    let nv = sdl.pixel_spec("nv12", "bt709")?;
+    let ten = sdl.pixel_spec("p010", "bt2020_full")?;
+    let packed = sdl.pixel_spec("yuy2", "bt601")?;
+    if sdl.pixel_pitch(3, rgb)? != 9 || sdl.pixel_pitch(3, nv)? != 3 ||
+       sdl.pixel_pitch(3, ten)? != 6 || sdl.pixel_pitch(3, packed)? != 8 {
+        return err("first plane pitch");
+    }
+    let rgb_data = hex"112233445566eeee778899aabbcc";
+    let rows = sdl.pack_rows(rgb_data, 2, 2, 8, rgb)?;
+    let right = sdl.rect(1.0, 0.0, 1, 2);
+    let stamp = sdl.update_pixels(rows, 2, 2, rgb, right, hex"dd2200000044ee", 4)?;
+    if rows != hex"112233445566778899aabbcc" || stamp != hex"112233dd22007788990044ee" ||
+       sdl.pack_rows(rows, 2, 2, 0, rgb)? != rows { return err("padded RGB and snapshot"); }
+    let wire = hex"000102ffff030405ffff060708ffffa0b0a1b1ffffc0d0c1d1";
+    let base = sdl.pack_rows(wire, 3, 3, 5, nv)?;
+    let corner = sdl.rect(1.0, 1.0, 2, 2);
+    let updated = sdl.update_pixels(base, 3, 3, nv, corner, hex"f1f2f3f44455", 0)?;
+    if updated != hex"00010203f1f206f3f44455445544554455" ||
+       base != hex"000102030405060708a0b0a1b1c0d0c1d1" { return err("shared chroma"); }
+    let at = sdl.rect(1.0, 0.0, 1, 1);
+    if sdl.update_pixels(hex"a00ab01bc02cd03d", 4, 1, packed, at, hex"e0800081", 0)? != hex"a080e081c02cd03d" {
+        return err("packed luma neighbor");
+    }
+
+    let err(short) = sdl.pack_rows(rows, 2, 2, 8, rgb) else { return err("short padding"); };
+    let err(step) = sdl.pack_rows(wire, 3, 3, 2, nv) else { return err("short stride"); };
+    let err(odd) = sdl.pack_rows(wire, 2, 1, 5, ten) else { return err("half a P010 word"); };
+    let err(missing) = sdl.pack_rows(wire, 3, 3, 6, nv) else { return err("missing chroma"); };
+    let err(bad) = sdl.update_pixels(rows, 3, 3, nv, at, wire, 0) else { return err("short base"); };
+    let err(bounds) = sdl.update_pixels(rows, 2, 2, rgb, corner, wire, 0) else { return err("outside"); };
+    for x in [math.from_bits(0x7fc00000), math.from_bits(0x7f800000), -1.0] {
+        let invalid = sdl.rect(x, 0.0, 1, 1);
+        if let ok(_) = sdl.update_pixels(rows, 2, 2, rgb, invalid, wire, 0) { return err("bad position"); }
+    }
+    let sub = sdl.rect(0.1, 0.0, 1, 1);
+    let err(shift) = sdl.update_pixels(rows, 2, 2, rgb, sub, wire, 0) else { return err("fractional"); };
+    return ok(());
+}
+
+fn video() -> result<unit> {
+    let nv = sdl.pixel_spec("nv12", "bt601")?;
+    let vu = sdl.pixel_spec("nv21", "bt601")?;
+    let yv = sdl.pixel_spec("yv12", "bt601")?;
+    let packed = sdl.pixel_spec("yuy2", "bt601")?;
+    let ten = sdl.pixel_spec("p010", "bt2020_full")?;
+    if sdl.pixel_bytes(3, 3, nv)? != 17 || sdl.pixel_bytes(3, 3, ten)? != 34 ||
+       sdl.pixel_bytes(3, 3, packed)? != 24 { return err("odd video dimensions"); }
+
+    // Three luma bytes, two UV pairs. The last pair has one visible pixel.
+    let row = hex"10203040506070";
+    if sdl.convert_pixels(row, 3, 1, nv, vu)? != hex"10203050407060" ||
+       sdl.convert_pixels(row, 3, 1, nv, yv)? != hex"10203050704060" ||
+       sdl.convert_pixels(row, 3, 1, nv, packed)? != hex"1040205030603070" ||
+       sdl.convert_pixels(hex"104020503060ff70", 3, 1, packed, nv)? != row {
+        return err("video component order");
+    }
+    let red = sdl.surface(3, 1, 0xff0000ff)?;
+    let signal = sdl.encode_pixels(red, nv)?;
+    if signal != hex"5151515bf05bf0" || image_pixel(sdl.decode_pixels(signal, 3, 1, nv)?, 1, 0) != 0xfe0001ff {
+        return err("BT.601 red");
+    }
+    let neutral = sdl.surface(5, 33, 0x000000ff)?;
+    for name in ["nv12", "nv21", "iyuv", "yv12", "yuy2", "uyvy", "yvyu", "p010"] {
+        let format = sdl.pixel_spec(name, "bt709")?;
+        let frame = sdl.encode_pixels(neutral, format)?;
+        let copy = sdl.decode_pixels(frame, 5, 33, format)?;
+        if image_bytes(copy) != image_bytes(neutral) { return err("video strip boundary"); }
+        let converted = sdl.convert_pixels(frame, 5, 33, format, ten)?;
+        let deep = sdl.decode_pixels(converted, 5, 33, ten)?;
+        if image_bytes(deep) != image_bytes(neutral) { return err("10-bit video conversion"); }
+    }
+    let err(bad) = sdl.pixel_spec("nv12", "srgb") else { return err("video matrix required"); };
+    let err(missing) = sdl.decode_pixels(hex"102030405060", 3, 1, nv) else { return err("short video"); };
+    let mut changed = nv;
+    changed.space = "linear";
+    let err(stale) = sdl.encode_pixels(red, changed) else { return err("edited video space"); };
+    return ok(());
+}
+
+fn indexed() -> result<unit> {
+    let high = sdl.index_spec(2, "msb")?;
+    let low = sdl.index_spec(2, "lsb")?;
+    let indices = hex"00010203010302010002";
+    let packed = sdl.pack_indices(indices, 5, 2, high)?;
+    let flipped = sdl.pack_indices(indices, 5, 2, low)?;
+    if high.bits != 2 || high.order != "msb" || sdl.index_bytes(5, 2, high)? != 4 ||
+       packed != hex"1b40e480" || flipped != hex"e4011b02" ||
+       sdl.unpack_indices(hex"1b7fe4bf", 5, 2, high)? != indices ||
+       sdl.unpack_indices(hex"e4fd1bfe", 5, 2, low)? != indices {
+        return err("indexed row padding");
+    }
+    let palette = [0x10102000, 0xaaaa00ff, 0x90200080, 0x8888ffff];
+    let art = sdl.indexed_image(packed, 5, 2, high, palette)?;
+    let swap = sdl.indexed_image(flipped, 5, 2, low, [0, 1, 2, 3])?;
+    if image_pixel(art, 3, 0) != 0x8888ffff || image_pixel(art, 4, 1) != 0x90200080 ||
+       image_pixel(swap, 3, 0) != 3 || image_pixel(swap, 4, 1) != 2 ||
+       sdl.encode_indexed(art, low, palette)? != flipped ||
+       image_bytes(art) != image_bytes(sdl.quantize(art, palette)?) {
+        return err("palette swap or alpha");
+    }
+    let mask = sdl.index_spec(1, "lsb")?;
+    let mid = image_from_pixels(2, 1, [0x10203080, 0x10203081])?;
+    if sdl.encode_indexed(mid, mask, [0x1020307f, 0x10203081])? != hex"02" {
+        return err("first palette match on tie");
+    }
+    for depth in [1, 2, 4, 8] {
+        for order in ["lsb", "msb"] {
+            let spec = sdl.index_spec(depth, order)?;
+            let raw = hex"0100010001";
+            let bytes = sdl.pack_indices(raw, 5, 1, spec)?;
+            let colors = [0x10203080, 0xb0c0d0ff];
+            let line = sdl.indexed_image(bytes, 5, 1, spec, colors)?;
+            if sdl.encode_indexed(line, spec, colors)? != bytes { return err("index cache at odd width"); }
+            if sdl.unpack_indices(bytes, 5, 1, spec)? != raw { return err("index round trip"); }
+        }
+    }
+    let err(depth) = sdl.index_spec(3, "msb") else { return err("width accepted"); };
+    let err(order) = sdl.index_spec(8, "asc") else { return err("order accepted"); };
+    let err(size) = sdl.index_bytes(0xffffffffffffffff, 2, mask) else { return err("dimensions"); };
+    let err(short) = sdl.pack_indices(indices, 6, 2, high) else { return err("short row"); };
+    let err(extra) = sdl.unpack_indices(packed, 4, 2, high) else { return err("trailing"); };
+    let err(big) = sdl.pack_indices(hex"0004", 2, 1, high) else { return err("large index"); };
+    let err(missing) = sdl.indexed_image(packed, 5, 2, high, [0, 1, 2]) else { return err("missing entry"); };
+    let err(colors) = sdl.encode_indexed(art, mask, palette) else { return err("palette depth"); };
+    let err(empty) = sdl.indexed_image(packed, 5, 2, high, []) else { return err("empty palette"); };
+    let mut edited = high;
+    edited.bits = 65;
+    let err(changed) = sdl.encode_indexed(art, edited, palette) else { return err("edited depth"); };
+    edited = high;
+    edited.order = "side";
+    let err(bit_order) = sdl.pack_indices(indices, 5, 2, edited) else { return err("edited order"); };
+    return ok(());
+}
+
+fn main() -> result<unit> {
+    indexed()?;
+    row_uploads()?;
+    bitmap_files()?;
+    video()?;
+    pixels()?;
+    print("SDL pixel formats matched");
+    return ok(());
+}

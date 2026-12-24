@@ -188,3 +188,28 @@ fn reject_invalid_crops_and_partial_rows_before_writing() {
         .is_err());
     assert_eq!(image.rgba_pixels().2, canvas);
 }
+
+#[test]
+fn sdl_host_records_keep_equality_and_debug() {
+    use rustv_modules::sdl::{AudioSpec, IndexSpec, PixelSpec, Wave};
+
+    let spec = AudioSpec {
+        p_format: "s16le".into(),
+        p_channels: 2,
+        p_rate: 44100,
+    };
+    assert_eq!(spec.clone(), spec);
+    let wave = Wave {
+        p_spec: spec,
+        p_frames: 0,
+        p_encoding: "pcm".into(),
+        p_bits: 16,
+        p_samples: [].into(),
+    };
+    let pixels = PixelSpec { p_format: "rgba32".into(), p_space: "srgb".into() };
+    let indices = IndexSpec { p_bits: 4, p_order: "msb".into() };
+    assert_eq!(wave.clone(), wave);
+    assert_eq!(pixels.clone(), pixels);
+    assert_eq!(indices.clone(), indices);
+    assert!(format!("{wave:?}").starts_with("Wave { p_spec: AudioSpec {"));
+}

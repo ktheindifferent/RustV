@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Packed indices start each scanline on a byte boundary. Palette entries
+// are in RGBA order on every architecture and include alpha.
+use native;
+use std math;
+
+eq struct IndexSpec(int bits, text order);
+
+fn _bitmap(IndexSpec spec) -> result<SdlBitmap> {
+    if spec.order != "msb" && spec.order != "lsb" {
+        return err("use msb or lsb for the bit order");
+    }
+    let bitmap = SdlBitmap(spec.bits, spec.order == "lsb", 0);
+    if sdl_index_bytes(1, 1, bitmap) == 0 {
+        return err("use 1, 2, 4 or 8 bits per palette index");
+    }
+    ok(bitmap)
+}
+
+fn index_spec(int bits, text order) -> result<IndexSpec> {
+    let spec = IndexSpec(bits, order);
+    _bitmap(spec)?;
+    ok(spec)
+}
+
+fn index_bytes(int width, int height, IndexSpec spec) -> result<int> {
+    _sized(width, height)?;
+    ok(sdl_index_bytes(width, height, _bitmap(spec)?))
+}
+
+fn _palette(list<int> colors) -> result<bytes> {
+    let count = list_len(colors);
+    if count == 0 || count > 256 { return err("an SDL palette needs 1 to 256 RGBA colors"); }
+    _render(count * 4, 0, |dst, work| {
+        for i in 0..count {
+            let color = colors[i];
+            if color > 0xffffffff { return err("expected RGBA colors in 0xRRGGBBAA form"); }
+            let word = if native.little_endian() { math.swap_bytes32(color) } else { color };
+            native.put_u32(dst, 4 * i, word);
+        }
+        ok(())
+    })
+}
+
+fn closest(list<int> palette, int rgba) -> result<int> {
+    if rgba > 0xffffffff { return err("expected an RGBA color in 0xRRGGBBAA form"); }
+    ok(_byte_view(_palette(palette)?, |colors| sdl_find_color(colors, rgba)))
+}
+
+fn _palette_layout(IndexSpec spec, native.View colors) -> result<SdlBitmap> {
+    let bitmap = _bitmap(spec)?;
+    if native.length(colors) / 4 > (1 << spec.bits) {
+        return err("palette has too many colors for the index depth");
+    }
+    ok(bitmap)
+}
+
+fn _pack_indices(native.View src, int width, int height, IndexSpec spec) -> result<bytes> {
+    let length = index_bytes(width, height, spec)?;
+    if native.length(src) != width * height { return err("supply one palette index per pixel"); }
+    let bitmap = _bitmap(spec)?;
+    _render(length, 0, |dst, work| {
+        if !sdl_pack_indices(src, width, height, bitmap, dst) {
+            return err("palette index does not fit the selected depth");
+        }
+        ok(())
+    })
+}
+
+fn pack_indices(bytes indices, int width, int height, IndexSpec spec) -> result<bytes> {
+    _byte_view(indices, |src| _pack_indices(src, width, height, spec))
+}
+
+fn _check_packed(native.View data, int width, int height, IndexSpec spec) -> result<unit> {
+    let expected = index_bytes(width, height, spec)?;
+    if native.length(data) != expected {
+        return err(f"expected {expected} bytes of packed palette indices");
+    }
+    ok(())
+}
+
+fn unpack_indices(bytes data, int width, int height, IndexSpec spec) -> result<bytes> {
+    _byte_view(data, |src| {
+        _check_packed(src, width, height, spec)?;
+        let bitmap = _bitmap(spec)?;
+        _render(width * height, 0, |dst, work| {
+            if !sdl_unpack_indices(src, width, height, bitmap, dst) {
+                return err("invalid packed palette indices");
+            }
+            ok(())
+        })
+    })
+}
+
+fn _expansion(native.View data, int width, int height, IndexSpec spec,
+              native.View colors) -> result<SdlBitmap> {
+    if native.length(colors) == 0 || native.length(colors) % 4 != 0 {
+        return err("supply at least one complete RGBA color");
+    }
+    _check_packed(data, width, height, spec)?;
+    _palette_layout(spec, colors)
+}
+
+fn _expand_into(native.View data, int width, int height, SdlBitmap bitmap,
+                native.View colors, native.Buffer dst) -> result<unit> {
+    if !sdl_expand_indices(data, width, height, bitmap, colors, dst) {
+        return err("sprite uses a missing palette color");
+    }
+    ok(())
+}
+
+fn _expand_image(bytes data, int width, int height, IndexSpec spec, native.View colors) -> result<image> {
+    _byte_view(data, |src| {
+        let bitmap = _expansion(src, width, height, spec, colors)?;
+        _canvas(width, height, 0, |dst, work| _expand_into(src, width, height, bitmap, colors, dst))
+    })
+}
+
+fn indexed_image(bytes data, int width, int height, IndexSpec spec, list<int> palette) -> result<image> {
+    _byte_view(_palette(palette)?, |colors| _expand_image(data, width, height, spec, colors))
+}
+
+// The search cache is independent of the pixel count. Keep the 8-bit
+// path direct, and pack narrower indices in the same scratch allocation.
+fn _encode_indices(native.View src, int w, int h, IndexSpec spec, native.View colors) -> result<bytes> {
+    let bitmap = _palette_layout(spec, colors)?;
+    let size = index_bytes(w, h, spec)?;
+    let extra = if spec.bits == 8 { 0 } else { w * h };
+    _render(size, 2048 + extra, |dst, work| {
+        let indices = if extra == 0 { dst } else { native.region(work, 2048, extra) };
+        if !sdl_palette_indices(src, colors, indices, native.region(work, 0, 2048)) {
+            return err("invalid indexed sprite");
+        }
+        if extra != 0 && !sdl_pack_indices(native.view(indices), w, h, bitmap, dst) {
+            return err("palette index does not fit the selected depth");
+        }
+        ok(())
+    })
+}
+
+fn encode_indexed(image source, IndexSpec spec, list<int> palette) -> result<bytes> {
+    _byte_view(_palette(palette)?, |colors| _rgba(source, |src, w, h| {
+        _encode_indices(src, w, h, spec, colors)
+    }))
+}
+
+fn quantize(image source, list<int> palette) -> result<image> {
+    _byte_view(_palette(palette)?, |colors| _rgba(source, |src, w, h| {
+        let spec = IndexSpec(8, "msb");
+        let indices = _encode_indices(src, w, h, spec, colors)?;
+        _expand_image(indices, w, h, spec, colors)
+    }))
+}

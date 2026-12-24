@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Apply dimension and plane limits before allocating a framebuffer.
+// RGB conversions use format records and one transfer curve. Video adds
+// at most two 16-row strips, even when both ends use planar formats.
+use native;
+use std math;
+
+eq struct PixelSpec(text format, text space);
+
+host fn _names<T>(text from, text input, text to, text output,
+                  fn(native.View, native.View, native.View, native.View) -> T call) -> T;
+
+fn _pixels(PixelSpec spec) -> result<(int, int)> {
+    let video = _string_view(spec.format, |name| sdl_video_format(name));
+    if video != 0 {
+        let space = _string_view(spec.space, |name| sdl_video_space(name));
+        if space == 0 {
+            return err("use bt601, bt601_full, bt709, bt709_full or bt2020_full for SDL video");
+        }
+        return ok((video, space));
+    }
+    let format = _string_view(spec.format, |name| sdl_rgb_format(name));
+    if format == 0 { return err(f"unknown SDL pixel format '{spec.format}'"); }
+    let transfer = _string_view(spec.space, |name| sdl_rgb_transfer(name));
+    if transfer == 0 { return err("use srgb, linear or hdr10 for the SDL color space"); }
+    ok((format, transfer))
+}
+
+fn pixel_spec(text format, text space) -> result<PixelSpec> {
+    let spec = PixelSpec(format, space);
+    _pixels(spec)?;
+    ok(spec)
+}
+
+fn pixel_bytes(int width, int height, PixelSpec spec) -> result<int> {
+    _sized(width, height)?;
+    _pixels(spec)?;
+    let count = _string_view(spec.format, |name| sdl_pixel_bytes(name, width, height));
+    if count == 0 { return err("invalid SDL pixel layout"); }
+    if count > 256 * 1024 * 1024 { return err("SDL pixel buffers are limited to 256 MiB each"); }
+    ok(count)
+}
+
+fn pixel_pitch(int width, PixelSpec spec) -> result<int> {
+    pixel_bytes(width, 1, spec)?;
+    ok(_string_view(spec.format, |name| sdl_row_bytes(name, width)))
+}
+
+// Reject fractional origins rather than shifting a shared chroma sample.
+fn _patch_rect(Rect area, int width, int height) -> result<SdlRect> {
+    if area.x != math.round(area.x) || area.y != math.round(area.y) ||
+       area.x < 0.0 || area.y < 0.0 || area.width == 0 || area.height == 0 ||
+       area.width > width || area.height > height || area.x > math.from_int(width - area.width) ||
+       area.y > math.from_int(height - area.height) {
+        return err("use a nonempty SDL pixel rectangle inside the image with whole coordinates");
+    }
+    ok(SdlRect(math.saturating_i64(area.x), math.saturating_i64(area.y),
+               math.i64_from_bits(area.width), math.i64_from_bits(area.height)))
+}
+
+fn _update(option<bytes> data, int width, int height, PixelSpec spec,
+           Rect area, bytes patch, int pitch) -> result<bytes> {
+    let size = pixel_bytes(width, height, spec)?;
+    if let some(base) = data {
+        if _byte_count(base) != size {
+            return err(f"expected {size} bytes of tightly packed SDL pixels");
+        }
+    }
+    let target = _patch_rect(area, width, height)?;
+    let step = _string_view(spec.format, |name| sdl_row_bytes(name, area.width));
+    if pitch != 0 && (pitch < step || pitch > 0x7fffffff) {
+        return err(f"expected an SDL row pitch of at least {step} bytes or zero for tight rows");
+    }
+    let least = pixel_bytes(area.width, area.height, spec)?;
+    let count = _byte_count(patch);
+    if count < least { return err(f"expected at least {least} bytes of SDL patch data"); }
+    if data == none() && count == size && (pitch == 0 || pitch == step) { return ok(patch); }
+    _render(size, 0, |dst, work| {
+        if let some(base) = data {
+            _byte_view(base, |view| native.copy(dst, 0, view, 0, size));
+        }
+        let done = _byte_view(patch, |src| _string_view(spec.format, |name| {
+            sdl_frame_update(dst, width, height, name, target, src, pitch)
+        }));
+        if !done { return err("incomplete SDL pixel rows or invalid plane pitch"); }
+        ok(())
+    })
+}
+
+fn pack_rows(bytes data, int width, int height, int pitch, PixelSpec spec) -> result<bytes> {
+    _update(none(), width, height, spec, rect(0.0, 0.0, width, height), data, pitch)
+}
+
+fn update_pixels(bytes data, int width, int height, PixelSpec spec,
+                 Rect area, bytes patch, int pitch) -> result<bytes> {
+    _update(some(data), width, height, spec, area, patch, pitch)
+}
+
+fn _check_pixels(native.View data, int w, int h, PixelSpec from) -> result<unit> {
+    let expected = pixel_bytes(w, h, from)?;
+    if native.length(data) != expected {
+        return err(f"expected {expected} bytes of tightly packed SDL pixels");
+    }
+    ok(())
+}
+
+fn _frame(native.View src, native.Buffer dst, native.Buffer work, int w, int h,
+          native.View from, native.View input, native.View to, native.View output) -> result<unit> {
+    if !sdl_convert_frame(src, dst, w, h, from, input, to, output, work, true) {
+        return err("SDL pixel conversion failed");
+    }
+    ok(())
+}
+
+fn _convert(native.View src, int w, int h, PixelSpec from, PixelSpec to) -> result<bytes> {
+    _check_pixels(src, w, h, from)?;
+    let count = pixel_bytes(w, h, to)?;
+    _names(from.format, from.space, to.format, to.space, |a, b, c, d| {
+        let scratch = sdl_frame_workspace(w, h, a, b, c, d);
+        _render(count, scratch, |dst, work| _frame(src, dst, work, w, h, a, b, c, d))
+    })
+}
+
+fn convert_pixels(bytes data, int width, int height, PixelSpec from, PixelSpec to) -> result<bytes> {
+    if _pixels(from)? == _pixels(to)? && pixel_bytes(width, height, from)? == _byte_count(data) {
+        return ok(data);
+    }
+    _byte_view(data, |src| _convert(src, width, height, from, to))
+}
+
+fn encode_pixels(image source, PixelSpec to) -> result<bytes> {
+    let from = PixelSpec("rgba32", "srgb");
+    _rgba(source, |src, w, h| {
+        if _pixels(from)? == _pixels(to)? {
+            pixel_bytes(w, h, to)?;
+            return ok(_copied(src));
+        }
+        _convert(src, w, h, from, to)
+    })
+}
+
+fn decode_pixels(bytes data, int width, int height, PixelSpec from) -> result<image> {
+    let to = PixelSpec("rgba32", "srgb");
+    if _pixels(from)? == _pixels(to)? {
+        _sized(width, height)?;
+        return _from_rgba(width, height, data);
+    }
+    _byte_view(data, |src| {
+        _check_pixels(src, width, height, from)?;
+        pixel_bytes(width, height, to)?;
+        _names(from.format, from.space, to.format, to.space, |a, b, c, d| {
+            let size = sdl_frame_workspace(width, height, a, b, c, d);
+            _canvas(width, height, size, |dst, work| _frame(src, dst, work, width, height, a, b, c, d))
+        })
+    })
+}
+
+fn _packed_format(text format) -> result<bytes> {
+    let id = _string_view(format, |name| sdl_rgb_format(name));
+    if id == 0 || (id & 255) > 4 { return err(f"unknown SDL packed pixel format '{format}'"); }
+    _render(32, 0, |dst, work| {
+        if !sdl_init_format(dst, id, sdl_pixel_masks(id)) { return err("invalid SDL pixel layout"); }
+        ok(())
+    })
+}
+
+fn pack(text format, int rgba) -> result<int> {
+    if rgba > 0xffffffff { return err("expected an RGBA color in 0xRRGGBBAA form"); }
+    ok(_byte_view(_packed_format(format)?, |layout| sdl_pack(layout, rgba, true)))
+}
+
+fn unpack(text format, int pixel) -> result<int> {
+    _byte_view(_packed_format(format)?, |layout| {
+        if pixel >= (1 << native.u8(layout, 4)) {
+            return err("pixel exceeds the selected SDL format");
+        }
+        ok(sdl_unpack(layout, pixel))
+    })
+}

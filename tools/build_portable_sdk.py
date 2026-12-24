@@ -239,13 +239,10 @@ def generate_graphics(generated, translate):
     rustv_sdl.verify()
     kernels = sorted((rustv_sdl.PORT / "src").glob("*.rv"))
     kernels.extend(ROOT / "core" / name for name in ("mesh.rv", "ink.rv", "stamp.rv"))
-    translate("sdl_slices", kernels, "emit-sync", "--slices")
-    api = [ROOT / "core" / f"sdl_{name}.rv" for name in ("time", "controls", "stream", "audio", "audio_stream", "audio_frames")]
-    api.extend(rustv_sdl.PORT / "src" / f"{name}.rv" for name in (
-        "audio", "audio_convert", "audio_queue", "audio_stream", "calendar", "casefold", "channels", "checksum",
-        "clip", "color", "gamepad", "iostream", "mixer", "random", "resample", "string", "timer", "unicode",
-        "wave", "wave_clip", "wave_decode", "wave_scan", "wave_write"))
-    translate("sdl_api", api, "emit-sync", "--inline")
+    api = [ROOT / "core" / f"sdl_{name}.rv" for name in (
+        "time", "controls", "stream", "audio", "audio_stream", "audio_frames",
+        "draw", "index", "pixels", "image", "blit")]
+    translate("sdl_api", [*api, *kernels], "emit-sync", "--inline")
     translate("lantern", [*sorted((ROOT / "core").glob("lantern*.rv")), ROOT / "core/texture_pixel.rv"],
               "emit-module")
     items = (generated / "lantern.rs").read_bytes()

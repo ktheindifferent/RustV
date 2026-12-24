@@ -113,20 +113,23 @@ See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
 
 ### SDL calls
 
-`core/sdl_time.rv`, `core/sdl_controls.rv` and `core/sdl_stream.rv` share
-the pinned RustV-SDL kernels with the native SDL entry points. Emit the
-public calls with `--inline` for strings, results and records. Keep
-`--slices` for direct Rust slice callers. The stream host locks the shared
-buffer and reserves storage under the web budget before committing the
-cursor returned by RustV. Preserve prefix writes for fixed byte buffers
-and all-or-nothing integer writes. Check `tests/sdl.rv`, `tests/sdl_time.rv`
-and `tests/sdl_streams.rv` on both native and web targets.
+All 73 public functions in `sdl` have bodies in `core/sdl_*.rv`.
+`build/sdl_api.rs` includes them and the pinned RustV-SDL kernels once.
+Keep `SDL_API` in sync with `tools/build_portable_sdk.py`. The separate
+`build/sdl_slices.rs` only serves slice and bootstrap tests. Keep the
+`sample_count` module to distinguish `sdl.audio_frames` from the mixer's
+private helper of the same name.
 
-`core/sdl_audio.rv` checks source and expanded sizes before allocating PCM
-or WAVE buffers. `core/sdl_audio_stream.rv` commits only the suffix and
-phase of a successful push. The host shares the immutable filter across
-streams. Keep the Lantern playback policy in `sdl_wave_clip` separate
-from the default hints used for public reads.
+The host owns image buffers, stream locks and the shared filter.
+`core/sdl_stream.rv` checks capacity before fixed writes. Byte writes
+commit a prefix and integer writes require the full width. A failed
+audio push preserves the phase and tail in `core/sdl_audio_stream.rv`.
+Sprite copies request only the visible rectangles. The same mesh and
+palette checks apply to Lantern's ARGB tiles and browser RGBA buffers.
+Run `make check-standard` for the SDL tests, `tests/mesh.rs` and the
+other standard modules. Compare `tests/sdl.rv`, `tests/sdl_time.rv`,
+`tests/sdl_pixels.rv` and `tests/sdl_streams.rv` with the web targets.
+Keep each program under the 32 KiB playground source limit.
 
 ### Colors
 

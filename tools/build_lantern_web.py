@@ -81,7 +81,7 @@ def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, 
     flags = ["--sysroot=" + str(target_root), "--remap-path-prefix=" + str(ROOT) + "=rustv",
              "-Cmetadata=rustv-lantern-web"]
     env = {**os.environ, "RUSTV_CORE_DIR": str(generated),
-           "RUSTV_WEB_CORE": str(module), "RUSTV_SDL_SLICES_RS": str(generated / "sdl_slices.rs"),
+           "RUSTV_WEB_CORE": str(module),
            "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
     key_flags = []
     if worker_api():

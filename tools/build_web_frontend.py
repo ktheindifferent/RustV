@@ -89,7 +89,6 @@ def main():
         return
     generated = {f"RUSTV_{path.stem.upper()}_RS": str(BUILD / f"{path.stem}.rs")
                  for path in sorted((ROOT / "compiler").glob("*.rv"))}
-    generated["RUSTV_SDL_SLICES_RS"] = str(BUILD / "sdl_slices.rs")
     generated["RUSTV_CORE_DIR"] = str(BUILD)
     target = BUILD / "cargo-wasm"
     flags = ["--sysroot=" + str(root),
