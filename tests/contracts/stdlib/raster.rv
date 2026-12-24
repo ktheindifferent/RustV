@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std raster;
 use std bytes;
+use std encoding;
 use std math;
 use std test;
 
@@ -168,6 +169,54 @@ fn test_raster_png() -> result<unit> {
         let broken = bytes.concat(encoded[..29],bytes.concat(hex"00000000",encoded[33..]));
         test.expect(is_err(raster.decode(broken)), "PNG checksum");
         test.expect(is_err(raster.decode(encoded[..bytes.len(encoded)-1])), "missing PNG trailer");
+        ok(())
+    })
+}
+
+fn test_raster_bitmap_rows() -> result<unit> {
+    trials(|n| {
+        let w = n%9+1;
+        let h = draw(n,1)%7+1;
+        let rgba = sample_bytes(n,4*w*h);
+        let image = image_rgba(w,h,rgba)?;
+        let wire = raster.encode(image,"BmP")?;
+        let length = 138+4*w*h;
+        test.equal(bytes.len(wire),length);
+        test.equal(wire[..2],b"BM");
+        test.equal(wire[2..6],encoding.uint_le(length,4)?);
+        test.equal(wire[10..18],hex"8a0000007c000000");
+        test.equal(wire[18..22],encoding.uint_le(w,4)?);
+        test.equal(wire[22..26],encoding.uint_le(h,4)?);
+        test.equal(wire[26..34],hex"0100200003000000");
+        test.equal(wire[34..38],encoding.uint_le(4*w*h,4)?);
+        test.equal(wire[54..70],hex"0000ff0000ff0000ff000000000000ff");
+        // BMP stores positive-height rows bottom up, with blue first.
+        for y in 0..h {
+            for x in 0..w {
+                let src = 4*(y*w+x);
+                let dst = 138+4*((h-1-y)*w+x);
+                for i in 0..4 {
+                    test.equal(wire[dst+i],rgba[src+[2,1,0,3][i]]);
+                }
+            }
+        }
+        test.equal(image_bytes(raster.decode(wire)?),rgba);
+        let negative = bytes.join([wire[..22],encoding.uint_le(0x100000000-h,4)?,wire[26..]],b"");
+        let flipped = raster.decode_as(negative,"bmp")?;
+        test.equal((image_width(flipped),image_height(flipped)),(w,h));
+        for y in 0..h {
+            for x in 0..w { test.equal(image_pixel(flipped,x,y),image_pixel(image,x,h-1-y)); }
+        }
+        for cut in [n%138,138,length-1] {
+            test.expect(is_err(raster.decode_as(wire[..cut],"bmp")),"truncated BMP");
+        }
+        for width in [0,16385,0x7fffffff,0xffffffff] {
+            let bad = bytes.join([wire[..18],encoding.uint_le(width,4)?,wire[22..]],b"");
+            test.expect(is_err(raster.decode(bad)),"invalid BMP width");
+        }
+        let offset = bytes.join([wire[..10],hex"ffffffff",wire[14..]],b"");
+        test.expect(is_err(raster.decode(offset)),"missing pixel data");
+        test.equal(image_bytes(image),rgba);
         ok(())
     })
 }

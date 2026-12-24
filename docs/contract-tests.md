@@ -1217,6 +1217,12 @@ point where a callback error must stop processing.
 python3 tools/contracts.py stdlib.raster stdlib.raster_png stdlib.raster_qoi --stage 2 --seed 44756 --cases 256 --sdk-coverage --timeout 1200
 ```
 
+Run `python3 tools/contracts.py stdlib.raster --stage 2 --seed 209036 --cases 256`
+to check 32-bit BMP files. The [bitmap property](../tests/contracts/stdlib/raster.rv)
+compares the header and each stored BGRA pixel with the original RGBA
+image. Changing the sign of the height must reverse the decoded rows.
+A partial row, missing pixel block or excessive width must fail.
+
 The [PNG trials](../tests/contracts/stdlib/raster_png.rv) assemble
 scanlines, palettes and chunks without using the encoder under test.
 They check all seven interlace passes, row padding, split image data

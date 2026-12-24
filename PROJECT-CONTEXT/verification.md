@@ -375,6 +375,12 @@ Build the indexed, interlaced and 16-bit inputs independently to reach
 Keep dimensions fixed during QOI payload mutation so the oracle can
 require exactly four output bytes for each declared pixel.
 
+Run `python3 tools/contracts.py stdlib.raster stdlib.raster_ico --stage 2 --cases 256 --seed 209036 --sdk-coverage --timeout 1200`.
+BMP input and output go through the public raster API. Include both
+paths to measure `_bmp_decode` and `_bmp_encode` in `core/sdl_image.rv`.
+Inspect the file bytes before decoding to distinguish errors that
+cancel each other on a round trip.
+
 Run `python3 tools/contracts.py stdlib.atlas_inputs stdlib.vision_inputs --stage 2 --cases 512 --seed 608441 --sdk-coverage --timeout 1200`.
 The [sprite and vision properties](../docs/contract-tests.md#check-sprite-atlases-and-vision-inputs)
 check reconstructed pixels and prediction matches. Keep these suites in
