@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The socket and rustls connection keep their cursors across suspension.
+// A single poll never retains plaintext borrowed from the caller.
+eq enum _Request { Connect, Read, Write, Flush, Shutdown }
+eq enum _Step { Notify, Alert, Emit, Handshake, Receive, Take, Queue, Flush, Shutdown }
+eq enum _Event { Done, More, End, Pending, Failed, Rejected, Truncated, Yield }
+
+// rustls can queue a fatal alert when a record fails validation.
+// Offer it to the socket once without delaying the original error.
+fn _tls_input(mut fn(_Step) -> _Event perform) -> _Event {
+    let input = perform(_Step::Receive);
+    if input != _Event::Rejected { return input; }
+    perform(_Step::Alert);
+    _Event::Failed
+}
+
+// Emit returns More for a short write. Take returns More when no decoded
+// bytes are ready yet. Handshake returns More until the session is ready.
+// All socket operations either advance the session or register a waker.
+fn _poll_tls(_Request request, mut fn(_Step) -> _Event perform) -> _Event {
+    if request == _Request::Shutdown { perform(_Step::Notify); }
+    // Bound one turn even when the peer continuously sends records
+    // containing no application data or the socket only accepts one byte.
+    for turn in 0..32 {
+        if request == _Request::Read {
+            // No write-side polling from a split reader. The writer may
+            // have its own task waiting for space on this same socket.
+            let plain = perform(_Step::Take);
+            if plain != _Event::More { return plain; }
+            let input = _tls_input(perform);
+            if input == _Event::End {
+                // The provider distinguishes close_notify from truncation.
+                return perform(_Step::Take);
+            }
+            if input != _Event::Done { return input; }
+            continue;
+        }
+
+        // Drain earlier records before accepting new plaintext. After a
+        // successful Queue the caller owns the byte count and must flush.
+        let output = perform(_Step::Emit);
+        if output == _Event::More { continue; }
+        if output != _Event::Done { return output; }
+        if request == _Request::Write { return perform(_Step::Queue); }
+        if request == _Request::Connect && perform(_Step::Handshake) == _Event::More {
+            let input = _tls_input(perform);
+            if input == _Event::End { return _Event::Truncated; }
+            if input != _Event::Done { return input; }
+            continue;
+        }
+        let result = perform(_Step::Flush);
+        if result != _Event::Done || request != _Request::Shutdown { return result; }
+        return perform(_Step::Shutdown);
+    }
+    _Event::Yield
+}

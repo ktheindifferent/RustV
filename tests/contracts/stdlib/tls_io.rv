@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_connect_and_flush() -> result<unit> {
+    trials(|n| {
+        let fragments = n % 13;
+        let mut rounds = 0;
+        let mut emitted = 0;
+        let mut flushed = 0;
+        let result = _poll_tls(_Request::Connect, |step| {
+            if step == _Step::Emit {
+                emitted += 1;
+                if emitted % 2 == 1 { return _Event::More; }
+            } else if step == _Step::Handshake {
+                test.equal(emitted, 2 * (rounds + 1));
+                if rounds < fragments { return _Event::More; }
+            } else if step == _Step::Receive {
+                rounds += 1;
+            } else {
+                test.equal(step, _Step::Flush);
+                flushed += 1;
+            }
+            _Event::Done
+        });
+        test.equal(result, _Event::Done);
+        test.equal((rounds, emitted, flushed), (fragments, 2 * (fragments + 1), 1));
+        for stop in [_Event::End, _Event::Failed, _Event::Pending, _Event::Yield] {
+            let mut calls = list<_Step>();
+            let ended = _poll_tls(_Request::Connect, |step| {
+                push(calls, step);
+                if step == _Step::Emit { _Event::Done }
+                else if step == _Step::Handshake { _Event::More }
+                else { stop }
+            });
+            test.equal(calls, [_Step::Emit, _Step::Handshake, _Step::Receive]);
+            test.equal(ended, if stop == _Event::End { _Event::Truncated } else { stop });
+        }
+        ok(())
+    })
+}
+
+fn test_read_without_writes() -> result<unit> {
+    trials(|n| {
+        let count = n % 8;
+        let mut inputs = 0;
+        let mut takes = 0;
+        let received = _poll_tls(_Request::Read, |step| {
+            if step == _Step::Take {
+                takes += 1;
+                if inputs < count { _Event::More } else { _Event::Done }
+            } else {
+                test.equal(step, _Step::Receive);
+                inputs += 1;
+                _Event::Done
+            }
+        });
+        test.equal(received, _Event::Done);
+        test.equal((inputs, takes), (count, count + 1));
+        for event in [_Event::Failed, _Event::Pending, _Event::End] {
+            let mut calls = list<_Step>();
+            let stopped = _poll_tls(_Request::Read, |step| {
+                push(calls, step);
+                if step == _Step::Receive { return event; }
+                if list_len(calls) == 1 { return _Event::More; }
+                _Event::Done
+            });
+            if event == _Event::End {
+                test.equal(calls, [_Step::Take, _Step::Receive, _Step::Take]);
+                test.equal(stopped, _Event::Done);
+            } else {
+                test.equal(calls, [_Step::Take, _Step::Receive]);
+                test.equal(stopped, event);
+            }
+        }
+        let mut turns = 0;
+        let yielding = _poll_tls(_Request::Read, |step| {
+            if step == _Step::Take { return _Event::More; }
+            turns += 1;
+            _Event::Done
+        });
+        test.equal((yielding, turns), (_Event::Yield, 32));
+        ok(())
+    })
+}
+
+fn test_buffered_output() -> result<unit> {
+    trials(|n| {
+        let remaining = n % 40;
+        for request in [_Request::Write, _Request::Flush, _Request::Shutdown] {
+            let mut sent = 0;
+            let mut trace = list<_Step>();
+            let outcome = _poll_tls(request, |step| {
+                if step == _Step::Emit {
+                    sent += 1;
+                    if sent <= remaining { return _Event::More; }
+                } else { push(trace, step); }
+                _Event::Done
+            });
+            if remaining >= 32 {
+                test.equal((outcome, sent), (_Event::Yield, 32));
+                test.equal(list_len(trace), if request == _Request::Shutdown { 1 } else { 0 });
+            } else {
+                test.equal((outcome, sent), (_Event::Done, remaining + 1));
+                if request == _Request::Write { test.equal(trace, [_Step::Queue]); }
+                else if request == _Request::Flush { test.equal(trace, [_Step::Flush]); }
+                else { test.equal(trace, [_Step::Notify, _Step::Flush, _Step::Shutdown]); }
+            }
+            for error in [_Event::Pending, _Event::Failed, _Event::Yield] {
+                let mut events = 0;
+                let result = _poll_tls(request, |step| {
+                    if step == _Step::Notify { return _Event::Done; }
+                    events += 1;
+                    test.equal(step, _Step::Emit);
+                    error
+                });
+                test.equal((result, events), (error, 1));
+                let mut sequence = list<_Step>();
+                let final = _poll_tls(_Request::Shutdown, |step| {
+                    push(sequence, step);
+                    if step == _Step::Flush { error } else { _Event::Done }
+                });
+                test.equal(final, error);
+                test.equal(sequence, [_Step::Notify, _Step::Emit, _Step::Flush]);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_failed_records_send_one_alert() -> result<unit> {
+    trials(|n| {
+        let mut history = list<_Step>();
+        let status = _tls_input(|step| {
+            push(history, step);
+            if step == _Step::Receive { return _Event::Rejected; }
+            if n % 2 == 0 { _Event::Pending } else { _Event::Failed }
+        });
+        test.equal(status, _Event::Failed);
+        test.equal(history, [_Step::Receive, _Step::Alert]);
+        test.equal(_tls_input(|step| _Event::Done), _Event::Done);
+        ok(())
+    })
+}

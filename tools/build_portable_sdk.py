@@ -155,6 +155,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope")
     translate("url_scope", [core_source(name) for name in urls], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
+    translate("tls_io", [core_source("tls_io")], "emit-sync", "--inline")
     websocket = ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame")
     translate("websocket", [core_source(name) for name in websocket], "emit-sync")
     translate("stats_series", [ROOT / "core/stats/stats_series.rv"], "emit-sync", "--use-runtime",

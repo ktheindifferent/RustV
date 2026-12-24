@@ -39,6 +39,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/url_scope.rs build/url_scope-stage2.rs
 	build/rustv2 emit-sync --inline core/http/local_page.rv -o build/local_page-stage2.rs
 	cmp build/local_page.rs build/local_page-stage2.rs
+	build/rustv2 emit-sync --inline core/net/tls_io.rv -o build/tls-io-stage2.rs
+	cmp build/tls_io.rs build/tls-io-stage2.rs
 	build/rustv2 emit-sync $(WEBSOCKET_SOURCES) -o build/websocket-stage2.rs
 	cmp build/websocket.rs build/websocket-stage2.rs
 	build/rustv2 emit-module core/encoding.rv -o build/encoding-stage2.rs

@@ -180,6 +180,9 @@ URL_SOURCES := core/unicode/unicode_properties.rv core/url/url_address.rv core/u
 build/url_scope.rs: $(URL_SOURCES) core/url/url_idna.bin core/url/url_mappings.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES))
 
+build/tls_io.rs: core/net/tls_io.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline core/net/tls_io.rv)
+
 WEBSOCKET_SOURCES := core/hash/digest_blocks.rv core/sha1.rv core/net/websocket_upgrade.rv \
     core/net/websocket_frame.rv
 build/websocket.rs: $(WEBSOCKET_SOURCES) build/rustv0 $(GENERATOR_RULES)
@@ -357,7 +360,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/test_checks.rs build
     build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs \
+SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/tls_io.rs \
     build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)

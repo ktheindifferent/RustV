@@ -166,6 +166,7 @@ COMPANIONS = {
                            "service_json", "vault_json", "json_pages", "json_snapshot", "json_compact",
                            "decimal", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
+    "stdlib.tls_io": ("tls_io",),
     "stdlib.task_policy": ("task", "task_state", "task_schedule"),
     "stdlib.url_policy": (
         "unicode_properties", "url", "url_address", "url_parts", "url_number", "url_punycode",
