@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A timer keeps native paths as UTF-8 strings in schedule.json. Preserve
+// the original field order and omit the optional login path when absent.
+struct _Schedule(text executable, text cwd, list<text> args, int first, int interval, option<text> login);
+
+fn _timer_string(_Source src, int at) -> result<(int, text)> {
+    if _peek(src, at) != 34 { return err("expected a string in timer schedule"); }
+    _quoted(src, at, true)
+}
+
+fn _timer_args(_Source src, int start) -> result<(int, list<text>)> {
+    if _peek(src, start) != 91 { return err("expected an argument list in timer schedule"); }
+    let mut at = _skip(src, start + 1);
+    let mut args = list<text>();
+    while _peek(src, at) != 93 {
+        let (end, item) = _timer_string(src, at)?;
+        push(args, item);
+        at = _advance(src, end, 93)?;
+    }
+    ok((at + 1, args))
+}
+
+fn _timer_decode(bytes data) -> result<_Schedule> {
+    let src = _Source(data, 0, length(data), false);
+    let mut at = _opening(src, 123)?;
+    let mut executable = "";
+    let mut cwd = "";
+    let mut args = list<text>();
+    let mut first = 0;
+    let mut interval = 0;
+    let mut login = none::<text>();
+    let mut seen = set<text>();
+    while _peek(src, at) != 125 {
+        let (start, key) = _key(src, at, true)?;
+        if set_contains(seen, key) { return err("duplicate timer field " + key); }
+        let mut end = start;
+        if key == "first" || key == "interval" {
+            if !_digit(_peek(src, start)) { return err("expected timer seconds"); }
+            end = _raw_end(src, start)?;
+            let seconds = parse_int(fragment(data, start, end))?;
+            if key == "first" { first = seconds; } else { interval = seconds; }
+        } else if key == "args" {
+            let (stop, argv) = _timer_args(src, start)?;
+            end = stop;
+            args = argv;
+        } else if key == "login_entry" && _peek(src, start) == 110 {
+            end = _literal_end(src, start, "null")?;
+        } else if key == "login_entry" || key == "executable" || key == "cwd" {
+            let (stop, value) = _timer_string(src, start)?;
+            end = stop;
+            if key == "executable" { executable = value; }
+            else if key == "cwd" { cwd = value; }
+            else { login = some(value); }
+        } else {
+            // Keep accepting extra fields when loading a newer schedule.
+            at = _advance(src, _raw_end(src, start)?, 125)?;
+            continue;
+        }
+        set_insert(seen, key);
+        at = _advance(src, end, 125)?;
+    }
+    _complete(src, at + 1)?;
+    for key in ["executable", "cwd", "args", "first", "interval"] {
+        if !set_contains(seen, key) { return err("missing timer field " + key); }
+    }
+    ok(_Schedule(executable, cwd, args, first, interval, login))
+}
+
+fn _timer_encode(_Schedule job) -> text {
+    let mut out = "{\"executable\":" + _json_string(job.executable) +
+        ",\"cwd\":" + _json_string(job.cwd) + ",\"args\":[";
+    for i, arg in job.args {
+        if i > 0 { text_append(out, ","); }
+        text_append(out, _json_string(arg));
+    }
+    text_append(out, "],\"first\":" + int_text(job.first) + ",\"interval\":" + int_text(job.interval));
+    if let some(file) = job.login { text_append(out, ",\"login_entry\":" + _json_string(file)); }
+    out + "}"
+}

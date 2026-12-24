@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std service;
+use std test;
+use std text;
+
+fn test_service_limits() -> result<unit> {
+    // All public calls here must fail before accessing any user directory.
+    for name in ["", ".", "user/job", "a\\b", "A B", "line\n", "café", text.repeat("x", 101)] {
+        let issue = "invalid SDK timer name";
+        test.equal(service.install(name, "entry", [], 0, 2), err(issue));
+        test.equal(service.install_on_login(name, "entry", [], 0, 2, []), err(issue));
+        test.equal(service.start(name, "entry"), err(issue));
+        test.equal(service.remove(name), err(issue));
+        test.equal(service.status(name), err(issue));
+        test.equal(service.serve(name), err(issue));
+    }
+    test.expect(is_ok(_validate(0, 1)) && is_ok(_validate(31536000, 31536000)), "inclusive limits");
+    test.equal(service.install("", "entry", [], 1, 0), err("invalid timer interval"));
+    test.expect(is_err(_validate(0, 31536001)), "interval");
+    test.expect(is_err(_validate(31536001, 1)), "first");
+    ok(())
+}
+
+fn test_service_clock() -> result<unit> {
+    let current = _Job("job", "cwd", ["one"], 2, 30, none());
+    let changed = _Job("job", "cwd", ["two"], 2, 30, none());
+    let instant = _Job("job", "cwd", [], 0, 5, some("login"));
+    test.expect(_plan(current, 100, current, 100).launch, "due now");
+    test.expect(!_plan(current, 100, current, 99).launch, "early");
+    let swapped = _plan(current, 0, changed, 123);
+    test.expect(!swapped.launch && swapped.job == changed, "reload resets the deadline");
+    test.equal(swapped.due, 2000000123);
+    let first = _plan(current, 123, instant, 0);
+    test.expect(first.launch, "zero initial delay");
+    test.equal(first.due, 5000000000);
+    return trials(|n| {
+        let now = n % 1000000000000;
+        let late = _plan(current, 0, current, now);
+        test.equal(late.due, now + 30000000000);
+        test.expect(late.launch, "one launch per overdue update");
+        test.equal(_sleep(now, now + 1), 0);
+        let gap = draw(n, 0) % 500000000;
+        test.equal(_sleep(now + gap, now), if gap < 250000000 { gap } else { 250000000 });
+        ok(())
+    });
+}
+
+fn test_service_login() -> result<unit> {
+    test.expect(_direct("a b") && !_direct("a%b") && !_direct("a=b") && !_direct("\u{85}"), "link policy");
+    for code in [0, 10, 31, 127, 128, 159] { test.expect(_control(code), "control"); }
+    for code in [32, 126, 160, 20000] { test.expect(!_control(code), "ordinary"); }
+    test.expect(is_err(_argument("\n", true)) && is_err(_argument("\u{85}", false)), "unsafe arguments");
+    test.equal(_argument("a&b<c>", true)?, "<string>a&amp;b&lt;c&gt;</string>");
+    test.equal(_argument("25% ", false)?, "\"25%% \"");
+    test.equal(_argument("\\", false)?, "\"\\\\\\\\\"");
+    test.equal(_argument("$\"", false)?, "\"\\\\$\\\\\"\"");
+    let desktop = _login_file("demo", ["/tmp/job", "a b", ""], false)?;
+    test.equal(desktop, "[Desktop Entry]\nX-RustV-Timer=demo\nType=Application\nName=RustV demo timer\nTerminal=false\nExec=\"/tmp/job\" \"a b\" \"\"\n");
+    let apple = _login_file("demo", ["job", "a&b"], true)?;
+    test.expect(text.starts_with(apple, _marker("demo", true)), "plist marker");
+    test.expect(text.ends_with(apple, "<array><string>job</string><string>a&amp;b</string></array></dict></plist>\n"), "arguments");
+    ok(())
+}

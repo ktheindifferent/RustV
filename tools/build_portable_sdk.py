@@ -153,7 +153,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     scanner = ("utf8_decode", "json_string", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
-               "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages", "vault_json")
+               "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages", "vault_json", "service_json")
     translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")
@@ -189,6 +189,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("zstandard", [ROOT / f"core/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
     translate("snappy", [ROOT / "core/snappy.rv"], "emit-sync", "--slices")
     translate("native_core", [ROOT / "core/native_core.rv"], "emit-sync", "--export-runtime")
+    translate("service", [ROOT / "core/service_policy.rv", ROOT / "core/service.rv"], "emit-sync",
+              "--use-runtime", "crate::native_core::rustv")
     stats = ("stats_columns", "table_summary", "decimal", "byte_integer", "stats_fields")
     translate("stats_columns", [ROOT / f"core/{name}.rv" for name in stats], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")

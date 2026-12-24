@@ -202,6 +202,7 @@ def rustv_sources():
     yield "json", ROOT / "core/json_snapshot.rv"
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
+    yield "service", ROOT / "core/service.rv"
     yield "system", ROOT / "core/system.rv"
     yield "vault", ROOT / "core/vault.rv"
     yield "uefi", ROOT / "core/uefi_link.rv"

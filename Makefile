@@ -396,7 +396,7 @@ build/error.rs: core/error.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
 
 JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_string.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_stream.rv core/storage.rv core/storage_list.rv \
-	core/json_value.rv core/decimal.rv core/json_numbers.rv core/json_parse.rv core/json_typed.rv core/json_access.rv core/json_compact.rv core/desktop_messages.rv core/vault_json.rv
+	core/json_value.rv core/decimal.rv core/json_numbers.rv core/json_parse.rv core/json_typed.rv core/json_access.rv core/json_compact.rv core/desktop_messages.rv core/vault_json.rv core/service_json.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
 
@@ -450,6 +450,10 @@ build/audio.rs: core/audio.rv build/rustv0 Makefile
 
 # Export one private runtime for synchronous standard library modules.
 NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_paths.rs build/fs_write.rs build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/vault.rs build/wav.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
+SERVICE_SOURCES := core/service_policy.rv core/service.rv
+build/service.rs: $(SERVICE_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(SERVICE_SOURCES))
+
 build/native_core.rs: core/native_core.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
@@ -484,7 +488,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
+SDK_SUPPORT := build/service.rs build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
@@ -695,6 +699,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/json.rs build/json-stage2.rs
 	build/rustv2 emit-module core/json_records.rv -o build/json_records-stage2.rs
 	cmp build/json_records.rs build/json_records-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(SERVICE_SOURCES) -o build/service-stage2.rs
+	cmp build/service.rs build/service-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES) -o build/json_scan-stage2.rs
 	cmp build/json_scan.rs build/json_scan-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::error core/error.rv -o build/error-stage2.rs
@@ -1331,6 +1337,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/net.py
 	python3 tests/crypto.py
 	python3 tests/vault_files.py build/rustv2
+	python3 tests/service_schedule.py build/rustv2
 	python3 tests/digests.py
 	python3 tests/data.py
 	python3 tests/xml_stream.py

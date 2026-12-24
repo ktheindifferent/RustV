@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/service.rv` owns timer management and rollback. `core/service_policy.rv` compares jobs, computes monotonic deadlines and escapes desktop and LaunchAgent arguments. `core/service_json.rv` reads and writes the existing UTF-8 schedule format. The worker in `stdlib/modules/service.rs` acknowledges startup before taking the control lock. Keep the check and spawn together under that lock, then release it before waiting. Run `python3 tools/contracts.py stdlib.service --stage 2` and `python3 tests/service_schedule.py`.
+
 - `core/vault.rv` validates names and values, applies each transaction and arranges the Unix v1 header, nonce, tag and ciphertext. `core/vault_json.rv` reads and writes the bounded string map with the synchronous RustV JSON scanner. The worker holds the file lock through authentication and replacement. Keep the master key used for the read until the write completes. Unix shares the AES-GCM provider in `stdlib/modules/crypto.rs` and Windows keeps DPAPI. Use `python3 tests/vault_files.py OLD_DRIVER build/rustv2` for two-way file compatibility between full SDKs, including v0.0.9. Run `python3 tools/contracts.py stdlib.vault --stage 2` in the full SDK and `python3 tests/gitbox_admin.py PATH_TO_GITBOX` on Linux.
 
 - `core/log.rv` formats the four task log levels before calling `stderr`. `stdlib/modules/log.rs` only looks up the calling task. `python3 tests/standard.py` checks the labels for the root and a background task separately.

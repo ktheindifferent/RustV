@@ -142,6 +142,7 @@ COMPANIONS = {
         "regex_parse", "regex_program", "regex_assert", "regex_search",
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
+    "stdlib.service": ("service_policy",),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
     "stdlib.task_policy": ("task", "task_state", "task_schedule"),
     "stdlib.url_policy": (

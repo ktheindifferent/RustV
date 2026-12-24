@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The monotonic clock uses nanoseconds. Reschedule from the start of
+// each invocation, so a slow child never builds a backlog of launches.
+use std text as utf8;
+
+eq struct _Job(text executable, text cwd, list<text> args, int first, int interval, option<text> login);
+struct _Step(_Job job, int due, bool launch);
+
+fn _validate(int first, int interval) -> result<unit> {
+    if interval == 0 || interval > 31536000 || first > 31536000 {
+        return err("invalid timer interval");
+    }
+    ok(())
+}
+
+fn _due(int now, int seconds) -> int { now + seconds * 1000000000 }
+
+fn _plan(_Job job, mut int due, _Job next, int now) -> _Step {
+    if next != job { due = _due(now, next.first); }
+    if now >= due { return _Step(next, _due(now, next.interval), true); }
+    _Step(next, due, false)
+}
+
+fn _sleep(int due, int now) -> int {
+    if now >= due { return 0; }
+    let wait = due - now;
+    if wait < 250000000 { wait } else { 250000000 }
+}
+
+// Desktop entries have two escape passes. LaunchAgent arguments use XML.
+fn _control(int code) -> bool { code < 32 || (code >= 127 && code <= 159) }
+
+fn _direct(text name) -> bool {
+    for code in utf8.iter_codepoints(name) {
+        if code == 37 || code == 61 || _control(code) { return false; }
+    }
+    true
+}
+
+fn _marker(text name, bool apple) -> text {
+    if apple {
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- RustV timer " + name + " -->\n";
+    }
+    "[Desktop Entry]\nX-RustV-Timer=" + name + "\n"
+}
+
+fn _argument(text value, bool apple) -> result<text> {
+    let mut out = if apple { "<string>" } else { "\"" };
+    for code in utf8.iter_codepoints(value) {
+        if _control(code) {
+            if apple { return err("invalid LaunchAgent argument"); }
+            return err("login command contains a control character");
+        }
+        if apple {
+            match code {
+                38 { text_append(out, "&amp;"); }
+                60 { text_append(out, "&lt;"); }
+                62 { text_append(out, "&gt;"); }
+                _ { text_push_codepoint(out, code); }
+            }
+        } else {
+            match code {
+                92 { text_append(out, "\\\\\\\\"); }
+                34 | 36 | 96 {
+                    text_append(out, "\\\\");
+                    text_push_codepoint(out, code);
+                }
+                37 { text_append(out, "%%"); }
+                _ { text_push_codepoint(out, code); }
+            }
+        }
+    }
+    ok(out + if apple { "</string>" } else { "\"" })
+}
+
+fn _login_file(text name, list<text> argv, bool apple) -> result<text> {
+    let mut out = _marker(name, apple);
+    if apple {
+        text_append(out, "<plist version=\"1.0\"><dict><key>Label</key><string>org.rustv." + name);
+        text_append(out, "</string><key>RunAtLoad</key><true/><key>ProgramArguments</key><array>");
+    } else {
+        text_append(out, "Type=Application\nName=RustV " + name + " timer\nTerminal=false\nExec=");
+    }
+    for i, arg in argv {
+        if !apple && i > 0 { text_append(out, " "); }
+        text_append(out, _argument(arg, apple)?);
+    }
+    if apple { text_append(out, "</array></dict></plist>"); }
+    ok(out + "\n")
+}

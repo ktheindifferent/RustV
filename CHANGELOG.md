@@ -178,6 +178,8 @@
 
 - [Syntax trees](docs/api/syntax.md) use RustV for subtree ranges, node selection, direct fields and UTF-8 text limits. Nodes share the source buffer and keep their original preorder positions across filtered queries. RustV parses all nine languages with embedded grammar data. [Parser tests](docs/contract-tests.md#check-syntax-trees) check nested calls, raw strings, script boundaries, damaged input and edits to public node fields. Incomplete code and ambiguous expressions can produce different trees. Check for `ERROR` nodes and missing fields. Rust hosts importing `tree-sitter`, its grammar crates, `tree-sitter-language` or `streaming-iterator` should list them directly in Cargo.
 
+- [Timer services](docs/api/service.md) now use RustV for scheduling, rollback, JSON storage and desktop and LaunchAgent arguments. Loading a schedule rejects invalid intervals, including zero, before starting a job. Existing valid schedules keep their format.
+
 - [Vaults](docs/api/vault.md) now use RustV for all five operations and their JSON storage. Existing files and keys remain usable. Unix vaults share the SDK's AES-GCM provider. Rust hosts importing `openssl`, `openssl-macros`, `foreign-types` or `foreign-types-shared` should declare those crates in their own Cargo manifest.
 
 - [Structured tracing](docs/api/tracing.md) filters events by target and level and records nested spans as JSON on full, portable, embedded and compiled web targets and in the playground. The four [task logging functions](docs/api/log.md) now format messages in RustV and keep their stderr output. Rust hosts using `--sdk-crate tracing` should declare `tracing` in Cargo.

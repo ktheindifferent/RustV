@@ -62,7 +62,7 @@ fn main() -> result<unit> {
 
 ### `service.install`
 
-Save a per-user schedule for the current executable and start its worker. `first` is the initial delay in seconds and `interval` is the positive repeat interval. Both are limited to 31,536,000 seconds. The job receives `args` in the original working directory.
+Save a per-user schedule for the current executable and start its worker. `first` is the initial delay in seconds and `interval` is the positive repeat interval. Both are limited to 31,536,000 seconds. A saved schedule is checked against those limits again when it is read. The job receives `args` in the original working directory.
 
 ### `service.install_on_login`
 
