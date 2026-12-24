@@ -474,6 +474,12 @@ mapped to `ui`. Replay `255` for a slider that extends left of the
 screen. A captured pointer at screen zero can still be inside the
 original track. Calculate its local pixel before applying insets.
 
+Run `python3 tools/contracts.py stdlib.ui_canvas --stage 2 --seed 428651 --cases 2048`.
+Keep `fit_canvas`, `canvas_center` and `canvas_resize` in generated trials.
+An aspect-preserving fit fills one axis. Subtract one from the projected
+dimension that rounded up before cross-multiplying to bound the error.
+Use odd windows at unit scale to test center preservation without rounding.
+
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.json --stage 2 --cases 2048 --seed 18446744073709551615`
 for virtual rows and table events. Keep row counts independent of
 allocation. A one-row view may end at the maximum coordinate. Only its

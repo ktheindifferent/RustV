@@ -164,3 +164,47 @@ fn test_split_resize_and_keys() -> result<unit> {
         is_err(ui.split(l.Rect(9,~0,100,40),true,1,0,0,0)),"invalid split dimensions");
     ok(())
 }
+
+fn test_canvas_size_limits() -> result<unit> {
+    trials(|n| {
+        let width = 1+draw(n,1)%71;
+        let height = 1+draw(n,2)%53;
+        let window = l.Rect(MAX_INT-width,17,width,height);
+        let size = l.Size(21+draw(n,3)%53,21+draw(n,4)%41);
+        let fit = ui.fit_canvas(window,size)?;
+        let p = ui.projection(fit);
+        // A fit uses one whole axis. The other rounds up by less than
+        // a pixel so the last row or column is never clipped.
+        let w = p.screen.width;
+        let h = p.screen.height;
+        test.expect(w>0 && h>0 && w<=width && h<=height,"fit outside window");
+        test.expect(w==width || h==height,"unused space on both axes");
+        test.expect((w-1)*size.height<h*size.width && (h-1)*size.width<w*size.height,"aspect ratio");
+        test.equal((p.screen.x,p.screen.y),(window.x+(width-w)/2,window.y+(height-h)/2));
+        test.equal((p.left,p.top),(0,0));
+        test.equal(p.extent,l.Size(w,h));
+        let x = 9+draw(n,5)%(size.width-18);
+        let y = 9+draw(n,6)%(size.height-18);
+        let first = ui.canvas(l.Rect(0,0,11,13),size,1,1)?;
+        let view = ui.canvas_center(first,x,y)?;
+        test.equal(ui.canvas_hit(view,5,6),some((x,y)));
+        let dx = n%10;
+        let dy = draw(n,7)%10;
+        let frame = l.Rect(MAX_INT-(2*dx+1),3,2*dx+1,2*dy+1);
+        let changed = ui.canvas_resize(view,frame)?;
+        test.equal(ui.canvas_hit(changed,frame.x+dx,3+dy),some((x,y)));
+        test.equal(ui.canvas_resize(changed,l.Rect(0,0,11,13))?,view);
+        let corner = ui.canvas_center(changed,size.width-1,size.height-1)?;
+        test.equal(ui.canvas_hit(corner,MAX_INT-1,3+2*dy),some((size.width-1,size.height-1)));
+        test.expect(is_err(ui.canvas_center(changed,size.width,y)),"column past end");
+        test.expect(is_err(ui.canvas_center(changed,x,MAX_INT)),"row past end");
+        test.expect(is_err(ui.canvas_resize(changed,l.Rect(frame.x,0,2*dx+2,1))),"window overflow");
+        for invalid in [0,1048577,MAX_INT] {
+            test.expect(is_err(ui.fit_canvas(window,l.Size(1,invalid))),"invalid source height");
+            test.expect(is_err(ui.canvas_resize(view,l.Rect(0,0,invalid,1))),"invalid width");
+        }
+        let limit = l.Rect(0,0,1048576,1048576);
+        test.equal(ui.projection(ui.fit_canvas(limit,l.Size(1,1))?).screen,limit);
+        ok(())
+    })
+}

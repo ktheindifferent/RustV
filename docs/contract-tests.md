@@ -1571,6 +1571,13 @@ whether returning to the grab point restores the exact original offset.
 They also check disabled controls, replacement by name, the smallest
 scrollable size, and the limits of 128 panes and 64-bit coordinates.
 
+Run `python3 tools/contracts.py stdlib.ui_canvas --stage 2 --seed 428651 --cases 2048`
+to check aspect ratios and pointer positions after resizing. The
+[canvas tests](../tests/contracts/stdlib/ui_canvas.rv) center a source
+pixel, change the window and check that it still lands under the
+pointer. They also check the last legal screen column and reject a
+window that would wrap past it.
+
 Run the `lantern` area to check the RustV module built from
 `core/lantern*.rv` and `core/texture_pixel.rv`. The
 [movement tests](../tests/contracts/lantern/movement.rv) compare a
