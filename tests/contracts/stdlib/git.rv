@@ -447,3 +447,47 @@ fn test_apply_guards() -> result<unit> {
         ok(())
     })
 }
+
+fn test_checkout_names_and_sizes() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
+    let repo = git.open(root)?;
+    let snapshot = git.head(repo)?;
+    test.equal(git.blob_size(repo, snapshot.entries[0].oid)?, 6);
+    test.expect(is_err(git.blob_size(repo, snapshot.commit)), "commit is not a blob");
+    test.expect(is_err(git.blob_size(repo, "invalid")), "bad object id");
+    test.equal(git.working_files(root)?, ["untracked"]);
+    let trees = git.worktrees(root)?;
+    test.equal(list_len(trees), 1);
+    test.equal(trees[0].label, "main");
+    test.equal(trees[0].branch, some("main"));
+    trials(|n| {
+        let name = "feature/雪/" + int_text(n);
+        let oid = "0123456789abcdef" + int_text(n);
+        test.equal(worktrees(some(name), some(oid), || none(), none()), (name, some(name)));
+        test.equal(worktrees(none(), some(oid), || none(), none()), ("0123456789ab", some("0123456789ab")));
+        test.equal(worktrees(none(), none(), || some("refs/heads/" + name), some("old")), (name, some(name)));
+        test.equal(worktrees(none(), some("short"), || some("refs/tags/x"), some(name)), (name, none()));
+        test.equal(worktrees(none(), none(), || none(), none()), ("detached", none::<text>()));
+        test.equal(blob_size(oid, |key| ok((n, key == oid))), ok(n));
+        test.equal(blob_size(oid, |key| ok((n, false))), err("expected Git blob"));
+        test.equal(blob_size(oid, |key| err("read")), err("read"));
+        let mut left = 0;
+        let mut right = 0;
+        let names = working_files(|index| {
+            if index {
+                left += 1;
+                if left == 1 { return some(some("z")); }
+                if left == 2 { return some(none()); }
+                if left == 3 { return some(some(name)); }
+                return none();
+            }
+            right += 1;
+            if right == 1 { return some(some(name)); }
+            if right == 2 { return some(some("a")); }
+            none()
+        });
+        test.equal((left, right), (4, 3));
+        test.equal(names, ["a", name, "z"]);
+        ok(())
+    })
+}

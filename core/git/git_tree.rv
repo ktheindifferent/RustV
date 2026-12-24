@@ -84,3 +84,44 @@ fn bounded_head(text commit, text root, _Limits limit, fn(text) -> result<(int,b
                 mut fn(option<text>) -> result<option<_Child>> next) -> result<Snapshot> {
     _walk(commit, root, some(limit), header, next)
 }
+
+// Read the object database header only. A tree or commit also has a
+// size, but that value must never be reported as a blob size.
+fn blob_size(text oid, fn(text) -> result<(int,bool)> header) -> result<int> {
+    let (size, blob) = header(oid)?;
+    if !blob { return err("expected Git blob"); }
+    ok(size)
+}
+
+// Index entries include paths deleted in the working tree. Visit the
+// nonignored untracked set afterwards, collapsing duplicates from either
+// source. An unreadable name is skipped without ending the cursor.
+fn working_files(mut fn(bool) -> option<option<text>> next) -> list<text> {
+    let mut names = set<text>();
+    for tracked in [true, false] {
+        while let some(entry) = next(tracked) {
+            if let some(path) = entry { set_insert(names, path); }
+        }
+    }
+    set_values(names)
+}
+
+// HEAD may be unborn. Inspect its symbolic target only when neither
+// a branch nor a detached commit has provided a display name.
+fn worktrees(option<text> name, option<text> detached, fn() -> option<text> symbolic,
+             option<text> folder) -> (text,option<text>) {
+    if let some(branch) = name { return (branch, name); }
+    if let some(oid) = detached {
+        if utf8.byte_len(oid) >= 12 {
+            let short = oid[..12];
+            return (short, some(short));
+        }
+    }
+    if let some(target) = symbolic() {
+        if utf8.starts_with(target, "refs/heads/") {
+            let branch = target[11..];
+            return (branch, some(branch));
+        }
+    }
+    (option_unwrap_or(folder, "detached"), none())
+}

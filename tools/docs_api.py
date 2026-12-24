@@ -142,6 +142,7 @@ ADAPTER_SIGNATURES = {
     "git.update_status",
     "git.fetch_update", "git.fetch_update_at", "git.update",
     "git.apply_update",
+    "git.working_files", "git.worktrees", "git.blob_size",
     "git.head", "git.bounded_head", "git.limits",
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
     "http.client", "http.read_bytes", "http.read_text", "http.read_chunk", "http.close",

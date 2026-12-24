@@ -117,13 +117,12 @@ pub fn rv_blob(repo: Repository, oid: String) -> TaskFuture<Result<Arc<[u8]>, St
 pub fn rv_blob_size(repo: Repository, oid: String) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
-        let id = Oid::from_str(&oid).map_err(|e| e.to_string())?;
-        let odb = repo.odb().map_err(|e| e.to_string())?;
-        let (size, kind) = odb.read_header(id).map_err(|e| e.to_string())?;
-        if kind != ObjectType::Blob {
-            return Err("expected Git blob".into());
-        }
-        Ok(size as u64)
+        rustv::rv_blob_size(oid, |key| {
+            let id = Oid::from_str(&key).map_err(|e| e.to_string())?;
+            let odb = repo.odb().map_err(|e| e.to_string())?;
+            let (size, kind) = odb.read_header(id).map_err(|e| e.to_string())?;
+            Ok((size as u64, kind == ObjectType::Blob))
+        })
     }))
 }
 
@@ -659,13 +658,19 @@ pub fn rv_worktrees(root: PathBuf) -> TaskFuture<Result<RvList<WorktreeInfo>, St
             let Ok(worktree) = worktree.canonicalize() else { continue };
             let Ok(repo) = open_repository(&worktree) else { continue };
             let head = repo.head().ok();
-            let branch = head.as_ref().and_then(|r| {
-                if r.is_branch() { r.shorthand().ok().map(str::to_owned) }
-                else { r.target().map(|oid| oid.to_string()[..12].to_owned()) }
-            }).or_else(|| repo.find_reference("HEAD").ok()?.symbolic_target().ok()??
-                .strip_prefix("refs/heads/").map(str::to_owned));
-            let label = branch.clone().unwrap_or_else(|| worktree.file_name()
-                .and_then(|s| s.to_str()).unwrap_or("detached").to_owned());
+            let (name, detached) = match head.as_ref() {
+                Some(reference) if reference.is_branch() => {
+                    (reference.shorthand().ok().map(str::to_owned), None)
+                }
+                Some(reference) => (None, reference.target().map(|oid| oid.to_string())),
+                None => (None, None),
+            };
+            let (label, branch) = rustv::rv_worktrees(
+                name,
+                detached,
+                || repo.find_reference("HEAD").ok()?.symbolic_target().ok()?.map(str::to_owned),
+                worktree.file_name().and_then(|name| name.to_str()).map(str::to_owned),
+            );
             entries.push(WorktreeInfo { p_root: worktree, p_label: label, p_branch: branch });
         }
         Ok(RvList::new(entries))
@@ -675,25 +680,22 @@ pub fn rv_worktrees(root: PathBuf) -> TaskFuture<Result<RvList<WorktreeInfo>, St
 /// Workspace files visible to Git: index entries plus nonignored, untracked files.
 pub fn rv_working_files(root: PathBuf) -> TaskFuture<Result<RvList<String>, String>> {
     Box::pin(worker(move || {
-        use std::collections::BTreeSet;
         let repo = open_repository(&root).map_err(|e| e.to_string())?;
         let index = repo.index().map_err(|e| e.to_string())?;
-        let mut paths = BTreeSet::new();
-        for entry in index.iter() {
-            if let Ok(name) = std::str::from_utf8(&entry.path) {
-                paths.insert(name.to_owned());
-            }
-        }
         let mut options = git2::StatusOptions::new();
         options.include_untracked(true).recurse_untracked_dirs(true)
             .include_ignored(false).exclude_submodules(true);
         let status = repo.statuses(Some(&mut options)).map_err(|e| e.to_string())?;
-        for entry in status.iter().filter(|e| e.status().contains(git2::Status::WT_NEW)) {
-            if let Ok(path) = entry.path() {
-                paths.insert(path.to_owned());
+        let mut tracked = index.iter();
+        let mut others = status.iter().filter(|e| e.status().contains(git2::Status::WT_NEW));
+        let paths = rustv::rv_working_files(|indexed| {
+            if indexed {
+                tracked.next().map(|entry| std::str::from_utf8(&entry.path).ok().map(str::to_owned))
+            } else {
+                others.next().map(|entry| entry.path().ok().map(str::to_owned))
             }
-        }
-        Ok(RvList::new(paths.into_iter().collect()))
+        });
+        Ok(RvList::from_shared(paths.into_shared()))
     }))
 }
 
