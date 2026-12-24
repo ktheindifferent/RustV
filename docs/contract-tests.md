@@ -1378,6 +1378,34 @@ It checks direct calls and function references to `seq.map` and
 `seq.try_map`, including aliases. A Unicode string before each call
 lets the test check both byte offsets and character columns.
 
+## Check enum constructors and spelling hints
+
+```sh
+python3 tools/contracts.py compiler.constructors compiler.constructor_inputs --stage 2 --seed 83401 --cases 1024
+python3 tools/contracts.py language.diagnostics --stage 2 --replay 7
+python3 tests/compiler_fuzz.py --constructors --native --seed 0 --cases 340
+```
+
+The [RustV tests](../tests/contracts/compiler/constructor_inputs.rv) give
+the compiler field names in a different order from their source locations.
+They count every lookup, including empty tables, tied locations and omitted
+fields in rest patterns. They also check argument counts through the largest
+`int` and the first variant missing from a match.
+
+For spelling suggestions, replacing two characters with letters absent from
+the original name takes exactly two edits. The test uses these known costs
+to rank every prefix of a scope. Duplicate imports keep the same best name.
+Distinct names at the same distance suppress a hint until a closer name
+appears. An exact match always suppresses the hint.
+
+The [source tests](../tests/contracts/language/diagnostics.rv) check
+structured errors, hints, byte ranges and columns after Unicode text.
+Replay input `7` for a misspelling equally close to `title` and `table`
+where `title` was already supplied. The only suggestion should be `table`.
+The cross-stage fuzzer also compares emitted code and sends accepted
+programs to the native type checker. Each block of 34 seeds exercises
+all constructor, pattern and match cases with different payloads.
+
 ## Check declaration types and bounds
 
 ```sh

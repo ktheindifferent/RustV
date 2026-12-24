@@ -748,6 +748,15 @@ Replay `0` for depth 96 and 97. The bootstrap check runs
 to check separate UTF-8 spans for two identical type arguments. Keep
 the expected spans independent of the compiler's own tokenization.
 
+Run `python3 tools/contracts.py compiler.constructor_inputs language.diagnostics --stage 2 --replay 7`
+and `python3 tests/compiler_fuzz.py --constructors --native --seed 0 --cases 340`.
+The former checks field and variant lookup bounds, spelling ties and
+the JSON `help` array. The latter uses 34 source templates. Payload
+calls highlight the variant, while omitted payloads and missing fields
+highlight the owner. Keep both forms with explicit type arguments.
+`bootstrap/constructor_checks.rs` excludes supplied keys before calling
+the RustV spelling scorer. A second import of the same name is not a tie.
+
 Use `python3 tools/contracts.py language.diagnostics --stage 2 --replay 0`
 for the restricted generic constructor. In `bootstrap/parser.rs`,
 `read_arguments` receives the first token of the call before consuming

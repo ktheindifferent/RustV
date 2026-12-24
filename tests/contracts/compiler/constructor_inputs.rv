@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// The maps iterate by name. Source order, key order and even the number
+// of keys can differ. A second unknown field may share the first site.
+fn test_constructor_field_visits() -> result<unit> {
+    trials(|n| {
+        let given = draw(n,0)%33;
+        let expected = draw(n,1)%33;
+        let rest = draw(n,2)%2 == 0;
+        let extra = given != 0 && draw(n,3)%2 == 0;
+        let a = if extra { draw(n,4)%given } else { given };
+        let b = if extra { draw(n,5)%given } else { given };
+        let site = [0,1,n,MAX_INT-1,MAX_INT][draw(n,6)%5];
+        let other = if draw(n,7)%2 == 0 { site } else { MAX_INT };
+        let first = if b < a && site == other { b } else { a };
+        let gap = draw(n,8)%(expected+1);
+        let mut reads = 0;
+        let mut checks = 0;
+        let issue = check_fields(given,expected,rest,|i| {
+            test.equal(i,reads);
+            test.expect(i < given,"read past supplied keys");
+            reads += 1;
+            if i == a { some(site) } else if i == b { some(other) } else { none() }
+        },|i| {
+            test.equal(i,checks);
+            test.expect(i < expected,"read past declared keys");
+            checks += 1;
+            i >= gap
+        });
+        test.equal(reads,given);
+        if extra {
+            test.equal(issue,FieldIssue::Extra(first,site));
+            test.equal(checks,0);
+        } else if !rest && gap < expected {
+            test.equal(issue,FieldIssue::Missing(gap));
+            test.equal(checks,gap+1);
+        } else {
+            test.equal(issue,FieldIssue::Valid);
+            test.equal(checks,if rest { 0 } else { expected });
+        }
+        ok(())
+    })
+}
+
+fn test_constructor_diagnostic_bounds() -> result<unit> {
+    trials(|n| {
+        let name = "Entry" + sample_text(n);
+        let field = "field" + int_text(n);
+        let units = int_text(n) + if n == 1 { " argument" } else { " arguments" };
+        let actual = if n == MAX_INT { 0 } else { n+1 };
+        let need = units + ", got " + int_text(actual);
+        let empty = list<text>();
+        test.equal(argument_label(n),units);
+        for callback in [false,true] {
+            // Matching counts must not even evaluate the display name.
+            test.equal(argument_issue(n,n,callback,|| empty[0]),"");
+            let lead = if callback { "callback "+name+" must take " } else { name+" expects " };
+            test.equal(argument_issue(n,actual,callback,|| name),lead+need);
+        }
+        let positional = Payload::Positional(n);
+        test.equal(payload_issue(name,Payload::Unit,positional),name+" has no payload");
+        test.equal(payload_issue(name,Payload::Named,positional),name+" expects named fields");
+        test.equal(payload_issue(name,positional,Payload::Unit),name+" expects "+units+" in parentheses");
+        test.equal(payload_issue(name,positional,Payload::Positional(actual)),name+" expects "+need);
+        test.equal(field_issue(name,field,true,some(name)),"missing field "+field+" in "+name);
+        test.equal(field_issue(name,field,false,none()),"unknown field "+field+" in "+name);
+        let size = draw(n,0)%33;
+        let gap = draw(n,1)%(size+1);
+        let mut calls = 0;
+        let message = uncovered_variant(name,size,|i| {
+            test.equal(i,calls);
+            test.expect(i < size,"read past variant table");
+            calls += 1;
+            if i >= gap { some(field+int_text(i)) } else { none() }
+        });
+        if gap == size {
+            test.equal(calls,size);
+            test.equal(message,"");
+        } else {
+            test.equal(calls,gap+1);
+            test.equal(message,"match needs an unconditional arm for "+name+"::"+field+int_text(gap)+" or a final _ arm");
+        }
+        ok(())
+    })
+}
+
+// Each candidate replaces one or two letters with symbols absent from
+// the query, or appends them. The number of new symbols is a lower
+// bound on edit distance, attained by the indicated edits. Recompute
+// all best names for every prefix independently of the streaming score.
+fn test_spelling_scope_order() -> result<unit> {
+    trials(|n| {
+        let width = 2 + n%63;
+        let limit = if width <= 5 { 1 } else { 2 };
+        let query = [for i in 0..width { draw(n,i)%26 }];
+        let initial = SpellingScore(width,limit,false,false);
+        test.equal(spelling_start(width),some(initial));
+        let empty = list<int>();
+        for size in [0,1,65,MAX_INT] {
+            test.equal(spelling_start(size),none());
+            test.equal(spelling_step(initial,size,false,|i,j| empty[i] == empty[j]),some((initial,false)));
+        }
+        let mut words = list<list<int>>();
+        let costs = [2,2,1,1,2,1,3];
+        for k in 0..list_len(costs) {
+            let symbol = 26+k;
+            let size = if k >= 4 { width+costs[k] } else { width };
+            push(words,[for i in 0..size {
+                if i >= width || (k < 4 && i < costs[k]) { symbol } else { query[i] }
+            }]);
+        }
+        let a = draw(n,64)%2;
+        let b = 2+draw(n,65)%2;
+        let mut order = [6,a,a,1-a,4,b,b,5,5-b];
+        if n%2 == 1 { order = [for j in 0..12 { draw(n,66+j)%7 }]; }
+        let mut score = initial;
+        let mut chosen = list_len(words);
+        for k in 0..list_len(order) {
+            let item = order[k];
+            let word = words[item];
+            let mut distance = limit+1;
+            let mut winner = list_len(words);
+            let mut tied = false;
+            for j in 0..k+1 {
+                let key = order[j];
+                if list_len(words[key]) > 64 || costs[key] > limit { continue; }
+                if costs[key] < distance {
+                    distance = costs[key];
+                    winner = key;
+                    tied = false;
+                } else if costs[key] == distance && key != winner { tied = true; }
+            }
+            let found = distance <= limit;
+            let next = SpellingScore(width,if found { distance } else { limit },found,tied);
+            let result = spelling_step(score,list_len(word),chosen == item,|i,j| query[i] == word[j]);
+            test.equal(result,some((next,winner != chosen)));
+            score = next;
+            chosen = winner;
+        }
+        // An exact name overrides even a tie between distinct imports.
+        test.equal(spelling_step(score,width,false,|i,j| query[i] == query[j]),none());
+        ok(())
+    })
+}

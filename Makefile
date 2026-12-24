@@ -885,6 +885,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/compiler_fuzz.py --native --arguments
 	python3 tests/compiler_fuzz.py --native --fields
 	python3 tests/compiler_fuzz.py --native --shapes
+	python3 tests/compiler_fuzz.py --native --constructors
 	python3 tests/standard_records.py
 	python3 tests/library_types.py
 	python3 tests/standard_calls.py
