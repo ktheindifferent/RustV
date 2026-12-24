@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_server_bind_limits() -> result<unit> {
+    test.equal(listen("bad", 4, 3, |a| none::<int>()),
+               err("http.listen needs a numeric IP address and port such as 127.0.0.1:8000"));
+    test.equal(listen("local", 4, 3, |a| some(1)), err("request byte limit too large"));
+    trials(|n| {
+        test.equal(listen("local", n, n, |a| some(a))?, ("local", n));
+        let parsed = _dispatch(ok(ok(int_text(n))));
+        test.equal(parsed, ok(int_text(n)));
+        let private = _dispatch(ok(err::<text>("private " + int_text(n))));
+        test.equal(private, err(500));
+        let rejected = _dispatch::<text>(err(413));
+        test.equal(rejected, err(413));
+        ok(())
+    })
+}
+
+fn test_server_capacity_and_shutdown() -> result<unit> {
+    let mut polls = list<_ServeStep>();
+    let infinite = serve(0, |step| {
+        push(polls, step);
+        if list_len(polls) == 4 { return err("stop"); }
+        ok(0)
+    });
+    test.equal(infinite, err("stop"));
+    let begin = _ServeStep::Accept(30000);
+    test.equal(polls, [_ServeStep::Reap, begin, _ServeStep::Reap, begin]);
+    test.equal(serve(2, |step| err("cancelled")), err("cancelled"));
+    trials(|n| {
+        let count = n % 75 + 1;
+        let mut accepted = 0;
+        let mut joined = 0;
+        let mut running = 0;
+        let mut peak = 0;
+        serve(count, |step| {
+            match step {
+                _ServeStep::Accept(delay) {
+                    if delay != 30000 || running >= 32 { return err("bad admission"); }
+                    running += 1;
+                    accepted += 1;
+                    if running > peak { peak = running; }
+                }
+                _ServeStep::Join {
+                    if running == 0 { return err("empty join"); }
+                    running -= 1;
+                    joined += 1;
+                }
+                _ServeStep::Reap {}
+            }
+            ok(running)
+        })?;
+        test.equal((accepted, joined, running), (count, count, 0));
+        test.equal(peak, if count > 32 { 32 } else { count });
+        ok(())
+    })
+}

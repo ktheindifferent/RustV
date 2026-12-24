@@ -142,6 +142,7 @@ ADAPTER_SIGNATURES = {
     "git.head", "git.bounded_head", "git.limits",
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
     "http.client", "http.read_bytes", "http.read_text", "http.read_chunk", "http.close",
+    "http.listen", "http.serve",
     "net.ws_connect", "net.ws_accept",
     "crypto.verify_hmac_sha256",
     "task.pool", "task.close_pool",
@@ -233,6 +234,7 @@ def rustv_sources():
     yield "http", ROOT / "core/http/http_cursor.rv"
     yield "http", ROOT / "core/http/http_request.rv"
     yield "http", ROOT / "core/http/http_store.rv"
+    yield "http", ROOT / "core/http/http_serve.rv"
     yield "json", ROOT / "core/json/json_path.rv"
     yield "json", ROOT / "core/json/json_raw.rv"
     yield "json", ROOT / "core/json/json_stream.rv"

@@ -11,7 +11,7 @@ use super::{
 };
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
 
-fn address(value: Endpoint) -> Result<SocketAddr, String> {
+pub(super) fn address(value: Endpoint) -> Result<SocketAddr, String> {
     let port = u16::try_from(value.p_port).map_err(error)?;
     let bytes = value.p_address.as_ref();
     if let Ok(v4) = <[u8; 4]>::try_from(bytes) {

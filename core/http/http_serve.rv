@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The socket parser is shared with net.tcp_listen. Bind only a numeric
+// address, after checking the body bound on the target machine.
+fn listen<T>(text address, int maximum, int width, fn(text) -> option<T> parse) -> result<(T,int)> {
+    let some(local) = parse(address) else {
+        return err("http.listen needs a numeric IP address and port such as 127.0.0.1:8000");
+    };
+    if maximum > width { return err("request byte limit too large"); }
+    ok((local, maximum))
+}
+
+// Preserve the request decoder's public status codes. Handler errors
+// can contain private information and never become response bodies.
+fn _dispatch<T>(result<result<T>,int> response) -> result<T,int> {
+    let ok(value) = response? else { return err(500); };
+    ok(value)
+}
+
+eq enum _ServeStep { Reap, Join, Accept(int) }
+
+// The driver owns the sockets and tasks. Each step reports how many
+// jobs still need joining. A zero request count serves until cancelled.
+fn serve(int maximum, mut fn(_ServeStep) -> result<int> drive) -> result<unit> {
+    let mut remaining = maximum;
+    loop {
+        let mut active = drive(_ServeStep::Reap)?;
+        while active >= 32 { active = drive(_ServeStep::Join)?; }
+        active = drive(_ServeStep::Accept(30000))?;
+        if maximum == 0 { continue; }
+        remaining -= 1;
+        if remaining == 0 {
+            while active > 0 { active = drive(_ServeStep::Join)?; }
+            return ok(());
+        }
+    }
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Dropping the serving task also cancels its in-flight connections.
 use crate::http_listener as wire;
-use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},
     task::JoinSet,
@@ -31,10 +31,10 @@ pub struct Listener {
 }
 
 pub async fn rv_listen(address: String, max_bytes: u64) -> Result<Listener, String> {
-    let address = address.parse::<SocketAddr>().map_err(|_| {
-        "http.listen needs a numeric IP address and port such as 127.0.0.1:8000".to_owned()
-    })?;
-    let limit = usize::try_from(max_bytes).map_err(|_| "request byte limit too large")?;
+    let (address, limit) = application::rv_listen(
+        address, max_bytes, usize::MAX as u64, crate::net::bind_address,
+    ).await?;
+    let limit = limit as usize;
     let socket = TcpListener::bind(address)
         .await
         .map_err(|e| e.to_string())?;
@@ -56,20 +56,17 @@ where
     Fut: Future<Output = Result<Reply, String>>,
 {
     let input = wire::read(&mut stream, limit as u64, 0).await?;
-    let response = match input.request {
-        Ok(request) => {
-            let request = Request {
-                p_method: request.p_method,
-                p_path: request.p_path,
-                p_query: request.p_query,
-                p_body: request.p_body,
-                p_fields: request.p_fields,
-            };
-            // Handler errors are private. Never reflect their text on the socket.
-            handler(request).await.map_err(|_| 500)
-        }
+    let request = input.request.map(|request| Request {
+        p_method: request.p_method,
+        p_path: request.p_path,
+        p_query: request.p_query,
+        p_body: request.p_body,
+        p_fields: request.p_fields,
+    });
+    let response = application::rv__dispatch(match request {
+        Ok(item) => Ok(handler(item).await),
         Err(status) => Err(status),
-    };
+    }).await;
     let reply = match response {
         Ok(reply) => reply,
         Err(status) => rv_plain(status, String::new())
@@ -88,6 +85,37 @@ where
     .await
 }
 
+use application::rv__ServeStep as ServeStep;
+
+struct Serving<F> {
+    listener: Listener,
+    handler: Arc<F>,
+    active: JoinSet<()>,
+}
+
+impl<F, Fut> rustv_std::RvAction<(ServeStep,), Result<u64, String>> for Serving<F>
+where
+    F: Fn(Request) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<Reply, String>> + Send + 'static,
+{
+    async fn rv_invoke(&mut self, (step,): (ServeStep,)) -> Result<u64, String> {
+        match step {
+            ServeStep::v_Reap => while self.active.try_join_next().is_some() {},
+            ServeStep::v_Join => { self.active.join_next().await; }
+            ServeStep::v_Accept(ms) => {
+                let (stream, _) = self.listener.socket.accept().await.map_err(|e| e.to_string())?;
+                let handler = self.handler.clone();
+                let limit = self.listener.limit;
+                self.active.spawn(async move {
+                    let connection = dispatch(stream, limit, handler);
+                    let _ = tokio::time::timeout(Duration::from_millis(ms), connection).await;
+                });
+            }
+        }
+        Ok(self.active.len() as u64)
+    }
+}
+
 pub async fn rv_serve<F, Fut>(
     listener: Listener,
     max_connections: u64,
@@ -97,28 +125,6 @@ where
     F: Fn(Request) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Reply, String>> + Send + 'static,
 {
-    let handler = Arc::new(handler);
-    let mut active = JoinSet::new();
-    let mut remaining = max_connections;
-    loop {
-        while active.try_join_next().is_some() {}
-        if active.len() >= 32 {
-            active.join_next().await;
-        }
-        let (stream, _) = listener.socket.accept().await.map_err(|e| e.to_string())?;
-        let handler = handler.clone();
-        let limit = listener.limit;
-        active.spawn(async move {
-            let connection = dispatch(stream, limit, handler);
-            let _ = tokio::time::timeout(Duration::from_secs(30), connection).await;
-        });
-        if remaining > 0 {
-            remaining -= 1;
-            if remaining == 0 {
-                break;
-            }
-        }
-    }
-    while active.join_next().await.is_some() {}
-    Ok(())
+    let mut serving = Serving { listener, handler: Arc::new(handler), active: JoinSet::new() };
+    application::rv_serve(max_connections, &mut serving).await
 }

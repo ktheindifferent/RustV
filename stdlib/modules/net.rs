@@ -34,6 +34,11 @@ pub use protocol::{
     rv_tcp_read_detailed, rv_tcp_read_exact, rv_tcp_receive_frame, rv_tcp_send_frame, rv_tcp_write,
     rv_udp_bind, rv_udp_receive, rv_udp_send, rv_ws_binary, rv_ws_close, rv_ws_receive, rv_ws_text,
 };
+#[cfg(feature = "full")]
+pub(crate) async fn bind_address(value: String) -> Option<SocketAddr> {
+    host::address(protocol::rv__literal(value).await?).ok()
+}
+
 pub type Datagram = protocol::rv_Datagram;
 async fn deadline<T>(
     ms: u64,
