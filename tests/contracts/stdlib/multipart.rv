@@ -4,6 +4,8 @@ use std forms;
 use std bytes as buf;
 use std encoding;
 use std text;
+use std buffer;
+use std test;
 
 fn mp_chunks(mp.Message message, int width) -> result<list<mp.Part>> {
     let n = buf.len(message.body);
@@ -244,4 +246,137 @@ fn test_multipart_header_bounds() -> result<unit> {
         }
     }
     ok(())
+}
+
+fn test_multipart_parameter_limits() -> result<unit> {
+    trials(|n| {
+        let token = "x" + int_text(n);
+        let media = "multipart/form-data";
+        let kind = media + "; boundary=" + token;
+        let parameters = text_join([for i in 0..31 { "; p" + int_text(i) + "=x" }], "");
+        test.equal(mp.boundary(kind + parameters), ok(token));
+        test.equal(mp.boundary(kind + parameters + "; extra=x"), err("invalid MIME parameter list"));
+        let choices = [
+            ("", "missing MIME type"), ("multipart", "missing MIME subtype"),
+            ("multipart/", "empty MIME subtype"), ("multipart/*", "wildcard MIME type"),
+            ("text/plain", "expected multipart/form-data"), (media, "missing multipart boundary"),
+            (kind + "; boundary*=x", "extended boundary parameters are unsupported"),
+            (kind + "; Boundary=x", "duplicate MIME parameter"),
+            (kind + "\n", "invalid MIME header"), (kind + "; =x", "missing MIME parameter name"),
+            (kind + "; next", "expected = after MIME parameter"),
+            (kind + "; next=", "missing MIME parameter value"),
+            (kind + "; next=@", "expected a MIME token or quoted string"),
+            (kind + "; next=\"" + token + "\\", "unterminated MIME parameter"),
+            (media + "; boundary=\"" + token + " \"", "invalid multipart boundary"),
+            (media + "; boundary=\"\"", "expected a 1 to 70 byte multipart boundary")
+        ];
+        for i in 0..4 {
+            let (header, reason) = choices[(n%4)*4+i];
+            test.equal(mp.boundary(header), err(reason));
+            let err(rejected) = mp.decoder(header,100,1,1) else { return err("accepted invalid MIME header"); };
+            test.equal(rejected, reason);
+        }
+        let kind2 = "Multipart/Form-Data; Boundary = \"" + token + "\\:end\"";
+        test.equal(mp.boundary(kind2), ok(token + ":end"));
+        for high in [67108865, MAX_INT] {
+            for (total, count, size) in [(high,1,0), (1,high,0), (1,1,high)] {
+                let err(why) = mp.decoder(kind,total,count,size) else { return err("unbounded decoder"); };
+                test.equal(why, "invalid multipart limits");
+            }
+        }
+        if n == 0 {
+            let filled = kind + text.repeat(" ", 16384-text.byte_len(kind));
+            test.equal(mp.boundary(filled), ok(token));
+            test.equal(mp.boundary(filled + " "), err("MIME header too large"));
+        }
+        ok(())
+    })
+}
+
+fn test_multipart_part_errors() -> result<unit> {
+    let model = forms.create([forms.input("field","Text","",96)])?;
+    trials(|n| {
+        let token = "x" + int_text(n);
+        let kind = "multipart/form-data; boundary=" + token;
+        let prefix = "--" + token + "\r\n";
+        let end = "\r\n\r\nx\r\n--" + token + "--\r\n";
+        let label = "Content-Disposition: form-data; name=field";
+        let row = label + "\r\n";
+        let headers = [
+            ("Content-Type: text/plain", "missing Content-Disposition"),
+            (row + "X-No-Colon", "invalid part header"),
+            (row + "X-Next: \u{7f}", "invalid part header"),
+            (row + label, "duplicate Content-Disposition"),
+            (row + "content-type:\t ", "invalid part Content-Type"),
+            (row + "Content-Encoding: gzip", "encoded multipart parts are unsupported"),
+            ("Content-Disposition: attachment; name=x", "expected form-data disposition with plain names"),
+            ("Content-Disposition: form-data; other=x", "missing form control name"),
+            (label + "; filename*=x", "extended form control parameters are unsupported"),
+            (label + "; name*0=x", "extended form control parameters are unsupported"),
+            (label + "; filename=\"bad\tname\"", "invalid upload filename"),
+            (row + "Content-Type: multipart/mixed", "nested multipart content")
+        ];
+        // No field may escape before its headers have been validated.
+        for i in 0..3 {
+            let (header, reason) = headers[(n%4)*3+i];
+            let start = encoding.bytes(prefix + header);
+            let wire = buf.concat(start, encoding.bytes(end));
+            test.equal(mp.parse(kind,wire,1,1), err(reason));
+            let cut = draw(n,i)%(buf.len(start)+1);
+            let before = mp.feed(mp.decoder(kind,buf.len(wire),1,1)?, wire[..cut], false)?;
+            test.equal(list_len(before.pieces), 0);
+            let err(after) = mp.feed(before.next, wire[cut..], true) else { return err("accepted bad header"); };
+            test.equal(after, reason);
+        }
+        let payload = encoding.bytes("雪" + int_text(n));
+        let good = mp.Part("field", none(), "text/plain; charset=\"UTF-8\"", payload);
+        let file = mp.file("field", "", "application/octet-stream", hex"ff");
+        test.equal(mp.value([good,file],"field"), ok(some("雪" + int_text(n))));
+        for media in ["text/plain; charset=latin1", "text/plain; charset=", "text/*"] {
+            let part = mp.Part("field", none(), media, payload);
+            test.expect(is_err(mp.value([part],"field")) && is_err(mp.bind(model,[part])), "invalid field encoding");
+            test.equal(mp.values([good,mp.Part("other",none(),media,payload)],"field"), ok(["雪" + int_text(n)]));
+        }
+        test.equal(forms.value(model,"field")?, "");
+        ok(())
+    })
+}
+
+fn test_multipart_envelope_size() -> result<unit> {
+    trials(|n| {
+        let token = "x" + int_text(n);
+        let name = "雪" + int_text(n);
+        let data = sample_bytes(n, n%17);
+        let bad = ["\n", "\r", "\t", "\0", "\u{7f}"][n%5];
+        for (part, why) in [
+            (mp.field(name+bad,"data"), "invalid form control name"),
+            (mp.file(name,bad+name,"",data), "invalid upload filename"),
+            (mp.file(name,"x"," text/plain",data), "unexpected whitespace around part Content-Type"),
+            (mp.file(name,"x","text/plain\t",data), "unexpected whitespace around part Content-Type")
+        ] {
+            test.equal(mp.encode(token,[part]), err(why));
+        }
+        let delimiter = encoding.bytes("--" + token);
+        let leading = buf.concat(delimiter,data);
+        let embedded = buf.join([data,b"\r\n",leading],b"");
+        for collision in [leading, embedded] {
+            test.equal(mp.encode(token,[mp.file(name,"x","",collision)]),
+                err("boundary occurs in part data, choose a different boundary"));
+        }
+        if n == 0 {
+            // Count the wire prefix, quotes, line breaks and closing
+            // delimiter independently of the encoder's running total.
+            let prefix = "--" + token + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n";
+            let end = "\r\n--" + token + "--\r\n";
+            let limit = 67108864 - text.byte_len(prefix+end);
+            let payload = buffer.fill(limit+1,0)?;
+            let over = mp.Part(name,none(),"",payload);
+            test.equal(mp.encode(token,[over]), err("multipart body exceeds 64 MiB"));
+            let exact = mp.encode(token,[mp.Part(name,none(),"",payload[..limit])])?;
+            test.equal(buf.len(exact.body), 67108864);
+            test.expect(buf.starts_with(exact.body,encoding.bytes(prefix)), "prefix at size limit");
+            test.expect(buf.ends_with(exact.body,encoding.bytes(end)), "closing boundary at size limit");
+        }
+        ok(())
+    })
 }

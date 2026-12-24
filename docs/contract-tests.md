@@ -357,7 +357,16 @@ check the allowed range of results.
 The [multipart tests](../tests/contracts/stdlib/multipart.rv) construct an
 upload independently of the encoder. They compare each fragment with the
 original bytes and account for framing, the preamble and the epilogue in
-the total size. The [event stream tests](../tests/contracts/stdlib/sse.rv)
+the total size. Use
+`python3 tools/contracts.py stdlib.multipart --replay 0 --timeout 420`
+to encode a 64 MiB body and reject an extra byte. Run
+`python3 tools/contracts.py stdlib.multipart --cases 256 --seed 1013511`
+to check generated headers. These
+exercise the 32-parameter cap, duplicate names, quoted strings, control
+characters and unsupported field encodings. A partial header must
+produce no data. Both parsing modes must return the same error.
+
+The [event stream tests](../tests/contracts/stdlib/sse.rv)
 vary UTF-8 splits and line endings, check when an ID becomes visible and
 count inherited IDs against the 16 MiB output limit.
 

@@ -1788,6 +1788,12 @@ client slot exercises release on a size error before the next request.
 Read only the binary prefix before calling `http.read_json` and check the
 field path on a type mismatch.
 Run `python3 tools/contracts.py stdlib.http stdlib.http_stream stdlib.http_content stdlib.html stdlib.multipart stdlib.sse --cases 256`.
+Run `python3 tools/contracts.py stdlib.multipart --cases 256 --seed 1013511`.
+In `tests/contracts/stdlib/multipart.rv`, keep the 64 MiB allocation
+on replay zero. Compute the available field length from an independent
+UTF-8 prefix and suffix. Check split and whole headers against the same
+diagnostic. Check the form after decoding a field with a bad charset.
+
 The content suite uses a virtual reader for offsets above 4 GiB, changes
 a stamped file between two reads and checks ten real loopback requests.
 For an independent transfer, run
