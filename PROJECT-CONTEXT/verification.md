@@ -357,6 +357,22 @@ pixels are the raster bytes from `dwebp -pam`. Keep the last column to
 exercise top-right substitution. In `test_vp8_partition_edits` preserve
 the key frame header so every accepted edit has a known output size.
 
+Run `python3 tools/contracts.py stdlib.raster_exr stdlib.raster_piz stdlib.raster_dwa --stage 2 --seed 567456 --cases 256 --sdk-coverage --timeout 1200`.
+The [OpenEXR tests](../tests/contracts/stdlib/raster_exr.rv) compute half
+words from the integer ratio to 255. Input `0` also decodes a PIZ plane
+with all 65,536 symbols and a final unpaired row. For the four compressed
+reference images, compare OpenEXR 3.1.11 samples in RGBA order after
+clamping to [0, 1] and rounding to the nearest byte. The checked-in
+DWA values retain the lossy differences between adjacent samples.
+
+Run `python3 tools/contracts.py stdlib.raster_avif --stage 2 --replay 0 --timeout 1200`
+for the 2,049 × 2,048 sizing pass. The [AVIF test](../tests/contracts/stdlib/raster_avif.rv)
+compares the encoded size and CRC with files decoded independently.
+Before changing a reference, decode the new file with an external reader
+such as GdkPixbuf with AVIF support. Compare each row with the input
+RGBA bytes, adding opaque alpha for RGB and skipping row padding. An
+encoder change can preserve the pixels while changing the checksum.
+
 Run `python3 tools/contracts.py stdlib.sensors --stage 2 --replay 8082603314235940354`
 for a pressure pair starting at 0x7ffff and replay 91591 for 0x80000.
 The latter raw count marks a skipped channel. Compare the nearest

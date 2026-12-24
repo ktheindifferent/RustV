@@ -30,7 +30,37 @@ fn test_exr_zip() -> result<unit> {
     test.expect(is_err(raster.decode(short)),"short OpenEXR chunk");
     let invalid = bytes.join([file[0..360],hex"0000000001000000",file[368..bytes.len(file)]],b"");
     test.expect(is_err(raster.decode(invalid)),"offset high word");
-    ok(())
+    trials(|n| {
+        // Shift both windows and the scanline number together. Include
+        // the first and last signed coordinates that still fit the image.
+        let x0 = [0,0x80000000,0x7ffffff6,0xfffffffd,draw(n,0)%0x7ffffff6][n%5];
+        let y0 = [0xfffffffe,0x7ffffff3,0x80000000,draw(n,1)%0x7ffffff3][n%4];
+        let mut input = file;
+        for i,num in [x0,y0,x0+9,y0+12] {
+            for j in 0..4 {
+                let byte = (num>>(8*j))&255;
+                input[151+i*4+j] = byte;
+                input[191+i*4+j] = byte;
+                if i == 1 { input[368+j] = byte; }
+            }
+        }
+        let frame = raster.decode(input)?;
+        test.equal((image_width(frame),image_height(frame)),(10,13));
+        for y in 0..13 {
+            for x in 0..10 {
+                let r = 64+64*(x/5);
+                let g = [128,159,191][y/5];
+                test.equal(image_pixel(frame,x,y),(r<<24)|(g<<16)|0x4000|[128,191][x%2]);
+            }
+        }
+        input[368] = input[368]^1;
+        test.expect(is_err(raster.decode(input)),"wrong scanline coordinate");
+        let mut bad = file;
+        let pos = [360,364,372,376,377][n%5];
+        bad[pos] = bad[pos]^(1<<(draw(n,2)%8));
+        test.expect(is_err(raster.decode(bad)),"incorrect ZIP offset, length or header");
+        ok(())
+    })
 }
 
 fn test_exr_roundtrip() -> result<unit> {
@@ -47,7 +77,459 @@ fn test_exr_roundtrip() -> result<unit> {
         for j in 0..(w*h) { push(colors,draw(n,j+2) & 0xffffffff); }
         let source = image_from_pixels(w,h,colors)?;
         let output = raster.encode(source,"exr")?;
-        test.equal(image_bytes(raster.decode(output)?),image_bytes(source));
+        // Check the encoded layout without using the decoder. One
+        // 64-bit offset per row, then planar A, B, G and R half words.
+        test.equal(bytes.len(output),331+h*(16+8*w));
+        for y in 0..h {
+            let at = 331+8*h+y*(8+8*w);
+            let pos = 331+8*y;
+            test.equal(output[pos..(pos+4)],exr_word(at));
+            test.equal(output[(pos+4)..(pos+8)],hex"00000000");
+            test.equal(output[at..(at+4)],exr_word(y));
+            test.equal(output[(at+4)..(at+8)],exr_word(8*w));
+            for channel in 0..4 {
+                for x in 0..w {
+                    let value = (colors[y*w+x]>>(channel*8))&255;
+                    let p = at+8+2*(w*channel+x);
+                    test.equal(output[p]+256*output[p+1],exr_half(value));
+                }
+            }
+        }
+        test.equal(image_bytes(raster.decode_as(output,if n%2 == 0 { "EXR" } else { "exr" })?),image_bytes(source));
+        ok(())
+    })
+}
+
+// Normalize v/255 using only integers and round the 11-bit significand.
+// A tie is impossible because the denominator is odd.
+fn exr_half(int v) -> int {
+    if v == 0 { return 0; }
+    let mut scaled = v;
+    let mut exponent = 15;
+    while scaled < 255 {
+        scaled *= 2;
+        exponent -= 1;
+    }
+    (exponent-1)*1024+(scaled*1024+127)/255
+}
+
+fn exr_word(int value) -> bytes {
+    let mut word = hex"00000000";
+    for i in 0..4 { word[i] = (value>>(8*i))&255; }
+    word
+}
+
+fn exr_attr(bytes name,bytes tag,bytes value) -> bytes {
+    bytes.join([name,b"\0",tag,b"\0",exr_word(bytes.len(value)),value],b"")
+}
+
+fn exr_channel(bytes name,int kind,bool linear) -> bytes {
+    let flags = if linear { 1 } else { 0 };
+    bytes.join([name,b"\0",exr_word(kind),exr_word(flags),exr_word(1),exr_word(1)],b"")
+}
+
+fn exr_attributes(bytes channels,int w,int h,int method) -> bytes {
+    let window = bytes.join([hex"0000000000000000",exr_word(w-1),exr_word(h-1)],b"");
+    bytes.join([
+        exr_attr(b"channels",b"chlist",bytes.concat(channels,b"\0")),
+        exr_attr(b"compression",b"compression",exr_word(method)[..1]),
+        exr_attr(b"dataWindow",b"box2i",window),
+        exr_attr(b"displayWindow",b"box2i",window)
+    ],b"")
+}
+
+fn exr_scanlines(int w,int h,int kind,int method,bytes pixels) -> bytes {
+    exr_block(w,h,exr_channel(b"Y",kind,false),method,pixels)
+}
+
+fn exr_block(int w,int h,bytes channels,int method,bytes pixels) -> bytes {
+    let prefix = bytes.join([hex"762f310102000000",exr_attributes(channels,w,h,method),b"\0"],b"");
+    bytes.join([prefix,exr_word(bytes.len(prefix)+8),hex"0000000000000000",
+                exr_word(bytes.len(pixels)),pixels],b"")
+}
+
+fn test_exr_runs() -> result<unit> {
+    trials(|n| {
+        let w = 5+n%125;
+        let (high,expected) = [(0,0),(0x34,64),(0x38,128),(0x3a,191),
+                               (0x3c,255),(0x7c,255),(0x7e,0),(0xbc,0)][draw(n,0)%8];
+        // The low-byte plane is zero. Only the first difference in
+        // each plane differs from 128. Both forms encode a singleton.
+        let first = if (n&1) == 1 { 255 } else { 0 };
+        let packed = option_ok_or(bytes.from_octets([first,0,w-2,128,255,(128+high)&255,w-2,128]),"pack runs")?;
+        let frame = raster.decode(exr_scanlines(w,1,1,1,packed))?;
+        test.equal((image_width(frame),image_height(frame)),(w,1));
+        for x in 0..w { test.equal(image_pixel(frame,x,0),expected*0x01010100+255); }
+        let mut short = packed;
+        short[6] = w-3;
+        let mut over = packed;
+        over[6] = w-1;
+        for bad in [short,over,packed[..7],hex"fe00",hex"00",bytes.concat(packed,hex"00")] {
+            test.expect(is_err(raster.decode(exr_scanlines(w,1,1,1,bad))),"RLE input or output length");
+        }
+        ok(())
+    })
+}
+
+fn test_exr_zips() -> result<unit> {
+    // A single predicted row can use either ZIP block height. The
+    // four half-float samples (1/4, 1/2, 3/4, 1) repeat six times.
+    let packed = hex"789c6368c00eb6b434355560c100399a17bd";
+    trials(|n| {
+        let method = 2+(n&1);
+        let output = raster.decode(exr_scanlines(24,1,1,method,packed))?;
+        test.equal((image_width(output),image_height(output)),(24,1));
+        for x in 0..24 {
+            let value = [64,128,191,255][x%4];
+            test.equal(image_pixel(output,x,0),value*0x01010100+255);
+        }
+        let mut corrupt = packed;
+        let pos = bytes.len(packed)-1-draw(n,0)%4;
+        corrupt[pos] = packed[pos]^(1<<(draw(n,1)%8));
+        test.expect(is_err(raster.decode(exr_scanlines(24,1,1,method,corrupt))),"ZIPS checksum");
+        let width = if n%3 == 0 { 23 } else { 25 };
+        test.expect(is_err(raster.decode(exr_scanlines(width,1,1,method,packed))),"ZIPS output length");
+        ok(())
+    })
+}
+
+fn test_exr_pxr24() -> result<unit> {
+    // Independently deflated difference planes. Each row has two
+    // copies of the eight samples, with order reversed on row two.
+    let raw = [
+        hex"789c65cb490a00200c04c11effff66c72ca2a0972e1212c0c89196b4537eb3268a7a8be5f8f6350f1f7555edc77101c6172de3",
+        hex"789c633061616262a9a83903a519d080494bc79f7ffffe9c81d1e8f200ce470f35",
+        hex"789c63b0630082fafa83509aa1a1c1c1a101484269063460d7d0f81f080ec2e806a09a030740ca2134ba7a0044f31cb2"
+    ];
+    trials(|n| {
+        let kind = n%3;
+        let stream = raw[kind];
+        let input = exr_scanlines(16,2,kind,5,stream);
+        let frame = raster.decode(input)?;
+        let levels = if kind == 0 { [0,255,255,255,0,255,0,255] } else { [0,64,128,191,255,255,0,64] };
+        test.equal((image_width(frame),image_height(frame)),(16,2));
+        for x in 0..16 {
+            test.equal(image_pixel(frame,x,0),levels[x%8]*0x01010100+255);
+            test.equal(image_pixel(frame,x,1),levels[7-x%8]*0x01010100+255);
+        }
+        let mut broken = stream;
+        let pos = bytes.len(stream)-1-draw(n,0)%4;
+        broken[pos] = stream[pos]^(1<<(draw(n,1)%8));
+        test.expect(is_err(raster.decode(exr_scanlines(16,2,kind,5,broken))),"bad PXR24 checksum");
+        let wrong = if (n&1) == 1 { 15 } else { 17 };
+        test.expect(is_err(raster.decode(exr_scanlines(wrong,2,kind,5,stream))),"PXR24 output length");
+        ok(())
+    })
+}
+
+fn test_exr_tiles() -> result<unit> {
+    trials(|n| {
+        // 1 x 1 tiles of a 3 x 2 image. List the additional levels
+        // explicitly, including both rounding modes on the odd side.
+        let mode = [0,1,2,17,18][n%5];
+        let mut levels = [(0,0,3,2)];
+        if mode == 1 { push(levels,(1,1,1,1)); }
+        if mode == 17 { push(levels,(1,1,2,1)); push(levels,(2,2,1,1)); }
+        if mode == 2 || mode == 18 {
+            let widths = if mode == 2 { [3,1] } else { [3,2,1] };
+            for ly,h in [2,1] {
+                for lx,w in widths {
+                    if lx+ly != 0 { push(levels,(lx,ly,w,h)); }
+                }
+            }
+        }
+        let mut tiles = list<bytes>();
+        let shift = draw(n,0)%6;
+        let half = [hex"0000",hex"0034",hex"0038",hex"003a",hex"003c",hex"00bc"];
+        let values = [0,64,128,191,255,0];
+        for level in levels {
+            let (lx,ly,w,h) = level;
+            for y in 0..h {
+                for x in 0..w {
+                    let sample = half[(x+y*3+shift)%6];
+                    push(tiles,bytes.join([exr_word(x),exr_word(y),exr_word(lx),
+                                          exr_word(ly),exr_word(2),sample],b""));
+                }
+            }
+        }
+        let count = list_len(tiles);
+        let desc = bytes.concat(hex"0100000001000000",exr_word(mode)[..1]);
+        let multi = (n&1) == 1;
+        let kind = if multi { exr_attr(b"type",b"string",b"tiledimage") } else { b"" };
+        let intro = if multi { hex"762f310102100000" } else { hex"762f310102020000" };
+        let stop = if multi { hex"0000" } else { hex"00" };
+        let number = if multi { exr_word(0) } else { b"" };
+        let stride = 22+bytes.len(number);
+        let prefix = bytes.join([intro,exr_attributes(exr_channel(b"Y",1,false),3,2,0),kind,
+            exr_attr(b"tiles",b"tiledesc",desc),exr_attr(b"chunkCount",b"int",exr_word(count)),stop],b"");
+        let first = bytes.len(prefix)+count*8;
+        let mut offsets = list<bytes>();
+        let mut blocks = list<bytes>();
+        for i in 0..count {
+            let index = count-1-i;
+            push(offsets,bytes.concat(exr_word(first+index*stride),exr_word(0)));
+            push(blocks,bytes.concat(number,tiles[index]));
+        }
+        let file = bytes.join([prefix,bytes.join(offsets,b""),bytes.join(blocks,b"")],b"");
+        let frame = raster.decode(file)?;
+        test.equal((image_width(frame),image_height(frame)),(3,2));
+        for i in 0..6 { test.equal(image_pixel(frame,i%3,i/3),values[(i+shift)%6]*0x01010100+255); }
+        let mut bad = file;
+        let count_at = bytes.len(prefix)-bytes.len(stop)-4;
+        bad[count_at] = count-1;
+        test.expect(is_err(raster.decode(bad)),"wrong level count");
+        let mut wrong = file;
+        let pos = first+(count-1-draw(n,1)%6)*stride+bytes.len(number)+4*(draw(n,2)%4);
+        wrong[pos] = wrong[pos]^1;
+        test.expect(is_err(raster.decode(wrong)),"wrong tile coordinate or level");
+        let mut levels_bad = file;
+        // The last descriptor byte precedes the chunkCount attribute.
+        levels_bad[count_at-20] = [3,15,19,255][n%4];
+        test.expect(is_err(raster.decode(levels_bad)),"invalid tiling mode");
+        ok(())
+    })
+}
+
+fn test_exr_parts() -> result<unit> {
+    trials(|n| {
+        let skip = n%4;
+        let total = skip+2;
+        let mut headers = [hex"762f310102100000"];
+        let mut blocks = list<bytes>();
+        for part in 0..total {
+            let name = if part < skip { b"Z" } else { b"Y" };
+            push(headers,exr_attributes(exr_channel(name,1,false),1,1,0));
+            push(headers,exr_attr(b"type",b"string",b"scanlineimage"));
+            push(headers,exr_attr(b"chunkCount",b"int",exr_word(1)));
+            push(headers,b"\0");
+            let pixel = if part == skip { hex"0038" } else { hex"003c" };
+            push(blocks,bytes.join([exr_word(part),exr_word(0),exr_word(2),pixel],b""));
+        }
+        push(headers,b"\0");
+        let prefix = bytes.join(headers,b"");
+        let first = bytes.len(prefix)+total*8;
+        let mut table = list<bytes>();
+        for i in 0..total {
+            push(table,bytes.concat(exr_word(first+14*i),exr_word(0)));
+        }
+        let file = bytes.join([prefix,bytes.join(table,b""),bytes.join(blocks,b"")],b"");
+        test.equal(image_bytes(raster.decode(file)?),hex"808080ff");
+        let mut wrong = file;
+        wrong[first+14*skip] = skip+1;
+        test.expect(is_err(raster.decode(wrong)),"chunk belongs to a different part");
+        let mut invalid = file;
+        invalid[bytes.len(prefix)+8*skip+4+draw(n,0)%4] = 1+draw(n,1)%255;
+        test.expect(is_err(raster.decode(invalid)),"part offset exceeds file");
+        ok(())
+    })
+}
+
+fn exr_dwa_block(int version,bytes rules,bytes other,int unpacked,bytes ac,int highs,bytes dc) -> bytes {
+    let counts = [version,unpacked,bytes.len(other),bytes.len(ac),bytes.len(dc),0,0,0,highs,
+                  if bytes.len(dc) == 0 { 0 } else { 1 },1];
+    let mut parts = list<bytes>();
+    for field in counts {
+        push(parts,exr_word(field));
+        push(parts,exr_word(0));
+    }
+    if version == 2 {
+        push(parts,exr_word(2+bytes.len(rules))[..2]);
+        push(parts,rules);
+    }
+    bytes.join([bytes.join(parts,b""),other,ac,dc],b"")
+}
+
+fn test_exr_dwa_single_channel() -> result<unit> {
+    // A DC-only block has one constant sample equal to DC/8. These
+    // deflated differences represent DC values 4, -4, 16 and NaN.
+    let dc = [hex"789c6338020000c600c5",hex"789c6370010000460045",
+              hex"789c6338030000ce00cd",hex"789c63f80700010000ff"];
+    let end = hex"789c63f80f0001010100";
+    let skip = hex"789cb3ff0f00017f013f";
+    trials(|n| {
+        let linear = (n&1) != 0;
+        let kind = 1+((n>>1)&1);
+        let version = (n>>2)%3;
+        let channel = exr_channel(b"Y",kind,linear);
+        let index = draw(n,0)%4;
+        // In half precision, 0.5^2.2 rounds to 0.2176513671875, so the byte rounds up.
+        let sample = [if linear { 128 } else { 56 },0,255,0][index];
+        let rules = bytes.concat(hex"590004",exr_word(kind)[..1]);
+        let ac = if draw(n,1)%2 == 0 { end } else { skip };
+        let valid = exr_dwa_block(version,rules,b"",0,ac,1,dc[index]);
+        let frame = raster.decode(exr_block(8,8,channel,8,valid))?;
+        test.equal((image_width(frame),image_height(frame)),(8,8));
+        for i in 0..64 { test.equal(image_pixel(frame,i%8,i/8),sample*0x01010100+255); }
+        for bad in [
+            exr_dwa_block(version,rules,b"",0,b"",0,dc[index]),
+            exr_dwa_block(version,rules,b"",0,hex"789c73f80f0001810140",1,dc[index]),
+            exr_dwa_block(version,rules,b"",0,hex"789c63f8cff01f00040001ff",2,dc[index]),
+            exr_dwa_block(2,hex"5900",b"",0,ac,1,dc[index]),
+            exr_dwa_block(2,hex"595959",b"",0,ac,1,dc[index]),
+            valid[..87],valid[..89]
+        ] {
+            test.expect(is_err(raster.decode(exr_block(8,8,channel,8,bad))),"invalid DWA rule or AC length");
+        }
+        ok(())
+    })
+}
+
+fn test_exr_dwa_plain_channels() -> result<unit> {
+    // UINT luminance alternates 0 and 1, followed by a half-float
+    // depth channel. Both are stored as whole planes in one stream.
+    let packed = hex"789c636060606064808011495b0c2c0400a1ad0e21";
+    trials(|n| {
+        let extra = [b"Z",b"layer.Z",b"unknown"][n%3];
+        let channels = bytes.concat(exr_channel(b"Y",0,false),exr_channel(extra,1,false));
+        // The rule for a half-float Y must not match the UINT plane.
+        let data = exr_dwa_block(n%3,hex"59000401",packed,384,b"",0,b"");
+        let frame = raster.decode(exr_block(8,8,channels,9,data))?;
+        for i in 0..64 {
+            test.equal(image_pixel(frame,i%8,i/8),if i%2 == 0 { 255 } else { 0xffffffff });
+        }
+        let mut bad = data;
+        let pos = bytes.len(data)-1-draw(n,0)%4;
+        bad[pos] = data[pos]^(1<<(draw(n,1)%8));
+        test.expect(is_err(raster.decode(exr_block(8,8,channels,9,bad))),"incorrect plain stream checksum");
+        let rule = exr_dwa_block(2,hex"59000400",packed,384,b"",0,b"");
+        test.expect(is_err(raster.decode(exr_block(8,8,channels,9,rule))),"integer DCT channel");
+        ok(())
+    })
+}
+
+fn test_exr_b44_mixed_channels() -> result<unit> {
+    // A float alpha plane is stored verbatim. The luminance plane is a
+    // constant linear B44 block holding exp(Y/8) in ordered half bits.
+    let channels = bytes.concat(exr_channel(b"A",2,false),exr_channel(b"Y",1,true));
+    let samples = [hex"8000fc",hex"bc00fc",hex"bc20fc",hex"bc40fc",hex"bc80fc",hex"bd00fc",hex"43fffc",hex"fc00fc"];
+    let levels = [0,0,63,124,240,255,0,0];
+    trials(|n| {
+        let w = 2+draw(n,0)%3;
+        let h = 1+draw(n,1)%4;
+        let mut alpha = list<bytes>();
+        for i in 0..(w*h) { push(alpha,if i%2 == 0 { hex"0000803e" } else { hex"0000403f" }); }
+        let plane = bytes.join(alpha,b"");
+        let raw = bytes.concat(plane,samples[n%8]);
+        let frame = raster.decode(exr_block(w,h,channels,7,raw))?;
+        test.equal((image_width(frame),image_height(frame)),(w,h));
+        for i in 0..(w*h) {
+            test.equal(image_pixel(frame,i%w,i/w),levels[n%8]*0x01010100+[64,191][i%2]);
+        }
+        for bad in [plane[..(bytes.len(plane)-1)],plane,bytes.concat(plane,hex"bc0000")] {
+            test.expect(is_err(raster.decode(exr_block(w,h,channels,7,bad))),"short B44 plane or deltas");
+        }
+        if w*h > 2 {
+            let padded = bytes.concat(raw,b"\0");
+            test.expect(is_err(raster.decode(exr_block(w,h,channels,7,padded))),"extra B44 bytes");
+        }
+        ok(())
+    })
+}
+
+// Two one-bit Huffman codes, one for the coefficient and one for a
+// repeat followed by an eight-bit count. The table is packed MSB first.
+fn exr_coefficients(int value,int bits,bytes payload) -> bytes {
+    let data = bytes.join([exr_word(value),exr_word(value+1),exr_word(2),
+                           exr_word(bits),exr_word(0),hex"0410",payload],b"");
+    bytes.concat(exr_word(bytes.len(data)),data)
+}
+
+fn test_exr_piz_repeat() -> result<unit> {
+    let bitmap = hex"0007000701";
+    trials(|n| {
+        let width = 18+n%239;
+        let code = 0x4000|((width-1)<<6);
+        let payload = option_ok_or(bytes.from_octets([code>>8,code&255]),"PIZ repeat")?;
+        let compressed = exr_coefficients(1,10,payload);
+        let src = bytes.concat(bitmap,compressed);
+        let frame = raster.decode(exr_scanlines(width,1,1,4,src))?;
+        test.equal((image_width(frame),image_height(frame)),(width,1));
+        for x in 0..width { test.equal(image_pixel(frame,x,0),0x808080ff); }
+        for bad in [src[..7],bytes.concat(hex"0000ff1f",compressed),
+                    bytes.concat(bitmap,exr_coefficients(1,9,payload)),
+                    bytes.concat(bitmap,exr_coefficients(1,10,hex"ffc0")),
+                    bytes.concat(bitmap,exr_coefficients(2,10,payload))] {
+            test.expect(is_err(raster.decode(exr_scanlines(width,1,1,4,bad))),"invalid PIZ index or repeat");
+        }
+        if n == 0 {
+            // A complete 16-bit alphabet selects the modular wavelet.
+            // Three rows give one 2 x 2 transform plus an odd final
+            // row. Four repeats of 256 copies take exactly five bytes.
+            let full = bytes.join([for _ in 0..8191 { hex"ff" }],b"");
+            let runs = bytes.join([for _ in 0..6 { hex"7fdff7fdff" }],b"");
+            let data = bytes.join([hex"0000ff1ffe",full,exr_coefficients(0x3800,240,runs)],b"");
+            let large = raster.decode(exr_scanlines(2048,3,1,4,data))?;
+            let pairs = [(0,255),(0,0),(0,1)];
+            for y in 0..3 {
+                let (even,odd) = pairs[y];
+                for x in 0..2048 {
+                    let gray = if x%2 == 0 { even } else { odd };
+                    test.equal(image_pixel(large,x,y),gray*0x01010100+255);
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_exr_header_bounds() -> result<unit> {
+    let y = exr_channel(b"Y",1,false);
+    let part = exr_attributes(y,1,1,0);
+    let prefix = hex"762f310102000000";
+    let file = exr_block(1,1,y,0,hex"0038");
+    trials(|n| {
+        // Each compressor must accept a raw block of exactly the
+        // expected size. Smaller blocks enter the compression reader.
+        let method = n%10;
+        let stored = exr_block(1,1,y,method,hex"0038");
+        test.equal(image_bytes(raster.decode_as(stored,"exr")?),hex"808080ff");
+        for pixels in [b"",hex"00",hex"003800"] {
+            test.expect(is_err(raster.decode(exr_block(1,1,y,method,pixels))),"incorrect raw length");
+        }
+        let short = file[..(draw(n,0)%bytes.len(file))];
+        test.expect(is_err(raster.decode_as(short,"exr")),"incomplete header, table or block");
+        let mut bad = file;
+        bad[5] = [1,2,8,16,32][n%5];
+        test.expect(is_err(raster.decode_as(bad,"exr")),"flags inconsistent with scanline data");
+        let mut sampled = y;
+        sampled[10+4*(n%2)] = 2+draw(n,1)%254;
+        let mut invalid = y;
+        invalid[2] = 3+draw(n,2)%253;
+        for channels in [b"",bytes.concat(y,y),exr_channel(b"Z",1,false),y[..17],sampled,invalid] {
+            test.expect(is_err(raster.decode(exr_block(1,1,channels,0,hex"0038"))),"invalid channel layout");
+        }
+        let name = bytes.join([for _ in 0..(256+draw(n,3)%8) { b"z" }],b"");
+        for extra in [
+            exr_attr(name,b"string",b""),
+            exr_attr(b"type",b"string",b"deepscanline"),
+            exr_attr(b"compression",b"compression",b"\0"),
+            exr_attr(b"channels",b"chlist",y),
+            exr_attr(b"dataWindow",b"box2i",hex"00000000000000000000000000000000"),
+            exr_attr(b"displayWindow",b"int",exr_word(1)),
+            exr_attr(b"tiles",b"tiledesc",b""),
+            exr_attr(b"chunkCount",b"int",exr_word(0)),
+            exr_attr(b"chunkCount",b"int",hex"010000"),
+            exr_attr(b"type",b"int",exr_word(1))
+        ] {
+            let header = bytes.join([prefix,part,extra,b"\0"],b"");
+            let input = bytes.join([header,exr_word(bytes.len(header)+8),hex"0000000000000000020000000038"],b"");
+            test.expect(is_err(raster.decode_as(input,"exr")),"invalid or duplicate attribute");
+        }
+        let partial = bytes.join([prefix,exr_attr(b"compression",b"compression",b"\0"),b"\0"],b"");
+        test.expect(is_err(raster.decode(partial)),"missing mandatory attributes");
+        test.expect(is_err(raster.decode(bytes.concat(prefix,part))),"unterminated header");
+        test.expect(is_err(raster.decode(exr_block(1,1,y,10+draw(n,4)%246,hex"0038"))),"unknown compression");
+        // Vary only one window. An inclusive upper bound below
+        // zero or spanning the whole signed range is invalid.
+        let display = bytes.len(prefix)+bytes.len(part)-16;
+        for at in [display,display-40] {
+            let mut window = file;
+            for j in 0..4 { window[at+8+j] = 255; }
+            test.expect(is_err(raster.decode(window)),"inverted window");
+            window[at+3] = 128;
+            window[at+11] = 127;
+            test.expect(is_err(raster.decode(window)),"window exceeds pixel limit");
+        }
         ok(())
     })
 }

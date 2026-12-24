@@ -724,6 +724,33 @@ larger canvas and check every pixel, including the transparent border.
 When a changed partition still decodes, its dimensions, byte count
 and opaque alpha must agree with the frame header.
 
+Run all three OpenEXR suites together.
+
+```sh
+python3 tools/contracts.py stdlib.raster_exr stdlib.raster_piz stdlib.raster_dwa --stage 2 --seed 567456 --cases 256 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.raster_exr --replay 0
+```
+
+The [OpenEXR trials](../tests/contracts/stdlib/raster_exr.rv) check
+scanline offsets, individual half-float values, reordered tiles,
+multipart files, RLE runs and PXR24 difference planes. Replay `0`
+to exercise the full 16-bit PIZ alphabet. The [PIZ and B44 trials](../tests/contracts/stdlib/raster_piz.rv)
+move the display window and compare the pixels on both sides of its
+boundary. The [DWA trials](../tests/contracts/stdlib/raster_dwa.rv)
+check all 130 pixels of a reference frame and reject invalid coding
+rules, section sizes and coefficient counts.
+
+Use the [AVIF trials](../tests/contracts/stdlib/raster_avif.rv) to check
+item offsets, box sizes, sequence headers and frame lengths. The tests
+change RGB and alpha separately and compare the compressed items. Replay
+`1` and `2` for wide and tall reference images, or `7` for level changes
+through the 16,384-pixel edge limit. Replay `0` takes longer. It checks
+both tile lengths on an image large enough to need a sizing pass.
+
+```sh
+python3 tools/contracts.py stdlib.raster_avif --stage 2 --replay 0 --timeout 1200
+```
+
 ## Check CSV records
 
 ```sh

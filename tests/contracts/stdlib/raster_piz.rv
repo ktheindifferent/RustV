@@ -41,7 +41,7 @@ fn test_exr_piz() -> result<unit> {
     test.equal(image_pixel(decoded,9,12),0x9f9f809f);
     let short = file[0..(bytes.len(file)-1)];
     test.expect(is_err(raster.decode(short)),"short OpenEXR chunk");
-    ok(())
+    trials(|n| exr_display(file,n,true))
 }
 
 fn test_exr_b44a() -> result<unit> {
@@ -73,5 +73,52 @@ fn test_exr_b44a() -> result<unit> {
     test.equal(image_pixel(decoded,9,12),0x9f9f809f);
     let short = file[0..(bytes.len(file)-1)];
     test.expect(is_err(raster.decode(short)),"short OpenEXR chunk");
+    trials(|n| exr_display(file,n,false))
+}
+
+// Translate the display independently of the sample coordinates. The
+// fixture's data window stays at [0..9] x [0..12] for every trial.
+fn exr_display(bytes file, int n, bool piz) -> result<unit> {
+    let left = draw(n,0)%17;
+    let top = draw(n,1)%20;
+    let w = 1+draw(n,2)%15;
+    let h = 1+draw(n,3)%17;
+    let mut input = file;
+    for i,value in [left,top,left+w-1,top+h-1] {
+        for j in 0..4 { input[191+i*4+j] = ((0x100000000+value-4)>>(8*j))&255; }
+    }
+    if !piz { input[129] = 6+(n&1); }
+    let frame = raster.decode(input)?;
+    test.equal((image_width(frame),image_height(frame),bytes.len(image_bytes(frame))),(w,h,4*w*h));
+    for y in 0..h {
+        for x in 0..w {
+            let sx = x+left;
+            let sy = y+top;
+            if sx < 4 || sx >= 14 || sy < 4 || sy >= 17 {
+                test.equal(image_pixel(frame,x,y),0);
+            } else {
+                let red = 128+31*((sx-4)/5);
+                let green = [128,143,159][(sy-4)/5];
+                test.equal(image_pixel(frame,x,y),(red<<24)|(green<<16)|0x809f);
+            }
+        }
+    }
+    let mut bad = file;
+    if piz {
+        // The bitmap contains at most 8192 bytes.
+        bad[379] = 32+draw(n,4)%224;
+    } else {
+        // Also reduce the advertised size so the B44 reader itself
+        // must detect the incomplete final block.
+        bad = file[..(bytes.len(file)-1)];
+        bad[372] = bad[372]-1;
+    }
+    test.expect(is_err(raster.decode(bad)),"invalid bitmap or incomplete block");
+    let mut changed = input;
+    let pos = 376+draw(n,5)%(bytes.len(input)-376);
+    changed[pos] = input[pos]^(1<<(draw(n,6)%8));
+    if let ok(out) = raster.decode(changed) {
+        test.equal((image_width(out),image_height(out),bytes.len(image_bytes(out))),(w,h,4*w*h));
+    }
     ok(())
 }

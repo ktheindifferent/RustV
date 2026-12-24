@@ -48,5 +48,52 @@ fn test_exr_dwa() -> result<unit> {
     test.equal(image_pixel(decoded,9,12),0x9fa0809f);
     let short = file[0..(bytes.len(file)-1)];
     test.expect(is_err(raster.decode(short)),"short OpenEXR chunk");
-    ok(())
+    // Full raster from the independent OpenEXR 3.1.11 decoder.
+    // The 13 rows fit both DWAA and DWAB's first chunk.
+    let pixels = bytes.join([
+        hex"7f80809f8080809f7f80809f7f80809f8080809f9f80809f9f7f809f9f80809f9f80809f9f80809f",
+        hex"8080809f80807f9f807f809f7f80809f8080809f9f80809fa07f809fa0807f9fa080809f9f80809f",
+        hex"8080809f80807f9f807f809f80807f9f80807f9f9f807f9fa07f809fa0807f9fa0807f9f9f80809f",
+        hex"7f80809f7f80809f7f80809f7f80809f8080809f9f80809f9f80809f9f80809f9f80809f9f80809f",
+        hex"7f807f9f80807f9f7f807f9f7f807f9f80807f9f9f807f9f9f7f7f9f9f807f9f9f807f9f9f807f9f",
+        hex"808f809f808f809f808f809f808f809f818f809fa08f809fa08f809fa08f809fa08f809fa08f809f",
+        hex"7f8f809f80907f9f7f8f809f7f907f9f808f809f9f907f9f9f8f809f9f907f9f9f8f7f9f9f90809f",
+        hex"808f809f80907f9f7f8f809f7f90809f808f809f9f8f809fa08f809f9f90809fa08f809f9f90809f",
+        hex"808f809f80907f9f808f809f8090809f808f809f9f8f809fa08f809fa0907f9fa08f809fa08f809f",
+        hex"7f90809f80907f9f7f8f809f7f90809f8090809f9f90809f9f8f809f9f90809f9f90809f9f90809f",
+        hex"809f809f80a07f9f809f809f80a0809f809f809f9f9f809fa09f809fa0a07f9fa09f809fa0a0809f",
+        hex"809f809f809f7f9f809f809f7f9f809f809f809f9f9f809fa09f809f9f9f7f9fa09f809f9f9f809f",
+        hex"80a0809f80a07f9f80a0809f7fa0809f80a0809f9fa0809fa0a0809f9fa07f9fa0a0809f9fa0809f"
+    ],b"");
+    test.equal(image_bytes(decoded),pixels);
+    trials(|n| {
+        let mut input = file;
+        input[129] = 8+(n&1);
+        if (n&2) != 0 {
+            // Legacy blocks infer the four component rules. Remove
+            // the 18-byte rule list, retaining all compressed sections.
+            input = bytes.concat(input[..464],input[482..]);
+            input[372] = 56;
+            input[376] = (n>>2)&1;
+        } else {
+            // The case-insensitive flag permits a lowercase suffix.
+            let pos = 466+4*(draw(n,0)%4);
+            input[pos] = input[pos]+32;
+            input[pos+2] = input[pos+2]|1;
+        }
+        let frame = raster.decode(input)?;
+        test.equal((image_width(frame),image_height(frame)),(10,13));
+        test.equal(image_bytes(frame),pixels);
+        // Reject a nonzero high word on each 64-bit field, including
+        // those whose low word still describes the original stream.
+        let mut high = file;
+        high[376+8*(n%11)+4+draw(n,1)%4] = 1+draw(n,2)%255;
+        test.expect(is_err(raster.decode(high)),"DWA extent, count or version exceeds 32 bits");
+        let mut bad = file;
+        let rule = 466+4*(draw(n,3)%4);
+        let (at,value) = [(376,3),(456,2),(464,1),(464,19),(rule+2,12),(rule+3,3)][n%6];
+        bad[at] = value;
+        test.expect(is_err(raster.decode(bad)),"invalid DWA coding rules");
+        ok(())
+    })
 }

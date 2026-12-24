@@ -1,42 +1,149 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
 use std raster;
+use std hash;
 use std test;
 
 fn avif_word(bytes data, int pos) -> int {
     (data[pos] << 24) | (data[pos+1] << 16) | (data[pos+2] << 8) | data[pos+3]
 }
 
-fn avif_check(bytes data, bool alpha) {
-    test.equal(data[4..12],b"ftypavif");
-    test.equal(data[32..36],b"meta");
-    test.equal(data[91..95],b"iloc");
-    let items = if alpha { 2 } else { 1 };
-    test.equal(data[102],items);
-    let start = 28 + avif_word(data,28);
-    test.equal(data[(start+4)..(start+8)],b"mdat");
-    test.equal(start + avif_word(data,start),bytes.len(data));
-    let mut next = start + 8;
-    for i in 0..items {
-        let pos = 103 + 14*i;
-        test.equal(avif_word(data,pos+6),next);
-        let size = avif_word(data,pos+10);
-        test.expect(size > 12 && size <= bytes.len(data)-next,"item length");
-        test.equal(data[next],10);
-        test.equal(data[next+2] >> 3, if i == 0 { 7 } else { 3 });
-        test.equal(data[next+2+data[next+1]],50);
-        next += size;
+// Read item properties independently of the writer's fixed offsets.
+// A child box must fit inside its own parent, including its header.
+fn avif_end(bytes data,int pos,int limit,bytes name) -> int {
+    test.expect(limit <= bytes.len(data) && pos <= limit && limit-pos >= 8,"short AVIF box");
+    let size = avif_word(data,pos);
+    test.expect(size >= 8 && size <= limit-pos,"AVIF child crossed parent");
+    test.equal(data[(pos+4)..(pos+8)],name);
+    pos+size
+}
+
+fn avif_bits(bytes data,int offset,int count) -> int {
+    test.expect(count <= 32 && offset+count <= 8*bytes.len(data),"short sequence bits");
+    let mut result_bits = 0;
+    for i in offset..(offset+count) {
+        result_bits = (result_bits<<1)|((data[i/8]>>(7-i%8))&1);
     }
-    test.equal(next,bytes.len(data));
+    result_bits
+}
+
+fn avif_sequence(bytes stream,int w,int h,bool alpha,int level) {
+    test.expect(bytes.len(stream) >= 9,"short AV1 item");
+    test.equal(stream[0],10);
+    let frame = stream[1]+2;
+    test.expect(frame+6 < bytes.len(stream),"short AV1 frame");
+    let seq = stream[2..frame];
+    test.equal(avif_bits(seq,0,5),if alpha { 3 } else { 7 });
+    test.equal(avif_bits(seq,5,5),level);
+    let xb = avif_bits(seq,10,4)+1;
+    let yb = avif_bits(seq,14,4)+1;
+    test.equal(avif_bits(seq,18,xb)+1,w);
+    test.equal(avif_bits(seq,18+xb,yb)+1,h);
+    let options = 18+xb+yb;
+    test.equal(avif_bits(seq,options,7),0);
+    let mut stop = options+7;
+    if alpha {
+        test.equal(avif_bits(seq,stop,3),5);
+        stop += 3;
+    } else {
+        test.equal(avif_bits(seq,stop,26),0x2021a00);
+        stop += 26;
+    }
+    test.equal(avif_bits(seq,stop,2),1);
+    let end = stop+2;
+    test.equal((end+7)/8,bytes.len(seq));
+    test.equal(avif_bits(seq,end,8*bytes.len(seq)-end),0);
+    test.equal(stream[frame],0x32);
+    // The frame length occupies five LEB128 bytes. It excludes the
+    // OBU header and includes all tile lengths and compressed bytes.
+    let mut size = 0;
+    for i in 0..5 {
+        let byte = stream[frame+1+i];
+        test.equal(byte >= 128,i < 4);
+        size += (byte&127)<<(7*i);
+    }
+    test.equal(size,bytes.len(stream)-frame-6);
+}
+
+fn avif_config(bytes data,int pos,int end,bool alpha,int level) -> int {
+    let config = avif_end(data,pos,end,b"pixi");
+    test.equal(data[(pos+8)..config],if alpha { hex"000000000108" } else { hex"0000000003080808" });
+    let next = avif_end(data,config,end,b"av1C");
+    test.equal(next,config+12);
+    test.equal(data[config+8],0x81);
+    test.equal(data[config+9],if alpha { level } else { 32+level });
+    test.equal(data[config+10],if alpha { 28 } else { 0 });
+    test.equal(data[config+11],0);
+    if alpha {
+        let last = avif_end(data,next,end,b"auxC");
+        test.equal(data[(next+12)..last],b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0");
+        return last;
+    }
+    let last = avif_end(data,next,end,b"colr");
+    test.equal(data[(next+8)..last],hex"6e636c780001000d000080");
+    last
+}
+
+fn avif_check(bytes data,int w,int h,bool alpha,int level) {
+    let size = bytes.len(data);
+    let meta = avif_end(data,0,size,b"ftyp");
+    test.equal(data[8..meta],b"avif\0\0\0\0avifmif1miaf");
+    let mdat = avif_end(data,meta,size,b"meta");
+    test.equal(avif_end(data,mdat,size,b"mdat"),size);
+    let primary = avif_end(data,meta+12,mdat,b"hdlr");
+    test.equal(data[(meta+28)..(meta+32)],b"pict");
+    let location = avif_end(data,primary,mdat,b"pitm");
+    test.equal(data[(primary+8)..location],hex"000000000001");
+    let info = avif_end(data,location,mdat,b"iloc");
+    let count = if alpha { 2 } else { 1 };
+    test.equal(info-location,16+14*count);
+    test.equal(data[location+12],0x44);
+    test.equal(data[location+15],count);
+    let references = avif_end(data,info,mdat,b"iinf");
+    test.equal(data[info+13],count);
+    let mut entry = info+14;
+    let mut next = mdat+8;
+    for i in 0..count {
+        let pos = location+16+14*i;
+        test.equal(data[(pos+1)..(pos+6)],if i == 0 { hex"0100000001" } else { hex"0200000001" });
+        test.equal(avif_word(data,pos+6),next);
+        let length = avif_word(data,pos+10);
+        test.expect(length > 12 && length <= size-next,"AVIF item length");
+        avif_sequence(data[next..(next+length)],w,h,i != 0,level);
+        next += length;
+        let stop = avif_end(data,entry,references,b"infe");
+        test.equal(data[entry+13],i+1);
+        test.equal(data[(entry+16)..stop],b"av01\0");
+        entry = stop;
+    }
+    test.equal(next,size);
+    test.equal(entry,references);
+    let mut props = references;
+    if alpha {
+        props = avif_end(data,references,mdat,b"iref");
+        test.equal(avif_end(data,references+12,props,b"auxl"),props);
+        test.equal(data[(references+20)..props],hex"000200010001");
+    }
+    test.equal(avif_end(data,props,mdat,b"iprp"),mdat);
+    let assoc = avif_end(data,props+8,mdat,b"ipco");
+    let pixi = avif_end(data,props+16,assoc,b"ispe");
+    test.equal((avif_word(data,pixi-8),avif_word(data,pixi-4)),(w,h));
+    let mut after = avif_config(data,pixi,assoc,false,level);
+    if alpha { after = avif_config(data,after,assoc,true,level); }
+    test.equal(after,assoc);
+    test.equal(avif_end(data,assoc,mdat,b"ipma"),mdat);
+    test.equal(avif_word(data,assoc+12),count);
+    let entries = if alpha { hex"0001040102830400020401058607" } else { hex"00010401028304" };
+    test.equal(data[(assoc+16)..mdat],entries);
 }
 
 fn test_avif_items() -> result<unit> {
     let plain = image_from_pixels(3,1,[0x20f030ff,0xaabbccff,0x112233ff])?;
     let alpha = image_from_pixels(3,1,[0x20f030ff,0xaabbcc00,0x11223320])?;
-    avif_check(raster.encode(plain,"AVIF")?,false);
-    avif_check(raster.encode(alpha,"avif")?,true);
+    avif_check(raster.encode(plain,"AVIF")?,3,1,false,0);
+    avif_check(raster.encode(alpha,"avif")?,3,1,true,0);
     let wide = image_from_pixels(2051,1,[0x6789ab45;2051])?;
-    avif_check(raster.encode(wide,"avif")?,true);
+    avif_check(raster.encode(wide,"avif")?,2051,1,true,1);
     trials(|n| {
         let w = 1 + draw(n,0) % 51;
         let h = 1 + draw(n,1) % 31;
@@ -47,8 +154,113 @@ fn test_avif_items() -> result<unit> {
         }
         let source = image_from_pixels(w,h,pixels)?;
         let encoded = raster.encode(source,"avif")?;
-        avif_check(encoded,n%256 != 255);
+        avif_check(encoded,w,h,n%256 != 255,0);
         test.equal(encoded,raster.encode(source,"avif")?);
+        ok(())
+    })
+}
+
+fn avif_pattern(int w,int h,int mode) -> result<image> {
+    let mut pixels = list<int>();
+    for y in 0..h {
+        for x in 0..w {
+            let v = (x*13+y*131+x*y*7)&255;
+            let r = if mode == 0 { 255 } else { (x*19+v)&255 };
+            let g = if mode == 0 { 0 } else { (y*53+v)&255 };
+            let b = if mode == 0 { 64 } else { 255-v };
+            let a = if mode < 2 { 255 } else { (x*61+y*89)&255 };
+            push(pixels,(r<<24)|(g<<16)|(b<<8)|a);
+        }
+    }
+    image_from_pixels(w,h,pixels)
+}
+
+fn avif_item(bytes encoded,int i) -> bytes {
+    let loc = 109+14*i;
+    let start = avif_word(encoded,loc);
+    let size = avif_word(encoded,loc+4);
+    test.expect(start < bytes.len(encoded) && size <= bytes.len(encoded)-start,"AVIF payload bounds");
+    encoded[start..(start+size)]
+}
+
+fn test_avif_plane_independence() -> result<unit> {
+    trials(|n| {
+        let w = 1+draw(n,0)%13;
+        let h = 1+draw(n,1)%13;
+        let mut rgb = list<int>();
+        let mut rgba = list<int>();
+        let mut negative = list<int>();
+        for i in 0..(w*h) {
+            let color = draw(n,2+i)&0xffffff00;
+            // Sometimes only the final pixel requires an alpha item.
+            let a = if n%2 == 0 && i+1 < w*h { 255 } else { draw(n,2+i)%255 };
+            push(rgb,color|255);
+            push(rgba,color|a);
+            push(negative,(color^0xffffff00)|a);
+        }
+        let opaque = raster.encode(image_from_pixels(w,h,rgb)?,"avif")?;
+        let source = image_from_pixels(w,h,rgba)?;
+        let before = image_bytes(source);
+        let normal = raster.encode(source,"AVIF")?;
+        let inverted = raster.encode(image_from_pixels(w,h,negative)?,"avif")?;
+        avif_check(opaque,w,h,false,0);
+        avif_check(normal,w,h,true,0);
+        avif_check(inverted,w,h,true,0);
+        test.equal(avif_item(normal,0),avif_item(opaque,0));
+        test.equal(avif_item(normal,1),avif_item(inverted,1));
+        test.expect(avif_item(normal,0) != avif_item(inverted,0),"RGB data ignored");
+        test.equal(image_bytes(source),before);
+        test.expect(is_err(raster.decode_as(normal,"avif")),"unexpected AVIF reader");
+        ok(())
+    })
+}
+
+// The checksums pin files whose decoded RGBA bytes were verified with
+// an independent AVIF reader, including the edge pixels of each tile.
+fn test_avif_reference_frames() -> result<unit> {
+    trials(|n| {
+        let cases = [(1,1,0,301,0x722b6199),(4,4,1,405,0xef83d845),
+                     (5,7,2,732,0x139ef440),(9,8,1,671,0x49dd34e7),
+                     (17,19,2,2657,0x19dda221)];
+        let (w,h,mode,length,check) = cases[n%list_len(cases)];
+        let data = raster.encode(avif_pattern(w,h,mode)?,"avif")?;
+        avif_check(data,w,h,mode == 2,0);
+        test.equal((bytes.len(data),hash.crc32(data)),(length,check));
+        if n == 1 || n == 2 {
+            let (x,y,level,size,expected) = if n == 1 { (2049,1,1,23162,0x6c9bc7e6) }
+                else { (1,2049,4,25616,0xc98e83eb) };
+            let two = raster.encode(avif_pattern(x,y,2)?,"avif")?;
+            avif_check(two,x,y,true,level);
+            test.equal((bytes.len(two),hash.crc32(two)),(size,expected));
+        }
+        if n == 7 {
+            // Check the advertised level at each change of the still
+            // picture height limit, including the maximum image edge.
+            for shape in [(1152,0),(1153,1),(1585,4),(2449,5),(3097,8),(3457,12),
+                          (4353,16),(8704,16),(8705,31),(16384,31)] {
+                let (height,level) = shape;
+                let bar = image_from_pixels(1,height,[0x808080ff;height])?;
+                avif_check(raster.encode(bar,"avif")?,1,height,false,level);
+            }
+            test.expect(is_err(image_from_pixels(1,16385,[0x808080ff;16385])),"image edge limit");
+        }
+        if n == 0 {
+            // One extra column takes the padded area over 2^22. Both
+            // planes need a sizing pass before the final allocation.
+            let source = image_from_pixels(2049,2048,[0x80808080;2049*2048])?;
+            let large = raster.encode(source,"avif")?;
+            avif_check(large,2049,2048,true,12);
+            test.equal((bytes.len(large),hash.crc32(large)),(2507,0xf1ffb3b5));
+            for i in 0..2 {
+                let stream = avif_item(large,i);
+                let at = stream[1]+12;
+                // The first of the two tiles has a little-endian
+                // length minus one. The second uses the rest of the OBU.
+                let first = 1+stream[at]+256*stream[at+1]+65536*stream[at+2]+16777216*stream[at+3];
+                test.equal(first,[722,347][i]);
+                test.expect(at+4+first < bytes.len(stream),"last tile missing");
+            }
+        }
         ok(())
     })
 }
