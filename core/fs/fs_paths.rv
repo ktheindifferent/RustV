@@ -218,3 +218,33 @@ fn canonical(mut fn() -> result<path,_PathIssue> request) -> result<path> {
 fn remove_file(mut fn() -> result<unit,_PathIssue> request) -> result<unit> {
     _required(false,request)
 }
+
+// Try the requested directory first. A missing parent adds one prefix
+// to the work list. Store only offsets into the original native name.
+fn create_dirs(mut int end, fn(int) -> option<int> up,
+               mut fn(int) -> result<unit,_PathIssue> create,
+               mut fn(int) -> bool folder) -> result<unit> {
+    let mut missing = list<int>();
+    while end > 0 {
+        let some(parent_end) = up(end) else { break; };
+        match create(end) {
+            ok(_) { break; }
+            err(issue) {
+                if !issue.missing {
+                    if issue.present && folder(end) { break; }
+                    return err(issue.message);
+                }
+                push(missing,end);
+                end = parent_end;
+            }
+        }
+    }
+    // A racing creator is fine if the name now refers to a directory.
+    // A parent that vanished a second time ends the operation.
+    while let some(offset) = list_pop(missing) {
+        if let err(issue) = create(offset) {
+            if !issue.present || !folder(offset) { return err(issue.message); }
+        }
+    }
+    ok(())
+}

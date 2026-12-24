@@ -9,14 +9,14 @@ use std::os::unix::ffi::OsStrExt;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/fs_lexical.rs"));
 
-struct Native<'a> {
+pub(super) struct Native<'a> {
     path: &'a Path,
     #[cfg(windows)]
     units: Vec<u16>,
 }
 
 impl<'a> Native<'a> {
-    fn new(path: &'a Path) -> Self {
+    pub(super) fn new(path: &'a Path) -> Self {
         Self {
             path,
             #[cfg(windows)]
@@ -24,7 +24,7 @@ impl<'a> Native<'a> {
         }
     }
 
-    fn len(&self) -> u64 {
+    pub(super) fn len(&self) -> u64 {
         #[cfg(windows)]
         let size = self.units.len();
         #[cfg(not(windows))]
@@ -53,7 +53,13 @@ impl<'a> Native<'a> {
         rustv::rv__layout(self.len(), prefix, cfg!(windows), literal, self.path.has_root(), |i| self.at(i))
     }
 
-    fn part(&self, (start, end): (u64, u64)) -> Option<PathBuf> {
+    pub(super) fn parent_at(&self, end: u64) -> Option<u64> {
+        let mut layout = self.layout();
+        layout.p_size = end;
+        rustv::rv_parent(layout, |i| self.at(i))
+    }
+
+    pub(super) fn part(&self, (start, end): (u64, u64)) -> Option<PathBuf> {
         let span = start as usize..end as usize;
         #[cfg(windows)]
         let name = std::ffi::OsString::from_wide(&self.units[span]);
@@ -67,7 +73,7 @@ impl<'a> Native<'a> {
 
 pub async fn rv_parent(path: PathBuf) -> Option<PathBuf> {
     let value = Native::new(&path);
-    let end = rustv::rv_parent(value.layout(), |i| value.at(i))?;
+    let end = value.parent_at(value.len())?;
     value.part((0, end))
 }
 

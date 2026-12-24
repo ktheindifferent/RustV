@@ -312,7 +312,7 @@ fn main() -> result<unit> {
 
 ### `fs.create_dirs`
 
-Create a directory and any missing ancestors. An existing directory succeeds. An incompatible entry or permission failure gives an error.
+Create a directory and any missing ancestors. An existing directory succeeds, even if another writer created it during the call. An incompatible entry or permission failure gives an error. Any ancestors already created remain in place.
 
 ### `fs.checked_join`
 

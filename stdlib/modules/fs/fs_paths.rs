@@ -179,3 +179,16 @@ pub fn rv_remove_file(path: PathBuf) -> TaskFuture<Result<(), String>> {
         rustv::rv_remove_file(|| std::fs::remove_file(&path).map_err(issue))
     }))
 }
+
+pub fn rv_create_dirs(path: PathBuf) -> TaskFuture<Result<(), String>> {
+    Box::pin(worker(move || {
+        let name = super::fs_lexical::Native::new(&path);
+        let prefix = |end| name.part((0, end)).expect("native directory prefix");
+        rustv::rv_create_dirs(
+            name.len(),
+            |end| name.parent_at(end),
+            |end| std::fs::create_dir(prefix(end)).map_err(issue),
+            |end| prefix(end).is_dir(),
+        )
+    }))
+}

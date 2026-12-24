@@ -761,3 +761,37 @@ fn test_path_error_policy() -> result<unit> {
         ok(())
     })
 }
+
+fn test_create_directories_order() -> result<unit> {
+    let absent = _PathIssue("absent",false,true,false);
+    let present = _PathIssue("exists",false,false,true);
+    let denied = _PathIssue("permission",false,false,false);
+    let mut calls = 0;
+    create_dirs(0,|end| none(),|end| { calls += 1; err(denied) },|end| false)?;
+    create_dirs(1,|end| none(),|end| { calls += 1; err(denied) },|end| false)?;
+    test.equal(calls,0);
+    test.equal(create_dirs(2,|end| some(end-1),|end| err(present),|end| false),err("exists"));
+    test.equal(create_dirs(2,|end| some(end-1),|end| err(denied),|end| true),err("permission"));
+    test.equal(create_dirs(2,|end| some(end-1),|end| err(absent),|end| true),err("absent"));
+    trials(|n| {
+        let depth = n%511+1;
+        let existing = (n/511)%depth+1;
+        let race = n & 1 == 1;
+        let mut order = list<int>();
+        let mut checked = list<int>();
+        let mut returning = false;
+        create_dirs(depth,|end| some(end-1),|end| {
+            push(order,end);
+            if end == existing { returning = true; return err(present); }
+            if !returning { return err(absent); }
+            if race { err(present) } else { ok(()) }
+        },|end| { push(checked,end); true })?;
+        test.equal(list_len(order),2*(depth-existing)+1);
+        test.equal(list_len(checked),if race { depth-existing+1 } else { 1 });
+        for i in 0..depth-existing+1 {
+            test.equal(order[i],depth-i);
+            test.equal(order[depth-existing+i],existing+i);
+        }
+        ok(())
+    })
+}

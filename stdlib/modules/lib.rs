@@ -1,5 +1,5 @@
 //! RustV standard module implementations. The compiler imports only requested namespaces.
-use rustv_std::{prelude::TaskFuture, worker, RvList};
+use rustv_std::RvList;
 use std::path::PathBuf;
 
 // Synchronous RustV modules share one runtime inside the native SDK.
@@ -269,7 +269,7 @@ pub mod fs {
     pub use super::fs_directory::*;
     pub use super::fs_lexical::*;
     pub use super::fs_paths::{
-        rv_exists, rv_is_directory, rv_canonical, rv_remove_file,
+        rv_exists, rv_is_directory, rv_canonical, rv_remove_file, rv_create_dirs,
         rv_application_dir, rv_checked_join, rv_child_directories, rv_directory, rv_link_kind,
         rv_permissions, rv_sibling,
     };
@@ -285,11 +285,6 @@ pub mod fs {
         pub p_location: String,
         pub p_parent: String,
         pub p_children: RvList<String>,
-    }
-    pub fn rv_create_dirs(path: PathBuf) -> TaskFuture<Result<(), String>> {
-        Box::pin(worker(move || {
-            std::fs::create_dir_all(&path).map_err(|e| e.to_string())
-        }))
     }
 }
 pub mod env {
