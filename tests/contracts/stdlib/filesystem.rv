@@ -193,3 +193,34 @@ fn test_file_stamp_removal() -> result<unit> {
     test.expect(is_err(fs.remove_stamped(name, updated)), "deleted a file twice");
     ok(())
 }
+
+fn test_staged_update_conflict() -> result<unit> {
+    let root = fs.temporary()?;
+    let file = fs.join(root.path, "target");
+    let fresh = fs.stage_text(file, "pending", none())?;
+    test.expect(!fs.entry_exists(file)?, "staged file is visible");
+    fs.create_text(file, "racer")?;
+    test.expect(is_err(fs.publish_staged(fresh)), "clobbered concurrent creation");
+    test.equal(fs.publish_staged(fresh), err("staged output already consumed"));
+    test.equal(fs.read_text_bounded(file, 5)?, "racer");
+    let first = fs.file_stamp(file)?;
+    let pending = fs.stage_text(file, "wrong", some(first))?;
+    fs.replace_text(file, "different")?;
+    test.expect(is_err(fs.publish_staged(pending)), "replaced a newer file");
+    let next = fs.stage_text(file, "é", some(fs.file_stamp(file)?))?;
+    fs.publish_staged(next)?;
+    test.equal(fs.read_text_bounded(file, 2)?, "é");
+    test.equal(fs.update_text(file, 2, |old| ok("é"))?, false);
+    test.equal(fs.update_text(file, 2, |old| ok("é!")), err("replacement exceeds size limit"));
+    let raced = fs.update_text(file, 2, |old| {
+        test.equal(old, some("é"));
+        fs.replace_text(file, "aa")?;
+        ok("é")
+    });
+    test.expect(is_err(raced), "no-op skipped the final byte check");
+    test.equal(fs.read_text_bounded(file, 2)?, "aa");
+    test.equal(fs.update_text(file, 2, |old| ok("bb"))?, true);
+    test.equal(fs.read_text_bounded(file, 2)?, "bb");
+    test.equal(list_len(fs.entries(root.path)?), 1);
+    ok(())
+}

@@ -578,3 +578,52 @@ fn test_entry_order() -> result<unit> {
     test.equal(entries(|| err("read")), err("read"));
     ok(())
 }
+
+fn test_staged_identity() -> result<unit> {
+    let file = path("out");
+    let stale = "out changed before publication";
+    _version(file, false, ok(none()))?;
+    _version(file, true, ok(some(true)))?;
+    test.equal(_version(file, true, ok(none())), err(stale));
+    test.equal(_version(file, false, ok(some(true))), err(stale));
+    test.equal(_version(file, true, ok(some(false))), err(stale));
+    test.equal(_version(file, false, err("denied")), err("cannot inspect out: denied"));
+    test.equal(stage_text(path("base"), none(), || err("check"), |a,b,c| ok(())), err("missing output directory"));
+    test.equal(stage_text(file, none(), || err("check"), |a,b,c| err("write")), err("check"));
+    test.equal(stage_text(file, none(), || ok(()), |a,b,c| err("write")), err("write"));
+    for (replace, compare, fail, count) in [(false, false, 0, 1), (false, true, 0, 1),
+            (true, false, 0, 2), (true, true, 0, 3), (true, true, 1, 1),
+            (true, true, 2, 2), (true, true, 3, 3), (true, true, 4, 3)] {
+        let mut checked = false;
+        let mut inspected = false;
+        let mut compared = false;
+        let mut saved = false;
+        let actual = publish_staged(replace, compare,
+            || { checked = true; if fail == 1 { err("failed") } else { ok(()) } },
+            || { inspected = true; if fail == 2 { err("failed") } else { ok(()) } },
+            || { compared = true; if fail == 3 { err("failed") } else { ok(()) } },
+            |overwrite| {
+                saved = true;
+                test.equal(overwrite, replace);
+                if fail == 4 { err("failed") } else { ok(()) }
+            });
+        test.equal(actual, if fail == 0 { ok(()) } else { err("failed") });
+        test.equal((checked, inspected, compared), (true, count >= 2, count >= 3));
+        test.equal(saved, fail == 0 || fail == 4);
+    }
+    trials(|n| {
+        stage_text(file, some(n), || ok(()), |folder, initial, retained| {
+            test.equal((folder, initial, retained), (path("dir"), 0o600, some(n & 0o777)));
+            ok(())
+        })?;
+        test.equal(update_text(n, n, false, || err("unexpected"), || ok(()))?, true);
+        test.equal(update_text(n, MAX_INT, true, || ok(()), || err("unexpected"))?, false);
+        test.equal(update_text(n, n, true, || err("changed"), || ok(())), err("changed"));
+        test.equal(update_text(n, n, false, || ok(()), || err("save")), err("save"));
+        if n > 0 {
+            test.equal(update_text(n, n - 1, false, || err("check"), || err("save")),
+                       err("replacement exceeds size limit"));
+        }
+        ok(())
+    })
+}

@@ -164,3 +164,55 @@ fn remove_stamped(path name, mut fn(path) -> result<unit> open_folder,
     }
     ok(())
 }
+
+// A missing destination matches only the explicit create-new case.
+// A present file must be a non-link with the expected stamp.
+fn _version(path name, bool expected, result<option<bool>> observed) -> result<unit> {
+    match observed {
+        err(issue) { return err("cannot inspect " + show(name) + ": " + issue); }
+        ok(found) {
+            if let some(same) = found {
+                if expected && same { return ok(()); }
+            } else if !expected { return ok(()); }
+        }
+    }
+    err(show(name) + " changed before publication")
+}
+
+fn stage_text(path name, option<int> mode, mut fn() -> result<unit> verify,
+              mut fn(path, int, option<int>) -> result<unit> write) -> result<unit> {
+    let some(folder) = parent(name) else { return err("missing output directory"); };
+    verify()?;
+    let mut retained = none();
+    if unix_modes() {
+        if let some(bits) = mode { retained = some(bits & 0o777); }
+    }
+    write(folder, 0o600, retained)
+}
+
+// Caller holds the publication lock through the rename. Check the staged
+// entry first. The final create-new operation must be atomic even when a
+// competing process has created the destination since staging.
+fn publish_staged(bool replace, bool compare, mut fn() -> result<unit> staged,
+                  mut fn() -> result<unit> destination, mut fn() -> result<unit> original,
+                  mut fn(bool) -> result<unit> publish) -> result<unit> {
+    staged()?;
+    if replace {
+        destination()?;
+        if compare { original()?; }
+    }
+    publish(replace)
+}
+
+// A byte-for-byte no-op still checks the current file under the lock.
+// Rechecking original bytes catches equal sizes and coarse timestamps.
+fn update_text(int length, int maximum, bool unchanged,
+               mut fn() -> result<unit> verify, mut fn() -> result<unit> replace) -> result<bool> {
+    if length > maximum { return err("replacement exceeds size limit"); }
+    if unchanged {
+        verify()?;
+        return ok(false);
+    }
+    replace()?;
+    ok(true)
+}

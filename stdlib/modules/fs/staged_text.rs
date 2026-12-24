@@ -4,6 +4,7 @@ use super::{
     file_stamp::{metadata_stamp, FileStamp},
     fs::read_limited_vec,
     fs_directory::link,
+    fs_write::rustv,
     output_file,
     stamped_read::with_file,
 };
@@ -28,39 +29,44 @@ struct Pending {
 pub struct StagedText(Arc<Mutex<Option<Pending>>>);
 
 fn verify(path: &Path, expected: Option<&FileStamp>) -> Result<(), String> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() && !link(&meta) && Some(&metadata_stamp(&meta)?) == expected => {
-            Ok(())
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound && expected.is_none() => Ok(()),
-        Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            Err(format!("cannot inspect {}: {e}", path.display()))
-        }
-        _ => Err(format!("{} changed before publication", path.display())),
-    }
+    let observed = match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(
+            meta.is_file() && !link(&meta) && Some(&metadata_stamp(&meta)?) == expected,
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    };
+    rustv::rv__version(path.to_owned(), expected.is_some(), observed)
 }
 
 fn prepare(
     destination: PathBuf,
     text: &str,
     expected: Option<FileStamp>,
-    mode: Option<u32>,
+    mode: Option<u64>,
 ) -> Result<Pending, String> {
-    let parent = destination.parent().ok_or("missing output directory")?;
-    verify(&destination, expected.as_ref())?;
-    let mut file = output_file::temporary(parent, 0o600).map_err(|e| e.to_string())?;
-    file.write_all(text.as_bytes())
-        .map_err(|e| format!("cannot stage {}: {e}", destination.display()))?;
-    #[cfg(unix)]
-    if let Some(bits) = mode {
-        use std::os::unix::fs::PermissionsExt;
-        file.as_file()
-            .set_permissions(fs::Permissions::from_mode(bits))
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(not(unix))]
-    let _ = mode;
-    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    let mut output = None;
+    rustv::rv_stage_text(
+        destination.clone(),
+        mode,
+        || verify(&destination, expected.as_ref()),
+        |parent, initial, _retained| {
+            let mut file = output_file::temporary(&parent, initial).map_err(|e| e.to_string())?;
+            file.write_all(text.as_bytes())
+                .map_err(|e| format!("cannot stage {}: {e}", destination.display()))?;
+            #[cfg(unix)]
+            if let Some(bits) = _retained {
+                use std::os::unix::fs::PermissionsExt;
+                file.as_file()
+                    .set_permissions(fs::Permissions::from_mode(bits as u32))
+                    .map_err(|e| e.to_string())?;
+            }
+            file.as_file().sync_all().map_err(|e| e.to_string())?;
+            output = Some(file);
+            Ok(())
+        },
+    )?;
+    let file = output.expect("staged output");
     let staged = metadata_stamp(&file.as_file().metadata().map_err(|e| e.to_string())?)?;
     Ok(Pending {
         file,
@@ -99,17 +105,25 @@ fn commit(pending: Pending, original: Option<&str>) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     {
         let _guard = COMMIT.lock().map_err(|_| "file publication unavailable")?;
-        verify(file.path(), Some(&staged))?;
-        if let Some(stamp) = &expected {
-            verify(&destination, Some(stamp))?;
-            if let Some(text) = original {
-                verify_text(&destination, stamp, text)?;
-            }
-            file.persist(&destination)
-        } else {
-            file.persist_noclobber(&destination)
-        }
-        .map_err(|e| format!("cannot publish {}: {e}", destination.display()))?;
+        let staged_path = file.path().to_owned();
+        let mut output = Some(file);
+        rustv::rv_publish_staged(
+            expected.is_some(),
+            original.is_some(),
+            || verify(&staged_path, Some(&staged)),
+            || verify(&destination, expected.as_ref()),
+            || verify_text(&destination, expected.as_ref().unwrap(), original.unwrap()),
+            |replace| {
+                let file = output.take().expect("single staged publication");
+                if replace {
+                    file.persist(&destination)
+                } else {
+                    file.persist_noclobber(&destination)
+                }
+                .map_err(|e| format!("cannot publish {}: {e}", destination.display()))?;
+                Ok(())
+            },
+        )?;
     }
     #[cfg(unix)]
     directory.sync_all().map_err(|e| e.to_string())?;
@@ -131,7 +145,7 @@ pub fn rv_publish_staged(handle: StagedText) -> TaskFuture<Result<(), String>> {
 struct Snapshot {
     stamp: Option<FileStamp>,
     text: Option<String>,
-    mode: Option<u32>,
+    mode: Option<u64>,
 }
 
 fn snapshot(path: &Path, maximum: u64) -> Result<Snapshot, String> {
@@ -156,7 +170,7 @@ fn snapshot(path: &Path, maximum: u64) -> Result<Snapshot, String> {
     #[cfg(unix)]
     let mode = {
         use std::os::unix::fs::PermissionsExt;
-        Some(metadata.permissions().mode() & 0o777)
+        Some(u64::from(metadata.permissions().mode()))
     };
     #[cfg(not(unix))]
     let mode = None;
@@ -191,21 +205,22 @@ pub async fn rv_update_text(
     let source = path.clone();
     let initial = worker(move || snapshot(&source, maximum)).await?;
     let replacement = transform(initial.text.clone()).await?;
-    if replacement.len() as u64 > maximum {
-        return Err("replacement exceeds size limit".into());
-    }
     worker(move || {
-        if initial.text.as_ref() == Some(&replacement) {
-            let _guard = COMMIT.lock().map_err(|_| "file publication unavailable")?;
-            if let Some(stamp) = &initial.stamp {
+        rustv::rv_update_text(
+            replacement.len() as u64,
+            maximum,
+            initial.text.as_ref() == Some(&replacement),
+            || {
+                let _guard = COMMIT.lock().map_err(|_| "file publication unavailable")?;
+                let stamp = initial.stamp.as_ref().expect("existing text");
                 verify(&path, Some(stamp))?;
-                verify_text(&path, stamp, &replacement)?;
-            }
-            return Ok(false);
-        }
-        let pending = prepare(path, &replacement, initial.stamp, initial.mode)?;
-        commit(pending, initial.text.as_deref())?;
-        Ok(true)
+                verify_text(&path, stamp, &replacement)
+            },
+            || {
+                let pending = prepare(path.clone(), &replacement, initial.stamp.clone(), initial.mode)?;
+                commit(pending, initial.text.as_deref())
+            },
+        )
     })
     .await
 }
