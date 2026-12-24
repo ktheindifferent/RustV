@@ -251,7 +251,7 @@ fn summary(Report report) -> text {
 
 fn source_group(text heading, list<text> names) -> text {
     if list_len(names) == 0 { return ""; }
-    let entries = [for name in names { "<code>" + escape(name) + "</code>" }];
+    let entries = [for name in names { function_chip(name,false) }];
     f"<h3>{heading} <span>{list_len(names)}</span></h3>" +
         "<div class='chips'>" + text_join(entries,"") + "</div>"
 }
@@ -277,7 +277,7 @@ fn source_summary(Sources src, list<text> direct, list<text> untouched, option<T
         else if list_len(examples) > 0 { f" · {list_len(examples)} only in fixed examples" }
         else if list_len(direct) > 0 { f" · {list_len(direct)} helpers reached only through direct source tests" }
         else { "" };
-    f"<details class='gaps sources {tone}'><summary>{src.executed} of {src.total} RustV functions reached{info}</summary>" +
+    f"<details class='gaps sources {tone}' id='source-coverage'><summary>{src.executed} of {src.total} RustV functions reached{info}</summary>" +
         "<p>Each function in core, stdlib and compiler counts once, including methods and private helpers.</p>" +
         detail + source_group(missed,missing_calls) +
         source_group("Missing a probe",src.unassigned) + source_group("No test reached these functions",src.missing) +
@@ -393,7 +393,7 @@ fn coverage_summary(Coverage cov, text area) -> text {
     } else if area == "Direct source" {
         "Only RustV sources linked directly into the selected tests appear here. A function can also run inside the SDK. Its counts stay separate."
     } else { "Line and outcome counts include all tests in this run." };
-    f"<details class='gaps by-function {tone}' data-area='{area}'><summary>{summary}{gaps}</summary>" + sampled +
+    f"<details class='gaps by-function {tone}' data-area='{area}' id='{prefix}-coverage'><summary>{summary}{gaps}</summary>" + sampled +
         f"<p>{scope} {basis} Locations use the recorded source version.</p>" +
         f"<div class='path-filters'><input id='{prefix}-search' type='search' placeholder='Find a function or file' aria-label='Find {filter_name} function or file'>" +
         f"<select id='{prefix}-status' aria-label='{area} coverage status'><option value='all'>All functions</option>" +
@@ -451,6 +451,29 @@ fn run_option(int index, Report report, bool chosen) -> text {
     f"<option value='{index}'{selected}>{title} · Stage {report.stage} · {case_total(report)} tests{outcome}</option>"
 }
 
+// A full check can fail even though every test passed. Offer links
+// only for measured data, without parsing the runner's diagnostic text.
+fn requirement_actions(Report report, FullCheck check) -> text {
+    let mut actions = list<text>();
+    if let some(cov) = report.coverage {
+        if check.require_compiler_trials == some(true) && is_some(cov.trial_lines) &&
+           is_some(cov.trial_taken) && list_len(option_unwrap_or(cov.functions,[])) > 0 &&
+           (cov.trial_lines != some(cov.lines) || cov.trial_taken != some(cov.branches)) {
+            push(actions,"<button id='review-compiler' aria-controls='path-coverage'>Review compiler gaps</button>");
+        }
+    }
+    if let some(src) = report.sources {
+        let missed = if let some(calls) = report.trial_calls { list_len(calls.missing) } else { 0 };
+        if missed > 0 || src.executed < src.total || list_len(src.unassigned) > 0 ||
+           list_len(option_unwrap_or(src.examples_only,[])) > 0 {
+            let label = if missed > 0 { f"Review missing calls ({missed})" } else { "Review source gaps" };
+            push(actions,f"<button id='review-sources' aria-controls='source-coverage'>{label}</button>");
+        }
+    }
+    if list_len(actions) == 0 { return ""; }
+    "<div class='review-actions'>" + text_join(actions,"") + "</div>"
+}
+
 fn render(Report catalog, list<Report> history, int index, option<Report> baseline, option<int> session) -> text {
     let shown = option_unwrap_or(list_get(history,index),catalog);
     let reports = map[for suite in shown.suites { (suite.name,suite) }];
@@ -498,6 +521,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
         }
         if list_len(check.gaps) > 0 {
             push(out,f"<details class='gaps requirements'><summary>Unmet requirements ({list_len(check.gaps)})</summary>");
+            push(out,requirement_actions(shown,check));
             for gap in check.gaps { push(out,"<p>" + escape(gap) + "</p>"); }
             push(out,"</details>");
         }

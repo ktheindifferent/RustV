@@ -605,6 +605,23 @@ def verify_full_trial_gate(work, source, page):
     html = render(2, 2, True)
     assert "Full check passed" in html and "matched function references and trial hits by suite" not in html
     assert "id='next-draws' data-first='1' data-count='1'" in html
+    assert "id='review-compiler'" not in html and "id='review-sources'" not in html
+    # Both failures can occur with every test passing. Navigation is
+    # derived from validated counts, even if diagnostic text changes.
+    check.update(passed=False, gaps=["Compiler coverage", "Missing call"])
+    row["trial_hits"] = names[:-1]
+    report["trial_calls"] = dict(total=4, executed=3, missing=names[-1:])
+    review = render(1, 1, True)
+    assert "id='review-compiler'" in review and "id='review-sources'" in review
+    assert "Review missing calls (1)" in review
+    if "--browser" in sys.argv:
+        (work / "requirements.html").write_text(review, encoding="utf-8")
+    row["trial_hits"] = names
+    report["trial_calls"] = dict(total=4, executed=4, missing=[])
+    check.update(gaps=["Compiler coverage"])
+    review = render(1, 2, True)
+    assert "id='review-compiler'" in review and "id='review-sources'" not in review
+    check.update(passed=True, gaps=[])
     report.update(from_draw=str(int(LIMIT) - 2), trials=2)
     row.update(inputs=2)
     assert f"id='next-draws' data-first='{LIMIT}' data-count='1'" in render(2, 2, True)

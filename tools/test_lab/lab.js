@@ -298,6 +298,19 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       display(0);
     }
+    if (area === 'Compiler' && $('#review-compiler')) {
+      $('#review-compiler').onclick = () => {
+        query.value = '';
+        status.value = 'trial-gaps';
+        order.value = 'outcomes';
+        apply();
+        section.open = true;
+        const gap = paths.querySelector('.path-info details');
+        if (gap) gap.open = true;
+        (gap?.querySelector('summary') || status).focus({preventScroll: true});
+        section.scrollIntoView({block: 'start'});
+      };
+    }
     query.oninput = status.onchange = order.onchange = apply;
     page.onchange = () => display(page.selectedIndex);
     prev.onclick = () => display(page.selectedIndex - 1);
@@ -326,6 +339,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     locations.clear();
     for (const section of all('.by-function')) prepareCoverage(section);
+    const review = $('#review-sources');
+    if (review) review.onclick = () => {
+      const section = $('#source-coverage');
+      section.open = true;
+      section.querySelector('summary').focus({preventScroll: true});
+      section.scrollIntoView({block: 'start'});
+    };
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     for (const name of selected) if (!available.has(name)) selected.delete(name);
     const baseline = $('#baseline');

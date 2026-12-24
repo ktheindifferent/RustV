@@ -145,6 +145,28 @@ async function test(browser) {
     await page.keyboard.press("Escape");
     await page.setViewportSize({width: 1280, height: 800});
 
+    await page.goto(pathToFileURL("requirements.html").href);
+    await page.click(".requirements > summary");
+    for (const width of [1280, 320]) {
+        await page.setViewportSize({width, height: 720});
+        assert.ok(await page.evaluate(() => {
+            const bar = document.querySelector(".review-actions");
+            return bar.scrollWidth <= bar.clientWidth + 1;
+        }));
+        await page.click("#review-compiler");
+        assert.equal(await page.inputValue("#path-status"), "trial-gaps");
+        assert.equal(await page.inputValue("#path-order"), "outcomes");
+        assert.equal(await page.inputValue("#path-search"), "");
+        assert.ok(await page.isVisible("#path-coverage .path-info details[open]"));
+        assert.ok(await page.locator("#path-coverage .path-info summary:focus").count());
+        await page.fill("#path-search", "absent");
+        await page.click("#review-sources");
+        assert.ok(await page.locator("#source-coverage > summary:focus").count());
+        await page.click("#source-coverage .lookup");
+        assert.equal(await page.textContent("#function-name"), "lantern.example");
+        await page.keyboard.press("Escape");
+    }
+    await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("paths.html").href);
     await page.click(".by-function > summary");
     await page.fill("#path-search", "unused");

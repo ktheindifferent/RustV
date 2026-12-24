@@ -74,6 +74,10 @@ replay input or a short range can leave required functions or branches untested.
 Check the trial counts on **Compiler lines** and **Branch outcomes**.
 A line or outcome reached only by a fixed example still leaves a gap.
 If all cases pass but coverage falls short, expand **Unmet requirements**.
+Choose **Review compiler gaps** to show only functions missed in trials
+and open the first gap. **Review missing calls** and **Review source gaps**
+take you to the source list. Select a function or helper there to see the
+suites that exercise it and copy a command to run them.
 **Copy full check** copies the command for the displayed run, including its
 timeout. The **Tests passed** card counts the property inputs actually
 tried across all cases.

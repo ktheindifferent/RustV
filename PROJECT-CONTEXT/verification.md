@@ -1334,7 +1334,10 @@ suite. A selection with no runnable matches must never start a full run.
 
 Test Lab sends `require_all` with an empty suite list for the full check.
 A coverage gap can cause exit 1 with all cases passing. Preserve that
-report and its `full_check.gaps` for history and export. Check the
+report and its `full_check.gaps` for history and export. The shortcuts in
+**Unmet requirements** use the displayed report’s measured counters.
+Check focus, filter reset, and source links on both live and exported
+reports with `python3 tests/test_lab.py --browser`. Check the
 combined outcome against the exit status and the measured totals before
 showing a full pass. A live full pass needs both
 `full_check.require_compiler_trials` and `full_check.require_case_references`.
