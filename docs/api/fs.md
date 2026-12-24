@@ -181,7 +181,7 @@ Test whether the path resolves to an existing target. Missing targets give false
 
 ### `fs.canonical`
 
-Resolve an existing path to an absolute path, following symbolic links. Missing or inaccessible components cause an error.
+Resolve an existing path to an absolute path, following symbolic links. Missing or inaccessible components cause an error. As with `fs.exists` and `fs.is_directory`, an interrupted lookup is retried.
 
 ### `fs.is_directory`
 
@@ -426,7 +426,7 @@ Create or open a regular file without truncation and wait for an exclusive lock.
 
 ### `fs.remove_file`
 
-Remove the named file entry. A missing file, directory or permission failure gives an error. Removing a symlink removes the link itself.
+Remove the named file entry. A missing file, directory or permission failure gives an error. Removing a symlink removes the link itself. An interrupted removal reports its error immediately. Retrying could delete a new entry at that name.
 
 ### `fs.remove_stamped`
 

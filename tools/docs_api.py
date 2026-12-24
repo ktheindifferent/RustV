@@ -190,6 +190,7 @@ ADAPTER_SIGNATURES = {
     "fs.lock", "fs.lock_dir",
     "fs.digest", "fs.sha256_stamped", "fs.scoped_file_info",
     "fs.display", "fs.to_text",
+    "fs.exists", "fs.is_directory", "fs.canonical", "fs.remove_file",
     "fs.relative_to", "fs.empty", "fs.os_equal",
     "fs.join", "fs.join_path", "fs.append_os", "fs.with_file_name",
     "fs.parent", "fs.file_name", "fs.file_stem", "fs.extension",

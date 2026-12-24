@@ -16,7 +16,7 @@ host fn affix(path original, text prefix, path name, text suffix) -> path;
 host fn normal(text name) -> bool;
 host fn joined(path base, path child) -> path;
 host fn shown(path name) -> text;
-host fn canonical(path name) -> result<path>;
+host fn resolve(path name) -> result<path,_PathIssue>;
 host fn subdirs(path folder, bool full, mut fn(path) -> result<unit> visit) -> result<unit>;
 
 fn application_dir() -> result<path> {
@@ -94,7 +94,7 @@ fn child_directories(path name) -> result<list<path>> {
 // Charge visible names before retaining them. Do not enumerate a whole
 // tree or build an unbounded list when rendering a directory chooser.
 fn directory(path name) -> result<(text,text,list<text>)> {
-    let folder = canonical(name)?;
+    let folder = canonical(|| resolve(name))?;
     let mut children = list<text>();
     let mut remaining = 131072;
     subdirs(folder,false,|child| {
@@ -171,4 +171,50 @@ fn entries(mut fn() -> result<option<(path, bool, bool, bool)>> next) -> result<
     }
     list_sort_unstable(items);
     ok(items)
+}
+
+// Read-only queries can retry an interruption. A second removal might
+// unlink a different file, so report its original error immediately.
+struct _PathIssue(text message, bool interrupted, bool missing, bool present);
+
+fn _attempt<T>(bool repeat, mut fn() -> result<T,_PathIssue> request) -> result<T,_PathIssue> {
+    loop {
+        match request() {
+            ok(value) { return ok(value); }
+            err(issue) {
+                if !repeat || !issue.interrupted { return err(issue); }
+            }
+        }
+    }
+}
+
+fn _required<T>(bool repeat, mut fn() -> result<T,_PathIssue> request) -> result<T> {
+    match _attempt(repeat,request) {
+        ok(value) { ok(value) }
+        err(issue) { err(issue.message) }
+    }
+}
+
+// A failed inspection is different from a missing target. Only this
+// query treats missing targets, including dangling links, as false.
+fn exists(mut fn() -> result<bool,_PathIssue> request) -> result<bool> {
+    match _attempt(true,request) {
+        ok(known) { ok(known) }
+        err(issue) {
+            if issue.missing { return ok(false); }
+            err(issue.message)
+        }
+    }
+}
+
+fn is_directory(mut fn() -> result<bool,_PathIssue> request) -> result<bool> {
+    _required(true,request)
+}
+
+fn canonical(mut fn() -> result<path,_PathIssue> request) -> result<path> {
+    _required(true,request)
+}
+
+fn remove_file(mut fn() -> result<unit,_PathIssue> request) -> result<unit> {
+    _required(false,request)
 }

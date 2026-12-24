@@ -75,8 +75,8 @@ mod host {
         name.display().to_string()
     }
 
-    pub(super) fn rv_canonical(name: PathBuf) -> Result<PathBuf, String> {
-        name.canonicalize().map_err(|e| e.to_string())
+    pub(super) fn rv_resolve(name: PathBuf) -> Result<PathBuf, super::rustv::rv__PathIssue> {
+        name.canonicalize().map_err(super::issue)
     }
 
     pub(super) fn rv_subdirs(
@@ -135,5 +135,47 @@ pub fn rv_directory(path: PathBuf) -> TaskFuture<Result<Directory, String>> {
             p_parent,
             p_children: RvList::from_shared(children.into_shared()),
         })
+    }))
+}
+
+fn issue(error: std::io::Error) -> rustv::rv__PathIssue {
+    use std::io::ErrorKind;
+    rustv::rv__PathIssue(
+        error.to_string(),
+        error.kind() == ErrorKind::Interrupted,
+        error.kind() == ErrorKind::NotFound,
+        error.kind() == ErrorKind::AlreadyExists,
+    )
+}
+
+pub fn rv_exists(path: PathBuf) -> TaskFuture<Result<bool, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_exists(|| {
+            // A Windows sharing violation or an inaccessible reparse
+            // point can still establish that the name exists.
+            #[cfg(windows)]
+            let present = path.try_exists();
+            #[cfg(not(windows))]
+            let present = std::fs::metadata(&path).map(|_| true);
+            present.map_err(issue)
+        })
+    }))
+}
+
+pub fn rv_is_directory(path: PathBuf) -> TaskFuture<Result<bool, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_is_directory(|| std::fs::metadata(&path).map(|m| m.is_dir()).map_err(issue))
+    }))
+}
+
+pub fn rv_canonical(path: PathBuf) -> TaskFuture<Result<PathBuf, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_canonical(|| path.canonicalize().map_err(issue))
+    }))
+}
+
+pub fn rv_remove_file(path: PathBuf) -> TaskFuture<Result<(), String>> {
+    Box::pin(worker(move || {
+        rustv::rv_remove_file(|| std::fs::remove_file(&path).map_err(issue))
     }))
 }

@@ -269,6 +269,7 @@ pub mod fs {
     pub use super::fs_directory::*;
     pub use super::fs_lexical::*;
     pub use super::fs_paths::{
+        rv_exists, rv_is_directory, rv_canonical, rv_remove_file,
         rv_application_dir, rv_checked_join, rv_child_directories, rv_directory, rv_link_kind,
         rv_permissions, rv_sibling,
     };
@@ -279,19 +280,6 @@ pub mod fs {
     pub use super::watch::*;
     pub use super::scoped_fs::*;
     use super::*;
-    pub fn rv_remove_file(path: PathBuf) -> TaskFuture<Result<(), String>> {
-        Box::pin(worker(move || std::fs::remove_file(path).map_err(|e|e.to_string())))
-    }
-    pub fn rv_canonical(path: PathBuf) -> TaskFuture<Result<PathBuf, String>> {
-        Box::pin(worker(move || path.canonicalize().map_err(|e| e.to_string())))
-    }
-
-    pub fn rv_is_directory(path: PathBuf) -> TaskFuture<Result<bool, String>> {
-        Box::pin(worker(move || Ok(std::fs::metadata(path).map_err(|e| e.to_string())?.is_dir())))
-    }
-    pub fn rv_exists(path: PathBuf) -> TaskFuture<Result<bool, String>> {
-        Box::pin(worker(move || path.try_exists().map_err(|e| e.to_string())))
-    }
     #[derive(Clone)]
     pub struct Directory {
         pub p_location: String,

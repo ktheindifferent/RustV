@@ -244,8 +244,8 @@ fn test_publish_modes() -> result<unit> {
 
 // Generate directory entries in memory. Exercise the two independent
 // limits without relying on a particular filesystem's component length.
-fn canonical(path folder) -> result<path> {
-    if folder == path("missing") { return err("no folder"); }
+fn resolve(path folder) -> result<path,_PathIssue> {
+    if folder == path("missing") { return err(_PathIssue("no folder",false,true,false)); }
     ok(folder)
 }
 fn subdirs(path folder, bool full, mut fn(path) -> result<unit> visit) -> result<unit> {
@@ -714,6 +714,50 @@ fn test_scoped_file_stamp_fields() -> result<unit> {
         let (basic,copy) = scoped_file_info(1,n,3,none());
         test.equal(basic,[1,n,3]);
         test.expect(copy,"portable stamp missing content");
+        ok(())
+    })
+}
+
+fn test_path_error_policy() -> result<unit> {
+    let absent = _PathIssue("absent",false,true,false);
+    let denied = _PathIssue("permission",false,false,false);
+    let signal = _PathIssue("interrupted",true,false,false);
+    test.equal(exists(|| err(absent)),ok(false));
+    test.equal(exists(|| err(denied)),err("permission"));
+    test.equal(is_directory(|| err(absent)),err("absent"));
+    test.equal(canonical(|| err(absent)),err("absent"));
+    test.equal(remove_file(|| err(absent)),err("absent"));
+    let mut deleted = 0;
+    test.equal(remove_file(|| {
+        deleted += 1;
+        if deleted == 1 { err(signal) } else { ok(()) }
+    }),err("interrupted"));
+    test.equal(deleted,1);
+    trials(|n| {
+        let stops = n%6;
+        let found = n & 8 == 0;
+        let mut tries = 0;
+        let present = exists(|| {
+            tries += 1;
+            if tries <= stops { return err(signal); }
+            ok(found)
+        })?;
+        test.equal((present,tries),(found,stops+1));
+        tries = 0;
+        let dir = is_directory(|| {
+            tries += 1;
+            if tries <= stops { return err(signal); }
+            ok(found)
+        })?;
+        test.equal((dir,tries),(found,stops+1));
+        tries = 0;
+        let path_value = canonical(|| {
+            tries += 1;
+            if tries <= stops { return err(signal); }
+            if found { ok(path("real")) } else { err(denied) }
+        });
+        test.equal(path_value,if found { ok(path("real")) } else { err("permission") });
+        test.equal(tries,stops+1);
         ok(())
     })
 }
