@@ -103,7 +103,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`unicode`](api/unicode.md) | Normalize, compare and lay out grapheme clusters. [Convert UTF-16 positions](api/unicode.md#convert-utf-16-positions) and split shared views by word or display column. |
 | [`fuzzy`](api/fuzzy.md) | Measure [edit distances and similarity](api/fuzzy.md), suggest close spellings, compare Soundex codes and rank fuzzy subsequence matches with highlighted positions. |
 | [`humanize`](api/humanize.md) | Format [byte sizes, durations and counts](api/humanize.md) for people, read sizes and durations back, and write ordinals, Roman numerals, English number words and joined lists. |
-| [`diff`](api/diff.md) | Find [the shortest edit script](api/diff.md) between lists or lines, group it into hunks, write and apply unified diffs and mark changed words. |
+| [`diff`](api/diff.md) | Find [a shortest edit script](api/diff.md) between lists or lines, group it into hunks, write and apply unified diffs, mark changed words and [merge two edits of a common base](api/diff.md#merge-two-edited-copies). |
 | [`sketch`](api/sketch.md) | Summarize large streams in fixed memory: test [membership with a Bloom filter](api/sketch.md), estimate frequencies with a Count-Min sketch and count distinct values with HyperLogLog. Sketches built anywhere merge. |
 | [`case`](api/case.md) | [Convert identifiers](api/case.md) between snake, kebab, camel, Pascal, constant, title, train, sentence and dot case with the word boundaries of Rust's heck crate, and make URL slugs. |
 | [`cbor`](api/cbor.md) | Read and write [CBOR values and sequences](api/cbor.md), inspect tagged data and [encode maps deterministically](api/cbor.md#sign-deterministic-bytes). |

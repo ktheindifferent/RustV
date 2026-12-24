@@ -1,6 +1,6 @@
 # Compare sequences and text and apply patches
 
-Import `use std diff;` to find what changed between two lists or two texts, show the change as a unified diff, apply a patch or mark the words that changed. `edits` finds a shortest edit script with Myers' linear-space algorithm, so the result keeps as many items as possible. The [module is written in RustV](../../core/diff.rv) and also works in [synchronous modules](../embedded.md#scope) and compiled WebAssembly.
+Import `use std diff;` to compare lists or texts, write and apply a unified diff, mark changed words or merge two edits of a common base. `edits` finds a shortest edit script with Myers' linear-space algorithm, so the result keeps as many items as possible. The [module is written in RustV](../../core/diff.rv) and also works in [synchronous modules](../embedded.md#scope) and compiled WebAssembly.
 
 ## Compare two lists
 
@@ -17,6 +17,7 @@ fn main() {
         print(f"{edit.tag} old {edit.old_start}..{edit.old_end} new {edit.new_start}..{edit.new_end}");
     }
     print(f"{diff.deleted(changes)} deleted, {diff.inserted(changes)} inserted");
+    print(f"removed banana: {changes[1] == diff.Edit("delete", 1, 2, 1, 1)}");
     print(text_join(diff.lcs(old, new), " "));
 }
 ```
@@ -27,6 +28,7 @@ delete old 1..2 new 1..1
 equal old 2..4 new 1..3
 insert old 4..4 new 3..4
 1 deleted, 1 inserted
+removed banana: true
 apple cherry date
 ```
 
@@ -186,31 +188,32 @@ fn main() {
     let ours = "name: desk lamp\ncolor: red\nwatts: 40\n";
     let theirs = "name: lamp\ncolor: red\nwatts: 60\n";
     let clean = diff.merge(base, ours, theirs);
-    print(f"{clean.conflicts} conflicts");
+    let expected = diff.Merge("name: desk lamp\ncolor: red\nwatts: 60\n", 0);
+    print(f"clean merge as expected: {clean == expected}");
     print(clean.merged);
     let fight = diff.merge_labeled(base, "name: lamp\ncolor: blue\nwatts: 40\n",
         "name: lamp\ncolor: green\nwatts: 40\n", "kitchen", "original", "office", true);
     print(f"{fight.conflicts} conflict");
-    print(fight.merged);
+    print("| " + text_join(diff.split(fight.merged), "| "));
 }
 ```
 
 ```text
-0 conflicts
+clean merge as expected: true
 name: desk lamp
 color: red
 watts: 60
 
 1 conflict
-name: lamp
-<<<<<<< kitchen
-color: blue
-||||||| original
-color: red
-=======
-color: green
->>>>>>> office
-watts: 40
+| name: lamp
+| <<<<<<< kitchen
+| color: blue
+| ||||||| original
+| color: red
+| =======
+| color: green
+| >>>>>>> office
+| watts: 40
 
 ```
 
@@ -220,7 +223,7 @@ The merged text and the number of conflicts marked in it: `text merged` · `int 
 
 ### `diff.merge`
 
-`merge(text base, text ours, text theirs) -> diff.Merge` merges lines and labels conflicts `ours` and `theirs` without the base lines. The output matches `diff3 -m -E -L ours -L base -L theirs OURS BASE THEIRS` when every input ends with a newline.
+`merge(text base, text ours, text theirs) -> diff.Merge` merges lines and labels conflicts `ours` and `theirs` without the base lines. This follows `diff3 -m -E -L ours -L base -L theirs OURS BASE THEIRS`. Repeated lines can align differently, changing the conflict boundaries.
 
 ### `diff.merge_labeled`
 
@@ -237,9 +240,12 @@ fn main() -> result<unit> {
     let base = ["milk", "eggs", "bread"];
     let ours = ["milk", "eggs", "butter", "bread"];
     let theirs = ["oat milk", "eggs", "bread", "jam"];
-    for chunk in diff.three_way(base, ours, theirs) {
+    let chunks = diff.three_way(base, ours, theirs);
+    for chunk in chunks {
         print(f"{chunk.tag} base {chunk.base_start}..{chunk.base_end}");
     }
+    let added = diff.Chunk("ours", 2, 2, 2, 3, 2, 2);
+    print(f"inserted butter: {chunks[2] == added}, conflicts: {diff.conflicts(chunks)}");
     print(text_join(diff.resolve(base, ours, theirs, "none")?, ", "));
     let other = ["milk", "eggs", "rolls"];
     if let err(problem) = diff.resolve(base, ours, other, "none") { print(problem); }
@@ -254,6 +260,7 @@ equal base 1..2
 ours base 2..2
 equal base 2..3
 theirs base 3..3
+inserted butter: true, conflicts: 0
 oat milk, eggs, butter, bread, jam
 1 conflict
 milk, eggs, butter, bread, rolls
