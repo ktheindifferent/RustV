@@ -157,7 +157,7 @@
 
 - [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. [Task trials](docs/contract-tests.md#check-task-limits-and-cleanup) check queue ordering, cache links, revision exhaustion and cleanup after job failures. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
 
-- The [WebSocket client and server](docs/api/net.md#netws_connect) use RustV for handshakes and frames. Receive timeouts preserve partial messages and control replies. The decoder rejects invalid masking, nonminimal frame lengths and messages larger than 4 MiB. Native Rust hosts importing `tokio-tungstenite` or `tungstenite` should declare them in Cargo.
+- The [WebSocket client and server](docs/api/net.md#netws_connect) use RustV for handshakes and frames. Receive timeouts preserve partial messages and control replies. The decoder rejects invalid masking, nonminimal frame lengths and messages larger than 4 MiB. [WebSocket trials](docs/contract-tests.md#check-websocket-handshakes-and-frames) check those limits, fragmented UTF-8 and ping replies over loopback. Native Rust hosts importing `tokio-tungstenite` or `tungstenite` should declare them in Cargo.
 
 - [HMAC-SHA256 and HKDF-SHA256](docs/api/crypto.md) use RustV on native targets, compiled WebAssembly and the playground. Verification requires a complete 32-byte tag. Native calls still run on workers.
 

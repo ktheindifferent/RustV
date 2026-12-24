@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The upgrade and frame functions run directly against controlled inputs.
+// The loopback tests exercise the SDK's borrowed views and masking code.
+use std buffer;
+use std bytes as buf;
+use std encoding;
+use std net;
+use std task;
+use std test;
+use std text;
+
+const WS_TIMEOUT = 15000;
+
+fn test_websocket_upgrade() -> result<unit> {
+    trials(|n| {
+        // RFC 6455 section 1.3, including the ASCII accept spelling.
+        let nonce = if n == 0 { b"the sample nonce" } else { sample_bytes(n,16) };
+        let key = encoding.base64(nonce);
+        let route = "/events?q="+int_text(n);
+        let setup = request("example.org",route,nonce)?;
+        test.equal(setup.data,f"GET {route} HTTP/1.1\r\nHost: example.org\r\n"+
+            "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"+
+            f"Sec-WebSocket-Key: {key}\r\n\r\n");
+        if n == 0 { test.equal(setup.accept,"s3pPLMBiTxaQ9kYGzzhZRbK+xOo="); }
+        test.equal(buf.len(encoding.decode64(setup.accept)?),20);
+        let reply = response(setup.data)?;
+        check_response(reply,setup.accept)?;
+        test.expect(is_err(check_response(reply,setup.accept+"x")),"accept mismatch");
+        let spaced = text_replace(setup.data,"Connection: Upgrade","cOnNection:\tkeep-alive,  uPgRaDe\t");
+        test.equal(response(spaced)?,reply);
+        let end = "X-Event: "+int_text(n)+"\r\nContent-Length: 0\r\n\r\n";
+        test.equal(response(text_replace(spaced,"\r\n\r\n","\r\n"+end))?,reply);
+        for count in [0,1,15,17,32] {
+            test.expect(is_err(request("example.org","/",sample_bytes(n,count))),"nonce length");
+        }
+        for host in ["","x:y/z","x@y","x,y","x#y","x?y","x\\y","x\r\ny","a b","雪"] {
+            test.expect(is_err(request(host,route,nonce)),"host syntax");
+        }
+        for path in ["","relative","/fragment#tail","/a\tb","/\0","/x\u{7f}","/a b"] {
+            test.expect(is_err(request("example.org",path,nonce)),"request target");
+        }
+        if n == 0 {
+            let start = request("e","/",nonce)?;
+            let path = "/"+text.repeat("a",65536-text.byte_len(start.data));
+            let maximum = request("e",path,nonce)?;
+            test.equal(text.byte_len(maximum.data),65536);
+            check_response(response(maximum.data)?,maximum.accept)?;
+            test.expect(is_err(request("e",path+"b",nonce)),"large handshake");
+            let fields = text.repeat("X: 1\r\n",119);
+            let full = text_replace(start.data,"\r\n\r\n","\r\n"+fields+"\r\n");
+            test.equal(response(full)?,response(start.data)?);
+            test.expect(is_err(response(text_replace(full,"GET / HTTP/1.1\r\n","GET / HTTP/1.1\r\nX: 2\r\n"))),"125 fields");
+        }
+        ok(())
+    })
+}
+
+fn test_websocket_upgrade_rejections() -> result<unit> {
+    trials(|n| {
+        let nonce = sample_bytes(n,16);
+        let setup = request("example.org","/",nonce)?;
+        let req = setup.data;
+        let reply = response(req)?;
+        for extra in ["Connection: close","Upgrade: websocket","Invalid Name: a","Bad:no\0",
+            "Transfer-Encoding: chunked","Content-Length: 1","Content-Length: 0\r\nContent-Length: 0",
+            "Missing-Colon",":value","X: "+int_text(n)+"\n"] {
+            let addition = "\r\n"+extra+"\r\n\r\n";
+            test.expect(is_err(response(text_replace(req,"\r\n\r\n",addition))),"bad request field");
+            test.expect(is_err(check_response(text_replace(reply,"\r\n\r\n",addition),setup.accept)),
+                "bad response field");
+        }
+        for field in ["Host","Sec-WebSocket-Version","Sec-WebSocket-Key","Connection","Upgrade"] {
+            test.expect(is_err(response(text_replace(req,"\r\n"+field+":","\r\nX-"+field+":"))),
+                "missing required field");
+        }
+        for duplicate in ["Host: x","Sec-WebSocket-Key: x","Sec-WebSocket-Version: 13"] {
+            test.expect(is_err(response(text_replace(req,"\r\n\r\n","\r\n"+duplicate+"\r\n\r\n"))),
+                "duplicate request header");
+        }
+        for field in ["Sec-WebSocket-Extensions","Sec-WebSocket-Protocol","Sec-WebSocket-Accept"] {
+            let changed = text_replace(reply,"\r\n\r\n","\r\n"+field+": abc\r\n\r\n");
+            test.expect(is_err(check_response(changed,setup.accept)),"response negotiation");
+        }
+        for bad in ["","?"+text.repeat("a",23),encoding.base64(sample_bytes(n,17)),text.repeat("a",24)] {
+            test.expect(is_err(response(text_replace(req,encoding.base64(nonce),bad))),"key length or encoding");
+        }
+        let err(issue) = response(text_replace(req,"Version: 13","Version: 12"))
+            else { return err("old version accepted"); };
+        test.expect(text.starts_with(rejection(issue),"HTTP/1.1 426 "),"version response");
+        test.expect(text.starts_with(rejection(sample_text(n)),"HTTP/1.1 400 "),"ordinary rejection");
+        test.expect(is_err(response(text_replace(req,"GET ","POST "))) &&
+            is_err(response(text_replace(req,"HTTP/1.1","HTTP/1.0"))) &&
+            is_err(check_response(text_replace(reply,"101","200"),setup.accept)),"start line");
+        ok(())
+    })
+}
+
+fn test_websocket_headers() -> result<unit> {
+    trials(|n| {
+        let key = sample_bytes(n,4);
+        let sizes = [0,1,2,124,125,126,127,255,256,65535,65536,4194303,4194304,n%4194305];
+        for size in sizes {
+            for mask in [b"",key] {
+                let encoded = header(2,size,mask)?;
+                let flag = if buf.len(mask) == 0 { 0 } else { 128 };
+                let extension = if size < 126 { 0 } else if size <= 65535 { 2 } else { 8 };
+                test.equal(buf.len(encoded),2+extension+buf.len(mask));
+                test.equal(byte_at(encoded,0),130);
+                test.equal(byte_at(encoded,1),flag+if extension == 0 { size }
+                    else if extension == 2 { 126 } else { 127 });
+                let mut remaining = size;
+                for i in 0..extension {
+                    test.equal(byte_at(encoded,1+extension-i),remaining%256);
+                    remaining /= 256;
+                }
+                if extension > 0 { test.equal(remaining,0); }
+                test.equal(encoded[2+extension..],mask);
+            }
+        }
+        let opcode = n%16;
+        let allowed = opcode == 1 || opcode == 2 || opcode == 8 || opcode == 9 || opcode == 10;
+        test.equal(is_ok(header(opcode,2,key)),allowed);
+        test.expect(is_err(header(2,4194305,key)) && is_err(header(1,MAX_INT,key)) &&
+            is_err(header(MAX_INT,0,key)) && is_err(header(8,1,key)),"outgoing frame bounds");
+        for kind in [8,9,10] {
+            test.expect(is_ok(header(kind,125,key)) && is_err(header(kind,126,key)),"control size");
+        }
+        for invalid in [key[..1],key[..3],buf.concat(key,b"x")] {
+            test.expect(is_err(header(2,1,invalid)),"mask size");
+        }
+        ok(())
+    })
+}
+
+fn test_websocket_message_bounds() -> result<unit> {
+    trials(|n| {
+        let data = sample_bytes(n,n%65);
+        let binary = complete(2,data)?;
+        test.equal((binary.kind,binary.text,binary.code),("binary","",0));
+        test.equal(binary.data,data);
+        let value = sample_text(n);
+        let message = complete(1,encoding.bytes(value))?;
+        test.equal((message.kind,message.text,message.data,message.code),("text",value,b"",0));
+        let empty = complete(8,b"")?;
+        test.equal((empty.kind,empty.text,empty.code),("close","",0));
+        test.expect(is_err(complete(8,b"x")) && is_err(complete(9,data)),"invalid completion");
+        for code in [999,1000,1001,1002,1003,1004,1005,1006,1007,1014,1015,
+                     2999,3000,4999,5000,65535,n%65536] {
+            let good = (code >= 1000 && code < 1015 && code != 1004 && code != 1005 && code != 1006) ||
+                (code >= 3000 && code < 5000);
+            let prefix = option_ok_or(buf.from_octets([code/256,code%256]),"bad prefix")?;
+            let reason = "停止"+int_text(n);
+            let close = complete(8,buf.concat(prefix,encoding.bytes(reason)));
+            if good {
+                let item = close?;
+                test.equal((item.kind,item.code,item.text,item.data),("close",code,reason,b""));
+            } else { test.expect(is_err(close),"reserved close code"); }
+        }
+        for bad in [hex"80",hex"c080",hex"eda080",hex"f4908080",hex"e282"] {
+            test.expect(is_err(complete(1,buf.concat(encoding.bytes(value),bad))) &&
+                is_err(complete(8,buf.concat(hex"03e8",bad))),"invalid message text");
+        }
+        ok(())
+    })
+}
+
+fn ws_echo(net.Listener room) -> result<int> {
+    let some(socket) = net.ws_accept(room,WS_TIMEOUT)? else { return err("no WebSocket"); };
+    let some(first) = net.ws_receive(socket,WS_TIMEOUT)? else { return err("no text"); };
+    test.equal(first.kind,"text");
+    net.ws_text(socket,first.text,WS_TIMEOUT)?;
+    let some(second) = net.ws_receive(socket,WS_TIMEOUT)? else { return err("no bytes"); };
+    test.equal(second.kind,"binary");
+    net.ws_binary(socket,second.data,WS_TIMEOUT)?;
+    let some(last) = net.ws_receive(socket,WS_TIMEOUT)? else { return err("no close"); };
+    test.equal(last.kind,"close");
+    ok(buf.len(second.data))
+}
+
+fn test_websocket_round_trip() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    trials(|n| {
+        let workers = task.group();
+        task.submit(workers,room,ws_echo);
+        let link = net.ws_connect(f"ws://{room.address}/echo?p={n}",WS_TIMEOUT)?;
+        let value = sample_text(n);
+        net.ws_text(link,value,WS_TIMEOUT)?;
+        let some(reply) = net.ws_receive(link,WS_TIMEOUT)? else { return err("no text echo"); };
+        test.equal((reply.kind,reply.text,reply.data),("text",value,b""));
+        let sizes = [0,1,7,8,9,124,125,126,127,255,256,1025,n%2048];
+        let data = if n == 0 { buffer.fill(65536,123)? }
+            else { sample_bytes(n,sizes[n%list_len(sizes)]) };
+        net.ws_binary(link,data,WS_TIMEOUT)?;
+        let some(echo) = net.ws_receive(link,WS_TIMEOUT)? else { return err("no binary echo"); };
+        test.equal((echo.kind,echo.data,echo.text),("binary",data,""));
+        net.ws_close(link,WS_TIMEOUT)?;
+        test.equal(task.next(workers)?,some(ok(buf.len(data))));
+        ok(())
+    })
+}
+
+// Build a short client frame independently of the SDK encoder.
+fn ws_fragment(int first, bytes data, bytes key) -> result<bytes> {
+    let mut octets = [first,128+buf.len(data)];
+    for i in 0..4 { push(octets,byte_at(key,i)); }
+    for i in 0..buf.len(data) { push(octets,byte_at(data,i)^byte_at(key,i%4)); }
+    option_ok_or(buf.from_octets(octets),"frame byte out of range")
+}
+
+fn test_websocket_fragments() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    trials(|n| {
+        let raw = net.tcp_connect(room.address,WS_TIMEOUT)?;
+        defer net.tcp_close(raw);
+        let setup = request(room.address,"/stream",sample_bytes(n,16))?;
+        let reply = encoding.bytes(response(setup.data)?);
+        let value = "A🌱雪"+int_text(n);
+        let data = encoding.bytes(value);
+        let cut = 1+n%4;
+        // Coalesce the upgrade, a split scalar and interleaved control frames.
+        let mut wire = encoding.bytes(setup.data);
+        wire = buf.concat(wire,ws_fragment(1,data[..cut],sample_bytes(n,4))?);
+        wire = buf.concat(wire,ws_fragment(137,b"x",sample_bytes(draw(n,1),4))?);
+        wire = buf.concat(wire,ws_fragment(138,b"y",sample_bytes(draw(n,2),4))?);
+        wire = buf.concat(wire,ws_fragment(128,data[cut..],sample_bytes(draw(n,3),4))?);
+        net.tcp_write(raw,wire,WS_TIMEOUT)?;
+        let some(link) = net.ws_accept(room,WS_TIMEOUT)? else { return err("no server"); };
+        test.equal(net.tcp_read_exact(raw,buf.len(reply),WS_TIMEOUT)?,some(reply));
+        let some(item) = net.ws_receive(link,WS_TIMEOUT)? else { return err("lost fragments"); };
+        test.equal((item.kind,item.text,item.data),("text",value,b""));
+        test.equal(net.tcp_read_exact(raw,3,WS_TIMEOUT)?,some(hex"8a0178"));
+
+        // The reader must decide these from the header alone.
+        let failures = [
+            (hex"8100","invalid WebSocket masking direction"),
+            (hex"8380","reserved WebSocket bits or opcode"),
+            (hex"8080","unexpected WebSocket continuation"),
+            (hex"0980","invalid WebSocket control frame"),
+            (hex"8881","invalid WebSocket control frame"),
+            (hex"82fe0001","nonminimal WebSocket frame length"),
+            (hex"82ff8000000000000000","invalid WebSocket frame length"),
+            (hex"82ff0000000000400001","WebSocket message exceeds 4 MiB"),
+            (hex"0180000000008180","interleaved WebSocket messages"),
+            (hex"0181000000006180ff0000000000400000","WebSocket message exceeds 4 MiB"),
+        ];
+        let (bad,expected) = failures[n%list_len(failures)];
+        net.tcp_write(raw,bad,WS_TIMEOUT)?;
+        let err(issue) = net.ws_receive(link,WS_TIMEOUT) else { return err("expected frame error"); };
+        test.equal(issue,expected);
+        ok(())
+    })
+}
+
+fn test_websocket_close_and_refusal() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    trials(|n| {
+        let raw = net.tcp_connect(room.address,WS_TIMEOUT)?;
+        defer net.tcp_close(raw);
+        let setup = request(room.address,"/end",sample_bytes(n,16))?;
+        if n%3 != 0 {
+            let outdated = n%3 == 1;
+            let wire = if outdated { text_replace(setup.data,"Version: 13","Version: 12") }
+                else { text_replace(setup.data,"GET ","POST ") };
+            net.tcp_write(raw,encoding.bytes(wire),WS_TIMEOUT)?;
+            let err(issue) = net.ws_accept(room,WS_TIMEOUT) else { return err("invalid upgrade accepted"); };
+            test.equal(issue == "unsupported WebSocket version",outdated);
+            let status = if outdated {
+                "426 Upgrade Required\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13"
+            } else { "400 Bad Request" };
+            let expected = encoding.bytes(f"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            test.equal(net.tcp_read_exact(raw,buf.len(expected),WS_TIMEOUT)?,some(expected));
+            return ok(());
+        }
+        let reply = encoding.bytes(response(setup.data)?);
+        let reason = "Finished 🌱"+int_text(n);
+        let body = buf.concat(hex"03e8",encoding.bytes(reason));
+        let packet = ws_fragment(136,body,sample_bytes(n,4))?;
+        net.tcp_write(raw,buf.concat(encoding.bytes(setup.data),packet),WS_TIMEOUT)?;
+        let some(link) = net.ws_accept(room,WS_TIMEOUT)? else { return err("no server"); };
+        test.equal(net.tcp_read_exact(raw,buf.len(reply),WS_TIMEOUT)?,some(reply));
+        let some(close) = net.ws_receive(link,WS_TIMEOUT)? else { return err("lost close"); };
+        test.equal((close.kind,close.code,close.text,close.data),("close",1000,reason,b""));
+        let head = option_ok_or(buf.from_octets([136,buf.len(body)]),"close length")?;
+        let echo = buf.concat(head,body);
+        test.equal(net.tcp_read_exact(raw,buf.len(echo),WS_TIMEOUT)?,some(echo));
+        ok(())
+    })
+}

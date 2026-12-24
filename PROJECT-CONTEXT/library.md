@@ -1234,6 +1234,14 @@ Both native clients compile `core/http_json.rv`. Keep this source separate from 
 
 `stdlib/modules/net.rs` owns native sockets. Each shared handle stores an optional endpoint in a Tokio watch channel so explicit close wakes outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `core/websocket_upgrade.rv` handles the [RFC 6455 handshake](https://www.rfc-editor.org/rfc/rfc6455#section-4) and reuses the RustV SHA-1 and Base64 code. `core/websocket_frame.rv` validates the direction, opcode and lengths before reading the body, enforces a 4 MiB aggregate limit and decodes UTF-8 after reassembly. `net_websocket.rs` retains partial input and pong writes across receive timeouts. `tests/websocket_peer.py` exchanges raw frames with both roles through `tests/net.py`. TLS clients use the SDK's rustls provider and WebPKI roots. The plain server example is for loopback. Run `python3 tests/net.py` for local transport, WebSocket and guide coverage.
 
+`tests/contracts/stdlib/websocket.rv` calls the production upgrade,
+header and message functions directly. Keep the `native.View` and
+`native.Buffer` functions in the SDK. A byte-oriented loopback peer
+checks the buffered upgrade, fragmented UTF-8 and control messages
+without using the SDK frame encoder. Run
+`python3 tools/contracts.py stdlib.websocket --sdk-coverage --stage 2`
+to measure both paths.
+
 The TCP read half owns a queue of incomplete bytes. Drain only when an exact read or a length-prefixed message is complete. A raw read consumes the queue first. `tests/net.rv` interrupts headers and payloads and retries the same stream.
 
 ## Files

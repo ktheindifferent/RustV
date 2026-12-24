@@ -551,6 +551,26 @@ used by the native adapter. They check user field escaping and
 WebSocket host, port and TLS selection. Replay `0` to compare labels
 at the scalar and Punycode byte limits with labels one unit too large.
 
+## Check WebSocket handshakes and frames
+
+```sh
+python3 tools/contracts.py stdlib.websocket --stage 2 --seed 328735 --cases 512 --sdk-coverage
+python3 tools/contracts.py stdlib.websocket --replay 0
+```
+
+The [WebSocket tests](../tests/contracts/stdlib/websocket.rv) use
+temporary IPv4 loopback ports. The client and server exchange text,
+binary data and a close frame. A separate local peer builds masked
+fragments byte by byte, splits a Unicode scalar and checks the exact
+pong and close responses. The peer also checks the response to a
+rejected upgrade. A failed read or timeout cannot stand in for the
+expected protocol error.
+
+Replay `0` for the 64 KiB handshake, the header count limit and a
+65,536-byte binary echo. Generated trials also check nonminimal
+lengths, continuation order and the 4 MiB aggregate limit. The test
+declares oversized frames without sending a large body.
+
 ## Check retry dates and delays
 
 ```sh

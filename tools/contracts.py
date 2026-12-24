@@ -123,6 +123,7 @@ COMPANIONS = {
     "stdlib.playback": ("audio", "wav"),
     "stdlib.watch_snapshot": ("watch_snapshot",),
     "stdlib.watch_windows": ("watch_windows",),
+    "stdlib.websocket": ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame"),
     "stdlib.windows_arguments": ("windows_arguments",),
     "stdlib.xml_input": ("xml",),
     "stdlib.zip_layout": ("zip_layout",),
@@ -168,6 +169,12 @@ FRAGMENTS = {
     "io_write": (("use std error;", "host fn problem("), ("fn _plain<", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
             ("fn _le(", "fn _invalid("), ("fn _signed(", None)),
+    # The loopback tests reach the native-view readers and masking code
+    # in the SDK. Test message, upgrade and header checks directly too.
+    "websocket_upgrade": (("use std bytes ", "use native;"), ("const MAX_UPGRADE", "fn handshake_end("),
+                          ("fn _accept(", None)),
+    "websocket_frame": (("use std bytes ", "fn inspect("), ("fn header(", "fn mask("),
+                        ("struct Decoded(", None)),
     "xml": (("use std bytes ", "host fn text_data("), ("struct Item(", "fn elements(")),
 }
 

@@ -71,6 +71,11 @@ assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_sched
 urls, = contracts.select(report["suites"], ["stdlib.url_policy"])
 assert {"test_socket_records", "test_origin_and_user_fields", "test_punycode_scalar_limits"} <= set(urls["properties"])
 assert {"url_transport", "url_idna", "url_punycode"} <= set(contracts.COMPANIONS[urls["name"]])
+websocket, = contracts.select(report["suites"], ["stdlib.websocket"])
+assert {"test_websocket_upgrade", "test_websocket_upgrade_rejections", "test_websocket_headers",
+        "test_websocket_message_bounds", "test_websocket_round_trip", "test_websocket_fragments",
+        "test_websocket_close_and_refusal"} <= set(websocket["properties"])
+assert {"websocket_upgrade", "websocket_frame"} <= set(contracts.COMPANIONS[websocket["name"]])
 sizes, = contracts.select(report["suites"], ["stdlib.dsp_frames"])
 assert "test_filter_frame_limits" in sizes["properties"]
 assert contracts.COMPANIONS[sizes["name"]] == ("dsp",)
@@ -560,6 +565,10 @@ fn main() {
         assert len(src) == len(excerpt) and any(excerpt)
         assert all(not line or line == src[i] for i, line in enumerate(excerpt))
         assert all(not line.startswith("host fn ") for line in excerpt)
+        if module in ("websocket_upgrade", "websocket_frame"):
+            assert all("native." not in line and line != "use native;" for line in excerpt)
+            target = "fn header(" if module == "websocket_frame" else "fn request("
+            assert any(line.startswith(target) for line in excerpt)
     for table in ("url_idna.bin", "url_mappings.bin"):
         assert (work / table).read_bytes() == (ROOT / "core" / table).read_bytes()
     for module, fixture in contracts.HOST_MODULES.items():
