@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_watch_queue_boundaries() -> result<unit> {
+    let mut events = watcher::<text>();
+    let (empty,unused,more) = watch_next(events);
+    test.expect(is_none(empty) && !more,"new queue contains changes");
+    for i in 0..256 { events = _enqueue(events,|| int_text(i),|warning| warning); }
+    let (first,tail,again) = watch_next(events);
+    test.equal(first,some("0"));
+    test.expect(again,"another waiter needs a wakeup");
+    let full = _enqueue(tail,|| "256",|warning| warning);
+    test.equal(_pending(full),256);
+    let over = _enqueue(full,|| { test.expect(false,"materialized an excess notification"); "257" },|warning| warning);
+    let (notice,later,wake) = watch_next(_enqueue(over,|| "258",|warning| warning));
+    test.equal(notice,some("file event queue overflow"));
+    test.expect(wake,"overflow lost the next edit");
+    let (last,done,repeat) = watch_next(later);
+    test.equal(last,some("258"));
+    test.expect(!repeat && _pending(done) == 0,"stale events after overflow");
+    let (kept,rest,ready) = watch_next(full);
+    test.equal(kept,some("1"));
+    test.expect(ready && _pending(rest) == 255,"snapshot changed");
+    ok(())
+}
+
+fn test_watch_mixed_readers() -> result<unit> {
+    trials(|n| {
+        let count = n % 64 + 1;
+        let mut items = watcher::<int>();
+        for i in 0..count { items = _enqueue(items,|| i,|message| MAX_INT); }
+        let split = (n / 64) % (count+1);
+        for i in 0..split {
+            let (event,rest,more) = watch_next(items);
+            test.equal(event,some(i));
+            test.equal(more,i+1 < count);
+            items = rest;
+        }
+        for i in count..count+12 { items = _enqueue(items,|| i,|message| MAX_INT); }
+        let (first,cleared,more) = watch_change(items);
+        test.equal(first,some(split));
+        test.expect(!more && _pending(cleared) == 0,"coalescing left a pending event");
+        let (empty,unused,wake) = watch_change(cleared);
+        test.expect(is_none(empty) && !wake,"empty queue triggered a reader");
+        let mut all = items;
+        for i in split..count+12 {
+            let (next,rest,again) = watch_next(all);
+            test.equal(next,some(i));
+            test.equal(again,i+1 < count+12);
+            all = rest;
+        }
+        ok(())
+    })
+}

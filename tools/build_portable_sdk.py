@@ -214,7 +214,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
               "--use-runtime", "crate::native_core::rustv")
     translate("glob_walk", [ROOT / "core/fs/glob_walk.rv", ROOT / "core/fs/glob_cursor.rv"],
               "emit-sync", "--use-runtime", "crate::native_core::rustv")
-    for name in ("archive", "csv_index", "fsevents", "fs_lexical", "fs_paths", "fs_write", "inotify", "json_snapshot", "random_stream", "vault", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
+    for name in ("archive", "csv_index", "fsevents", "fs_lexical", "fs_paths", "fs_write", "inotify", "json_snapshot", "random_stream", "vault", "wav", "watch_queue", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
         translate(name, [core_source(name)], "emit-sync", "--use-runtime",
                   "crate::native_core::rustv")
     if not headless:

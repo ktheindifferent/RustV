@@ -507,7 +507,7 @@ Wait for a change notification for up to `milliseconds`. A true result consumes 
 
 ### `fs.watch_next`
 
-Wait up to `milliseconds` for one [`fs.Change`](../api-types.md#fschange) from the same queue. A timeout returns `none()`. The operating system may combine events or report several for a single edit. Refresh the watched roots when the kind is `"rescan"`. This also happens when the consumer falls more than 256 events behind.
+Wait up to `milliseconds` for one [`fs.Change`](../api-types.md#fschange) from the same queue. A timeout returns `none()`. The operating system may combine events or report several for a single edit. Refresh the watched roots when the kind is `"rescan"`. If 256 notifications are already pending, the next one replaces the backlog with a single `rescan`. Later notifications follow it in order.
 
 ## Inspect a large binary file
 

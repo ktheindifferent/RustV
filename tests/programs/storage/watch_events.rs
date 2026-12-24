@@ -20,12 +20,6 @@ use queue::{Change, Events};
     target_os = "macos"
 ))]
 use rustv_modules::fs;
-#[cfg(any(
-    windows,
-    target_os = "linux",
-    target_os = "android",
-    target_os = "macos"
-))]
 mod native_core {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/native_core.rs"));
 }

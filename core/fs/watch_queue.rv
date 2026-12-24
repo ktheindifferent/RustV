@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A single bounded FIFO serves both watcher APIs. Store older events in
+// reverse order so a reader can pop the next one without shifting the rest.
+struct _Events<T>(int capacity, list<T> older, list<T> newer);
+
+fn watcher<T>() -> _Events<T> {
+    _Events(256,list<T>(),list<T>())
+}
+
+fn _pending<T>(_Events<T> items) -> int {
+    list_len(items.older) + list_len(items.newer)
+}
+
+// A dropped edit invalidates the queued history. The next event tells
+// the reader to inspect the whole tree. Later edits follow it normally.
+fn _enqueue<T>(mut _Events<T> items, mut fn() -> T event, fn(text) -> T rescan) -> _Events<T> {
+    if _pending(items) >= items.capacity {
+        items.older = list<T>();
+        items.newer = [rescan("file event queue overflow")];
+    } else {
+        push(items.newer,event());
+    }
+    items
+}
+
+fn watch_next<T>(mut _Events<T> items) -> (option<T>,_Events<T>,bool) {
+    if list_len(items.older) == 0 && list_len(items.newer) > 0 {
+        items.older = items.newer;
+        items.newer = list<T>();
+        list_reverse(items.older);
+    }
+    let value = list_pop(items.older);
+    let more = _pending(items) > 0;
+    (value,items,more)
+}
+
+// No need to reverse or visit each event when the caller just wants
+// to know whether a change arrived. Only take the first notification.
+fn watch_change<T>(mut _Events<T> items) -> (option<T>,_Events<T>,bool) {
+    let first = if list_len(items.older) > 0 { list_pop(items.older) }
+                else { list_first(items.newer) };
+    if is_some(first) {
+        items.older = list<T>();
+        items.newer = list<T>();
+    }
+    (first,items,false)
+}
