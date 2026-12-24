@@ -39,6 +39,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.fs_bounds": ("fs",),
     "stdlib.fs_stream": ("fs",),
     "stdlib.http_content": ("http", "http_stream"),
+    "stdlib.http_fetch": ("http",),
     "stdlib.json_limits": ("json",),
     "stdlib.json_roundtrip": ("json",),
     "stdlib.mqtt_session": ("mqtt",),

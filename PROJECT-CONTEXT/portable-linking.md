@@ -150,7 +150,7 @@ graphical exports and the complete language fixtures after adding Lantern.
 
 The release kit builds `local_http` against the shared `rustv_modules`
 decoder. Include `local_page.rs` for page policy. The optional client
-needs only reqwest as a direct external HTTP dependency. Keep the
+uses the same RustV receiver, URL parser and request code as the full SDK. Keep the
 separate client build independent of the full server.
 
 
@@ -168,11 +168,10 @@ the client side of `stdlib/modules/http.rs`. This keeps task and JSON type
 identity and the installed Tokio runtime. Build the kit and the component
 from the same sources. The separate rustc invocation needs `RUSTV_CORE_DIR`
 for [request checks, encoding, Link parsing and retry policy](migration.md#request-retries)
-in `http_policy.rs` and the record adapters in `http_json.rs`. These use
-the kit's public JSON operations and Serde traits. Only the transport
-needs an explicit Tokio dependency. The `full` feature includes `portable-http` so both clients
-use the same locked reqwest 0.13 with Rustls. Keep `blocking` and `json` for
-Lantern hosts. Test the two builds with `python3 tests/http_client.py` and
+in `http_policy.rs` and the request and response operations in `http_client.rs`.
+These use the kit's public URL, JSON and HTTP stream modules. The full
+and optional clients share Tokio, Rustls and the platform verifier.
+Test the two builds with `python3 tests/http_client.py` and
 `python3 tests/http_component.py build/kit build/dist`, including the local
 HTTPS fixture on Linux. `tools/build_http_component.py`
 collects Cargo's additional target artifacts by exact filename. Never
@@ -183,13 +182,9 @@ Keep the shared `library_options` in `tools/build_portable_sdk.py`. Dropping
 and linked a second Tokio whose reactor was never entered. Check the
 target Tokio filename against the kit before packaging. Run
 `python3 tests/sdk_package_list.py` for a mismatched runtime fixture.
-The RustV URL parser removed the base kit's dependency on ICU derives.
-The optional client still enables them via reqwest. Align their three
-`syn` features with `tokio-macros` through the host build dependency in
-`portable-data`. This keeps the installed runtime identical without
-shipping ICU in the base kit. `python3 tests/vendor_sources.py` compares
-both Tokio dependency trees offline. Recheck the feature list when
-changing the transport.
+Run `python3 tests/vendor_sources.py` to compare both Tokio dependency trees offline.
+The optional client no longer pulls in ICU. The base kit needs no extra
+`syn` build features to match the transport.
 `tools/target_matrix.py` extracts the client subset. The server remains
 full-only. Check `tests/capabilities.py` for target behavior and
 `tests/http_client.py` for streaming, cancellation, deadlines and limits.

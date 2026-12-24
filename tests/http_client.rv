@@ -157,11 +157,49 @@ fn cancellation(text base) -> result<unit> {
     ok(())
 }
 
+fn wire(text base, http.Client pool) -> result<unit> {
+    let headers = map<text,text>();
+    if http.get_text(base+"/go")? != "/echo?on=1 " { return err("redirect"); }
+    if http.get_public_bytes(base+"/go","*/*",11,5000)? != b"/echo?on=1 " {
+        return err("public redirect");
+    }
+    if is_ok(http.get_text(base+"/loop")) { return err("missing redirect bound"); }
+    if is_ok(http.get_public_bytes(base+"/go","*/*",10,5000)) { return err("redirect size"); }
+    if is_ok(http.get_public_bytes(base+"/go","*/*",11,0)) { return err("redirect deadline"); }
+    if http.get(base+"/go",headers,4)?.status != 307 { return err("unexpected redirect"); }
+    if http.get(base+"/until-close",headers,11)?.body != "until close" { return err("EOF"); }
+    let info = http.open(pool,http.request("GET",base+"/info")?,4)?;
+    if info.status != 200 || info.length != some(4) ||
+        is_some(http.stream_header(info,"X-Hint")) || is_some(http.stream_header(info,"X-Opt")) ||
+        http.header_values(info,"X-Opt") != ["second"] || http.read_text(info)? != "body" {
+        return err("interim or opaque header");
+    }
+    if is_ok(http.get(base+"/ambiguous",headers,3)) { return err("ambiguous response"); }
+    if http.get_retry_all(base+"/retry",headers,2,1,0,2)?.body != "ok" {
+        return err("retry drained the error body");
+    }
+    let last = http.get_retry_all(base+"/missing",headers,0,0,0,2)?;
+    if last.status!=404 || last.body!="" { return err("status before size"); }
+    let mut bad = map<text,text>();
+    put(bad,"hoST","other");
+    if is_ok(http.get(base+"/echo",bad,64)) { return err("GET overrides authority"); }
+    for i in 0..4 {
+        let closed = http.send(pool,http.request("GET",base+"/closed")?,4)?;
+        if closed.body!="done" { return err("closed socket"); }
+        let empty = http.open(pool,http.request("GET",base+"/empty")?,0)?;
+        if empty.length!=some(0) || empty.status!=204 || http.read_text(empty)?!="" {
+            return err("no content");
+        }
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
     let base = path_text(args()[0])?;
     let pool = http.client(3, 5000)?;
     requests(base, pool)?;
     bodies(base, pool)?;
+    wire(base, pool)?;
     cancellation(base)?;
     print("client");
     ok(())

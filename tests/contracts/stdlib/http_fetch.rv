@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std http;
+use std task;
+use std test;
+
+fn fetch_route(http.Request request) -> result<http.Reply> {
+    if request.path=="/jump" { return http.redirect(307,"body?ok#hidden"); }
+    if request.path=="/missing" { return http.plain(404,"long error"); }
+    let page = http.plain(200,request.query)?;
+    http.with_header(page,"Link","<next?a,b>; title=\"x;y\"; rel=\"prev NEXT\"")
+}
+
+fn fetch_calls(text root) -> result<unit> {
+    let blank = map<text,text>();
+    let jump = root+"/jump";
+    let url = root+"/body?ok";
+    let response = http.get(jump,blank,0)?;
+    test.equal(response.status,307);
+    test.equal(http.header(response,"LOCATION"),some("body?ok#hidden"));
+    test.equal(http.get_text(jump)?,"ok");
+    test.equal(http.get_public_bytes(jump,"text/plain",2,5000)?,b"ok");
+    test.expect(is_err(http.get_public_bytes(jump,"text/plain",1,5000)),"size after redirect");
+    test.expect(is_err(http.get_public_bytes(jump,"text/plain",2,0)),"zero deadline");
+    let page = http.get_retry(url,blank,2)?;
+    test.equal(page.body,"ok");
+    test.equal(http.link(page,"next"),some("next?a,b"));
+    test.equal(http.link(page,"other"),none::<text>());
+    let failed = http.get_retry_all(root+"/missing",blank,0,0,0,2)?;
+    test.equal(failed.status,404);
+    test.equal(failed.body,"");
+    let client = http.client(1,5000)?;
+    let call = http.request("get",url+"#old")?;
+    let changed = http.query(call,"v","a b&");
+    let stream = http.open(client,changed,32)?;
+    test.equal(http.header_values(stream,"Content-Length"),["11"]);
+    test.equal(http.read_text(stream)?,"ok&v=a+b%26");
+    test.equal(http.send(client,call,2)?.body,"ok");
+    ok(())
+}
+
+fn test_fetch_policies() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",1024)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,|site| http.serve(site,0,fetch_route));
+    let verdict = fetch_calls("http://"+server.address);
+    task.cancel_group(jobs);
+    verdict
+}

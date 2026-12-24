@@ -28,7 +28,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - `core/parquet.rv` constructs schemas, checks JSON rows and plans projections on the same open file. `core/json_parse.rv` isolates exact integer zero and duplicate-name checks from the default JSON parser. `stdlib/parquet/` adapts Arrow buffers, temporal values and Parquet file I/O. `core/parquet_number.rv` shares the exact rounding logic in `core/decimal_shortest.rv` and keeps the old fixed and exponential spellings. Run `python3 tests/parquet_numbers.py` after generating `build/parquet_number.rs`. Nesting is bounded and rows are streamed into the existing writer to preserve file layout. Run `build/rustv2 build tests/parquet_browser.rv -o build/test-parquet-browser && build/test-parquet-browser`, `python3 tests/vendor_sources.py` and the Gitbox storage checks. Arrow and Parquet remain native dependencies. The SDK no longer uses Arrow's JSON, cast or ordering packages.
 
-- The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/local_page.rv` validates loopback pages. Only the outbound HTTP transport still pulls in Hyper and its body utilities through reqwest. Run `python3 tests/http_server.py` and `python3 tests/local_http.py build/rustv0 build/rustv1`.
+- The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/local_page.rv` validates loopback pages. The client shares the response decoder and URL parser with the portable kit. Run `python3 tests/http_server.py` and `python3 tests/local_http.py build/rustv0 build/rustv1`.
 
 - WebSocket upgrades, mask application, length bounds and message decoding run in `core/websocket_upgrade.rv` and `core/websocket_frame.rv`. The native adapter handles entropy, buffering, deadlines, socket I/O and TLS with `tokio-rustls`. Keep `python3 tests/net.py` passing for both roles.
 
@@ -79,7 +79,7 @@ See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
 
 - `core/encoding.rv` implements hexadecimal text, strict padded Base64, fixed-width unsigned fields and bounded UTF-16 decoding. Validate the offset before subtracting it from the buffer length. Check the UTF-8 byte limit before appending each scalar. The tests cover both byte orders and every Unicode scalar. Preserve invalid symbol offsets, padding priority and the final unused bits check. The native SDK, compiled WebAssembly and playground use that source. The standalone harness in `tests/encoding_core.py` uses a host oracle and a public RustV client. Removing BSON also retired the `hex` binding. Base64 remains a dependency of Arrow and HTTP libraries.
 - `core/url.rv` parses and formats numeric IPv4 and IPv6 addresses, including IPv4-mapped addresses. `stdlib/modules/url.rs` exports the generated type and parser. `core/url_address.rv` also supplies the IP algorithms to full URLs. Keep `url.Ip` a read-only result in the signature tables. Compare with the host parser using `python3 tests/synchronous_ip.py`.
-- All eight `url` calls use RustV. `core/url_value.rv` and `core/url_scope.rv` run on native, web and browser targets. The synchronous subset includes the segment and literal operations. Git and WebSockets consume the new records. The `url` crate remains in the transport graph through `reqwest` and Git. See [Networking](library.md#networking).
+- All eight `url` calls use RustV. `core/url_value.rv` and `core/url_scope.rv` run on native, web and browser targets. The synchronous subset includes the segment and literal operations. Git and WebSockets consume the new records. Git still cross-checks credential origins against the native `url` parser. See [Networking](library.md#networking).
 - `core/table_summary.rv` replaces `streaming-stats` in native table summaries. The Rust host retains file and worker handles. Keep the floating-point operation order for row updates and batch merges. The two SDK builders generate a synchronous module. The first removal of an entire vendored archive reduced the mirror to 603 versions and the standard library to 93 direct names and 541 external versions. Test old checkout upgrades and clean offline builds with `python3 tests/vendor_sources.py`.
 - `core/csv.rv` owns dialect defaults, text rows and elastic tab stops. `core/csv_output.rv` implements quoting and width checks for memory and file writers. Typed records pass numeric fields to RustV, including the decimal formatter in `core/csv_float.rv`. `core/csv_input.rv` parses binary fields and text for all three targets. The SDK and browser builds no longer link `csv` or `csv-core`. `core/csv_columns.rv` resolves headers and builds typed lists. `core/decimal.rv` parses numbers. `core/csv_output.rv` writes raw and typed rows directly into shared output blocks. Run `python3 tools/contracts.py stdlib.csv --stage 2` to exercise block boundaries. The host lends the codec the generated schema, fields and constructor. See [CSV](library.md#typed-csv) for target coverage. Run `python3 tests/csv_tabs.py` for variable row widths, arbitrary bytes and the 64 MiB boundary. A row missing a tab ends that column's run. A trailing tab without a newline has no following cell. The shared `csv_format.rs` adapter supplies space-filled storage and Unicode scalar widths, with byte counts for invalid UTF-8. The playground supplies its smaller output bound to `_align_tabs` before allocation. Check with `tests/docs_worker.cjs`.
 - `core/csv_index.rv` validates timestamps, lengths and offsets. File indexes use the csv-index disk format. Memory indexes use shared lists of scanner offsets. `core/csv_cursor.rv` manages buffered reads, schema selection, header replay, batch errors, skipping and lookup sizes. `csv_stream.rs` holds the stream lock and supplies blocks and record type identity. `core/csv_file.rv` selects file or standard input, implements the text reader and stages writers and indexes. All 31 CSV operations have RustV sources. The host still adapts files, streams and record types. `core/csv_output.rv` chooses when to emit headers and applies the schema and width rules under the native output lock. `csv_stream.rs` transfers shared field storage and compares native record types. `csv_stream.rs` supplies the sign and duration of modification times from the Unix epoch. RustV compares them at filesystem precision. Check stale, equal and pre-epoch times with `python3 tests/csv_index.py`. The native SDK embeds one shared synchronous runtime in `crate::native_core::rustv` with `--export-runtime` on the table summaries. New native-only modules use `--use-runtime` in both builders and the stage comparison in `make check-bootstrap`.
@@ -367,16 +367,16 @@ using `--data-libs` and is a transitive dependency of Arrow in full kits.
 
 ### Request retries
 
-`core/http_json.rv` implements `http.json_body` and `http.read_json` on the full and optional clients. The host attaches completed request text to the transport and maintains the shared response cursor. Run `python3 tools/contracts.py stdlib.http --measure-stdlib` for local round trips.
+`core/http_client.rv` prepares complete HTTP/1 requests, follows anonymous redirects and runs retries on both native clients. `core/http_response.rv` stops at the final headers before reading the body. A retry may discard an error page regardless of its size. Socket ownership, cancellation and OS trust stay in the native adapter. Run `python3 tools/contracts.py stdlib.http stdlib.http_fetch --stage 2` for local round trips.
 
 The full and optional clients compile `core/http_request.rv`, `core/http_link.rv`
 and the retry sources together into `http_policy.rs`. The HTTP adapter lends
 UTF-8 bytes to the form encoder and visible header bytes to the Link parser.
 Both readers return 256 at end of input. Preserve existing escapes when
 appending a query. The client can send more fields than the bounded server
-decoder accepts. The Rust adapter still parses URLs and header names,
-sets the sensitive bit and owns connections. RustV checks schemes and
-credentials on each public redirect and classifies normalized header names.
+decoder accepts. `core/url_transport.rv` derives the request target and socket
+address from the same parsed record. Keep fields private in the optional
+client. Recheck the scheme and credentials on each public redirect.
 
 Run `python3 tools/contracts.py stdlib.http_request --stage 2` for policy and
 form parity with `webapp`. Run `python3 tests/http_client.py` for wire bytes,
@@ -390,8 +390,8 @@ requests share the calendar but use a rolling window and strict separators.
 The bounded
 client takes the first numeric header. The all-errors policy takes the last
 header and accepts dates or signed-64-bit-range decimal prefixes. Only a
-server hint is capped at six hours. `stdlib/modules/http.rs` supplies header
-values and the host clock. The server date formatter also runs in RustV. The `httpdate` archive has been retired.
+server hint is capped at six hours. `core/http_client.rv` selects the header
+values and reads the clock. The server date formatter also runs in RustV. The `httpdate` archive has been retired.
 
 Run `python3 tests/http_retry.py` for all compiler stages and the fixed-clock
 calendar and policy cases. For real waits against a local peer use

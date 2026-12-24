@@ -30,6 +30,7 @@ def libraries(kit, host, stage):
     selected = library_options(sdk_packages.RELEASE, data_libs=True)
     runtime = dependency(kit, "tokio").name
     extra = {}
+    required = {"rustls", "tokio_rustls", "rustls_platform_verifier"}
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
                               *selected, "--no-default-features", "--features", "rustv_modules/portable-http",
                               "--target", host):
@@ -49,15 +50,15 @@ def libraries(kit, host, stage):
             if file.suffix == ".rlib" and file.is_relative_to(directory / host):
                 if name == "tokio" and file.name != runtime:
                     raise ValueError(f"HTTP client requires {file.name} but the kit has {runtime}")
-                if name == "reqwest":
+                if name in required:
                     extra[name] = file
             elif ("proc-macro" not in event["target"]["kind"]
                   or file.suffix not in {".dll", ".so", ".dylib"}):
                 continue
             if not (base / file.name).is_file():
                 shutil.copy2(file, added)
-    if set(extra) != {"reqwest"}:
-        raise ValueError("missing HTTP client dependencies")
+    if missing := required - extra.keys():
+        raise ValueError(f"missing HTTP client dependencies {sorted(missing)}")
     return extra
 
 

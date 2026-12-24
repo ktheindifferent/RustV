@@ -189,7 +189,7 @@ def rustv_sources():
     yield "error", ROOT / "core/error_context.rv"
     yield "regex", ROOT / "core/regex_api.rv"
     yield "regex", ROOT / "core/regex_rewrite.rv"
-    yield "http", ROOT / "core/http_json.rv"
+    yield "http", ROOT / "core/http_client.rv"
     yield "json", ROOT / "core/json_path.rv"
     yield "json", ROOT / "core/json_raw.rv"
     yield "json", ROOT / "core/json_stream.rv"

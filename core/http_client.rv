@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Full and optional clients share these records. Keep an immutable call
+// separate from its wire form so retries can reuse the same bytes.
+use std bytes as buf;
+use std encoding;
+use std http;
+use std json;
+use std text;
+use std time;
+use std url;
+
+struct Call(private text method, private url.Value address, private map<text,text> headers,
+    private option<(bytes,text)> content);
+struct Response(int status, text body, private list<(text,text)> fields);
+struct _Wire(text method, text hostname, int port, bool secure, bytes head, bytes body);
+
+host fn valid_name(text name) -> bool;
+host fn allowed_header(text name) -> result<bool>;
+host fn check_target(url.Value value, bool anonymous, bool secure) -> result<unit>;
+host fn peer(url.Value value) -> (text,text,text,int,bool);
+host fn with_query(url.Value value, text name, text data) -> url.Value;
+host fn form_data(list<(text,text)> fields) -> text;
+host fn link_target(text value, text relation) -> option<text>;
+host fn fields(http.Stream stream) -> list<(text,text)>;
+host fn open_request(http.Client client, _Wire wire, int maximum) -> result<http.Stream>;
+host fn start_get(_Wire wire, int maximum, int timeout_ms) -> result<http.Stream,(text,bool)>;
+host fn read_lossy(bytes data) -> text;
+host fn retry_delay(int status, bool all_errors, int delay, option<int> now,
+    option<text> after, option<text> remaining, option<text> reset) -> option<int>;
+
+fn request(text method, text address) -> result<Call> {
+    if !valid_name(method) { return err("invalid HTTP method"); }
+    let value = url.parse(address)?;
+    check_target(value,false,false)?;
+    ok(Call(text.upper(method),value,map<text,text>(),none()))
+}
+
+fn query(mut Call call, text name, text value) -> Call {
+    call.address = with_query(call.address,name,value);
+    call
+}
+
+fn _header_text(text value) -> bool {
+    let data = encoding.bytes(value);
+    for i in 0..buf.len(data) {
+        let c = data[i];
+        if c==127 || (c<32 && c!=9) { return false; }
+    }
+    true
+}
+
+fn set_header(mut Call call, text name, text value) -> result<Call> {
+    if !valid_name(name) { return err("invalid HTTP header name"); }
+    let key = text.ascii_lower(name);
+    allowed_header(key)?;
+    if !_header_text(value) { return err("invalid HTTP header value"); }
+    put(call.headers,key,value);
+    ok(call)
+}
+
+fn _content(mut Call call, bytes data, text media) -> Call {
+    call.content = some((data,media));
+    call
+}
+
+fn bytes_body(Call call, bytes body) -> Call {
+    _content(call,body,"application/octet-stream")
+}
+
+fn text_body(Call call, text body) -> Call {
+    _content(call,encoding.bytes(body),"text/plain; charset=utf-8")
+}
+
+fn form_body(Call call, list<(text,text)> fields) -> Call {
+    _content(call,encoding.bytes(form_data(fields)),"application/x-www-form-urlencoded")
+}
+
+fn json_body<T: json>(Call call, T value) -> result<Call> {
+    ok(_content(call,encoding.bytes(json.encode_record(value)?),"application/json"))
+}
+
+fn read_json<T: json>(http.Stream stream) -> result<T> {
+    json.decode::<T>(http.read_text(stream)?)
+}
+
+// The transport owns the authority and message length. Never forward a
+// fragment, user information or user-supplied framing as part of a request.
+fn _prepare(Call call) -> result<_Wire> {
+    let (authority,target,hostname,port,secure) = peer(call.address);
+    let path = if call.method=="CONNECT" { authority } else { target };
+    let mut head = call.method+" "+path+" HTTP/1.1\r\nhost: "+authority+"\r\n";
+    if !map_contains(call.headers,"accept") { text_append(head,"accept: */*\r\n"); }
+    for key in map_keys(call.headers) {
+        let some(value) = map_get(call.headers,key) else { return err("missing HTTP header"); };
+        text_append(head,key+": "+value+"\r\n");
+    }
+    let mut body = b"";
+    if let some((data,media)) = call.content {
+        body = data;
+        if !map_contains(call.headers,"content-type") {
+            text_append(head,"content-type: "+media+"\r\n");
+        }
+    }
+    if is_some(call.content) || call.method=="POST" || call.method=="PUT" || call.method=="PATCH" {
+        text_append(head,"content-length: "+int_text(buf.len(body))+"\r\n");
+    }
+    text_append(head,"\r\n");
+    ok(_Wire(call.method,hostname,port,secure,encoding.bytes(head),body))
+}
+
+fn open(http.Client client, Call call, int maximum_bytes) -> result<http.Stream> {
+    open_request(client,_prepare(call)?,maximum_bytes)
+}
+
+fn send(http.Client client, Call call, int maximum_bytes) -> result<Response> {
+    let stream = open(client,call,maximum_bytes)?;
+    ok(Response(stream.status,http.read_text(stream)?,fields(stream)))
+}
+
+// Values with opaque octets have no text representation. Single-value
+// lookups always examine the first occurrence, including an opaque one.
+fn _visible(text value) -> option<text> {
+    let data = encoding.bytes(value);
+    for i in 0..buf.len(data) { if data[i]>126 { return none(); } }
+    some(value)
+}
+
+fn _first(list<(text,text)> entries, text name) -> option<text> {
+    let key = text.ascii_lower(name);
+    for (field,value) in entries { if field==key { return some(value); } }
+    none()
+}
+
+fn header(Response response, text name) -> option<text> {
+    _visible(_first(response.fields,name)?)
+}
+
+fn stream_header(http.Stream stream, text name) -> option<text> {
+    _visible(_first(fields(stream),name)?)
+}
+
+fn header_values(http.Stream stream, text name) -> list<text> {
+    let key = text.ascii_lower(name);
+    let mut out = list<text>();
+    for (field,value) in fields(stream) {
+        if field==key && is_some(_visible(value)) { push(out,value); }
+    }
+    out
+}
+
+fn link(Response response, text relation) -> option<text> {
+    for (name,value) in response.fields {
+        if name=="link" {
+            let found = link_target(_visible(value)?,relation);
+            if is_some(found) { return found; }
+        }
+    }
+    none()
+}
+
+fn _retry_field(list<(text,text)> entries, text name) -> option<text> {
+    let raw = _first(entries,name)?;
+    some(option_unwrap_or(_visible(raw),""))
+}
+
+fn _retry(int status, list<(text,text)> entries, bool all_errors, int delay,
+          option<int> now) -> option<int> {
+    if all_errors {
+        let mut last = none::<text>();
+        for (name,value) in entries {
+            if name=="retry-after" { last = _visible(text.trim(value)); }
+        }
+        return retry_delay(status,true,delay,now,last,none(),none());
+    }
+    retry_delay(status,false,delay,now,_retry_field(entries,"retry-after"),
+        _retry_field(entries,"x-ratelimit-remaining"),_retry_field(entries,"x-ratelimit-reset"))
+}
+
+fn _now() -> option<int> {
+    let ok(ms) = time.unix_ms() else { return none(); };
+    some(ms/1000)
+}
+
+fn _millis(int seconds) -> result<int> {
+    if seconds > ~0 / 1000 { return err("request interval is too large"); }
+    ok(seconds * 1000)
+}
+
+fn _get(text address, map<text,text> headers, int limit, mut int retries,
+        int delay, int timeout, bool all_errors) -> result<Response> {
+    let mut call = request("GET",address)?;
+    for name in map_keys(headers) {
+        let some(value) = map_get(headers,name) else { return err("missing HTTP header"); };
+        call = set_header(call,name,value)?;
+    }
+    let wire = _prepare(call)?;
+    let ms = _millis(timeout)?;
+    loop {
+        let attempt = start_get(wire,limit,ms);
+        if let err(failure) = attempt {
+            let (reason,transient) = failure;
+            if retries==0 || (!all_errors && !transient) { return err(reason); }
+            retries -= 1;
+            time.sleep(_millis(delay)?);
+            continue;
+        }
+        let ok(stream) = attempt else { return err("missing HTTP response"); };
+        let entries = fields(stream);
+        if retries!=0 {
+            if let some(wait) = _retry(stream.status,entries,all_errors,delay,_now()) {
+                http.close(stream);
+                retries -= 1;
+                time.sleep(_millis(wait)?);
+                continue;
+            }
+        }
+        // A failed status takes precedence in all-errors mode, even
+        // when the error body is oversized, binary or never arrives.
+        if all_errors && stream.status>=400 {
+            http.close(stream);
+            return ok(Response(stream.status,"",entries));
+        }
+        let read = http.read_bytes(stream);
+        if let err(reason) = read {
+            if retries==0 || reason=="response exceeds byte limit" {
+                return err(reason);
+            }
+            retries -= 1;
+            time.sleep(_millis(delay)?);
+            continue;
+        }
+        let data = read?;
+        return ok(Response(stream.status,encoding.text(data)?,entries));
+    }
+}
+
+fn get(text address, map<text,text> headers, int limit) -> result<Response> {
+    _get(address,headers,limit,0,2,60,false)
+}
+
+fn get_retry(text address, map<text,text> headers, int limit) -> result<Response> {
+    _get(address,headers,limit,3,2,60,false)
+}
+
+fn get_retry_all(text address, map<text,text> headers, int limit, int retries,
+                 int delay_seconds, int timeout_seconds) -> result<Response> {
+    _get(address,headers,limit,retries,delay_seconds,timeout_seconds,true)
+}
+
+// A redirect starts a new anonymous request. Keep one clock for the
+// complete chain. A hop to HTTPS also protects subsequent hops.
+fn _follow(text address, text accept, int limit, int timeout_ms, bool public_get)
+    -> result<bytes> {
+    let started = time.monotonic_ms();
+    let mut value = url.parse(address)?;
+    let mut secure = false;
+    let mut followed = 0;
+    let count = if public_get { 50 } else { 10 };
+    loop {
+        check_target(value,true,secure)?;
+        let call = Call("GET",value,map<text,text>(),none());
+        let wire = _prepare(set_header(call,"accept",accept)?)?;
+        secure = wire.secure;
+        let elapsed = time.monotonic_ms()-started;
+        if elapsed>=timeout_ms { return err("GET timed out"); }
+        let attempt = start_get(wire,limit,timeout_ms-elapsed);
+        if let err(failure) = attempt { let (reason,_) = failure; return err(reason); }
+        let ok(stream) = attempt else { return err("missing HTTP response"); };
+        let status = stream.status;
+        if status>=400 {
+            http.close(stream);
+            return err("HTTP status "+int_text(status));
+        }
+        let redirect = if public_get { status>=300 && status<400 }
+            else { status==301 || status==302 || status==303 || status==307 || status==308 };
+        if redirect {
+            if let some(location) = _first(fields(stream),"location") {
+                http.close(stream);
+                if followed==count { return err("GET exceeded "+int_text(count)+" redirects"); }
+                let some(target) = _visible(location) else { return err("invalid redirect location"); };
+                followed += 1;
+                value = url.resolve(value,target)?;
+                continue;
+            }
+        }
+        return http.read_bytes(stream);
+    }
+}
+
+fn get_public_bytes(text address, text accept, int limit, int timeout_ms) -> result<bytes> {
+    _follow(address,accept,limit,timeout_ms,true)
+}
+
+fn get_text(text url) -> result<text> {
+    ok(read_lossy(_follow(url,"*/*",~0,60000,false)?))
+}

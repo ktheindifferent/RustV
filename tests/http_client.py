@@ -59,6 +59,34 @@ class Service(BaseHTTPRequestHandler):
             ])
         elif path == "/redirect":
             self.reply(b"", status=302, headers=[("Location", "/never")])
+        elif path == "/go":
+            self.reply(b"skip", status=307, headers=[("Location", "echo?on=1#hidden")])
+        elif path == "/loop":
+            self.reply(b"", status=302, headers=[("Location", "/loop")])
+        elif path == "/until-close":
+            self.close_connection = True
+            self.wfile.write(b"HTTP/1.0 200 OK\r\n\r\nuntil close")
+        elif path == "/info":
+            for wire in (b"HTTP/1.1 103 Early Hints\r\nX-Hint: yes\r\n\r\nHTTP/1.1 20",
+                         b"0 OK\r\nX-Opt: \xff\r\nX-Opt: second\r\nContent-Length: 4\r\n\r",
+                         b"\nbody"):
+                self.wfile.write(wire)
+        elif path == "/ambiguous":
+            self.close_connection = True
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n"
+                             b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+        elif path == "/empty":
+            self.wfile.write(b"HTTP/1.1 204 No Content\r\n\r\n")
+        elif path == "/closed":
+            self.reply(b"done")
+            self.close_connection = True
+        elif path == "/retry":
+            if not self.server.retried.is_set():
+                self.server.retried.set()
+                self.reply(b"", status=503, length=65536)
+                self.close_connection = True
+            else:
+                self.reply(b"ok")
         elif path == "/bad-json":
             self.reply(b'{"label":"milk","quantity":"no"}')
         elif path == "/chunked":
@@ -93,6 +121,7 @@ class Service(BaseHTTPRequestHandler):
 def peer(*, check_reuse=False):
     with ThreadingHTTPServer(("127.0.0.1", 0), Service) as server:
         server.reused = threading.Event()
+        server.retried = threading.Event()
         server.release = threading.Event()
         server.finish = threading.Event()
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)

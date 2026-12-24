@@ -6,10 +6,16 @@ requests. Server functions such as `http.listen` and `http.serve` require the
 full SDK. The base portable kit provides [`sdk local_http`](local_http.md) for
 local GET and HEAD requests. Check your installation with `rustv --modules`.
 
-The full SDK and optional client use the same reqwest and Rustls transport.
+The full SDK and optional client send HTTP/1.1 requests directly over TCP
+or Rustls. Both use the platform certificate verifier for HTTPS.
 If you depend on a local certificate authority, check a request to your service
 when upgrading from the previous full SDK. On Linux, the SDK tests use
 `SSL_CERT_FILE` to trust a test certificate for just one process.
+
+The client accepts HTTP/1.0 and HTTP/1.1 responses. Response lines can
+contain up to 8 KiB, with 100 fields and 32 KiB of metadata per header
+block including any informational replies. Conflicting lengths or a
+length combined with chunked transfer encoding fail the request.
 
 Choose a request by the response you need. `http.get_text` returns the decoded body, while `http.get` exposes the status, headers and size limit. To handle incoming requests, skip to [Serve a local route](#serve-a-local-route).
 
@@ -34,7 +40,10 @@ fn main() -> result<unit> {
 
 ### `http.get_text`
 
-Download and decode a URL as text using the client’s normal redirect policy. Transport failures and HTTP client or server errors produce an error result.
+Download a URL as text within 60 seconds, following up to ten redirects.
+The client replaces invalid UTF-8 with the replacement character. Use
+`http.get` for strict decoding. Both calls reject credentials in URLs.
+Redirects from HTTPS must stay on HTTPS. Transport failures and HTTP client or server errors produce an error result.
 
 ### `http.get_public_bytes`
 
@@ -66,7 +75,7 @@ fn main() -> result<unit> {
 
 ### `http.get`
 
-Request a bounded UTF-8 body and retain the response status and headers. Redirects and HTTP error statuses remain visible to the caller. Invalid headers, transport errors, invalid UTF-8 and bodies over `limit` bytes fail the request. The connection timeout is 15 seconds and the request timeout is 60 seconds.
+Request a bounded UTF-8 body and retain the response status and headers. Supply authentication in a header. The client sets `Host` and controls message framing for all requests. Redirects and HTTP error statuses remain visible to the caller. Invalid headers, transport errors, invalid UTF-8 and bodies over `limit` bytes fail the request. The connection timeout is 15 seconds and the request timeout is 60 seconds.
 
 ### `http.header`
 
