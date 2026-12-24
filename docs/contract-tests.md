@@ -2580,8 +2580,15 @@ Named fields use declaration order for comparisons, even when passed in
 reverse. Generated declarations also check combinations of `copy`, `ord`
 and `hash`, repeated modifiers and the requirement that `eq` stand alone.
 
-Each [diagnostic input](../tests/contracts/language/diagnostics.rv)
-generates one small file for `check --fast --lib --json`. The checker
+The [RustV generator](../tests/contracts/language/diagnostics.rv)
+checks source files with `check --fast --lib --json`. Replay `0` in
+`test_language_operand_diagnostics` for 20 pairs of programs. One
+parameter type changes in each pair. The checker must accept the
+original and point to the expected token in the changed program.
+These cases include callback argument counts, tuple fields, formatting,
+iteration, indexing and propagation with `?`.
+
+For integer matches the checker
 must accept complete byte ranges and distinguish gaps, empty ranges
 and unreachable arms. The test checks the message, line, Unicode column
 and UTF-8 byte span. Replay input `1` creates ten independent errors

@@ -607,3 +607,156 @@ fn test_language_package_imports() -> result<unit> {
         ok(())
     })
 }
+
+// Change only the parameter type. Both sources include multibyte text
+// on the error line, so a byte offset cannot double as a character column.
+struct OperandTrial(text valid, text invalid, text before, text token, text after,
+                    option<text> code, text issue);
+
+fn operand_trial(int n, int kind) -> OperandTrial {
+    let size = draw(n, 13) % 4;
+    let unsigned = ["u8", "u16", "u32", "int"][size];
+    let signed = ["i8", "i16", "i32", "i64"][size];
+    let decimal = if n % 2 == 0 {
+        "f32"
+    } else {
+        "f64"
+    };
+    let compound = ["list<int>", "bytes", "option<text>", "(int, int)"][draw(n, 14) % 4];
+    let number = if draw(n, 15) % 2 == 0 {
+        signed
+    } else {
+        decimal
+    };
+    let bind = "let _ = ";
+    let value = bind + "x ";
+    let numeric = some("E0277");
+    if kind == 19 {
+        let want = draw(n, 16) % 9;
+        let actual = (want + 1 + draw(n, 17) % 8) % 9;
+        let good = "fn(" + text_join(["int"; actual], ", ") + ") -> int";
+        let bad = "fn(" + text_join(["int"; want], ", ") + ") -> int";
+        let args = text_join([for i in 0..actual {
+            int_text(draw(n, 20 + i))
+        }], ", ");
+        let label = if want == 1 {
+            " argument"
+        } else {
+            " arguments"
+        };
+        return OperandTrial(good, bad, bind + "x(" + args, ")", ";", none(),
+            "callback x expects " + int_text(want) + label + ", got " + int_text(actual));
+    }
+    if kind == 18 {
+        let count = 2 + draw(n, 18) % 6;
+        let good = "(" + text_join(["int"; count + 1], ", ") + ")";
+        let bad = "(" + text_join(["int"; count], ", ") + ")";
+        let index = int_text(count);
+        return OperandTrial(good, bad, bind + "x.", index, ";", some("E0609"),
+            "no field `." + index + "` on `" + bad + "`");
+    }
+    let (good, bad, left, token, right, code, problem) = match kind {
+        0 {
+            ("text", compound, value, "+", " x;", numeric, "`+` expects two text values or two numbers of the same type")
+        }
+        1 {
+            (number, "bool", "let mut y = x; y ", "+=", " x;", numeric, "`+=` expects two text values or two numbers of the same type")
+        }
+        2 {
+            (number, "text", value, "*", " x;", numeric, "arithmetic requires two numbers of the same type")
+        }
+        3 {
+            (signed, unsigned, bind, "-", "x;", numeric, "negation requires a signed integer or float")
+        }
+        4 {
+            (unsigned, decimal, value, "^", " x;", numeric, "bit operations require integers")
+        }
+        5 {
+            (signed, decimal, "for i in ", "x", "..x { let _ = i; }", numeric, "a range needs integer endpoints of the same width and sign")
+        }
+        6 {
+            ("bytes", "bool", "for i in ", "x", " { let _ = i; }", numeric, "expected a collection or iterator after `in`")
+        }
+        7 {
+            ("list<int>", "map<int, text>", "for i in ", "x", " { let _ = i; }", numeric, "a map loop needs both a key and a value binding")
+        }
+        8 {
+            ("list<int>", "text", bind + "x", "[", "0];", some("E0608"), "an index needs a list, array or bytes")
+        }
+        9 {
+            ("text", signed, bind + "x", "[", "..];", some("E0608"), "a slice needs a list, bytes or text")
+        }
+        10 {
+            ("fn(int) -> int", "bool", bind, "x", "(1);", some("E0618"), "expected a function")
+        }
+        11 {
+            ("option<int>", signed, bind + "x", "?", ";", numeric, "`?` expects an option or result")
+        }
+        12 {
+            ("bool", compound, bind + "f\"{", "x", "}\";", numeric, "interpolation requires text, a number or a boolean")
+        }
+        13 {
+            (signed, "bool", bind + "f\"{", "x", ":+}\";", numeric, "the + sign needs a number")
+        }
+        14 {
+            (unsigned, decimal, bind + "f\"{", "x", ":x}\";", numeric, "binary, octal and hexadecimal formats need an integer")
+        }
+        15 {
+            (decimal, unsigned, bind + "f\"{", "x", ":.2}\";", numeric, "interpolation precision needs f32 or f64")
+        }
+        16 {
+            ("bool", number, "let flag: bool = ", "x", ";", some("E0308"), "expected `bool`")
+        }
+        _ {
+            return OperandTrial("option<int>", "result<int>", bind + "x", "?", ";", numeric,
+                "`?` on a result needs a result return type or `try result`, found `option<int>`");
+        }
+    };
+    OperandTrial(good, bad, left, token, right, code, problem + ", found `" + bad + "`")
+}
+
+fn check_operand_trial(text driver, path file, int n, int kind) -> result<unit> {
+    let example = operand_trial(n, kind);
+    let header = "// input " + int_text(n) + "\n" + text.repeat("\n", draw(n, 11) % 4);
+    let head = "fn check" + int_text(kind) + "(";
+    let padding = text.repeat(" ", draw(n, 12) % 13);
+    let end = " x) -> option<int> { let mark = \"雪🪴\"; " + padding + example.before;
+    let rest = example.token + example.after + " some(1) }\n";
+    let positive = header + head + example.valid + end + rest;
+    let control = contract_check(driver, file, positive)?;
+    if !control.ok || list_len(control.diagnostics) != 0 {
+        return err("unexpected rejection " + positive);
+    }
+    let line = head + example.invalid + end;
+    let negative = header + line + rest;
+    let report = contract_check(driver, file, negative)?;
+    if report.ok || list_len(report.diagnostics) != 1 {
+        return err("expected one operand error " + negative);
+    }
+    let issue = report.diagnostics[0];
+    test.equal(issue.severity, "error");
+    test.equal(issue.code, example.code);
+    test.equal(issue.message, example.issue);
+    test.equal(issue.help, list<text>());
+    let at = issue.location;
+    test.equal(at.path, path_text(file)?);
+    test.equal((at.line, at.column), (2 + draw(n, 11) % 4, text.char_count(line) + 1));
+    let start = text.byte_len(header + line);
+    test.equal((at.start, at.end), (start, start + text.byte_len(example.token)));
+    ok(())
+}
+
+fn test_language_operand_diagnostics() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path, "operands.rv");
+    trials(|n| {
+        if n == 0 {
+            for kind in 0..20 {
+                check_operand_trial(driver, file, n, kind)?;
+            }
+            return ok(());
+        }
+        check_operand_trial(driver, file, n, n % 20)
+    })
+}
