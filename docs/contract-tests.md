@@ -1371,6 +1371,19 @@ Tile tests label each input pixel and each part of an enlarged pixel.
 They check callback order, margins, the shape of the result and the exact
 point where a callback error must stop processing.
 
+## Check QR codes
+
+Run `python3 tools/contracts.py stdlib.qr --stage 1 --cases 128 --seed 923670 --sdk-coverage --timeout 1200`.
+The [QR tests](../tests/contracts/stdlib/qr.rv) build a new image from
+the individual modules of an encoded symbol. A perspective transform
+varies the module size across the page. Some inputs also rotate the
+page by a quarter turn. The reader must return the original bytes and
+find no symbols in a crop only 20 pixels wide or high.
+
+The layout checks derive the first overflowing margin and scale from
+the symbol width. They check the raster, SVG and terminal renderers
+before any large allocation.
+
 ## Check image formats
 
 ```sh

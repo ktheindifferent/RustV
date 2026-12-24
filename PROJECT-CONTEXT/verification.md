@@ -400,6 +400,12 @@ paths to measure `_bmp_decode` and `_bmp_encode` in `core/sdl/sdl_image.rv`.
 Inspect the file bytes before decoding to distinguish errors that
 cancel each other on a round trip.
 
+Run `python3 tools/contracts.py stdlib.qr --stage 1 --cases 128 --seed 923670 --sdk-coverage --timeout 1200`.
+Keep the grid generator in `tests/contracts/stdlib/qr.rv` independent of
+`core/qr/qr_project.rv`. It maps pixel centers back to input modules
+with integer ratios. Vary both perspective coefficients and compare
+the raw bytes, including payloads outside UTF-8.
+
 Run `python3 tools/contracts.py stdlib.raster_pnm stdlib.raster_tga --stage 1 --cases 256 --seed 857545 --sdk-coverage --timeout 1200`.
 Construct black and white samples independently of `_luma`, include
 padding bits set on input and require zero padding on output. For TGA,

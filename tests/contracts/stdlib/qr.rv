@@ -79,3 +79,69 @@ fn test_qr_symbols() -> result<unit> {
         ok(())
     })
 }
+
+// Resample module centers using integer ratios. The inverse map keeps
+// the three finder patterns but changes module pitch across the page.
+fn projected_symbol(qr.Code code, int pitch, int dx, int dy, bool turn) -> result<image> {
+    let width = qr.size(code);
+    let side = (width+8)*pitch;
+    let mut ink = [false; width*width];
+    for y in 0..width {
+        for x in 0..width {
+            ink[y*width+x] = option_ok_or(qr.dark(code,x,y),"missing module")?;
+        }
+    }
+    let mut pixels = [0xffffffff; side*side];
+    for y in 0..side {
+        for x in 0..side {
+            let u = 2*x+1;
+            let v = 2*y+1;
+            let denom = (200*side-dx*u-dy*v)*pitch;
+            let col = 100*side*u/denom;
+            let row = 100*side*v/denom;
+            if col<4 || row<4 || col>=width+4 || row>=width+4 { continue; }
+            if ink[(row-4)*width+col-4] {
+                let index = if turn { x*side+(side-1-y) } else { y*side+x };
+                pixels[index] = 0xff;
+            }
+        }
+    }
+    image_from_pixels(side,side,pixels)
+}
+
+fn test_qr_projected_bytes() -> result<unit> {
+    trials(|n| {
+        let data = sample_bytes(n,28+n%13);
+        let code = qr.encode(data,"H")?;
+        let pitch = 4+draw(n,1)%3;
+        let dx = draw(n,2)%8;
+        let dy = 1+draw(n,3)%9;
+        let page = projected_symbol(code,pitch,dx,dy,n%2==0)?;
+        let edge = (qr.size(code)+8)*pitch;
+        test.equal((image_width(page),image_height(page)),(edge,edge));
+        test.equal(qr.read_bytes(page)?,[data]);
+        test.equal(qr.read_bytes(raster.crop(page,0,0,20,edge)?)?,list<bytes>());
+        test.equal(qr.read_bytes(raster.crop(page,0,0,edge,20)?)?,list<bytes>());
+        ok(())
+    })
+}
+
+fn test_qr_layout_overflow() -> result<unit> {
+    trials(|n| {
+        let code = qr.encode(sample_bytes(n,1+n%8),"M")?;
+        let size = qr.size(code);
+        let margin = (MAX_INT-size)/2+1;
+        let scale = MAX_INT/size+1;
+        let invert = n%2==1;
+        test.expect(is_err(qr.image(code,0,0,invert)),"zero scale");
+        test.expect(is_err(qr.image(code,0,scale,invert)),"scale overflow");
+        test.expect(is_err(qr.image(code,margin,1,invert)),"margin overflow");
+        test.expect(is_err(qr.svg(code,margin,invert)) && is_err(qr.unicode(code,margin,invert)),
+            "overflowing text layout");
+        test.equal(qr.dark(code,size-1,size-1)!=none(),true);
+        test.equal(qr.dark(code,n,size),none());
+        test.equal(qr.dark(code,MAX_INT,n),none());
+        test.expect(is_err(qr.encode(b"x","medium"+int_text(n))),"unknown correction level");
+        ok(())
+    })
+}
