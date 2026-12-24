@@ -192,7 +192,7 @@
 
 - [Process calls](docs/api/process.md) use RustV for shell selection, output bounds, exit status, pipe framing and decoding. A full 64 KiB diagnostic ending in LF stays intact. Longer diagnostics keep their prefix and the next read starts on a new line. [Process trials](docs/contract-tests.md#check-child-processes) check capture and pipe limits with short-lived copies of the test program.
 
-- [TCP and UDP](docs/api/net.md) use RustV for numeric endpoints, resolver order, read and datagram limits, framed messages and write completion. A timed-out or oversized frame leaves its header and partial data available for a subsequent read. [Loopback tests](docs/contract-tests.md#check-tcp-and-udp) cover these operations without external services.
+- [TCP and UDP](docs/api/net.md) use RustV for numeric endpoints, resolver order, read and datagram limits, framed messages, write completion and shared socket lifetimes. Closing a listener, stream or datagram socket wakes pending operations on every copy. A timed-out or oversized frame leaves its header and partial data available for a subsequent read. [Loopback tests](docs/contract-tests.md#check-tcp-and-udp) cover these operations without external services.
 
 - The [WebSocket client and server](docs/api/net.md#netws_connect) use RustV for upgrades, fragmented messages, ping replies and shared close handling. Receive timeouts preserve partial messages and control replies. The decoder rejects invalid masking, nonminimal frame lengths and messages larger than 4 MiB. [WebSocket trials](docs/contract-tests.md#check-websocket-handshakes-and-frames) check those limits, fragmented UTF-8 and ping replies over loopback. Native Rust hosts importing `tokio-tungstenite` or `tungstenite` should declare them in Cargo.
 

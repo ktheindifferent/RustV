@@ -181,7 +181,9 @@ def main():
     assert not {"color.Named", "color.Value", "color.Gradient", "color.Components", "color.Iteration", "color.Palette"} & {item["name"] for item in api}
     assert not functions["random"]["other"]
     assert len(functions["random"]["rustv"]) == 15
+    assert not functions["net"]["other"]
     assert set(functions["net"]["rustv"]) == {
+        "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
         "net.ws_accept", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",
         "net.resolve", "net.tcp_connect", "net.tcp_connect_detailed", "net.tcp_finish",
         "net.tcp_listen", "net.tcp_read", "net.tcp_read_detailed", "net.tcp_read_exact",

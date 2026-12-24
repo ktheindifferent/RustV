@@ -125,6 +125,7 @@ COMPANIONS = {
     "stdlib.http_listener": ("local_page", "http_stream", "calendar", "utc"),
     "stdlib.http_cursor": ("http_cursor",),
     "stdlib.http_serve": ("http_serve",),
+    "stdlib.net_lifetime": ("net_lifetime",),
     "stdlib.http_request": ("http_link", "http_request"),
     "stdlib.http_retry": ("calendar", "http_date", "http_retry"),
     "stdlib.identity": ("file_identity",),

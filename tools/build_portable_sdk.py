@@ -87,6 +87,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/http/http_cursor.rv")
         if name == "net":
             sources.append(ROOT / "core/net/net_socket.rv")
+            sources.append(ROOT / "core/net/net_lifetime.rv")
         if name == "tensor":
             sources.append(ROOT / "core/tensor/tensor_quantized.rv")
             sources.append(ROOT / "core/tensor/tensor_spatial.rv")

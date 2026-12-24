@@ -144,6 +144,7 @@ ADAPTER_SIGNATURES = {
     "http.client", "http.read_bytes", "http.read_text", "http.read_chunk", "http.close",
     "http.listen", "http.serve",
     "net.ws_connect", "net.ws_accept",
+    "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
     "crypto.verify_hmac_sha256",
     "task.pool", "task.close_pool",
     "task.send", "task.try_send", "task.send_timeout", "task.try_receive",
@@ -230,6 +231,7 @@ def rustv_sources():
     yield "regex", ROOT / "core/regex/regex_api.rv"
     yield "regex", ROOT / "core/regex/regex_rewrite.rv"
     yield "net", ROOT / "core/net/net_socket.rv"
+    yield "net", ROOT / "core/net/net_lifetime.rv"
     yield "http", ROOT / "core/http/http_client.rv"
     yield "http", ROOT / "core/http/http_cursor.rv"
     yield "http", ROOT / "core/http/http_request.rv"

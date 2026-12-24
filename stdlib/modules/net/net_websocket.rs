@@ -231,7 +231,7 @@ struct Duplex {
 pub struct WebSocket(Shared<Duplex>, bool);
 
 impl WebSocket {
-    fn new(socket: Wire, server: bool, data: Vec<u8>) -> Self {
+    async fn new(socket: Wire, server: bool, data: Vec<u8>) -> Self {
         let (input, output) = tokio::io::split(socket);
         Self(
             Shared::new(Duplex {
@@ -250,15 +250,18 @@ impl WebSocket {
                     sent: 0,
                     closing: false,
                 }),
-            }),
+            })
+            .await,
             server,
         )
     }
 
     // Only the opening protocol has a reference to the socket here.
     // The outer listener or connect deadline covers every await.
-    fn opening(&self) -> Result<Arc<Duplex>, String> {
-        self.0.current()
+    async fn opening(&self) -> Result<Arc<Duplex>, String> {
+        super::protocol::rv__current(self.0.state.clone())
+            .await
+            .ok_or_else(|| "socket closed".to_string())
     }
 }
 
@@ -305,7 +308,7 @@ pub async fn rv_ws_accept(
         .inner
         .wait(milliseconds, |inner| async move {
             let (tcp, _) = inner.accept().await.map_err(error)?;
-            let socket = WebSocket::new(Box::new(tcp), true, Vec::new());
+            let socket = WebSocket::new(Box::new(tcp), true, Vec::new()).await;
             super::protocol::rv_ws_accept(socket).await
         })
         .await
@@ -333,18 +336,18 @@ pub(super) async fn rv_ws_open(
     } else {
         Box::new(tcp)
     };
-    Ok(WebSocket::new(socket, false, Vec::new()))
+    Ok(WebSocket::new(socket, false, Vec::new()).await)
 }
 
 pub(super) async fn rv_ws_headers(socket: WebSocket) -> Result<String, String> {
-    let opening = socket.opening()?;
+    let opening = socket.opening().await?;
     let mut reader = opening.input.lock().await;
     let Reader { stream, data, .. } = &mut *reader;
     headers(stream, data).await
 }
 
 pub(super) async fn rv_ws_handshake(socket: WebSocket, data: String) -> Result<(), String> {
-    let opening = socket.opening()?;
+    let opening = socket.opening().await?;
     let mut writer = opening.output.lock().await;
     writer
         .stream
@@ -394,7 +397,7 @@ pub(super) async fn rv_ws_next(socket: WebSocket, ms: u64) -> Result<Option<Mess
 }
 
 pub(super) async fn rv_ws_disconnect(socket: WebSocket) {
-    socket.0.close();
+    super::protocol::rv__disconnect(socket.0.state).await;
 }
 
 #[cfg(test)]
@@ -406,7 +409,7 @@ mod tests {
     #[tokio::test]
     async fn invalid_size_does_not_poison_the_writer() {
         let (wire, mut remote) = duplex(16);
-        let socket = WebSocket::new(Box::new(wire), true, Vec::new());
+        let socket = WebSocket::new(Box::new(wire), true, Vec::new()).await;
         let invalid: Arc<[u8]> = vec![0; 4 * 1024 * 1024 + 1].into();
         assert_eq!(
             rv_ws_binary(socket.clone(), invalid, 100)
@@ -427,7 +430,7 @@ mod tests {
         let (wire, mut remote) = duplex(3);
         let mut input = packet(false, 9, b"abcdef").unwrap();
         input.extend(packet(false, 1, b"ok").unwrap());
-        let socket = WebSocket::new(Box::new(wire), true, input);
+        let socket = WebSocket::new(Box::new(wire), true, input).await;
         assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
         let mut reply = [0; 8];
         let (item, bytes) = tokio::join!(
@@ -445,7 +448,7 @@ mod tests {
     #[tokio::test]
     async fn partial_data_send_closes_every_handle() {
         let (wire, _remote) = duplex(3);
-        let socket = WebSocket::new(Box::new(wire), true, vec![]);
+        let socket = WebSocket::new(Box::new(wire), true, vec![]).await;
         assert_eq!(
             rv_ws_text(socket.clone(), "abcdef".into(), 10)
                 .await

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Cloning a public handle shares a slot, never an independent socket.
+// Revision one holds the sole persistent reference. Exactly one closer
+// can replace it with none and wake all pending operations.
+use std task;
+
+struct _Socket<T>(task.Slot<option<T>> state, task.Cancellation stop);
+
+fn _socket<T>(T value) -> _Socket<T> {
+    let state: task.Slot<option<T>> = task.slot();
+    task.slot_publish(state, 0, some(value));
+    _Socket(state, task.cancellation())
+}
+
+fn _current<T>(_Socket<T> socket) -> option<T> {
+    let item = task.slot_read(socket.state);
+    let some(value) = item.value else { return none(); };
+    value
+}
+
+fn _disconnect<T>(_Socket<T> socket) -> unit {
+    if task.slot_publish(socket.state, 1, none::<T>()) {
+        task.cancel(socket.stop);
+    }
+}
+
+fn listener_close<T>(_Socket<T> listener) -> unit { _disconnect(listener); }
+fn tcp_close<T>(_Socket<T> stream) -> unit { _disconnect(stream); }
+fn udp_close<T>(_Socket<T> socket) -> unit { _disconnect(socket); }
+
+// A closed listener must fail before polling the timeout. The host polls
+// the same stop token while the accept operation owns its socket reference.
+fn tcp_accept<T,U>(_Socket<T> listener, int milliseconds,
+                   fn(T,task.Cancellation,int) -> result<option<U>> accept) -> result<option<U>> {
+    let some(socket) = _current(listener) else { return err("socket closed"); };
+    accept(socket, listener.stop, milliseconds)
+}

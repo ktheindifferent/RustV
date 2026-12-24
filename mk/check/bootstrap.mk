@@ -172,7 +172,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/forms.rs build/forms-stage2.rs
 	build/rustv2 emit-module core/navigation.rv -o build/navigation-stage2.rs
 	cmp build/navigation.rs build/navigation-stage2.rs
-	build/rustv2 emit-module core/net.rv core/net/net_socket.rv -o build/net-stage2.rs
+	build/rustv2 emit-module core/net.rv core/net/net_socket.rv core/net/net_lifetime.rv -o build/net-stage2.rs
 	cmp build/net.rs build/net-stage2.rs
 	build/rustv2 emit-module core/neural.rv -o build/neural-stage2.rs
 	cmp build/neural.rs build/neural-stage2.rs

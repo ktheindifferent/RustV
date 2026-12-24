@@ -134,3 +134,24 @@ fn test_net_ports_and_half_close() -> result<unit> {
         ok(())
     })
 }
+
+fn test_net_last_reference() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let copy = listener;
+    test.expect(is_none(net.tcp_accept(copy, 0)?), "empty queue");
+    net.listener_close(listener);
+    net.listener_close(copy);
+    let err(closed) = net.tcp_accept(copy, 0) else { return err("accepted after close"); };
+    test.equal(closed, "socket closed");
+    let replacement = net.tcp_listen(copy.address)?;
+    net.listener_close(replacement);
+    let udp = net.udp_bind("127.0.0.1:0")?;
+    let alias = udp;
+    net.udp_close(udp);
+    net.udp_close(alias);
+    let other = net.udp_bind(alias.address)?;
+    let err(done) = net.udp_receive(alias, 0) else { return err("received after close"); };
+    test.equal(done, "socket closed");
+    net.udp_close(other);
+    ok(())
+}

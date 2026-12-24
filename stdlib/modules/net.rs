@@ -7,7 +7,7 @@ use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{lookup_host, tcp, TcpListener, TcpStream, UdpSocket},
-    sync::{watch, Mutex},
+    sync::Mutex,
     time::timeout,
 };
 
@@ -49,23 +49,25 @@ async fn deadline<T>(
         .map_err(|_| "network operation timed out".to_string())?
 }
 
-// The watch channel holds the only long-lived socket reference. Closing it
-// drops the socket even if a program keeps copies of a handle in scope.
-struct Shared<T>(watch::Sender<Option<Arc<T>>>);
+// RustV owns the live reference and stop signal. Keep only an operation's
+// temporary Arc across a suspension, including while acquiring a lock.
+struct Shared<T> {
+    state: protocol::rv__Socket<Arc<T>>,
+}
 
 impl<T> Clone for Shared<T> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            state: self.state.clone(),
+        }
     }
 }
 
 impl<T> Shared<T> {
-    fn new(socket: T) -> Self {
-        Self(watch::channel(Some(Arc::new(socket))).0)
-    }
-
-    fn close(&self) {
-        self.0.send_replace(None);
+    async fn new(socket: T) -> Self {
+        Self {
+            state: protocol::rv__socket(Arc::new(socket)).await,
+        }
     }
 
     async fn wait<R, F: Future<Output = Result<R, String>>>(
@@ -83,22 +85,25 @@ impl<T> Shared<T> {
         operation: impl FnOnce(Arc<T>) -> F,
         closed: impl Fn() -> E,
     ) -> Result<Option<R>, E> {
-        let mut state = self.0.subscribe();
-        let socket = state.borrow_and_update().clone().ok_or_else(&closed)?;
-        tokio::select! {
-            biased;
-            _ = state.changed() => Err(closed()),
-            result = timeout(Duration::from_millis(ms), operation(socket)) => {
-                result.map(|item| item.map(Some)).unwrap_or(Ok(None))
-            },
-        }
+        let socket = protocol::rv__current(self.state.clone())
+            .await
+            .ok_or_else(&closed)?;
+        interruptible(&self.state.p_stop, ms, operation(socket), closed).await
     }
+}
 
-    fn current(&self) -> Result<Arc<T>, String> {
-        self.0
-            .borrow()
-            .clone()
-            .ok_or_else(|| "socket closed".to_string())
+async fn interruptible<R, E>(
+    stop: &crate::task::Cancellation,
+    ms: u64,
+    operation: impl Future<Output = Result<R, E>>,
+    closed: impl Fn() -> E,
+) -> Result<Option<R>, E> {
+    tokio::select! {
+        biased;
+        _ = stop.wait() => Err(closed()),
+        result = timeout(Duration::from_millis(ms), operation) => {
+            result.map(|item| item.map(Some)).unwrap_or(Ok(None))
+        },
     }
 }
 
@@ -110,7 +115,7 @@ pub struct Listener {
 }
 
 pub async fn rv_listener_close(listener: Listener) {
-    listener.inner.close();
+    protocol::rv_listener_close(listener.inner.state).await;
 }
 
 // Hold incomplete messages on the connection. A timeout can cancel a future
@@ -154,7 +159,7 @@ pub struct Connection {
     inner: Shared<Duplex>,
 }
 
-fn connection(socket: TcpStream) -> std::io::Result<Connection> {
+async fn connection(socket: TcpStream) -> std::io::Result<Connection> {
     let local = socket.local_addr()?;
     let peer = socket.peer_addr()?;
     let (input, output) = socket.into_split();
@@ -167,24 +172,32 @@ fn connection(socket: TcpStream) -> std::io::Result<Connection> {
                 pending: Default::default(),
             }),
             output: Mutex::new(output),
-        }),
+        })
+        .await,
     })
+}
+
+async fn accept(
+    socket: Arc<TcpListener>,
+    stop: crate::task::Cancellation,
+    ms: u64,
+) -> Result<Option<Connection>, String> {
+    let incoming = async move {
+        let (stream, _) = socket.accept().await.map_err(error)?;
+        connection(stream).await.map_err(error)
+    };
+    interruptible(&stop, ms, incoming, || "socket closed".to_string()).await
 }
 
 pub async fn rv_tcp_accept(
     listener: Listener,
     milliseconds: u64,
 ) -> Result<Option<Connection>, String> {
-    listener
-        .inner
-        .wait(milliseconds, |socket| async move {
-            connection(socket.accept().await.map_err(error)?.0).map_err(error)
-        })
-        .await
+    protocol::rv_tcp_accept(listener.inner.state, milliseconds, accept).await
 }
 
 pub async fn rv_tcp_close(stream: Connection) {
-    stream.inner.close();
+    protocol::rv_tcp_close(stream.inner.state).await;
 }
 
 #[derive(Clone)]
@@ -195,5 +208,48 @@ pub struct DatagramSocket {
 }
 
 pub async fn rv_udp_close(socket: DatagramSocket) {
-    socket.inner.close();
+    protocol::rv_udp_close(socket.inner.state).await;
+}
+
+#[cfg(test)]
+mod lifetime_tests {
+    use super::*;
+    use std::future::pending;
+
+    #[tokio::test]
+    async fn close_interrupts_active_and_queued_operations() {
+        let shared = Shared::new(Mutex::new(())).await;
+        let copy = shared.clone();
+        let first = shared.wait(60_000, |state| async move {
+            let _held = state.lock().await;
+            pending::<Result<(), String>>().await
+        });
+        let queued = copy.wait(60_000, |state| async move {
+            let _held = state.lock().await;
+            Ok(())
+        });
+        tokio::pin!(first, queued);
+        // Poll each future to pending before the close, even on a single thread.
+        tokio::select! {
+            biased;
+            _ = &mut first => panic!("active read completed"),
+            _ = &mut queued => panic!("queued read acquired the lock"),
+            _ = std::future::ready(()) => (),
+        }
+        protocol::rv__disconnect(shared.state.clone()).await;
+        tokio::select! {
+            biased;
+            (left, right) = async { tokio::join!(first, queued) } => {
+                assert_eq!(left.unwrap_err(), "socket closed");
+                assert_eq!(right.unwrap_err(), "socket closed");
+            },
+            _ = std::future::ready(()) => panic!("close failed to wake a waiter"),
+        }
+        let result = copy
+            .wait(0, |_| -> std::future::Ready<Result<(), String>> {
+                panic!("dispatched after close")
+            })
+            .await;
+        assert_eq!(result.unwrap_err(), "socket closed");
+    }
 }

@@ -50,7 +50,7 @@ pub(super) async fn rv_listen(bind: Endpoint) -> Result<Listener, String> {
     Ok(Listener {
         p_address: local.to_string(),
         p_port: u64::from(local.port()),
-        inner: Shared::new(socket),
+        inner: Shared::new(socket).await,
     })
 }
 
@@ -60,10 +60,13 @@ pub(super) async fn rv_issue(operation: String, kind: String, detail: String) ->
 
 pub(super) async fn rv_connect(name: String, ms: u64) -> Result<Option<Connection>, Error> {
     let result = timeout(Duration::from_millis(ms), TcpStream::connect(name)).await;
-    result
-        .ok()
-        .map(|stream| stream.and_then(connection))
-        .transpose()
+    let Ok(stream) = result else {
+        return Ok(None);
+    };
+    let socket = stream.map_err(|e| Error::native("connect TCP", e))?;
+    connection(socket)
+        .await
+        .map(Some)
         .map_err(|e| Error::native("connect TCP", e))
 }
 
@@ -144,7 +147,7 @@ pub(super) async fn rv_bind_datagram(bind: Endpoint) -> Result<DatagramSocket, S
     Ok(DatagramSocket {
         p_address: local.to_string(),
         p_port: u64::from(local.port()),
-        inner: Shared::new(socket),
+        inner: Shared::new(socket).await,
     })
 }
 

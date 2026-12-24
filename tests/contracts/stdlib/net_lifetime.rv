@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std task;
+
+fn test_shared_socket_close() -> result<unit> {
+    trials(|n| {
+        let socket = _socket(n);
+        let alias = socket;
+        test.equal(_current(alias), some(n));
+        test.equal(task.is_cancelled(alias.stop), false);
+        let before = task.slot_read(socket.state);
+        test.equal(before.revision, 1);
+        if n % 3 == 0 { listener_close(socket); }
+        else if n % 3 == 1 { tcp_close(socket); }
+        else { udp_close(socket); }
+        test.equal(_current(alias), none::<int>());
+        test.equal(task.is_cancelled(alias.stop), true);
+        _disconnect(alias);
+        let after = task.slot_read(socket.state);
+        test.equal(after.revision, 2);
+        test.equal(after.value, some(none::<int>()));
+        ok(())
+    })
+}
+
+fn test_listener_dispatch() -> result<unit> {
+    let state: task.Slot<option<int>> = task.slot();
+    let missing = _Socket(state, task.cancellation());
+    test.equal(_current(missing), none::<int>());
+    trials(|n| {
+        let listener = _socket("bound");
+        let item = tcp_accept(listener, n, |name, stop, delay| {
+            if task.is_cancelled(stop) { return err("stopped"); }
+            ok(some((name, delay)))
+        })?;
+        test.equal(item, some(("bound", n)));
+        test.equal(tcp_accept(listener, 0, |a, stop, ms| ok(none::<int>()))?, none::<int>());
+        test.equal(tcp_accept(listener, n, |a, stop, ms| err::<option<int>>("failed")), err("failed"));
+        listener_close(listener);
+        test.equal(tcp_accept(listener, 0, |a, stop, ms| ok(some(1))), err("socket closed"));
+        ok(())
+    })
+}
