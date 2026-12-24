@@ -254,6 +254,13 @@ and require the browser engine to reject an output one byte past its
 128 KiB budget. In-memory readers and writers fail at selected records.
 The test checks the exact number of calls before processing stops.
 
+Replay `0` to filter all 256 byte values through the 14 ASCII classes
+and their complements. The tests compare the directly linked engine and
+the SDK with a separate byte classifier. They also check Unicode scalar
+escapes, zero-width word boundaries and byte offsets for Greek captures.
+A collection limit of zero returns no matches. A replacement limit of
+zero replaces all matches.
+
 Run `python3 tools/contracts.py stdlib.docopt --stage 2 --cases 1024 --seed 673257`
 for [usage patterns](api/docopt.md). The [parser tests](../tests/contracts/stdlib/docopt.rv)
 generate command groups, aliases, repeated values and default arguments.

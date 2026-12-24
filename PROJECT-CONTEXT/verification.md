@@ -644,8 +644,10 @@ Run `python3 tests/contract_runner.py` and
 The full run used to report repeated coverage for
 `core/digest_blocks.rv/_digest_word` after both programs had passed.
 
-Test the shared function dialog with `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`
-and search for `core/regex_rewrite.rv/_rewrite` in the exported report.
+Run `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`.
+Keep the independent byte classifier in the test and compare the public
+API with the same engine linked directly. Replay `0` for the full byte
+table. Test the shared function dialog by searching for `core/regex_rewrite.rv/_rewrite` in the exported report.
 Rebuild stage 0 after changing the emitter. Check ordinary LCOV with
 `python3 tests/test_coverage.py` and live, saved and older results with
 `python3 tests/test_lab.py --browser`.
