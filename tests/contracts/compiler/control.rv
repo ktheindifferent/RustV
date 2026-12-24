@@ -219,3 +219,33 @@ fn test_compiler_scalar_wrapper() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_scalar_signatures() -> result<unit> {
+    test.expect(_scalar_leaf("parameter",0,1), "declared parameter");
+    test.expect(!_scalar_leaf("parameter",1,1), "slot is past the last parameter");
+    test.expect(!scalar_signature("rv_main",false,0,[],1,|i,k| ("unit",0)), "entry");
+    test.expect(!scalar_signature("rv_fn",true,0,[],1,|i,k| ("int",0)), "receiver");
+    test.expect(!scalar_signature("rv_f",false,0,[],1,|i,k| ("parameter",0)), "missing bound");
+    test.expect(!scalar_signature("rv_f",false,2,[(0,"integer"),(0,"number"),(2,"signed")],
+                                  1,|i,k| ("int",0)), "duplicate and invalid slots");
+    for name in ["i8","u8","i16","u16","i32","u32","i64","int","bool","unit","f32","f64"] {
+        test.expect(scalar_signature("rv_f",false,0,[],1,|i,k| (name,0)), "leaf");
+    }
+    for name in ["", "text", "fn", "path", "list", "option", "other"] {
+        test.expect(!scalar_signature("rv_f",false,0,[],1,|i,k| (name,0)), "non-scalar");
+    }
+    trials(|n| {
+        let count = 1 + n % 11;
+        let types = ["integer","float","signed","number"];
+        let bounds = [(0, "eq"), (0, types[n%4]), (1, types[(n%4+1)%4])];
+        let bad = n % 5 == 0;
+        let yes = scalar_signature("rv_pair",false,2,bounds,3,|index,field| {
+            if index < 2 { return ("parameter",index); }
+            if field == 0 { return ("tuple",count); }
+            if bad && field == count { return ("tuple",1); }
+            ("parameter",field%2)
+        });
+        test.equal(yes, count <= 8 && !bad);
+        ok(())
+    })
+}

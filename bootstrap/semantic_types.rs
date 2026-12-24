@@ -773,15 +773,54 @@ impl Types {
         }
     }
 
-    // Shared numeric signatures need no borrowed parameters, generic
-    // forwarding or coercion to a stored function. Constructors, methods
-    // and main keep their original entry points.
+    // Lend the outer shape and one level of tuple fields to the call
+    // planner. Do not recursively expand aliases or recursive records.
     pub fn scalar_signature(&self, target: &str) -> bool {
         let Some(header) = self.model.functions.get(target) else { return false };
-        target != "rv_main" && header.variables == 0 && header.member.is_none()
-            && header.params.iter().chain([&header.output]).all(|shape| {
-                matches!(shape, Shape::Scalar("int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "bool" | "f32" | "f64" | "unit"))
+        #[cfg(rv_scanner)]
+        {
+            use super::scanner::{rv_scalar_signature, RvList};
+            let bounds = RvList::new(header.bounds.iter()
+                .map(|(index, name)| (*index as u64, name.clone())).collect());
+            rv_scalar_signature(
+                target.into(), header.member.is_some(), header.variables as u64, bounds,
+                header.params.len() as u64 + 1, |i, part| {
+                    let root = header.params.get(i as usize).unwrap_or(&header.output);
+                    let shape = match (root, part) {
+                        (_, 0) => root,
+                        (Shape::Composite("tuple", fields), n) => &fields[(n - 1) as usize],
+                        _ => return (String::new(), 0),
+                    };
+                    match shape {
+                        Shape::Parameter(index) => ("parameter".into(), *index as u64),
+                        Shape::Scalar(name) => ((*name).into(), 0),
+                        Shape::Composite("tuple", fields) => ("tuple".into(), fields.len() as u64),
+                        _ => (String::new(), 0),
+                    }
+                },
+            )
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            if target == "rv_main" || header.member.is_some() { return false; }
+            if header.variables != 0 {
+                let numeric = header.bounds.iter().filter_map(|(slot, bound)| {
+                    (*slot < header.variables && matches!(bound.as_str(),
+                        "integer" | "float" | "number" | "signed")).then_some(*slot)
+                }).collect::<HashSet<_>>();
+                if numeric.len() != header.variables { return false; }
+            }
+            let leaf = |shape: &Shape| match shape {
+                Shape::Scalar("int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32"
+                    | "bool" | "f32" | "f64" | "unit") => true,
+                Shape::Parameter(i) => *i < header.variables,
+                _ => false,
+            };
+            header.params.iter().chain([&header.output]).all(|shape| match shape {
+                Shape::Composite("tuple", fields) => fields.len() <= 8 && fields.iter().all(leaf),
+                _ => leaf(shape),
             })
+        }
     }
 
     pub fn has_field(&self, field: &str) -> bool {

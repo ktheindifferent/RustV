@@ -91,3 +91,42 @@ fn scalar_wrapper(text signature, text entry, text result, text target,
     text_join([signature, " ", forward, " -> ", result, " { __scalar_",
                target, types, "(", inputs, ") }\n"], "")
 }
+
+// A parameter bound proves the value is a machine number. Keep unknown
+// bounds, references, callbacks and nested aggregates on the async path.
+fn _scalar_leaf(text kind, int position, int variables) -> bool {
+    if kind == "parameter" { return position < variables; }
+    match kind {
+        "bool" | "unit" | "f32" | "f64" { true }
+        _ { integer_type(kind) }
+    }
+}
+
+// Slot zero within a type is its outer shape. A flat tuple exposes
+// one more slot per field. The final type is the function result.
+fn scalar_signature(text target, bool member, int variables, list<(int, text)> bounds,
+                    int count, fn(int, int) -> (text, int) slot) -> bool {
+    if member || target == "rv_main" { return false; }
+    if variables != 0 {
+        let mut numeric = set<int>();
+        for (index, bound) in bounds {
+            if index >= variables { continue; }
+            match bound {
+                "integer" | "float" | "number" | "signed" { set_insert(numeric, index); }
+                _ {}
+            }
+        }
+        if set_len(numeric) != variables { return false; }
+    }
+    for i in 0..count {
+        let (kind, value) = slot(i, 0);
+        if kind == "tuple" {
+            if value > 8 { return false; }
+            for field in 0..value {
+                let (label, parameter) = slot(i, field+1);
+                if !_scalar_leaf(label, parameter, variables) { return false; }
+            }
+        } else if !_scalar_leaf(kind, value, variables) { return false; }
+    }
+    true
+}

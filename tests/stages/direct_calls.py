@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Bounded future layouts, independent of file order and bootstrap stage."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -19,6 +20,13 @@ fn main() -> result<unit> {
     if n != 11 || depth4(2) != 11 || depth5(2) != 11 { return err("direct"); }
     if left(3) != 3 || self_call(4) != 4 || map_len(3) != 3 { return err("cycle"); }
     if via(3) != 5 || indirect(3, twice) != 6 { return err("callback"); }
+    if shift_word(128u8) != 0u8 || word_pair(-12i16) != (-24i16, false) { return err("width"); }
+    if plus_number(3, 5) != 8 || flip_sign(1i64) != -1i64 || identity_float(1.5) != 1.5 {
+        return err("numeric bounds");
+    }
+    if tuple_input((7, true)) != 7 || unused_type::<u32>(9) != 9 ||
+       mixed(8, "text") != 8 || generic_pause(4u8) != 4u8 { return err("forwarding"); }
+    if text_field(3).1 != "kept" || outer(8).1.0 != 8 { return err("aggregate"); }
     if defaulted() != 6 || generic(5) != 5 { return err("arguments"); }
     if loop_read([1, 2, 3]) != 6 { return err("loop"); }
     if maybe(2) != some(2) || maybe(0) != none() || checked(2)? != 2 ||
@@ -68,6 +76,20 @@ fn map_len(int n) -> int {
     1 + map_len(n - 1)
 }
 fn defaulted(int n = 3) -> int { twice(n) }
+fn shift_word<T: integer>(mut T n) -> T {
+    n = n << 1;
+    n
+}
+fn word_pair<T: integer>(T n) -> (T, bool) { (shift_word(n), n == ~n) }
+fn plus_number<T: number>(T a, T b) -> T { a + b }
+fn flip_sign<T: signed>(T n) -> T { -n }
+fn identity_float<T: float>(T n) -> T { n }
+fn unused_type<T: integer>(int n) -> int { n }
+fn generic_pause<T: integer>(T n) -> T { sleep(1); n }
+fn mixed<T: integer, A>(T n, A item) -> T { n }
+fn tuple_input((int, bool) a) -> int { if a.1 { a.0 } else { 0 } }
+fn text_field(int a) -> (int, text) { (a, "kept") }
+fn outer(int a) -> (int, (int, int)) { (a, (a, a)) }
 fn generic<T>(T n) -> T { n }
 fn indirect(int n, fn(int) -> int callback) -> int { callback(n) }
 fn via(int n) -> int { indirect(n, |x| x + 2) }
@@ -91,6 +113,14 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
         for sources in [(first, second), (second, first)]:
             subprocess.run([stage, "emit-module", *sources, "-o", result], check=True)
             code = result.read_text(encoding="utf-8")
+            for name in ("shift_word", "word_pair", "plus_number", "identity_float", "flip_sign", "unused_type"):
+                assert f"pub fn __scalar_rv_{name}<" in code, (stage, name)
+                assert f"pub async fn rv_{name}<" in code, (stage, name)
+            assert "__scalar_rv_unused_type::<rv_T>(p_n)" in code
+            assert "__scalar_rv_word_pair(" in code
+            assert "pub fn __scalar_rv_tuple_input(" in code
+            for name in ("generic", "generic_pause", "mixed", "text_field", "outer"):
+                assert not re.search(rf"__scalar_rv_{name}\b", code), name
             assert "fn __scalar_rv_branch(mut p_n:" in code
             assert "pub async fn rv_branch(p_n:" in code
             assert "pub async fn rv_branch(mut p_n:" not in code
