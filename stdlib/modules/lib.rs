@@ -216,6 +216,8 @@ mod tree_walk;
 mod fs_copy;
 #[path = "fs/fs_directory.rs"]
 mod fs_directory;
+#[path = "fs/fs_lexical.rs"]
+mod fs_lexical;
 #[path = "fs/fs_paths.rs"]
 mod fs_paths;
 #[path = "fs/fs_read.rs"]
@@ -263,6 +265,7 @@ pub mod fs {
     pub(super) use super::fs_read::{read_limited, read_limited_vec, regular_reader};
     pub use super::fs_copy::*;
     pub use super::fs_directory::*;
+    pub use super::fs_lexical::*;
     pub use super::fs_paths::{
         rv_application_dir, rv_checked_join, rv_child_directories, rv_directory, rv_link_kind,
         rv_permissions, rv_sibling,
@@ -292,18 +295,6 @@ pub mod fs {
     }
     pub async fn rv_display(path: PathBuf) -> String {
         path.display().to_string()
-    }
-    pub async fn rv_parent(path: PathBuf) -> Option<PathBuf> {
-        path.parent().map(|p| p.to_path_buf())
-    }
-    pub async fn rv_file_name(path: PathBuf) -> Option<PathBuf> {
-        path.file_name().map(PathBuf::from)
-    }
-    pub async fn rv_extension(path: PathBuf) -> Option<PathBuf> {
-        path.extension().map(PathBuf::from)
-    }
-    pub async fn rv_file_stem(path: PathBuf) -> Option<PathBuf> {
-        path.file_stem().map(PathBuf::from)
     }
     pub async fn rv_with_file_name(path: PathBuf, name: PathBuf) -> PathBuf {
         path.with_file_name(name)

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+use std text;
+
+fn _native_equal(option<path> value, option<path> expected) {
+    if let some(name) = expected {
+        if let some(actual) = value { test.expect(fs.os_equal(actual,name),"changed native spelling"); }
+        else { test.expect(false,"missing component"); }
+    } else { test.expect(is_none(value),"unexpected component"); }
+}
+
+fn test_fs_components() -> result<unit> {
+    _native_equal(fs.parent(path("")),none());
+    _native_equal(fs.parent(path(".")),some(path("")));
+    _native_equal(fs.parent(path("..")),some(path("")));
+    _native_equal(fs.parent(path("./a")),some(path(".")));
+    _native_equal(fs.parent(path("a/b/../.")),some(path("a/b")));
+    _native_equal(fs.parent(path("a/./b//./c")),some(path("a/./b")));
+    for raw in ["",".","./.","..","a/..","a//.././"] {
+        let name = path(raw);
+        _native_equal(fs.file_name(name),none());
+        _native_equal(fs.file_stem(name),none());
+        _native_equal(fs.extension(name),none());
+    }
+    trials(|n| {
+        let base = "δ//disk-" + int_text(n);
+        let stem = ".index.葉" + int_text(n);
+        let suffix = if n%2 == 0 { "β" } else { "" };
+        let raw = base + "/.//" + stem + "." + suffix + "/./";
+        let name = path(raw);
+        _native_equal(fs.parent(name),some(path(base)));
+        _native_equal(fs.file_name(name),some(path(stem + "." + suffix)));
+        _native_equal(fs.file_stem(name),some(path(stem)));
+        _native_equal(fs.extension(name),some(path(suffix)));
+        let hidden = path(".profile" + int_text(n));
+        _native_equal(fs.file_stem(hidden),some(hidden));
+        _native_equal(fs.extension(hidden),none());
+        ok(())
+    })
+}
+
+fn test_fs_native_ranges() -> result<unit> {
+    trials(|n| {
+        let lead = if n%2 == 0 { "D:" } else { "\\\\host\\share" };
+        let prefix = text.byte_len(lead);
+        let root = lead+"\\";
+        let raw = root + "a\\.\\..\\file.ext/./";
+        let data = _layout(text.byte_len(raw),prefix,true,false,true,|i| text_byte_at(raw,i));
+        let start = prefix+8;
+        test.equal(file_name(data,|i| text_byte_at(raw,i)),some((start,start+8)));
+        test.equal(file_stem(data,|i| text_byte_at(raw,i)),some((start,start+4)));
+        test.equal(extension(data,|i| text_byte_at(raw,i)),some((start+5,start+8)));
+        test.equal(parent(data,|i| text_byte_at(raw,i)),some(start-1));
+        let units = [67,58,92,0xd800+n%11,46,0xdc01];
+        let layout = _layout(6,2,true,false,true,|i| units[i]);
+        test.equal(file_stem(layout,|i| units[i]),some((3,4)));
+        test.equal(extension(layout,|i| units[i]),some((5,6)));
+        test.equal(parent(layout,|i| units[i]),some(3));
+        ok(())
+    })
+}

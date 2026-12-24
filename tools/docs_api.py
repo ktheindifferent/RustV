@@ -186,6 +186,7 @@ ADAPTER_SIGNATURES = {
     "io.read_chunk", "io.read_chunk_detailed", "io.read_up_to", "io.read_exact",
     "io.read_all", "io.read_remaining", "io.seek", "io.seek_tail", "io.skip",
     "glob.open", "glob.next",
+    "fs.parent", "fs.file_name", "fs.file_stem", "fs.extension",
     "fs.stage_text", "fs.update_text", "fs.publish_staged",
     "fs.file_stamp", "fs.entry_exists", "fs.entries", "fs.remove_stamped",
     "fs.build_dir", "fs.keep_dir", "fs.publish_dir", "fs.discard_dir",
@@ -237,6 +238,7 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
+    yield "fs", ROOT / "core/fs/fs_lexical.rv"
     yield "fs", ROOT / "core/fs/fs_paths.rv"
     yield "fs", ROOT / "core/fs/fs_read.rv"
     yield "fs", ROOT / "core/fs/fs_write.rv"

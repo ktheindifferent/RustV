@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Inspect bytes on Unix and wide units on Windows. Only ASCII delimiters
+// matter here. Offsets refer to the original spelling, including repeated
+// separators. Never decode a name to find the final component.
+struct _Layout(int size, int prefix, int body, bool windows, bool literal, bool current);
+
+fn _slash(bool windows, bool literal, int code) -> bool {
+    (code == 47 && !literal) || (windows && code == 92)
+}
+
+// A physical root and an initial ./ have their own component. A bare
+// drive prefix can be relative. A UNC share can imply a root.
+fn _layout(int size, int prefix, bool windows, bool literal, bool rooted,
+           fn(int) -> int at) -> _Layout {
+    let physical = prefix < size && _slash(windows,false,at(prefix));
+    let current = !rooted && !physical && prefix < size && at(prefix) == 46 &&
+                  (prefix+1 == size || _slash(windows,literal,at(prefix+1)));
+    let body = if physical || current { prefix+1 } else { prefix };
+    _Layout(size,prefix,body,windows,literal,current)
+}
+
+fn _separator(_Layout p, int unit_value) -> bool {
+    _slash(p.windows,p.literal,unit_value)
+}
+
+// Ignore trailing separators and redundant dot components, leaving
+// the root intact. Verbatim Windows paths retain interior dots.
+fn _end(_Layout p, mut int limit, fn(int) -> int at) -> int {
+    while limit > p.body {
+        let last = at(limit-1);
+        if !_separator(p,last) {
+            if last != 46 || p.literal { break; }
+            if limit > p.body+1 && !_separator(p,at(limit-2)) { break; }
+        }
+        limit -= 1;
+    }
+    limit
+}
+
+fn _begin(_Layout p, mut int end, fn(int) -> int at) -> int {
+    while end > p.body && !_separator(p,at(end-1)) { end -= 1; }
+    end
+}
+
+fn parent(_Layout p, fn(int) -> int at) -> option<int> {
+    let end = _end(p,p.size,at);
+    if end == p.body {
+        // A drive-relative dot has no parent component of its own.
+        if p.current && p.prefix == 0 { return some(0); }
+        return none();
+    }
+    some(_end(p,_begin(p,end,at),at))
+}
+
+fn file_name(_Layout p, fn(int) -> int at) -> option<(int,int)> {
+    let end = _end(p,p.size,at);
+    if end == p.body { return none(); }
+    let start = _begin(p,end,at);
+    if at(start) == 46 && (end == start+1 || (end == start+2 && at(start+1) == 46)) {
+        return none();
+    }
+    some((start,end))
+}
+
+// An initial dot belongs to the stem. A trailing dot introduces an
+// empty extension, distinct from a name that has no extension.
+fn _split_name(int start, mut int end, fn(int) -> int at) -> int {
+    let size = end;
+    while end > start+1 {
+        end -= 1;
+        if at(end) == 46 { return end; }
+    }
+    size
+}
+
+fn file_stem(_Layout p, fn(int) -> int at) -> option<(int,int)> {
+    let (start,end) = file_name(p,at)?;
+    some((start,_split_name(start,end,at)))
+}
+
+fn extension(_Layout p, fn(int) -> int at) -> option<(int,int)> {
+    let (start,end) = file_name(p,at)?;
+    let dot = _split_name(start,end,at);
+    if dot == end { return none(); }
+    some((dot+1,end))
+}

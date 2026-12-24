@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Supply native units and preserve their spelling when returning a path.
+//! No conversion through lossy UTF-8, even for a single file name.
+use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/fs_lexical.rs"));
+
+struct Native<'a> {
+    path: &'a Path,
+    #[cfg(windows)]
+    units: Vec<u16>,
+}
+
+impl<'a> Native<'a> {
+    fn new(path: &'a Path) -> Self {
+        Self {
+            path,
+            #[cfg(windows)]
+            units: path.as_os_str().encode_wide().collect(),
+        }
+    }
+
+    fn len(&self) -> u64 {
+        #[cfg(windows)]
+        let size = self.units.len();
+        #[cfg(not(windows))]
+        let size = self.path.as_os_str().len();
+        size as u64
+    }
+
+    fn at(&self, i: u64) -> u64 {
+        #[cfg(windows)]
+        let units = &self.units;
+        #[cfg(not(windows))]
+        let units = self.path.as_os_str().as_encoded_bytes();
+        units[i as usize].into()
+    }
+
+    fn layout(&self) -> rustv::rv__Layout {
+        #[cfg(windows)]
+        let (prefix, literal) = match self.path.components().next() {
+            Some(std::path::Component::Prefix(p)) => {
+                (p.as_os_str().encode_wide().count() as u64, p.kind().is_verbatim())
+            }
+            _ => (0, false),
+        };
+        #[cfg(not(windows))]
+        let (prefix, literal) = (0, false);
+        rustv::rv__layout(self.len(), prefix, cfg!(windows), literal, self.path.has_root(), |i| self.at(i))
+    }
+
+    fn part(&self, (start, end): (u64, u64)) -> Option<PathBuf> {
+        let span = start as usize..end as usize;
+        #[cfg(windows)]
+        let name = std::ffi::OsString::from_wide(&self.units[span]);
+        #[cfg(unix)]
+        let name = std::ffi::OsStr::from_bytes(&self.path.as_os_str().as_bytes()[span]);
+        #[cfg(not(any(unix, windows)))]
+        let name = self.path.to_str()?.get(span)?;
+        Some(PathBuf::from(name))
+    }
+}
+
+pub async fn rv_parent(path: PathBuf) -> Option<PathBuf> {
+    let value = Native::new(&path);
+    let end = rustv::rv_parent(value.layout(), |i| value.at(i))?;
+    value.part((0, end))
+}
+
+pub async fn rv_file_name(path: PathBuf) -> Option<PathBuf> {
+    let value = Native::new(&path);
+    value.part(rustv::rv_file_name(value.layout(), |i| value.at(i))?)
+}
+
+pub async fn rv_file_stem(path: PathBuf) -> Option<PathBuf> {
+    let value = Native::new(&path);
+    value.part(rustv::rv_file_stem(value.layout(), |i| value.at(i))?)
+}
+
+pub async fn rv_extension(path: PathBuf) -> Option<PathBuf> {
+    let value = Native::new(&path);
+    value.part(rustv::rv_extension(value.layout(), |i| value.at(i))?)
+}

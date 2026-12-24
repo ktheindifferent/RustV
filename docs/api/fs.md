@@ -99,7 +99,7 @@ fn main() {
 
 ### `fs.parent`
 
-Remove the last component and return the parent path if present. A single relative name has an empty parent. A filesystem root has no parent.
+Remove the last component and return the parent path if present. A single relative name has an empty parent. A filesystem root has no parent. Interior separators keep their original spelling. A trailing separator or redundant `.` does not add a component on ordinary paths.
 
 ### `fs.file_name`
 
