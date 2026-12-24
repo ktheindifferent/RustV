@@ -674,6 +674,31 @@ weights and quoted separators. They insert control characters and
 Unicode whitespace at token boundaries. A malformed tag must never
 match. A malformed byte range requests the whole representation.
 
+## Check resumable uploads
+
+```sh
+python3 tools/contracts.py stdlib.http_tus stdlib.http_store stdlib.http --stage 2 --cases 64 --seed 740091 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.http_tus --stage 2 --replay 18446744073709551615
+```
+
+The [protocol checks](../tests/contracts/stdlib/http_tus.rv) round-trip
+sizes and offsets through HTTP headers. They check the maximum integer,
+a decimal one higher, repeated length fields and the exact upload limit
+without allocating a body of that size.
+
+The [storage checks](../tests/contracts/stdlib/http_store.rv) use a fresh
+temporary directory for each input. An incomplete first write must leave
+the offset and a deferred length untouched. A stale retry and a one-byte
+overrun must leave the last successful receipt valid. The test downloads
+the complete bytes, reads a range across two parts and requests a range
+beginning just past the final byte.
+
+On a loopback listener, the [upload tests](../tests/contracts/stdlib/http.rv)
+check whether the body, refusal and completion callbacks ran. A declared
+length over the limit must stop before the handler. Valid worker and
+timeout limits with a cancelled token must return zero counts, even on
+an unlimited listener. Invalid limits still return an error.
+
 ## Check HTTP response boundaries
 
 Run the listener, retry and response tests together to check both

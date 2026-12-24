@@ -197,3 +197,42 @@ fn test_tus_generated_resume() -> result<unit> {
         ok(())
     })
 }
+
+fn test_tus_counter_limits() -> result<unit> {
+    trials(|n| {
+        let options = tus_reply(tus.tus_options(n)?,"OPTIONS")?;
+        test.equal(tus.response_headers(options,"tus-max-size"),[int_text(n)]);
+        let location = f"/files/{n}";
+        let created = tus_reply(tus.tus_created(location)?,"POST")?;
+        test.equal(tus.response_headers(created,"location"),[location]);
+        test.expect(is_err(tus.tus_created("/"+location)),"network path");
+        let code = [400,405,409,412,413,415,500,599][n%8];
+        let problem = tus_reply(tus.tus_error(code)?,"PATCH")?;
+        test.equal(problem.status,code);
+        test.equal(is_some(tus.response_header(problem,"allow")),code==405);
+        test.equal(is_some(tus.response_header(problem,"tus-version")),code==412);
+        test.expect(is_err(tus.tus_error(399)) && is_err(tus.tus_error(600)),"bad error status");
+        let head = tus_request("POST",f"Upload-Length: 00{n}\r\n",b"")?;
+        let ok(method) = tus.tus_method(head) else { return err("method"); };
+        test.equal(method,"POST");
+        let ok(item) = tus.tus_create(head,n) else { return err("exact byte limit"); };
+        test.equal(item,tus.tus_restore(n,0,some(n),"")?);
+        if n>0 {
+            let err(short) = tus.tus_create(head,n-1) else { return err("undersized limit"); };
+            test.equal(short,413);
+        }
+        for field in ["18446744073709551616","18446744073709551615"+int_text(n),"-1","+1","1.0"] {
+            let invalid = tus_request("POST","Upload-Length: "+field+"\r\n",b"")?;
+            let err(bad) = tus.tus_create(invalid,MAX_INT) else { return err("invalid length"); };
+            test.equal(bad,400);
+        }
+        // Exercise offset arithmetic at the top of the integer range
+        // without allocating a matching body or starting a network task.
+        let final = tus.tus_restore(MAX_INT,MAX_INT-n,some(MAX_INT),"")?;
+        let reply = tus_reply(tus.tus_head(final)?,"HEAD")?;
+        test.equal(tus_resume(reply,MAX_INT)?,final);
+        let finished = tus_reply(tus.tus_patched(final)?,"PATCH")?;
+        test.expect(tus_confirm(finished,MAX_INT-n),"large offset receipt");
+        ok(())
+    })
+}

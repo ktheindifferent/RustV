@@ -1042,8 +1042,31 @@ fn test_generated_upload_sinks() -> result<unit> {
         let workers = if n%2 == 0 { 0 } else { 129+draw(n,1)%1000 };
         let bad = protocol.Limits(workers,MAX_INT,10000,10000,30000);
         test.expect(is_err(http.serve_uploads(room,1,bad,stop,handler)),"upload worker count");
+        let refusals: task.Slot<int> = task.slot();
+        let denied = protocol.Rejections(|head,code| {
+            if head.method!="PUT" || head.path!="/part" || !task.slot_publish(refusals,0,code) {
+                return err("unexpected refusal");
+            }
+            protocol.reply(code,"text/plain",b"denied")
+        });
+        // Even an unlimited listener must stop before accepting a peer.
+        // Worker count and timeouts are checked before cancellation.
+        let timeout = if n%2==0 { 0 } else { 86400001+draw(n,3)%1000 };
+        for invalid in [bad,protocol.Limits(1,size,timeout,1,1),protocol.Limits(1,size,1,timeout,1),
+                        protocol.Limits(1,size,1,1,timeout)] {
+            let failed = http.serve_uploads_with(room,n,invalid,stop,handler,denied);
+            test.equal(failed,err("invalid stream concurrency, body limit or timeout"));
+        }
+        let cap = protocol.Limits(128,MAX_INT,86400000,86400000,86400000);
+        test.equal(http.serve_uploads_with(room,n,cap,stop,handler,denied)?,protocol.Summary(0,0,0,0,0));
         let limits = protocol.Limits(1,size,10000,10000,30000);
-        let jobs = upload_server(room,1,limits,task.cancellation(),handler);
+        let custom = (n/8)%2==1;
+        let jobs = if custom {
+            let group: task.Group<result<protocol.Summary>> = task.group();
+            task.submit(group,room,|listener|
+                http.serve_uploads_with(listener,1,limits,task.cancellation(),handler,denied));
+            group
+        } else { upload_server(room,1,limits,task.cancellation(),handler) };
         let prefix = b"PUT /part HTTP/1.1\r\nHost: local\r\n";
         let length = if mode == 3 { size+1 } else { size };
         let fixed = encoding.bytes(f"Content-Length: {length}\r\n\r\n");
@@ -1077,7 +1100,9 @@ fn test_generated_upload_sinks() -> result<unit> {
         if mode < 3 || mode == 7 { test.equal(copied,body); }
         else if mode == 5 { test.expect(wire.len(copied) > 0 && wire.starts_with(body,copied),"sink prefix"); }
         else { test.equal(copied,b""); }
-        let payload = if mode < 3 { body } else { b"" };
+        let refused = custom && mode>=4 && mode<=6;
+        test.equal(task.slot_read(refusals).value,if refused { some(status) } else { none() });
+        let payload = if mode < 3 { body } else if refused { b"denied" } else { b"" };
         test.expect(wire.starts_with(response,encoding.bytes(f"HTTP/1.1 {status} ")) &&
                     wire.ends_with(response,wire.concat(b"\r\n\r\n",payload)) &&
                     wire.len(response) <= wire.len(payload)+512 &&

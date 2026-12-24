@@ -1398,6 +1398,14 @@ short parts, multipart ranges and a refusal before 100 Continue. In
 see 100 Continue. A disconnected writer must leave no committed length.
 For a live restart use [Waypoint and Carry](../docs/web-forms.md#resume-with-waypoint-and-carry).
 Keep the receipt and compare the final download with the source.
+Run `python3 tools/contracts.py stdlib.http_tus stdlib.http_store stdlib.http --stage 2 --seed 740091 --cases 64 --sdk-coverage --timeout 1200`.
+`test_tus_counter_limits` checks decimal offsets without allocating large
+bodies. `test_store_resumed_ranges` always commits two nonempty parts so
+the range includes the final byte of one part and the first of the next.
+The disk test checks a new HEAD receipt after each refusal.
+`test_generated_upload_sinks` alternates default and custom rejections in
+groups of eight inputs. Check status, body and callback counts independently.
+Input 11 is a declared length rejection before the upload handler.
 
 The HTTP server routes in `tests/contracts/stdlib/http.rv` run in the
 listener task while `test_http_generated_boundaries` varies client requests.

@@ -266,3 +266,60 @@ fn test_store_live_race() -> result<unit> {
     test.equal(store_get(root,id,"")?.body,b"abcd");
     ok(())
 }
+
+fn test_store_resumed_ranges() -> result<unit> {
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let root = tmp.path;
+        let length = 2+draw(n,0)%95;
+        let split = 1+draw(n,1)%(length-1);
+        let data = sample_bytes(n,length);
+        let deferred = n%2==1;
+        let size = f"Upload-Length: {length}\r\n";
+        let fields = if deferred { "Upload-Defer-Length: 1\r\n" } else { size };
+        let id = store_create(root,fields)?;
+        let initial = store_inspect(root,id)?;
+        test.equal(initial.offset,0);
+        test.equal(initial.length,if deferred { none() } else { some(length) });
+        let declare = if deferred { size } else { "" };
+        let first = store_piece(id,0,declare,data[..split])?;
+        // Closing with exactly one byte missing must leave both the
+        // offset and a deferred length unchanged on disk.
+        let pending = store_open(root,first)?;
+        let write = pending.write;
+        if split>1 { test.expect(is_ok(write(data[..split-1])),"partial write"); }
+        test.equal(store_end(pending,first)?.head.status,400);
+        test.equal(store_inspect(root,id)?,initial);
+        let receipt = store_do(root,first)?.head;
+        test.expect(wire.tus_confirm(receipt.status,split,|k| wire.response_headers(receipt,k)),
+                    "wrong saved offset");
+        let saved = store_inspect(root,id)?;
+        test.equal(saved.offset,split);
+        test.equal(saved.length,some(length));
+        test.equal(store_get(root,id,"")?.head.status,409);
+        // Reopen through the public API. Neither a stale retry nor a
+        // one-byte overrun may advance the published offset.
+        let too_long = store_piece(id,split,"",buf.concat(data[split..],hex"00"))?;
+        for (request,status) in [(first,409),(too_long,413)] {
+            let err(code) = http.tus_store(request,root,"/files",1048576) else {
+                return err("accepted invalid continuation");
+            };
+            test.equal(code,status);
+            test.equal(store_inspect(root,id)?,saved);
+        }
+        let second = store_piece(id,split,"",data[split..])?;
+        test.equal(store_do(root,second)?.head.status,204);
+        test.equal(store_inspect(root,id)?.offset,length);
+        let response = store_get(root,id,"")?;
+        test.equal(response.head.status,200);
+        test.equal(response.body,data);
+        let a = draw(n,2)%split;
+        let b = split+draw(n,3)%(length-split);
+        let partial = store_get(root,id,f"Range: bytes={a}-{b}\r\n")?;
+        test.equal(partial.head.status,206);
+        test.equal(partial.body,data[a..b+1]);
+        test.equal(wire.response_header(partial.head,"content-range"),some(f"bytes {a}-{b}/{length}"));
+        test.equal(store_get(root,id,f"Range: bytes={length}-\r\n")?.head.status,416);
+        ok(())
+    })
+}
