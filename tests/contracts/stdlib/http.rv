@@ -794,3 +794,38 @@ fn test_buffered_reply_validation() -> result<unit> {
         ok(())
     })
 }
+
+// Check header grammar independently of the listener. Give the same
+// byte to a name, a value, a content type and a redirect destination.
+fn test_buffered_header_octets() -> result<unit> {
+    let item = http.plain(200,"ok")?;
+    let full = text.repeat("x",65535);
+    test.expect(is_ok(http.with_header(item,full,"a")),"maximum field name");
+    test.expect(is_err(http.with_header(item,full+"x","a")),"oversized field name");
+    for c in 0..128 {
+        let raw = option_ok_or(wire.from_octets([c]),"ASCII byte")?;
+        let ch = encoding.text(raw)?;
+        let token = text_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~",ch);
+        let value = c == 9 || (c >= 32 && c < 127);
+        test.equal(is_ok(http.with_header(item,"X-"+ch,"ok")),token);
+        test.equal(is_ok(http.with_header(item,"X-Test","a"+ch+"b")),value);
+        test.equal(is_ok(http.reply(200,"a"+ch+"b",b"")),value);
+        test.equal(is_ok(http.redirect(307,"/a"+ch+"b")),value);
+    }
+    trials(|n| {
+        let name = "X"+int_text(n);
+        let value = "雪 "+int_text(draw(n,1));
+        let original = http.with_header(item,name,value)?;
+        let again = http.with_header(original,text.ascii_lower(name),value+"!")?;
+        test.expect(is_ok(http.with_header(again,"CONTENT-TYPE",value)),"replace content type");
+        test.expect(is_err(http.with_header(again,name+"é",value)),"non-ASCII field name");
+        let code = if n%4 == 0 { n } else { draw(n,2)%700 };
+        let data = sample_bytes(n,n%11);
+        let permitted = code >= 200 && code <= 599 &&
+            (wire.len(data) == 0 || (code != 204 && code != 205 && code != 304));
+        test.equal(is_ok(http.reply(code,"application/octet-stream",data)),permitted);
+        let redirect = code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+        test.equal(is_ok(http.redirect(code,"/view?item="+int_text(n))),redirect);
+        ok(())
+    })
+}

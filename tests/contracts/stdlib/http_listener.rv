@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Drive the same policy and buffered decoder as the native listeners.
+// Keep all packets in memory. Fragment boundaries include CR and LF.
+use std test;
+use std bytes as buf;
+use std text;
+use std encoding;
+
+fn test_local_page_bounds() -> result<unit> {
+    trials(|n| {
+        let (kind,media) = [("html","text/html; charset=utf-8"),("css","text/css; charset=utf-8"),
+            ("json","application/json"),("text","text/plain; charset=utf-8")][n%4];
+        let limit = 16777216;
+        for status in [0,199,200,204,205,304,405,599,600,n] {
+            for size in [0,1,limit,limit+1,n] {
+                let allowed = status >= 200 && status <= 599 && size <= limit &&
+                    (size == 0 || (status != 204 && status != 205 && status != 304));
+                let made = _page_type(status,kind,size);
+                if allowed { test.equal(made,ok(media)); }
+                else { test.expect(is_err(made),"invalid page length or status"); }
+            }
+            let mut expected = [
+                ("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),
+                ("Cross-Origin-Resource-Policy","same-origin"),
+                ("Content-Security-Policy","default-src 'none'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            ];
+            if status == 405 { push(expected,("Allow","GET, HEAD")); }
+            test.equal(_page_headers(status),expected);
+        }
+        for bad in ["","HTML","css ","text/html","text\0","json\r\n",kind+"-"+sample_text(n)] {
+            test.expect(is_err(_page_type(200,bad,0)),"unrecognized page type");
+        }
+        test.equal(_page_failure(405),(405,"read-only listener"));
+        test.equal(_page_failure(413),(400,"unexpected request body"));
+        test.equal(_page_failure(414),(414,"request target too long"));
+        test.equal(_page_failure(431),(431,"request headers too large"));
+        if n != 405 && n != 413 && n != 414 && n != 431 {
+            test.equal(_page_failure(n),(400,"invalid local host"));
+        }
+        ok(())
+    })
+}
+
+fn listener_split(Decoder state, bytes data, int at) -> result<Decoder,(int,bool,bool)> {
+    let partial = _listener_feed(state,data[..at])?;
+    _listener_feed(partial,data[at..])
+}
+
+fn test_local_listener_authority() -> result<unit> {
+    trials(|n| {
+        let port = [1,80,65535,1+draw(n,0)%65535][n%4];
+        let host = if draw(n,1)%2 == 0 { "LoCalHOST" } else { "127.0.0.1" };
+        let authority = host+":"+int_text(port);
+        let legacy = draw(n,2)%2 == 0;
+        let head = draw(n,3)%2 == 0;
+        let method = if head { "HEAD" } else { "GET" };
+        let version = if legacy { "HTTP/1.0" } else { "HTTP/1.1" };
+        let line = method+" /page?a=%20 "+version+"\r\n";
+        let valid = "Host: "+authority+"\r\n";
+        let decoder = _decoder(0,true,port);
+        test.equal(_local_host(host,port),port == 80);
+        test.expect(_local_host(authority,port),"matching local port");
+        let packet = encoding.bytes(line+valid+"Content-Length: 0\r\n\r\n");
+        let ok(complete) = listener_split(decoder,packet,n%(buf.len(packet)+1)) else {
+            return err("local request refused");
+        };
+        test.equal(complete.peer,_Peer(true,port,legacy,false));
+        let message = option_ok_or(request(complete),"local request incomplete")?;
+        test.equal((message.method,message.path,message.query,message.body),(method,"/page","a=%20",b""));
+        let wrong = if port == 65535 { 1 } else { port+1 };
+        let other = [host+":"+int_text(wrong),"localhost.example:"+int_text(port),
+            "127.0.0.2:"+int_text(port),host+":0"+int_text(port),"["+host+"]:"+int_text(port),
+            "localhost.:"+int_text(port),"localhost@"+authority][draw(n,4)%7];
+        test.expect(!_local_host(other,port),"accepted nonlocal authority");
+        for (fields,status) in [("",400),(valid+valid,400),("Host: "+other+"\r\n",400),
+            (valid+"Content-Length: 1\r\n",413),(valid+"Upgrade: other\r\n",501),
+            (valid+"Transfer-Encoding: chunked\r\n",if legacy { 400 } else { 413 })] {
+            let bad = encoding.bytes(line+fields+"\r\n");
+            test.equal(listener_split(decoder,bad,draw(n,status)%(buf.len(bad)+1)),err((status,head,legacy)));
+        }
+        let change = encoding.bytes("POST / "+version+"\r\n"+valid+"\r\n");
+        test.equal(_listener_feed(decoder,change),err((405,false,legacy)));
+        let wait = encoding.bytes(line+valid+"Expect: 100-continue\r\n\r\n");
+        if legacy { test.expect(is_ok(_listener_feed(decoder,wait)),"legacy Expect"); }
+        else { test.equal(_listener_feed(decoder,wait),err((417,head,false))); }
+        ok(())
+    })
+}
+
+fn test_listener_limits() -> result<unit> {
+    let decoder = _decoder(0,true,80);
+    let start = "HEAD / HTTP/1.1\r\nHost: localhost\r\n";
+    let small = start+text.repeat("X: a\r\n",63);
+    // The start line, each CRLF and the final blank line all count.
+    let prefix = start+"A:"+text.repeat("a",8190)+"\r\nB:";
+    let full = prefix+text.repeat("b",16384-text.byte_len(prefix)-4);
+    let valid = encoding.bytes(full+"\r\n\r\n");
+    let over = encoding.bytes(full+"!\r\n\r\n");
+    test.equal(buf.len(valid),16384);
+    for packet in [encoding.bytes(small+"\r\n"),valid] {
+        let ok(state) = _listener_feed(decoder,packet) else { return err("local header at budget"); };
+        test.expect(is_some(request(state)),"local header incomplete");
+    }
+    for packet in [encoding.bytes(small+"x:b\r\n\r\n"),over] {
+        for at in [0,1,buf.len(packet)-1,buf.len(packet)] {
+            test.equal(listener_split(decoder,packet,at),err((431,true,false)));
+        }
+    }
+    trials(|n| {
+        let head = n%2 == 0;
+        let legacy = draw(n,0)%2 == 0;
+        let version = if legacy { "1.0" } else { "1.1" };
+        let method = if head { "HEAD" } else { "POST" };
+        let limit = n%65;
+        let size = draw(n,1)%(limit+2);
+        let line = method+" / HTTP/"+version+"\r\nHost: example.org\r\nContent-Length: ";
+        let initial = _decoder(limit,true,0);
+        let bytes = sample_bytes(n,size);
+        let wire = buf.concat(encoding.bytes(line+"000"+int_text(size)+"\r\n\r\n"),bytes);
+        let decoded = listener_split(initial,wire,draw(n,2)%(buf.len(wire)+1));
+        if size > limit { test.equal(decoded,err((413,head,legacy))); }
+        else {
+            let ok(state) = decoded else { return err("content within limit"); };
+            let req = option_ok_or(request(state),"content incomplete")?;
+            test.equal((req.method,req.body),(method,bytes));
+        }
+        for number in [int_text(limit+1),int_text(MAX_INT),text.repeat("9",32+n%40)] {
+            let too_long = encoding.bytes(line+number+"\r\n\r\n");
+            test.equal(listener_split(initial,too_long,n%(buf.len(too_long)+1)),err((413,head,legacy)));
+        }
+        ok(())
+    })
+}
+
+fn test_buffered_protocol_flags() -> result<unit> {
+    trials(|n| {
+        let initial = _decoder(128,true,0);
+        let label = if n%2 == 0 { "100-continue" } else { "100-ConTinue" };
+        let hello = "POST / HTTP/1.1\r\nHost: local\r\nExpect: "+label+"\r\n";
+        let size = 1+n%128;
+        let packet = encoding.bytes(hello+"Content-Length: "+int_text(size)+"\r\n\r\n");
+        let ok(ready) = listener_split(initial,packet,n%(buf.len(packet)+1)) else {
+            return err("expectation refused");
+        };
+        test.expect(ready.peer.expect && is_none(request(ready)),"interim response before body");
+        let payload = sample_bytes(n,size);
+        let ok(done) = _listener_feed(ready,payload) else { return err("missing body"); };
+        let msg = option_ok_or(request(done),"buffered content incomplete")?;
+        test.equal(msg.body,payload);
+        let duplicate = encoding.bytes(hello+"Expect: 100-continue\r\n\r\n");
+        test.equal(_listener_feed(initial,duplicate),err((417,false,false)));
+        test.equal(_listener_feed(initial,encoding.bytes(hello+"Content-Length: 129\r\n\r\n")),err((413,false,false)));
+        let legacy = b"HEAD / HTTP/1.0\r\n\r\n";
+        let ok(old) = listener_split(initial,legacy,n%(buf.len(legacy)+1)) else { return err("legacy request"); };
+        test.equal(old.peer,_Peer(true,0,true,false));
+        test.equal(_listener_feed(_decoder(128,false,0),legacy),err((505,false,false)));
+        let fields = [("date","Mon, 01 Jan 2024 00:00:00 GMT"),("x-a",int_text(n))];
+        let (code,reason) = [(200,"OK"),(204,"No Content"),(205,"Reset Content"),(304,"Not Modified")][n%4];
+        let length = if code == 200 { n } else { 0 };
+        let size_line = if code == 204 || code == 304 { "" } else { "content-length: "+int_text(length)+"\r\n" };
+        let version = if draw(n,0)%2 == 0 { "1.0" } else { "1.1" };
+        let expected = "HTTP/"+version+" "+int_text(code)+" "+reason+"\r\nconnection: close\r\n"+
+            "content-type: text/plain\r\ndate: Mon, 01 Jan 2024 00:00:00 GMT\r\nx-a: "+int_text(n)+"\r\n"+size_line+"\r\n";
+        let bytes = _reply_head(code,"text/plain",fields,false,length,MAX_INT,version == "1.0",true)?;
+        test.equal(bytes,encoding.bytes(expected));
+        let generated = _reply_head(200,"text/plain",[],false,n,0,false,true)?;
+        test.equal(generated,encoding.bytes("HTTP/1.1 200 OK\r\ndate: Thu, 01 Jan 1970 00:00:00 GMT\r\n"+
+            "connection: close\r\ncontent-type: text/plain\r\ncontent-length: "+int_text(n)+"\r\n\r\n"));
+        ok(())
+    })
+}

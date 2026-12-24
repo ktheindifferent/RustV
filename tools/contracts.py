@@ -95,6 +95,7 @@ COMPANIONS = {
     "stdlib.fs": ("fs",),
     "stdlib.fs_policy": ("fs_paths", "fs_read", "fs_write"),
     "stdlib.fsevents": ("fsevents",),
+    "stdlib.http_listener": ("local_page", "http_stream", "calendar", "utc"),
     "stdlib.http_request": ("http_link", "http_request"),
     "stdlib.http_retry": ("calendar", "http_date", "http_retry"),
     "stdlib.identity": ("file_identity",),
@@ -793,7 +794,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env.update(RUSTV_STORAGE_DIR=tmp, RUSTV_CONTRACT_STORAGE=tmp)
             if any(suite["name"] == "stdlib.storage_session" for suite in suites):
                 env["RUSTV_LANTERN_RECORD"] = str(work / "session")
-        companions = [companion(name, work, root) for s in suites for name in COMPANIONS.get(s["name"], ())]
+        stems = dict.fromkeys(name for s in suites for name in COMPANIONS.get(s["name"], ()))
+        companions = [companion(name, work, root) for name in stems]
         command.extend(companions)
         command.extend(tests / HOST_MODULES[p.stem] for p in companions if p.stem in HOST_MODULES)
         measure = compiler or (measurement is not None and bool(companions))
@@ -845,13 +847,24 @@ def batches(group, area):
     # Companions and their in-memory adapters can use the same unqualified
     # names, such as _end. Keep each host boundary in its own program.
     normal = []
+    # Link shared sources once. The listener and retry code use calendar,
+    # and WebSocket handshakes and byte digests use digest_blocks. Otherwise
+    # two programs report separate LCOV counters for the same body.
+    shared = {"calendar": [], "digest_blocks": []}
     for suite in group:
         name = suite["name"]
-        if name in STORAGE_SUITES or name in TARGET_SOURCES or any(
-                module in FRAGMENTS or module in HOST_MODULES for module in COMPANIONS.get(name, ())):
+        modules = COMPANIONS.get(name, ())
+        common = next((stem for stem in shared if stem in modules), None)
+        if common:
+            shared[common].append(suite)
+        elif name in STORAGE_SUITES or name in TARGET_SOURCES or any(
+                module in FRAGMENTS or module in HOST_MODULES for module in modules):
             yield [suite]
         else:
             normal.append(suite)
+    for linked in shared.values():
+        if linked:
+            yield linked
     for offset in range(0, len(normal), 8):
         yield normal[offset:offset + 8]
 

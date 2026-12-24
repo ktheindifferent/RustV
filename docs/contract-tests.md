@@ -514,6 +514,21 @@ match. A malformed byte range requests the whole representation.
 
 ## Check HTTP response boundaries
 
+Run the listener, retry and response tests together to check both
+uses of the shared calendar. Each suite can also run on its own.
+
+```sh
+python3 tools/contracts.py stdlib.http_listener stdlib.http_retry stdlib.http --stage 2 --cases 256 --seed 834150 --sdk-coverage --timeout 1200
+```
+
+The [listener tests](../tests/contracts/stdlib/http_listener.rv) feed
+request bytes in fragments, test the loopback host and port and check
+the 16 KiB request header, 64-field and 16 MiB page limits. The
+[response tests](../tests/contracts/stdlib/http.rv) try every ASCII
+byte in header names and values and check which status codes allow a body.
+To check real connections, run `python3 tests/http_server.py build/rustv2`
+and `python3 tests/local_http.py build/rustv2` with a full SDK.
+
 ```sh
 python3 tools/contracts.py stdlib.http_stream --stage 2 --seed 957581 --cases 256 --sdk-coverage --timeout 1200
 python3 tools/contracts.py stdlib.http_stream --replay 0

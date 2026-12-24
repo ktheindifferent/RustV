@@ -600,8 +600,15 @@ because they run in other builds. The extra figures are informational.
 With `--sdk-coverage`, `read_coverage` also attributes LCOV from directly
 linked companions by original file and function. The `direct_coverage`
 section counts only linked declarations. Keep each companion in one test
-program so repeated builds cannot duplicate counts. Test the shared
-function dialog with `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`
+program so repeated builds cannot duplicate counts. In `tools/contracts.py`,
+`batches` groups the two calendar users and the two digest block users.
+`run_batch` links each companion once, even for a filtered selection.
+Run `python3 tests/contract_runner.py` and
+`python3 tools/contracts.py stdlib.digest_bytes stdlib.websocket stdlib.http_listener stdlib.http_retry --stage 2 --sdk-coverage --cases 256 --timeout 1200`.
+The full run used to report repeated coverage for
+`core/digest_blocks.rv/_digest_word` after both programs had passed.
+
+Test the shared function dialog with `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`
 and search for `core/regex_rewrite.rv/_rewrite` in the exported report.
 Rebuild stage 0 after changing the emitter. Check ordinary LCOV with
 `python3 tests/test_coverage.py` and live, saved and older results with
@@ -1130,6 +1137,12 @@ In `http_request.rv` pass lower-case names as the transport does.
 `test_download_generated_files` reuses a local listener and counts one
 connection per trial. Keep each reader's expected range independent
 of the bytes it returns, including malformed short and long replies.
+
+Run `python3 tools/contracts.py stdlib.http_listener stdlib.http --stage 2 --cases 256 --seed 834150`.
+Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder
+with split headers, loopback names and wrong ports. Check the exact page
+limit by length in the RustV policy. Use `tests/local_http.py` for actual
+socket and SDK package behavior.
 
 The HTTP server routes in `tests/contracts/stdlib/http.rv` run in the
 listener task while `test_http_generated_boundaries` varies client requests.
