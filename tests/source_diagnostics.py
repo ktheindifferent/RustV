@@ -50,6 +50,17 @@ with TemporaryDirectory(prefix="RustV source diagnostics ") as tmp:
         if first is None:
             first = rows
         assert rows == first
+
+        # The first 1 KiB boundary splits a scalar. A related declaration
+        # sends the lookup back across earlier checkpoints in the same file.
+        prefix = "fn pick(int x) -> int { x }\r\n//"
+        prefix = prefix.ljust(1023) + "🌼" + ("λ" * 2500) + "\r\n"
+        main.write_bytes((prefix + 'fn main() { print("雪"); let x = pick(false); '
+                          'let y: int = 2.0e-5; }\r\n').encode())
+        pair = run(main)
+        assert [token(row) for row in pair] == ["false", "2.0e-5"], pair
+        assert token(pair[0]["related"][0]) == "fn", pair
+        assert pair[0]["related"][0]["location"]["start"] == 0, pair
         # Adjacent identical declarations can share parameter syntax,
         # never the call target or the related declaration location.
         main.write_text("fn a<T>(T x, int n) -> T { x }\n"

@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_compiler_token_bounds() -> result<unit> {
+    trials(|n| {
+        let pad = text.repeat(" ", n % 13);
+        let start = text.byte_len(pad);
+        for (raw, token) in [("", ""), ("_val2.", "_val2"), ("10z ", "10z"), ("'x';", "'x'"),
+                ("\"🌱\\\"x\";", "\"🌱\\\"x\""), ("'\\\\'", "'\\\\'"), ("'open", "'"),
+                ("\"x\n\"", "\""), ("'x\r'", "'"), ("🌱!", "🌱"), ("雪!", "雪"), ("+x", "+")] {
+            let source = pad + raw;
+            let stop = start + text.byte_len(token);
+            test.equal(diagnostic_fallback(start, |i| text_byte_at(source, i)), stop);
+            test.equal(diagnostic_end(start, start + text.byte_len(raw), none(),
+                                      |i| text_byte_at(source, i)), stop);
+        }
+        let literal = int_text(n) + "_0.3e+2f64";
+        let next = start + text.byte_len(literal);
+        let sum = pad + literal + "-1";
+        test.equal(diagnostic_end(start, next, none(), |i| text_byte_at(sum, i)), next);
+        test.equal(diagnostic_end(0, 10, none(), |i| text_byte_at("5e-3 // x", i)), 4);
+        test.equal(diagnostic_end(0, 6, some(3), |i| text_byte_at("<<=   ", i)), 3);
+        ok(())
+    })
+}
+
+fn test_compiler_cached_positions() -> result<unit> {
+    trials(|n| {
+        let head = text.repeat("x", 1023) + "🌱";
+        let a = head + text.repeat("雪", n % 340);
+        let b = a + "\r\n" + text.repeat("λ", 1030);
+        let source = b + text.repeat("é\n", n % 300) + "🌱";
+        let mut known = none::<list<(int,int)>>();
+        for prefix in [head, b, "", a, source, head, text.repeat("x", 1023)] {
+            let stop = text.byte_len(prefix);
+            let (points, line, column) = diagnostic_position(known, stop, |i| text_byte_at(source, i));
+            let lines = text_split(prefix, "\n");
+            test.equal(line, list_len(lines));
+            test.equal(column, list_len(text.codepoints(lines[line - 1])) + 1);
+            test.expect(list_len(points) >= stop / 1024 + 1, "missing checkpoint");
+            test.expect(list_len(points) <= text.byte_len(source) / 1024 + 1, "duplicate checkpoint");
+            known = some(points);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_diagnostic_json() -> result<unit> {
+    trials(|n| {
+        let tag = int_text(n);
+        let site = diagnostic_location("\"雪.rv\"", 3, 4, n, n);
+        test.equal(site, "{\"path\":\"雪.rv\",\"line\":3,\"column\":4,\"start\":" +
+                         tag + ",\"end\":" + tag + "}");
+        let note = diagnostic_note(site, "\"here\"");
+        test.equal(note, "{\"location\":" + site + ",\"message\":\"here\"}");
+        let entry = diagnostic_entry(some(tag), some("E1"), "title\n  = detail\n  = fix", site, note,
+                                     |s| "\"" + s + "\"");
+        test.equal(entry, "{\"package\":\"" + tag + "\",\"severity\":\"error\",\"code\":\"E1\"," +
+                   "\"message\":\"title\",\"location\":" + site +
+                   ",\"help\":[\"detail\",\"fix\"],\"related\":[" + note + "]}");
+        test.equal(diagnostic_entry(none(), none(), "", "null", "", |s| "\"" + s + "\""),
+                   "{\"severity\":\"error\",\"code\":null,\"message\":\"\",\"location\":null," +
+                   "\"help\":[],\"related\":[]}");
+        ok(())
+    })
+}
