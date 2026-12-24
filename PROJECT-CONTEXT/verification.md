@@ -1440,6 +1440,13 @@ RustV name appears as a gap until its own module suite calls it. Prefer
 small independent reference models (see `stdlib/graph.rv` for all-pairs
 distances and `stdlib/ranges.rv` for scheduling). In `stdlib/parallel.rv`
 check the first failing batch, since workers can finish in any order.
+Run `python3 tools/contracts.py stdlib.process --stage 2 --cases 256 --seed 711013 --sdk-coverage --timeout 1200`.
+The child in `test_process_generated_child` inherits its test name.
+Handle its arguments before starting a trial to prevent recursive
+launches. Use the public calls for live capture and pipes. Link
+`core/process_io.rv` directly to test discard errors and observe
+close-before-wait ordering without a race.
+
 Use private temporary files for I/O. The SDK tests in `stdlib.audio`
 pass only invalid or empty WAVs to `audio.play_wav`. For nonempty frames
 `stdlib.playback` links the playback loop from `core/audio.rv` and all

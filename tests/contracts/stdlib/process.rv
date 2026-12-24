@@ -6,6 +6,9 @@ use std test;
 use std fs;
 use std io;
 use std text;
+use std bytes;
+use std encoding;
+use std task;
 
 fn test_process_capture() -> result<unit> {
     let argv = args();
@@ -110,4 +113,106 @@ fn test_process_decisions() -> result<unit> {
         test.equal(_rotate(size, size + 1), size > 0);
         ok(())
     });
+}
+
+fn test_process_generated_child() -> result<unit> {
+    // A spawned copy of this case handles one operation, never a trial.
+    let argv = args();
+    if list_len(argv) > 0 {
+        let mode = fs.display(argv[0]);
+        if mode == "quiet" { return ok(()); }
+        if mode == "pipe" {
+            while let some(line) = io.read_line()? { io.write_line(line)?; }
+            return ok(());
+        }
+        let data = fs.display(argv[1]);
+        if mode == "records" { return io.write_text(data + "\r\n\n" + data); }
+        return io.write_text(data);
+    }
+    let program = process.executable()?;
+    trials(|n| {
+        let data = "case " + int_text(n) + text.repeat(" λ",draw(n,0)%8);
+        let size = text.byte_len(data);
+        // Run at most one child per draw. Only decimal digits enter the
+        // shell command. All other arguments go directly to this program.
+        // Include all six actions in the fixed edge corpus.
+        match (n % 9) % 6 {
+            0 {
+                let args = ["literal",data];
+                if draw(n,1)%2 == 0 {
+                    test.equal(process.read_text(program,args,size)?,data);
+                } else {
+                    test.expect(is_err(process.read_text(program,args,size-1)), "short byte limit");
+                }
+            }
+            1 {
+                let report = process.capture_command(program,["literal",data])?;
+                test.equal((report.success,report.stdout,report.stderr),(true,data,""));
+            }
+            2 {
+                let result = process.run_inherited(program,["quiet",data])?;
+                test.equal(result,none::<text>());
+            }
+            3 {
+                let job = process.start_self([path("records"),path(data)])?;
+                test.equal(process.next_line(job)?,some(data));
+                test.equal(process.next_line(job)?,some(""));
+                test.equal(process.next_line(job)?,some(data));
+                test.equal(process.next_line(job)?,none::<text>());
+                test.equal(process.finish(job)?,0);
+            }
+            4 {
+                let pipe = process.pipe_self([path("pipe")])?;
+                process.pipe_write(pipe,data)?;
+                test.equal(process.pipe_read(pipe)?,some(data+"\n"));
+                test.expect(process.pipe_wait(pipe)?, "wait for EOF");
+                test.expect(is_err(process.pipe_write(pipe,data)), "post-wait write");
+            }
+            _ {
+                let marker = "rustv" + int_text(n);
+                let value = process.shell_text(sdk_path(),"echo "+marker,text.byte_len(marker)+2)?;
+                test.equal(text.trim(value),marker);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_process_record_limits() -> result<unit> {
+    trials(|n| {
+        let label = "exit " + int_text(n);
+        let message = label + " λ ";
+        let extra = if n%2==0 { hex"00ff0d0a" } else { hex"00ff" };
+        let record = bytes.concat(encoding.bytes(message),extra);
+        test.equal(next_line(record,|| err("unexpected discard"))?,some(message+"��"));
+        let err(reason) = _checked(false,label,err("decoding")) else { return err("failed status lost"); };
+        test.equal(reason,f"command failed ({label})");
+        test.equal(run_inherited(false,label)?,some(label));
+        let budget = if n==MAX_INT { n } else { n+1 };
+        test.equal(_budget(n),budget);
+        _within_limit(n,some(n))?;
+        test.expect(is_err(_within_limit(n,none())), "missing capture count");
+        let err(wire) = pipe_write(message,|sent| err(sent)) else { return err("lost write error"); };
+        test.equal(wire,message+"\n");
+        test.equal(pipe_read(wire)?,some(wire));
+        let closed: task.Slot<int> = task.slot();
+        let expected = n%2==0;
+        let waited = pipe_wait(|| {
+            test.expect(task.slot_publish(closed,0,n), "closed twice");
+        },|| {
+            test.equal(task.slot_read(closed).value,some(n));
+            ok(expected)
+        })?;
+        test.equal(waited,expected);
+        if n==0 {
+            let block = encoding.bytes(text.repeat("x",65535));
+            let full = bytes.concat(block,b"\n");
+            let line = next_line(full,|| err("discarded complete line"))?;
+            test.equal(line,some(text.repeat("x",65535)));
+            let long = bytes.concat(block,b"y");
+            test.expect(is_err(next_line(long,|| err("discard failed"))), "discard failure");
+            test.equal(next_line(long,|| ok(()))?,some(text.repeat("x",65535)+"y [truncated]"));
+        }
+        ok(())
+    })
 }

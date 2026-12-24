@@ -180,7 +180,7 @@
 
 - [Assertions and fixture reads](docs/api/test.md) use RustV on native targets. Equality failures retain scalar values and caller locations. Approximate comparisons accept the tolerance boundary and reject nonfinite tolerances.
 
-- [Process calls](docs/api/process.md) use RustV for shell selection, output bounds, exit status, pipe framing and decoding. A full 64 KiB diagnostic ending in LF stays intact. Longer diagnostics keep their prefix and the next read starts on a new line.
+- [Process calls](docs/api/process.md) use RustV for shell selection, output bounds, exit status, pipe framing and decoding. A full 64 KiB diagnostic ending in LF stays intact. Longer diagnostics keep their prefix and the next read starts on a new line. [Process trials](docs/contract-tests.md#check-child-processes) check capture and pipe limits with short-lived copies of the test program.
 
 - [TCP and UDP](docs/api/net.md) use RustV for numeric endpoints, resolver order, read and datagram limits, framed messages and write completion. A timed-out or oversized frame leaves its header and partial data available for a subsequent read. [Loopback tests](docs/contract-tests.md#check-tcp-and-udp) cover these operations without external services.
 

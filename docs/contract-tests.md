@@ -1070,6 +1070,22 @@ limit and the 66,000-byte text limit. Input `1` sends 4,096 packets
 in a single read. Adding a duplicate to that read exceeds the budget.
 Sending it in the next read succeeds and reports the duplicate.
 
+## Check child processes
+
+```sh
+python3 tools/contracts.py stdlib.process --stage 2 --seed 711013 --cases 256 --sdk-coverage --timeout 1200
+```
+
+The [process trials](../tests/contracts/stdlib/process.rv) use a copy
+of the test program as the child. A draw chooses one action, such as
+returning a UTF-8 argument, finishing without a newline or echoing a
+line through a pipe. Capture limits count bytes. Only a decimal number
+varies in the shell test. Other arguments pass directly to the child.
+
+Replay `0` for a 65,536-byte line ending in a newline and an equally
+long unterminated line. The tests check the truncation marker, discard
+errors and whether the writer closes before the parent waits.
+
 ## Check stream and filter bounds
 
 ```sh
