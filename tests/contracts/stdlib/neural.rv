@@ -4,6 +4,8 @@ use std neural as n;
 use std tensor as t;
 use std bytes as buf;
 use std math;
+use std encoding;
+use std random;
 
 fn neural_close(f64 x, f64 y) -> bool {
     math.finite64(x) && math.abs64(x - y) < 2e-7f64
@@ -303,6 +305,319 @@ fn test_neural_generated_sigmoid() -> result<unit> {
         test.close64(inputs[0],dx,1e-12f64);
         test.expect(is_err(n.gradients(net,values,targets,n.Loss::CrossEntropy)),"single-class objective");
         test.equal(n.parameters(net),params);
+        ok(())
+    })
+}
+
+// One hidden unit with output 2*h+1. Use exp(2*x) for both tanh and
+// its derivative so the reference does not share the library's formula.
+fn test_neural_activation_derivatives() -> result<unit> {
+    let params = [1f64,0f64,2f64,1f64];
+    trials(|seed| {
+        let hidden = [n.Activation::Relu,n.Activation::Tanh,n.Activation::Linear];
+        let target = math.real(draw(seed,0)%33)/16f64;
+        let targets = t.from_rows([[target]])?;
+        for x in [0f64,math.real(seed%1025)/128f64-4f64] {
+            let input = t.from_rows([[x]])?;
+            let z = math.exp64(2f64*x);
+            let sum = z+1f64;
+            let positive = x>0f64;
+            let expected = [(if positive { x } else { 0f64 },if positive { 1f64 } else { 0f64 }),
+                            ((z-1f64)/sum,4f64*z/(sum*sum)),(x,1f64)];
+            for i,kind in hidden {
+                let net = n.from_parameters([1,1,1],kind,params)?;
+                let (h,slope) = expected[i];
+                let pred = 2f64*h+1f64;
+                let error = pred-target;
+                let d = 2f64*error;
+                let dx = 2f64*d*slope;
+                let actual = n.forward(net,input)?;
+                test.equal(t.shape(actual),[1,1]);
+                test.close64(t.data(actual)[0],pred,1e-12f64);
+                let grad = n.gradients(net,input,targets,n.Loss::Squared)?;
+                test.close64(grad.loss,error*error,1e-11f64);
+                test.equal(list_len(grad.parameters),4);
+                for j,value in [x*dx,dx,h*d,d] {
+                    test.close64(grad.parameters[j],value,1e-10f64);
+                }
+                test.equal(t.shape(grad.inputs),[1,1]);
+                test.close64(t.data(grad.inputs)[0],dx,1e-11f64);
+                test.equal(n.parameters(net),params);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_neural_wire_limits() -> result<unit> {
+    let zero = encoding.u64_le(0);
+    let one = encoding.u64_le(1);
+    let zeros = buf.join([zero,zero,zero,zero],b"");
+    trials(|seed| {
+        let code = seed%4;
+        let kind = [n.Activation::Relu,n.Activation::Tanh,n.Activation::Sigmoid,n.Activation::Linear][code];
+        // Clear one exponent bit to keep the random word finite. Include
+        // negative zero explicitly because numeric equality loses its sign.
+        let word = draw(seed,0) & 0xffefffffffffffff;
+        let bias = 1 << 63;
+        let net = n.from_parameters([1,1],kind,[math.from_bits64(word),math.from_bits64(bias)])?;
+        let head = buf.join([option_ok_or(buf.from_octets([code,2,0,0]),"header")?,one,one],b"");
+        let body = buf.join([head,encoding.u64_le(word),encoding.u64_le(bias)],b"");
+        let model = buf.concat(b"RVN1",body);
+        let state = buf.join([b"RVA1",body,encoding.u64_le(seed),zeros],b"");
+        test.equal(n.encode(net),model);
+        test.equal(n.encode(n.decode(model)?),model);
+        let trained = n.resume(state)?;
+        test.equal(n.checkpoint(trained),state);
+        test.equal(n.updates(trained),seed);
+        test.equal(n.encode(n.model(trained)),model);
+        let mut wrong = model;
+        wrong[4] = 4+seed%252;
+        test.expect(is_err(n.decode(wrong)),"unknown activation");
+        wrong = model;
+        wrong[5] = [0,1,3,65,66,255][seed%6];
+        test.expect(is_err(n.decode(wrong)),"invalid width table");
+        wrong = model;
+        wrong[6+seed%2] = 1+seed%255;
+        test.expect(is_err(n.decode(wrong)),"reserved header byte");
+        let invalid = [0x7ff0000000000000,0xfff0000000000000,0x7ff8000000000001][seed%3];
+        let field = encoding.u64_le(invalid);
+        test.expect(is_err(n.from_parameters([1,1],kind,[0f64,math.from_bits64(invalid)])),"parameter");
+        test.expect(is_err(n.decode(buf.concat(model[..32],field))),"nonfinite bias");
+        for offset in [24,32,48,56,64,72] {
+            let damaged = buf.join([state[..offset],field,state[offset+8..]],b"");
+            test.expect(is_err(n.resume(damaged)),"nonfinite weight or moment");
+        }
+        let negative = encoding.u64_le(math.bits64(-1f64));
+        test.expect(is_err(n.resume(buf.concat(state[..72],negative))),"negative second moment");
+        let untrained = buf.join([state[..40],zero,one,zero,zero,zero],b"");
+        test.expect(is_err(n.resume(untrained)),"moment before first step");
+        if seed==MAX_INT {
+            let data = t.from_rows([[0f64]])?;
+            let err(why) = n.step(trained,data,data,n.Loss::Squared,1f64,0f64)
+                else { return err("optimizer counter wrapped"); };
+            test.equal(why,"optimizer step counter exhausted");
+            test.equal(n.checkpoint(trained),state);
+        }
+        ok(())
+    })
+}
+
+fn neural_failure<T>(result<T> outcome, text why) -> result<unit> {
+    let err(message) = outcome else { return err("accepted input: "+why); };
+    test.equal(message,why);
+    ok(())
+}
+
+fn test_neural_model_bounds() -> result<unit> {
+    let hidden = n.Activation::Relu;
+    trials(|seed| {
+        let widths = [for i in 0..65 { 1 }];
+        test.equal(n.parameter_count(widths)?,128);
+        test.equal(n.parameter_count([1048575,1])?,1048576);
+        neural_failure(n.parameter_count([1048576,1]),"network exceeds 1048576 parameters")?;
+        neural_failure(n.parameter_count([1]),"expected one to 64 dense layers")?;
+        let extra = [for i in 0..66+seed%8 { 1 }];
+        neural_failure(n.parameter_count(extra),"expected one to 64 dense layers")?;
+        for width in [0,1048577+seed%1024,MAX_INT] {
+            neural_failure(n.initialize([width,1],hidden,seed),"invalid dense layer width")?;
+        }
+        let count = 1+seed%8;
+        let net = n.initialize([1,count,1],hidden,seed)?;
+        let params = n.parameters(net);
+        test.equal(list_len(params),3*count+1);
+        test.equal(params[count..2*count],[for i in 0..count { 0f64 }]);
+        test.equal(params[3*count],0f64);
+        for item in params[..count] {
+            test.expect(math.abs64(item)<=math.sqrt64(6f64),"ReLU initialization");
+        }
+        neural_failure(n.from_parameters([1,count,1],hidden,params[..3*count]),
+                       "wrong number of network parameters")?;
+        if seed<3 {
+            // The encoder flushes a chunk after 1024 eight-byte parameters.
+            let size = 1023+seed;
+            let weights = [for i in 0..size { math.real(i) }];
+            let wide = n.from_parameters([size-1,1],hidden,weights)?;
+            let data = n.encode(wide);
+            test.equal(buf.len(data),24+8*size);
+            test.equal(n.parameters(n.decode(data)?),weights);
+            let last = encoding.u64_le(math.bits64(math.real(size-1)));
+            test.equal(data[buf.len(data)-8..],last);
+        }
+        if seed==0 {
+            // The training tape would need more than 16,777,216 values.
+            // Only the weights and input rows are needed to reject it.
+            let large = n.from_parameters([1,4096,1],hidden,[for i in 0..12289 { 0f64 }])?;
+            let rows = t.filled([4096,1],1f64)?;
+            neural_failure(n.gradients(large,rows,rows,n.Loss::Squared),"training batch is too large")?;
+        }
+        ok(())
+    })
+}
+
+fn test_neural_invalid_batches() -> result<unit> {
+    let loss = n.Loss::CrossEntropy;
+    let x = t.from_rows([[1f64]])?;
+    let two = t.from_rows([[1f64,0f64]])?;
+    let many = t.from_rows([[1f64,0f64],[0f64,1f64]])?;
+    let kind = n.Activation::Linear;
+    let net = n.from_parameters([1,2],kind,[0f64,0f64,0f64,0f64])?;
+    let base = n.adam(net);
+    let saved = n.checkpoint(base);
+    trials(|seed| {
+        let label = seed%2;
+        neural_failure(n.one_hot([],2),"invalid one-hot shape")?;
+        neural_failure(n.one_hot([label],0),"invalid one-hot shape")?;
+        neural_failure(n.one_hot([label,label],8388609+seed%512),"invalid one-hot shape")?;
+        neural_failure(n.confusion([label],[label],4097+seed%256),"invalid confusion matrix dimensions")?;
+        neural_failure(n.confusion([label],[],2),"invalid confusion matrix dimensions")?;
+        neural_failure(n.accuracy([],[]),"accuracy needs equal nonempty label lists")?;
+        neural_failure(n.accuracy([label],[label,label]),"accuracy needs equal nonempty label lists")?;
+        neural_failure(n.forward(net,t.reshape(two,[2])?),"expected a batch of rows")?;
+        neural_failure(n.forward(net,two),"network input width differs from batch")?;
+        neural_failure(n.gradients(net,x,many,loss),"target shape mismatch")?;
+        neural_failure(n.epoch(base,x,many,loss,1,1f64,0f64,seed),"invalid training batch size or row count")?;
+        neural_failure(n.epoch(base,x,two,loss,0,1f64,0f64,seed),"invalid training batch size or row count")?;
+        let bad = math.real(1+seed%256)/256f64;
+        let negative = t.from_rows([[-bad,1f64+bad]])?;
+        let excess = t.from_rows([[1f64+bad,0f64]])?;
+        for target in [negative,excess] {
+            neural_failure(n.loss(net,x,target,loss),"invalid class probability")?;
+        }
+        let invalid = t.from_rows([[0.5f64,0.50000002f64]])?;
+        neural_failure(n.loss(net,x,invalid,loss),"class probabilities must sum to one")?;
+        let near = t.from_rows([[0.5f64,0.500000005f64]])?;
+        test.close64(n.loss(net,x,near,loss)?,1.000000005f64*math.ln64(2f64),1e-12f64);
+        let inf = math.from_bits64(0x7ff0000000000000);
+        for (rate,clip) in [(0f64,0f64),(-bad,1f64),(inf,0f64),(bad,-bad),(bad,inf)] {
+            neural_failure(n.step(base,x,two,loss,rate,clip),
+                           "expected positive learning rate and nonnegative gradient limit")?;
+        }
+        test.equal(n.checkpoint(base),saved);
+        ok(())
+    })
+}
+
+fn test_neural_clip_and_scaler() -> result<unit> {
+    let kind = n.Activation::Linear;
+    let model = n.from_parameters([1,1],kind,[0f64,0f64])?;
+    let initial = n.adam(model);
+    let before = n.checkpoint(initial);
+    let y = t.from_rows([[1f64]])?;
+    let loss = n.Loss::Squared;
+    trials(|seed| {
+        let sign = if seed%2==0 { 1f64 } else { -1f64 };
+        let huge = t.from_rows([[sign*1e160f64]])?;
+        neural_failure(n.loss(model,y,huge,loss),"nonfinite network loss")?;
+        neural_failure(n.step(initial,huge,y,loss,0.1f64,0f64),"nonfinite optimizer update")?;
+        let clipped = n.step(initial,huge,y,loss,0.1f64,1f64)?;
+        test.equal(n.updates(clipped),1);
+        let weights = n.parameters(n.model(clipped));
+        test.close64(weights[0],sign*0.1f64/(1f64+1e-8f64),1e-12f64);
+        test.expect(math.finite64(weights[1]),"finite bias");
+        test.equal(n.checkpoint(initial),before);
+        let a = math.real(seed%1024)-512f64;
+        let gap = math.real(1+draw(seed,1)%32);
+        let b = a+gap;
+        let raw = t.from_rows([[b,a],[b,a+2f64*gap]])?;
+        let scale = n.fit_scaler(raw)?;
+        let centered = n.standardize(scale,raw)?;
+        test.equal(t.shape(centered),[2,2]);
+        for i,v in [0f64,-1f64,0f64,1f64] {
+            test.close64(t.data(centered)[i],v,1e-12f64);
+        }
+        let restored = n.unscale(scale,centered)?;
+        for i,v in t.data(raw) { test.close64(t.data(restored)[i],v,1e-12f64); }
+        neural_failure(n.standardize(scale,y),"scaler feature count mismatch")?;
+        neural_failure(n.unscale(scale,y),"scaler feature count mismatch")?;
+        ok(())
+    })
+}
+
+// Gather rows independently of tensor.gather so every shuffled sample
+// must stay paired with its own label, including the last short batch.
+fn test_neural_epoch_batches() -> result<unit> {
+    let base = n.adam(n.from_parameters([1,1],n.Activation::Linear,[0.25f64,0.5f64])?);
+    let loss = n.Loss::Squared;
+    trials(|seed| {
+        let count = 3 + 2*(seed%4);
+        let x = [for i in 0..count { [math.real(i)-2f64] }];
+        let y = [for i in 0..count { [math.real(i*i+1)/8f64] }];
+        let inputs = t.from_rows(x)?;
+        let targets = t.from_rows(y)?;
+        let order = random.shuffled([for i in 0..count { i }],seed);
+        let rate = 0.01f64;
+        let mut expected = base;
+        for step in 0..(count+1)/2 {
+            let at = step*2;
+            let first = order[at];
+            let mut a = [x[first]];
+            let mut b = [y[first]];
+            if at+1<count {
+                let second = order[at+1];
+                push(a,x[second]);
+                push(b,y[second]);
+            }
+            expected = n.step(expected,t.from_rows(a)?,t.from_rows(b)?,loss,rate,1f64)?;
+        }
+        let actual = n.epoch(base,inputs,targets,loss,2,rate,1f64,seed)?;
+        test.equal(n.updates(actual),(count+1)/2);
+        test.equal(n.checkpoint(actual),n.checkpoint(expected));
+        let one = n.epoch(base,inputs,targets,loss,MAX_INT,rate,1f64,seed)?;
+        test.equal(n.updates(one),1);
+        test.equal(n.updates(base),0);
+        let zero = t.filled([1,1],0f64)?;
+        let stationary = n.step(base,zero,t.from_rows([[0.5f64]])?,loss,rate,1f64)?;
+        test.equal(n.parameters(n.model(stationary)),[0.25f64,0.5f64]);
+        test.equal(n.updates(stationary),1);
+        ok(())
+    })
+}
+
+fn test_neural_finite_outputs() -> result<unit> {
+    let kind = n.Activation::Linear;
+    let squared = n.Loss::Squared;
+    let large = math.from_bits64(0x7fefffffffffffff);
+    let zero = t.filled([1,1],0f64)?;
+    let one = t.filled([1,1],1f64)?;
+    let vector = t.reshape(one,[1])?;
+    let unit = n.from_parameters([1,1],kind,[1f64,0f64])?;
+    let start = n.adam(unit);
+    let scale = n.fit_scaler(one)?;
+    trials(|seed| {
+        neural_failure(n.from_parameters([0,1],kind,[0f64]),"invalid dense layer width")?;
+        for invalid in [vector,t.filled([1,1,1],1f64)?] {
+            let why = "expected a batch of rows";
+            neural_failure(n.classify(unit,invalid),why)?;
+            neural_failure(n.probabilities(unit,invalid),why)?;
+            neural_failure(n.loss(unit,invalid,zero,squared),why)?;
+            neural_failure(n.fit_scaler(invalid),why)?;
+            neural_failure(n.standardize(scale,invalid),why)?;
+            neural_failure(n.unscale(scale,invalid),why)?;
+            neural_failure(n.epoch(start,invalid,zero,squared,1,0.1f64,1f64,seed),why)?;
+            neural_failure(n.epoch(start,one,invalid,squared,1,0.1f64,1f64,seed),why)?;
+        }
+        let wrong = t.filled([1,2],0f64)?;
+        neural_failure(n.step(start,one,wrong,squared,0.1f64,1f64),"target shape mismatch")?;
+        neural_failure(n.epoch(start,one,wrong,squared,1,0.1f64,1f64,seed),"target shape mismatch")?;
+        let signed = if seed%2==0 { large } else { -large };
+        let huge = t.filled([1,1],signed)?;
+        let opposite = t.filled([1,1],-signed)?;
+        let weight = n.from_parameters([1,1],kind,[signed,0f64])?;
+        let bias = n.from_parameters([1,1],kind,[signed,signed])?;
+        let double = t.filled([1,1],2f64)?;
+        let no_fit = "nonfinite tensor value";
+        let overflow = "nonfinite tensor arithmetic";
+        neural_failure(n.forward(weight,double),no_fit)?;
+        neural_failure(n.forward(bias,one),overflow)?;
+        neural_failure(n.gradients(weight,zero,one,squared),no_fit)?;
+        let constant = n.fit_scaler(huge)?;
+        neural_failure(n.standardize(constant,opposite),overflow)?;
+        neural_failure(n.unscale(constant,huge),overflow)?;
+        test.equal(t.data(n.standardize(constant,huge)?),[0f64]);
+        test.equal(t.data(n.forward(weight,zero)?),[0f64]);
+        let extremes = n.from_parameters([1,2],kind,[0f64,0f64,signed,-signed])?;
+        neural_failure(n.loss(extremes,one,n.one_hot([0],2)?,n.Loss::CrossEntropy),no_fit)?;
         ok(())
     })
 }

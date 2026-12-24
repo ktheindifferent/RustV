@@ -514,6 +514,16 @@ python3 tests/stages/stats_numeric.py
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
 derivatives with finite differences and exact dot-product gradients.
 They check clipping and restore Adam checkpoints from lossless files.
+
+Run `python3 tools/contracts.py stdlib.neural --cases 1024 --seed 827098`
+for the [dense network tests](../tests/contracts/stdlib/neural.rv).
+For a single hidden unit they calculate the input and parameter
+derivatives directly. A separate check pairs shuffled rows with their
+labels and compares each optimizer step with a complete epoch, including
+a short final batch. The tests assemble model and optimizer records
+from little-endian words. They check signed zero, invalid moments,
+nonfinite values, counter exhaustion and the 8,192-byte packing boundary.
+
 Run `python3 tools/contracts.py stdlib.tensor --cases 2048` for generated
 tensor checks. The [tests](../tests/contracts/stdlib/tensor.rv) compare
 batched products with individual dot products, check image borders and

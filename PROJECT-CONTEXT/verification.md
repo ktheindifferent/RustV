@@ -234,6 +234,14 @@ the shape test distinguish the 16,777,216-element limit from one row
 over it without materializing either shape. The attention test places
 a nonfinite product above the diagonal to check masking before evaluation.
 
+Run `python3 tools/contracts.py stdlib.neural --cases 1024 --seed 827098`
+for dense network and optimizer bounds. Keep the `RVN1` and `RVA1`
+fixtures independent of `neural.encode` and `neural.checkpoint`.
+The 4,096-row batch with 4,096 hidden units must fail the training
+size check before the library allocates the activation tensors.
+For arithmetic overflow, matrix products fail value validation
+and elementwise operations report an arithmetic error.
+
 Run `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 1024 --seed 908485 --measure-stdlib`.
 Sum the matrices from `transformer.shapes` to test the exact parameter cap
 without allocating a maximum model. Exchanging a vocabulary item for two
