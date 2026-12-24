@@ -113,6 +113,7 @@ TARGET_SOURCES = {
 PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 COMPANIONS = {
     **TARGET_SOURCES,
+    "stdlib.document": ("document",),
     "stdlib.desktop_input": ("system",),
     "stdlib.digest_bytes": ("digest_blocks", "sha256"),
     "stdlib.dsp_frames": ("dsp",),

@@ -290,6 +290,9 @@ TEST_CHECKS := core/test/test_assertions.rv core/test/test_fixtures.rv
 build/test_checks.rs: $(TEST_CHECKS) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(TEST_CHECKS))
 
+build/document.rs: core/runtime/document.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
+
 PROCESS_SOURCES := core/runtime/process_io.rv core/process.rv
 build/process.rs: $(PROCESS_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(PROCESS_SOURCES))
@@ -342,7 +345,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 $(GENE
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/test_checks.rs build/process.rs \
+SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/test_checks.rs build/document.rs build/process.rs \
     build/service.rs build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs \
     build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs \
     build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs \

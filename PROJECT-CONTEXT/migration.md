@@ -63,6 +63,8 @@ When adapting a flat list to a second generated runtime, use
 This keeps reads constant-space even when the caller retains its list.
 See `stdlib/modules/bytes/byte_search.rs` and `tests/sdk/shared_sync.py`.
 
+- `core/runtime/document.rv` verifies signatures and selects a fixed converter argument list inside the sandbox. Keep the 1,024-byte PDF and 16,384-byte FictionBook probes bounded. The worker in `stdlib/modules/document.rs` mounts the source read-only, caps resources, reaps the child and reads at most one byte over the output limit. Run `python3 tools/contracts.py stdlib.document --stage 2` without external engines.
+
 - `core/system.rv` checks clipboard writes and notifications. `core/ui/desktop_messages.rv` encodes display updates, checks readiness and prepares notification text. The host owns process I/O, timeouts and the bounded clipboard read. Run `python3 tests/stages/desktop_actions.py` with the built SDK.
 
 - `core/error.rv` owns the portable details of a structured error and 20 public functions, including result conversion and chain formatting. `core/runtime/error_context.rv` adds lazy `with_context` for both callback modes. The compiler provides `here` and `trace` locations. The host retains the original system failure and shared handles. Run `python3 tools/contracts.py stdlib.error --measure-stdlib` and `python3 tests/stages/structured_errors.py`.

@@ -195,6 +195,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("native_core", [ROOT / "core/native/native_core.rv"], "emit-sync", "--export-runtime")
     translate("test_checks", [ROOT / "core/test/test_assertions.rv", ROOT / "core/test/test_fixtures.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
+    translate("document", [ROOT / "core/runtime/document.rv"], "emit-sync",
+              "--use-runtime", "crate::native_core::rustv")
     translate("process", [ROOT / "core/runtime/process_io.rv", ROOT / "core/process.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
     translate("service", [ROOT / "core/runtime/service_policy.rv", ROOT / "core/service.rv"], "emit-sync",

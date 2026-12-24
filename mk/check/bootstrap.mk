@@ -69,6 +69,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/test_checks.rs build/test-checks-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(PROCESS_SOURCES) -o build/process-stage2.rs
 	cmp build/process.rs build/process-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/runtime/document.rv -o build/document-stage2.rs
+	cmp build/document.rs build/document-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(SERVICE_SOURCES) -o build/service-stage2.rs
 	cmp build/service.rs build/service-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES) -o build/json_scan-stage2.rs

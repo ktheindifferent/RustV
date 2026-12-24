@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std document;
+use std fs;
+use std test;
+use std bytes as buf;
+use std text;
+use std encoding;
+
+fn _doc_bytes(list<int> values) -> bytes { option_unwrap_or(buf.from_octets(values), b"") }
+
+fn test_document_converters() -> result<unit> {
+    let files = [
+        ("PDF", b"padding%PDF-1.7", "pdftotext"),
+        ("Doc", _doc_bytes([208,207,17,224,161,177,26,225]), "libreoffice"),
+        ("RTF", b"{\\rtf1", "libreoffice"),
+        ("rtf", buf.concat(_doc_bytes([239,187,191]), b"{\\rtf"), "libreoffice"),
+        ("docx", _doc_bytes([80,75,3,4]), "libreoffice"),
+        ("ODT", _doc_bytes([80,75,5,6]), "libreoffice"),
+        ("epub", _doc_bytes([80,75,3,4]), "ebook-convert"),
+        ("chm", b"ITSF", "ebook-convert"),
+        ("FB2", b"<?xml?><FictionBook>", "ebook-convert")];
+    for (ext, data, engine) in files {
+        let plan = _conversion(ext, data, 15)?;
+        test.equal(plan.file, "/work/document." + text.ascii_lower(ext));
+        test.equal(plan.timeout, 15);
+        test.equal(plan.args[0], "/usr/bin/" + engine);
+        test.equal(list_contains(plan.args, plan.file), true);
+        test.equal(extract(ext, data, |entry| ok(int_text(entry.timeout)))?, "120000");
+        test.equal(extract_for(ext, data, 0, |entry| ok(int_text(entry.timeout)))?, "0");
+        test.equal(extract_for(ext, data, 120001, |entry| ok(int_text(entry.timeout)))?, "120000");
+        test.equal(extract(ext, data, |entry| err("converter failed")), err("converter failed"));
+        test.equal(extract(ext, b"", |entry| ok("bad")), err("document signature differs from its extension"));
+    }
+    for invalid in ["../pdf", ".pdf", "pdf\0", "pDf ", "png", "", "💾"] {
+        test.equal(extract(invalid, b"%PDF-", |p| ok("ran")), err("document signature differs from its extension"));
+    }
+    test.equal(_output_limit(), 33554432);
+    ok(())
+}
+
+fn test_document_scan_boundaries() -> result<unit> {
+    let pad = encoding.bytes(text.repeat("a", 1019));
+    let pdf = buf.concat(pad, b"%PDF-");
+    test.equal(_signature("pdf", pdf), true);
+    test.equal(_signature("pdf", buf.concat(b" ", pdf)), false);
+    test.equal(_signature("pdf", buf.concat(pdf, b" ")), true);
+    let ebook = buf.concat(encoding.bytes(text.repeat(".", 60)), b"BOOKMOBI");
+    for suffix in ["mobi", "azw", "azw3"] {
+        test.equal(_signature(suffix, ebook), false);
+        test.equal(_signature(suffix, buf.concat(ebook, b"\0")), true);
+        test.equal(_signature(suffix, buf.concat(b"TPZ0", ebook)), true);
+        test.equal(_signature(suffix, buf.concat(_doc_bytes([80,75,3,4]), ebook)), true);
+        test.equal(_signature(suffix, buf.concat(b"TPZ!", ebook)), false);
+    }
+    let narrow = b"<FiCTionBOoK";
+    let little = b"<\0F\0i\0c\0t\0i\0o\0n\0B\0o\0o\0k\0";
+    let big = b"\0<\0f\0i\0c\0t\0i\0o\0n\0b\0o\0o\0k";
+    for tag in [narrow, little, big] {
+        let prefix = encoding.bytes(text.repeat(".", 16384 - buf.len(tag)));
+        let limit = buf.concat(prefix, tag);
+        test.equal(_signature("fb2", limit), true);
+        test.equal(_signature("fb2", buf.concat(b".", limit)), false);
+        test.equal(_signature("fb2", tag), true);
+        test.equal(_signature("fb2", buf.index_range(tag, 0, some(buf.len(tag) - 1), false)), false);
+    }
+    ok(())
+}
+
+fn test_document_malformed() -> result<unit> {
+    trials(|n| {
+        let data = encoding.bytes(text.repeat("x", n % 128));
+        let pad = buf.concat(data, b"<fictionb00k");
+        test.equal(_signature("fb2", pad), false);
+        test.equal(_signature("fb2", buf.concat(pad, b"<FICTIONBOOK")), true);
+        test.equal(_signature("rtf", buf.concat(_doc_bytes([239,187,191]), data)), false);
+        let timeout = if n > 120000 { 120000 } else { n };
+        test.equal(extract_for("chm", b"ITSF", n, |plan| ok(int_text(plan.timeout)))?, int_text(timeout));
+        ok(())
+    })
+}
+
+fn test_document_entry_points() -> result<unit> {
+    // An absent pack must never cause a fallback to a system converter.
+    let tmp = fs.temporary()?;
+    let issue = "document signature differs from its extension";
+    test.equal(document.extract(tmp.path, "pdf", b"RTF"), err(issue));
+    test.equal(document.extract_for(tmp.path, "rtf", b"", 0), err(issue));
+    let err(problem) = document.extract(tmp.path, "pdf", b"%PDF-1.5") else { return err("expected missing pack"); };
+    test.expect(text.starts_with(problem, "cannot find SDK document engines: "), "missing pack");
+    ok(())
+}

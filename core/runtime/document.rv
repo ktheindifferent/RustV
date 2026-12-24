@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only a recognized suffix with matching content can select a converter
+// or enter a path inside the isolated worker.
+use std bytes as buf;
+use std text;
+
+struct _Conversion(text file, list<text> args, int timeout);
+
+fn _prefix(bytes data, list<int> signature) -> bool {
+    if buf.len(data) < list_len(signature) { return false; }
+    for i, value in signature {
+        if byte_at(data, i) != value { return false; }
+    }
+    true
+}
+
+fn _zip(bytes data) -> bool {
+    _prefix(data, [80,75,3,4]) || _prefix(data, [80,75,5,6])
+}
+
+// Check the ASCII marker in UTF-8 or either UTF-16 byte order. Include
+// the zero byte of every wide code unit, even at the end of the sample.
+fn _fiction_tag(bytes data, int start, int step, int lane, int end) -> bool {
+    let tag = b"<fictionbook";
+    if start + step * buf.len(tag) > end { return false; }
+    for i in 0..buf.len(tag) {
+        let at = start + step * i;
+        if step == 2 && byte_at(data, at + 1 - lane) != 0 { return false; }
+        let value = byte_at(data, at + lane);
+        let folded = if value >= 65 && value <= 90 { value + 32 } else { value };
+        if folded != byte_at(tag, i) { return false; }
+    }
+    true
+}
+
+fn _fiction(bytes data) -> bool {
+    let size = buf.len(data);
+    let end = if size < 16384 { size } else { 16384 };
+    for i in 0..end {
+        if byte_at(data, i) != 60 { continue; }
+        if _fiction_tag(data, i, 1, 0, end) || _fiction_tag(data, i, 2, 0, end) ||
+           (i > 0 && _fiction_tag(data, i - 1, 2, 1, end)) { return true; }
+    }
+    false
+}
+
+fn _signature(text suffix, bytes data) -> bool {
+    let size = buf.len(data);
+    match suffix {
+        "pdf" {
+            let sample = if size <= 1024 { data } else { buf.index_range(data, 0, some(1024), false) };
+            is_some(buf.find(sample, b"%PDF-"))
+        }
+        "doc" { _prefix(data, [208,207,17,224,161,177,26,225]) }
+        "docx" | "odt" | "epub" { _zip(data) }
+        "rtf" {
+            if _prefix(data, [239,187,191]) {
+                buf.get_range(data, 3, some(8), false) == some(b"{\\rtf")
+            } else { buf.starts_with(data, b"{\\rtf") }
+        }
+        "chm" { buf.starts_with(data, b"ITSF") }
+        "fb2" { _fiction(data) }
+        "azw" | "azw3" | "mobi" {
+            size > 68 && (buf.index_range(data, 60, some(68), false) == b"BOOKMOBI" ||
+                          buf.starts_with(data, b"TPZ0") || _zip(data))
+        }
+        _ { false }
+    }
+}
+
+fn _conversion(text extension, bytes data, int timeout) -> result<_Conversion> {
+    if buf.len(data) > 64 << 20 { return err("document exceeds the 64 MiB input limit"); }
+    let suffix = text.ascii_lower(extension);
+    if !_signature(suffix, data) { return err("document signature differs from its extension"); }
+    let file = "/work/document." + suffix;
+    let output = "/work/document.txt";
+    let args = match suffix {
+        "pdf" { ["/usr/bin/pdftotext", "-enc", "UTF-8", "-nopgbrk", file, output] }
+        "doc" | "docx" | "odt" | "rtf" {
+            ["/usr/bin/libreoffice", "--headless", "--nologo", "--nodefault", "--nolockcheck",
+             "--norestore", "-env:UserInstallation=file:///work/profile", "--convert-to",
+             "txt:Text (encoded):UTF8", "--outdir", "/work", file]
+        }
+        _ { ["/usr/bin/ebook-convert", file, output] }
+    };
+    ok(_Conversion(file, args, if timeout < 120000 { timeout } else { 120000 }))
+}
+
+fn _output_limit() -> int { 32 << 20 }
+
+fn extract_for(text extension, bytes data, int timeout, mut fn(_Conversion) -> result<text> run) -> result<text> {
+    let value = run(_conversion(extension, data, timeout)?)?;
+    if text.byte_len(value) > _output_limit() { return err("document exceeds the output limit"); }
+    ok(value)
+}
+
+fn extract(text extension, bytes data, mut fn(_Conversion) -> result<text> run) -> result<text> {
+    extract_for(extension, data, 120000, run)
+}

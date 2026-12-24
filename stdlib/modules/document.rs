@@ -9,15 +9,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_INPUT: usize = 64 << 20;
-const MAX_OUTPUT: u64 = 32 << 20;
+include!(concat!(env!("RUSTV_CORE_DIR"), "/document.rs"));
 
 pub fn rv_extract(
     sdk: PathBuf,
     extension: String,
     input: Arc<[u8]>,
 ) -> TaskFuture<Result<String, String>> {
-    rv_extract_for(sdk, extension, input, 120000)
+    Box::pin(worker(move || {
+        rustv::rv_extract(extension, input.clone(), |plan| {
+            convert(&sdk, &input, plan).map_err(|e| e.to_string())
+        })
+    }))
 }
 pub fn rv_extract_for(
     sdk: PathBuf,
@@ -26,58 +29,18 @@ pub fn rv_extract_for(
     timeout_ms: u64,
 ) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
-        extract(
-            sdk,
-            &extension,
-            &input,
-            Duration::from_millis(timeout_ms.min(120000)),
-        )
-        .map_err(|e| e.to_string())
+        rustv::rv_extract_for(extension, input.clone(), timeout_ms, |plan| {
+            convert(&sdk, &input, plan).map_err(|e| e.to_string())
+        })
     }))
 }
 
-fn extract(
-    sdk: PathBuf,
-    extension: &str,
+fn convert(
+    sdk: &std::path::Path,
     input: &[u8],
-    timeout: Duration,
+    plan: rustv::rv__Conversion,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    if input.len() > MAX_INPUT {
-        return Err("document exceeds the 64 MiB input limit".into());
-    }
-    let suffix = extension.to_ascii_lowercase();
-    if !signature_matches(&suffix, input) {
-        return Err("document signature differs from its extension".into());
-    }
-    let input_name = format!("/work/document.{suffix}");
-    let converter = match suffix.as_str() {
-        "pdf" => vec![
-            "/usr/bin/pdftotext",
-            "-enc",
-            "UTF-8",
-            "-nopgbrk",
-            &input_name,
-            "/work/document.txt",
-        ],
-        "doc" | "docx" | "odt" | "rtf" => vec![
-            "/usr/bin/libreoffice",
-            "--headless",
-            "--nologo",
-            "--nodefault",
-            "--nolockcheck",
-            "--norestore",
-            "-env:UserInstallation=file:///work/profile",
-            "--convert-to",
-            "txt:Text (encoded):UTF8",
-            "--outdir",
-            "/work",
-            &input_name,
-        ],
-        "epub" | "mobi" | "azw" | "azw3" | "fb2" | "chm" => {
-            vec!["/usr/bin/ebook-convert", &input_name, "/work/document.txt"]
-        }
-        _ => return Err(format!("unsupported document extension {extension:?}").into()),
-    };
+    let timeout = Duration::from_millis(plan.p_timeout);
     let root = sdk
         .join("engines")
         .canonicalize()
@@ -123,7 +86,7 @@ fn extract(
             "--ro-bind",
         ])
         .arg(&source)
-        .arg(&input_name)
+        .arg(plan.p_file)
         .args([
             "--chdir",
             "/work",
@@ -162,7 +125,7 @@ fn extract(
             "\"$@\" >/dev/null; exec /bin/cat /work/document.txt",
             "document-extract",
         ])
-        .args(converter)
+        .args(plan.p_args.into_vec())
         .stdin(Stdio::null())
         .stdout(Stdio::from(output.try_clone()?))
         .stderr(Stdio::null());
@@ -196,46 +159,10 @@ fn extract(
     }
     output.seek(SeekFrom::Start(0))?;
     let mut result = String::new();
-    output.take(MAX_OUTPUT + 1).read_to_string(&mut result)?;
-    if result.len() as u64 > MAX_OUTPUT {
-        return Err("document exceeds the output limit".into());
-    }
+    output.take(rustv::rv__output_limit() + 1).read_to_string(&mut result)?;
     Ok(result)
 }
 
-fn signature_matches(suffix: &str, input: &[u8]) -> bool {
-    let zip = input.starts_with(b"PK\x03\x04") || input.starts_with(b"PK\x05\x06");
-    match suffix {
-        "pdf" => input[..input.len().min(1024)]
-            .windows(5)
-            .any(|s| s == b"%PDF-"),
-        "doc" => input.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
-        "docx" | "odt" | "epub" => zip,
-        "rtf" => input
-            .strip_prefix(&[0xef, 0xbb, 0xbf])
-            .unwrap_or(input)
-            .starts_with(br"{\rtf"),
-        "chm" => input.starts_with(b"ITSF"),
-        "fb2" => {
-            let sample = &input[..input.len().min(16384)];
-            let marker = b"<fictionbook";
-            sample
-                .windows(marker.len())
-                .any(|s| s.eq_ignore_ascii_case(marker))
-                || sample.windows(marker.len() * 2).any(|s| {
-                    [0, 1].iter().any(|&index| {
-                        s.chunks_exact(2).zip(marker).all(|(pair, c)| {
-                            pair[1 - index] == 0 && pair[index].eq_ignore_ascii_case(c)
-                        })
-                    })
-                })
-        }
-        "azw" | "azw3" | "mobi" => {
-            input.len() > 68 && (&input[60..68] == b"BOOKMOBI" || input.starts_with(b"TPZ0") || zip)
-        }
-        _ => false,
-    }
-}
 fn installed_converters(sdk: &std::path::Path) -> Option<[bool; 3]> {
     let bin = sdk.join("engines/usr/bin");
     let present = |name: &str| {
