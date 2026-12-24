@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
+mod metadata;
 #[allow(dead_code)]
 mod shard;
 use rustv_modules::encoding::Sha1;

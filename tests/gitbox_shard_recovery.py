@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from http.server import ThreadingHTTPServer
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,22 @@ def git(root, *args):
 
 def sidecar(part):
     return part.with_name(f".{part.name}.manifest.json")
+
+
+def check_manifests(part):
+    # Embedded bytes participate in the sidecar digest. Equivalent JSON
+    # with changed whitespace or field order would invalidate old files.
+    raw = pq.read_metadata(part).metadata[b"gitbox.parquet-shard.manifest.v1"]
+    record = json.loads(raw)
+    assert record["schema_version"] == "gitbox.parquet-shard.v1"
+    assert raw == json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    contents = sidecar(part).read_bytes()
+    manifest = json.loads(contents)
+    assert contents == json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2).encode()
+    assert manifest["embedded_manifest_sha1"] == hashlib.sha1(raw).hexdigest()
+    assert manifest["output_sha1"] == hashlib.sha1(part.read_bytes()).hexdigest()
+    assert manifest["output_size"] == part.stat().st_size
+    assert manifest["rows"] == len(record["inputs"])
 
 
 def interrupted_state(parts, replacements, phase):
@@ -120,6 +137,7 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
     sync(producer)
     old = parts / "part-00000.parquet"
     assert old.is_file() and sidecar(old).is_file()
+    check_manifests(old)
     (source / "main.rs").write_text("two\n")
     git(source, "commit", "-qam", "second")
     git(source, "push", "-q", remote, "main")
@@ -131,6 +149,7 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
     sync(producer)
     new = parts / "part-00001.parquet"
     assert new.is_file() and not old.exists() and not loose.exists()
+    check_manifests(new)
     assert pq.read_table(new, columns=["commit_id"]).column(0).to_pylist() == [commit]
     expected = snapshot(mirror / ".gitbox")
     replacements = root / "completed-shards"

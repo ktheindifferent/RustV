@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Persisted v1 objects have sorted field names. Keep that order in the
+// records so their compact text, sidecars and embedded checksums agree
+// with existing shards.
+use std json;
+
+json struct Journal(list<text> new_parts, list<text> old_parts, text phase, text schema_version);
+json struct Input(option<text> export_fingerprint, text logical_id, text source_path,
+                  text source_sha1, int source_size);
+json struct Embedded(list<Input> inputs, text schema_version, int target_bytes);
+json struct Sidecar(text embedded_manifest_sha1, text output_sha1, int output_size,
+                    text part_name, int rows, text schema_version);
+
+fn journal(text version, bool ready, list<text> old_parts, list<text> new_parts) -> result<text> {
+    let phase = if ready { "ready" } else { "preparing" };
+    json.encode_record_pretty(Journal(new_parts, old_parts, phase, version))
+}
+
+fn embedded(text version, int target, list<Input> inputs) -> result<text> {
+    json.encode_record(Embedded(inputs, version, target))
+}
+
+fn sidecar(text version, text name, int rows, int size, text digest, text manifest) -> result<text> {
+    json.encode_record_pretty(Sidecar(manifest, digest, size, name, rows, version))
+}

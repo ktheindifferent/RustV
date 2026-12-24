@@ -411,7 +411,7 @@ fn part_sidecar_path(path: &Path) -> PathBuf {
 
 // Only file names cross the worker boundary. The caller supplies the
 // dataset root as a native path and retains the original file identities.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 struct IndexPacket {
     exports: Vec<(String, VerifiedShardReference)>,
     stable: Vec<(StableResumeExportKey, VerifiedShardReference)>,

@@ -483,7 +483,7 @@ SDK_PACKAGES := $(patsubst stdlib/packages/%/Cargo.toml,build/packages/lib%.rlib
 	build/packages/gitbox_storage.sha256
 HOST_MANIFEST := build/packages/host-libraries.txt
 HOST_RLIBS = $(addprefix build/stdlib-deps/,$(filter %.rlib,$(file <$(HOST_MANIFEST))))
-GITBOX_STORAGE_MODULES := research binary checkouts
+GITBOX_STORAGE_MODULES := research binary checkouts metadata
 GITBOX_STORAGE_RS := $(addprefix build/gitbox_,$(addsuffix .rs,$(GITBOX_STORAGE_MODULES)))
 
 $(GITBOX_STORAGE_RS): build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0 Makefile

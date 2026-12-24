@@ -208,6 +208,20 @@ impl Value {
         }
     }
 
+    pub fn as_array(&self) -> Option<&[Self]> {
+        match &self.p_node {
+            Node::v_Array(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+
+    pub fn as_object(&self) -> Option<&std::collections::BTreeMap<String, Self>> {
+        match &self.p_node {
+            Node::v_Object(fields) => Some(fields.as_map()),
+            _ => None,
+        }
+    }
+
     pub fn get(&self, key: &str) -> Option<&Self> {
         if let Node::v_Object(fields) = &self.p_node {
             fields.as_map().get(key)

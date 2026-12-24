@@ -10,8 +10,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::Sha1;
+use crate::metadata::{self, records};
+use rustv_modules::json::Value;
 use rustv_parquet::storage::{Reader, Record, Schema, Writer};
-use serde_json::{Value, json};
+use rustv_std::{RvList, block_on};
 
 include!("shard_api.rs");
 
@@ -915,18 +917,14 @@ fn claim_rewrite_transaction(shards_root: &Path) -> Result<PathBuf, String> {
 }
 
 fn write_rewrite_journal(path: &Path, journal: &RewriteJournal) -> Result<(), String> {
-    let phase = match journal.phase {
-        RewritePhase::Preparing => "preparing",
-        RewritePhase::Ready => "ready",
-    };
-    let contents = serde_json::to_vec_pretty(&json!({
-        "schema_version": REWRITE_JOURNAL_VERSION,
-        "phase": phase,
-        "old_parts": journal.old_parts,
-        "new_parts": journal.new_parts,
-    }))
+    let contents = block_on(records::rv_journal(
+        REWRITE_JOURNAL_VERSION.to_owned(),
+        journal.phase == RewritePhase::Ready,
+        RvList::from_vec(journal.old_parts.clone()),
+        RvList::from_vec(journal.new_parts.clone()),
+    ))
     .map_err(|err| format!("cannot encode Parquet rewrite journal: {err}"))?;
-    write_atomic(&path.join(REWRITE_JOURNAL_FILE), &contents)?;
+    write_atomic(&path.join(REWRITE_JOURNAL_FILE), contents.as_bytes())?;
     sync_directory(path)
 }
 
@@ -934,7 +932,7 @@ fn read_rewrite_journal(path: &Path) -> Result<RewriteJournal, String> {
     require_normal_directory(path, "Parquet rewrite transaction")?;
     let journal_path = path.join(REWRITE_JOURNAL_FILE);
     require_regular_file(&journal_path, "Parquet rewrite journal")?;
-    let value: Value = serde_json::from_slice(&fs::read(&journal_path).map_err(|err| {
+    let value: Value = metadata::parse(fs::read(&journal_path).map_err(|err| {
         format!(
             "cannot read Parquet rewrite journal {}: {err}",
             journal_path.display()
@@ -1623,21 +1621,19 @@ fn embedded_manifest_from_records(
 ) -> Result<String, String> {
     let inputs = inputs
         .iter()
-        .map(|input| {
-            json!({
-                "logical_id": input.logical_id,
-                "source_sha1": input.source_sha1,
-                "source_size": input.source_size,
-                "source_path": input.source_path,
-                "export_fingerprint": input.export_fingerprint,
-            })
+        .map(|input| records::rv_Input {
+            p_export_fingerprint: input.export_fingerprint.clone(),
+            p_logical_id: input.logical_id.clone(),
+            p_source_path: input.source_path.clone(),
+            p_source_sha1: input.source_sha1.clone(),
+            p_source_size: input.source_size,
         })
-        .collect::<Vec<_>>();
-    serde_json::to_string(&json!({
-        "schema_version": EMBEDDED_MANIFEST_VERSION,
-        "target_bytes": target_bytes,
-        "inputs": inputs,
-    }))
+        .collect();
+    block_on(records::rv_embedded(
+        EMBEDDED_MANIFEST_VERSION.to_owned(),
+        target_bytes,
+        RvList::from_vec(inputs),
+    ))
     .map_err(|err| format!("cannot encode embedded Parquet shard manifest: {err}"))
 }
 
@@ -1719,7 +1715,7 @@ fn load_existing_part(path: PathBuf) -> Result<ExistingPart, String> {
 }
 
 fn parse_embedded_manifest(raw: &str, path: &Path) -> Result<Vec<ManifestInput>, String> {
-    let value: Value = serde_json::from_str(raw).map_err(|err| {
+    let value: Value = metadata::parse(raw.as_bytes().to_vec()).map_err(|err| {
         format!(
             "invalid embedded manifest in Parquet shard {}: {err}",
             path.display()
@@ -2233,7 +2229,7 @@ fn verify_input_sidecar_if_present(
             sidecar.display()
         )),
         Ok(_) => {
-            let value: Value = serde_json::from_slice(&fs::read(&sidecar).map_err(|err| {
+            let value: Value = metadata::parse(fs::read(&sidecar).map_err(|err| {
                 format!(
                     "cannot read Parquet input manifest {}: {err}",
                     sidecar.display()
@@ -2480,16 +2476,19 @@ fn restore_input_quarantine(
 fn write_part_sidecar(path: &Path, embedded: &str, size: u64, sha1: &str) -> Result<(), String> {
     let sidecar = part_sidecar_path(path);
     let embedded_sha1 = sha1_bytes(embedded.as_bytes());
-    let contents = serde_json::to_vec_pretty(&json!({
-        "schema_version": SIDECAR_MANIFEST_VERSION,
-        "part_name": path.file_name().and_then(OsStr::to_str).unwrap_or_default(),
-        "rows": parse_embedded_manifest(embedded, path)?.len(),
-        "output_size": size,
-        "output_sha1": sha1,
-        "embedded_manifest_sha1": embedded_sha1,
-    }))
+    let contents = block_on(records::rv_sidecar(
+        SIDECAR_MANIFEST_VERSION.to_owned(),
+        path.file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or_default()
+            .to_owned(),
+        parse_embedded_manifest(embedded, path)?.len() as u64,
+        size,
+        sha1.to_owned(),
+        embedded_sha1,
+    ))
     .map_err(|err| format!("cannot encode Parquet shard manifest: {err}"))?;
-    write_atomic(&sidecar, &contents)
+    write_atomic(&sidecar, contents.as_bytes())
 }
 
 fn verify_part_sidecar(path: &Path, embedded: &str) -> Result<(), String> {
@@ -2497,7 +2496,7 @@ fn verify_part_sidecar(path: &Path, embedded: &str) -> Result<(), String> {
     require_regular_file(&sidecar, "Parquet shard manifest")?;
     let contents = fs::read(&sidecar)
         .map_err(|err| format!("cannot read shard manifest {}: {err}", sidecar.display()))?;
-    let value: Value = serde_json::from_slice(&contents)
+    let value: Value = metadata::parse(contents)
         .map_err(|err| format!("invalid shard manifest {}: {err}", sidecar.display()))?;
     let size = fs::metadata(path)
         .map_err(|err| format!("cannot inspect Parquet shard {}: {err}", path.display()))?
@@ -2850,19 +2849,14 @@ fn packet(index: VerifiedShardIndex) -> Result<IndexPacket, String> {
 }
 
 pub(super) fn library_request(root: &Path, op: &str, body: &str) -> Result<String, String> {
-    let output = match op {
-        "shard-write" => {
-            let options = serde_json::from_str(body).map_err(|e| e.to_string())?;
-            serde_json::to_string(&shard_parquet_directory(root, options)?)
-        }
+    match op {
+        "shard-write" => metadata::encode(shard_parquet_directory(root, metadata::decode(body)?)?),
         "shard-retire" => {
-            let repositories: Vec<ShardRepositoryKey> =
-                serde_json::from_str(body).map_err(|e| e.to_string())?;
-            serde_json::to_string(&retire_repository_rows(root, &repositories)?)
+            let repositories: Vec<ShardRepositoryKey> = metadata::decode(body)?;
+            metadata::encode(retire_repository_rows(root, &repositories)?)
         }
-        "shard-loose" => serde_json::to_string(&has_loose_parquet_files(root)?),
-        "shard-index" => serde_json::to_string(&packet(load_verified_shard_index(root)?)?),
-        _ => return Err("unsupported shard operation".into()),
-    };
-    output.map_err(|e| e.to_string())
+        "shard-loose" => metadata::encode(has_loose_parquet_files(root)?),
+        "shard-index" => metadata::encode(packet(load_verified_shard_index(root)?)?),
+        _ => Err("unsupported shard operation".into()),
+    }
 }
