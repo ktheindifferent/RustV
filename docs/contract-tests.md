@@ -294,7 +294,13 @@ generated SDK, Rust host code outside the test adapter or build flags.
 
 Run `python3 tools/contracts.py stdlib.git stdlib.test --stage 2 --cases 256 --seed 761399`
 to check Git and the assertion library. The [Git tests](../tests/contracts/stdlib/git.rv)
-read a temporary repository with known file names and tree sizes. A RustV
+read a temporary repository with known file names and tree sizes.
+The `test_git_workspace_refusals` trials compare matching and mismatched
+origins on a dirty checkout. A second checkout starts one commit behind.
+Each trial creates a local file after fetching, then checks that applying
+the plan preserves the file and leaves the branch unchanged. After the
+trials, a clean update must publish both files and reject a stale plan.
+The remote is a temporary directory on disk. A RustV
 stand-in for the history process checks the argument list, timeout and
 byte budget before returning complete or clipped records. The
 [assertion tests](../tests/contracts/stdlib/test.rv) compare each floating-point

@@ -28,11 +28,13 @@ fn test_git_history_fields() -> result<unit> {
     test.equal(result.entries[0].path, "a\nb");
     test.equal(result.entries[0].content, "final");
     test.expect(result.truncated, "clipped match");
-    test.equal(list_len(_matches(err("no diagnostic output"), "")?.entries), 0);
-    test.expect(is_err(_matches(err("read failed"), "")), "other failures propagate");
     return trials(|n| {
         let number = n % 100000 + 1;
         let name = "folder\nname:" + int_text(n);
+        let empty = _matches(err("no diagnostic output"), name)?;
+        test.equal((list_len(empty.entries), empty.truncated), (0, false));
+        let issue = "no diagnostic output " + name;
+        test.expect(failed_with(_matches(err(issue), name), issue), "other failures propagate");
         let record = "HEAD:" + name + "\0" + int_text(number) + "\0words\t\n";
         let matches = _matches(ok((encoding.bytes(record + "tail"), false)), "HEAD:")?;
         test.equal(list_len(matches.entries), 1);
@@ -142,6 +144,8 @@ fn test_git_tree_names() -> result<unit> {
         let size = text.byte_len(name);
         let bound = limits(1, 0, size, size, n, n);
         test.equal(_tree_size(0, bound, 0, (n, true))?, n);
+        test.expect(is_err(_tree_size(0, bound, 1, (n, true))), "one byte past combined tree limit");
+        test.expect(is_err(_tree_size(1, bound, 0, (n, true))), "one level too deep");
         test.equal(_entry_size(bound, 1, 0, some(name))?, size);
         test.expect(is_err(_entry_size(bound, 2, 0, none())), "entry limit");
         test.equal(_path_name(some("d"), some(name)), some("d/" + name));
@@ -170,8 +174,12 @@ fn test_git_generated_budgets() -> result<unit> {
         test.equal(git.literal_file_pattern(file),":(top,glob)d/\\λ"+name+"\\*\\?");
         let prefix = b"version https://git-lfs.github.com/spec/v1\n";
         let id = encoding.bytes("oid sha256:"+name);
-        test.expect(git.is_lfs_pointer(bytes.concat(prefix,id)),"LFS header");
-        test.expect(!git.is_lfs_pointer(bytes.concat(prefix[..n%bytes.len(prefix)],id)),"incomplete header");
+        let full = bytes.concat(prefix, id);
+        let short = bytes.concat(prefix[..n % bytes.len(prefix)], id);
+        test.expect(is_lfs_pointer(full) && git.is_lfs_pointer(full), "LFS header");
+        test.expect(!is_lfs_pointer(short) && !git.is_lfs_pointer(short), "incomplete header");
+        test.expect(!is_lfs_pointer(prefix), "missing ID");
+        test.expect(failed_with(_diff("working" + name, none(), none()), "invalid diff scope"), "unknown scope");
         ok(())
     })
 }
@@ -490,4 +498,79 @@ fn test_checkout_names_and_sizes() -> result<unit> {
         test.equal(names, ["a", name, "z"]);
         ok(())
     })
+}
+
+// Exercise the public wrappers as well as the pure decision callbacks.
+// The worktree is dirty and its only remote is the local fixture.
+fn test_git_workspace_refusals() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
+    let repo = git.open(root)?;
+    let initial = git.head(repo)?;
+    test.equal(list_len(initial.entries), 2);
+    let note = fs.join(root, "untracked");
+    trials(|n| {
+        let same = n % 2 == 0;
+        let origin = if same { "../history.git" } else { "../history.git/雪-" + int_text(n) };
+        let expected = if same { "dirty" } else { "origin_mismatch" };
+        test.equal(git.update_status(repo, origin)?, expected);
+        let pinned = git.fetch_update_at(repo, origin)?;
+        test.equal(pinned.status, expected);
+        test.equal(git.apply_update(pinned)?, expected);
+        let unpinned = git.fetch_update(repo)?;
+        test.equal(unpinned.status, "dirty");
+        test.equal(git.apply_update(unpinned)?, "dirty");
+        test.equal(git.update(repo)?, "dirty");
+
+        // Both paths in the commit refer to the same six-byte blob.
+        let object = initial.entries[draw(n, 1) % 2].oid;
+        test.equal(git.blob_size(repo, object)?, 6);
+        let invalid = if same { initial.commit } else { object + int_text(n) };
+        test.expect(is_err(git.blob_size(repo, invalid)), "non-blob or overlong object id");
+        test.equal(git.head(repo)?.commit, initial.commit);
+        test.equal(git.working_files(root)?, ["untracked"]);
+        test.equal(fs.read_text_bounded(note, 6)?, "local\n");
+        let trees = git.worktrees(root)?;
+        test.equal(list_len(trees), 1);
+        test.equal((trees[0].label, trees[0].branch), ("main", some("main")));
+        ok(())
+    })
+}
+
+// Fetch from a separate, entirely local repository. A file appearing
+// after the fetch must veto publication even when the plan is current.
+fn test_git_local_fast_forward() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_FORWARD") else { return err("missing checkout fixture"); };
+    let some(origin) = env.get("RUSTV_CONTRACT_ORIGIN") else { return err("missing local origin"); };
+    let repo = git.open(root)?;
+    let initial = git.head(repo)?;
+    test.equal(list_len(initial.entries), 0);
+    let z = fs.join(root, "z");
+    let nested = fs.join(fs.join(root, "d"), "a");
+    trials(|n| {
+        let pending = if n % 2 == 0 { git.fetch_update_at(repo, origin)? } else { git.fetch_update(repo)? };
+        test.equal(pending.status, "behind");
+        let name = if n % 3 == 0 { "z" } else { "local-" + int_text(n) };
+        let file = fs.join(root, name);
+        let note = "preserve " + int_text(draw(n, 0));
+        test.expect(fs.create_text(file, note)?, "create local change after fetch");
+        test.equal(git.apply_update(pending)?, "dirty");
+        test.equal(git.head(repo)?.commit, initial.commit);
+        test.equal(fs.read_text_bounded(file, text.byte_len(note))?, note);
+        test.equal(fs.link_kind(nested)?, "missing");
+        fs.remove_file(file)?;
+        test.equal(git.update_status(repo, origin)?, "ready");
+        ok(())
+    })?;
+    let ready = git.fetch_update_at(repo, origin)?;
+    let stale = git.fetch_update(repo)?;
+    test.equal(git.apply_update(ready)?, "pulled");
+    let updated = git.head(repo)?;
+    test.expect(updated.commit != initial.commit, "branch did not advance");
+    test.equal(list_len(updated.entries), 2);
+    test.equal(git.apply_update(stale), err("branch changed during fetch"));
+    test.equal(git.head(repo)?.commit, updated.commit);
+    test.equal(fs.read_text_bounded(z, 6)?, "hello\n");
+    test.equal(fs.read_text_bounded(nested, 6)?, "hello\n");
+    test.equal(git.fetch_update_at(repo, origin)?.status, "up_to_date");
+    ok(())
 }

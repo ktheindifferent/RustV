@@ -871,6 +871,7 @@ def git_fixture(root):
     import zlib
 
     (root / "refs/heads").mkdir(parents=True)
+    (root / "objects/pack").mkdir(parents=True)
     (root / "HEAD").write_text("ref: refs/heads/main\n", encoding="ascii")
     (root / "config").write_text("[core]\n\tbare = true\n", encoding="ascii")
 
@@ -886,7 +887,22 @@ def git_fixture(root):
     child = store("tree", b"100644 a\0" + blob)
     tree = store("tree", b"40000 d\0" + child + b"100644 z\0" + blob)
     person = "Fixture <person@example.test> 1000000000 +0000"
-    commit = store("commit", (f"tree {tree.hex()}\nauthor {person}\ncommitter {person}\n\nFixture\n").encode("ascii"))
+    def revision(oid, label, parent=""):
+        record = f"tree {oid.hex()}\n{parent}author {person}\ncommitter {person}\n\n{label}\n"
+        return store("commit", record.encode("ascii"))
+
+    # An empty parent needs no index. A local fetch brings in the first
+    # two files, so both a stale plan and a successful checkout are observable.
+    initial = revision(store("tree", b""), "Empty")
+    metadata = root.parent / "forward-checkout/.git"
+    shutil.copytree(root, metadata)
+    (metadata / "refs/heads/main").write_text(initial.hex() + "\n", encoding="ascii")
+    (metadata / "config").write_text(
+        '[core]\n\tbare = false\n[remote "origin"]\n'
+        f'\turl = {root.resolve().as_uri()}\n'
+        '\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
+        '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n', encoding="ascii")
+    commit = revision(tree, "Fixture", f"parent {initial.hex()}\n")
     (root / "refs/heads/main").write_text(commit.hex() + "\n", encoding="ascii")
 
     # A separate working tree has no index and one untracked file. Its
@@ -939,6 +955,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             git_fixture(work / "history.git")
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
             env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
+            env["RUSTV_CONTRACT_FORWARD"] = str(work / "forward-checkout")
+            env["RUSTV_CONTRACT_ORIGIN"] = (work / "history.git").resolve().as_uri()
         if any(suite["name"] == "stdlib.service" for suite in suites):
             # Public tests only submit invalid names. Isolate paths as well
             # in case name validation regresses.

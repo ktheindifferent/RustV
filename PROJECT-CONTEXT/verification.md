@@ -1524,7 +1524,14 @@ Run `python3 tools/contracts.py stdlib.git stdlib.test --cases 256 --seed 761399
 after editing Git or the assertion library. Keep `git_history` in
 `FRAGMENTS` so its RustV argument construction runs against the suite’s
 local process callbacks. The SDK exercises the real tree reader and
-rejects malformed revisions before invoking an engine. Supply files for
+rejects malformed revisions before invoking an engine. Keep the public
+calls in `test_git_workspace_refusals` and `test_git_local_fast_forward`
+inside trials. A dirty checkout alone returns before the RustV fetch and
+apply decisions. The clean empty commit needs no index. Its local file
+remote supplies two tracked files, and the checkout needs `objects/pack`
+to receive them. Check trial hits with
+`python3 tools/contracts.py stdlib.git --stage 2 --cases 512 --seed 1027349 --sdk-coverage --timeout 1200`.
+Supply files for
 `test.fixture` only under the private batch directory. The POSIX link
 target there must stay inside the batch. Check setup and companion line
 numbers with `python3 tests/contract_runner.py`.
