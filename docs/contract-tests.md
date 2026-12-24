@@ -1030,6 +1030,27 @@ python3 tools/contracts.py kernel --stage 2 --cases 1024
 python3 tools/contracts.py kernel.boot --replay 18446744073709551615
 ```
 
+Use the SDL groups to check input handling, text, file names and rendering
+without starting a window or opening devices.
+
+```sh
+python3 tools/contracts.py kernel.sdl_policy kernel.sdl_devices kernel.sdl_paths kernel.sdl_text kernel.sdl_graphics --stage 2 --cases 1024 --seed 892747
+```
+
+The [text tests](../tests/contracts/kernel/sdl_text.rv) compare aligned
+substring searches with an exhaustive scan and check partial Unicode
+writes. The [graphics tests](../tests/contracts/kernel/sdl_graphics.rv)
+distinguish SDL's 32-bit texture queries from checked transfer sizes.
+They compare each panel pixel with a separate coordinate calculation
+and check row padding and both ends of the output buffer.
+
+Use `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --seed 623901 --cases 2048`
+to test the exported Adler-32 and CRC-32 slice functions and their native
+implementations. The [slice tests](../tests/contracts/kernel/checksum.rv)
+check published vectors, empty chunks, 64-bit starting values and splits
+at arbitrary byte boundaries. They accumulate Adler-32 one byte at a time
+and compare CRC-32 with the separate SDL implementation.
+
 Select **Kernels** in Test Lab to review these suites. Each test is a
 RustV slice function. The runner compiles the selected tests with
 `emit-sync --slices` and runs each case in its own process. A small
@@ -1268,7 +1289,8 @@ The [target adapters](../tests/contracts/stdlib/adapters.rv) check the
 embedded UTF-8 conversions and the playground byte reader and CRC-32
 implementation with `python3 tools/contracts.py stdlib.adapters`.
 The JSON `library.source_only` list identifies helpers whose only hit came from
-these direct source tests. They count toward the additional bodies.
+these direct source tests or a checked kernel slice. A hit on a native
+routine and a hit on a wrapper with the same name count separately.
 Public entry counts always require a hit in the instrumented SDK.
 Run these suites through the Python runner so it includes their inputs.
 

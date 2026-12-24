@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+
+// ABI order, with unit size in bytes for both plain pixels and BC blocks.
+// The three ASTC families share one table of block dimensions.
+export fn test_kernel_sdl_texture_sizes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bytes = hex"000101020402040804020202040810100810101010010204020408020408040810040102040204080408100102040204080408100404081010100204040405";
+    let a = hex"04050506060808080a0a0a0a0c0c";
+    let b = hex"04040505060506080506080a0a0c";
+    let x = _draw(n,0)%8193;
+    let y = _draw(n,1)%8193;
+    let layers = _draw(n,2)%4;
+    for f in 0..106 {
+        let bc = (f >= 13 && f <= 20) || (f >= 54 && f <= 57);
+        let astc = f >= 63 && f < 105;
+        let unit = if astc { 16 } else if f < 63 { native.u8(bytes,f) } else { 0 };
+        let width = if astc { native.u8(a,(f-63)%14) } else if bc { 4 } else { 1 };
+        let height = if astc { native.u8(b,(f-63)%14) } else if bc { 4 } else { 1 };
+        let columns = x/width + (if x%width == 0 { 0 } else { 1 });
+        let rows = y/height + (if y%height == 0 { 0 } else { 1 });
+        let size = columns*rows*unit*layers;
+        let storage = if (f >= 2 && f <= 8) || (f >= 21 && f <= 51) { 1 } else { 0 };
+        if sdl_gpu_block_bytes(f) != unit || sdl_gpu_storage_write(f) != storage ||
+            sdl_gpu_texture_size(f,x,y,layers) != size ||
+            sdl_gpu_texture_size(f,width+1,height+1,1) != 4*unit {
+            return violation(report,b"compressed texture block rounding or ABI");
+        }
+    }
+    // Texture queries use 32-bit SDL arithmetic. Allocation sizes have a
+    // separate checked contract, including exactly UINT32_MAX bytes.
+    let stride = n%8192+1;
+    let bound = 0xffffffff/stride;
+    if sdl_gpu_transfer_size(stride,bound,1) != bound*stride ||
+        sdl_gpu_transfer_size(stride,bound+1,1) != 0 ||
+        sdl_gpu_transfer_size(bound+1,1,stride) != 0 ||
+        sdl_gpu_transfer_size(~0,1,~0) != 0 || sdl_gpu_transfer_size(x,y,0) != 0 ||
+        sdl_gpu_transfer_size(x,y,4) != x*y*4 ||
+        sdl_gpu_texture_size(13,0xffffffff,1,1) != 0 ||
+        sdl_gpu_texture_size(1,0x100000001,~0,1) != 0xffffffff ||
+        sdl_gpu_block_bytes(~0) != 0 || sdl_gpu_storage_write(~0) != 0 {
+        return violation(report,b"transfer overflow or texture truncation");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_rgb_layout(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bits = native.u8(hex"01020408101820",n%7);
+    let bytes = (bits+7)/8;
+    let format = 0x10000000 | (bits<<8) | bytes;
+    let width = _draw(n,0)%4096;
+    let height = _draw(n,1)%4096;
+    let minimal = n%2 == 0;
+    let step = if minimal { 8 } else { 32 };
+    let pitch = ((width*bits+step-1)/step)*(step/8);
+    let size = pitch*height;
+    let layout = sdl_rgb_layout(format,width,height,minimal,~0);
+    let limit = if size == 0 { 0 } else { size-1 };
+    let short = sdl_rgb_layout(format,width,height,minimal,limit);
+    if layout.error != 0 || layout.pitch != pitch || layout.size != size ||
+        (size > 0 && (short.error == 0 || short.size != 0 || short.pitch != 0)) ||
+        sdl_rgb_layout(0x16362004,~0,1,true,~0).error != 1 ||
+        sdl_rgb_layout(0x10000101,~0,1,true,~0).error != 2 ||
+        sdl_rgb_layout(0x10000801,~0,1,false,~0).error != 2 ||
+        sdl_rgb_layout(0x16362004,1,~0,true,~0).error != 3 ||
+        sdl_rgb_layout(0x32595559,1,1,true,~0).error != 4 {
+        return violation(report,b"RGB alignment, checked products or error fields");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_gles_formats(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let factors = hex"000500000100000301030203030306030703040305030005";
+    let equations = hex"000506800a800b80078008800005";
+    for i in 0..12 {
+        if sdl_gles_factor(i) != native.u16(factors,2*i) ||
+            (i < 7 && sdl_gles_equation(i) != native.u16(equations,2*i)) {
+            return violation(report,b"blend factors or equations");
+        }
+    }
+    let formats = hex"0000000004203616042076160418161604185616";
+    let expected = hex"0403040304030403040305060403040605060403";
+    for i in 1..5 {
+        for j in 0..5 {
+            if sdl_gles_source(native.u32(formats,i*4),native.u32(formats,j*4)) !=
+                native.u8(expected,(i-1)*5+j) {
+                return violation(report,b"swizzle or alpha shader");
+            }
+        }
+    }
+    if sdl_gles_source(0x13000801,0) != 2 || sdl_gles_source(0x56555949,0) != 7 ||
+        sdl_gles_source(0x32315659,0) != 7 || sdl_gles_source(0x3231564e,0) != 8 ||
+        sdl_gles_source(0x3132564e,0) != 9 || sdl_gles_source(0x2053454f,0) != 10 ||
+        sdl_gles_source(~0,0) != 0 || sdl_gles_source(n,_draw(n,1)) > 10 ||
+        sdl_gles_factor(~0) != 0x0500 || sdl_gles_equation(~0) != 0x0500 {
+        return violation(report,b"unsupported shader or operation");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_display_modes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let reference = SdlDisplayMode(1920i64,1080i64,0x16362004,60.0,1.0);
+    let large = SdlDisplayMode(3840i64,2160i64,0x16362004,60.0,2.0);
+    let fast = SdlDisplayMode(1920i64,1080i64,0x16362004,120.0,1.0);
+    let tall = SdlDisplayMode(1920i64,1200i64,0x16362004,60.0,1.0);
+    let narrow = SdlDisplayMode(1920i64,1080i64,0x15151002,120.0,1.0);
+    if sdl_format_pixel_size(0) != 0 || sdl_format_pixel_size(0x32595559) != 2 ||
+        sdl_format_pixel_size(0x59565955) != 2 || sdl_format_pixel_size(0x55595659) != 2 ||
+        sdl_format_pixel_size(0x30313050) != 2 || sdl_format_pixel_size(0x3231564e) != 1 ||
+        sdl_format_pixel_size(0x10000000|(n&255)) != (n&255) ||
+        sdl_compare_modes(large,fast) != -1i64 || sdl_compare_modes(fast,reference) != -1i64 ||
+        sdl_compare_modes(tall,fast) != -1i64 || sdl_compare_modes(narrow,reference) != 1i64 ||
+        sdl_choose_mode(1921i64,1080i64,60.0,true,false,large,reference) != 2 ||
+        sdl_choose_mode(1920i64,1081i64,60.0,true,false,large,reference) != 0 ||
+        sdl_choose_mode(1920i64,1080i64,60.0,false,false,reference,large) != 0 ||
+        sdl_choose_mode(1920i64,1080i64,60.0,true,false,reference,large) != 1 ||
+        sdl_choose_mode(1920i64,1080i64,60.0,true,true,reference,tall) != 0 ||
+        sdl_choose_mode(1920i64,1080i64,60.0,true,true,reference,fast) != 0 ||
+        sdl_choose_mode(1920i64,1080i64,120.0,true,true,reference,narrow) != 0 ||
+        sdl_choose_mode(1920i64,1080i64,120.0,true,true,reference,fast) != 1 {
+        return violation(report,b"mode order, aspect or refresh priority");
+    }
+    let a = SdlDisplayMode(1920i64,1080i64,n,math.from_bits(n&0xffffffff),1.0);
+    let b = SdlDisplayMode(1920i64,1080i64,n,60.0,math.from_bits(n>>32));
+    let order = sdl_compare_modes(a,b);
+    if order < -1i64 || order > 1i64 || order+sdl_compare_modes(b,a) != 0i64 ||
+        sdl_compare_modes(b,b) != 0i64 || sdl_format_pixel_size(n) > 255 ||
+        sdl_choose_mode(math.i64_from_bits(n),0i64,0.0,true,true,a,b) > 2 {
+        return violation(report,b"display comparator range or symmetry");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_nine_grid(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let left = math.i64_from_bits(n%64);
+    let right = math.i64_from_bits(_draw(n,1)%64);
+    let start = math.from_i64(left);
+    let end = math.from_i64(right);
+    let scale = if n%2 == 0 { 1.25 } else { -1.0 };
+    let src = sdl_grid_axis(-2.0,128.0,4.0,33.0,start,end,scale);
+    let dst = sdl_surface_grid_axis(-2i64,128i64,4i64,33i64,left,right,scale);
+    let first = if scale > 0.0 { (5i64*left+3i64)/4i64 } else { left };
+    let last = if scale > 0.0 { (5i64*right+3i64)/4i64 } else { right };
+    let a = if scale > 0.0 { (5i64*left+2i64)/4i64 } else { left };
+    let b = if scale > 0.0 { (5i64*right+2i64)/4i64 } else { right };
+    if src.first.span != math.from_i64(first) || src.last.span != math.from_i64(last) ||
+        src.middle.extent != 128.0-start-end || src.middle.target != 4.0+src.first.span ||
+        src.middle.target+src.middle.span != src.last.target || src.last.target+src.last.span != 37.0 ||
+        dst.first.span != a || dst.last.span != b || dst.middle.source != left-2i64 ||
+        dst.middle.extent != 128i64-left-right || dst.middle.target != a+4i64 ||
+        dst.middle.target+dst.middle.span != dst.last.target || dst.last.target+b != 37i64 {
+        return violation(report,b"grid seams, overlap or border rounding");
+    }
+    let huge = sdl_surface_grid_axis(-2147483649i64,2147483648i64,0i64,0i64,1i64,-1i64,
+        math.from_bits(0x7f800000));
+    if huge.first.source != -2147483648i64 || huge.first.span != 2147483647i64 ||
+        huge.last.span != -2147483648i64 || huge.middle.extent != 2147483647i64 {
+        return violation(report,b"surface coordinate saturation");
+    }
+    return 0;
+}
+
+// One source coordinate per destination pixel. The fixed borders copy
+// unchanged. The center uses SDL's 16.16 nearest-neighbor sample step.
+fn panel_pixel(int i, int span, int size, int first, int last) -> int {
+    if i < first { return i; }
+    if i >= span-last { return size-(span-i); }
+    let step = ((size-first-last)<<16)/(span-first-last);
+    return first+((2*(i-first)+1)*step)/131072;
+}
+
+export fn test_kernel_sdl_panel_pixels(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 3+_draw(n,1)%10;
+    let h = 3+_draw(n,2)%10;
+    let x = 2+_draw(n,3)%22;
+    let y = 2+_draw(n,4)%22;
+    let src = SdlPlane(w,h,4*w+1);
+    let dst = SdlPlane(x,y,4*x+3);
+    let need = (h-1)*src.pitch+4*w;
+    let count = (y-1)*dst.pitch+4*x;
+    for j in 0..h {
+        for i in 0..w { native.put_u32(work,j*src.pitch+4*i,0x10203000+j*w+i); }
+    }
+    let pixels = native.slice(native.view(work),0,need);
+    let plane = native.region(out,0,count);
+    if stamp_panel(pixels,src,plane,dst,~0,0,1,1) || stamp_panel(pixels,src,plane,dst,1,0,~0,0) ||
+        stamp_panel(pixels,src,plane,dst,0,~0,1,0) || stamp_panel(pixels,src,plane,dst,0,1,0,~0) ||
+        stamp_panel(pixels,src,plane,dst,w-1,0,1,0) || stamp_panel(pixels,src,plane,dst,0,h-1,0,1) ||
+        stamp_panel(pixels,src,native.region(out,0,count-1),dst,1,1,1,1) ||
+        stamp_panel(native.slice(pixels,0,need-1),src,plane,dst,1,1,1,1) || !guard(out,0) {
+        return violation(report,b"panel wrote with invalid borders or short plane");
+    }
+    let left = n%2;
+    let top = (n>>1)%2;
+    if !stamp_panel(pixels,src,plane,dst,left,top,1,1) || !guard(out,count) {
+        return violation(report,b"panel rejected a valid plane or overwrote tail");
+    }
+    for j in 0..y {
+        let sy = panel_pixel(j,y,h,top,1);
+        for i in 0..x {
+            let sx = panel_pixel(i,x,w,left,1);
+            if native.u32(native.view(out),j*dst.pitch+4*i) != 0x10203000+sy*w+sx {
+                return violation(report,b"panel pixel mismatch");
+            }
+        }
+        if !guard(native.region(out,j*dst.pitch+4*x,3),0) {
+            return violation(report,b"panel row padding");
+        }
+    }
+    return 0;
+}

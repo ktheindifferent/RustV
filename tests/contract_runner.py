@@ -33,6 +33,13 @@ assert "test_lantern_neighbors" in routes["cases"]
 fields, = contracts.select(report["suites"], ["kernel.fields"])
 assert "kernel.native.put_bits" in fields["calls"]
 assert "test_kernel_bit_fields" in fields["cases"]
+checksums, = contracts.select(report["suites"], ["kernel.checksum"])
+assert {"kernel.adler32", "kernel.adler32_append", "kernel.crc32", "kernel.crc32_append"} <= set(checksums["calls"])
+# Distinguish identically named wrapper, native and SDK probes.
+partial = [dict(results=dict(case=dict(hits=["kernel.native.adler32", "kernel.crc32_append", "hash.crc32"])))]
+assert contract_kernels.source_hits(contracts.ROOT, partial) == {
+    "core/native_checksum.rv/adler32", "core/checksum.rv/crc32_append",
+}
 outputs = {output.name: sources for output, sources in contract_coverage.inputs()}
 for target, group in contract_coverage.CODEC_MODULES.items():
     assert outputs[target] == [f"core/{stem}.rv" for stem in group]

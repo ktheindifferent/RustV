@@ -996,6 +996,8 @@ def execute(report, args, measurement, root=ROOT):
             if area == "kernel":
                 sdk = measurement.sdk if measurement is not None else ROOT / "build"
                 kernel = report["kernel"] = contract_kernels.run(batch, args, invoke, root, sdk)
+                if measurement is not None:
+                    measurement.source_hits.update(contract_kernels.source_hits(root, batch))
                 if "coverage" in kernel:
                     paths = report["kernel_coverage"] = kernel.pop("coverage")
                     if verbose:

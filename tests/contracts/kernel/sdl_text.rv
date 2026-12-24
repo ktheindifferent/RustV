@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+// Compare the first aligned occurrence with an exhaustive scan. Check
+// every position by bytes, independently of the two-way search.
+fn first_unit_match(native.View data, native.View key, int width) -> int {
+    let length = native.length(data);
+    let size = native.length(key);
+    for i in 0..length+1 {
+        if i%width != 0 || length-i < size { continue; }
+        let mut matched = true;
+        for j in 0..size {
+            if native.u8(data,i+j) != native.u8(key,j) { matched = false; break; }
+        }
+        if matched { return i; }
+    }
+    return length+1;
+}
+
+export fn test_kernel_sdl_aligned_search(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = native.length(data);
+    for shift in 0..3 {
+        let width = 1<<shift;
+        let start = (_draw(n,shift)%(size/width+1))*width;
+        let count = (_draw(n,shift+4)%((size-start)/width+1))*width;
+        let word = native.slice(data,start,count);
+        let found = sdl_text_find(data,word,width);
+        if found > start || found%width != 0 || found != first_unit_match(data,word,width) ||
+            sdl_text_compare(word,word,width,false) != 0i64 {
+            return violation(report,b"first aligned substring");
+        }
+        // Force a late mismatch after a long repeated prefix.
+        let at = (10+n%33)*width;
+        native.fill_u8(work,0,at,65);
+        native.put_u8(work,at-1,66);
+        let text = native.slice(native.view(work),0,at);
+        let needle = native.slice(text,at-7*width,7*width);
+        if sdl_text_find(text,needle,width) != at-7*width ||
+            sdl_text_find(text,native.slice(needle,0,6*width),width) != 0 {
+            return violation(report,b"periodic search window");
+        }
+    }
+    if sdl_text_find(data,b"x",2) != size+1 || sdl_text_find(data,b"x",~0) != size+1 ||
+        sdl_text_find(data,b"",1) != 0 || sdl_text_compare(b"a",b"d",1,false) != -3i64 ||
+        sdl_text_compare(hex"ffff",b"",2,true) != -1i64 ||
+        sdl_text_compare(hex"ffffffff",b"",4,false) != 1i64 ||
+        sdl_text_compare(b"a",b"b",3,false) != 0i64 {
+        return violation(report,b"unit length, signed order and empty key");
+    }
+    let ch = 1+n%255;
+    let mut first = size+1;
+    let mut last = size+1;
+    let mut stop = size;
+    for i in 0..size {
+        let x = native.u8(data,i);
+        if x == ch {
+            if first > size { first = i; }
+            last = i;
+        }
+        if stop == size && (x == 0 || x == 63 || x == 64 || x == 128 || x == 192 || x == 255) { stop = i; }
+    }
+    if sdl_text_character(data,ch,false) != first || sdl_text_character(data,ch,true) != last ||
+        sdl_text_character(data,0,true) != size || sdl_text_break(data,hex"003f4080c0ff") != stop ||
+        sdl_text_break(data,b"") != size {
+        return violation(report,b"byte membership and sentinel");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_copy_widths(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = native.length(data);
+    let width = 1<<(n%3);
+    let cap = _draw(n,0)%520;
+    let units = cap/width;
+    let count = size/width;
+    if sdl_text_copy(out,data,0,false) != 0 || !guard(out,0) ||
+        sdl_text_copy(native.region(out,0,cap),data,width,false) != count {
+        return violation(report,b"copy length in code units");
+    }
+    if units == 0 {
+        if !guard(out,0) { return violation(report,b"partial destination unit"); }
+    } else {
+        let end = if units > count { count*width } else { (units-1)*width };
+        if !native.equal(native.slice(native.view(out),0,end),native.slice(data,0,end)) ||
+            !guard(out,end+width) { return violation(report,b"copy ended outside units"); }
+        for i in 0..width {
+            if native.u8(native.view(out),end+i) != 0 { return violation(report,b"wide terminator"); }
+        }
+    }
+    let input = hex"41c3a9e99baaf09f8c8d";
+    let bytes = n%13;
+    let want = native.u8(hex"00000101030303060606060a0a",bytes);
+    if sdl_text_copy(native.region(work,0,bytes),input,1,true) != want ||
+        !native.equal(native.slice(native.view(work),0,want),native.slice(input,0,want)) ||
+        (bytes > 0 && native.u8(native.view(work),want) != 0) || !guard(work,bytes) {
+        return violation(report,b"UTF-8 copy split a scalar");
+    }
+    native.fill_u8(work,0,13,0xa5);
+    native.copy(work,0,data,0,size);
+    let region = native.region(work,0,size);
+    if sdl_text_reverse(region) != size || !guard(work,size) { return violation(report,b"reverse length"); }
+    let upper = n%2 == 0;
+    if sdl_text_ascii(region,upper) != size || !guard(work,size) { return violation(report,b"case length"); }
+    for i in 0..size {
+        let x = native.u8(data,size-1-i);
+        let lower = x >= 97 && x <= 122;
+        let capletter = x >= 65 && x <= 90;
+        let expected = if (lower && upper) || (capletter && !upper) { x^32 } else { x };
+        if native.u8(native.view(work),i) != expected { return violation(report,b"ASCII byte outside alphabet"); }
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_integer_format(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let base = 2+_draw(n,4)%35;
+    let sign = n%2 == 1;
+    let chars = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut value = n;
+    let mut size = 0;
+    loop {
+        native.put_u8(work,size,native.u8(chars,value%base));
+        size += 1;
+        value = value/base;
+        if value == 0 { break; }
+    }
+    let length = size+if sign { 1 } else { 0 };
+    if sdl_text_integer(out,n,sign,1) != 0 || sdl_text_integer(out,n,sign,37) != 0 ||
+        sdl_text_integer(native.region(out,0,length),n,sign,base) != 0 || !guard(out,0) ||
+        sdl_text_integer(native.region(out,0,length+1),n,sign,base) != length ||
+        native.u8(native.view(out),length) != 0 || !guard(out,length+1) ||
+        (sign && native.u8(native.view(out),0) != 45) {
+        return violation(report,b"signed text capacity or radix");
+    }
+    for i in 0..size {
+        if native.u8(native.view(out),length-1-i) != native.u8(native.view(work),i) {
+            return violation(report,b"digit order");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_unicode_cursors(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let input = if n%3 == 0 { n } else { _draw(n,0)%0x110000 };
+    let cp = if input > 0x10ffff || (input >= 0xd800 && input <= 0xdfff) { 0xfffd } else { input };
+    let width = if cp < 128 { 1 } else if cp < 2048 { 2 } else if cp < 65536 { 3 } else { 4 };
+    if sdl_ucs4_to_utf8(input,native.region(out,0,width-1)) != 0 || !guard(out,0) ||
+        sdl_ucs4_to_utf8(input,native.region(out,0,width)) != width || !guard(out,width) {
+        return violation(report,b"scalar output bound");
+    }
+    let utf = native.slice(native.view(out),0,width);
+    let some(scalar) = native.utf8_codepoint(utf,0) else { return violation(report,b"invalid UTF-8 scalar"); };
+    if scalar != cp { return violation(report,b"scalar or replacement"); }
+    // The SDL cursor treats NUL as a terminator. Its legacy four-byte
+    // decoder takes only the low five payload bits of the second byte.
+    let first = sdl_utf8_next(utf);
+    let expected = cp & ~0x20000;
+    if (cp == 0 && first.bytes != 0) ||
+        (cp > 0 && cp < 65536 && (first.code != cp || first.bytes != width)) ||
+        (width == 4 && expected >= 65536 && (first.code != expected || first.bytes != 4)) ||
+        (width == 4 && expected < 65536 && (first.code != 0xfffd || first.bytes != 1)) {
+        return violation(report,b"SDL cursor compatibility");
+    }
+    let size = native.length(data);
+    let mut at = 0;
+    let mut count = 0;
+    while at < size {
+        let step = sdl_utf8_next(native.slice(data,at,size-at));
+        if step.bytes == 0 {
+            if native.u8(data,at) != 0 { return violation(report,b"UTF-8 cursor stalled"); }
+            break;
+        }
+        if step.bytes > 4 || step.bytes > size-at { return violation(report,b"UTF-8 cursor passed end"); }
+        at += step.bytes;
+        count += 1;
+    }
+    let last = sdl_utf8_back(data);
+    if sdl_utf8_length(data) != count || last.bytes > size || (size > 0 && last.bytes == 0) ||
+        sdl_utf8_back(hex"61e99baa").code != 0x96ea || sdl_utf8_back(hex"61e99baa").bytes != 3 ||
+        sdl_utf8_next(hex"f09f8c").code != 0xfffd || sdl_utf8_next(hex"f09f8c").bytes != 1 ||
+        sdl_utf8_length(b"a\0bc") != 1 {
+        return violation(report,b"reverse cursor or bounded text length");
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_folded_search(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fold = sdl_case_fold(0xfb03);
+    if fold.first != 102 || fold.second != 102 || fold.third != 105 ||
+        sdl_case_fold(65+n%26).first != 97+n%26 ||
+        sdl_text_case_compare(hex"53747261c39f65",b"STRASSE",1) != 0i64 ||
+        sdl_text_case_compare(hex"efac83",b"fFi",1) != 0i64 ||
+        sdl_text_case_find(b"XxAbCd",b"aBc") != 2 ||
+        sdl_text_case_find(hex"c3a958797a",b"xY") != 2 ||
+        sdl_text_case_find(data,b"") != 0 || sdl_text_case_find(data,b"abc") > native.length(data) ||
+        sdl_text_case_compare(data,data,1) != 0i64 {
+        return violation(report,b"full case fold and byte offsets");
+    }
+    for k in 0..2 {
+        let width = 2+2*k;
+        if width == 2 {
+            native.put_u16(out,0,65+n%26);
+            native.put_u16(work,0,97+n%26);
+        } else {
+            native.put_u32(out,0,65+n%26);
+            native.put_u32(work,0,97+n%26);
+        }
+        let a = native.slice(native.view(out),0,width);
+        let b = native.slice(native.view(work),0,width);
+        if sdl_text_case_compare(a,b,width) != 0i64 || sdl_text_compare(a,b,width,false) >= 0i64 ||
+            sdl_text_case_compare(a,b,~0) != 0i64 {
+            return violation(report,b"wide case comparison");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_sdl_conversion_bounds(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let src = hex"4100e99baaf09f8c8d";
+    let expected = hex"41000000ea963cd80ddf";
+    let size = n%12;
+    let converted = sdl_convert_bytes(3,6,src,native.region(out,0,size));
+    // A final surrogate pair is a single four-byte write.
+    let units = if size >= 10 { 4 } else if size >= 6 { 3 } else { size/2 };
+    let taken = native.u8(hex"0001020509",units);
+    let written = native.u8(hex"000204060a",units);
+    let status = if size >= 10 { 0 } else { 2 };
+    if converted.total != units || converted.consumed != taken || converted.written != written ||
+        converted.status != status || !guard(out,written) ||
+        !native.equal(native.slice(native.view(out),0,written),native.slice(expected,0,written)) {
+        return violation(report,b"UTF-16 pair or partial cursor");
+    }
+    let back = sdl_convert_bytes(6,3,expected,work);
+    if back.status != 0 || back.consumed != 10 || back.written != 9 || back.total != 4 ||
+        !native.equal(native.slice(native.view(work),0,9),src) || !guard(work,9) {
+        return violation(report,b"embedded NUL or conversion round trip");
+    }
+    native.fill_u8(work,0,9,0xa5);
+    let short = sdl_convert_bytes(3,9,hex"41f09f8c",work);
+    if short.status != 4 || short.written != 4 || short.consumed != 1 ||
+        sdl_convert_bytes(0,3,data,work).status != 1 || sdl_convert_bytes(1,~0,data,work).status != 1 ||
+        sdl_convert_bytes(5,6,hex"d800",work).status != 4 {
+        return violation(report,b"incomplete input or unknown format");
+    }
+    native.fill_u8(work,0,4,0xa5);
+    let from = 1+_draw(n,0)%13;
+    let to = 1+_draw(n,1)%13;
+    let cap = _draw(n,2)%256;
+    let result = sdl_convert_bytes(from,to,data,native.region(work,0,cap));
+    if result.consumed > native.length(data) || result.written > cap || result.total > result.consumed ||
+        (result.status == 0 && result.consumed != native.length(data)) ||
+        (result.status != 0 && result.status != 2 && result.status != 4) || !guard(work,cap) {
+        return violation(report,b"arbitrary conversion outside buffer");
+    }
+    return 0;
+}

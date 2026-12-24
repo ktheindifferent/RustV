@@ -1075,6 +1075,20 @@ Use `python3 tools/contracts.py stdlib.identity stdlib.platform stdlib.playback 
 and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.
 
+Run `python3 tools/contracts.py kernel.sdl_devices kernel.sdl_policy kernel.sdl_paths kernel.sdl_text kernel.sdl_graphics --cases 1024 --seed 892747`.
+Test the pinned SDL cursor's four-byte behavior separately from Unicode
+conversion. The cursor treats NUL as a terminator and masks a payload bit
+in the second byte. The conversion API preserves embedded NULs and must
+round-trip complete scalars. Use a checked transfer size for allocations,
+since the texture ABI truncates products to 32 bits.
+
+Run `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --sdk-coverage --cases 256`.
+The hash module calls `native.adler32` and `native.crc32` directly.
+Keep the four `core/checksum.rv` exports in `contract_kernels.sources`
+to test the slice entry points. The runner maps actual kernel probes
+by full name and source file into `library.source_only` for shared
+helpers. A hit in `core/native_checksum.rv` cannot cover the wrapper.
+
 `TARGET_SOURCES` in `tools/contracts.py` identifies helpers specific to
 other targets. Include them in the helper denominator even on a partial
 run. `stdlib.adapters` tests `encoding_sync`, `source_playground` and
