@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only the punctuation surrounding a use matters. The adapter borrows
+// the file's tokens, including neighbors outside the annotation itself.
+eq enum TypeUse { Skip, Projection, Qualified, AppliedParameter, OrderedKey, Named }
+
+fn type_reference(text name, int site, int end, bool parameter, fn(int) -> int punctuation) -> TypeUse {
+    if site >= 3 && punctuation(site - 1) == 58 && punctuation(site - 2) == 58 {
+        return TypeUse::Projection;
+    }
+    if site > 0 && punctuation(site - 1) == 46 { return TypeUse::Skip; }
+    if site < end && punctuation(site + 1) == 46 {
+        if end - site > 2 { return TypeUse::Qualified; }
+        return TypeUse::Skip;
+    }
+    if name == "_" || name == "fn" || !identifier_spelling(name) || shape_scalar(name) {
+        return TypeUse::Skip;
+    }
+    let applied = site < end && end - site > 1 && punctuation(site + 1) == 60;
+    if parameter {
+        if applied { return TypeUse::AppliedParameter; }
+        return TypeUse::Skip;
+    }
+    if applied && shape_constructor(name, false) != "" {
+        if ordered_key(name) { return TypeUse::OrderedKey; }
+        return TypeUse::Skip;
+    }
+    return TypeUse::Named;
+}
+
+fn ordered_key(text name) -> bool {
+    return name == "map" || name == "set" || name == "map_key_view" || name == "map_value_view";
+}
+
+// The syntax pass has checked delimiter pairing. Do not count a comma
+// inside a tuple or close a type list at the arrow in a callback.
+fn declaration_arity(int end, fn(int) -> int punctuation) -> int {
+    if end == 0 || punctuation(0) != 60 { return 0; }
+    let mut depth = 0;
+    let mut count = 1;
+    for i in 1..end {
+        let c = punctuation(i);
+        if c == 62 && punctuation(i - 1) == 45 { continue; }
+        if c == 62 && depth == 0 { break; }
+        if c == 40 || c == 60 { depth += 1; }
+        if (c == 41 || c == 62) && depth > 0 { depth -= 1; }
+        if c == 44 && depth == 0 && i + 1 < end && punctuation(i + 1) != 62 { count += 1; }
+    }
+    return count;
+}
+
+fn declaration_arity_issue(text name, int expected, int actual) -> text {
+    if expected == actual { return ""; }
+    let suffix = if expected == 1 { "" } else { "s" };
+    return name + " expects " + int_text(expected) + " type argument" + suffix + ", got " + int_text(actual);
+}
+
+// Return complete slots even if a later one is missing. In particular,
+// two identical type arguments still need independent source locations.
+fn constrained_shapes(list<text> words, ShapeScope scope, int count) -> list<(int, TypeShape)> {
+    let mut slots = list<(int, TypeShape)>();
+    let mut pos = 1;
+    for i in 0..count {
+        if i > 0 {
+            if type_token(words, pos) != "," { break; }
+            pos += 1;
+        }
+        match read_shape_part(words, pos, scope, 0) {
+            some(item) {
+                push(slots, (pos, item.shape));
+                pos = item.next;
+            }
+            none() { break; }
+        }
+    }
+    return slots;
+}

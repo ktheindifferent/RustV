@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A bound may contain positional parameters and associated bindings.
+// Keep a valid prefix for diagnostics while editing an incomplete bound.
+eq struct ShapeBinding(text label, TypeShape shape);
+eq struct ShapeArguments(list<TypeShape> arguments, list<ShapeBinding> bindings);
+
+fn trait_shapes(list<text> words, ShapeScope scope) -> ShapeArguments {
+    let mut args = list<TypeShape>();
+    let mut fields = list<ShapeBinding>();
+    if type_token(words, 0) != "<" { return ShapeArguments(args, fields); }
+    let mut pos = 1;
+    while pos < list_len(words) && words[pos] != ">" {
+        let label = pos;
+        let named = type_token(words, pos + 1) == "=";
+        if named { pos += 2; }
+        match read_shape_part(words, pos, scope, 0) {
+            some(item) {
+                if named { push(fields, ShapeBinding(words[label], item.shape)); }
+                else { push(args, item.shape); }
+                pos = item.next;
+            }
+            none() { break; }
+        }
+        if type_token(words, pos) != "," { break; }
+        pos += 1;
+    }
+    return ShapeArguments(args, fields);
+}

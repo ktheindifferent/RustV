@@ -19,6 +19,10 @@ pub(super) struct Instance {
     pub args: Vec<Shape>,
 }
 
+#[cfg(rv_scanner)]
+use super::shape_adapter::arguments;
+
+#[cfg(not(rv_scanner))]
 fn arguments(
     words: &[String],
     names: &[&str],

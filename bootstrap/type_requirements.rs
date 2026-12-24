@@ -3,6 +3,32 @@
 use super::{bounds, standard, variables, Definition, Model, Shape, Types, UNKNOWN};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+#[cfg(rv_scanner)]
+use super::shape_adapter::constrained_shapes;
+#[cfg(rv_scanner)]
+fn ordered_key(name: &str) -> bool {
+    super::super::scanner::rv_ordered_key(name.to_owned())
+}
+
+#[cfg(not(rv_scanner))]
+fn constrained_shapes(
+    words: &[String], names: &[&str], imports: &super::Imports, count: usize,
+) -> Vec<(usize, Shape)> {
+    let mut cursor = 1;
+    let mut slots = Vec::with_capacity(count);
+    for i in 0..count {
+        let start = cursor;
+        let Some(shape) = Shape::parse(words, &mut cursor, names, Some(imports), 0) else { break };
+        slots.push((start, shape));
+        if i + 1 < count {
+            if words.get(cursor).is_none_or(|word| word != ",") { break; }
+            cursor += 1;
+        }
+    }
+    slots
+}
+
+#[cfg(not(rv_scanner))]
 pub fn ordered_key(name: &str) -> bool {
     matches!(name, "map" | "map_key_view" | "map_value_view" | "set")
 }
@@ -176,23 +202,13 @@ impl Types {
             .iter()
             .map(|name| self.active.get(*name).copied().unwrap_or(UNKNOWN))
             .collect();
-        let mut cursor = 1;
         let mut args = Vec::with_capacity(count);
         let mut positions = Vec::with_capacity(count);
-        for i in 0..count {
-            positions.push(site + 1 + cursor);
-            let Some(shape) = Shape::parse(tail, &mut cursor, &names, Some(&self.imports), 0)
-            else {
-                return;
-            };
+        for (offset, shape) in constrained_shapes(tail, &names, &self.imports, count) {
+            positions.push(site + 1 + offset);
             args.push(shape.instance(&mut self.graph, &self.model, &slots));
-            if i + 1 < count {
-                if tail.get(cursor).is_none_or(|word| word != ",") {
-                    return;
-                }
-                cursor += 1;
-            }
         }
+        if args.len() != count { return; }
         for (slot, bound) in requirements {
             if let Some(&id) = args.get(*slot) {
                 self.graph.bound(positions[*slot], id, bound, definition);

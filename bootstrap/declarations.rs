@@ -73,8 +73,28 @@ const CONTAINERS: &[&str] = &[
     "array", "list", "option", "result", "box", "map", "set", "map_key_view", "map_value_view",
 ];
 
+#[cfg(rv_scanner)]
+fn punctuation(words: &[String]) -> impl Fn(u64) -> u64 + '_ {
+    |i| match words.get(i as usize).map(|word| word.as_bytes()) {
+        Some([c]) => u64::from(*c),
+        _ => 0,
+    }
+}
+
+#[cfg(rv_scanner)]
+fn arity(words: &[String]) -> usize {
+    super::scanner::rv_declaration_arity(words.len() as u64, punctuation(words)) as usize
+}
+
+#[cfg(rv_scanner)]
+fn check_arity(name: &str, expected: usize, actual: usize) -> Result<()> {
+    let issue = super::scanner::rv_declaration_arity_issue(name.to_owned(), expected as u64, actual as u64);
+    if issue.is_empty() { Ok(()) } else { Err(issue) }
+}
+
 // The type parser already checked the syntax. Count top-level arguments
 // only. In particular, a tuple parameter contributes a single argument.
+#[cfg(not(rv_scanner))]
 fn arity(words: &[String]) -> usize {
     if words.first().is_none_or(|word| word != "<") { return 0; }
     let mut depth = 0;
@@ -92,6 +112,7 @@ fn arity(words: &[String]) -> usize {
     n
 }
 
+#[cfg(not(rv_scanner))]
 fn check_arity(name: &str, expected: usize, actual: usize) -> Result<()> {
     if expected == actual { return Ok(()); }
     let suffix = if expected == 1 { "" } else { "s" };
@@ -136,6 +157,35 @@ impl Declarations {
         self.typing.type_use(pos, None, name, tail, count, &self.parameters);
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn reference_types(&mut self, words: &[String], range: std::ops::Range<usize>) {
+        use super::scanner::{rv_type_reference, rv_TypeUse as Kind};
+        let end = range.end;
+        for i in range {
+            let name = &words[i];
+            match rv_type_reference(name.clone(), i as u64, end as u64, self.parameters.contains(name), punctuation(words)) {
+                Kind::v_Skip => (),
+                Kind::v_Projection => self.typing.check_projection(i, &words[i - 3], name),
+                Kind::v_Qualified => {
+                    let tail = &words[i + 3..end];
+                    self.typing.type_use(i + 2, Some(name), &words[i + 2], tail, arity(tail), &self.parameters);
+                }
+                Kind::v_AppliedParameter => self.typing.graph.note(i, "E0109",
+                    format!("type parameter {name} cannot take type arguments")),
+                Kind::v_OrderedKey => self.typing.type_use(i, None, name, &words[i + 1..end], 1, &self.parameters),
+                Kind::v_Named => {
+                    let tail = &words[i + 1..end];
+                    let count = arity(tail);
+                    if count != 0 {
+                        self.typing.type_use(i, None, name, tail, count, &self.parameters);
+                    }
+                    self.pending.push((i, Usage::TypeName(name.clone(), count)));
+                }
+            }
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn reference_types(&mut self, words: &[String], range: std::ops::Range<usize>) {
         let end = range.end;
         for i in range {

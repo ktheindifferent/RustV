@@ -16,8 +16,12 @@ mod standard;
 mod type_requirements;
 #[path = "trait_types.rs"]
 mod trait_types;
+#[cfg(rv_scanner)]
+#[path = "shape_adapter.rs"]
+mod shape_adapter;
 #[path = "associated_types.rs"]
 mod associated_types;
+#[cfg(not(rv_scanner))]
 pub(super) use type_requirements::ordered_key;
 #[path = "layout.rs"]
 pub(super) mod layout;
@@ -64,6 +68,8 @@ impl std::ops::Deref for Arguments {
     }
 }
 
+// Independent seed for compiler/shapes.rv and compiler/trait_arguments.rv.
+#[cfg(not(rv_scanner))]
 impl Shape {
     fn read(words: &[String], names: &[&str], imports: Option<&Imports>) -> Self {
         let mut pos = 0;
@@ -217,7 +223,9 @@ impl Shape {
         }
         Some(Self::Composite(kind, parts))
     }
+}
 
+impl Shape {
     fn simple(&self) -> bool {
         matches!(self, Self::Scalar(_) | Self::Parameter(_))
     }

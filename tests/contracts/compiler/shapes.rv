@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_compiler_declaration_shapes() -> result<unit> {
+    let local = ShapeScope(["T", "N"], [], false);
+    let catalog = ShapeScope([], [], true);
+    let item = TypeShape::Parameter(0);
+    let number = TypeShape::Scalar("int");
+    let string = TypeShape::Scalar("text");
+    let cases = [
+        (["_"], TypeShape::Infer),
+        (["@#N"], TypeShape::Parameter(1)),
+        (["T", ":", ":", "Item"], TypeShape::Associated(0, "Item")),
+        (["(", ")"], TypeShape::Scalar("unit")),
+        (["(", "int", ")"], number),
+        (["(", "T", ",", ")"], TypeShape::Composite("tuple", [item])),
+        (["(", "text", ",", "int", ")"], TypeShape::Composite("tuple", [string, number])),
+        (["array", "<", "T", ",", "@#1", ">"], TypeShape::Composite("array", [item, TypeShape::Length("1")])),
+        (["array", "<", "T", ",", "N", ">"], TypeShape::Composite("array", [item, TypeShape::Parameter(1)])),
+        (["result", "<", "T", ">"], TypeShape::Composite("result", [item, string])),
+        (["Future", "<", "T", ">"], TypeShape::Named("Future", [item])),
+        (["Boxed", "<", "int", ",", "T", ",", ">"], TypeShape::Named("Boxed", [number, item])),
+        (["Named"], TypeShape::Named("Named", [])),
+        (["fn", "(", "T", ",", "int", ")", "-", ">", "text"], TypeShape::Composite("fn", [item, number, string])),
+    ];
+    trials(|n| {
+        for (words, expected) in cases { test.equal(declaration_shape(words, local), expected); }
+        let digits = int_text(n % 4294967296);
+        let name = "Record" + digits;
+        let part = TypeShape::Named(name, []);
+        let leaf = TypeShape::Length(digits);
+        test.expect(shape_length("+" + digits) && !shape_length("+x"), "length spelling");
+        test.expect(!shape_length("4294967296"), "length width");
+        test.expect(shape_scalar("u16") && !shape_scalar(name), "scalar kinds");
+        test.equal(shape_constructor("Future", false), "");
+        test.equal(declaration_shape(["array", "<", name, ",", digits, ">"], local),
+                   TypeShape::Composite("array", [part, leaf]));
+        test.equal(declaration_shape(["Future", "<", name, ">"], catalog), TypeShape::Composite("sdk.Future", [part]));
+        test.equal(declaration_shape(["result", "<", name, ",", "text", ">"], catalog),
+                   TypeShape::Composite("result", [part, string]));
+        test.equal(read_shape_part([name, "int"], 0, local, 96), some(ShapePart(part, 1)));
+        test.equal(read_shape_part([name], 0, local, 97), none());
+        for broken in [[], ["T", ":", ":"], ["fn"], ["fn", "(", ")"], ["fn", "(", ")", "-", ")"],
+                       ["T", ":"], ["int", name], ["("], ["(", "int", ">"], ["array", "<", "T", ","],
+                       ["fn", "(", ")", "-", ">"], ["(", "fn", ")"], [name, "."]] {
+            test.equal(declaration_shape(broken, local), TypeShape::Opaque);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_imported_shapes() -> result<unit> {
+    let number = TypeShape::Scalar("int");
+    let opaque = TypeShape::Opaque;
+    trials(|n| {
+        let owner = "g" + int_text(n);
+        let plain = ShapeImport(0, "graph", false, true);
+        let view = ShapeImport(4, "text", true, false);
+        let scope = ShapeScope([], [plain, view], false);
+        test.equal(declaration_shape([owner, ".", "Graph"], scope), TypeShape::Library(0, true, []));
+        test.equal(declaration_shape([owner, ".", "Graph", "<", "int", ">"], scope),
+                   TypeShape::Library(0, false, [number]));
+        test.equal(declaration_shape([owner, ".", "Graph", "<", "t", ".", "Lines", ">"], scope),
+                   TypeShape::Library(0, false, [TypeShape::Library(1, true, [])]));
+        test.equal(declaration_shape([owner, ".", "Node"], ShapeScope([], [], false)), opaque);
+        test.equal(declaration_shape([owner, ".", "Node"], ShapeScope([], [view], false)), opaque);
+        test.equal(declaration_shape([owner, ".", "Node"], ShapeScope([], [ShapeImport(0, "graph", false, false)], false)), opaque);
+        let json = ShapeScope([], [ShapeImport(0, "json", false, false)], true);
+        let error = ShapeScope([], [ShapeImport(0, "error", false, false)], true);
+        test.equal(declaration_shape(["json", ".", "Value"], json), TypeShape::Scalar("json.Value"));
+        test.equal(declaration_shape(["error", ".", "Error"], error), TypeShape::Scalar("error.Error"));
+        let iter = ShapeScope([], [ShapeImport(0, "iter", false, false)], true);
+        for alias in ["Iter", "Mapper", "Reducer"] {
+            test.equal(declaration_shape(["iter", ".", alias, "<", "int", ">"], iter),
+                       TypeShape::Composite("iter." + alias, [number]));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_trait_shapes() -> result<unit> {
+    let scope = ShapeScope(["V"], [], false);
+    let value = TypeShape::Parameter(0);
+    let empty = ShapeArguments([], []);
+    trials(|n| {
+        let member = "Item" + int_text(n);
+        let args = [TypeShape::Composite("list", [value])];
+        let fields = [ShapeBinding(member, TypeShape::Associated(0, "Key"))];
+        test.equal(trait_shapes([], scope), empty);
+        test.equal(trait_shapes(["<", ">"], scope), empty);
+        test.equal(trait_shapes(["<", "list", "<", "V", ">", ",", member, "=", "V", ":", ":", "Key", ">"], scope),
+                   ShapeArguments(args, fields));
+        test.equal(trait_shapes(["<", "list", "<", "V", ">", ",", member, "="], scope), ShapeArguments(args, []));
+        test.equal(trait_shapes(["<", "V", ","], scope), ShapeArguments([value], []));
+        ok(())
+    })
+}
+
+fn test_compiler_type_references() -> result<unit> {
+    trials(|n| {
+        let name = "Local" + int_text(n);
+        let uses = [0, 46, 0, 0, 58, 58, 0, 60, 0, 62, 0];
+        test.equal(type_reference(name, 0, 3, false, |i| uses[i]), TypeUse::Qualified);
+        test.equal(type_reference(name, 0, 1, false, |i| uses[i]), TypeUse::Skip);
+        test.equal(type_reference(name, 2, 3, false, |i| uses[i]), TypeUse::Skip);
+        test.equal(type_reference(name, 6, 7, false, |i| uses[i]), TypeUse::Projection);
+        test.equal(type_reference(name, 0, 1, true, |i| 0), TypeUse::Skip);
+        test.equal(type_reference(name, 0, 2, true, |i| 60), TypeUse::AppliedParameter);
+        test.equal(type_reference(name, 0, 2, false, |i| 60), TypeUse::Named);
+        test.equal(type_reference(name, 0, 1, false, |i| 0), TypeUse::Named);
+        for skip in ["_", "fn", "int", "(", "list", "array", "box", "result"] {
+            test.equal(type_reference(skip, 0, 2, false, |i| 60), TypeUse::Skip);
+            test.expect(!ordered_key(skip), "no key bound");
+        }
+        for key in ["set", "map", "map_key_view", "map_value_view"] {
+            test.expect(ordered_key(key), "ordered keys");
+            test.equal(type_reference(key, 0, 2, false, |i| 60), TypeUse::OrderedKey);
+        }
+        let args = "<A,(B,C),fn(D,E)->F,List<T>,>";
+        test.equal(declaration_arity(text.byte_len(args), |i| text_byte_at(args, i)), 4);
+        test.equal(declaration_arity(0, |i| 0), 0);
+        test.equal(declaration_arity(1, |i| 40), 0);
+        test.equal(declaration_arity_issue(name, n, n), "");
+        test.equal(declaration_arity_issue(name, 1, 2), name + " expects 1 type argument, got 2");
+        test.equal(declaration_arity_issue(name, 2, 1), name + " expects 2 type arguments, got 1");
+        let scope = ShapeScope([], [], false);
+        let part = TypeShape::Named(name, []);
+        let one = [(1, part)];
+        test.equal(constrained_shapes(["<", name, ",", name, ">"], scope, 2), [(1, part), (3, part)]);
+        test.equal(constrained_shapes(["<", name, ">"], scope, 2), one);
+        test.equal(constrained_shapes(["<", name, ","], scope, 2), one);
+        ok(())
+    })
+}

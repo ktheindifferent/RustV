@@ -2,6 +2,8 @@
 
 ## Compiler
 
+- `compiler/shapes.rv` parses semantic types before full syntax checking. The syntax parser owns diagnostics. A malformed declaration stays opaque, while `compiler/trait_arguments.rv` preserves a complete prefix of trait arguments. `bootstrap/shape_adapter.rs` supplies file-local SDK lookups by token position and restores interned names for the inference graph. Only catalog signatures interpret `Future<T>` as an SDK future. Keep the type catalog independent of the lazy function catalog during lookup.
+
 - `bootstrap/compiler.rs` is the Rust driver and seed. The Makefile builds `rustv0`, which translates `compiler/*.rv` to Rust for `rustv1`. Stage one repeats the translation for `rustv2`. The seed must remain buildable before the generated modules exist.
 - `compiler/units.rv` wraps multi-file output in a module per source. Re-export public items and crate-private host functions separately, omitting empty groups. The Rust seed in `bootstrap/compiler.rs` must produce identical bytes. Use `python3 tests/host_functions.py` and `python3 tests/inline_modules.py` to check visibility, callbacks and source locations. `tests/module_targets.py` checks embedded dependencies and excludes the console and Lantern entry point `runner` from the web library inventory.
 - For decimal tokens, `compiler/scanner.rv` separates unary signs and limits the token grammar before `compiler/floats.rv` checks separators and exponent digits. Round only once at the declared precision. Preserve the seed's exponent thresholds below 1e-4 and from 1e16 upward so every stage emits identical code. Hex digits can resemble a suffix or exponent.

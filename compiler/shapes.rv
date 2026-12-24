@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Inference reads signatures before the syntax pass has diagnosed them.
+// A missing token must leave an opaque declaration, never a partial type.
+// Only lookups in the current file and the SDK catalog require host data.
+struct ShapeImport(int start, text owner, bool view, bool declared);
+struct ShapeScope(list<text> parameters, list<ShapeImport> imports, bool catalog);
+
+eq enum TypeShape {
+    Opaque,
+    Infer,
+    Scalar(text),
+    Length(text),
+    Parameter(int),
+    Associated(int, text),
+    Named(text, list<TypeShape>),
+    Composite(text, list<TypeShape>),
+    Library(int, bool, list<TypeShape>),
+}
+eq struct ShapePart(TypeShape shape, int next);
+
+// An explicit length can come from a const substitution. Use the same
+// width as the syntax pass and accept the seed's leading plus sign.
+fn shape_length(text word) -> bool {
+    if text_byte_at(word, 0) != 43 { return decimal_length(word); }
+    return decimal_length(word[1..]);
+}
+
+fn shape_scalar(text name) -> bool {
+    if integer_type(name) { return true; }
+    match name {
+        "f32" | "f64" | "bool" | "unit" | "text" | "bytes" | "path" | "Mount" |
+        "Space" | "image" | "model" { true }
+        _ { false }
+    }
+}
+
+// A source record named Future is distinct from the SDK's async return.
+fn shape_constructor(text name, bool catalog) -> text {
+    if catalog && name == "Future" { return "sdk.Future"; }
+    match name {
+        "iter.Iter" | "iter.Mapper" | "iter.Reducer" | "array" | "list" | "box" |
+        "map" | "set" | "map_key_view" | "map_value_view" | "option" | "result" { name }
+        _ { "" }
+    }
+}
+
+fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> option<ShapePart> {
+    let end = list_len(words);
+    if depth > 96 || start >= end { return none(); }
+    let mut name = words[start];
+    let mut pos = start + 1;
+    if utf8.starts_with(name, "@#") {
+        name = name[2..];
+        if shape_length(name) { return some(ShapePart(TypeShape::Length(name), pos)); }
+    }
+    if name == "_" { return some(ShapePart(TypeShape::Infer, pos)); }
+    for index in 0..list_len(scope.parameters) {
+        if scope.parameters[index] == name {
+            if type_token(words, pos) == ":" && type_token(words, pos + 1) == ":" {
+                if pos + 2 >= end { return none(); }
+                return some(ShapePart(TypeShape::Associated(index, words[pos + 2]), pos + 3));
+            }
+            return some(ShapePart(TypeShape::Parameter(index), pos));
+        }
+    }
+    let mut library = list_len(scope.imports);
+    if type_token(words, pos) == "." {
+        if pos + 1 >= end { return none(); }
+        let field = words[pos + 1];
+        pos += 2;
+        let mut index = 0;
+        let mut stop = list_len(scope.imports);
+        while index < stop {
+            let mid = index + (stop - index) / 2;
+            if scope.imports[mid].start < start { index = mid + 1; } else { stop = mid; }
+        }
+        if index == list_len(scope.imports) || scope.imports[index].start != start { return some(ShapePart(TypeShape::Opaque, pos)); }
+        let item = scope.imports[index];
+        name = item.owner + "." + field;
+        if name == "error.Error" || name == "json.Value" {
+            return some(ShapePart(TypeShape::Scalar(name), pos));
+        }
+        if name != "iter.Iter" && name != "iter.Mapper" && name != "iter.Reducer" {
+            if item.view { return some(ShapePart(TypeShape::Library(index, true, []), pos)); }
+            if !item.declared { return none(); }
+            library = index;
+        }
+    }
+    if shape_scalar(name) { return some(ShapePart(TypeShape::Scalar(name), pos)); }
+    let mut kind = "";
+    let mut close = ")";
+    if name == "(" {
+        kind = "tuple";
+    } else if name == "fn" {
+        if type_token(words, pos) != "(" { return none(); }
+        pos += 1;
+        kind = "fn";
+    } else {
+        if type_token(words, pos) != "<" {
+            if library != list_len(scope.imports) { return some(ShapePart(TypeShape::Library(library, true, []), pos)); }
+            return some(ShapePart(TypeShape::Named(name, []), pos));
+        }
+        pos += 1;
+        close = ">";
+        kind = shape_constructor(name, scope.catalog);
+    }
+    let mut parts = list<TypeShape>();
+    let mut comma = false;
+    while pos < end && words[pos] != close {
+        if kind == "array" && list_len(parts) == 1 && shape_length(words[pos]) {
+            push(parts, TypeShape::Length(words[pos]));
+            pos += 1;
+        } else {
+            let child = read_shape_part(words, pos, scope, depth + 1)?;
+            push(parts, child.shape);
+            pos = child.next;
+        }
+        if type_token(words, pos) != "," { break; }
+        pos += 1;
+        comma = true;
+    }
+    if type_token(words, pos) != close { return none(); }
+    pos += 1;
+    if library != list_len(scope.imports) { return some(ShapePart(TypeShape::Library(library, false, parts), pos)); }
+    if kind == "" { return some(ShapePart(TypeShape::Named(name, parts), pos)); }
+    if kind == "tuple" && !comma {
+        if list_len(parts) == 0 { return some(ShapePart(TypeShape::Scalar("unit"), pos)); }
+        return some(ShapePart(parts[0], pos));
+    }
+    if kind == "fn" {
+        if type_token(words, pos) != "-" || type_token(words, pos + 1) != ">" { return none(); }
+        let output = read_shape_part(words, pos + 2, scope, depth + 1)?;
+        push(parts, output.shape);
+        pos = output.next;
+    }
+    if kind == "result" && list_len(parts) == 1 { push(parts, TypeShape::Scalar("text")); }
+    return some(ShapePart(TypeShape::Composite(kind, parts), pos));
+}
+
+fn declaration_shape(list<text> words, ShapeScope scope) -> TypeShape {
+    match read_shape_part(words, 0, scope, 0) {
+        some(part) {
+            if part.next == list_len(words) { return part.shape; }
+            TypeShape::Opaque
+        }
+        none() { TypeShape::Opaque }
+    }
+}
