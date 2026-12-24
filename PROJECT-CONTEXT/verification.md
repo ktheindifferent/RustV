@@ -1262,6 +1262,13 @@ limit is reproducible. The first error and
 seven reparses in `bootstrap/recovery.rs` bound the returned spans.
 Reproduce with `python3 tools/contracts.py language.diagnostics --replay 1`.
 
+Run `python3 tools/contracts.py compiler.abi --stage 2 --cases 512 --seed 918808`.
+Keep both sides of the nesting limit in `test_native_layout_depth`
+under `trials`. An example alone left the rejecting branch of
+`compiler.native_header` outside the full check. A valid chain needs
+one lookup on entry and one on exit per record. A 129th lookup on
+descent must stop before emitting the declarations.
+
 Run `python3 tools/contracts.py compiler.package_scope language.diagnostics --stage 2 --cases 128 --seed 886405 --sdk-coverage`.
 The package cases compare graph reachability and import spans with local
 oracles. Keep `rustv-import` beside the selected driver in

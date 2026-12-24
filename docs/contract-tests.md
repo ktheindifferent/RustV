@@ -2360,6 +2360,15 @@ The native checker type-checks batches of accepted functions. The mutation
 fuzzer never runs the mutated source. To reproduce a difference use the seed in
 the reported source comment with `--cases 1`.
 
+## Check native record layouts
+
+Run `python3 tools/contracts.py compiler.abi --stage 2 --cases 512 --seed 918808`.
+The depth test constructs a chain of records with a scalar at the leaf
+and compares the C declarations in dependency order. Reusing the same
+root as an argument and result must emit each record just once.
+Replay inputs 0, 1 and 2 for 127, 128 and 129 levels. The last one must
+stop at the first unsupported record and name it in the diagnostic.
+
 ## Check package imports
 
 Run `python3 tools/contracts.py compiler.package_scope language.diagnostics --stage 2 --cases 128 --seed 886405 --sdk-coverage`.

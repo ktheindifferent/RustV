@@ -93,19 +93,49 @@ fn test_native_layout_rejection() -> result<unit> {
 }
 
 fn test_native_layout_depth() -> result<unit> {
-    let mut types = map<text,list<(text,text)>>();
-    let entry = NativeExport("rv_call", [], "rv_T0");
-    for i in 0..128 {
-        let next = if i == 127 { "u32" } else { "rv_T" + int_text(i + 1) };
-        put(types, "rv_T" + int_text(i), [("value", next)]);
-    }
-    let header = native_header([entry], |key| map_get(types, key))?;
-    test.equal(list_len(header.records), 128);
-    put(types, "rv_T127", [("value", "rv_T128")]);
-    put(types, "rv_T128", [("value", "u32")]);
-    let err(issue) = native_header([entry], |key| map_get(types, key)) else { return err("depth limit"); };
-    test.equal(issue, "rv_call: native record nesting exceeds 128 at rv_T128");
-    ok(())
+    trials(|n| {
+        // Keep 127, 128 and 129 in the fixed trial prefix. Other inputs
+        // vary the chain length, leaf type and use as an argument.
+        let depth = if n<=2 { 127+n } else { 1+draw(n,0)%136 };
+        let leaf = ["u32","bool","u64","i32"][draw(n,1)%4];
+        let name = "rv_call"+int_text(n);
+        let entry = if n%2==0 { NativeExport(name,[], "rv_T0") }
+            else { NativeExport(name,[("arg","rv_T0")],"rv_T0") };
+        let mut types = map<text,list<(text,text)>>();
+        for i in 0..depth {
+            let next = if i+1==depth { leaf } else { "rv_T"+int_text(i+1) };
+            put(types,"rv_T"+int_text(i),[("value",next)]);
+        }
+        let mut lookups = 0;
+        let result = native_header([entry],|key| {
+            lookups += 1;
+            map_get(types,key)
+        });
+        if depth>128 {
+            let err(issue) = result else { return err("accepted too many nested records"); };
+            test.equal(issue,name+": native record nesting exceeds 128 at rv_T128");
+            test.equal(lookups,129);
+        } else {
+            let header = result?;
+            // Visit each record on entry and exit, even when the same
+            // type is both an argument and the return type.
+            test.equal(lookups,2*depth);
+            test.equal(list_len(header.records),depth);
+            let mut declarations = list<text>();
+            for i in 0..depth {
+                let record = "rv_T"+int_text(depth-1-i);
+                let member = if i>0 { "rv_T"+int_text(depth-i) }
+                    else if leaf=="u32" { "uint32_t" }
+                    else if leaf=="i32" { "int32_t" }
+                    else if leaf=="u64" { "uint64_t" } else { "bool" };
+                push(declarations,"typedef struct "+record+" {\n    "+member+" value;\n} "+record+";\n\n");
+            }
+            let params = if n%2==0 { "void" } else { "rv_T0 arg" };
+            let expected = text_join(declarations,"")+"rv_T0 "+name+"("+params+");";
+            test.expect(text_contains(header.source,expected),"native declarations out of order");
+        }
+        ok(())
+    })
 }
 
 fn test_native_borrows() -> result<unit> {
