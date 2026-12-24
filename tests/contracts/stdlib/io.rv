@@ -285,9 +285,10 @@ fn test_io_staged_publication() -> result<unit> {
 
 // Drop the caller's client handle before observing EOF. The relay holds
 // its own reference until the last write finishes.
-fn start_relay(io.LocalListener listener, path address) -> result<io.LocalStream> {
+fn start_relay(io.LocalListener listener, path address, text first) -> result<io.LocalStream> {
     let some(client) = io.local_connect(address, 5000)? else { return err("missing relay"); };
     let some(peer) = io.local_accept(listener, 5000)? else { return err("relay timed out"); };
+    io.local_write_line(client, first)?;
     io.local_forward_stdin(client)?;
     ok(peer)
 }
@@ -296,12 +297,27 @@ fn test_io_relay_eof() -> result<unit> {
     if io.stdin_terminal() { return ok(()); }
     let temp = fs.temporary_in(path("."))?;
     let some(folder) = fs.file_name(temp.path) else { return err("missing relay directory"); };
-    let address = fs.join(folder, "relay");
-    let some(listener) = io.local_bind(address)? else { return err("relay address in use"); };
-    let peer = start_relay(listener, address)?;
-    io.local_timeout(peer, 5000);
-    test.equal(io.local_read_line(peer, 1)?, none());
-    ok(())
+    // The contract runner closes standard input. Check that the relay
+    // flushes the preceding message before EOF on a fresh stream.
+    trials(|n| {
+        let address = fs.join(folder, "r" + int_text(n));
+        let some(listener) = io.local_bind(address)? else { return err("relay address in use"); };
+        test.expect(is_none(io.local_accept(listener, 0)?), "phantom relay connection");
+        let message = text.repeat("雪", draw(n, 0) % 13) + int_text(n);
+        let peer = start_relay(listener, address, message)?;
+        io.local_timeout(peer, 5000);
+        let size = text.byte_len(message);
+        if n % 3 == 1 {
+            test.equal(io.local_read_line(peer, size - 1), err("local socket frame exceeds size limit"));
+        } else {
+            test.equal(io.local_read_line(peer, size)?, some(message));
+            test.equal(io.local_read_line(peer, n)?, none());
+        }
+        // The ownership probe can itself connect, so keep it after the
+        // exchange and never mistake that connection for the client.
+        test.expect(is_none(io.local_bind(address)?), "replaced an active listener");
+        ok(())
+    })
 }
 
 fn test_io_local_frames() -> result<unit> {

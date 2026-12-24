@@ -63,52 +63,67 @@ fn test_relay_offsets() -> result<unit> {
 }
 
 fn test_relay_stops_on_error() -> result<unit> {
-    test.equal(local_forward_stdin(0, |step| err("unexpected")), err("empty relay buffer"));
-    test.equal(local_forward_stdin(1, |step| err("closed")), err("closed"));
-    test.equal(local_forward_stdin(4, |step| ok(some(5))), err("relay read exceeds buffer"));
-    test.equal(local_forward_stdin(4, |step| {
-        if step.reading { ok(some(4)) } else { ok(some(0)) }
-    }), err("relay write made no progress"));
-    test.equal(local_forward_stdin(4, |step| {
-        if step.reading { ok(some(3)) } else { ok(some(4)) }
-    }), err("relay write exceeds input"));
-    let mut count = 0;
-    let failed = local_forward_stdin(4, |step| {
-        count += 1;
-        if step.reading { ok(some(4)) }
-        else if step.start == 0 { ok(some(2)) }
-        else { err("disconnected") }
-    });
-    test.equal(failed, err("disconnected"));
-    test.equal(count, 3);
-    ok(())
+    trials(|n| {
+        let capacity = if n == 0 { MAX_INT - 1 } else { 2 + n % 65535 };
+        let problem = "disconnected " + int_text(n);
+        test.equal(local_forward_stdin(0, |step| err("unexpected")), err("empty relay buffer"));
+        test.equal(local_forward_stdin(capacity, |step| err(problem)), err(problem));
+        test.equal(local_forward_stdin(capacity, |step| ok(some(capacity + 1))), err("relay read exceeds buffer"));
+        test.equal(local_forward_stdin(capacity, |step| {
+            if step.reading { ok(some(capacity)) } else { ok(some(0)) }
+        }), err("relay write made no progress"));
+        test.equal(local_forward_stdin(capacity, |step| {
+            if step.reading { ok(some(capacity - 1)) } else { ok(some(capacity)) }
+        }), err("relay write exceeds input"));
+        let first = 1 + draw(n, 1) % (capacity - 1);
+        let mut count = 0;
+        let failed = local_forward_stdin(capacity, |step| {
+            count += 1;
+            if step.reading { ok(some(capacity)) }
+            else if step.start == 0 { ok(some(first)) }
+            else if step.start == first && step.count == capacity - first { err(problem) }
+            else { err("wrong write range") }
+        });
+        test.equal(failed, err(problem));
+        test.equal(count, 3);
+        ok(())
+    })
 }
 
 fn test_local_address_ownership() -> result<unit> {
-    let unexpected = "unexpected socket probe";
-    test.equal(local_bind(none(), || err(unexpected), || err("removed")), ok(true));
-    test.equal(local_bind(some(false), || err(unexpected), || err("removed")),
-               err("existing path is not a Unix socket"));
-    test.equal(local_bind(some(true), || err("unreachable"), || err("removed")), err("unreachable"));
-    test.equal(local_bind(some(true), || ok(true), || err("removed")), ok(false));
-    test.equal(local_bind(some(true), || ok(false), || err("changed")), err("changed"));
-    test.equal(local_bind(some(true), || ok(false), || ok(())), ok(true));
-    ok(())
+    trials(|n| {
+        let unexpected = "unexpected socket probe";
+        let probe = "probe " + int_text(n);
+        let changed = "changed " + int_text(draw(n, 0));
+        test.equal(local_bind(none(), || err(unexpected), || err("removed")), ok(true));
+        test.equal(local_bind(some(false), || err(unexpected), || err("removed")),
+                   err("existing path is not a Unix socket"));
+        test.equal(local_bind(some(true), || err(probe), || err("removed")), err(probe));
+        test.equal(local_bind(some(true), || ok(true), || err("removed")), ok(false));
+        test.equal(local_bind(some(true), || ok(false), || err(changed)), err(changed));
+        test.equal(local_bind(some(true), || ok(false), || ok(())), ok(true));
+        ok(())
+    })
 }
 
 fn test_local_connection_outcomes() -> result<unit> {
-    test.equal(local_connect::<int>(|delay| ok(_Peer::Missing)), ok(none()));
-    test.equal(local_connect::<int>(|delay| ok(_Peer::Refused)), ok(none()));
-    test.equal(local_connect::<int>(|delay| err("denied")), err("denied"));
-    test.equal(local_connect(|delay| ok(_Peer::Ready(delay))), ok(some(0)));
     trials(|n| {
+        test.equal(local_connect::<int>(|delay| ok(_Peer::Missing)), ok(none()));
+        test.equal(local_connect::<int>(|delay| ok(_Peer::Refused)), ok(none()));
+        let problem = "denied " + int_text(n);
+        test.equal(local_connect::<int>(|delay| err(problem)), err(problem));
+        test.equal(local_connect(|delay| ok(_Peer::Ready(delay))), ok(some(0)));
         let result = local_connect(|delay| {
             if delay == 0 { return ok(_Peer::Busy); }
             if delay != 10 { return err("unexpected retry delay"); }
-            if n % 2 == 0 { return ok(_Peer::Ready(n)); }
-            err("timed out")
+            match n % 4 {
+                0 { ok(_Peer::Ready(n)) }
+                1 { err("timed out") }
+                2 { ok(_Peer::Missing) }
+                _ { ok(_Peer::Refused) }
+            }
         });
-        let expected = if n % 2 == 0 { ok(some(n)) } else { err("timed out") };
+        let expected = if n % 4 == 0 { ok(some(n)) } else if n % 4 == 1 { err("timed out") } else { ok(none()) };
         test.equal(result, expected);
         ok(())
     })

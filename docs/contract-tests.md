@@ -1349,6 +1349,17 @@ nested callback errors, recovery on the next write and aliases retained
 after close. The original file must survive a failed write, even when
 the callback flushed new bytes before returning the error.
 
+Run `python3 tools/contracts.py stdlib.io stdlib.io_frame --stage 2 --seed 1065161 --cases 256 --sdk-coverage --timeout 1200`.
+The runner supplies closed standard input. `test_io_relay_eof` binds a
+fresh local endpoint, polls it before connecting and sends a UTF-8 line
+before starting the relay. Replay `1` for a read limit one byte short.
+Replay `0` to read the whole line and observe EOF. A second bind must
+leave the active listener in place. The companion
+[`io_frame` tests](../tests/contracts/stdlib/io_frame.rv) simulate
+interrupted transfers, invalid read and write counts, a disconnect
+after a partial write and a busy endpoint that disappears during retry.
+Input `0` checks a reported size of `MAX_INT` without allocating it.
+
 The [filter tests](../tests/contracts/stdlib/dsp.rv) vary sample rates,
 frequencies, channel counts and gains. For a two-sample moving average,
 they compute each channel’s output directly from neighboring samples.

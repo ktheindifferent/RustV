@@ -331,6 +331,12 @@ Native reads already bound the buffers they supply.
 For local frames, bind a short relative name in a private directory
 under the test working directory. The full path of a nested checkout
 or temporary directory can exceed the Unix socket address limit.
+In `test_io_relay_eof` keep bind, connect and forwarding inside the trial.
+Leave the second bind until after the exchange because ownership detection
+can itself connect. `tests/contracts/stdlib/io_frame.rv` separately checks
+the stale endpoint callbacks, short writes and retry outcomes. Use a
+simulated transfer to check byte counts near the integer limit. Verify both paths with
+`python3 tools/contracts.py stdlib.io stdlib.io_frame --stage 2 --seed 1065161 --cases 256 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py stdlib.state_files stdlib.json_roundtrip stdlib.system stdlib.regex_budget --stage 2 --cases 128 --seed 153791 --sdk-coverage --timeout 1200`.
 `state_files.rv` exercises `core/json/json_pages.rv` with labeled tokens and
