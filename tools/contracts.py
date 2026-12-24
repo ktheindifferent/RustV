@@ -170,7 +170,7 @@ COMPANIONS = {
     "stdlib.watch_windows": ("watch_windows",),
     "stdlib.websocket": ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame"),
     "stdlib.vault": ("vault",),
-    "stdlib.windows_arguments": ("windows_arguments",),
+    "stdlib.windows_arguments": ("windows_arguments", "service_policy"),
     "stdlib.xml_input": ("xml",),
     "stdlib.zip_layout": ("zip_layout",),
 }

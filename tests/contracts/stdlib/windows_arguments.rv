@@ -52,3 +52,24 @@ fn test_windows_quoting_and_substitution() -> result<unit> {
         ok(())
     })
 }
+
+fn test_windows_timer_arguments() -> result<unit> {
+    test.equal(_shortcut_description("daily"), "RustV SDK timer daily");
+    test.equal(_shortcut_args([])?, [0u16]);
+    test.expect(is_err(_shortcut_args([[0u16]])), "embedded NUL");
+    let raw = [0xd800u16, 92u16, 34u16, 0xdfffu16];
+    let items = [u.utf16(""), u.utf16("with spaces"), u.utf16("end\\"),
+                 u.utf16("before\\\"after"), u.utf16("quoted * 😀"), raw];
+    let line = _shortcut_args(items)?;
+    test.equal(list_last(line), some(0u16));
+    let words = arguments([for i in 0..list_len(line) - 1 { line[i] }]);
+    test.equal([for word in words { word.units }], items);
+    return trials(|n| {
+        let prefix = text.repeat("\\", n % 64);
+        let fields = [u.utf16(prefix), u.utf16(prefix + "\"b"), u.utf16("a " + prefix)];
+        let data = _shortcut_args(fields)?;
+        let decoded = arguments([for i in 0..list_len(data) - 1 { data[i] }]);
+        test.equal([for arg in decoded { arg.units }], fields);
+        ok(())
+    });
+}

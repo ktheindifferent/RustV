@@ -92,6 +92,7 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"image", "ravif", "rav1e", "avif-serialize", "av1-grain"})
     assert resolved.isdisjoint({"exr", "bit_field", "lebe", "multiversion", "multiversion-macros", "target-features", "zune-inflate"})
     assert resolved.isdisjoint({"tiff", "weezl", "jpeg-decoder"})
+    assert resolved.isdisjoint({"windows", "windows-core", "windows-result"})
     assert resolved.isdisjoint({"cpal", "alsa", "alsa-sys", "coreaudio-rs", "coreaudio-sys", "dasp_sample"})
     assert resolved.isdisjoint({"bindgen", "regex", "regex-automata", "regex-syntax", "aho-corasick"})
     assert resolved.isdisjoint({"futures-util", "glob", "clang-sys", "wasm-bindgen", "web-sys"})

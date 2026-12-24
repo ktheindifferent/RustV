@@ -88,3 +88,34 @@ fn _login_file(text name, list<text> argv, bool apple) -> result<text> {
     if apple { text_append(out, "</array></dict></plist>"); }
     ok(out + "\n")
 }
+
+// A Windows argument can contain unpaired UTF-16 code units. Keep them
+// unchanged and double a run of backslashes only before a quote.
+fn _shortcut_args(list<list<u16>> args) -> result<list<u16>> {
+    let mut output = list<u16>();
+    for item in args {
+        if list_len(output) != 0 { push(output, 32u16); }
+        push(output, 34u16);
+        let mut slashes = 0;
+        for unit in item {
+            if unit == 0u16 { return err("timer argument contains a NUL character"); }
+            if unit == 92u16 {
+                slashes += 1;
+                push(output, unit);
+                continue;
+            }
+            if unit == 34u16 {
+                for i in 0..slashes { push(output, 92u16); }
+                push(output, 92u16);
+            }
+            push(output, unit);
+            slashes = 0;
+        }
+        for i in 0..slashes { push(output, 92u16); }
+        push(output, 34u16);
+    }
+    push(output, 0u16);
+    ok(output)
+}
+
+fn _shortcut_description(text name) -> text { "RustV SDK timer " + name }
