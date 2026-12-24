@@ -1388,6 +1388,24 @@ Use `language.packed` for a hosted program and `kernel.records` for a
 native buffer. The native test checks that a bad final element cannot
 change even the first byte. Use `kernel.packed` for SDL pixel formats.
 
+## Check ELF and archive records
+
+```sh
+python3 tools/contracts.py stdlib.elf stdlib.buffer stdlib.pe stdlib.uefi --stage 2 --cases 512 --seed 192389 --sdk-coverage --timeout 1200
+```
+
+The [ELF trials](../tests/contracts/stdlib/elf.rv) build 32-bit records
+in both byte orders independently of the 64-bit writers. They check the
+last four addresses in the 32-bit address space, counts and indices
+stored in the null section, and sign extension of relocation addends.
+The tests distinguish structural errors from invalid symbol and
+relocation records that are checked only on request.
+
+Archive trials separate padding in a BSD inline name from a leading
+zero byte in the member. They also check GNU name offsets and reject
+duplicate nonempty name tables, truncated members and malformed names. Replay
+`0` to check the 4,096-byte inline name limit. All records stay in memory.
+
 ## Check gzip limits
 
 ```sh

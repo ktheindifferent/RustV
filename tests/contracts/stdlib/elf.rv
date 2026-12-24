@@ -230,3 +230,143 @@ fn test_elf_generated_long_names() -> result<unit> {
         ok(())
     })
 }
+
+fn elf_member(bytes tag, bytes body) -> result<bytes> {
+    let size = buf.len(body);
+    let header = elf_header(tag, encoding.bytes(int_text(size)))?;
+    let pad = if size % 2 == 1 { b"\n" } else { b"" };
+    ok(buf.join([header, body, pad], b""))
+}
+
+fn test_elf_inline_member_bounds() -> result<unit> {
+    trials(|n| {
+        let prefix = b"!<arch>\n";
+        let name = "entry " + int_text(n) + " Ω.o";
+        let zeros = b.build(draw(n, 1) % 8, 0, [])?;
+        let field = buf.concat(encoding.bytes(name), zeros);
+        let tag = encoding.bytes("#1/" + int_text(buf.len(field)));
+        // A zero byte at the start of the payload belongs to the file.
+        let data = buf.concat(hex"00", sample_bytes(n, n % 37));
+        let member = elf_member(tag, buf.concat(field, data))?;
+        let tail = elf_member(b"last/", b"ok")?;
+        let index = [b"/", b"/SYM64/", b"__.SYMDEF/", b"__.SYMDEF SORTED"][draw(n, 2) % 4];
+        let directory = elf_member(index, sample_bytes(n, n % 13))?;
+        let all = buf.join([prefix, directory, member, tail], b"");
+        let entries = elf.archive(all)?;
+        test.equal(list_len(entries), 2);
+        test.equal((entries[0].name, entries[0].data), (name, data));
+        test.equal((entries[1].name, entries[1].data), ("last", b"ok"));
+        let cut = buf.len(prefix) + buf.len(directory) + buf.len(member) - 1;
+        test.expect(is_err(elf.archive(all[..cut])), "inline member ends early");
+        let short = elf_member(tag, field[..buf.len(field) - 1])?;
+        test.expect(is_err(elf.archive(buf.concat(prefix, short))), "inline name longer than member");
+        let bad = [b"#1/", b"#1/0", b"#1/x", b"#1/12345678901"][n % 4];
+        test.expect(is_err(elf.archive(buf.concat(prefix, elf_member(bad, data)?))), "bad inline length");
+        for invalid in [hex"00000000", hex"61006200", hex"ff610000"] {
+            let broken = elf_member(b"#1/4", buf.concat(invalid, data))?;
+            test.expect(is_err(elf.archive(buf.concat(prefix, broken))), "empty, NUL or malformed name");
+        }
+        if n == 0 {
+            let exact = b.build(4096, 65, [])?;
+            let full = elf_member(b"#1/4096", buf.concat(exact, data))?;
+            let at_limit = elf.archive(buf.concat(prefix, full))?;
+            test.equal(list_len(at_limit), 1);
+            test.equal((at_limit[0].name, at_limit[0].data), (encoding.text(exact)?, data));
+            let over = elf_member(b"#1/4097", buf.concat(exact, b"xy"))?;
+            test.expect(is_err(elf.archive(buf.concat(prefix, over))), "name over 4096 bytes");
+        }
+        ok(())
+    })
+}
+
+fn test_elf_archive_directories() -> result<unit> {
+    trials(|n| {
+        let prefix = b"!<arch>\n";
+        let name = encoding.bytes("part" + int_text(n));
+        let directory = elf_member(b"//", buf.concat(name, b"/\n"))?;
+        let lookup = elf_member(b"/0", b"")?;
+        let repeated = buf.join([prefix, directory, directory, lookup], b"");
+        test.expect(is_err(elf.archive(repeated)), "multiple name tables");
+        for invalid in [buf.concat(name, b"\n"), buf.concat(name, b"/"), b"/\n", hex"ff2f0a"] {
+            let table = elf_member(b"//", invalid)?;
+            test.expect(is_err(elf.archive(buf.join([prefix, table, lookup], b""))), "bad GNU name");
+        }
+        let header = elf_header(b"file/", b"1")?;
+        let at = 58 + n % 2;
+        let damage = b.patch(header, [b.uint(at, header[at] ^ 1, 1, true)?])?;
+        test.expect(is_err(elf.archive(buf.join([prefix, damage, b"x\n"], b""))), "header terminator");
+        test.expect(is_err(elf.archive(buf.concat(b"!<thin>\n", directory))), "external archive");
+        ok(())
+    })
+}
+
+// Build a small ELF32 object without using either ELF writer. The null
+// section carries the section count and both extended indices. The data
+// section occupies the final four bytes of the 32-bit address space.
+fn elf32_tables(int n, bool little) -> result<bytes> {
+    let order = if little { 1 } else { 2 };
+    let kind = if n % 3 == 0 { 11 } else { 2 };
+    let info = (1 << 8) | (1 + draw(n, 0) % 255);
+    b.build(304, 0, [
+        b.Patch(0, hex"7f454c4601"), b.uint(5, order, 1, true)?, b.uint(6, 1, 1, true)?,
+        b.uint(16, 1, 2, little)?, b.uint(18, 3, 2, little)?, b.uint(20, 1, 4, little)?,
+        b.uint(32, 104, 4, little)?, b.uint(40, 52, 2, little)?,
+        b.uint(44, 65535, 2, little)?, b.uint(46, 40, 2, little)?, b.uint(50, 65535, 2, little)?,
+        b.Patch(52, sample_bytes(n, 4)), b.Patch(56, hex"00666e00"),
+        b.uint(76, 1, 4, little)?, b.uint(84, 4, 4, little)?, b.Patch(88, hex"1100"),
+        b.uint(90, 1, 2, little)?, b.uint(92, n % 4, 4, little)?,
+        b.uint(96, info, 4, little)?, b.uint(100, n & 0xffffffff, 4, little)?,
+        b.uint(124, 5, 4, little)?, b.uint(128, 2, 4, little)?,
+        b.uint(144, 1, 4, little)?, b.uint(148, 1, 4, little)?, b.uint(156, 0xfffffffc, 4, little)?,
+        b.uint(160, 52, 4, little)?, b.uint(164, 4, 4, little)?,
+        b.uint(188, 3, 4, little)?, b.uint(200, 56, 4, little)?, b.uint(204, 4, 4, little)?,
+        b.uint(228, kind, 4, little)?, b.uint(240, 60, 4, little)?, b.uint(244, 32, 4, little)?,
+        b.uint(248, 2, 4, little)?, b.uint(252, 1, 4, little)?, b.uint(260, 16, 4, little)?,
+        b.uint(268, 4, 4, little)?, b.uint(280, 92, 4, little)?, b.uint(284, 12, 4, little)?,
+        b.uint(288, 3, 4, little)?, b.uint(292, 1, 4, little)?, b.uint(300, 12, 4, little)?
+    ])
+}
+
+fn test_elf32_extended_indices() -> result<unit> {
+    trials(|n| {
+        let little = draw(n, 1) % 2 == 0;
+        let file = elf32_tables(n, little)?;
+        let obj = elf.parse(file)?;
+        test.equal((elf.header(obj).bits, elf.header(obj).little), (32, little));
+        test.equal((list_len(elf.sections(obj)), list_len(elf.segments(obj))), (5, 0));
+        test.equal(elf.contents(obj, 1)?, file[52..56]);
+        test.equal(elf.find(obj, "fn"), some(1));
+        test.equal(elf.find(obj, "missing"), none());
+        test.equal(elf.symbols(obj, 3)?[1], elf.Symbol("fn", 1, 1, 0, 1, 0, 4));
+        let low = n & 0xffffffff;
+        let delta = if low >= 0x80000000 { 4294967296i64 } else { 0i64 };
+        let addend = math.i64_from_bits(low) - delta;
+        test.equal(elf.relocations(obj, 4)?, [elf.Relocation(1, n % 4, 1, 1 + draw(n, 0) % 255, some(addend))]);
+        test.expect(is_err(elf.plan(obj, 0, MAX_INT)), "relocatable object has no load plan");
+        // Structural errors fail at parse time. Bad symbol records and
+        // relocations fail only when the corresponding table is decoded.
+        let blank = elf.parse(b.patch(file, [b.uint(144, 3, 4, little)?])?)?;
+        test.equal(elf.sections(blank)[1].name, "");
+        let structure = [(124, 0), (124, 65536), (128, 5), (128, 1), (132, 1),
+            (144, 4), (156, 0xfffffffd), (160, 301), (176, 3), (200, 301), (248, 5), (288, 5)];
+        let (at, value) = structure[draw(n, 2) % list_len(structure)];
+        test.expect(is_err(elf.parse(b.patch(file, [b.uint(at, value, 4, little)?])?)), f"ELF32 field at {at} accepted {value}");
+        test.expect(is_err(elf.parse(b.patch(file, [b.Patch(59, b"x")])?)), "unterminated name");
+        let symbols = [(76, 4), (244, 31), (248, 1), (252, 3), (260, 15)];
+        let (field, bad) = symbols[draw(n, 3) % list_len(symbols)];
+        let invalid = elf.parse(b.patch(file, [b.uint(field, bad, 4, little)?])?)?;
+        test.expect(is_err(elf.symbols(invalid, 3)), "symbol bounds");
+        let index = if n % 2 == 0 { 5 } else { 65535 };
+        let outside = elf.parse(b.patch(file, [b.uint(90, index, 2, little)?])?)?;
+        test.expect(is_err(elf.symbols(outside, 3)), "unsupported section index");
+        let refs = [(92, 4), (96, 512), (284, 11), (288, 2), (292, 5), (300, 8)];
+        let (offset, raw) = refs[draw(n, 4) % list_len(refs)];
+        let broken = elf.parse(b.patch(file, [b.uint(offset, raw, 4, little)?])?)?;
+        test.expect(is_err(elf.relocations(broken, 4)), "relocation bounds");
+        for i in [1, 5] {
+            test.expect(is_err(elf.relocations(obj, i)), "expected relocation table");
+            test.expect(is_err(elf.symbols(obj, i)), "expected symbol table");
+        }
+        ok(())
+    })
+}

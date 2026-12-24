@@ -909,6 +909,12 @@ Child process hits also stay out of parent traces. The model tests
 compare PNG and PPM samples in the parent as well as checking child exits.
 Run `python3 tools/contracts.py stdlib.bytes compiler.types compiler.literals lantern.models --measure-stdlib`.
 
+Run `python3 tools/contracts.py stdlib.elf --stage 2 --cases 512 --seed 192389 --sdk-coverage --timeout 1200`.
+In `tests/contracts/stdlib/elf.rv`, keep the ELF32 fixture independent
+of the ELF64 writers. The four-byte string table accepts offset 3 for
+an empty name and rejects offset 4. Check symbol and relocation errors
+at decode time. Replay `0` for the BSD inline name limit.
+
 Run `python3 tools/contracts.py stdlib.uefi kernel.fault --stage 2 --cases 512 --seed 120119 --sdk-coverage --timeout 1200`.
 Keep the three public symbol operations in generated trials. Use
 synthetic ELF sections to test the half-open ranges and the packed
