@@ -839,6 +839,8 @@ let voice = lantern.play(event, cue)?;
 
 Pan ranges from −1 on the left to 1 on the right. Gain ranges from 0 to 1 and playback rate from 0.25 to 4. Set `cue.looping = true;` before playing to repeat the clip. Store the returned `lantern.Voice` to check `lantern.playing(voice)` or call `lantern.stop(voice)`. Up to 32 clips can play at once. A one-shot clip continues when you discard the handle.
 
+The playground and compiled web games advance playback by the elapsed game time on each update. A short update can carry part of a sample into the next update. Use `lantern.playing` to tell when a clip ends. Counting updates is unreliable when the frame time varies.
+
 ## Portable geometry
 
 A record declaration such as

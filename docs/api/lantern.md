@@ -3618,7 +3618,7 @@ Start an independent voice for a prepared sound using the current input. Enable 
 
 ### `lantern.playing`
 
-Test whether a particular voice is still active. A completed or stopped voice returns false. Copies refer to the same playback.
+Test whether a particular voice is still active. A completed or stopped voice returns false. Copies refer to the same playback. On the web a one-shot voice that ends exactly at an update boundary is already finished when the next update starts.
 
 ### `lantern.stop`
 

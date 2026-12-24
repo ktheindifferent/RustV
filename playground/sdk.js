@@ -733,20 +733,19 @@ function sdkBindings(vm, def) {
         const active = voices.filter(voice => voice.active);
         for (const burst of bursts) vm.tick(at, Math.ceil(burst[1] * 44100 / 32));
         const commands = active.map(v => [v.clip, v.position, Math.fround(v.gain * volume), v.pan, v.rate, v.looping]);
-        const reply = request("mix-voices", [Math.min(0.25, dt), commands, bursts, volume], at);
+        const reply = request("mix-voices", [Math.min(0.25, dt), commands, bursts, volume, hadVoices], at);
         if ("Err" in reply) throw new Diagnostic(at, reply.Err);
         const [size, cursors, frames] = reply.Ok;
         for (const [index, cursor] of cursors.entries()) {
             active[index].position = cursor;
-            active[index].active = cursor >= 0;
+            active[index].active = cursor[0] >= 0;
         }
         if (!size) return null;
         vm.allocate(at, size);
         const pointer = vm.wasm.sdk_audio();
         const data = new Float32Array(vm.wasm.memory.buffer.slice(pointer, pointer + size));
-        const segment = hadVoices || active.some(v => v.active) ? frames : 0;
-        if (!segment && !data.some(sample => sample !== 0)) return null;
-        return {kind: "stereo", data, segment};
+        if (!hadVoices && !active.some(v => v.active) && !data.some(sample => sample !== 0)) return null;
+        return {kind: "stereo", data, segment: frames};
     };
     bind("image_width image_height", "image", BigInt);
     bind("image_pixel", "image int int", BigInt);

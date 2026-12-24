@@ -37,7 +37,11 @@ Keep the helpers copied by `tools/build_lantern.py` in sync with `SDK_HELPERS` i
 
 The 8bc93fbc engine and ded1ef49 SDL pins passed the native checks, including the game startup paths, SDL declarations, sample tests and glyph comparison. Use `make check-lantern`. A test recording for each of Reef Roll and Tide Pool exercises the key named `Return`. Its host frame must match a Space press and differ from an idle tick. See `tests/lantern.py`, `examples/lantern/reef_roll.json` and `examples/lantern/tide_pool.json`.
 
-Run `make check-lantern-web` for a separate comparison with the playground. The worker now supplies audio in simulation time blocks. Check tails and sample counts as well as the start of each effect.
+## Playback across updates
+
+`core/sound.rv` tracks the unconsumed tail of a worker buffer, fractional output frames at 44,100 Hz and an integer source frame with a separate phase per voice. Advance the window through silent updates too. Clamp only the prefix delivered now, since later events can still overlap the tail. The per-program WebAssembly instance owns the buffer and cursors. The compiled worker uses the engine's returned length. `tools/build_lantern_web.py` keeps the earlier ABI for archived engines.
+
+Run `make check-lantern-web`. `tests/web_target.cjs` checks the segment length against the actual stereo block before comparing workers. Garden update 151 and Ferry update 37 exposed one-frame rounding differences. `tests/music.cjs` also checks per-update delivery and final voice state. `tests/contracts/kernel/playback.rv` covers silent ticks, partial consumption, sample rounding and split vs continuous playback.
 
 ## Shared helpers
 
