@@ -84,7 +84,9 @@ mod host {
                 Language::v_Java => return parsed(super::engine::rv__java(), source.as_str()),
                 Language::v_Javascript => tree_sitter_javascript::LANGUAGE.into(),
                 Language::v_Python => tree_sitter_python::LANGUAGE.into(),
-                Language::v_Rust => tree_sitter_rust::LANGUAGE.into(),
+                Language::v_Rust => {
+                    return parsed(super::engine::rv__rust_table(), source.as_str())
+                }
                 Language::v_Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
                 Language::v_Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             };

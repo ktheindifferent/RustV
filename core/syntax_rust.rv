@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Rust comments can nest. Leave the outer close for the grammar and
+// distinguish /** docs */ and /*! docs */ from ordinary star runs.
+fn _block(bytes data, bytes source, int length, int flags, _Point pos) -> option<_Token> {
+    if pos.at == length { return none(); }
+    let c = byte_at(source, pos.at);
+    let one = _Point(pos.at + 1, pos.row);
+    if (flags & 128) != 0 && c == 33 { return _external(data, 7, pos, one, 0); }
+    if (flags & 64) != 0 && c == 42 && one.at < length {
+        let next = byte_at(source, one.at);
+        if next != 42 && next != 47 { return _external(data, 6, pos, one, 0); }
+    }
+    if (flags & 256) == 0 { return none(); }
+    let mut depth = 1;
+    let mut end = pos;
+    while end.at < length {
+        let first = byte_at(source, end.at);
+        if end.at + 1 < length && (first == 47 || first == 42) {
+            let second = byte_at(source, end.at + 1);
+            if first == 42 && second == 47 {
+                depth -= 1;
+                if depth == 0 { break; }
+                end.at += 2;
+                continue;
+            }
+            if first == 47 && second == 42 {
+                depth += 1;
+                end.at += 2;
+                continue;
+            }
+        }
+        if first == 10 { end.row += 1; }
+        end.at += 1;
+    }
+    if pos.at == end.at { return none(); }
+    _external(data, 8, pos, end, 0)
+}
+
+fn _digits(bytes source, int length, int first, bool separators) -> int {
+    let mut at = first;
+    while at < length {
+        let c = byte_at(source, at);
+        if (c < 48 || c > 57) && !(separators && c == 95) { break; }
+        at += 1;
+    }
+    at
+}
+
+// A dot introducing a method or range belongs to the next token.
+// Exponents and precision suffixes must not consume the next identifier.
+fn _float_token(bytes data, bytes source, int length, _Point pos) -> option<_Token> {
+    let mut at = _digits(source, length, pos.at, true);
+    let mut number = false;
+    if at < length && byte_at(source, at) == 46 {
+        at += 1;
+        if at < length {
+            let c = byte_at(source, at);
+            if c == 46 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { return none(); }
+        }
+        number = true;
+        at = _digits(source, length, at, true);
+    }
+    if at < length && (byte_at(source, at) | 32) == 101 {
+        number = true;
+        let mut first = at + 1;
+        if first < length && (byte_at(source, first) == 43 || byte_at(source, first) == 45) {
+            first += 1;
+        }
+        let after = _digits(source, length, first, true);
+        if after == first { return _external(data, 5, pos, _Point(at, pos.row), 0); }
+        at = after;
+    }
+    if !number { return none(); }
+    if at < length {
+        let c = byte_at(source, at);
+        if c == 105 || c == 117 || c == 102 {
+            let after = _digits(source, length, at + 1, false);
+            if after > at + 1 { at = after; }
+        }
+    }
+    _external(data, 5, pos, _Point(at, pos.row), 0)
+}
+
+fn _raw_start(bytes data, bytes source, int length, _Point pos) -> option<_Token> {
+    let mut i = pos.at;
+    if i < length && (byte_at(source, i) == 98 || byte_at(source, i) == 99) { i += 1; }
+    if i == length || byte_at(source, i) != 114 { return none(); }
+    i += 1;
+    let first = i;
+    while i < length && byte_at(source, i) == 35 { i += 1; }
+    if i == length || byte_at(source, i) != 34 || i - first > 255 { return none(); }
+    _external(data, 2, pos, _Point(i+1, pos.row), i - first)
+}
+
+fn _raw_close(bytes source, int length, int at, int count) -> bool {
+    if at + count >= length || byte_at(source, at) != 34 { return false; }
+    for i in 0..count {
+        if byte_at(source, at + 1 + i) != 35 { return false; }
+    }
+    true
+}
+
+fn _rust(bytes data, bytes source, int length, int flags, _Point pos, int context) -> option<_Token> {
+    if (flags & 1024) != 0 { return none(); }
+    if (flags & 448) != 0 { return _block(data, source, length, flags, pos); }
+    let mut start = pos;
+    if (flags & 1) != 0 && (flags & 32) == 0 {
+        while start.at < length {
+            let c = byte_at(source, start.at);
+            if c == 34 || c == 92 {
+                if start.at > pos.at { return _external(data, 0, pos, start, 0); }
+                if c == 34 && (flags & 2) != 0 {
+                    return _external(data, 1, pos, _Point(start.at+1, start.row), 0);
+                }
+                return none();
+            }
+            start.at += 1;
+            if c == 10 { start.row += 1; }
+        }
+        return none();
+    }
+    if (flags & 512) != 0 {
+        while start.at < length {
+            let c = byte_at(source, start.at);
+            start.at += 1;
+            if c == 10 { start.row += 1; break; }
+        }
+        return _external(data, 9, pos, start, 0);
+    }
+    if (flags & 8) != 0 {
+        // The raw literal owns all of its bytes. The grammar's inner
+        // string_content begins after any leading whitespace.
+        while start.at < length && _space(byte_at(source, start.at)) {
+            if byte_at(source, start.at) == 10 { start.row += 1; }
+            start.at += 1;
+        }
+        let content = start;
+        while start.at < length {
+            let c = byte_at(source, start.at);
+            if c == 34 && _raw_close(source, length, start.at, context) {
+                return _external(data, 3, content, start, context);
+            }
+            start.at += 1;
+            if c == 10 { start.row += 1; }
+        }
+        return none();
+    }
+    if (flags & 16) != 0 && _raw_close(source, length, pos.at, context) {
+        return _external(data, 4, pos, _Point(pos.at+1+context, pos.row), 0);
+    }
+    while start.at < length && _space(byte_at(source, start.at)) {
+        if byte_at(source, start.at) == 10 { start.row += 1; }
+        start.at += 1;
+    }
+    if start.at == length { return none(); }
+    let c = byte_at(source, start.at);
+    if (flags & 4) != 0 && (c == 114 || c == 98 || c == 99) {
+        return _raw_start(data, source, length, start);
+    }
+    if (flags & 32) != 0 && c >= 48 && c <= 57 { return _float_token(data, source, length, start); }
+    none()
+}

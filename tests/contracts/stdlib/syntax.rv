@@ -92,7 +92,7 @@ fn test_syntax_edits() -> result<unit> {
         for i in 0..15 {
             source += inputs[draw(n, i) % list_len(inputs)];
         }
-        for language in ["java", "go", "c", "cpp"] {
+        for language in ["java", "go", "c", "cpp", "rust"] {
             let tree = syntax.parse(language, source)?;
             let nodes = syntax.nodes(tree, [], ~0);
             test.expect(list_len(nodes) > 0, "root");
@@ -183,5 +183,24 @@ fn test_cpp_delimiters() -> result<unit> {
     })?;
     let empty = syntax.parse("cpp", "auto t = R\"()\";")?;
     test.equal(list_len(syntax.nodes(empty, ["raw_string_content"], ~0)), 1);
+    ok(())
+}
+
+fn test_rust_delimiters() -> result<unit> {
+    let input = "//! x\n/* top /* nested */ end */\nfn raw() { let s = r##\"\n body\"#\"##; let value = 1.25e+3f64; }";
+    let tree = syntax.parse("rust", input)?;
+    test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+    let comments = syntax.nodes(tree, ["block_comment"], ~0);
+    test.equal(list_len(comments), 1);
+    test.equal(syntax.text(comments[0], ~0), "/* top /* nested */ end */");
+    let values = syntax.nodes(tree, ["raw_string_literal", "string_content", "float_literal"], ~0);
+    test.equal(list_len(values), 3);
+    test.equal(syntax.text(values[0], ~0), "r##\"\n body\"#\"##");
+    test.equal(syntax.text(values[1], ~0), "body\"#");
+    test.equal(values[1].start_line, 4);
+    test.equal(syntax.text(values[2], ~0), "1.25e+3f64");
+    let deep = "fn f(){ " + text.repeat("g(", 1024) + "0" + text.repeat(")", 1024) + "; }";
+    let nested = syntax.parse("rust", deep)?;
+    test.equal(list_len(syntax.nodes(nested, ["call_expression"], ~0)), 1024);
     ok(())
 }
