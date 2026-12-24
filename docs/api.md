@@ -144,6 +144,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`packed` · Share packed records with a kernel](api/packed.md)
 - [`parquet` · Export typed Parquet files](api/parquet.md)
 - [`regex` · Find and replace patterns](api/regex.md)
+- [`semver` · Compare versions and match requirements](api/semver.md)
 - [`source` · Inspect and edit RustV source](api/source.md)
 - [`sqlite` · Query a read-only database snapshot](api/sqlite.md)
 - [`sqlite_store` · Commit a batch of SQLite changes](api/sqlite_store.md)

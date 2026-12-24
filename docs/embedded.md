@@ -488,7 +488,7 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 | --- | --- |
 | Parse an IP address or encode and decode a path segment | [url](api/url.md) (`ip`, `Ip`, `segment` and `decode_segment`) |
 | Convert UTF-16 code units, lengths and offsets | [unicode conversions](api/unicode.md#convert-utf-16-positions) |
-| Work with text and bytes | [buffer](api/buffer.md), [binary](api/binary.md), [packed](api/packed.md), [bytes](api/bytes.md), [editing](api/editing.md), [source](api/source.md), [text](api/text.md) |
+| Work with text and bytes | [buffer](api/buffer.md), [binary](api/binary.md), [packed](api/packed.md), [bytes](api/bytes.md), [editing](api/editing.md), [source](api/source.md), [text](api/text.md), [semver](api/semver.md) |
 | Organize values and iterate | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [navigation](api/navigation.md), [physics](api/physics.md), [plot](api/plot.md), [atlas](api/atlas.md), [strokes](api/strokes.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
 | Handle optional values and errors | [error](api/error.md), [option](api/option.md), [result](api/result.md) |
 | Compute and analyze | [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [autodiff](api/autodiff.md), [neural](api/neural.md), [safetensors](api/safetensors.md), [numeric](api/numeric.md), [tensor](api/tensor.md), [vision](api/vision.md), [tokenizer](api/tokenizer.md), [transformer](api/transformer.md), [seeded random draws and noise](api/random.md#replay-any-turn), [numerical statistics](api/stats.md#measure-variation-in-a-moving-window) |

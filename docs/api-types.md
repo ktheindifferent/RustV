@@ -1140,6 +1140,18 @@ A labeled `vision.Bounds region` and `int label` in the same coordinates and cla
 
 A pair of zero-based indices, `int detection` and `int target`, with their intersection over union in `f64 overlap`. [Assignment](api/vision.md#select-detections) uses each index at most once.
 
+### `semver.Version`
+
+A [semantic version](api/semver.md) with `int major`, `int minor` and `int patch` numbers and the identifier lists `list<text> pre` and `list<text> build`.
+
+### `semver.Comparator`
+
+One primitive requirement bound with `text op` of `=`, `>`, `>=`, `<` or `<=` and a `semver.Version version`.
+
+### `semver.Requirement`
+
+A parsed [Cargo or npm requirement](api/semver.md#choose-a-dependency-version). Each alternative holds comparators that must all hold. Read them with `semver.comparators`.
+
 ### `strokes.Point`
 
 A position `f64 x` and `f64 y`, contact force `f64 pressure` and time `int tick` in the caller's units.

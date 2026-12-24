@@ -13,7 +13,7 @@ GROUPS = {
     "Language and tasks": ["core", "algorithms", "autodiff", "collections", "error", "graph", "grid", "history", "iter", "log", "math", "matrix", "navigation", "neural", "numeric", "option", "parallel", "random", "ranges", "result", "safetensors",
                            "seq", "task", "tensor", "test", "time", "tokenizer", "transformer", "tween"],
     "Text and data": ["binary", "buffer", "bytes", "crypto", "csv", "editing", "encoding", "forms", "hash", "html", "ids", "json", "packed", "parquet",
-                      "regex", "source", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
+                      "regex", "semver", "source", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Network and repositories": ["git", "http", "http_stream", "lfs", "mqtt", "multipart", "net", "sse", "url", "webapp"],
     "Graphics and sound": ["atlas", "audio", "color", "datagrid", "dsp", "engine", "geo", "lantern", "layout", "music", "pcm", "physics", "plot", "qr", "raster", "resample", "sdl", "strokes", "ui", "vision", "wav"],

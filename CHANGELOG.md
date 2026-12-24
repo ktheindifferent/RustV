@@ -151,6 +151,8 @@
 
 - [Offline libraries](docs/toolchain.md#share-a-library-offline) use `rustv library export`, `verify` and `import`. A versioned ZIP includes local dependencies, embedded files, declared assets, licenses, checksums and a relocatable lockfile. Import can verify a separate SHA-256 digest and switch versions with `--replace`. Dependency locks cover declared `assets` and `licenses`.
 
+- [`std semver`](docs/api/semver.md) parses, orders and bumps Semantic Versioning 2.0.0 numbers and matches them against [Cargo or npm requirements](docs/api/semver.md#choose-a-dependency-version), including caret, tilde, wildcard, hyphen and `||` ranges with the shared prerelease rule. It works in native, portable, synchronous and compiled WebAssembly programs. [Version tests](tests/contracts/stdlib/semver.rv) cover precedence, bumps and both requirement syntaxes.
+
 ### Changed
 
 - RustV now selects ready queues and cancellation signals, controls task scope admission and preserves the first failure while accepted jobs drain. The SDK no longer depends directly on `futures-util`. Native Rust hosts importing it should declare it in Cargo.
