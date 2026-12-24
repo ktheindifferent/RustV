@@ -98,3 +98,40 @@ fn callback_issue(CallbackInput input, int arity, bool writable, fn() -> text na
         }
     }
 }
+
+fn _callback_names(int arity) -> text {
+    let mut names = list<text>();
+    for i in 0..arity { push(names,"arg" + int_text(i)); }
+    text_join(names,",")
+}
+
+// Native async handlers pass their arguments as a tuple. A tuple with
+// one member needs a trailing comma, while zero members need none.
+fn native_callback(text name, int arity) -> text {
+    let args = _callback_names(arity);
+    let tuple = if arity == 0 { "()" } else { "(" + args + ",)" };
+    "async |" + args + "| p_" + name + ".rv_invoke(" + tuple + ").await"
+}
+
+fn callback_loan(text name, bool action) -> text {
+    if action { "&mut *p_" + name } else { "&mut p_" + name }
+}
+
+// Only a forwarded asynchronous read-only callback needs a use scan.
+// Return the emitted expression and whether the declaration must share
+// its owner. A native handler takes a closure returning the future.
+fn callback_pass(text name, int arity, bool stateful, bool synchronous, bool forward,
+                 bool action, fn() -> bool movable) -> (text,bool) {
+    if stateful {
+        if synchronous || forward { return (callback_loan(name,!synchronous && action),false); }
+        return (native_callback(name,arity),false);
+    }
+    if synchronous { return ("&p_" + name,false); }
+    if forward && movable() { return ("p_" + name,false); }
+    let args = _callback_names(arity);
+    if forward {
+        return ("{ let relay = std::sync::Arc::clone(&p_" + name +
+            "); async move |" + args + "| relay(" + args + ").await }",true);
+    }
+    ("|" + args + "| p_" + name + "(" + args + ")",false)
+}

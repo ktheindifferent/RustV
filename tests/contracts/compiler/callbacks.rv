@@ -137,3 +137,39 @@ fn test_callback_input_diagnostics() -> result<unit> {
         ok(())
     })
 }
+
+fn test_callback_pass() -> result<unit> {
+    test.equal(_callback_names(0),"");
+    test.equal(_callback_names(3),"arg0,arg1,arg2");
+    test.equal(callback_loan("draw",true),"&mut *p_draw");
+    test.equal(callback_loan("draw",false),"&mut p_draw");
+    test.equal(native_callback("step",0),"async || p_step.rv_invoke(()).await");
+    test.equal(native_callback("step",1),"async |arg0| p_step.rv_invoke((arg0,)).await");
+    test.equal(native_callback("step",3),"async |arg0,arg1,arg2| p_step.rv_invoke((arg0,arg1,arg2,)).await");
+    trials(|n| {
+        let stateful = n & 1 != 0;
+        let synchronous = n & 2 != 0;
+        let forward = n & 4 != 0;
+        let action = n & 8 != 0;
+        let movable = n & 16 != 0;
+        let name = "step" + int_text(n);
+        let can_scan = !stateful && !synchronous && forward;
+        let (code,shared) = callback_pass(name,1,stateful,synchronous,forward,action,|| {
+            test.expect(can_scan,"unnecessary callback use scan");
+            movable
+        });
+        test.equal(shared,can_scan && !movable);
+        let parameter = "p_" + name;
+        let expected = if stateful {
+            if synchronous { "&mut " + parameter }
+            else if !forward { "async |arg0| " + parameter + ".rv_invoke((arg0,)).await" }
+            else if action { "&mut *" + parameter }
+            else { "&mut " + parameter }
+        } else if synchronous { "&" + parameter }
+        else if !forward { "|arg0| " + parameter + "(arg0)" }
+        else if movable { parameter }
+        else { "{ let relay = std::sync::Arc::clone(&" + parameter + "); async move |arg0| relay(arg0).await }" };
+        test.equal(code,expected);
+        ok(())
+    })
+}

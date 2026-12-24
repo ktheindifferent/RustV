@@ -18,7 +18,7 @@ in 70 modules. Check catalog coverage with `python3 tests/compiler/stdlib_source
 
 For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. The report checks generated code across stages. Compiler logic in `bootstrap/*.rs` still runs in later stages, so identical output alone does not establish self-hosting. Keep the seed independent of generated code. Place replacements in `compiler/*.rv`, invoke them under `cfg(rv_scanner)` and check failure diagnostics and successful output against the seed. The shared runtime path validator in `compiler/embedded.rv` has a seed in `bootstrap/synchronous.rs` and coverage in `tests/sdk/shared_sync.py`.
 
-`compiler/callbacks.rv` checks named, inline and frozen callback inputs. Report the argument count before the mutation requirement on named parameters. Preserve the independent seed in `bootstrap/parser.rs`. Run `python3 tools/contracts.py compiler.callbacks`.
+`compiler/callbacks.rv` checks named, inline and frozen callback inputs. Report the argument count before the mutation requirement on named parameters. The same file emits borrowed, relayed and native callbacks. Scan for a single use only when forwarding a read-only async parameter. The parser records a shared owner when the callback cannot move. Preserve the independent seeds in `bootstrap/parser.rs` and `bootstrap/function_values.rs`. Run `python3 tools/contracts.py compiler.callbacks`.
 
 The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. The host reads installed pack metadata and builds diagnostic text. `python3 tests/stages/capabilities.py` compares all three stages without an SDK.
 

@@ -43,6 +43,12 @@ fn reference_arguments(
 }
 
 // Native handlers and host declarations accept a normal async closure.
+#[cfg(rv_scanner)]
+pub(super) fn native_callback(name: &str, arity: usize) -> String {
+    super::syntax::rv_native_callback(name.to_owned(), arity as u64)
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn native_callback(name: &str, arity: usize) -> String {
     let args = arguments(arity);
     format!("async |{}| p_{name}.rv_invoke({}).await", args.join(","), super::tuple_code(args))
@@ -320,6 +326,12 @@ impl Scope {
         value
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn reborrow(&self, name: &str) -> String {
+        super::syntax::rv_callback_loan(name.to_owned(), self.action)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn reborrow(&self, name: &str) -> String {
         if self.action { format!("&mut *p_{name}") } else { format!("&mut p_{name}") }
     }

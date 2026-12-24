@@ -1656,37 +1656,47 @@ impl Parser {
                     );
                     if !issue.is_empty() { return Err(issue); }
                 }
+                #[cfg(rv_scanner)]
+                {
+                    let (code, shared) = syntax::rv_callback_pass(
+                        name.clone(), arity as u64, *stateful, self.synchronous, forward,
+                        scope.action, || self.move_callback(scope, pos, &name),
+                    );
+                    if shared { self.shared_callbacks.insert(name); }
+                    return Ok(code);
+                }
                 #[cfg(not(rv_scanner))]
-                if *count != arity {
-                    return Err(format!(
-                        "callback {name} expects {} but this operation supplies {arity}",
-                        super::declarations::arguments(*count)
-                    ));
-                }
-                if *stateful {
-                    #[cfg(not(rv_scanner))]
-                    if !writable {
-                        return Err(format!("mutable callback {name} requires a mut fn parameter"));
+                {
+                    if *count != arity {
+                        return Err(format!(
+                            "callback {name} expects {} but this operation supplies {arity}",
+                            super::declarations::arguments(*count)
+                        ));
                     }
-                    if self.synchronous { return Ok(format!("&mut p_{name}")); }
-                    if forward { return Ok(scope.reborrow(&name)); }
-                    return Ok(function_values::native_callback(&name, arity));
-                }
-                if !self.synchronous {
-                    // Some runtime calls take Fn(...) -> Future. A borrowed AsyncFn
-                    // alone doesn't implement that trait. Return its future from a
-                    // closure so the same callback also works with those calls.
-                    let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(",");
-                    if forward {
-                        if self.move_callback(scope, pos, &name) {
-                            return Ok(format!("p_{name}"));
+                    if *stateful {
+                        if !writable {
+                            return Err(format!("mutable callback {name} requires a mut fn parameter"));
                         }
-                        self.shared_callbacks.insert(name.clone());
-                        return Ok(format!("{{ let relay = std::sync::Arc::clone(&p_{name}); async move |{args}| relay({args}).await }}"));
+                        if self.synchronous { return Ok(format!("&mut p_{name}")); }
+                        if forward { return Ok(scope.reborrow(&name)); }
+                        return Ok(function_values::native_callback(&name, arity));
                     }
-                    return Ok(format!("|{args}| p_{name}({args})"));
+                    if !self.synchronous {
+                        // Some runtime calls take Fn(...) -> Future. A borrowed AsyncFn
+                        // alone doesn't implement that trait. Return its future from a
+                        // closure so the same callback also works with those calls.
+                        let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(",");
+                        if forward {
+                            if self.move_callback(scope, pos, &name) {
+                                return Ok(format!("p_{name}"));
+                            }
+                            self.shared_callbacks.insert(name.clone());
+                            return Ok(format!("{{ let relay = std::sync::Arc::clone(&p_{name}); async move |{args}| relay({args}).await }}"));
+                        }
+                        return Ok(format!("|{args}| p_{name}({args})"));
+                    }
+                    return Ok(format!("&p_{name}"));
                 }
-                return Ok(format!("&p_{name}"));
             }
             let callback = self.qualified(name)?;
             self.runtime_use(&callback)?;
