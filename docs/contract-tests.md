@@ -1712,6 +1712,13 @@ distinguish SDL's 32-bit texture queries from checked transfer sizes.
 They compare each panel pixel with a separate coordinate calculation
 and check row padding and both ends of the output buffer.
 
+Run `python3 tools/contracts.py kernel.rle --stage 2 --cases 4096 --seed 932471`
+for SDL sprites. The tests compute each red, green and blue channel
+separately, compare the packed 16-bit pixels and verify both transparent
+gaps and row padding. They also truncate the output buffer, change row
+offsets and run lengths, and check that validation rejects a malformed
+row before painting any pixels.
+
 Run `python3 tools/contracts.py kernel.blit kernel.blit_bounds kernel.color --stage 2 --cases 1024 --seed 687301`.
 The [conversion tests](../tests/contracts/kernel/blit.rv) compare channel
 order and values in 18 array formats and four packed 10-bit formats.

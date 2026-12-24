@@ -27,6 +27,12 @@ export fn test_kernel_keyed_runs(int n, native.View data, native.Buffer out,
         sdl_rle_draw(runs, 5, 1, 1, area, dst, row, fmt, 256) || !guard(work, 52) {
         return violation(report, b"truncated stream or out-of-range alpha");
     }
+    // This crop lies in the gap between two valid runs.
+    let gap = SdlRect(3i64, 0i64, 1i64, 1i64);
+    let one = SdlRows(SdlPlane(1, 1, 4), false);
+    if !sdl_rle_draw(runs, 5, 1, 1, gap, native.region(dst, 0, 4), one, fmt, 255) || !guard(work, 52) {
+        return violation(report, b"RLE gap included a neighboring pixel");
+    }
     // Corrupt only the last run. No earlier run may be painted.
     let original = native.u64(runs, 32);
     native.put_u64(out, 32, 4 | (2 << 32));
@@ -75,6 +81,202 @@ export fn test_kernel_alpha_runs(int n, native.View data, native.Buffer out,
         native.u32(native.view(dst), 8) != (0xff000000 | ((255 * alpha / 256) << 16) | (255 * (256 - alpha) / 256)) ||
         !guard(work, 56) {
         return violation(report, b"RLE transparent gap, solid copy or translucent factor");
+    }
+    return 0;
+}
+
+// Blend the three channels independently. The packed implementation
+// uses parallel lanes, so channel carries would show up here.
+fn rle_mix_expected(int a, int b, int amount, bool wide) -> int {
+    let shift = if wide { 11 } else { 10 };
+    let mask = if wide { 63 } else { 31 };
+    let red = ((a >> shift) * amount + (b >> shift) * (32 - amount)) / 32;
+    let green = (((a >> 5) & mask) * amount + ((b >> 5) & mask) * (32 - amount)) / 32;
+    let blue = ((a & 31) * amount + (b & 31) * (32 - amount)) / 32;
+    return (red << shift) | (green << 5) | blue;
+}
+
+fn rle_pack_expected(int rgb, bool wide) -> int {
+    let red = (rgb >> 19) & 31;
+    let green = (rgb >> 8) & 255;
+    let blue = (rgb >> 3) & 31;
+    if wide { return (red << 11) | ((green >> 2) << 5) | blue; }
+    return (red << 10) | ((green >> 3) << 5) | blue;
+}
+
+export fn test_kernel_rle_16(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let wide = (n & 1) == 0;
+    let mode = if wide { 3 } else { 4 };
+    let sf = pixel_format(work, 0, 0x16362004);
+    let df = pixel_format(work, 32, if wide { 0x15151002 } else { 0x15130f02 });
+    let from = SdlRows(SdlPlane(4, 2, 16), true);
+    let to = SdlRows(SdlPlane(2, 2, 6), true);
+    let crop = SdlRect(1i64, 0i64, 2i64, 2i64);
+    let front = native.region(work, 64, 32);
+    native.fill_u8(front, 0, 32, 0);
+    let solid = 0xff000000 | (n & 0xffffff);
+    let opacity = 1 + (n >> 8) % 254;
+    let mixed = (opacity << 24) | ((n >> 32) & 0xffffff);
+    native.put_u32(front, 20, solid);
+    native.put_u32(front, 24, mixed);
+    let src = native.view(front);
+    let op = SdlCopy(16, 0, 0);
+    // Three offsets, two headers, one 16-bit pixel and one 32-bit pixel.
+    let size = sdl_rle_encode(src, from, sf, df, op, false, native.region(out, 0, 0));
+    if size != 46 || sdl_rle_mode(sf, df, 16, false) != mode ||
+        sdl_rle_encode(src, from, sf, df, op, false, native.region(out, 0, 23)) != 0 ||
+        !guard(out, 0) || sdl_rle_encode(src, from, sf, df, op, false, native.region(out, 0, 45)) != 0 ||
+        !guard(out, 45) || sdl_rle_encode(src, from, sf, df, op, false, native.region(out, 0, size)) != size ||
+        !guard(out, size) {
+        return violation(report, b"RLE 16-bit mode, size or write extent");
+    }
+    let runs = native.slice(native.view(out), 0, size);
+    let first = rle_pack_expected(solid, wide);
+    let second = rle_pack_expected(mixed, wide);
+    if native.u64(runs, 0) != 24 || native.u64(runs, 8) != 46 || native.u64(runs, 16) != 46 ||
+        native.u32(runs, 24) != 1 || native.u32(runs, 28) != 1 || native.u16(runs, 32) != first ||
+        native.u32(runs, 34) != 2 || native.u32(runs, 38) != 0x80000001 ||
+        native.u32(runs, 42) != ((opacity << 16) | second) {
+        return violation(report, b"RLE 16-bit row offsets or pixel packing");
+    }
+    let dst = native.region(work, 96, 10);
+    if sdl_rle_draw(runs, 4, 2, 7-mode, crop, dst, to, df, 255) ||
+        sdl_rle_draw(runs, 4, 2, mode, crop, native.region(dst, 0, 9), to, df, 255) ||
+        !guard(work, 96) {
+        return violation(report, b"RLE 16-bit layout or cropped row limit");
+    }
+    let old = (n >> 16) & (if wide { 65535 } else { 32767 });
+    native.put_u16(dst, 8, old);
+    if !sdl_rle_draw(runs, 4, 2, mode, crop, dst, to, df, n & 255) ||
+        native.u32(native.view(dst), 0) != 0xa5a5a5a5 || native.u16(native.view(dst), 4) != 0xa5a5 ||
+        native.u16(native.view(dst), 6) != first ||
+        native.u16(native.view(dst), 8) != rle_mix_expected(second, old, opacity >> 3, wide) ||
+        !guard(work, 106) {
+        return violation(report, b"RLE 565 or 555 blending, row order or padding");
+    }
+    return 0;
+}
+
+export fn test_kernel_rle_key_fades(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = n % 4;
+    let id = array[0x14110801, 0x15151002, 0x15130f02, 0x17101803][fmt];
+    let layout = pixel_format(work, 0, id);
+    let bytes = id & 255;
+    let row = SdlRows(SdlPlane(2, 1, 2*bytes), false);
+    let area = SdlRect(0i64, 0i64, 2i64, 1i64);
+    let src = native.region(work, 32, 2*bytes);
+    let dst = native.region(work, 40, 2*bytes);
+    let mask = if fmt == 2 { 32767 } else { (1 << (bytes*8)) - 1 };
+    let ink = ((n >> 5) & mask) | 1;
+    let old = (n >> 32) & mask;
+    let fade = if n & 4 == 0 { 128 } else { (n >> 16) % 255 };
+    native.fill_u8(src, 0, 2*bytes, 0);
+    for i in 0..bytes {
+        native.put_u8(src, i, (ink >> (8*i)) & 255);
+        native.put_u8(dst, i, (old >> (8*i)) & 255);
+    }
+    let size = sdl_rle_encode(native.view(src), row, layout, layout, SdlCopy(1024, 0, 0), true, out);
+    if size != 24 + bytes || !guard(out, size) {
+        return violation(report, b"RLE keyed pixel size");
+    }
+    let runs = native.slice(native.view(out), 0, size);
+    if !sdl_rle_draw(runs, 2, 1, 1, area, dst, row, layout, fade) || !guard(work, 40+bytes) {
+        return violation(report, b"RLE keyed gap or tail overwritten");
+    }
+    // There is no constant-alpha path on one-byte surfaces. For the
+    // other formats the reference calculation uses unpacked channels.
+    let result = native.view(dst);
+    if bytes == 1 {
+        if native.u8(result, 0) != old { return violation(report, b"RLE 8-bit fade"); }
+    } else if bytes == 2 {
+        if native.u16(result, 0) != rle_mix_expected(ink, old, fade >> 3, fmt == 1) {
+            return violation(report, b"RLE 16-bit constant fade");
+        }
+    } else {
+        for i in 0..3 {
+            let a = (ink >> (8*i)) & 255;
+            let b = (old >> (8*i)) & 255;
+            if native.u8(result, i) != (a*fade + b*(256-fade))/256 {
+                return violation(report, b"RLE 24-bit constant fade");
+            }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_rle_offsets(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let layout = pixel_format(work, 0, 0x16362004);
+    let area = SdlRect(1i64, 1i64, 1i64, 1i64);
+    let row = SdlRows(SdlPlane(1, 1, 4), false);
+    let dst = native.region(work, 32, 4);
+    let runs = native.slice(native.view(out), 0, 40);
+    // A blank first row followed by two translucent pixels. Only the
+    // second pixel is inside the crop. No malformed row may change it.
+    native.put_u64(out, 0, 24);
+    native.put_u64(out, 16, 40);
+    native.put_u64(out, 24, 0x8000000200000000);
+    native.put_u32(out, 32, 0x7f00ff00);
+    let opacity = 1 + n % 254;
+    native.put_u32(out, 36, (opacity << 24) | 0xff0000);
+    for offset in array[n%24, 25, 33, 39, 41, ~0] {
+        native.put_u64(out, 8, offset);
+        if sdl_rle_draw(runs, 2, 2, 2, area, dst, row, layout, 255) || !guard(work, 32) {
+            return violation(report, b"RLE invalid row offset modified the crop");
+        }
+    }
+    native.put_u64(out, 8, 24);
+    for header in array[0, 0x8000000000000000, 0x8000000100000000, 0x8000000200000001, ~0] {
+        native.put_u64(out, 24, header);
+        if sdl_rle_draw(runs, 2, 2, 2, area, dst, row, layout, 255) || !guard(work, 32) {
+            return violation(report, b"RLE invalid count or position painted a pixel");
+        }
+    }
+    native.put_u64(out, 24, 0x8000000300000000);
+    if sdl_rle_draw(runs, 3, 2, 2, area, dst, row, layout, 255) || !guard(work, 32) {
+        return violation(report, b"RLE declared payload longer than row");
+    }
+    native.put_u64(out, 24, 0x8000000200000000);
+    if sdl_rle_draw(runs, 2, 2, 1, area, dst, row, layout, 255) ||
+        sdl_rle_draw(runs, 2, 2, 2, SdlRect(2i64,1i64,1i64,1i64), dst, row, layout, 255) ||
+        sdl_rle_draw(runs, 2, 2, 2, SdlRect(1i64,2i64,1i64,1i64), dst, row, layout, 255) ||
+        sdl_rle_draw(runs, 2, 2, 2, SdlRect(-1i64,1i64,1i64,1i64), dst, row, layout, 255) ||
+        sdl_rle_draw(runs, 2, 2, 2, area, dst, row, native.slice(layout,0,31), 255) ||
+        !guard(work, 32) || !guard(out, 40) {
+        return violation(report, b"RLE mode, format or crop accepted");
+    }
+    native.put_u32(dst, 0, 0xff0000ff);
+    let expected = 0xff000000 | ((255*opacity/256) << 16) | (255*(256-opacity)/256);
+    if !sdl_rle_draw(runs, 2, 2, 2, area, dst, row, layout, 255) ||
+        native.u32(native.view(dst), 0) != expected || !guard(work, 36) {
+        return violation(report, b"RLE translucent crop or destination extent");
+    }
+    return 0;
+}
+
+export fn test_kernel_rle_formats(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let argb = pixel_format(work, 0, 0x16362004);
+    let packed = pixel_format(work, 32, 0x15331002);
+    let rgb = pixel_format(work, 64, 0x17101803);
+    let short = native.slice(argb, 0, n%32);
+    let op = SdlCopy(16, 0, 0);
+    let row = SdlRows(SdlPlane(1, 1, 4), false);
+    let pixel = b"abcd";
+    if sdl_rle_mode(short, argb, 16, true) != 0 || sdl_rle_mode(argb, short, 16, true) != 0 ||
+        sdl_rle_mode(argb, argb, 16 | 2, true) != 0 || sdl_rle_mode(argb, argb, 16 | 1, true) != 0 ||
+        sdl_rle_mode(packed, argb, 16, true) != 0 || sdl_rle_mode(argb, rgb, 16, true) != 0 ||
+        sdl_rle_encode(pixel, row, packed, argb, op, true, out) != 0 ||
+        sdl_rle_encode(native.slice(pixel, 0, n%4), row, argb, argb, op, true, out) != 0 ||
+        !guard(out, 0) {
+        return violation(report, b"RLE layout length, source extent or incompatible bit depth");
+    }
+    // A valid format identifier cannot compensate for an invalid channel shift.
+    native.put_u8(work, 28 + n%4, 25 + n%231);
+    if sdl_rle_encode(pixel, row, argb, argb, op, true, out) != 0 || !guard(out, 0) || !guard(work, 96) {
+        return violation(report, b"RLE invalid channel shift");
     }
     return 0;
 }

@@ -1492,6 +1492,14 @@ RGBA buffer untouched. Use odd deltas to test both halves of a byte.
 Raw indexed rows decode in order. Check the output guard from the
 first invalid pixel, since earlier pixels can already be visible.
 
+Run `python3 tools/contracts.py kernel.rle --stage 2 --cases 4096 --seed 932471 --sdk-coverage --timeout 1200`.
+Compare the packed operations in `stdlib/sdl/src/rle.rv` to separate
+channel arithmetic in `tests/contracts/kernel/rle.rv`. A short encoding
+buffer may contain a partial run. Drawing must validate the entire
+requested span before changing a destination pixel. The slice tests
+do not exercise the huge-plane overflow guard or a changed row offset
+after validation.
+
 Run `python3 tools/contracts.py kernel.blit kernel.blit_bounds kernel.color --stage 2 --cases 1024 --seed 687301 --sdk-coverage --timeout 1200`.
 These three suites exercise every recorded outcome in
 `stdlib/sdl/src/blit_float.rv`. The blend reference uses eighths for
