@@ -94,6 +94,7 @@ fn combine<T: integer>(T a, T b, int n) -> T {
 }
 export fn level(f64 x) -> f64 { m.log2_64(x) + m.ln_1p64(x) }
 export fn growth(f64 x) -> f64 { m.exp_m1_64(x) + m.sinh64(x) }
+export fn angle(f64 a, f64 b) -> f64 { m.atan2_64(a, b) }
 export fn norm(f64 a, f64 b) -> f64 { m.sqrt64(m.hypot64(a, b)) }
 export fn signed(i64 a, i64 b, int n) -> i64 { combine(a, b, n) }
 export fn unsigned(int a, int b, int n) -> int { combine(a, b, n) }

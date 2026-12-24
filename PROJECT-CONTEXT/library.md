@@ -690,6 +690,11 @@ Compare the host reference across every exponent with
 `python3 tests/stages/integer_math.py`. Run `python3 tools/contracts.py stdlib.math --stage 2`
 and the browser precision case in `tests/browser/docs_worker.cjs`.
 
+`core/math/angles.rv` reduces inverse tangent to the closest multiple of
+`pi/4`. Inspect the sign bits before dividing so `atan2_64` distinguishes
+both sides of the negative axis at signed zero. Factor `1-x*x` for
+inverse sine and cosine to preserve the small factor near either endpoint.
+
 `stdlib/modules/math_values.rs` combines these algorithms with host
 primitives from `math.rs`. Standalone, C and borrowed-slice outputs
 compile the scalar source using `math_algorithms` in

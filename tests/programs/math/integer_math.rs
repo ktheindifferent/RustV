@@ -347,6 +347,14 @@ fn elementary_close(label: &str, x: f64, actual: f64, expected: f64, steps: u64)
 }
 
 fn elementary() {
+    for n in -4096..=4096 {
+        let x = f64::from(n) / 4096.0;
+        let y = 0.25 - x * x;
+        let (sine, cosine, angle) = rustv::rv_angles(x, y);
+        elementary_close("asin", x, sine, x.asin(), 4);
+        elementary_close("acos", x, cosine, x.acos(), 4);
+        elementary_close("atan2", x, angle, y.atan2(x), 4);
+    }
     for index in -12000..=11400 {
         let x = f64::from(index) / 16.0;
         let (growth, delta, odd) = rustv::rv_exponentials(x);

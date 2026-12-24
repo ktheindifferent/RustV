@@ -126,6 +126,7 @@ pub(super) fn math_algorithms(with_text: bool) -> Result<String> {
     };
     let mut inputs = vec![(Path::new("core/math.rv"), include_str!("../core/math.rv"))];
     inputs.push((Path::new("core/math/elementary.rv"), include_str!("../core/math/elementary.rv")));
+    inputs.push((Path::new("core/math/angles.rv"), include_str!("../core/math/angles.rv")));
     if with_text {
         inputs.push((Path::new("core/text/math_text.rv"), include_str!("../core/text/math_text.rv")));
     }

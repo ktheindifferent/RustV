@@ -114,7 +114,7 @@ COMPILER_SOURCES += core/music.rv core/notes.rv stdlib/modules/types/music_types
 COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/types/geo_types.rs stdlib/modules/types/pcm_types.rs
 COMPILER_SOURCES += core/resample.rv stdlib/modules/types/resample_types.rs
 COMPILER_SOURCES += core/random.rv core/random/random_draw.rv core/seeded.rv
-COMPILER_SOURCES += core/math.rv core/math/elementary.rv core/text/math_text.rv core/url.rv core/url/url_address.rv
+COMPILER_SOURCES += core/math.rv core/math/elementary.rv core/math/angles.rv core/text/math_text.rv core/url.rv core/url/url_address.rv
 COMPILER_SOURCES += $(wildcard core/native/native_*.rv)
 COMPILER_SOURCES += core/text.rv core/text/text_case.rv core/text/text_views.rv core/text/text_segments.rv core/text/text_ranges.rv core/text/text_storage.rv core/decimal.rv \
     core/text/decimal_shortest.rv core/text/text_decimal.rv core/text/unicode_case.bin \

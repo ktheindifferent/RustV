@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reduce rotations in the first quadrant. Add the leading and trailing
+// parts of the nearest multiple of pi/4 only after choosing the quadrant.
+use std math as raw;
+
+fn _octant(int index, f64 offset) -> f64 {
+    match index {
+        0 { offset }
+        1 { raw.pi64() * 0.25f64 + (offset + 3.061616997868383e-17f64) }
+        2 { raw.pi64() * 0.5f64 + (offset + 6.123233995736766e-17f64) }
+        3 { 2.356194490192345f64 + (offset + 9.184850993605148e-17f64) }
+        _ { raw.pi64() + (offset + 1.2246467991473532e-16f64) }
+    }
+}
+
+// The tangent subtraction formula bounds |x| by sqrt(2)-1. The
+// alternating series then has a remainder below |x|^51 / 51.
+fn _atan_small(f64 x) -> f64 {
+    let square = x * x;
+    let fourth = square * square;
+    let mut odd = 1f64 / 47f64;
+    let mut even = 1f64 / 49f64;
+    odd = 1f64 / 43f64 + fourth * odd;
+    even = 1f64 / 45f64 + fourth * even;
+    odd = 1f64 / 39f64 + fourth * odd;
+    even = 1f64 / 41f64 + fourth * even;
+    odd = 1f64 / 35f64 + fourth * odd;
+    even = 1f64 / 37f64 + fourth * even;
+    odd = 1f64 / 31f64 + fourth * odd;
+    even = 1f64 / 33f64 + fourth * even;
+    odd = 1f64 / 27f64 + fourth * odd;
+    even = 1f64 / 29f64 + fourth * even;
+    odd = 1f64 / 23f64 + fourth * odd;
+    even = 1f64 / 25f64 + fourth * even;
+    odd = 1f64 / 19f64 + fourth * odd;
+    even = 1f64 / 21f64 + fourth * even;
+    odd = 1f64 / 15f64 + fourth * odd;
+    even = 1f64 / 17f64 + fourth * even;
+    odd = 1f64 / 11f64 + fourth * odd;
+    even = 1f64 / 13f64 + fourth * even;
+    odd = 1f64 / 7f64 + fourth * odd;
+    even = 1f64 / 9f64 + fourth * even;
+    odd = 1f64 / 3f64 + fourth * odd;
+    even = 1f64 / 5f64 + fourth * even;
+    x + (x * square) * (square * even - odd)
+}
+
+fn atan2_64(f64 y, f64 x) -> f64 {
+    if raw.is_nan64(x) || raw.is_nan64(y) { return x + y; }
+    let below = raw.bits64(y) >> 63 != 0;
+    let left = raw.bits64(x) >> 63 != 0;
+    if y == 0f64 {
+        if !left { return y; }
+        return if below { -raw.pi64() } else { raw.pi64() };
+    }
+    let a = raw.abs64(x);
+    let b = raw.abs64(y);
+    let vertical = b > a;
+    // The equal case includes an infinite pair. Otherwise divide the
+    // smaller magnitude by the larger one to avoid overflow.
+    let ratio = if a == b { 1f64 } else if vertical { a / b } else { b / a };
+    let diagonal = ratio > 0.41421356237309503f64;
+    let base = if diagonal { 1 } else if vertical { 2 } else { 0 };
+    let small = if diagonal { (ratio - 1f64) / (ratio + 1f64) } else { ratio };
+    let angle = _atan_small(small);
+    let index = if left { 4 - base } else { base };
+    let positive = _octant(index, if vertical != left { -angle } else { angle });
+    if below { -positive } else { positive }
+}
+
+// Factoring 1-x^2 keeps the distance to either endpoint when x is
+// close to 1 or -1. Outside the domain the square root supplies NaN.
+fn _complement(f64 value) -> f64 {
+    if raw.abs64(value) < 0.5f64 { return raw.sqrt64(1f64 - value * value); }
+    raw.sqrt64((1f64 - value) * (1f64 + value))
+}
+
+fn asin64(f64 value) -> f64 { atan2_64(value, _complement(value)) }
+fn acos64(f64 value) -> f64 { atan2_64(_complement(value), value) }
+fn asin(f32 value) -> f32 { raw.narrow(asin64(raw.widen(value))) }
+fn acos(f32 value) -> f32 { raw.narrow(acos64(raw.widen(value))) }
+fn atan2(f32 y, f32 x) -> f32 { raw.narrow(atan2_64(raw.widen(y), raw.widen(x))) }

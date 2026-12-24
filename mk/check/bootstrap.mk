@@ -228,7 +228,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/docopt.rs build/docopt-stage2.rs
 	build/rustv2 emit-module core/cli.rv $(CLI_HELPERS) -o build/cli-stage2.rs
 	cmp build/cli.rs build/cli-stage2.rs
-	build/rustv2 emit-module core/math.rv core/math/elementary.rv core/text/math_text.rv -o build/math-stage2.rs
+	build/rustv2 emit-module core/math.rv core/math/elementary.rv core/math/angles.rv core/text/math_text.rv -o build/math-stage2.rs
 	cmp build/math.rs build/math-stage2.rs
 	build/rustv2 emit-module core/test.rv -o build/test-stage2.rs
 	cmp build/test.rs build/test-stage2.rs

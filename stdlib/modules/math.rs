@@ -11,14 +11,8 @@ pub async fn rv_clamp64(value: f64, lower: f64, upper: f64) -> f64 { value.clamp
 pub async fn rv_pow64(value: f64, exponent: f64) -> f64 { value.powf(exponent) }
 pub async fn rv_sin64(angle: f64) -> f64 { angle.sin() }
 pub async fn rv_cos64(angle: f64) -> f64 { angle.cos() }
-pub async fn rv_asin64(value: f64) -> f64 { value.asin() }
-pub async fn rv_acos64(value: f64) -> f64 { value.acos() }
 pub async fn rv_tan64(angle: f64) -> f64 { angle.tan() }
-pub async fn rv_atan2_64(y: f64, x: f64) -> f64 { y.atan2(x) }
 pub async fn rv_sin(angle: f32) -> f32 { angle.sin() }
 pub async fn rv_cos(angle: f32) -> f32 { angle.cos() }
-pub async fn rv_atan2(y: f32, x: f32) -> f32 { y.atan2(x) }
 pub async fn rv_pow(value: f32, exponent: f32) -> f32 { value.powf(exponent) }
 pub async fn rv_tan(angle: f32) -> f32 { angle.tan() }
-pub async fn rv_asin(value: f32) -> f32 { value.asin() }
-pub async fn rv_acos(value: f32) -> f32 { value.acos() }

@@ -43,7 +43,7 @@ $(foreach target,$(CORE_MODULES),$(eval $(target): $(call core_source,$(target))
 $(CORE_MODULES): build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
-build/math.rs: core/math/elementary.rv core/text/math_text.rv
+build/math.rs: core/math/elementary.rv core/math/angles.rv core/text/math_text.rv
 build/sensors.rs: core/arduino/sensors_trace.rv
 build/music.rs: core/notes.rv
 build/json.rs: core/runtime/record_values.rv core/json/json_encode.rv
