@@ -293,7 +293,12 @@ pub(super) async fn until<T>(token: &Cancellation, job: impl Future<Output = T>)
     race(job, token.wait(), true).await
 }
 
-pub(super) async fn timed<T>(ms: u64, job: impl Future<Output = T>) -> Option<T> {
+use policy::rv__Timer as Timer;
+
+async fn limited<T>(mode: Timer, job: impl Future<Output = T>) -> Option<T> {
+    let Timer::v_Timed(ms) = mode else {
+        return race(job, std::future::ready(()), false).await;
+    };
     // Durations beyond the host's clock range have no reachable timeout.
     let Some(at) = Instant::now().checked_add(Duration::from_millis(ms)) else {
         return Some(job.await);
@@ -301,8 +306,39 @@ pub(super) async fn timed<T>(ms: u64, job: impl Future<Output = T>) -> Option<T>
     race(job, tokio::time::sleep_until(at), false).await
 }
 
+pub(super) async fn timed<T>(ms: u64, job: impl Future<Output = T>) -> Option<T> {
+    limited(policy::rv__timer(ms).await, job).await
+}
+
+// Borrow the pinned future for a single decision. Dropping either adapter
+// leaves no timer, watcher or queued send running on a separate task.
+pub(super) struct Timed<F>(pub(super) F);
+
+impl<T, F: Future<Output = T> + Unpin> rustv_std::RvAction<(Timer,), Option<T>> for Timed<F> {
+    async fn rv_invoke(&mut self, (mode,): (Timer,)) -> Option<T> {
+        // A ready queue or join must remain observable after a long
+        // sequence of immediate polls spends the task's cooperative
+        // budget. Lift it only for this one bounded runtime probe.
+        // Never bypass cooperative limits for arbitrary user callbacks.
+        if matches!(mode, Timer::v_Poll) {
+            limited(mode, tokio::task::coop::unconstrained(&mut self.0)).await
+        } else {
+            limited(mode, &mut self.0).await
+        }
+    }
+}
+
+pub(super) struct Until<'a, F>(pub(super) &'a Cancellation, pub(super) F);
+
+impl<T, F: Future<Output = T> + Unpin> rustv_std::RvAction<(), Option<T>> for Until<'_, F> {
+    async fn rv_invoke(&mut self, (): ()) -> Option<T> {
+        until(self.0, &mut self.1).await
+    }
+}
+
 pub async fn rv_wait_cancelled_timeout(token: Cancellation, milliseconds: u64) -> bool {
-    timed(milliseconds, token.wait()).await.is_some()
+    let wait = std::pin::pin!(token.wait());
+    policy::rv_wait_cancelled_timeout(milliseconds, async || token.stopped(), Timed(wait)).await
 }
 
 pub async fn rv_send_until<T>(
@@ -310,7 +346,8 @@ pub async fn rv_send_until<T>(
     value: T,
     token: Cancellation,
 ) -> Result<bool, String> {
-    until(&token, rv_send(sender, value)).await.transpose().map(|sent| sent.is_some())
+    let send = std::pin::pin!(rv_send(sender, value));
+    policy::rv_send_until(Until(&token, send)).await
 }
 
 pub async fn rv_close<T>(receiver: Receiver<T>) {

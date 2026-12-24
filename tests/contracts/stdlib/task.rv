@@ -338,3 +338,22 @@ fn test_immediate_callbacks() -> result<unit> {
         ok(())
     })
 }
+
+fn test_waiting_for_cancellation_and_sending() -> result<unit> {
+    trials(|n| {
+        let root = task.cancellation();
+        let stop = task.deadline(root,0);
+        test.expect(!task.wait_cancelled_timeout(root,0),"live token");
+        test.expect(task.wait_cancelled_timeout(stop,0),"expired deadline");
+        test.expect(task.wait_cancelled_timeout(stop,1),"earlier cancellation");
+        let q = task.channel(1)?;
+        let value = sample_text(n);
+        test.expect(!task.send_until(q.sender,value,stop)?,"cancel before send");
+        test.equal(task.try_receive(q.receiver)?,none());
+        test.expect(task.send_until(q.sender,value,root)?,"live send");
+        test.equal(task.receive(q.receiver),some(value));
+        task.close(q.receiver);
+        test.equal(task.send_until(q.sender,value,root),err("channel closed"));
+        ok(())
+    })
+}

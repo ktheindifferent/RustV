@@ -319,7 +319,7 @@ Wait up to the given number of milliseconds for capacity. Return `true` when que
 
 ### `task.wait_cancelled_timeout`
 
-Return `true` if the token was already cancelled or if cancellation arrives before the timeout in milliseconds. A timeout leaves the token unchanged.
+Return `true` if the token was already cancelled or if cancellation arrives before the timeout in milliseconds. Zero checks the token and its inherited deadlines immediately. A timeout leaves the token unchanged.
 
 ## Stop a branch of work
 
@@ -352,7 +352,7 @@ Run the callback on one input and return `some(value)` on completion. Return `no
 
 ### `task.timeout`
 
-Give the callback a number of milliseconds to return `some(value)`. If time expires, drop the operation and return `none()`. A ready result can succeed even with a zero budget. Timeouts take effect when an operation yields. Blocking system calls and earlier side effects can persist.
+Give the callback a number of milliseconds to return `some(value)`. If time expires, drop the operation and return `none()`. A zero budget polls the callback once. A ready result succeeds immediately. Timeouts take effect when an operation yields. Blocking system calls and earlier side effects can persist.
 
 ## Bound parallel work
 

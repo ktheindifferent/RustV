@@ -21,13 +21,13 @@ async fn process_capacity() {
 }
 
 mod policy {
-    #![allow(unused_braces, unused_parens, non_snake_case)]
+    #![allow(unused_braces, unused_parens, nonstandard_style, dead_code)]
     mod host {
         pub(super) async fn rv_available_cpus() -> Option<u64> {
             None
         }
     }
-    use rustv_std::RvAction;
+    use rustv_std::prelude::*;
     include!("../../../build/task.rs");
 
     #[tokio::test]
@@ -408,4 +408,43 @@ async fn selecting_closed_and_duplicate_queues_preserves_other_values() {
         assert!(rv_select(inputs).await.is_none());
     })
     .await;
+}
+
+// Fail on the first suspension, even if the runtime could drive a
+// zero-duration timer to completion on its next turn.
+async fn first_poll<T>(job: impl Future<Output = T>) -> T {
+    let mut job = std::pin::pin!(job);
+    std::future::poll_fn(|cx| match job.as_mut().poll(cx) {
+        std::task::Poll::Ready(value) => std::task::Poll::Ready(value),
+        std::task::Poll::Pending => panic!("zero timeout suspended"),
+    })
+    .await
+}
+
+#[tokio::test]
+async fn immediate_timeout_and_cancelled_send() {
+    let polls = std::cell::Cell::new(0);
+    let job = rv_timeout((), 0, async |_| {
+        std::future::poll_fn(|_| {
+            polls.set(polls.get() + 1);
+            std::task::Poll::<()>::Pending
+        })
+        .await
+    });
+    assert_eq!(first_poll(job).await, None);
+    assert_eq!(polls.get(), 1);
+    assert_eq!(first_poll(rv_timeout(5, 0, async |n| n + 1)).await, Some(6));
+
+    let token = rv_cancellation().await;
+    assert!(!first_poll(rv_wait_cancelled_timeout(token.clone(), 0)).await);
+    let queue = rv_channel_of(1).await.unwrap();
+    assert!(rv_cancel(token.clone()).await);
+    assert!(first_poll(rv_wait_cancelled_timeout(token.clone(), 0)).await);
+    assert_eq!(rv_send_until(queue.p_sender.clone(), 10, token).await, Ok(false));
+    assert_eq!(rv_try_send(queue.p_sender.clone(), 11).await, Ok(true));
+    assert_eq!(rv_receive(queue.p_receiver).await, Some(11));
+    assert_eq!(
+        rv_send_until(queue.p_sender, 12, rv_cancellation().await).await,
+        Err("channel closed".to_owned())
+    );
 }

@@ -578,3 +578,23 @@ fn test_inbox_lifecycle() -> result<unit> {
         ok(())
     })
 }
+
+fn test_wait_budget_and_cancellation() -> result<unit> {
+    trials(|n| {
+        let ms = [0,1,n,MAX_INT][n%4];
+        let signalled = n%3 == 1;
+        let mut polls = 0;
+        let answer = wait_cancelled_timeout(ms,|| signalled,|mode| {
+            polls += 1;
+            test.equal(mode,_Timer::Timed(ms));
+            if signalled { some(()) } else { none() }
+        });
+        test.equal(answer,signalled);
+        test.equal(polls,if ms == 0 { 0 } else { 1 });
+        test.equal(_timer(ms),if ms == 0 { _Timer::Poll } else { _Timer::Timed(ms) });
+        test.equal(send_until(|| none()),ok(false));
+        test.equal(send_until(|| some(ok(()))),ok(true));
+        test.equal(send_until(|| some(err("closed"))),err("closed"));
+        ok(())
+    })
+}

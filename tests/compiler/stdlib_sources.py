@@ -238,6 +238,7 @@ def main():
         "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339",
         "time.zone_offset", "time.format_zoned"}
     assert {"task.deadline", "task.is_cancelled", "task.cancel"} <= set(functions["task"]["rustv"])
+    assert {"task.wait_cancelled_timeout", "task.send_until"} <= set(functions["task"]["rustv"])
     assert {"task.timeout", "task.run_until"} <= set(functions["task"]["rustv"])
     assert {"task.next"} <= set(functions["task"]["rustv"])
     assert {"task.channel_of", "task.receive", "task.close"} <= set(functions["task"]["rustv"])
