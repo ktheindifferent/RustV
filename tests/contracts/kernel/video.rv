@@ -116,3 +116,121 @@ export fn test_kernel_patch(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Sample the three channels on their own grids. The source and the
+// reference frame use the same coordinates, without reading back an
+// intermediate conversion or asking the SDK for offsets.
+copy struct _Grid(int id, int pitch, int stride, int size, bool packed, bool deep);
+
+fn trial_grid(int id, int w, int h, int pad) -> _Grid {
+    let packed = id >= 4 && id <= 6;
+    let deep = id == 7;
+    let pairs = (w+1)/2;
+    let rows = (h+1)/2;
+    let base = if packed { pairs*4 } else if deep { w*2 } else { w };
+    let pitch = base + (if deep { 2*pad } else { pad });
+    let stride = if id < 2 { (pitch+1)/2 }
+        else if id < 4 { pitch+pitch%2 }
+        else if deep && pitch < pairs*4 { pairs*4 } else { pitch };
+    let planes = if packed { 0 } else if id < 2 { 2 } else { 1 };
+    _Grid(id,pitch,stride,pitch*h+planes*rows*stride,packed,deep)
+}
+
+fn trial_fourcc(int id) -> int {
+    if id == 0 { return sdl_video_format(b"iyuv"); }
+    if id == 1 { return sdl_video_format(b"yv12"); }
+    if id == 2 { return sdl_video_format(b"nv12"); }
+    if id == 3 { return sdl_video_format(b"nv21"); }
+    if id == 4 { return sdl_video_format(b"yuy2"); }
+    if id == 5 { return sdl_video_format(b"uyvy"); }
+    if id == 6 { return sdl_video_format(b"yvyu"); }
+    return sdl_video_format(b"p010");
+}
+
+fn trial_yuv_offset(_Grid frame, int h, int c, int x, int y) -> int {
+    let row = y*frame.pitch;
+    if frame.packed {
+        if c == 0 { return row+2*x+(if frame.id == 5 { 1 } else { 0 }); }
+        let pair = row+4*x;
+        if frame.id == 4 { return pair+2*c-1; } // YUYV
+        if frame.id == 5 { return pair+2*c-2; } // UYVY
+        return pair+5-2*c;                     // YVYU
+    }
+    if c == 0 { return row+(if frame.deep { x*2 } else { x }); }
+    let start = h*frame.pitch+y*frame.stride;
+    let lane = if frame.id == 1 || frame.id == 3 { 2-c } else { c-1 };
+    if frame.id < 2 { return start+lane*((h+1)/2)*frame.stride+x; }
+    return start+(2*x+lane)*(if frame.deep { 2 } else { 1 });
+}
+
+fn trial_yuv_frame(native.Buffer dest, _Grid dst, _Grid src, int n, int w, int h) {
+    for c in 0..3 {
+        let rows = if c == 0 || dst.packed { h } else { (h+1)/2 };
+        let cols = if c > 0 { (w+1)/2 } else if dst.packed { w+w%2 } else { w };
+        for y in 0..rows {
+            for x in 0..cols {
+                let ix = if c == 0 && x == w && !src.packed { w-1 } else { x };
+                let iy = if c == 0 || dst.packed == src.packed { y }
+                    else if dst.packed { y/2 } else { 2*y };
+                let index = c*256+16*iy+ix;
+                let sample = _draw(n,index);
+                let mut value = sample & 255;
+                if c > 0 && src.packed && !dst.packed && iy+1 < h {
+                    value = (value+(_draw(n,index+16)&255))/2;
+                }
+                let pos = trial_yuv_offset(dst,h,c,x,y);
+                if dst.deep {
+                    let low = if src.deep { (sample>>8)&255 } else { 0 };
+                    native.put_u16(dest,pos,(value<<8)|low);
+                } else { native.put_u8(dest,pos,value); }
+            }
+        }
+    }
+}
+
+export fn test_kernel_video_layout_pairs(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = if n == 0 { 5 } else { 1+n%11 };
+    let h = if n == 0 { 5 } else { 1+_draw(n,801)%10 };
+    let count = if n == 0 { 64 } else { 1 };
+    for k in 0..count {
+        let pair = if n == 0 { k } else { _draw(n,802)%64 };
+        let a = trial_grid(pair/8,w,h,_draw(n,803)%6);
+        let b = trial_grid(pair%8,w,h,_draw(n,804)%6);
+        let from = SdlPlane(w,h,a.pitch);
+        let to = SdlPlane(w,h,b.pitch);
+        let source = trial_fourcc(a.id);
+        let target = trial_fourcc(b.id);
+        if sdl_video_layout(source,from).length != a.size ||
+           sdl_video_layout(target,to).length != b.size {
+            return violation(report,b"plane size with padded pitch");
+        }
+        let pixels = native.region(work,0,a.size);
+        let expected = native.region(work,512,b.size);
+        native.fill_u8(pixels,0,a.size,0x5a);
+        native.fill_u8(expected,0,b.size,0xa5);
+        native.fill_u8(out,0,512,0xa5);
+        trial_yuv_frame(pixels,a,a,n,w,h);
+        trial_yuv_frame(expected,b,a,n,w,h);
+        let src = native.view(pixels);
+        let dst = native.region(out,0,b.size);
+        if sdl_video_convert(source,src,from,target,dst,SdlPlane(w,h+1,b.pitch)) ||
+           sdl_video_convert(source,src,from,target,dst,SdlPlane(w+1,h,b.pitch)) ||
+           sdl_video_convert(source,native.slice(src,0,a.size-1),from,target,dst,to) ||
+           sdl_video_convert(source,src,from,target,native.region(out,0,b.size-1),to) ||
+           sdl_video_convert(0,src,from,target,dst,to) || sdl_video_convert(source,src,from,0,dst,to) ||
+           !guard(out,0) {
+            return violation(report,b"short frame, unknown format or dimension mismatch");
+        }
+        if !sdl_video_convert(source,src,from,target,dst,to) ||
+           !native.equal(native.view(dst),native.view(expected)) || !guard(out,b.size) {
+            return violation(report,b"packed, planar, interleaved or P010 conversion and padding");
+        }
+    }
+    let empty = if n%2 == 0 { SdlPlane(0,h,0) } else { SdlPlane(w,0,0) };
+    let id = trial_fourcc(n%8);
+    if !sdl_video_convert(id,b"",empty,id,native.region(out,0,0),empty) {
+        return violation(report,b"empty frame");
+    }
+    return 0;
+}

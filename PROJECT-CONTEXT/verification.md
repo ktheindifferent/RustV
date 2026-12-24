@@ -1152,6 +1152,16 @@ in the second byte. The conversion API preserves embedded NULs and must
 round-trip complete scalars. Use a checked transfer size for allocations,
 since the texture ABI truncates products to 32 bits.
 
+Run `python3 tools/contracts.py kernel.video kernel.alpha kernel.bmp --stage 2 --sdk-coverage --cases 1024 --seed 471179`.
+In `tests/contracts/kernel/video.rv` fill the source and expected buffer
+from the same grid with different padding. Keep the P010 low byte for a
+same-format copy. For packed to planar conversion, truncate the average
+of two 8-bit chroma samples before shifting to 16 bits.
+In `bmp.rv`, a bad RLE index may change scratch space. It must leave the
+RGBA buffer untouched. Use odd deltas to test both halves of a byte.
+Raw indexed rows decode in order. Check the output guard from the
+first invalid pixel, since earlier pixels can already be visible.
+
 Run `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --sdk-coverage --cases 256`.
 The hash module calls `native.adler32` and `native.crc32` directly.
 Keep the four `core/checksum.rv` exports in `contract_kernels.sources`

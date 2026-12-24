@@ -1149,6 +1149,22 @@ distinguish SDL's 32-bit texture queries from checked transfer sizes.
 They compare each panel pixel with a separate coordinate calculation
 and check row padding and both ends of the output buffer.
 
+```sh
+python3 tools/contracts.py kernel.video kernel.alpha kernel.bmp --stage 2 --seed 471179 --cases 1024
+```
+
+Replay `0` in the [video tests](../tests/contracts/kernel/video.rv)
+for all 64 pairs of planar, interleaved, packed and P010 formats.
+The reference assigns channel values by coordinate. It checks the last
+pair on odd rows, vertical chroma averaging and every byte of padding.
+The [alpha tests](../tests/contracts/kernel/alpha.rv) check channel
+rounding, color keys and palette remapping with reversed source rows.
+The [BMP tests](../tests/contracts/kernel/bmp.rv) check short headers,
+overlapping masks, invalid dimensions and both 4-bit and 8-bit compressed
+rows. Replay `0` and `1` for maximum-length literal packets. For a
+packed row with a missing palette entry, the decoder must stop before
+writing the affected pixel or any later byte.
+
 Use `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --seed 623901 --cases 2048`
 to test the exported Adler-32 and CRC-32 slice functions and their native
 implementations. The [slice tests](../tests/contracts/kernel/checksum.rv)
