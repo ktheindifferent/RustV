@@ -464,7 +464,7 @@ export fn test_kernel_zstd_invalid_tables(int n, native.View data, native.Buffer
     let kind = n % 3;
     let slot = 13 + kind;
     let limit = if kind == 0 { 36 } else if kind == 1 { 32 } else { 53 };
-    for attempt in 0..9 {
+    for attempt in 0..10 {
         native.copy(packet,12,hex"5401000001",0,5);
         let mut end = 17;
         if attempt == 0 {
@@ -489,13 +489,28 @@ export fn test_kernel_zstd_invalid_tables(int n, native.View data, native.Buffer
                 end = slot + 2;
             } else if attempt == 6 {
                 // Skip more symbols than any of the alphabets contain.
-                native.put_u8(packet,slot,0x10);
-                native.fill_u8(packet,slot+1,6,255);
+                // The first probability ends on bit 0 of the second
+                // byte. Only the remaining bits encode skips.
+                native.copy(packet,slot,hex"10fe",0,2);
+                native.fill_u8(packet,slot+2,5,255);
                 end = slot + 7;
             } else if attempt == 7 {
                 // All 32 states assigned to just one symbol.
                 native.copy(packet,slot,hex"f003",0,2);
                 end = slot + 2;
+            } else if attempt == 8 {
+                // Exactly 35, 31 or 52 skips. The last symbol is zero,
+                // so no symbol remains for the outstanding 32 states.
+                if kind == 0 {
+                    native.copy(packet,slot,hex"10feff7f01",0,5);
+                    end = slot + 5;
+                } else if kind == 1 {
+                    native.copy(packet,slot,hex"10feff3f",0,4);
+                    end = slot + 4;
+                } else {
+                    native.copy(packet,slot,hex"10feffffff0f",0,6);
+                    end = slot + 6;
+                }
             } else {
                 // Accuracy log one above the permitted maximum.
                 native.put_u8(packet,slot,if kind == 1 { 4 } else { 5 });

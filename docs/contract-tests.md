@@ -1959,6 +1959,9 @@ copies from four bytes back. Input 13 copies from eight bytes back.
 `test_kernel_zstd_invalid_tables` checks the first value past each
 alphabet, truncated probability codes, missing tables and invalid
 accuracy logs. Each bad block must return error 5 with intact guards.
+Replay `0`, `1` and `2` in `test_kernel_zstd_invalid_tables` to check
+zero runs that use all the remaining symbols or skip beyond the end.
+In both cases the distribution is missing states.
 
 The [Zstandard trials](../tests/contracts/kernel/zstandard.rv) decode
 a frame made by the `zstd` command and compare its content with an

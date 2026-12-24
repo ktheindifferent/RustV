@@ -964,6 +964,10 @@ The expected bytes come from the final 1, 4 or 8 literals of the block.
 Keep these hand-built frames independent of the writer, which uses
 predefined tables. Run
 `python3 tools/contracts.py kernel.zstandard --stage 2 --cases 512 --seed 1067123 --sdk-coverage`.
+In `test_kernel_zstd_invalid_tables` start zero-run inputs with `10 fe`.
+The low bit of the second byte still belongs to the first probability.
+Test both skipping beyond the alphabet and skipping exactly 35, 31 or
+52 entries with no room to assign the remaining states.
 
 Use `python3 tools/contracts.py compiler.cursors stdlib.ui_view --stage 2 --sdk-coverage --cases 128`
 and `make check-contracts CONTRACT_FLAGS="--require-all --sdk-coverage"`.
