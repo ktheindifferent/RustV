@@ -269,3 +269,282 @@ fn test_safetensors_directory_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn st_failure<T>(result<T> outcome, text why) -> result<unit> {
+    let err(message) = outcome else { return err("accepted input: "+why); };
+    if message != why { return err("expected "+why+", got "+message); }
+    ok(())
+}
+
+fn st_escape_word(int unit) -> text {
+    let digits = b"0123456789aBcDeF";
+    let mut word = "\\u";
+    for shift in [12,8,4,0] {
+        text_push_codepoint(word,digits[(unit >> shift) & 15]);
+    }
+    word
+}
+
+fn test_safetensors_surrogates() -> result<unit> {
+    trials(|n| {
+        let delta = n % 1048576;
+        let high = st_escape_word(0xd800 + delta/1024);
+        let low = st_escape_word(0xdc00 + delta%1024);
+        let escaped = high + low;
+        let name = option_ok_or(text.from_codepoint(65536+delta),"scalar")?;
+        let item = "{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[0,1]}";
+        let prefix = "{\""+escaped+"\":"+item+",";
+        let attrs = "\"__metadata__\":{\""+escaped+"\":\"\\u0000\\t\\n\\r\\b\\f\\/\\\\\\\""+escaped+"\"}";
+        let file = st_header(prefix+attrs+"}",hex"fd");
+        let archive = st.parse(file)?;
+        let value = "\0\t\n\r" + encoding.text(hex"080c")? + "/\\\"" + name;
+        if st.raw(archive,name)? != hex"fd" || st.metadata(archive) != map[name => value] ||
+            st.stat(archive,escaped) != none() {
+            return err("decoded tensor name or metadata");
+        }
+        let duplicate = prefix+"\""+name+"\":"+item+"}";
+        st_failure(st.parse(st_header(duplicate,hex"fd")),"duplicate tensor header key")?;
+        let repeated = "{\"__metadata__\":{\""+escaped+"\":\"a\",\""+name+"\":\"b\"}}";
+        st_failure(st.parse(st_header(repeated,b"")),"duplicate metadata key")?;
+        for (bad,reason) in [(high,"missing low surrogate"),(high+"\\t","missing low surrogate"),
+            (high+high,"invalid low surrogate"),(high+"\\uFFFF","invalid low surrogate"),
+            (low,"invalid Unicode scalar"),(high+"\\u0g00","invalid unicode escape"),
+            ("\\q","invalid string escape"),("\n","invalid JSON string")] {
+            st_failure(st.parse(st_header("{\""+bad+"\":"+item+"}",hex"fd")),reason)?;
+        }
+        st_failure(st.parse(st_header("{\""+escaped,b"")),"unterminated tensor header string")?;
+        let cut = draw(n,0)%4;
+        st_failure(st.parse(st_header("{\""+high+"\\u"+text.repeat("1",cut),b"")),
+            "invalid unicode escape")
+    })
+}
+
+fn test_safetensors_field_order() -> result<unit> {
+    trials(|n| {
+        let count = draw(n,0)%25;
+        let data = sample_bytes(n,count);
+        let kind = "\"d\\u0074ype\":\"U8\"";
+        let dims = "\"shape\":["+int_text(count)+"]";
+        let range = "\"data_offsets\":[0,"+int_text(count)+"]";
+        let fields = [kind,dims,range];
+        let a = n%3;
+        let b = (a+1+draw(n,1)%2)%3;
+        let c = 3-a-b;
+        let prefix = "{\"w\":{";
+        let header = prefix+fields[a]+",\r\n"+fields[b]+",\t"+fields[c]+"}}";
+        let archive = st.parse(st_header(header,data))?;
+        let info = option_ok_or(st.stat(archive,"w"),"directory lost entry")?;
+        if info.name != "w" || info.dtype != "U8" || info.shape != [count] ||
+            info.offset != 0 || info.size != count || info.count != count || st.raw(archive,"w")? != data {
+            return err("member order or tensor byte range");
+        }
+        for field in ["\"dtype\":\"I8\"","\"shape\":[]","\"other\":0"] {
+            let duplicate = prefix+kind+","+dims+","+field+"}}";
+            st_failure(st.parse(st_header(duplicate,data)),"unknown or duplicate tensor field")?;
+        }
+        let lead = prefix+kind+","+dims+",\"data_offsets\":";
+        for (bad,reason) in [("[]","invalid tensor range"),("[0]","invalid tensor range"),
+            ("[1,0]","invalid tensor range"),("[0,1,2]","too many dimensions or offsets"),
+            ("[0,0"+int_text(count)+"]","expected a natural number"),
+            ("[0,-1]","expected a natural number"),
+            ("[0,1844674407370955161"+int_text(6+n%4)+"]","tensor header integer overflow"),
+            ("[0,18446744073709551615]","tensor file limit exceeded"),
+            ("[268435456,268435457]","tensor file limit exceeded")] {
+            st_failure(st.parse(st_header(lead+bad+"}}",data)),reason)?;
+        }
+        let big = prefix+kind+",\"shape\":[268435457],"+range+"}}";
+        st_failure(st.parse(st_header(big,data)),"tensor byte count overflow")?;
+        let badtype = prefix+"\"dtype\":\"F"+int_text(100+n%100)+"\","+dims+","+range+"}}";
+        st_failure(st.parse(st_header(badtype,data)),"unsupported tensor data type")
+    })
+}
+
+// Known little-endian words for 1, -0 and -2.5. Cross the encoder's
+// 8192-byte buffer with a pattern whose period does not divide its size.
+fn test_safetensors_chunk_edges() -> result<unit> {
+    trials(|n| {
+        let kinds = ["F16","BF16","F32","F64"];
+        let words = [[hex"003c",hex"0080",hex"00c1"],[hex"803f",hex"0080",hex"20c0"],
+            [hex"0000803f",hex"00000080",hex"000020c0"],
+            [hex"000000000000f03f",hex"0000000000000080",hex"00000000000004c0"]];
+        let values = [1f64,-0f64,-2.5f64];
+        let i = n%4;
+        let dtype = kinds[i];
+        let width = buf.len(words[i][0]);
+        let phase = draw(n,0)%3;
+        let boundary = 8192/width;
+        let size = if n <= 2 { boundary-1+n }
+            else if n%13 == 0 { boundary*2-2+draw(n,1)%5 }
+            else { 1+draw(n,1)%17 };
+        let data = [for j in 0..size { values[(j+phase)%3] }];
+        let expected = buf.join([for j in 0..size { words[i][(j+phase)%3] }],b"");
+        let tensor = t.create([size,1],data)?;
+        let source = st.source("v",tensor,dtype)?;
+        if buf.len(source.data) != size*width || source.data != expected {
+            return err(f"{dtype} payload at {size} rows");
+        }
+        let meta = map<text,text>();
+        let file = st.encode(map["v" => tensor],dtype,meta)?;
+        let archive = st.parse(file)?;
+        let start = if size > boundary { boundary-1 } else { size-1 };
+        let tail = st.read_slice(archive,"v",start,size)?;
+        if st.raw(archive,"v")? != expected || t.shape(tail) != [size-start,1] ||
+            st.source("tail",tail,dtype)?.data != expected[start*width..] {
+            return err("redecoded tensor tail, stride or signed zero");
+        }
+        st_failure(st.read_slice(archive,"v",start,size+1),"invalid leading tensor slice")?;
+        st_failure(st.source("v",tensor,"I8"),"expected F64, F32, F16 or BF16")?;
+        st_failure(st.encode(map["v" => tensor],"U64",meta),"expected F64, F32, F16 or BF16")
+    })
+}
+
+fn test_safetensors_metadata_limits() -> result<unit> {
+    trials(|n| {
+        // Measure decoded UTF-8 bytes, including escaped control characters.
+        let large = n%64 == 0;
+        let pairs = if large { 2047 } else { draw(n,1)%12 };
+        let units = if large { 16383 } else { draw(n,2)%10 };
+        let key = text.repeat("é",pairs)+"\t"+text.repeat("x",n%3);
+        let value = text.repeat("🌱",units)+"\0"+text.repeat("y",draw(n,0)%6);
+        let escaped = text.repeat("é",pairs)+"\\u0009"+text.repeat("x",n%3);
+        let literal = text.repeat("🌱",units)+"\\u0000"+text.repeat("y",draw(n,0)%6);
+        let header = "{\"__metadata__\":{\""+escaped+"\":\""+literal+"\"}}";
+        let parsed = st.parse(st_header(header,b""));
+        let built = st.build(list<st.Source>(),map[key => value]);
+        if text.byte_len(key)>4096 || text.byte_len(value)>65536 {
+            st_failure(parsed,"tensor header string too long")?;
+            return st_failure(built,"metadata string too long");
+        }
+        let archive = parsed?;
+        let stored = st.parse(built?)?;
+        if st.metadata(archive) != map[key => value] || st.metadata(stored) != st.metadata(archive) ||
+            list_len(st.entries(archive)) != 0 || map_len(st.tensors(stored)?) != 0 {
+            return err("metadata-only archive");
+        }
+        st_failure(st.raw(archive,key),"unknown tensor")?;
+        st_failure(st.read(archive,key),"unknown tensor")?;
+        st_failure(st.read_slice(archive,key,0,1),"unknown tensor")
+    })
+}
+
+fn test_safetensors_directory_capacity() -> result<unit> {
+    let mut fields = map<text,text>();
+    let mut pairs = list<text>();
+    for i in 0..4096 {
+        put(fields,int_text(i),"v");
+        push(pairs,f"\"{i}\":\"v\"");
+    }
+    let empty = list<st.Source>();
+    let built = st.build(empty,fields)?;
+    if st.metadata(st.parse(built)?) != fields { return err("4096 metadata fields"); }
+    put(fields,"extra","v");
+    st_failure(st.build(empty,fields),"too many metadata fields")?;
+    let header = "{\"__metadata__\":{"+text_join(pairs,",")+",\"extra\":\"v\"}}";
+    st_failure(st.parse(st_header(header,b"")),"too many metadata fields")?;
+
+    let entries = [for i in 0..16384 { st.Source(int_text(i),"U8",[0],b"") }];
+    let data = st.build(entries,map<text,text>())?;
+    let archive = st.parse(data)?;
+    if list_len(st.entries(archive)) != 16384 || st.raw(archive,"16383")? != b"" {
+        return err("zero-length tensors at directory capacity");
+    }
+    let extra = st.Source("extra","U8",[0],b"");
+    st_failure(st.build([..entries,extra],map<text,text>()),"too many tensors")?;
+    let row = ":{\"dtype\":\"U8\",\"shape\":[0],\"data_offsets\":[0,0]}";
+    let names = [for i in 0..16385 { f"\"{i}\""+row }];
+    st_failure(st.parse(st_header("{"+text_join(names,",")+"}",b"")),"too many tensors")
+}
+
+fn test_safetensors_file_size() -> result<unit> {
+    let limit = 4*1024*1024;
+    let full = "{}"+text.repeat(" ",limit-2);
+    let archive = st.parse(st_header(full,b""))?;
+    if list_len(st.entries(archive)) != 0 { return err("padded empty directory"); }
+    st_failure(st.parse(st_header(full+" ",b"")),"invalid tensor file size")?;
+
+    // The decoded strings fit individually. Quoting control characters
+    // expands the dictionary to more than the entire header budget.
+    let item = text.repeat("\0",65536);
+    let mut fields = map<text,text>();
+    for i in 0..11 { put(fields,int_text(i),item); }
+    st_failure(st.build(list<st.Source>(),fields),"metadata too large")?;
+
+    // Test the 256 MiB data cap without allocating the claimed payload.
+    let edge = "{\"w\":{\"dtype\":\"U8\",\"shape\":[268435456],\"data_offsets\":[0,268435456]}}";
+    let over = "{\"w\":{\"dtype\":\"U8\",\"shape\":[268435457],\"data_offsets\":[0,268435457]}}";
+    st_failure(st.parse(st_header(edge,b"")),"unindexed or missing tensor data")?;
+    st_failure(st.parse(st_header(over,b"")),"tensor file limit exceeded")
+}
+
+// Check the transition from signed zero to the least subnormal, and
+// from the last finite value to overflow, on both sides of each tie.
+fn test_safetensors_conversion_edges() -> result<unit> {
+    trials(|n| {
+        let sign = if n%2==0 { 0 } else { 1 << 63 };
+        let distance = 1+draw(n,0)%1024;
+        for (dtype,bias,fraction,width,last) in [("F16",15,10,2,0x7bff),
+            ("BF16",127,7,2,0x7f7f),("F32",127,23,4,0x7f7fffff)] {
+            let zero = sign >> (64-8*width);
+            let low = (1023-bias-fraction) << 52;
+            let high = ((1024+bias) << 52) - (1 << (51-fraction));
+            let inputs = [low-distance,low,low+distance,high-distance,high-1];
+            let values = t.create([5],[for v in inputs { math.from_bits64(sign|v) }])?;
+            let result = st.source("v",values,dtype)?;
+            for i,x in [0,0,1,last,last] {
+                if encoding.read_uint_le(result.data,i*width,width) != some(zero|x) {
+                    return err(f"{dtype} rounding at conversion boundary {i}");
+                }
+            }
+            let why = if width==4 { "value outside F32 range" } else { "16-bit tensor overflow" };
+            for edge in [high,high+distance] {
+                let over = t.filled([1],math.from_bits64(sign|edge))?;
+                st_failure(st.source("v",over,dtype),why)?;
+                st_failure(st.encode(map["v" => over],dtype,map<text,text>()),why)?;
+            }
+            st_failure(st.source("__metadata__",values,dtype),"invalid tensor name")?;
+            st_failure(st.encode(map["__metadata__" => values],dtype,map<text,text>()),"invalid tensor name")?;
+        }
+        ok(())
+    })
+}
+
+fn test_safetensors_incomplete_headers() -> result<unit> {
+    trials(|n| {
+        // Preserve the little-endian length of each shortened header so
+        // syntax is still checked before the parser reaches the payload.
+        let key = "x"+int_text(n);
+        let prefix = "{\""+key+"\":";
+        let fields = "{\"dtype\":\"U8\",\"shape\":[1,1],\"data_offsets\":[0,1]}";
+        let meta = "{\"__metadata__\":{\"a\":\"b\",\"c\":\"d\"}}";
+        let file = prefix+fields+"}";
+        for (valid,body) in [(file,b"x"),(meta,b"")] {
+            let _ = st.parse(st_header(valid,body))?;
+            let bytes = encoding.bytes(valid);
+            let cut = 2+draw(n,0)%(buf.len(bytes)-2);
+            let short = buf.join([encoding.u64_le(cut),bytes[..cut],body],b"");
+            if is_ok(st.parse(short)) { return err("accepted truncated object"); }
+        }
+        for bad in ["[]","{\"\\u12xz\":{}}",prefix+"[]}",prefix+"{9:1}}",
+            prefix+"{\"dtype\" \"U8\"}}",prefix+"{\"dtype\":8}}",
+            prefix+"{\"shape\":0}}",prefix+"{\"shape\":[1 1]}}",
+            prefix+fields+",}","{\"x\" 0}",prefix+fields+" \"y\":{}}",
+            "{\"__metadata__\":[]}", "{\"__metadata__\":{\"a\" \"b\"}}",
+            "{\"__metadata__\":{\"a\":\"b\" \"c\":\"d\"}}",file+"x"] {
+            if is_ok(st.parse(st_header(bad,b"x"))) { return err("accepted "+bad); }
+        }
+        let invalid = [hex"c080",hex"eda080",hex"f4908080",hex"80",hex"ff"][n%5];
+        let raw = buf.join([b"{\"",invalid,encoding.bytes("\":"+fields+"}")],b"");
+        if is_ok(st.parse(buf.join([encoding.u64_le(buf.len(raw)),raw,b"x"],b""))) {
+            return err("accepted malformed UTF-8 name");
+        }
+        let wrong = prefix+"{\"dtype\":\"U8\",\"shape\":[2],\"data_offsets\":[0,1]}}";
+        st_failure(st.parse(st_header(wrong,b"x")),"shape and byte range disagree")?;
+        let gap = prefix+"{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[1,2]}}";
+        st_failure(st.parse(st_header(gap,b"xy")),"gap or overlap in tensor ranges")?;
+        let meta_map = map<text,text>();
+        let flag = st.Source(key,"BOOL",[1],option_ok_or(buf.from_octets([2+n%254]),"flag")?);
+        st_failure(st.build([flag,flag],meta_map),"duplicate tensor name")?;
+        let parsed = st.parse(st.build([flag],meta_map)?)?;
+        st_failure(st.tensors(parsed),"expected a boolean byte")
+    })
+}

@@ -520,7 +520,14 @@ direction. At that scale even binary64 rounds `1 - t` to `-t`, so
 For gradients and model files, run
 `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --seed 49204 --cases 1024`.
 The clipping reference uses a 3-4-5 triangle. Compute rounding inputs from
-binary64 bits so a binary32 conversion cannot erase midpoint neighbors. Run
+binary64 bits so a binary32 conversion cannot erase midpoint neighbors.
+Run `python3 tools/contracts.py stdlib.safetensors --stage 2 --seed 844991 --cases 256 --sdk-coverage --timeout 1200`.
+The capacity cases use zero-length tensors for the directory and check
+the declared 256 MiB data cap with an absent payload. The exact cap must
+reach the missing-data check. One extra byte fails the range check first.
+Use real metadata strings to check their size after JSON escaping.
+
+Run
 `python3 tools/contracts.py stdlib.physics --seed 30981 --cases 512`
 for world capacity, contact, clock and query checks. The clock oracle
 uses exact multiples of 1/1024 second for integer ticks and remainders.

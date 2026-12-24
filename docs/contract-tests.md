@@ -542,6 +542,13 @@ This lets the test calculate the expected result without using softmax.
 The [SafeTensors checks](../tests/contracts/stdlib/safetensors.rv) verify
 UTF-8 byte limits, tensor sizes, slice boundaries and rounding on either
 side of a tie in both 16-bit floating-point formats.
+Run `python3 tools/contracts.py stdlib.safetensors --stage 2 --cases 256 --seed 844991 --sdk-coverage --timeout 1200`
+to check escaped names, metadata and tensor directories. The tests reject
+duplicate decoded keys, bad surrogate pairs and incomplete byte ranges.
+They compare little-endian samples across the 8,192-byte output buffer and
+check both signs at the transition from zero to the smallest subnormal
+and from the largest finite number to overflow.
+
 Run `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 1024 --seed 908485`
 for the [decoder properties](../tests/contracts/stdlib/transformer.rv).
 They check generation length, stop tokens, per-class loss and optimizer
