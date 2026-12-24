@@ -233,3 +233,29 @@ fn test_pool_order_and_reuse() -> result<unit> {
         ok(())
     })
 }
+
+fn test_pair_order() -> result<unit> {
+    let a: task.Channel<int> = task.channel_of(1)?;
+    let b: task.Channel<text> = task.channel_of(1)?;
+    let live = task.cancellation();
+    let stop = task.child(live);
+    task.send(a.sender, 7)?;
+    task.send(b.sender, "right")?;
+    task.cancel(stop);
+    let cancelled = task.select_pair(a.receiver, b.receiver, stop, 0);
+    test.expect(cancelled.cancelled && !cancelled.timed_out, "cancellation wins a tie");
+    let timer = task.select_pair(a.receiver, b.receiver, live, 0);
+    test.expect(timer.timed_out && !timer.cancelled, "deadline wins before a message");
+    let first = task.select_pair(a.receiver, b.receiver, live, 5000);
+    test.equal((first.left, first.right), (some(7), none::<text>()));
+    task.send(a.sender, 8)?;
+    let second = task.select_pair(a.receiver, b.receiver, live, 5000);
+    test.equal((second.left, second.right), (none::<int>(), some("right")));
+    task.close(b.receiver);
+    let third = task.select_pair(a.receiver, b.receiver, live, 5000);
+    test.equal(third.left, some(8));
+    task.close(a.receiver);
+    let done = task.select_pair(a.receiver, b.receiver, live, 5000);
+    test.expect(done.closed && !done.cancelled && !done.timed_out, "both inputs closed");
+    ok(())
+}

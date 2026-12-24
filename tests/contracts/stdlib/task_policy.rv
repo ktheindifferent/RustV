@@ -336,3 +336,50 @@ fn test_attempt_schedule() -> result<unit> {
         ok(())
     })
 }
+
+fn test_pair_priority() -> result<unit> {
+    trials(|n| {
+        let mut advanced = 0;
+        test.equal(select(0, || { advanced += 1; n }), none());
+        test.equal(advanced, 0);
+        let count = 1 + n % 8;
+        test.equal(select(count, || { advanced += 1; n }), some(n % count));
+        test.equal(advanced, 1);
+        let mut probes = list<_Interest>();
+        let mut turns = 0;
+        let stopped = select_pair(|| { turns += 1; n }, |input| {
+            push(probes, input);
+            some(true)
+        });
+        test.equal(stopped, _Choice::Cancelled);
+        test.equal(probes, [_Interest::Cancellation]);
+        let timer = select_pair(|| { turns += 1; n }, |input| {
+            push(probes, input);
+            some(input != _Interest::Cancellation)
+        });
+        test.equal(timer, _Choice::TimedOut);
+        test.equal(turns, 0);
+        test.equal(probes, [_Interest::Cancellation, _Interest::Cancellation, _Interest::Deadline]);
+        for left in [none::<bool>(), some(false), some(true)] {
+            for right in [none::<bool>(), some(false), some(true)] {
+                let mut pulls = 0;
+                let choice = select_pair(|| n, |event| {
+                    match event {
+                        _Interest::Left { pulls += 1; left }
+                        _Interest::Right { pulls += 1; right }
+                        _ { some(false) }
+                    }
+                });
+                let leading = if n % 2 == 0 { left } else { right };
+                let ready = some(true);
+                let expected = if left == ready && (n % 2 == 0 || right != ready) { _Choice::Left }
+                    else if right == ready { _Choice::Right }
+                    else if is_none(left) && is_none(right) { _Choice::Closed }
+                    else { _Choice::Pending };
+                test.equal(choice, expected);
+                test.equal(pulls, if leading == ready { 1 } else { 2 });
+            }
+        }
+        ok(())
+    })
+}

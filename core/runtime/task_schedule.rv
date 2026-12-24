@@ -121,3 +121,29 @@ fn retry_until(_Retry state, bool succeeded, bool stopped) -> _RetryStep {
     let later = _Retry(state.attempts, state.ceiling, next.0, next.1);
     _RetryStep::Wait(state.delay, later)
 }
+
+// A selection gets one starting position, independent of wakeups. Never
+// advance the shared counter for an empty selection.
+fn select(int count, mut fn() -> int advance) -> option<int> {
+    if count == 0 { return none(); }
+    some(advance() % count)
+}
+
+eq enum _Interest { Cancellation, Deadline, Left, Right }
+eq enum _Choice { Pending, Cancelled, TimedOut, Closed, Left, Right }
+
+// Check cancellation first, then the deadline. A simultaneous message
+// stays in the queue in both cases. Alternate the first queue only when
+// the pair is actually polled. Closed inputs stay disabled on later polls.
+fn select_pair(mut fn() -> int first, mut fn(_Interest) -> option<bool> probe) -> _Choice {
+    if probe(_Interest::Cancellation) == some(true) { return _Choice::Cancelled; }
+    if probe(_Interest::Deadline) == some(true) { return _Choice::TimedOut; }
+    let selected = _sweep(first(), 2, |index| {
+        if index == 0 { probe(_Interest::Left) } else { probe(_Interest::Right) }
+    });
+    match selected {
+        _Sweep::Closed { _Choice::Closed }
+        _Sweep::Waiting { _Choice::Pending }
+        _Sweep::Ready(index) { if index == 0 { _Choice::Left } else { _Choice::Right } }
+    }
+}

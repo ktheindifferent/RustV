@@ -312,18 +312,7 @@ async fn first_ready<T, F: Future<Output = Option<T>>>(
     poll_fn(|cx| {
         let mut received = None;
         let choice = rv__sweep(first as u64, waits.len() as u64, |index| {
-            let slot = &mut waits[index as usize];
-            match slot.as_mut()?.as_mut().poll(cx) {
-                Poll::Ready(Some(value)) => {
-                    received = Some(value);
-                    Some(true)
-                }
-                Poll::Ready(None) => {
-                    *slot = None;
-                    None
-                }
-                Poll::Pending => Some(false),
-            }
+            poll_slot(&mut waits[index as usize], cx, &mut received)
         });
         match choice {
             Sweep::v_Closed => Poll::Ready(None),
@@ -341,10 +330,9 @@ pub async fn rv_select<T>(receivers: RvList<Receiver<T>>) -> Option<Selected<T>>
     // Rotate once per call. The same call keeps its starting position
     // across wakeups, even when another select polls the same queues.
     static FIRST: AtomicUsize = AtomicUsize::new(0);
-    if receivers.len() == 0 {
-        return None;
-    }
-    let start = FIRST.fetch_add(1, Ordering::Relaxed);
+    let start = super::task_cache::state::rv_select(receivers.len() as u64, || {
+        FIRST.fetch_add(1, Ordering::Relaxed) as u64
+    })? as usize;
     first_ready(receivers.elements().map(rv_receive), start).await
 }
 
@@ -378,14 +366,21 @@ pub struct Choice<T, U> {
     pub p_closed: bool,
 }
 
-// Poll in the selected order. A closed queue is disabled for the remainder
-// of the wait. A successful receive must stop polling immediately.
-async fn pair<T, U>(left: Receiver<T>, right: Receiver<U>) -> (Option<T>, Option<U>) {
-    tokio::select! {
-        biased;
-        Some(value) = rv_receive(left) => (Some(value), None),
-        Some(value) = rv_receive(right) => (None, Some(value)),
-        else => (None, None),
+fn poll_slot<T, F: Future<Output = Option<T>> + Unpin>(
+    slot: &mut Option<F>,
+    cx: &mut std::task::Context<'_>,
+    output: &mut Option<T>,
+) -> Option<bool> {
+    match std::pin::Pin::new(slot.as_mut()?).poll(cx) {
+        Poll::Ready(Some(value)) => {
+            *output = Some(value);
+            Some(true)
+        }
+        Poll::Ready(None) => {
+            *slot = None;
+            None
+        }
+        Poll::Pending => Some(false),
     }
 }
 
@@ -395,48 +390,49 @@ pub async fn rv_select_pair<T, U>(
     token: Cancellation,
     milliseconds: u64,
 ) -> Choice<T, U> {
+    use super::task_cache::state::{rv__Choice as ChoiceState, rv__Interest as Interest, rv_select_pair};
     let at = Instant::now().checked_add(Duration::from_millis(milliseconds));
-    let queues = async {
-        if left.0.first.fetch_add(1, Ordering::Relaxed) % 2 == 0 {
-            pair(left, right).await
-        } else {
-            let (b, a) = pair(right, left).await;
-            (a, b)
-        }
-    };
     let timer = async {
         match at {
             Some(at) => expires(at).await,
             None => std::future::pending().await,
         }
     };
-    let mut result = Choice {
-        p_left: None,
-        p_right: None,
-        p_cancelled: false,
-        p_timed_out: false,
-        p_closed: false,
-    };
-    tokio::select! {
-        biased;
-        _ = token.wait() => result.p_cancelled = true,
-        _ = timer => result.p_timed_out = true,
-        (a, b) = queues => {
-            result.p_closed = a.is_none() && b.is_none();
-            result.p_left = a;
-            result.p_right = b;
-        }
-    }
-    rustv_std::test_clock::selected(if result.p_cancelled {
-        "cancelled"
-    } else if result.p_timed_out {
-        "timer"
-    } else if result.p_closed {
-        "closed"
-    } else if result.p_left.is_some() {
-        "left"
-    } else {
-        "right"
-    });
-    result
+    let mut clock = std::pin::pin!(timer);
+    let mut cancelled = std::pin::pin!(token.wait());
+    let cursor = left.clone();
+    let mut first = None;
+    let a = std::pin::pin!(rv_receive(left));
+    let b = std::pin::pin!(rv_receive(right));
+    let mut a = Some(a);
+    let mut b = Some(b);
+    poll_fn(|cx| {
+        let mut p_left = None;
+        let mut p_right = None;
+        let choice = rv_select_pair(
+            || *first.get_or_insert_with(|| cursor.0.first.fetch_add(1, Ordering::Relaxed) as u64),
+            |interest| match interest {
+                Interest::v_Cancellation => Some(cancelled.as_mut().poll(cx).is_ready()),
+                Interest::v_Deadline => Some(clock.as_mut().poll(cx).is_ready()),
+                Interest::v_Left => poll_slot(&mut a, cx, &mut p_left),
+                Interest::v_Right => poll_slot(&mut b, cx, &mut p_right),
+            },
+        );
+        rustv_std::test_clock::selected(match choice {
+            ChoiceState::v_Pending => return Poll::Pending,
+            ChoiceState::v_Cancelled => "cancelled",
+            ChoiceState::v_TimedOut => "timer",
+            ChoiceState::v_Closed => "closed",
+            ChoiceState::v_Left => "left",
+            ChoiceState::v_Right => "right",
+        });
+        Poll::Ready(Choice {
+            p_left,
+            p_right,
+            p_cancelled: matches!(choice, ChoiceState::v_Cancelled),
+            p_timed_out: matches!(choice, ChoiceState::v_TimedOut),
+            p_closed: matches!(choice, ChoiceState::v_Closed),
+        })
+    })
+    .await
 }
