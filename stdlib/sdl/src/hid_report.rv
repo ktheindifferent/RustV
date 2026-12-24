@@ -1,0 +1,173 @@
+// RustV-SDL port of SDL 3.4.14 SDL_hidapi_luna.c and SDL_hidapi_stadia.c.
+// Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+use std math;
+
+// One event occupies four bytes: kind, control, and a native-endian i16.
+// Keep SDL's event order. Repeated control bytes skip their entire group,
+// but each valid state report resends the six analog controls.
+fn hid_record(native.Buffer out, int n, int kind, int control, int value) -> int {
+    native.put_u8(out, n * 4, kind);
+    native.put_u8(out, n * 4 + 1, control);
+    native.put_u16(out, n * 4 + 2, value & 65535);
+    return n + 1;
+}
+
+fn hid_button(native.Buffer out, int n, int button, int bits, int mask) -> int {
+    return hid_record(out, n, 1, button, if bits & mask == 0 { 0 } else { 1 });
+}
+
+fn hid_hat(native.Buffer out, int n, int direction) -> int {
+    let hat = match direction {
+        0 { 1 } 1 { 3 } 2 { 2 } 3 { 6 }
+        4 { 4 } 5 { 12 } 6 { 8 } 7 { 9 }
+        _ { 0 }
+    };
+    return hid_record(out, n, 2, 0, hat);
+}
+
+// Preserve HIDAPI_RemapVal's floating-point order and truncate toward zero.
+fn hid_scale(int raw, int maximum) -> int {
+    let value = 65535.0 * math.from_int(raw) / math.from_int(maximum) - 32768.0;
+    return math.i64_bits(math.saturating_i64(value));
+}
+
+fn hid_axes(native.View data, native.Buffer out, int at, bool stadia, bool bluetooth) -> int {
+    let mut n = at;
+    let mut i = 0;
+    while i < 4 {
+        let position = if bluetooth { 2 + 2 * i } else { 4 + i };
+        let raw = native.u8(data, position);
+        let value = if stadia {
+            // The documented stick range starts at 1. Saturate stray zeroes.
+            if raw == 128 { 0 } else { hid_scale(if raw == 0 { 0 } else { raw - 1 }, 254) }
+        } else {
+            if raw == 127 { 0 } else { hid_scale(raw, 255) }
+        };
+        n = hid_record(out, n, 0, i, value);
+        i += 1;
+    }
+    i = 0;
+    while i < 2 {
+        let value = if bluetooth {
+            let offset = 9 + i * 2;
+            let raw = native.u8(data, offset) | ((native.u8(data, offset + 1) & 3) << 8);
+            hid_scale(raw, 1023)
+        } else {
+            hid_scale(native.u8(data, 8 + i), 255)
+        };
+        n = hid_record(out, n, 0, 4 + i, value);
+        i += 1;
+    }
+    return n;
+}
+
+fn hid_stadia(native.View data, native.View old, native.Buffer out) -> int {
+    let mut n = 0;
+    let direction = native.u8(data, 1);
+    if direction != native.u8(old, 1) { n = hid_hat(out, n, direction); }
+    let menu = native.u8(data, 2);
+    if menu != native.u8(old, 2) {
+        n = hid_button(out, n, 4, menu, 0x40); // Back
+        n = hid_button(out, n, 5, menu, 0x10); // Guide
+        n = hid_button(out, n, 6, menu, 0x20); // Start
+        n = hid_button(out, n, 8, menu, 0x80); // Right stick
+        n = hid_button(out, n, 11, menu, 1);   // Capture
+        n = hid_button(out, n, 12, menu, 2);   // Assistant
+    }
+    let buttons = native.u8(data, 3);
+    if buttons != native.u8(old, 3) {
+        n = hid_button(out, n, 0, buttons, 0x40);
+        n = hid_button(out, n, 1, buttons, 0x20);
+        n = hid_button(out, n, 2, buttons, 0x10);
+        n = hid_button(out, n, 3, buttons, 8);
+        n = hid_button(out, n, 9, buttons, 4);
+        n = hid_button(out, n, 10, buttons, 2);
+        n = hid_button(out, n, 7, buttons, 1);
+    }
+    return hid_axes(data, out, n, true, false);
+}
+
+fn hid_luna_usb(native.View data, native.View old, native.Buffer out) -> int {
+    let mut n = 0;
+    let buttons = native.u8(data, 1);
+    if buttons != native.u8(old, 1) {
+        n = hid_button(out, n, 0, buttons, 1);
+        n = hid_button(out, n, 1, buttons, 2);
+        n = hid_button(out, n, 2, buttons, 4);
+        n = hid_button(out, n, 3, buttons, 8);
+        n = hid_button(out, n, 9, buttons, 0x10);
+        n = hid_button(out, n, 10, buttons, 0x20);
+        n = hid_button(out, n, 4, buttons, 0x40);
+        n = hid_button(out, n, 6, buttons, 0x80);
+    }
+    let menu = native.u8(data, 2);
+    if menu != native.u8(old, 2) {
+        n = hid_button(out, n, 5, menu, 1);
+        n = hid_button(out, n, 11, menu, 2);
+        n = hid_button(out, n, 7, menu, 4);
+        n = hid_button(out, n, 8, menu, 8);
+    }
+    let direction = native.u8(data, 3);
+    if direction != native.u8(old, 3) { n = hid_hat(out, n, direction & 15); }
+    return hid_axes(data, out, n, false, false);
+}
+
+fn hid_luna_wireless(native.View data, native.View old, native.Buffer out) -> int {
+    let mut n = 0;
+    let direction = native.u8(data, 13);
+    if direction != native.u8(old, 13) {
+        let d = direction & 15;
+        n = hid_hat(out, n, if d == 0 { 8 } else { d - 1 });
+    }
+    let buttons = native.u8(data, 14);
+    if buttons != native.u8(old, 14) {
+        n = hid_button(out, n, 0, buttons, 1);
+        n = hid_button(out, n, 1, buttons, 2);
+        n = hid_button(out, n, 2, buttons, 8);
+        n = hid_button(out, n, 3, buttons, 0x10);
+        n = hid_button(out, n, 9, buttons, 0x40);
+        n = hid_button(out, n, 10, buttons, 0x80);
+    }
+    let menu = native.u8(data, 15);
+    if menu != native.u8(old, 15) {
+        n = hid_button(out, n, 6, menu, 8);
+        n = hid_button(out, n, 7, menu, 0x20);
+        n = hid_button(out, n, 8, menu, 0x40);
+    }
+    let extra = native.u8(data, 16);
+    if extra != native.u8(old, 16) {
+        n = hid_button(out, n, 4, extra, 1);
+        n = hid_button(out, n, 11, extra, 2);
+    }
+    return hid_axes(data, out, n, false, true);
+}
+
+// At most 13 buttons, a hat and six axes. The three buffers must be
+// disjoint. Truncated reports leave the previous button state untouched.
+export fn sdl_hid_report(bool stadia, native.View data, native.Buffer last, native.Buffer out) -> int {
+    let size = native.length(data);
+    if size < 2 || size > 64 || native.capacity(last) < 64 || native.capacity(out) < 80 { return 0; }
+    let tag = native.u8(data, 0);
+    let old = native.view(last);
+    let mut n = 0;
+    if stadia {
+        if size < 10 || tag != 3 { return 0; }
+        n = hid_stadia(data, old, out);
+    } else if size == 10 {
+        n = hid_luna_usb(data, old, out);
+    } else if tag == 2 {
+        // Dedicated Guide and battery messages do not replace the last state.
+        return hid_button(out, 0, 5, native.u8(data, 1), 1);
+    } else if tag == 4 {
+        return hid_record(out, 0, 3, 0, (native.u8(data, 1) * 100 + 127) / 255);
+    } else {
+        if size < 17 || tag != 1 { return 0; }
+        n = hid_luna_wireless(data, old, out);
+    }
+    native.copy(last, 0, data, 0, size);
+    return n;
+}

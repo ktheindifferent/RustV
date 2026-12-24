@@ -54,3 +54,43 @@ export fn stamp_plan(int sw, int sh, int width, int height, StampRect from, Stam
                                math.i64_bits(visible.y - target.y));
     return StampPlan(0, crop, visible, window, SdlCopy(flag | 3, rgba, 0));
 }
+
+// Stretch each nonempty part of a nine-slice panel in place. Keep the
+// full image pitches when passing a cropped rectangle to SDL's sampler.
+fn stamp_part(SdlSurfaceAxis axis, int i) -> SdlSurfaceSlice {
+    if i == 0 { return axis.first; }
+    if i == 1 { return axis.middle; }
+    return axis.last;
+}
+
+export fn stamp_panel(native.View src, SdlPlane from, native.Buffer dst, SdlPlane to,
+                      int left, int top, int right, int bottom) -> bool {
+    if !valid_plane(from, 4, native.length(src)) || !valid_plane(to, 4, native.capacity(dst)) {
+        return false;
+    }
+    // Prove both additions are bounded before accepting untrusted sizes.
+    if left >= from.width || right >= from.width - left ||
+       top >= from.height || bottom >= from.height - top ||
+       left + right > to.width || top + bottom > to.height { return false; }
+    let columns = sdl_surface_grid_axis(0i64, math.i64_from_bits(from.width), 0i64,
+        math.i64_from_bits(to.width), math.i64_from_bits(left), math.i64_from_bits(right), 1.0);
+    let rows = sdl_surface_grid_axis(0i64, math.i64_from_bits(from.height), 0i64,
+        math.i64_from_bits(to.height), math.i64_from_bits(top), math.i64_from_bits(bottom), 1.0);
+    for row in 0..3 {
+        let y = stamp_part(rows, row);
+        if y.span == 0i64 { continue; }
+        for column in 0..3 {
+            let x = stamp_part(columns, column);
+            if x.span == 0i64 { continue; }
+            let a = math.i64_bits(y.source) * from.pitch + math.i64_bits(x.source) * 4;
+            let b = math.i64_bits(y.target) * to.pitch + math.i64_bits(x.target) * 4;
+            let crop = SdlPlane(math.i64_bits(x.extent), math.i64_bits(y.extent), from.pitch);
+            let region = SdlPlane(math.i64_bits(x.span), math.i64_bits(y.span), to.pitch);
+            if !sdl_nearest(native.slice(src, a, native.length(src) - a), crop,
+                            native.region(dst, b, native.capacity(dst) - b), region, 4, true) {
+                return false;
+            }
+        }
+    }
+    return true;
+}

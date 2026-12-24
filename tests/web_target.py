@@ -299,6 +299,8 @@ fn ink() -> result<int> {
     }
     let png = raster.encode(art, "png")?;
     let big = sdl.resize(raster.decode(png)?, 2, 2, text.trim_end("nearest "))?;
+    let panel = sdl.nine_slice(big, 4, 4, 1, 1, 0, 0)?;
+    if image_pixel(panel, 3, 3) != image_pixel(big, 1, 1) { return err("nine-slice"); }
     let spec = sdl.index_spec(1, "msb")?;
     let palette = [0, 0x52ceccff];
     let packed = sdl.encode_indexed(big, spec, palette)?;

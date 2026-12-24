@@ -32,6 +32,42 @@ if (sdk / "backend").is_dir():
             assert (sdk / "sources/rustv-sdl/port" / path.relative_to(ROOT / "stdlib/sdl")).read_bytes() == path.read_bytes()
 
 
+# Both native profile entry forms use the actual SDK binding and input
+# alias protection. No Cargo workspace or generated Rust host is required.
+with tempfile.TemporaryDirectory() as tmp:
+    game = Path(tmp) / "src"
+    game.mkdir()
+    main = game / "main.rv"
+    main.write_text("""use rust native;
+mod panel;
+use sdl3_sys::everything::{SDL_GetVersion, SDL_VERSION};
+fn main() {
+    assert_eq!(SDL_GetVersion(), SDL_VERSION);
+    panel::draw();
+}
+""")
+    panel = game / "panel.rv"
+    panel.write_text("""use rust native;
+pub fn draw() {
+    let frame = lantern_engine::Frame::new(4, 3);
+    assert_eq!(frame.pixels().len(), 12);
+}
+""")
+    output = game.parent / "panel"
+    subprocess.run([compiler, "build", "--lantern-host", game, "-o", output], check=True)
+    subprocess.run([output], check=True)
+    protected = panel.read_bytes()
+    failure = subprocess.run([compiler, "build", "--lantern-host", game, "-o", panel],
+                             capture_output=True)
+    assert failure.returncode and b"aliases source" in failure.stderr and panel.read_bytes() == protected
+    main.write_text("""use rust native;
+use sdl3_sys::everything::{SDL_GetVersion, SDL_VERSION};
+fn main() { assert_eq!(SDL_GetVersion(), SDL_VERSION); }
+""")
+    subprocess.run([compiler, "build", "--sdl-host", main, "-o", output], check=True)
+    subprocess.run([output], check=True)
+
+
 def postcard(data):
     _, pixels = png_content(data, 512, 288)
     assert not any(pixels[::2049])

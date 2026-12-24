@@ -112,7 +112,8 @@ Compile
     Type-check without linking or running. Use --lib for files without main.
   rustv1 build [--sdk-only] [-O] SOURCE... -o PROGRAM
     --sdk-only rejects use rust imports before Cargo runs.
-  rustv1 build [-O] --lantern-host HOST.rs [--test] SOURCE... -o PROGRAM
+  rustv1 build [-O] --lantern-host HOST.rv|DIRECTORY|HOST.rs [--test] SOURCE... -o PROGRAM
+  rustv1 build [-O] --sdl-host|--lantern-host FILE.rv|DIRECTORY [--test] -o PROGRAM
   rustv1 build-lib SOURCE... -o LIBRARY.a
   rustv1 emit-header SOURCE... -o HEADER.h
   {}

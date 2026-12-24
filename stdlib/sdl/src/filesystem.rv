@@ -1,0 +1,125 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+fn path_separator(int code, bool windows) -> bool {
+    return code == 47 || (windows && code == 92);
+}
+
+// Retry a directory creation once without a trailing separator.
+export fn sdl_directory_end(native.View path, bool windows) -> int {
+    let n = native.length(path);
+    if n > 0 && path_separator(native.u8(path, n - 1), windows) { return n - 1; }
+    return n;
+}
+
+// Return the first byte after the root. A leading separator on Windows
+// is relative to the current drive. UNC hosts and shares, including
+// extended UNC paths, are not directories we can create.
+fn directory_root(native.View path) -> int {
+    let n = native.length(path);
+    if n == 0 || !path_separator(native.u8(path, 0), true) { return 0; }
+    if n < 3 || !path_separator(native.u8(path, 1), true) ||
+       path_separator(native.u8(path, 2), true) { return 1; }
+    let mut parts = 2;
+    if n >= 8 && (native.u8(path, 2) == 63 || native.u8(path, 2) == 46) &&
+       path_separator(native.u8(path, 3), true) &&
+       (native.u8(path, 4) | 32) == 117 && (native.u8(path, 5) | 32) == 110 &&
+       (native.u8(path, 6) | 32) == 99 && path_separator(native.u8(path, 7), true) {
+        parts = 4;
+    }
+    for i in 2..n {
+        if path_separator(native.u8(path, i), true) && !path_separator(native.u8(path, i - 1), true) {
+            parts -= 1;
+            if parts == 0 { return i + 1; }
+        }
+    }
+    return n;
+}
+
+// Return the next prefix to create, or the end for the final attempt.
+export fn sdl_directory_parent(native.View path, int offset, bool windows) -> int {
+    let n = native.length(path);
+    if offset >= n { return n; }
+    let mut at = offset;
+    if windows {
+        let root = directory_root(path);
+        if at < root { at = root; }
+    }
+    while at < n {
+        if at != 0 && path_separator(native.u8(path, at), windows) {
+            if !windows { return at; }
+            if !path_separator(native.u8(path, at - 1), true) &&
+               (at != 2 || native.u8(path, 1) != 58) { return at; }
+        }
+        at += 1;
+    }
+    return n;
+}
+
+// Match the bytes in one relative path. A literal slash starts a new
+// directory, so a '*' in an earlier component can no longer backtrack.
+// 0 rejects the name, 1 selects it, 2 asks the caller to descend.
+export fn sdl_glob_match(native.View pattern, native.View name, bool windows) -> int {
+    let n = native.length(name);
+    let m = native.length(pattern);
+    let mut at = 0;
+    let mut rule = 0;
+    let mut retry = 0;
+    let mut star = 0;
+    let mut previous = 0;
+    let mut normalized = false;
+    while at < n {
+        let mut ch = native.u8(name, at);
+        if windows && normalized && ch == 92 { ch = 47; }
+        let token = if rule < m { native.u8(pattern, rule) } else { 0 };
+        if token == 42 {
+            rule += 1;
+            star = rule;
+            retry = at;
+            previous = ch;
+        } else if token == ch || (token == 63 && ch != 47) {
+            if token == 47 { star = 0; }
+            at += 1;
+            rule += 1;
+        } else {
+            if star == 0 || previous == 47 { return 0; }
+            retry += 1;
+            at = retry;
+            rule = star;
+            previous = ch;
+        }
+        normalized = true;
+    }
+    while rule < m && native.u8(pattern, rule) == 42 { rule += 1; }
+    if rule == m { return 1; }
+    if native.u8(pattern, rule) == 47 { return 2; }
+    return 0;
+}
+
+// Write the UTF-8 case fold and the final NUL. SDL's normal string
+// comparisons and directory globbing use the same Unicode data.
+// Leave a spare byte for termination even when a fold expands.
+export fn sdl_glob_fold(native.View name, native.Buffer output) -> int {
+    let capacity = native.capacity(output);
+    if capacity == 0 { return 0; }
+    let mut cursor = SdlTextCursor(0, SdlFold(0, 0, 0));
+    let mut written = 0;
+    while true {
+        cursor = fold_next(name, 1, cursor);
+        let cp = cursor.fold.first;
+        if cp == 0 { break; }
+        // SDL_StepUTF8 can return a value above the scalar range.
+        // The SDL glob encoder skips it without advancing the output.
+        if cp <= 0x10ffff {
+            let count = native.put_utf8(output, written, cp);
+            if count == 0 || count >= capacity - written { return 0; }
+            written += count;
+        }
+    }
+    native.put_u8(output, written, 0);
+    return written + 1;
+}

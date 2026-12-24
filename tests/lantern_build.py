@@ -40,13 +40,17 @@ if index.is_file():
 
 if (sdk.SOURCE / "src/rustv/pointer.rv").is_file():
     assert not (sdk.SOURCE / "src/rustv_contacts.rs").exists()
-    for name in ["src/lib.rs", "src/input.rs", "src/sdl.rs", "src/audio.rs", "build.rs"]:
+    native = (sdk.SOURCE / "src/native/lib.rv").exists()
+    files = ["src/native/lib.rv", "src/native/input.rv", "src/native/sdl.rv", "src/native/audio.rv",
+             "src/native/storage.rv", "src/native/sdk/audio.rv"] if native else [
+             "src/lib.rs", "src/input.rs", "src/sdl.rs", "src/audio.rs"]
+    for name in [*files, "build.rs"]:
         original = subprocess.check_output(["git", "-C", repo, "show", f"{revision}:{name}"])
         assert original == (sdk.SOURCE / name).read_bytes(), name
 else:
     assert (sdk.SOURCE / "src/rustv_contacts.rs").read_bytes() == (ROOT / "native/contact_stream.rs").read_bytes()
     assert (sdk.SOURCE / "src/sdl.rs").read_bytes().count(b"rustv_contacts::capture(") == 1
-assert (sdk.SOURCE / "src/audio.rs").read_bytes().count(b"pub fn stereo_frames(") == 1
+assert sdk.engine_api("audio").count("pub fn stereo_frames(") == 1
 
 # Check that a build script or a cached library with the opposite feature
 # selection cannot stand in for a correctly configured engine library.

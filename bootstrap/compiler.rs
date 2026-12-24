@@ -17,6 +17,8 @@ mod source_diagnostics;
 #[cfg(not(target_arch = "wasm32"))]
 mod launch;
 #[cfg(not(target_arch = "wasm32"))]
+mod game_host;
+#[cfg(not(target_arch = "wasm32"))]
 mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
 mod frontend;
@@ -1368,11 +1370,33 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
             args.insert(1, "--locked".into());
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.first().is_some_and(|a| a == "build")
+        && args.get(1).is_some_and(|a| a == "--lantern-host" || a == "--sdl-host")
+    {
+        #[cfg(portable_sdk)]
+        if !options.local_engine() {
+            return Err("native game hosts require the installed host target".into());
+        }
+        if buffers.is_some() {
+            return Err("native game hosts require an explicit build".into());
+        }
+        let tests = args.get(3).is_some_and(|a| a == "--test");
+        if args.len() == 5 + usize::from(tests) && args[args.len() - 2] == "-o" {
+            return game_host::standalone(
+                Path::new(&args[2]), Path::new(args.last().unwrap()), optimize, tests,
+                #[cfg(portable_sdk)] &options,
+            );
+        }
+        if args[1] == "--sdl-host" {
+            return Err("expected --sdl-host FILE.rv|DIRECTORY [--test] -o OUTPUT".into());
+        }
+    }
     let host = if args.first().is_some_and(|arg| arg == "build")
         && args.get(1).is_some_and(|arg| arg == "--lantern-host")
     {
         if args.len() < 6 {
-            return Err("expected --lantern-host HOST.rs SOURCE.rv ... -o OUTPUT".into());
+            return Err("expected --lantern-host HOST.rv|DIRECTORY|HOST.rs SOURCE.rv ... -o OUTPUT".into());
         }
         args.remove(1);
         Some(std::path::PathBuf::from(args.remove(1)))
@@ -1434,15 +1458,22 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         || !(native || application || args[0] == "emit-sync" || args[0] == "emit-module")
     {
         return Err(
-            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices|--export-runtime|--use-root-runtime|--use-runtime PATH]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
+            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rv|DIRECTORY|HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | build --sdl-host|--lantern-host FILE.rv|DIRECTORY [--test] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices|--export-runtime|--use-root-runtime|--use-runtime PATH]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
                 .into(),
         );
     }
     let input = Path::new(&args[1]);
     let output = Path::new(args.last().unwrap());
+    #[cfg(not(target_arch = "wasm32"))]
+    let native_host = host.as_ref()
+        .filter(|p| p.is_dir() || p.extension().is_some_and(|s| s == "rv"))
+        .map(|p| game_host::lower(p, "lib.rv", output))
+        .transpose()?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let host = native_host.as_ref().map(|h| h.entry.clone()).or(host);
     if let Some(file) = &host {
         if file.extension().is_none_or(|s| s != "rs") || !file.is_file() {
-            return Err("--lantern-host requires a Rust source file ending in .rs".into());
+            return Err("--lantern-host requires a native .rv host, a directory with lib.rv or a .rs file".into());
         }
         check_output(file, output)?;
     }
@@ -1693,6 +1724,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         native,
         host: host.is_some(),
         host_tests,
+        game_entry: None,
         shared,
         with_engine,
         interface,
@@ -1724,6 +1756,7 @@ struct LinkPlan<'a> {
     native: bool,
     host: bool,
     host_tests: bool,
+    game_entry: Option<&'a Path>,
     shared: bool,
     with_engine: bool,
     interface: Option<&'static str>,
@@ -1740,7 +1773,7 @@ fn link(
     let LinkPlan {
         #[cfg(portable_sdk)]
         portable,
-        input, code, libraries, partition, checking, optimize, native, host, host_tests,
+        input, code, libraries, partition, checking, optimize, native, host, host_tests, game_entry,
         shared, with_engine, interface,
         #[cfg(not(target_arch = "wasm32"))]
         incremental,
@@ -1942,9 +1975,9 @@ fn link(
     #[cfg(not(bundled_driver))]
     let backend_output = output;
     #[cfg(not(target_arch = "wasm32"))]
-    let source = generated.as_ref().map(|file| file.0.as_path());
+    let source = game_entry.or_else(|| generated.as_ref().map(|file| file.0.as_path()));
     #[cfg(target_arch = "wasm32")]
-    let source: Option<&Path> = None;
+    let source: Option<&Path> = game_entry;
     if libraries.external {
         let mut cargo = Command::new(if cfg!(windows) { "python" } else { "python3" });
         cargo.arg(lib.join("cargo_build.py")).arg(input).arg(output);

@@ -14,6 +14,50 @@ copy struct SdlPadBinding(i64 kind, i64 index, i64 low, i64 high,
                           i64 target, i64 control, i64 first, i64 last);
 copy struct SdlPadEntry(int next, int issue);
 
+copy struct SdlPadHint(bool found, bool negate, int fallback);
+
+// Extract SDL's first hint: field. The host owns the hint dictionary and
+// parses the optional decimal after := using the same rules as SDL_atoi.
+// A zero offset means the field has no default value.
+export fn sdl_pad_hint(native.View mapping, native.Buffer name) -> SdlPadHint {
+    let len = native.length(mapping);
+    let field = sdl_text_find(mapping, b"hint:", 1);
+    if field >= len || native.capacity(name) < 128 {
+        return SdlPadHint(false, false, 0);
+    }
+    let mut at = field + 5;
+    let negate = at < len && native.u8(mapping, at) == 33;
+    if negate { at += 1; }
+    let start = at;
+    while at < len && at - start < 127 {
+        let ch = native.u8(mapping, at);
+        if ch == 0 || ch == 44 || ch == 58 { break; }
+        at += 1;
+    }
+    let size = at - start;
+    native.copy(name, 0, mapping, start, size);
+    native.put_u8(name, size, 0);
+    let has_default = at + 2 <= len && native.u8(mapping, at) == 58 &&
+                      native.u8(mapping, at + 1) == 61;
+    return SdlPadHint(true, negate, if has_default { at + 2 } else { 0 });
+}
+
+// Old Windows mapping strings stored the first two IDs at the front
+// and ended in the hexadecimal spelling of PIDVID. Keep the middle
+// four characters unchanged, including nonzero revision data.
+export fn sdl_pad_windows_guid(native.Buffer guid) -> bool {
+    if native.capacity(guid) != 32 { return false; }
+    let source = native.view(guid);
+    if !native.equal(native.slice(source, 20, 12), b"504944564944") { return false; }
+    let vendor = native.u32(source, 0);
+    let product = native.u32(source, 4);
+    native.copy(guid, 0, b"03000000", 0, 8);
+    native.put_u32(guid, 8, vendor);
+    native.put_u32(guid, 16, product);
+    native.fill_u8(guid, 20, 12, 48);
+    return true;
+}
+
 fn pad_signed(native.View name) -> bool {
     let initial = native.u8(name, 0);
     return initial == 43 || initial == 45;

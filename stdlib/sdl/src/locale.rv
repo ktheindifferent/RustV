@@ -1,0 +1,87 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+fn locale_space(int c) -> bool {
+    return c == 32 || (c >= 9 && c <= 13);
+}
+
+copy struct SdlLocalePart(int language, int end, int country, int stop, int next);
+
+// Scan one nonempty comma-separated preference. The first field is the
+// language and the final underscore starts the optional country. Offsets
+// refer to the original bytes so spelling and preference order survive.
+export fn sdl_locale_next(native.View text, int offset) -> SdlLocalePart {
+    let n = native.length(text);
+    let mut at = offset;
+    while at < n {
+        while at < n && locale_space(native.u8(text, at)) { at += 1; }
+        let language = at;
+        while at < n {
+            let c = native.u8(text, at);
+            if c == 44 || c == 95 || locale_space(c) { break; }
+            at += 1;
+        }
+        let end = at;
+        let mut country = end;
+        let mut stop = end;
+        while at < n && native.u8(text, at) != 44 {
+            if native.u8(text, at) == 95 {
+                country = at + 1;
+                stop = country;
+            } else if at == stop && country > end && !locale_space(native.u8(text, at)) {
+                stop += 1;
+            }
+            at += 1;
+        }
+        if at < n { at += 1; }
+        if end > language { return SdlLocalePart(language, end, country, stop, at); }
+    }
+    return SdlLocalePart(n, n, n, n, n);
+}
+
+export fn sdl_locale_count(native.View text) -> int {
+    let mut at = 0;
+    let mut count = 0;
+    while at < native.length(text) {
+        let entry = sdl_locale_next(text, at);
+        if entry.end == entry.language { break; }
+        count += 1;
+        at = entry.next;
+    }
+    return count;
+}
+
+// Append complete POSIX preferences from LANG and LANGUAGE. Discard the
+// encoding and modifier, the generic C locale and empty entries. Leave
+// space for the terminator even when the next locale does not fit.
+export fn sdl_locale_posix(native.View text, native.Buffer dest, int used) -> int {
+    let n = native.length(text);
+    let size = native.capacity(dest);
+    if used >= size { return used; }
+    let mut out = used;
+    let mut at = 0;
+    while at < n {
+        let start = at;
+        while at < n {
+            let c = native.u8(text, at);
+            if c == 58 || c == 46 || c == 64 { break; }
+            at += 1;
+        }
+        let length = at - start;
+        while at < n && native.u8(text, at) != 58 { at += 1; }
+        if at < n { at += 1; }
+        if length == 0 || (length == 1 && native.u8(text, start) == 67) { continue; }
+        let separator = if out == 0 { 0 } else { 1 };
+        if length + separator >= size - out { break; }
+        if separator != 0 { native.put_u8(dest, out, 44); }
+        out += separator;
+        native.copy(dest, out, text, start, length);
+        out += length;
+    }
+    native.put_u8(dest, out, 0);
+    return out;
+}

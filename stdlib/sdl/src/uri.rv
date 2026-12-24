@@ -1,0 +1,114 @@
+// RustV-SDL, an independent port based on SDL 3.4.14 src/SDL_utils.c.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+use native;
+
+fn uri_lower(int b) -> int {
+    if b >= 65 && b <= 90 { return b + 32; }
+    return b;
+}
+
+export fn sdl_uri_scheme(native.View bytes) -> bool {
+    for i in 0..native.length(bytes) {
+        let c = uri_lower(native.u8(bytes, i));
+        if c >= 97 && c <= 122 { continue; }
+        if i == 0 { return false; }
+        if c == 58 { return true; }
+        if c != 43 && c != 45 && c != 46 && (c < 48 || c > 57) { return false; }
+    }
+    return false;
+}
+
+fn uri_host(native.View bytes, int begin, int end, native.View name) -> bool {
+    if begin == end || end - begin != native.length(name) { return false; }
+    for i in begin..end {
+        if uri_lower(native.u8(bytes, i)) != uri_lower(native.u8(name, i - begin)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A local path always begins after a prefix. Zero rejects a foreign
+// authority or another scheme. Keep the leading slash of the local path.
+export fn sdl_uri_path(native.View bytes, native.View hostname) -> int {
+    let n = native.length(bytes);
+    let mut start = 0;
+    if n >= 6 && native.u8(bytes, 0) == 102 && native.u8(bytes, 1) == 105 &&
+       native.u8(bytes, 2) == 108 && native.u8(bytes, 3) == 101 &&
+       native.u8(bytes, 4) == 58 && native.u8(bytes, 5) == 47 {
+        start = 6;
+        if n == start || native.u8(bytes, start) != 47 { return 5; }
+    } else {
+        if n < 2 || native.u8(bytes, 0) != 47 { return 0; }
+        for i in 1..n {
+            if native.u8(bytes, i - 1) == 58 && native.u8(bytes, i) == 47 { return 0; }
+        }
+    }
+    if start + 1 >= n { return 0; }
+    if native.u8(bytes, start + 1) == 47 { return start + 1; }
+    for i in (start + 1)..n {
+        if native.u8(bytes, i) == 47 {
+            if !uri_host(bytes, start + 1, i, b"localhost") &&
+               !uri_host(bytes, start + 1, i, hostname) { return 0; }
+            // SDL skips a second separator immediately after an authority.
+            if i + 1 < n && native.u8(bytes, i + 1) == 47 { return i + 2; }
+            return i;
+        }
+    }
+    return 0;
+}
+
+fn uri_hex(int b) -> int {
+    if b >= 48 && b <= 57 { return b - 48; }
+    let c = uri_lower(b);
+    if c >= 97 && c <= 102 { return c - 87; }
+    return 16;
+}
+
+// The input includes one byte for the terminator. Write behind the
+// read cursor so a dropped path can be decoded in the event's own buffer.
+export fn sdl_uri_decode(native.Buffer path) -> int {
+    let bytes = native.view(path);
+    let size = native.length(bytes);
+    if size == 0 { return 0; }
+    let mut read = 0;
+    let mut used = 0;
+    while read < size - 1 {
+        let c = native.u8(bytes, read);
+        read += 1;
+        if c != 37 {
+            native.put_u8(path, used, c);
+            used += 1;
+        } else {
+            // Keep malformed escapes literally. SDL drops an unfinished
+            // trailing percent or percent followed by one hex digit.
+            if read >= size - 1 { break; }
+            let a = native.u8(bytes, read);
+            let hi = uri_hex(a);
+            read += 1;
+            if hi == 16 {
+                native.put_u8(path, used, c);
+                native.put_u8(path, used + 1, a);
+                used += 2;
+            } else {
+                if read >= size - 1 { break; }
+                let b = native.u8(bytes, read);
+                let lo = uri_hex(b);
+                read += 1;
+                if lo == 16 {
+                    native.put_u8(path, used, c);
+                    native.put_u8(path, used + 1, a);
+                    native.put_u8(path, used + 2, b);
+                    used += 3;
+                } else {
+                    native.put_u8(path, used, hi * 16 + lo);
+                    used += 1;
+                }
+            }
+        }
+    }
+    native.put_u8(path, used, 0);
+    return used;
+}

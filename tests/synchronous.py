@@ -497,9 +497,9 @@ def exercise(work):
                "output aliases source")
         assert caller.read_text() == CALLER and second.read_text() == APP
         reject([driver, "build", "--lantern-host", first, first, "-o", binary],
-               "requires a Rust source file")
+               "a native RustV host must start with use rust native;")
         reject([driver, "build", "--lantern-host", caller, probe, "-o", binary],
-               "requires a private LanternEngine SDK")
+               "requires the Lantern SDK")
     print("All three compiler stages agree on synchronous callbacks and diagnostics")
 
 

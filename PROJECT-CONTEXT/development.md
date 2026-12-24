@@ -333,7 +333,7 @@ python3 tests/lsp.py --catalog
 python3 tests/docs_api.py --from-source --check
 ```
 
-For the compiled target, set `LANTERN_ENGINE_DIR` to the [matching engine checkout](../docs/lantern.md) and run `make compiler-lantern-web`. Compare the same programs with `python3 tests/language_programs.py --web build/lantern-local/rustv1`. Use `node tests/web_console.cjs build/lantern-local/rustv1 --compiled --browser` for offline console checks with Playwright, Chromium and Firefox installed.
+For the compiled target, [initialize the standard library submodules](../docs/lantern.md#build-the-development-sdk) and run `make compiler-lantern-web`. Compare the same programs with `python3 tests/language_programs.py --web build/lantern-local/rustv1`. Use `node tests/web_console.cjs build/lantern-local/rustv1 --compiled --browser` for offline console checks with Playwright, Chromium and Firefox installed.
 
 ## Release boundaries
 

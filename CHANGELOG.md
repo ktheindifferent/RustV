@@ -9,6 +9,9 @@
 
 ### Added
 
+- [Native SDL and Lantern games](docs/lantern.md#build-with-the-rustv-engine-modules) can supply a native RustV file or module directory directly to `rustv1 build --sdl-host` or `--lantern-host`. The game SDK exposes the engine and SDL3 bindings together. Existing Rust hosts still work.
+- [`sdl.nine_slice`](docs/api/sdl.md#sdlnine_slice) stretches a panel’s center and edges while preserving its corners and alpha in the SDK and playground.
+
 - [Run periodic kernel jobs](docs/kernels.md#run-periodic-jobs) with `rustv-os --timer`. Extend wrapping counters, schedule absolute deadlines and count missed periods without accumulating drift. The Cadence example runs three cooperative jobs after firmware exit. [Combine deadlines with serial input and read-only ATA](docs/kernels.md#combine-input-with-a-deadline). [Split Clock](docs/kernels.md#time-laps-with-split-clock) exports lap times as CSV and compares a new run against an optional target disk.
 - [Collect PCI devices](docs/kernels.md#collect-pci-devices) with `rustv-os --pci` or [uefi.with_pci](docs/api/uefi.md#include-pci-configuration-snapshots). The boot report shows device counts. [Native readers](docs/api/native.md#inspect-a-pci-inventory) decode headers, BARs, bridge windows, capability chains and MSI/MSI-X settings in borrowed snapshots.
 - [Decode PC keyboard input](docs/api/native.md#decode-a-pc-keyboard) with 40 bytes of state. Track held keys, distinguish repeats, translate US characters and send editing commands to the native line editor. [Boot with `rustv-os --keyboard`](docs/kernels.md#read-a-pc-keyboard) to receive keys alongside deadlines, serial input and disk completions.
@@ -153,6 +156,8 @@
 - [Offline libraries](docs/toolchain.md#share-a-library-offline) use `rustv library export`, `verify` and `import`. A versioned ZIP includes local dependencies, embedded files, declared assets, licenses, checksums and a relocatable lockfile. Import can verify a separate SHA-256 digest and switch versions with `--replace`. Dependency locks cover declared `assets` and `licenses`.
 
 ### Changed
+
+- The [game SDK](docs/sdl.md#build-from-source) pins LanternEngine and RustV-SDL as submodules. Run `git submodule update --init stdlib/lantern stdlib/rustv-sdl` before building it from source. Linux links the direct RustV implementation and native bindings. The core compiler and browser playground retain their offline source set.
 
 - RustV now selects ready queues and cancellation signals, controls task scope admission and preserves the first failure while accepted jobs drain. The SDK no longer depends directly on `futures-util`. Native Rust hosts importing it should declare it in Cargo.
 

@@ -48,7 +48,9 @@ fn main() -> result<unit> {
     let indexed = sdl.quantize(tile, palette)?;
     let facing_left = sdl.flip(indexed, true, false)?;
     let big = sdl.resize(facing_left, 16, 8, "nearest")?;
+    let panel = sdl.nine_slice(big, 24, 12, 3, 3, 3, 3)?;
     print(int_text(image_width(big)));
+    print(int_text(image_height(panel)));
     return ok(());
 }
 ```
@@ -56,6 +58,7 @@ fn main() -> result<unit> {
 ```text
 2
 16
+12
 ```
 
 ### `sdl.closest`
@@ -73,6 +76,12 @@ Reflect a copy horizontally, vertically or on both axes according to the two fla
 ### `sdl.resize`
 
 Scale an image to an exact width and height with `nearest` or `linear` sampling. Invalid sizes and other filters fail. The playground accepts images up to 512 by 512.
+
+### `sdl.nine_slice`
+
+Resize a panel without distorting its corners. Set `left`, `top`, `right` and `bottom` to the border widths in pixels. The source must keep a nonempty center. The output may shrink until opposite borders touch. Each edge stretches along one axis and the center stretches along both. Zero borders give the same result as nearest-neighbor resizing.
+
+For example, `sdl.nine_slice(big, 96, 24, 3, 3, 3, 3)?` keeps each three-pixel corner of a dialog frame and returns a 96 by 24 image.
 
 ## Convert packed pixel layouts
 

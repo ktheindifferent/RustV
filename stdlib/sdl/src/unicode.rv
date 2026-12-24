@@ -1,0 +1,149 @@
+// RustV-SDL, an independent port based on SDL 3.4.14.
+// Original SDL copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>.
+// SPDX-License-Identifier: Zlib
+// See ../LICENSE.txt.
+
+use native;
+
+copy struct SdlRune(int code, int bytes);
+copy struct SdlFold(int first, int second, int third);
+copy struct SdlTextCursor(int at, SdlFold fold);
+
+export fn sdl_ucs4_to_utf8(int code, native.Buffer dst) -> int {
+    if code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) {
+        return native.put_utf8(dst, 0, 0xfffd);
+    }
+    return native.put_utf8(dst, 0, code);
+}
+
+export fn sdl_case_fold(int code) -> SdlFold {
+    if code >= 128 { return fold_nonascii(code); }
+    if code >= 65 && code <= 90 { return SdlFold(code + 32, 0, 0); }
+    return SdlFold(code, 0, 0);
+}
+
+// SDL consumes a single offending byte on an error and leaves the cursor
+// in place at NUL or at the end of a bounded input.
+fn sdl_decode_utf8(native.View text, int at) -> SdlRune {
+    if at >= native.length(text) { return SdlRune(0, 0); }
+    let lead = native.u8(text, at);
+    if lead == 0 { return SdlRune(0, 0); }
+    if lead < 128 { return SdlRune(lead, 1); }
+    // SDL 3.4.14 masks the second byte of a four-byte sequence to five
+    // bits and checks only the lower limit. Preserve its decoded value
+    // and cursor advancement even for input outside the scalar range.
+    if lead >= 0xf0 {
+        if lead <= 0xf7 && native.length(text) - at >= 4 {
+            let b = native.u8(text, at + 1);
+            let c = native.u8(text, at + 2);
+            let d = native.u8(text, at + 3);
+            if (b & 192) == 128 && (c & 192) == 128 && (d & 192) == 128 {
+                let value = ((lead & 7) << 18) | ((b & 31) << 12) | ((c & 63) << 6) | (d & 63);
+                if value >= 0x10000 { return SdlRune(value, 4); }
+            }
+        }
+        return SdlRune(0xfffd, 1);
+    }
+    let some(code) = native.utf8_codepoint(text, at) else { return SdlRune(0xfffd, 1); };
+    let size = if lead < 0xe0 { 2 } else { 3 };
+    return SdlRune(code, size);
+}
+
+export fn sdl_utf8_next(native.View text) -> SdlRune {
+    return sdl_decode_utf8(text, 0);
+}
+
+export fn sdl_utf8_back(native.View text) -> SdlRune {
+    let end = native.length(text);
+    if end == 0 { return SdlRune(0, 0); }
+    let mut at = end - 1;
+    while at > 0 && (native.u8(text, at) & 192) == 128 { at -= 1; }
+    return SdlRune(sdl_decode_utf8(text, at).code, end - at);
+}
+
+export fn sdl_utf8_length(native.View text) -> int {
+    let mut at = 0;
+    let mut count = 0;
+    while at < native.length(text) {
+        let rune = sdl_decode_utf8(text, at);
+        if rune.bytes == 0 { break; }
+        at += rune.bytes;
+        count += 1;
+    }
+    return count;
+}
+
+// Reproduce the truncation rules of SDL_utf8strlcpy, including its
+// treatment of an initial or malformed run of continuation bytes.
+fn utf8_prefix(native.View text, int bytes) -> int {
+    if bytes == 0 { return 0; }
+    let mut at = bytes - 1;
+    let last = native.u8(text, at);
+    if last >= 0xc0 && last <= 0xf4 { return at; }
+    if (last & 192) == 128 {
+        while at > 0 {
+            let c = native.u8(text, at);
+            if c >= 0xc0 && c <= 0xf4 {
+                let width = if c < 0xe0 { 2 } else if c < 0xf0 { 3 } else { 4 };
+                if bytes - at != width { return at; }
+                break;
+            }
+            at -= 1;
+        }
+    }
+    return bytes;
+}
+
+fn text_rune(native.View text, int at, int width) -> SdlRune {
+    if width == 1 { return sdl_decode_utf8(text, at); }
+    if at >= native.length(text) { return SdlRune(0, 0); }
+    if width == 2 {
+        let some(code) = native.utf16_codepoint(text, at, native.little_endian()) else {
+            return SdlRune(0xfffd, 2);
+        };
+        return SdlRune(code, if code >= 0x10000 { 4 } else { 2 });
+    }
+    let cp = native.u32(text, at);
+    return SdlRune(if cp > 0x10ffff { 0xfffd } else { cp }, 4);
+}
+
+// Each cursor keeps the pending output of one full Unicode fold. This lets
+// a single scalar match two or three scalars in another string without
+// allocating a normalized copy of either string.
+fn fold_next(native.View text, int width, SdlTextCursor c) -> SdlTextCursor {
+    if c.fold.second != 0 {
+        return SdlTextCursor(c.at, SdlFold(c.fold.second, c.fold.third, 0));
+    }
+    let rune = text_rune(text, c.at, width);
+    return SdlTextCursor(c.at + rune.bytes, sdl_case_fold(rune.code));
+}
+
+export fn sdl_text_case_compare(native.View left, native.View right, int width) -> i64 {
+    if width != 1 && width != 2 && width != 4 { return 0i64; }
+    let mut l = SdlTextCursor(0, SdlFold(0, 0, 0));
+    let mut r = l;
+    while true {
+        l = fold_next(left, width, l);
+        r = fold_next(right, width, r);
+        if l.fold.first < r.fold.first { return -1i64; }
+        if l.fold.first > r.fold.first { return 1i64; }
+        if l.fold.first == 0 { break; }
+    }
+    return 0i64;
+}
+
+export fn sdl_text_case_find(native.View text, native.View key) -> int {
+    let len = native.length(text);
+    let k = native.length(key);
+    if k == 0 { return 0; }
+    let mut at = 0;
+    while at < len {
+        let size = if k < len - at { k } else { len - at };
+        let candidate = native.slice(text, at, size);
+        if sdl_text_case_compare(candidate, key, 1) == 0i64 { return at; }
+        let step = sdl_decode_utf8(text, at).bytes;
+        if step == 0 { break; }
+        at += step;
+    }
+    return len;
+}

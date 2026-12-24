@@ -1,6 +1,6 @@
 # RustV-SDL
 
-LanternEngine draws the scene. SDL connects it to a window, the mouse, the audio device and the platform. The Linux Lantern SDK uses RustV implementations of several SDL3 algorithms. A game uses `use lantern;` as usual. A developer using the installed SDK needs no extra crates or system SDL development package.
+LanternEngine draws the scene. SDL connects it to a window, the mouse, the audio device and the platform. The Linux Lantern SDK uses the direct [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) implementation and client bindings. A game uses `use lantern;` as usual. A developer using the installed SDK needs no extra crates or system SDL development package.
 
 ## Recolor a sprite
 
@@ -30,6 +30,7 @@ To use the result on a Lantern frame, import `use lantern;` and turn it into a s
 | Call | Result |
 | --- | --- |
 | `sdl.resize(source, width, height, filter)` | A new image. Use `"nearest"` for pixel art and `"linear"` for smooth transitions. Linear sampling keeps full intermediate precision on every target. |
+| `sdl.nine_slice(source, width, height, left, top, right, bottom)` | A resizable panel. Keep the corners at their original size and stretch the edges and center using nearest-neighbor sampling. |
 | `sdl.rotate(source, degrees, filter)` | A new image turned clockwise about its center. Pass `"nearest"` or `"linear"`. |
 | `sdl.flip(source, horizontal, vertical)` | An image with the selected axes reversed. The original image stays available. |
 | `sdl.quantize(source, palette)` | An image with each pixel replaced by the nearest entry in a list of 1 through 256 RGBA colors. Include `0` to keep transparent black. |
@@ -743,30 +744,21 @@ Indexed surfaces keep a palette instead. RustV compares each entry's red, green,
 
 ## Build from source
 
-The [LanternEngine build](lantern.md#build-the-development-sdk) uses a pinned copy of the downstream code and the original SDL release from the SDK's source mirror. To check the pin and build the installed version locally, run these commands in the RustV repository.
+The Linux [Lantern SDK](lantern.md#build-the-development-sdk) uses the direct RustV-SDL build. Initialize both submodules once. The compiler can then build a native SDL program from a single RustV file.
 
 ```sh
-python3 tools/rustv_sdl.py
-export LANTERN_ENGINE_DIR=/path/to/LanternEngine
-make check-lantern
+git submodule update --init stdlib/lantern stdlib/rustv-sdl
+make compiler-lantern
 build/lantern-local/rustv1 --sdl
-make sdk-linux-lantern
+build/lantern-local/rustv1 build --sdl-host stdlib/rustv-sdl/bindings/examples/surface.rv -o build/surface
 ```
 
-The build runs `rustv1 emit-header` and `rustv1 build-lib` on the same set of RustV files. CMake excludes the original rectangle, fill, triangle, copy, mixer, audio sample conversion, resampling, random and checksum sources. For files that still contain SDL code, [the overlay](../stdlib/sdl/cmake/Overlay.cmake) verifies each original file hash before replacing selected functions in build-directory copies. The build checks the RustV object, the complete input fingerprint and the list of replacement objects inside the static SDL binding. Stale, missing or duplicate implementations fail the build. The private SDK archive includes the lock and downstream sources under `sources/rustv-sdl/`.
+Use `use std sdl;` for the portable interface. A [native profile](native-projects.md) entry begins with `use rust native;` and can import `sdl3_sys::everything::*` for direct SDL3 calls. RustV supplies the matching static library. See the [binding examples](https://github.com/ktheindifferent/RustV-SDL/tree/main/bindings/examples) for surfaces, events and windows.
 
-After a change to the port, Cargo can reuse the other Rust libraries. The [cache check](../tests/sdl_cache.py) makes an isolated build, repeats it, changes a C adapter, changes a RustV function, then restores both. Run `python3 tests/sdl_cache.py` after `make compiler-lantern` to exercise all five builds.
-
-To review a new downstream commit, run the SDL reference comparisons in that checkout first. Supply its full commit ID to the [import tool](../tools/rustv_sdl.py). Review the lock and source changes together.
-
-```sh
-port=/path/to/RustV-SDL
-python3 tools/rustv_sdl.py --from-git "$port" "$(git -C "$port" rev-parse HEAD)"
-make check-lantern
-```
-
-The import verifies the upstream tree, the license and every local file in the previous pin. It reads Git objects from the chosen commit. Local edits in the downstream working directory stay out of the SDK.
+The SDK checks the Git revision, portable functions, native implementation and bindings against [the source lock](../stdlib/sdl.lock). CMake compiles the full device profile on Linux. Cargo uses the client declarations lowered from `bindings/native` and the static link information from `SDL3-cargo`. Packaging checks the exact set and contents of driver objects in the binding. The Linux archive includes the matching sources, lock and notices under `sources/rustv-sdl/`.
 
 ## Scope
 
-This is a partial port of [SDL 3.4.14](https://github.com/libsdl-org/SDL/tree/147a8ee32dbf9ac02f3794964490687b6bbda1bc). SDL's original C code still runs the platform backends, queue storage, synchronization, callbacks and graphics drivers. LanternEngine still contains Rust, and RustV still uses the Rust compiler for native code generation. The browser and core SDK build the same RustV files with [`emit-sync --slices`](native.md#call-from-a-safe-rust-host). The playground calls them inside its WebAssembly worker. Its canvas and input still use browser APIs. The website runs without a native SDL library or a LanternEngine checkout.
+[SDL 3.4.14](https://github.com/libsdl-org/SDL/tree/147a8ee32dbf9ac02f3794964490687b6bbda1bc) is the reference release. The RustV-SDL repository maintains its original snapshot, the portable functions and the native profiles. RustV uses a Rust backend for native code generation. Platform libraries and drivers remain runtime dependencies. The macOS and Windows SDKs link the pinned upstream static library. The standalone SDL repository also supplies cross-build recipes for Android, MinGW and Emscripten.
+
+The core SDK and browser use the portable RustV functions with [`emit-sync --slices`](native.md#call-from-a-safe-rust-host). The browser handles canvas and input through its own APIs. These targets work offline from a core checkout.

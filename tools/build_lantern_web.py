@@ -10,7 +10,8 @@ import subprocess
 import tempfile
 
 import lantern_package
-from build_lantern import BUILD, LOCAL, ROOT, SOURCE, REVISION, engine_artifacts, export, rustv_engine
+from build_lantern import (BUILD, LOCAL, ROOT, SOURCE, REVISION, default_repository, engine_api,
+                           engine_artifacts, export, rustv_engine, worker_api)
 from build_web_frontend import TARGET, install_target, sysroot
 
 WEB = ROOT / "web"
@@ -35,18 +36,21 @@ def web_engine():
     # implementation and omit the window-only wasm-bindgen imports. Preserve
     # the dependency declarations in the lockfile for offline resolution.
     window = 'all(target_arch = "wasm32", not(target_os = "emscripten"))'
-    backend = '#[cfg(not(target_arch = "wasm32"))]\nimpl StorageBackend for LocalStorageBackend'
-    storage = entries[Path("src/storage.rs")].decode()
-    if manifest.count(window) != 1 or storage.count(window) != 2 or storage.count(backend) != 1:
-        raise RuntimeError("unknown LanternEngine storage backend")
-    manifest = manifest.replace(window, "any()")
-    storage = storage.replace(window, "any()").replace(backend, "impl StorageBackend for LocalStorageBackend")
-    for helper in ("encode_hex", "decode_hex", "hex_value"):
-        storage = storage.replace('#[cfg(target_arch = "wasm32")]\nfn ' + helper + '(',
-                                  '#[cfg(target_os = "emscripten")]\nfn ' + helper + '(')
-    entries[Path("src/storage.rs")] = storage.encode()
-    entries[Path("Cargo.toml")] = manifest.encode()
-    entries[Path("src/lib.rs")] += b"\n" + (WEB / "engine_audio.rs").read_bytes()
+    if manifest.count(window) != 1:
+        raise RuntimeError("unknown LanternEngine window dependencies")
+    entries[Path("Cargo.toml")] = manifest.replace(window, "any()").encode()
+    if not worker_api():
+        # Archive overrides predating the native RustV tree need the legacy bridge.
+        backend = '#[cfg(not(target_arch = "wasm32"))]\nimpl StorageBackend for LocalStorageBackend'
+        storage = entries[Path("src/storage.rs")].decode()
+        if storage.count(window) != 2 or storage.count(backend) != 1:
+            raise RuntimeError("unknown LanternEngine storage backend")
+        storage = storage.replace(window, "any()").replace(backend, "impl StorageBackend for LocalStorageBackend")
+        for helper in ("encode_hex", "decode_hex", "hex_value"):
+            storage = storage.replace('#[cfg(target_arch = "wasm32")]\nfn ' + helper + '(',
+                                      '#[cfg(target_os = "emscripten")]\nfn ' + helper + '(')
+        entries[Path("src/storage.rs")] = storage.encode()
+        entries[Path("src/lib.rs")] += b"\n" + (WEB / "engine_audio.rs").read_bytes()
     if WEB_ENGINE.is_symlink():
         raise RuntimeError("web engine staging directory is a symlink")
     existing = {p.relative_to(WEB_ENGINE) for p in WEB_ENGINE.rglob("*") if p.is_file()}
@@ -80,24 +84,24 @@ def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, 
            "RUSTV_WEB_CORE": str(module), "RUSTV_SDL_SLICES_RS": str(generated / "sdl_slices.rs"),
            "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
     key_flags = []
-    input_api = (SOURCE / "src/input.rs").read_text()
+    input_api = engine_api("input")
     if re.search(r"^\s*F6\s*=", input_api, re.M):
         key_flags.append("--cfg=lantern_key_f6")
     if "fn set_gamepad_button_down(" in input_api:
         key_flags.append("--cfg=lantern_gamepad_edges")
-    if "pub fn from_faces(" in (SOURCE / "src/typeface.rs").read_text():
+    if "pub fn from_faces(" in engine_api("typeface"):
         key_flags.append("--cfg=lantern_font_stack")
     features = []
     if rustv_engine():
         env["RUSTV_COMPILER"] = str(drivers / ("rustv1" + suffix))
-        features = ["--features", "lantern_engine/rustv"]
+        features = ["--features", "lantern_engine/rustv-worker" if worker_api() else "lantern_engine/rustv"]
     artifacts = subprocess.check_output([
         "cargo", "rustc", "--offline", "--locked", "--config", BUILD / "vendor.toml",
         "--manifest-path", WEB / "Cargo.toml", "--target", TARGET, "--release", "--lib",
         "--target-dir", BUILD / "web-runtime", "--message-format=json-render-diagnostics",
         *features, "--", *key_flags,
     ], cwd=ROOT, env=env, text=True)
-    install_target(destination, target_root, engine_artifacts(artifacts))
+    install_target(destination, target_root, engine_artifacts(artifacts, worker=True))
 
 
 def assemble(staging, native, root, before, temp, **options):
@@ -123,11 +127,9 @@ def assemble(staging, native, root, before, temp, **options):
 def build(repository):
     root = sysroot(False)
     native = LOCAL / "lantern-engine"
-    if not repository:
-        raise SystemExit("Set LANTERN_ENGINE_DIR to an authorized LanternEngine checkout.")
     if (native / "REVISION").read_text().strip() != REVISION:
         raise SystemExit("Rebuild the matching desktop SDK before adding the web target.")
-    export(Path(repository).resolve())
+    export(Path(repository or default_repository()).resolve())
     lantern_package.verify(native, SOURCE)
     web_engine()
     before = lantern_package.source_manifest(WEB_ENGINE)

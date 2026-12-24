@@ -276,7 +276,7 @@ Recording and replay ignore the snapshot.
 Use the public [LanternEngine checkout](https://github.com/ktheindifferent/LanternEngine) and the [desktop SDK prerequisites](lantern.md#build-the-development-sdk). If your Rust installation lacks the matching WebAssembly standard library, run `make docs-toolchain` once. It verifies the toolchain archive and installs it under `build/`.
 
 ```sh
-export LANTERN_ENGINE_DIR=/path/to/LanternEngine
+git submodule update --init stdlib/lantern stdlib/rustv-sdl
 make compiler-lantern-web
 build/lantern-local/rustv1 web docs/tutorials/glow.rv -o build/sky.html
 make check-lantern-web

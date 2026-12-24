@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Build the optional native and WebAssembly Lantern targets for a release kit."""
 import argparse
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,6 +9,7 @@ import build_lantern as desktop
 import build_lantern_web as web
 from build_portable_sdk import BUILD, ROOT, SUFFIX
 import lantern_package
+import rustv_sdl
 from package_portable_release import HOSTS, add_notices
 from sdk_component import dependency, distribute
 
@@ -50,7 +50,12 @@ def assemble(kit, host, repository, stage, work):
         if not lantern_package.verify(folder, tree):
             raise ValueError("cannot distribute this engine")
         shutil.copytree(tree, stage / "source" / tree.name)
+    if not upstream:
+        sdl_source = stage / "source/rustv-sdl"
+        rustv_sdl.include_sources(sdl_source)
     add_notices(stage, workspaces=("build/lantern-src", "web"))
+    if not upstream:
+        shutil.copy2(sdl_source / "bindings/License.sdl3-sys.md", stage / "licenses")
     shutil.copy2(ROOT / "docs/assets/fonts/NotoSansMono-LICENSE.txt", stage / "licenses")
     shutil.copy2(ROOT / "LICENSE", stage)
     shutil.copy2(ROOT / "VERSION", stage)
@@ -65,9 +70,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kit", type=Path)
     parser.add_argument("host", choices=HOSTS)
-    parser.add_argument("--engine", type=Path, default=os.environ.get("LANTERN_ENGINE_DIR"))
+    parser.add_argument("--engine", type=Path, default=desktop.default_repository())
     parser.add_argument("--output", type=Path, default=BUILD / "dist")
     args = parser.parse_args()
-    if args.engine is None:
-        parser.error("pass --engine or set LANTERN_ENGINE_DIR")
     build(args.kit.resolve(), args.host, args.engine.resolve(), args.output.resolve())

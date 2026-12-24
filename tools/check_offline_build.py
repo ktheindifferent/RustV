@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -13,6 +14,8 @@ def main():
     parser.add_argument("--revision", default="HEAD", help="commit or tree to test")
     parser.add_argument("--lantern-dir", type=Path,
                         help="also build the Lantern SDK from an engine Git checkout")
+    parser.add_argument("--sdl-dir", type=Path, default=ROOT / "stdlib/rustv-sdl",
+                        help="Git checkout with the matching RustV-SDL commit")
     parser.add_argument("--docs", action="store_true",
                         help="also build the site with an already installed wasm32 target")
     parser.add_argument("-j", "--jobs", default=4, type=int)
@@ -53,6 +56,17 @@ def main():
         git = Path(subprocess.check_output(["git", "-C", args.lantern_dir, "rev-parse",
                                             "--path-format=absolute", "--git-common-dir"], text=True).strip())
         cmd.extend(["--ro-bind", git, "/engine/.git", "--setenv", "LANTERN_ENGINE_DIR", "/engine"])
+        # git archive does not recurse into gitlinks. Include only the
+        # locked RustV implementation and declarations, before entering bwrap.
+        pin = tomllib.loads((source / "stdlib/sdl.lock").read_text())
+        if "direct_sha256" in pin:
+            sdl = source / "stdlib/rustv-sdl"
+            sdl.mkdir(exist_ok=True)
+            with subprocess.Popen(["git", "-C", args.sdl_dir, "archive", pin["revision"],
+                                   "port", "bindings"], stdout=subprocess.PIPE) as archive:
+                subprocess.run(["tar", "-xf", "-", "-C", sdl], stdin=archive.stdout, check=True)
+                if archive.wait():
+                    raise RuntimeError("could not export the pinned RustV-SDL sources")
         make.append("sdk-linux-lantern")
         products.append("rustv-linux-lantern-sdk.tar.gz")
     if args.docs:

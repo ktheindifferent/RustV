@@ -8,6 +8,18 @@ compare all decoded RGBA bytes using `tests/lantern_rgba.rv`. The PNG
 writer can change row filters without changing a single pixel. Keep the
 independent scanline hash for the unfiltered postcard.
 
+## Engine and SDL revisions
+
+The authoritative repositories are [LanternEngine](https://github.com/ktheindifferent/LanternEngine) and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL). Use `git submodule update --init stdlib/lantern stdlib/rustv-sdl`. The engine compiles `src/native` with the importer and `src/rustv` with the synchronous compiler. Its web worker feature exposes the mixer queue and excludes the window storage provider. The legacy SDK bridge applies only to older overrides.
+
+For an update, review the upstream commits, check out those commits inside the submodules and stage both paths. Run `python3 tools/game_sources.py` and stage `stdlib/lantern.lock`, `stdlib/sdl.lock` and `stdlib/sdl` together. The script reads the staged gitlinks. The locks keep plain Git archives usable. The only repeated code is a read-only copy of the portable SDL functions and their notices for offline core builds. Make changes in RustV-SDL. The packaging tools reject a different snapshot, adapter or binding. `python3 tools/rustv_sdl.py --direct` checks the SDL inputs without compiling.
+
+The Linux SDK uses the full glibc profile, the generated Cargo links override and the path override for the RustV client declarations. `tools/rustv_sdl.py` compares each static object against the archive member list supplied by the selected profile. macOS and Windows still use the static upstream fallback. The direct source package includes `port` and `bindings`.
+
+The native game entry points in `bootstrap/game_host.rs` select `main.rv` for a standalone tree or `lib.rv` when combined with portable logic. `bootstrap/synchronous.rs` supplies the engine and SDL externs. `tests/lantern.py` covers both standalone forms and output protection. `tests/sdl_sources.py` covers changed declarations and stale archive members. `core/stamp.rv` uses the shared grid split for `sdl.nine_slice`. See `tests/sdl.rv` and `tests/web_target.py`.
+
+The 0.1.0-dev change received source review only. Runtime, graphics, target packaging and parity remain unverified. Reproduce with `make check-lantern check-lantern-web` after preparing the matching toolchains.
+
 ## Shared helpers
 
 Small pure algorithms live in `core/lantern*.rv`. The native SDK builds

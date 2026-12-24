@@ -297,6 +297,7 @@ assert api["sdl.draw_points"]["types"] == api["sdl.draw_lines"]["types"]
 assert api["sdl.fill_rects"]["types"] == ["image", "list<sdl.Rect>", "int", "text"]
 assert api["sdl.blit"]["types"] == ["image", "image", "sdl.Rect", "int", "text"]
 assert api["sdl.blit_region"]["types"] == ["image", "image", "sdl.Rect", "sdl.Rect", "int", "text"]
+assert api["sdl.nine_slice"]["types"] == ["image"] + ["int"] * 6
 assert api["lantern.draw_region"]["types"] == ["lantern.Frame", "lantern.Sprite", "sdl.Rect", "sdl.Rect", "int", "text"]
 assert api["lantern.cell"]["returns"] == "result<sdl.Rect>"
 assert api["lantern.bezier"]["returns"] == "result<lantern.Route>"

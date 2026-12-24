@@ -1,4 +1,4 @@
-COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/assets.rs bootstrap/launch.rs bootstrap/work.rs bootstrap/web.rs web/entry.rs docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern_math.rv stdlib/modules/math.rs stdlib/modules/text.rs stdlib/modules/text_segments.rs stdlib/modules/text_storage.rs bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
+COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/assets.rs bootstrap/launch.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs web/entry.rs docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern_math.rv stdlib/modules/math.rs stdlib/modules/text.rs stdlib/modules/text_segments.rs stdlib/modules/text_storage.rs bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
 COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api
 COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
 COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv tools/application_archive.rv core/zip_layout.rv LICENSE core/LICENSE.color.txt core/LICENSE.unicode.txt
@@ -433,7 +433,7 @@ $(NATIVE_CORE): build/%.rs: core/%.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
 
 SDL_KERNELS := $(sort $(wildcard stdlib/sdl/src/*.rv)) core/mesh.rv core/ink.rv core/stamp.rv
-SDL_SUPPORT := $(wildcard stdlib/sdl/adapter/* stdlib/sdl/cmake/*) stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py
+SDL_SUPPORT := stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py tools/game_sources.py
 build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $(SDL_KERNELS),python3 tools/rustv_sdl.py)
 
@@ -1443,14 +1443,16 @@ build/rustv-linux-sdk.tar.gz: $(LINUX_SDK_INPUTS)
 sdk-linux-playground: $(LINUX_SDK_INPUTS) docs
 	python3 tools/package_backend.py --playground
 
-# Selecting an engine is optional. Its pinned manifest controls source packaging.
+# The ordinary compiler stays offline and needs neither native submodule.
+# Restrict the default to Lantern targets so docs-only builds stay independent.
+LANTERN_SOURCE = $(or $(strip $(LANTERN_ENGINE_DIR)),$(CURDIR)/stdlib/lantern)
 .PHONY: compiler-lantern sdk-linux-lantern check-lantern
-compiler-lantern: compiler build/sound.rs build/light_pass.rs build/lantern_api.rs native/lighting.rs native/light_pass.rs native/clips.rs native/lantern.rs native/contact_stream.rs native/gamepad.rs native/effects.rs native/sprites.rs native/typeface.rs native/widgets.rs native/polygons.rs native/replay.rs native/replay_format.rs tools/build_lantern.py tools/rustv_sdl.py tools/lantern_sdl.cmake stdlib/sdl.lock
-	python3 tools/build_lantern.py "$(LANTERN_ENGINE_DIR)" $(LANTERN_BINDING_TESTS)
+compiler-lantern: compiler build/sound.rs build/light_pass.rs build/lantern_api.rs native/lighting.rs native/light_pass.rs native/clips.rs native/lantern.rs native/contact_stream.rs native/gamepad.rs native/effects.rs native/sprites.rs native/typeface.rs native/widgets.rs native/polygons.rs native/replay.rs native/replay_format.rs tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py stdlib/lantern.lock stdlib/sdl.lock
+	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" $(LANTERN_BINDING_TESTS)
 
 check-lantern: LANTERN_BINDING_TESTS := --test
 check-lantern: compiler-lantern
-	python3 tests/lantern_build.py "$(LANTERN_ENGINE_DIR)"
+	python3 tests/lantern_build.py "$(LANTERN_SOURCE)"
 	python3 tests/sdl_sources.py
 	python3 tests/launch.py build/lantern-local
 	python3 tests/lantern.py build/lantern-local
@@ -1466,7 +1468,7 @@ sdk-linux-lantern: $(LINUX_SDK_INPUTS) check-lantern
 # Opt-in cross compiler. Desktop-only builds need no WebAssembly sysroot.
 .PHONY: compiler-lantern-web check-lantern-web sdk-linux-lantern-web
 compiler-lantern-web: compiler-lantern
-	python3 tools/build_lantern_web.py "$(LANTERN_ENGINE_DIR)"
+	python3 tools/build_lantern_web.py "$(LANTERN_SOURCE)"
 
 check-lantern-web: check-lantern compiler-lantern-web docs
 	node tests/typed_json.cjs build/lantern-local

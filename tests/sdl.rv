@@ -3,6 +3,29 @@ use std raster;
 use std math;
 use std encoding;
 
+fn panels() -> result<unit> {
+    let original = image_from_pixels(3, 3, [
+        0xff0000ff, 0x001122ff, 0x00ff00ff,
+        0x443322ff, 0x00aa0080, 0x222222ff,
+        0x0000ffff, 0x000000ff, 0xffffffff,
+    ])?;
+    let panel = sdl.nine_slice(original, 7, 4, 1, 1, 1, 1)?;
+    if image_pixel(panel, 6, 0) != 0x00ff00ff || image_pixel(panel, 5, 2) != 0x00aa0080 ||
+       image_pixel(panel, 0, 2) != 0x443322ff || image_pixel(panel, 4, 3) != 0x000000ff {
+        return err("nine-slice sampling or alpha");
+    }
+    let tight = sdl.nine_slice(original, 2, 2, 1, 1, 1, 1)?;
+    if image_pixel(tight, 0, 1) != 0x0000ffff || image_pixel(tight, 1, 1) != 0xffffffff {
+        return err("nine-slice with collapsed center");
+    }
+    if image_bytes(sdl.nine_slice(original, 5, 4, 0, 0, 0, 0)?) !=
+       image_bytes(sdl.resize(original, 5, 4, "nearest")?) { return err("borderless panel"); }
+    let err(overlap) = sdl.nine_slice(original, 1, 2, 1, 1, 1, 1) else { return err("overlapping borders"); };
+    let err(empty) = sdl.nine_slice(original, 6, 4, 2, 0, 1, 0) else { return err("empty center"); };
+    let err(overflow) = sdl.nine_slice(original, 6, 4, 1, 0, 0xffffffffffffffff, 1) else { return err("overflowing border"); };
+    return ok(());
+}
+
 fn stamps() -> result<unit> {
     let paper = sdl.surface(5, 3, 0x14283cff)?;
     let stripe = image_from_pixels(4, 2, [
@@ -396,6 +419,7 @@ fn main() -> result<unit> {
     video()?;
     drawing()?;
     stamps()?;
+    panels()?;
     pixels()?;
     let inf = math.from_bits64(0x7ff0000000000000);
     let nan = math.from_bits64(0x7ff8000000000000);

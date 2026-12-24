@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Zlib
 // See ../LICENSE.txt.
 
+use std math;
 
 // A read is a count, a peek or a removal. The host traverses the linked
 // list under SDL's mutex and remains responsible for event-owned memory.
@@ -62,4 +63,26 @@ export fn sdl_event_toggle(int kind, int bits, bool enabled) -> SdlEventToggle {
 export fn sdl_event_base(int used, int count) -> int {
     if count == 0 || used >= 0x8000 || count > 0x8000 - used { return 0; }
     return 0x8000 + used;
+}
+
+// An open device needs frequent updates. Enumeration and desktop bus
+// dispatch can wait longer. SDL_MAX_SINT64 means no periodic wakeup.
+export fn sdl_event_poll_interval(bool watches, bool opened, bool sensors, bool tray, bool dbus) -> i64 {
+    if (watches && opened) || sensors { return 1000000i64; }
+    if tray { return 50000000i64; }
+    if watches || dbus { return 3000000000i64; }
+    return 9223372036854775807i64;
+}
+
+// Keep the caller's original deadline across repeated maintenance wakes.
+// Negative timeouts are unbounded. A duration beyond the signed range
+// has expired for every finite request.
+export fn sdl_event_delay(i64 timeout, int elapsed, i64 interval) -> i64 {
+    if timeout == 0i64 { return 0i64; }
+    if timeout < 0i64 {
+        return if interval == 9223372036854775807i64 { timeout } else { interval };
+    }
+    if elapsed >= math.magnitude(timeout) { return 0i64; }
+    let remaining = timeout - math.i64_from_bits(elapsed);
+    return if remaining < interval { remaining } else { interval };
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Portable RustV-SDL operations shared by the SDK and the playground.
 //! The included functions come from the same pinned RustV sources that
-//! implement the native SDL entry points in the private engine build.
+//! implement the native SDL entry points in the Linux Lantern SDK.
 #![forbid(unsafe_code)]
 use rustv_std::{worker, Image, RvList};
 use std::sync::Arc;
@@ -301,6 +301,22 @@ pub async fn rv_murmur3(data: Arc<[u8]>, seed: u64) -> u64 {
 
 fn plane(w: u64, h: u64) -> port::rv_SdlPlane {
     port::rv_SdlPlane(w, h, w * 4)
+}
+
+pub async fn rv_nine_slice(
+    source: Image, width: u64, height: u64,
+    left: u64, top: u64, right: u64, bottom: u64,
+) -> Result<Image, String> {
+    super::raster::size(width, height)?;
+    worker(move || {
+        let (w, h, bytes) = source.rgba_pixels();
+        let mut out = vec![0; (width * height * 4) as usize];
+        if !port::rv_stamp_panel(&bytes, plane(w as u64, h as u64), &mut out,
+                                 plane(width, height), left, top, right, bottom) {
+            return Err("nine-slice borders must leave a source center and fit the destination".into());
+        }
+        Image::from_rgba(width, height, &out)
+    }).await
 }
 
 pub async fn rv_resize(

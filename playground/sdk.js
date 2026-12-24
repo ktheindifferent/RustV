@@ -536,6 +536,7 @@ function sdkBindings(vm, def) {
     bind("sdl.crc16 sdl.crc32", "int bytes", BigInt);
     bind("sdl.murmur3", "bytes int", BigInt);
     fallible("sdl.resize", "image int int text", image);
+    fallible("sdl.nine_slice", "image int int int int int int", image);
     fallible("sdl.rotate", "image f32 text", image);
     def("sdl.point", "f32 f32", (x, y) => new RecordValue("sdl.Point", [["x", x], ["y", y]]));
     def("sdl.rect", "f32 f32 int int", (x, y, width, height) =>

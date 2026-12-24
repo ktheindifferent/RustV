@@ -173,7 +173,7 @@ pub struct Options {
 impl Options {
     // Lantern's native libraries are compiled against the host kit only.
     pub(super) fn local_engine(&self) -> bool {
-        self.root.is_none() && DEFAULT == env!("RUSTV_PORTABLE_HOST")
+        !self.all && self.root.is_none() && DEFAULT == env!("RUSTV_PORTABLE_HOST")
             && self.requested.iter().all(|target| target == DEFAULT)
     }
 
@@ -230,6 +230,12 @@ impl Options {
                     if !options.selected.insert(name.clone()) {
                         return Err(format!("duplicate program selection {name:?}"));
                     }
+                }
+                Some("--lantern-host" | "--sdl-host") => {
+                    // The game host owns its optional --test and module list.
+                    rest.push(flag);
+                    rest.extend(args);
+                    break;
                 }
                 Some("--rust-host") if options.rust_host.is_none() => {
                     options.rust_host = Some(value()?.into());

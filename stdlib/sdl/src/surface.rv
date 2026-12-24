@@ -5,6 +5,30 @@
 
 use native;
 
+// Layout for SDL's packed, indexed and array formats. Use the consumer's
+// size_t limit even when calculating storage on a wider host. Error codes
+// identify the first overflow (1 row, 2 alignment, 3 total). FourCC data
+// needs a different layout (4), see sdl_video_layout for YUV planes.
+copy struct SdlRgbLayout(int error, int pitch, int size);
+
+export fn sdl_rgb_layout(int format, int width, int height, bool minimal, int limit) -> SdlRgbLayout {
+    if format != 0 && format >> 28 != 1 { return SdlRgbLayout(4, 0, 0); }
+    let bits = (format >> 8) & 255;
+    let units = if bits < 8 { bits } else { format & 255 };
+    if units != 0 && width > limit / units { return SdlRgbLayout(1, 0, 0); }
+    let mut pitch = width * units;
+    if bits < 8 {
+        if limit - pitch < 7 { return SdlRgbLayout(2, 0, 0); }
+        pitch = (pitch + 7) / 8;
+    }
+    if !minimal {
+        if limit - pitch < 3 { return SdlRgbLayout(2, 0, 0); }
+        pitch = (pitch + 3) & ~3;
+    }
+    if pitch != 0 && height > limit / pitch { return SdlRgbLayout(3, 0, 0); }
+    return SdlRgbLayout(0, pitch, pitch * height);
+}
+
 // SDL flips horizontal pixels inside each row. A vertical flip exchanges
 // complete rows, including any alignment bytes at their ends. Both operations
 // can work in place without allocating a temporary row.

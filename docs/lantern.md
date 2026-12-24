@@ -199,31 +199,32 @@ Close the game window to continue. Open `orchard.html` to play the compiled game
 
 ## Build the development SDK
 
-The engine-enabled build uses the public [LanternEngine repository](https://github.com/ktheindifferent/LanternEngine). The default commit is `5051e48af419e791d4fad81bb6693ecb3589789e`. It exports committed objects into the build directory, builds the locked sources with Lantern's Linux CMake configuration, then links a RustV interface to the precompiled engine. The checkout can have local edits. They stay outside this build.
+From a RustV checkout, initialize both standard library submodules. Git checks out the exact engine and SDL versions selected by this RustV commit. Neither submodule needs a local branch.
 
 ```sh
-git clone https://github.com/ktheindifferent/LanternEngine.git ../LanternEngine
-export LANTERN_ENGINE_DIR="$(cd ../LanternEngine && pwd)"
+git submodule update --init stdlib/lantern stdlib/rustv-sdl
 make compiler-lantern
 build/lantern-local/rustv1 --lantern
 build/lantern-local/rustv1 --sdl
-make check-lantern
-make sdk-linux-lantern
 ```
 
 ### Build with the RustV engine modules
 
-If you already have a clone, set `LANTERN_ENGINE_DIR` to its absolute path. To try the [RustV port](https://github.com/ktheindifferent/LanternEngine/pull/2) without switching your working branch, select the remote branch’s commit. Run these commands in RustV.
+The [LanternEngine source](https://github.com/ktheindifferent/LanternEngine) uses RustV native modules and portable RustV calculations. The SDK supplies the same compiler and importer to the desktop and Web builds. The compiled Web worker selects `rustv-worker` to drain the mixer without dropping the tail of a voice. It has no browser window. Desktop games take input from the engine’s per-window state.
+
+Write a native program in a single `.rv` file beginning with `use rust native;` or in a directory with a `main.rv` entry. Pass the directory when the program uses sibling modules. Both entry points expose `lantern_engine` and `sdl3_sys`. A portable SDK needs the installed `lantern` component and a matching native host.
 
 ```sh
-git -C "$LANTERN_ENGINE_DIR" fetch origin port/rustv-engine
-export LANTERN_ENGINE_REVISION="$(git -C "$LANTERN_ENGINE_DIR" rev-parse FETCH_HEAD)"
-make check-lantern
-build/lantern-local/rustv1 --lantern
-cat build/lantern-local/lantern-engine/NOTICE
+sdk=build/lantern-local
+"$sdk/rustv1" build --sdl-host stdlib/rustv-sdl/bindings/examples/surface.rv -o build/surface
+"$sdk/rustv1" build --lantern-host game/main.rv -o build/game
 ```
 
-The build enables `rustv` for the native engine and for `make check-lantern-web`. Both builds pass this checkout’s `rustv1` to the engine and verify which features Cargo compiled. Engine math, camera and controller updates run code compiled from RustV. Input comes from each window’s own contact and focus state. Waveforms and audio slices read the engine’s borrowed left and right frames. The compiler, C and Rust toolchains, platform drivers and remaining parts of SDL and LanternEngine are still needed to build the SDK.
+For an application that also has portable modules, use `rustv1 build -O --lantern-host src/native rustv/*.rv -o game`. The native directory supplies `lib.rv` and the portable modules supply the entry point. Existing `.rs` hosts continue to work. See [native project syntax](native-projects.md). Native modules can call platform APIs and must come from a trusted source.
+
+### Use a matching checkout
+
+The engine builder exports the pinned Git object into the build directory. Uncommitted changes stay outside that export. Set `LANTERN_ENGINE_DIR` to use another clone containing the same commit. `RUSTV_SDL_DIR` may point to another checkout containing the exact locked driver and binding sources.
 
 For an existing project, match its engine revision before comparing movement or rendered frames. Set `LANTERN_ENGINE_REVISION` to a full, lowercase commit ID present in the checkout. For example, to use the commit recorded by the current project for its `lantern_engine` submodule, run these commands in the RustV tree.
 
@@ -239,7 +240,7 @@ For older engine revisions without per-window contacts, the SDK adds a Linux [in
 
 The selected engine must provide the SDK's API and use the same locked graphics dependencies. The builder checks the lock before invoking Cargo. Use `unset LANTERN_ENGINE_REVISION` to restore the default on the next build.
 
-Building from source needs the RustV toolchain, CMake and SDL3's Linux development dependencies. The SDK mirror supplies all public Cargo dependencies offline. The engine and RustV can use different features of the same image codec because the engine build gives its libraries distinct Rust crate identifiers. The resulting `build/rustv-linux-lantern-sdk.tar.gz` includes LanternEngine and the static SDL3 build. The regular `make compiler` and `make sdk-linux` targets build the portable core independently.
+Building the Linux SDK from source needs the RustV toolchain, CMake 3.20+, Ninja, a system linker and an archiver. See the [SDL build guide](sdl.md#build-from-source). The SDK mirror supplies all public Cargo dependencies offline. The engine and RustV can use different features of the same image codec because the engine build gives its libraries distinct Rust crate identifiers. The resulting `build/rustv-linux-lantern-sdk.tar.gz` includes LanternEngine and the static SDL3 build. The regular `make compiler` and `make sdk-linux` targets build the portable core independently.
 
 ### Engine source and licensing
 
