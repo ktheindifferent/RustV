@@ -344,6 +344,13 @@ row and column without adding a coded unit. The BigTIFF
 fixture uses two tiles per plane and a table of 64-bit offsets. A
 nonzero high word must never alias an in-range low word.
 
+Run `python3 tools/contracts.py stdlib.raster_webp stdlib.raster_vp8 --stage 2 --seed 275891 --cases 256 --sdk-coverage --timeout 1200`.
+In `test_webp_predictor_modes`, the 3 × 3 input uses one prediction
+block and a constant RGBA residual of (51, 83, 170, 0). The expected
+pixels are the raster bytes from `dwebp -pam`. Keep the last column to
+exercise top-right substitution. In `test_vp8_partition_edits` preserve
+the key frame header so every accepted edit has a known output size.
+
 Run `python3 tools/contracts.py stdlib.sensors --stage 2 --replay 8082603314235940354`
 for a pressure pair starting at 0x7ffff and replay 91591 for 0x80000.
 The latter raw count marks a skipped channel. Compare the nearest

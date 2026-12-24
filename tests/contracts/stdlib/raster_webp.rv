@@ -3,7 +3,7 @@ use std bytes;
 use std raster;
 use std test;
 
-fn test_webp_lossless() -> result<unit> {
+fn webp_fixtures() -> (bytes,bytes,bytes) {
     // Libwebp preserves the hidden RGB of the second palette entry.
     let indexed = bytes.join([
         hex"5249464634000000574542505650384c280000002f054000108582b651a0d3f102fe75e2e1f6ff02",
@@ -13,11 +13,16 @@ fn test_webp_lossless() -> result<unit> {
         hex"141e37ff20210500191a1b1dff0000f0141e37ff20210500191a1b1dff0000f0141e37ff20210500",
         hex"191a1b1dff0000f0"
     ],b"");
-    test.equal(image_bytes(raster.decode(indexed)?),expected);
     let gradient = bytes.join([
         hex"524946463a000000574542505650384c2e0000002f16800410b98ce87feca2f0d1ff0091b6cd86e7",
         hex"dff3e91999b46da8eddecd84c2b66d50581c4c00a0df71fbe700"
     ],b"");
+    (indexed,expected,gradient)
+}
+
+fn test_webp_lossless() -> result<unit> {
+    let (indexed,expected,gradient) = webp_fixtures();
+    test.equal(image_bytes(raster.decode(indexed)?),expected);
     let decoded = raster.decode_as(gradient,"webp")?;
     for y in 0..19 {
         for x in 0..23 {
@@ -49,6 +54,221 @@ fn test_webp_writer() -> result<unit> {
         test.equal(file[8..16],b"WEBPVP8L");
         test.equal(bytes.len(file) % 2,0);
         test.equal(image_bytes(raster.decode_as(file,"webp")?),image_bytes(source));
+        ok(())
+    })
+}
+
+fn test_webp_repeated_runs() -> result<unit> {
+    trials(|n| {
+        // The first distinct pixel and first zero residual are literals.
+        // Follow them with a match just below, at or above a code limit.
+        let length = if n <= 2 { 4095+n } else { [2,3,4,5,8,9,16,17,32,33,64,65][n%12] };
+        let pixel = (draw(n,0)&0xffffffff)|0x01000000;
+        let row = image_from_pixels(length+2,1,[pixel;length+2])?;
+        let file = raster.encode(row,"webp")?;
+        test.expect(bytes.len(file) < 256,"repeated residuals must compress");
+        let image = raster.decode(file)?;
+        test.equal((image_width(image),image_height(image)),(length+2,1));
+        test.equal(image_bytes(image),image_bytes(row));
+
+        // Repeat a short pattern across the row and then down the image.
+        let period = 2+draw(n,1)%10;
+        let width = period*(2+draw(n,2)%3);
+        let mut pattern = list<int>();
+        for i in 0..period { push(pattern,draw(n,3+i)&0xffffffff); }
+        let tile = image_from_pixels(width,4,[for i in 0..(width*4) { pattern[i%period] }])?;
+        let decoded = raster.decode(raster.encode(tile,"webp")?)?;
+        test.equal((image_width(decoded),image_height(decoded)),(width,4));
+        test.equal(image_bytes(decoded),image_bytes(tile));
+        ok(())
+    })
+}
+
+// Pack a tiny VP8L image from a sequence of (value, bit count) fields.
+// One symbol per channel makes the entire residual grid implicit.
+fn webp_literals(int r, int g, int b, int a) -> list<(int,int)> {
+    [for c in [g,r,b,a,0] { (5+8*c,11) }]
+}
+
+fn webp_small(int w, int h, list<(int,int)> fields) -> result<bytes> {
+    let mut data = [47];
+    let mut pending = 0;
+    let mut used = 0;
+    for (value,width) in [(w-1,14),(h-1,14),(1,4),..fields] {
+        pending = pending | (value<<used);
+        used += width;
+        while used >= 8 {
+            push(data,pending&255);
+            pending = pending>>8;
+            used -= 8;
+        }
+    }
+    if used != 0 { push(data,pending); }
+    let length = list_len(data);
+    if length%2 != 0 { push(data,0); }
+    let riff = option_ok_or(bytes.from_octets([12+list_len(data),0,0,0]),"RIFF length")?;
+    let body = option_ok_or(bytes.from_octets([length,0,0,0,..data]),"VP8L bytes")?;
+    ok(bytes.join([b"RIFF",riff,b"WEBPVP8L",body],b""))
+}
+
+fn test_webp_predictor_modes() -> result<unit> {
+    // RGBA ground truth from dwebp -pam for mode 0 through 13, with
+    // one 4x4 prediction block and a constant residual of (51,83,170,0).
+    // The last pixel in each row also checks top-right substitution.
+    let reference = [
+        hex"3353aaff66a654ff99f9feff66a654ff3353aaff3353aaff99f9feff3353aaff3353aaff",
+        hex"3353aaff66a654ff99f9feff66a654ff99f9feffcc4ca8ff99f9feffcc4ca8ffff9f52ff",
+        hex"3353aaff66a654ff99f9feff66a654ff99f9feffcc4ca8ff99f9feffcc4ca8ffff9f52ff",
+        hex"3353aaff66a654ff99f9feff66a654ffcc4ca8ff99f9feff99f9feffcc4ca8ffcc4ca8ff",
+        hex"3353aaff66a654ff99f9feff66a654ff66a654ff99f9feff99f9feff99f9feff99f9feff",
+        hex"3353aaff66a654ff99f9feff66a654ffa50d28ffc2fc48ff99f9feffdcd60ffff14411ff",
+        hex"3353aaff66a654ff99f9feff66a654ff7fcf29ffa50de8ff99f9feffb22253ffcbcbe8ff",
+        hex"3353aaff66a654ff99f9feff66a654ff99f9feffcc4ca8ff99f9feffcc4ca8ffff9f52ff",
+        hex"3353aaff66a654ff99f9feff66a654ff7fcf29ffb22253ff99f9feffa50de8ffcbcbe8ff",
+        hex"3353aaff66a654ff99f9feff66a654ffb22253ffb22253ff99f9feffe575fdffd8e052ff",
+        hex"3353aaff66a654ff99f9feff66a654ff98f83effb22223ff99f9feffc50116ffdcd707ff",
+        hex"3353aaff66a654ff99f9feff66a654ff99f9feffcc4ca8ff99f9feffcc4ca8ffff9f52ff",
+        hex"3353aaff66a654ff99f9feff66a654ffcc4caaff32f2a9ff99f9feff32f2a9ff335252ff",
+        hex"3353aaff66a654ff99f9feff66a654ffb222d3fff7d4a9ff99f9fefff7d4a9ff32523eff"
+    ];
+    trials(|n| {
+        let mode = n%14;
+        let map = webp_literals(0,mode,0,255);
+        let pixels = webp_literals(51,83,170,0);
+        let bytes_in = webp_small(3,3,[(1,3),(0,4),..map,(0,3),..pixels])?;
+        test.equal(image_bytes(raster.decode(bytes_in)?),reference[mode]);
+        let invalid = webp_literals(0,14+(n%242),0,255);
+        let bad = webp_small(3,3,[(1,3),(0,4),..invalid,(0,3),..pixels])?;
+        test.expect(is_err(raster.decode(bad)),"invalid prediction mode");
+        let repeated = webp_small(3,3,[(1,3),(0,4),..map,(1,3),(0,4),..map,(0,3),..pixels])?;
+        test.expect(is_err(raster.decode(repeated)),"repeated predictor");
+        ok(())
+    })
+}
+
+// Use positive magnitudes and round a negative product down. The
+// added multiple of 256 disappears when reducing the result to a byte.
+fn webp_delta(int coefficient, int value) -> int {
+    let a = if coefficient < 128 { coefficient } else { 256-coefficient };
+    let b = if value < 128 { value } else { 256-value };
+    if (coefficient < 128) != (value < 128) { return 512-(a*b+31)/32; }
+    (a*b)/32
+}
+
+fn test_webp_color_multipliers() -> result<unit> {
+    trials(|n| {
+        let r = draw(n,0)&255;
+        let g = draw(n,1)&255;
+        let b = draw(n,2)&255;
+        let a = draw(n,3)&255;
+        let rg = draw(n,4)&255;
+        let bg = draw(n,5)&255;
+        let br = draw(n,6)&255;
+        let matrix = webp_literals(br,bg,rg,255);
+        let residual = webp_literals(r,g,b,a);
+        let input = webp_small(3,3,[(3,3),(0,4),..matrix,(0,3),..residual])?;
+        let red = (r+webp_delta(rg,g))%256;
+        let blue = (b+webp_delta(bg,g)+webp_delta(br,red))%256;
+        let rgba = (red<<24)|(g<<16)|(blue<<8)|a;
+        test.equal(image_bytes(raster.decode(input)?),image_bytes(image_from_pixels(3,3,[rgba;9])?));
+        ok(())
+    })
+}
+
+fn test_webp_prefix_groups() -> result<unit> {
+    trials(|n| {
+        let w = 5+draw(n,0)%4;
+        let h = 1+draw(n,1)%4;
+        let a = draw(n,2)&255;
+        let b = draw(n,3)&255;
+        let first = webp_literals(51,83,170,a);
+        let second = webp_literals(22,75,141,b);
+        // Two 4x4 groups. The map stores green symbols 0 then 1 from
+        // a two-symbol code, with a constant code on each other channel.
+        let grid = [(1,4),(0,1),(19,12),(1,4),(1,4),(1,4),(1,4),(2,2)];
+        let width = 1+n%11;
+        let input = webp_small(w,h,[(0,1),(1,1),(width,4),..grid,..first,..second])?;
+        let image = raster.decode(input)?;
+        test.equal((image_width(image),image_height(image)),(w,h));
+        for y in 0..h {
+            for x in 0..w {
+                test.equal(image_pixel(image,x,y),if x < 4 { 0x3353aa00|a } else { 0x164b8d00|b });
+            }
+        }
+        let invalid = [0,12,13,14,15][n%5];
+        let bad = webp_small(w,h,[(0,1),(1,1),(invalid,4),..grid,..first,..second])?;
+        test.expect(is_err(raster.decode(bad)),"invalid cache width");
+        let missing = webp_small(w,h,[(0,2),..grid,..first])?;
+        test.expect(is_err(raster.decode(missing)),"missing second prefix group");
+        ok(())
+    })
+}
+
+fn test_webp_packed_palette() -> result<unit> {
+    trials(|n| {
+        let size = [1,2,3,4,5,15,16,17,255,256][n%10];
+        let width = 1+draw(n,0)%23;
+        let height = 1+draw(n,1)%4;
+        let packed = draw(n,2)&255;
+        let bits = if size <= 2 { 1 } else if size <= 4 { 2 } else if size <= 16 { 4 } else { 8 };
+        // Entries are deltas from the previous color. Fill every
+        // packed byte with the same indices, restarting at each row.
+        let palette = webp_literals(31,65,175,223);
+        let pixels = webp_literals(0,packed,0,255);
+        let input = webp_small(width,height,[(7,3),(size-1,8),(0,1),..palette,(0,3),..pixels])?;
+        let frame = raster.decode(input)?;
+        test.equal((image_width(frame),image_height(frame)),(width,height));
+        for y in 0..height {
+            let mut indices = packed;
+            for x in 0..width {
+                let index = indices%(1<<bits);
+                let mut value = 0;
+                if index < size {
+                    for delta in [31,65,175,223] {
+                        value = (value<<8)|(delta*(index+1)%256);
+                    }
+                }
+                test.equal(image_pixel(frame,x,y),value);
+                indices = if ((x+1)*bits)%8 == 0 { packed } else { indices>>bits };
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_webp_chunk_limits() -> result<unit> {
+    let (indexed,expected,gradient) = webp_fixtures();
+    trials(|n| {
+        let select = (n&1) == 0;
+        let file = if select { indexed } else { gradient };
+        // Unknown RIFF chunks include a pad byte for odd lengths.
+        let k = draw(n,0)%31;
+        let extra = option_ok_or(bytes.from_octets([k,0,0,0]),"chunk size")?;
+        let odd = if k%2 == 0 { b"" } else { b"\0" };
+        let mut payload = bytes.join([file[..12],b"JUNK",extra,sample_bytes(n,k),odd,file[12..]],b"");
+        payload[4] = bytes.len(payload)-8;
+        let image = raster.decode(payload)?;
+        if select { test.equal(image_bytes(image),expected); }
+        else {
+            test.equal((image_width(image),image_height(image)),(23,19));
+            let y = draw(n,1)%19;
+            for x in 0..23 {
+                let red = (12*x+3*y)%256;
+                let green = (x+11*y)%256;
+                let blue = (13*x+17*y)%256;
+                let alpha = (5*x+9*y)%256;
+                test.equal(image_pixel(image,x,y),(red<<24)|(green<<16)|(blue<<8)|alpha);
+            }
+        }
+        let at = 20+k+k%2;
+        for (pos,val) in [(4,bytes.len(payload)-9),(4,bytes.len(payload)-7),(19,255),
+                          (at+7,255),(at+4,4),(at+8,0),(at+12,32)] {
+            let mut broken = payload;
+            broken[pos] = val;
+            test.expect(is_err(raster.decode(broken)),"incorrect chunk extent, marker or version");
+        }
+        let cut = draw(n,2)%bytes.len(payload);
+        test.expect(is_err(raster.decode(payload[..cut])),"short outer container");
         ok(())
     })
 }

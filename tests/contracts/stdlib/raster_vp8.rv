@@ -11,14 +11,7 @@ fn test_vp8() -> result<unit> {
         hex"5a6fc57def170000"
     ],b"");
     test.equal(image_bytes(raster.decode(raw)?),hex"0000001f0001002e0506003d0a0c043f0e0f084e13140d5d14150e5f1718116e1c1d167d");
-    let compressed = bytes.join([
-        hex"52494646d800000057454250565038580a00000010000000100000140000414c5048110000000530",
-        hex"d3b64ddb993ff69d11110500b897020056503820a00000009006009d012a110015003e8534954725",
-        hex"23222137f55800a0108966009d32847030f8f739dd5800c200d240de55a6001c60b65c1bd76fccce",
-        hex"d49c12758000fefdb362bcfafe181affcbc19a3e8136b04dadc24bde34855dd2df206d63db0172ff",
-        hex"0859a41241789472945159a95ff1d92af43727a9363a94753ad978cd070ffd8a29197463edcf904b",
-        hex"e851e2e315076748a0e9807f5c9f26479b7f26f81f300000"
-    ],b"");
+    let compressed = vp8_compressed_alpha();
     let decoded = raster.decode_as(compressed,"webp")?;
     test.equal(image_pixel(decoded,0,0),0x08050001);
     test.equal(image_pixel(decoded,9,0),0x4b201c25);
@@ -47,7 +40,19 @@ fn test_vp8() -> result<unit> {
     ok(())
 }
 
-fn test_vp8_frame() -> result<unit> {
+fn vp8_compressed_alpha() -> bytes {
+    let compressed = bytes.join([
+        hex"52494646d800000057454250565038580a00000010000000100000140000414c5048110000000530",
+        hex"d3b64ddb993ff69d11110500b897020056503820a00000009006009d012a110015003e8534954725",
+        hex"23222137f55800a0108966009d32847030f8f739dd5800c200d240de55a6001c60b65c1bd76fccce",
+        hex"d49c12758000fefdb362bcfafe181affcbc19a3e8136b04dadc24bde34855dd2df206d63db0172ff",
+        hex"0859a41241789472945159a95ff1d92af43727a9363a94753ad978cd070ffd8a29197463edcf904b",
+        hex"e851e2e315076748a0e9807f5c9f26479b7f26f81f300000"
+    ],b"");
+    compressed
+}
+
+fn vp8_rgb() -> (bytes,bytes) {
     let frame = bytes.join([
         hex"5249464630000000574542505650382024000000b001009d012a0500030002003025940274010efe",
         hex"02ec00fefe5a72580a99e06b56000000"
@@ -56,12 +61,22 @@ fn test_vp8_frame() -> result<unit> {
         hex"000000ff000100ff060500ff0b0802ff130b07ff090c04ff0e0f08ff14130dff1a1711ff221a16ff",
         hex"12160eff171811ff1e1c16ff231f19ff2a221eff"
     ],b"");
-    test.equal(image_bytes(raster.decode(frame)?),pixels);
+    (frame,pixels)
+}
+
+fn vp8_animation() -> bytes {
     let animation = bytes.join([
         hex"524946466800000057454250565038580a00000012000000080000060000414e494d060000000000",
         hex"00000000414e4d463c0000000100000100000400000200005a0000025650382024000000b001009d",
         hex"012a0500030002003025940274010efe02ec00fefe5a72580a99e06b56000000"
     ],b"");
+    animation
+}
+
+fn test_vp8_frame() -> result<unit> {
+    let (frame,pixels) = vp8_rgb();
+    test.equal(image_bytes(raster.decode(frame)?),pixels);
+    let animation = vp8_animation();
     let first = raster.decode(animation)?;
     for y in 0..7 {
         for x in 0..9 {
@@ -76,4 +91,106 @@ fn test_vp8_frame() -> result<unit> {
         }
     }
     ok(())
+}
+
+// The residuals of the four ALPH filters must reconstruct the original
+// channel. Color comes from the same independently encoded VP8 frame.
+fn test_vp8_alpha_filters() -> result<unit> {
+    let (opaque,rgb) = vp8_rgb();
+    let prefix = hex"524946465a00000057454250565038580a00000010000000040000020000414c504810000000";
+    trials(|n| {
+        let mode = n%4;
+        let values = [for i in 0..15 { draw(n,i)&255 }];
+        let mut residual = [mode*4];
+        for i in 0..15 {
+            let mut base = 0;
+            if mode != 0 && i != 0 {
+                if i < 5 { base = values[i-1]; }
+                else if i%5 == 0 { base = values[i-5]; }
+                else if mode == 1 { base = values[i-1]; }
+                else if mode == 2 { base = values[i-5]; }
+                else {
+                    let sum = values[i-1]+values[i-5];
+                    let corner = values[i-6];
+                    if sum > corner { base = sum-corner; }
+                    if base > 255 { base = 255; }
+                }
+            }
+            push(residual,(256+values[i]-base)%256);
+        }
+        let alpha = option_ok_or(bytes.from_octets(residual),"alpha bytes")?;
+        let mut packet = bytes.join([prefix,alpha,opaque[12..]],b"");
+        let decoded = raster.decode(packet)?;
+        test.equal((image_width(decoded),image_height(decoded)),(5,3));
+        let mut expected = rgb;
+        for i in 0..15 { expected[4*i+3] = values[i]; }
+        test.equal(image_bytes(decoded),expected);
+        packet[38] = [2,3,32,64,128,255][draw(n,20)%6];
+        test.expect(is_err(raster.decode(packet)),"invalid alpha method or reserved bits");
+        packet[38] = mode*4;
+        // The missing sample is still physically present as padding.
+        packet[34] = 15;
+        test.expect(is_err(raster.decode(packet)),"padding is not an alpha sample");
+
+        let compact = vp8_compressed_alpha();
+        let plane = raster.decode(compact)?;
+        let y = draw(n,21)%21;
+        for x in 0..17 { test.equal(image_pixel(plane,x,y)&255,1+4*x+3*y); }
+        ok(())
+    })
+}
+
+fn test_vp8_canvas_bounds() -> result<unit> {
+    let (_,colors) = vp8_rgb();
+    trials(|n| {
+        let x = 2*(draw(n,0)%10);
+        let y = 2*(draw(n,1)%9);
+        let width = x+5+draw(n,2)%4;
+        let height = y+3+draw(n,3)%4;
+        let mut file = vp8_animation();
+        file[24] = width-1;
+        file[27] = height-1;
+        file[52] = x/2;
+        file[55] = y/2;
+        let frame = raster.decode(file)?;
+        test.equal((image_width(frame),image_height(frame)),(width,height));
+        let mut expected = [0;4*width*height];
+        for j in 0..3 {
+            for i in 0..20 { expected[4*((y+j)*width+x)+i] = colors[20*j+i]; }
+        }
+        test.equal(image_bytes(frame),option_ok_or(bytes.from_octets(expected),"canvas bytes")?);
+        for (at,value) in [(24,x+3),(27,y+1),(54,255),(57,255),(58,3),(61,1),(20,16),(48,15)] {
+            let mut bad = file;
+            bad[at] = value;
+            test.expect(is_err(raster.decode(bad)),"frame outside canvas or invalid frame metadata");
+        }
+        let cut = draw(n,4)%bytes.len(file);
+        test.expect(is_err(raster.decode(file[..cut])),"truncated RIFF");
+        ok(())
+    })
+}
+
+// The outer dimensions and the VP8 key frame header are fixed. Mutate
+// only entropy data. Accepted changes may alter color, never the extent.
+fn test_vp8_partition_edits() -> result<unit> {
+    let (frame,_) = vp8_rgb();
+    trials(|n| {
+        let mut file = frame;
+        let pos = 30+draw(n,0)%(bytes.len(file)-30);
+        file[pos] = file[pos]^(1<<(draw(n,1)%8));
+        if let ok(image) = raster.decode(file) {
+            test.equal((image_width(image),image_height(image)),(5,3));
+            let data = image_bytes(image);
+            test.equal(bytes.len(data),60);
+            for i in 0..15 { test.equal(data[i*4+3],255); }
+        }
+        let mut invalid = frame;
+        invalid[20] = invalid[20]|1;
+        test.expect(is_err(raster.decode(invalid)),"inter frame without a reference");
+        invalid[20] = 0xf0;
+        invalid[21] = 255;
+        invalid[22] = 255;
+        test.expect(is_err(raster.decode(invalid)),"partition exceeds chunk");
+        ok(())
+    })
 }

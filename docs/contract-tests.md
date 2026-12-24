@@ -625,6 +625,26 @@ check all eight orientations, compressed strips, shared JPEG tables and
 BigTIFF tiles. They edit the upper half of 64-bit fields while preserving
 the lower half, so accepting a truncated offset fails the test.
 
+Run both WebP suites to check lossless and lossy inputs.
+
+```sh
+python3 tools/contracts.py stdlib.raster_webp stdlib.raster_vp8 --stage 2 --seed 275891 --cases 256 --sdk-coverage --timeout 1200
+```
+
+The [lossless tests](../tests/contracts/stdlib/raster_webp.rv) assemble
+3 × 3 images for all 14 prediction modes and compare all nine pixels
+with reference values from `dwebp`. They also vary color multipliers,
+palette packing, prefix codes and the length of padded RIFF chunks.
+Inputs `0`, `1` and `2` exercise matches just below, at and above the
+writer's 4,096-pixel limit. No external decoder is needed to run the tests.
+
+The [VP8 tests](../tests/contracts/stdlib/raster_vp8.rv) build four
+versions of a generated transparency channel and check the decoded
+color and alpha bytes. They place a frame at different positions on a
+larger canvas and check every pixel, including the transparent border.
+When a changed partition still decodes, its dimensions, byte count
+and opaque alpha must agree with the frame header.
+
 ## Check CSV records
 
 ```sh
