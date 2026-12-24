@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the low bits in the declared width. This represents both signed
+// minima and the entire unsigned word without needing a wider host type.
+use std text as utf8;
+
+enum Constant {
+    Integer(text,int), Single(f32), Double(f64), Flag(bool), Quoted(text)
+}
+
+fn constant_type(Constant value) -> text {
+    match value {
+        Constant::Integer(name,_) { name }
+        Constant::Single(_) { "f32" }
+        Constant::Double(_) { "f64" }
+        Constant::Flag(_) { "bool" }
+        Constant::Quoted(_) { "text" }
+    }
+}
+
+fn constant_number(text word, bool negative) -> result<Constant> {
+    let size = utf8.byte_len(word);
+    if float_candidate(size, |i| text_byte_at(word,i)) {
+        if utf8.ends_with(word,"f64") {
+            let some(n) = utf8.parse_f64(word[..size-3]) else { return err("invalid f64 literal"); };
+            return ok(Constant::Double(if negative { -n } else { n }));
+        }
+        let digits = if utf8.ends_with(word,"f32") { word[..size-3] } else { word };
+        let some(n) = utf8.parse_f32(digits) else { return err("invalid f32 literal"); };
+        return ok(Constant::Single(if negative { -n } else { n }));
+    }
+    if negative && !signed_literal(word) {
+        return err("a negative integer constant needs an i64 suffix or a narrower signed suffix");
+    }
+    let (magnitude,kind) = read_integer(word,negative)?;
+    let mask = integer_bound(integer_width(kind),false,false);
+    let bits = if negative && magnitude != 0 { mask-magnitude+1 } else { magnitude };
+    ok(Constant::Integer(kind,bits))
+}
+
+fn constant_unary(text op, Constant value, bool live) -> result<Constant> {
+    match value {
+        Constant::Flag(b) { if op=="!" { return ok(Constant::Flag(!b)); } }
+        Constant::Integer(kind,n) {
+            let width = integer_width(kind);
+            let mask = integer_bound(width,false,false);
+            if op=="~" { return ok(Constant::Integer(kind,mask ^ n)); }
+            if op=="-" && signed_integer_type(kind) {
+                if !live || n==0 { return ok(Constant::Integer(kind,0)); }
+                if n==1 << (width-1) { return err(kind+" overflow in constant expression"); }
+                return ok(Constant::Integer(kind,mask-n+1));
+            }
+        }
+        Constant::Single(n) { if op=="-" { return ok(Constant::Single(-n)); } }
+        Constant::Double(n) { if op=="-" { return ok(Constant::Double(-n)); } }
+        Constant::Quoted(_) {}
+    }
+    err("cannot apply "+op+" to a "+constant_type(value)+" constant")
+}
+
+// Convert the two operands to unsigned magnitudes before checking the
+// operation. The negative side has room for one additional magnitude.
+fn signed_calculation(text op, int width, int a, int b) -> option<int> {
+    let high = 1 << (width-1);
+    let mask = integer_bound(width,false,false);
+    let x = if a>=high { mask-a+1 } else { a };
+    let y = if b>=high { mask-b+1 } else { b };
+    let mut negative = a>=high;
+    let mut magnitude = 0;
+    if op=="+" || op=="-" {
+        if negative==((b>=high)!=(op=="-")) {
+            if x>high-y { return none(); }
+            magnitude = x+y;
+        } else if x>=y { magnitude = x-y; }
+        else { negative = !negative; magnitude = y-x; }
+    } else if op=="*" {
+        if y!=0 && x>high/y { return none(); }
+        magnitude = x*y;
+        negative = negative!=(b>=high);
+    } else {
+        // The minimum divided by -1 also makes its remainder invalid.
+        if y==0 || (a==high && b==mask) { return none(); }
+        if op=="/" {
+            magnitude = x/y;
+            negative = negative!=(b>=high);
+        } else { magnitude = x%y; }
+    }
+    if !negative && magnitude==high { return none(); }
+    if negative && magnitude!=0 { return some(mask-magnitude+1); }
+    some(magnitude)
+}
+
+fn constant_shift(text op, text kind, int bits, int amount) -> Constant {
+    let width = integer_width(kind);
+    let count = amount%width;
+    let mask = integer_bound(width,false,false);
+    if op=="<<" { return Constant::Integer(kind,(bits << count) & mask); }
+    let extend = signed_integer_type(kind) && bits>=1 << (width-1);
+    let fill = if extend { mask ^ (mask >> count) } else { 0 };
+    Constant::Integer(kind,(bits >> count) | fill)
+}
+
+// Expression operators have one spelling after combining split angle
+// brackets. Store has binding power zero, stopping the expression.
+fn constant_opcode(text op) -> Opcode {
+    match op {
+        "+" { Opcode::Add }
+        "-" { Opcode::Subtract }
+        "*" { Opcode::Multiply }
+        "/" { Opcode::Divide }
+        "%" { Opcode::Remainder }
+        "&" { Opcode::BitAnd }
+        "|" { Opcode::BitOr }
+        "^" { Opcode::BitXor }
+        "<<" { Opcode::ShiftLeft }
+        ">>" { Opcode::ShiftRight }
+        "&&" { Opcode::And }
+        "||" { Opcode::Or }
+        "==" { Opcode::Equal }
+        "!=" { Opcode::Unequal }
+        "<" { Opcode::Less }
+        "<=" { Opcode::LessEqual }
+        ">" { Opcode::Greater }
+        ">=" { Opcode::GreaterEqual }
+        _ { Opcode::Store }
+    }
+}
+
+fn constant_integer(text op, text kind, int a, int b, bool live) -> result<Constant> {
+    let width = integer_width(kind);
+    let signed = signed_integer_type(kind);
+    let code = constant_opcode(op);
+    let arithmetic = op=="+" || op=="-" || op=="*" || op=="/" || op=="%";
+    if !arithmetic && op!="&" && op!="|" && op!="^" {
+        // Flipping the sign bit orders two's complement words as unsigned.
+        let bias = if signed { 1 << (width-1) } else { 0 };
+        let some(flag) = fold_operation(code,width,a ^ bias,width,b ^ bias) else {
+            return err("cannot apply "+op+" to "+kind+" and "+kind+" constants");
+        };
+        return ok(Constant::Flag(flag!=0));
+    }
+    if !live { return ok(Constant::Integer(kind,0)); }
+    if b==0 && (op=="/" || op=="%") { return err("division by zero in constant expression"); }
+    let folded = if signed && arithmetic { signed_calculation(op,width,a,b) }
+        else { fold_operation(code,width,a,width,b) };
+    let some(bits) = folded else { return err(kind+" overflow in constant expression"); };
+    ok(Constant::Integer(kind,bits))
+}
+
+fn constant_f32(text op, f32 a, f32 b, bool live) -> result<Constant> {
+    let n = match op {
+        "==" { return ok(Constant::Flag(a==b)); }
+        "!=" { return ok(Constant::Flag(a!=b)); }
+        "<" { return ok(Constant::Flag(a<b)); }
+        "<=" { return ok(Constant::Flag(a<=b)); }
+        ">" { return ok(Constant::Flag(a>b)); }
+        ">=" { return ok(Constant::Flag(a>=b)); }
+        "+" { a+b }
+        "-" { a-b }
+        "*" { a*b }
+        "/" { a/b }
+        "%" { a%b }
+        _ { return err("cannot apply "+op+" to f32 and f32 constants"); }
+    };
+    if !live { return ok(Constant::Single(0f32)); }
+    // Subtracting a non-finite value from itself yields NaN.
+    if n-n!=0f32 { return err("non-finite result in constant expression"); }
+    ok(Constant::Single(n))
+}
+
+fn constant_f64(text op, f64 a, f64 b, bool live) -> result<Constant> {
+    let n = match op {
+        "==" { return ok(Constant::Flag(a==b)); }
+        "!=" { return ok(Constant::Flag(a!=b)); }
+        "<" { return ok(Constant::Flag(a<b)); }
+        "<=" { return ok(Constant::Flag(a<=b)); }
+        ">" { return ok(Constant::Flag(a>b)); }
+        ">=" { return ok(Constant::Flag(a>=b)); }
+        "+" { a+b }
+        "-" { a-b }
+        "*" { a*b }
+        "/" { a/b }
+        "%" { a%b }
+        _ { return err("cannot apply "+op+" to f64 and f64 constants"); }
+    };
+    if !live { return ok(Constant::Double(0f64)); }
+    // Subtracting a non-finite value from itself yields NaN.
+    if n-n!=0f64 { return err("non-finite result in constant expression"); }
+    ok(Constant::Double(n))
+}
+
+fn constant_binary(text op, Constant left, Constant right, bool live) -> result<Constant> {
+    match left {
+        Constant::Integer(kind,a) {
+            if let Constant::Integer(other,b) = right {
+                if op=="<<" || op==">>" {
+                    if other=="int" { return ok(constant_shift(op,kind,a,b)); }
+                } else if kind==other { return constant_integer(op,kind,a,b,live); }
+            }
+        }
+        Constant::Single(a) {
+            if let Constant::Single(b) = right { return constant_f32(op,a,b,live); }
+        }
+        Constant::Double(a) {
+            if let Constant::Double(b) = right { return constant_f64(op,a,b,live); }
+        }
+        Constant::Flag(a) {
+            if let Constant::Flag(b) = right {
+                if op=="&&" { return ok(Constant::Flag(a && b)); }
+                if op=="||" { return ok(Constant::Flag(a || b)); }
+                if op=="==" || op=="!=" { return ok(Constant::Flag((a==b)==(op=="=="))); }
+            }
+        }
+        Constant::Quoted(a) {
+            if let Constant::Quoted(b) = right {
+                if op=="==" || op=="!=" { return ok(Constant::Flag((a==b)==(op=="=="))); }
+            }
+        }
+    }
+    err("cannot apply "+op+" to "+constant_type(left)+" and "+constant_type(right)+" constants")
+}

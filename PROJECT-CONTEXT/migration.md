@@ -465,6 +465,8 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+- `compiler/constants.rv` collects constant declarations and resolves forward references on an explicit stack. `compiler/constant_values.rv` stores integers as low bits and tests signed magnitudes before arithmetic. A skipped Boolean branch still checks names and types. The Rust bridge restores the original token vectors before reporting failures or compressing declarations. Keep the independent stage-zero evaluator in `bootstrap/constants.rs`. Compare with `python3 tests/constants.py` and `python3 tools/contracts.py compiler.constants --stage 2`.
+
 - `compiler/constructors.rv` checks payloads, field names, arities and uncovered variants after collecting declarations. `bootstrap/constructor_checks.rs` lends the sorted field maps one entry at a time. Unknown fields are reported in source order. `compiler/spelling.rv` ranks candidates and suppresses tied suggestions. Run `python3 tests/declarations.py`, `python3 tests/spelling.py` and `python3 tools/contracts.py compiler.constructors`.
 
 - `compiler/shapes.rv` reads declaration types for inference, including aliases, type parameters, projections, const lengths, defaults and function signatures. `compiler/trait_arguments.rv` reuses it for trait arguments and bindings. `compiler/type_uses.rv` counts arguments, classifies references and keeps the position of each constrained slot. The independent Rust parser remains in `bootstrap/semantic_types.rs` and `bootstrap/trait_types.rs`. Run `python3 tools/contracts.py compiler.shapes` and `python3 tools/bootstrap_report.py`.
