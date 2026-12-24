@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //! Read-only HTTP/1 for local applications. Share the RustV request
 //! decoder and response writer with the native server.
-use rustv_modules::http_stream::listener as wire;
+use rustv_modules::http_listener as wire;
 use rustv_std::prelude::TaskFuture;
 use std::{
     net::Ipv4Addr,

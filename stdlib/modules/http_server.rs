@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Dropping the serving task also cancels its in-flight connections.
-use crate::http_stream::listener as wire;
+use crate::http_listener as wire;
 use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},

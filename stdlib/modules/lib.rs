@@ -60,6 +60,10 @@ pub mod plot;
 pub mod dsp;
 pub mod transformer;
 pub mod http_stream;
+// Native loopback servers share the transport. The WebAssembly SDK
+// imports the HTTP codec directly and has no socket runtime.
+#[doc(hidden)]
+pub mod http_listener;
 pub mod tokenizer;
 pub mod packed;
 pub mod sensors;

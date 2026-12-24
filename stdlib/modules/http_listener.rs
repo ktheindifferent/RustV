@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! One buffered HTTP exchange. The streaming codec owns request parsing,
 //! limits, response framing and the policy for informational replies.
-use super::{rv__Phase, rv__decoder, rv__listener_feed, rv__reply_head, Request};
+use super::http_stream::{rv__Phase, rv__decoder, rv__listener_feed, rv__reply_head, Request};
 use rustv_std::RvList;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};

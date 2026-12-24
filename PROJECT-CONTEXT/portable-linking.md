@@ -123,6 +123,10 @@ the destination platform before shipping.
 
 ## Standalone console WebAssembly
 
+Register `http_listener` in `stdlib/modules/lib.rs`. Keep the shared
+`http_stream.rs` independent of the socket adapter. Both WebAssembly
+targets include that codec directly through `web/lib.rs` without Tokio.
+
 After preparing a native portable release kit, run
 `python3 tools/build_console_component.py build/kit HOST --output build/dist`
 before staging Lantern. The independent `web/console/Cargo.toml` and lock

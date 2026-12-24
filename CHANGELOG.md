@@ -269,6 +269,7 @@
 
 - Constructor payload errors point to the enum variant in calls such as `Request::<int>::Clear(1)`. The compiler now checks payloads, positional and named arguments, missing variants and spelling suggestions in RustV. [Constructor tests](docs/contract-tests.md#check-enum-constructors-and-spelling-hints) verify field lookup bounds, diagnostic spans and spelling ties across all three stages.
 - The portable SDK and optional HTTP client build with the same Tokio runtime after the URL parser change.
+- Console and graphical WebAssembly programs can use the HTTP streaming codec without linking a native socket runtime.
 - The [SVG reader](docs/api/raster.md#rasterdecode_svg) resolves IDs ending in XML character references and preserves actual trailing whitespace. Wide erosion and dilation filters now reach pixels at the opposite edge of the image.
 - `make docs` now generates the encoding, URL and UUID modules needed by the Playground on a fresh checkout.
 - A private record constructor with explicit type arguments now reports `E0451` at the constructor name. [Field visibility tests](docs/contract-tests.md#check-field-visibility-across-modules) compare diagnostic spans, field updates, patterns and public methods across compiler stages.
