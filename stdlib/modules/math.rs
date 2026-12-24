@@ -11,24 +11,12 @@ pub async fn rv_bits64(value: f64) -> u64 { value.to_bits() }
 pub async fn rv_from_bits(bits: u64) -> f32 { f32::from_bits(bits as u32) }
 pub async fn rv_from_bits64(bits: u64) -> f64 { f64::from_bits(bits) }
 
-pub async fn rv_i64_bits(value: i64) -> u64 { value as u64 }
-pub async fn rv_i64_from_bits(bits: u64) -> i64 { bits as i64 }
-pub async fn rv_swap_bytes64<T: RvInteger>(bits: T) -> T {
-    T::rv_from_bits(bits.integer().swap_bytes() >> (64 - T::WIDTH))
-}
 pub async fn rv_clamp64(value: f64, lower: f64, upper: f64) -> f64 { value.clamp(lower, upper) }
 pub async fn rv_trunc_i64(value: f64) -> i64 { value as i64 }
 pub async fn rv_saturating_int64(value: f64) -> u64 { value as u64 }
 pub async fn rv_overflowing_add<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overflowing_add(b) }
 pub async fn rv_overflowing_sub<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overflowing_sub(b) }
 pub async fn rv_overflowing_mul<T: RvInteger>(a: T, b: T) -> (T, bool) { a.overflowing_mul(b) }
-
-pub async fn rv_count_ones<T: RvInteger>(value: T) -> u64 { value.integer().count_ones() as u64 }
-pub async fn rv_leading_zeros<T: RvInteger>(value: T) -> u64 { value.integer().leading_zeros() as u64 - (64 - T::WIDTH) }
-pub async fn rv_trailing_zeros<T: RvInteger>(value: T) -> u64 { (value.integer().trailing_zeros() as u64).min(T::WIDTH) }
-pub async fn rv_reverse_bits<T: RvInteger>(value: T) -> T {
-    T::rv_from_bits(value.integer().reverse_bits() >> (64 - T::WIDTH))
-}
 
 pub async fn rv_from_i64(value: i64) -> f32 { value as f32 }
 pub async fn rv_saturating_int(value: f32) -> u64 { value as u64 }

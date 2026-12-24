@@ -291,3 +291,59 @@ fn test_math_rounding() -> result<unit> {
         ok(())
     })
 }
+
+fn check_word<T: integer>(T value, int width) -> result<unit> {
+    let zero = value & ~value;
+    let one = ~(~zero << 1);
+    let mut ones = 0;
+    let mut leading = width;
+    let mut trailing = width;
+    let mut reversed = zero;
+    let mut swapped = zero;
+    for i in 0..width {
+        if value & (one << i) != zero {
+            ones += 1;
+            if trailing == width { trailing = i; }
+            leading = width-1-i;
+            reversed |= one << leading;
+            swapped |= one << ((width/8-1-i/8)*8 + i%8);
+        }
+    }
+    test.equal(m.count_ones(value), ones);
+    test.equal(m.count_zeros(value), width-ones);
+    test.equal(m.leading_zeros(value), leading);
+    test.equal(m.trailing_zeros(value), trailing);
+    test.expect(m.reverse_bits(value) == reversed, "reverse each bit at the source width");
+    test.expect(m.swap_bytes64(value) == swapped, "swap bytes at the source width");
+    test.expect(m.reverse_bits(reversed) == value, "bit reversal is its own inverse");
+    test.expect(m.swap_bytes64(swapped) == value, "byte reversal is its own inverse");
+    ok(())
+}
+
+fn test_math_bit_permutations() -> result<unit> {
+    for n in 0..256 {
+        let some(byte) = to_u8(n) else { return err("byte range"); };
+        let some(signed) = to_i8(option_unwrap_or(to_i64(n), 0i64)-128i64) else { return err("signed byte"); };
+        check_word(byte, 8)?;
+        check_word(signed, 8)?;
+    }
+    check_word(-32768i16, 16)?;
+    check_word(-2147483648i32, 32)?;
+    check_word(-9223372036854775808i64, 64)?;
+    check_word(0u32, 32)?;
+    check_word(~0, 64)?;
+    trials(|n| {
+        let word = draw(n, 1);
+        let signed = m.i64_from_bits(word);
+        test.equal(m.i64_bits(signed), word);
+        check_word(word, 64)?;
+        check_word(signed, 64)?;
+        let short = word & 0xffff;
+        let middle = word & 0xffffffff;
+        check_word(option_unwrap_or(to_u16(short), 0u16), 16)?;
+        check_word(option_unwrap_or(to_i16(m.i64_from_bits(short)-32768i64), 0i16), 16)?;
+        check_word(option_unwrap_or(to_u32(middle), 0u32), 32)?;
+        check_word(option_unwrap_or(to_i32(m.i64_from_bits(middle)-2147483648i64), 0i32), 32)?;
+        ok(())
+    })
+}

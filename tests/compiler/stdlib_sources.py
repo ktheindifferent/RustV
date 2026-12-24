@@ -36,6 +36,8 @@ def main():
             "encoding.sha1_parts", "encoding.sha1_bucket", "encoding.sha256",
             "encoding.sha256_parts", "encoding.u64_le", "encoding.uint_le", "encoding.uint_be",
             "encoding.read_uint_le", "encoding.read_uint_be", "encoding.decode_utf16"} <= set(functions["encoding"]["rustv"])
+    assert {"math.leading_zeros", "math.trailing_zeros", "math.count_ones", "math.reverse_bits",
+            "math.swap_bytes64", "math.i64_bits", "math.i64_from_bits"} <= set(functions["math"]["rustv"])
     assert {"math.isqrt", "math.mul_div", "math.hypot_int", "math.total_less",
             "math.integer", "math.fixed64", "math.checked_add", "math.checked_div_euclid", "math.saturating_mul",
             "math.wrapping_sub", "math.abs_diff", "math.rotate_left", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])

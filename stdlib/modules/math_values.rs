@@ -7,7 +7,7 @@ pub use host::*;
 #[allow(non_camel_case_types, non_snake_case, unused_imports, unused_parens, unused_braces)]
 mod values {
     use crate as rustv_modules;
-    use rustv_std::prelude::{rv_option_unwrap_or, rv_to_int, RvAdd, RvInteger};
+    use rustv_std::prelude::{rv_option_unwrap_or, rv_to_i64, rv_to_int, RvAdd, RvInteger};
     include!(concat!(env!("RUSTV_CORE_DIR"), "/math.rs"));
 }
 pub use values::*;

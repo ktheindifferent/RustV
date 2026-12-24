@@ -115,7 +115,7 @@ erased message.
 
 ## Integer arithmetic
 
-The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight integer types. Shifts reduce the count modulo `T::WIDTH`. Preserve unsigned bit patterns at the source width for base formatting and use signed mathematical values for checked conversions. `stdlib/modules/math.rs` exposes the primitive overflow flags, bit counts and permutations. Keep overflow policies in `core/math.rv`. Keep integer operations above the hosted floating-point boundary for `no_std` slices. Both embedded emitters map the trait import into the generated module. Register generic host functions with `native_parameters` in `tools/standard_signatures.py` so both the solver and editor know their bounds.
+The `integer` bound and its host traits in `bootstrap/scalar.rs` cover all eight integer types. Shifts reduce the count modulo `T::WIDTH`. Preserve unsigned bit patterns at the source width for base formatting and use signed mathematical values for checked conversions. `stdlib/modules/math.rs` exposes the primitive overflow flags. Keep overflow policies in `core/math.rv`. Keep integer operations above the hosted floating-point boundary for `no_std` slices. Both embedded emitters map the trait import into the generated module. Register generic host functions with `native_parameters` in `tools/standard_signatures.py` so both the solver and editor know their bounds.
 
 Run `python3 tests/stages/widths.py` for all six narrow widths, C type spellings, constants, checked conversions, rotations and signed arithmetic. Use `python3 tests/stages/integer_math.py` for three-stage equality, every 8-bit pair, boundary cases at 16 and 32 bits, 4,096 pairs on each 64-bit type against a wide-integer reference, shifts up to the largest `int`, and freestanding code. Use `python3 tests/interop/native_library.py` for C99 and C++17 and `tests/sdk/language_programs.py` for native and compiled WebAssembly.
 
@@ -653,8 +653,11 @@ checks the carry out of the two-word sum of squares before comparing
 candidate squares. Keep float classification bitwise so Clippy accepts
 the generated source. Use the correct rounded constant at each precision.
 
-For integer arithmetic, `leading_zeros` of a zero word gives the width
-without a cast. Preserve signed shift semantics and mask the sign bits
+For integer arithmetic, `_bit_width` shifts a single bit to distinguish
+the four operand widths. `_word_bits` complements negative inputs
+before widening. `_exchange` masks sign extension on the right shift.
+Run `python3 tools/contracts.py stdlib.math --stage 2` for both signs
+and all widths, including every byte. Preserve signed shift semantics and mask the sign bits
 when rotating. Guard both division and remainder against zero and the
 signed minimum divided by minus one. Adjust the Euclidean remainder
 without negating the divisor. Split distances at zero so even the full

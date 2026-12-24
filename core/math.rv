@@ -5,6 +5,103 @@ use std math as raw;
 // Use the source width for all operations, including shifts on signed
 // operands. A zero word has one leading zero per bit of its type.
 
+// Derive the operand width without converting a negative value or
+// shifting by the width itself. Each step below fits even an 8-bit word.
+fn _bit_width<T: integer>(T value) -> int {
+    let zero = value & ~value;
+    let one = ~(~zero << 1);
+    let eight = (one << 4) << 4;
+    if eight == zero { return 8; }
+    let sixteen = eight << 8;
+    if sixteen == zero { return 16; }
+    let thirty_two = sixteen << 16;
+    if thirty_two == zero { return 32; }
+    64
+}
+
+// Complement a negative value in its own type before widening. This
+// preserves every bit of the signed minimum without taking its absolute.
+fn _word_bits<T: integer>(T value, int width) -> int {
+    if value < (value & ~value) {
+        let mask = ~0 >> (64-width);
+        return mask ^ option_unwrap_or(to_int(~value), 0);
+    }
+    option_unwrap_or(to_int(value), 0)
+}
+
+fn i64_bits(i64 value) -> int { _word_bits(value, 64) }
+
+fn i64_from_bits(int bits) -> i64 {
+    if bits >> 63 != 0 { return ~option_unwrap_or(to_i64(~bits), 0i64); }
+    option_unwrap_or(to_i64(bits), 0i64)
+}
+
+// Sum pairs, nibbles and then bytes. No addition can carry from one
+// lane into its neighbour. The low byte of the final sum holds 0..64.
+fn _ones(int value) -> int {
+    let mut word = value - ((value >> 1) & 0x5555555555555555);
+    word = (word & 0x3333333333333333) + ((word >> 2) & 0x3333333333333333);
+    word = (word + (word >> 4)) & 0x0f0f0f0f0f0f0f0f;
+    word += word >> 8;
+    word += word >> 16;
+    word += word >> 32;
+    word & 255
+}
+
+fn count_ones<T: integer>(T value) -> int {
+    _ones(_word_bits(value, _bit_width(value)))
+}
+
+fn leading_zeros<T: integer>(T value) -> int {
+    let width = _bit_width(value);
+    if value == (value & ~value) { return width; }
+    let mut word = _word_bits(value, width);
+    word |= word >> 1;
+    word |= word >> 2;
+    word |= word >> 4;
+    word |= word >> 8;
+    word |= word >> 16;
+    word |= word >> 32;
+    width - _ones(word)
+}
+
+fn trailing_zeros<T: integer>(T value) -> int {
+    let width = _bit_width(value);
+    let word = _word_bits(value, width);
+    if word == 0 { return width; }
+    _ones((word-1) & ~word)
+}
+
+// Build a repeating mask from a run of low bits. Mask after the right
+// shift as well to discard sign extension before combining the halves.
+fn _exchange<T: integer>(T value, int width, int step) -> T {
+    let zero = value & ~value;
+    let mut mask = ~(~zero << step);
+    let mut distance = step+step;
+    while distance < width {
+        mask |= mask << distance;
+        distance += distance;
+    }
+    ((value >> step) & mask) | ((value & mask) << step)
+}
+
+fn swap_bytes64<T: integer>(T bits) -> T {
+    let width = _bit_width(bits);
+    if width == 8 { return bits; }
+    let pairs = _exchange(bits, width, 8);
+    if width == 16 { return pairs; }
+    let halves = _exchange(pairs, width, 16);
+    if width == 32 { return halves; }
+    _exchange(halves, width, 32)
+}
+
+fn reverse_bits<T: integer>(T value) -> T {
+    let width = _bit_width(value);
+    let pairs = _exchange(value, width, 1);
+    let fours = _exchange(pairs, width, 2);
+    swap_bytes64(_exchange(fours, width, 4))
+}
+
 fn _checked<T: integer>((T, bool) pair) -> option<T> {
     if pair.1 { none() } else { some(pair.0) }
 }
@@ -26,16 +123,16 @@ fn _saturate<T: integer>((T, bool) pair, bool low, int width) -> T {
 
 fn saturating_add<T: integer>(T a, T b) -> T {
     let zero = a & ~a;
-    _saturate(raw.overflowing_add(a, b), a < zero, raw.leading_zeros(zero))
+    _saturate(raw.overflowing_add(a, b), a < zero, _bit_width(zero))
 }
 
 fn saturating_sub<T: integer>(T a, T b) -> T {
-    _saturate(raw.overflowing_sub(a, b), a < b, raw.leading_zeros(a & ~a))
+    _saturate(raw.overflowing_sub(a, b), a < b, _bit_width(a))
 }
 
 fn saturating_mul<T: integer>(T a, T b) -> T {
     let zero = a & ~a;
-    _saturate(raw.overflowing_mul(a, b), (a ^ b) < zero, raw.leading_zeros(zero))
+    _saturate(raw.overflowing_mul(a, b), (a ^ b) < zero, _bit_width(zero))
 }
 
 // Both division and remainder reject a zero divisor and signed MIN / -1.
@@ -83,18 +180,18 @@ fn abs_diff<T: integer>(T a, T b) -> int {
 }
 
 fn checked_shl<T: integer>(T value, int count) -> option<T> {
-    if count < raw.leading_zeros(value & ~value) { some(value << count) } else { none() }
+    if count < _bit_width(value) { some(value << count) } else { none() }
 }
 
 fn checked_shr<T: integer>(T value, int count) -> option<T> {
-    if count < raw.leading_zeros(value & ~value) { some(value >> count) } else { none() }
+    if count < _bit_width(value) { some(value >> count) } else { none() }
 }
 
 fn count_zeros<T: integer>(T value) -> int { raw.count_ones(~value) }
 
 fn rotate_left<T: integer>(T value, int count) -> T {
     let zero = value & ~value;
-    let width = raw.leading_zeros(zero);
+    let width = _bit_width(zero);
     let n = count % width;
     if n == 0 { return value; }
     // Strip sign extension from the part brought down from the top.
@@ -103,7 +200,7 @@ fn rotate_left<T: integer>(T value, int count) -> T {
 }
 
 fn rotate_right<T: integer>(T value, int count) -> T {
-    let width = raw.leading_zeros(value & ~value);
+    let width = _bit_width(value);
     raw.rotate_left(value, width - count % width)
 }
 
