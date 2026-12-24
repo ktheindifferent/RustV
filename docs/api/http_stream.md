@@ -122,7 +122,7 @@ Use the original case-sensitive method and a total body budget in bytes. The rea
 
 ### `http_stream.receive`
 
-Pass any byte fragment and keep the returned `state`. Process `data` before reading again. The state keeps metadata and the unfinished line. Output excludes chunk framing. A fragment can contain half a character, so decode text only across complete character boundaries. Content encodings such as gzip belong to the caller.
+Pass any byte fragment and keep the returned `state` unchanged. Both `receive` and `end_response` reject changes to the byte count, interim or trailer count, final head presence and progress flags. Inspect the metadata on a separate copy if you need to edit it. Process `data` before reading again. The state keeps metadata and the unfinished line. Output excludes chunk framing. A fragment can contain half a character, so decode text only across complete character boundaries. Content encodings such as gzip belong to the caller.
 
 - Inspect `head` when it appears. A successful parse includes error statuses such as 404. Publish a download only after validating the status, fields, body and trailers. The [loopback example](../web-forms.md#receive-a-file) stages it on disk.
 - When `complete` becomes true, preserve `rest` for the next expected message. `reusable` signals that the response framing allows reuse. Also check the original request and connection policy. Reject unexplained trailing bytes.

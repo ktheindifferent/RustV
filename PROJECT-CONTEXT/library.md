@@ -1138,6 +1138,15 @@ Run `python3 tools/contracts.py stdlib.http_stream stdlib.http_content`
 and `build/rustv1 test examples/web/receive.rv` for fragmented reads,
 reply round trips and failed local downloads. See [Receive a file](../docs/web-forms.md#receive-a-file).
 
+The private `_Progress` checkpoint in `core/http_response.rv` tracks
+counts, head presence and flags. A caller can assign public fields on
+a mutable receiver despite its private constructor. Before either
+`receive` or `end_response`, compare the progress with the last result
+so a smaller count cannot restore a spent budget or a flag hide EOF.
+The check does not copy or authenticate metadata contents.
+Run `python3 tools/contracts.py stdlib.http_stream --stage 2 --replay 0`
+for the count reset and `--replay 1` for the framing budget.
+
 `core/http_content.rv` gives a request its own bounded reader or chunk
 producer. Stored callbacks live in records because an ordinary borrowed
 callback cannot outlive its call. Send `begin` and then call `next` once

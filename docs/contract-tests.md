@@ -497,6 +497,25 @@ weights and quoted separators. They insert control characters and
 Unicode whitespace at token boundaries. A malformed tag must never
 match. A malformed byte range requests the whole representation.
 
+## Check HTTP response boundaries
+
+```sh
+python3 tools/contracts.py stdlib.http_stream --stage 2 --seed 957581 --cases 256 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.http_stream --replay 0
+python3 tools/contracts.py stdlib.http_stream --replay 1
+```
+
+The [response tests](../tests/contracts/stdlib/http_stream.rv) split
+messages at generated positions, join the fragments and compare the
+body and unconsumed bytes with the originals. They check premature EOF,
+HEAD, CONNECT, protocol switches, repeated lengths and forbidden bodies.
+Changing public progress fields must fail on both the next read and EOF.
+
+Replay `0` reaches 16 interim responses, the 32 KiB header and trailer
+budgets and 65,536 nonempty chunks. Replay `1` uses 1 KiB size lines to
+fill exactly 1 MiB of chunk framing, then adds a single byte. These cases
+use byte buffers and require no server.
+
 ## Check retry dates and delays
 
 ```sh

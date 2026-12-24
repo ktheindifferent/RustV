@@ -9,9 +9,11 @@ use std text;
 eq struct ResponseHead(text version, int status, text reason, list<(text,text)> fields);
 copy enum _Reading { Status, Fields, Fixed, Close, Size, Payload, Break, Trailers, Done }
 
+eq struct _Progress(int body, int interim, int trailers, bool head, bool complete, bool switched, bool reusable);
+
 eq struct Receiver(private text method, private int limit, private _Reading phase,
     private _Store line, private bool cr, private int overhead, private int pending,
-    private int chunks, private ResponseHead current, private bool keep,
+    private int chunks, private ResponseHead current, private bool keep, private _Progress progress,
     list<ResponseHead> interim, option<ResponseHead> head, int received,
     list<(text,text)> trailers, bool complete, bool switched, bool reusable);
 
@@ -26,7 +28,18 @@ fn _blank_status() -> ResponseHead {
 fn receiver(text method, int max_body) -> result<Receiver> {
     if !_name(method) { return err("invalid response method"); }
     ok(Receiver(method,max_body,_Reading::Status,_empty(),false,0,0,0,_blank_status(),true,
-        list<ResponseHead>(),none(),0,list<(text,text)>(),false,false,false))
+        _Progress(0,0,0,false,false,false,false),list<ResponseHead>(),none(),0,list<(text,text)>(),false,false,false))
+}
+
+// Public fields on a mutable value can be assigned individually. Check
+// the counts and flags against the previous read before trusting any of
+// them. A checkpoint takes constant space even for one-byte fragments.
+fn _checkpoint(mut Receiver s, bool check) -> result<Receiver> {
+    let progress = _Progress(s.received,list_len(s.interim),list_len(s.trailers),
+        is_some(s.head),s.complete,s.switched,s.reusable);
+    if check && s.progress!=progress { return err("modified response progress"); }
+    s.progress = progress;
+    ok(s)
 }
 
 fn response_headers(ResponseHead head, text name) -> list<text> {
@@ -201,6 +214,7 @@ fn _response_line(mut Receiver s) -> result<Receiver> {
 }
 
 fn receive(mut Receiver state, bytes data) -> result<Received> {
+    state = _checkpoint(state,true)?;
     let n = buf.len(data);
     let mut pos = 0;
     let mut out = _empty();
@@ -236,14 +250,15 @@ fn receive(mut Receiver state, bytes data) -> result<Received> {
         if state.overhead>_metadata_limit(chunk) { return err("response metadata exceeds limit"); }
         if done { state = _response_line(state)?; }
     }
-    ok(Received(state,_collect(out),data[pos..]))
+    ok(Received(_checkpoint(state,false)?,_collect(out),data[pos..]))
 }
 
 fn end_response(mut Receiver state) -> result<Receiver> {
-    if state.phase==_Reading::Close { return ok(_response_done(state)); }
+    state = _checkpoint(state,true)?;
+    if state.phase==_Reading::Close { state = _response_done(state); }
     if !state.complete { return err("incomplete HTTP response"); }
     state.reusable = false;
-    ok(state)
+    _checkpoint(state,false)
 }
 
 fn response(bytes wire, text method, int max_body) -> result<Response> {
