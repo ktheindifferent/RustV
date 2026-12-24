@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding as e;
+use std fs;
+use std io;
+use std math;
+use std parquet as p;
+use std test;
+use std text as t;
+
+// One required column named v, one uncompressed PLAIN value and no
+// dictionary or statistics. Build the page and compact Thrift footer
+// without going through the writer, which has a smaller set of types.
+fn parquet_scalar(int kind, bytes logical, bytes value) -> result<bytes> {
+    let size = buf.len(value);
+    let tag = e.uint_le(kind*2,1)?;
+    let double = e.uint_le(size*2,1)?;
+    let repetition = if kind == 7 { buf.join([hex"15",double,hex"15"],b"") } else { hex"25" };
+    let schema = buf.join([hex"15",tag,repetition,hex"00180176",logical,hex"00"],b"");
+    // Compact integers here are all nonnegative, zigzag encoded and
+    // shorter than 64. The page begins after the four magic bytes.
+    let header = buf.join([hex"150015",double,hex"15",double,hex"2c15021500150615060000"],b"");
+    let length = e.uint_le(2*(buf.len(header)+size),1)?;
+    let footer = buf.join([
+        hex"1502192c480174150200",schema,     // version and two schema nodes
+        hex"1602191c191c26001c15",tag,        // one row, group and column
+        hex"191500191801761500160216",length, // encoding, path, codec and size
+        hex"16",length,hex"2608000016",length,hex"16020000"
+    ],b"");
+    ok(buf.join([b"PAR1",header,value,footer,e.uint_le(buf.len(footer),4)?,b"PAR1"],b""))
+}
+
+fn parquet_cell(path file, bytes data) -> result<text> {
+    io.with_writer(file, |out| io.write(out,data))?;
+    let page = p.read_page(file,0,MAX_INT,["v"])?;
+    test.equal(page.offset,0);
+    test.equal(page.total,1);
+    test.equal(list_len(page.rows),1);
+    test.equal(page.previous,none());
+    test.equal(page.next,none());
+    let row = page.rows[0];
+    test.expect(t.starts_with(row,"{\"v\":") && t.ends_with(row,"}"),"single projected cell");
+    ok(t.drop_chars(t.take_chars(row,t.byte_len(row)-1),5))
+}
+
+fn test_parquet_float_columns() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"floats.parquet");
+    trials(|n| {
+        let special = [0,1,0x80000000,0x00800000,0x7f7fffff,0x7f800000,0xff800000,0x7fc00001];
+        let wide = [0,1,1<<63,1<<52,0x7fefffffffffffff,0x7ff0000000000000,
+                    0xfff0000000000000,0x7ff8000000000001];
+        let a = if n < 8 { special[n] } else { draw(n,0)&0xffffffff };
+        let b = if n < 8 { wide[n] } else { draw(n,1) };
+        let small = parquet_cell(file,parquet_scalar(4,b"",e.uint_le(a,4)?)?)?;
+        let large = parquet_cell(file,parquet_scalar(5,b"",e.u64_le(b))?)?;
+        if math.finite(math.from_bits(a)) {
+            let value = option_ok_or(t.parse_f32(small),"missing single precision value")?;
+            test.equal(math.bits(value),a);
+            test.expect(t.byte_len(small) <= 16,"binary32 output bound");
+        } else { test.equal(small,"null"); }
+        if math.finite64(math.from_bits64(b)) {
+            let value = option_ok_or(t.parse_f64(large),"missing double precision value")?;
+            test.equal(math.bits64(value),b);
+            test.expect(t.byte_len(large) <= 24,"binary64 output bound");
+        } else { test.equal(large,"null"); }
+        ok(())
+    })
+}
+
+fn test_parquet_fixed_columns() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"fixed.parquet");
+    trials(|n| {
+        let value = e.u64_le(n);
+        let unsigned = parquet_scalar(2,hex"251c",value)?;
+        test.equal(parquet_cell(file,unsigned)?,int_text(n));
+        let octets = parquet_scalar(7,b"",value)?;
+        test.equal(parquet_cell(file,octets)?,"\""+e.hex(value)+"\"");
+        // DECIMAL(18,5), including negative values shorter than a unit.
+        let magnitude = if n%4 < 2 { n%100000 } else { n%1000000000000000000 };
+        let neg = n%2 == 1 && magnitude > 0;
+        let item = math.i64_from_bits(magnitude);
+        let raw = math.i64_bits(if neg { -item } else { item });
+        let sign = if neg { "-" } else { "" };
+        let tail = t.drop_chars(int_text(100000+magnitude%100000),1);
+        let expected = sign+int_text(magnitude/100000)+"."+tail;
+        let decimal = parquet_scalar(2,hex"250a150a1524",e.u64_le(raw))?;
+        test.equal(parquet_cell(file,decimal)?,expected);
+        ok(())
+    })
+}
+
+fn test_parquet_interval_columns() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"interval.parquet");
+    trials(|n| {
+        // Day and time components have independent signs. Build from
+        // the display fields, including zero and fractional seconds.
+        let day = if n == 0 { 0i64 } else { math.i64_from_bits(draw(n,0)%61)-30i64 };
+        let hours = if n < 4 { 0 } else { draw(n,1)%200 };
+        let minutes = if n < 3 { 0 } else { draw(n,2)%60 };
+        let seconds = if n < 2 { 0 } else { draw(n,3)%60 };
+        let ms = if n == 0 { 0 } else { draw(n,4)%1000 };
+        let span = math.i64_from_bits(((hours*60+minutes)*60+seconds)*1000+ms);
+        let ticks = if n%2 == 0 { span } else { -span };
+        let sign = if ticks < 0i64 { "-" } else { "" };
+        let mut words = list<text>();
+        if day != 0i64 { push(words,f"{day} days"); }
+        if hours > 0 { push(words,sign+int_text(hours)+" hours"); }
+        if minutes > 0 { push(words,sign+int_text(minutes)+" mins"); }
+        if seconds > 0 || ms > 0 {
+            let tail = t.drop_chars(int_text(1000+ms),1);
+            push(words,sign+int_text(seconds)+"."+tail+" secs");
+        }
+        if list_len(words) == 0 { push(words,"0 secs"); }
+        let value = buf.join([hex"00000000",e.uint_le(math.i64_bits(day)&0xffffffff,4)?,
+                               e.uint_le(math.i64_bits(ticks)&0xffffffff,4)?],b"");
+        let interval = parquet_scalar(7,hex"252a",value)?;
+        test.equal(parquet_cell(file,interval)?,"\""+text_join(words," ")+"\"");
+        ok(())
+    })
+}
+
+fn test_parquet_file_bounds() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"columns.parquet");
+    let data = parquet_scalar(2,hex"251c",e.u64_le(MAX_INT))?;
+    trials(|n| {
+        // Neither a missing footer nor an impossible footer length may
+        // produce a usable page, even with an empty column projection.
+        let bad = if n%2 == 0 { data[..draw(n,0)%buf.len(data)] }
+                  else { buf.concat(data[..buf.len(data)-8],hex"ffffffff50415231") };
+        io.with_writer(file, |out| io.write(out,bad))?;
+        test.expect(is_err(p.inspect(file)) && is_err(p.read_page(file,0,1,[])),"short footer");
+        io.with_writer(file, |out| io.write(out,data))?;
+        let at = if n%3 == 0 { MAX_INT } else { n };
+        let past = p.read_page(file,at,MAX_INT,["v"])?;
+        test.equal(past.offset,if at == 0 { 0 } else { 1 });
+        test.equal(past.previous,if at == 0 { none() } else { some(0) });
+        test.equal(past.next,none());
+        test.equal(list_len(past.rows),if at == 0 { 1 } else { 0 });
+        test.expect(is_err(p.read_page(file,at,0,[])) &&
+                    is_err(p.read_page(file,at,1,["v","v"])) &&
+                    is_err(p.read_page(file,at,1,["missing"])),"invalid projection or limit");
+        ok(())
+    })
+}
+
+fn test_parquet_failed_replacement() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"preserve.parquet");
+    let key = p.utf8("v",false);
+    p.write(file,[key],["{\"v\":\"original\"}"])?;
+    let original = fs.read_bounded(file,65536)?;
+    let flags = p.large_list("v",p.boolean("item",false),false);
+    let number = p.int64("v",false);
+    let raws = ["", "[]", "{}", "{\"v\":null}", "{\"v\":1.5}", "{\"v\":\"1\"}",
+                "{\"v\":9223372036854775808}", "{\"v\":-9223372036854775809}",
+                "{\"v\":0,\"extra\":1}"];
+    trials(|n| {
+        let invalid = raws[n%list_len(raws)];
+        let item = if n%2 == 0 { "null" } else { int_text(n) };
+        let nested = "{\"v\":[true,"+item+",false]}";
+        test.expect(is_err(p.write(file,[number],["{\"v\":1}",invalid])),"invalid integer row");
+        test.expect(is_err(p.write(file,[flags],[nested])),"wrong nested element");
+        test.expect(is_err(p.write(file,[key,number],[])),"duplicate field name");
+        test.expect(is_err(p.write(file,[p.record("v",[],true)],[])),"empty record");
+        test.expect(is_err(p.write_with_mode(file,[key],[],n|0o1000)),"invalid file mode");
+        test.equal(fs.read_bounded(file,65536)?,original);
+        test.equal(p.required_text_row(file,["v","v"])?,["original","original"]);
+        ok(())
+    })
+}

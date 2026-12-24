@@ -494,6 +494,26 @@ paths because they can give different answers. The same [short
 program](../tests/json_numbers.rv) runs on the native compiler, compiled
 WebAssembly and playground targets in `tests/language_programs.py`.
 
+## Check Parquet pages
+
+Run the reader against files built independently of the writer.
+
+```sh
+python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --stage 2 --seed 759415 --cases 256
+```
+
+The [page tests](../tests/contracts/stdlib/parquet_pages.rv) build
+one-column files in memory. They compare finite float values bit for
+bit, including negative zero and subnormals. Infinities and NaNs must
+read back as JSON null. Other columns exercise unsigned integers,
+fixed binary data, decimal scale and intervals where days and time
+have different signs.
+
+Replay `0` to truncate the file, request a page at the largest offset
+and try invalid writes over an existing file. Both the original bytes
+and the saved row must survive. The generated inputs also cover duplicate
+and missing columns, zero page sizes and impossible footer lengths.
+
 ## Check web request limits
 
 ```sh

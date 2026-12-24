@@ -579,6 +579,15 @@ Lantern from the snapshot before inserting probes. Only uninstrumented
 ports and the SDL adapter reuse normal build outputs. The kernel tests
 compile their slice sources separately.
 
+Run `python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --sdk-coverage --stage 2 --cases 256 --seed 759415`
+to exercise the page planner, field validation and numeric renderers.
+`tests/contracts/stdlib/parquet_pages.rv` writes raw PLAIN values
+with a compact Thrift header and footer. Keep this fixture separate
+from `parquet.write` since the reader accepts more types. For a new
+column, check the file with an independent reader before adding the
+expected text. The page and schema lengths here must fit one byte
+after zigzag encoding.
+
 Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage`.
 The standalone Parquet codec crates cannot call `rustv_std` probes.
 `tools/contract_coverage.py` emits their normal SDK files from the

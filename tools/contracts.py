@@ -42,6 +42,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.json_limits": ("json",),
     "stdlib.json_roundtrip": ("json",),
     "stdlib.mqtt_session": ("mqtt",),
+    "stdlib.parquet_pages": ("parquet",),
     "stdlib.quantized": ("tensor", "transformer"),
     "stdlib.raster_farbfeld": ("raster",),
     "stdlib.raster_tga": ("raster",),
