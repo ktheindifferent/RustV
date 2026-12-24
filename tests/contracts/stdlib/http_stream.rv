@@ -880,3 +880,60 @@ fn test_incoming_generated() -> result<unit> {
         ok(())
     })
 }
+
+// Chunk boundaries, transport reads and the cumulative byte budget are
+// independent. A header may be delivered with, before or after the first
+// chunk size. Only completed requests can expose the final trailer.
+fn test_incoming_chunk_limits() -> result<unit> {
+    let head = b"PUT /part HTTP/1.1\r\nHost: local\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n\r\n";
+    trials(|n| {
+        let size = 2+draw(n,0)%127;
+        let split = 1+draw(n,1)%(size-1);
+        let payload = sample_bytes(n,size);
+        let first = encoding.bytes(encoding.hex_int(split)+";tag=one\r\n");
+        let last = encoding.bytes("\r\n"+encoding.hex_int(size-split)+"\r\n");
+        let ending = encoding.bytes(f"\r\n0\r\nX-Size: {size}\r\n\r\n");
+        let data = buf.join([head,first,payload[..split],last,payload[split..],ending],b"");
+        let length = buf.len(data);
+        let mut cursor = wire.incoming(size);
+        let mut delivered = 0;
+        let mut at = 0;
+        while at < length {
+            let width = 1+draw(n,2+at)%41;
+            let end = if width > length-at { length } else { at+width };
+            test.equal(wire.end_request(cursor),err(400));
+            let block = incoming_read(cursor,data[at..end])?;
+            let count = buf.len(block.data);
+            test.equal(block.offset,delivered);
+            test.expect(count <= size-delivered && count <= end-at,"payload beyond fragment");
+            test.equal(block.data,payload[delivered..delivered+count]);
+            test.equal(block.complete,end == length);
+            test.equal(is_some(block.head),end >= buf.len(head));
+            let just_opened = at < buf.len(head) && end >= buf.len(head);
+            test.equal(block.send_continue,just_opened && count == 0 && end < length);
+            if let some(request) = block.head {
+                test.equal(request.body,b"");
+                test.equal(wire.trailers(request),list<(text,text)>());
+            }
+            cursor = block.next;
+            delivered += count;
+            at = end;
+        }
+        let ok(done) = wire.end_request(cursor) else { return err("missing completed request"); };
+        test.equal(delivered,size);
+        test.equal(done.body,b"");
+        test.equal(wire.trailers(done),[("x-size",int_text(size))]);
+        test.equal(wire.receive_request(cursor,b"x"),err(400));
+        let together = incoming_read(wire.incoming(size),data)?;
+        test.expect(!together.send_continue && together.complete,"ack on complete request");
+        test.equal(together.data,payload);
+        test.equal(wire.end_request(together.next),ok(done));
+        let short = wire.incoming(size-1);
+        test.equal(wire.receive_request(short,data),err(413));
+        let cut = buf.len(head)+buf.len(first)+split;
+        let before = incoming_read(short,data[..cut])?;
+        test.equal(before.data,payload[..split]);
+        test.equal(wire.receive_request(before.next,last),err(413));
+        ok(())
+    })
+}

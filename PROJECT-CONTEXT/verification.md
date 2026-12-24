@@ -1172,6 +1172,15 @@ with split headers, loopback names and wrong ports. Check the exact page
 limit by length in the RustV policy. Use `tests/local_http.py` for actual
 socket and SDK package behavior.
 
+Run `python3 tools/contracts.py stdlib.http stdlib.http_stream --stage 2 --seed 414151 --cases 128`
+to check streaming uploads. In `test_generated_upload_sinks`, drain each
+response before collecting the worker summary. Reuse the listener and
+create new callback state for every trial. Check a prefix when the sink
+rejects a write because the transport can split it anywhere. Compare
+the complete body for a successful write followed by a failed finish.
+`test_incoming_chunk_limits` checks fragment offsets, trailers, the
+continue signal and the exact size limit directly on the decoder.
+
 The HTTP server routes in `tests/contracts/stdlib/http.rv` run in the
 listener task while `test_http_generated_boundaries` varies client requests.
 Form lengths apply to decoded scalars. Multipart limits count wire and

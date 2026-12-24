@@ -562,6 +562,20 @@ byte in header names and values and check which status codes allow a body.
 To check real connections, run `python3 tests/http_server.py build/rustv2`
 and `python3 tests/local_http.py build/rustv2` with a full SDK.
 
+For streaming request bodies, run both sides of a transfer.
+
+```sh
+python3 tools/contracts.py stdlib.http_stream stdlib.http --stage 2 --cases 128 --seed 414151
+```
+
+The decoder test varies the cut points and checks each piece against
+the original upload. Trailers become available only after the last
+chunk. Repeat with one byte less than the required budget to check
+rejection. The loopback test sends fixed-length and chunked bodies
+and checks the callbacks and worker counts. Replay `3` for a rejected
+length or `7` for a failing finish callback. The client must receive
+the correct status without private error details.
+
 ```sh
 python3 tools/contracts.py stdlib.http_stream --stage 2 --seed 957581 --cases 256 --sdk-coverage --timeout 1200
 python3 tools/contracts.py stdlib.http_stream --replay 0
