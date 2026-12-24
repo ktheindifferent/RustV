@@ -617,7 +617,9 @@ replace the broken sequences and byte download must preserve them.
 Replay `7` to check a final 404 with a zero-byte budget and a timeout
 that cannot fit in milliseconds. Replay `0` in the same suite to check
 redirection chains of 10, 11, 50 and 51 hops against the text and
-byte download limits. The listener stays on loopback.
+byte download limits. The listener stays on loopback. Query trials send
+the original and edited requests through one client. They check escaped
+bytes, the reported content length and whether the original query survives.
 
 For streaming request bodies, run both sides of a transfer.
 

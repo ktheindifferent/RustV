@@ -147,3 +147,41 @@ fn test_fetch_redirect_counts() -> result<unit> {
     task.cancel_group(jobs);
     checks
 }
+
+// Choose the expected form spelling independently of the URL and HTTP
+// helpers. The listener echoes the original query without decoding it.
+fn test_fetch_query_values() -> result<unit> {
+    let raw = [" ","+","&","=","%","~","*","-_.","A9","\0","猫","😀","#"];
+    let escaped = ["+","%2B","%26","%3D","%25","%7E","*","-_.","A9","%00","%E7%8C%AB","%F0%9F%98%80","%23"];
+    let server = http.listen("127.0.0.1:0",1024)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,|site| http.serve(site,0,fetch_route));
+    let client = http.client(2,10000)?;
+    let base = "http://"+server.address+"/body";
+    let checks = trials(|n| {
+        let mut value = "";
+        let mut encoded = "";
+        let count = if n == 0 { list_len(raw) } else { n%15 };
+        for i in 0..count {
+            let k = if n == 0 { i } else { draw(n,i)%list_len(raw) };
+            value += raw[k];
+            encoded += escaped[k];
+        }
+        let has_query = n%2 == 0;
+        let start = if has_query { "a=%2f" } else { "" };
+        let path = if has_query { base+"?"+start } else { base };
+        let original = http.request("GET",path+"#private")?;
+        let changed = http.query(http.query(original,"q +",value),"q +","");
+        let prefix = if has_query { start+"&" } else { "" };
+        let expected = prefix+"q+%2B="+encoded+"&q+%2B=";
+        let size = text.byte_len(expected);
+        let stream = http.open(client,changed,size)?;
+        test.equal(http.header_values(stream,"CoNtEnT-LeNgTh"),[int_text(size)]);
+        test.equal(http.header_values(stream,"missing"),list<text>());
+        test.equal(http.read_text(stream)?,expected);
+        test.equal(http.send(client,original,text.byte_len(start))?.body,start);
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
+}

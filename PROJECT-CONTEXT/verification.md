@@ -1225,7 +1225,9 @@ the generated trials. Keep retry delays at zero on the error path and
 check the exact byte count after a redirect. The invalid UTF-8 fixture
 uses separate failures on either side of a NUL. The redirect test counts
 down in the query so the terminal response is independent of listener
-state. Replay `0` at both hop limits and one hop beyond each.
+state. Replay `0` at both hop limits and one hop beyond each. Keep
+`http.query` and `http.header_values` inside the generated round trip.
+A fixed example of both calls left two entries without trial hits.
 
 Run `python3 tools/contracts.py stdlib.http stdlib.http_stream --stage 2 --seed 414151 --cases 128`
 to check streaming uploads. In `test_generated_upload_sinks`, drain each
