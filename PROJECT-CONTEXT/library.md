@@ -325,6 +325,10 @@ Run `python3 tests/unicode.py` for grapheme boundaries, display width, reference
 
 `core/fuzzy.rv` works on `text.codepoints`, so distances count Unicode scalars. `levenshtein_within` evaluates only the band within the limit of the diagonal. It writes the cell after the band's right edge on every row because the next row reads it, and it falls back to the full table when the limit covers the longer input. `search` keeps one row of scores, the bonus of each run's first scalar and a full table of predecessor columns for backtracking, which is why patterns are limited to 128 scalars and candidates to 4,096. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/fuzzy.rv` with `RUSTV_CASES=20000` to compare the band with the full table on random inputs.
 
+## Human-readable quantities
+
+`core/humanize.rv` keeps every result in integer arithmetic so native, portable and WebAssembly builds print identical text. `size` and `si_size` round the tenth digit half up and move to the next unit when it reaches 1024 or 1000 of the current one. `parse_size` and `parse_duration` share `_measure` and `_amount`, which scale a decimal fraction with `math.mul_div` to avoid overflow and round down. Bare `K` through `E` are binary and `KB` style units are decimal, as in GNU `dd`. `parse_roman` sums pairs, then accepts the value only if `roman` reproduces the input, which rejects every non-canonical numeral. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/humanize.rv` with `RUSTV_CASES=20000` for the size and duration round trips.
+
 ## Algorithms
 
 `core/algorithms.rv` implements key-based binary searches, Knuth–Morris–Pratt matches, stable radix passes on positions, three-way selection with a sorting fallback and checked combinatorial counts. Reduce each denominator before multiplying in `choose`. Generators use `iter.unfold` to retain only the current state. Distinguish input positions unless generating unique permutations. Empty selections and a product of zero pools yield one empty list.

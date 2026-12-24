@@ -140,6 +140,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`gzip` · Compress and expand gzip data](api/gzip.md)
 - [`hash` · Compute BLAKE3 hashes and file checksums](api/hash.md)
 - [`html` · Compose HTML pages and forms](api/html.md)
+- [`humanize` · Format sizes, durations and counts for people](api/humanize.md)
 - [`ids` · Work with sortable and short identifiers](api/ids.md)
 - [`json` · Parse, query and serialize JSON](api/json.md)
 - [`packed` · Share packed records with a kernel](api/packed.md)

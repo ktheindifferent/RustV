@@ -56,6 +56,7 @@ pub mod fat;
 pub mod atlas;
 pub mod vision;
 pub mod strokes;
+pub mod humanize;
 pub mod fuzzy;
 pub mod semver;
 pub mod plot;

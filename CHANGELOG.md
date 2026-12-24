@@ -153,6 +153,7 @@
 
 - [`std semver`](docs/api/semver.md) parses, orders and bumps Semantic Versioning 2.0.0 numbers and matches them against [Cargo or npm requirements](docs/api/semver.md#choose-a-dependency-version), including caret, tilde, wildcard, hyphen and `||` ranges with the shared prerelease rule. It works in native, portable, synchronous and compiled WebAssembly programs. [Version tests](tests/contracts/stdlib/semver.rv) cover precedence, bumps and both requirement syntaxes.
 - [`std fuzzy`](docs/api/fuzzy.md) measures Levenshtein, bounded, optimal string alignment, Hamming and subsequence distances, scores Jaro, Jaro–Winkler and Dice similarity, computes Soundex codes, suggests close spellings and ranks fuzzy subsequence matches with highlighted positions. [Similarity tests](tests/contracts/stdlib/fuzzy.rv) compare the bounded distance with the full table and check reference scores.
+- [`std humanize`](docs/api/humanize.md) formats byte sizes in binary or decimal units, durations, stopwatch times, relative times, thousands separators, compact counts, ordinals, plurals, English number words, Roman numerals and joined lists. `parse_size` and `parse_duration` read sizes and durations back with GNU coreutils unit rules, and `parse_roman` accepts only canonical numerals. All rounding uses integer arithmetic. [Formatting tests](tests/contracts/stdlib/humanize.rv) check boundaries and round trips.
 
 ### Changed
 
