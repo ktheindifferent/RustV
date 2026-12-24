@@ -58,9 +58,9 @@ See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
 
 - `core/regex_*.rv` implements all 11 regex calls. `stdlib/modules/replace.rs` lends the RustV record loop two callbacks under the native stream locks. The SDK and playground no longer bind `regex` directly. Keep the locked sources needed by `bindgen`. See [regular expressions](library.md#regular-expressions).
 
-- `core/zip_writer.rv` validates and assembles archives through `core/zip_layout.rv` and the RustV checksum and DEFLATE kernels. The SDK package now has only the runtime as a dependency. The optional `portable-zip` feature in `stdlib/modules` keeps the precompiled host library in full kits and portable kits with the package. See [ZIP output](library.md#zip-output).
+- `core/zip_writer.rv` and `core/zip_reader.rv` share `core/zip_layout.rv`, RustV CRC and DEFLATE kernels and the `stdlib/zip.rs` buffer adapter. The SDK needs neither `zip` nor `flate2`. See [ZIP records](library.md#zip-output).
 
-- `stdlib/packages/gzip` uses RustV DEFLATE, gzip framing and CRC through `stdlib/compression.rs`. Its only Cargo dependency is the SDK runtime. The raster module reads SVGZ through the same RustV decoder on every target. Invalid distances fail at the first invalid reference, which can precede the old checksum error. The Rust host ZIP binding and transitive image dependencies still resolve `flate2`. See [gzip](library.md#gzip) for the reader bounds and compatibility checks.
+- `stdlib/packages/gzip` uses RustV DEFLATE, gzip framing and CRC through `stdlib/compression.rs`. Its only Cargo dependency is the SDK runtime. The raster module reads SVGZ through the same RustV decoder on every target. Invalid distances fail at the first invalid reference, which can precede the old checksum error. The graphics engine lock still selects `flate2`. See [gzip](library.md#gzip) for the reader bounds and compatibility checks.
 
 - `core/archive.rv` replaces `tar` and defines all five archive operations. `stdlib/modules/archive.rs` owns the file and commits the finished stream. Compare decompressed records and failed writes with `python3 tests/archive_writer.py` and repository snapshots with `python3 tests/gitbox.py build/gitbox`.
 

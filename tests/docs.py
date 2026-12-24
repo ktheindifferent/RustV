@@ -187,7 +187,7 @@ assert manual["apiFields"]["url.Network"] == {
 assert api["fs.read_range_stamped"]["returns"] == "result<bytes>"
 assert api["fs.find_stamped"]["returns"] == "result<option<int>>"
 assert not api["fs.sha256_stamped"]["browser"]
-for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_metrics.cpu",
+for name in ("zip_writer.read", "gzip.compress", "gzip.decompress", "host_metrics.memory", "host_metrics.cpu",
              "directory_reader.open", "directory_reader.next", "directory_reader.read_regular",
              "directory_reader.open_if_present", "directory_reader.next_paths",
              "host_metrics.topology", "file_metadata.inspect", "pressure_metrics.system", "pressure_metrics.current_group",
@@ -197,6 +197,7 @@ for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_me
     assert bool(item.get("awaitRust")) == (item["module"] != "host_metrics")
     assert item["statement"] == "use sdk " + item["module"] + ";"
     assert not item["browser"] and item["platform"] == "sdk"
+assert api["zip_writer.read"]["returns"] == "result<list<(text, bytes)>>"
 assert api["directory_reader.open"]["returns"] == "result<directory_reader.Reader>"
 assert api["directory_reader.open_if_present"]["returns"] == "result<option<directory_reader.Reader>>"
 assert api["directory_reader.next_paths"]["returns"] == "result<directory_reader.Paths>"

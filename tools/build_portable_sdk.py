@@ -177,7 +177,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("syntax_machine", [ROOT / f"core/{x}.rv" for x in syntax], "emit-sync", "--inline")
     translate("parquet_number", [ROOT / f"core/{part}.rv" for part in
               ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
-    translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
+    translate("zip_writer", [ROOT / f"core/zip_{part}.rv" for part in ("layout", "writer", "reader")], "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
     translate("zstandard", [ROOT / f"core/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
@@ -255,8 +255,6 @@ def portable_packages():
 def library_options(packages, *, data_libs=False, headless=False):
     """Select the same base Cargo features for the kit and any runtime extensions."""
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
-    if "zip_writer" in packages:
-        selected.extend(["--features", "rustv_modules/portable-zip"])
     if not headless:
         selected.extend(["--features", "rustv_modules/graphics"])
     if data_libs:

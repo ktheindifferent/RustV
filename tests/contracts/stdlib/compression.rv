@@ -103,6 +103,7 @@ fn test_gzip_members() -> result<unit> {
 
 fn test_zip_layout_and_names() -> result<unit> {
     let empty = await_rust(zip_writer.create([], 22))?;
+    test.equal(list_len(await_rust(zip_writer.read(empty, 0, 22))?), 0);
     test.equal(empty, hex"504b0506000000000000000000000000000000000000");
     test.expect(is_err(await_rust(zip_writer.create([], 21))), "directory exceeds limit");
     for name in ["", "/a", "../x", "a/./b", "a//x", "a/", "a\\b", "C:x", "x\0", "\u{85}"] {
@@ -128,6 +129,11 @@ fn test_zip_layout_and_names() -> result<unit> {
         test.expect(offset < size && length <= size - offset && offset + length == size - 22, "directory extent");
         test.equal(zip[offset..offset+4], hex"504b0102");
         test.equal(await_rust(zip_writer.create([file], size))?, zip);
+        test.equal(await_rust(zip_writer.read(zip, 1, size))?, [(name, data)]);
+        test.expect(is_err(await_rust(zip_writer.read(zip, 0, size))), "file count");
+        test.expect(is_err(await_rust(zip_writer.read(zip, 1, size-1))), "archive size");
+        let prefix = zip[..draw(n, 7)%size];
+        test.expect(is_err(await_rust(zip_writer.read(prefix, 1, size))), "truncated archive");
         test.expect(is_err(await_rust(zip_writer.create([file], size-1))), "output budget");
         ok(())
     })
@@ -142,6 +148,12 @@ fn test_zip_member_offsets() -> result<unit> {
         let bodies = [for j in 0..count { sample_bytes(draw(n,j),draw(n,j+5)%129) }];
         let files = [for j in 0..count { zip_writer.entry("dir/🌱"+int_text(j),bodies[j]) }];
         let archive = await_rust(zip_writer.create(files,4096))?;
+        let decoded = await_rust(zip_writer.read(archive, count, 4096))?;
+        test.equal(list_len(decoded), count);
+        for j, (name, data) in decoded {
+            test.equal(encoding.bytes(name), names[j]);
+            test.equal(data, bodies[j]);
+        }
         let length = bytes.len(archive);
         test.expect(length >= 22 && length <= 4096,"archive length");
         let end = length-22;
@@ -212,6 +224,7 @@ fn test_zip_input_limits() -> result<unit> {
             let full = text.repeat("雪",21845);
             let exact = await_rust(zip_writer.create([zip_writer.entry(full,b"")],140000))?;
             test.equal(encoding.read_uint_le(exact,26,2),some(65535));
+            test.equal(await_rust(zip_writer.read(exact,1,140000))?, [(full,b"")]);
             test.expect(is_err(await_rust(zip_writer.create([zip_writer.entry(full+"x",b"")],140000))),"name exceeds 16 bits");
         }
         ok(())

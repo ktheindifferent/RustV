@@ -454,11 +454,11 @@ The 0.0.8 portable kits include this binding. The 0.0.2 archives
 include only the read package.
 
 Add `--package zip_writer` for [in-memory ZIP files](api/zip_writer.md).
-RustV 0.0.8 portable kits include it. The package now writes ZIP records
-and compresses the data in RustV. Kits with this package also supply the
-precompiled Rust `zip` crate with the flate2 DEFLATE backend to Rust
-hosts using `--sdk-crate zip`. Run `python3 tests/zip_writer.py KIT` to link both compiler stages
-and check a native archive with an independent reader.
+Use `zip_writer.create` to write ZIP and ZIP64 records and
+`zip_writer.read` to check and decompress files on a worker. Native
+Rust hosts using `--sdk-crate zip` or `--sdk-crate flate2` now need to
+declare those dependencies in Cargo. Run `python3 tests/zip_writer.py KIT`
+to link both compiler stages and check interoperability with Python.
 
 ## Extend an installed SDK offline
 

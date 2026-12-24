@@ -177,9 +177,10 @@ HTTPS fixture on Linux. `tools/build_http_component.py`
 collects Cargo's additional target artifacts by exact filename. Never
 replace a base library to install a component. The driver adds the extra
 search path and tracks it in the link cache only for HTTP imports.
-Keep the shared `library_options` in `tools/build_portable_sdk.py`. Dropping
-`portable-zip` from the HTTP build changed the macOS `libc` feature set
-and linked a second Tokio whose reactor was never entered. Check the
+Keep the shared `library_options` in `tools/build_portable_sdk.py`. The base
+and extension must select the same runtime features. An earlier mismatch
+changed the macOS `libc` feature set and linked a second Tokio whose reactor
+was never entered. The RustV ZIP package needs no extra host feature. Check the
 target Tokio filename against the kit before packaging. Run
 `python3 tests/sdk_package_list.py` for a mismatched runtime fixture.
 Run `python3 tests/vendor_sources.py` to compare both Tokio dependency trees offline.

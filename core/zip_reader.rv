@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Single-disk ZIP and ZIP64. Check the whole directory, local headers,
+// non-overlap and expansion budget before inflating any member.
+use host;
+use std bytes as buf;
+use std encoding;
+
+host fn expand_file(bytes data, int size) -> result<bytes>;
+
+struct _Directory(int count, int start, int end);
+struct _Sizes(int size, int stored, int offset, int disk);
+struct _Member(bytes name, int flags, int method, int check, _Sizes sizes);
+struct _Body(_Member member, int start, int end);
+
+// Callers have already checked the size of the enclosing record.
+fn _le16(bytes data, int at) -> int {
+    byte_at(data, at) | (byte_at(data, at + 1) << 8)
+}
+
+fn _le32(bytes data, int at) -> int {
+    _le16(data, at) | (_le16(data, at + 2) << 16)
+}
+
+fn _le64(bytes data, int at) -> int {
+    _le32(data, at) | (_le32(data, at + 4) << 32)
+}
+
+fn _end_record(bytes data, option<bytes> comment) -> result<int> {
+    let n = buf.len(data);
+    if n < 22 { return err("missing ZIP directory"); }
+    let mut at = n - 22;
+    loop {
+        if _le32(data, at) == 0x06054b50 && _le16(data, at + 20) == n - at - 22 {
+            if let some(expected) = comment {
+                if data[at + 22..n] != expected { return err("unexpected ZIP comment"); }
+            }
+            return ok(at);
+        }
+        if at == 0 || n - at - 22 == 65535 { return err("missing ZIP directory"); }
+        at -= 1;
+    }
+}
+
+fn _directory(bytes data, option<bytes> comment, int limit) -> result<_Directory> {
+    let at = _end_record(data, comment)?;
+    if _le32(data, at + 4) != 0 || _le16(data, at + 8) != _le16(data, at + 10) {
+        return err("multi-disk ZIP is unsupported");
+    }
+    let mut count = _le16(data, at + 10);
+    let mut length = _le32(data, at + 12);
+    let mut start = _le32(data, at + 16);
+    let mut end = at;
+    // A 65,535-entry classic ZIP is valid too. Detect ZIP64 by the locator.
+    if at >= 20 && _le32(data, at - 20) == 0x07064b50 {
+        let loc = at - 20;
+        end = _le64(data, loc + 8);
+        if _le32(data, loc + 4) != 0 || _le32(data, loc + 16) != 1 ||
+           end > loc || loc - end < 56 || _le32(data, end) != 0x06064b50 ||
+           _le64(data, end + 4) != loc - end - 12 || _le64(data, end + 16) != 0 ||
+           _le64(data, end + 24) != _le64(data, end + 32) {
+            return err("invalid ZIP64 directory");
+        }
+        let files = _le64(data, end + 32);
+        let bytes_used = _le64(data, end + 40);
+        let offset = _le64(data, end + 48);
+        if (count != 65535 && count != files) ||
+           (length != 0xffffffff && length != bytes_used) ||
+           (start != 0xffffffff && start != offset) {
+            return err("inconsistent ZIP64 directory");
+        }
+        count = files;
+        length = bytes_used;
+        start = offset;
+    }
+    if count > limit { return err("ZIP file count exceeds limit"); }
+    if start > end || length != end - start || count > length / 47 {
+        return err("invalid ZIP directory bounds");
+    }
+    ok(_Directory(count, start, end))
+}
+
+// Only fields with saturated 16- or 32-bit slots appear in the ZIP64
+// extension. Their order is fixed even when some fields are omitted.
+fn _sizes(bytes data, mut int at, int end, mut _Sizes values) -> result<_Sizes> {
+    let wide = values.size == 0xffffffff || values.stored == 0xffffffff;
+    let needed = wide || values.offset == 0xffffffff || values.disk == 65535;
+    let mut found = false;
+    while at < end {
+        if end - at < 4 { return err("short ZIP extra field"); }
+        let tag = _le16(data, at);
+        let next = at + 4 + _le16(data, at + 2);
+        at += 4;
+        if next > end { return err("invalid ZIP extra field length"); }
+        if tag == 1 {
+            if found { return err("duplicate ZIP64 extra field"); }
+            found = true;
+            if values.size == 0xffffffff {
+                if next - at < 8 { return err("missing ZIP64 size"); }
+                values.size = _le64(data, at);
+                at += 8;
+            }
+            if values.stored == 0xffffffff {
+                if next - at < 8 { return err("missing ZIP64 stored size"); }
+                values.stored = _le64(data, at);
+                at += 8;
+            }
+            if values.offset == 0xffffffff {
+                if next - at < 8 { return err("missing ZIP64 offset"); }
+                values.offset = _le64(data, at);
+                at += 8;
+            }
+            if values.disk == 65535 {
+                if next - at < 4 { return err("missing ZIP64 disk number"); }
+                values.disk = _le32(data, at);
+                at += 4;
+            }
+            if at != next { return err("unexpected ZIP64 values"); }
+        }
+        if tag == 0x7075 { return err("alternate ZIP paths are unsupported"); }
+        at = next;
+    }
+    if needed && !found { return err("missing ZIP64 extra field"); }
+    if values.disk != 0 { return err("multi-disk ZIP is unsupported"); }
+    ok(values)
+}
+
+
+// Match the descriptor against the directory, including the uncommon
+// case where an unsigned descriptor's CRC equals the signature.
+fn _descriptor(bytes data, int at, int end, _Member file, bool wide) -> result<int> {
+    let width = if wide { 20 } else { 12 };
+    for skip in [0, 4] {
+        if end - at >= width + skip && (skip == 0 || _le32(data, at) == 0x08074b50) {
+            let values = at + skip + 4;
+            let stored = if wide { _le64(data, values) } else { _le32(data, values) };
+            let size = if wide { _le64(data, values + 8) } else { _le32(data, values + 4) };
+            if _le32(data, at + skip) == file.check &&
+               stored == file.sizes.stored && size == file.sizes.size {
+                return ok(at + width + skip);
+            }
+        }
+    }
+    err("invalid ZIP data descriptor")
+}
+
+fn _local(bytes data, _Member file, int end) -> result<(_Body, int)> {
+    let at = file.sizes.offset;
+    if at > end || end - at < 30 || _le32(data, at) != 0x04034b50 {
+        return err("invalid ZIP local header");
+    }
+    let extra = at + 30 + _le16(data, at + 26);
+    let start = extra + _le16(data, at + 28);
+    if start > end || file.sizes.stored > end - start ||
+       _le16(data, at + 6) != file.flags || _le16(data, at + 8) != file.method ||
+       extra - at - 30 != buf.len(file.name) || data[at + 30..extra] != file.name {
+        return err("inconsistent ZIP local header");
+    }
+    let check = _le32(data, at + 14);
+    let stored = _le32(data, at + 18);
+    let size = _le32(data, at + 22);
+    let fields = _sizes(data, extra, start, _Sizes(size, stored, 0, 0))?;
+    let streamed = (file.flags & 8) != 0;
+    if (check != file.check && (!streamed || check != 0)) ||
+       (fields.size != file.sizes.size && (!streamed || fields.size != 0)) ||
+       (fields.stored != file.sizes.stored && (!streamed || fields.stored != 0)) {
+        return err("inconsistent ZIP local sizes or checksum");
+    }
+    let stop = start + file.sizes.stored;
+    let mut next = stop;
+    if streamed {
+        next = _descriptor(data, stop, end, file, size == 0xffffffff || stored == 0xffffffff)?;
+    }
+    ok((_Body(file, start, stop), next))
+}
+
+fn _member(bytes data, int at, int end, int max_name) -> result<(_Member, int)> {
+    if end - at < 46 || _le32(data, at) != 0x02014b50 {
+        return err("invalid ZIP directory entry");
+    }
+    let flags = _le16(data, at + 8);
+    let method = _le16(data, at + 10);
+    // Bits 1 and 2 are DEFLATE speed hints. Bits 3 and 11 signal a
+    // trailing descriptor and a UTF-8 name.
+    let allowed = if method == 8 { 0x080e } else { 0x0808 };
+    if (flags & ~allowed) != 0 || (method != 0 && method != 8) {
+        return err("unsupported ZIP compression or flags");
+    }
+    let attrs = _le32(data, at + 38);
+    let kind = attrs >> 28;
+    if (attrs & 0x18) != 0 || (kind != 0 && kind != 8) {
+        return err("expected a regular ZIP file");
+    }
+    let length = _le16(data, at + 28);
+    let extra = at + 46 + length;
+    let stop = extra + _le16(data, at + 30);
+    let next = stop + _le16(data, at + 32);
+    if next > end || length > max_name { return err("invalid ZIP directory fields"); }
+    let name = data[at + 46..extra];
+    if !valid_name(name) { return err("invalid or duplicate archive path"); }
+    if (flags & 0x800) == 0 {
+        for i in 0..length {
+            if byte_at(name, i) > 127 { return err("expected a UTF-8 ZIP name"); }
+        }
+    }
+    encoding.text(name)?;
+    let raw = _Sizes(_le32(data, at + 24), _le32(data, at + 20),
+                     _le32(data, at + 42), _le16(data, at + 34));
+    let fields = _sizes(data, extra, stop, raw)?;
+    if method == 0 && fields.stored != fields.size { return err("invalid stored ZIP size"); }
+    ok((_Member(name, flags, method, _le32(data, at + 16), fields), next))
+}
+
+
+// Library archives account for payload bytes alone and have a separate
+// per-name cap. Public SDK calls count both names and payloads.
+fn unpack(bytes data, int files, mut int available, int max_name,
+          bool charge_names, option<bytes> comment) -> result<list<ZipFile>> {
+    let directory = _directory(data, comment, files)?;
+    let mut at = directory.start;
+    let mut members = list<_Member>();
+    let mut names = set<bytes>();
+    let mut order = map<int, int>();
+    for i in 0..directory.count {
+        let (file, next) = _member(data, at, directory.end, max_name)?;
+        if !set_insert(names, file.name) { return err("invalid or duplicate archive path"); }
+        if charge_names { available = _room(available, buf.len(file.name))?; }
+        available = _room(available, file.sizes.size)?;
+        if map_contains(order, file.sizes.offset) { return err("duplicate ZIP file offset"); }
+        put(order, file.sizes.offset, i);
+        push(members, file);
+        at = next;
+    }
+    if at != directory.end { return err("unexpected ZIP directory data"); }
+
+    // Traverse physical offsets in ascending order to check exact coverage.
+    // Keep the caller's directory order when returning the decoded files.
+    let mut bodies = list<(_Body, int)>();
+    let mut previous = 0;
+    for offset, index in order {
+        if offset != previous { return err("overlapping or unaccounted ZIP data"); }
+        let (body, next) = _local(data, members[index], directory.start)?;
+        push(bodies, (body, index));
+        previous = next;
+    }
+    if previous != directory.start { return err("unexpected data before ZIP directory"); }
+    let mut output = list<ZipFile>();
+    for file in members {
+        push(output, ZipFile(file.name, b""));
+    }
+    for (body, index) in bodies {
+        let file = body.member;
+        let payload = data[body.start..body.end];
+        let contents = if file.method == 0 { payload } else { expand_file(payload, file.sizes.size)? };
+        if check_file(contents) != file.check { return err("ZIP checksum mismatch"); }
+        output[index] = ZipFile(file.name, contents);
+    }
+    ok(output)
+}
+
+fn read(bytes data, int files, int limit) -> result<list<ZipFile>> {
+    if buf.len(data) > limit { return err("ZIP archive exceeds byte limit"); }
+    unpack(data, files, limit, 65535, true, none())
+}

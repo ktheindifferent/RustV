@@ -53,8 +53,9 @@ class PackageList(unittest.TestCase):
                  patch.object(build_http_component, "cargo_events", return_value=[event]) as build:
                 with self.assertRaisesRegex(ValueError, "libtokio-other.*libtokio-base"):
                     build_http_component.libraries(root, host, root)
-            for feature in ("graphics", "portable-data", "portable-zip", "portable-http"):
+            for feature in ("graphics", "portable-data", "portable-http"):
                 self.assertIn(f"rustv_modules/{feature}", build.call_args.args)
+            self.assertNotIn("rustv_modules/portable-zip", build.call_args.args)
 
     def test_lesson_runtime_uses_only_its_declared_files(self):
         with tempfile.TemporaryDirectory() as directory:

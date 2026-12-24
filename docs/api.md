@@ -154,7 +154,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`unicode` · Keep visible characters together](api/unicode.md)
 - [`uuid` · Generate, parse and inspect UUIDs](api/uuid.md)
 - [`xml` · Read XML elements and events](api/xml.md)
-- [`zip_writer` · Create a ZIP archive](api/zip_writer.md)
+- [`zip_writer` · Read and write ZIP archives](api/zip_writer.md)
 
 ### Files and commands
 

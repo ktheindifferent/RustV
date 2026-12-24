@@ -305,7 +305,7 @@ build/http_policy.rs: $(HTTP_POLICY) build/rustv0 Makefile
 build/bytes.rs: $(BYTE_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(BYTE_SOURCES))
 
-ZIP_SOURCES := core/zip_layout.rv core/zip_writer.rv
+ZIP_SOURCES := core/zip_layout.rv core/zip_writer.rv core/zip_reader.rv
 SYNTAX_SOURCES := core/utf8_decode.rv core/syntax_lexer.rv core/syntax_arena.rv core/syntax_repair.rv \
     core/syntax_machine.rv core/syntax_walk.rv core/syntax_engine.rv core/syntax_languages.rv \
     core/syntax_external.rv core/syntax_cpp.rv core/syntax_rust.rv core/syntax_script.rv core/syntax_python.rv core/syntax_strings.rv

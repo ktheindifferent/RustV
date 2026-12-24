@@ -74,6 +74,7 @@ with tempfile.TemporaryDirectory() as td:
     assert "streaming-iterator" not in resolved
     assert resolved.isdisjoint({"chrono", "chrono-tz", "iana-time-zone"})
     assert "ipnet" not in resolved
+    assert resolved.isdisjoint({"zip", "flate2"})
     for language, digest in syntax_tables.TABLES.items():
         assert vendor_sdk.sha256(ROOT / f"core/syntax_{language}.bin") == digest
     assert resolved.isdisjoint({"httpdate", "reqwest", "http", "hyper", "hyper-util", "hyper-rustls",

@@ -6,24 +6,94 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from multi_target import run
 from portable_sdk import SUFFIX, check_target
 
 
-READER = r"""
-use std::io::{self, Cursor, Read};
+def verify_reader(program, data, entries, *, files=None, limit=None):
+    expected = b"rejected"
+    if entries is not None:
+        expected = b"".join(name.encode() + b"\0" + payload for name, payload in entries)
+        files = len(entries) if files is None else files
+    args = [program, str(100000 if files is None else files),
+            str(max(len(data), 1 << 20) if limit is None else limit)]
+    actual = subprocess.check_output(args, input=data, timeout=90)
+    assert actual == expected, (args, len(data), len(actual), actual[:30], expected[:30])
 
-fn main() {
-    let mut data = Vec::new();
-    io::stdin().read_to_end(&mut data).unwrap();
-    let mut archive = zip::ZipArchive::new(Cursor::new(data)).unwrap();
-    let mut member = Vec::new();
-    archive.by_name("data/雪.bin").unwrap().read_to_end(&mut member).unwrap();
-    assert_eq!(member, [0, 255, 0, 254]);
-}
-"""
+
+class Stream(BytesIO):
+    def seek(self, *args):
+        raise OSError("exercise ZIP data descriptors")
+
+
+def fixture(entries, *, stream=False, wide=False, method=ZIP_DEFLATED, comment=b""):
+    data = Stream() if stream else BytesIO()
+    with ZipFile(data, "w", compression=method) as z:
+        z.comment = comment
+        for name, value in entries:
+            with z.open(name, "w", force_zip64=wide) as dest:
+                dest.write(value)
+    return data.getvalue()
+
+
+def replace(data, offset, value):
+    return data[:offset] + value + data[offset + len(value):]
+
+
+def check_reader(program):
+    entries = [("data/雪.bin", b"\0\xff\xfe"), ("empty", b""),
+               ("note", b"an example" * 18000)]
+    limit = sum(len(n.encode()) + len(d) for n, d in entries)
+    verify_reader(program, fixture([]), [], limit=22)
+    for method in (ZIP_STORED, ZIP_DEFLATED):
+        for stream in (True, False):
+            for wide in (True, False):
+                data = fixture(entries, stream=stream, wide=wide, method=method, comment=b"v1")
+                verify_reader(program, data, entries, limit=max(len(data), limit))
+                if method == ZIP_DEFLATED:
+                    verify_reader(program, data, None, limit=limit - 1)
+                if stream:
+                    at = data.index(b"PK\x07\x08")
+                    verify_reader(program, replace(data, at + 4, b"\0" * 4), None)
+    # A descriptor may omit the signature. Only the directory offset in
+    # the end record changes when the signature is removed.
+    one = [("a", b"1")]
+    signed = fixture(one, stream=True)
+    unsigned = signed.replace(b"PK\x07\x08", b"")
+    cd = unsigned.index(b"PK\x01\x02")
+    verify_reader(program, replace(unsigned, len(unsigned) - 6, cd.to_bytes(4, "little")), one)
+
+    two = [("a", b"123"), ("b", b"456")]
+    data = fixture(two, method=ZIP_STORED)
+    cd = data.index(b"PK\x01\x02")
+    # Reversing two directory entries must reverse the output.
+    swapped = data[:cd] + data[cd + 47:-22] + data[cd:cd + 47] + data[-22:]
+    verify_reader(program, swapped, two[::-1])
+    verify_reader(program, data, None, files=1)
+    verify_reader(program, data, None, limit=len(data) - 1)
+    for at, value in [
+        (0, b"x"), (6, b"\1"), (8, b"\x08"), (14, b"0"), (18, b"\x04"),
+        (30, b"x"), (31, b"X"), (cd + 16, b"0"), (cd + 38, b"\x10"),
+        (cd + 41, b"\xa1"), (cd + 42, b"\1"), (cd + 47 + 42, b"\0"),
+        (cd + 47 + 46, b"a"), (len(data) - 18, b"\1"),
+        (len(data) - 6, b"\xff" * 4), (len(data) - 2, b"\1"),
+    ]:
+        verify_reader(program, replace(data, at, value), None)
+    for name in ("a/", "../a", "a//b", "/name", "x:y", "a\\b", "./c", "x\x7f"):
+        verify_reader(program, fixture([(name, b"")]), None)
+    wide = fixture(one, wide=True)
+    for at, value in [(31, b"\x02"), (33, b"\xff"), (35, b"\xff" * 8)]:
+        verify_reader(program, replace(wide, at, value), None)
+    # Require the exact DEFLATE stream. Padding bytes are not payload.
+    data = fixture(one)
+    cd = data.index(b"PK\x01\x02")
+    padded = data[:cd] + b"\0" + data[cd:]
+    for at, value in [(18, b"\x04"), (cd + 21, b"\x04"), (len(padded) - 6, bytes([cd + 1]))]:
+        padded = replace(padded, at, value)
+    for invalid in (padded, data + b"\0", data[:-1], b"x" + data):
+        verify_reader(program, invalid, None)
 
 
 def inspect(data):
@@ -37,9 +107,10 @@ def inspect(data):
             assert member.create_system == 3 and member.external_attr >> 16 == 0o100644
             assert member.date_time == (1980, 1, 1, 0, 0, 0)
             assert archive.read(member) == expected[member.filename]
+    return list(expected.items())
 
 
-def inspect_directory(program, work, count):
+def inspect_directory(program, reader, work, count):
     data = subprocess.check_output([program, str(count)], cwd=work, timeout=90)
     if count < 65535:
         assert data[-42:-38] != b"PK\x06\x07"
@@ -52,12 +123,12 @@ def inspect_directory(program, work, count):
         assert archive.read(f"d/{count-1}") == b""
         if count == 65536:
             assert archive.testzip() is None
+    verify_reader(reader, data, [(f"d/{i}", b"") for i in range(count)], limit=10000000)
 
 
 def exercise(sdk, work):
     source = Path(__file__).resolve().with_suffix(".rv")
-    reader = work / "reader.rs"
-    reader.write_text(READER, encoding="utf-8")
+    reader = source.with_name("zip_reader.rv")
     previous = None
     for stage in ("rustv0", "rustv1"):
         driver = sdk / (stage + SUFFIX)
@@ -66,8 +137,8 @@ def exercise(sdk, work):
         out = work / (stage + " programs")
         run(driver, work, "build", "--sdk-only", "--all-targets", "--out-dir", out,
             source, "-o", "archive")
-        run(driver, work, "build", "--rust-host", reader, "--sdk-crate", "zip",
-            "--deny-warnings", "--all-targets", "--out-dir", out, "-o", "reader")
+        run(driver, work, "build", "--sdk-only", "--all-targets", "--out-dir", out,
+            reader, "-o", "reader")
         for target in targets:
             pack = sdk / "targets" / target if (sdk / "targets").is_dir() else sdk
             info = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
@@ -77,14 +148,14 @@ def exercise(sdk, work):
             check_target(check, target)
             if f"host: {target}" in info:
                 data = subprocess.check_output([program], cwd=work, timeout=30)
-                inspect(data)
-                subprocess.run([check], input=data, cwd=work, timeout=30, check=True)
+                verify_reader(check, data, inspect(data))
                 if previous is not None:
                     assert previous == data
                 previous = data
                 if stage == "rustv1":
+                    check_reader(check)
                     for count in (65534, 65535, 65536, 65540):
-                        inspect_directory(program, work, count)
+                        inspect_directory(program, check, work, count)
         print(f"{stage} checked zip_writer on {len(targets)} targets")
 
 

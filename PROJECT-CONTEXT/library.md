@@ -952,10 +952,18 @@ Use `make build/zip_writer.rs build/compression.rs` before a standalone
 Cargo test. Run `RUSTV_CORE_DIR="$PWD/build" cargo test --offline --locked --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p zip_writer`
 for synthetic 64-bit fields, limits and names. Run
 `python3 tests/zip_writer.py KIT` to verify both drivers, Python
-interoperability, the ZIP64 member threshold and the independent Rust
-host reader. The latter consumes `zip` through `--sdk-crate zip`. Select
-`rustv_modules/portable-zip` when packaging the writer to preserve this
-host interface. The standalone package needs only `rustv_std`.
+interoperability and the ZIP64 member threshold. The standalone
+package needs only `rustv_std`.
+
+`core/zip_reader.rv` checks the directory before inflating any files.
+Traversal by increasing local offset detects duplicate and overlapping
+records and gaps. A separate index preserves directory order in the result.
+The checks bound both compressed and uncompressed bytes. `stdlib/zip.rs`
+adapts the borrowed RustV kernels. Its first inflation pass counts output
+even if the short buffer fills. Only a matching end position and exact
+decoded length permit a second pass with a larger allocation.
+`test_zip_member_offsets` and `tests/zip_writer.py` cover round trips,
+streaming descriptors, ZIP64 fields and invalid archives.
 
 ## Collections
 
