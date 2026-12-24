@@ -323,6 +323,8 @@
 
 ### Fixed
 
+- [`rustv-prototype`](rustv-prototype) can check and run programs that import Lantern again after the texture helper moved to `core/lantern/`.
+
 - [Git searches](docs/api/git.md#gitgrep_tree) now preserve newlines inside file names in both working trees and committed revisions. Bounded HEAD snapshots mark drive-prefixed path components invalid on every host. Check `entry.valid` before using `entry.path`.
 
 - [`sdl.mix`](docs/api/sdl.md#sdlmix) rejects buffers that end partway through a sample, including at zero gain. Pass a whole number of samples in each buffer.

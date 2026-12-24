@@ -38,6 +38,7 @@ See the [core index](../core/README.md) for a map by topic. Module entry points 
 
 - The library build uses the filename to find the primary source. List extra inputs explicitly in compilation order. The [portable builder](../tools/build_portable_sdk.py) and [API collector](../tools/docs_api.py) must agree with that order. Check the [compiler includes](../bootstrap/synchronous.rs) and [SDK packaging](../tools/package_native_sdk.py) for other consumers before moving a source.
 - Keep `embed_bytes` inputs beside their source. Check the matching generator in `tools/` and the [license inventory](../tools/docs_licenses.py) when moving a table.
+- Include the extensionless [prototype](../rustv-prototype) in path searches. It reads [Lantern declarations](../core/lantern.rv) and [texture lookup](../core/lantern/texture_pixel.rv) directly. Its parser still needs the [original geometry routines](../tools/prototype/lantern_math.rv). Run `python3 tests/compiler/records.py` after moving these files.
 - The contract reports use repository-relative source paths with forward slashes, including subdirectories. File paths change the source ID. Collect new measurements after a move. [Test Lab](../tools/test_lab/model.rv) can still open existing reports with flat source paths.
 
 Run these checks after `make compiler build/rustv2`.
