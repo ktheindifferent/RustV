@@ -60,3 +60,36 @@ fn test_package_walk() -> result<unit> {
         ok(())
     })
 }
+
+fn test_portable_names() -> result<unit> {
+    trials(|n| {
+        let alias = "rv_package_" + int_text(n);
+        let direct = ["use", "local", "a", ".", "theme", ";", "use", "local",
+                      "\"red-kit\"", ".", "theme", "as", "other", ";", "use", "std", "text", ";"];
+        let source = ["module", "theme", ";", "fn", "sample", "(", ")", "{", "}"];
+        let third = ["use", "local", "base", ";", "use"];
+        let files = [direct, source, source, third, list<text>()];
+        let edits = package_exports(files, |i, key, name| {
+            if i == 3 { return ok(name); }
+            if i == 1 || key == some("a") { return ok("a.theme"); }
+            ok("b.theme")
+        }, |label| label == "rv_package_1" || label == alias)?;
+        let mut next = if n == 2 { 3 } else { 2 };
+        let first = "rv_package_" + int_text(next);
+        next += 1;
+        if next == n { next += 1; }
+        let second = "rv_package_" + int_text(next);
+        test.equal(list_len(edits), 5);
+        test.equal((edits[0].file, edits[0].value), (3, "base"));
+        test.equal((edits[1].file, edits[1].value), (2, second));
+        test.equal((edits[2].file, edits[2].value), (1, first));
+        test.equal((edits[3].first, edits[3].last, edits[3].value), (8, 10, second));
+        test.equal((edits[4].first, edits[4].last, edits[4].width), (2, 4, 5));
+        test.equal(edits[4].value, first + " as theme");
+        let bad = package_exports([["use", "local", "path", "."]], |i,k,t| ok(t), |x| false);
+        test.expect(is_err(bad), "incomplete import");
+        let unknown = package_exports([source], |i,k,t| err("unknown"), |x| false);
+        test.expect(is_err(unknown), "resolution failed");
+        ok(())
+    })
+}

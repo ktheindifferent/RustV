@@ -154,6 +154,34 @@ fn main() -> result<unit> {
     assert decode(packed["source"]) == entry.read_text()
     assert [(decode(k), decode(v)) for k, v in packed["files"]] == [
         ("lib/greeting.rv", module.read_text()), ("lib/title.txt", (multi/"lib/title.txt").read_text())]
+    def check_package_export():
+        # A standalone export has source attachments but no manifest. Give
+        # each same-named module a stable spelling, preserving local names.
+        project = root / "packages"
+        project.mkdir()
+        for key in ("east", "west"):
+            (project / key).mkdir()
+            (project / key / "lib.rv").write_text(
+                f'module theme; pub fn caption() -> text {{ "{key}" }}\n')
+        (project / "RustV.toml").write_text('[dependencies]\neast = "east"\nwest-kit = "west"\n')
+        imports = 'use local east.theme; // 雪\nuse local "west-kit".theme as other;\n'
+        body = starter.replace('embed_text("label.txt")', 'theme.caption() + other.caption()')
+        body = body.replace("let title =", 'let rv_package_1 = "use local east.theme;";\n    let title =')
+        (project / "main.rv").write_text(imports + body)
+        output = project / "resolved.html"
+        run(project, "-o", output)
+        packed = json.loads(re.search(r"^const RUSTV_INPUT = (.+);$", output.read_text(), re.M)[1])
+        rewritten = decode(packed["source"])
+        names = dict(re.findall(r"use local (rv_package_\d+) as (\w+);", rewritten))
+        assert len(names) == 2 and "rv_package_1" not in names, names
+        assert set(names.values()) == {"theme", "other"}, names
+        assert '// 雪' in rewritten and 'let rv_package_1 = "use local east.theme;";' in rewritten
+        sources = [decode(v) for k, v in packed["files"] if decode(k).endswith(".rv")]
+        for label, local in names.items():
+            source, = [s for s in sources if s.startswith(f"module {label};")]
+            assert ('"east"' if local == "theme" else '"west"') in source, source
+
+    check_package_export()
     module.write_text('fn greeting() -> text { return 42; }')
     run(multi, "-o", page, error="greeting.rv:1:")
     assert page.read_bytes() == snapshot

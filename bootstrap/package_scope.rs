@@ -205,46 +205,78 @@ impl Packages {
             headers.push((*path, module, words, starts));
         }
         let scope = self.modules(headers.iter().map(|(p, m, ..)| (*p, m.as_str())));
-        let mut mapped = BTreeMap::new();
-        let mut serial = 0;
-        let mut portable = |ns: String| {
-            if !ns.contains('.') {
-                return ns;
+        #[cfg(rv_scanner)]
+        {
+            let files = scanner::RvList::new(
+                headers.iter_mut()
+                    .map(|(_, _, words, _)| scanner::RvList::new(std::mem::take(words)))
+                    .collect(),
+            );
+            let edits = scanner::rv_package_exports(
+                files,
+                |file, key, name| {
+                    let owner = self.owner(headers[file as usize].0);
+                    scope.resolve(self, owner, key.as_deref(), &name)
+                },
+                |name| used.contains(&name),
+            )?;
+            for edit in edits.into_vec() {
+                let file = edit.p_file as usize;
+                let starts = &headers[file].3;
+                let from = starts[edit.p_first as usize];
+                let to = starts[edit.p_last as usize] + edit.p_width as usize;
+                sources[file].1.replace_range(from..to, &edit.p_value);
             }
-            mapped
-                .entry(ns)
-                .or_insert_with(|| loop {
-                    serial += 1;
-                    let name = format!("rv_package_{serial}");
-                    if !used.contains(&name) {
-                        break name;
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let mut mapped = BTreeMap::new();
+            let mut serial = 0;
+            let mut portable = |ns: String| {
+                if !ns.contains('.') {
+                    return ns;
+                }
+                mapped
+                    .entry(ns)
+                    .or_insert_with(|| loop {
+                        serial += 1;
+                        let name = format!("rv_package_{serial}");
+                        if !used.contains(&name) {
+                            break name;
+                        }
+                    })
+                    .clone()
+            };
+            for ((_, text), (path, module, words, starts)) in sources.iter_mut().zip(headers) {
+                let owner = self.owner(path);
+                let mut edits = vec![];
+                if !module.is_empty() {
+                    if words.len() < 3 {
+                        return Err("incomplete local module header".into());
                     }
-                })
-                .clone()
-        };
-        for ((_, text), (path, module, words, starts)) in sources.iter_mut().zip(headers) {
-            let owner = self.owner(path);
-            let mut edits = vec![];
-            if !module.is_empty() {
-                let label = portable(scope.namespace(owner, &module));
-                edits.push((starts[1]..starts[1] + module.len(), label));
-            }
-            for (i, pair) in words.windows(2).enumerate() {
-                if pair[0] != "use" || pair[1] != "local" {
-                    continue;
+                    let label = portable(scope.namespace(owner, &module));
+                    edits.push((starts[1]..starts[1] + module.len(), label));
                 }
-                let qualified = words.get(i + 3).is_some_and(|word| word == ".");
-                let key = qualified.then(|| words[i + 2].as_str());
-                let pos = i + if qualified { 4 } else { 2 };
-                let name = &words[pos];
-                let mut replacement = portable(scope.resolve(self, owner, key, name)?);
-                if &replacement != name && words[pos + 1] != "as" {
-                    replacement.push_str(&format!(" as {name}"));
+                for (i, pair) in words.windows(2).enumerate() {
+                    if pair[0] != "use" || pair[1] != "local" {
+                        continue;
+                    }
+                    let qualified = words.get(i + 3).is_some_and(|word| word == ".");
+                    let key = qualified.then(|| words[i + 2].as_str());
+                    let pos = i + if qualified { 4 } else { 2 };
+                    if pos + 1 >= words.len() {
+                        return Err("incomplete local module header".into());
+                    }
+                    let name = &words[pos];
+                    let mut replacement = portable(scope.resolve(self, owner, key, name)?);
+                    if &replacement != name && words[pos + 1] != "as" {
+                        replacement.push_str(&format!(" as {name}"));
+                    }
+                    edits.push((starts[i + 2]..starts[pos] + name.len(), replacement));
                 }
-                edits.push((starts[i + 2]..starts[pos] + name.len(), replacement));
-            }
-            for (span, value) in edits.into_iter().rev() {
-                text.replace_range(span, &value);
+                for (span, value) in edits.into_iter().rev() {
+                    text.replace_range(span, &value);
+                }
             }
         }
         Ok(())
