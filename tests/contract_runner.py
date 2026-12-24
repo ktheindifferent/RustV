@@ -461,25 +461,37 @@ pub fn rv_setup() {}
 pub fn rv_final() {}
 """, {key: f"demo.{key}" for key in ("first", "setup", "final")})
     program = work / "probe.rs"
+    # Compile the same probe sink as the SDK so child output is checked
+    # against the actual setup and trial logic.
+    hooks = (ROOT / "stdlib/prelude/contract_probes.rs").read_text(encoding="utf-8")
     program.write_text("""
 extern crate self as rustv_std;
 pub mod prelude {
     pub mod contract_probes {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        pub static ACTIVE: AtomicBool = AtomicBool::new(false);
-        pub fn active() -> bool { ACTIVE.load(Ordering::SeqCst) }
+""" + hooks + """
     }
+    pub fn mark(message: &str) { contract_probes::observe(message); }
 }
 """ + probe + """
 fn main() {
-    use prelude::contract_probes::ACTIVE;
-    use std::sync::atomic::Ordering::SeqCst;
+    if std::env::args_os().nth(1).is_some() {
+        use std::sync::atomic::AtomicU8;
+        static SITE: AtomicU8 = AtomicU8::new(0);
+        rv_first();
+        prelude::contract_probes::site(&SITE, "core/demo.rv:1");
+        prelude::mark("RustV trial 7");
+        rv_first();
+        prelude::contract_probes::site(&SITE, "core/demo.rv:1");
+        print!("data");
+        eprint!("diagnostic");
+        return;
+    }
     rv_setup();
     rv_first();
     eprintln!("RustV trial 42");
-    ACTIVE.store(true, SeqCst);
+    prelude::mark("RustV trial 42");
     for _ in 0..1000 { rv_first(); }
-    ACTIVE.store(false, SeqCst);
+    prelude::mark("RustV trials done");
     eprintln!("RustV trials done");
     rv_first();
     rv_final();
@@ -489,8 +501,17 @@ fn main() {
 """, encoding="utf-8")
     binary = work / ("probe.exe" if sys.platform == "win32" else "probe")
     subprocess.run(["rustc", "--edition=2021", program, "-o", binary], check=True, timeout=60)
-    log = subprocess.run([binary], capture_output=True, check=True, timeout=30).stderr
+    env = dict(os.environ, RUSTV_TEST_CASE="test_a")
+    log = subprocess.run([binary], env=env, capture_output=True, check=True, timeout=30).stderr
     assert log.count(b"RustV measured demo.first") == 2, log
+    child = subprocess.run([binary, ""], env=env, capture_output=True, check=True, timeout=30)
+    assert (child.stdout, child.stderr) == (b"data", b"diagnostic"), child
+    # A program outside the test harness can still report with arguments.
+    del env["RUSTV_TEST_CASE"]
+    solo = subprocess.run([binary, ""], env=env, capture_output=True, check=True, timeout=30)
+    assert solo.stderr.count(b"RustV measured demo.first") == 2, solo
+    for phase in (1, 2):
+        assert f"RustV SDK site {phase} core/demo.rv:1".encode() in solo.stderr, solo
     rows, detail = contracts.read_results(BytesIO(log), contract_coverage.Measurement(None))
     assert not detail and rows["test_a"]["inputs"] == 1
     assert rows["test_a"]["hits"] == ["demo.final", "demo.first", "demo.setup"]

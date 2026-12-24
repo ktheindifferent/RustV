@@ -1204,6 +1204,11 @@ returning a UTF-8 argument, finishing without a newline or echoing a
 line through a pipe. Capture limits count bytes. Only a decimal number
 varies in the shell test. Other arguments pass directly to the child.
 
+Run `python3 tools/contracts.py stdlib.process --stage 1 --seed 828383 --sdk-coverage --replay 1`
+to check the captured output with probes enabled. The parent reports
+coverage. Child copies with arguments return their own output, including
+diagnostics. The tests compare these streams without removing any lines.
+
 Replay `0` for a 65,536-byte line ending in a newline and an equally
 long unterminated line. The tests check the truncation marker, discard
 errors and whether the writer closes before the parent waits.

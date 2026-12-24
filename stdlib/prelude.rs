@@ -29,37 +29,7 @@ compiled_calls! {
 // test runs in its own process and a trial may hand work to other threads.
 #[cfg(feature = "contract-probes")]
 #[doc(hidden)]
-pub mod contract_probes {
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-
-    static ACTIVE: AtomicBool = AtomicBool::new(false);
-
-    pub(super) fn observe(text: &str) {
-        if text == "RustV trials done" {
-            ACTIVE.store(false, Ordering::SeqCst);
-        } else if text
-            .strip_prefix("RustV trial ")
-            .is_some_and(|s| s.parse::<u64>().is_ok())
-        {
-            ACTIVE.store(true, Ordering::SeqCst);
-        }
-    }
-
-    // Record setup and the first later input trial at most once per site.
-    pub fn site(seen: &AtomicU8, label: &str) {
-        if seen.load(Ordering::Relaxed) != 2 {
-            let phase = if active() { 2 } else { 1 };
-            if seen.fetch_max(phase, Ordering::Relaxed) < phase {
-                eprintln!("RustV SDK site {phase} {label}");
-            }
-        }
-    }
-
-    #[inline]
-    pub fn active() -> bool {
-        ACTIVE.load(Ordering::SeqCst)
-    }
-}
+pub mod contract_probes;
 
 pub fn rv_stderr(text: String) -> TaskFuture<()> {
     #[cfg(feature = "contract-probes")]

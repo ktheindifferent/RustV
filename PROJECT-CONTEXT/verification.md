@@ -1563,6 +1563,15 @@ launches. Use the public calls for live capture and pipes. Link
 `core/runtime/process_io.rv` directly to test discard errors and observe
 close-before-wait ordering without a race.
 
+Replay `python3 tools/contracts.py stdlib.process --stage 1 --seed 828383 --sdk-coverage --replay 1`.
+The driver starts a case without arguments. Its copies inherit
+`RUSTV_TEST_CASE` and receive the operation as an argument. Keep
+body and site markers out of their stderr in the measured SDK.
+`stdlib/prelude/contract_probes.rs` supplies both hooks, and
+`tests/contract_runner.py` checks the same code with and without
+the inherited case. The slice adapter in `tests/contracts/kernel_host.rs`
+records its own calls, all inside trials.
+
 Use private temporary files for I/O. The SDK tests in `stdlib.audio`
 pass only invalid or empty WAVs to `audio.play_wav`. For nonempty frames
 `stdlib.playback` links the playback loop from `core/audio.rv` and all

@@ -190,7 +190,7 @@
 
 - All four [document calls](docs/api/document.md) use RustV. The module reports available converters and cache profiles, checks format signatures, selects converter arguments and enforces the input, output and timeout limits. Conversion still runs in an isolated worker. [Document trials](tests/contracts/stdlib/document.rv) check the signature search window, conversion timeout and exact input and output limits.
 
-- [Process calls](docs/api/process.md) use RustV for shell selection, output bounds, exit status, pipe framing and decoding. A full 64 KiB diagnostic ending in LF stays intact. Longer diagnostics keep their prefix and the next read starts on a new line. [Process trials](docs/contract-tests.md#check-child-processes) check capture and pipe limits with short-lived copies of the test program.
+- [Process calls](docs/api/process.md) use RustV for shell selection, output bounds, exit status, pipe framing and decoding. A full 64 KiB diagnostic ending in LF stays intact. Longer diagnostics keep their prefix and the next read starts on a new line. [Process trials](docs/contract-tests.md#check-child-processes) check capture and pipe limits with short-lived copies of the test program. Coverage markers no longer appear in the child output being checked.
 
 - [TCP and UDP](docs/api/net.md) use RustV for numeric endpoints, resolver order, read and datagram limits, framed messages, write completion and shared socket lifetimes. Closing a listener, stream or datagram socket wakes pending operations on every copy. A timed-out or oversized frame leaves its header and partial data available for a subsequent read. [Loopback tests](docs/contract-tests.md#check-tcp-and-udp) cover these operations without external services.
 

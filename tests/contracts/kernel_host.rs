@@ -10,9 +10,19 @@ pub mod prelude {
     pub mod contract_probes {
         use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
+        fn first_hit(seen: &AtomicU8) -> bool {
+            seen.load(Relaxed) != 2 && seen.swap(2, Relaxed) != 2
+        }
+
         pub fn site(seen: &AtomicU8, label: &str) {
-            if seen.load(Relaxed) != 2 && seen.swap(2, Relaxed) != 2 {
+            if first_hit(seen) {
                 eprintln!("RustV SDK site 2 {label}");
+            }
+        }
+
+        pub fn body(seen: &AtomicU8, label: &str) {
+            if first_hit(seen) {
+                eprintln!("{label}");
             }
         }
     }

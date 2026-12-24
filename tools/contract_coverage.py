@@ -144,18 +144,10 @@ def instrument(generated, names):
         if name not in names:
             return match[0]
         found.add(name)
-        # Scalar fast paths and wrappers resolve to the same RustV name.
-        # Emit again if a body first reached in setup runs inside a trial.
-        # Kernel cases have no SDK and call the kernel only inside trials.
-        active = "true" if names[name].startswith("kernel.") else "::rustv_std::prelude::contract_probes::active()"
+        # The SDK and the standalone slice adapter each supply a sink.
         return match[0] + (
             ' { static SEEN: ::std::sync::atomic::AtomicU8 = ::std::sync::atomic::AtomicU8::new(0);'
-            ' use ::std::sync::atomic::Ordering::Relaxed;'
-            ' if SEEN.load(Relaxed) != 2 {'
-            f' let phase = if {active} {{ 2 }} else {{ 1 }};'
-            ' if SEEN.fetch_max(phase, Relaxed) < phase {'
-            f' ::std::eprintln!("{MARK}{names[name]}");'
-            ' } } }\n')
+            f' ::rustv_std::prelude::contract_probes::body(&SEEN, "{MARK}{names[name]}"); }}\n')
 
     body = EMITTED.sub(lambda m: mark(m, m[1]), generated[start:])
     if any("." in name for name in names):
