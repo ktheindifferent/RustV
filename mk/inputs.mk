@@ -2,7 +2,7 @@
 # Source inventories shared by the compiler, runtime and SDK.
 
 COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs \
-    bootstrap/assets.rs bootstrap/launch.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs web/entry.rs \
+    bootstrap/assets.rs bootstrap/launch.rs bootstrap/snapshot_file.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs web/entry.rs \
     docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs \
     bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs \
     bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern/lantern_math.rv stdlib/modules/math.rs \
@@ -155,7 +155,7 @@ GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv por
 
 # Track only the bootstrap files included by stdlib/lib.rs and runtime.rs.
 # A frontend edit still regenerates the RustV modules below.
-RUNTIME_SOURCES := $(addprefix bootstrap/,runtime.rs system.rs texture.rs inflate.rs png.rs json.rs glb.rs \
+RUNTIME_SOURCES := $(addprefix bootstrap/,runtime.rs snapshot_file.rs system.rs texture.rs inflate.rs png.rs json.rs glb.rs \
     seed_executor.rs scalar.rs pure.rs value_types.rs map_serde.rs collections.rs sets.rs maps.rs slices.rs \
     sorting.rs exit_status.rs)
 SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/packages/*/Cargo.toml \

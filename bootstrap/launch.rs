@@ -6,6 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "snapshot_file.rs"]
+mod snapshot_file;
 #[path = "work.rs"]
 mod work;
 pub(super) use work::Work;
@@ -408,7 +410,8 @@ pub(super) fn tasks(args: &[OsString]) -> Result<()> {
     if path == "--help" || path == "-h" { println!("{HELP}"); return Ok(()); }
     let mut bytes = Vec::new();
     let limit = 8 * 1024 * 1024;
-    fs::File::open(path).and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
+    snapshot_file::access(|| fs::File::open(path))
+        .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
         .map_err(|e| format!("cannot read task snapshot: {e}"))?;
     if bytes.len() > limit as usize { return Err("task snapshot exceeds 8 MiB".into()); }
     let data = parse(&bytes)?;

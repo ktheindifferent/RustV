@@ -11,6 +11,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[path = "../bootstrap/snapshot_file.rs"]
+mod snapshot_file;
+
 const LIMIT: usize = 1024;
 const DEPTH: usize = 64;
 
@@ -353,7 +356,7 @@ fn publish(path: &PathBuf, snapshot: String) -> io::Result<()> {
     let mut output = File::create_new(&temp)?;
     let result = output.write_all(snapshot.as_bytes());
     drop(output);
-    let result = result.and_then(|_| fs::rename(&temp, path));
+    let result = result.and_then(|_| snapshot_file::access(|| fs::rename(&temp, path)));
     if result.is_err() {
         let _ = fs::remove_file(temp);
     }

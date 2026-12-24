@@ -140,6 +140,8 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/stages/engine_calls.py
 	python3 tests/stages/task_channels.py
 	python3 tests/stages/task_deadlines.py
+	rustc --edition=2021 --test bootstrap/snapshot_file.rs -o build/test-snapshot-file
+	build/test-snapshot-file
 	python3 tests/stages/runtime_sites.py
 	python3 tests/stages/parallel.py
 	rustc --edition=2021 --test tests/programs/concurrency/task_pool.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib \

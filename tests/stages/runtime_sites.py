@@ -29,6 +29,20 @@ def crash(*expected, raw=False):
         assert "panicked at" not in run.stderr and str(project) not in run.stderr, run
 
 
+def open_snapshot(deadline):
+    while True:
+        try:
+            return snapshot.open(encoding="utf-8")
+        except FileNotFoundError:
+            if time.monotonic() >= deadline:
+                raise
+        except PermissionError:
+            # Only retry opening a Windows handle during replacement.
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+        time.sleep(.01)
+
+
 def snapshot_when(predicate):
     deadline = time.monotonic() + 60
     last = None
@@ -36,7 +50,8 @@ def snapshot_when(predicate):
         if proc.poll() is not None:
             raise AssertionError(proc.communicate())
         if snapshot.exists():
-            data = snapshot.read_text()
+            with open_snapshot(deadline) as reader:
+                data = reader.read()
             assert "secret" not in data and "payload" not in data and str(work) not in data
             if data:
                 last = json.loads(data)
@@ -122,8 +137,14 @@ fn main() -> result<unit> {
         assert all(s in terminal for s in ("queue 1/1", "writer.rv:5:", "spawned at writer.rv:12:")), terminal
         again = json.loads(subprocess.check_output([driver, "tasks", "--json", snapshot]))
         assert blocked(again) and again["tasks"][1]["wait"]["milliseconds"] >= wait["milliseconds"]
-        proc.stdin.write("resume\n")
-        proc.stdin.flush()
+        # Windows readers can prevent replacement while open. Hold one
+        # across three sampling periods and require a fresh sample below.
+        with open_snapshot(time.monotonic() + 1) as reader:
+            proc.stdin.write("resume\n")
+            proc.stdin.flush()
+            if os.name == "nt":
+                time.sleep(.075)
+            assert blocked(json.load(reader))
         open_queue = snapshot_when(lambda s: len(s["tasks"]) == 1)
         assert not blocked(open_queue)
         stdout, stderr = proc.communicate("quit\n", timeout=30)
