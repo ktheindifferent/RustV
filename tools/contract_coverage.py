@@ -42,6 +42,20 @@ CODEC_MODULES = {
 }
 
 
+def worker_environment(parent, *, timed=False):
+    """Copy the environment without jobserver settings the child cannot use."""
+    # Python closes Make's pipe descriptors. An ordinary build can
+    # reopen a named pipe, but a timed worker might die holding a slot.
+    env = parent.copy()
+    for name in ("CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"):
+        flags = env.get(name, "")
+        for auth in re.findall(r"(?:^|\s)--jobserver-(?:auth|fds)=(\S+)", flags):
+            if timed or re.fullmatch(r"-?\d+,-?\d+", auth):
+                del env[name]
+                break
+    return env
+
+
 def trial_environment(args):
     """Use the same explicit input window for native and slice tests."""
     env = dict(os.environ, RUSTV_SEED=str(args.seed), RUSTV_CASES=str(args.cases),
@@ -91,7 +105,7 @@ def inputs(root=ROOT):
     # goal prints Make's database without running a build or changing the SDK.
     database = subprocess.check_output(
         ["make", "--no-print-directory", "-pRrn", "-f", "Makefile", "-f", "-", "contract-sources"],
-        cwd=root, input="contract-sources: ; @:\n", text=True)
+        cwd=root, env=worker_environment(os.environ), input="contract-sources: ; @:\n", text=True)
     targets = {name for row in re.findall(r"^(?:CORE_MODULES|SDK_SUPPORT) := (.+)", database, re.M)
                for name in row.split()}
     rules = dict(re.findall(r"^(build/\w+\.rs): (.*)$", database, re.M))
@@ -113,7 +127,7 @@ def emit_modules(root, targets, sites=None):
     build = root / "build"
     build.mkdir()
     shutil.copy2(BUILD / "rustv0", build / "rustv0")
-    env = os.environ.copy()
+    env = worker_environment(os.environ)
     env.pop("RUSTV_CONTRACT_SDK", None)
 
     def emit(outputs):

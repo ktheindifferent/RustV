@@ -748,6 +748,24 @@ fn main() {
     assert storage["results"]["test_storage_contract"]["inputs"] == 1
     assert session["results"]["test_storage_envelopes"]["inputs"] == 1
     assert not any(inherited.iterdir())
+
+    # Timed test processes must leave the caller's Make jobserver alone.
+    job = work / "jobserver.rv"
+    job.write_text('''use std env;
+fn test_jobserver() -> bool {
+    is_none(env.get("MAKEFLAGS")) && is_none(env.get("MFLAGS")) &&
+        is_none(env.get("CARGO_MAKEFLAGS")) && env.get("RUSTV_TRIAL_TRACE") == some("1")
+}
+''', encoding="utf-8")
+    flags = dict(MAKEFLAGS="-j2 --jobserver-auth=fifo:unused", MFLAGS="--jobserver-fds=9998,9999",
+                 CARGO_MAKEFLAGS="--jobserver-auth=9998,9999")
+    probe = dict(name="language.jobserver", source=job, cases=["test_jobserver"])
+    with patch.dict(os.environ, flags):
+        assert contract_coverage.worker_environment(flags) == {"MAKEFLAGS": flags["MAKEFLAGS"]}
+        contracts.run_batch([probe], replay)
+        assert probe["passed"], probe
+        assert all(os.environ.get(key) == value for key, value in flags.items())
+
     source = work / "probe.rv"
     source.write_text('''use std test;
 fn test_first() -> result<unit> {

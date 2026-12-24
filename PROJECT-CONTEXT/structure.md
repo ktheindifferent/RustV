@@ -32,6 +32,8 @@ python3 tools/contracts.py --list
 
 After `make compiler build/rustv2`, run `python3 tests/contract_runner.py` to verify the second snapshot independently of a submodule checkout.
 
+Run `make -j2 check-contracts` and check for jobserver warnings even when Make succeeds. With GNU Make 4.4, repeat with `--jobserver-style=pipe`. Python closes inherited pipe descriptors. The Make queries and coverage builds in [contract coverage](../tools/contract_coverage.py) can still reopen a named pipe. Timed commands in `invoke` cannot safely borrow a slot because a worker can exit while returning it or a timeout can stop the entire process group. The RustV probe in `tests/contract_runner.py` checks that the parent keeps its settings and the timed child receives neither format.
+
 ## Library sources
 
 See the [core index](../core/README.md) for a map by topic. Module entry points such as `core/tensor.rv` remain at the top level for documentation and migration reports. Related files go in family folders, with a second level for large codecs. Maintain unique RustV basenames across these folders. The build generates flat names in `build/` and direct contract tests may translate temporary copies of individual files. The [SDK index](../tools/sdk_packages.py) and [library rules](../mk/library.mk) both reject collisions.

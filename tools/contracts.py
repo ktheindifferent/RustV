@@ -715,6 +715,7 @@ def read_coverage(report, functions, traces, results, compiler, *, detailed=Fals
 
 def invoke(command, work, env, timeout, measurement=None, traces=None):
     """Set a deadline for the driver and the test processes it starts."""
+    env = contract_coverage.worker_environment(env, timed=True)
     with tempfile.TemporaryFile(dir=work) as log:
         proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, cwd=work, env=env,
