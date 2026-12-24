@@ -87,7 +87,7 @@ struct _Signature(list<text> types, text output);
 struct _Routine(text name, list<text> names, list<option<int>> lengths,
     list<bool> changes, _Signature sig, int body, int end);
 struct _Module(_Code code, Board board, map<text, _Literal> constants,
-    map<text, _Signature> hosts, list<_Routine> functions, text math_name,
+    map<text, _Signature> hosts, list<_Routine> functions, map<text,text> imports,
     map<text,_Record> records, text state);
 struct _Symbol(text kind, int slot, bool mutable, option<int> length);
 struct _Function(_Signature sig, int entry, list<_Symbol> args, int peak, int result_slot);
@@ -113,18 +113,35 @@ fn _need(_Code src, int i, text want) -> result<unit> {
 
 // Resolve the same explicit import and optional short name as a hosted
 // program. Keep this subset small enough to link entirely as AVR code.
-fn _board_import(_Code src) -> result<(text, int)> {
-    if _word(src, 0) != "use" { return ok(("", 0)); }
-    _need(src, 1, "std")?;
-    _need(src, 2, "math")?;
-    if _word(src, 3) == ";" { return ok(("math", 4)); }
-    _need(src, 3, "as")?;
-    let name = _name(src, 4)?;
-    if name == "setup" || name == "cycle" || !lex.identifier(name) {
-        return err(_error(src, 4, "invalid board module name"));
+fn _board_imports(_Code src) -> result<(map<text,text>, int)> {
+    let mut names = map<text,text>();
+    let mut modules = set<text>();
+    let mut i = 0;
+    while _word(src,i) == "use" {
+        _need(src,i+1,"std")?;
+        let module = _word(src,i+2);
+        if module != "math" && module != "modbus" {
+            return err(_error(src,i+2,"expected math or modbus"));
+        }
+        if set_contains(modules,module) {
+            return err(_error(src,i+2,"duplicate board import"));
+        }
+        set_insert(modules,module);
+        let mut name = module;
+        i += 3;
+        if _word(src,i) == "as" {
+            name = _name(src,i+1)?;
+            if name == "setup" || name == "cycle" || !lex.identifier(name) {
+                return err(_error(src,i+1,"invalid board module name"));
+            }
+            i += 2;
+        }
+        _need(src,i,";")?;
+        if map_contains(names,name) { return err(_error(src,i-1,"duplicate board module name")); }
+        put(names,name,module);
+        i += 1;
     }
-    _need(src, 5, ";")?;
-    ok((name, 6))
+    ok((names,i))
 }
 
 fn _name(_Code src, int i) -> result<text> {
@@ -143,6 +160,7 @@ fn _name(_Code src, int i) -> result<text> {
 
 fn _interface(text name) -> option<_Signature> {
     match name {
+        "serial_config" { some(_Signature(["int", "text"], "unit")) }
         "spi_begin" { some(_Signature(["int", "int"], "unit")) }
         "spi_transfer" { some(_Signature(["u16"], "u16")) }
         "i2c_start" { some(_Signature(["int", "bool"], "bool")) }
@@ -241,6 +259,21 @@ fn _arguments(_Code src, int open, int end, int expected) -> result<list<(int, i
     ok(result)
 }
 
+// USART0 is asynchronous. The format contains a data width, parity
+// letter and stop count. UCSZ02 stays clear for every supported width.
+fn _serial_format(text format) -> option<int> {
+    let raw = encoding.bytes(format);
+    if buf.len(raw) != 3 || raw[0] < 53 || raw[0] > 56 { return none(); }
+    let parity = match raw[1] {
+        78 { 0 }
+        69 { 32 }
+        79 { 48 }
+        _ { return none(); }
+    };
+    if raw[2] != 49 && raw[2] != 50 { return none(); }
+    some(((raw[0]-53)<<1) | parity | ((raw[2]-49)<<3))
+}
+
 fn _clocked(_Module tree) -> bool {
     map_contains(tree.hosts, "millis") || map_contains(tree.hosts, "micros")
 }
@@ -319,7 +352,11 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
         }
         "millis" | "micros" { w = _clock_read(w, _base(board), name == "micros"); }
         "delay_ms" | "delay_us" { w = _pause(w, name == "delay_ms"); }
-        "serial_begin" {
+        "serial_begin" | "serial_config" {
+            let shape = if name == "serial_begin" { 6 } else {
+                option_ok_or(_serial_format(string),
+                    _error(src,at,"expected serial format 5-8, N/E/O, 1/2 such as 8E1"))?
+            };
             let uart = match serial(board, fixed) {
                 ok(u) { u }
                 err(why) { return err(_error(src, at, why)); }
@@ -329,7 +366,7 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
             w = _write(w, 0xc0, if uart.double_speed { 2 } else { 0 });
             w = _write(w, 0xc5, uart.divider >> 8);
             w = _write(w, 0xc4, uart.divider);
-            w = _write(w, 0xc2, 6);
+            w = _write(w, 0xc2, shape);
             w = _write(w, 0xc1, 0x18);
         }
         "serial_text" {
@@ -548,7 +585,7 @@ fn _expr(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     }
     if start + 4 < end && _word(src, start + 1) == "." && _word(src, start + 3) == "(" &&
         src.pair[start + 3] == end - 1 {
-        return _board_math(ctx, scope, start, end, depth, w);
+        return _board_call(ctx, scope, start, end, depth, w);
     }
     if src.tokens[start].kind == lex.Kind::Name && _word(src, start + 1) == "(" &&
         src.pair[start + 1] == end - 1 {

@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Modbus application protocol V1.1b3. Addressing is zero-based. Keep
+// protocol values as integers until packing bits or big-endian words.
+use std bytes as buf;
+
+copy enum Table { Coils, Discrete, Holding, Inputs }
+eq struct Query(int code, Table table, int first, int count, int target, list<int> values);
+eq struct Reply(int code, option<int> exception, list<int> values);
+eq struct Bank(list<int> coils, list<int> discrete, list<int> holding, list<int> inputs);
+eq struct Change(Bank next, bytes response);
+eq struct Frame(option<int> transaction, int unit_id, bytes pdu);
+
+fn _bytes(list<int> data) -> bytes { option_unwrap_or(buf.from_octets(data),b"") }
+fn _word(bytes data, int i) -> int { (data[i]<<8) | data[i+1] }
+fn _bits(Table source) -> bool { source == Table::Coils || source == Table::Discrete }
+
+fn _read_code(Table source) -> int {
+    match source {
+        Table::Coils { 1 }
+        Table::Discrete { 2 }
+        Table::Holding { 3 }
+        Table::Inputs { 4 }
+    }
+}
+
+fn _table(int code) -> Table {
+    match code {
+        1 | 5 | 15 { Table::Coils }
+        2 { Table::Discrete }
+        4 { Table::Inputs }
+        _ { Table::Holding }
+    }
+}
+
+fn _span(int first, int count, int maximum) -> result<unit,int> {
+    if count == 0 || count > maximum { return err(3); }
+    if first > 65535 || count > 65536-first { return err(2); }
+    ok(())
+}
+
+fn _valid(list<int> values, bool bits) -> bool {
+    let maximum = if bits { 1 } else { 65535 };
+    for n in values { if n > maximum { return false; } }
+    true
+}
+
+// Exception 1 is an unsupported function, 2 an invalid address span
+// and 3 an invalid value. Check both halves of a combined operation.
+fn _check(Query q) -> result<unit,int> {
+    let n = list_len(q.values);
+    let code = q.code;
+    if q.table != _table(code) || code != 23 && q.target != q.first { return err(3); }
+    if code >= 1 && code <= 4 {
+        if n != 0 { return err(3); }
+        return _span(q.first,q.count,if code <= 2 { 2000 } else { 125 });
+    }
+    if code == 23 {
+        _span(q.first,q.count,125)?;
+        _span(q.target,n,121)?;
+    } else if code == 22 {
+        if n != 2 { return err(3); }
+        _span(q.first,q.count,1)?;
+    } else if code == 5 || code == 6 || code == 15 || code == 16 {
+        if q.count != n { return err(3); }
+        let maximum = if code < 15 { 1 } else { if code == 15 { 1968 } else { 123 } };
+        _span(q.first,n,maximum)?;
+    } else { return err(1); }
+    if !_valid(q.values,_bits(q.table)) { return err(3); }
+    ok(())
+}
+
+fn _checked(Query q) -> result<Query> {
+    if let err(code) = _check(q) {
+        if code == 2 { return err("Modbus address range exceeds 65535"); }
+        return err("invalid Modbus table, count or value");
+    }
+    ok(q)
+}
+
+fn read(Table source, int first, int count) -> result<Query> {
+    _checked(Query(_read_code(source),source,first,count,first,list<int>()))
+}
+
+fn write_one(Table target, int address, int value) -> result<Query> {
+    let code = if target == Table::Coils { 5 } else { 6 };
+    _checked(Query(code,target,address,1,address,[value]))
+}
+
+fn write_many(Table target, int first, list<int> values) -> result<Query> {
+    let code = if target == Table::Coils { 15 } else { 16 };
+    _checked(Query(code,target,first,list_len(values),first,values))
+}
+
+fn mask(int address, int keep, int replace) -> result<Query> {
+    _checked(Query(22,Table::Holding,address,1,address,[keep,replace]))
+}
+
+fn read_write(int first, int count, int target, list<int> values) -> result<Query> {
+    _checked(Query(23,Table::Holding,first,count,target,values))
+}
+
+fn _size(int count, bool bits) -> int {
+    if bits { (count+7)/8 } else { count*2 }
+}
+
+fn _pack(mut list<int> data, list<int> values, bool bits) -> bytes {
+    push(data,_size(list_len(values),bits));
+    if bits {
+        let mut octet = 0;
+        for i,value in values {
+            octet |= value<<(i%8);
+            if i%8 == 7 || i+1 == list_len(values) {
+                push(data,octet);
+                octet = 0;
+            }
+        }
+    } else {
+        for value in values { push(data,value>>8); push(data,value&255); }
+    }
+    _bytes(data)
+}
+
+fn _unpack(bytes raw, int start, int count, bool bits) -> result<list<int>,int> {
+    let size = _size(count,bits);
+    if size > 250 || buf.len(raw) != start+1+size || raw[start] != size { return err(3); }
+    if bits && count%8 != 0 && raw[start+size]>>(count%8) != 0 { return err(3); }
+    let mut values = list<int>();
+    for i in 0..count {
+        if bits { push(values,(raw[start+1+i/8]>>(i%8))&1); }
+        else { push(values,_word(raw,start+1+2*i)); }
+    }
+    ok(values)
+}
+
+fn request(Query q) -> result<bytes> {
+    let _ = _checked(q)?;
+    let mut data = [q.code,q.first>>8,q.first&255];
+    if q.code == 5 { return ok(_bytes([5,q.first>>8,q.first&255,q.values[0]*255,0])); }
+    if q.code == 6 || q.code == 22 {
+        for n in q.values { push(data,n>>8); push(data,n&255); }
+        return ok(_bytes(data));
+    }
+    push(data,q.count>>8);
+    push(data,q.count&255);
+    if q.code <= 4 { return ok(_bytes(data)); }
+    if q.code == 23 {
+        push(data,q.target>>8);
+        push(data,q.target&255);
+        push(data,0);
+        push(data,list_len(q.values));
+    }
+    ok(_pack(data,q.values,_bits(q.table)))
+}
+
+fn parse_request(bytes data) -> result<Query,int> {
+    let size = buf.len(data);
+    if size == 0 || size > 253 { return err(3); }
+    let code = data[0];
+    if code == 0 || code > 6 && code != 15 && code != 16 && code != 22 && code != 23 {
+        return err(1);
+    }
+    if size < 5 || code <= 6 && size != 5 { return err(3); }
+    let first = _word(data,1);
+    let mut count = _word(data,3);
+    let mut target = first;
+    let mut values = list<int>();
+    if code == 5 || code == 6 {
+        if code == 5 {
+            if count != 0 && count != 65280 { return err(3); }
+            push(values,if count == 0 { 0 } else { 1 });
+        } else { push(values,count); }
+        count = 1;
+    } else if code == 15 || code == 16 {
+        values = _unpack(data,5,count,code == 15)?;
+    } else if code == 22 {
+        if size != 7 { return err(3); }
+        values = [count,_word(data,5)];
+        count = 1;
+    } else if code == 23 {
+        if size < 10 { return err(3); }
+        target = _word(data,5);
+        values = _unpack(data,9,_word(data,7),false)?;
+    }
+    let query = Query(code,_table(code),first,count,target,values);
+    _check(query)?;
+    ok(query)
+}
+
+fn exception(int function, int number) -> result<bytes> {
+    if function == 0 || function >= 128 || number == 0 || number > 255 {
+        return err("invalid Modbus exception");
+    }
+    ok(_bytes([function|128,number]))
+}
+
+fn reply(Query q, list<int> data) -> result<bytes> {
+    let raw = request(q)?;
+    if q.code <= 4 || q.code == 23 {
+        let bits = _bits(q.table);
+        if list_len(data) != q.count || !_valid(data,bits) { return err("invalid read result"); }
+        return ok(_pack([q.code],data,bits));
+    }
+    if list_len(data) != 0 { return err("unexpected data for a write"); }
+    if q.code == 15 || q.code == 16 { return ok(raw[..5]); }
+    ok(raw)
+}
+
+fn parse_reply(Query q, bytes data) -> result<Reply> {
+    let _ = _checked(q)?;
+    if buf.len(data) < 2 || buf.len(data) > 253 { return err("invalid Modbus response length"); }
+    if data[0] == (q.code|128) && buf.len(data) == 2 && data[1] != 0 {
+        return ok(Reply(q.code,some(data[1]),list<int>()));
+    }
+    if data[0] != q.code { return err("wrong function in response"); }
+    if q.code <= 4 || q.code == 23 {
+        let ok(values) = _unpack(data,1,q.count,_bits(q.table)) else {
+            return err("invalid byte count or padding in read response");
+        };
+        return ok(Reply(q.code,none(),values));
+    }
+    if data != reply(q,list<int>())? { return err("wrong write acknowledgement"); }
+    ok(Reply(q.code,none(),list<int>()))
+}
+
+// A value-type device for tests, offline simulations and explicit
+// application adapters. Writes produce a new bank after all bounds checks.
+// Protocol errors leave the supplied tables untouched.
+fn _source(Bank state, Table source) -> list<int> {
+    match source {
+        Table::Coils { state.coils }
+        Table::Discrete { state.discrete }
+        Table::Holding { state.holding }
+        Table::Inputs { state.inputs }
+    }
+}
+
+fn _fault(Bank state, int code, int number) -> result<Change> {
+    ok(Change(state,exception(code,number)?))
+}
+
+fn apply(mut Bank state, bytes pdu) -> result<Change> {
+    if buf.len(pdu) == 0 || buf.len(pdu) > 253 || pdu[0] == 0 || pdu[0] > 127 {
+        return err("expected a Modbus request PDU");
+    }
+    let parsed = parse_request(pdu);
+    if let err(number) = parsed { return _fault(state,pdu[0],number); }
+    let ok(q) = parsed else { return err("missing query"); };
+    let length = list_len(_source(state,q.table));
+    if length > 65536 { return err("table exceeds 65536 entries"); }
+    let end = q.first+q.count;
+    if end > length || q.code == 23 && q.target+list_len(q.values) > length {
+        return _fault(state,q.code,2);
+    }
+    if q.code == 22 {
+        let old = state.holding[q.first];
+        if old > 65535 { return err("invalid holding register"); }
+        let keep = q.values[0];
+        state.holding[q.first] = (old&keep) | (q.values[1]&(~keep));
+    } else if q.code > 4 {
+        for i,value in q.values {
+            if q.table == Table::Coils { state.coils[q.target+i] = value; }
+            else { state.holding[q.target+i] = value; }
+        }
+    }
+    let mut data = list<int>();
+    if q.code <= 4 || q.code == 23 {
+        let source = _source(state,q.table);
+        for i in q.first..end { push(data,source[i]); }
+    }
+    ok(Change(state,reply(q,data)?))
+}
+
+// RTU uses a reflected 16-bit CRC, transmitted low byte first. A
+// complete frame is delimited by the serial link, never by a scan for
+// a matching checksum inside the data.
+fn update_crc(u16 previous, u16 octet) -> u16 {
+    let mut value = previous ^ (octet & 255u16);
+    for _ in 0..8 {
+        if (value & 1u16) == 0u16 { value = value >> 1; }
+        else { value = (value >> 1) ^ 0xa001u16; }
+    }
+    value
+}
+
+fn crc16(bytes data) -> int {
+    let mut value = 65535u16;
+    for i in 0..buf.len(data) { value = update_crc(value,option_unwrap_or(to_u16(data[i]),0u16)); }
+    option_unwrap_or(to_int(value),0)
+}
+
+fn _pdu(bytes data) -> bool {
+    buf.len(data) >= 1 && buf.len(data) <= 253 && (data[0]&127) != 0
+}
+
+fn rtu(int unit_id, bytes pdu) -> result<bytes> {
+    if unit_id > 247 || !_pdu(pdu) { return err("invalid RTU unit or PDU"); }
+    let raw = buf.concat(_bytes([unit_id]),pdu);
+    let check = crc16(raw);
+    ok(buf.concat(raw,_bytes([check&255,check>>8])))
+}
+
+fn parse_rtu(bytes raw) -> result<Frame> {
+    let size = buf.len(raw);
+    if size < 4 || size > 256 || raw[0] > 247 { return err("invalid RTU frame length or unit"); }
+    let end = size-2;
+    if crc16(raw[..end]) != raw[end]+(raw[end+1]<<8) { return err("RTU checksum mismatch"); }
+    let pdu = raw[1..end];
+    if !_pdu(pdu) { return err("missing Modbus function"); }
+    ok(Frame(none(),raw[0],pdu))
+}
+
+// In a TCP header the byte count includes the unit byte and the PDU.
+// Keep partial headers and payloads across transport reads.
+fn tcp(int transaction, int unit_id, bytes pdu) -> result<bytes> {
+    if transaction > 65535 || unit_id > 255 || !_pdu(pdu) {
+        return err("invalid TCP transaction, unit or PDU");
+    }
+    let head = _bytes([transaction>>8,transaction&255,0,0,0,buf.len(pdu)+1,unit_id]);
+    ok(buf.concat(head,pdu))
+}
+
+fn _tcp_size(bytes data, int first) -> result<int> {
+    let count = _word(data,first+4);
+    if _word(data,first+2) != 0 || count < 2 || count > 254 {
+        return err("invalid Modbus TCP header");
+    }
+    ok(6+count)
+}
+
+fn parse_tcp(bytes data) -> result<Frame> {
+    if buf.len(data) < 8 || _tcp_size(data,0)? != buf.len(data) { return err("expected one TCP frame"); }
+    let pdu = data[7..];
+    if !_pdu(pdu) { return err("missing Modbus function"); }
+    ok(Frame(some(_word(data,0)),data[6],pdu))
+}
+
+eq struct Decoder(private bytes pending);
+eq struct Batch(Decoder next, list<Frame> frames);
+
+fn decoder() -> Decoder { Decoder(b"") }
+
+fn feed(Decoder state, bytes block) -> result<Batch> {
+    if buf.len(block) > 1048576 { return err("Modbus TCP block exceeds one MiB"); }
+    let data = buf.concat(state.pending,block);
+    let mut at = 0;
+    let mut frames = list<Frame>();
+    while buf.len(data)-at >= 6 {
+        let n = _tcp_size(data,at)?;
+        if n > buf.len(data)-at { break; }
+        if list_len(frames) == 4096 { return err("too many frames in one read"); }
+        push(frames,parse_tcp(data[at..at+n])?);
+        at += n;
+    }
+    ok(Batch(Decoder(data[at..]),frames))
+}
+
+fn finish(Decoder state) -> result<unit> {
+    if buf.len(state.pending) != 0 { return err("truncated Modbus TCP frame"); }
+    ok(())
+}
+
+fn confirm(Frame sent, Frame received) -> result<Reply> {
+    if sent.transaction != received.transaction || sent.unit_id != received.unit_id {
+        return err("Modbus transaction or unit mismatch");
+    }
+    if is_none(sent.transaction) && sent.unit_id == 0 { return err("RTU broadcasts have no reply"); }
+    let ok(query) = parse_request(sent.pdu) else { return err("invalid original request"); };
+    parse_reply(query,received.pdu)
+}
+
+// A serial adapter supplies the measured idle interval *between*
+// characters, excluding the time spent transmitting them. Bytes in a
+// block are contiguous. Empty blocks report additional idle time.
+eq struct Serial(private int gap, private int quiet, private int elapsed,
+    private bytes data, private bool bad);
+eq struct SerialStep(Serial next, option<Frame> frame, bool discarded);
+
+fn serial(int baud) -> result<Serial> {
+    if baud == 0 { return err("expected a positive baud rate"); }
+    // At up to 19200 baud use 11 bits per character. Round the maximum
+    // internal gap down and the minimum frame separator up.
+    let gap = if baud > 19200 { 750 } else { 16500000/baud };
+    let quiet = if baud > 19200 { 1750 } else { (38500000+baud-1)/baud };
+    ok(Serial(gap,quiet,0,b"",false))
+}
+
+fn receive(mut Serial state, int idle_us, bytes block) -> SerialStep {
+    let mut frame = none::<Frame>();
+    let mut discarded = false;
+    if idle_us >= state.quiet-state.elapsed {
+        if state.bad { discarded = true; }
+        else if buf.len(state.data) > 0 {
+            if let ok(packet) = parse_rtu(state.data) { frame = some(packet); }
+            else { discarded = true; }
+        }
+        state.data = b"";
+        state.bad = false;
+        state.elapsed = 0;
+    } else { state.elapsed += idle_us; }
+    if buf.len(block) > 0 {
+        if state.elapsed > state.gap && buf.len(state.data) > 0 ||
+            buf.len(block) > 256-buf.len(state.data) {
+            state.bad = true;
+            state.data = b"";
+        }
+        if !state.bad { state.data = buf.concat(state.data,block); }
+        state.elapsed = 0;
+    }
+    SerialStep(state,frame,discarded)
+}

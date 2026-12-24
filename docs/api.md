@@ -180,6 +180,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`http_stream` · Frame HTTP requests and streamed replies](api/http_stream.md)
 - [`lfs` · Update a Git LFS checkout](api/lfs.md)
 - [`local_http` · Serve a page on loopback](api/local_http.md)
+- [`modbus` · Read sensors and simulate devices with Modbus](api/modbus.md)
 - [`mqtt` · Exchange sensor messages with MQTT](api/mqtt.md)
 - [`multipart` · Upload files with multipart forms](api/multipart.md)
 - [`net` · Connect with TCP, UDP and WebSockets](api/net.md)

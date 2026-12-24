@@ -53,6 +53,7 @@ COMPILER_SOURCES += core/uefi.rv core/uefi_serial.rv core/uefi_ata.rv core/uefi_
 COMPILER_SOURCES += core/arduino.rv core/arduino_records.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv stdlib/modules/arduino_types.rs
 COMPILER_SOURCES += core/firmware.rv stdlib/modules/firmware_types.rs
 COMPILER_SOURCES += core/source.rv stdlib/modules/source_types.rs
+COMPILER_SOURCES += core/modbus.rv stdlib/modules/modbus_types.rs
 COMPILER_SOURCES += core/mqtt.rv stdlib/modules/mqtt_types.rs
 COMPILER_SOURCES += core/wire.rv stdlib/modules/wire_types.rs
 COMPILER_SOURCES += core/devices.rv stdlib/modules/devices_types.rs
@@ -108,7 +109,7 @@ IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/sha256_stream.rs build/library_arc
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records layout log math matrix mqtt multipart music navigation neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records layout log math matrix modbus mqtt multipart music navigation neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -155,6 +156,7 @@ check-arduino: compiler-arduino
 	build/rustv1 check --fast --lib examples/arduino/climate.rv
 	build/rustv1 check --fast --lib examples/arduino/trace.rv
 	build/rustv1 check --fast --lib examples/arduino/meter.rv
+	build/rustv1 check --fast --lib examples/arduino/register_bank.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_clock.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_arrays.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_choices.rv
@@ -171,9 +173,12 @@ check-arduino: compiler-arduino
 	sed '/^host fn /d' examples/arduino/meter.rv > build/arduino-meter.rv
 	build/rustv1 test tests/arduino_uart.rv tests/arduino_meter.rv build/arduino-meter.rv
 	build/rustv1 run tests/arduino_uart.rv tests/arduino_state.rv tests/arduino_meter.rv build/arduino-meter.rv > build/avr-meter.ref
+	sed '/^host fn /d' examples/arduino/register_bank.rv > build/arduino-station.rv
+	build/rustv1 test tests/arduino_station.rv build/arduino-station.rv
 	build/rustv1 run tests/arduino_qemu.rv
 	build/rustv1 run examples/iot/climate_log.rv -- sht3x temperature build/avr-climate.out build/temperature.csv
 	build/rustv1 run examples/iot/trace_report.rv -- build/avr-trace-uno.out
+	build/rustv1 run examples/iot/panel_meter.rv -- build/avr-registers-uno.out
 
 build/rustv: build/rustv1
 	ln -sfn rustv1 "$@"
@@ -778,6 +783,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/firmware.rs build/firmware-stage2.rs
 	build/rustv2 emit-module core/source.rv compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv -o build/source-stage2.rs
 	cmp build/source.rs build/source-stage2.rs
+	build/rustv2 emit-module core/modbus.rv -o build/modbus-stage2.rs
+	cmp build/modbus.rs build/modbus-stage2.rs
 	build/rustv2 emit-module core/mqtt.rv -o build/mqtt-stage2.rs
 	cmp build/mqtt.rs build/mqtt-stage2.rs
 	build/rustv2 emit-module core/wire.rv -o build/wire-stage2.rs
@@ -1249,13 +1256,15 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/plot.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/dsp.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/datagrid.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv tests/contracts/stdlib/sensor_trace.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/modbus.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv tests/contracts/stdlib/sensor_trace.rv
 	build/rustv1 check --fast examples/iot/climate_log.rv
 	build/rustv1 test examples/iot/trace_report.rv
+	build/rustv1 test examples/iot/panel_meter.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/source.rv tests/contracts/stdlib/firmware.rv tests/contracts/stdlib/arduino.rv
 	build/rustv1 check --fast --lib examples/arduino/light_probe.rv
 	build/rustv1 check --fast --lib examples/arduino/trace.rv
 	build/rustv1 check --fast --lib examples/arduino/meter.rv
+	build/rustv1 check --fast --lib examples/arduino/register_bank.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv tests/contracts/stdlib/disk.rv tests/contracts/stdlib/fat.rv tests/contracts/stdlib/initrd.rv tests/contracts/stdlib/packed.rv
 	build/rustv1 check --fast examples/os/compile.rv
 	build/rustv1 check --fast examples/os/inspect.rv

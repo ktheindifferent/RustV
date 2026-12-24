@@ -160,6 +160,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("log", StandardLibrary::Modules),
     ("math", StandardLibrary::Modules),
     ("matrix", StandardLibrary::Modules),
+    ("modbus", StandardLibrary::Modules),
     ("mqtt", StandardLibrary::Modules),
     ("multipart", StandardLibrary::Modules),
     ("music", StandardLibrary::Modules),

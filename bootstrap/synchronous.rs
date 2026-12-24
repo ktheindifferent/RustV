@@ -332,6 +332,7 @@ embedded_modules! {
     "arduino" => include_str!("../stdlib/modules/arduino_types.rs"),
     "firmware" => include_str!("../stdlib/modules/firmware_types.rs"),
     "source" => include_str!("../stdlib/modules/source_types.rs"),
+    "modbus" => include_str!("../stdlib/modules/modbus_types.rs"),
     "mqtt" => include_str!("../stdlib/modules/mqtt_types.rs"),
     "wire" => include_str!("../stdlib/modules/wire_types.rs"),
     "devices" => include_str!("../stdlib/modules/devices_types.rs"),

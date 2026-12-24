@@ -28,6 +28,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`devices`](api/devices.md) | Debounce switches, decode quadrature, keep timers in phase and turn raw readings into calibrated values. |
 | [`sensors`](api/sensors.md) | Read dual-channel ADC streams, track gaps, decode calibration registers and convert SHT3x, SHT4x, DS18B20, BMP280 and BME280 readings. |
 | [`wire`](api/wire.md) | Encode COBS and SLIP frames, check CRC-16 and recover after damaged packets. |
+| [`modbus`](api/modbus.md) | Poll coils and registers, simulate a station and exchange binary frames over serial or TCP. |
 | [`mqtt`](api/mqtt.md) | Encode MQTT 3.1.1 packets and drive a transport-independent client with QoS 0, 1 and 2. |
 | [`source`](api/source.md) | Token positions, balanced delimiters, literal conversion and ordered edits. |
 | [`forms`](api/forms.md) | Define reusable fields, validate editable drafts and bind submitted values in declaration order. |

@@ -468,13 +468,22 @@ fn _for_block(_Context ctx, mut map<text, _Symbol> scope, int at, int body,
     ok(_Body(w, branch.next, _max(peak, branch.stack), list<int>(), false))
 }
 
-fn _board_math(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
+fn _board_call(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
-    if ctx.tree.math_name == "" || _word(src, start) != ctx.tree.math_name {
-        return err(_error(src, start, "expected the name from 'use std math;'"));
-    }
+    let module = option_ok_or(map_get(ctx.tree.imports,_word(src,start)),
+        _error(src,start,"expected an imported board module"))?;
     let method = _word(src, start + 2);
+    if module == "modbus" {
+        if method != "update_crc" { return err(_error(src,start+2,"expected update_crc")); }
+        let args = _arguments(src,start+3,end-1,2)?;
+        let a = _expr(ctx,scope,args[0].0,args[0].1,depth+1,w)?;
+        let b = _expr(ctx,scope,args[1].0,args[1].1,depth+1,_save(a.w))?;
+        if a.kind != "u16" || b.kind != "u16" {
+            return err(_error(src,start,"update_crc expects two u16 arguments"));
+        }
+        return ok(_Expr(_crc_octet(_restore(b.w)),"u16",_max(a.stack,2+b.stack)));
+    }
     let op = match method {
         "checked_add" | "saturating_add" | "wrapping_add" { "+" }
         "checked_sub" | "saturating_sub" | "wrapping_sub" { "-" }

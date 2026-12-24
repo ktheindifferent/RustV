@@ -688,6 +688,46 @@ A serial frame reader with a format, maximum payload size, optional checksum and
 
 One read returns `wire.Decoder next`, `list<bytes> frames` in receive order, and the counts `int invalid`, `int oversized` and `int corrupt` for the current chunk.
 
+### `modbus.Table`
+
+Choose `modbus.Table::Coils` for writable bits, `Discrete` for input bits, `Holding` for writable registers or `Inputs` for input registers.
+
+### `modbus.Query`
+
+A request has `int code`, `modbus.Table table`, `int first`, `int count`, `int target` and `list<int> values`. A combined operation has a separate write target and read span. The values of a mask query are the keep and replacement masks.
+
+### `modbus.Reply`
+
+A response carries `int code`, `option<int> exception` and `list<int> values`. The code is the original function, including when the device reports a fault.
+
+### `modbus.Bank`
+
+The four zero-based tables are `list<int> coils`, `list<int> discrete`, `list<int> holding` and `list<int> inputs`. Each word is an unsigned 16-bit value. Each bit is 0 or 1.
+
+### `modbus.Change`
+
+A simulation step returns `modbus.Bank next` and the outgoing `bytes response` without a transport header.
+
+### `modbus.Frame`
+
+Both transports carry `int unit_id` and `bytes pdu`. The `option<int> transaction` is present for TCP and absent for RTU.
+
+### `modbus.Decoder`
+
+Opaque state for a TCP stream. Keep one per connection.
+
+### `modbus.Batch`
+
+A TCP read yields `modbus.Decoder next` and `list<modbus.Frame> frames` in arrival order.
+
+### `modbus.Serial`
+
+Opaque state for an RTU receiver. Keep one per serial line.
+
+### `modbus.SerialStep`
+
+Use `modbus.Serial next` for the following bytes. The previous packet appears as `option<modbus.Frame> frame` at a separator. The flag `bool discarded` reports a malformed packet at that boundary.
+
 ### `mqtt.Kind`
 
 One of `mqtt.Kind::Connect`, `ConnAck`, `Publish`, `PubAck`, `PubRec`, `PubRel`, `PubComp`, `Subscribe`, `SubAck`, `Unsubscribe`, `UnsubAck`, `PingReq`, `PingResp` and `Disconnect`.

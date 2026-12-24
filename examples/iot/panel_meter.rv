@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run a read-only, loopback Modbus TCP exchange, or decode the raw
+// bytes of a reply from examples/arduino/register_bank.rv.
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std io;
+use std modbus as bus;
+use std net;
+use std task;
+use std time;
+
+const UNIT = 17;
+const WAIT = 10000;
+
+fn query() -> result<bytes> {
+    bus.request(bus.read(bus.Table::Inputs,0,4)?)
+}
+
+fn values(bus.Frame request, bus.Frame response) -> result<list<int>> {
+    let reply = bus.confirm(request,response)?;
+    if let some(code) = reply.exception { return err(f"station exception {code}"); }
+    let words = reply.values;
+    if list_len(words) != 4 || words[0] > 1023 || words[1] > 1023 ||
+        words[3] > 1023 || words[0] > words[3] { return err("invalid station sample"); }
+    ok(words)
+}
+
+fn serial(bytes raw) -> result<list<int>> {
+    let request = bus.parse_rtu(bus.rtu(UNIT,query()?)?)?;
+    values(request,bus.parse_rtu(raw)?)
+}
+
+fn receive(net.Connection link, int count) -> result<list<bus.Frame>> {
+    let start = time.monotonic_ms();
+    let mut state = bus.decoder();
+    let mut frames = list<bus.Frame>();
+    while list_len(frames) < count {
+        let elapsed = time.monotonic_ms()-start;
+        if elapsed >= WAIT { return err("meter timed out"); }
+        // Even a complete header takes several reads. A chunk can also
+        // include the end of one payload and the start of the next.
+        let some(raw) = net.tcp_read(link,5,WAIT-elapsed)? else { return err("meter timed out"); };
+        if raw == b"" { return err("unexpected end of stream"); }
+        let batch = bus.feed(state,raw)?;
+        state = batch.next;
+        list_extend(frames,batch.frames);
+    }
+    bus.finish(state)?;
+    if list_len(frames) != count { return err("too many frames"); }
+    ok(frames)
+}
+
+fn respond(net.Connection link) -> result<unit> {
+    let requests = receive(link,3)?;
+    let mut replies = list<bytes>();
+    for i,frame in requests {
+        let id = option_ok_or(frame.transaction,"missing transaction")?;
+        if frame.unit_id != UNIT || frame.pdu != query()? {
+            return err("expected a four-register read");
+        }
+        let a = 113+i;
+        let bank = bus.Bank([],[],[],[a,1023-a,i+1,a]);
+        let result = bus.apply(bank,frame.pdu)?;
+        push(replies,bus.tcp(id,UNIT,result.response)?);
+    }
+    // TCP keeps byte order. This simulated device finishes the third
+    // transaction first, so the client must correlate by identifier.
+    net.tcp_write(link,buf.join([replies[2],replies[0],replies[1]],b""),WAIT)
+}
+
+fn simulate(net.Listener room) -> result<unit> {
+    let some(link) = net.tcp_accept(room,WAIT)? else { return err("no local reader"); };
+    let outcome = respond(link);
+    net.tcp_close(link);
+    outcome
+}
+
+fn correlate(list<bus.Frame> queries, list<bus.Frame> replies) -> result<list<list<int>>> {
+    let mut index = map<int,int>();
+    let mut rows = [for _ in queries { list<int>() }];
+    for i,request in queries {
+        let id = option_ok_or(request.transaction,"not a TCP query")?;
+        if is_some(map_get(index,id)) { return err("duplicate request"); }
+        put(index,id,i);
+    }
+    if list_len(queries) != list_len(replies) { return err("wrong reply count"); }
+    for reply in replies {
+        let id = option_ok_or(reply.transaction,"not a TCP reply")?;
+        let i = option_ok_or(map_get(index,id),"unexpected transaction")?;
+        if list_len(rows[i]) != 0 { return err("duplicate response"); }
+        rows[i] = values(queries[i],reply)?;
+    }
+    ok(rows)
+}
+
+fn poll(net.Connection link) -> result<list<list<int>>> {
+    let mut requests = list<bus.Frame>();
+    for id in [65535,0,1] {
+        let raw = bus.tcp(id,UNIT,query()?)?;
+        push(requests,bus.parse_tcp(raw)?);
+        net.tcp_write(link,raw,WAIT)?;
+    }
+    correlate(requests,receive(link,3)?)
+}
+
+fn local_demo() -> result<list<list<int>>> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,room,|listener| simulate(listener));
+    let link = net.tcp_connect(room.address,WAIT)?;
+    let rows = poll(link);
+    net.tcp_close(link);
+    let done = task.gather(jobs)?;
+    net.listener_close(room);
+    done[0]?;
+    rows
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) > 1 { return err("usage: panel_meter [RTU_REPLY]"); }
+    let samples = if list_len(files) == 0 { local_demo()? }
+        else { [serial(fs.read_regular_bounded(files[0],256)?)?] };
+    let request = encoding.hex(bus.rtu(UNIT,query()?)?);
+    io.write_line("RTU read request  "+request)?;
+    io.write_line("A0,A1,count,peak")?;
+    for s in samples { io.write_line(f"{s[0]},{s[1]},{s[2]},{s[3]}")?; }
+    ok(())
+}
+
+fn test_meter_samples() -> result<unit> {
+    let samples = local_demo()?;
+    if samples != [[113,910,1,113],[114,909,2,114],[115,908,3,115]] {
+        return err("wrong station readings");
+    }
+    let clean = hex"04080071038e00010071";
+    let raw = bus.rtu(UNIT,clean)?;
+    if serial(raw)? != samples[0] || is_ok(serial(bus.rtu(16,clean)?)) ||
+        is_ok(serial(bus.rtu(UNIT,hex"8402")?)) || is_ok(serial(raw[..12])) ||
+        is_ok(serial(bus.rtu(UNIT,hex"04080071038e00010070")?)) {
+        return err("wrong serial result");
+    }
+    let sent = bus.parse_tcp(bus.tcp(31,UNIT,query()?)?)?;
+    let next = bus.parse_tcp(bus.tcp(32,UNIT,query()?)?)?;
+    let first = bus.parse_tcp(bus.tcp(31,UNIT,clean)?)?;
+    if is_ok(correlate([sent,next],[first,first])) || is_ok(correlate([next],[first])) ||
+        is_ok(correlate([sent,sent],[first,first])) || is_ok(correlate([sent,next],[first])) {
+        return err("mismatched transaction");
+    }
+    ok(())
+}

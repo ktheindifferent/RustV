@@ -282,6 +282,8 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [UEFI boot report](examples/os/boot_card.rv) | Run `make compiler-os` and `build/rustv-os examples/os/boot_card.rv -o build/BOOTX64.EFI`. The [kernel guide](docs/kernels.md) covers QEMU, memory maps and the framebuffer. |
 | [Kernel fault banner](examples/os/fault_banner.rv) | Add [a stack-guard diagnostic](docs/kernels.md#stop-on-a-kernel-fault) to a paged kernel with `--fault-handler`. |
 | [Two-channel sampler](examples/arduino/trace.rv) | [Record timed ADC pairs](docs/boards.md#capture-two-channels), change the interval over serial and replay a checked waveform on an emulator. |
+| [Panel Meter](examples/iot/panel_meter.rv) | [Simulate three concurrent reads](docs/boards.md#follow-the-station-on-a-desktop) on loopback, or decode a recorded serial reply. |
+| [Register station](examples/arduino/register_bank.rv) | [Read two analog channels](docs/boards.md#read-a-register-station) over Modbus RTU or [simulate a register bank](docs/api/modbus.md) in the playground. |
 | [Arduino rolling meter](examples/arduino/meter.rv) | [Keep an eight-sample window](docs/boards.md#run-the-rolling-meter) between calls and stream CSV. |
 | [Arduino light probe](examples/arduino/light_probe.rv) | Run `make compiler-arduino` and `build/rustv-arduino uno examples/arduino/light_probe.rv build/probe.hex` to produce Intel HEX. The [board guide](docs/boards.md) also shows how to send emulated readings to MQTT. |
 | [Trace Scope](examples/lantern/trace_scope.rv) | [Read a board capture](docs/boards.md#inspect-a-recording), zoom in on rising edges and export the visible samples as CSV. |

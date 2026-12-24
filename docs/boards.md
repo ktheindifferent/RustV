@@ -21,7 +21,7 @@ In an installed SDK, use the included [command source](../examples/arduino/compi
 - Use `let`, `let mut`, assignments and arithmetic compound assignments. Names cannot shadow a local or constant. Use [branches and patterns](#branch-on-a-reading), `for`, `while`, `loop`, `break`, `continue`, `return` and a final value expression. A value-returning helper must cover all paths.
 - Use `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `~`, `<<` and `>>` on `u16`. Arithmetic wraps at sixteen bits. Shift counts are constants from 0 through 15. Division or remainder by zero halts execution. Comparisons are unsigned. Booleans support equality, `!`, `&&` and `||` with short-circuit evaluation.
 - Declare a runtime index with `let mut cursor: int = 0;`. On AVR a runtime `int` ranges from 0 through 65,535. It supports arithmetic, `&`, `|`, `^` and comparisons. Overflow and underflow halt execution. Keep larger constant arguments such as baud rates in their board calls.
-- The limits are 128 KiB of source, 32,768 tokens, 128 functions, 24 nested blocks and 40 nested expression levels. The browser has smaller [playground limits](playground.md). The board compiler accepts the [math subset](#choose-the-arithmetic-for-a-board-value) below. Other imports, dynamic collections, heap allocation, user-defined interrupts and general host calls are outside this target.
+- The limits are 128 KiB of source, 32,768 tokens, 128 functions, 24 nested blocks and 40 nested expression levels. The browser has smaller [playground limits](playground.md). The board compiler accepts the [math subset](#choose-the-arithmetic-for-a-board-value) below and [`modbus.update_crc`](#read-a-register-station). Other imports, dynamic collections, heap allocation, user-defined interrupts and general host calls are outside this target.
 
 ## Keep samples in a fixed array
 
@@ -214,6 +214,43 @@ Begin a file with `use std math;` or `use std math as m;` to use these [integer 
 
 For example, `option_unwrap_or(math.checked_div(total, count), 0u16)` handles an empty sample window. The board subset supports `is_some`, `is_none` and `option_unwrap_or` on the checked results.
 
+## Read a register station
+
+[Register bank](../examples/arduino/register_bank.rv) responds to eight-byte Modbus RTU queries addressed to unit 17. Its four read-only input registers are A0, A1, the successful read count modulo 65,536 and the highest A0 so far. The two channels are sampled in order for every successful function 4 query. This example uses UART0 directly. It has no RS-485 driver enable control.
+
+```sh
+make compiler-arduino
+build/rustv-arduino uno examples/arduino/register_bank.rv build/registers.hex
+make check-arduino
+```
+
+Use 9,600 baud, eight data bits, even parity and one stop bit. Select inputs, starting at zero, with quantity four. The [RTU decoder](api/modbus.md#separate-frames-using-silence) and [TCP stream decoder](api/modbus.md#read-a-tcp-stream) also run in the playground.
+
+Hold D2 low at reset to use repeatable samples. The first successful reply contains `113 910 1 113` and the next contains `114 909 2 114`. With the internal pull-up holding D2 high, the program uses the ADC. The demo ignores bad checksums, wrong units, broadcasts and damaged frames. An unsupported function in an eight-byte request returns exception 1. An out-of-range span returns 2 and an invalid count returns 3.
+
+`make check-arduino` boots the firmware in QEMU, supplies queries on the emulated serial port and compares replies with the desktop [Modbus codec](api/modbus.md). Allow the board to finish starting before sending a frame. The test checks serial data and firmware behavior. Timing tolerance, parity on the wire and the analog inputs still need measurement on a physical board.
+
+The board subset accepts `use std modbus as bus;` alongside `use std math;`. Only `bus.update_crc(previous,octet)` from this module runs on AVR. Both arguments and its result are `u16`. Start at `65535u16`. After folding a complete frame including the two checksum bytes, the result must be zero.
+
+### Follow the station on a desktop
+
+Run [Panel Meter](../examples/iot/panel_meter.rv) with no arguments to simulate three reads of the same station on a temporary loopback port. The reader sends transaction numbers 65,535, 0 and 1. The simulated station completes the last one first. The reader handles five-byte chunks and restores request order before printing.
+
+```sh
+build/rustv1 run examples/iot/panel_meter.rv
+build/rustv1 run examples/iot/panel_meter.rv -- build/avr-registers-uno.out
+```
+
+The second command decodes a raw serial reply captured by `make check-arduino`. Pass a file containing exactly one reply to unit 17's four-register request. The input must be binary, with the CRC present. The first reading looks like this.
+
+```text
+RTU read request  110400000004f359
+A0,A1,count,peak
+113,910,1,113
+```
+
+The request line shows the eight bytes to send in hexadecimal. Panel Meter does not open a serial port. It rejects replies with invalid checksums, the wrong address or values outside this station’s ten-bit sample range.
+
 ## Capture two channels
 
 [Trace](../examples/arduino/trace.rv) reads ADC channels A0 and A1 in sequence. It starts at one pair every 4 ms. At 115200 baud, send `p` to pause after the current packet, `r` to resume, `-` to double the interval or `+` to halve it. The interval stays between 4 and 128 ms. The loop checks for input between outgoing bytes and never overwrites a frame in progress.
@@ -267,8 +304,9 @@ Declare only the functions you need. For example, `host fn digital_write(int pin
 | `serial_writable() -> bool` | Report whether UART0 can accept another byte. |
 | `serial_poll() -> u16` | Return 65535 immediately when empty. Otherwise consume one byte. Values 0 through 255 are clean. Higher values carry the byte in the low eight bits and [status flags](https://onlinedocs.microchip.com/oxy/GUID-EC8D3BAB-0B5E-454F-AB6E-6A7C91C6F103-en-US-3/GUID-292AFB57-4F86-4BAB-A5D3-FA137047A790.html) for parity (`0x100`), overrun (`0x200`) and framing (`0x400`). |
 | `delay_ms(u16 duration)` and `delay_us(u16 duration)` | Busy-wait for approximately the requested duration at 16 MHz. Instruction overhead matters for short delays. |
+| `serial_config(int baud, text format)` | Set UART0 data bits from 5 to 8, parity `N`, `E` or `O`, and 1 or 2 stop bits. Use a three-character literal such as `"8E1"` or `"8N2"`. |
 | `serial_begin(int baud)` | Configure UART0 for eight data bits, no parity and one stop bit. |
-| `serial_ready() -> bool` and `serial_get() -> u16` | Check for a byte or block for one. Call `serial_begin` before using UART0. |
+| `serial_ready() -> bool` and `serial_get() -> u16` | Check for a byte or block for one. Call `serial_begin` or `serial_config` before using UART0. |
 | `serial_put(u16 value)`, `serial_u16(u16 value)` and `serial_text(text literal)` | Send the low byte, decimal digits or the literal's UTF-8 bytes. Output can block. Each literal byte costs six bytes of flash. |
 | `spi_begin(int hz, int mode)` | Configure MSB-first SPI controller mode 0 through 3 at 125,000 Hz or a power-of-two multiple through 8 MHz. Hardware SS starts high. The application controls chip select. |
 | `spi_transfer(u16 value) -> u16` | Exchange the low byte. Returns 65535 on timeout. |

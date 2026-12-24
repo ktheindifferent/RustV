@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read-only Modbus RTU station 17. Function 4 exposes two ADC channels,
+// the successful read count and the running maximum of channel zero.
+// Ground D2 at reset for repeatable data without attached sensors.
+use std modbus as bus;
+use std math;
+
+host fn pin_input(int pin, bool pullup);
+host fn digital_read(int pin) -> bool;
+host fn analog_read(int channel) -> u16;
+host fn serial_config(int baud, text format);
+host fn serial_poll() -> u16;
+host fn serial_put(u16 value);
+host fn micros() -> u16;
+
+const UNIT: u16 = 17u16;
+const EMPTY: u16 = 65535u16;
+const WIDTH = 8;
+
+copy struct Station(array<u16,WIDTH> packet, int used, u16 last, bool bad,
+    u16 count, u16 peak, bool demo);
+
+fn emit(u16 check, u16 value) -> u16 {
+    serial_put(value&255u16);
+    bus.update_crc(check,value)
+}
+
+fn tail(u16 check) {
+    serial_put(check&255u16);
+    serial_put(check>>8);
+}
+
+fn report(u16 code, u16 reason) {
+    let start = emit(65535u16,UNIT);
+    let error = emit(start,code|128u16);
+    tail(emit(error,reason));
+}
+
+fn answer(mut Station s) -> Station {
+    if s.bad || s.used != WIDTH || s.packet[0] != UNIT { return s; }
+    let mut check = 65535u16;
+    for i in 0..WIDTH { check = bus.update_crc(check,s.packet[i]); }
+    if check != 0u16 { return s; }
+    let code = s.packet[1];
+    if code == 0u16 || code >= 128u16 { return s; }
+    if code != 4u16 { report(code,1u16); return s; }
+    let first = (s.packet[2]<<8) | s.packet[3];
+    let n = (s.packet[4]<<8) | s.packet[5];
+    if n == 0u16 || n > 125u16 { report(code,3u16); return s; }
+    if first >= 4u16 || n > 4u16-first { report(code,2u16); return s; }
+
+    let mut a = 0u16;
+    let mut b = 0u16;
+    if s.demo {
+        a = math.wrapping_add(113u16,s.count)&1023u16;
+        b = 1023u16-a;
+    } else {
+        a = analog_read(0);
+        b = analog_read(1);
+    }
+    if a > 1023u16 || b > 1023u16 { report(code,4u16); return s; }
+    s.count = math.wrapping_add(s.count,1u16);
+    if a > s.peak { s.peak = a; }
+    let samples = array[a,b,s.count,s.peak];
+    let start: int = option_unwrap_or(to_int(first),0);
+    let end: int = start+option_unwrap_or(to_int(n),0);
+    let mut crc = emit(65535u16,UNIT);
+    crc = emit(crc,code);
+    crc = emit(crc,n*2u16);
+    for i in start..end {
+        crc = emit(crc,samples[i]>>8);
+        crc = emit(crc,samples[i]);
+    }
+    tail(crc);
+    s
+}
+
+fn setup() -> Station {
+    pin_input(2,true);
+    serial_config(9600,"8E1");
+    Station(array[0u16;WIDTH],0,0u16,false,0u16,0u16,!digital_read(2))
+}
+
+// UART observations are at the end of each 11-bit character. A byte
+// following an idle interval therefore adds one character to the gap.
+fn receive(mut Station s, u16 now, u16 value) -> Station {
+    let gap = math.wrapping_sub(now,s.last);
+    if s.used > 0 || s.bad {
+        if (value == EMPTY && gap >= 4011u16) || gap >= 5157u16 {
+            s = answer(s);
+            s.used = 0;
+            s.bad = false;
+        } else if value != EMPTY && gap > 2864u16 { s.bad = true; }
+    }
+    if value == EMPTY { return s; }
+    s.last = now;
+    if value > 255u16 || s.used == WIDTH { s.bad = true; }
+    if !s.bad {
+        s.packet[s.used] = value;
+        s.used += 1;
+    }
+    s
+}
+
+fn cycle(Station state) -> Station {
+    let value = serial_poll();
+    receive(state,micros(),value)
+}

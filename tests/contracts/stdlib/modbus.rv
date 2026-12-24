@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std modbus as bus;
+use std bytes as buf;
+use std test;
+
+fn modbus_query(bytes data) -> result<bus.Query> {
+    let ok(q) = bus.parse_request(data) else { return err("unexpected request error"); };
+    test.equal(bus.request(q)?,data);
+    ok(q)
+}
+
+fn test_modbus_vectors() -> result<unit> {
+    let read = bus.read(bus.Table::Holding,0x6b,3)?;
+    test.equal(bus.request(read)?,hex"03006b0003");
+    test.equal(bus.parse_reply(read,hex"0306022b00000064")?.values,[555,0,100]);
+    test.equal(bus.reply(read,[555,0,100])?,hex"0306022b00000064");
+    let coils = bus.read(bus.Table::Coils,19,10)?;
+    test.equal(bus.request(coils)?,hex"010013000a");
+    let bits = [1,0,1,1,0,0,1,1,1,0];
+    test.equal(bus.reply(coils,bits)?,hex"0102cd01");
+    test.equal(bus.parse_reply(coils,hex"0102cd01")?.values,bits);
+    test.equal(bus.request(bus.write_many(bus.Table::Coils,19,bits)?)?,hex"0f0013000a02cd01");
+    test.equal(bus.request(bus.write_one(bus.Table::Coils,172,1)?)?,hex"0500acff00");
+    test.equal(bus.request(bus.write_many(bus.Table::Holding,1,[10,258])?)?,hex"100001000204000a0102");
+    test.equal(bus.request(bus.mask(4,242,37)?)?,hex"16000400f20025");
+    test.equal(bus.request(bus.read_write(3,6,14,[1,2])?)?,hex"1700030006000e00020400010002");
+    for (request,receipt) in [(hex"0500acff00",hex"0500acff00"),(hex"0600010003",hex"0600010003"),
+        (hex"0f0013000a02cd01",hex"0f0013000a"),(hex"100001000204000a0102",hex"1000010002"),
+        (hex"16000400f20025",hex"16000400f20025")] {
+        let q = modbus_query(request)?;
+        test.equal(bus.reply(q,list<int>())?,receipt);
+        test.equal(bus.parse_reply(q,receipt)?.exception,none::<int>());
+        let mut bad = receipt;
+        bad[1] ^= 1;
+        test.expect(is_err(bus.parse_reply(q,bad)),"changed acknowledgement");
+    }
+    test.equal(bus.exception(3,2)?,hex"8302");
+    test.equal(bus.parse_reply(read,hex"8302")?.exception,some(2));
+    test.expect(is_err(bus.parse_reply(read,hex"8300")) && is_err(bus.parse_reply(read,hex"8102")) &&
+        is_err(bus.parse_reply(read,hex"830201")),"exception response");
+    ok(())
+}
+
+fn test_modbus_bank() -> result<unit> {
+    let original = bus.Bank([0,0,0,0],[1,0,1],[18,20,30,40],[5,6]);
+    for (raw,expected) in [
+        (hex"0100010003",hex"010100"), (hex"0200000003",hex"020105"),
+        (hex"0300010002",hex"03040014001e"),(hex"0400000002",hex"040400050006"),
+        (hex"0400010002",hex"8402"),(hex"0500030001",hex"8503"),
+        (hex"100003000204000a0102",hex"9002"),(hex"10000300010201",hex"9003"),
+        (hex"170002000300000001020001",hex"9702"),(hex"170001000100040001020001",hex"9702"),
+        (hex"07",hex"8701"),(hex"16ffff00000000",hex"9602")
+    ] {
+        let change = bus.apply(original,raw)?;
+        test.equal(change.response,expected);
+        test.equal(change.next,original);
+    }
+    let coils = bus.apply(original,hex"0f000100030105")?.next;
+    test.equal(coils.coils,[0,1,0,1]);
+    let one = bus.apply(coils,hex"050002ff00")?.next;
+    test.equal(one.coils,[0,1,1,1]);
+    let masked = bus.apply(one,hex"16000000f20025")?.next;
+    test.equal(masked.holding,[23,20,30,40]);
+    let written = bus.apply(masked,hex"060002abcd")?.next;
+    test.equal(written.holding,[23,20,0xabcd,40]);
+    let changed = bus.apply(written,hex"17000000040001000204012c01f4")?;
+    test.equal(changed.next.holding,[23,300,500,40]);
+    test.equal(changed.response,hex"17080017012c01f40028");
+    test.equal(original.holding,[18,20,30,40]);
+    test.equal(original.coils,[0,0,0,0]);
+    ok(())
+}
+
+fn test_modbus_limits() -> result<unit> {
+    for (table,maximum) in [(bus.Table::Coils,2000),(bus.Table::Discrete,2000),
+        (bus.Table::Holding,125),(bus.Table::Inputs,125)] {
+        let q = bus.read(table,65536-maximum,maximum)?;
+        test.equal(bus.parse_request(bus.request(q)?),ok(q));
+        for (first,count) in [(0,0),(0,maximum+1),(65536,1),(65535,2),(~0,1),(0,~0)] {
+            test.expect(is_err(bus.read(table,first,count)),"invalid read");
+        }
+    }
+    test.expect(is_err(bus.mask(65536,0,0)) && is_err(bus.mask(0,0,65536)),"mask range");
+    test.expect(is_err(bus.write_one(bus.Table::Discrete,0,1)) &&
+        is_err(bus.write_many(bus.Table::Inputs,1,[1])) &&
+        is_err(bus.write_many(bus.Table::Holding,1,[65536])) &&
+        is_err(bus.write_one(bus.Table::Coils,0,2)),"invalid write");
+    for (table,count) in [(bus.Table::Holding,123),(bus.Table::Coils,1968)] {
+        let mut many = list<int>();
+        for i in 0..count { push(many,i%2); }
+        let q = bus.write_many(table,65536-count,many)?;
+        test.equal(modbus_query(bus.request(q)?)?,q);
+        push(many,1);
+        test.expect(is_err(bus.write_many(table,0,many)),"long write");
+    }
+    let mut group = list<int>();
+    for i in 0..121 { push(group,i); }
+    let rw = bus.read_write(0,125,4,group)?;
+    test.equal(modbus_query(bus.request(rw)?)?,rw);
+    push(group,65535);
+    test.expect(is_err(bus.read_write(0,1,0,group)),"long combined write");
+    for malformed in [b"",hex"010000",hex"010000000000",hex"1100000001",hex"0400000000",
+        hex"030000007e",hex"06",hex"1600000000",hex"0f0000000301ff",hex"1000010002040012",
+        hex"170001000100010002020001",hex"17ffffffffffffffffff"] {
+        test.expect(is_err(bus.parse_request(malformed)),"invalid PDU");
+    }
+    let read = bus.read(bus.Table::Discrete,0,3)?;
+    for malformed in [b"",hex"02",hex"0201ff",hex"02010000",hex"020000",hex"010101"] {
+        test.expect(is_err(bus.parse_reply(read,malformed)),"invalid bit response");
+    }
+    let mut changed = read;
+    changed.count = ~0;
+    test.expect(is_err(bus.request(changed)) && is_err(bus.reply(changed,[1])),"mutated query");
+    ok(())
+}
+
+fn test_modbus_transports() -> result<unit> {
+    let pdu = hex"030000000a";
+    let rtu = hex"01030000000ac5cd";
+    let tcp = hex"002d0000000601030000000a";
+    test.equal(bus.crc16(b"123456789"),0x4b37);
+    test.equal(bus.update_crc(65535u16,0xff31u16),bus.update_crc(65535u16,0x31u16));
+    test.equal(bus.rtu(1,pdu)?,rtu);
+    test.equal(bus.tcp(45,1,pdu)?,tcp);
+    let s = bus.parse_rtu(rtu)?;
+    let t = bus.parse_tcp(tcp)?;
+    test.equal(s.pdu,pdu);
+    test.equal(t.pdu,pdu);
+    test.equal(t.transaction,some(45));
+    let reply = bus.parse_tcp(bus.tcp(45,1,hex"8302")?)?;
+    test.equal(bus.confirm(t,reply)?.exception,some(2));
+    test.expect(is_err(bus.confirm(s,reply)) &&
+        is_err(bus.confirm(t,bus.parse_tcp(bus.tcp(44,1,hex"8302")?)?)) &&
+        is_err(bus.confirm(t,bus.parse_tcp(bus.tcp(45,2,hex"8302")?)?)),"wrong transaction");
+    let broadcast = bus.parse_rtu(bus.rtu(0,hex"0600000001")?)?;
+    test.expect(is_err(bus.confirm(broadcast,broadcast)),"broadcast acknowledgement");
+    test.expect(is_err(bus.rtu(248,pdu)) && is_err(bus.tcp(65536,1,pdu)) &&
+        is_err(bus.tcp(7,256,pdu)) && is_err(bus.rtu(1,b"")) && is_err(bus.rtu(1,hex"80")),
+        "invalid transport arguments");
+    for i in 0..64 {
+        let mut broken = rtu;
+        broken[i/8] ^= 1<<(i%8);
+        test.expect(is_err(bus.parse_rtu(broken)),"single bit change");
+    }
+    let pair = buf.concat(tcp,tcp);
+    for i in 0..buf.len(pair)+1 {
+        let a = bus.feed(bus.decoder(),pair[..i])?;
+        let b = bus.feed(a.next,pair[i..])?;
+        test.equal(list_len(a.frames)+list_len(b.frames),2);
+        for frame in a.frames { test.equal(frame,t); }
+        for frame in b.frames { test.equal(frame,t); }
+        bus.finish(b.next)?;
+    }
+    for i in 1..buf.len(tcp) {
+        test.expect(is_err(bus.finish(bus.feed(bus.decoder(),tcp[..i])?.next)),"TCP truncation");
+    }
+    for data in [hex"000100010002",hex"000200000000",hex"000200000001",hex"0002000000ff"] {
+        test.expect(is_err(bus.feed(bus.decoder(),data)),"invalid TCP header");
+    }
+    test.expect(is_err(bus.parse_tcp(pair)),"extra frame");
+    ok(())
+}
+
+fn test_modbus_silence() -> result<unit> {
+    let frame = hex"01030000000ac5cd";
+    let packet = bus.parse_rtu(frame)?;
+    test.expect(is_err(bus.serial(0)),"baud rate");
+    for (rate,gap,idle) in [(9600,1718,4011),(19200,859,2006),(115200,750,1750)] {
+        let state = bus.serial(rate)?;
+        let a = bus.receive(state,~0,frame[..3]);
+        let b = bus.receive(a.next,gap,frame[3..]);
+        let c = bus.receive(b.next,idle-1,b"");
+        test.expect(is_none(c.frame) && !c.discarded,"premature delivery");
+        let d = bus.receive(c.next,1,frame);
+        test.equal(d.frame,some(packet));
+        let e = bus.receive(d.next,~0,b"");
+        test.equal(e.frame,some(packet));
+        let invalid = bus.receive(a.next,gap+1,frame[3..]);
+        let reject = bus.receive(invalid.next,idle,frame);
+        test.expect(reject.discarded && is_none(reject.frame),"split packet");
+        test.equal(bus.receive(reject.next,idle,b"").frame,some(packet));
+        for bad in [b"X",frame[..7],sample_bytes(9,257)] {
+            let partial = bus.receive(state,0,bad);
+            let done = bus.receive(partial.next,idle,b"");
+            test.expect(done.discarded && is_none(done.frame),"bad checksum, size or truncation");
+        }
+    }
+    ok(())
+}
+
+fn test_modbus_roundtrip() -> result<unit> {
+    trials(|n| {
+        let table = if (n&1) == 0 { bus.Table::Holding } else { bus.Table::Coils };
+        let count = 1+draw(n,0)%100;
+        let base = draw(n,1)%(65537-count);
+        let mut values = list<int>();
+        for i in 0..count { push(values,draw(n,2+i)%(if (n&1) == 0 { 65536 } else { 2 })); }
+        let write = bus.write_many(table,base,values)?;
+        let raw = bus.request(write)?;
+        test.equal(modbus_query(raw)?,write);
+        let read = bus.read(table,base,count)?;
+        let response = bus.reply(read,values)?;
+        test.equal(bus.parse_reply(read,response)?.values,values);
+        let unit = 1+draw(n,4)%247;
+        let tx = draw(n,5)%65536;
+        let query = bus.parse_rtu(bus.rtu(unit,bus.request(read)?)?)?;
+        let answer = bus.parse_rtu(bus.rtu(unit,response)?)?;
+        test.equal(bus.confirm(query,answer)?.values,values);
+        let encoded = bus.tcp(tx,unit,raw)?;
+        let first = draw(n,6)%(buf.len(encoded)+1);
+        let a = bus.feed(bus.decoder(),encoded[..first])?;
+        let b = bus.feed(a.next,encoded[first..])?;
+        test.equal(list_len(a.frames)+list_len(b.frames),1);
+        let frame = bus.parse_tcp(encoded)?;
+        test.equal(frame.pdu,raw);
+        test.equal(frame.transaction,some(tx));
+        test.equal(frame.unit_id,unit);
+        bus.finish(b.next)?;
+        let junk = sample_bytes(n,draw(n,7)%260);
+        if let ok(q) = bus.parse_request(junk) { test.equal(bus.request(q)?,junk); }
+        if let ok(f) = bus.parse_rtu(junk) { test.equal(bus.rtu(f.unit_id,f.pdu)?,junk); }
+        ok(())
+    })
+}

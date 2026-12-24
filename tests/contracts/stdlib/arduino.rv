@@ -668,3 +668,43 @@ fn test_arduino_state_arrays() -> result<unit> {
         ok(())
     })
 }
+
+fn test_arduino_uart_format() -> result<unit> {
+    let head = "host fn serial_config(int baud,text format); fn setup() { serial_config(9600,\"";
+    let tail = "\"); } fn cycle() {}";
+    for width in 5..9 {
+        for mark in [("N",0),("E",32),("O",48)] {
+            let (letter,parity) = mark;
+            for stop in 1..3 {
+                let name = int_text(width)+letter+int_text(stop);
+                let program = a.compile(a.Board::Uno,head+name+tail)?;
+                test.equal(arduino_register(program.flash,0xc2)?,parity+8*(stop-1)+2*(width-5));
+                test.equal(arduino_register(program.flash,0xc4)?,103);
+                test.equal(arduino_register(program.flash,0xc1)?,24);
+            }
+        }
+    }
+    for bad in ["", "9N1", "4N1", "8n1", "8M1", "7O0", "7O3", "81", "8E11", "8É"] {
+        test.expect(is_err(a.compile(a.Board::Uno,head+bad+tail)),"invalid UART format");
+    }
+    let old = "host fn serial_begin(int baud); fn setup() { serial_begin(9600); } fn cycle() {}";
+    test.equal(a.compile(a.Board::Uno,old)?,a.compile(a.Board::Uno,head+"8N1"+tail)?);
+    ok(())
+}
+
+fn test_arduino_protocol_imports() -> result<unit> {
+    let body = "fn setup() { let crc = b.update_crc(65535u16,m.wrapping_sub(0u16,1u16)); } fn cycle() {}";
+    let x = "use std math as m; ";
+    let y = "use std modbus as b; ";
+    let program = a.compile(a.Board::Uno,x+y+body)?;
+    test.equal(program,a.compile(a.Board::Uno,y+x+body)?);
+    for imports in [x,y,x+y+y,"use std modbus as m; "+y, y+"use std math as b; ",x+"use std modbus; "] {
+        test.expect(is_err(a.compile(a.Board::Uno,imports+body)),"invalid protocol import");
+    }
+    for expr in ["b.update_crc(0u16)", "b.update_crc(0,1u16)", "b.update_crc(0u16,true)",
+        "b.update_crc(1u16,2u16,3u16)", "m.update_crc(0u16,1u16)", "b.wrapping_add(0u16,1u16)"] {
+        let source = x+y+"fn setup() { let n = "+expr+"; } fn cycle() {}";
+        test.expect(is_err(a.compile(a.Board::Uno,source)),"unexpected protocol signature");
+    }
+    ok(())
+}

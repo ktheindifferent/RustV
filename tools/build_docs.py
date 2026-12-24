@@ -457,6 +457,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "source": [(ROOT / path).read_text() for path in (
                      "core/source.rv", "compiler/scanner.rv", "compiler/integers.rv",
                      "compiler/escapes.rv", "compiler/names.rv", "core/source_playground.rv")],
+                 "modbus": [(ROOT / "core/modbus.rv").read_text()],
                  "mqtt": [(ROOT / "core/mqtt.rv").read_text()],
                  "wire": [(ROOT / "core/wire.rv").read_text()],
                  "devices": [(ROOT / "core/devices.rv").read_text()],

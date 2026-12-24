@@ -83,6 +83,7 @@ pub mod uefi;
 pub mod arduino;
 pub mod firmware;
 pub mod source;
+pub mod modbus;
 pub mod mqtt;
 pub mod wire;
 pub mod devices;

@@ -128,6 +128,8 @@ pub mod arduino;
 pub mod firmware;
 #[path = "../stdlib/modules/source.rs"]
 pub mod source;
+#[path = "../stdlib/modules/modbus.rs"]
+pub mod modbus;
 #[path = "../stdlib/modules/mqtt.rs"]
 pub mod mqtt;
 #[path = "../stdlib/modules/wire.rs"]
