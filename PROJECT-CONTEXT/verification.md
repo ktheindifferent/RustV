@@ -1603,6 +1603,15 @@ diagnostic and exit code, with valid control runs for the same operations.
 Keep the signed negation and remainder inputs dynamic. A constant expression
 could fail at compile time and skip the runtime guard. The `last-valid`
 case also checks the last valid integer result and a whole UTF-8 character.
+Run `python3 tools/contracts.py stdlib.text language.guards --stage 2 --cases 256 --seed 983645 --sdk-coverage --timeout 1200`.
+In `tests/contracts/stdlib/text.rv`, build the expected string from
+whole scalars with known encodings. Keep both a local view and a
+computed argument. A local view can use the borrowed path in
+`compiler/reads.rv`. A computed argument measures `text.view_len`,
+`text.view_byte` and `text.view_scalar` in `core/text/text_storage.rv`.
+In `language/guards.rv`, `repeat-width` exceeds the integer product
+limit before allocation. Check the diagnostic and child exit status.
+
 Run `python3 tools/contracts.py language.guards --replay 18446744073709551615`
 when changing native bounds checks or runtime diagnostics.
 

@@ -474,3 +474,91 @@ fn test_text_builder_snapshots() -> result<unit> {
         ok(())
     })
 }
+
+fn test_text_literal_and_slice_model() -> result<unit> {
+    // Each row gives one scalar, its diagnostic spelling, code point
+    // and UTF-8 bytes independently of the text routines under test.
+    let alphabet = [
+        ("\0", "\\0", 0u32, [0u8]), ("\t", "\\t", 9u32, [9u8]),
+        ("\n", "\\n", 10u32, [10u8]), ("\r", "\\r", 13u32, [13u8]),
+        ("\"", "\\\"", 34u32, [34u8]), ("\\", "\\\\", 92u32, [92u8]),
+        ("'", "'", 39u32, [39u8]), ("x", "x", 120u32, [120u8]),
+        ("\u{1}", "\\u{1}", 1u32, [1u8]), ("\u{7f}", "\\u{7f}", 127u32, [127u8]),
+        ("\u{85}", "\\u{85}", 133u32, [194u8,133u8]),
+        ("\u{301}", "\\u{301}", 769u32, [204u8,129u8]),
+        ("é", "é", 233u32, [195u8,169u8]),
+        ("雪", "雪", 38634u32, [233u8,155u8,170u8]),
+        ("🦔", "🦔", 129428u32, [240u8,159u8,166u8,148u8])
+    ];
+    trials(|n| {
+        let count = n%25;
+        let mut source = list<text>();
+        let mut escaped = "\"";
+        let mut cuts = [0];
+        let mut points = list<u32>();
+        let mut encoded = list<u8>();
+        let mut size = 0;
+        for i in 0..count {
+            let (scalar, spelling, point, octets) = alphabet[draw(n, i)%list_len(alphabet)];
+            push(source, scalar);
+            text_append(escaped, spelling);
+            push(points, point);
+            for byte in octets { push(encoded, byte); }
+            size += list_len(octets);
+            push(cuts, size);
+        }
+        let value = text_join(source, "");
+        test.equal(t.byte_len(value), size);
+        test.equal(t.debug_literal(value), escaped + "\"");
+        let tokens = t.iter_split(value, "");
+        test.equal([for token in tokens { token }], ["", ..source, ""]);
+        let bounds = map[for index, at in cuts { (at, index) }];
+        let first = draw(n, 31)%(size+2);
+        let last = draw(n, 32)%(size+2);
+        let mid = cuts[draw(n, 33)%(count+1)];
+        let some(view) = t.subview(t.view("λ" + value + "雪"), 2, 2+size)
+            else { return err("subview at known byte boundaries"); };
+        let builder = t.builder_append_view(t.builder(), view);
+        // A local view may use borrowed reads. A computed argument
+        // exercises the module body with the same byte position.
+        test.equal(t.view_len(view), size);
+        test.equal(t.view_len(t.builder_view(builder)), size);
+        let scalars = map[for i, point in points { (cuts[i], point) }];
+        for offset in [0, first, last, mid, size, MAX_INT] {
+            let byte = list_get(encoded, offset);
+            let point = map_get(scalars, offset);
+            test.equal(t.view_byte(view, offset), byte);
+            test.equal(t.view_byte(t.builder_view(builder), offset), byte);
+            test.equal(t.view_scalar(view, offset), point);
+            test.equal(t.view_scalar(t.builder_view(builder), offset), point);
+        }
+        test.equal(t.builder_push(builder, [0xd800, 0xdfff, 0x110000, MAX_INT][n%4]), none());
+        test.equal(t.builder_finish(t.builder_clear(t.builder_append(t.builder(), "x"+value))), "");
+        for (start, stop) in [(0, size), (mid, mid), (first, last), (last, first),
+                              (0, first), (mid, size), (0, MAX_INT), (MAX_INT, size)] {
+            let mut expected = none::<text>();
+            if let some(left) = map_get(bounds, start) {
+                if let some(right) = map_get(bounds, stop) {
+                    if left <= right { expected = some(text_join(source[left..right], "")); }
+                }
+            }
+            test.equal(t.get_range(value, start, some(stop), false), expected);
+            if stop > 0 { test.equal(t.get_range(value, start, some(stop-1), true), expected); }
+            if stop == size { test.equal(t.get_range(value, start, none(), false), expected); }
+            let slice = t.subview(view, start, stop);
+            test.equal(is_some(slice), is_some(expected));
+            if let some(piece) = slice { test.equal(some(t.view_text(piece)), expected); }
+            if start == 0 {
+                let shorter = t.builder_truncate(builder, stop);
+                test.equal(is_some(shorter), is_some(expected));
+                if let some(output) = shorter { test.equal(some(t.builder_finish(output)), expected); }
+            }
+        }
+        test.equal(t.get_range(value, 0, some(MAX_INT), true), none::<text>());
+        test.equal(t.get_range(value, mid, none(), true), none::<text>());
+        test.equal(t.builder_reserve(builder, MAX_INT), err("text capacity too large"));
+        test.equal(t.builder_finish(builder), value);
+        test.equal(t.view_text(view), value);
+        ok(())
+    })
+}

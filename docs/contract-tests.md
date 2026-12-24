@@ -618,6 +618,14 @@ limits and verify cast order when two objects are hit at the same time.
 They fill a world to 4,096 bodies and 4,096 joints, remove entries and
 refill both slots. Run `python3 tools/contracts.py stdlib.physics --cases 512`.
 
+Run `python3 tools/contracts.py stdlib.text language.guards --stage 2 --cases 256 --seed 983645 --sdk-coverage --timeout 1200`.
+Each generated string carries its own expected bytes, code points and
+escaped spelling. Check the same cuts against the string, a nested
+view and a builder. Compare borrowed reads with calls on a fresh
+builder view. Replay `0` for the smallest repeat count whose
+product with the three-byte character `雪` exceeds an unsigned integer.
+The runner expects that operation to stop the child process.
+
 The [runtime guard tests](../tests/contracts/language/guards.rv)
 start child processes to try invalid reads and writes, malformed UTF-8
 boundaries and arithmetic errors. Generated checks also vary which byte
