@@ -708,3 +708,32 @@ fn test_arduino_protocol_imports() -> result<unit> {
     }
     ok(())
 }
+
+fn test_arduino_generated_formats() -> result<unit> {
+    trials(|n| {
+        let board = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][draw(n,0)%4];
+        let width = 5 + n%4;
+        let stop = 1 + (n/4)%2;
+        let (parity,bits) = [("N",0),("E",32),("O",48)][(n/8)%3];
+        let shape = f"{width}{parity}{stop}";
+        // Expected UBRR and U2X values at 16 MHz. Include a nonzero high
+        // byte, ties favoring normal mode and a rate only U2X can reach.
+        let (rate,divider,speed) = [(250,3999,0),(400,2499,0),(1000,999,0),(9600,103,0),
+            (57600,34,2),(115200,16,2),(1000000,0,0),(2000000,0,2)][draw(n,1)%8];
+        let head = "host fn serial_config(int baud,text format); fn setup() { serial_config(";
+        let tail = "\"); } fn cycle() {}";
+        let prefix = head+int_text(rate)+",\"";
+        let image = a.compile(board,prefix+shape+tail)?.flash;
+        test.equal(arduino_register(image,0xc5)?,divider/256);
+        test.equal(arduino_register(image,0xc4)?,divider%256);
+        test.equal(arduino_register(image,0xc0)?,speed);
+        test.equal(arduino_register(image,0xc1)?,24);
+        test.equal(arduino_register(image,0xc2)?,bits+2*(width-5)+8*(stop-1));
+        let bad = [f"4{parity}{stop}", f"9{parity}{stop}", f"{width}X{stop}",
+                   f"{width}{parity}0",f"{width}{parity}3",shape[..2],shape+"0",f"{width}é"];
+        test.expect(is_err(a.compile(board,prefix+bad[draw(n,2)%list_len(bad)]+tail)),"invalid frame shape");
+        let outside = [0,1,2000001,MAX_INT][draw(n,3)%4];
+        test.expect(is_err(a.compile(board,head+int_text(outside)+",\""+shape+tail)),"invalid baud");
+        ok(())
+    })
+}

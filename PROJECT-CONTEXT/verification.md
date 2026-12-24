@@ -420,6 +420,14 @@ bytes and out-of-range channel indices separately from image decoding.
 Keep the delimiter offset from `_sv_part` when trimming a transform name
 or local URL. A space before the delimiter must not shift the next token.
 
+Run `python3 tools/contracts.py stdlib.modbus stdlib.arduino stdlib.arduino_math --stage 2 --cases 512 --seed 239551 --sdk-coverage --timeout 1200`.
+`test_modbus_atomic_writes` compares every table after a masked or combined
+operation. Use the bit-by-bit checksum and split silence intervals in
+`test_modbus_serial_gaps` to test partial input and recovery. The zero
+input combines both TCP read caps, then exceeds each independently.
+`test_avr_modbus_checksum` runs the emitted loop through `avr_result`.
+`test_arduino_generated_formats` checks the actual USART0 register bytes.
+
 Run `python3 tools/contracts.py stdlib.sensors --stage 2 --replay 8082603314235940354`
 for a pressure pair starting at 0x7ffff and replay 91591 for 0x80000.
 The latter raw count marks a skipped channel. Compare the nearest

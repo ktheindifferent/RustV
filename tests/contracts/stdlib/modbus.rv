@@ -222,3 +222,378 @@ fn test_modbus_roundtrip() -> result<unit> {
         ok(())
     })
 }
+
+// Build expected words and bits from their positional values. The
+// simulator's decoder does not participate in these expected bytes.
+fn modbus_octets(list<int> values) -> result<bytes> {
+    option_ok_or(buf.from_octets(values),"invalid expected Modbus byte")
+}
+
+fn modbus_words(list<int> values) -> result<bytes> {
+    let mut raw = list<int>();
+    for value in values {
+        push(raw,value/256);
+        push(raw,value%256);
+    }
+    modbus_octets(raw)
+}
+
+fn modbus_bit_octets(list<int> values) -> result<bytes> {
+    let mut raw = list<int>();
+    for i,bit in values {
+        if i%8==0 { push(raw,0); }
+        raw[i/8] += bit*(1<<(i%8));
+    }
+    modbus_octets(raw)
+}
+
+fn test_modbus_table_reads() -> result<unit> {
+    trials(|n| {
+        let size = 9+n%25;
+        let mut coils = list<int>();
+        let mut holding = list<int>();
+        for i in 0..size {
+            push(coils,draw(n,i)%2);
+            push(holding,draw(n,i+size)%65536);
+        }
+        let discrete = [for bit in coils { 1-bit }];
+        let inputs = [for word in holding { 65535-word }];
+        let bank = bus.Bank(coils,discrete,holding,inputs);
+        let tables = [bus.Table::Coils,bus.Table::Discrete,bus.Table::Holding,bus.Table::Inputs];
+        let start = draw(n,3)%size;
+        let count = 1+draw(n,4)%(size-start);
+        for i,table in tables {
+            let values = [coils,discrete,holding,inputs][i][start..start+count];
+            let raw = modbus_octets([i+1,0,start,0,count])?;
+            let read = bus.read(table,start,count)?;
+            test.equal(bus.request(read)?,raw);
+            let data = if i<2 { modbus_bit_octets(values)? } else { modbus_words(values)? };
+            let expected = buf.concat(modbus_octets([i+1,buf.len(data)])?,data);
+            let change = bus.apply(bank,raw)?;
+            test.equal(change.next,bank);
+            test.equal(change.response,expected);
+            test.equal(bus.reply(read,values)?,expected);
+            test.equal(bus.parse_reply(read,expected)?.values,values);
+            let mut malformed = expected;
+            malformed[1] += 1;
+            test.expect(is_err(bus.parse_reply(read,malformed)),"inconsistent byte count");
+            if i<2 && count%8!=0 {
+                let mut padding = expected;
+                padding[buf.len(padding)-1] |= 128;
+                test.expect(is_err(bus.parse_reply(read,padding)),"nonzero padding");
+            }
+            let beyond = bus.apply(bank,modbus_octets([i+1,0,size,0,1])?)?;
+            test.equal(beyond.next,bank);
+            test.equal(beyond.response,modbus_octets([129+i,2])?);
+            let maximum = if i<2 { 2000 } else { 125 };
+            test.expect(is_ok(bus.read(table,65536-maximum,maximum)),"last full span");
+            test.expect(is_err(bus.read(table,65537-maximum,maximum)),"one past last address");
+            for bad in [0,maximum+1,MAX_INT] {
+                test.expect(is_err(bus.read(table,0,bad)),"invalid read count");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_modbus_atomic_writes() -> result<unit> {
+    trials(|n| {
+        let mut words = list<int>();
+        let mut bits = list<int>();
+        for i in 0..16 {
+            push(words,draw(n,i)%65536);
+            push(bits,draw(n,i+16)%2);
+        }
+        let bank = bus.Bank(bits,[0,1],words,[35,42]);
+        let index = n%16;
+        let keep = draw(n,32)%65536;
+        let value = draw(n,33)%65536;
+        let mask = bus.mask(index,keep,value)?;
+        let mut expected = bank;
+        let mut word = 0;
+        for i in 0..16 {
+            let weight = 1<<i;
+            let source = if (keep/weight)%2==1 { words[index] } else { value };
+            word += weight*((source/weight)%2);
+        }
+        expected.holding[index] = word;
+        let request = bus.request(mask)?;
+        let change = bus.apply(bank,request)?;
+        test.equal(change.next,expected);
+        test.equal(change.response,request);
+        test.equal(bank.holding,words);
+
+        let one = bus.write_one(bus.Table::Coils,index,1-bits[index])?;
+        let encoded = bus.request(one)?;
+        let single = bus.apply(change.next,encoded)?;
+        expected.coils[index] = 1-bits[index];
+        test.equal(single.next,expected);
+        test.equal(single.response,encoded);
+        let mut wrong = encoded;
+        wrong[2] ^= 1;
+        test.expect(is_err(bus.parse_reply(one,wrong)),"acknowledged the wrong address");
+
+        let first = draw(n,34)%14;
+        let block = [value,keep,65535-value];
+        let both = bus.read_write(first,3,first,block)?;
+        let merged = bus.apply(single.next,bus.request(both)?)?;
+        for i,item in block { expected.holding[first+i] = item; }
+        test.equal(merged.next,expected);
+        test.equal(merged.response,buf.concat(hex"1706",modbus_words(block)?));
+        test.equal(bus.parse_reply(both,merged.response)?.values,block);
+        // Neither half of a combined operation may commit on its own.
+        for (read_at,write_at) in [(14,first),(first,14),(14,14)] {
+            let bad = bus.read_write(read_at,3,write_at,block)?;
+            let refused = bus.apply(single.next,bus.request(bad)?)?;
+            test.equal(refused.next,single.next);
+            test.equal(refused.response,hex"9702");
+        }
+        let bit_count = 1+draw(n,35)%16;
+        let ones = [for bit in bits[..bit_count] { 1-bit }];
+        let update = bus.write_many(bus.Table::Coils,16-bit_count,ones)?;
+        let pdu = bus.request(update)?;
+        let tail = bus.apply(merged.next,pdu)?;
+        for i,bit in ones { expected.coils[16-bit_count+i] = bit; }
+        test.equal(tail.next,expected);
+        test.equal(tail.response,pdu[..5]);
+        test.equal(pdu[6..],modbus_bit_octets(ones)?);
+        if bit_count%8!=0 {
+            let mut wrong_bits = pdu;
+            wrong_bits[buf.len(wrong_bits)-1] |= 128;
+            let refused = bus.apply(merged.next,wrong_bits)?;
+            test.equal(refused.next,merged.next);
+            test.equal(refused.response,hex"8f03");
+        }
+        test.equal(bank,bus.Bank(bits,[0,1],words,[35,42]));
+        ok(())
+    })
+}
+
+// Feed one input bit at a time, low bit first. In particular a u16
+// with a nonzero high byte must be treated as just one wire octet.
+fn modbus_crc_step(int state, int octet) -> int {
+    let mut crc = state;
+    for i in 0..8 {
+        let feedback = (crc+(octet>>i))%2;
+        crc /= 2;
+        if feedback!=0 { crc ^= 0xa001; }
+    }
+    crc
+}
+
+fn test_modbus_serial_gaps() -> result<unit> {
+    trials(|n| {
+        let baud = [1,9600,19200,19201,MAX_INT,1+draw(n,0)%19200][n%6];
+        let gap = if baud>19200 { 750 } else { 16500000/baud };
+        let quiet = if baud>19200 { 1750 } else { 1+38499999/baud };
+        let unit = draw(n,1)%248;
+        let pdu = buf.concat(hex"03",sample_bytes(n,n%253));
+        let start = bus.serial(baud)?;
+        let frame = bus.rtu(unit,pdu)?;
+        let size = buf.len(frame);
+        let body = frame[..size-2];
+        let mut crc = 65535;
+        let mut folded = 65535u16;
+        for i in 0..buf.len(body) {
+            crc = modbus_crc_step(crc,body[i]);
+            let wide = body[i]+256*(draw(n,2)%256);
+            folded = bus.update_crc(folded,option_ok_or(to_u16(wide),"wire octet")?);
+        }
+        test.equal(option_unwrap_or(to_int(folded),MAX_INT),crc);
+        test.equal(bus.crc16(body),crc);
+        test.equal(bus.crc16(frame),0);
+        test.equal(frame[size-2..],modbus_octets([crc%256,crc/256])?);
+        let parsed = bus.parse_rtu(frame)?;
+        test.equal(parsed.unit_id,unit);
+        test.equal(parsed.pdu,pdu);
+
+        // A good checksum does not make a zero function code valid.
+        let missing = 128*(n%2);
+        let check = modbus_crc_step(modbus_crc_step(65535,unit),missing);
+        let empty = modbus_octets([unit,missing,check%256,check/256])?;
+        test.equal(bus.parse_rtu(empty),err("missing Modbus function"));
+        let cut = 1+draw(n,3)%(size-1);
+        let prefix = bus.receive(start,MAX_INT,frame[..cut]);
+        let left = draw(n,4)%(gap+1);
+        let waited = bus.receive(prefix.next,left,b"");
+        let joined = bus.receive(waited.next,gap-left,frame[cut..]);
+        test.expect(is_none(joined.frame) && !joined.discarded,"intra-frame silence");
+        let early = bus.receive(joined.next,quiet-1,b"");
+        test.expect(is_none(early.frame) && !early.discarded,"premature frame");
+        let done = bus.receive(early.next,1,frame);
+        test.expect(!done.discarded && done.frame==some(parsed),"separator lost a frame");
+        test.equal(bus.receive(done.next,MAX_INT,b"").frame,some(parsed));
+
+        let mut damaged = frame;
+        damaged[size-1] ^= 1<<(n%8);
+        let wide = buf.concat(frame,sample_bytes(n,257-size));
+        let gap_error = bus.receive(prefix.next,gap+1,frame[cut..]);
+        let too_long = bus.receive(start,0,wide);
+        let bad_crc = bus.receive(start,0,damaged);
+        for bad in [gap_error,too_long,bad_crc] {
+            test.expect(is_none(bad.frame) && !bad.discarded,"wait for silence");
+            let resumed = bus.receive(bad.next,quiet,frame);
+            test.expect(is_none(resumed.frame) && resumed.discarded,"bad frame accepted");
+            let good = bus.receive(resumed.next,quiet,b"");
+            test.expect(good.frame==some(parsed) && !good.discarded,"receiver did not recover");
+        }
+        test.expect(is_err(bus.serial(0)),"zero baud");
+        test.expect(is_err(bus.rtu(248,pdu)) && is_err(bus.parse_rtu(wide)),"RTU bounds");
+        ok(())
+    })
+}
+
+fn test_modbus_tcp_chunks() -> result<unit> {
+    trials(|n| {
+        let id = n%65536;
+        let unit = draw(n,0)%256;
+        let pdu = buf.concat(hex"04",sample_bytes(n,draw(n,1)%253));
+        let header = modbus_octets([id/256,id%256,0,0,0,buf.len(pdu)+1,unit])?;
+        let wire = buf.concat(header,pdu);
+        test.equal(bus.tcp(id,unit,pdu)?,wire);
+        let frame = bus.parse_tcp(wire)?;
+        let another = bus.tcp(id^1,unit^1,hex"07")?;
+        let pair = buf.concat(wire,another);
+        let a = 1+draw(n,2)%(buf.len(wire)-1);
+        let b = buf.len(wire)+draw(n,3)%buf.len(another);
+        let first = bus.feed(bus.decoder(),pair[..a])?;
+        test.equal(list_len(first.frames),0);
+        test.expect(is_err(bus.finish(first.next)),"partial header or body");
+        let second = bus.feed(first.next,pair[a..b])?;
+        test.equal(second.frames,[frame]);
+        test.equal(is_ok(bus.finish(second.next)),b==buf.len(wire));
+        let last = bus.feed(second.next,pair[b..])?;
+        test.equal(last.frames,[bus.parse_tcp(another)?]);
+        bus.finish(last.next)?;
+        test.expect(is_err(bus.parse_tcp(pair)),"more than one frame");
+        let mut broken = wire;
+        broken[2+n%2] = 1+draw(n,4)%255;
+        test.expect(is_err(bus.feed(bus.decoder(),broken)),"nonzero protocol");
+        test.equal(bus.parse_tcp(broken),err("invalid Modbus TCP header"));
+        test.expect(is_err(bus.tcp(65536,unit,pdu)) && is_err(bus.tcp(id,256,pdu)),"header overflow");
+        let mut no_code = wire;
+        no_code[7] = if n%2==0 { 0 } else { 128 };
+        test.expect(is_err(bus.feed(bus.decoder(),no_code)),"empty function");
+        test.equal(bus.parse_tcp(no_code),err("missing Modbus function"));
+        test.expect(is_err(bus.tcp(id,unit,no_code[7..])),"zero function code");
+        if n==0 {
+            // A 256-byte frame meets both caps exactly after 12 doublings.
+            let full = bus.tcp(65535,255,buf.concat(hex"03",sample_bytes(1,248)))?;
+            let mut block = full;
+            let mut short = another;
+            for i in 0..12 { block = buf.concat(block,block); short = buf.concat(short,short); }
+            test.equal(buf.len(block),1048576);
+            let batch = bus.feed(bus.decoder(),block)?;
+            test.equal(list_len(batch.frames),4096);
+            test.equal(batch.frames[4095],bus.parse_tcp(full)?);
+            bus.finish(batch.next)?;
+            test.equal(bus.feed(bus.decoder(),buf.concat(block,b"x")),err("Modbus TCP block exceeds one MiB"));
+            test.equal(bus.feed(bus.decoder(),buf.concat(short,another)),err("too many frames in one read"));
+        }
+        ok(())
+    })
+}
+
+fn test_modbus_reply_bounds() -> result<unit> {
+    trials(|n| {
+        let addr = n%65536;
+        let value = draw(n,0)%65536;
+        let query = bus.write_one(bus.Table::Holding,addr,value)?;
+        let raw = buf.concat(hex"06",modbus_words([addr,value])?);
+        test.equal(bus.request(query)?,raw);
+        test.equal(bus.reply(query,[])?,raw);
+        test.expect(is_err(bus.reply(query,[value])),"unexpected write data");
+        let number = 1+draw(n,1)%255;
+        let response = bus.exception(6,number)?;
+        test.equal(response,modbus_octets([134,number])?);
+        let sent = bus.parse_tcp(bus.tcp(value,0,raw)?)?;
+        let ack = bus.confirm(sent,sent)?;
+        test.equal((ack.code,ack.exception,ack.values),(6,none(),list<int>()));
+        let denied = bus.parse_tcp(bus.tcp(value,0,response)?)?;
+        let reply = bus.confirm(sent,denied)?;
+        test.equal((reply.code,reply.exception,reply.values),(6,some(number),list<int>()));
+        let broadcast = bus.parse_rtu(bus.rtu(0,raw)?)?;
+        test.expect(is_err(bus.confirm(broadcast,broadcast)),"RTU broadcast acknowledgement");
+        test.expect(is_err(bus.confirm(sent,broadcast)),"changed transport");
+        test.expect(is_err(bus.confirm(denied,sent)),"exception used as request");
+        for code in [0,128,MAX_INT] {
+            test.expect(is_err(bus.exception(code,number)),"exception function");
+        }
+        for invalid in [0,256,MAX_INT] {
+            test.expect(is_err(bus.exception(6,invalid)),"exception number");
+        }
+        for data in [b"",hex"06",hex"8600",hex"8702",buf.concat(response,b"x"),sample_bytes(n,254)] {
+            test.expect(is_err(bus.parse_reply(query,data)),"invalid reply");
+        }
+        // Revalidate publicly mutable records on each operation.
+        for field in 0..6 {
+            let mut bad = query;
+            match field {
+                0 { bad.count = MAX_INT; }
+                1 { bad.target = addr^1; }
+                2 { bad.values = [65536]; }
+                3 { bad.table = bus.Table::Inputs; }
+                4 { bad.code = 127; }
+                _ { bad.code = 3; }
+            }
+            test.expect(is_err(bus.request(bad)) && is_err(bus.reply(bad,[])) &&
+                        is_err(bus.parse_reply(bad,response)),"invalid query");
+        }
+        let mut mask = bus.mask(addr,65535,value)?;
+        mask.count = if n%2==0 { 0 } else { 2 };
+        test.expect(is_err(bus.request(mask)),"mask must affect one register");
+        mask.count = 1;
+        mask.values = [value];
+        test.expect(is_err(bus.request(mask)),"missing mask");
+        let invalid = bus.Bank([],[],[MAX_INT],[]);
+        test.equal(bus.apply(invalid,hex"160000ffff0000"),err("invalid holding register"));
+        test.expect(is_err(bus.apply(invalid,hex"0300000001")),"invalid read data");
+        if n==0 {
+            let mut words = list<int>();
+            for i in 0..65536 { push(words,i); }
+            let last = bus.apply(bus.Bank([],[],words,[]),hex"03ffff0001")?;
+            test.equal(last.response,hex"0302ffff");
+            push(words,0);
+            test.equal(bus.apply(bus.Bank([],[],words,[]),hex"0300000001"),err("table exceeds 65536 entries"));
+        }
+        ok(())
+    })
+}
+
+fn test_modbus_payload_limits() -> result<unit> {
+    trials(|n| {
+        let value = draw(n,0)%65536;
+        let mut values = list<int>();
+        for i in 0..123 { push(values,(value+i)%65536); }
+        let combined = bus.read_write(65411,125,65415,values[..121])?;
+        let many = bus.write_many(bus.Table::Holding,65413,values)?;
+        for query in [combined,many] {
+            let raw = bus.request(query)?;
+            test.equal(buf.len(raw),252);
+            test.equal(modbus_query(raw)?,query);
+            let short = raw[..n%252];
+            test.expect(is_err(bus.parse_request(short)),"truncated register write");
+            test.equal(bus.parse_request(buf.concat(raw,b"00")),err(3));
+        }
+        test.expect(is_err(bus.read_write(65412,125,0,[value])),"read address overflow");
+        test.expect(is_err(bus.read_write(0,1,65416,values[..121])),"write address overflow");
+        test.expect(is_err(bus.read_write(0,1,0,values[..122])),"combined write quantity");
+        test.expect(is_err(bus.write_many(bus.Table::Holding,0,[..values,0])),"write quantity");
+        let address = bus.read(bus.Table::Holding,0,1)?;
+        test.expect(is_err(bus.reply(address,[])),"missing register");
+        test.expect(is_err(bus.reply(address,[65536])),"oversized register");
+        test.expect(is_err(bus.write_one(bus.Table::Coils,0,2)),"oversized bit");
+        test.expect(is_err(bus.write_many(bus.Table::Inputs,0,[value])),"read-only table");
+        let block = bus.Bank([0],[1],[value],[value]);
+        for (data,reason) in [(hex"0500000001",3),(hex"03ffff0002",2),(hex"7f",1),
+                              (hex"100000000000",3),(hex"1600000000",3),(hex"1700000001",3)] {
+            let result = bus.apply(block,data)?;
+            test.equal(result.next,block);
+            test.equal(result.response,modbus_octets([128+data[0],reason])?);
+        }
+        for data in [b"",hex"00",hex"ff",sample_bytes(n,254)] {
+            test.expect(is_err(bus.apply(block,data)),"invalid request header");
+        }
+        ok(())
+    })
+}

@@ -964,6 +964,29 @@ host counts bytes. The glob walker counts Unicode scalars. Replay `0`
 supplies a byte position inside a character to both the cursor and the
 command-line matcher. Neither may produce a match.
 
+## Check Modbus frames
+
+```sh
+python3 tools/contracts.py stdlib.modbus --stage 2 --cases 512 --seed 239551 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.modbus --stage 2 --replay 0
+python3 tools/contracts.py stdlib.arduino stdlib.arduino_math --stage 2 --cases 256 --seed 239551 --sdk-coverage --timeout 1200
+```
+
+The [Modbus tests](../tests/contracts/stdlib/modbus.rv) run on byte
+strings and an in-memory bank. They require no serial device or TCP
+listener. They pack expected replies directly from bits and register
+values, check masked and overlapping writes, and compare all four
+tables after a refused operation. The serial tests split a frame across
+idle periods and supply a new one after a bad checksum or excessive gap.
+Replay zero to check the 65,536-entry register limit and the TCP decoder
+limits of 4,096 frames and one MiB per read.
+
+The [Arduino tests](../tests/contracts/stdlib/arduino.rv) check baud
+divisors, double speed and frame format in five register writes. The
+[AVR interpreter](../tests/contracts/stdlib/arduino_math.rv) runs generated
+sketches with two nested `update_crc` calls. It compares the final word
+with a bit-by-bit computation using the low byte of each operand.
+
 ## Check sensor recordings
 
 ```sh

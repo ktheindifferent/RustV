@@ -593,3 +593,35 @@ fn test_avr_snapshot_budget() -> result<unit> {
         ok(())
     })
 }
+
+fn test_avr_modbus_checksum() -> result<unit> {
+    trials(|n| {
+        let board = avr_board(n);
+        let state = if n%2==0 { n&65535 } else { draw(n,0)&65535 };
+        let first = draw(n,1)&65535;
+        let second = draw(n,2)&65535;
+        // Feed bits from the low byte only, independently of the SDK and
+        // the emitted loop. Nest two calls to exercise operand restoration.
+        let mut expected = state;
+        for word in [first,second] {
+            for bit in 0..8 {
+                let mix = (expected%2) != ((word>>bit)%2);
+                expected /= 2;
+                if mix { expected ^= 0xa001; }
+            }
+        }
+        let name = ["bus","wire","mb"][draw(n,3)%3];
+        let head = f"use std modbus as {name}; fn setup() " + "{ let value = ";
+        let end = "; } fn cycle() {}";
+        let expr = f"{name}.update_crc({name}.update_crc({state}u16,{first}u16),{second}u16)";
+        let program = a.compile(board,head+expr+end)?;
+        let input = AvrInputs(0,0,0,0,false);
+        test.equal(avr_result(program,input,false,false)?,(expected,0));
+
+        let bad = [f"{state}u16",f"{state}u16,{first}u16,{second}u16",
+                   f"{state},{first}u16",f"{state}u16,true",f"false,{second}u16"];
+        let args = bad[draw(n,4)%list_len(bad)];
+        test.expect(is_err(a.compile(board,head+f"{name}.update_crc({args})"+end)),"invalid checksum call");
+        ok(())
+    })
+}
