@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Emit binary64 bits for independent rational comparisons in stats_numeric.py.
+use std stats;
+use std math;
+use std random;
+
+fn sample_value(int seed, int pos) -> f64 {
+    let mask = random.int_at(seed, pos);
+    let wide = (mask >> 52) & 2047;
+    let fixed = [0, 1, 2, 53, 157, 511, 1022, 1023, 1024, 1840, 1979, 2044, 2045, 2046];
+    let exponent = if seed%2 == 0 { wide%2047 } else { fixed[wide%list_len(fixed)] };
+    let bits = (mask & 0x800fffffffffffff) | (exponent << 52);
+    math.from_bits64(bits)
+}
+
+fn main() -> result<unit> {
+    let top = math.from_bits64(0x7fefffffffffffff);
+    let block = math.from_bits64(0x7fe0000000000000);
+    let tiny = math.from_bits64(1);
+    for seed in 0..320 {
+        let count = 2+seed%20;
+        let mut items = [for i in 0..count { sample_value(seed, i) }];
+        let x = sample_value(seed, 36);
+        if seed%5 == 1 {
+            let previous = items;
+            list_extend(items, [x, top, -top]);
+            for a in previous { push(items, -a); }
+        } else if seed%5 == 2 {
+            items = [..[top;count], x, ..[-top;count], -x, tiny];
+        } else if seed%5 == 3 {
+            items = [..items, top, block, x, -block, -top, -x, tiny, 0f64, 0f64, 0f64, 0f64, 0f64];
+        } else if seed%5 == 4 {
+            items = [..[block;count], top, top, top, top, ..items];
+        }
+        let n = list_len(items);
+        let width = 1+random.int_at(seed, 58)%n;
+        let windows = stats.moving_mean(items, width)?;
+        let weights = [for j in 0..n {
+            if j == 0 { 1f64 } else if j%5 == 0 { 0f64 }
+            else { math.abs64(sample_value(seed, 64+j)) }
+        }];
+        let mut row = [int_text(n), int_text(width)];
+        for a in items { push(row, int_text(math.bits64(a))); }
+        for w in weights { push(row, int_text(math.bits64(w))); }
+        if let ok(tot) = stats.sum(items) { push(row, int_text(math.bits64(tot))); }
+        else { push(row, "e"); }
+        push(row, int_text(math.bits64(stats.mean(items)?)));
+        push(row, int_text(math.bits64(stats.weighted_mean(items, [1f64;n])?)));
+        push(row, int_text(math.bits64(stats.weighted_mean(items, weights)?)));
+        for value in windows { push(row, int_text(math.bits64(value))); }
+        print(text_join(row, " "));
+    }
+    ok(())
+}

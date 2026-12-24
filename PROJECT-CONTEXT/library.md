@@ -243,6 +243,18 @@ Native API topics can follow the RustV block with a `text` fence. Confirm that o
 
 `core/stats.rv` implements finite sample operations and `core/stats_series.rv` computes running population summaries and medians. `stdlib/modules/stats_series.rs` shares list snapshots with the synchronous code. `stats_types.rs` supplies the fused multiply-add to recover the division remainder in a compensated mean. The column worker uses the same median on its private values. Both run on native, synchronous and compiled WebAssembly targets. `core/stats_columns.rv` owns table selections, batch validation, repeated-handle merges, frequency counts, modes and ranking. Keep `Rows` bound to the native CSV rows to avoid copying the outer list. Check the widest requested column against the shortest input row before taking the lock. Each merge first snapshots the source and releases its lock. A ranking holds an immutable count map while the table can accept more rows. A limited result keeps only the best requested keys. Run `python3 tools/contracts.py stdlib.stats --measure-stdlib` and `python3 tests/data.py`.
 
+In `core/stats.rv`, `_totals` uses base 2³² digits for each sign and
+the weight sum. Finite samples have at most 2,098 bits in units of
+2⁻¹⁰⁷⁴. Doubling the numerator supplies the final rounding bit.
+`_divide_sample` divides by an ordinary window length one digit at a
+time. `_rounded_total` also handles exact products and large divisors.
+Moving windows add the opposite of each outgoing value. A single
+floating correction loses the unit in `[1e200, 1e100, 1, -1e200, -1e100]`.
+Keep products exact too. With weights `[3, 1, 5]`, normalizing first
+loses the small term in `[2⁶⁰, -3 × 2⁶⁰, 1]`. Run
+`python3 tools/contracts.py stdlib.stats_inputs --stage 2 --seed 73161 --cases 512`
+for cancellation, subnormals and both sides of the overflow tie.
+
 `_Sum` in `core/stats_columns.rv` holds exact signed totals as two words until the first float. A u64 count of i64 inputs cannot overflow a signed 128-bit sum. Preserve a sticky bit for any discarded nonzero digits before converting the high 64 bits to binary64. Rounding the words separately can double-round near a midpoint. `test_stats_column_totals` in `tests/contracts/stdlib/stats.rv` checks both sides of the tie at 2⁶⁵ and repeated doubling near the count limit.
 
 `core/stats_fields.rv` promotes a column from integers to reals, text and bytes. Preserve raw byte extrema when an early prefix looks numeric. `core/table_summary.rv` handles extrema, population moments and batch merging. The worker adapter in `stats_table.rs` takes the cell out of its slot while updating it. Cloning on every row would repeatedly detach its frequency map and median list. The two SDK builders emit the shared synchronous runtime from `core/native_core.rv`. Empty batches must preserve the populated side. Run `python3 tests/data.py` to check finite and overflowing populations, mixed byte fields and the optional treatment of missing values as zero. The compiler checks table calls and types at the source in synchronous and compiled web builds, including aliases. Keep the `n - 1` sample denominator separate from the existing population API.
@@ -251,7 +263,7 @@ The median reads the caller's snapshot without allocating an input-sized copy. A
 
 Rolling summaries combine adjacent block suffixes and prefixes, avoiding cancellation when a large outlier departs. Check the private `_partial` update with `build/rustv1 check --fast --lib core/stats_series.rv` and run `python3 tools/contracts.py stdlib.stats --measure-stdlib`. A private partial can temporarily scale an overflowing variance by 2⁻⁶⁴ until the complete window is checked. The public series always checks the final variance. Bounds use monotone queues. Quantiles sort indices once and maintain a Fenwick tree of active ranks.
 
-Run `python3 tests/stats_windows.py` for 5,352 windows compared with Python, extreme magnitudes, input validation, synchronous hosts and executable examples. Run `python3 tests/stats_numeric.py` for the three-stage edge cases, 1,920 comparisons with Python and the reference programs. `tests/lantern_component.py` checks the same edge cases in compiled WebAssembly.
+Run `python3 tests/stats_windows.py` for 5,352 windows compared with Python, extreme magnitudes, input validation, synchronous hosts and executable examples. Run `python3 tests/stats_numeric.py` for the three-stage edge cases, 1,920 distribution checks, 5,073 comparisons with exact rational arithmetic and the reference programs. `tests/lantern_component.py` checks the same edge cases in compiled WebAssembly.
 
 ## Complex arithmetic and integration
 

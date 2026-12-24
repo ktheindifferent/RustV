@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compare paired samples, ranks, quantiles and fitted lines with Python."""
 from bisect import bisect_left, bisect_right
+from fractions import Fraction
 import math
+import struct
 import statistics as st
 import tempfile
 from pathlib import Path
@@ -13,6 +15,40 @@ from module_examples import ROOT, STAGES, run
 def ranks(data):
     ordered = sorted(data)
     return [(bisect_left(ordered, v) + 1 + bisect_right(ordered, v)) / 2 for v in data]
+
+
+def check_cancellation(work):
+    def read_bits(word):
+        value, = struct.unpack(">d", int(word).to_bytes(8, "big"))
+        assert math.isfinite(value), word
+        return value
+
+    rows = run(work, ROOT / "tests/stats_sum_cases.rv").splitlines()
+    assert len(rows) == 320
+    checks = 0
+    for seed, row in enumerate(rows):
+        size, width, *fields = row.split()
+        n, w = int(size), int(width)
+        assert 1 <= w <= n and len(fields) == 2 * n + 4 + (n - w + 1)
+        # Exact dyadic rationals retain the least subnormal even when
+        # the intermediate magnitude is larger than any finite double.
+        values = [Fraction.from_float(read_bits(word)) for word in fields[:n]]
+        weights = [Fraction.from_float(read_bits(word)) for word in fields[n:2 * n]]
+        assert weights[0] == 1 and min(weights) >= 0
+        total = sum(values)
+        weighted = sum(x * w for x, w in zip(values, weights, strict=True)) / sum(weights)
+        expected = [total, total / n, total / n, weighted]
+        expected.extend(sum(values[i:i + w]) / w for i in range(n - w + 1))
+        for index, (word, value) in enumerate(zip(fields[2 * n:], expected, strict=True)):
+            checks += 1
+            try:
+                want = float(value)
+            except OverflowError:
+                assert index == 0 and word == "e", (seed, index, word)
+                continue
+            got = read_bits(word)
+            assert got.hex() == want.hex(), (seed, index, got, want)
+    return checks
 
 
 def check_samples(work):
@@ -42,6 +78,7 @@ with tempfile.TemporaryDirectory(prefix="RustV statistics ") as tmp:
         result = run(work, ROOT / "tests/stats_numeric.rv", driver)
         assert result == "line 9 -2 sample 2\n", (driver, result)
     check_samples(work)
+    exact = check_cancellation(work)
     run_reference(STAGES[-1], work, "stats", {
         "Choose a typical value": "sum 40 mean 8 trimmed 3 weighted 2\n",
         "Describe a distribution": "p90 19.6 median 3 iqr 2 mad 1\nrank 2.5 counts 2 2 1\n",
@@ -49,4 +86,4 @@ with tempfile.TemporaryDirectory(prefix="RustV statistics ") as tmp:
         "Fit a trend line": "slope -2 predicted 1 error 0\n",
         "Track a changing signal": "window 6.5 smoothed 6\n",
     })
-print("Sample statistics, 1,920 independent comparisons and reference examples passed")
+print(f"Sample statistics, 1,920 distribution checks, {exact} exact reference checks and examples passed")

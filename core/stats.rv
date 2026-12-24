@@ -5,54 +5,212 @@ use std matrix;
 
 copy struct Line(f64 intercept, f64 slope, option<f64> r_squared);
 
-fn sum(list<f64> values) -> result<f64> {
-    // Neumaier compensation also handles an addend larger than the partial sum.
-    let mut total = 0f64;
-    let mut lost = 0f64;
-    for x in values {
-        let next = total + x;
-        if math.abs64(total) >= math.abs64(x) {
-            lost += (total - next) + x;
-        } else {
-            lost += (x - next) + total;
+// One finite binary64 value is an integer of at most 2098 bits times
+// 2^-1074. Use separate unsigned sums for the two signs, followed by
+// the weight sum. In base 2^32 the largest product needs 4196 bits,
+// one extra bit for rounding and at most 65 carry bits for a list of
+// u64 length with one insertion and one removal per observation.
+const _NEGATIVE = 134;
+const _WEIGHTS = 268;
+const _DIGIT = 0xffffffff;
+
+fn _mantissa(int bits) -> (int, int) {
+    let fraction = bits & 0xfffffffffffff;
+    let exponent = (bits >> 52) & 2047;
+    if exponent == 0 { (fraction, 0) } else { (fraction | (1<<52), exponent-1) }
+}
+
+fn _finish_total(bool negative, int shift, int head, bool sticky) -> result<f64> {
+    let mut quotient = head>>1;
+    if head%2 == 1 && (sticky || quotient%2 == 1) { quotient += 1; }
+    // Adding the leading bit also handles the subnormal boundary
+    // and a carry from the last mantissa bit into the exponent.
+    if shift > 2045 { return err("sum must be finite"); }
+    let bits = (shift<<52)+quotient;
+    if bits >= 0x7ff0000000000000 { return err("sum must be finite"); }
+    ok(math.from_bits64(if negative { bits | (1<<63) } else { bits }))
+}
+
+// For a sum or an ordinary window length the remainder fits one digit.
+// Divide 32 bits at a time until we have the significant bits and one
+// rounding bit. Any nonzero remainder or unread digit breaks a tie.
+fn _divide_sample(list<int> digits, int first, int end, int denominator, bool negative) -> result<f64> {
+    let mut head = 0;
+    let mut rest = 0;
+    let mut j = end;
+    while j > 0 {
+        j -= 1;
+        let next = (rest<<32) | digits[j];
+        let digit = next/denominator;
+        rest = next%denominator;
+        if head >= (1<<22) {
+            let take = math.leading_zeros(head)-10;
+            let drop = 32-take;
+            head = (head<<take) | (digit>>drop);
+            let mut sticky = rest != 0 || (digit & ((1<<drop)-1)) != 0;
+            for i in first..j {
+                if digits[i] != 0 { sticky = true; break; }
+            }
+            return _finish_total(negative, j*32+drop, head, sticky);
         }
-        total = next;
+        head = (head<<32) | digit;
     }
-    let answer = total + lost;
-    if !math.finite64(answer) { return err("sum must be finite"); }
-    ok(answer)
+    _finish_total(negative, 0, head, rest != 0)
+}
+
+// The numerator was doubled on insertion. Divide down to 53 significant
+// bits (fewer for subnormals), then compare the exact remainder with
+// half a unit. The last bit of the quotient breaks an exact tie.
+fn _rounded_total(list<int> sums, int first, int used, int denominator) -> result<f64> {
+    let mut end = used;
+    while end > first && sums[end-1] == sums[_NEGATIVE+end-1] { end -= 1; }
+    if end <= first { return ok(0f64); }
+    let negative = sums[end-1] < sums[_NEGATIVE+end-1];
+    let a = if negative { _NEGATIVE } else { 0 };
+    let b = _NEGATIVE-a;
+    let mut rem = [0;end];
+    let mut borrow = 0;
+    for j in first..end {
+        let diff = (1<<32)+sums[a+j]-sums[b+j]-borrow;
+        rem[j] = diff & _DIGIT;
+        borrow = 1-(diff>>32);
+    }
+    while rem[end-1] == 0 { end -= 1; }
+    if denominator > 0 && denominator <= _DIGIT {
+        return _divide_sample(rem, first, end, denominator, negative);
+    }
+    let mut top = list_len(sums)-_WEIGHTS;
+    while sums[_WEIGHTS+top-1] == 0 { top -= 1; }
+    let mut start = 0;
+    while sums[_WEIGHTS+start] == 0 { start += 1; }
+    let n = end*32+32-math.leading_zeros(rem[end-1]);
+    let d = top*32+32-math.leading_zeros(sums[_WEIGHTS+top-1]);
+    let mut shift = if n > d { n-d } else { 0 };
+    let mut divisor = [0;top+shift/32+1];
+    let mut carry = 0;
+    for j in start..top {
+        let next = (sums[_WEIGHTS+j] << (shift%32)) | carry;
+        divisor[j+shift/32] = next & _DIGIT;
+        carry = next>>32;
+    }
+    start += shift/32;
+    top += shift/32;
+    if carry != 0 { divisor[top] = carry; top += 1; }
+    let mut quotient = 0;
+    loop {
+        let mut greater = end > top;
+        let mut equal = end == top;
+        if equal {
+            let mut j = end;
+            while j > 0 {
+                j -= 1;
+                if rem[j] != divisor[j] {
+                    greater = rem[j] > divisor[j];
+                    equal = false;
+                    break;
+                }
+            }
+        }
+        if shift == 0 || quotient >= (1<<52) {
+            let head = (quotient<<1) | (if greater || equal { 1 } else { 0 });
+            return _finish_total(negative, shift, head, greater);
+        }
+        quotient <<= 1;
+        if greater || equal {
+            quotient += 1;
+            borrow = 0;
+            for j in start..end {
+                let part = if j < top { divisor[j] } else { 0 };
+                let diff = (1<<32)+rem[j]-part-borrow;
+                rem[j] = diff & _DIGIT;
+                borrow = 1-(diff>>32);
+            }
+            while end > 0 && rem[end-1] == 0 { end -= 1; }
+        }
+        shift -= 1;
+        if divisor[start]%2 != 0 { start -= 1; }
+        for j in start..top {
+            let bit = if j+1 < top { divisor[j+1]&1 } else { 0 };
+            divisor[j] = (divisor[j]>>1) | (bit<<31);
+        }
+        if divisor[top-1] == 0 { top -= 1; }
+    }
+}
+
+// A fixed denominator gives a sum or an unweighted moving mean. For a
+// weighted mean accumulate the exact products and weights together so
+// cancelling terms do not depend on any preliminary division.
+fn _totals(list<f64> values, int width, int denominator, list<f64> weights) -> result<list<f64>> {
+    let mut out = list<f64>();
+    let mut sums = [0;_WEIGHTS+68];
+    sums[_WEIGHTS] = denominator & _DIGIT;
+    sums[_WEIGHTS+1] = denominator>>32;
+    let weighted = denominator == 0;
+    let mut positive = !weighted;
+    let mut used = 0;
+    let mut first = _NEGATIVE;
+    for i, value in values {
+        if !math.finite64(value) { return err("expected finite observations"); }
+        let (weight, power) = if weighted {
+            let w = weights[i];
+            if !math.finite64(w) || w < 0f64 { return err("expected finite nonnegative weights"); }
+            if w > 0f64 { positive = true; }
+            _mantissa(math.bits64(w))
+        } else { (1, 0) };
+        let steps = if weighted || i >= width { 2 } else { 1 };
+        for step in 0..steps {
+            let (base, shift, lo, hi) = if weighted && step == 1 {
+                (_WEIGHTS, power, weight, 0)
+            } else {
+                let x = if step == 0 { value } else { -values[i-width] };
+                let (significand, exponent) = _mantissa(math.bits64(x));
+                let origin = if x < 0f64 { _NEGATIVE } else { 0 };
+                let (l, h) = if weighted {
+                    (math.wrapping_mul(significand, weight), math.mul_high(significand, weight))
+                } else { (significand, 0) };
+                (origin, power+exponent+1, l, h)
+            };
+            if lo == 0 && hi == 0 { continue; }
+            let mut low = lo;
+            let mut high = hi;
+            let mut j = base+shift/32;
+            if base != _WEIGHTS && j-base < first { first = j-base; }
+            let mut carry = 0;
+            while low != 0 || high != 0 || carry != 0 {
+                let next = ((low & _DIGIT) << (shift%32))+carry+sums[j];
+                sums[j] = next & _DIGIT;
+                carry = next>>32;
+                low = (low>>32) | (high<<32);
+                high >>= 32;
+                j += 1;
+            }
+            if base != _WEIGHTS && j-base > used { used = j-base; }
+        }
+        if i+1 >= width {
+            if !positive { return err("expected at least one positive weight"); }
+            push(out, _rounded_total(sums, first, used, denominator)?);
+        }
+    }
+    ok(out)
+}
+
+fn sum(list<f64> values) -> result<f64> {
+    if list_len(values) == 0 { return ok(0f64); }
+    let ok(totals) = _totals(values, list_len(values), 1, list<f64>()) else { return err("sum must be finite"); };
+    ok(totals[0])
 }
 
 fn mean(list<f64> values) -> result<f64> {
     let n = list_len(values);
     if n == 0 { return err("mean needs at least one observation"); }
-    let count = math.real(n);
-    if let ok(total) = sum(values) { return ok(total / count); }
-    // The sum can overflow even when the average is well within range.
-    let mut scale = 0f64;
-    for x in values {
-        if !math.finite64(x) { return err("expected finite observations"); }
-        scale = math.max64(scale, math.abs64(x));
-    }
-    ok((sum([for x in values { x / scale }])? / count) * scale)
+    ok(_totals(values, n, n, list<f64>())?[0])
 }
 
 fn weighted_mean(list<f64> values, list<f64> weights) -> result<f64> {
-    if list_len(values) != list_len(weights) { return err("expected one weight per observation"); }
-    let mut largest = 0f64;
-    let mut scale = 0f64;
-    for i, w in weights {
-        if !math.finite64(w) || w < 0f64 { return err("expected finite nonnegative weights"); }
-        if !math.finite64(values[i]) { return err("expected finite observations"); }
-        largest = math.max64(largest, w);
-        if w > 0f64 { scale = math.max64(scale, math.abs64(values[i])); }
-    }
-    if largest == 0f64 { return err("expected at least one positive weight"); }
-    let scaled = [for w in weights { w / largest }];
-    let total = sum(scaled)?;
-    if let ok(numerator) = matrix.dot(values, scaled) { return ok(numerator / total); }
-    let unit = [for i, x in values { if weights[i] == 0f64 { 0f64 } else { x / scale } }];
-    ok((matrix.dot(unit, scaled)? / total) * scale)
+    let n = list_len(values);
+    if n != list_len(weights) { return err("expected one weight per observation"); }
+    if n == 0 { return err("expected at least one positive weight"); }
+    ok(_totals(values, n, 0, weights)?[0])
 }
 
 fn quantiles(list<f64> values, list<f64> probabilities) -> result<list<f64>> {
@@ -262,36 +420,7 @@ fn rmse(list<f64> observed, list<f64> predicted) -> result<f64> {
 
 fn moving_mean(list<f64> values, int width) -> result<list<f64>> {
     if width == 0 { return err("moving mean needs a positive width"); }
-    let mut out = list<f64>();
-    let mut total = 0f64;
-    let mut lost = 0f64;
-    for i, x in values {
-        if !math.finite64(x) { return err("expected finite observations"); }
-        let remove = if i >= width { -values[i - width] } else { 0f64 };
-        for change in [remove, x] {
-            let next = total + change;
-            if math.abs64(total) >= math.abs64(change) {
-                lost += (total - next) + change;
-            } else {
-                lost += (change - next) + total;
-            }
-            total = next;
-        }
-        if i + 1 < width { continue; }
-        if !math.finite64(total + lost) {
-            // Recover an overflowing window, resuming incremental sums once possible.
-            let window = values[i + 1 - width..i + 1];
-            if let ok(recovered) = sum(window) {
-                total = recovered;
-                lost = 0f64;
-            } else {
-                push(out, mean(window)?);
-                continue;
-            }
-        }
-        push(out, (total + lost) / math.real(width));
-    }
-    ok(out)
+    _totals(values, width, width, list<f64>())
 }
 
 fn smooth(list<f64> values, f64 alpha) -> result<list<f64>> {

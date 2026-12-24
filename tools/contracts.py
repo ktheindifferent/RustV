@@ -69,6 +69,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.regex_budget": ("regex",),
     "stdlib.sensor_trace": ("sensors",),
     "stdlib.stats_columns": ("stats",),
+    "stdlib.stats_inputs": ("stats",),
     "stdlib.stats_series": ("stats",),
     "stdlib.storage_session": ("storage",),
     "stdlib.structured_text": ("csv", "json"),

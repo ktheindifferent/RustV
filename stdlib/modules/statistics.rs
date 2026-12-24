@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Sample statistics and linear models beside the running population summaries.
-#![allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+#![allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case, non_upper_case_globals)]
 #[path = "stats.rs"]
 mod host;
 pub use host::*;

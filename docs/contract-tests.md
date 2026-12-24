@@ -405,8 +405,21 @@ snapshots unchanged. Mixed integer and fractional columns check how the
 zero option affects means and variance while leaving the median and
 extrema unchanged. A column with an overflowing sum or variance must
 report an error while numeric and retain the original fields if it
-later widens to text or bytes. Run all three suites with
-`python3 tools/contracts.py stdlib.stats stdlib.stats_series stdlib.stats_columns --stage 2 --seed 171114 --cases 1024`.
+later widens to text or bytes.
+
+The [sample tests](../tests/contracts/stdlib/stats_inputs.rv) vary the
+payload of a nonfinite value, move large readings through a window
+and check the result after they leave. Replay `0` to recover a single
+unit after two larger terms cancel. The weighted trials also cancel
+unequal products and test both sides of the overflow boundary.
+The independent Python check converts binary64 readings and weights
+to exact fractions, then compares the bits of each sum, mean, weighted
+mean and complete moving window, including the sign of underflow.
+
+```sh
+python3 tools/contracts.py stdlib.stats stdlib.stats_inputs stdlib.stats_series stdlib.stats_columns --stage 2 --seed 171114 --cases 1024
+python3 tests/stats_numeric.py
+```
 
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
 derivatives with finite differences and exact dot-product gradients.

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std stats as s;
+use std math;
+use std test;
+
+fn test_stats_cancelled_readings() -> result<unit> {
+    let max = math.from_bits64(0x7fefffffffffffff);
+    let block = math.from_bits64(0x7fe0000000000000);
+    let tiny = math.from_bits64(1);
+    trials(|n| {
+        // Both large pairs cancel. The last reading is too small even
+        // for a single correction to the total of the first two.
+        let a = if n%2 == 0 { max } else { 1e200f64 };
+        let b = if n%3 == 0 { -1e100f64 } else { 1e100f64 };
+        let c = if n == 0 { 1f64 } else { math.real(n%65535)-32767f64 };
+        let sample = [a,b,c,-a,-b];
+        test.equal(s.sum(sample)?,c);
+        test.equal(s.mean(sample)?,c/5f64);
+        test.equal(s.weighted_mean(sample,[1f64;5])?,c/5f64);
+        test.equal(s.weighted_mean(sample,[2f64,1f64,2f64,2f64,1f64])?,c/4f64);
+        let count = 1+n%16;
+        let sign = if n%2 == 0 { 1f64 } else { -1f64 };
+        let large = max*sign;
+        let mixed = [..[large;count],tiny,..[-large;count]];
+        test.equal(s.sum(mixed)?,tiny);
+        test.equal(s.sum([block,-block,tiny])?,tiny);
+        test.equal(s.sum([max,-block,-max,block,c])?,c);
+        test.expect(is_err(s.sum([large,large])),"nonrepresentable sum");
+        test.equal(s.mean([large,large])?,large);
+        test.equal(s.weighted_mean([large,large,-large],[max,max,0f64])?,large);
+        // Dividing the weights first would lose the smaller product.
+        test.equal(s.weighted_mean([large,0f64],[tiny,max])?,tiny*sign);
+        test.equal(s.weighted_mean([large,0f64],[tiny,0.5f64])?,large*tiny*2f64);
+        test.equal(s.weighted_mean([tiny;4],[1f64,0.25f64,0.25f64,0.25f64])?,tiny);
+        // The outgoing large pair cannot affect any later window.
+        let trail = s.moving_mean([a,b,c,0f64,0f64],3)?;
+        test.equal(list_len(trail),3);
+        test.equal(trail[2],c/3f64);
+        test.equal(s.moving_mean([large,large,c,0f64],2)?[2],c/2f64);
+        let data = [..mixed,1f64,2f64,3f64];
+        test.equal(s.moving_mean(data,1)?,data);
+        test.equal(s.moving_mean(data,3)?[list_len(data)-3],2f64);
+        test.equal(s.moving_mean(data,MAX_INT)?,list<f64>());
+        ok(())
+    })
+}
+
+fn test_stats_weighted_rounding() -> result<unit> {
+    let max = math.from_bits64(0x7fefffffffffffff);
+    let tiny = math.from_bits64(1);
+    let half = math.from_bits64(1993<<52);
+    trials(|n| {
+        // The first two exact products cancel, including when each is
+        // outside the range of binary64. Only the last term survives.
+        let x = math.real(1+draw(n,0)%32);
+        let y = math.real(1+draw(n,1)%32);
+        let z = math.real(1+draw(n,2)%32);
+        let sign = if n%2 == 0 { 1f64 } else { -1f64 };
+        let exponent = if n%3 == 0 { 2041 } else { 1023+draw(n,3)%1019 };
+        let scale = sign*math.from_bits64(exponent<<52);
+        let values = [x*scale,-y*scale,sign];
+        let expected = sign*z/(x+y+z);
+        test.equal(s.weighted_mean(values,[y,x,z])?,expected);
+        test.equal(s.weighted_mean(values,[y*tiny,x*tiny,z*tiny])?,expected);
+        test.equal(s.weighted_mean([max,-max,sign],[max,max,tiny])?,0f64);
+        test.equal(s.weighted_mean([max,-max,sign],[max,max,max])?,sign/3f64);
+        // Halfway to overflow rounds up. Removing the least subnormal
+        // puts the exact result back on the finite side of the midpoint.
+        let large = sign*max;
+        test.expect(is_err(s.sum([large,sign*half])),"overflow tie");
+        test.equal(s.sum([large,sign*half,-sign*tiny])?,large);
+        test.equal(s.sum([-sign*tiny,large,sign*half])?,large);
+        // Half a subnormal rounds to even. Keep the sign of underflow.
+        let zero = if sign < 0f64 { 1<<63 } else { 0 };
+        let pair = [sign*tiny,0f64];
+        test.equal(math.bits64(s.mean(pair)?),zero);
+        test.equal(math.bits64(s.weighted_mean(pair,[tiny,tiny])?),zero);
+        test.equal(s.mean([sign*tiny,2f64*sign*tiny])?,2f64*sign*tiny);
+        ok(())
+    })
+}
+
+fn test_stats_nonfinite_inputs() -> result<unit> {
+    trials(|n| {
+        // Vary the sign and the NaN payload. Include both infinities.
+        let invalid = math.from_bits64((n & 0x800fffffffffffff) | 0x7ff0000000000000);
+        let x = math.real(n%97);
+        let pair = [x,x+1f64];
+        let bad = if n%2 == 0 { [invalid,x] } else { [x,invalid] };
+        test.expect(is_err(s.sum(bad)) && is_err(s.mean(bad)) && is_err(s.centered(bad)),"invalid total");
+        test.expect(is_err(s.weighted_mean(pair,bad)) && is_err(s.weighted_mean(bad,[0f64,1f64])),
+            "invalid weighted samples");
+        test.expect(is_err(s.quantiles(bad,[])) && is_err(s.quantile(pair,invalid)) &&
+            is_err(s.ranks(bad)) && is_err(s.iqr(bad)) && is_err(s.mad(bad)),"invalid rank");
+        test.expect(is_err(s.trimmed_mean(pair,invalid)) && is_err(s.trimmed_mean(bad,0f64)) &&
+            is_err(s.histogram(pair,bad)) && is_err(s.histogram(bad,[])),"invalid bins or trimming");
+        test.expect(is_err(s.sample_stddev(bad)) && is_err(s.sample_variance(bad)) &&
+            is_err(s.standardize(bad)),"invalid spread");
+        for (a,b) in [(pair,bad),(bad,pair)] {
+            test.expect(is_err(s.covariance(a,b)) && is_err(s.spearman(a,b)) &&
+                is_err(s.correlation(a,b)) && is_err(s.linear_fit(a,b)) && is_err(s.rmse(a,b)),
+                "invalid paired values");
+        }
+        test.expect(is_err(s.smooth(pair,invalid)) && is_err(s.smooth(bad,0f64)) &&
+            is_err(s.predict(s.Line(0f64,1f64,none()),invalid)),"invalid interpolation");
+        for width in [1,2,MAX_INT] {
+            test.expect(is_err(s.moving_mean(bad,width)) && is_err(s.moving_bounds(bad,width)) &&
+                is_err(s.moving_min(bad,width)) && is_err(s.moving_max(bad,width)),"invalid window");
+            test.expect(is_err(s.moving_quantiles(bad,width,[])) && is_err(s.moving_median(bad,width)) &&
+                is_err(s.moving_iqr(bad,width)) && is_err(s.moving_quantile(pair,width,invalid)),
+                "invalid rolling quantile");
+        }
+        ok(())
+    })
+}
+
+fn test_stats_sample_boundaries() -> result<unit> {
+    let top = math.from_bits64(0x7fefffffffffffff);
+    let tiny = math.from_bits64(1);
+    trials(|n| {
+        let x = math.real(n%4096);
+        let unit = [x];
+        let pair = [x,x+1f64];
+        let flat = [x,x];
+        test.expect(is_err(s.mean([])) && is_err(s.quantile([],0f64)) &&
+            is_err(s.mad([])) && is_err(s.iqr([])),"empty sample");
+        test.expect(is_err(s.sample_stddev(unit)) && is_err(s.sample_variance(unit)) &&
+            is_err(s.standardize(unit)),"sample size");
+        test.expect(is_err(s.correlation(pair,unit)) && is_err(s.covariance(pair,unit)) &&
+            is_err(s.linear_fit(unit,pair)) && is_err(s.rmse(unit,pair)),"unpaired samples");
+        test.expect(is_err(s.weighted_mean(pair,unit)) && is_err(s.weighted_mean(pair,[0f64,0f64])) &&
+            is_err(s.weighted_mean(pair,[-tiny,1f64])),"weight domain");
+        test.expect(is_err(s.linear_fit(flat,pair)) && is_err(s.standardize(flat)) &&
+            is_err(s.correlation(pair,flat)) && is_err(s.correlation(flat,pair)),"constant samples");
+        let line = s.linear_fit(pair,flat)?;
+        test.equal((line.slope,line.intercept,line.r_squared),(0f64,x,none()));
+        test.equal(s.rmse(pair,pair)?,0f64);
+        test.equal(s.rmse([0f64,0f64],[-top,top])?,top);
+        test.expect(is_err(s.rmse([top],[-top])) &&
+            is_err(s.predict(s.Line(top,top,none()),1f64)),"prediction overflow");
+        let whole = [-top,top];
+        test.expect(is_err(s.sample_stddev(whole)) && is_err(s.sample_variance(whole)) &&
+            is_err(s.covariance(whole,whole)) && is_err(s.linear_fit([0f64,tiny],whole)),
+            "overflowing spread or coefficient");
+        let (normalized,scale) = s.centered([top,top,-top])?;
+        test.equal(scale,top);
+        test.close64(normalized[2],-4f64/3f64,1e-14f64);
+        test.equal(s.covariance(whole,[-0.25f64,0.25f64])?,top/2f64);
+        test.expect(is_err(s.moving_bounds(pair,0)) && is_err(s.moving_quantiles(pair,0,[])) &&
+            is_err(s.moving_mean(pair,0)),"zero width");
+        test.equal(s.moving_quantiles(pair,1,[])?,[list<f64>(),list<f64>()]);
+        let extremes = [-top,-top,top,top];
+        test.expect(is_err(s.iqr(extremes)) && is_err(s.moving_iqr(extremes,4)),"IQR overflow");
+        test.equal(s.smooth(whole,0f64)?,[-top,-top]);
+        test.equal(s.smooth(whole,0.5f64)?,[-top,0f64]);
+        test.equal(s.smooth(whole,1f64)?,whole);
+        ok(())
+    })
+}
