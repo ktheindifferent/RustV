@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std math;
+use std parquet;
+use std test;
+
+fn test_nested_row() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path, "row.parquet");
+    trials(|n| {
+        let number = math.i64_from_bits(draw(n,0));
+        let label = "λ" + int_text(draw(n,1));
+        let children = [parquet.boolean("ok",false), parquet.large_utf8("note",true)];
+        let group = parquet.record("item",children,true);
+        let columns = [parquet.utf8("id",false),parquet.int64("value",false),
+                       parquet.large_list("entries",group,true)];
+        let row = "{\"entries\":[null,{\"ok\":true}],\"value\":" + f"{number}" +
+                  ",\"id\":\"" + label + "\"}";
+        parquet.write_with_mode(file,columns,[row],0o600)?;
+        test.equal(parquet.required_text_row(file,["id","id"])?,[label,label]);
+        let info = parquet.inspect(file)?;
+        test.equal(info.rows,1);
+        test.equal(list_len(info.columns),3);
+        test.equal(info.groups[0].rows,1);
+        let page = parquet.read_page(file,0,~0,list<text>())?;
+        let expected = "{\"id\":\"" + label + "\",\"value\":" + f"{number}" +
+                       ",\"entries\":[null,{\"ok\":true,\"note\":null}]}";
+        test.equal(page.rows,[expected]);
+        ok(())
+    })
+}
+
+fn test_page_bounds() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path, "rows.parquet");
+    let mut rows = list<text>();
+    for i in 0..13 { push(rows,"{\"n\":" + int_text(i) + "}"); }
+    parquet.write(file,[parquet.int64("n",false)],rows)?;
+    trials(|n| {
+        let start = draw(n,0) % 17;
+        let limit = 1 + draw(n,1) % 16;
+        let page = parquet.read_page(file,start,limit,["n"])?;
+        let mut expected = list<text>();
+        for i in 0..13 {
+            if start <= i && i < start + limit { push(expected,rows[i]); }
+        }
+        test.equal(page.rows,expected);
+        test.equal(page.total,13);
+        test.equal(page.offset,if start < 13 { start } else { 13 });
+        test.equal(is_some(page.next),start + limit < 13);
+        test.equal(is_some(page.previous),start > 0);
+        ok(())
+    })
+}

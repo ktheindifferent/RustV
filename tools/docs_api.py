@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "datagrid", "devices", "disk", "docopt", "dsp", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "parallel", "pcm", "pe", "physics", "plot", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "datagrid", "devices", "disk", "docopt", "dsp", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
 
 
 # These workers and codecs borrow callbacks, record metadata or streams.
@@ -158,6 +158,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
              "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar", "Layer", "MenuRow", "Menu",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
              "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
+             "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
              "pcm": ("Level",),
              "sensors": ("Plan", "Climate", "Probe", "Environment", "Observation", "TraceBatch"),
              "plot": ("Mark", "Summary", "Point", "Crossing"),

@@ -1,6 +1,22 @@
-//! Precompiled Arrow schema and Parquet operations for RustV.
+// SPDX-License-Identifier: GPL-3.0-only
+//! Native Arrow arrays and file handles for the RustV Parquet module.
+#![allow(
+    dead_code,
+    unused_parens,
+    unused_braces,
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals
+)]
 #[path = "../output_file.rs"]
 mod output_file;
+#[allow(unused_imports, unused_variables)]
+mod numbers {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/parquet_number.rs"));
+}
+mod arrays;
+mod browser;
+
 use arrow_array::{Array, StringArray};
 use arrow_schema::{DataType, Schema};
 use parquet::{
@@ -8,69 +24,85 @@ use parquet::{
     basic::{Compression, ZstdLevel},
     file::properties::WriterProperties,
 };
-use rustv_std::{prelude::TaskFuture, worker, RvList};
+use rustv_std::{prelude::*, worker, RvList};
 use std::{
     fs::File,
-    io::Cursor,
     path::{Path, PathBuf},
     sync::Arc,
 };
-mod browser;
-pub use browser::{rv_inspect, rv_read_page, Column, FileInfo, Page, RowGroup};
 
-pub type Field = Arc<arrow_schema::Field>;
+include!(concat!(env!("RUSTV_CORE_DIR"), "/parquet.rs"));
+
+pub type Field = rv_Field;
+pub type FileInfo = rv_FileInfo;
+pub type RowGroup = rv_RowGroup;
+pub type Column = rv_Column;
+pub type Page = rv_Page;
 type Failure = Box<dyn std::error::Error>;
 
-fn field(name: String, kind: DataType, nullable: bool) -> Field {
-    Arc::new(arrow_schema::Field::new(name, kind, nullable))
+mod host {
+    use super::*;
+
+    pub(super) async fn rv_number(bits: u64, single: bool) -> String {
+        numbers::rv__page_number(bits, single)
+    }
+
+    pub(super) async fn rv_parse_row(source: String) -> Result<rustv_modules::json::Value, String> {
+        rustv_modules::json::parse_row(source)
+    }
+
+    pub(super) fn rv_store(
+        path: PathBuf,
+        fields: RvList<Field>,
+        rows: RvList<String>,
+        mode: u64,
+    ) -> TaskFuture<Result<(), String>> {
+        Box::pin(worker(move || {
+            write(&path, fields, rows, mode)
+                .map_err(|e| format!("cannot write {}: {e}", path.display()))
+        }))
+    }
+
+    pub(super) fn rv_strings(
+        path: PathBuf,
+        names: RvList<String>,
+    ) -> TaskFuture<Result<RvList<String>, String>> {
+        Box::pin(worker(move || {
+            project(&path, names).map_err(|e| format!("cannot read {}: {e}", path.display()))
+        }))
+    }
+
+    pub(super) fn rv_metadata(path: PathBuf) -> TaskFuture<Result<browser::Metadata, String>> {
+        Box::pin(worker(move || {
+            browser::inspect(&path).map_err(|e| format!("cannot inspect {}: {e}", path.display()))
+        }))
+    }
+
+    pub(super) fn rv_fetch(
+        path: PathBuf,
+        offset: u64,
+        limit: u64,
+        names: RvList<String>,
+    ) -> TaskFuture<Result<browser::Rows, String>> {
+        Box::pin(worker(move || {
+            browser::read_page(&path, offset, limit, names)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))
+        }))
+    }
 }
-pub async fn rv_utf8(name: String, nullable: bool) -> Field {
-    field(name, DataType::Utf8, nullable)
-}
-pub async fn rv_large_utf8(name: String, nullable: bool) -> Field {
-    field(name, DataType::LargeUtf8, nullable)
-}
-pub async fn rv_boolean(name: String, nullable: bool) -> Field {
-    field(name, DataType::Boolean, nullable)
-}
-pub async fn rv_int64(name: String, nullable: bool) -> Field {
-    field(name, DataType::Int64, nullable)
-}
-pub async fn rv_record(name: String, children: RvList<Field>, nullable: bool) -> Field {
-    field(
-        name,
-        DataType::Struct(children.elements().collect()),
-        nullable,
-    )
-}
-pub async fn rv_large_list(name: String, item: Field, nullable: bool) -> Field {
-    field(name, DataType::LargeList(item), nullable)
-}
-pub fn rv_write(
-    path: PathBuf,
-    fields: RvList<Field>,
-    rows: RvList<String>,
-) -> TaskFuture<Result<(), String>> {
-    rv_write_with_mode(path, fields, rows, 0o600)
-}
-pub fn rv_write_with_mode(
-    path: PathBuf,
-    fields: RvList<Field>,
-    rows: RvList<String>,
-    mode: u64,
-) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || {
-        write(&path, fields, rows, mode)
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))
-    }))
-}
+
 fn write(
     path: &Path,
     fields: RvList<Field>,
     rows: RvList<String>,
     mode: u64,
 ) -> Result<(), Failure> {
-    let schema = Arc::new(Schema::new(fields.elements().collect::<Vec<_>>()));
+    let columns = fields
+        .as_slice()
+        .iter()
+        .map(arrays::field)
+        .collect::<Vec<_>>();
+    let schema = Arc::new(Schema::new(columns));
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -82,15 +114,14 @@ fn write(
         .set_dictionary_enabled(false)
         .build();
     let mut writer = ArrowWriter::try_new(file.as_file(), schema.clone(), Some(properties))?;
-    for row in rows.elements() {
-        let mut reader = arrow_json::ReaderBuilder::new(schema.clone())
-            .with_strict_mode(true)
-            .build(Cursor::new(row))?;
-        let batch = reader.next().ok_or("expected one JSON row")??;
-        if batch.num_rows() != 1 || reader.next().is_some() {
-            return Err("expected one JSON row".into());
-        }
-        writer.write(&batch)?;
+    // Stay on the blocking worker, processing just one row at a time. The
+    // RustV decoder reads memory and never enqueues another file operation.
+    let mut buffers = arrow_array::builder::StructBuilder::from_fields(schema.fields.clone(), 1);
+    for (index, row) in rows.elements().enumerate() {
+        let item = rustv_std::block_on(rv__row(fields.clone(), row))
+            .map_err(|e| format!("row {}: {e}", index + 1))?;
+        arrays::append(&mut buffers, &item)?;
+        writer.write(&arrow_array::RecordBatch::from(buffers.finish()))?;
     }
     writer.close()?;
     file.as_file().sync_all()?;
@@ -99,19 +130,9 @@ fn write(
     File::open(parent)?.sync_all()?;
     Ok(())
 }
-pub fn rv_required_text_row(
-    path: PathBuf,
-    names: RvList<String>,
-) -> TaskFuture<Result<RvList<String>, String>> {
-    Box::pin(worker(move || {
-        project(&path, names).map_err(|e| format!("cannot read {}: {e}", path.display()))
-    }))
-}
+
 fn project(path: &Path, names: RvList<String>) -> Result<RvList<String>, Failure> {
-    if !std::fs::symlink_metadata(path)?.file_type().is_file() {
-        return Err("expected a regular Parquet file".into());
-    }
-    let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?;
+    let builder = browser::reader(path)?;
     if builder.metadata().file_metadata().num_rows() != 1 {
         return Err("expected one Parquet row".into());
     }

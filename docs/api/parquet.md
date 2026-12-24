@@ -29,13 +29,25 @@ Declare a UTF-8 string field with standard offsets. Set `nullable` to false for 
 
 Write strict JSON rows to a staged Zstandard-compressed Parquet file with default creation mode `0o600`. Parent directories are created. Each input string must decode to exactly one row matching the schema. A Unix directory sync can fail after replacement.
 
+RustV checks the schema even for an empty file. Give each record at least
+one field and use distinct names within it. The outer row object counts
+toward the limit of 127 nested JSON containers. Missing nullable fields
+become null. Unknown names and repeated names are errors, including two
+spellings that decode to the same name. A missing or null parent masks its
+children. Null list entries require a nullable item field. A row error
+leaves an existing file intact.
+
 ### `parquet.required_text_row`
 
-Read named columns of a one-row regular Parquet file in request order. Each requested name must resolve uniquely to a required, non-null standard UTF-8 field. Additional rows, missing fields and incompatible columns return errors.
+Read named columns of a one-row regular Parquet file in request order. Each requested name must resolve uniquely to a required, non-null standard UTF-8 field. Additional rows, missing fields and incompatible columns return errors. Repeating a requested name repeats its value.
 
 ## Inspect and page through a dataset
 
 Run [the metadata example](#save-and-read-one-metadata-row) first in the same directory. This program prints both column names, `name` and `state`, then reads only the `name` column and prints `{"name":"sample"}`. Pass `list<text>()` to read every column. The reader supports regular files with uncompressed, Snappy or Zstandard data.
+Page rows include explicit nulls in file order. The reader represents
+binary values as lowercase hex strings, decimals as exact JSON numbers
+and nonfinite floating-point values as null. Maps require text keys.
+
 
 ```rustv
 use std parquet;
@@ -84,7 +96,7 @@ fn main() -> result<unit> {
 
 ### `parquet.int64`
 
-Declare a signed 64-bit integer column. Supply a JSON integer within the representable range.
+Declare a signed 64-bit integer column. Supply a JSON integer within the representable range. Use an unquoted base-ten integer from -9223372036854775808 to 9223372036854775807. Convert quoted values, fractions and exponents before writing. The integer `-0` becomes `0`.
 
 ### `parquet.boolean`
 

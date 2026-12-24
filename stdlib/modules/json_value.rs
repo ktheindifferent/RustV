@@ -62,3 +62,9 @@ pub use values::{
 };
 
 include!("json_model.rs");
+
+// Synchronous decoder shared with the Parquet worker.
+#[doc(hidden)]
+pub fn parse_row(source: String) -> Result<Value, String> {
+    model::rv__parse_row(source)
+}

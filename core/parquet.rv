@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the field order supplied by the caller. JSON object iteration order
+// must never change the physical order of a Parquet schema.
+use std json;
+use std encoding;
+use std text;
+use std math;
+
+copy enum _Kind { SmallText, WideText, Boolean, Integer, Record, Sequence }
+
+struct Field(private text name, private bool nullable, private _Kind kind,
+             private list<Field> members);
+
+fn utf8(text name, bool nullable) -> Field {
+    Field(name, nullable, _Kind::SmallText, list<Field>())
+}
+
+fn large_utf8(text name, bool nullable) -> Field {
+    Field(name, nullable, _Kind::WideText, list<Field>())
+}
+
+fn boolean(text name, bool nullable) -> Field {
+    Field(name, nullable, _Kind::Boolean, list<Field>())
+}
+
+fn int64(text name, bool nullable) -> Field {
+    Field(name, nullable, _Kind::Integer, list<Field>())
+}
+
+fn record(text name, list<Field> children, bool nullable) -> Field {
+    Field(name, nullable, _Kind::Record, children)
+}
+
+fn large_list(text name, Field item, bool nullable) -> Field {
+    Field(name, nullable, _Kind::Sequence, [item])
+}
+
+// A well-formed schema can be checked once, even for an empty file.
+// The outer row object consumes one of the JSON decoder's 127 levels.
+fn _schema(list<Field> fields) -> result<unit> {
+    let mut stack = [(fields, 1)];
+    while let some((members, depth)) = list_pop(stack) {
+        if depth > 127 { return err("Parquet schema exceeds JSON nesting limit"); }
+        if list_len(members) == 0 { return err("empty Parquet record"); }
+        let mut seen = set<text>();
+        for field in members {
+            if set_contains(seen, field.name) { return err("duplicate column " + field.name); }
+            set_insert(seen, field.name);
+            match field.kind {
+                _Kind::Record { push(stack, (field.members, depth + 1)); }
+                _Kind::Sequence { push(stack, (field.members, depth + 1)); }
+                _ { }
+            }
+        }
+    }
+    ok(())
+}
+
+// The same decoder as std json, with repeated names rejected and JSON
+// integer -0 retained as zero. No float conversion on the integer path.
+host fn parse_row(text source) -> result<json.Value>;
+
+enum _Cell { Empty, Flag(bool), Integer(i64), String(text), Children(list<_Cell>) }
+enum _Work { Visit(Field, option<json.Value>), Finish(int) }
+
+fn _row(list<Field> fields, text source) -> result<_Cell> {
+    let root = parse_row(source)?;
+    let mut todo = [_Work::Visit(record("$", fields, false), some(root))];
+    let mut cells = list<_Cell>();
+    while let some(step) = list_pop(todo) {
+        let _Work::Visit(field, entry) = step else {
+            if let _Work::Finish(first) = step {
+                let children = cells[first..];
+                list_truncate(cells, first);
+                push(cells, _Cell::Children(children));
+            }
+            continue;
+        };
+        let some(value) = entry else {
+            if !field.nullable { return err("missing required field " + field.name); }
+            push(cells, _Cell::Empty);
+            continue;
+        };
+        if json.is_null(value) {
+            if !field.nullable { return err("null in required field " + field.name); }
+            push(cells, _Cell::Empty);
+            continue;
+        }
+        match field.kind {
+            _Kind::Boolean {
+                let flag = option_ok_or(json.bool(value), "expected Boolean in " + field.name)?;
+                push(cells, _Cell::Flag(flag));
+            }
+            _Kind::Integer {
+                if !json.is_i64(value) { return err("expected int64 in " + field.name); }
+                let number: i64 = json.from_value(value)?;
+                push(cells, _Cell::Integer(number));
+            }
+            _Kind::Sequence {
+                let items = json.array(value)?;
+                push(todo, _Work::Finish(list_len(cells)));
+                let mut i = list_len(items);
+                while i > 0 {
+                    i -= 1;
+                    push(todo, _Work::Visit(field.members[0], some(items[i])));
+                }
+            }
+            _Kind::Record {
+                let keys = option_ok_or(json.keys(value), "expected object in " + field.name)?;
+                push(todo, _Work::Finish(list_len(cells)));
+                let mut i = list_len(field.members);
+                let mut count = 0;
+                while i > 0 {
+                    i -= 1;
+                    let child = field.members[i];
+                    let next = json.get(value, child.name);
+                    if is_some(next) { count += 1; }
+                    push(todo, _Work::Visit(child, next));
+                }
+                if count != list_len(keys) { return err("unexpected field in " + field.name); }
+            }
+            _ {
+                let item = option_ok_or(json.text(value), "expected string in " + field.name)?;
+                push(cells, _Cell::String(item));
+            }
+        }
+    }
+    ok(cells[0])
+}
+
+// Page boundaries and projections are computed before allocating the reader.
+// Use subtraction so that a limit of ~0 is a valid request for all rows.
+struct _Window(int offset, int count, option<int> previous, option<int> next,
+               list<int> indices);
+
+fn _window(int offset, int limit, int total, list<text> names, list<text> available)
+    -> result<_Window> {
+    let mut selected = set<text>();
+    for name in names {
+        if set_contains(selected, name) { return err("duplicate column " + name); }
+        set_insert(selected, name);
+    }
+    let mut seen = set<text>();
+    let mut indices = list<int>();
+    for i in 0..list_len(available) {
+        let name = available[i];
+        if list_len(names) == 0 || set_contains(selected, name) {
+            if set_contains(seen, name) { return err("ambiguous column " + name); }
+            set_insert(seen, name);
+            push(indices, i);
+        }
+    }
+    for name in names {
+        if !set_contains(seen, name) { return err("missing column " + name); }
+    }
+    let start = if offset > total { total } else { offset };
+    let count = if limit > total - start { total - start } else { limit };
+    let prior = if start < limit { 0 } else { start - limit };
+    let previous: option<int> = if start == 0 { none() } else { some(prior) };
+    let next: option<int> = if start + count < total { some(start + count) } else { none() };
+    ok(_Window(start, count, previous, next, indices))
+}
+
+// Arrow supplies typed scalar values and container boundaries in file order.
+// Use the JSON string encoder for keys, nested maps and all string data.
+enum _Part {
+    Object, Array, EndObject, EndArray, Key(text), Null, Boolean(bool),
+    Signed(i64), Unsigned(int), Real(f64), Single(f32), String(text),
+    Binary(bytes), Decimal(text, int, bool), Interval(i64, i64, i64, int)
+}
+
+// Keep all 76 digits of a Decimal256. The sign is separate from the
+// significant digits when placing the radix point.
+fn _scaled(text value, int places, bool expand) -> text {
+    if places == 0 { return value; }
+    if expand {
+        if value == "0" { return "0"; }
+        return value + text.repeat("0", places);
+    }
+    let negative = text.starts_with(value, "-");
+    let digits = if negative { text.drop_chars(value, 1) } else { value };
+    let sign = if negative { "-" } else { "" };
+    let size = text.byte_len(digits);
+    if size <= places { return sign + "0." + text.repeat("0", places - size) + digits; }
+    let split = size - places;
+    sign + text.take_chars(digits, split) + "." + text.drop_chars(digits, split)
+}
+
+host fn number(int bits, bool single) -> text;
+
+fn _render(list<_Part> parts) -> result<text> {
+    let mut output = list<text>();
+    let mut comma = false;
+    for part in parts {
+        match part {
+            _Part::EndObject { push(output, "}"); comma = true; continue; }
+            _Part::EndArray { push(output, "]"); comma = true; continue; }
+            _ { }
+        }
+        if comma { push(output, ","); }
+        comma = true;
+        match part {
+            _Part::Key(key) {
+                push(output, json.encode_record(key)?);
+                push(output, ":");
+                comma = false;
+            }
+            _Part::Object { push(output, "{"); comma = false; }
+            _Part::Array { push(output, "["); comma = false; }
+            _Part::Null { push(output, "null"); }
+            _Part::Boolean(flag) { push(output, if flag { "true" } else { "false" }); }
+            _Part::Signed(n) { push(output, f"{n}"); }
+            _Part::Unsigned(n) { push(output, int_text(n)); }
+            _Part::Real(n) {
+                push(output, number(math.bits64(n), false));
+            }
+            _Part::Single(n) {
+                push(output, number(math.bits(n), true));
+            }
+            _Part::String(value) { push(output, json.encode_record(value)?); }
+            _Part::Binary(data) { push(output, "\"" + encoding.hex(data) + "\""); }
+            _Part::Interval(months, days, ticks, width) {
+                push(output, json.encode_record(_interval(months, days, ticks, width))?);
+            }
+            _Part::Decimal(digits, places, expand) {
+                push(output, _scaled(digits, places, expand));
+            }
+            _ { return err("unexpected Parquet boundary"); }
+        }
+    }
+    ok(text_join(output, ""))
+}
+
+// Arrow intervals store independent calendar and sub-day components.
+// The signs of these components need not agree.
+fn _interval(i64 months, i64 days, i64 ticks, int digits) -> text {
+    if digits == 0 {
+        let rem = ((months % 12i64) + 12i64) % 12i64;
+        let years = (months - rem) / 12i64;
+        return f"{years} years {rem} mons";
+    }
+    let mut pieces = list<text>();
+    if months != 0i64 { push(pieces, f"{months} mons"); }
+    if days != 0i64 { push(pieces, f"{days} days"); }
+    let divisor = if digits == 3 { 1000i64 } else { 1000000000i64 };
+    let seconds = ticks / divisor;
+    let hours = seconds / 3600i64;
+    let minutes = (seconds / 60i64) % 60i64;
+    if hours != 0i64 { push(pieces, f"{hours} hours"); }
+    if minutes != 0i64 { push(pieces, f"{minutes} mins"); }
+    let rest = ticks % (divisor * 60i64);
+    if rest != 0i64 { push(pieces, _scaled(f"{rest}", digits, false) + " secs"); }
+    if list_len(pieces) == 0 { return "0 secs"; }
+    text_join(pieces, " ")
+}
+
+// Native workers keep the same file open between planning a projection and
+// reading it. Never reopen a path after making decisions from its metadata.
+struct Column(text name, text data_type, bool nullable);
+struct RowGroup(int start, int rows, int compressed_bytes, int uncompressed_bytes);
+struct FileInfo(int rows, list<Column> columns, list<RowGroup> groups);
+struct Page(int offset, int total, list<text> rows, option<int> previous, option<int> next);
+
+host fn store(path file, list<Field> fields, list<text> rows, int mode) -> result<unit>;
+host fn metadata(path file) -> result<(int, list<Column>, list<(int, int, int)>)>;
+host fn strings(path file, list<text> names) -> result<list<text>>;
+host fn fetch(path file, int offset, int limit, list<text> names) -> result<(_Window, int, list<text>)>;
+
+fn write(path path, list<Field> fields, list<text> rows) -> result<unit> {
+    write_with_mode(path, fields, rows, 0o600)
+}
+
+fn write_with_mode(path path, list<Field> fields, list<text> rows, int mode) -> result<unit> {
+    if mode > 0o777 { return err("invalid file mode"); }
+    _schema(fields)?;
+    store(path, fields, rows, mode)
+}
+
+fn inspect(path path) -> result<FileInfo> {
+    let (rows, columns, sizes) = metadata(path)?;
+    let mut groups = list<RowGroup>();
+    let mut start = 0;
+    for size in sizes {
+        let (count, compressed, uncompressed) = size;
+        if count > rows - start { return err("row group counts disagree with file metadata"); }
+        push(groups, RowGroup(start, count, compressed, uncompressed));
+        start += count;
+    }
+    if start != rows { return err("row group counts disagree with file metadata"); }
+    ok(FileInfo(rows, columns, groups))
+}
+
+// Required text projections allow repeated names. Read each column once
+// and restore the caller's order and multiplicity after the native read.
+fn required_text_row(path path, list<text> names) -> result<list<text>> {
+    let mut unique = list<text>();
+    let mut lookup = map<text, int>();
+    let mut order = list<int>();
+    for name in names {
+        if let some(index) = map_get(lookup, name) {
+            push(order, index);
+        } else {
+            let index = list_len(unique);
+            put(lookup, name, index);
+            push(order, index);
+            push(unique, name);
+        }
+    }
+    let values = strings(path, unique)?;
+    if list_len(values) != list_len(unique) { return err("incomplete text row"); }
+    let mut output = list<text>();
+    for i in order { push(output, values[i]); }
+    ok(output)
+}
+
+fn read_page(path path, int offset, int limit, list<text> columns) -> result<Page> {
+    if limit == 0 { return err("page size must be positive"); }
+    let (window, total, rows) = fetch(path, offset, limit, columns)?;
+    if list_len(rows) != window.count { return err("page length disagrees with file metadata"); }
+    ok(Page(window.offset, total, rows, window.previous, window.next))
+}

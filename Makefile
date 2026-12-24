@@ -32,7 +32,7 @@ COMPILER_SOURCES += core/autodiff.rv core/autodiff_ops.rv core/autodiff_recurren
 COMPILER_SOURCES += core/safetensors.rv stdlib/modules/safetensors_types.rs
 COMPILER_SOURCES += core/multipart.rv stdlib/modules/multipart_types.rs
 COMPILER_SOURCES += core/sse.rv stdlib/modules/sse_types.rs
-COMPILER_SOURCES += core/packed.rv stdlib/modules/packed_types.rs
+COMPILER_SOURCES += core/parquet.rv core/packed.rv stdlib/modules/packed_types.rs
 COMPILER_SOURCES += core/sensors.rv core/sensors_trace.rv stdlib/modules/sensors_types.rs
 COMPILER_SOURCES += core/datagrid.rv stdlib/modules/datagrid_types.rs
 COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/tokenizer_types.rs
@@ -106,7 +106,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_json http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_json http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -294,6 +294,10 @@ build/bytes.rs: $(BYTE_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(BYTE_SOURCES))
 
 ZIP_SOURCES := core/zip_layout.rv core/zip_writer.rv
+PARQUET_NUMBER_SOURCES := core/decimal.rv core/decimal_shortest.rv core/parquet_number.rv
+build/parquet_number.rs: $(PARQUET_NUMBER_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(PARQUET_NUMBER_SOURCES))
+
 build/local_page.rs: core/local_page.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline core/local_page.rv)
 
@@ -454,7 +458,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/local_page.rs build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT += build/parquet_number.rs build/local_page.rs build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
@@ -694,6 +698,11 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs
 	build/rustv2 emit-module core/packed.rv -o build/packed-stage2.rs
 	cmp build/packed.rs build/packed-stage2.rs
+	build/rustv2 emit-module core/parquet.rv -o build/parquet-stage2.rs
+	cmp build/parquet.rs build/parquet-stage2.rs
+	build/rustv2 emit-sync --inline $(PARQUET_NUMBER_SOURCES) -o build/parquet_number-stage2.rs
+	cmp build/parquet_number.rs build/parquet_number-stage2.rs
+	python3 tests/parquet_numbers.py
 	build/rustv2 emit-module core/sensors.rv core/sensors_trace.rv -o build/sensors-stage2.rs
 	cmp build/sensors.rs build/sensors-stage2.rs
 	build/rustv2 emit-module core/datagrid.rv -o build/datagrid-stage2.rs

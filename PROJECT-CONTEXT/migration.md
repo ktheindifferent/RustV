@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/parquet.rv` constructs schemas, checks JSON rows and plans projections on the same open file. `core/json_parse.rv` isolates exact integer zero and duplicate-name checks from the default JSON parser. `stdlib/parquet/` adapts Arrow buffers, temporal values and Parquet file I/O. `core/parquet_number.rv` shares the exact rounding logic in `core/decimal_shortest.rv` and keeps the old fixed and exponential spellings. Run `python3 tests/parquet_numbers.py` after generating `build/parquet_number.rs`. Nesting is bounded and rows are streamed into the existing writer to preserve file layout. Run `build/rustv2 build tests/parquet_browser.rv -o build/test-parquet-browser && build/test-parquet-browser`, `python3 tests/vendor_sources.py` and the Gitbox storage checks. Arrow and Parquet remain native dependencies. The SDK no longer uses Arrow's JSON, cast or ordering packages.
+
 - The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/local_page.rv` validates loopback pages. Only the outbound HTTP transport still pulls in Hyper and its body utilities through reqwest. Run `python3 tests/http_server.py` and `python3 tests/local_http.py build/rustv0 build/rustv1`.
 
 - WebSocket upgrades, mask application, length bounds and message decoding run in `core/websocket_upgrade.rv` and `core/websocket_frame.rv`. The native adapter handles entropy, buffering, deadlines, socket I/O and TLS with `tokio-rustls`. Keep `python3 tests/net.py` passing for both roles.
