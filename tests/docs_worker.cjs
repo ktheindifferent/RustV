@@ -11,6 +11,24 @@ assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args:
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
 {
+    const checked = run(`use std url;
+        fn main() -> result<unit> {
+            let net = option_ok_or(url.network("2001:db8::3/126"), "network")?;
+            let sub = option_ok_or(url.network("2001:db8::2/127"), "subnet")?;
+            let v4 = option_ok_or(url.network("192.0.2.5/24"), "IPv4")?;
+            if net.prefix != 126 || net.address.text != "2001:db8::3" ||
+               net.first.text != "2001:db8::" || net.last.octets[15] != 3 ||
+               !url.contains_ip(net, sub.first) || url.contains_ip(v4, net.last) ||
+               !url.contains_network(net, sub) || url.contains_network(sub, net) ||
+               is_some(url.network("192.0.2.1/33")) { return err("membership"); }
+            print(v4.first.text);
+            print(v4.last.text);
+            return ok(());
+        }`);
+    assert.equal(checked.status, 0, checked.error || checked.stderr);
+    assert.equal(checked.stdout, "192.0.2.0\n192.0.2.255\n");
+}
+{
     const checked = run(`use std encoding;
         use std uuid;
         fn main() -> result<unit> {
