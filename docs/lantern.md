@@ -71,7 +71,7 @@ The game uses [atlas.destination](api/atlas.md) to place the visible pixels in e
 
 ## Bank a pearl through the reefs
 
-In [Tide Pool](../examples/lantern/tide_pool.rv), light all three stars with up to four pearls in each of three coves. Point toward a star or aim with the arrow keys. Click or press Space to fire. Press again to recall a pearl early. Press R to start over or Escape to quit.
+In [Tide Pool](../examples/lantern/tide_pool.rv), light all three stars with up to four pearls in each of three coves. Point toward a star or aim with the arrow keys. Click or press Space or Enter to fire. Press again to recall a pearl early. Press R to start over or Escape to quit.
 
 ![A pearl bouncing between two rotating reef walls in the third cove](assets/tide-pool.png)
 
@@ -560,7 +560,7 @@ The callback takes a `lantern.Frame`, a `lantern.Input` and a value of the initi
 
 * `event.frame` starts at zero. `event.dt` measures the update interval in seconds.
 * `event.mouse_x`, `event.mouse_y`, `event.mouse_dx`, `event.mouse_dy` and `event.wheel` are floating point values. `event.left` and `event.right` report held buttons. `event.clicked` reports a left click. Use `left_pressed`, `left_released`, `right_pressed` and `right_released` for the button transitions.
-* `lantern.down(event, "Left")` reports a held key. `lantern.pressed(event, "Escape")` reports the transition. `lantern.released(event, "Space")` reports when a previously held key is up. Key names are case sensitive. Use `A` through `Z`, `Num0` through `Num9`, arrow names, `Space`, `Return`, `Tab`, `Backspace` or other [supported key names](../native/lantern.rs). Unknown names yield false. Read typed characters in `event.text` with text input enabled.
+* `lantern.down(event, "Left")` reports a held key. `lantern.pressed(event, "Escape")` reports the transition. `lantern.released(event, "Space")` reports when a previously held key is up. Key names are case sensitive. The Enter key is named `Return` in both programs and replays. Use `A` through `Z`, `Num0` through `Num9`, arrow names, `Space`, `Return`, `Tab`, `Backspace` or other [supported key names](../native/lantern.rs). Unknown names yield false. Read typed characters in `event.text` with text input enabled.
 
 For a display-free smoke test run `SDL_VIDEO_DRIVER=dummy build/window --smoke`. The callback completes four frames and exits. This binding targets the Linux software presenter. The native callback receives a snapshot of this update. If you store a copy, its buttons and coordinates stay readable. Sending commands through an old snapshot returns an error. A callback can request up to 64 effects per update.
 

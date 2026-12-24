@@ -10,6 +10,15 @@ independent scanline hash for the unfiltered postcard.
 
 ## Engine and SDL revisions
 
+When a pin changes the pixel text face, `tools/lantern_fonts.rv`
+renders all 98 glyphs of each style on a transparent Lantern frame.
+Regenerate `playground/fonts.json` with
+`python3 tools/lantern_fonts.py build/lantern-local`, inspect which
+slots changed and repeat with `--check`. The browser indexes printable
+ASCII from space to tilde, then bullet, check and square. Keep those
+indices in sync with `playground/font.js`. The 8bc93fbc pin fills 14
+punctuation slots that previously matched the question mark.
+
 The offline manual embeds both source locks. Keep `.lock` in the
 source types accepted by `tools/build_docs.py`. Run `make docs` and
 check the revision links in [the development build](../docs/lantern.md#build-the-development-sdk).
@@ -20,13 +29,15 @@ For an update, review the upstream commits, check out those commits inside the s
 
 The Linux SDK uses the full glibc profile, the generated Cargo links override and the path override for the RustV client declarations. `tools/rustv_sdl.py` compares each static object against the archive member list supplied by the selected profile. macOS and Windows still use the static upstream fallback. The direct source digest covers `port`, `bindings` and the two shell drivers named by `DRIVERS`. The Linux SDK includes the drivers in `sources/rustv-sdl/tools/` so a game can use Cargo for another platform without fetching a separate SDL checkout. This packaging change awaits runtime verification.
 
-The native SDK requests the engine's `gltf-import` feature alongside `rustv`. The importer dependencies already belong to `stdlib/vendor/graphics.lock`. The worker has a separate `web/Cargo.lock` and stays on `rustv-worker`. `tools/build_lantern.py` checks the actual Cargo feature sets. See `tests/lantern_build.py` for the selection cases. Pending build verification.
+The native SDK requests the engine's `gltf-import` feature alongside `rustv`. The importer dependencies already belong to `stdlib/vendor/graphics.lock`. The worker has a separate `web/Cargo.lock` and stays on `rustv-worker`. `tools/build_lantern.py` checks the actual Cargo feature sets. See `tests/lantern_build.py` for the selection cases.
 
 The native game entry points in `bootstrap/game_host.rs` select `main.rv` for a standalone tree or `lib.rv` when combined with portable logic. `bootstrap/synchronous.rs` supplies the engine and SDL externs. `tests/lantern.py` covers both standalone forms and output protection. `tests/sdl_sources.py` covers changed declarations and stale archive members. `core/stamp.rv` uses the shared grid split for `sdl.nine_slice`. See `tests/sdl.rv` and `tests/web_target.py`.
 
 Keep the helpers copied by `tools/build_lantern.py` in sync with `SDK_HELPERS` in the Makefile. `tests/lantern_build.py` compares them with the originals. For an offline build from a submodule use `python3 tools/check_offline_build.py build/offline --lantern-dir stdlib/lantern`. This mounts the engine object store in a bare repository so the submodule's relative worktree path stays outside the sandbox.
 
-The 0.1.0-dev change received source review only. Runtime, graphics, target packaging and parity remain unverified. Reproduce with `make check-lantern check-lantern-web` after preparing the matching toolchains.
+The 8bc93fbc engine and ded1ef49 SDL pins passed the native checks, including the game startup paths, SDL declarations, sample tests and glyph comparison. Use `make check-lantern`. A test recording for each of Reef Roll and Tide Pool exercises the key named `Return`. Its host frame must match a Space press and differ from an idle tick. See `tests/lantern.py`, `examples/lantern/reef_roll.json` and `examples/lantern/tide_pool.json`.
+
+Run `make check-lantern-web` for a separate comparison with the playground. The worker now supplies audio in simulation time blocks. Check tails and sample counts as well as the start of each effect.
 
 ## Shared helpers
 

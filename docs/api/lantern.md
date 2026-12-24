@@ -3333,7 +3333,7 @@ fn devices(lantern.Frame frame, lantern.Input event, int state) -> result<option
     if lantern.pressed(event, "X") { lantern.set_maximized(event, !event.maximized)?; }
     if lantern.pressed(event, "N") { lantern.minimize(event)?; }
     if lantern.pressed(event, "M") { lantern.capture_mouse(event, !event.captured)?; }
-    if lantern.pressed(event, "Enter") { lantern.set_text_input(event, true)?; }
+    if lantern.pressed(event, "Return") { lantern.set_text_input(event, true)?; }
     if event.text != "" { print(event.text); }
     if lantern.gamepad_pressed(event, "South") { lantern.rumble(event, 0.2, 0.4, 100)?; }
     lantern.clear(frame, 0x172642);

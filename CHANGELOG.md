@@ -287,6 +287,7 @@
 
 - The built-in 5 × 7 console font draws a continuous diagonal on capital `N`, including text on scaled kernel canvases.
 - The [module inventory check](tests/module_targets.py) includes the URL address parser when checking synchronous dependencies.
+- The [playground](docs/playground.md) now draws 14 additional punctuation marks in the Lantern pixel font, including percent signs, braces and angle brackets. The Enter key now works in Reef Roll and Tide Pool. Use `Return` in [replay files](docs/lantern.md#write-an-input-sequence).
 - The local Lantern SDK now includes all native project helpers. Offline SDK builds can also use the engine submodule without resolving its working directory outside the build sandbox.
 - Constructor payload errors point to the enum variant in calls such as `Request::<int>::Clear(1)`. The compiler now checks payloads, positional and named arguments, missing variants and spelling suggestions in RustV. [Constructor tests](docs/contract-tests.md#check-enum-constructors-and-spelling-hints) verify field lookup bounds, diagnostic spans and spelling ties across all three stages.
 - The driver exits cleanly when a reader closes a pipe early during `--help`, `--version`, `--sdl` or `--lantern`. Other write failures still produce an error. The compiler and manual checks now cover [URL record operations](docs/api/url.md) on web targets.
