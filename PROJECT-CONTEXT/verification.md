@@ -1472,6 +1472,12 @@ short. Run `python3 tools/contracts.py compiler.record_metadata compiler.syntax 
 and `python3 tests/stages/schema_migration.py`. The language tests also check that
 JSON, CSV and TOML agree on aliases, defaults and unsigned integer bounds.
 
+Run `python3 tools/contracts.py stdlib.toml --stage 2 --seed 1108117 --cases 256 --sdk-coverage --timeout 1200`.
+For `core/toml/toml_edit.rv`, compare exact output for inserted fields,
+then parse nested values afresh. In `test_toml_replace_tables` keep the
+indexed edit beside the unindexed one. They differ in whether the other
+tables in the array survive.
+
 For changes to lazy iterators and ordered list transforms, run
 `python3 tools/contracts.py stdlib.iter stdlib.seq --cases 1024`. Distinct
 payloads expose swapped operands. Slots count key evaluations, extra

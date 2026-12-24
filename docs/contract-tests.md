@@ -574,6 +574,13 @@ ones and reject repeated, unknown or out-of-range fields. Run
 `python3 tools/contracts.py compiler.record_metadata compiler.syntax language.records`
 to test both the compiler helpers and their behavior in a compiled program.
 
+Run `python3 tools/contracts.py stdlib.toml --stage 2 --seed 1108117 --cases 256`.
+`test_toml_create_paths` checks the exact bytes after creating a key in
+a document with a byte order mark or CRLF line endings. `test_toml_inline_edits`
+reopens nested JSON edits under quoted or empty keys. `test_toml_replace_tables`
+checks whether an edit targets one array item or replaces the table.
+Missing indices and invalid values must leave the original text intact.
+
 The [pointer tests](../tests/contracts/stdlib/json.rv) escape each key
 independently before joining the path. They check an empty path, an empty
 key, invalid escapes and strings such as `~01` that decode only once.

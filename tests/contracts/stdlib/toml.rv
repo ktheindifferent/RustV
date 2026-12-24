@@ -309,3 +309,100 @@ fn test_toml_calendar_and_strings() -> result<unit> {
         ok(())
     })
 }
+
+fn test_toml_create_paths() -> result<unit> {
+    trials(|n| {
+        let cr = n&1 == 0;
+        let end = if cr { "\r\n" } else { "\n" };
+        let bom = if n&2 == 0 { "\u{feff}" } else { "" };
+        let tail = "[keep]" + end + "name='unchanged' # tag" + end;
+        let nested = ["item.value","item.'value'","'item'.\"value\""][n%3];
+        let address = toml.query(nested)?;
+        let value = "v" + int_text(n);
+        let line = "item.value = \"" + value + "\"";
+
+        let source = bom+tail;
+        let empty = toml.document(source)?;
+        let created = toml.set_text(empty,address,value)?;
+        test.equal(toml.render(created),bom+line+end+tail);
+        test.equal(toml.render(empty),source);
+        test.equal(toml.get_text(created,address),some(value));
+        let existing = toml.document("item.other = 7 # stay")?;
+        let dotted = toml.set_text(existing,address,value)?;
+        test.equal(toml.render(dotted),"item.other = 7 # stay\n"+line+"\n");
+        test.equal(toml.get_json(dotted,toml.query("item.other")?)?,some("7"));
+        let quoted = toml.document("item \t= 12   # note" + end)?;
+        let converted = toml.set_text(quoted,address,value)?;
+        test.equal(toml.render(converted),line+"   # note"+end);
+
+        let in_array = toml.document("a = [12, 9] # array")?;
+        let field = toml.query("a[0].value")?;
+        let changed = toml.set_text(in_array,field,value)?;
+        test.equal(toml.render(changed),"a = [{ value = \""+value+"\" }, 9] # array");
+        test.equal(toml.get_text(changed,field),some(value));
+        test.equal(toml.get_json(changed,toml.query("a[1]")?)?,some("9"));
+        test.equal(toml.render(in_array),"a = [12, 9] # array");
+        ok(())
+    })
+}
+
+fn test_toml_inline_edits() -> result<unit> {
+    let box = toml.query("box")?;
+    trials(|n| {
+        let key = ["","a.b","🐢","quote\"\\","\u{7f}","new\nline"][n%6];
+        let target = toml.key(box,key)?;
+        let value = sample_text(n)+"\u{7f}終";
+        let atom = json.encode(json.value(value)?);
+        let object = json.parse("{\"\":{},\"nested\":[{"+json.encode(json.value(key)?)+":"+atom+"}]}")?;
+        let original = "box = {} # untouched\nkeep = 3";
+        let doc = toml.document(original)?;
+        let changed = toml.set_json(doc,target,object)?;
+        let written = toml.render(changed);
+        test.expect(!text_contains(written,"\u{7f}"),"literal DEL in a TOML string");
+        let parsed = toml.document(written)?;
+        let list = toml.key(target,"nested")?;
+        let read = toml.key(toml.index(list,0)?,key)?;
+        test.equal(toml.get_text(parsed,read),some(value));
+        test.equal(toml.get_json(parsed,toml.key(target,"")?)?,some("{}"));
+        test.equal(toml.get_json(parsed,toml.query("keep")?)?,some("3"));
+        let invalid = json.parse(["{\"\":null}","[{},[null]]","[9223372036854775808]"][n%3])?;
+        test.expect(is_err(toml.set_json(parsed,target,invalid)),"invalid nested value");
+        test.equal(toml.render(parsed),written);
+        test.equal(toml.render(doc),original);
+        ok(())
+    })
+}
+
+fn test_toml_replace_tables() -> result<unit> {
+    let root = toml.query("items")?;
+    trials(|n| {
+        let value = int_text(n);
+        let keep = "keep = 'unchanged'\n";
+        let raw = keep + "[[items]]\nid=1\n[[items]]\nid=2\n";
+        let doc = toml.document(raw)?;
+        let choice = n%2;
+        let at = toml.index(root,choice)?;
+        let missing = toml.index(root,if n%2 == 0 { 2 } else { MAX_INT })?;
+        test.expect(is_err(toml.set_text(doc,at,value)),"replace a table with an indexed scalar");
+        test.expect(is_err(toml.set_text(doc,toml.key(missing,"id")?,value)),"create past table array");
+        let unknown = toml.index(toml.query("absent")?,n)?;
+        test.expect(is_err(toml.set_text(doc,unknown,value)),"index into missing key");
+        let scalar = toml.index(toml.query("keep")?,n)?;
+        test.expect(is_err(toml.set_text(doc,scalar,value)),"index into a string");
+        let address = toml.key(at,"label")?;
+        let update = toml.set_text(doc,address,value)?;
+        test.equal(toml.get_text(update,address),some(value));
+        let other = toml.index(root,1-choice)?;
+        test.equal(toml.get_text(update,toml.key(other,"label")?),none());
+        test.equal(toml.get_json(update,toml.key(other,"id")?)?,some(int_text(2-choice)));
+
+        let rename = toml.key(root,"label")?;
+        let table = toml.set_text(doc,rename,value)?;
+        test.equal(toml.render(table),keep+"items.label = \""+value+"\"\n");
+        test.equal(toml.get_text(table,rename),some(value));
+        let replaced = toml.set_text(table,root,value)?;
+        test.equal(toml.render(replaced),keep+"items = \""+value+"\"\n");
+        test.equal(toml.render(doc),raw);
+        ok(())
+    })
+}
