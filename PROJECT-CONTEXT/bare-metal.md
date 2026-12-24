@@ -17,6 +17,13 @@ and branch targets apply only to those sketches. Include both suites to
 measure the board helpers in `core/arduino_avr.rv`. Keep QEMU as the
 independent check on the complete program and boot sequence.
 
+Keep the generated `test_avr_let_else_paths` in that second suite.
+Fixed rejection examples reached `_early_exit` in `core/arduino_control.rv`
+only outside trials. In `avr_execution` the early path requires a return
+before the final instruction and zero stores. The normal path still
+requires every address in order. Replay `0` for a failed checked
+subtraction and its matching `none()` branch.
+
 Run `make compiler-arduino` and `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{source,arduino,firmware}.rv`. The compiler tool in `examples/arduino/compile.rv` accepts only file output. Ordinary `check --fast --lib` can also validate board declarations. Check the [SDK examples](../examples/arduino) in `Makefile`, `tools/build_portable_sdk.py` and `tools/package_backend.py`.
 
 On Linux with GNU timeout and QEMU's AVR emulator, `make check-arduino` compares 48 arithmetic vectors and the [array fixture](../tests/fixtures/arduino_arrays.rv) against desktop output per machine. It checks nine runtime guards and decodes the light and climate traces. `tests/arduino_bus.rv` links the same climate sampling code with simulated host functions and checks 71 traces, including each single-bit error in a six-octet reply, failed commands, short reads and STOP recovery. `tests/arduino_qemu.rv` places the Mega entry points above 128 KiB. The Uno tests also check that division and remainder by zero stop transmission at a known marker. Require the emulator to stay alive until timeout so an early exit cannot masquerade as a stopped board. Pass `build/avr-light-probe.out` as the second argument to `examples/iot/sensor_node.rv` after the loopback port. Expect ADC medians 113, 510 and 913. To cross-check HEX, run `avr-objcopy -I binary -O ihex build/avr-light-probe.bin build/reference.hex` and normalize line endings.

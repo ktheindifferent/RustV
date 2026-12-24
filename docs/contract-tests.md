@@ -383,7 +383,10 @@ compile small sketches and decode the instructions that compute each
 result. They compare 16-bit checked, saturating and wrapping operations
 with wider integer arithmetic. They also simulate empty and ready serial
 ports and a clock tick between loads, check interrupt vectors, and reject
-unexpected memory accesses. Run `make check-arduino` for full programs in QEMU.
+unexpected memory accesses. The `let … else` sketches check both paths.
+A failed pattern must return before any store. A successful pattern
+writes the expected two bytes to SRAM. Run `make check-arduino` for
+full programs in QEMU.
 
 ```sh
 python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.fat_info stdlib.initrd kernel.initrd --cases 256
