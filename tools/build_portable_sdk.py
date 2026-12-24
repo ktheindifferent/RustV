@@ -83,6 +83,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/time/zone_lookup.rv")
         if name == "random":
             sources.append(ROOT / "core/random/random_host.rv")
+        if name == "http_client":
+            sources.append(ROOT / "core/http/http_cursor.rv")
         if name == "net":
             sources.append(ROOT / "core/net/net_socket.rv")
         if name == "tensor":

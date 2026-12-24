@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A pending read owns the cursor lock. No bytes are removed until the
+// consumer can return a result without another suspension.
+eq enum _ChunkStep { Inspect, Pull }
+
+fn read_chunk(int maximum, mut fn(_ChunkStep) -> result<int> available) -> result<option<(int,bool)>> {
+    // A zero count must fail even if another reader is holding the lock.
+    if maximum == 0 { return err("chunk size must be positive"); }
+    let mut length = available(_ChunkStep::Inspect)?;
+    if length == 0 {
+        length = available(_ChunkStep::Pull)?;
+        if length == 0 { return ok(none()); }
+    }
+    if maximum < length { return ok(some((maximum, false))); }
+    ok(some((length, true)))
+}
+
+// Compact the consumed prefix exactly once. Every later frame is appended
+// under the same lock. A cancelled read leaves those frames in the cursor.
+fn _whole_body<T>(mut fn(bool) -> result<option<T>> receive) -> result<T> {
+    let mut compact = true;
+    loop {
+        if let some(body) = receive(compact)? { return ok(body); }
+        compact = false;
+    }
+}
+
+// Finish the native byte vector directly as the requested type. In
+// particular, a text read does not need an intermediate byte allocation.
+fn read_bytes(mut fn(bool) -> result<option<bytes>> receive) -> result<bytes> {
+    _whole_body(receive)
+}
+
+fn read_text(mut fn(bool) -> result<option<text>> receive) -> result<text> {
+    _whole_body(receive)
+}
+
+eq enum _Release { Wake, Discard(text) }
+
+fn close(mut fn(_Release) -> unit release) -> unit {
+    // The reader that holds the lock may itself be waiting for the peer.
+    release(_Release::Wake);
+    release(_Release::Discard("HTTP response closed"));
+}

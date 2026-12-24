@@ -299,55 +299,106 @@ impl Cursor {
     }
 }
 
+use requests::{rv__ChunkStep as ChunkStep, rv__Release as Release};
+use rustv_std::RvAction;
+use tokio::sync::MutexGuard;
+
+struct Chunks<'a> {
+    stream: &'a Stream,
+    cursor: Option<MutexGuard<'a, Cursor>>,
+}
+
+impl RvAction<(ChunkStep,), Result<u64, String>> for Chunks<'_> {
+    async fn rv_invoke(&mut self, (step,): (ChunkStep,)) -> Result<u64, String> {
+        match step {
+            ChunkStep::v_Inspect => self.cursor = Some(self.stream.cursor.lock().await),
+            ChunkStep::v_Pull => {
+                self.cursor.as_mut().expect("locked cursor").pull(&self.stream.stop).await?;
+            }
+        }
+        let cursor = self.cursor.as_ref().expect("locked cursor");
+        Ok((cursor.buffered.len() - cursor.start) as u64)
+    }
+}
+
 pub fn rv_read_chunk(
     stream: Stream,
     maximum: u64,
 ) -> TaskFuture<Result<Option<Arc<[u8]>>, String>> {
     Box::pin(async move {
-        if maximum == 0 {
-            return Err("chunk size must be positive".into());
-        }
-        let mut cursor = stream.cursor.lock().await;
-        if cursor.buffered.is_empty() && !cursor.pull(&stream.stop).await? {
+        let mut read = Chunks { stream: &stream, cursor: None };
+        let Some((size, drained)) = requests::rv_read_chunk(maximum, &mut read).await? else {
             return Ok(None);
-        }
-        let chunk = &cursor.buffered[cursor.start..];
-        let size = chunk
-            .len()
-            .min(usize::try_from(maximum).unwrap_or(usize::MAX));
-        let data = Arc::from(&chunk[..size]);
-        cursor.start += size;
-        if cursor.start == cursor.buffered.len() {
+        };
+        let mut cursor = read.cursor.expect("locked cursor");
+        let end = cursor.start + size as usize;
+        let data = Arc::from(&cursor.buffered[cursor.start..end]);
+        if drained {
             cursor.buffered.clear();
             cursor.start = 0;
+        } else {
+            cursor.start = end;
         }
         Ok(Some(data))
     })
 }
 
-async fn remaining(stream: Stream) -> Result<Vec<u8>, String> {
-    let mut cursor = stream.cursor.lock().await;
-    // Compact at most once when switching from chunk to whole-body reads.
-    let start = std::mem::take(&mut cursor.start);
-    cursor.buffered.drain(..start);
-    while cursor.pull(&stream.stop).await? {}
-    let data = std::mem::take(&mut cursor.buffered);
-    Ok(data)
+struct Body<'a, T> {
+    cursor: MutexGuard<'a, Cursor>,
+    stop: &'a Cancellation,
+    finish: fn(Vec<u8>) -> Result<T, String>,
+}
+
+impl<T> RvAction<(bool,), Result<Option<T>, String>> for Body<'_, T> {
+    async fn rv_invoke(&mut self, (compact,): (bool,)) -> Result<Option<T>, String> {
+        if compact {
+            let start = std::mem::take(&mut self.cursor.start);
+            self.cursor.buffered.drain(..start);
+        }
+        if self.cursor.pull(self.stop).await? {
+            return Ok(None);
+        }
+        (self.finish)(std::mem::take(&mut self.cursor.buffered)).map(Some)
+    }
 }
 
 pub fn rv_read_bytes(stream: Stream) -> TaskFuture<Result<Arc<[u8]>, String>> {
-    Box::pin(async move { remaining(stream).await.map(Arc::from) })
+    Box::pin(async move {
+        let mut body = Body {
+            cursor: stream.cursor.lock().await,
+            stop: &stream.stop,
+            finish: |data| Ok(Arc::from(data)),
+        };
+        requests::rv_read_bytes(&mut body).await
+    })
 }
 
 pub fn rv_read_text(stream: Stream) -> TaskFuture<Result<String, String>> {
-    Box::pin(async move { String::from_utf8(remaining(stream).await?).map_err(|e| e.to_string()) })
+    Box::pin(async move {
+        let mut body = Body {
+            cursor: stream.cursor.lock().await,
+            stop: &stream.stop,
+            finish: |data| String::from_utf8(data).map_err(|e| e.to_string()),
+        };
+        requests::rv_read_text(&mut body).await
+    })
+}
+
+impl RvAction<(Release,), ()> for Stream {
+    async fn rv_invoke(&mut self, (step,): (Release,)) {
+        match step {
+            Release::v_Wake => { rv_cancel(self.stop.clone()).await; }
+            Release::v_Discard(reason) => {
+                self.cursor.lock().await.fail(reason);
+            }
+        }
+    }
 }
 
 pub fn rv_close(stream: Stream) -> TaskFuture<()> {
     Box::pin(async move {
-        // Wake a reader before waiting for the mutex it might be holding.
-        rv_cancel(stream.stop).await;
-        stream.cursor.lock().await.fail(CLOSED.into());
+        let mut stream = stream;
+        requests::rv_close(&mut stream).await
     })
 }
 

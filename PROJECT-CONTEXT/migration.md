@@ -451,7 +451,7 @@ observation to `tests/programs/runtime/portable_data.rs` without either Chrono c
 
 ### Request retries
 
-`core/http/http_client.rv` prepares complete HTTP/1 requests, follows anonymous redirects and runs retries on both native clients. `core/http/http_response.rv` stops at the final headers before reading the body. A retry may discard an error page regardless of its size. Socket ownership, cancellation and OS trust stay in the native adapter. Run `python3 tools/contracts.py stdlib.http stdlib.http_fetch --stage 2` for local round trips.
+`core/http/http_client.rv` prepares complete HTTP/1 requests, follows anonymous redirects and runs retries on both native clients. `core/http/http_cursor.rv` controls each response read while the adapter owns the cursor lock. Preserve pending bytes on cancellation, compact at most once per whole-body read and wake readers before acquiring the close lock. Run `python3 tools/contracts.py stdlib.http_cursor stdlib.http --stage 2`. `core/http/http_response.rv` stops at the final headers before reading the body. A retry may discard an error page regardless of its size. Socket ownership, cancellation and OS trust stay in the native adapter. Run `python3 tools/contracts.py stdlib.http stdlib.http_fetch --stage 2` for local round trips.
 
 The full and optional clients compile `core/http/http_request.rv`, `core/http/http_link.rv`
 and the retry sources together into `http_policy.rs`. Keep permit and timeout checks in `http_request.rv`, including the platform bounds supplied by the adapter. A streaming request checks the declared length immediately. A retrying GET can skip the body before charging frames. The HTTP adapter lends

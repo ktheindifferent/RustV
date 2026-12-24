@@ -26,7 +26,8 @@ def main():
     assert "binary.Decoder" not in found and "encoding._hex" not in found
     assert len(functions["error"]["rustv"]) == 21
     assert set(functions["error"]["other"]) == {"error.here", "error.trace"}
-    assert "http.client" in functions["http"]["rustv"]
+    assert {"http.client", "http.read_bytes", "http.read_text", "http.read_chunk",
+            "http.close"} <= set(functions["http"]["rustv"])
     assert {"http.request", "http.query", "http.set_header", "http.send", "http.json_body",
             "http.read_json", "http.get", "http.get_retry", "http.get_retry_all", "http.link",
             "http.get_text", "http.get_public_bytes"} <= set(functions["http"]["rustv"])

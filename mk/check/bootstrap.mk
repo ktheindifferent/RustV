@@ -372,7 +372,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/http_policy.rs build/http_policy-stage2.rs
 	build/rustv2 emit-module core/http.rv core/http/http_store.rv -o build/http-stage2.rs
 	cmp build/http.rs build/http-stage2.rs
-	build/rustv2 emit-module core/http/http_client.rv -o build/http_client-stage2.rs
+	build/rustv2 emit-module core/http/http_client.rv core/http/http_cursor.rv -o build/http_client-stage2.rs
 	cmp build/http_client.rs build/http_client-stage2.rs
 	python3 tests/stages/http_retry.py
 	build/rustv2 emit-sync $(BYTE_SOURCES) -o build/bytes-stage2.rs

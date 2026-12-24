@@ -52,6 +52,7 @@ build/arduino.rs: core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv
     core/arduino/arduino_avr.rv
 build/net.rs: core/net/net_socket.rv
 build/http.rs: core/http/http_store.rv
+build/http_client.rs: core/http/http_cursor.rv
 build/http_stream.rs: core/calendar.rv core/utc.rv core/http/http_date.rv core/http/http_content.rv \
     core/http/http_response.rv core/http/http_tus.rv
 PARQUET_FORMAT := core/parquet/parquet_layout.rv core/parquet/parquet_ipc.rv core/parquet/parquet_plain.rv \
