@@ -1,0 +1,672 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Petal Post. Tap once to change loops at the next flower. Pick up
+// every letter before sunset for gold, or take as many laps as you like.
+use lantern;
+use std atlas;
+use std math;
+
+const WIDTH = 544;
+const HEIGHT = 336;
+const INK = 0x243252;
+const MILK = 0xfffae6;
+const HONEY = 0xffd455;
+const PINK = 0xff7b78;
+const GREEN = 0x76e5b7;
+
+copy struct Stop(int lane, f32 at, lantern.Vec2 point);
+copy struct Gate(Stop a, Stop b);
+copy struct Turn(int gate, f32 ahead, Stop target);
+struct Garden(list<lantern.Route> routes, list<Gate> gates, list<Stop> letters,
+    text name, f32 speed, f32 gold);
+struct Flight(int level, int lane, f32 at, int bag, int count, int changes,
+    bool begun, bool armed, bool paused, f32 elapsed, f32 clock, f32 flash,
+    lantern.Vec2 sparkle, f32 crossed, int medals, int from_lane, f32 from_at, f32 after_turn);
+
+fn xy(f32 x, f32 y) -> lantern.Vec2 { lantern.Vec2(x,y) }
+
+fn mark(list<lantern.Route> routes, int lane, lantern.Vec2 p) -> result<Stop> {
+    let hit = lantern.nearest_route(routes[lane],p)?;
+    if lantern.distance(hit.point,p) > 0.01 { return err("unreachable station"); }
+    ok(Stop(lane,hit.distance,hit.point))
+}
+
+fn junction(list<lantern.Route> routes, int a, int b, lantern.Vec2 at) -> result<Gate> {
+    ok(Gate(mark(routes,a,at)?,mark(routes,b,at)?))
+}
+
+fn loop_path(list<lantern.Vec2> keys) -> result<lantern.Route> {
+    lantern.catmull_rom(keys,9,true)
+}
+
+fn garden(int level) -> result<Garden> {
+    let mut routes = list<lantern.Route>();
+    let mut gates = list<Gate>();
+    let mut letters = list<Stop>();
+    let mut name = "HONEY HILL";
+    let mut gold = 13.0;
+    if level == 0 {
+        let rose = xy(272.0,166.0);
+        push(routes,loop_path([xy(50.0,169.0),xy(82.0,103.0),xy(149.0,82.0),xy(218.0,103.0),
+            rose,xy(217.0,222.0),xy(146.0,249.0),xy(76.0,224.0)])?);
+        push(routes,loop_path([rose,xy(327.0,226.0),xy(396.0,248.0),xy(463.0,222.0),
+            xy(494.0,165.0),xy(464.0,104.0),xy(397.0,82.0),xy(330.0,105.0)])?);
+        push(gates,junction(routes,0,1,rose)?);
+        for i in [2,6] { push(letters,mark(routes,0,routes[0].points[i*9])?); }
+        for i in [2,4,6] { push(letters,mark(routes,1,routes[1].points[i*9])?); }
+    } else if level == 1 {
+        name = "CORAL COAST";
+        gold = 14.0;
+        let a = xy(193.0,184.0);
+        let b = xy(351.0,142.0);
+        push(routes,loop_path([xy(39.0,147.0),xy(79.0,83.0),xy(154.0,102.0),a,
+            xy(145.0,242.0),xy(76.0,228.0)])?);
+        push(routes,loop_path([a,xy(243.0,245.0),xy(324.0,220.0),b,
+            xy(290.0,81.0),xy(227.0,107.0)])?);
+        push(routes,loop_path([b,xy(417.0,87.0),xy(491.0,111.0),xy(491.0,211.0),
+            xy(434.0,248.0),xy(371.0,211.0)])?);
+        push(gates,junction(routes,0,1,a)?);
+        push(gates,junction(routes,1,2,b)?);
+        for lane in 0..3 {
+            for i in [1,4] { push(letters,mark(routes,lane,routes[lane].points[i*9])?); }
+        }
+    } else {
+        name = "MOON ORCHARD";
+        gold = 15.0;
+        let a = xy(183.0,166.0);
+        let b = xy(361.0,166.0);
+        let c = xy(272.0,166.0);
+        push(routes,loop_path([xy(38.0,167.0),xy(68.0,104.0),xy(132.0,95.0),a,
+            xy(136.0,234.0),xy(66.0,231.0)])?);
+        push(routes,loop_path([a,c,b,xy(328.0,95.0),xy(263.0,73.0),xy(202.0,102.0)])?);
+        push(routes,loop_path([b,xy(401.0,98.0),xy(475.0,107.0),xy(504.0,168.0),
+            xy(469.0,234.0),xy(400.0,232.0)])?);
+        push(routes,loop_path([c,xy(219.0,210.0),xy(245.0,256.0),
+            xy(310.0,247.0),xy(321.0,202.0)])?);
+        push(gates,junction(routes,0,1,a)?);
+        push(gates,junction(routes,1,2,b)?);
+        push(gates,junction(routes,1,3,c)?);
+        for (lane,i) in [(0,1),(0,4),(1,4),(2,1),(2,3),(2,5),(3,2),(3,4)] {
+            push(letters,mark(routes,lane,routes[lane].points[i*9])?);
+        }
+    }
+    ok(Garden(routes,gates,letters,name,96.0+math.from_int(level)*15.0,gold))
+}
+
+fn begin(int level, int medals) -> Flight {
+    Flight(level,0,0.0,0,0,0,false,false,false,0.0,0.0,0.0,xy(0.0,0.0),0.0,medals,0,0.0,100.0)
+}
+
+fn won(Garden g, Flight s) -> bool { s.count == list_len(g.letters) }
+
+fn forward(f32 at, f32 goal, f32 length) -> f32 {
+    if goal > at { goal-at } else { (length-at)+goal }
+}
+
+fn next_turn(Garden g, Flight s) -> Turn {
+    let span = g.routes[s.lane].length;
+    let mut next = Turn(0,span+1.0,g.gates[0].a);
+    for i,pair in g.gates {
+        if pair.a.lane != s.lane && pair.b.lane != s.lane { continue; }
+        let (here,other) = if pair.a.lane == s.lane { (pair.a,pair.b) } else { (pair.b,pair.a) };
+        let dist = forward(s.at,here.at,span);
+        if dist < next.ahead { next = Turn(i,dist,other); }
+    }
+    next
+}
+
+// Advance exactly to each junction before changing lanes. Spend the
+// remainder of the frame on the new path. Include each letter once,
+// even if it falls between two samples or across the end of a loop.
+fn fly(Garden g, mut Flight s, f32 seconds) -> Flight {
+    if s.paused || won(g,s) { return s; }
+    let dt = clamp(seconds,0.0,0.1);
+    s.clock = math.rem_euclid(s.clock+dt,120.0);
+    if !s.begun { return s; }
+    s.flash = math.max(0.0,s.flash-dt);
+    s.crossed = math.max(0.0,s.crossed-dt);
+    let mut left = dt*g.speed;
+    while left > 0.0 {
+        let span = g.routes[s.lane].length;
+        let turn = next_turn(g,s);
+        let mut step = math.min(left,turn.ahead);
+        for i,letter in g.letters {
+            let bit = 1 << i;
+            if letter.lane != s.lane || (s.bag & bit) != 0 { continue; }
+            let gap = forward(s.at,letter.at,span);
+            if gap <= step {
+                s.bag |= bit;
+                s.count += 1;
+                s.sparkle = letter.point;
+                s.flash = 0.52;
+                if won(g,s) { step = gap; }
+            }
+        }
+        s.after_turn = math.min(100.0,s.after_turn+step);
+        s.elapsed = math.min(999.9,s.elapsed+step/g.speed);
+        s.at = math.rem_euclid(s.at+step,span);
+        if won(g,s) {
+            s.armed = false;
+            if s.elapsed <= g.gold { s.medals += 1; }
+            return s;
+        }
+        if step == turn.ahead {
+            let pair = g.gates[turn.gate];
+            let here = if pair.a.lane == s.lane { pair.a } else { pair.b };
+            let to = if s.armed { turn.target } else { here };
+            if s.armed {
+                s.from_lane = here.lane;
+                s.from_at = here.at;
+                s.after_turn = 0.0;
+                s.changes += 1;
+                s.crossed = 0.45;
+                s.armed = false;
+            }
+            s.lane = to.lane;
+            s.at = to.at;
+        }
+        left -= step;
+    }
+    s
+}
+
+
+// An action starts a map, arms or cancels the next turn, resumes a
+// paused flight or advances to the next map after all deliveries.
+fn act(Garden g, mut Flight s) -> Flight {
+    if won(g,s) {
+        if s.level == 2 { return begin(0,0); }
+        return begin(s.level+1,s.medals);
+    }
+    if s.paused { s.paused = false; }
+    else if !s.begun { s.begun = true; }
+    else { s.armed = !s.armed; }
+    s
+}
+
+fn retry(Garden g, Flight s) -> Flight {
+    let scored = won(g,s) && s.elapsed <= g.gold;
+    begin(s.level,if scored { s.medals-1 } else { s.medals })
+}
+
+fn controls(Garden g, mut Flight s, bool click, f32 x, f32 y,
+    bool run, bool pause, bool reset, f32 dt) -> Flight {
+    let bar = click && y >= 300.0 && y < 336.0;
+    if reset || bar && s.begun && x >= 469.0 { return retry(g,s); }
+    if (pause || bar && x >= 396.0) && s.begun && !won(g,s) {
+        s.paused = !s.paused;
+        return s;
+    }
+    if click || run { s = act(g,s); }
+    fly(g,s,dt)
+}
+
+fn update(Garden g, Flight s, lantern.Input e) -> Flight {
+    let run = lantern.pressed(e,"Space") || lantern.pressed(e,"Return");
+    controls(g,s,e.clicked,e.click_x,e.click_y,run,
+        lantern.pressed(e,"P"),lantern.pressed(e,"R"),e.dt)
+}
+
+copy struct Light(int sky, int haze, int cloud, int shadow, int distant, int slope,
+    int soft, int field, int leaf, int dark, int bloom);
+
+fn hour(int level) -> Light {
+    if level == 0 {
+        return Light(0x5bc5da,0xfff0bf,0xfffbdf,0xbde6d7,0x99cdc2,0x75b69d,
+            0x9ccf85,0x57a876,0x177563,0x105056,0xff8969);
+    }
+    if level == 1 {
+        return Light(0xde8191,0xffefac,0xffdfa9,0xf8ae88,0xde9986,0xac6f83,
+            0xdb8781,0xa45875,0x753e6d,0x352f5a,0xffbe75);
+    }
+    Light(0x202d62,0x9978b6,0x8b7abb,0x695fa2,0x65559d,0x524791,
+        0x6274a3,0x394975,0x164267,0x182340,0x73efcf)
+}
+
+fn wind(lantern.Frame p, Light h, f32 x, f32 y, f32 r) -> result<unit> {
+    lantern.circle(p,x-r,y+3.0,r*0.64,h.shadow)?;
+    lantern.circle(p,x,y,r,h.shadow)?;
+    lantern.circle(p,x+r,y+4.0,r*0.56,h.shadow)?;
+    lantern.circle(p,x-r-2.0,y,r*0.64,h.cloud)?;
+    lantern.circle(p,x-2.0,y-3.0,r,h.cloud)?;
+    lantern.circle(p,x+r-2.0,y+1.0,r*0.56,h.cloud)?;
+    let w = math.saturating_int(r*2.0);
+    lantern.rounded_rect(p,x-r*2.0,y+4.0,w*2,5,2,h.cloud)?;
+    lantern.rect(p,x-r*1.2,y+12.0,w,2,h.cloud)
+}
+
+fn hill(lantern.Frame p, f32 x, f32 y, f32 w, int shade, int light) -> result<unit> {
+    let top = xy(x,y);
+    lantern.triangle(p,xy(x-w,290.0),top,xy(x+w,290.0),shade)?;
+    lantern.triangle(p,xy(x-w,290.0),top,xy(x-w*0.25,290.0),light)
+}
+
+fn cottage(lantern.Frame p, f32 x, f32 y, int roof, int shade) -> result<unit> {
+    lantern.rect(p,x-9.0,y,19,12,0xffe3ae)?;
+    lantern.rect(p,x+1.0,y,9,12,0xdd9878)?;
+    lantern.rect(p,x+4.0,y-8.0,3,10,shade)?;
+    lantern.triangle(p,xy(x-13.0,y),xy(x-2.0,y-11.0),xy(x+12.0,y),roof)?;
+    lantern.rect(p,x-12.0,y,25,2,shade)?;
+    lantern.rect(p,x-6.0,y+5.0,4,7,shade)?;
+    lantern.rect(p,x+3.0,y+4.0,4,4,shade)?;
+    lantern.rect(p,x+4.0,y+5.0,2,2,HONEY)
+}
+
+fn daisy(lantern.Frame p, f32 x, f32 y, f32 r, int petals, int center) -> result<unit> {
+    lantern.circle(p,x+r,y,r*0.8,petals)?;
+    lantern.circle(p,x-r,y,r*0.8,petals)?;
+    lantern.circle(p,x,y+r,r*0.8,petals)?;
+    lantern.circle(p,x,y-r,r*0.8,petals)?;
+    lantern.circle(p,x,y,r*0.76,center)
+}
+
+fn meadow(lantern.Frame p, int level, Light h) -> result<unit> {
+    lantern.gradient(p,0.0,0.0,WIDTH,235,h.sky,h.haze)?;
+    let sun = if level == 1 { 265.0 } else { 454.0 };
+    let high = if level == 1 { 169.0 } else { 78.0 };
+    if level == 2 {
+        for i in 0..145 {
+            let x = math.from_int(i*137%WIDTH);
+            let y = math.from_int(32+i*31%158);
+            lantern.circle(p,x,y,if i%6 == 0 { 1.0 } else { 0.6 },if i%5 == 2 { MILK } else { h.cloud })?;
+        }
+    }
+    lantern.circle(p,sun,high,32.0,if level == 2 { 0x8992c5 } else { 0xffd784 })?;
+    lantern.circle(p,sun,high,28.0,if level == 2 { 0xc2f3fc } else { 0xfff0af })?;
+    lantern.circle(p,sun,high,23.0,MILK)?;
+    if level == 2 {
+        lantern.circle(p,sun+9.0,high-12.0,24.0,0x52609a)?;
+    }
+    for i in 0..6 {
+        let x = math.from_int((i*109+17)%WIDTH);
+        let y = math.from_int(62+(i*53+level*19)%85);
+        wind(p,h,x,y,math.from_int(10+(i*7)%16))?;
+    }
+    for i in 0..11 {
+        let y = math.from_int(148+(i*53+29)%60);
+        let x = math.from_int(i*57)-12.0;
+        hill(p,x,y,131.0,h.distant,h.shadow)?;
+    }
+    for i in 0..9 {
+        let x = math.from_int(i*72);
+        let r = math.from_int(70+i*19%39);
+        lantern.circle(p,x,288.0,r,h.slope)?;
+        lantern.circle(p,x+39.0,307.0,r,h.soft)?;
+    }
+    if level == 1 {
+        lantern.gradient(p,0.0,223.0,WIDTH,80,0xffb485,0xda7790)?;
+        for i in 0..80 {
+            let x = math.from_int((i*173+2)%WIDTH);
+            let y = math.from_int(226+(i*7)%54);
+            lantern.rect(p,x,y,3+i%21,1,if i%3 == 0 { h.cloud } else { h.field })?;
+        }
+    }
+    for i in 0..5 {
+        let x = math.from_int(198+(i*37));
+        let y = math.from_int(247+(i*31)%13);
+        cottage(p,x,y,h.bloom,h.dark)?;
+    }
+    for i in 0..16 {
+        let x = math.from_int(i*38);
+        let y = math.from_int(298+(i*7)%17);
+        lantern.circle(p,x,y,math.from_int(40+i*11%17),h.field)?;
+    }
+    for i in 0..41 {
+        let x = math.from_int(i*14);
+        let y = math.from_int(285+i*17%11);
+        lantern.circle(p,x,y,math.from_int(13+i*7%10),h.leaf)?;
+        lantern.circle(p,x+6.0,y+11.0,math.from_int(12+i*7%13),h.dark)?;
+    }
+    for i in 0..26 {
+        let x = math.from_int(i*23);
+        let y = math.from_int(265+i*13%24);
+        lantern.line(p,x+2.0,y+16.0,x,y,h.leaf)?;
+        daisy(p,x,y,math.from_int(2+i%3),if i%3 == 0 { MILK } else { h.bloom },HONEY)?;
+    }
+    ok(())
+}
+
+fn ribbon(int lane) -> int { [0x28cfbf,0xff8b65,0x84bdff,0xc790ff][lane] }
+
+fn arrow(lantern.Frame p, lantern.RouteSample pose, f32 r, int color) -> result<unit> {
+    let tip = lantern.add(pose.point,lantern.scale(pose.tangent,r));
+    let tail = lantern.sub(pose.point,lantern.scale(pose.tangent,r*0.68));
+    let side = lantern.scale(xy(-pose.tangent.y,pose.tangent.x),r*0.82);
+    lantern.triangle(p,tip,lantern.add(tail,side),lantern.sub(tail,side),color)
+}
+
+fn rails(lantern.Frame p, Garden g) -> result<unit> {
+    for pass in 0..2 {
+        for i,track in g.routes {
+            let width = if pass == 0 { 8.0 } else { 5.0 };
+            let color = if pass == 0 { INK } else { ribbon(i) };
+            for j in 1..list_len(track.points) {
+                let a = track.points[j-1];
+                let b = track.points[j];
+                lantern.line_thick(p,a.x,a.y,b.x,b.y,width,color)?;
+            }
+        }
+    }
+    for i,route in g.routes {
+        let mut d = 3.0;
+        let mut count = 0;
+        while d < route.length {
+            let pos = lantern.sample_route(route,d,true)?;
+            if count%5 == 3 {
+                arrow(p,pos,3.1,INK)?;
+            } else {
+                let v = pos.point;
+                let u = lantern.add(v,lantern.scale(pos.tangent,3.0));
+                lantern.line(p,v.x,v.y,u.x,u.y,MILK)?;
+            }
+            d += 12.0;
+            count += 1;
+        }
+    }
+    ok(())
+}
+
+fn backdrop(int level, Garden g) -> result<lantern.Sprite> {
+    let p = lantern.frame(WIDTH,HEIGHT)?;
+    let light = hour(level);
+    meadow(p,level,light)?;
+    rails(p,g)?;
+    lantern.freeze(p)
+}
+
+fn postmark(lantern.Frame p, f32 x, f32 y) -> result<unit> {
+    lantern.rounded_rect(p,x-13.0,y-8.0,27,21,4,INK)?;
+    lantern.rounded_rect(p,x-13.0,y-10.0,27,20,4,INK)?;
+    lantern.rounded_rect(p,x-11.0,y-8.0,23,16,2,MILK)?;
+    lantern.line(p,x-11.0,y+6.0,x-4.0,y,0xebae7a)?;
+    lantern.line(p,x+11.0,y+6.0,x+4.0,y,0xebae7a)?;
+    lantern.triangle(p,xy(x-11.0,y-7.0),xy(x+11.0,y-7.0),xy(x,y+3.0),HONEY)?;
+    lantern.line(p,x-11.0,y-7.0,x,y+3.0,INK)?;
+    lantern.line(p,x+11.0,y-7.0,x,y+3.0,INK)?;
+    lantern.circle(p,x,y+1.0,3.0,0xcb4354)?;
+    lantern.circle(p,x-1.0,y,1.0,PINK)
+}
+
+fn bloom(lantern.Frame p, f32 x, f32 y, bool active, bool wait, f32 t) -> result<unit> {
+    let radius = if active { 9.8+math.sin(t*5.0)*0.85 } else { 7.0 };
+    let edge = if wait { GREEN } else { MILK };
+    let tint = if wait { 0x21ba91 } else { 0xf35774 };
+    for pass in 0..2 {
+        for j in 0..6 {
+            let phase = math.from_int(j)*1.0471976+0.26;
+            let a = x+radius*math.cos(phase);
+            let b = y+radius*math.sin(phase);
+            let size = radius*0.81;
+            if pass == 0 { lantern.circle(p,a,b,size+2.0,INK)?; }
+            else {
+                lantern.circle(p,a,b,size,if active { tint } else { MILK })?;
+                lantern.circle(p,a-1.0,b-2.0,2.1,if active { edge } else { PINK })?;
+            }
+        }
+    }
+    lantern.circle(p,x,y,radius*0.95,INK)?;
+    lantern.circle(p,x,y,radius*0.75,if wait { GREEN } else { HONEY })?;
+    if wait {
+        lantern.line_thick(p,x-4.0,y,x-1.0,y+3.0,2.0,INK)?;
+        lantern.line_thick(p,x-1.0,y+3.0,x+5.0,y-3.0,2.0,INK)?;
+    } else {
+        lantern.circle(p,x-2.0,y-1.0,1.0,INK)?;
+        lantern.circle(p,x+2.0,y-1.0,1.0,INK)?;
+    }
+    ok(())
+}
+
+fn sprites(bytes data) -> result<list<lantern.Sprite>> {
+    let page = atlas.decode(data)?;
+    let entries = atlas.frames(page);
+    if list_len(entries) != 3 { return err("use three Finch frames"); }
+    let mut sprites = list<lantern.Sprite>();
+    for e in entries {
+        if e.width != 16 || e.height != 16 { return err("use a 16 by 16 bird"); }
+        let frame = atlas.extract(page,e.name)?;
+        let mut visible = false;
+        for i in 0..256 { if frame.rgba[4*i+3] != 0 { visible = true; } }
+        if !visible { return err("the courier needs a visible pixel in every frame"); }
+        let sprite = lantern.rgba_sprite(16,16,frame.rgba)?;
+        push(sprites,sprite);
+        push(sprites,lantern.flip_sprite(sprite,true,false));
+    }
+    ok(sprites)
+}
+
+// A feather may still be on the previous loop after a transfer.
+fn trailing(Garden g, Flight s, f32 behind) -> result<lantern.Vec2> {
+    if behind > s.after_turn {
+        let before = s.from_at-(behind-s.after_turn);
+        return ok(lantern.sample_route(g.routes[s.from_lane],before,true)?.point);
+    }
+    ok(lantern.sample_route(g.routes[s.lane],s.at-behind,true)?.point)
+}
+
+fn riders(lantern.Frame p, list<lantern.Sprite> bird, Garden g, Flight s) -> result<unit> {
+    let turn = next_turn(g,s);
+    let track = g.routes[s.lane];
+    let t = s.clock;
+    for i,mail in g.letters {
+        let x = mail.point.x;
+        let y = mail.point.y;
+        if (s.bag & (1 << i)) == 0 {
+            let h = 2.0*math.sin(t*3.0+math.from_int(i));
+            postmark(p,x,y+h)?;
+        } else {
+            lantern.circle(p,x,y,6.0,INK)?;
+            lantern.circle(p,x,y,4.5,GREEN)?;
+            lantern.line(p,x-3.0,y,x-1.0,y+2.0,INK)?;
+            lantern.line(p,x-1.0,y+2.0,x+3.0,y-2.0,INK)?;
+        }
+    }
+    for i,gate in g.gates {
+        let v = gate.a.point;
+        bloom(p,v.x,v.y,i == turn.gate,i == turn.gate && s.armed,t)?;
+    }
+    let branch = turn.target;
+    let guide = if s.armed { g.routes[branch.lane] } else { track };
+    let start = if s.armed { branch.at } else { s.at+turn.ahead };
+    for i in 0..2 {
+        let d = start+30.0+math.from_int(i)*12.0+4.0*math.sin(t*5.0);
+        let v = lantern.sample_route(guide,d,true)?;
+        arrow(p,v,7.0,INK)?;
+        arrow(p,v,4.8,if s.armed { GREEN } else { HONEY })?;
+    }
+    if s.flash > 0.0 {
+        for i in 0..10 {
+            let angle = math.from_int(i)*0.6283185;
+            let x = s.sparkle.x+(1.0-s.flash*1.9)*42.0*math.cos(angle);
+            let y = s.sparkle.y+(1.0-s.flash*1.9)*42.0*math.sin(angle);
+            lantern.circle(p,x,y,1.0+s.flash*5.0,if i%2 == 0 { MILK } else { HONEY })?;
+        }
+    }
+    for i in 1..5 {
+        let tr = trailing(g,s,11.0+math.from_int(i)*9.0)?;
+        let shade = if s.crossed > 0.0 { GREEN } else { MILK };
+        lantern.circle(p,tr.x,tr.y,5.0-math.from_int(i),shade)?;
+    }
+    let pose = lantern.sample_route(track,s.at,true)?;
+    let index = [0,1,2,1][math.saturating_int(t*9.0)%4]*2;
+    let frame = if pose.tangent.x < 0.0 { index+1 } else { index };
+    let x = pose.point.x-16.0;
+    let y = pose.point.y-16.0+1.5*math.sin(t*5.0);
+    lantern.stamp(p,bird[frame],x,y,2)
+}
+
+fn label(lantern.Frame p, f32 x, f32 y, text line, int tint) -> result<unit> {
+    lantern.label(p,x,y,line,tint,lantern.typeface("comfortable",1))
+}
+
+fn banner(lantern.Frame p, Garden g, Flight s) -> result<unit> {
+    lantern.rect(p,0.0,0.0,WIDTH,43,INK)?;
+    lantern.rect(p,0.0,43.0,WIDTH,2,0x344868)?;
+    daisy(p,23.0,21.0,6.8,PINK,HONEY)?;
+    lantern.text(p,43.0,14.0,2,"PETAL POST",MILK)?;
+    lantern.rect(p,181.0,10.0,1,23,0x526381)?;
+    lantern.rounded_rect(p,196.0,11.0,22,21,6,GREEN)?;
+    let map = s.level+1;
+    lantern.text(p,202.0,14.0,2,int_text(map),INK)?;
+    label(p,226.0,13.0,g.name,MILK)?;
+    postmark(p,366.0,21.0)?;
+    let total = list_len(g.letters);
+    label(p,388.0,13.0,f"{s.count} / {total}",MILK)?;
+    lantern.rect(p,438.0,10.0,1,23,0x526381)?;
+    let clock = if s.begun { s.elapsed } else { g.gold };
+    let ink = if clock <= g.gold { HONEY } else { MILK };
+    label(p,457.0,13.0,if s.begun { f"{clock:.1} s" } else { f"GOLD {clock:.0}s" },ink)?;
+    lantern.rect(p,0.0,294.0,WIDTH,42,INK)?;
+    let remain = clamp(1.0-s.elapsed/g.gold,0.0,1.0);
+    let line = math.saturating_int(544.0*remain);
+    if line > 0 { lantern.rect(p,0.0,294.0,line,3,HONEY)?; }
+    let done = won(g,s);
+    let queued = s.armed && !s.paused;
+    let tint = if queued { GREEN } else { HONEY };
+    lantern.rounded_rect(p,12.0,304.0,112,25,8,tint)?;
+    let key = if queued { "SWITCH ON" } else { "TAP OR SPACE" };
+    label(p,if queued { 36.0 } else { 26.0 },308.0,key,INK)?;
+    let task = if done && s.level == 2 { "Play again" } else if done { "Next map" }
+        else if s.paused { "Resume flight" }
+        else if !s.begun { "Start  /  Collect all the letters" }
+        else if s.armed { "Switch at flower  /  Tap to cancel" }
+        else { "Switch loops at the next flower" };
+    label(p,136.0,308.0,task,MILK)?;
+    if s.begun && !done {
+        lantern.rounded_rect(p,398.0,304.0,64,25,7,0x354664)?;
+        label(p,405.0,308.0,if s.paused { "P Fly" } else { "P Pause" },MILK)?;
+    }
+    if s.begun {
+        lantern.rounded_rect(p,470.0,304.0,64,25,7,0x354664)?;
+        label(p,477.0,308.0,"R Retry",MILK)?;
+    }
+    ok(())
+}
+
+fn panel(lantern.Frame p, Garden g, Flight s) -> result<unit> {
+    lantern.blend_rect(p,0.0,45.0,WIDTH,249,0x091538,130)?;
+    lantern.rounded_rect(p,117.0,88.0,310,165,20,0x171e38)?;
+    lantern.rounded_rect(p,117.0,83.0,310,165,20,MILK)?;
+    lantern.rounded_rect(p,121.0,87.0,302,157,17,INK)?;
+    if s.paused {
+        lantern.caption(p,112.0,2,"TAKING A BREAK",HONEY)?;
+        let n = s.count;
+        let total = list_len(g.letters);
+        lantern.caption(p,153.0,1,f"{n} OF {total} LETTERS COLLECTED",MILK)?;
+        lantern.caption(p,201.0,1,"TAP OR SPACE TO RESUME",GREEN)?;
+    } else {
+        let gold = s.elapsed <= g.gold;
+        let title = if gold { "GOLD DELIVERY" } else { "MAIL COLLECTED" };
+        lantern.caption(p,109.0,2,title,if gold { HONEY } else { MILK })?;
+        let n = s.count;
+        let turns = s.changes;
+        let time = s.elapsed;
+        lantern.caption(p,141.0,1,f"{n} LETTERS   {turns} SWITCHES   {time:.1} S",MILK)?;
+        if s.level == 2 {
+            let golds = s.medals;
+            lantern.caption(p,168.0,1,f"19 LETTERS HOME   {golds} / 3 GOLD",HONEY)?;
+            lantern.caption(p,209.0,1,"TAP OR SPACE TO PLAY AGAIN",GREEN)?;
+        } else {
+            let limit = g.gold;
+            lantern.caption(p,168.0,1,f"GOLD IN {limit:.0} S    R TO RETRY",HONEY)?;
+            lantern.caption(p,209.0,1,"TAP OR SPACE FOR THE NEXT MAP",GREEN)?;
+        }
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let bird = sprites(embed_bytes("petal_post.rvat"))?;
+    let maps = [garden(0)?,garden(1)?,garden(2)?];
+    let views = [backdrop(0,maps[0])?,backdrop(1,maps[1])?,backdrop(2,maps[2])?];
+    let mut window = lantern.window("Petal Post",WIDTH,HEIGHT);
+    window.scale = 2;
+    window.fps = 60;
+    window.audio = false;
+    lantern.run(window,begin(0,0),|page,e,s| {
+        if lantern.pressed(e,"Escape") { return ok(none()); }
+        let next = update(maps[s.level],s,e);
+        let g = maps[next.level];
+        lantern.stamp(page,views[next.level],0.0,0.0,1)?;
+        riders(page,bird,g,next)?;
+        banner(page,g,next)?;
+        if next.paused || won(g,next) { panel(page,g,next)?; }
+        ok(some(next))
+    })
+}
+
+fn trip(int stage, f32 dt) -> result<Flight> {
+    let g = garden(stage)?;
+    let mut s = act(g,begin(stage,stage));
+    let mut turns = 0;
+    for i in 0..3000 {
+        let t = next_turn(g,s);
+        if !s.armed && t.ahead < 48.0 {
+            s = act(g,s);
+            turns += 1;
+        }
+        s = fly(g,s,dt);
+        if won(g,s) {
+            if s.elapsed > g.gold || turns != 2*(stage+1) || s.changes != turns ||
+                s.medals != stage+1 || s.bag != (1 << list_len(g.letters))-1 {
+                return err("missing letter or medal");
+            }
+            return ok(s);
+        }
+    }
+    err("never finished")
+}
+
+fn test_delivery() -> result<unit> {
+    for level in 0..3 {
+        let a = trip(level,0.05)?;
+        let b = trip(level,0.1)?;
+        let c = trip(level,1.0/60.0)?;
+        if math.abs(a.elapsed-b.elapsed) > 0.001 || math.abs(a.elapsed-c.elapsed) > 0.002 {
+            return err("delivery depends on frame rate");
+        }
+        let g = garden(level)?;
+        let again = retry(g,c);
+        let next = act(g,c);
+        if again.level != level || again.medals != level || again.count != 0 ||
+            next.level != (level+1)%3 || next.medals != (level+1)%3 ||
+            next.begun || next.paused || next.armed { return err("delivery reset"); }
+    }
+    ok(())
+}
+
+fn test_switch() -> result<unit> {
+    let g = garden(0)?;
+    let mut s = controls(g,begin(0,0),true,83.0,91.0,false,false,false,0.1);
+    if !s.begun || s.at <= 0.0 { return err("launch"); }
+    s = act(g,s);
+    if !s.armed || act(g,s).armed { return err("toggle"); }
+    s = controls(g,s,true,416.0,316.0,false,false,false,0.1);
+    if !s.paused || fly(g,s,0.05).at != s.at { return err("pause"); }
+    s = controls(g,s,false,0.0,0.0,false,true,false,0.1);
+    if !s.armed || s.paused { return err("resume"); }
+    // Exact arrival, then a split and an unsplit crossing of the same gate.
+    s.at = g.gates[0].a.at - 3.0;
+    let there = fly(g,s,0.03125);
+    let half = fly(g,there,0.03125);
+    let full = fly(g,s,0.0625);
+    if there.lane != 1 || there.at != g.gates[0].b.at || there.armed ||
+        full.lane != 1 || full.changes != 1 || full.at != half.at || half.at != 3.0 {
+        return err("remaining travel after switching");
+    }
+    let back = controls(g,full,true,510.0,316.0,false,false,false,0.1);
+    if back.begun || back.at != 0.0 || back.changes != 0 { return err("retry button"); }
+    ok(())
+}
+
+fn test_envelopes() -> result<unit> {
+    let g = garden(1)?;
+    let mut s = act(g,begin(1,1));
+    for i in 0..250 { s = fly(g,s,0.1); }
+    if s.count != 2 || s.bag != 3 || s.medals != 1 || won(g,s) {
+        return err("duplicate letter on repeated lap");
+    }
+    if is_ok(sprites(b"")) || is_ok(sprites(b"RVAT")) ||
+        list_len(sprites(embed_bytes("petal_post.rvat"))?) != 6 {
+        return err("bird frames");
+    }
+    ok(())
+}

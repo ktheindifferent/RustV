@@ -123,7 +123,8 @@ if lantern:
     for name in rustv_sdl.direct_files():
         files["sources/rustv-sdl/" + name] = rustv_sdl.DIRECT / name
     files["licenses/License.sdl3-sys.md"] = rustv_sdl.DIRECT / "bindings/License.sdl3-sys.md"
-    for library in [visual / "REVISION", visual / "NOTICE", visual / "SDL", *visual.glob("*.rlib")]:
+    for library in [visual / "REVISION", visual / "NOTICE", visual / "SDL",
+                    *visual.glob("*.rlib"), *visual.glob("*.so")]:
         files[f"lantern-engine/{library.name}"] = library
     if "lantern-engine/librustv_visual.rlib" not in files:
         raise SystemExit("Lantern SDK requires make compiler-lantern")

@@ -1505,6 +1505,7 @@ check-lantern: compiler-lantern
 	build/lantern-local/rustv1 test examples/ai/flags.rv examples/ai/flag_lab.rv
 	build/lantern-local/rustv1 test examples/lantern/trace_scope.rv
 	build/lantern-local/rustv1 test examples/lantern/reef_roll.rv
+	build/lantern-local/rustv1 test examples/lantern/petal_post.rv
 	build/lantern-local/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/windpost.rv
 
 sdk-linux-lantern: $(LINUX_SDK_INPUTS) check-lantern

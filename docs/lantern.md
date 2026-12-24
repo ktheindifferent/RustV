@@ -39,6 +39,34 @@ In a game, preview runs the actual update callback without opening a window. It 
 
 [Play Firefly Cove](index.html#play/cove) to see how the pieces fit together. Steer with a finger, mouse, stick, D-pad, WASD or arrow keys. Gather the five sparks, then return to the striped tower. Tap, press Enter or use the south button to play again. [Read the game](../examples/lantern/firefly_cove.rv) or download it in the playground.
 
+## Deliver mail in Petal Post
+
+[Petal Post](../examples/lantern/petal_post.rv) is a one-button game. Fly a bird through Honey Hill, Coral Coast and Moon Orchard. Collect 19 letters across the three maps.
+
+![A teal bird follows a loop past letters and flower junctions in Petal Post](assets/petal-post.png)
+
+Tap the playfield or press Space or Enter to start. Tap again to change loops at the next flower. A second tap cancels that change. You can take as many laps as you need. Finish a map before its gold time to earn a medal. **P** pauses and **R** retries the current map. The same controls appear below the flight path.
+
+Run from the checkout with a [development SDK](#build-the-development-sdk). The [replay](../examples/lantern/petal_post.json) uses both clicks and the keyboard.
+
+```sh
+build/lantern-local/rustv1 test examples/lantern/petal_post.rv
+build/lantern-local/rustv1 run examples/lantern/petal_post.rv
+build/lantern-local/rustv1 preview --replay examples/lantern/petal_post.json --frame 781 examples/lantern/petal_post.rv -o build/post.png
+```
+
+With the Lantern Web SDK, build a single offline page. Open it locally to play or watch the delivery route.
+
+```sh
+build/lantern-local/rustv1 web --replay examples/lantern/petal_post.json examples/lantern/petal_post.rv -o build/petal-post.html
+```
+
+### Fly your own bird
+
+[Draw three 16 by 16 poses in Finch](kernels.md) and export a sheet. Copy the game source to a new folder, put your sheet beside it as `petal_post.rvat` and rebuild. Include at least one visible pixel in every frame. The game precomputes reversed sprites for the trip back.
+
+The loops are [centripetal splines](api/lantern.md#follow-and-pick-a-spline). `mark` places each flower using the nearest point on both paths. `fly` moves to the junction and spends any remaining travel on the new path. A letter counts if the bird passed it anywhere in that update.
+
 ## Play Reef Roll
 
 [Reef Roll](../examples/lantern/reef_roll.rv) is a three-round search game built from one [sprite sheet](api/atlas.md), `reef_roll.rvat`. The yellow card shows the creature to catch. The next two cards give you a preview.
@@ -493,6 +521,7 @@ fn main() -> result<unit> {
 ```
 
 - `lantern.bezier(start, handle_a, handle_b, end, segments)?` samples a cubic curve as 1 to 1,024 straight segments. More segments make a smoother line. For a path through exact waypoints, use `lantern.route(points)?` with 2 to 1,025 points.
+- For a smooth curve through the exact waypoints, use [`lantern.catmull_rom(points, steps, closed)?`](api/lantern.md#follow-and-pick-a-spline). Sample by distance with `lantern.sample_route` or find the closest point to a click with `lantern.nearest_route`.
 - Build the `lantern.Route` once. Its `points` are the positions along the line. Each entry of `stops` gives the distance from the start in pixels. The last distance is `length`. Call `lantern.route` again after editing the points to refresh the distances.
 - `lantern.follow(route, progress)?` measures a fraction of the total length. Use `0.0` at the start and `1.0` at the end. Values outside that interval stop at the nearest end. A route with zero length stays at its first point.
 - For constant speed, advance progress by `event.dt * pixels_per_second / route.length` when `route.length` is positive. The car in Night Line spends the same time on either crossing, so the longer route moves faster in pixels per second.

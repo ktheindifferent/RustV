@@ -361,7 +361,9 @@ def build(repository, test=False):
             version.write(base_version)
             version.write(f"LanternEngine {REVISION}\n")
             version.write((visual / "SDL").read_text())
-            for lib in sorted(visual.glob("*.rlib")):
+            # Engine derives are needed again when a downstream program links.
+            for lib in sorted(path for path in visual.iterdir()
+                              if path.suffix in (".rlib", ".so", ".dylib", ".dll")):
                 digest = hashlib.sha256(lib.read_bytes()).hexdigest()
                 version.write(f"{digest}  lantern-engine/{lib.name}\n")
         # Only the checkout SDK lives one level below the manual. Link

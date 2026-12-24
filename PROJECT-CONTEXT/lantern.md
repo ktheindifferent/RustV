@@ -94,6 +94,14 @@ Run `python3 tools/contracts.py stdlib.physics` for the 360-tick stack, impacts,
 
 `native/lantern/menu.rv` uses a one-column `TileGrid` so a menu and its tap targets share rounded origins and half-open edges. `menu_step` accepts explicit actions to support custom bindings and headless tests. `tile_walls` in `native/lantern/board.rv` joins solid IDs on the same row. Recompute on edits, outside the frame loop. Run `build/rustv1 test tests/lantern_menu.rv` for logic. The same file has a rendering entry point for `tests/docs.py`.
 
+The [Linux Lantern SDK](../docs/lantern.md#build-the-development-sdk) needs the derive libraries built for the engine as well as its Rust libraries. Include the shared objects under `lantern-engine/` in `tools/package_backend.py` and cover the compiler inputs in the `sdk.version` written by `tools/build_lantern.py`. An installed compiler could build ordinary programs but failed to load the engine for `docs/tutorials/swatches.rv` without the glTF and Serde derives. Use `make sdk-linux-lantern-web` for the installed lesson check. Running just the local SDK misses packaging errors.
+
+## Route samples and Petal Post
+
+`native/lantern/path.rv` builds a centripetal Catmull–Rom line with exact waypoint endpoints. Search the cumulative stops by binary search on every ride. Picking scans all segments and verifies the stored distances. Keep the projected point and vertex index separately. Short segments after a long run can share one `f32` distance. `tests/paths.rv` checks the seam, repeated points, an interior crossing, round trips and that precision case.
+
+`examples/lantern/petal_post.rv` uses a three-frame atlas from Finch. Keep `petal_post.rvat` and `petal_post.json` beside the source. The [game guide](../docs/lantern.md#deliver-mail-in-petal-post) has build and replay commands. Frame 521 opens Moon Orchard. Frame 781 shows all 19 letters home and three gold medals. Run `make check-lantern` to exercise the course at 10, 20 and 60 updates per second and compare split crossings.
+
 ## Sprite sheets
 
 [Reef Roll](../docs/lantern.md#play-reef-roll) separates the atlas and

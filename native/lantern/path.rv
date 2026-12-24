@@ -6,6 +6,194 @@ use std math;
 
 struct Route(list<lantern.Vec2> points, list<f32> stops, f32 length);
 
+// Distance is measured from the first point. Segment i runs from
+// points[i] through points[i+1]. At a turn take the outgoing direction.
+copy struct RouteSample(lantern.Vec2 point, lantern.Vec2 tangent, int segment, f32 distance);
+
+fn _route_inside(lantern.Vec2 p) -> bool {
+    math.abs(p.x) <= 16384.0 && math.abs(p.y) <= 16384.0
+}
+
+fn _route_size(Route path) -> result<int> {
+    let n = list_len(path.points);
+    if n < 2 || n > 1025 || list_len(path.stops) != n ||
+        !math.finite(path.length) || path.length < 0.0 ||
+        path.stops[0] != 0.0 || path.stops[n-1] != path.length {
+        return err("invalid route, rebuild it with lantern.route");
+    }
+    ok(n)
+}
+
+// The centripetal parameter interval is the square root of the chord.
+// A tangent at B is a weighted average of the two secants AB and BC.
+// Reflect the adjacent point when an open end has only one neighbor.
+fn _route_slope(lantern.Vec2 a, lantern.Vec2 b, lantern.Vec2 c) -> lantern.Vec2 {
+    let before = sqrt(lantern.distance(a,b));
+    let after = sqrt(lantern.distance(b,c));
+    if before == 0.0 || after == 0.0 { return lantern.Vec2(0.0,0.0); }
+    let left = lantern.scale(lantern.sub(b,a),after/before);
+    let right = lantern.scale(lantern.sub(c,b),before/after);
+    lantern.scale(lantern.add(left,right),1.0/(before+after))
+}
+
+fn catmull_rom(list<lantern.Vec2> points, int steps, bool closed) -> result<Route> {
+    if list_len(points) < 2 || list_len(points) > 1025 || steps == 0 || steps > 1024 {
+        return err("use 2 to 1025 waypoints and 1 to 1024 steps per span");
+    }
+    let mut keys = list<lantern.Vec2>();
+    for p in points {
+        if !_route_inside(p) { return err("waypoints must be finite and within ±16384 pixels"); }
+        if let some(last) = list_last(keys) {
+            if last.x == p.x && last.y == p.y { continue; }
+        }
+        push(keys,p);
+    }
+    let mut n = list_len(keys);
+    if closed && n > 1 && keys[0].x == keys[n-1].x && keys[0].y == keys[n-1].y {
+        n -= 1;
+    }
+    if closed && n < 3 { return err("a closed spline needs at least three waypoints"); }
+    if n == 1 { return route([keys[0],keys[0]]); }
+    let spans = if closed { n } else { n-1 };
+    if steps*spans > 1024 { return err("a spline can have up to 1024 segments"); }
+    let mut slopes = list<lantern.Vec2>();
+    for i in 0..n {
+        let b = keys[i];
+        let a = if !closed && i == 0 { lantern.add(b,lantern.sub(b,keys[1])) }
+            else { keys[(i+n-1)%n] };
+        let c = if !closed && i+1 == n { lantern.add(b,lantern.sub(b,keys[n-2])) }
+            else { keys[(i+1)%n] };
+        push(slopes,_route_slope(a,b,c));
+    }
+    let mut out = [keys[0]];
+    for i in 0..spans {
+        let j = (i+1)%n;
+        let a = keys[i];
+        let b = keys[j];
+        let span = sqrt(lantern.distance(a,b));
+        for k in 1..steps {
+            let t = math.from_int(k)/math.from_int(steps);
+            let left = lantern.scale(slopes[i],span*t*(1.0-t)*(1.0-t));
+            let right = lantern.scale(slopes[j],span*t*t*(1.0-t));
+            let base = lantern.lerp(a,b,t*t*(3.0-2.0*t));
+            push(out,lantern.add(base,lantern.sub(left,right)));
+        }
+        push(out,b);
+    }
+    route(out)
+}
+
+
+// A short segment can be smaller than the spacing between two f32
+// distances after a long run. Keep a vertex by index in that case.
+// Prefer the next nonempty span. Use the incoming span at the end.
+fn _route_vertex(Route path, int index, f32 at) -> result<RouteSample> {
+    let p = path.points[index];
+    if !_route_inside(p) { return err("invalid route vertex"); }
+    for i in index+1..list_len(path.points) {
+        let b = path.points[i];
+        if !_route_inside(b) { return err("invalid route point"); }
+        let delta = lantern.sub(b,p);
+        let size = lantern.length(delta);
+        if size > 0.0 { return ok(RouteSample(p,lantern.scale(delta,1.0/size),i-1,at)); }
+    }
+    let mut i = index;
+    while i > 0 {
+        i -= 1;
+        let a = path.points[i];
+        if !_route_inside(a) { return err("invalid route point"); }
+        let delta = lantern.sub(p,a);
+        let size = lantern.length(delta);
+        if size > 0.0 { return ok(RouteSample(p,lantern.scale(delta,1.0/size),i,at)); }
+    }
+    ok(RouteSample(p,lantern.Vec2(0.0,0.0),0,0.0))
+}
+
+// Upper bound for interior distances and lower bound at the end. This
+// skips any run of coincident stops, even at the two ends of the path.
+fn sample_route(Route path, f32 distance, bool wrap) -> result<RouteSample> {
+    let n = _route_size(path)?;
+    if !math.finite(distance) { return err("route distance must be finite"); }
+    if path.length == 0.0 {
+        if !_route_inside(path.points[0]) { return err("invalid route start"); }
+        return ok(RouteSample(path.points[0],lantern.Vec2(0.0,0.0),0,0.0));
+    }
+    let mut d = if wrap { math.rem_euclid(distance,path.length) }
+        else { clamp(distance,0.0,path.length) };
+    if wrap && d >= path.length { d = 0.0; }
+    let mut lo = 0;
+    let mut hi = n-1;
+    while hi > lo+1 {
+        let mid = (lo+hi)/2;
+        let stop = path.stops[mid];
+        if !(stop >= path.stops[lo] && stop <= path.stops[hi]) {
+            return err("unordered route distances");
+        }
+        if stop <= d && stop < path.length { lo = mid; } else { hi = mid; }
+    }
+    let a = path.points[lo];
+    let b = path.points[hi];
+    let span = path.stops[hi]-path.stops[lo];
+    if !_route_inside(a) || !_route_inside(b) || span <= 0.0 {
+        return err("invalid route segment");
+    }
+    if d == path.length && hi < n-1 &&
+        (b.x != path.points[n-1].x || b.y != path.points[n-1].y) {
+        return _route_vertex(path,n-1,d);
+    }
+    let delta = lantern.sub(b,a);
+    let size = lantern.length(delta);
+    if size == 0.0 { return err("empty segment has positive length"); }
+    let along = if d == path.stops[lo] { a }
+        else if d == path.stops[hi] { b }
+        else { lantern.lerp(a,b,(d-path.stops[lo])/span) };
+    ok(RouteSample(along,lantern.scale(delta,1.0/size),lo,d))
+}
+
+// Project onto the finite segments, keeping the earliest equal minimum.
+// Recompute the stop table while visiting every point so an edited path
+// cannot return a distance from its old geometry.
+fn nearest_route(Route path, lantern.Vec2 target) -> result<RouteSample> {
+    let n = _route_size(path)?;
+    if !_route_inside(target) || !_route_inside(path.points[0]) {
+        return err("expected finite positions within ±16384 pixels");
+    }
+    let mut at = 0.0;
+    let mut best = 0.0;
+    let mut measured = 0.0;
+    let mut vertex = 0;
+    let mut interior: option<RouteSample> = none();
+    for i in 1..n {
+        let a = path.points[i-1];
+        let b = path.points[i];
+        if !_route_inside(b) { return err("invalid route point"); }
+        let delta = lantern.sub(b,a);
+        let squared = lantern.dot(delta,delta);
+        let span = lantern.distance(a,b);
+        let start = measured;
+        measured += span;
+        if measured != path.stops[i] { return err("rebuild the path with lantern.route"); }
+        let t = if squared == 0.0 { 0.0 }
+            else { clamp(lantern.dot(lantern.sub(target,a),delta)/squared,0.0,1.0) };
+        let point = if t == 0.0 { a } else if t == 1.0 { b } else { lantern.lerp(a,b,t) };
+        let gap = lantern.sub(target,point);
+        let score = lantern.dot(gap,gap);
+        if i == 1 || score < best {
+            best = score;
+            at = if t == 1.0 { measured } else { start+t*(measured-start) };
+            vertex = if t == 1.0 { i } else { i-1 };
+            // Rounding a long accumulated distance can erase a short
+            // segment. Keep its local projected position independently.
+            interior = if t > 0.0 && t < 1.0 {
+                some(RouteSample(point,lantern.scale(delta,1.0/span),i-1,at))
+            } else { none() };
+        }
+    }
+    if let some(hit) = interior { return ok(hit); }
+    _route_vertex(path,vertex,at)
+}
+
+
 fn route(list<lantern.Vec2> points) -> result<Route> {
     if list_len(points) < 2 || list_len(points) > 1025 {
         return err("a route needs 2 to 1025 points");
@@ -14,7 +202,7 @@ fn route(list<lantern.Vec2> points) -> result<Route> {
     let mut distance = 0.0;
     let mut last = points[0];
     for point in points {
-        if !(math.abs(point.x) <= 16384.0 && math.abs(point.y) <= 16384.0) {
+        if !_route_inside(point) {
             return err("route points must be finite and within ±16384 pixels");
         }
         distance = distance + lantern.distance(last, point);
@@ -30,7 +218,7 @@ fn bezier(lantern.Vec2 start, lantern.Vec2 a, lantern.Vec2 b, lantern.Vec2 end,
           int segments) -> result<Route> {
     if segments == 0 || segments > 1024 { return err("use 1 to 1024 curve segments"); }
     for handle in [a, b] {
-        if !(math.abs(handle.x) <= 16384.0 && math.abs(handle.y) <= 16384.0) {
+        if !_route_inside(handle) {
             return err("curve handles must be finite and within ±16384 pixels");
         }
     }
@@ -49,12 +237,7 @@ fn bezier(lantern.Vec2 start, lantern.Vec2 a, lantern.Vec2 b, lantern.Vec2 end,
 // Progress is a fraction of the travelled distance. A linear change in
 // progress moves at a steady speed, even through a tight bend.
 fn follow(Route path, f32 progress) -> result<lantern.Vec2> {
-    let n = list_len(path.points);
-    if n < 2 || n > 1025 || list_len(path.stops) != n ||
-       !math.finite(path.length) || path.length < 0.0 ||
-       path.stops[0] != 0.0 || path.stops[n - 1] != path.length {
-        return err("invalid route, rebuild it with lantern.route");
-    }
+    let n = _route_size(path)?;
     if !math.finite(progress) { return err("route progress must be finite"); }
     if progress <= 0.0 || path.length == 0.0 { return ok(path.points[0]); }
     if progress >= 1.0 { return ok(path.points[n - 1]); }
@@ -76,7 +259,7 @@ fn draw_path(lantern.Frame page, Route path, int rgb) -> result<unit> {
     let n = list_len(path.points);
     if n < 2 || n > 1025 { return err("a route needs 2 to 1025 points"); }
     for p in path.points {
-        if !(math.abs(p.x) <= 16384.0 && math.abs(p.y) <= 16384.0) {
+        if !_route_inside(p) {
             return err("route points must be finite and within ±16384 pixels");
         }
     }

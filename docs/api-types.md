@@ -2439,6 +2439,12 @@ A path with one distance in pixels for each point. Build it once with `lantern.r
 
 `list<lantern.Vec2> points` · `list<f32> stops` · `f32 length`
 
+### `lantern.RouteSample`
+
+A [position along a route](api/lantern.md#follow-and-pick-a-spline), its forward direction, the zero-based segment number and the pixel distance along the path.
+
+`lantern.Vec2 point` · `lantern.Vec2 tangent` · `int segment` · `f32 distance`
+
 ### `lantern.GridRoutes`
 
 A map of distances towards one goal. Obtain it with `lantern.routes_to` or [`lantern.routes_for`](api/lantern.md#trace-a-walk-on-a-board). The cells are stored one row at a time. Use `lantern.grid_distance` to distinguish a reachable cell from a wall or an isolated region.

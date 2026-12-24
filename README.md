@@ -241,6 +241,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Tide Pool](docs/lantern.md#bank-a-pearl-through-the-reefs) | Aim a pearl at three stars, use the reef walls for bank shots and navigate moving obstacles. |
 | [Night Ferry](examples/lantern/night_ferry.rv) | Click a beacon to chart a course around the islands. Press Space to visit the nearest reachable beacon. |
 | [Print Studio](examples/lantern/print_studio.rv) | Edit a poster with a mouse or keyboard, change inks and save an edition locally. |
+| [Petal Post](docs/lantern.md#deliver-mail-in-petal-post) | Switch loops at flowers and collect 19 letters with a bird drawn in Finch. |
 | [Reef Roll](docs/lantern.md#play-reef-roll) | Search a moving reef using mouse or keyboard. Play three rounds with a sheet built in Cutline. |
 | [Cutline](docs/web-forms.md#pack-sprites-in-cutline) | Cut a PNG into sprites, compare packing options and download a Lantern atlas. |
 | [Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) | Draw island maps with a tile palette, searchable menus, modal settings and 64 undo steps. |
