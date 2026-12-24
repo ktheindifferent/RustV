@@ -773,6 +773,13 @@ world on the second half of a tick, reversing the velocity and retrying
 that half must advance exactly one tick. Two discs with overlapping
 bounds must produce no contact until their centers are ten units apart.
 
+Run `python3 tools/contracts.py stdlib.navigation --stage 2 --seed 1108117 --cases 512`.
+Replay `0` in `test_navigation_bounds` for the last allowed cell and a
+board one cell over the limit. A malformed route must also fail when
+passed to waypoint smoothing. `test_navigation_sight_lines` places one
+wall on a small board and checks every target. A ray that touches the
+wall at a corner is blocked. A visible wall can be the target itself.
+
 Run `python3 tools/contracts.py stdlib.text language.guards --stage 2 --cases 256 --seed 983645 --sdk-coverage --timeout 1200`.
 Each generated string carries its own expected bytes, code points and
 escaped spelling. Check the same cuts against the string, a nested

@@ -620,6 +620,15 @@ In `test_physics_integrated_limits`, use a 64 Hz clock with gravity 64
 so a step changes the velocity by exactly one unit. Reuse the saved
 half tick after a failed step. The disc centers differ by 6 and 8 along
 the two axes at tangency. Moving one by another 1/8 must clear contact.
+
+Run `python3 tools/contracts.py stdlib.navigation --stage 2 --seed 1108117 --cases 512 --sdk-coverage --timeout 1200`.
+In `test_navigation_sight_lines`, keep `navigation_touches` independent
+of the stepping algorithm in `core/navigation.rv`. Test overlaps on
+both grid axes and project the
+unit square onto the ray normal using doubled integer distances. Check
+`first_wall`, `line_clear` in both directions and the entire `visible`
+mask. Keep the million-cell inputs in `test_navigation_bounds` on replay 0.
+
 Run `python3 tools/contracts.py stdlib.platform stdlib.archive --stage 2 --cases 256 --seed 970312 --sdk-coverage --timeout 1200`.
 The `archive` fragment in `tools/contracts.py` includes the GNU tar
 record builder from `core/archive.rv`. The platform fixture supplies

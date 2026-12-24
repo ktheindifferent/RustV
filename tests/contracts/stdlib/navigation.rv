@@ -229,3 +229,94 @@ fn test_navigation_random_boards() -> result<unit> {
         ok(())
     })
 }
+
+fn test_navigation_bounds() -> result<unit> {
+    trials(|n| {
+        let diagonal = n%2 == 0;
+        if n == 0 {
+            let limit = 1048576;
+            let board = nav.terrain(grid.Grid(limit,1,[1;limit]),diagonal)?;
+            test.expect(nav.walkable(board,grid.Cell(limit-1,0)),"last terrain cell");
+            test.expect(!nav.walkable(board,grid.Cell(limit,0)),"past terrain end");
+            test.expect(is_err(nav.terrain(grid.Grid(limit+1,1,[1;limit+1]),diagonal)),"terrain too large");
+        }
+        let origin = grid.Cell(0,0);
+        let destination = grid.Cell(2,1);
+        let neighbor = grid.Cell(1,0);
+        let wall = grid.Cell(0,1);
+        let outside = [grid.Cell(3,0),grid.Cell(0,2),grid.Cell(MAX_INT,n),grid.Cell(n,MAX_INT)][n%4];
+        let bad = if n%2 == 0 { 1000001 } else { MAX_INT };
+        test.expect(is_err(nav.terrain(grid.Grid(1,1,[bad]),diagonal)),"entry cost too high");
+        test.expect(is_err(nav.terrain(grid.Grid(MAX_INT,2,[n]),diagonal)),"malformed terrain");
+        let blocked = nav.terrain(grid.Grid(1,1,[0]),diagonal)?;
+        test.expect(!nav.walkable(blocked,origin),"solid wall");
+        let area = nav.terrain(grid.Grid(3,2,[1,1000000,1,0,1,1]),diagonal)?;
+        test.equal(nav.cost(area,[origin,neighbor])?,10000000);
+        test.equal(nav.cost(area,[neighbor,origin])?,10);
+        test.equal(nav.cost(area,[origin])?,0);
+        let routes = [list<grid.Cell>(),[wall],[origin,outside],[origin,wall],
+                      [origin,origin],[origin,destination],[origin,grid.Cell(1,1)]];
+        for route in routes {
+            test.expect(is_err(nav.cost(area,route)) && is_err(nav.waypoints(area,route)),"invalid route");
+        }
+        test.expect(is_err(nav.field(area,list<grid.Cell>())),"empty goals");
+        let field = nav.field(area,[destination,origin,destination,origin])?;
+        test.equal(field,nav.field(area,[destination,origin])?);
+        for bad_cell in [outside,wall] {
+            test.expect(!nav.walkable(area,bad_cell),"invalid cell");
+            test.equal(nav.distance(field,bad_cell),none());
+            test.equal(nav.next_step(field,bad_cell),none());
+            test.equal(nav.route(field,bad_cell),none());
+            test.expect(is_err(nav.astar(area,bad_cell,origin)),"invalid origin");
+            test.expect(is_err(nav.astar(area,origin,bad_cell)),"invalid destination");
+            test.expect(is_err(nav.reachable(area,bad_cell,n)),"invalid budget origin");
+            test.expect(is_err(nav.field(area,[origin,bad_cell])),"invalid second goal");
+            test.expect(is_err(nav.first_wall(area,bad_cell,destination)),"invalid ray origin");
+            test.expect(is_err(nav.visible(area,bad_cell,0)),"invalid sight origin");
+        }
+        test.expect(is_err(nav.first_wall(area,origin,outside)),"invalid ray end");
+        test.expect(is_err(nav.visible(area,origin,if n%2 == 0 { 257 } else { MAX_INT })),"radius too high");
+        ok(())
+    })
+}
+
+// The ray between two cell centers meets a unit square when their
+// projections overlap on both grid axes and on the ray's normal.
+// Use twice the perpendicular projection so corner touches are exact.
+fn navigation_touches(grid.Cell a, grid.Cell b, grid.Cell wall) -> bool {
+    let dx = math.abs_diff(a.x,b.x);
+    let dy = math.abs_diff(a.y,b.y);
+    let x = math.abs_diff(a.x,wall.x);
+    let y = math.abs_diff(a.y,wall.y);
+    x + math.abs_diff(b.x,wall.x) == dx && y + math.abs_diff(b.y,wall.y) == dy &&
+        2*math.abs_diff(dx*y,dy*x) <= dx+dy
+}
+
+fn test_navigation_sight_lines() -> result<unit> {
+    trials(|n| {
+        let w = 3+draw(n,0)%8;
+        let h = 3+draw(n,1)%8;
+        let center = if n == 0 { (h/2)*w+w/2 } else { draw(n,2)%(w*h) };
+        let obstacle = (center+1+draw(n,3)%(w*h-1))%(w*h);
+        let origin = grid.Cell(center%w,center/w);
+        let wall = grid.Cell(obstacle%w,obstacle/w);
+        let radius = [0,1,2,256,draw(n,4)%12][n%5];
+        let mut data = [1;w*h];
+        data[obstacle] = 0;
+        let area = nav.terrain(grid.Grid(w,h,data),n%2 == 0)?;
+        let mask = nav.visible(area,origin,radius)?;
+        test.equal((mask.width,mask.height,list_len(mask.cells)),(w,h,w*h));
+        for i in 0..w*h {
+            let target = grid.Cell(i%w,i/w);
+            let hit = navigation_touches(origin,target,wall);
+            let dx = math.abs_diff(target.x,origin.x);
+            let dy = math.abs_diff(target.y,origin.y);
+            let in_range = dx*dx + dy*dy <= radius*radius;
+            test.equal(mask.cells[i],in_range && (!hit || target == wall));
+            test.equal(nav.first_wall(area,origin,target)?,if hit { some(wall) } else { none() });
+            test.equal(nav.line_clear(area,origin,target),!hit);
+            test.equal(nav.line_clear(area,target,origin),!hit);
+        }
+        ok(())
+    })
+}
