@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decode levels before values. Page boundaries may cut a repeated record
+// in two. Carry the count of row starts across pages and fold repeated
+// data only after collecting all fragments in the projected window.
+enum _Datum { Null, Atom(_Part), Items(list<_Datum>), Fields(list<(text,_Datum)>) }
+struct _Mark(int rep, int def, _Datum value);
+
+fn _dictionary(_Branch node, bytes data, int count) -> result<list<_Part>> {
+    _values(node,data,0,0,count,0,count,list<_Part>())
+}
+
+fn _records(_Branch node, _Head header, bytes data, list<_Part> dictionary,
+            int prior, int low, int high) -> result<(int,list<_Mark>)> {
+    let size = header.count;
+    let v2 = header.tag==3;
+    let (reps,next) = _level_stream(data,0,size,node.repetition,header.rep,v2,header.rep_bytes)?;
+    let (defs,at) = _level_stream(data,next,size,node.definition,header.def,v2,header.def_bytes)?;
+    let mut rows = prior;
+    let mut count = 0;
+    let mut begin = 0;
+    let mut end = 0;
+    let mut before = 0;
+    let mut after = 0;
+    for i in 0..size {
+        if node.repetition==0 || reps[i]==0 { rows += 1; }
+        if rows==0 { return err("Parquet row starts with a continuation"); }
+        if node.definition==0 || defs[i]==node.definition { count += 1; }
+        if rows<=low { begin = i+1; before = count; }
+        if rows<=high { end = i+1; after = count; }
+    }
+    if v2 && rows-prior!=header.rows { return err("wrong V2 Parquet row count"); }
+    let values = _values(node,data,at,header.encoding,count,before,after,dictionary)?;
+    let mut used = 0;
+    let mut out = list<_Mark>();
+    for i in begin..end {
+        let rep = if node.repetition==0 { 0 } else { reps[i] };
+        let def = if node.definition==0 { 0 } else { defs[i] };
+        if def==node.definition {
+            if used>=list_len(values) { return err("missing Parquet value"); }
+            push(out,_Mark(rep,def,_Datum::Atom(values[used])));
+            used += 1;
+        } else { push(out,_Mark(rep,def,_Datum::Null)); }
+    }
+    ok((rows,out))
+}
+
+fn _leaves(_Branch root) -> list<_Branch> {
+    let mut result = list<_Branch>();
+    let mut stack = [root];
+    while let some(node) = list_pop(stack) {
+        if node.physical!=8 { push(result,node); continue; }
+        let mut i = list_len(node.children);
+        while i>0 {
+            i -= 1;
+            push(stack,node.children[i]);
+        }
+    }
+    result
+}
+
+fn _gather(_Branch node, list<_Mark> input) -> result<list<_Mark>> {
+    if !node.repeated { return ok(input); }
+    let mut index = 0;
+    let mut out = list<_Mark>();
+    while index<list_len(input) {
+        let first = input[index];
+        if first.rep>=node.repetition { return err("unexpected Parquet continuation"); }
+        let mut items = list<_Datum>();
+        if first.def>=node.definition {
+            push(items,first.value);
+            index += 1;
+            while index<list_len(input) && input[index].rep==node.repetition {
+                if input[index].def<node.definition { return err("missing repeated item"); }
+                push(items,input[index].value);
+                index += 1;
+            }
+        } else { index += 1; }
+        push(out,_Mark(first.rep,first.def,_Datum::Items(items)));
+    }
+    ok(out)
+}
+
+fn _pairs(_Datum value) -> result<_Datum> {
+    let mut pairs = list<(text,_Datum)>();
+    match value {
+        _Datum::Items(items) {
+            for entry in items {
+                match entry {
+                    _Datum::Fields(members) {
+                        if list_len(members)!=2 { return err("invalid Parquet map entry"); }
+                        let (_,key) = members[0];
+                        let (_,item) = members[1];
+                        match key {
+                            _Datum::Atom(part) {
+                                match part {
+                                    _Part::String(name) { push(pairs,(name,item)); }
+                                    _ { return err("expected string Parquet map key"); }
+                                }
+                            }
+                            _ { return err("null Parquet map key"); }
+                        }
+                    }
+                    _ { return err("null Parquet map entry"); }
+                }
+            }
+        }
+        _ { return err("invalid Parquet map"); }
+    }
+    ok(_Datum::Fields(pairs))
+}
+
+fn _compose(_Branch node, list<list<_Mark>> streams, int base) -> result<list<_Mark>> {
+    if node.physical!=8 { return _gather(node,streams[node.first-base]); }
+    let mut children = list<list<_Mark>>();
+    for child in node.children {
+        let items = _compose(child,streams,base)?;
+        if list_len(children)!=0 && list_len(items)!=list_len(children[0]) {
+            return err("different Parquet column lengths");
+        }
+        push(children,items);
+    }
+    let mut grouped = list<_Mark>();
+    for i in 0..list_len(children[0]) {
+        let head = children[0][i];
+        let def = if head.def<node.definition { head.def } else { node.definition };
+        let mut fields = list<(text,_Datum)>();
+        for k, child in node.children {
+            let record = children[k][i];
+            let level = if record.def<node.definition { record.def } else { node.definition };
+            if record.rep!=head.rep || level!=def { return err("inconsistent nested Parquet levels"); }
+            if def==node.definition { push(fields,(child.name,record.value)); }
+        }
+        let value = if def<node.definition { _Datum::Null } else {
+            match node.shape {
+                _Shape::Wrapper { head.value }
+                _Shape::Sequence { head.value }
+                _Shape::Map { _pairs(head.value)? }
+                _ { _Datum::Fields(fields) }
+            }
+        };
+        push(grouped,_Mark(head.rep,def,value));
+    }
+    _gather(node,grouped)
+}
+
+fn _assemble(_Branch branch, list<list<_Mark>> streams, int expected) -> result<list<_Datum>> {
+    if list_len(streams)!=branch.span { return err("missing Parquet leaves"); }
+    let marks = _compose(branch,streams,branch.first)?;
+    if list_len(marks)!=expected { return err("incomplete Parquet column"); }
+    let mut out = list<_Datum>();
+    for item in marks {
+        if item.rep!=0 { return err("unexpected top-level continuation"); }
+        push(out,item.value);
+    }
+    ok(out)
+}

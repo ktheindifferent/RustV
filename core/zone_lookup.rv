@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// UTC transitions for IANA 2025b. See LICENSE.zones.txt and tools/zone_offsets.py.
+// The first change of every zone applies from the minimum signed second.
+use std encoding;
+use std bytes as buf;
+use std math;
+
+fn _zword(bytes data, int at, int width) -> int {
+    let mut value = 0;
+    for i in 0..width { value |= data[at+i] << (8*i); }
+    value
+}
+
+fn _zone_name(bytes data, int index) -> text {
+    let at = 4+index*12;
+    let start = _zword(data,at,4);
+    let size = _zword(data,at+4,2);
+    let ok(name) = encoding.text(data[start..start+size]) else { return ""; };
+    name
+}
+
+fn _literal_zone(bytes value) -> result<i64> {
+    let n = buf.len(value);
+    if (n!=5 && n!=6) || (n==6 && value[3]!=58) { return err("expected UTC offset"); }
+    for i in [1,2,n-2,n-1] {
+        if value[i]<48 || value[i]>57 { return err("expected UTC offset digits"); }
+    }
+    let hours = 10*(value[1]-48)+value[2]-48;
+    let minutes = 10*(value[n-2]-48)+value[n-1]-48;
+    if hours>=24 || minutes>=60 { return err("invalid UTC offset"); }
+    let total = math.i64_from_bits(hours*3600+minutes*60);
+    if value[0]==45 { return ok(-total); }
+    ok(total)
+}
+
+fn _zone_offset(text name, i64 seconds) -> result<i64> {
+    if name=="UTC" || name=="Etc/UTC" { return ok(0i64); }
+    let raw = encoding.bytes(name);
+    if buf.len(raw)!=0 && (raw[0]==43 || raw[0]==45) { return _literal_zone(raw); }
+    let data = embed_bytes("zone_offsets.bin");
+    let count = _zword(data,0,4);
+    let mut low = 0;
+    let mut high = count;
+    while low<high {
+        let mid = low+(high-low)/2;
+        if _zone_name(data,mid)<name { low = mid+1; } else { high = mid; }
+    }
+    if low>=count || _zone_name(data,low)!=name { return err("unknown time zone "+name); }
+    let at = 4+low*12;
+    let start = _zword(data,at+8,4);
+    high = _zword(data,at+6,2);
+    low = 0;
+    while low+1<high {
+        let mid = low+(high-low)/2;
+        let stamp = math.i64_from_bits(_zword(data,start+mid*12,8));
+        if stamp<=seconds { low = mid; } else { high = mid; }
+    }
+    let word = _zword(data,start+low*12+8,4);
+    let value = math.i64_from_bits(word);
+    if word>2147483647 { return ok(value-4294967296i64); }
+    ok(value)
+}

@@ -53,7 +53,11 @@ fn _atom(_T element, int physical, int length, int converted, int logical,
     let props = _link(hint,3)?;
     if logical==11 { return ok(_simple(_Format::Nothing,"Null")); }
     if physical==0 { return ok(_simple(_Format::Truth,"Boolean")); }
-    if physical==3 { return _clock_type(_Format::Julian,3,""); }
+    if physical==3 {
+        let precision = if arrow==10 { _scalar(props,0,2,0)? } else { 3 };
+        let zone = if arrow==10 { _hint_text(props,1)? } else { "" };
+        return _clock_type(_Format::Julian,precision,zone);
+    }
     if physical==4 { return ok(_simple(_Format::Single,"Float32")); }
     if physical==5 { return ok(_simple(_Format::Double,"Float64")); }
     if logical==5 || converted==5 {
@@ -104,7 +108,12 @@ fn _atom(_T element, int physical, int length, int converted, int logical,
         } else if arrow==9 || arrow==10 { precision = _scalar(props,0,2,if arrow==9 { 1 } else { 0 })?; }
         if clock { return _clock_type(_Format::Clock,precision,""); }
         let mut zone = if utc { "UTC" } else { "" };
-        if arrow==10 { zone = _hint_text(props,1)?; }
+        // Writers can coerce a timestamp while retaining the original
+        // Arrow unit. A zone refines only a matching physical timestamp.
+        if arrow==10 && _scalar(props,0,2,0)?==precision {
+            let label = _hint_text(props,1)?;
+            if label!="" { zone = label; }
+        }
         return _clock_type(_Format::Stamp,precision,zone);
     }
     let mut signed = true;

@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Every selected column supplies one typed value per requested row. Retain
+// explicit nulls, caller order for the one-row string API and file order
+// for object keys in the JSON browser.
+
+fn _parts(_Datum value, int depth, mut list<_Part> out) -> result<list<_Part>> {
+    if depth>127 { return err("Parquet data exceeds JSON nesting limit"); }
+    match value {
+        _Datum::Null { push(out,_Part::Null); }
+        _Datum::Atom(item) { push(out,item); }
+        _Datum::Items(items) {
+            push(out,_Part::Array);
+            for child in items { out = _parts(child,depth+1,out)?; }
+            push(out,_Part::EndArray);
+        }
+        _Datum::Fields(fields) {
+            push(out,_Part::Object);
+            for pair in fields {
+                let (name,item) = pair;
+                push(out,_Part::Key(name));
+                out = _parts(item,depth+1,out)?;
+            }
+            push(out,_Part::EndObject);
+        }
+    }
+    ok(out)
+}
+
+fn _objects(list<text> keys, list<list<_Datum>> columns, int count) -> result<list<text>> {
+    let mut rows = list<text>();
+    for i in 0..count {
+        let mut parts = [_Part::Object];
+        for k, name in keys {
+            push(parts,_Part::Key(name));
+            parts = _parts(columns[k][i],1,parts)?;
+        }
+        push(parts,_Part::EndObject);
+        push(rows,_render(parts)?);
+    }
+    ok(rows)
+}
+
+fn _required(list<_Branch> fields, list<text> names) -> result<list<int>> {
+    let mut indices = list<int>();
+    for name in names {
+        let mut found = list_len(fields);
+        for i, field in fields {
+            if field.name!=name { continue; }
+            if found!=list_len(fields) || field.nullable || field.title!="Utf8" {
+                return err("expected unique required UTF-8 column "+name);
+            }
+            found = i;
+        }
+        if found==list_len(fields) { return err("missing column "+name); }
+        push(indices,found);
+    }
+    ok(indices)
+}
+
+fn _text_item(_Datum value) -> result<text> {
+    match value {
+        _Datum::Atom(part) {
+            match part {
+                _Part::String(s) { return ok(s); }
+                _ {}
+            }
+        }
+        _ {}
+    }
+    err("expected non-null UTF-8 value")
+}
+
+fn _regions(_Catalog catalog, int start, int count) -> list<(int,int,int)> {
+    let mut result = list<(int,int,int)>();
+    let mut base = 0;
+    let end = start+count;
+    for i, group in catalog.groups {
+        let last = base+group.rows;
+        if base>=end { break; }
+        if last>start && group.rows!=0 && count!=0 {
+            let low = if start>base { start-base } else { 0 };
+            let high = if end<last { end-base } else { group.rows };
+            push(result,(i,low,high));
+        }
+        base = last;
+    }
+    result
+}

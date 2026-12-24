@@ -598,6 +598,14 @@ After changing the Rust or script scanners, replay `254` for a 255-hash
 delimiter and `1` for `instanceof`. Keep these and the TSX expression
 inside trials so the external scanner branches are measured.
 
+For reader changes, `test_parquet_encodings` builds V1 and V2 files
+independently of the writer. `test_parquet_timestamp_units` covers UTC
+milliseconds with matching and mismatched Arrow units. Use PyArrow to
+cross-check external data with `data_page_version="2.0"`, small
+`data_page_size`, nested lists, nulls, `use_dictionary=False` and each
+of `NONE`, `SNAPPY` and `ZSTD`. Repeat with a small dictionary limit to
+exercise fallback pages. Project a window across two row groups.
+
 Use `test_parquet_catalog` to check the header, column paths, row
 count and data offsets separately from the page decoder. Compare
 `parquet.inspect` with `pyarrow.parquet.ParquetFile(path).metadata`

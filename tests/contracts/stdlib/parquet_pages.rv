@@ -199,3 +199,101 @@ fn test_parquet_catalog() -> result<unit> {
     }
     ok(())
 }
+
+// Three required values, optional PLAIN dictionary, V1 or V2 page.
+// Use small compact-Thrift fields so every positive i32 fits one byte.
+// The values are independent of the SDK writer and its choice of codec.
+fn encoded_values(path file, int kind, int codec, bytes raw, bytes dictionary, bool second)
+    -> result<list<text>> {
+    let tag = e.uint_le(kind*2,1)?;
+    let size = e.uint_le(buf.len(raw)*2,1)?;
+    let enc = e.uint_le(codec*2,1)?;
+    let header = if second {
+        buf.join([hex"150615",size,hex"15",size,hex"5c15061500150615",enc,hex"15001500120000"],b"")
+    } else {
+        buf.join([hex"150015",size,hex"15",size,hex"2c150615",enc,hex"150615060000"],b"")
+    };
+    let body = buf.join([dictionary,header,raw],b"");
+    let length = e.uint_le(2*buf.len(body),1)?;
+    let start = e.uint_le(8+2*buf.len(dictionary),1)?;
+    let index = if buf.len(dictionary)==0 { b"" } else { hex"2608" };
+    let footer = buf.join([
+        hex"1502192c48017415020015",tag,hex"2500180176001606191c191c26001c15",tag,
+        hex"192500",enc,hex"191801761500160616",length,hex"16",length,hex"26",start,index,
+        hex"000016",length,hex"16060000"
+    ],b"");
+    let data = buf.join([b"PAR1",body,footer,e.uint_le(buf.len(footer),4)?,b"PAR1"],b"");
+    io.with_writer(file,|out| io.write(out,data))?;
+    ok(p.read_page(file,0,3,[])?.rows)
+}
+
+fn test_parquet_encodings() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"encoded.parquet");
+    let ints = ["{\"v\":1}","{\"v\":2}","{\"v\":3}"];
+    let binary = ["{\"v\":\"61\"}","{\"v\":\"6263\"}","{\"v\":\"646566\"}"];
+    let prefix = ["{\"v\":\"61\"}","{\"v\":\"6162\"}","{\"v\":\"616263\"}"];
+    let packed = hex"80010403020200000000";
+    let common = hex"80010403000200000000";
+    let literal = hex"80010403020000000000";
+    let dictionary = hex"1504151015104c1504150000000300000002000000";
+    for v2 in [false,true] {
+        test.equal(encoded_values(file,1,5,packed,b"",v2)?,ints);
+        test.equal(encoded_values(file,1,9,hex"010203000000000000000000",b"",v2)?,ints);
+        test.equal(encoded_values(file,6,6,buf.concat(packed,b"abcdef"),b"",v2)?,binary);
+        let shared = buf.join([common,literal,b"abc"],b"");
+        test.equal(encoded_values(file,6,7,shared,b"",v2)?,prefix);
+        test.equal(encoded_values(file,0,3,hex"020000000305",b"",v2)?,
+                   ["{\"v\":true}","{\"v\":false}","{\"v\":true}"]);
+        test.equal(encoded_values(file,1,8,hex"010302",dictionary,v2)?,[ints[2],ints[1],ints[2]]);
+        test.expect(is_err(encoded_values(file,1,8,hex"02030c00",dictionary,v2)),"dictionary index");
+        test.expect(is_err(encoded_values(file,1,5,hex"800100",b"",v2)),"short deltas");
+        test.expect(is_err(encoded_values(file,6,7,buf.join([packed,literal,b"abc"],b""),b"",v2)),
+                    "invalid first prefix");
+    }
+    ok(())
+}
+
+// Both fixtures store UTC milliseconds across the two 2021 New York
+// transitions. PyArrow stored the original Arrow unit in the IPC field.
+// A seconds hint cannot override a millisecond timestamp's zone.
+fn test_parquet_timestamp_units() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"zone.parquet");
+    let seconds = e.decode64(text_join([
+        "UEFSMRUAFUwVTCwVCBUAFQYVBhwAAAACAAAACAGY0YgveAEAAIDViC94AQAAGGv7+HwBAAAAb/v4fAEA",
+        "ABUEGSw1ABgGc2NoZW1hFQIAFQQlAhgBdiUSTIwRHBwAAAAAABYIGRwZHCYAHBUEGSUGABkYAXYVABYI",
+        "FnIWciYISRwVABUAFQIAPCkGGSYACAAAABZyFggmCBZyABkcGAxBUlJPVzpzY2hlbWEYwAEvLy8vLzRn",
+        "QUFBQVFBQUFBQUFBS0FBd0FCZ0FGQUFnQUNnQUFBQUFCQkFBRUFBQUF3UC8vL3dRQUFBQUJBQUFBRkFB",
+        "QUFCQUFGQUFJQUFZQUJ3QU1BQUFBRUFBUUFBQUFBQUFCQ2hBQUFBQWNBQUFBQkFBQUFBQUFBQUFCQUFB",
+        "QWRnQUFBQWdBQ0FBQUFBUUFDQUFBQUFRQUFBQVFBQUFBUVcxbGNtbGpZUzlPWlhkZldXOXlhd0FBQUFB",
+        "QUFBQUEAGCBwYXJxdWV0LWNwcC1hcnJvdyB2ZXJzaW9uIDI2LjAuMRkcHAAAAFkBAABQQVIx"
+    ],""))?;
+    let millis = e.decode64(text_join([
+        "UEFSMRUAFUwVTCwVCBUAFQYVBhwAAAACAAAACAGY0YgveAEAAIDViC94AQAAGGv7+HwBAAAAb/v4fAEA",
+        "ABUEGSw1ABgGc2NoZW1hFQIAFQQlAhgBdiUSTIwRHBwAAAAAABYIGRwZHCYAHBUEGSUGABkYAXYVABYI",
+        "FnIWciYISRwVABUAFQIAPCkGGSYACAAAABZyFggmCBZyABkcGAxBUlJPVzpzY2hlbWEYzAEvLy8vLzVB",
+        "QUFBQVFBQUFBQUFBS0FBd0FCZ0FGQUFnQUNnQUFBQUFCQkFBTUFBQUFDQUFJQUFBQUJBQUlBQUFBQkFB",
+        "QUFBRUFBQUFVQUFBQUVBQVVBQWdBQmdBSEFBd0FBQUFRQUJBQUFBQUFBQUVLRUFBQUFCd0FBQUFFQUFB",
+        "QUFBQUFBQUVBQUFCMkFBQUFDQUFNQUFZQUNBQUlBQUFBQUFBQkFBUUFBQUFRQUFBQVFXMWxjbWxqWVM5",
+        "T1pYZGZXVzl5YXdBQUFBQT0AGCBwYXJxdWV0LWNwcC1hcnJvdyB2ZXJzaW9uIDI2LjAuMRkcHAAAAGUB",
+        "AABQQVIx"
+    ],""))?;
+    io.with_writer(file,|out| io.write(out,seconds))?;
+    test.equal(p.inspect(file)?.columns[0].data_type,"Timestamp(ms, \"UTC\")");
+    test.equal(p.read_page(file,0,4,[])?.rows,[
+        "{\"v\":\"2021-03-14T06:59:59Z\"}",
+        "{\"v\":\"2021-03-14T07:00:00Z\"}",
+        "{\"v\":\"2021-11-07T05:59:59Z\"}",
+        "{\"v\":\"2021-11-07T06:00:00Z\"}"
+    ]);
+    io.with_writer(file,|out| io.write(out,millis))?;
+    test.equal(p.inspect(file)?.columns[0].data_type,"Timestamp(ms, \"America/New_York\")");
+    test.equal(p.read_page(file,0,4,[])?.rows,[
+        "{\"v\":\"2021-03-14T01:59:59-05:00\"}",
+        "{\"v\":\"2021-03-14T03:00:00-04:00\"}",
+        "{\"v\":\"2021-11-07T01:59:59-04:00\"}",
+        "{\"v\":\"2021-11-07T01:00:00-05:00\"}"
+    ]);
+    ok(())
+}

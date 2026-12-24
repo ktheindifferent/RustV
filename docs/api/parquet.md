@@ -88,6 +88,19 @@ The optional Arrow schema retains large offset types and time zones.
 
 `read_page(file, offset, limit, columns)` reads up to `limit` rows starting at the zero-based `offset`. It projects top-level columns before decoding and returns a `parquet.Page`. Its `rows` are JSON objects encoded as text with explicit nulls and fields in file order. The page also has `offset`, `total` and the optional offsets `previous` and `next`. An offset past the end yields an empty page at the end. A zero limit, missing column, repeated name or ambiguous name returns an error.
 
+The reader supports V1 and V2 pages with no compression, Snappy or
+Zstandard. It reads plain, dictionary, delta, run-length and byte-stream
+split values. Map keys must be strings. It checks column ranges before
+seeking, reads only selected columns and returns a whole JSON object per
+row. A single page header may use up to 16 MiB. Each encoded and decoded
+page may use up to 256 MiB and describe up to 16,777,216 values including
+nulls. The reconstructed bytes in a delta string page have the same
+256 MiB limit. Split larger pages when creating the file.
+
+Named timestamps use the IANA 2025b offset data from the previous SDK.
+A time zone in the embedded schema refines a Parquet timestamp when the
+units agree. If they differ, the Parquet unit and UTC flag take precedence.
+
 ## Write nested data with an explicit mode
 
 Model a report with signed counts, flags and an optional description inside a record. The tags field holds a list of strings. Run in a scratch directory to publish `out/reports.parquet` with group read permission subject to the Unix umask.

@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RLE/bit-packed hybrid runs carry levels, dictionary indices or Boolean
+// values. Only the last group of eight can have padding. The deprecated
+// BIT_PACKED level encoding stores bits most significant first.
+use std bytes as buf;
+use std math;
+
+fn _bit_width(int n) -> int {
+    let mut width = 0;
+    let mut value = n;
+    while value!=0 { value >>= 1; width += 1; }
+    width
+}
+
+fn _unpack(bytes data, int start, int width, int count, bool legacy, mut list<int> out)
+    -> result<list<int>> {
+    if width>64 || start>buf.len(data) || (width*count+7)/8>buf.len(data)-start {
+        return err("truncated Parquet bit stream");
+    }
+    let mut pos = start*8;
+    for _ in 0..count {
+        let mut used = 0;
+        let mut item = 0;
+        while used<width {
+            let bit = pos & 7;
+            let take = if width-used<8-bit { width-used } else { 8-bit };
+            let shift = if legacy { 8-bit-take } else { bit };
+            let part = (data[pos >> 3] >> shift) & ((1 << take)-1);
+            if legacy { item = (item << take) | part; } else { item |= part << used; }
+            pos += take;
+            used += take;
+        }
+        push(out,item);
+    }
+    ok(out)
+}
+
+fn _hybrid(bytes data, int start, int end, int width, int count, int maximum)
+    -> result<list<int>> {
+    if width>32 || start>end || end>buf.len(data) { return err("invalid Parquet bit range"); }
+    let mut at = start;
+    let mut out = list<int>();
+    while list_len(out)<count {
+        if at>=end { return err("short Parquet run"); }
+        let (code,after) = _uv(data,at)?;
+        let size = code >> 1;
+        if size==0 || size>2147483647 || after>end { return err("invalid Parquet run length"); }
+        let left = count-list_len(out);
+        if (code & 1)==0 {
+            let bytes_used = (width+7)/8;
+            if size>left || bytes_used>end-after { return err("invalid Parquet repeat count"); }
+            let value = _fixed(data,after,bytes_used)?;
+            if value>maximum { return err("invalid Parquet repeated value"); }
+            for _ in 0..size { push(out,value); }
+            at = after+bytes_used;
+        } else {
+            if size*width>end-after || size*8>left+7 { return err("invalid Parquet packed count"); }
+            let take = if size*8>left { left } else { size*8 };
+            out = _unpack(data,after,width,take,false,out)?;
+            at = after+size*width;
+        }
+    }
+    if at!=end { return err("unused Parquet runs"); }
+    for value in out { if value>maximum { return err("Parquet value exceeds bit range"); } }
+    ok(out)
+}
+
+fn _level_stream(bytes data, int start, int count, int max_level, int codec, bool v2, int length)
+    -> result<(list<int>,int)> {
+    if max_level==0 {
+        if v2 && length!=0 { return err("unexpected Parquet levels"); }
+        return ok((list<int>(),start));
+    }
+    let width = _bit_width(max_level);
+    if !v2 && codec==4 {
+        let levels = _unpack(data,start,width,count,true,list<int>())?;
+        for value in levels {
+            if value>max_level { return err("invalid Parquet level"); }
+        }
+        return ok((levels,start+(width*count+7)/8));
+    }
+    if codec!=3 { return err("unsupported Parquet level encoding"); }
+    let size = if v2 { length } else { _fixed(data,start,4)? };
+    let at = if v2 { start } else { start+4 };
+    ok((_hybrid(data,at,at+size,width,count,max_level)?,at+size))
+}
+
+// Delta blocks store one minimum delta, one bit width per mini-block
+// and a padded final mini-block. Arithmetic wraps in the physical width.
+fn _deltas(bytes data, int start, int count, int bits) -> result<(list<int>,int)> {
+    let (block,b) = _uv(data,start)?;
+    let (minis,c) = _uv(data,b)?;
+    let (total,d) = _uv(data,c)?;
+    let (first,e) = _uv(data,d)?;
+    if total!=count || block==0 || block>2147483647 || block%128!=0 ||
+        minis==0 || block%minis!=0 || (block/minis)%32!=0 {
+        return err("invalid Parquet delta block");
+    }
+    let step = block/minis;
+    let mask = if bits==32 { 4294967295 } else { ~0 };
+    let mut last = _zig(first) & mask;
+    let mut out = list<int>();
+    if count!=0 { push(out,last); }
+    let mut at = e;
+    while list_len(out)<count {
+        let (raw,begin) = _uv(data,at)?;
+        let low = _zig(raw);
+        if minis>buf.len(data)-begin { return err("truncated Parquet mini-blocks"); }
+        at = begin+minis;
+        for i in 0..minis {
+            let left = count-list_len(out);
+            if left==0 { break; }
+            let width = data[begin+i];
+            let size = width*(step/8);
+            if width>bits || size>buf.len(data)-at { return err("invalid Parquet delta width"); }
+            let take = if left<step { left } else { step };
+            let values = _unpack(data,at,width,take,false,list<int>())?;
+            for value in values {
+                last = math.wrapping_add(math.wrapping_add(last,low),value) & mask;
+                push(out,last);
+            }
+            at += size;
+        }
+    }
+    ok((out,at))
+}

@@ -100,6 +100,7 @@ sdl_pin = rustv_sdl.verify()
 files["LICENSE.color.txt"] = root / "core/LICENSE.color.txt"
 files["LICENSE.syntax.txt"] = root / "core/LICENSE.syntax.txt"
 files["LICENSE.unicode.txt"] = root / "core/LICENSE.unicode.txt"
+files["LICENSE.zones.txt"] = root / "core/LICENSE.zones.txt"
 files["stdlib/sdl.lock"] = rustv_sdl.LOCK
 files["stdlib/sdl/LICENSE.txt"] = rustv_sdl.PORT / "LICENSE.txt"
 files["stdlib/sdl/LICENSE.rotate.txt"] = rustv_sdl.PORT / "LICENSE.rotate.txt"

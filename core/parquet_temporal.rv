@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Signed timestamps use floor seconds plus a nonnegative fraction. The
+// 400-year shift keeps the complete civil calendar in unsigned day numbers.
+use std math;
+
+fn _extend(int value, int width) -> i64 {
+    if width==64 { return math.i64_from_bits(value); }
+    let mask = (1 << width)-1;
+    let low = value & mask;
+    if low>(mask >> 1) { return math.i64_from_bits(low | ~mask); }
+    math.i64_from_bits(low)
+}
+
+fn _magnitude(i64 value) -> int {
+    let word = math.i64_bits(value);
+    if value<0i64 { (~word)+1 } else { word }
+}
+
+fn _civil(i64 days) -> result<text> {
+    if days< -100000000i64 || days>100000000i64 { return err("invalid Parquet date"); }
+    let epoch = _year_start(264370);
+    let when = if days<0i64 { epoch-_magnitude(days) } else { epoch+_magnitude(days) };
+    let mut year = 0;
+    let mut high = 600000;
+    while high>year+1 {
+        let middle = (year+high)/2;
+        if _year_start(middle)<=when { year = middle; } else { high = middle; }
+    }
+    if year<257 || year>524542 { return err("date outside Parquet calendar range"); }
+    let mut day = when-_year_start(year);
+    let mut month = 1;
+    while day>=_month_days(year,month) {
+        day -= _month_days(year,month);
+        month += 1;
+    }
+    let label = if year<262400 { "-"+_pad(262400-year,4) }
+        else if year>272399 { "+"+int_text(year-262400) } else { _pad(year-262400,4) };
+    ok(label+"-"+_pad(month,2)+"-"+_pad(day+1,2))
+}
+
+fn _clock_text(int seconds, int nanos) -> text {
+    _pad(seconds/3600,2)+":"+_pad((seconds/60)%60,2)+":"+_pad(seconds%60,2)+_fraction(nanos)
+}
+
+fn _split_seconds(i64 ticks, int precision) -> (i64,int) {
+    let scales = [1,1000,1000000,1000000000];
+    let divisor = math.i64_from_bits(scales[precision]);
+    let seconds = ticks/divisor;
+    let rest = ticks%divisor;
+    let factor = 1000000000/scales[precision];
+    if rest<0i64 { return (seconds-1i64,math.i64_bits(rest+divisor)*factor); }
+    (seconds,math.i64_bits(rest)*factor)
+}
+
+fn _timestamp(i64 ticks, int precision, text zone) -> result<text> {
+    let (seconds,nanos) = _split_seconds(ticks,precision);
+    if seconds< -8640000000000i64 || seconds>8640000000000i64 {
+        return err("invalid Parquet timestamp");
+    }
+    let offset = if zone=="" { 0i64 } else { _zone_offset(zone,seconds)? };
+    let local = seconds+offset;
+    let mut day = local/86400i64;
+    let mut clock = local%86400i64;
+    if clock<0i64 { day -= 1i64; clock += 86400i64; }
+    let mut suffix = "";
+    if zone!="" {
+        suffix = "Z";
+        if offset!=0i64 {
+            let minutes = (_magnitude(offset)+30)/60;
+            let sign = if offset<0i64 { "-" } else { "+" };
+            suffix = sign+_pad(minutes/60,2)+":"+_pad(minutes%60,2);
+        }
+    }
+    ok(_civil(day)?+"T"+_clock_text(math.i64_bits(clock),nanos)+suffix)
+}
+
+fn _span(i64 ticks, int precision) -> text {
+    let scales = [1,1000,1000000,1000000000];
+    let divisor = scales[precision];
+    let value = _magnitude(ticks);
+    if value==0 { return "P0D"; }
+    if (precision==0 && value>9223372036854775) || (precision==1 && value>9223372036854775807) {
+        return "<invalid>";
+    }
+    let begin = if ticks<0i64 { "-PT" } else { "PT" };
+    let mut part = value%divisor;
+    let mut fraction = "";
+    if part!=0 {
+        let mut width = 3*precision;
+        while part%10==0 { part /= 10; width -= 1; }
+        fraction = "."+_pad(part,width);
+    }
+    begin+int_text(value/divisor)+fraction+"S"
+}

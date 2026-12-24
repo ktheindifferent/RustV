@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Native file handles and read-side Arrow arrays for RustV Parquet.
+//! Native file handles and codec buffers for RustV Parquet.
 #![allow(
     dead_code,
     unused_imports, // Private host declarations in the generated module.
+    unused_variables, // The shared calendar formatter also builds with earlier compilers.
     unused_parens,
     unused_braces,
     non_camel_case_types,
@@ -18,9 +19,6 @@ mod numbers {
 mod browser;
 mod writer;
 
-use arrow_array::{Array, StringArray};
-use arrow_schema::DataType;
-use parquet::arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ProjectionMask};
 use rustv_std::{prelude::*, worker, RvList};
 use std::{
     fs::File,
@@ -64,7 +62,8 @@ mod host {
         names: RvList<String>,
     ) -> TaskFuture<Result<RvList<String>, String>> {
         Box::pin(worker(move || {
-            project(&path, names).map_err(|e| format!("cannot read {}: {e}", path.display()))
+            browser::project(&path, names)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))
         }))
     }
 
@@ -105,45 +104,4 @@ fn write(
     #[cfg(unix)]
     File::open(parent)?.sync_all()?;
     Ok(())
-}
-
-fn project(path: &Path, names: RvList<String>) -> Result<RvList<String>, Failure> {
-    let builder = browser::reader(path)?;
-    if builder.metadata().file_metadata().num_rows() != 1 {
-        return Err("expected one Parquet row".into());
-    }
-    let mut indices = Vec::new();
-    for name in names.elements() {
-        let mut found = builder
-            .schema()
-            .fields()
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.name() == &name);
-        let (i, field) = found
-            .next()
-            .ok_or_else(|| format!("missing column {name}"))?;
-        if found.next().is_some() || field.is_nullable() || field.data_type() != &DataType::Utf8 {
-            return Err(format!("expected unique required UTF-8 column {name}").into());
-        }
-        indices.push(i);
-    }
-    let mask = ProjectionMask::roots(builder.parquet_schema(), indices);
-    let mut reader = builder.with_projection(mask).with_batch_size(1).build()?;
-    let batch = reader.next().ok_or("expected one readable row")??;
-    if batch.num_rows() != 1 || reader.next().is_some() {
-        return Err("expected one readable row".into());
-    }
-    let mut result = Vec::new();
-    for name in names.elements() {
-        let col = batch
-            .column_by_name(&name)
-            .and_then(|v| v.as_any().downcast_ref::<StringArray>())
-            .ok_or("missing projected string")?;
-        if col.is_null(0) {
-            return Err(format!("null {name}").into());
-        }
-        result.push(col.value(0).into());
-    }
-    Ok(RvList::new(result))
 }

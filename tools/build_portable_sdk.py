@@ -115,7 +115,10 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.extend(ROOT / "core" / part for part in
                            ("parquet_layout.rv", "parquet_ipc.rv", "parquet_plain.rv", "parquet_footer.rv",
                             "parquet_compact.rv", "parquet_hint.rv", "parquet_types.rv",
-                            "parquet_schema.rv", "parquet_catalog.rv"))
+                            "parquet_schema.rv", "parquet_catalog.rv",
+                            "calendar.rv", "utc.rv", "zone_lookup.rv", "parquet_temporal.rv",
+                            "parquet_decode.rv", "parquet_levels.rv", "parquet_pages.rv",
+                            "parquet_values.rv", "parquet_rows.rv", "parquet_project.rv"))
         if name == "arduino":
             sources.extend([ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_control.rv", ROOT / "core/arduino_avr.rv"])
         if name == "source":
@@ -528,6 +531,7 @@ def main():
         shutil.copy2(ROOT / "core/LICENSE.color.txt", sdk)
         shutil.copy2(ROOT / "core/LICENSE.syntax.txt", sdk)
         shutil.copy2(ROOT / "core/LICENSE.unicode.txt", sdk)
+        shutil.copy2(ROOT / "core/LICENSE.zones.txt", sdk)
         if many:
             shutil.copy2(ROOT / "VERSION", sdk)
         if use_zig:
