@@ -296,6 +296,8 @@ fn main() -> result<unit> {
     let object = elf.relocatable64(62,true,[code],symbols,list<elf.Relocation>())?;
     let app = uefi.link_events(object,"events","tables","",true,false)?;
     let keys = uefi.link_keyboard(object,"events","tables","",false,false)?;
+    let mouse = uefi.link_mouse(object,"events","tables","",false,false)?;
+    if uefi.summary(mouse).entry != uefi.summary(keys).entry { return err("pointer layout"); }
     if uefi.summary(keys).entry != uefi.summary(app).entry { return err("loader size changed"); }
     let image = pe.parse(uefi.application(app,uefi.defaults(),b"")?)?;
     if pe.header(image).image_size > 0 { print(int_text(uefi.summary(app).entry)); }
@@ -318,3 +320,7 @@ Task `~0` asks the entry to initialize the clock with [native.timer_open](native
 ### `uefi.link_keyboard`
 
 Link the same timed adapter with a polling keyboard. The booleans still select serial and disk. Passing `false,false` gives a keyboard and clock alone. Use [native.keyboard_present](native.md#read-the-pc-keyboard) before opening the clock, then decode reports with `native.poll_keyboard`. The loader reads the keyboard after a successful clock setup. It uses no controller configuration commands. Use [rustv-os --keyboard](../kernels.md#read-a-pc-keyboard) for a checked entry.
+
+### `uefi.link_mouse`
+
+Link the same entry with the keyboard and a PS/2 mouse. The booleans select COM1 and primary ATA. Before returning a valid clock descriptor on task `~0`, check `native.keyboard_present`. The loader enables the second port, negotiates a packet format and starts reporting. Use [native.poll_mouse](native.md#read-a-pc-mouse) for later calls. The stack reservation and kernel offsets stay the same. Use [rustv-os --mouse](../kernels.md#read-a-pc-mouse) for a checked adapter.

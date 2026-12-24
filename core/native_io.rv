@@ -4,7 +4,8 @@
 use native;
 
 copy struct IoEvent(option<SerialEvent> serial, option<AtaEvent> disk,
-    option<AtaDrive> drive, option<KeySample> keyboard, private int task);
+    option<AtaDrive> drive, option<KeySample> keyboard,
+    option<MouseSample> mouse, private int task);
 copy struct IoReply(private SerialReply terminal, private option<int> lba, private option<int> deadline);
 
 // IDENTIFY (success or failure) is the only opening event. Task zero
@@ -15,10 +16,10 @@ fn io_event(native.View pair, int task, int report) -> option<IoEvent> {
         let signal = serial_event(report)?;
         if signal.opened { return none(); }
         let drive = ata_identify(native.slice(pair,0,512));
-        return some(IoEvent(some(signal),none(),drive,none(),0));
+        return some(IoEvent(some(signal),none(),drive,none(),none(),0));
     }
     let event = ata_event(pair,task,report)?;
-    some(IoEvent(none(),some(event),event.drive,none(),task))
+    some(IoEvent(none(),some(event),event.drive,none(),none(),task))
 }
 
 fn io_data(native.View pair, IoEvent event) -> native.View {
@@ -71,11 +72,11 @@ fn poll_event(native.View pair, int task, int report, bool serial, bool ata) -> 
         return io_event(pair,task,report);
     }
     let drive = if ata { ata_identify(native.slice(pair,0,512)) } else { none() };
-    if report == 2 { return some(IoEvent(none(),none(),drive,none(),0)); }
+    if report == 2 { return some(IoEvent(none(),none(),drive,none(),none(),0)); }
     if !serial { return none(); }
     let signal = serial_event(report)?;
     if signal.opened && ata { return none(); }
-    some(IoEvent(some(signal),none(),drive,none(),0))
+    some(IoEvent(some(signal),none(),drive,none(),none(),0))
 }
 
 // The loader reserves 4096 output bytes, an eight-byte ATA slot and
@@ -116,13 +117,13 @@ fn poll_keyboard(native.View pair, int task, int report, bool serial, bool ata) 
         if report>0x1c0ff || (report & 0x3f00)!=0 { return none(); }
         let sample = KeySample(report & 255,(report & 0x4000)!=0,(report & 0x8000)!=0);
         let drive = if ata { ata_identify(native.slice(pair,0,512)) } else { none() };
-        return some(IoEvent(none(),none(),drive,some(sample),0));
+        return some(IoEvent(none(),none(),drive,some(sample),none(),0));
     }
     // Without either of the other devices there is a single empty
     // opening event followed by keyboard and deadline observations.
     if !serial && !ata {
         if task!=0 || (report!=0 && report!=2) { return none(); }
-        return some(IoEvent(none(),none(),none(),none(),0));
+        return some(IoEvent(none(),none(),none(),none(),none(),0));
     }
     poll_event(pair,task,report,serial,ata)
 }
@@ -134,4 +135,36 @@ fn read_key(native.Buffer keys, IoEvent event) -> option<KeyEvent> {
         return none();
     }
     key_step(keys,sample.data)
+}
+
+// Bit 17 is a second-port report. Pass through the device ID read
+// before the first callback. Keep disk task reports in their own space.
+copy struct MouseSample(int id, int data, bool timeout, bool parity);
+
+fn poll_mouse(native.View pair, int task, int report, bool serial, bool ata) -> option<IoEvent> {
+    if task != 0 || report < 0x20000 { return poll_keyboard(pair,task,report,serial,ata); }
+    if native.length(pair) != 1024 || report > 0x2c4ff || (report & 0x3800) != 0 { return none(); }
+    let id = (report>>8)&7;
+    if !_mouse_kind(id) { return none(); }
+    let sample = MouseSample(id,report&255,(report&0x4000)!=0,(report&0x8000)!=0);
+    let drive = if ata { ata_identify(native.slice(pair,0,512)) } else { none() };
+    some(IoEvent(none(),none(),drive,none(),some(sample),0))
+}
+
+// A kernel can start at ID 0, draw a cursor, and let the first mouse
+// byte select the negotiated packet layout without moving the cursor.
+fn read_mouse(native.Buffer state, IoEvent event) -> option<MouseEvent> {
+    let sample = event.mouse?;
+    if sample.timeout || sample.parity || sample.data > 255 || !_mouse_kind(sample.id) {
+        return mouse_cancel(state);
+    }
+    let data = native.view(state);
+    let old = mouse_pointer(data)?;
+    if sample.id != native.u8(data,6) {
+        let pending = native.u8(data,7) != 0;
+        let stopped = mouse_cancel(state)?;
+        native.put_u8(state,6,sample.id);
+        if pending || old.buttons != 0 { return some(stopped); }
+    }
+    mouse_step(state,sample.data)
 }

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The same drag, wheel, buttons and key release must reach kernels
+// with or without a UART or an outstanding primary disk operation.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let cursor = native.region(work,0,32);
+    let keys = native.region(work,32,40);
+    let state = native.view(work);
+    let uart = native.equal(native.boot_resource(boot),b"serial");
+    let disk = event.drive != none();
+    let mut w = native.writer();
+    if tick.first {
+        if !native.mouse_init(cursor,0,800,600) || !native.keyboard_init(keys) ||
+            event.mouse != none() || event.keyboard != none() {
+            return native.io_exit(w,1);
+        }
+        if uart { w = native.write_bytes(out,w,b"pointer ready\r\n"); }
+        let mut request = native.io_wait(w);
+        if disk {
+            let some(id) = event.disk else { return native.io_exit(w,2); };
+            if !id.opened || id.fault != 0 { return native.io_exit(w,3); }
+            request = native.io_read(w,7);
+        } else if (event.serial != none()) != uart || event.disk != none() {
+            return native.io_exit(w,4);
+        }
+        return native.io_until(request,30000000000);
+    }
+    if let some(read) = event.disk {
+        if !disk || read.opened || read.fault != 0 || read.lba != 7 ||
+            !native.equal(native.slice(data,0,6),b"RVTail") { return native.io_exit(w,5); }
+        native.put_u8(work,72,1);
+    } else if disk != (native.u8(state,72) == 1) || native.length(data) != 0 {
+        return native.io_exit(w,6);
+    }
+    if let some(raw) = event.mouse {
+        if raw.id != 4 || event.serial != none() || event.disk != none() ||
+            event.keyboard != none() || raw.timeout || raw.parity { return native.io_exit(w,7); }
+    }
+    if let some(e) = native.read_mouse(cursor,event) {
+        if e.cancelled || e.lost_x || e.lost_y { return native.io_exit(w,8); }
+        let mut flags = native.u8(state,73);
+        if e.pressed == 1 && e.after == native.Pointer(457,269,1) { flags |= 1; }
+        if e.before == native.Pointer(457,269,1) && e.after == native.Pointer(438,298,1) {
+            flags |= 2;
+        }
+        if e.released == 1 && e.after == native.Pointer(438,298,0) { flags |= 4; }
+        if e.pressed == 30 { flags |= 8; }
+        if e.released == 30 { flags |= 16; }
+        if e.wheel_up == 1 { flags |= 32; }
+        if e.wheel_down == 1 { flags |= 64; }
+        native.put_u8(work,73,flags);
+    }
+    if let some(key) = native.read_key(keys,event) {
+        if key.code == 28 && !key.pressed {
+            native.put_u8(work,74,1);
+            return native.io_until(native.io_wait(w),tick.now+5000000);
+        }
+    }
+    if tick.ready {
+        if native.u8(state,73) != 127 { return native.io_exit(w,10); }
+        if native.u8(state,74) != 1 || native.key_held(native.view(keys),28) ||
+            native.mouse_pointer(native.view(cursor)) != some(native.Pointer(438,298,0)) {
+            return native.io_exit(w,9);
+        }
+        let status = if disk { 90 } else { 88 };
+        return native.io_exit(w,if uart { status+1 } else { status });
+    }
+    native.io_until(native.io_wait(w),tick.deadline)
+}

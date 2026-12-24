@@ -2526,3 +2526,38 @@ Decode a task and report like [native.poll_event](#test-the-timed-device-adapter
 ### `native.read_key`
 
 Advance the [keyboard decoder](#decode-a-pc-keyboard) by one event. Leave the state untouched for an unrelated wake. On a timeout or parity error, discard the byte, release held keys and clear any pending prefix. Return `none()` on an error, an incomplete sequence or an event without a key.
+
+## Read a PC mouse
+
+Build with [rustv-os --mouse](../kernels.md#read-a-pc-mouse) to receive mouse, keyboard and timer events. Reserve [the decoder's workspace](#decode-a-pc-mouse) once. Reuse it between calls. The first device byte selects the packet layout.
+
+This example replays a standard three-byte packet through the adapter. Pass a 1,024-byte device buffer and 32 bytes of cursor storage. After a press and a small movement it returns true.
+
+```rustv
+use native;
+
+export fn replay_pointer(native.View pair, native.Buffer cursor) -> bool {
+    if !native.mouse_init(cursor,0,640,400) { return false; }
+    for byte in array[9,6,2] {
+        let some(event) = native.poll_mouse(pair,0,0x20000|byte,false,false)
+            else { return false; };
+        if event.mouse != some(native.MouseSample(0,byte,false,false)) { return false; }
+        if let some(step) = native.read_mouse(cursor,event) {
+            return step.pressed == 1 && step.after == native.Pointer(326,198,1);
+        }
+    }
+    false
+}
+```
+
+### `native.MouseSample`
+
+Represent one byte with the negotiated device ID, byte value and controller timeout and parity flags. IDs 0, 3 and 4 select the standard, wheel and five-button packet formats.
+
+### `native.poll_mouse`
+
+Decode the same events as [native.poll_keyboard](#read-the-pc-keyboard) plus second-port reports. At task zero, bit 17 marks a mouse byte, bits 14 and 15 report timeout and parity, bits 8 through 10 carry the ID and the low eight bits hold the byte. Other bits must be zero. Return `none()` for an invalid report, device ID or buffer length. Nonzero tasks retain disk semantics.
+
+### `native.read_mouse`
+
+Pass each `IoEvent` to this function with a buffer initialized by `native.mouse_init`. Ignore unrelated events. Return `none()` on an incomplete packet. The first byte can select a new ID without moving the cursor. A format change during a partial packet or drag cancels the gesture and discards that byte. Timeout and parity errors also return [a cancellation](#decode-a-pc-mouse).

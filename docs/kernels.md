@@ -316,6 +316,63 @@ You can also write your own `pack.txt` and pass `--resource pack.txt`.
 
 Use one row per item with a space after the closing bracket. A plain file can hold up to 32 rows and 1,100 bytes. Each label needs 1 to 28 printable ASCII characters with at least one non-space character. Use LF or CRLF. A single blank line starts an empty list. A zero-byte resource selects the sample list. A malformed list shows a warning and loads the sample.
 
+## Read a PC mouse
+
+Use `rustv-os --mouse` on a PC with a dual-channel [8042 controller](https://wiki.osdev.org/I8042_PS/2_Controller) and a [PS/2 mouse](https://wiki.osdev.org/PS/2_Mouse) on port two. This includes the keyboard and timer. Add `--serial` or `--ata` to keep using either device.
+
+Save the following as `build/point.rv`. It waits 30 seconds for a left click inside the center 320 by 180 panel. A small gold square follows the pointer. A click in the margin leaves the deadline unchanged.
+
+```rustv
+use native;
+
+fn mark(native.Buffer video, native.Canvas panel, native.Pointer at, int rgb) -> unit {
+    if let some(pixel) = native.canvas_pick(panel,native.Point(at.x,at.y)) {
+        let x = if pixel.x == 0 { 0 } else if pixel.x > 318 { 317 } else { pixel.x-1 };
+        let y = if pixel.y == 0 { 0 } else if pixel.y > 178 { 177 } else { pixel.y-1 };
+        native.canvas_fill(video,panel,x,y,3,3,rgb);
+    }
+    ()
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let w = native.writer();
+    let some(screen) = native.boot_surface(boot) else { return native.io_exit(w,1); };
+    let some(panel) = native.canvas_fit(screen,320,180) else { return native.io_exit(w,1); };
+    if tick.first {
+        if !native.mouse_init(work,0,screen.width,screen.height) ||
+            !native.canvas_fill(video,panel,0,0,320,180,0x203954) {
+            return native.io_exit(w,1);
+        }
+        if let some(at) = native.mouse_pointer(native.view(work)) {
+            mark(video,panel,at,0xffc54d);
+        }
+        return native.io_until(native.io_wait(w),30000000000);
+    }
+    if let some(e) = native.read_mouse(work,event) {
+        mark(video,panel,e.before,0x203954);
+        mark(video,panel,e.after,0xffc54d);
+        let p = native.Point(e.after.x,e.after.y);
+        if !e.cancelled && (e.pressed & 1) != 0 && native.canvas_pick(panel,p) != none() {
+            return native.io_exit(w,0);
+        }
+    }
+    if tick.ready { return native.io_exit(w,2); }
+    native.io_until(native.io_wait(w),tick.deadline)
+}
+```
+
+```sh
+mkdir -p build/esp/EFI/BOOT
+build/rustv-os --mouse --emulator build/point.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+```
+
+Run the image in [QEMU](#run-in-qemu) with its standard PS/2 mouse. Avoid adding an absolute USB tablet. Click the gold square to exit. On a solid background you can erase the old position by painting over it. With a more complex [canvas](api/native.md#draw-a-scaled-panel), save and restore the covered pixels.
+
+The loader checks the same ACPI flag as `--keyboard`, inhibits both ports and discards queued firmware input. It checks the second clock before sending any mouse commands, recognizes IDs 0, 3 and 4 and tries the wheel and extra-button sample rates. Setup restores the keyboard and leaves translation and interrupt settings alone. The emulator writes `M` after successful setup. Missing hardware, an unexpected response or an exhausted wait stops startup with status 120. Use `--keyboard` alone when a second port is unavailable.
+
+See [the adapter](api/native.md#read-a-pc-mouse) and [the four QEMU configurations](../tests/native_mouse.rv). The loader requires an auxiliary source flag in the controller status byte. Direct USB input, interrupts and hot-plug recovery need separate drivers. This path has been tested under emulation.
+
 ## Run an interactive serial monitor
 
 Use `--serial` when a kernel should accept commands after leaving firmware services. The [monitor](../examples/os/monitor.rv) can inspect memory totals, list the PCI snapshot and read an in-memory FAT volume. It runs without a display or a heap.

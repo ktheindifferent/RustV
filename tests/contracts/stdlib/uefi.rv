@@ -307,8 +307,28 @@ fn test_uefi_generated_table_entry() -> result<unit> {
             test.equal(is_some(buf.find(loader,hex"80b4249814000001")),tty);
             test.expect(is_some(buf.find(loader,hex"e4643cff")), "keyboard status");
             test.expect(is_some(buf.find(loader,hex"e46089c34531ff")), "keyboard data");
+            test.equal(buf.find(loader,hex"b0d4e664"),none());
             for bad in [uefi.with_serial(keys),uefi.with_ata(keys),uefi.with_timer(keys)] {
                 test.expect(is_err(uefi.application(bad,config,resource)), "mixed keyboard ABI");
+            }
+        }
+        test.expect(is_err(uefi.link_mouse(obj,"main","","",false,false)), "mouse table check");
+        for mode in 0..4 {
+            let tty = (mode & 1) != 0;
+            let disk = (mode & 2) != 0;
+            let mouse = uefi.with_pci(uefi.link_mouse(obj,"main","collect",prepare,tty,disk)?);
+            let efi = uefi.application(mouse,config,resource)?;
+            let loader = efi[port..object_at];
+            test.equal(uefi.summary(mouse).entry,0x3000);
+            test.equal(efi[object_at..object_at+4096],ata[code_offset..code_offset+4096]);
+            test.equal(is_some(buf.find(loader,hex"baff030000b05aeeec")),tty);
+            test.equal(is_some(buf.find(loader,hex"baf0010000b900010000fc66f36d")),disk);
+            test.equal(is_some(buf.find(loader,hex"80b4249814000001")),tty);
+            test.expect(is_some(buf.find(loader,hex"b0a8e664")), "port two enable");
+            test.expect(is_some(buf.find(loader,hex"b0d4e664")), "second device command");
+            test.expect(is_some(buf.find(loader,hex"0b84249c140000e460")), "mouse data and id");
+            for bad in [uefi.with_serial(mouse),uefi.with_ata(mouse),uefi.with_timer(mouse)] {
+                test.expect(is_err(uefi.application(bad,config,resource)), "mixed mouse ABI");
             }
         }
         for conflict in ["main","collect","same","missing"] {

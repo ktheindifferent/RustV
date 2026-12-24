@@ -249,6 +249,26 @@ history wrap, full lists, export framing, clock limits and a 512-byte
 untouched tail. Two more boots in `tests/uefi_qemu.rv` inject edits,
 compare the serial suffix and rebuild from the unmodified capture.
 
+### Second PS/2 port
+
+The `--mouse` path in `examples/os/compile.rv` opts into the keyboard and
+timer entry. It keeps the FADT check before any controller access. Only
+`uefi.link_mouse` adds bit 3 to the event mask. In `core/uefi_events.rv`
+the second page has room between the auxiliary branch and ATA issue.
+Require bit 5 of the configuration to change with the second clock before
+sending D4. Bound all waits, retry RESEND at most twice and check every
+acknowledgement. Keep the report prefix at stack offset 0x149c, above the
+callback packet. Port one, serial and disk reports retain their original
+meanings. Task zero and bit 17 select auxiliary bytes in `core/native_io.rv`.
+
+Run `python3 tools/contracts.py kernel.mouse stdlib.uefi --stage 2 --cases 256 --timeout 720`
+and `make check-os`. `tests/native_mouse.rv` and `tests/uefi_qemu.rv` use
+[QMP input events](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-input-send-event)
+to check motion, a drag, all five buttons, both wheel directions and a key
+release followed by a timer wake. Exercise serial and ATA independently
+and together. The [guide](../docs/kernels.md#read-a-pc-mouse) records the
+hardware assumptions. Physical controllers remain unverified.
+
 ## Pointer decoding
 
 `core/native_mouse.rv` owns no storage. Reserve 32 bytes per stream.

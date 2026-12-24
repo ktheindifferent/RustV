@@ -256,6 +256,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type KeyEvent = rv_KeyEvent;
         pub type Pointer = rv_Pointer;
         pub type MouseEvent = rv_MouseEvent;
+        pub type MouseSample = rv_MouseSample;
         pub type KeySample = rv_KeySample;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
