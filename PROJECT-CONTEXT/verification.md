@@ -1057,6 +1057,10 @@ uses a table of scanner spellings for updates. Keep the distinction between
 `<` followed by `<=` and `>` followed by two separate tokens. Run
 `python3 tools/contracts.py compiler.operators compiler.syntax --stage 2 --cases 512 --seed 823581 --sdk-coverage`
 to check trial hits in `compiler/operators.rv` and `assignment_at`.
+Seed `833762` with 256 draws previously left the last `bit_update` arm
+to a fixed example. Keep a generated pair of equal non-angle tokens
+followed by `=` in each trial. Verify the compiler alone with
+`python3 tools/contracts.py compiler --stage 2 --cases 256 --seed 833762 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py compiler.literals compiler.interpolation compiler.tables --seed 522128 --cases 1024`
 for digit separators, suffix boundaries and decimal overflow. The table
