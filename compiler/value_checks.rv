@@ -88,3 +88,50 @@ fn operand_problem(ValueUse operation, text kind, int arity, bool view) -> optio
     }
     none()
 }
+
+// Keep the more specific advice when both a nested type and its container
+// differ. Source positions and suggested edits still need the constraint graph.
+fn mismatch_title(text expected, text found, bool recursive, bool expects_future,
+                  bool got_future, bool pair, bool discarded) -> text {
+    if recursive { return "cannot infer a finite type because this type would contain itself"; }
+    if shape_length(expected) && shape_length(found) {
+        return "expected array length " + expected + ", found " + found;
+    }
+    if expects_future { return "`await_rust` expects a future, found `" + found + "`"; }
+    let prefix = "expected `" + expected + "`, found `";
+    if got_future {
+        return prefix + found + "`\n  = wrap the SDK call in `await_rust(...)`";
+    }
+    if pair { return "a map comprehension needs a (key, value) pair, found `" + found + "`"; }
+    if discarded { return prefix + "unit` because this block can finish without a value"; }
+    return prefix + found + "`";
+}
+
+// Called only for a valid option or result with a known, different exit type.
+fn propagation_problem(bool local, bool optional) -> text {
+    if local {
+        if optional { return "try result needs a result before ?"; }
+        return "try option needs an option before ?";
+    }
+    if optional { return "`?` on an option needs an option return type or `try option`"; }
+    return "`?` on a result needs a result return type or `try result`";
+}
+
+fn operand_title(ValueUse operation, text kind, int arity, text problem, text found) -> text {
+    match operation {
+        ValueUse::Call(count) {
+            if kind == "fn" {
+                let expected = argument_label(if arity > 0 { arity - 1 } else { 0 });
+                return problem + " expects " + expected + ", got " + int_text(count);
+            }
+        }
+        ValueUse::Tuple(index) { return problem + " `." + int_text(index) + "` on `" + found + "`"; }
+        ValueUse::Payload {
+            if kind == "sdk.Future" {
+                return problem + ", found `" + found + "`\n  = wrap the SDK call in `await_rust(...)` before `?`";
+            }
+        }
+        _ {}
+    }
+    return problem + ", found `" + found + "`";
+}

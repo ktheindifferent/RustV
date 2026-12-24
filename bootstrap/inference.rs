@@ -1300,6 +1300,13 @@ impl Graph {
                     offset,
                     code: "E0308",
                     hint,
+                    #[cfg(rv_scanner)]
+                    title: super::scanner::rv_mismatch_title(
+                        expected, found, recursive, self.terms.at(left).name == "sdk.Future",
+                        self.terms.at(right).name == "sdk.Future", self.map_pairs.contains(&left),
+                        discarded.is_some(),
+                    ),
+                    #[cfg(not(rv_scanner))]
                     title: if recursive {
                         "cannot infer a finite type because this type would contain itself".into()
                     } else if expected.parse::<u32>().is_ok() && found.parse::<u32>().is_ok() {
@@ -1392,12 +1399,19 @@ impl Graph {
                     if !local {
                         culprit = target;
                     }
-                    problem = Some(match (local, term.name) {
-                        (true, "option") => "try result needs a result before ?",
-                        (true, _) => "try option needs an option before ?",
-                        (false, "option") => "`?` on an option needs an option return type or `try option`",
-                        (false, _) => "`?` on a result needs a result return type or `try result`",
-                    }.into());
+                    #[cfg(rv_scanner)]
+                    {
+                        problem = Some(super::scanner::rv_propagation_problem(local, term.name == "option"));
+                    }
+                    #[cfg(not(rv_scanner))]
+                    {
+                        problem = Some(match (local, term.name) {
+                            (true, "option") => "try result needs a result before ?",
+                            (true, _) => "try option needs an option before ?",
+                            (false, "option") => "`?` on an option needs an option return type or `try option`",
+                            (false, _) => "`?` on a result needs a result return type or `try result`",
+                        });
+                    }
                 }
             }
             if let Some(problem) = problem {
@@ -1413,6 +1427,11 @@ impl Graph {
                         Requirement::Index | Requirement::Slice => "E0608",
                         _ => "E0277",
                     },
+                    #[cfg(rv_scanner)]
+                    title: super::scanner::rv_operand_title(
+                        requirement.operation(), term.name.into(), term.args.len() as u64, problem, found,
+                    ),
+                    #[cfg(not(rv_scanner))]
                     title: match requirement {
                         Requirement::Call(n) if term.name == "fn" => {
                             let expected = super::declarations::arguments(term.args.len().saturating_sub(1));
