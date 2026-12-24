@@ -113,3 +113,27 @@ fn test_compiler_call_scan_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_callback_input_diagnostics() -> result<unit> {
+    let never = || { test.expect(false,"formatted a name for a valid or inline callback"); "" };
+    test.equal(callback_issue(CallbackInput::Frozen,3,true,|| "step"),
+               "cannot use mutable callback step inside a read-only callback");
+    test.equal(callback_issue(CallbackInput::Inline(2),1,false,never),
+               "inline callback must take 1 argument, got 2");
+    trials(|n| {
+        let count = n%13;
+        let actual = count+1;
+        let writable = n & 16 == 0;
+        let name = "apply" + int_text(n);
+        let label = int_text(count) + if count == 1 { " argument" } else { " arguments" };
+        test.equal(callback_issue(CallbackInput::Parameter(count,writable),count,writable,never),"");
+        test.equal(callback_issue(CallbackInput::Parameter(count,true),count,false,|| name),
+                   "mutable callback " + name + " requires a mut fn parameter");
+        test.equal(callback_issue(CallbackInput::Parameter(count,true),actual,false,|| name),
+                   "callback " + name + " expects " + label + " but this operation supplies " + int_text(actual));
+        test.equal(callback_issue(CallbackInput::Inline(count),count,writable,never),"");
+        test.equal(callback_issue(CallbackInput::Inline(actual),count,writable,never),
+                   "inline callback must take " + label + ", got " + int_text(actual));
+        ok(())
+    })
+}

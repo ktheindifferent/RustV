@@ -1639,10 +1639,24 @@ impl Parser {
             let pos = self.words.pos;
             let name = self.name()?;
             if matches!(scope.bindings.get(&name), Some(Binding::FrozenCallback)) {
+                #[cfg(rv_scanner)]
+                return Err(syntax::rv_callback_issue(
+                    syntax::rv_CallbackInput::v_Frozen, arity as u64, writable, || name.clone(),
+                ));
+                #[cfg(not(rv_scanner))]
                 return Err(format!("cannot use mutable callback {name} inside a read-only callback"));
             }
             if let Some(Binding::Callback { arity: count, writable: stateful }) = scope.bindings.get(&name) {
                 scope.record(&name, pos);
+                #[cfg(rv_scanner)]
+                {
+                    let issue = syntax::rv_callback_issue(
+                        syntax::rv_CallbackInput::v_Parameter(*count as u64, *stateful),
+                        arity as u64, writable, || name.clone(),
+                    );
+                    if !issue.is_empty() { return Err(issue); }
+                }
+                #[cfg(not(rv_scanner))]
                 if *count != arity {
                     return Err(format!(
                         "callback {name} expects {} but this operation supplies {arity}",
@@ -1650,6 +1664,7 @@ impl Parser {
                     ));
                 }
                 if *stateful {
+                    #[cfg(not(rv_scanner))]
                     if !writable {
                         return Err(format!("mutable callback {name} requires a mut fn parameter"));
                     }
@@ -1731,6 +1746,15 @@ impl Parser {
             self.expect("|")?;
         }
         if let Some(arity) = expected {
+            #[cfg(rv_scanner)]
+            {
+                let issue = syntax::rv_callback_issue(
+                    syntax::rv_CallbackInput::v_Inline(params.len() as u64),
+                    arity as u64, writable, String::new,
+                );
+                if !issue.is_empty() { return Err(issue); }
+            }
+            #[cfg(not(rv_scanner))]
             if params.len() != arity {
                 let noun = if arity == 1 { "argument" } else { "arguments" };
                 return Err(format!("inline callback must take {arity} {noun}, got {}", params.len()));

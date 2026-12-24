@@ -72,3 +72,29 @@ fn callback_once(list<text> tokens, int body, int at, text name) -> bool {
     }
     false
 }
+
+// Check the declared arity before checking mutation permission. Ask for
+// a name only on an error, since most calls pass the parameter through.
+enum CallbackInput { Frozen, Parameter(int,bool), Inline(int) }
+
+fn callback_issue(CallbackInput input, int arity, bool writable, fn() -> text name) -> text {
+    match input {
+        CallbackInput::Frozen {
+            "cannot use mutable callback " + name() + " inside a read-only callback"
+        }
+        CallbackInput::Parameter(count,stateful) {
+            if count != arity {
+                return "callback " + name() + " expects " + argument_label(count) +
+                    " but this operation supplies " + int_text(arity);
+            }
+            if stateful && !writable {
+                return "mutable callback " + name() + " requires a mut fn parameter";
+            }
+            ""
+        }
+        CallbackInput::Inline(count) {
+            if count == arity { return ""; }
+            "inline callback must take " + argument_label(arity) + ", got " + int_text(count)
+        }
+    }
+}
