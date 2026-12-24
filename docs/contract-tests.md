@@ -1499,6 +1499,14 @@ RustV slice function. The runner compiles the selected tests with
 storage and reports the failing input. The tests need no display, audio
 device or firmware.
 
+Use `python3 tools/contracts.py stdlib.uefi kernel.fault --stage 2 --cases 512 --seed 120119`
+to check firmware symbol tables. The [linker tests](../tests/contracts/stdlib/uefi.rv)
+compare binary search with a scan of the expected function ranges.
+They verify the offsets, label lengths, line numbers and padding in the
+generated image. Replay `0` for the 16,384-declaration limit. The
+[fault tests](../tests/contracts/kernel/fault.rv) read the records from
+memory without starting a virtual machine.
+
 The [audio tests](../tests/contracts/kernel/channels.rv) play a single
 impulse into each input channel of a memory buffer. They check which
 speakers receive the signal for all 64 pairs of layouts from mono to

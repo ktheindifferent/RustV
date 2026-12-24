@@ -508,3 +508,89 @@ fn test_uefi_symbols() -> result<unit> {
     test.equal(uefi.application(image,options,b"hello")?,plain);
     ok(())
 }
+
+fn test_uefi_function_ranges() -> result<unit> {
+    // Only the section layout, names and packed records matter here.
+    let section = elf.Part(".text",6,16,b.fill(96,0)?,0);
+    trials(|n| {
+        let first = 1+n%24;
+        let at = 32+draw(n,1)%16;
+        let span = 1+draw(n,2)%17;
+        let native = n%2==0;
+        let label = if native { "native.dive" } else { "dive" };
+        let prefix = if native { "13rustv_modules6native" } else { "" };
+        let name = "_RNvNtCs7_9rustv_lib5rustv"+prefix+"8source_97rv_dive";
+        let entries = [
+            elf.Symbol("rv_tail",0,2,0,1,80,16),
+            elf.Symbol(name,0,2,0,1,at,span),
+            elf.Symbol("rv_alias",0,2,0,1,at,span+3),
+            elf.Symbol("rv_empty",0,2,0,1,at+span,0),
+            elf.Symbol("rv_bad/name",0,2,0,1,68,3),
+            elf.Symbol("rv_data",0,1,0,1,71,3),
+            elf.Symbol("rv_kernel",1,2,0,1,0,first)
+        ];
+        let object = elf.relocatable64(62,true,[section],entries,list<elf.Relocation>())?;
+        let program = uefi.link(object,"rv_kernel")?;
+        let expected = [uefi.Function(8192,first,"kernel"),uefi.Function(8192+at,span,label),
+                        uefi.Function(8272,16,"tail")];
+        test.equal(uefi.functions(program),expected);
+        // Compare the binary lookup with a linear scan, including
+        // gaps, an overlapping alias and the exclusive section end.
+        for offset in [8191,8192,8191+first,8192+first,8191+at,8192+at,8191+at+span,
+                       8192+at+span,8271,8272,8287,8288,8192+draw(n,3)%96,n,MAX_INT] {
+            let mut found = none::<uefi.Function>();
+            for f in expected {
+                if offset>=f.offset && offset<f.offset+f.size { found = some(f); }
+            }
+            test.equal(uefi.function_at(program,offset),found);
+        }
+        let line = if n%3==0 { 0xffffffff } else { 1+n%0xfffffffe };
+        let file = encoding.text(b.fill(1+draw(n,4)%80,97)?)?;
+        let item = (label,file,line);
+        let marked = uefi.with_symbols(program,[item])?;
+        test.equal(uefi.functions(marked),expected);
+        test.expect(is_err(uefi.with_symbols(program,[item,item])),"duplicate label");
+        test.expect(is_err(uefi.with_symbols(program,[(label,encoding.text(b.fill(81,97)?)?,line)])),
+                    "long file name");
+        test.expect(is_err(uefi.with_symbols(program,[(label,file,0x100000000+n%65536)])),
+                    "line truncated");
+        if n==0 {
+            let name96 = encoding.text(b.fill(96,97)?)?;
+            let file80 = encoding.text(b.fill(80,98)?)?;
+            let decl = (name96,file80,0xffffffff);
+            test.equal(uefi.functions(uefi.with_symbols(program,[decl])?),expected);
+            test.expect(is_err(uefi.with_symbols(program,[(name96+"a",file80,1)])),"long label");
+            let labels = [for i in 0..16384 { (f"file_{i}",file80,1) }];
+            test.equal(uefi.functions(uefi.with_symbols(program,labels)?),expected);
+            test.expect(is_err(uefi.with_symbols(program,[..labels,decl])),"too many declarations");
+        }
+        let data = uefi.application(marked,uefi.defaults(),b"end")?;
+        let image = pe.parse(data)?;
+        let header = 0x4000;
+        let table = header+160;
+        let names = 16+3*20;
+        let end = names+6+buf.len(encoding.bytes(label))+buf.len(encoding.bytes(file))+4;
+        let aligned = (end+7)/8*8;
+        test.equal(uefi_word(image,data,header+136,8)?,160+aligned);
+        test.equal(uefi_word(image,data,table+8,4)?,3);
+        test.equal(uefi_word(image,data,table+12,4)?,end);
+        let mut next = names;
+        for i,f in expected {
+            let record = table+16+20*i;
+            let location = if i==1 { file } else { "" };
+            test.equal(uefi_word(image,data,record,4)?,f.offset);
+            test.equal(uefi_word(image,data,record+4,4)?,f.size);
+            test.equal(uefi_word(image,data,record+8,4)?,if i==1 { line } else { 0 });
+            test.equal(uefi_word(image,data,record+16,2)?,buf.len(encoding.bytes(f.name)));
+            test.equal(uefi_word(image,data,record+12,4)?,next);
+            test.equal(uefi_word(image,data,record+18,2)?,buf.len(encoding.bytes(location)));
+            next += buf.len(encoding.bytes(f.name))+buf.len(encoding.bytes(location));
+        }
+        test.equal(next,end);
+        let base = option_ok_or(pe.offset(image,table,aligned+3),"symbol table shape")?;
+        test.equal(data[base+names..base+end],encoding.bytes("kernel"+label+file+"tail"));
+        test.equal(data[base+end..base+aligned],b.fill(aligned-end,0)?);
+        test.equal(data[base+aligned..base+aligned+3],b"end");
+        ok(())
+    })
+}

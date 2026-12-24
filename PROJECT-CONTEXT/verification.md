@@ -891,6 +891,12 @@ Child process hits also stay out of parent traces. The model tests
 compare PNG and PPM samples in the parent as well as checking child exits.
 Run `python3 tools/contracts.py stdlib.bytes compiler.types compiler.literals lantern.models --measure-stdlib`.
 
+Run `python3 tools/contracts.py stdlib.uefi kernel.fault --stage 2 --cases 512 --seed 120119 --sdk-coverage --timeout 1200`.
+Keep the three public symbol operations in generated trials. Use
+synthetic ELF sections to test the half-open ranges and the packed
+`RVSYMS01` records from `core/uefi_link.rv`. Check overlap removal,
+zero-size symbols, record offsets and the payload after alignment.
+
 The `kernel` area uses [checked slice tests](../tests/contracts/kernel/fields.rv).
 Keep `tools/contract_kernels.py` aligned with `SDL_KERNELS`, the rendering
 and audio sources and the `native_algorithms` prelude. `core/native_core.rv`
