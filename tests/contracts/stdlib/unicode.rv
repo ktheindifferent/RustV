@@ -135,3 +135,96 @@ fn test_unicode_columns() -> result<unit> {
         ok(())
     })
 }
+
+// Check whole graphemes against known narrow and CJK column counts.
+// A selector may replace the preceding width, including inside a join.
+fn test_unicode_presentations() -> result<unit> {
+    trials(|n| {
+        for (cell,plain,cjk) in [
+            ("\r\n",1,1),("\0",1,1),("\u{10ffff}",1,1),("\u{301}",0,0),("\u{200d}",0,0),
+            ("1\u{fe0f}\u{20e3}",2,2),("#\u{fe0f}\u{20e3}",2,2),("©\u{fe0f}",2,2),
+            ("☝🏽",2,2),("⌚\u{fe0e}",1,2),("👩🏿‍💻",2,2),("👩‍❤️‍👩",2,2),("🇫🇷",2,2),
+            ("‘",1,2),("’\u{fe00}",1,1),("“\u{fe01}",2,2),("”\u{fe02}",1,1),
+            ("’\u{fe0f}\u{fe00}\u{338}",1,1),("’\u{fe0f}\u{301}\u{338}",1,2),
+            ("‘\u{301}\u{338}",1,2),("<\u{338}",1,2),("=\u{301}\u{338}",1,2),
+            (">\u{200d}\u{338}",1,2),("=\u{fe0f}\u{fe02}\u{338}",1,1),
+            ("<\u{fe0f}\u{338}",1,2),("<\u{fe0f}\u{301}\u{338}",1,2),
+            ("<\u{301}\u{338}\u{338}",1,2),("=\u{334}\u{338}",1,1),
+            ("<\u{301}\u{301}\u{338}",1,2),("’\u{fe0f}\u{fe00}\u{301}\u{338}",1,1),
+            ("\u{16d63}\u{16d67}",1,1),("\u{16d67}\u{16d67}",1,1),("\u{16d69}\u{16d67}",1,1),
+            ("\u{16d63}\u{16d67}\u{16d67}",1,1),("\u{16d63}\u{16d68}",1,1),
+            ("\u{16d67}\u{16d68}\u{16d67}",2,2),("\u{16d69}\u{16d68}\u{16d67}",2,2)
+        ] {
+            test.equal(u.count(cell),1);
+            test.equal((u.width(cell),u.width_cjk(cell)),(plain,cjk));
+            test.equal(u.truncate(cell,plain),cell);
+            if plain>0 { test.equal(u.truncate(cell,plain-1),""); }
+        }
+        // Columns of COENG followed by U+177F through U+17B3, including
+        // both boundaries, exceptions and U+17A4's two columns.
+        let table = "10001000010000100000010000110001101012110111001101111";
+        let index = n%text.byte_len(table);
+        let mut joined = "\u{17d2}";
+        text_push_codepoint(joined,0x177f+index);
+        let width = text_byte_at(table,index)-48;
+        test.equal((u.width(joined),u.width_cjk(joined)),(width,width));
+        ok(())
+    })
+}
+
+fn test_unicode_column_cuts() -> result<unit> {
+    trials(|n| {
+        // Construct a line from indivisible cells of known width. Keep a
+        // prefix for each budget without consulting the width functions.
+        let cells = [("x",1),("·",1),("e\u{301}",1),("’\u{fe00}",1),("京",2),
+                     ("🇫🇷",2),("👩🏿‍💻",2),("🌱",2),("☝🏽",2),("\u{17d8}",3)];
+        let columns = if n==MAX_INT { n } else { n%13 };
+        let limit = 1+draw(n,0)%7;
+        let marker = if columns==0 { "" } else if columns<3 { "!" } else { "!🌱" };
+        let kept = if columns>=3 { columns-3 } else if columns==2 { 1 } else { 0 };
+        let mut line = "";
+        let mut used = 0;
+        let mut wrapped = list<text>();
+        let mut s = "";
+        let mut total = 0;
+        let mut prefix = "";
+        let mut short = "";
+        for i in 0..draw(n,1)%18 {
+            let (cell,width) = cells[draw(n,i+2)%list_len(cells)];
+            if used>0 && used+width>limit {
+                push(wrapped,line);
+                line = "";
+                used = 0;
+            }
+            line += cell;
+            used += width;
+            s += cell;
+            total += width;
+            if total<=columns { prefix = s; }
+            if total<=kept { short = s; }
+        }
+        push(wrapped,line);
+        push(wrapped,"");
+        push(wrapped,"");
+        test.equal(u.wrap(s+"\r\n\n",limit)?,wrapped);
+        test.equal(u.width(s),total);
+        test.equal(u.truncate(s,columns),prefix);
+        let view = option_ok_or(text.subview(text.view("é"+s+"?"),2,2+text.byte_len(s)),"substring")?;
+        let (a,b) = u.split_columns(view,columns);
+        test.equal(text.view_text(a),prefix);
+        test.equal(text.view_text(b),s[text.byte_len(prefix)..]);
+        let summary = if total<=columns { s } else { short+marker };
+        test.equal(u.ellipsize(s,columns,"!🌱"),summary);
+        test.equal(u.wrap(s,0),err("line width must be positive"));
+        test.expect(is_err(u.pad(s,columns,"center ")), "invalid alignment");
+        // The cap applies to the added spaces, excluding the original text.
+        let cap = 16*1024*1024;
+        test.equal(u.pad(s,cap+total+1,"left"),err("padding exceeds 16 MiB"));
+        if n==0 {
+            let full = u.pad("京",cap+2,"right")?;
+            test.equal(text.byte_len(full),cap+3);
+            test.expect(text.ends_with(full," 京") && text_byte_at(full,0)==32,"padding boundary");
+        }
+        ok(())
+    })
+}

@@ -578,6 +578,25 @@ Other trials remove a span of source and insert a broken token, a NUL
 or a line break. Every repaired child must fit its parent, and a text
 query must return a complete UTF-8 prefix within the requested limit.
 
+## Check display columns
+
+```sh
+python3 tools/contracts.py stdlib.terminal stdlib.unicode stdlib.csv --stage 2 --cases 128 --seed 909131 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.unicode --stage 2 --replay 0
+```
+
+The [terminal tests](../tests/contracts/stdlib/terminal.rv) check the color
+code for every name and bright variant. They reject control characters
+and trailing bytes. The [Unicode tests](../tests/contracts/stdlib/unicode.rv)
+assemble lines from cells with known widths. They check the exact prefix,
+remainder, shortened marker and wrapped lines, including a view inside a
+larger string. Replay zero to test the 16 MiB padding limit.
+
+[CSV](../tests/contracts/stdlib/csv.rv) counts printable scalars at tab
+stops. Joined emoji can therefore take more columns in a CSV field than
+in `unicode.width`. One malformed byte switches that field to its byte
+length. Adjacent fields still use their own width rules.
+
 ## Check JSON numbers and record boundaries
 
 ```sh

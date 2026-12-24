@@ -333,3 +333,37 @@ fn test_csv_generated_indexes() -> result<unit> {
         ok(())
     })
 }
+
+// Elastic tabs count printable scalars in a valid UTF-8 field. One
+// malformed byte changes that whole field to byte width, but only it.
+fn test_csv_scalar_columns() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%6;
+        let controls = [hex"00",hex"1f",hex"7f",hex"c280",hex"c29f"];
+        let invalid = [hex"80",hex"ff",hex"c0af",hex"e282",hex"eda080",hex"f4908080"];
+        let bad = invalid[draw(n,0)%list_len(invalid)];
+        let control = controls[draw(n,1)%list_len(controls)];
+        // A base with an accent takes one column. Both emoji in this
+        // joined sequence contribute separately in a tabular field.
+        let marks = encoding.bytes(text.repeat("e\u{301}京👩‍💻",count));
+        let clean = bytes.join([control,marks,control],b"");
+        let broken = if n%2==0 { bytes.concat(bad,clean) } else { bytes.concat(clean,bad) };
+        let width = n%13;
+        let pad = draw(n,2)%5;
+        let left = 7*count;
+        let right = bytes.len(broken);
+        let stop = if right>width { right } else { width };
+        let short = encoding.bytes(text.repeat(" ",stop-left+pad));
+        let long = encoding.bytes(text.repeat(" ",stop-right+pad));
+        let single = encoding.bytes(text.repeat(" ",width+pad));
+        // The second row widens the first column. A row without tabs
+        // ends the run so the last field gets a separate tab stop.
+        let input = bytes.join([clean,b"\t",broken,b"\tA\n",broken,b"\t",clean,b"\tB\n-\n",
+                                control,b"\tC\n"],b"");
+        let expected = bytes.join([clean,short,broken,long,b"A\n",broken,long,clean,short,
+                                   b"B\n-\n",control,single,b"C\n"],b"");
+        test.equal(csv.align_tabs(input,width,pad)?,expected);
+        test.equal(csv.align_tabs(bytes.concat(clean,b"\t"),width,pad)?,clean);
+        ok(())
+    })
+}

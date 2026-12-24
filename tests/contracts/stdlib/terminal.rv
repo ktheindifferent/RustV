@@ -46,3 +46,33 @@ fn test_terminal_sequences() -> result<unit> {
         ok(())
     })
 }
+
+fn test_terminal_names() -> result<unit> {
+    trials(|n| {
+        let names = ["black","red","green","yellow","blue","magenta","cyan","white"];
+        let index = n % 8;
+        let plain = names[index];
+        let bright = "bright " + plain;
+        test.equal(t.foreground(plain),some(f"\x1b[{30+index}m"));
+        test.equal(t.foreground(bright),some(f"\x1b[{90+index}m"));
+        test.equal(t.foreground("purple"),some("\x1b[35m"));
+        test.equal(t.foreground("bright purple"),none());
+
+        // An exact name is required even when the suffix includes a NUL
+        // or terminal control. Never append user-supplied escape sequences.
+        let name = if draw(n,0)%2==0 { plain } else { bright };
+        let tail = sample_text(n);
+        for invalid in [" " + name, name + " ", "bright  " + plain,
+                        name + "\0" + tail, name + "\x1b[0m" + tail, name + "\n", "RED"] {
+            test.equal(t.foreground(invalid),none());
+        }
+        let digits = f"{n & 0xffffff:06X}";
+        let pos = 1+2*(draw(n,1)%3);
+        test.equal(t.foreground("#" + digits[..pos] + "+" + digits[pos+1..]),none());
+        test.equal(t.foreground("@" + digits),none());
+        for invalid in [digits[..5],digits + "0",digits + "\0",digits + "\n"] {
+            test.equal(t.foreground("#" + invalid),none());
+        }
+        ok(())
+    })
+}

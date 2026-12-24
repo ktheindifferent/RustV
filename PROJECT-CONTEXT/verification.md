@@ -587,6 +587,14 @@ full layouts in 512 bytes. `stdlib.fat` checks the full volume and backup
 on fixed inputs. Run
 `python3 tools/contracts.py stdlib.cli stdlib.terminal stdlib.fat_info --from-draw 0 --seed 1477271 --cases 128 --measure-stdlib`.
 
+Run `python3 tools/contracts.py stdlib.terminal stdlib.unicode stdlib.csv --stage 2 --cases 128 --seed 909131 --sdk-coverage --timeout 1200`.
+In `test_unicode_column_cuts`, build prefixes and lines from cells of
+known widths. Keep the selector, overlay, Khmer and Kirat Rai examples
+in `test_unicode_presentations` independent of the tables under test.
+CSV tab stops count printable scalars and fall back to bytes for one
+malformed field. Include the CSV suite to measure `_tab_width` and
+`_print_width` in `core/unicode_width.rv`.
+
 For changes to `_take_value` or `_switches` in `core/cli_parse.rv`,
 run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 408618`.
 Check both `--key --quiet=value` and `--name --quiet` in the detached
