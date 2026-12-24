@@ -348,6 +348,12 @@ These suites target `fs`, `color`, `hash` and `url` under different file
 names. Check both the module mapping and the direct calls. A probe may
 record a hit even if the suite omits the function from its report.
 
+Run `python3 tools/contracts.py stdlib.color stdlib.color_input stdlib.palette --stage 2 --cases 512 --seed 872120 --sdk-coverage --timeout 1200`.
+The public palette property recomputes distances over the whole chosen
+prefix and allows ties within one thousandth. Run the 300,000-step
+search only at input zero. Its unfixed swatch depends on host entropy.
+Check scores and checkpoint indices independently of that choice.
+
 Run `python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.url stdlib.url_inputs stdlib.url_policy --stage 2 --cases 256 --seed 449122 --sdk-coverage --timeout 1200`.
 The time anchors come from the IANA 2025b transitions pinned in
 `tools/zone_offsets.py`. Recheck both signed timestamp limits and the

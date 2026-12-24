@@ -128,19 +128,68 @@ fn test_color_spaces() -> result<unit> {
 }
 
 fn test_color_optimized_palette() -> result<unit> {
-    let red = c.from_rgb(0xff0000);
-    let palette = c.distinct(2,"cie76",[red],true)?;
-    test.equal(list_len(palette.colors), 2);
-    test.equal(palette.colors[0], red);
-    test.equal(palette.minimum, c.distance(red, palette.colors[1], "cie76")?);
-    test.equal(list_len(palette.history), 60);
-    for step in palette.history {
-        test.equal(list_len(step.colors), 2);
-        test.equal(step.colors[0], red);
-        test.expect(step.first < 2 && step.second < 2 && step.first != step.second, "palette indices");
-        test.equal(step.minimum, c.distance(red, step.colors[1], "cie76")?);
-    }
-    ok(())
+    trials(|n| {
+        let count = 2+n%6;
+        let metric = if n%2==0 { "cie76" } else { "CIEDE2000" };
+        let fixed = [for i in 0..count {
+            c.from_rgb(if n%5==0 && i<2 { 0xff0000 } else { draw(n,i)&0xffffff })
+        }];
+        let palette = c.distinct(count,metric,fixed,true)?;
+        test.equal(list_len(palette.colors),count);
+        test.equal(list_len(palette.history),0);
+        test.equal(palette.colors[0],fixed[0]);
+        let mut source = [for swatch in fixed { c.packed(swatch) }];
+        let mut ordered = [for swatch in palette.colors { c.packed(swatch) }];
+        list_sort(source);
+        list_sort(ordered);
+        test.equal(source,ordered);
+        // Score each candidate against the whole chosen prefix. The
+        // ordering compares distances in thousandths, so ties may swap.
+        let mut minimum = 1e30f64;
+        for i in 1..count {
+            let mut chosen = 0f64;
+            for j in i..count {
+                let mut closest = 1e30f64;
+                for k in 0..i {
+                    let distance = c.distance(palette.colors[j],palette.colors[k],metric)?;
+                    test.expect(math.finite64(distance) && distance>=0f64,"invalid distance");
+                    closest = math.min64(closest,distance);
+                }
+                if i==j {
+                    chosen = closest;
+                    minimum = math.min64(minimum,closest);
+                }
+                test.expect(closest<chosen+0.001f64,"skipped a more distant color");
+            }
+        }
+        test.expect(math.abs64(palette.minimum-minimum)<1e-9f64,"closest pair changed");
+        test.expect(is_err(c.distinct(count-1,metric,fixed,false)),"too many fixed colors");
+        test.expect(is_err(c.distinct(count,"bad"+sample_text(n),fixed,false)),"unknown metric");
+        test.expect(is_err(c.distinct(n%2,metric,[],true)),"short palette");
+        if n==0 {
+            let red = fixed[0];
+            let full = c.distinct(256,metric,[for i in 0..256 { red }],false)?;
+            test.equal(list_len(full.colors),256);
+            test.equal(full.minimum,0f64);
+            // This search uses system entropy. Check every checkpoint
+            // without assuming which free color the optimizer chose.
+            let result = c.distinct(2,metric,[red],true)?;
+            test.equal(list_len(result.colors),2);
+            test.equal(result.colors[0],red);
+            test.equal(result.minimum,c.distance(red,result.colors[1],metric)?);
+            test.equal(list_len(result.history),60);
+            for i,step in result.history {
+                test.equal(step.index,if i<20 { i*5000 } else { (i-20)*5000 });
+                test.expect(step.temperature>0f64 && step.temperature<=3f64,"invalid temperature");
+                test.equal(list_len(step.colors),2);
+                test.equal(step.colors[0],red);
+                test.expect(step.first<2 && step.second<2 && step.first!=step.second,"palette indices");
+                test.equal(step.minimum,c.distance(red,step.colors[1],metric)?);
+                test.equal(step.mean,step.minimum*2f64);
+            }
+        }
+        ok(())
+    })
 }
 
 fn test_color_generated_palettes() -> result<unit> {

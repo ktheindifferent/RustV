@@ -1153,6 +1153,15 @@ terminal palette slot. Other trials sample the palette, expand short
 hexadecimal values by hand, try malformed exponent and separator
 sequences and rotate colors by arbitrary floating-point bit patterns.
 
+To check color ordering, run
+`python3 tools/contracts.py stdlib.color --stage 2 --seed 872120 --cases 512`.
+The [palette property](../tests/contracts/stdlib/color.rv) compares each
+candidate with every color already chosen. Replay `0` for the largest
+fixed palette and all 60 snapshots of a two-color search. The optimizer
+uses system entropy, so the chosen swatch can change on replay. Each
+snapshot must still preserve the fixed swatch, identify a valid pair and
+report the correct distance.
+
 ## Check plot limits
 
 ```sh
