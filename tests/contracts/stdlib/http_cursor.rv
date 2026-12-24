@@ -42,13 +42,21 @@ fn test_chunk_admission_and_eof() -> result<unit> {
 }
 
 fn test_response_whole_and_close() -> result<unit> {
-    let mut steps = list<_Release>();
-    close(|step| { push(steps, step); });
-    test.equal(steps, [_Release::Wake, _Release::Discard("HTTP response closed")]);
     test.equal(read_text(|first| err("invalid UTF-8")), err("invalid UTF-8"));
     test.equal(read_bytes(|first| if first { ok(none()) } else { err("closed") }), err("closed"));
     trials(|n| {
+        // Closing a response wakes a blocked reader before discarding
+        // its state. Check the order while varying the buffered length.
         let frames = n % 37;
+        let mut pending = frames;
+        let mut releases = list<_Release>();
+        close(|step| {
+            push(releases, step);
+            if step == _Release::Wake { test.equal(pending, frames); }
+            else { pending = 0; }
+        });
+        test.equal(releases, [_Release::Wake, _Release::Discard("HTTP response closed")]);
+        test.equal(pending, 0);
         let data = sample_bytes(n, frames);
         let mut calls = list<bool>();
         let bytes = read_bytes(|first| {

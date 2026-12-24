@@ -804,6 +804,9 @@ returns a private error. The client must receive an empty 500 response
 and the server must finish without cancellation.
 The direct tests vary how many bytes a reader returns at once and
 check which error survives when a worker fails during shutdown.
+Run `python3 tools/contracts.py stdlib.http_cursor stdlib.http_serve --stage 2 --seed 948181 --cases 512 --sdk-coverage`.
+Check the order of wake and discard callbacks on close and which
+diagnostic wins when both the address and size limit are invalid.
 
 Run `python3 tools/contracts.py stdlib.http --stage 0 --seed 897482 --cases 256 --sdk-coverage --timeout 1200`.
 The loopback tests compare the exact bytes and headers of a partial

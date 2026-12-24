@@ -1676,6 +1676,9 @@ Use a zero response budget for both error statuses so even one byte
 of handler diagnostics would fail the test.
 The direct companions vary chunk sizes and prior progress, then
 check error propagation through reap, accept, join and drain.
+Run `python3 tools/contracts.py stdlib.http_cursor stdlib.http_serve --stage 2 --seed 948181 --cases 512 --sdk-coverage`.
+Keep the close steps and invalid address cases inside trials so
+the collector attributes both to the generated inputs.
 
 Run `python3 tools/contracts.py stdlib.http --stage 0 --cases 256 --seed 897482 --sdk-coverage --timeout 1200`.
 In `test_http_form_limits` keep the transport budget one byte larger
