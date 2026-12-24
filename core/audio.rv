@@ -5,10 +5,6 @@ use host;
 
 host fn input(path name) -> result<(host.Reader, int, int, int)>;
 host fn block(host.Reader source) -> result<list<i16>>;
-host fn output() -> result<(host.Device, int, int)>;
-host fn write(host.Device device, list<i16> data) -> result<unit>;
-host fn finish(host.Device device) -> result<unit>;
-
 fn _interpolate(i16 first, i16 second, int fraction, int rate) -> i16 {
     let a = option_unwrap_or(to_i64(first), 0i64);
     let b = option_unwrap_or(to_i64(second), 0i64);
@@ -23,14 +19,17 @@ fn play_wav(path path) -> result<unit> {
     let (source, channels, rate, frames) = input(path)?;
     let mut data = block(source)?;
     if frames == 0 { return ok(()); }
-    let (device, targets, hz) = output()?;
+    let (device, targets, hz) = _output(channels, rate)?;
+    let mut slot = 0;
     if hz == 0 || targets == 0 { return err("invalid audio device configuration"); }
-    if channels == targets && rate == hz {
+    // The decoder reads up to 4096 samples. Pass a block straight to
+    // the device only when its boundary cannot split a frame.
+    if channels == targets && rate == hz && 4096 % channels == 0 {
         while list_len(data) > 0 {
-            write(device, data)?;
+            slot = _write(device, targets, data, slot)?;
             data = block(source)?;
         }
-        return finish(device);
+        return _finish(device);
     }
 
     // Keep two adjacent input frames. The frame cursor and fractional
@@ -68,7 +67,7 @@ fn play_wav(path path) -> result<unit> {
             push(samples, value);
         }
         if list_len(samples) >= 4096 {
-            write(device, samples)?;
+            slot = _write(device, targets, samples, slot)?;
             samples = list<i16>();
         }
         if last { break; }
@@ -83,6 +82,6 @@ fn play_wav(path path) -> result<unit> {
         data = block(source)?;
         if list_len(data) == 0 { return err("incomplete audio frame"); }
     }
-    if list_len(samples) > 0 { write(device, samples)?; }
-    finish(device)
+    if list_len(samples) > 0 { _write(device, targets, samples, slot)?; }
+    _finish(device)
 }

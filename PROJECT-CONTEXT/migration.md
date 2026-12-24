@@ -68,7 +68,7 @@ See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
 
 - `core/fs_paths.rv` checks relative paths, builds sibling names, classifies entries, masks Unix modes and sorts both directory views. `core/fs_read.rv` checks bounded and stamped reads and advances the block search. Native workers open handles, check identities and retain OS errors. `core/fs_write.rv` orders staging, mode selection, publication and directory sync. `core/fs.rv` selects watch roots. On Linux and Android, `core/inotify.rv` tracks recursive directories and classifies kernel events. `stdlib/modules/watch_linux.rs` owns descriptors, directory reads and thread lifetime. On Windows, `core/watch_windows.rv` decodes names and pairs renames. `stdlib/modules/watch_windows.rs` manages the completion port and directory handles. On macOS, `core/fsevents.rv` filters event paths and maps combined changes. `stdlib/modules/watch_apple.rs` owns the FSEvents stream. On other targets, `core/watch_snapshot.rv` walks and compares metadata. `watch_bsd.rs` wakes it on vnode changes. The SDK retired `notify` and 30 other archives. `python3 tests/vendor_sources.py` checks target-specific resolution before `make compiler` checks the actual artifacts. See [file notifications](library.md#file-notifications).
 
-- `core/regex_*.rv` implements all 11 regex calls. `stdlib/modules/replace.rs` lends the RustV record loop two callbacks under the native stream locks. The SDK and playground no longer bind `regex` directly. Keep the locked sources needed by `bindgen`. See [regular expressions](library.md#regular-expressions).
+- `core/regex_*.rv` implements all 11 regex calls. `stdlib/modules/replace.rs` lends the RustV record loop two callbacks under the native stream locks. The SDK and playground no longer resolve `regex`. Removing the audio build dependencies retired `bindgen` and the remaining regex archives. See [regular expressions](library.md#regular-expressions).
 
 - `core/zip_writer.rv` and `core/zip_reader.rv` share `core/zip_layout.rv`, RustV CRC and DEFLATE kernels and the `stdlib/zip.rs` buffer adapter. The SDK and importer no longer select `zip` or `flate2`. In `tests/zip_writer.py` patch both filename fields after creating malformed paths. Windows Python normalizes backslashes during ZIP creation. The [library importer](projects.md#offline-library-zips) shares the SHA-256 kernel with the SDK for archives, lockfiles and native translations. The independent portable Rust seed retains `sha2`. See [ZIP records](library.md#zip-output).
 
@@ -99,7 +99,7 @@ See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
 - `core/csv_index.rv` validates timestamps, lengths and offsets. File indexes use the csv-index disk format. Memory indexes use shared lists of scanner offsets. `core/csv_cursor.rv` manages buffered reads, schema selection, header replay, batch errors, skipping and lookup sizes. `csv_stream.rs` holds the stream lock and supplies blocks and record type identity. `core/csv_file.rv` selects file or standard input, implements the text reader and stages writers and indexes. All 31 CSV operations have RustV sources. The host still adapts files, streams and record types. `core/csv_output.rv` chooses when to emit headers and applies the schema and width rules under the native output lock. `csv_stream.rs` transfers shared field storage and compares native record types. `csv_stream.rs` supplies the sign and duration of modification times from the Unix epoch. RustV compares them at filesystem precision. Check stale, equal and pre-epoch times with `python3 tests/csv_index.py`. The native SDK embeds one shared synchronous runtime in `crate::native_core::rustv` with `--export-runtime` on the table summaries. New native-only modules use `--use-runtime` in both builders and the stage comparison in `make check-bootstrap`.
 - `core/random_draw.rv` and `core/seeded.rv` implement indexed SplitMix64, bounded draws, partial shuffles and lattice noise. Keep full-width products, retry counters and the 24-bit conversion to preserve 0.0.9 replay. `core/random.rv` copies only the selected values from the original generic list. Native and browser builds use `core/random_host.rv` for the index list. Embedded programs compile all three implementation files together through `bootstrap/synchronous.rs`. Check the native and standalone programs with `python3 tests/seeded.py`, typed calls with `python3 tests/standard_calls.py` and the browser with `python3 tests/docs.py`.
 - `core/random_native.rv` checks native bounds and byte counts, decodes words, rejects incomplete ranges and prepares HC-128 keys. `core/random_stream.rv` implements generator tables and bounded sampling. Preserve little-endian seed encoding in `core/binary.rv`, the two-word order and the exact rejection rule. `stdlib/modules/random_stream.rs` keeps a single lock through retries. `stdlib/modules/entropy.rs` supplies OS bytes for these calls and palette seeds. Run `python3 tests/seeded.py` for 0.0.9 vectors, table transitions and the 16 MiB boundary. Installed SDK tests run it too. The `rand_hc` archive is retired. `byteorder` remains pinned in `stdlib/vendor/graphics.lock` and `rand` 0.8 remains a transitive dependency of `rav1e`.
-- `core/task_state.rv` owns the LRU index, coalescing signals and slot publication check. `core/task_schedule.rv` defines pool and queue bounds, map limits, selection, scope admission, failure handling and retry steps. `futures-util` remains transitive for the HTTP stack. `core/task.rv` collects completed jobs and drains failed groups through callbacks. The host synchronizes access, stores values and polls futures. Run `python3 tools/contracts.py stdlib.task --stage 2` after rebuilding the SDK.
+- `core/task_state.rv` owns the LRU index, coalescing signals and slot publication check. `core/task_schedule.rv` defines pool and queue bounds, map limits, selection, scope admission, failure handling and retry steps. The native SDK no longer resolves `futures-util`. `core/task.rv` collects completed jobs and drains failed groups through callbacks. The host synchronizes access, stores values and polls futures. Run `python3 tools/contracts.py stdlib.task --stage 2` after rebuilding the SDK.
 - `core/task.rv` defines the one-worker fallback for `task.cpu_count` and bounds the worker count for column summaries. The process affinity and quota come from the Rust host's `std::thread::available_parallelism` primitive. The removed `threadpool` crate was the last consumer of `num_cpus` and `hermit-abi`. Exercise missing counts, oversized requests and the real OS result with `tests/task_pool.rs` in `make check-bootstrap`.
 - `core/stats_series.rv` computes population moments and rolling windows. Check the completed variance after joining private partials. Median selection uses up to 32 local keys for small inputs. Larger lists need one scan for ordered inputs and up to eight further passes over bytes of the ordered binary64 keys using fixed storage. `tests/contracts/stdlib/stats.rv` compares it to sorted samples and checks signed zeros, overflow and shared snapshots.
 - `core/stats_columns.rv` and `core/stats_table.rv` complete the public RustV bodies for `stats`. `core/stats_fields.rv` classifies fields, merges column state and computes the reported values. `core/stats_columns.rv` adds and prints exact two-word sums and rounds them when a real value enters a column. `stdlib/modules/stats_table.rs` supplies locked slots, worker scheduling, native row access and transfers between runtimes. Check field promotion and snapshot isolation with `python3 tools/contracts.py stdlib.stats stdlib.stats_columns --stage 2`.
@@ -181,18 +181,34 @@ Accept an odd metadata chunk with or without its zero pad. Verify with
 `python3 tests/wav_codec.py` and `python3 tests/wav_read.py`, optionally
 passing installed drivers.
 
-The full SDK emits `core/audio.rv` separately for `rustv_audio`.
+The full SDK combines `core/audio.rv` and `core/audio_device.rv` for
+`rustv_audio`. The portable SDK supports `wav` without a device.
 `audio.play_wav` reads `wav::Playback` in blocks of 4,096 interleaved
 samples. Keep the unsigned offset for 8-bit PCM and truncation for float
 playback. Carry the fractional position between blocks and across input
 frames wider than a block. Compute differences and products in 64 bits.
-Only device setup, the bounded queue and output use `cpal` in
-`stdlib/audio/lib.rs`. Count `cpal` as a direct dependency now that
-`rodio` is gone. The portable SDK still supports `wav` without a device.
+`core/audio_device.rv` tries the default output first, prefers a matching
+rate and multichannel layout and tries stereo or mono if needed. Reuse a
+slot only when its pending block has returned. A busy write or drain
+gets 30 seconds without progress. The synchronous host in `stdlib/audio`
+owns the decoder and a single non-shared device. `stdlib/audio_device`
+keeps OS calls outside the safe playback crate. The interfaces are
+[ALSA PCM](https://www.alsa-project.org/alsa-doc/alsa-lib/group___p_c_m.html),
+[WinMM](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutunprepareheader)
+and [Audio Queue Services](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/AudioQueueProgrammingGuide/AQPlayback/PlayingAudio.html).
 
-Run `python3 tests/audio.py` for signed samples and comparison with an
-independent resampler via `tests/audio_output.rs`. Linux also exercises
-playback errors after the first block with a null ALSA device.
+Run `python3 tests/audio_device.py` to link the platform driver and
+simulate the other asynchronous APIs. `python3 tests/audio.py` compares
+the RustV loop against an independent resampler and simulates partial
+writes, timeouts, fallback and delayed completion. Linux also checks
+the PCM bytes captured by the ALSA file plugin and uses a null device
+for decoder and malformed input tests.
+
+The old native audio graph also supplied web-only archives to the source
+mirror. `web/Cargo.lock` now shares the graphics pins for `wasm-bindgen`,
+`web-sys` and their dependencies. Include the web lock in
+`tools/vendor_sdk.py` even without the staged engine. Verify all locks
+with `python3 tests/vendor_sources.py` before retiring archives.
 
 ### TOML documents
 
@@ -207,8 +223,7 @@ limit. Keep the source lists in Makefile and `tools/build_portable_sdk.py`
 in sync. `toml_tables.rv` applies field changes together in the original
 coordinates. Restoration copies a child's assignments and absolute
 headers, adjusting dotted prefixes when the parent changed form. The
-Rust import tool and transitive dependencies still need `toml_edit` in
-the mirror. Keep it out of the SDK binding list and the playground.
+Rust import tool still needs `toml_edit` in the mirror. Keep it out of the SDK binding list and the playground.
 `toml_value.rv` and `toml_codec.rv` read and write ordered records via
 `core/record_values.rv`. The reader accepts positive unsigned integers
 for dynamic and typed values. It keeps dates tagged and non-finite
@@ -217,8 +232,7 @@ numeric index to avoid constructing and comparing text keys. The host
 in `stdlib/modules/record_values.rs` adapts the compiler's Serde derives
 and reuses field paths from `json_events.rs`. The browser exposes
 dynamic values, documents and edits. Rust import still needs `toml` 1.x.
-The SDK lock retains `toml_edit` for build tools and `nom` through optional
-`cexpr`. Neither is a portable SDK binding.
+The SDK lock no longer includes `toml_edit`, `nom` or `cexpr`.
 
 Run `python3 tests/toml_queries.py` or pass an SDK driver. Use
 `python3 tools/contracts.py stdlib.toml --seed 8024101 --cases 1024`
@@ -304,8 +318,7 @@ meaning of a final `**` and resume the cursor after a read failure.
 opens a walk and returns both its next outcome and remaining work. Drop the
 pattern when the stack empties. `stdlib/modules/glob.rs` obtains the platform
 prefix and moves the walk under the cursor lock, avoiding copies of pending
-paths. All four public operations use RustV. `clang-sys` still needs the
-`glob` archive. Generated tests alternate reads across aliases and compare
+paths. All four public operations use RustV. The last `glob` build dependency left with `clang-sys`. Generated tests alternate reads across aliases and compare
 with `glob.paths`. Run `python3 tools/contracts.py stdlib.glob stdlib.platform`.
 The host passes a byte count. In `_root`, use `text.get_range` before
 counting scalars. A stale offset past the end or inside a character used

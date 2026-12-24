@@ -60,7 +60,9 @@ def require_graphics_pins(lock):
 def registry():
     """Deduplicate only identical releases, preserving parallel versions."""
     archives = {}
-    for workspace in (*MANIFESTS, GRAPHICS):
+    # The compiled web target can be locked independently of the engine.
+    # Read its pins even in a checkout without the staged graphics sources.
+    for workspace in (*MANIFESTS, GRAPHICS, ROOT / "web/Cargo.lock"):
         for package in packages(workspace):
             archive = VENDOR / f"{package['name']}-{package['version']}.crate"
             digest = package["checksum"]

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A device accepts whole interleaved PCM16 frames. A zero count means
+// this slot is busy. Never reuse a slot until the driver returns it.
+use host;
+
+host fn alternatives() -> list<text>;
+host fn connect(text name, int channels, int rate) -> result<option<(host.Device, int, int)>>;
+host fn submit(host.Device device, int slot, list<i16> samples, int offset) -> result<int>;
+host fn drain(host.Device device) -> result<bool>;
+host fn elapsed(host.Device device) -> int;
+host fn pause(host.Device device) -> unit;
+
+fn _try_output(text name, int channels, int rate) -> result<(host.Device, int, int)> {
+    // Keep mono audible on both sides. Prefer a matching multichannel
+    // layout when the source and device both support it.
+    let first = if channels >= 3 && channels <= 8 { channels } else { 2 };
+    let hz = if rate >= 8000 && rate <= 192000 { rate } else { 48000 };
+    let layouts = [first, 2, 1, 6, 8, 4];
+    let rates = [hz, 48000, 44100, 32000, 22050, 16000, 8000];
+    for i in 0..list_len(layouts) {
+        if i > 0 && layouts[i] == first { continue; }
+        for j in 0..list_len(rates) {
+            if j > 0 && rates[j] == hz { continue; }
+            // A setup error ends this device. An unsupported format
+            // just advances to the next configuration.
+            let opened = connect(name, layouts[i], rates[j])?;
+            if let some(output) = opened { return ok(output); }
+        }
+    }
+    err("unsupported audio device format")
+}
+
+fn _output(int channels, int rate) -> result<(host.Device, int, int)> {
+    match _try_output("", channels, rate) {
+        ok(default_device) { ok(default_device) }
+        err(reason) {
+            for name in alternatives() {
+                if let ok(device) = _try_output(name, channels, rate) { return ok(device); }
+            }
+            err(reason)
+        }
+    }
+}
+
+fn _wait_output(host.Device device, int started) -> result<unit> {
+    if elapsed(device) - started >= 30000 { return err("audio device stopped responding"); }
+    pause(device);
+    ok(())
+}
+
+fn _write(host.Device device, int width, list<i16> samples, mut int slot) -> result<int> {
+    let size = list_len(samples);
+    if width == 0 || size % width != 0 { return err("incomplete audio frame"); }
+    let mut offset = 0;
+    let mut started = elapsed(device);
+    while offset < size {
+        let count = submit(device, slot, samples, offset)?;
+        if count == 0 {
+            _wait_output(device, started)?;
+            continue;
+        }
+        if count > size - offset || count % width != 0 {
+            return err("invalid audio device write count");
+        }
+        offset += count;
+        slot = (slot + 1) % 4;
+        started = elapsed(device);
+    }
+    ok(slot)
+}
+
+fn _finish(host.Device device) -> result<unit> {
+    let started = elapsed(device);
+    while !drain(device)? { _wait_output(device, started)?; }
+    ok(())
+}

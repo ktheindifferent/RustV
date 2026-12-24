@@ -18,6 +18,6 @@ fn main() -> result<unit> {
 
 ### `audio.play_wav`
 
-Open a WAV file and play it through the default audio output. Use 8-, 16-, 24- or 32-bit integer PCM or 32-bit floating-point samples. RustV reads the recording in blocks. It resamples to the device rate and sends a mono channel to both stereo speakers. When the device has fewer channels than the file, playback keeps the first channels.
+Open a WAV file and play it through the default audio output. Use 8-, 16-, 24- or 32-bit integer PCM or 32-bit floating-point samples. RustV reads the recording in blocks. It tries the default output first, preferring the recording’s rate and a matching multichannel layout. It resamples when needed and sends a mono channel to both stereo speakers. When the device has fewer channels than the file, playback keeps the first channels.
 
-The result reports file, decoder or device failures, including a file that ends before its declared frame count. A successful return means playback has finished.
+The result reports file, decoder or device failures, including a file that ends before its declared frame count. A successful return means playback has finished. A device that makes no progress for 30 seconds returns an error. Empty recordings finish without opening a device.

@@ -68,7 +68,7 @@ fn main() -> result<unit> {
 
 def test(work):
     app = work / ("samples" + SUFFIX)
-    probe = ROOT / "tests/audio_output.rs"
+    probe = Path(__file__).resolve().with_name("audio_output.rs")
     subprocess.run(["rustc", "--edition=2021", "-L", "build", "-L", "build/stdlib-deps",
                     "--extern", "rustv_modules=build/librustv_modules.rlib", probe, "-o", app],
                    check=True, cwd=ROOT, timeout=120)
@@ -85,6 +85,28 @@ def test(work):
             got = subprocess.check_output([app, path, str(targets), str(hz)], timeout=15)
             assert got == reference(samples, channels, targets, hz), (channels, frames, targets, hz)
     print("Checked playback samples, channel mapping and sample rate conversion")
+    # Nonblocking drivers can accept a prefix of a block. Repeated
+    # progress resets the deadline and never changes the sample order.
+    channels = 1
+    samples = [((i * 51323) & 65535) - 32768 for i in range(4101)]
+    path.write_bytes(wave(fmt(), chunk(b"data", struct.pack(f"<{len(samples)}h", *samples))))
+    assert subprocess.check_output([app, path, "2", "8000", "partial"], timeout=15) == reference(samples, channels, 2, 8000)
+    assert subprocess.check_output([app, path, "1", "16000", "fallback"], timeout=15) == reference(samples, channels, 1, 16000)
+    slow = subprocess.run([app, path, "2", "8000", "slow"], capture_output=True, timeout=15, check=True)
+    assert b"finished after 2 polls" in slow.stderr
+    for mode, reason in [("stall", "stopped responding"), ("hang", "stopped responding"),
+                         ("split", "write count"), ("overrun", "write count"),
+                         ("error", "device lost"), ("late", "lost during playback"),
+                         ("missing", "device unavailable")]:
+        failed = subprocess.run([app, path, "2", "8000", mode], capture_output=True, timeout=15)
+        assert failed.returncode and reason.encode() in failed.stderr, (mode, failed)
+    # A 4096-sample input block can end partway through a frame.
+    for channels in [3, 5, 7]:
+        samples = [((i * 7291) & 65535) - 32768 for i in range(4101 * channels)]
+        pcm = struct.pack(f"<{len(samples)}h", *samples)
+        path.write_bytes(wave(fmt(1, channels, 16), chunk(b"data", pcm)))
+        assert subprocess.check_output([app, path, str(channels), "8000", "fallback"], timeout=15) == pcm
+    print("Checked busy slots, whole frames, short writes, fallback, timeouts and drain errors")
     if sys.platform != "linux":
         return
     config = work / "alsa.conf"
@@ -108,6 +130,17 @@ def test(work):
             result = subprocess.run([app], cwd=work, env=env, capture_output=True, text=True, timeout=15)
             assert result.returncode != 0 and reason in result.stderr, result
         print(stage.name, "WAV playback, unsupported formats and short reads passed")
+        # The ALSA file plugin captures the interleaved bytes without
+        # touching an actual speaker. Use a non-block-aligned frame count.
+        capture = work / "captured.pcm"
+        config.write_text('pcm.null { type null }\npcm.!default { type file slave.pcm "null" '
+                          f'file "{capture}" format "raw" }}\n')
+        mono = [((i * 51323) & 65535) - 32768 for i in range(4101)]
+        path.write_bytes(wave(fmt(), chunk(b"data", struct.pack(f"<{len(mono)}h", *mono))))
+        subprocess.run([app], cwd=work, env=env, check=True, timeout=15)
+        assert capture.read_bytes() == struct.pack(f"={len(mono) * 2}h", *(x for v in mono for x in (v, v)))
+        capture.unlink()
+        config.write_text("pcm.!default { type null }\n")
 
 
 if __name__ == "__main__":

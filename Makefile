@@ -101,7 +101,7 @@ SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/pac
               native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock stdlib/modules/lfs_sync.sh stdlib/modules/lfs_ssh.py stdlib/modules/desktop.py stdlib/modules/desktop_tray.py tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)
 
 RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')
-VENDOR_INPUTS := tools/vendor_sdk.py web/console/Cargo.lock stdlib/Cargo.lock tools/rust-import/Cargo.lock playground/Cargo.lock \
+VENDOR_INPUTS := tools/vendor_sdk.py web/Cargo.lock web/console/Cargo.lock stdlib/Cargo.lock tools/rust-import/Cargo.lock playground/Cargo.lock \
                  tools/portable-driver/Cargo.lock ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt stdlib/vendor/retired.sha256 \
                  $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
 IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock bootstrap/json.rs
@@ -450,8 +450,8 @@ build/qr.rs: $(QR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(QR_SOURCES))
 
 # The full SDK builds audio in a separate crate.
-build/audio.rs: core/audio.rv build/rustv0 Makefile
-	$(call emit_source,build/rustv0 emit-sync $<)
+build/audio.rs: core/audio.rv core/audio_device.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $(filter %.rv,$^))
 
 # Export one private runtime for synchronous standard library modules.
 NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_paths.rs build/fs_write.rs build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/vault.rs build/wav.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
@@ -1041,7 +1041,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/native_core.rs build/native_core-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(STATS_COLUMNS) -o build/stats_columns-stage2.rs
 	cmp build/stats_columns.rs build/stats_columns-stage2.rs
-	build/rustv2 emit-sync core/audio.rv -o build/audio-stage2.rs
+	build/rustv2 emit-sync core/audio.rv core/audio_device.rv -o build/audio-stage2.rs
 	cmp build/audio.rs build/audio-stage2.rs
 	build/rustv2 emit-sync $(COLOR_SOURCES) -o build/color-stage2.rs
 	cmp build/color.rs build/color-stage2.rs
@@ -1225,6 +1225,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/generated_sources.py
 	python3 tests/vendor_sources.py
 	python3 tests/standard.py
+	python3 tests/audio_device.py
 	python3 tests/audio.py
 	python3 tests/queue_values.py
 	python3 tests/queue_storage.py

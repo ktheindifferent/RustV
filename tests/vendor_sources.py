@@ -92,14 +92,15 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"image", "ravif", "rav1e", "avif-serialize", "av1-grain"})
     assert resolved.isdisjoint({"exr", "bit_field", "lebe", "multiversion", "multiversion-macros", "target-features", "zune-inflate"})
     assert resolved.isdisjoint({"tiff", "weezl", "jpeg-decoder"})
-    # Native build tooling still uses regex transitively.
+    assert resolved.isdisjoint({"cpal", "alsa", "alsa-sys", "coreaudio-rs", "coreaudio-sys", "dasp_sample"})
+    assert resolved.isdisjoint({"bindgen", "regex", "regex-automata", "regex-syntax", "aho-corasick"})
+    assert resolved.isdisjoint({"futures-util", "glob", "clang-sys", "wasm-bindgen", "web-sys"})
     assert "regex" not in {name for name, _, _ in listed}
     assert not {"regex", "regex-automata", "regex-syntax", "aho-corasick"} & {
         p["name"] for p in vendor_sdk.packages(ROOT / "playground")}
-    # Cargo tooling still uses TOML. The SDK lock retains toml_edit
-    # and the optional cexpr parser, neither as a portable binding.
+    # The Rust importer keeps its own TOML dependencies.
     assert {"toml", "toml_edit", "nom"}.isdisjoint(name for name, _, _ in listed)
-    assert "toml" not in resolved
+    assert resolved.isdisjoint({"toml", "toml_edit", "nom", "cexpr"})
     assert {"toml", "toml_edit", "toml_parser", "toml_writer"}.isdisjoint(
         p["name"] for p in vendor_sdk.packages(ROOT / "playground"))
     archives = set(vendor_sdk.registry())
