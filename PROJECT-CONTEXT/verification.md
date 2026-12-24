@@ -486,7 +486,13 @@ truncated height of 10 can still exceed the box before rounding. In
 `core/layout.rv`, use the height when the computed height ties the limit.
 
 Run `python3 tools/contracts.py stdlib.tween --seed 4484465 --cases 65536`
-for constant lines, polynomial references, keyframe boundaries and motion.
+for constant lines, polynomial references, keyframe boundaries, motion and
+the easing families. Sine, exponential, circular and elastic curves evaluate
+in binary64 and narrow once because the playground worker computes `f32`
+transcendental functions in binary64 before rounding. The tests check that
+each out curve mirrors its in curve and that in-out curves are point
+symmetric. The browser column for new `tween` calls comes from the bundled
+source. Rebuild the manual to confirm that the worker runs the examples.
 Replay input `0` includes the maximum finite extrapolation in either
 direction. At that scale even binary64 rounds `1 - t` to `-t`, so
 `core/tween.rv` returns the common finite endpoint directly.

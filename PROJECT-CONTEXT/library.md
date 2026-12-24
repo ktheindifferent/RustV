@@ -263,6 +263,8 @@ The median reads the caller's snapshot without allocating an input-sized copy. A
 
 Rolling summaries combine adjacent block suffixes and prefixes, avoiding cancellation when a large outlier departs. Check the private `_partial` update with `build/rustv1 check --fast --lib core/stats_series.rv` and run `python3 tools/contracts.py stdlib.stats --measure-stdlib`. A private partial can temporarily scale an overflowing variance by 2⁻⁶⁴ until the complete window is checked. The public series always checks the final variance. Bounds use monotone queues. Quantiles sort indices once and maintain a Fenwick tree of active ranks.
 
+Shape statistics use `centered` offsets, so the common scale cancels and huge samples do not overflow. `kendall` sorts by x and then y, so the discordant pairs are exactly the inversions that a merge sort counts in y. `_erfc` sums a positive series below 1 and evaluates the continued fraction with Lentz's method from 1 up to 27.5, where it underflows. `_gaussian` splits its argument at a multiple of 1/16 as in Cody's algorithm so squaring adds no rounding error. Against `math.erfc` the CDF stays within 9e-15 relative error for |z| ≤ 6 and 2e-13 in the far tails, where rounding `z / sqrt(2)` dominates. Python's `NormalDist.cdf` returns zero at z = -20, so use `0.5 * math.erfc(-z / math.sqrt(2))` as the reference. The AS 241 coefficients in `normal_quantile` match `statistics._normal_dist_inv_cdf` exactly.
+
 Run `python3 tests/stats_windows.py` for 5,352 windows compared with Python, extreme magnitudes, input validation, synchronous hosts and executable examples. Run `python3 tests/stats_numeric.py` for the three-stage edge cases, 1,920 distribution checks, 5,073 comparisons with exact rational arithmetic and the reference programs. `tests/lantern_component.py` checks the same edge cases in compiled WebAssembly.
 
 ## Complex arithmetic and integration
@@ -329,9 +331,47 @@ Keep existing `text` scalar and byte operations available in freestanding synchr
 
 Run `python3 tests/unicode.py` for grapheme boundaries, display width, reference examples and comparisons with Python normalization. `tests/lantern_component.py` checks the compiled web program. After changing dependency versions, update both lockfiles and the offline archive receipts, then run `python3 tests/vendor_sources.py`.
 
+## Semantic versions
+
+`core/semver.rv` lowers every Cargo (`requirement`) and npm (`range`) form to sets of primitive comparators, then applies one prerelease rule: a set admits a prerelease only if one of its comparators names a prerelease of the same `major.minor.patch`. Exclusive upper bounds use `-0`, the lowest prerelease, so they reject every prerelease of the bound without relying on that rule. A bare Cargo wildcard such as `1.2.*` lowers like `=`, not `^`. Numeric prerelease identifiers compare by length first so values beyond `int` still order correctly. Helpers return comparator lists because a `mut` list parameter is a local copy. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/semver.rv` and repeat with `RUSTV_CASES=5000` for the round-trip property.
+
+## Text similarity
+
+`core/fuzzy.rv` works on `text.codepoints`, so distances count Unicode scalars. `levenshtein_within` evaluates only the band within the limit of the diagonal. It writes the cell after the band's right edge on every row because the next row reads it, and it falls back to the full table when the limit covers the longer input. `search` keeps one row of scores, the bonus of each run's first scalar and a full table of predecessor columns for backtracking, which is why patterns are limited to 128 scalars and candidates to 4,096. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/fuzzy.rv` with `RUSTV_CASES=20000` to compare the band with the full table on random inputs.
+
+## Human-readable quantities
+
+`core/humanize.rv` keeps every result in integer arithmetic so native, portable and WebAssembly builds print identical text. `size` and `si_size` round the tenth digit half up and move to the next unit when it reaches 1024 or 1000 of the current one. `parse_size` and `parse_duration` share `_measure` and `_amount`, which scale a decimal fraction with `math.mul_div` to avoid overflow and round down. Bare `K` through `E` are binary and `KB` style units are decimal, as in GNU `dd`. `parse_roman` sums pairs, then accepts the value only if `roman` reproduces the input, which rejects every non-canonical numeral. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/humanize.rv` with `RUSTV_CASES=20000` for the size and duration round trips.
+
+## Sequence differences
+
+`core/diff.rv` follows the bisect step of diff-match-patch without its deadline. `_bisect` stores diagonal `k` at `offset + k` and saves `x + 1`, so zero marks an unreached diagonal and the search runs in unsigned integers. Avoid helper calls in its loops: each call to a RustV function is a boxed future, and converting through `i64` helpers made a 5,000-line comparison five times slower. `_script` replaces recursion with a stack of range and keep-run tasks. `split` uses `text_split` because `text.get_range` copies the whole input on each call. `lines`, `unified` and `words` number equal strings with a map so the search compares integers. GNU `diff --minimal` and `patch` agreed with `unified` and `apply` on 1,500 random file pairs. GNU `diff` without `--minimal` may report more changes. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/diff.rv` with `RUSTV_CASES=20000`.
+
+## Cron schedules
+
+`core/cron.rv` stores each field as a bit mask and records whether the day-of-month and day-of-week fields start with `*`, which selects Vixie's AND or OR rule; `*/n` therefore counts as unrestricted, as in Vixie and cronie. `next` walks months, skips months outside the mask, then days with `_day_matches`, and finds the first minute with `math.trailing_zeros`. It stops after 4,801 months because the Gregorian calendar repeats every 400 years, and returns `none()` beyond 9999 so the result stays within `std time` formatting. Times are Unix milliseconds to match `time.unix_ms`. An independent Python parser with a day-by-day `datetime` search agreed on the next four runs for 1,232 random dense and sparse expressions. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/cron.rv` with `RUSTV_CASES=4096`.
+
+## Gregorian dates
+
+`core/calendar.rv` is shared by HTTP-date, UTC, TOML and time code, so public APIs use distinctive `make_date`, `parse_date` and `format_date` names to avoid collisions when sources are emitted together. The existing `_year_start` and `_day_number` count from proleptic year 0; public dates are restricted to years 1–9999. ISO week years are selected by the week's Thursday, including boundary weeks at the start and end of the range. `from_iso_week` validates a week-53 result by converting it back through `iso_week`; `nth_weekday` and `last_weekday` use ISO weekdays to support monthly schedules. Avoid importing `std math` into this shared source because freestanding package builds do not always link that module; signed epoch conversion uses checked range bounds and the language's `to_i64`/`to_int` conversions. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/calendar.rv`; the contract covers ISO boundaries and date arithmetic. Compare random date outputs with Python `datetime.date` for independent weekday, ordinal, ISO-week and epoch checks.
+
+## Easing curves
+
+`core/tween.rv` clamps each easing input to 0 through 1. The exponential and circular in-out curves use f64 intermediates; elastic curves use f64 powers and sines, then round once so native and browser targets agree. Exact start and end values are handled explicitly for curves whose formulas do not naturally produce them. `test_tween_curve_families` checks endpoint clamps, symmetry around `(0.5, 0.5)`, monotonicity of the non-overshooting curves and known reference samples. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tween.rv`.
+
+## Identifier case
+
+`core/case.rv` ports the word splitter from the heck crate instead of reusing `text.identifier_words`. heck keeps the case of the last letter across digits, so `Hello2World` splits into `Hello2` and `World`; `identifier_words` keeps `hello2world` together. A letter counts as lowercase when `text.upper` changes it and `text.lower` does not, and the reverse for uppercase; titlecase letters such as `ǅ` count as neither, as in Rust. A Python port of heck's `transform` agreed with every conversion on 3,006 random identifiers. `slug` uses `_LATIN`, two ASCII bytes per code point from U+00C0 to U+017F, so it stays synchronous; `std unicode` normalization is not available in synchronous modules. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/case.rv` with `RUSTV_CASES=20000`.
+
+## Probabilistic sketches
+
+`core/sketch.rv` hashes text once per update with FNV-1a and the MurmurHash3 `fmix64` finalizer. `_step` mixes that hash again and sets the low bit, and Kirsch–Mitzenmacher double hashing derives every Bloom probe and Count-Min column from the pair. `hyperloglog_count` uses Ertl's 2017 estimator, which was unbiased from 10 to 20,000 values in a Python prototype and stayed within `1.04 / sqrt(m)`. Updates take the sketch as a `mut` parameter and return it. The [transfer rule](architecture.md#native-call-planning) reuses the storage only when the other arguments are locals or literals; with an f-string argument, 200,000 precision-18 HyperLogLog updates took 13 s instead of 0.18 s. The guide therefore binds formatted values first. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/sketch.rv` with `RUSTV_CASES=4096`.
+
 ## Algorithms
 
 `core/algorithms.rv` implements key-based binary searches, Knuth–Morris–Pratt matches, stable radix passes on positions, three-way selection with a sorting fallback and checked combinatorial counts. Reduce each denominator before multiplying in `choose`. Generators use `iter.unfold` to retain only the current state. Distinguish input positions unless generating unique permutations. Empty selections and a product of zero pools yield one empty list.
+
+`suffix_array` starts from `dense_ranks` and doubles the compared length until every rank is distinct, using zero as the second key past the end so a prefix sorts first. `lcp_array` validates that its positions form a permutation before Kasai's pass. `largest` and `smallest` share `_best`, a size-limited binary heap with the worst kept value at the root, and return a sorted copy. `find_cycle` counts every call of `step` during Brent's search against its limit. `test_algorithm_order_statistics`, `test_algorithm_suffixes` and `test_algorithm_cycles` compare these functions with quadratic references on random inputs; repeat with `RUSTV_CASES=20000`.
 
 Run `python3 tests/algorithms.py` for Python bisect, sorting, rank, count and itertools comparisons, key evaluation order and short prefixes from large inputs. `tests/module_targets.py` checks the embedded dependency on the iterator module.
 

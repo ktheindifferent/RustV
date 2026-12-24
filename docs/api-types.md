@@ -220,6 +220,14 @@ The next job and all remaining work after taking it from the queue.
 
 `int priority` · `T value` · [`collections.PriorityQueue<T> rest`](#collectionspriorityqueue)
 
+### `cron.Schedule`
+
+A parsed [cron expression](api/cron.md): the allowed minutes, hours, days, months and weekdays, and whether each day field starts with `*`. Spellings of the same fields, such as names, macros or `7` for Sunday, compare equal.
+
+### `calendar.Date`
+
+A validated [Gregorian calendar date](api/calendar.md) with year, month and day in the supported range 1–9999. Its fields are private; use the calendar operations to inspect and convert it.
+
 ### `numeric.Complex`
 
 A [complex number](api/numeric.md#calculate-with-complex-numbers) in rectangular coordinates. Both components use double precision.
@@ -964,6 +972,96 @@ One normalized archive name and its metadata. Size counts bytes. The final flag 
 
 A validated cpio archive and its name index. Use `initrd.entries`, `initrd.stat` and `initrd.read` to inspect it.
 
+### `devicetree.Tree`
+
+A validated [flattened devicetree](api/devicetree.md) with its header, memory reservations, nodes in document order and their properties. Its fields are private; use `devicetree.find`, `devicetree.property` and the other operations to inspect it.
+
+### `devicetree.Header`
+
+The blob version, the oldest version it remains compatible with, the physical ID of the boot CPU and the total size in bytes.
+
+`int version` · `int last_compatible` · `int boot_cpu` · `int size`
+
+### `devicetree.Entry`
+
+One node for `devicetree.encode`, named by its canonical path, with properties in output order.
+
+`text path` · `list<devicetree.Property> properties`
+
+### `devicetree.Property`
+
+A property name and its raw value. Decode cells and string lists with `devicetree.cells` and `devicetree.strings`.
+
+`text name` · `bytes value`
+
+### `devicetree.Region`
+
+A physical address and a size in bytes, from a memory reservation or a decoded `reg` property.
+
+`int address` · `int size`
+
+### `multiboot.Info`
+
+Validated [Multiboot2 boot information](api/multiboot.md) with its tags and the decoded modules, memory map and framebuffer. Its fields are private; use `multiboot.tags`, `multiboot.memory_map` and the other operations to inspect it.
+
+### `multiboot.Tag`
+
+One boot information tag type and its body, without the 8-byte type and size prefix.
+
+`int kind` · `bytes body`
+
+### `multiboot.Module`
+
+A module that the loader placed at physical addresses from `start` up to, but not including, `end`, with its command line.
+
+`int start` · `int end` · `text command`
+
+### `multiboot.Region`
+
+A memory map entry: a physical address, a size in bytes and its type, where 1 is available RAM.
+
+`int address` · `int size` · `int kind`
+
+### `multiboot.BasicMemory`
+
+The KiB of memory below 640 KiB and above 1 MiB from the legacy basic memory tag.
+
+`int lower` · `int upper`
+
+### `multiboot.Framebuffer`
+
+A linear framebuffer: physical address, bytes per row, size, bits per pixel and type, with RGB channel positions and widths or an indexed palette of `0xRRGGBB` values.
+
+`int address` · `int pitch` · `int width` · `int height` · `int bpp` · `int kind` · `list<int> channels` · `list<int> palette`
+
+### `multiboot.HeaderTag`
+
+One image header tag type, its optional flag and its body, without the 8-byte prefix.
+
+`int kind` · `bool optional` · `bytes body`
+
+### `multiboot.Header`
+
+An image header found by `multiboot.find_header`: its byte offset in the file, the architecture and its tags.
+
+`int offset` · `int architecture` · `list<multiboot.HeaderTag> tags`
+
+### `tar.Archive`
+
+A validated [tar archive](api/tar.md) with its entries, the offsets of their data and an index of member names. Its fields are private; use `tar.entries`, `tar.read` and the other operations to inspect it.
+
+### `tar.Entry`
+
+One member's normalized relative name, kind, permission bits, owner IDs, data size, modification time in seconds since the Unix epoch, link target, owner names and device numbers.
+
+`text name` · `text kind` · `int mode` · `int uid` · `int gid` · `int size` · `int modified` · `text link` · `text user` · `text group` · `int major` · `int minor`
+
+### `tar.Member`
+
+An entry and its data for `tar.encode`. Only files carry data.
+
+`tar.Entry entry` · `bytes data`
+
 ### `fat.Source`
 
 One relative name and its contents for `fat.build`. A directory must have empty data. Missing parent directories are created automatically.
@@ -1249,6 +1347,38 @@ A labeled `vision.Bounds region` and `int label` in the same coordinates and cla
 ### `vision.Assignment`
 
 A pair of zero-based indices, `int detection` and `int target`, with their intersection over union in `f64 overlap`. [Assignment](api/vision.md#select-detections) uses each index at most once.
+
+### `diff.Edit`
+
+One step of an [edit script](api/diff.md) with a `text tag` of `equal`, `delete`, `insert` or `replace` and the half-open ranges `int old_start` to `int old_end` and `int new_start` to `int new_end`.
+
+### `fuzzy.Match`
+
+A [fuzzy search](api/fuzzy.md#filter-a-list-as-the-user-types) result with the candidate's `int index` in the searched list, its `i64 score` and the ascending scalar `list<int> positions` of the matched pattern.
+
+### `semver.Version`
+
+A [semantic version](api/semver.md) with `int major`, `int minor` and `int patch` numbers and the identifier lists `list<text> pre` and `list<text> build`.
+
+### `semver.Comparator`
+
+One primitive requirement bound with `text op` of `=`, `>`, `>=`, `<` or `<=` and a `semver.Version version`.
+
+### `semver.Requirement`
+
+A parsed [Cargo or npm requirement](api/semver.md#choose-a-dependency-version). Each alternative holds comparators that must all hold. Read them with `semver.comparators`.
+
+### `sketch.Bloom`
+
+A [Bloom filter](api/sketch.md#skip-values-already-seen) with a fixed number of bits and hash probes. Read its shape with `sketch.bloom_size`.
+
+### `sketch.CountMin`
+
+A [Count-Min sketch](api/sketch.md#find-frequent-values): rows of saturating counters and the total of all added counts.
+
+### `sketch.HyperLogLog`
+
+A [HyperLogLog sketch](api/sketch.md#count-distinct-visitors) with `2^precision` registers for estimating distinct values.
 
 ### `strokes.Point`
 
