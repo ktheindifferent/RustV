@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each child inherits the selected test case. Check its action first so
+// it only runs the requested side of the protocol.
+use std process;
+use std test;
+use std fs;
+use std io;
+use std text;
+
+fn test_process_capture() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 0 {
+        let action = fs.display(argv[0]);
+        if action == "bad" { return io.write_bytes(hex"ffe2"); }
+        if action == "fail" { return err("child failed"); }
+        if action == "silent" { return ok(()); }
+        return io.write_text(action);
+    }
+    let program = process.executable()?;
+    let value = "two $words * \" |";
+    let size = text.byte_len(value);
+    test.equal(process.read_text(program, [value], size)?, value);
+    test.equal(process.read_text(program, ["silent"], 0)?, "");
+    test.expect(is_err(process.read_text(program, [value], size - 1)), "excess byte");
+    test.expect(is_err(process.read_text(program, ["bad"], 2)), "invalid UTF-8");
+    test.expect(is_err(process.read_text(program, ["fail"], 0)), "unsuccessful exit");
+    test.expect(is_err(process.read_text(path(""), [], 0)), "invalid executable");
+    let decoded = process.capture_command(program, ["bad"])?;
+    test.expect(decoded.success, "successful exit");
+    test.equal(decoded.stdout, "��");
+    test.equal(decoded.stderr, "");
+    let failed = process.capture_command(program, ["fail"])?;
+    test.expect(!failed.success && text_contains(failed.stderr, "child failed"), "failed exit");
+    test.equal(failed.stdout, "");
+    test.equal(process.run_inherited(program, ["silent"])?, none::<text>());
+    test.expect(is_err(process.run_inherited(path(""), [])), "could not launch");
+    let output = process.shell_text(sdk_path(), "echo rustv", 64)?;
+    test.equal(text.trim(output), "rustv");
+    test.expect(is_err(process.shell_text(sdk_path(), "echo rustv", 0)), "shell byte limit");
+    ok(())
+}
+
+fn test_process_merged() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 0 {
+        if fs.display(argv[0]) == "invalid" { return io.write_bytes(hex"4100ff200d0d0a"); }
+        let block = text.repeat("x", 65535);
+        io.write_text(block + "\n" + block + "y excess\nnext\n")?;
+        return io.write_text(block + "z");
+    }
+    let bad = process.start_program(process.executable()?, [path("invalid")])?;
+    test.equal(process.next_line(bad)?, some("A�� "));
+    test.equal(process.next_line(bad)?, none::<text>());
+    test.equal(process.finish(bad)?, 0);
+    let job = process.start_self([path("long")])?;
+    let prefix = text.repeat("x", 65535);
+    test.equal(process.next_line(job)?, some(prefix));
+    test.equal(process.next_line(job)?, some(prefix + "y [truncated]"));
+    test.equal(process.next_line(job)?, some("next"));
+    test.equal(process.next_line(job)?, some(prefix + "z [truncated]"));
+    test.equal(process.next_line(job)?, none::<text>());
+    test.equal(process.finish(job)?, 0);
+    ok(())
+}
+
+fn test_process_pipe() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 0 {
+        if fs.display(argv[0]) == "end" { return io.write_text("last"); }
+        while let some(line) = io.read_line()? { io.write_line(line)?; }
+        return ok(());
+    }
+    let pipe = process.pipe_self([path("echo")])?;
+    for message in ["one", "", "λ  "] {
+        process.pipe_write(pipe, message)?;
+        test.equal(process.pipe_read(pipe)?, some(message + "\n"));
+    }
+    test.expect(process.pipe_wait(pipe)?, "closed stdin lets child finish");
+    test.expect(is_err(process.pipe_write(pipe, "late")), "pipe is closed");
+    let tail = process.pipe_self([path("end")])?;
+    test.equal(process.pipe_read(tail)?, some("last"));
+    test.equal(process.pipe_read(tail)?, none::<text>());
+    test.expect(process.pipe_wait(tail)?, "read through EOF");
+    ok(())
+}
+
+fn test_process_decisions() -> result<unit> {
+    test.equal(_budget(MAX_INT), MAX_INT);
+    test.equal(finish(none())?, 1);
+    test.expect(is_err(_within_limit(MAX_INT, none())), "pipe read failure");
+    test.expect(is_err(_checked(false, "status", ok("ignored"))), "status takes precedence");
+    test.equal(_checked(true, "", ok("kept"))?, "kept");
+    test.expect(is_err(_checked(true, "", err("invalid"))), "decode failure");
+    test.equal(run_inherited(false, "exit 2")?, some("exit 2"));
+    test.equal(run_inherited(true, "")?, none::<text>());
+    test.equal(next_line(b"", || err("discarded EOF"))?, none::<text>());
+    test.equal(next_line(b"\r\n", || err("discarded newline"))?, some(""));
+    test.equal(next_line(b"keep ", || err("discarded EOF"))?, some("keep "));
+    test.equal(pipe_read("")?, none::<text>());
+    test.equal(pipe_read("\n")?, some("\n"));
+    test.expect(is_err(pipe_write("line", |message| err(message))), "broken pipe");
+    test.expect(is_err(pipe_wait(|| (), || err("wait failed"))), "pipe wait error");
+    return trials(|n| {
+        let size = n % 16384;
+        test.equal(_budget(size), size + 1);
+        test.equal(finish(some(size))?, size);
+        _within_limit(size, some(size))?;
+        test.expect(is_err(_within_limit(size, some(size + 1))), "read past bound");
+        test.expect(!_rotate(0, n) && !_rotate(size, size), "keep append log");
+        test.equal(_rotate(size, size + 1), size > 0);
+        ok(())
+    });
+}

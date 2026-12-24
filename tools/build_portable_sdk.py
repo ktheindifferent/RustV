@@ -192,6 +192,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("zstandard", [ROOT / f"core/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
     translate("snappy", [ROOT / "core/snappy.rv"], "emit-sync", "--slices")
     translate("native_core", [ROOT / "core/native_core.rv"], "emit-sync", "--export-runtime")
+    translate("process", [ROOT / "core/process_io.rv", ROOT / "core/process.rv"], "emit-sync",
+              "--use-runtime", "crate::native_core::rustv")
     translate("service", [ROOT / "core/service_policy.rv", ROOT / "core/service.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
     stats = ("stats_columns", "table_summary", "decimal", "byte_integer", "stats_fields")

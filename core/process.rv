@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep native path arguments intact, including non-Unicode SDK directories.
+use std bytes as buf;
+
+struct CapturedOutput(bool success, text stdout, text stderr);
+
+host fn child_path(path base, text relative) -> path;
+host fn file_exists(path file) -> bool;
+host fn receive(path program, list<path> argv, int budget,
+                fn(option<int>) -> result<unit> check) -> result<(bool,text,result<text>)>;
+host fn separate(path program, list<text> argv) -> result<(bool,bytes,bytes)>;
+
+fn _capture(path program, list<path> argv, int maximum) -> result<text> {
+    let (success, status, output) = receive(program, argv, _budget(maximum),
+        |count| _within_limit(maximum, count))?;
+    _checked(success, status, output)
+}
+
+fn read_text(path program, list<text> args, int maximum) -> result<text> {
+    let mut argv = list<path>();
+    for arg in args { push(argv, path(arg)); }
+    _capture(program, argv, maximum)
+}
+
+fn shell_text(path sdk, text script, int maximum, bool linux, bool windows) -> result<text> {
+    if linux {
+        let root = child_path(sdk, "engines");
+        let shell = child_path(root, "usr/bin/dash");
+        if file_exists(shell) {
+            let libs = child_path(root, "usr/lib/x86_64-linux-gnu");
+            return _capture(child_path(libs, "ld-linux-x86-64.so.2"),
+                [path("--library-path"), libs, shell, path("-c"), path(script)], maximum);
+        }
+    }
+    if windows { return _capture(path("cmd.exe"), [path("/C"), path(script)], maximum); }
+    _capture(path("sh"), [path("-c"), path(script)], maximum)
+}
+
+fn capture_command(path program, list<text> args) -> result<CapturedOutput> {
+    let (success, output, errors) = separate(program, args)?;
+    ok(CapturedOutput(success, buf.utf8_lossy(output), buf.utf8_lossy(errors)))
+}

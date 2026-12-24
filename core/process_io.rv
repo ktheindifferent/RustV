@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// These decisions run while the worker owns the child or pipe.
+use std bytes as buf;
+
+fn _budget(int maximum) -> int {
+    if maximum == 0xffffffffffffffff { maximum } else { maximum + 1 }
+}
+
+fn _within_limit(int maximum, option<int> count) -> result<unit> {
+    if let some(size) = count {
+        if size <= maximum { return ok(()); }
+    }
+    err("command output exceeds limit or cannot be read")
+}
+
+fn _checked(bool success, text status, result<text> output) -> result<text> {
+    if !success { return err("command failed (" + status + ")"); }
+    output
+}
+
+fn run_inherited(bool success, text status) -> result<option<text>> {
+    if success { return ok(none()); }
+    ok(some(status))
+}
+
+fn finish(option<int> status) -> result<int> {
+    ok(option_unwrap_or(status, 1))
+}
+
+fn _line_limit() -> int { 65536 }
+
+// The limit includes the delimiter. Even an unterminated final record
+// of exactly 64 KiB carries the truncation marker.
+fn next_line(bytes data, mut fn() -> result<unit> discard) -> result<option<text>> {
+    let count = buf.len(data);
+    if count == 0 { return ok(none()); }
+    let clipped = count == _line_limit() && byte_at(data, count - 1) != 10;
+    let mut end = count;
+    if clipped {
+        discard()?;
+    } else {
+        while end > 0 {
+            let last = byte_at(data, end - 1);
+            if last != 13 && last != 10 { break; }
+            end -= 1;
+        }
+    }
+    let kept = if end == count { data } else { buf.index_range(data, 0, some(end), false) };
+    let line = text_replace(buf.utf8_lossy(kept), "\0", "�");
+    if clipped { return ok(some(line + " [truncated]")); }
+    ok(some(line))
+}
+
+fn pipe_write(text line, mut fn(text) -> result<unit> send) -> result<unit> {
+    send(line + "\n")
+}
+
+fn pipe_read(text line) -> result<option<text>> {
+    if line == "" { return ok(none()); }
+    ok(some(line))
+}
+
+fn pipe_wait(mut fn() -> unit close, mut fn() -> result<bool> wait) -> result<bool> {
+    close();
+    wait()
+}
+
+fn _rotate(int maximum, int size) -> bool { maximum != 0 && size > maximum }

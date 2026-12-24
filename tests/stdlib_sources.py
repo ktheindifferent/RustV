@@ -41,6 +41,12 @@ def main():
             "text.view_find", "text.view_trim", "text.view_split", "text.view_join",
             "text.lower", "text.upper", "text.identifier_words", "text.is_alphanumeric",
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
+    assert set(functions["process"]["rustv"]) == {
+        "process.capture_command", "process.finish", "process.next_line", "process.pipe_read",
+        "process.pipe_wait", "process.pipe_write", "process.read_text", "process.run_inherited",
+        "process.shell_text",
+    }
+    assert "process.CapturedOutput" not in {item["name"] for item in api}
     assert {"service.install", "service.install_on_login", "service.remove", "service.start",
             "service.status", "service.serve"} == set(functions["service"]["rustv"])
     assert {"sdl.date", "sdl.timestamp", "sdl.day_info", "sdl.ticks_ns", "sdl.ticks_ms", "sdl.to_filetime",

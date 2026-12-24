@@ -1,70 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Execute an explicitly requested program with its argument vector intact.
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::{
-    io::Read,
+    io::{BufRead, Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
+    sync::Arc,
 };
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/process.rs"));
+pub type CapturedOutput = rustv::rv_CapturedOutput;
+
+fn error(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+mod host {
+    use super::*;
+
+    pub(super) fn rv_child_path(base: PathBuf, relative: String) -> PathBuf {
+        base.join(relative)
+    }
+    pub(super) fn rv_file_exists(file: PathBuf) -> bool {
+        file.is_file()
+    }
+
+    pub(super) fn rv_receive(
+        program: PathBuf,
+        argv: rustv::RvList<PathBuf>,
+        budget: u64,
+        check: impl Fn(Option<u64>) -> Result<(), String>,
+    ) -> Result<(bool, String, Result<String, String>), String> {
+        let mut child = Command::new(program)
+            .args(argv.elements())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(error)?;
+        let mut data = Vec::new();
+        let count = child
+            .stdout
+            .take()
+            .expect("piped stdout")
+            .take(budget)
+            .read_to_end(&mut data)
+            .ok()
+            .map(|n| n as u64);
+        // Reap a rejected writer before returning, even when the pipe is full.
+        if let Err(message) = check(count) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(message);
+        }
+        let status = child.wait().map_err(error)?;
+        Ok((
+            status.success(),
+            status.to_string(),
+            String::from_utf8(data).map_err(error),
+        ))
+    }
+
+    pub(super) fn rv_separate(
+        program: PathBuf,
+        argv: rustv::RvList<String>,
+    ) -> Result<(bool, Arc<[u8]>, Arc<[u8]>), String> {
+        let output = Command::new(program)
+            .args(argv.elements())
+            .output()
+            .map_err(error)?;
+        Ok((
+            output.status.success(),
+            output.stdout.into(),
+            output.stderr.into(),
+        ))
+    }
+}
+
 pub fn rv_read_text(
     program: PathBuf,
     args: RvList<String>,
     maximum: u64,
 ) -> TaskFuture<Result<String, String>> {
-    let mut cmd = Command::new(program);
-    cmd.args(args.elements());
-    capture(cmd, maximum)
+    Box::pin(worker(move || {
+        rustv::rv_read_text(
+            program,
+            rustv::RvList::from_shared(args.into_shared()),
+            maximum,
+        )
+    }))
 }
 
-/// Use the SDK's shell for explicitly configured commands on full Linux installs.
 pub fn rv_shell_text(
     sdk: PathBuf,
     script: String,
     maximum: u64,
 ) -> TaskFuture<Result<String, String>> {
-    let root = sdk.join("engines");
-    let libs = root.join("usr/lib/x86_64-linux-gnu");
-    let shell = root.join("usr/bin/dash");
-    let mut cmd = if cfg!(target_os = "linux") && shell.is_file() {
-        let mut cmd = Command::new(libs.join("ld-linux-x86-64.so.2"));
-        cmd.arg("--library-path").arg(libs).arg(shell).arg("-c");
-        cmd
-    } else if cfg!(windows) {
-        let mut cmd = Command::new("cmd.exe");
-        cmd.arg("/C");
-        cmd
-    } else {
-        let mut cmd = Command::new("sh");
-        cmd.arg("-c");
-        cmd
-    };
-    cmd.arg(script);
-    capture(cmd, maximum)
-}
-fn capture(mut cmd: Command, maximum: u64) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
-        let mut child = cmd
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let mut data = Vec::new();
-        let read = child
-            .stdout
-            .take()
-            .expect("piped stdout")
-            .take(maximum.saturating_add(1))
-            .read_to_end(&mut data);
-        if read.is_err() || data.len() as u64 > maximum {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("command output exceeds limit or cannot be read".into());
-        }
-        let status = child.wait().map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err(format!("command failed ({status})"));
-        }
-        String::from_utf8(data).map_err(|e| e.to_string())
+        rustv::rv_shell_text(
+            sdk,
+            script,
+            maximum,
+            cfg!(target_os = "linux"),
+            cfg!(windows),
+        )
+    }))
+}
+
+pub fn rv_capture_command(
+    program: PathBuf,
+    args: RvList<String>,
+) -> TaskFuture<Result<CapturedOutput, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_capture_command(program, rustv::RvList::from_shared(args.into_shared()))
+    }))
+}
+
+pub fn rv_run_inherited(
+    program: PathBuf,
+    args: RvList<String>,
+) -> TaskFuture<Result<Option<String>, String>> {
+    Box::pin(worker(move || {
+        let status = Command::new(program)
+            .args(args.elements())
+            .status()
+            .map_err(error)?;
+        rustv::rv_run_inherited(status.success(), status.to_string())
     }))
 }
 
@@ -108,36 +169,23 @@ pub fn rv_start_program(
     }))
 }
 pub fn rv_next_line(job: Invocation) -> TaskFuture<Result<Option<String>, String>> {
-    use std::io::BufRead;
     Box::pin(worker(move || {
-        let mut job = job.lock().unwrap();
+        let mut job = job.lock().map_err(error)?;
         let mut data = Vec::new();
-        let count = (&mut job.reader)
-            .take(65536)
+        (&mut job.reader)
+            .take(rustv::rv__line_limit())
             .read_until(b'\n', &mut data)
-            .map_err(|e| e.to_string())?;
-        if count == 0 {
-            return Ok(None);
-        }
-        if count == 65536 && data.last() != Some(&b'\n') {
-            job.reader.skip_until(b'\n').map_err(|e| e.to_string())?;
-            data.extend_from_slice(b" [truncated]");
-        }
-        Ok(Some(
-            String::from_utf8_lossy(&data)
-                .trim_end_matches(['\r', '\n'])
-                .replace('\0', "\u{fffd}"),
-        ))
+            .map_err(error)?;
+        rustv::rv_next_line(data.into(), || {
+            job.reader.skip_until(b'\n').map(|_| ()).map_err(error)
+        })
     }))
 }
+
 pub fn rv_finish(job: Invocation) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
-        job.lock()
-            .unwrap()
-            .child
-            .wait()
-            .map(|status| status.code().unwrap_or(1) as u64)
-            .map_err(|e| e.to_string())
+        let status = job.lock().map_err(error)?.child.wait().map_err(error)?;
+        rustv::rv_finish(status.code().map(|n| n as u64))
     }))
 }
 
@@ -162,7 +210,7 @@ pub fn rv_background_self(
                 if !metadata.file_type().is_file() {
                     return Err("expected a regular log file".into());
                 }
-                if rotate_bytes != 0 && metadata.len() > rotate_bytes {
+                if rustv::rv__rotate(rotate_bytes, metadata.len()) {
                     let mut backup = log.as_os_str().to_owned();
                     backup.push(".1");
                     fs::rename(&log, backup).map_err(|e| e.to_string())?;
@@ -245,66 +293,39 @@ pub fn rv_pipe_self(args: RvList<PathBuf>) -> TaskFuture<Result<Duplex, String>>
     }))
 }
 pub fn rv_pipe_write(job: Duplex, line: String) -> TaskFuture<Result<(), String>> {
-    use std::io::Write;
     Box::pin(worker(move || {
-        let mut job = job.lock().map_err(|e| e.to_string())?;
+        let mut job = job.lock().map_err(error)?;
         let stdin = job.stdin.as_mut().ok_or("child stdin closed")?;
-        writeln!(stdin, "{line}")
-            .and_then(|_| stdin.flush())
-            .map_err(|e| e.to_string())
-    }))
-}
-pub fn rv_pipe_read(job: Duplex) -> TaskFuture<Result<Option<String>, String>> {
-    use std::io::BufRead;
-    Box::pin(worker(move || {
-        let mut line = String::new();
-        let mut job = job.lock().map_err(|e| e.to_string())?;
-        let size = job.stdout.read_line(&mut line).map_err(|e| e.to_string())?;
-        Ok((size != 0).then_some(line))
-    }))
-}
-pub fn rv_pipe_wait(job: Duplex) -> TaskFuture<Result<bool, String>> {
-    Box::pin(worker(move || {
-        let mut job = job.lock().map_err(|e| e.to_string())?;
-        job.stdin.take();
-        job.child
-            .wait()
-            .map(|status| status.success())
-            .map_err(|e| e.to_string())
-    }))
-}
-
-#[derive(Clone)]
-pub struct CapturedOutput {
-    pub p_success: bool,
-    pub p_stdout: String,
-    pub p_stderr: String,
-}
-pub fn rv_capture_command(
-    program: PathBuf,
-    args: RvList<String>,
-) -> TaskFuture<Result<CapturedOutput, String>> {
-    Box::pin(worker(move || {
-        let output = Command::new(program)
-            .args(args.elements())
-            .output()
-            .map_err(|e| e.to_string())?;
-        Ok(CapturedOutput {
-            p_success: output.status.success(),
-            p_stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            p_stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        rustv::rv_pipe_write(line, |message| {
+            stdin
+                .write_all(message.as_bytes())
+                .and_then(|_| stdin.flush())
+                .map_err(error)
         })
     }))
 }
-pub fn rv_run_inherited(
-    program: PathBuf,
-    args: RvList<String>,
-) -> TaskFuture<Result<Option<String>, String>> {
+
+pub fn rv_pipe_read(job: Duplex) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(worker(move || {
-        let status = Command::new(program)
-            .args(args.elements())
-            .status()
-            .map_err(|e| e.to_string())?;
-        Ok((!status.success()).then(|| status.to_string()))
+        let mut line = String::new();
+        job.lock()
+            .map_err(error)?
+            .stdout
+            .read_line(&mut line)
+            .map_err(error)?;
+        rustv::rv_pipe_read(line)
+    }))
+}
+
+pub fn rv_pipe_wait(job: Duplex) -> TaskFuture<Result<bool, String>> {
+    Box::pin(worker(move || {
+        let mut job = job.lock().map_err(error)?;
+        let LineChild { child, stdin, .. } = &mut *job;
+        rustv::rv_pipe_wait(
+            || {
+                stdin.take();
+            },
+            || child.wait().map(|s| s.success()).map_err(error),
+        )
     }))
 }

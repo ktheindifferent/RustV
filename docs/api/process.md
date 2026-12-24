@@ -91,7 +91,7 @@ Start another copy of the current executable with merged output. Use a distinct 
 
 ### `process.next_line`
 
-Read one line of merged output, or `none()` at EOF. It removes line endings, replaces invalid UTF-8 and NUL characters, and marks lines truncated after 64 KiB.
+Read one line of merged output, or `none()` at EOF. The 65,536-byte limit includes the LF. When the buffer fills without LF, the reader skips through the next LF or EOF and appends ` [truncated]` to the retained prefix. Complete lines lose trailing CR and LF characters. Invalid UTF-8 and NUL characters become U+FFFD.
 
 ### `process.finish`
 

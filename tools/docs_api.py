@@ -129,6 +129,8 @@ ADAPTER_SIGNATURES = {
     "sdl.memory", "sdl.writer", "sdl.tell", "sdl.stream_size", "sdl.seek", "sdl.contents",
     "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
     "sdl.write_uint", "sdl.write_int",
+    "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
+    "process.pipe_read", "process.pipe_write", "process.pipe_wait",
     "net.ws_connect", "net.ws_accept",
     "crypto.verify_hmac_sha256",
     "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
@@ -167,6 +169,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
              "net": ("Datagram",),
+             "process": ("CapturedOutput",),
              "pcm": ("Level",),
              "sdl": ("DateTime", "DayInfo", "Roll", "Wave", "AudioSpec", "Rect", "Point", "Vertex",
                      "PixelSpec", "IndexSpec"),
@@ -213,6 +216,8 @@ def rustv_sources():
     yield "json", ROOT / "core/json_snapshot.rv"
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
+    yield "process", ROOT / "core/process_io.rv"
+    yield "process", ROOT / "core/process.rv"
     yield "service", ROOT / "core/service.rv"
     for name in ("time", "controls", "stream", "audio", "audio_stream", "audio_frames",
                  "draw", "index", "pixels", "image", "blit"):

@@ -21,6 +21,14 @@ packs still discard the setup tools. Check both layouts with
 
 ## Native child processes
 
+`core/process.rv` selects the shell, keeps native paths intact and
+handles bounded and separate output. `core/process_io.rv` decides line
+framing, truncation, log rotation and exit handling. Run both synchronously
+on the worker with one lock per child. The read limit includes one probe
+byte, saturating at the largest integer. Rejected children must be killed
+and reaped before returning. `python3 tools/contracts.py stdlib.process`
+checks the boundary with real children and direct callback tests.
+
 `stdlib/modules/process.rs` uses the system runtime and the existing
 Unix rustix dependency. Keep it enabled for native portable builds,
 including headless packs. The compiler checks `bootstrap/targets.rs`
