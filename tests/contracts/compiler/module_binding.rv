@@ -44,58 +44,68 @@ fn test_module_headers() -> result<unit> {
 }
 
 fn test_module_header_errors() -> result<unit> {
-    let long = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstu";
-    test.equal(utf8.byte_len(long), 99);
-    for name in ["", "fn", long] {
-        binding_failure([["module", name]], 0, 1, "expected a module name of up to 96 characters")?;
-    }
-    binding_failure([["module", long[..96]]], 0, 2, "expected ; after module name")?;
-    binding_failure([["use", "local"]], 0, 2, "expected a local module name")?;
-    binding_failure([["use", "local", "absent", ".", "names", ";"]], 0, 2, "no dependency")?;
-    binding_failure([["use", "local", "kit"]], 0, 3, "expected ; after local import")?;
-    for bad in ["lantern", "let"] {
-        binding_failure([["use", "local", "kit", "as", bad]], 0, 4, "duplicate or reserved module alias " + bad)?;
-    }
-    binding_failure([["use", "std", "kit", ";", "use", "local", "kit", ";"]],
-                    0, 6, "duplicate or reserved module alias kit")?;
-    binding_failure([["use", "local", "kit", ";", "use", "rust", "pkg", "as", "kit", ";"]],
-                    0, 8, "duplicate or reserved module alias kit")?;
-    binding_failure([["module", "kit", ";", "__rv_local_x"]], 0, 3,
-                    "names beginning with __rv_local_ are reserved for local modules")?;
-    ok(())
+    trials(|n| {
+        let kit = "kit_" + int_text(n);
+        let allowed = kit + utf8.repeat("a", 96 - utf8.byte_len(kit));
+        let long = allowed + "x";
+        test.equal(utf8.byte_len(long), 97);
+        let ok(valid) = bind_example([["module", allowed, ";"]]) else { return err("96 byte module"); };
+        test.equal(list_len(valid.edits), 1);
+        for name in ["", "fn", long] {
+            binding_failure([["module", name]], 0, 1, "expected a module name of up to 96 characters")?;
+        }
+        binding_failure([["module", long[..96]]], 0, 2, "expected ; after module name")?;
+        binding_failure([["use", "local"]], 0, 2, "expected a local module name")?;
+        binding_failure([["use", "local", "absent", ".", "names", ";"]], 0, 2, "no dependency")?;
+        binding_failure([["use", "local", kit]], 0, 3, "expected ; after local import")?;
+        for bad in ["lantern", "let"] {
+            binding_failure([["use", "local", kit, "as", bad]], 0, 4, "duplicate or reserved module alias " + bad)?;
+        }
+        binding_failure([["use", "std", kit, ";", "use", "local", kit, ";"]],
+                        0, 6, "duplicate or reserved module alias " + kit)?;
+        binding_failure([["use", "local", kit, ";", "use", "rust", "pkg", "as", kit, ";"]],
+                        0, 8, "duplicate or reserved module alias " + kit)?;
+        binding_failure([["module", kit, ";", "__rv_local_" + kit]], 0, 3,
+                        "names beginning with __rv_local_ are reserved for local modules")?;
+        ok(())
+    })
 }
 
 fn test_module_declarations() -> result<unit> {
-    let data = ["struct", "Pair", "(", "list", "<", "fn", "(", "int", ")", "-", ">", "int", ">", "items",
-                ",", "fn", "(", ")", "point", ",", "int", "value", ")", ";"];
-    test.equal(module_labels(data, 0), [13, 18, 21]);
-    let variants = ["enum", "Mode", "{", "Read", ",", "Write", "(", "int", "value", ")", ",", "End", "}"];
-    test.equal(module_labels(variants, 0), [3, 5, 8, 11]);
-    test.equal(module_labels(["enum", "Empty", ";"], 0), list<int>());
-    test.equal(module_labels(["struct", "Bad", ">", ")", "name"], 0), list<int>());
-    let words = ["pub", "copy", "eq", "ord", "hash", "json", "csv", "sparse", "struct", "Point",
-                 "(", "int", "value", ")", ";", "type", "Name", "=", "int", ";", "type", "Row", "<",
-                 "T", ">", "=", "list", "<", "T", ">", ";", "trait", "Read", "{", "fn", "open", "}",
-                 "fn", "read", "<", "const", "N", ",", "const", "M", ">", "(", ")", "{", "}",
-                 "const", "limit", "=", "1", ";", "enum", "Mode", "{", "Quiet", "}", "fn", "(", ")", "type", "ignored"];
-    let header = ModuleHeader("kit", map<text,(text,int)>(), set<text>(), set<int>(), 0);
-    // Recovery leaves unmatched closing tokens to the normal parser.
-    let ok(extra) = module_collect(["}", "fn", "later"], header, map<text,bool>()) else {
-        return err("resume after closing token");
-    };
-    test.equal(map_get(extra.items, "later"), some(false));
-    let ok(items) = module_collect(words, header, map<text,bool>()) else { return err("valid declarations"); };
-    test.equal(map_keys(items.items), ["Mode", "Name", "Point", "Read", "Row", "limit", "read"]);
-    test.equal(map_get(items.items, "Point"), some(true));
-    test.equal(map_get(items.items, "read"), some(false));
-    test.expect(set_contains(items.omit, 0), "remove pub");
-    test.expect(set_contains(items.literals, 12), "protect field");
-    binding_failure([["module", "kit", ";", "pub"]], 0, 4, "missing declaration after pub")?;
-    binding_failure([["module", "kit", ";", "pub", "pub"]], 0, 4, "expected fn, const, struct, enum or type after pub")?;
-    binding_failure([["module", "kit", ";", "fn", "for"]], 0, 4, "expected a module item name after fn")?;
-    binding_failure([["module", "kit", ";", "fn", "name"], ["module", "kit", ";", "enum", "name"]],
-                    1, 4, "duplicate declaration kit.name")?;
-    ok(())
+    trials(|n| {
+        let item = "member_" + int_text(n);
+        let field = "field_" + int_text(draw(n, 1));
+        let data = ["struct", "Pair", "(", "list", "<", "fn", "(", "int", ")", "-", ">", "int", ">", field,
+                    ",", "fn", "(", ")", item, ",", "int", field, ")", ";"];
+        test.equal(module_labels(data, 0), [13, 18, 21]);
+        let variants = ["enum", "Mode", "{", "Read", ",", item, "(", "int", field, ")", ",", "End", "}"];
+        test.equal(module_labels(variants, 0), [3, 5, 8, 11]);
+        test.equal(module_labels(["enum", "Empty", ";"], 0), list<int>());
+        test.equal(module_labels(["struct", item, ">", ")", item], 0), list<int>());
+        let words = ["pub", "copy", "eq", "ord", "hash", "json", "csv", "sparse", "struct", "Point",
+                     "(", "int", field, ")", ";", "type", "Name", "=", "int", ";", "type", "Row", "<",
+                     "T", ">", "=", "list", "<", "T", ">", ";", "trait", "Read", "{", "fn", "open", "}",
+                     "fn", "read", "<", "const", "N", ",", "const", "M", ">", "(", ")", "{", "}",
+                     "const", "limit", "=", "1", ";", "enum", "Mode", "{", "Quiet", "}", "fn", "(", ")", "type", field];
+        let header = ModuleHeader("kit", map<text,(text,int)>(), set<text>(), set<int>(), 0);
+        // Recovery leaves unmatched closing tokens to the normal parser.
+        let ok(extra) = module_collect(["}", "fn", item], header, map<text,bool>()) else {
+            return err("resume after closing token");
+        };
+        test.equal(map_get(extra.items, item), some(false));
+        let ok(items) = module_collect(words, header, map<text,bool>()) else { return err("valid declarations"); };
+        test.equal(map_keys(items.items), ["Mode", "Name", "Point", "Read", "Row", "limit", "read"]);
+        test.equal(map_get(items.items, "Point"), some(true));
+        test.equal(map_get(items.items, "read"), some(false));
+        test.expect(set_contains(items.omit, 0), "remove pub");
+        test.expect(set_contains(items.literals, 12), "protect field");
+        binding_failure([["module", "kit", ";", "pub"]], 0, 4, "missing declaration after pub")?;
+        binding_failure([["module", "kit", ";", "pub", "pub"]], 0, 4, "expected fn, const, struct, enum or type after pub")?;
+        binding_failure([["module", "kit", ";", "fn", "for"]], 0, 4, "expected a module item name after fn")?;
+        binding_failure([["module", "kit", ";", "fn", item], ["module", "kit", ";", "enum", item]],
+                        1, 4, "duplicate declaration kit." + item)?;
+        ok(())
+    })
 }
 
 // Expand the plan like the bridge, asserting that no two ranges overlap.
@@ -145,48 +155,103 @@ fn test_module_binding() -> result<unit> {
 }
 
 fn test_module_visibility() -> result<unit> {
-    let kit = ["module", "kit", ";", "fn", "hidden", "pub", "fn", "read"];
-    let reader = ["use", "local", "kit", ";", "kit", "."];
-    binding_failure([kit, ["use", "local", "kti", ";"]], 1, 2, "unknown local module kti\n  = did you mean `kit`?")?;
-    binding_failure([kit, reader], 1, 6, "unknown member of module kit ")?;
-    binding_failure([kit, ["use", "local", "kit", ";", "kit", ".", "hidden"]], 1, 6,
-                    "kit.hidden is private\n  = add `pub` to its declaration to share it")?;
-    binding_failure([kit, ["use", "local", "kit", ";", "kit", ".", "hidde"]], 1, 6, "unknown member of module kit hidde")?;
-    binding_failure([kit, ["module", "kit", ";", "use", "local", "kit", ";", "kit", ".", "hidde"]], 1, 9,
-                    "unknown member of module kit hidde\n  = did you mean `hidden`?")?;
-    let ok(private) = bind_example([kit, ["module", "kit", ";", "use", "local", "kit", ";", "kit", ".", "hidden"]]) else {
-        return err("private member visible inside module");
-    };
-    test.equal(private.edits[1][1].words, [module_symbol("kit", "hidden")]);
-    let h = ModuleHeader("", map<text,(text,int)>(), set<text>(), set<int>(), 0);
-    let ok(empty) = module_edits([], ModuleScope(h, h.omit, set<int>()), map<text,map<text,bool>>()) else {
-        return err("no edits expected");
-    };
-    test.equal(list_len(empty), 0);
-    test.equal(spelling_width("éé"), 0);
-    test.equal(spelling_width("kit"), 3);
-    test.equal(spelling_unknown("name", "ab", ["ab"]), "unknown name ab");
-    test.equal(spelling_unknown("name", "ab", ["aa", "ac"]), "unknown name ab");
-    test.equal(spelling_unknown("name", "aé", ["ab"]), "unknown name aé");
-    ok(())
+    trials(|n| {
+        let typo = if n == 0 { "hidde" } else { "hidden_" + int_text(n) };
+        let secret = typo + "n";
+        let kit = ["module", "kit", ";", "fn", secret, "pub", "fn", "read"];
+        let reader = ["use", "local", "kit", ";", "kit", "."];
+        binding_failure([kit, ["use", "local", "kti", ";"]], 1, 2, "unknown local module kti\n  = did you mean `kit`?")?;
+        binding_failure([kit, reader], 1, 6, "unknown member of module kit ")?;
+        binding_failure([kit, ["use", "local", "kit", ";", "kit", ".", secret]], 1, 6,
+                        "kit." + secret + " is private\n  = add `pub` to its declaration to share it")?;
+        binding_failure([kit, ["use", "local", "kit", ";", "kit", ".", typo]], 1, 6, "unknown member of module kit " + typo)?;
+        binding_failure([kit, ["module", "kit", ";", "use", "local", "kit", ";", "kit", ".", typo]], 1, 9,
+                        "unknown member of module kit " + typo + "\n  = did you mean `" + secret + "`?")?;
+        let ok(private) = bind_example([kit, ["module", "kit", ";", "use", "local", "kit", ";", "kit", ".", secret]]) else {
+            return err("private member visible inside module");
+        };
+        test.equal(private.edits[1][1].words, [module_symbol("kit", secret)]);
+        let h = ModuleHeader("", map<text,(text,int)>(), set<text>(), set<int>(), 0);
+        let ok(empty) = module_edits([], ModuleScope(h, h.omit, set<int>()), map<text,map<text,bool>>()) else {
+            return err("no edits expected");
+        };
+        test.equal(list_len(empty), 0);
+        test.equal(spelling_width(typo + "é"), 0);
+        test.equal(spelling_width(secret), utf8.byte_len(secret));
+        test.equal(spelling_unknown("name", typo, [secret, secret]),
+                   "unknown name " + typo + "\n  = did you mean `" + secret + "`?");
+        test.equal(spelling_unknown("name", "ab", ["ab"]), "unknown name ab");
+        test.equal(spelling_unknown("name", "ab", ["aa", "ac"]), "unknown name ab");
+        test.equal(spelling_unknown("name", "aé", ["ab"]), "unknown name aé");
+        ok(())
+    })
 }
 
 fn test_module_interfaces() -> result<unit> {
-    let use_it = ["use", "std", "streams", "as", "io", ";", "io", ".", "read"];
-    let api = ["fn", "write", "fn", "read"];
-    let ok(plan) = module_bind([use_it, api], ["streams"], |i, n| n, |i, k, n| ok(n)) else {
-        return err("interface");
-    };
-    let name = module_standard("streams");
-    let read = module_symbol(name, "read");
-    let write = module_symbol(name, "write");
-    test.equal(plan.imports, "#[allow(unused_imports)] use rustv_modules::streams::{rv_read as rv_" +
-               read + ",rv_write as rv_" + write + ",};\n");
-    test.equal(edit_example(use_it, plan.edits[0])?, ["use", "std", "streams", "as", "io", ";", read]);
-    let wrong = ["use", "std", "streams", ";", "streams", ".", "raed"];
-    let err(issue) = module_bind([wrong, api], ["streams"], |i, n| n, |i, k, n| ok(n)) else {
-        return err("unknown interface item");
-    };
-    test.equal(issue, (0, 6, "unknown member of module streams raed\n  = did you mean `read`?"));
-    ok(())
+    trials(|n| {
+        let alias = "io_" + int_text(n);
+        let use_it = ["use", "std", "streams", "as", alias, ";", alias, ".", "read"];
+        let api = ["fn", "write", "fn", "read"];
+        let ok(plan) = module_bind([use_it, api], ["streams"], |i, key| key, |i, k, key| ok(key)) else {
+            return err("interface");
+        };
+        let name = module_standard("streams");
+        let read = module_symbol(name, "read");
+        let write = module_symbol(name, "write");
+        test.equal(plan.imports, "#[allow(unused_imports)] use rustv_modules::streams::{rv_read as rv_" +
+                   read + ",rv_write as rv_" + write + ",};\n");
+        test.equal(edit_example(use_it, plan.edits[0])?, ["use", "std", "streams", "as", alias, ";", read]);
+        let wrong = ["use", "std", "streams", ";", "streams", ".", "raed"];
+        let err(issue) = module_bind([wrong, api], ["streams"], |i, key| key, |i, k, key| ok(key)) else {
+            return err("unknown interface item");
+        };
+        test.equal(issue, (0, 6, "unknown member of module streams raed\n  = did you mean `read`?"));
+        ok(())
+    })
+}
+
+fn test_module_plan_bounds() -> result<unit> {
+    trials(|n| {
+        let label = "case_" + int_text(n);
+        let words = ["enum", "Kind", "{", label, "(", "u16", "value", ")", "}"];
+        test.equal(module_labels(words, 0), [3, 6]);
+        for pos in [list_len(words), list_len(words) + n%8, MAX_INT-1, MAX_INT] {
+            test.equal(module_labels(words, pos), list<int>());
+        }
+        test.equal(module_labels([], 0), list<int>());
+        ok(())
+    })
+}
+
+fn test_module_interface_count() -> result<unit> {
+    trials(|n| {
+        let count = n % 5;
+        let files = [for i in 0..count { ["module", "m" + int_text(i), ";", "fn", "get"] }];
+        let interfaces = [for i in 0..count+1 { "lib" + int_text(i) }];
+        let mut seen = 0;
+        let err(failure) = module_bind(files, interfaces, |i, name| {
+            seen += 1;
+            name
+        }, |i, key, name| ok(name)) else { return err("missing interface file accepted"); };
+        test.equal(failure, (0, 0, "more standard interfaces than input files"));
+        test.equal(seen, 0);
+        ok(())
+    })
+}
+
+fn test_module_edit_limits() -> result<unit> {
+    trials(|n| {
+        let words = [for i in 0..1+n%32 { "token_" + int_text(i) }];
+        // Even an inconsistent omission set cannot produce a source
+        // edit whose inclusive upper bound is beyond the token buffer.
+        let mut omit = set<int>();
+        for i in 0..list_len(words)+1 { set_insert(omit, i); }
+        let header = ModuleHeader("", map<text,(text,int)>(), set<text>(), omit, 0);
+        let scope = ModuleScope(header, omit, set<int>());
+        let ok(plan) = module_edits(words, scope, map<text,map<text,bool>>()) else {
+            return err("omitted file");
+        };
+        test.equal(edit_example(words, plan)?, list<text>());
+        ok(())
+    })
 }

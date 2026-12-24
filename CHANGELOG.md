@@ -238,7 +238,7 @@
 
 - Later compiler stages now check [native interfaces](compiler/abi.rv) and generate C headers, C wrappers and safe Rust slice adapters in RustV. Shared records appear once, before their users. [Generated layouts](docs/contract-tests.md#check-native-record-layouts) check the order and types of C declarations and the 128-level nesting limit. Byte views may still refer to static storage only when there are no borrowed inputs.
 
-- Later compiler stages use RustV to bind [local names](compiler/module_names.rv) and restore readable package paths in diagnostics. The [module binder](compiler/module_binding.rv) resolves aliases and checks visibility across files. Named fields, method names and argument labels retain their original spelling.
+- Later compiler stages use RustV to bind [local names](compiler/module_names.rv) and restore readable package paths in diagnostics. The [module binder](compiler/module_binding.rv) resolves aliases and checks visibility across files. Named fields, method names and argument labels retain their original spelling. The [module tests](docs/contract-tests.md#check-package-imports) also cover truncated imports, interface counts, UTF-8 offsets and the limits of token edits.
 
 - Later compiler stages now resolve [package imports](compiler/package_scope.rv) in RustV. A shared dependency counts once even when reached through multiple keys. Ambiguous imports retain the same ordered suggestions, including quotes around keys containing hyphens. Standalone playground exports use RustV to assign distinct module names and preserve local aliases.
 

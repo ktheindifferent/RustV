@@ -2461,6 +2461,13 @@ stop at the first unsupported record and name it in the diagnostic.
 
 ## Check package imports
 
+Run `python3 tools/contracts.py compiler.module_names compiler.module_binding --stage 2 --cases 256 --seed 955310`.
+The tests supply each prefix of an import through a callback that
+indexes only that prefix. They check where UTF-8 module names end,
+which private names can appear in suggestions and whether each edit
+fits the original token list. Replay 0 to check empty input, too many
+interfaces, a missing declaration and a deletion at the end of a file.
+
 Run `python3 tools/contracts.py compiler.package_scope language.diagnostics --stage 2 --cases 128 --seed 886405 --sdk-coverage`.
 The resolver tests compare the modules it visits with reachability in a
 small graph. They include cycles and self references and check the byte

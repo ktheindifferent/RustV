@@ -1288,6 +1288,16 @@ under `trials`. An example alone left the rejecting branch of
 one lookup on entry and one on exit per record. A 129th lookup on
 descent must stop before emitting the declarations.
 
+Run `python3 tools/contracts.py compiler.module_names compiler.module_binding --stage 2 --cases 256 --seed 955310`.
+The driver uses a checked token provider and appends one file per
+standard interface. The direct tests also exercise shorter buffers
+and inconsistent counts. In `compiler/module_names.rv` guard reads
+against the supplied count. In `compiler/module_binding.rv` validate
+the declaration start and interface count before indexing or subtracting.
+Keep inclusive edit endpoints inside the token buffer, even when an
+omission set extends past EOF. Check the bridge against
+`tests/contracts/compiler/module_binding.rv` and `bootstrap/modules.rs`.
+
 Run `python3 tools/contracts.py compiler.package_scope language.diagnostics --stage 2 --cases 128 --seed 886405 --sdk-coverage`.
 The package cases compare graph reachability and import spans with local
 oracles. Keep `rustv-import` beside the selected driver in

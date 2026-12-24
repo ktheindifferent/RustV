@@ -55,6 +55,9 @@ fn test_local_names() -> result<unit> {
     }
     trials(|n| {
         let name = "item_" + int_text(n);
+        test.equal(module_name(name), true);
+        test.equal(module_name("9" + name), false);
+        test.equal(module_name(["pub", "module", "use", "local", "path"][n % 5]), false);
         let words = ["module", "kit", ";", "use", "local", name, ";",
                      "use", "std", name, "as", "label", ";", "fn", "run", "use", "std", "late"];
         test.equal(module_uses(list_len(words), name, |at| type_token(words, at)), true);
@@ -62,6 +65,57 @@ fn test_local_names() -> result<unit> {
         let short = ["use", "std", "other"];
         test.equal(module_uses(3, name, |at| type_token(short, at)), false);
         test.equal(module_uses(0, name, |at| ""), false);
+        ok(())
+    })
+}
+
+fn test_module_import_bounds() -> result<unit> {
+    trials(|n| {
+        let name = "Lib" + int_text(n);
+        let mut words = if n % 2 == 0 { ["module", name, ";"] } else { list<text>() };
+        let prefix = list_len(words);
+        list_extend(words, ["use", "local", name, ";", "use", "std", name, "as", "p", ";",
+                            "fn", "f", "use", "std", "late", ";"]);
+        // The callback only supplies the advertised prefix. A truncated
+        // import must never request the next token from the caller.
+        for limit in 0..list_len(words)+1 {
+            let slice = [for i in 0..limit { words[i] }];
+            test.equal(module_uses(limit, name, |i| slice[i]), limit >= prefix+7);
+            test.equal(module_uses(limit, "late", |i| slice[i]), false);
+        }
+        ok(())
+    })
+}
+
+fn test_module_owner_spans() -> result<unit> {
+    trials(|n| {
+        let prefix = utf8.repeat("é", n % 8);
+        let begin = utf8.byte_len(prefix);
+        let name = "枝🌱" + int_text(n);
+        let size = utf8.byte_len(name);
+        let digits = int_text(size);
+        let start = begin + utf8.byte_len(digits) + 1;
+        let value = prefix + digits + "_" + name + "_item";
+        test.equal(module_span(value, begin), some((start, start + size)));
+        test.equal(module_span(value, utf8.byte_len(value)), none());
+        test.equal(module_span(value, MAX_INT), none());
+        test.equal(module_span(value[..start + size], begin), none());
+        for count in [1, 2, 4, 5, 6, size + 1, MAX_INT] {
+            let part = int_text(count) + "_" + name + "_item";
+            test.equal(module_span(part, 0), none());
+            test.equal(module_interface("rv___rv_local_" + part), none());
+            let broken = "__rv_local_" + part + " ";
+            test.equal(module_display(broken + module_symbol("lib", "next")), broken + "lib.next");
+        }
+        let overflow = int_text(MAX_INT) + int_text(n%10) + "__bad";
+        test.equal(module_span(overflow, 0), none());
+        test.equal(module_span(digits + "x", 0), none());
+        let trusted = module_standard("lib");
+        let owner = "+" + int_text(utf8.byte_len(trusted)) + "_" + trusted + "_";
+        let target = "rv___rv_local_" + owner + name;
+        let some((a,b)) = module_interface(target) else { return err("lost standard owner"); };
+        test.expect(a < b && b < utf8.byte_len(target), "invalid interface span");
+        test.equal((target[a..b], target[b+1..]), ("lib", name));
         ok(())
     })
 }
