@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text;
 use std encoding;
 use std math;
 use std elf;
@@ -366,6 +367,190 @@ fn test_elf32_extended_indices() -> result<unit> {
         for i in [1, 5] {
             test.expect(is_err(elf.relocations(obj, i)), "expected relocation table");
             test.expect(is_err(elf.symbols(obj, i)), "expected symbol table");
+        }
+        ok(())
+    })
+}
+
+// Construct an ELF32 position-independent image without the ELF64 writer.
+// The program headers are in reverse address order. The entry is the last
+// initialized byte of the executable segment. Its zero-fill tail ends at
+// the first byte of the data segment.
+fn elf32_image(int n, bool little, int base, int used) -> result<bytes> {
+    let tag = if little {
+        hex"7f454c46010101"
+    } else {
+        hex"7f454c46010201"
+    };
+    b.build(124, 0, [
+        b.Patch(0, tag), b.uint(16, 3, 2, little)?, b.uint(18, 3, 2, little)?,
+        b.uint(20, 1, 4, little)?, b.uint(24, base + used - 1, 4, little)?,
+        b.uint(28, 52, 4, little)?, b.uint(40, 52, 2, little)?,
+        b.uint(42, 32, 2, little)?, b.uint(44, 2, 2, little)?,
+        // ELF32 flags follow the lengths, unlike the ELF64 layout.
+        b.uint(52, 1, 4, little)?, b.uint(56, 120, 4, little)?,
+        b.uint(60, base + 8, 4, little)?, b.uint(64, 0x1008, 4, little)?,
+        b.uint(68, 4, 4, little)?, b.uint(72, 4, 4, little)?,
+        b.uint(76, 6, 4, little)?, b.uint(80, 4, 4, little)?,
+        b.uint(84, 1, 4, little)?, b.uint(88, 116, 4, little)?,
+        b.uint(92, base, 4, little)?, b.uint(96, 0x1000, 4, little)?,
+        b.uint(100, used, 4, little)?, b.uint(104, 8, 4, little)?,
+        b.uint(108, 5, 4, little)?, b.uint(112, 4, 4, little)?,
+        b.Patch(116, sample_bytes(n, 8))
+    ])
+}
+
+fn test_elf32_load_boundaries() -> result<unit> {
+    trials(|n| {
+        let little = n % 2 == 0;
+        let base = 4 * (1 + draw(n, 0) % 65536);
+        let used = 1 + draw(n, 1) % 4;
+        let file = elf32_image(n, little, base, used)?;
+        let obj = elf.parse(file)?;
+        let segments = elf.segments(obj);
+        test.equal(list_len(segments), 2);
+        let first = segments[0];
+        let second = segments[1];
+        test.equal((first.kind, first.flags, first.offset, first.address), (1, 6, 120, base + 8));
+        test.equal((first.physical, first.file_size, first.memory_size, first.alignment), (0x1008, 4, 4, 4));
+        test.equal((second.kind, second.flags, second.offset, second.address), (1, 5, 116, base));
+        test.equal((second.physical, second.file_size, second.memory_size, second.alignment), (0x1000, used, 8, 4));
+        // The biased data segment ends exactly at 0xffffffff.
+        let bias = 0xfffffff4 - base;
+        let code = elf.Mapping(0xfffffff4, 5, file[116..116 + used], 8 - used);
+        let data = elf.Mapping(0xfffffffc, 6, file[120..], 0);
+        let plan = elf.plan(obj, bias, 12)?;
+        test.equal((plan.entry, plan.size), (0xfffffff4 + used - 1, 12));
+        test.equal(plan.mappings, [code, data]);
+        test.expect(is_err(elf.plan(obj, bias, 11)), "budget excludes one byte");
+        test.expect(is_err(elf.plan(obj, MAX_INT, 12)), "entry plus bias overflows");
+        test.expect(is_err(elf.plan(obj, bias + 4, 12)), "second mapping exceeds 32 bits");
+        test.expect(is_err(elf.plan(obj, bias - 1, 12)), "misaligned bias");
+        // Valid segment records can still violate the static load policy.
+        for (at, value) in [(24, base + used), (60, base + 4), (108, 7), (52, 2), (52, 3), (52, 7)] {
+            let bad = elf.parse(b.patch(file, [b.uint(at, value, 4, little)?])?)?;
+            test.expect(is_err(elf.plan(bad, 0, 12)), f"invalid load plan at {at} with {value}");
+        }
+        let note = elf.parse(b.patch(file, [b.uint(52, 4, 4, little)?])?)?;
+        test.equal(elf.plan(note, bias, 8)?.mappings, [code]);
+        let faults = [(56, 121), (60, base + 9), (60, 0xfffffffd), (72, 3), (80, 3), (112, 6)];
+        let (field, value) = faults[draw(n, 2) % list_len(faults)];
+        test.expect(is_err(elf.parse(b.patch(file, [b.uint(field, value, 4, little)?])?)), "invalid segment");
+        ok(())
+    })
+}
+
+// A zero-fill section may span a large address range without allocating
+// those bytes. Its final location is valid, and a zero-size symbol may
+// point one byte past it. A relocation must still target an actual byte.
+fn test_elf64_relocation_limits() -> result<unit> {
+    trials(|n| {
+        let little = draw(n, 1) % 2 == 0;
+        let extent = if n == 0 {
+            MAX_INT
+        } else {
+            n
+        };
+        let section = elf.Part(".space", 3, 4096, b"", extent);
+        let local = elf.Symbol("", 0, 0, 0, 1, extent - 1, 1);
+        let end = elf.Symbol("終", 15, 15, 3, 1, extent, 0);
+        let symbols = [local, end];
+        let extra = some(math.i64_from_bits(draw(n, 0)));
+        let last = elf.Relocation(1, extent - 1, 2, 0xffffffff, extra);
+        let file = elf.relocatable64(65535, little, [section], symbols, [last])?;
+        let obj = elf.parse(file)?;
+        test.expect(buf.len(file) < 8192, "zero-fill data expanded");
+        test.equal(elf.header(obj).machine, 65535);
+        test.equal(elf.sections(obj)[1].size, extent);
+        test.equal(elf.contents(obj, 1)?, b"");
+        test.equal(elf.sections(obj)[3].info, 2);
+        let records = elf.symbols(obj, 3)?;
+        test.equal(list_len(records), 3);
+        test.equal((records[1], records[2]), (local, end));
+        test.equal(elf.relocations(obj, 4)?, [last]);
+
+        // Turn the last section into REL. The bytes immediately after the
+        // record still contain a signed addend, outside the new extent.
+        let at = buf.len(file) - 64;
+        let implicit = b.patch(file, [
+            b.uint(at + 4, 9, 4, little)?, b.uint(at + 32, 16, 8, little)?,
+            b.uint(at + 56, 16, 8, little)?
+        ])?;
+        let rel = elf.parse(implicit)?;
+        test.equal(elf.relocations(rel, 4)?, [elf.Relocation(1, extent - 1, 2, 0xffffffff, none())]);
+        let record = elf.sections(rel)[4].offset;
+        let outside = elf.parse(b.patch(implicit, [b.uint(record, extent, 8, little)?])?)?;
+        test.expect(is_err(elf.relocations(outside, 4)), "REL offset past zero-fill");
+        let stride = elf.parse(b.patch(file, [b.uint(at - 8, 23, 8, little)?])?)?;
+        test.expect(is_err(elf.relocations(stride, 4)), "linked symbol stride");
+        let bad = [
+            elf.Relocation(0, 0, 1, 1, extra), elf.Relocation(2, 0, 1, 1, extra),
+            elf.Relocation(1, extent, 1, 1, extra), elf.Relocation(1, 0, 3, 1, extra),
+            elf.Relocation(1, 0, 1, 0x100000000, extra), elf.Relocation(1, 0, 1, 1, none())
+        ];
+        let fault = bad[draw(n, 2) % list_len(bad)];
+        test.expect(is_err(elf.relocatable64(62, little, [section], symbols, [fault])), "invalid RELA written");
+        let past = elf.Symbol("end", 1, 0, 0, 1, extent, 1);
+        test.expect(is_err(elf.relocatable64(62, little, [section], [local, past], [last])), "symbol beyond end");
+        test.expect(is_err(elf.relocatable64(62, little, [section], [end, local], [last])), "local after external");
+        let reserved = elf.Part(".rela.space", 0, 1, b"x", 0);
+        test.expect(is_err(elf.relocatable64(62, little, [section, reserved], symbols, [last])), "duplicate RELA name");
+        ok(())
+    })
+}
+
+fn test_elf_header_and_part_limits() -> result<unit> {
+    trials(|n| {
+        let little = n % 2 == 0;
+        let file = elf32_image(n, little, 8192, 4)?;
+        let invalid = [
+            (0, 0, 1), (4, 0, 1), (4, 3, 1), (5, 0, 1), (5, 3, 1), (6, 0, 1),
+            (20, 2, 4), (40, 51, 2), (42, 31, 2), (44, 3, 2), (44, 65535, 2),
+            (48, 1, 2), (50, 1, 2), (28, 0xffffffff, 4)
+        ];
+        let (field, value, width) = invalid[draw(n, 0) % list_len(invalid)];
+        let corrupt = b.patch(file, [b.uint(field, value, width, little)?])?;
+        test.expect(is_err(elf.parse(corrupt)), f"ELF32 header offset {field} accepted {value}");
+        let size = draw(n, 1) % buf.len(file);
+        test.expect(is_err(elf.parse(file[..size])), "truncated ELF32 header, table or segment");
+        let parts = list<elf.Part>();
+        let symbols = list<elf.Symbol>();
+        let fixes = list<elf.Relocation>();
+        test.expect(is_err(elf.relocatable64(62, little, parts, symbols, fixes)), "no parts");
+        test.expect(is_err(elf.executable64(62, little, 0, list<elf.Mapping>())), "no mappings");
+        let machine = if n % 2 == 0 {
+            0
+        } else {
+            65536
+        };
+        let good = elf.Part(".one", 2, 1, b"1", 0);
+        test.expect(is_err(elf.relocatable64(machine, little, [good], symbols, fixes)), "machine out of range");
+        let bad = [
+            elf.Part("", 0, 1, b"1", 0), elf.Part(".symtab", 0, 1, b"1", 0),
+            elf.Part(".strtab", 0, 1, b"1", 0), elf.Part("x\0y", 0, 1, b"1", 0),
+            elf.Part("x", 0, 3, b"1", 0), elf.Part("x", 0, 8192, b"1", 0),
+            elf.Part("x", 5, 1, b"1", 0), elf.Part("x", 8, 1, b"1", 0),
+            elf.Part("x", 0, 1, b"1", 1)
+        ];
+        let part = bad[draw(n, 2) % list_len(bad)];
+        test.expect(is_err(elf.relocatable64(62, little, [part], symbols, fixes)), "invalid part");
+        if n == 0 {
+            // With 128 program headers the first payload starts at 8192.
+            // Share one chunk among the mappings. The last initialized byte
+            // would be one byte past the 128 MiB file limit.
+            let chunk = b.fill(1048576, 65)?;
+            let mut mappings = list<elf.Mapping>();
+            for i in 0..128 {
+                let body = if i == 127 { chunk[..1048576 - 8192 + 1] } else { chunk };
+                push(mappings, elf.Mapping(i * 1048576, 5, body, 0));
+            }
+            test.equal(elf.executable64(62, little, 0, mappings), err("ELF file exceeds 128 MiB"));
+            let name = text.repeat("é", 2048);
+            let exact = elf.Part(name, 0, 1, b"x", 0);
+            let over = elf.Part(name + "x", 0, 1, b"x", 0);
+            let full = elf.relocatable64(62, little, [exact], symbols, fixes)?;
+            test.equal(elf.find(elf.parse(full)?, name), some(1));
+            test.expect(is_err(elf.relocatable64(62, little, [over], symbols, fixes)), "4097-byte name");
         }
         ok(())
     })

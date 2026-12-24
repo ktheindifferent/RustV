@@ -1706,6 +1706,13 @@ last four addresses in the 32-bit address space, counts and indices
 stored in the null section, and sign extension of relocation addends.
 The tests distinguish structural errors from invalid symbol and
 relocation records that are checked only on request.
+The load tests place two segments in reverse order and check the sorted
+plan against a 12-byte budget. They reject overlapping ranges, writable
+code, misaligned addresses and entry points in uninitialized data.
+The 64-bit tests keep zero-fill sections symbolic, compare REL records
+with explicit-addend RELA records and check the last valid offset of
+each section. Replay `0` to check 4,096-byte UTF-8 section names
+and an executable that would exceed the 128 MiB output limit by one byte.
 
 Archive trials separate padding in a BSD inline name from a leading
 zero byte in the member. They also check GNU name offsets and reject

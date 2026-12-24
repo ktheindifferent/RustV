@@ -1012,7 +1012,12 @@ Run `python3 tools/contracts.py stdlib.elf --stage 2 --cases 512 --seed 192389 -
 In `tests/contracts/stdlib/elf.rv`, keep the ELF32 fixture independent
 of the ELF64 writers. The four-byte string table accepts offset 3 for
 an empty name and rejects offset 4. Check symbol and relocation errors
-at decode time. Replay `0` for the BSD inline name limit.
+at decode time. The ELF32 program headers put data before code and move
+the final byte to 0xffffffff with a load bias. For ELF64, change RELA
+to REL while keeping the trailing bytes so the test checks whether
+the decoder ignores the old addend. Replay `0` for the BSD inline
+and ELF section name limits, a symbolic 64-bit zero-fill section and a
+128 MiB file size check that shares its one-MiB input across 128 mappings.
 
 Run `python3 tools/contracts.py stdlib.uefi --stage 2 --cases 256 --seed 967973 --sdk-coverage --timeout 1200`.
 In `tests/contracts/stdlib/uefi.rv`, compare references to a single
