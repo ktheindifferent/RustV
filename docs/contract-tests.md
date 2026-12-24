@@ -235,7 +235,9 @@ Each suite lives under `tests/contracts` and uses the
 test runner starts every `test_` function in a fresh process. The suite
 runs in a temporary directory under `build/contracts`. The runner copies
 the tests and RustV sources in `compiler`, `core` and `stdlib` before discovering
-the cases. Edits during a run take effect on the next run. Rebuild the SDK
+the cases. The copy includes the lock file, licenses and tools for offline
+SDL source verification. You can run it without initializing the optional
+RustV-SDL submodule. Edits during a run take effect on the next run. Rebuild the SDK
 after editing the library. A compile error, failed assertion, panic,
 timeout, duplicate, missing or unexpected result fails the command.
 Use `--timeout 300` for a five-minute budget per compile-and-test batch.

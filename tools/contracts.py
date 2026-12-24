@@ -274,12 +274,15 @@ def run_directory():
 
 def snapshot(destination, source=ROOT):
     """Use the same RustV sources for discovery, attribution and execution."""
-    for path in snapshot_files(source):
+    # The measured SDK uses the production recipes. The SDL rule verifies
+    # the source and license digest offline, without the direct checkout.
+    support = [source / "Makefile", source / "stdlib/sdl.lock",
+               source / "tools/rustv_sdl.py", source / "tools/game_sources.py",
+               *(source / "stdlib/sdl").glob("LICENSE*.txt")]
+    for path in (*snapshot_files(source), *support):
         copy = destination / path.relative_to(source)
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, copy)
-    # The measured SDK reuses the production recipes inside this copy.
-    shutil.copyfile(source / "Makefile", destination / "Makefile")
 
 
 def companion(name, work, root=ROOT):

@@ -789,6 +789,11 @@ fn test_fixed() -> bool { "trials(" != "" }
     source = first / suite["source"]
     source.write_text("fn test_original() -> bool { true }", encoding="utf-8")
     contracts.snapshot(frozen, first)
+    # Run the SDL generation prerequisite from the second copy. Neither
+    # the working tree nor the optional RustV-SDL submodule is available.
+    assert not (frozen / "stdlib/rustv-sdl").exists()
+    subprocess.run([sys.executable, "-B", "tools/rustv_sdl.py"], cwd=frozen,
+                   check=True, stdout=subprocess.PIPE, timeout=30)
     baseline = contracts.catalog(frozen)
     identity = baseline["source_id"]
     assert contracts.source_id(first) == identity

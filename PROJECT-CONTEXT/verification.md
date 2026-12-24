@@ -818,6 +818,10 @@ RustV's `core/lantern*.rv`, `stdlib/sdl/src` and new local subdirectories.
 Otherwise a recursive checkout adds duplicate SDL files and external
 examples with no corresponding SDK probes. Run `python3 tests/contract_runner.py`
 to check both forms of checkout and changes to the compiled sources.
+When changing `SDL_SUPPORT` in the Makefile, keep the prerequisites in
+`contracts.snapshot` in sync. The coverage builder runs the SDK recipes
+in a second copy, so the runner test executes the offline SDL verifier
+there to catch missing lock files, licenses or helper scripts.
 
 Run `python3 tools/contracts.py stdlib.log stdlib.tracing --stage 2 --cases 512 --seed 52961 --sdk-coverage --timeout 1200`.
 `test_log_levels` sends batches of up to 128 decimal inputs to a child
