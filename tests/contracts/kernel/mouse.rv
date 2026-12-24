@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+fn point_packet(native.Buffer state, int header, int dx, int dy) -> option<native.MouseEvent> {
+    if native.mouse_step(state,header) != none() || native.mouse_step(state,dx) != none() {
+        return none();
+    }
+    native.mouse_step(state,dy)
+}
+
+export fn test_kernel_mouse_layout(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let short = native.region(out,0,n%32);
+    let start = native.Point(3,4);
+    if native.mouse_init(short,0,7,9) || native.mouse_place(short,start) ||
+        native.mouse_step(short,8) != none() || native.mouse_cancel(short) != none() ||
+        native.mouse_init(out,1,7,9) || native.mouse_init(out,0,0,9) ||
+        native.mouse_init(out,4,7,~0) || !guard(out,0) { return violation(report,b"bounds"); }
+    let state = native.view(out);
+    if !native.mouse_init(out,0,7,9) || native.mouse_pointer(state) != some(native.Pointer(3,4,0)) ||
+        native.mouse_place(out,native.Point(7,2)) || native.mouse_place(out,native.Point(1,9)) ||
+        !native.mouse_place(out,native.Point(6,7)) || native.mouse_step(out,7) != none() ||
+        native.mouse_step(out,~0) != none() { return violation(report,b"position"); }
+    let some(m) = point_packet(out,9,4,22) else { return violation(report,b"sync"); };
+    if m.before != native.Pointer(6,7,0) || m.after != native.Pointer(6,0,1) || m.pressed != 1 ||
+        m.released != 0 || m.cancelled { return violation(report,b"clamp"); }
+    if native.mouse_step(out,8) != none() || native.mouse_step(out,13) != none() {
+        return violation(report,b"early");
+    }
+    let some(stop) = native.mouse_cancel(out) else { return violation(report,b"reset"); };
+    if !stop.cancelled || stop.before != m.after || stop.after != native.Pointer(6,0,0) ||
+        stop.released != 1 || stop.pressed != 0 { return violation(report,b"lost drag"); }
+    if point_packet(out,0x38,0,0) == none() || native.mouse_pointer(state) != some(native.Pointer(0,8,0)) {
+        return violation(report,b"restart");
+    }
+    for k in 0..6 {
+        let offset = native.u8(hex"000607101418",k);
+        if !native.mouse_init(out,0,7,9) { return ~0; }
+        native.put_u8(out,offset,255);
+        if native.mouse_pointer(state) != none() || native.mouse_cancel(out) != none() ||
+            native.mouse_step(out,8) != none() || native.mouse_place(out,start) {
+            return violation(report,b"broken state");
+        }
+    }
+    if !guard(out,32) { return violation(report,b"guard"); }
+    0
+}
+
+export fn test_kernel_mouse_motion(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.mouse_init(out,0,1025,1025) { return ~0; }
+    let mut old = native.Pointer(512,512,0);
+    let seed = n%512;
+    for i in 0..512 {
+        // Index from the negative end of the nine-bit range. Independent
+        // expected positions never need a signed integer or a clamp.
+        let a = (i+seed)%512;
+        let b = (i*251+n%512)%512;
+        let bits = (if a < 256 { 16 } else { 0 }) | (if b < 256 { 32 } else { 0 });
+        let buttons = (i+seed)%8;
+        let x = 256+a;
+        let y = 768-b;
+        if !native.mouse_place(out,native.Point(512,512)) { return ~0; }
+        let some(m) = point_packet(out,bits | 8 | buttons,a%256,b%256) else {
+            return violation(report,b"partial motion");
+        };
+        let after = native.Pointer(x,y,buttons);
+        if m.before != native.Pointer(512,512,old.buttons) || m.after != after || m.cancelled ||
+            m.pressed != (buttons & ~old.buttons) || m.released != (old.buttons & ~buttons) ||
+            m.lost_x || m.lost_y || m.wheel_up != 0 || m.wheel_down != 0 ||
+            native.mouse_pointer(native.view(out)) != some(after) {
+            return violation(report,b"signed movement");
+        }
+        old = after;
+    }
+    if !native.mouse_init(out,0,0xffffffff,0xffffffff) ||
+        !native.mouse_place(out,native.Point(0xfffffffe,0xfffffffe)) { return ~0; }
+    let some(edge) = point_packet(out,0x28,255,0) else { return ~0; };
+    if edge.after != edge.before || edge.lost_x || edge.lost_y { return violation(report,b"u32 edge"); }
+    let some(dx) = point_packet(out,0x49,255,11) else { return ~0; };
+    let some(dy) = point_packet(out,0x98,249,255) else { return ~0; };
+    if !dx.lost_x || dx.lost_y || dx.pressed != 1 || dy.lost_x || !dy.lost_y || dy.released != 1 ||
+        dx.after != native.Pointer(0xfffffffe,0xfffffff3,1) ||
+        dy.after != native.Pointer(0xfffffff7,0xfffffff3,0) || !guard(out,32) {
+        return violation(report,b"per-axis loss");
+    }
+    0
+}
+
+export fn test_kernel_mouse_buttons(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.mouse_init(out,3,1,1) { return ~0; }
+    for i in 0..256 {
+        let code = (n%256+i)%256;
+        if point_packet(out,15,8,8) != none() { return violation(report,b"wheel byte missing"); }
+        let some(w) = native.mouse_step(out,code) else { return violation(report,b"wheel"); };
+        if w.after != native.Pointer(0,0,7) || w.wheel_up > 128 || w.wheel_down >= 128 ||
+            (w.wheel_up+w.wheel_down != 0 && w.wheel_up != 0 && w.wheel_down != 0) ||
+            (256+w.wheel_down-w.wheel_up)%256 != code { return violation(report,b"wheel sign"); }
+    }
+    if !native.mouse_init(out,4,320,240) { return ~0; }
+    for i in 0..32 {
+        let held = (i+n%32)%32;
+        let header = 8+(held & 7);
+        let last = ((held & 24) << 1) | (i%16);
+        if point_packet(out,header,1,2) != none() { return ~0; }
+        let some(m) = native.mouse_step(out,last) else { return violation(report,b"five buttons"); };
+        if m.after != native.Pointer(161+i,118-2*i,held) || m.wheel_up > 8 || m.wheel_down >= 8 ||
+            (16+m.wheel_down-m.wheel_up)%16 != i%16 || m.cancelled {
+            return violation(report,b"wheel nibble");
+        }
+    }
+    if point_packet(out,9,100,100) != none() { return ~0; }
+    let some(m) = native.mouse_step(out,64) else { return violation(report,b"broken extension"); };
+    if !m.cancelled || m.after.buttons != 0 || m.after.x != m.before.x || !guard(out,32) {
+        return violation(report,b"cancel bad packet");
+    }
+    0
+}
+
+export fn test_kernel_mouse_canvas(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = native.surface(31,27,32+n%4,1) else { return ~0; };
+    let k = 1+n%5;
+    let some(parent) = native.canvas_at(s,1,2,6,5,k) else { return ~0; };
+    let some(p) = native.canvas_region(parent,2,1,4,3) else { return ~0; };
+    let x0 = 1+2*k;
+    let y0 = 2+k;
+    for i in 0..31*27 {
+        let x = i%31;
+        let y = i/31;
+        let actual = native.canvas_pick(p,native.Point(x,y));
+        let inside = x >= x0 && y >= y0 && x < x0+4*k && y < y0+3*k;
+        if let some(point) = actual {
+            let left = x0+point.x*k;
+            let top = y0+point.y*k;
+            if !inside || point.x >= 4 || point.y >= 3 ||
+                x < left || y < top || x >= left+k || y >= top+k {
+                return violation(report,b"outside cell");
+            }
+        } else if inside { return violation(report,b"missed pixel"); }
+    }
+    let mut bad = p;
+    bad.scale = 0;
+    if native.canvas_pick(bad,native.Point(x0,y0)) != none() ||
+        native.canvas_pick(p,native.Point(~0,~0)) != none() { return violation(report,b"forged view"); }
+    0
+}
+
+export fn test_kernel_mouse_stream(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = 1+n%509;
+    let height = 1+n%313;
+    let id = if n%3 == 0 { 0 } else { 2+n%3 };
+    if !native.mouse_init(out,id,width,height) { return ~0; }
+    let state = native.view(out);
+    let mut saved = native.Pointer(width/2,height/2,0);
+    let mut count = 0;
+    let mut flags = 0;
+    for i in 0..native.length(data) {
+        let byte = native.u8(data,i);
+        let event = native.mouse_step(out,byte);
+        if count != 0 { count += 1; }
+        else if (byte & 8) != 0 { flags = byte; count = 1; }
+        if count < 3 || (id != 0 && count == 3) {
+            if event != none() || native.mouse_pointer(state) != some(saved) {
+                return violation(report,b"partial packet changed the cursor");
+            }
+            continue;
+        }
+        let some(m) = event else { return violation(report,b"lost packet"); };
+        let next = m.after;
+        let broken = id == 4 && byte >= 64;
+        if m.before != saved || m.cancelled != broken || next.x >= width || next.y >= height ||
+            (m.pressed & m.released) != 0 || (saved.buttons ^ m.pressed ^ m.released) != next.buttons ||
+            (m.pressed & saved.buttons) != 0 || (m.released & next.buttons) != 0 ||
+            native.mouse_pointer(state) != some(next) { return violation(report,b"event summary"); }
+        if broken {
+            if next != native.Pointer(saved.x,saved.y,0) { return violation(report,b"broken motion"); }
+        } else if (next.buttons & 7) != (flags & 7) || m.lost_x != ((flags & 64) != 0) ||
+            m.lost_y != (flags >= 128) || (m.lost_x && next.x != saved.x) ||
+            (m.lost_y && next.y != saved.y) { return violation(report,b"overflow"); }
+        saved = next;
+        count = 0;
+    }
+    if !guard(out,32) { return violation(report,b"stream guard"); }
+    0
+}

@@ -161,6 +161,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
         (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
         (Path::new("core/native_keys.rv"), include_str!("../core/native_keys.rv")),
+        (Path::new("core/native_mouse.rv"), include_str!("../core/native_mouse.rv")),
         (Path::new("core/native_ata.rv"), include_str!("../core/native_ata.rv")),
         (Path::new("core/native_io.rv"), include_str!("../core/native_io.rv")),
         (Path::new("core/native_blocks.rv"), include_str!("../core/native_blocks.rv")),
@@ -253,6 +254,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type Alarm = rv_Alarm;
         pub type Modifiers = rv_Modifiers;
         pub type KeyEvent = rv_KeyEvent;
+        pub type Pointer = rv_Pointer;
+        pub type MouseEvent = rv_MouseEvent;
         pub type KeySample = rv_KeySample;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;

@@ -3086,6 +3086,14 @@ A `native.Writer output`, a `bool more` continuation flag and an `option<int> st
 
 A [controller sample](api/native.md#read-the-pc-keyboard) exposes `int data`, `bool timeout` and `bool parity`. Check both error flags before using the byte.
 
+### `native.Pointer`
+
+A [pointer](api/native.md#decode-a-pc-mouse) has `int x` and `int y` in screen pixels and a held-button mask `int buttons`.
+
+### `native.MouseEvent`
+
+A [mouse transition](api/native.md#decode-a-pc-mouse) supplies `native.Pointer before`, `native.Pointer after`, `int pressed`, `int released`, `int wheel_up`, `int wheel_down`, `bool lost_x`, `bool lost_y` and `bool cancelled`. A synthetic release on cancellation should abandon any pending click.
+
 ### `native.KeyEvent`
 
 A [key transition](api/native.md#decode-a-pc-keyboard) exposes `int code`, `bool pressed`, `bool repeat`, `native.Modifiers modifiers` and `option<int> ascii`. Check `pressed` and `repeat` separately to handle a shortcut only on the first press.

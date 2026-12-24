@@ -232,6 +232,20 @@ after marker B in all four modes. Skip asynchronous QMP notifications
 while waiting for replies. See the [boot guide](../docs/kernels.md#read-a-pc-keyboard).
 Hardware support outside emulation is unverified.
 
+## Pointer decoding
+
+`core/native_mouse.rv` owns no storage. Reserve 32 bytes per stream.
+A complete packet advances the pointer. Discard incomplete input on
+loss and cancel the gesture to avoid a stale button activating a target.
+Device IDs 0, 3 and 4 use different packet lengths or wheel formats.
+`native.canvas_pick` uses the same geometry checks as drawing for
+consistent selection in nested, scaled views. See [the pointer guide](../docs/api/native.md#decode-a-pc-mouse).
+
+Run `python3 tools/contracts.py kernel.mouse kernel.canvas --stage 2 --cases 256 --timeout 720`.
+`tests/contracts/kernel/mouse.rv` checks partial packets, saturation,
+button transitions, wheel extremes, cancellation, exact buffer bounds
+and a stream against a separate model.
+
 ## Keyboard decoding
 
 `core/native_keys.rv` processes translated scan set 1 in a caller-owned

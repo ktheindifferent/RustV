@@ -1721,6 +1721,80 @@ Send the final prefix, drain transmission and stop with a status between 0 and 1
 
 Encode the output size in the low 16 bits. The upper bits are zero to wait, one to continue, or the exit status plus two to stop. An invalid status, simultaneous exit and continuation, a failed writer, a size over 4,096 or an empty continuation returns `none()`. A kernel built with `--serial` returns a `native.SerialReply` and leaves encoding to the adapter.
 
+## Decode a PC mouse
+
+Reserve 32 bytes per [PS/2 mouse](https://wiki.osdev.org/PS/2_Mouse). Feed only bytes from its movement packets, in order. Keep controller replies separate. Start with device ID 0 for standard packets, 3 for a wheel or 4 for a wheel and two side buttons. Use the mode reported by the device. The decoder does no port I/O.
+
+This example turns each left press into a canvas position. For an 800 by 600 display, after restoring (40,32), `09 06 02` moves to (46,30) and presses the left button. The same code works with a scaled view inside the screen. A break in the byte stream cancels the gesture.
+
+```rustv
+use native;
+
+export fn start_pointer(native.Buffer work, native.Surface screen) -> bool {
+    if !native.mouse_init(work,0,screen.width,screen.height) { return false; }
+    // Restore a previously selected position.
+    if !native.mouse_place(work,native.Point(40,32)) { return false; }
+    let some(p) = native.mouse_pointer(native.view(work)) else { return false; };
+    p.x == 40 && p.y == 32 && p.buttons == 0
+}
+
+fn left_press(native.Canvas canvas, native.MouseEvent event) -> option<native.Point> {
+    if event.cancelled || (event.pressed & 1) == 0 { return none(); }
+    native.canvas_pick(canvas,native.Point(event.after.x,event.after.y))
+}
+
+export fn feed_pointer(native.Buffer work, native.Canvas canvas,
+    int byte, bool lost) -> option<native.Point> {
+    if lost {
+        native.mouse_cancel(work);
+        return none();
+    }
+    let event = native.mouse_step(work,byte)?;
+    left_press(canvas,event)
+}
+
+// A different driver can deliver the same event to the widget.
+export fn tap(native.Canvas canvas, int x, int y) -> option<native.Point> {
+    let start = native.Pointer(x,y,0);
+    let end = native.Pointer(x,y,1);
+    left_press(canvas,native.MouseEvent(start,end,1,0,0,0,false,false,false))
+}
+```
+
+### `native.Pointer`
+
+Describe the cursor in screen pixels, relative to the top left. The held button mask uses 1 for left, 2 for right, 4 for middle, 8 for back and 16 for forward.
+
+### `native.MouseEvent`
+
+Describe a change with the old and new pointers, press and release masks, wheel steps up and down, horizontal and vertical overflow flags and a cancellation flag. A drag can track `after.buttons`. A click should require a corresponding press and an uncancelled release over the same target.
+
+### `native.mouse_init`
+
+Start at `(width/2,height/2)` with all buttons up. Reset pending bytes. Return false without changing storage for fewer than 32 bytes, an unsupported ID or dimensions outside 1 through 4,294,967,295. Only the first 32 bytes are used.
+
+### `native.mouse_pointer`
+
+Read the last complete position and held buttons, including while waiting for the rest of a packet. Return `none()` for invalid state.
+
+### `native.mouse_place`
+
+Reposition the pointer without altering held buttons or pending bytes. Return false for an invalid decoder or an out-of-bounds point. A pending displacement applies to the new position.
+
+### `native.mouse_step`
+
+Consume one byte. Ignore values above 255. Wait for bit 3 at the start of each packet. Expect three bytes for ID 0 and four for IDs 3 and 4. Return `none()` until there is an event or on invalid state.
+
+Clamp nine-bit relative movement to the screen. A device overflow holds the affected axis and sets `lost_x` or `lost_y`. Other movements and button changes still apply. For ID 3 the wheel uses a signed byte. For ID 4 it uses the signed low nibble followed by two side buttons. Negative steps scroll up, as in [QEMU's PS/2 implementation](https://github.com/qemu/qemu/blob/master/hw/input/ps2.c). Reserved high bits in an ID 4 packet cancel the gesture.
+
+### `native.mouse_cancel`
+
+Discard any partial packet and release all buttons while keeping the last position. The returned event has `cancelled` set, even if nothing was held. Return `none()` for invalid state. Call this on a controller error before accepting a new packet.
+
+### `native.canvas_pick`
+
+Convert a physical screen point to a logical pixel inside a [canvas](#draw-a-scaled-panel) or a nested region. Return `none()` for invalid geometry or a point outside the view, including the margins around a centered drawing.
+
 ## Decode a PC keyboard
 
 Use 40 bytes per keyboard and feed translated [scan code set 1](https://wiki.osdev.org/PS2_Keyboard#Scan_Code_Set_1) from the first keyboard port. Supply the controller bytes in order. Preserve the buffer between calls, even when there is no event. For another keyboard layout, use the physical code and modifier flags to select characters yourself.
