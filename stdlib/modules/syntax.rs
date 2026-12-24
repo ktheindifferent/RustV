@@ -80,7 +80,7 @@ mod host {
             let grammar: tree_sitter::Language = match language {
                 Language::v_C => tree_sitter_c::LANGUAGE.into(),
                 Language::v_Cpp => tree_sitter_cpp::LANGUAGE.into(),
-                Language::v_Go => tree_sitter_go::LANGUAGE.into(),
+                Language::v_Go => return parsed(super::engine::rv__go(), source.as_str()),
                 Language::v_Java => return parsed(super::engine::rv__java(), source.as_str()),
                 Language::v_Javascript => tree_sitter_javascript::LANGUAGE.into(),
                 Language::v_Python => tree_sitter_python::LANGUAGE.into(),

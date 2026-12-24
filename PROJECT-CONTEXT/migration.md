@@ -22,7 +22,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
-- `core/syntax_tree.rv` owns grammar selection, preorder bounds, queries and UTF-8 truncation. Its name keeps the generated module separate from `compiler/syntax.rv`. `stdlib/modules/syntax.rs` runs the Java parser in RustV on a worker. It still calls Tree-sitter for the other eight languages. Anonymous edges do not count toward the depth. Run `python3 tools/contracts.py stdlib.syntax --stage 2` and `tests/standard.rv`.
+- `core/syntax_tree.rv` owns grammar selection, preorder bounds, queries and UTF-8 truncation. Its name keeps the generated module separate from `compiler/syntax.rv`. `stdlib/modules/syntax.rs` runs the Java and Go parsers in RustV on a worker. It still calls Tree-sitter for the other seven languages. Anonymous edges do not count toward the depth. Run `python3 tools/contracts.py stdlib.syntax --stage 2` and `tests/standard.rv`.
 
   `core/syntax_machine.rv` runs a generalized LR parser. `syntax_arena.rv` shares stack prefixes and follows alternative links on a reduction. `syntax_lexer.rv` reads Unicode scalars, `syntax_repair.rv` tests local insertions and groups rejected spans, and `syntax_walk.rv` applies aliases and hidden fields iteratively. Recovery and ambiguity resolution are independent of Tree-sitter's runtime. The SDK uses precomputed tables with the original grammar licenses in `core/LICENSE.syntax.txt`. To reproduce a table from the exact archive listed in `tools/syntax_tables.py`, run `python3 tools/syntax_tables.py java build/tree-sitter-java-0.23.5.crate --check`. The generator reads only pinned data. Run `python3 tests/vendor_sources.py` to check the shipped files offline.
 

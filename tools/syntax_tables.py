@@ -18,11 +18,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # Version, SHA-256 and the parser's path within the package.
 SOURCES = {
     "java": ("tree-sitter-java-0.23.5", "0aa6cbcdc8c679b214e616fd3300da67da0e492e066df01bcf5a5921a71e90d6", "src/parser.c"),
+    "go": ("tree-sitter-go-0.23.4", "b13d476345220dbe600147dd444165c5791bf85ef53e28acbedd46112ee18431", "src/parser.c"),
 }
 
 # SHA-256 of each packed table as shipped in core/.
 TABLES = {
     "java": "3f819e8fc602bb8a8775719fdd85114e3bbc443e7eea8dbc4211e07c92366cf9",
+    "go": "4e42094e2a0e34cc54538e85ef2881fa6039fa64aba5ec9096a27ba8f4ccf863",
 }
 
 

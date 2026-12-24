@@ -92,7 +92,7 @@ fn test_syntax_edits() -> result<unit> {
         for i in 0..15 {
             source += inputs[draw(n, i) % list_len(inputs)];
         }
-        for language in ["java"] {
+        for language in ["java", "go"] {
             let tree = syntax.parse(language, source)?;
             let nodes = syntax.nodes(tree, [], ~0);
             test.expect(list_len(nodes) > 0, "root");
@@ -109,4 +109,32 @@ fn test_syntax_edits() -> result<unit> {
         }
         ok(())
     })
+}
+
+fn test_go_declarations() -> result<unit> {
+    let input = "package 試験\n// note\nfunc Pair[A any](first, second A) A {\n return first\n}\n";
+    let tree = syntax.parse("go", input)?;
+    let package = syntax.nodes(tree, ["package_identifier"], 1);
+    test.equal(list_len(package), 1);
+    test.equal(syntax.text(package[0], ~0), "試験");
+    let declarations = syntax.nodes(tree, ["function_declaration"], ~0);
+    test.equal(list_len(declarations), 1);
+    let item = declarations[0];
+    test.equal(item.start_line, 3);
+    test.equal(item.end_line, 5);
+    let some(name) = syntax.field(item, "name") else { return err("function name"); };
+    test.equal(syntax.text(name, ~0), "Pair");
+    let some(types) = syntax.field(item, "type_parameters") else { return err("generics"); };
+    test.equal(syntax.text(types, ~0), "[A any]");
+    let some(args) = syntax.field(item, "parameters") else { return err("parameters"); };
+    let names = syntax.within(args, ["identifier"], ~0);
+    test.equal(list_len(names), 2);
+    test.equal(syntax.text(names[1], ~0), "second");
+    let some(output) = syntax.field(item, "result") else { return err("result type"); };
+    test.equal(output.kind, "type_identifier");
+    test.equal(syntax.text(output, ~0), "A");
+    test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+    let broken = syntax.parse("go", "package p;func f( {}")?;
+    test.equal(list_len(syntax.nodes(broken, ["function_declaration"], 1)), 1);
+    ok(())
 }
