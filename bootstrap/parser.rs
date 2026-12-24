@@ -1837,7 +1837,7 @@ impl Parser {
         let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
         let lantern = self.runtime_use(target)?;
         let lantern_name = target.trim_start_matches("lantern::rv_");
-        let standard = operations::lookup(target)?;
+        let operations::Resolution { operation: standard, direct } = operations::lookup(target)?;
         let task = target.strip_prefix("rustv_modules::task::rv_");
         let job = matches!(task, Some("submit" | "fork" | "parallel_map" | "map_limit" | "try_map"));
         if job {
@@ -1862,6 +1862,7 @@ impl Parser {
             ArgumentContext::Method(method) => method.start(&mut self.declarations.typing.graph),
             _ => Call::new(pos, Value { token: first, ty: signature.output }),
         };
+        call.library_direct = direct;
         if signature.output != 0 && self.declarations.constructor_fields(target).is_some() {
             self.declarations.typing.graph.constructor(first, signature.output);
         }
@@ -2566,7 +2567,7 @@ impl Parser {
         let plain = self.synchronous || target.starts_with("::");
         let plan = call.plan(&self.declarations.typing.graph, builtin.then_some(target),
             direct == Some(true) && self.declarations.scalar_call(target),
-            plain, !plain && direct.unwrap_or_else(|| operations::value_call(target)));
+            plain, !plain && direct.or(call.library_direct).unwrap_or_else(|| operations::prelude_value(target)));
         let call = match plan.invoke {
             Invocation::v_Widen => {
                 let ty = plan.conversion.unwrap().host();

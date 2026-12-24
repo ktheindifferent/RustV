@@ -28,3 +28,68 @@ fn test_core_call_forms() -> result<unit> {
         ok(())
     })
 }
+
+fn test_operation_lookup() -> result<unit> {
+    trials(|n| {
+        let header = [none::<bool>(),some(false),some(true)][n%3];
+        for module in ["io","fs","seq","collections","algorithms","task","uefi","unicode"] {
+            let mut count = 0;
+            let mut requested = 0;
+            let decision = library_operation(module,|| {
+                requested += 1;
+                "body"
+            },|| {
+                count += 1;
+                header
+            });
+            test.equal(count,1);
+            test.equal(requested,0);
+            if module == "io" || module == "fs" {
+                test.equal(decision,ok(LibraryCall(header == some(true),false)));
+            } else if let some(callbacks) = header {
+                test.equal(decision,ok(LibraryCall(true,module != "task" && !callbacks)));
+            } else {
+                let kind = if module == "seq" { "sequence" }
+                           else if module == "collections" { "collection" } else { module };
+                test.equal(decision,err(kind));
+            }
+        }
+        test.equal(operation_diagnostic("sequence","seq","maap",some("map")),
+            "unknown sequence operation seq.maap\n  = did you mean `map`?");
+        test.equal(operation_diagnostic("task","task","missing",none()),
+            "unknown task operation task.missing");
+        ok(())
+    })
+}
+
+fn test_standard_leaf_calls() -> result<unit> {
+    trials(|n| {
+        let mut visits = 0;
+        let mut requested = 0;
+        for (module,name,direct) in [
+            ("text","slice",true), ("math","sqrt64",true), ("custom","f"+int_text(n),false),
+            ("json","value",true), ("json","encode_pretty",true), ("json","store",false),
+            ("encoding","hex",true), ("encoding","sha256_parts",true),
+            ("encoding","open_aes256_gcm",false)
+        ] {
+            let plan = library_operation(module,|| {
+                requested += 1;
+                name
+            },|| {
+                visits += 1;
+                some(false)
+            })?;
+            test.equal(plan,LibraryCall(false,direct));
+        }
+        test.equal(visits,0);
+        test.equal(requested,6);
+        for item in ["table","merge","describe","histograms","Table","Column","Frequency","ranked","accumulate"] {
+            test.expect(native_statistics(item),"native statistics entry");
+            test.equal(library_operation("stats",|| item,|| some(false))?,LibraryCall(true,false));
+        }
+        test.expect(!native_statistics("mean"),"ordinary statistic");
+        test.equal(library_operation("stats",|| "mean",|| some(false))?,LibraryCall(true,true));
+        test.equal(library_operation("stats",|| "mean",|| some(true))?,LibraryCall(true,false));
+        ok(())
+    })
+}

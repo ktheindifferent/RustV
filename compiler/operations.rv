@@ -35,3 +35,68 @@ fn core_operation(text target, CoreUse request) -> bool {
         _ { false }
     }
 }
+
+// The aggregate statistics retain native state even when the caller
+// imports the rest of the module into an embedded program.
+fn native_statistics(text item) -> bool {
+    match item {
+        "table" | "accumulate" | "merge" | "describe" | "histograms" | "ranked" | "Table" |
+        "Column" | "Frequency" { true }
+        _ { false }
+    }
+}
+
+// Look up a signature at most once. A regular file operation may be
+// supplied by the host. Only its callback forms need special parsing.
+// When a callback can re-enter the caller, keep the nested future boxed.
+// JSON snapshots and worker-backed encoding also need indirection.
+copy struct LibraryCall(bool checked, bool direct);
+
+fn library_operation(text module, mut fn() -> text item, mut fn() -> option<bool> header)
+    -> result<LibraryCall> {
+    match module {
+        "text" | "math" { return ok(LibraryCall(false,true)); }
+        "fs" | "io" { return ok(LibraryCall(header() == some(true),false)); }
+        "json" {
+            let direct = match item() {
+                "decode" | "from_value" | "encode_record" | "encode_record_pretty" |
+                "encode_pretty" | "value" | "real" | "fixed" | "number_between" | "raw_array" |
+                "raw_field" | "parse_bytes" | "parse" | "encode" | "get" | "pointer" | "keys" |
+                "with_field" | "at" | "text" | "array" | "bool" | "is_null" | "is_i64" | "int" { true }
+                _ { false }
+            };
+            return ok(LibraryCall(false,direct));
+        }
+        "encoding" {
+            let direct = match item() {
+                "bytes" | "text" | "hex" | "unhex" | "sha256" | "sha256_parts" { true }
+                _ { false }
+            };
+            return ok(LibraryCall(false,direct));
+        }
+        "collections" | "seq" | "algorithms" | "binary" | "error" | "graph" | "grid" | "history" |
+        "iter" | "matrix" | "initrd" | "physics" | "autodiff" | "safetensors" | "multipart" |
+        "sse" | "sensors" | "packed" | "datagrid" | "tokenizer" | "transformer" | "http_stream" |
+        "dsp" | "plot" | "strokes" | "vision" | "atlas" | "fat" | "disk" | "buffer" | "elf" | "pe" |
+        "uefi" | "arduino" | "firmware" | "source" | "modbus" | "mqtt" | "wire" | "devices" |
+        "html" | "webapp" | "ui" | "layout" | "forms" | "navigation" | "neural" | "tensor" |
+        "music" | "numeric" | "option" | "parallel" | "ranges" | "result" | "stats" | "task" |
+        "test" | "unicode" {
+            if let some(callbacks) = header() {
+                if callbacks || module == "task" { return ok(LibraryCall(true,false)); }
+                if module == "stats" { return ok(LibraryCall(true,!native_statistics(item()))); }
+                return ok(LibraryCall(true,true));
+            }
+        }
+        _ { return ok(LibraryCall(false,false)); }
+    }
+    match module {
+        "collections" { err("collection") }
+        "seq" { err("sequence") }
+        _ { err(module) }
+    }
+}
+
+fn operation_diagnostic(text group, text module, text name, option<text> hint) -> text {
+    spelling_hint("unknown " + group + " operation " + module + "." + name,hint)
+}

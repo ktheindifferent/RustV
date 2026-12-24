@@ -44,7 +44,42 @@ cases = list(probes())
 assert len(cases) >= 90
 with TemporaryDirectory(prefix="RustV library generics ") as tmp:
     work = Path(tmp)
+    source = work / "operations.rv"
+    source.write_text("""
+use std seq;
+use std io;
+use std task;
+use std stats;
+use std math;
+use std json;
+
+fn count(array<int, 3> items) -> int { array_len(items) }
+fn scalar(f64 value) -> f64 { math.abs64(value) }
+fn unique(list<int> items) -> list<int> { seq.unique(items) }
+fn words(list<int> items) -> list<text> { seq.map(items, int_text) }
+fn first(path name) -> result<bytes> {
+    io.with_reader(name, |reader| io.read_exact(reader, 1))
+}
+fn cpu() -> int { task.cpu_count() }
+fn average(list<f64> items) -> result<f64> { stats.mean(items) }
+fn parse(text input) -> result<json.Value> { json.parse(input) }
+""", encoding="utf-8")
+    generated = work / "operations.rs"
+    expected = None
     for stage in STAGES:
+        subprocess.run([stage, "emit-module", source, "-o", generated], check=True)
+        output = generated.read_text(encoding="utf-8")
+        assert expected in (None, output), stage
+        expected = output
+        for module, name in [("math", "abs64"), ("seq", "unique"), ("stats", "mean"),
+                             ("json", "parse")]:
+            target = f"rustv_modules::{module}::rv_{name}"
+            assert target in output and f"Box::pin({target}" not in output, (stage, target)
+        for module, name in [("seq", "map"), ("io", "with_reader"), ("task", "cpu_count")]:
+            target = f"rustv_modules::{module}::rv_{name}"
+            assert f"Box::pin({target}" in output, (stage, target)
+        reject(stage, work / "bad.rv", "use std seq; fn bad() { seq.maap(1); }",
+               "unknown sequence operation seq.maap")
         for code, message in cases:
             reject(stage, work / "probe.rv", code, message)
         reject(stage, work / "bad.rv", "use std iter; fn bad() { iter.zip::<int>(1, 2); }",

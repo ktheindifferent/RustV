@@ -6,41 +6,6 @@ use super::super::{semantic_types, spelling, Result};
 #[cfg(rv_scanner)]
 use super::super::scanner::{rv_core_operation, rv_CoreUse as CoreUse};
 
-// These SDK operations only inspect or construct values. No callback,
-// spawned work or I/O can introduce a recursive future through a leaf.
-// Keep async signatures for named callbacks and previously built libraries.
-pub(super) fn value_call(target: &str) -> bool {
-    if let Some(standard) = target.strip_prefix("rustv_modules::") {
-        if standard.starts_with("text::rv_") || standard.starts_with("math::rv_") {
-            return true;
-        }
-        if standard.starts_with("task::rv_")
-            || standard.strip_prefix("stats::rv_").is_some_and(native_statistics)
-        {
-            return false;
-        }
-        // These libraries are pure. Preserve the indirection whenever a
-        // callback could lead back into the current function.
-        if let Ok(Some(operation)) = lookup(target) {
-            return operation.callbacks.is_empty();
-        }
-        // The JSON module also contains snapshot I/O. Only inline its
-        // in-memory operations. Encoding has worker-backed operations too.
-        if let Some(name) = standard.strip_prefix("json::rv_") {
-            return matches!(name,
-                "decode" | "from_value" | "encode_record" | "encode_record_pretty" |
-                "encode_pretty" | "value" | "real" | "fixed" | "number_between" |
-                "raw_array" | "raw_field" | "parse_bytes" | "parse" | "encode" |
-                "get" | "pointer" | "keys" | "with_field" | "at" | "text" |
-                "array" | "bool" | "is_null" | "is_i64" | "int");
-        }
-        return matches!(standard,
-            "encoding::rv_bytes" | "encoding::rv_text" | "encoding::rv_hex" |
-            "encoding::rv_unhex" | "encoding::rv_sha256" | "encoding::rv_sha256_parts");
-    }
-    prelude_value(target)
-}
-
 // Stored core functions need a real runtime entry point taking values.
 // Mutating operations and compiler syntax have no such entry point.
 #[cfg(rv_scanner)]
@@ -96,6 +61,18 @@ pub(super) fn prelude_value(target: &str) -> bool {
         "rv_set_difference" | "rv_set_symmetric_difference" | "rv_path" | "rv_path_text")
 }
 
+// Look up the signature while choosing the call form. The parser keeps
+// that decision until it has finished reading nested arguments.
+fn library_name(target: &str) -> Option<(&str, &str)> {
+    target.strip_prefix("rustv_modules::")?.split_once("::rv_")
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn native_statistics(item: &str) -> bool {
+    super::super::scanner::rv_native_statistics(item.to_owned())
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn native_statistics(item: &str) -> bool {
     matches!(item, "table" | "accumulate" | "merge" | "describe" | "histograms" | "ranked"
         | "Table" | "Column" | "Frequency")
@@ -108,13 +85,61 @@ pub(super) struct Operation<'a> {
     pub callbacks: &'static [(usize, usize)],
 }
 
-pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
-    let Some((module, name)) = target
-        .strip_prefix("rustv_modules::")
-        .and_then(|rest| rest.split_once("::rv_"))
-    else {
-        return Ok(None);
+pub(super) struct Resolution<'a> {
+    pub operation: Option<Operation<'a>>,
+    pub direct: Option<bool>,
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn lookup(target: &str) -> Result<Resolution<'_>> {
+    use super::super::scanner::{rv_library_operation, rv_operation_diagnostic};
+    let Some((module, name)) = library_name(target) else {
+        return Ok(Resolution { operation: None, direct: None });
     };
+    let mut entry = None;
+    let plan = rv_library_operation(module.into(), || name.into(), || {
+        let (arguments, callbacks) = semantic_types::operation_layout(target)?;
+        entry = Some(Operation { module, name, arguments, callbacks });
+        Some(!callbacks.is_empty())
+    }).map_err(|group| {
+        let best = spelling::closest(name, semantic_types::operation_names(module));
+        rv_operation_diagnostic(group, module.into(), name.into(), best.map(str::to_owned))
+    })?;
+    Ok(Resolution {
+        operation: if plan.p_checked { entry } else { None },
+        direct: Some(plan.p_direct),
+    })
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn lookup(target: &str) -> Result<Resolution<'_>> {
+    let Some((module, name)) = library_name(target) else {
+        return Ok(Resolution { operation: None, direct: None });
+    };
+    let operation = checked_operation(target, module, name)?;
+    let direct = match module {
+        "text" | "math" => true,
+        "task" => false,
+        "stats" if native_statistics(name) => false,
+        "json" => matches!(name,
+            "decode" | "from_value" | "encode_record" | "encode_record_pretty" |
+            "encode_pretty" | "value" | "real" | "fixed" | "number_between" |
+            "raw_array" | "raw_field" | "parse_bytes" | "parse" | "encode" |
+            "get" | "pointer" | "keys" | "with_field" | "at" | "text" |
+            "array" | "bool" | "is_null" | "is_i64" | "int"),
+        "encoding" => matches!(name,
+            "bytes" | "text" | "hex" | "unhex" | "sha256" | "sha256_parts"),
+        _ => operation.as_ref().is_some_and(|entry| entry.callbacks.is_empty()),
+    };
+    Ok(Resolution { operation, direct: Some(direct) })
+}
+
+#[cfg(not(rv_scanner))]
+fn checked_operation<'a>(
+    target: &str,
+    module: &'a str,
+    name: &'a str,
+) -> Result<Option<Operation<'a>>> {
     let kind = match module {
         "collections" => "collection",
         "seq" => "sequence",

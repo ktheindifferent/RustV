@@ -235,6 +235,7 @@ pub(super) struct Call {
     pub result: Value,
     pub count: usize,
     pub unary: Option<Value>,
+    pub library_direct: Option<bool>,
 }
 
 pub(super) struct Argument {
@@ -269,6 +270,7 @@ impl Call {
             result,
             count: 0,
             unary: None,
+            library_direct: None,
         }
     }
 
