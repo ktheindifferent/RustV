@@ -215,6 +215,7 @@ def rustv_sources():
     yield "sensors", ROOT / "core/sensors_trace.rv"
     yield "autodiff", ROOT / "core/autodiff_recurrent.rv"
     yield "tensor", ROOT / "core/tensor_quantized.rv"
+    yield "tensor", ROOT / "core/tensor_spatial.rv"
     yield "ui", ROOT / "core/ui_view.rv"
     yield "ui", ROOT / "core/ui_overlay.rv"
     yield "math", ROOT / "core/math_text.rv"

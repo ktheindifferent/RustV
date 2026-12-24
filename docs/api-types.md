@@ -1012,6 +1012,12 @@ A reusable computation graph for a configuration, sequence length and selected o
 
 A decoder’s saved keys and values for a single prompt. Read the token count with `transformer.length` and the latest scores with `transformer.logits`.
 
+### `tensor.Conv2d`
+
+[Convolution settings](api/tensor.md#reconstruct-an-image) for both directions. The stride and dilation pairs are in row, column order. Each side has its own padding.
+
+`int stride_y` · `int stride_x` · `int dilation_y` · `int dilation_x` · `int top` · `int bottom` · `int left` · `int right` · `int groups`
+
 ### `tensor.Quantized`
 
 A [packed matrix](api/tensor.md#store-weights-in-four-or-eight-bits) with one scale per group of columns. Use `tensor.quantized_shape` for the original dimensions and `tensor.quantized_codes` and `tensor.quantized_scales` for the stored values.

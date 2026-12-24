@@ -405,6 +405,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             }
             if name == "tensor" {
                 inputs.push((Path::new("core/tensor_quantized.rv"), include_str!("../core/tensor_quantized.rv")));
+                inputs.push((Path::new("core/tensor_spatial.rv"), include_str!("../core/tensor_spatial.rv")));
             }
             if name == "autodiff" {
                 inputs.push((Path::new("core/autodiff_ops.rv"), include_str!("../core/autodiff_ops.rv")));

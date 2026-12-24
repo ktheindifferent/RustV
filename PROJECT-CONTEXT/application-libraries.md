@@ -40,6 +40,33 @@ Run `python3 tools/contracts.py stdlib.atlas stdlib.vision --stage 2 --cases 256
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central differences, masked attention, deterministic replay, optimizer restart, malformed files and conversion edges. [Ink Lab](../docs/learning.md) uses the same RustV graph for training and interactive inference. Regenerate the original `examples/ai/ink.safetensors` with the guide’s trainer and verify the two `ink_test.rv` cases. Its JSON replay exercises the sample buttons, drawing and undo.
 
+## Spatial layers
+
+`core/tensor_spatial.rv` uses the same HWIO weights for both directions.
+The input-channel axis is local to one group. The output axis spans all
+groups. The forward and transposed maps share the loop over valid taps.
+Keep `_tap_range` in `core/autodiff_ops.rv` in sync with `_taps`. Clipping
+before iteration bounds work even with a large virtual border. Each
+extent check precedes multiplication. A stride or dilation of `~0` can
+be valid when the corresponding step count is zero.
+
+Run `python3 tools/contracts.py stdlib.spatial stdlib.tensor stdlib.autodiff --stage 2 --cases 256 --timeout 720`.
+The tests include adjoint identities, generated shapes, empty tap ranges,
+a depthwise multiplier, and finite differences through a shared encoder
+and decoder. Additional comparison used double precision
+[Conv2d](https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html),
+[ConvTranspose2d](https://docs.pytorch.org/docs/stable/generated/torch.nn.ConvTranspose2d.html)
+and [PixelShuffle](https://docs.pytorch.org/docs/stable/generated/torch.nn.PixelShuffle.html).
+Convert NHWC to NCHW and HWIO to OIHW. For asymmetric padding, pad before
+the forward operation and crop after its transpose. The output adjustment
+uses the [per-axis equation](https://onnx.ai/onnx/operators/onnx__ConvTranspose.html).
+These checks need no external packages in the RustV suite.
+
+Run `python3 tests/module_targets.py` to check synchronous imports. Its
+independent `PARTS` table includes `tensor_spatial` for tensor and
+`url_address` for URL parsing. A missing companion stops the test before
+it reaches tensor emission.
+
 ## Recurrent layers
 
 `core/autodiff_recurrent.rv` uses one scan, then separate views of

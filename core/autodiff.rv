@@ -9,7 +9,7 @@ use std text;
 copy enum _Op {
     Input, Add, Subtract, Multiply, Divide, Matmul, Relu, Sigmoid, Tanh, Exp, Log, Sqrt,
     Detach, Reshape, Permute, Gather, Concat, Sum, Mean, Softmax, LogSoftmax, LayerNorm,
-    Convolution, Pool, Attention, Dropout, CrossEntropy, Squared, Embedding, Sparse,
+    Convolution, TransposeConv, Pool, AveragePool, Shuffle, Unshuffle, Attention, Dropout, CrossEntropy, Squared, Embedding, Sparse,
     Gru, Lstm, ReadState
 }
 
@@ -153,9 +153,51 @@ fn layer_norm(Graph plan, text name, text input, f64 epsilon) -> result<Graph> {
     _add(plan, name, _Op::LayerNorm, [input], list<int>(), epsilon)
 }
 
+fn _conv_spec(list<int> args) -> tensor.Conv2d {
+    tensor.Conv2d(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7],args[8])
+}
+
+fn _spatial(Graph plan, text name, text input, text filters, tensor.Conv2d p,
+    bool transpose, int extra_y, int extra_x) -> result<Graph> {
+    if p.groups == 0 || p.dilation_y == 0 || p.dilation_x == 0 ||
+        extra_y >= p.stride_y || extra_x >= p.stride_x || p.top > 16_777_216 ||
+        p.bottom > 16_777_216 || p.left > 16_777_216 || p.right > 16_777_216 {
+        return err("invalid convolution options");
+    }
+    let op = if transpose { _Op::TransposeConv } else { _Op::Convolution };
+    let options = [p.stride_y,p.stride_x,p.dilation_y,p.dilation_x,
+        p.top,p.bottom,p.left,p.right,p.groups,extra_y,extra_x];
+    _add(plan,name,op,[input,filters],options,0f64)
+}
+
 fn conv2d(Graph plan, text name, text input, text filters, int stride, int padding) -> result<Graph> {
-    if stride == 0 || padding > 16777216 { return err("invalid convolution options"); }
-    _add(plan, name, _Op::Convolution, [input, filters], [stride, padding], 0f64)
+    let p = tensor.Conv2d(stride,stride,1,1,padding,padding,padding,padding,1);
+    conv2d_with(plan,name,input,filters,p)
+}
+
+fn conv2d_with(Graph plan, text name, text input, text filters,
+    tensor.Conv2d settings) -> result<Graph> {
+    _spatial(plan,name,input,filters,settings,false,0,0)
+}
+
+fn conv_transpose2d(Graph plan, text name, text input, text filters,
+    tensor.Conv2d settings, int extra_y, int extra_x) -> result<Graph> {
+    _spatial(plan,name,input,filters,settings,true,extra_y,extra_x)
+}
+
+fn avg_pool2d(Graph plan, text name, text input, int window, int stride) -> result<Graph> {
+    if window == 0 || stride == 0 { return err("invalid pooling options"); }
+    _add(plan,name,_Op::AveragePool,[input],[window,stride],0f64)
+}
+
+fn pixel_shuffle(Graph plan, text name, text input, int factor) -> result<Graph> {
+    if factor == 0 || factor > 16_777_216/factor { return err("invalid pixel shuffle factor"); }
+    _add(plan,name,_Op::Shuffle,[input],[factor],0f64)
+}
+
+fn pixel_unshuffle(Graph plan, text name, text input, int factor) -> result<Graph> {
+    if factor == 0 || factor > 16_777_216/factor { return err("invalid pixel unshuffle factor"); }
+    _add(plan,name,_Op::Unshuffle,[input],[factor],0f64)
 }
 
 fn max_pool2d(Graph plan, text name, text input, int window, int stride) -> result<Graph> {
@@ -287,7 +329,11 @@ fn _apply(_Node step, list<tensor.Tensor> args, option<int> seed) -> result<tens
         _Op::Softmax { tensor.softmax(x, opts[0]) }
         _Op::LogSoftmax { tensor.log_softmax(x, opts[0]) }
         _Op::LayerNorm { tensor.layer_norm(x, step.scalar) }
-        _Op::Convolution { tensor.conv2d(x, args[1], opts[0], opts[1]) }
+        _Op::Convolution { tensor.conv2d_with(x,args[1],_conv_spec(opts)) }
+        _Op::TransposeConv { tensor.conv_transpose2d(x,args[1],_conv_spec(opts),opts[9],opts[10]) }
+        _Op::AveragePool { tensor.avg_pool2d(x,opts[0],opts[1]) }
+        _Op::Shuffle { tensor.pixel_shuffle(x,opts[0]) }
+        _Op::Unshuffle { tensor.pixel_unshuffle(x,opts[0]) }
         _Op::Pool { tensor.max_pool2d(x, opts[0], opts[1]) }
         _Op::Attention { tensor.attention(x, args[1], args[2], opts[0] == 1) }
         _Op::Dropout { _mask(step, x, seed) }
