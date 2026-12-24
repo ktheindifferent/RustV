@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_catalog_declaration_slots() -> result<unit> {
+    trials(|n| {
+        let last = if n%2 == 0 { "text" } else { "int" };
+        let input = "Key:ord+hash,V,A:send=" + last;
+        let mut names = list<text>();
+        let mut bounds = list<(int,text)>();
+        let mut defaults = list<(int,int)>();
+        let count = catalog_slots(utf8.byte_len(input),|i| text_byte_at(input,i),|kind,index,a,b| {
+            match kind {
+                CatalogPart::Name { push(names,input[a..b]); }
+                CatalogPart::Bound { push(bounds,(index,input[a..b])); }
+                CatalogPart::Default { push(defaults,(a,b)); }
+            }
+        });
+        test.equal(count,3);
+        test.equal(names,["Key","V","A"]);
+        test.equal(bounds,[(0,"ord"),(0,"hash"),(2,"send")]);
+        test.equal(defaults,[(22,22+utf8.byte_len(last))]);
+        for row in ["-","","T","T=int,U=text"] {
+            let size = utf8.byte_len(row);
+            let expected = if size == 0 || row == "-" { 0 } else if size == 1 { 1 } else { 2 };
+            test.equal(catalog_slots(size,|i| text_byte_at(row,i),|part,slot,a,b| {
+                test.expect(a < b && b <= size && slot < expected,"slot bounds");
+            }),expected);
+        }
+        let bound = ["eq","ord","<=","hash","number"][n%5];
+        for kind in ["eq","ord","none"] {
+            let expected = if n%5 >= 3 { none() }
+                else { some(kind == "ord" || (kind == "eq" && bound == "eq")) };
+            test.equal(catalog_comparison(some(kind),bound),expected);
+        }
+        test.equal(catalog_comparison(none(),bound),none());
+        ok(())
+    })
+}

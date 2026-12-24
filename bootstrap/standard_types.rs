@@ -40,31 +40,66 @@ pub(super) struct LibraryType {
     slots: usize,
 }
 
+#[cfg(rv_scanner)]
+fn catalog_slots<'a>(
+    row: &'a str,
+    mut emit: impl FnMut(super::super::scanner::rv_CatalogPart, usize, &'a str),
+) -> usize {
+    super::super::scanner::rv_catalog_slots(
+        row.len() as u64,
+        |at| u64::from(row.as_bytes()[at as usize]),
+        |kind, slot, start, end| emit(kind, slot as usize, &row[start as usize..end as usize]),
+    ) as usize
+}
+
 pub(super) fn library_type(module: &str, name: &str) -> Option<&'static LibraryType> {
     TYPES.find(module, name, |(module, name, declaration)| {
         let (declaration, comparison) = declaration.split_once('\t')
             .map_or((declaration, None), |(params, kind)| (params, Some(kind)));
-        let mut entry = LibraryType {
-            name: format!("{module}.{name}"), bounds: vec![], defaults: vec![], comparison, slots: 0,
-        };
-        if declaration != "-" {
-            for slot in declaration.split(',') {
-                let spec = if let Some((param, default)) = slot.split_once('=') {
-                    entry.defaults.push(default);
-                    param
-                } else { slot };
-                if let Some((_, bounds)) = spec.split_once(':') {
-                    entry.bounds.extend(bounds.split('+').map(|b| (entry.slots, b.to_owned())));
-                }
-                entry.slots += 1;
-            }
+        #[cfg(rv_scanner)]
+        {
+            use super::super::scanner::rv_CatalogPart as Part;
+            let mut defaults = Vec::new();
+            let mut bounds = Vec::new();
+            let slots = catalog_slots(declaration, |part, index, word| match part {
+                Part::v_Name => {}
+                Part::v_Bound => bounds.push((index, word.to_owned())),
+                Part::v_Default => defaults.push(word),
+            });
+            LibraryType { name: format!("{module}.{name}"), bounds, defaults, comparison, slots }
         }
-        entry
+        #[cfg(not(rv_scanner))]
+        {
+            let mut entry = LibraryType {
+                name: format!("{module}.{name}"), bounds: vec![], defaults: vec![], comparison, slots: 0,
+            };
+            if declaration != "-" {
+                for slot in declaration.split(',') {
+                    let spec = if let Some((param, default)) = slot.split_once('=') {
+                        entry.defaults.push(default);
+                        param
+                    } else { slot };
+                    if let Some((_, bounds)) = spec.split_once(':') {
+                        entry.bounds.extend(bounds.split('+').map(|b| (entry.slots, b.to_owned())));
+                    }
+                    entry.slots += 1;
+                }
+            }
+            entry
+        }
     })
 }
 
 // The catalog records declarations written in RustV. Native handles
 // without a declared comparison still rely on their backend implementation.
+#[cfg(rv_scanner)]
+pub(crate) fn comparison_bound(name: &str, bound: &str) -> Option<bool> {
+    let (module, name) = name.split_once('.')?;
+    let kind = library_type(module, name)?.comparison;
+    super::super::scanner::rv_catalog_comparison(kind.map(str::to_owned), bound.to_owned())
+}
+
+#[cfg(not(rv_scanner))]
 pub(crate) fn comparison_bound(name: &str, bound: &str) -> Option<bool> {
     if !matches!(bound, "eq" | "ord" | "<=") { return None; }
     let (module, name) = name.split_once('.')?;

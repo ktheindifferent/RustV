@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// library_types.api and standard.api share a compact parameter list.
+// Emit byte ranges so names and default types can borrow the catalog.
+eq enum CatalogPart { Name, Bound, Default }
+
+fn catalog_slots(int size, fn(int) -> int byte,
+                 mut fn(CatalogPart,int,int,int) -> unit emit) -> int {
+    if size == 0 || (size == 1 && byte(0) == 45) { return 0; }
+    let mut part = CatalogPart::Name;
+    let mut start = 0;
+    let mut slot = 0;
+    for i in 0..size {
+        let ch = byte(i);
+        if ch == 44 {
+            emit(part,slot,start,i);
+            part = CatalogPart::Name;
+            slot += 1;
+        } else if ch == 58 && part == CatalogPart::Name {
+            emit(part,slot,start,i);
+            part = CatalogPart::Bound;
+        } else if ch == 43 && part == CatalogPart::Bound {
+            emit(part,slot,start,i);
+        } else if ch == 61 && part != CatalogPart::Default {
+            emit(part,slot,start,i);
+            part = CatalogPart::Default;
+        } else { continue; }
+        start = i + 1;
+    }
+    emit(part,slot,start,size);
+    slot + 1
+}
+
+// Native handles can omit comparison support from the catalog. Only
+// answer for a recorded comparison and one of the comparison bounds.
+fn catalog_comparison(option<text> kind, text bound) -> option<bool> {
+    if bound != "eq" && bound != "ord" && bound != "<=" { return none(); }
+    let comparison = kind?;
+    some(comparison == "ord" || (bound == "eq" && comparison == "eq"))
+}
