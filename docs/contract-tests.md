@@ -440,6 +440,12 @@ at each position. Run
 The [disk](../tests/contracts/stdlib/disk.rv) and
 [FAT](../tests/contracts/stdlib/fat.rv) properties build small images in
 memory. They compare padded sectors and file ranges with the input bytes.
+Run `python3 tools/contracts.py stdlib.fat --cases 256 --seed 776197` to
+check a FAT12 chain stored in the order 2, 4, 3. The tests set those
+links independently of the writer and compare reads across both breaks.
+They also fill the last cluster, add one excess byte, check the 255-unit
+UTF-16 name limit and damage long names next to a second file. A damaged
+name must leave both short names and file contents intact.
 The [FAT32 sector tests](../tests/contracts/stdlib/fat_info.rv) also check
 the free count, next available cluster, signatures and reserved bytes
 when the volume has one free cluster or none.

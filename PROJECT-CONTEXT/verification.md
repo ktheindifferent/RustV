@@ -611,7 +611,12 @@ parsing and FAT32 free-space hints. Keep `stdlib.cli` version messages
 bounded and verify the exact text before reporting. `stdlib.fat_info`
 links `_fsinfo` from `core/fat.rv` so each draw can test full and nearly
 full layouts in 512 bytes. `stdlib.fat` checks the full volume and backup
-on fixed inputs. Run
+on fixed inputs. Keep the 40-sector FAT12 image for generated tests.
+It has 23 data clusters after the reserved sector, two copies of the
+table and 14 root sectors. Exercise FAT32 boot errors on input zero
+to avoid building a large volume on every draw. Reproduce with
+`python3 tools/contracts.py stdlib.fat --cases 256 --seed 776197`.
+For the other properties run
 `python3 tools/contracts.py stdlib.cli stdlib.terminal stdlib.fat_info --from-draw 0 --seed 1477271 --cases 128 --measure-stdlib`.
 
 Run `python3 tools/contracts.py stdlib.terminal stdlib.unicode stdlib.csv --stage 2 --cases 128 --seed 909131 --sdk-coverage --timeout 1200`.

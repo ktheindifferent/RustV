@@ -270,3 +270,149 @@ fn test_fat_oem_names() -> result<unit> {
         ok(())
     })
 }
+
+fn fat_failure<T>(result<T> value, text expected) -> result<unit> {
+    let err(reason) = value else { return err("expected " + expected); };
+    if reason != expected { return err("expected " + expected + ", received " + reason); }
+    ok(())
+}
+
+fn test_fat_header_decisions() -> result<unit> {
+    // 40 sectors, with 1 reserved, two one-sector copies, and 14 for the root.
+    let base = fat.build(12,40,0,1,"",[fat.Source("A",false,b"a")])?;
+    trials(|n| {
+        let byte = n%255;
+        for (at,width,value,why) in [
+            (510,2,n%0xaa55,"invalid FAT boot sector"),
+            (13,1,3+2*(n%62),"invalid FAT geometry"),
+            (19,2,1+n%17,"no FAT data sectors"),
+            (13,1,128,"insufficient FAT capacity"),
+            (17,2,0,"missing FAT12/16 root or table"),
+            (512,1,byte%248,"FAT media marker mismatch"),
+            (514,1,byte%240,"invalid reserved FAT entries"),
+            (1027,1,byte,"FAT mirrors differ")
+        ] {
+            let damaged = b.patch(base,[b.uint(at,value,width,true)?])?;
+            fat_failure(fat.parse(damaged),why)?;
+        }
+        // A FAT32 image needs at least 65525 clusters. Make one per
+        // ordinary run, keeping all other inputs on the small volume.
+        if n == 0 {
+            let wide = fat.build(32,67584,0,1,"",[])?;
+            for (at,value,why) in [(42,1,"invalid FAT32 BPB"),(40,130,"invalid active FAT index"),
+                                   (44,1,"invalid FAT32 root cluster")] {
+                fat_failure(fat.parse(b.patch(wide,[b.uint(at,value,2,true)?])?),why)?;
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_fat_fragmented_ranges() -> result<unit> {
+    let head = b.fill(512,17)?;
+    let mid = b.fill(512,34)?;
+    let base = fat.build(12,40,0,0,"",[fat.Source("LOG.BIN",false,b.fill(1536,0)?)])?;
+    let root = 3*512;
+    let start = 17*512;
+    if base[root..root+11] != b"LOG     BIN" { return err("fixed root position"); }
+    trials(|n| {
+        let tail = b.fill(1+n%512,51)?;
+        let data = buf.join([head,mid,tail],b"");
+        let size = buf.len(data);
+        // Encode 2 -> 4 -> 3 -> end by hand. The upper four bits
+        // of the third byte pair belong to the unused fifth cluster.
+        let links = hex"04f0ff0300";
+        let raw = b.patch(base,[b.Patch(515,links),b.Patch(1027,links),
+            b.uint(root+28,size,4,true)?,b.Patch(start,head),
+            b.Patch(start+512,tail),b.Patch(start+1024,mid)])?;
+        let v = fat.parse(raw)?;
+        let offset = draw(n,0)%512;
+        let last = 1025+draw(n,1)%buf.len(tail);
+        if fat.chain(v,2)? != [2,4,3] || fat.read(v,"LOG.BIN")? != data ||
+            fat.read_range(v,"log.bin",offset,last-offset)? != data[offset..last] ||
+            fat.read_range(v,"log.bin",1024,buf.len(tail))? != tail ||
+            fat.check(v)?.allocated != 3 { return err("FAT12 fragments or tail padding"); }
+        fat_failure(fat.read_range(v,"log.bin",offset,size-offset+1),"FAT file range out of bounds")?;
+        // Only the first link changes. Neither copy can hide a short,
+        // cyclic, reserved, free or bad link in the other copy.
+        let bad = [0,1,2,25+n%256,0xff0,0xff7,0xfff][n%7];
+        let field = bad | 0xf000;
+        let broken = fat.parse(b.patch(raw,[b.uint(515,field,2,true)?,b.uint(1027,field,2,true)?])?)?;
+        if is_ok(fat.read(broken,"LOG.BIN")) || is_ok(fat.read_range(broken,"LOG.BIN",0,1)) ||
+            is_ok(fat.check(broken)) { return err("invalid chain accepted"); }
+        ok(())
+    })
+}
+
+fn test_fat_orphaned_names() -> result<unit> {
+    let file = "Long name Ω.txt";
+    let base = fat.build(12,40,0,1,"",[fat.Source(file,false,b"data"),
+                                    fat.Source("TAIL",false,b"next")])?;
+    let root = 3*512;
+    let short = root+64;
+    let alias = fat.stat(fat.parse(base)?,file)?.alias;
+    if base[root]!=66 || base[root+32]!=1 || alias==file { return err("expected two name slots"); }
+    trials(|n| {
+        // Break one part of the long name. No damaged sequence may
+        // rename the following entry or make the short name unreadable.
+        let changes = [b.uint(root,229,1,true)?,b.uint(root+32,229,1,true)?,
+            b.uint(root,64,1,true)?,b.uint(root,85,1,true)?,b.uint(root,194,1,true)?,
+            b.uint(root+32,2,1,true)?,b.uint(root+45,base[root+45]^1,1,true)?,
+            b.uint(root+12,1+n%255,1,true)?,b.uint(root+26,1+n%65535,2,true)?,
+            b.uint(root+33,0xd800,2,true)?,b.uint(root+33,47,2,true)?,
+            b.uint(root+33,0,2,true)?,b.uint(root+7,n%65535,2,true)?];
+        let v = fat.parse(b.patch(base,[changes[n%list_len(changes)]])?)?;
+        let entries = fat.list_dir(v,"/")?;
+        if list_len(entries)!=2 || entries[0].name!=alias || entries[1].name!="TAIL" ||
+            is_ok(fat.stat(v,file)) || fat.read(v,alias)? !=b"data" || fat.read(v,"tail")? !=b"next" {
+            return err("damaged long name did not fall back to alias");
+        }
+        let duplicate = fat.parse(b.patch(base,[b.Patch(short+32,base[short..short+11])])?)?;
+        fat_failure(fat.list_dir(duplicate,"/"),"ambiguous FAT directory name")?;
+        for change in [b.uint(short+28,23*512+1+n%512,4,true)?,
+                       b.uint(short+26,25+n%65511,2,true)?,b.uint(short+11,16,1,true)?] {
+            let invalid = fat.parse(b.patch(base,[change])?)?;
+            fat_failure(fat.list_dir(invalid,"/"),"invalid FAT directory entry")?;
+        }
+        ok(())
+    })
+}
+
+fn test_fat_writer_limits() -> result<unit> {
+    let capacity = 23*512;
+    let exact = 0xffffffff-40;
+    let title = "RUSTV LABEL";
+    let leaf = text.repeat("🌐",127)+"Z"; // 255 UTF-16 code units.
+    trials(|n| {
+        let data = b.fill(capacity,n%256)?;
+        let src = fat.Source(leaf,false,data);
+        let raw = fat.build(12,40,exact,0xffffffff,title,[src])?;
+        let v = fat.parse(raw)?;
+        let g = fat.geometry(v);
+        let checked = fat.check(v)?;
+        if g.hidden!=exact || g.serial!=0xffffffff || g.label!=title || g.clusters!=23 ||
+            checked.free!=0 || checked.allocated!=23 || checked.bytes_used!=capacity ||
+            fat.read(v,leaf)? !=data || buf.len(raw)!=40*512 { return err("full FAT volume"); }
+        let extra = fat.Source("FULL",false,buf.concat(data,b"!"));
+        fat_failure(fat.build(12,40,0,0,"",[extra]),"no space on FAT volume")?;
+        for (bits,blocks,offset,serial) in [(12,39,0,0),(12,40,exact+1,0),
+                (12,40,0,0x100000000),(8,40,0,0),(12,262145,0,0)] {
+            fat_failure(fat.build(bits,blocks,offset,serial,"",[]),"invalid FAT image parameters")?;
+        }
+        fat_failure(fat.build(16,40,0,0,"",[]),"volume cannot fit the selected FAT width")?;
+        fat_failure(fat.build(12,40,0,0,title+"X",[]),"volume label needs one to eleven characters")?;
+        fat_failure(fat.build(12,40,0,0,"V?",[]),"invalid FAT label character")?;
+        let name = "D"+int_text(n);
+        for bad in [leaf+"A",name+".",name+" ",name+":"+"x",name+"\0","../"+name] {
+            fat_failure(fat.stat(v,bad),"invalid FAT path component")?;
+        }
+        let dir = fat.Source(name,true,b"");
+        let file = fat.Source(name+"/a.b.c",false,b"x");
+        let implicit = fat.parse(fat.build(12,40,0,0,"",[file,dir])?)?;
+        if fat.read(implicit,file.name)? !=b"x" { return err("declaring parent after child"); }
+        fat_failure(fat.build(12,40,0,0,"",[file,dir,dir]),"duplicate FAT path or file used as a directory")?;
+        fat_failure(fat.build(12,40,0,0,"",[file,file]),"duplicate FAT path or file used as a directory")?;
+        fat_failure(fat.build(12,40,0,0,"",[fat.Source(name,true,b"x")]),"directory with file data")?;
+        ok(())
+    })
+}
