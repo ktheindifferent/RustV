@@ -2107,6 +2107,8 @@ nested fields and indices, truncate each split assignment operator and
 check the number of tokens consumed in an expression. Each draw pairs
 two identical non-shift tokens with `=`. Neither the operator reader
 nor the assignment parser should accept `& & =` as a shift update.
+Each input also checks the `&& let` condition separator. An identifier
+such as `let42` after `&&` should leave a regular Boolean operator.
 Run `python3 tools/contracts.py compiler --stage 2 --cases 256 --seed 833762 --sdk-coverage --timeout 1200`
 to check generated coverage across the compiler.
 The [literal checks](../tests/contracts/compiler/literals.rv)

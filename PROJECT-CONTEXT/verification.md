@@ -1059,7 +1059,10 @@ uses a table of scanner spellings for updates. Keep the distinction between
 to check trial hits in `compiler/operators.rv` and `assignment_at`.
 Seed `833762` with 256 draws previously left the last `bit_update` arm
 to a fixed example. Keep a generated pair of equal non-angle tokens
-followed by `=` in each trial. Verify the compiler alone with
+followed by `=` in each trial. The `&& let` separator and identifiers
+like `let42` run as a pair, even with `--cases 1 --seed 1`. Check that
+minimum with `python3 tools/contracts.py compiler --stage 0 --cases 1 --seed 1 --sdk-coverage --timeout 1200`.
+Verify the compiler alone with
 `python3 tools/contracts.py compiler --stage 2 --cases 256 --seed 833762 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py compiler.literals compiler.interpolation compiler.tables --seed 522128 --cases 1024`
