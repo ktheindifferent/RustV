@@ -80,3 +80,37 @@ fn test_catalog_arity_and_suggestions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_catalog_callback_positions() -> result<unit> {
+    for initial in [0,64,65,90,91,97,255] {
+        test.equal(catalog_constructor(initial), initial == 65 || initial == 90);
+    }
+    let mut visited = false;
+    catalog_callbacks(65,MAX_INT,|i| { visited = true; (2,true) },
+                                   |position,arity,write| { test.expect(false,"constructor lent a field"); });
+    test.expect(!visited,"read constructor fields as callback slots");
+    test.equal(catalog_reference("fs","Folder",none()),
+               "construct `fs.Folder` with its fields before using it as a value");
+    test.equal(catalog_reference("text","workds",some("words")),
+               "unknown function `text.workds`\n  = did you mean `words`?");
+    test.equal(catalog_reference("io","invalid",none()),"unknown function `io.invalid`");
+    trials(|n| {
+        let count = n%15;
+        let mut expected = list<(int,int,bool)>();
+        let mut found = list<(int,int,bool)>();
+        let mut fields = 0;
+        for i in 0..count {
+            let v = draw(n,i);
+            if v & 1 == 1 { push(expected,(i,v%9,v & 8 != 0)); }
+        }
+        catalog_callbacks(97,count,|position| {
+            test.equal(position,fields);
+            fields += 1;
+            let v = draw(n,position);
+            let shape = if v & 1 == 1 { v%9 + 1 } else { 0 };
+            (shape,v & 8 != 0)
+        },|position,arity,write| { push(found,(position,arity,write)); });
+        test.equal((found,fields),(expected,count));
+        ok(())
+    })
+}

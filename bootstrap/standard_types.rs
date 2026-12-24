@@ -202,6 +202,9 @@ struct Signature {
     name: &'static str,
     types: &'static str,
     parsed: OnceLock<Header>,
+    #[cfg(rv_scanner)]
+    callbacks: OnceLock<CallbackLayout>,
+    #[cfg(not(rv_scanner))]
     callbacks: OnceLock<Vec<(usize, usize)>>,
 }
 
@@ -400,6 +403,43 @@ pub(crate) fn explicit_parameters(target: &str) -> Option<(&'static str, &'stati
     Some((entry.module, entry.name, declared.split(',').count()))
 }
 
+// Gather immutable and writable slots in one pass through a signature.
+// Keep owned function fields out of both lists.
+#[cfg(rv_scanner)]
+#[derive(Default)]
+struct CallbackLayout {
+    slots: Vec<(usize, usize)>,
+    actions: Vec<(usize, usize)>,
+}
+
+#[cfg(rv_scanner)]
+impl Signature {
+    fn callback_layout(&'static self) -> &'static CallbackLayout {
+        self.callbacks.get_or_init(|| {
+            let inputs = &self.header().params;
+            let mut fields = columns(self.types).1.split('\t').skip(1);
+            let mut layout = CallbackLayout::default();
+            super::super::scanner::rv_catalog_callbacks(
+                self.name.as_bytes()[0] as u64,
+                inputs.len() as u64,
+                |index| {
+                    let field = fields.next().expect("input type from the catalog");
+                    match &inputs[index as usize] {
+                        Shape::Composite("fn", parts) => (parts.len() as u64, field.starts_with("mut fn(")),
+                        _ => (0, false),
+                    }
+                },
+                |index, arity, writable| {
+                    let pair = (index as usize, arity as usize);
+                    layout.slots.push(pair);
+                    if writable { layout.actions.push(pair); }
+                },
+            );
+            layout
+        })
+    }
+}
+
 // RustV modules lower stateful callbacks to RvAction. The host's retry
 // functions and Lantern use their own async callback conventions.
 pub(crate) fn action_arity(target: &str, position: usize) -> Option<usize> {
@@ -408,9 +448,16 @@ pub(crate) fn action_arity(target: &str, position: usize) -> Option<usize> {
     }
     let entry = signature(target)?;
     if !entry.types.contains("mut fn(") { return None; }
-    let field = columns(entry.types).1.split('\t').nth(position + 1)?;
-    if !field.starts_with("mut fn(") { return None; }
-    operation_layout(target)?.1.iter().find_map(|&(i, count)| (i == position).then_some(count))
+    #[cfg(rv_scanner)]
+    {
+        entry.callback_layout().actions.iter().find_map(|&(i, count)| (i == position).then_some(count))
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        let field = columns(entry.types).1.split('\t').nth(position + 1)?;
+        if !field.starts_with("mut fn(") { return None; }
+        operation_layout(target)?.1.iter().find_map(|&(i, count)| (i == position).then_some(count))
+    }
 }
 
 type OperationLayout = (usize, &'static [(usize, usize)]);
@@ -418,6 +465,9 @@ type OperationLayout = (usize, &'static [(usize, usize)]);
 pub(crate) fn operation_layout(target: &str) -> Option<OperationLayout> {
     let entry = signature(target)?;
     let inputs = &entry.header().params;
+    #[cfg(rv_scanner)]
+    let callbacks = &entry.callback_layout().slots;
+    #[cfg(not(rv_scanner))]
     let callbacks = entry.callbacks.get_or_init(|| {
         // Function fields of record constructors are owned values. Passing
         // one there must never borrow the body of a local closure.
@@ -442,16 +492,30 @@ pub(crate) fn reference_layout(target: &str) -> super::super::Result<OperationLa
     let Some((module, name)) = standard_name(target) else {
         return Err("expected a RustV or standard library function".into());
     };
-    if name.starts_with(|ch: char| ch.is_ascii_uppercase()) {
-        return Err(format!("construct `{module}.{name}` with its fields before using it as a value"));
-    }
-    operation_layout(target).ok_or_else(|| {
-        let mut message = format!("unknown function `{module}.{name}`");
-        if let Some(best) = super::super::spelling::closest(name, operation_names(module)) {
-            message.push_str(&format!("\n  = did you mean `{best}`?"));
+    #[cfg(rv_scanner)]
+    {
+        use super::super::scanner::{rv_catalog_constructor, rv_catalog_reference};
+        if rv_catalog_constructor(name.as_bytes().first().copied().unwrap_or(0) as u64) {
+            return Err(rv_catalog_reference(module.to_owned(), name.to_owned(), None));
         }
-        message
-    })
+        operation_layout(target).ok_or_else(|| {
+            let best = super::super::spelling::closest(name, operation_names(module));
+            rv_catalog_reference(module.to_owned(), name.to_owned(), best.map(str::to_owned))
+        })
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        if name.starts_with(|ch: char| ch.is_ascii_uppercase()) {
+            return Err(format!("construct `{module}.{name}` with its fields before using it as a value"));
+        }
+        operation_layout(target).ok_or_else(|| {
+            let mut message = format!("unknown function `{module}.{name}`");
+            if let Some(best) = super::super::spelling::closest(name, operation_names(module)) {
+                message.push_str(&format!("\n  = did you mean `{best}`?"));
+            }
+            message
+        })
+    }
 }
 
 pub(super) fn misspelling(target: &str) -> Option<String> {
