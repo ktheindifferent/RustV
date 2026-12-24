@@ -74,7 +74,7 @@ impl Workspace {
 #[derive(Clone)]
 pub struct TempDir {
     pub p_path: PathBuf,
-    workspace: Arc<Mutex<Option<Workspace>>>,
+    workspace: Arc<Mutex<Workspace>>,
 }
 
 pub fn rv_temporary_in(parent: PathBuf) -> TaskFuture<Result<TempDir, String>> {
@@ -82,60 +82,72 @@ pub fn rv_temporary_in(parent: PathBuf) -> TaskFuture<Result<TempDir, String>> {
         let dir = Workspace::new(&parent).map_err(|e| e.to_string())?;
         Ok(TempDir {
             p_path: dir.path().to_owned(),
-            workspace: Arc::new(Mutex::new(Some(dir))),
+            workspace: Arc::new(Mutex::new(dir)),
         })
     }))
 }
 
 pub fn rv_temporary() -> TaskFuture<Result<TempDir, String>> {
-    rv_temporary_in(std::env::temp_dir())
+    Box::pin(crate::fs::policy::rv_temporary())
 }
 
-fn finish<T>(
-    dir: TempDir,
-    action: impl FnOnce(&mut Workspace) -> io::Result<T>,
-) -> Result<T, String> {
-    let mut guard = dir
-        .workspace
-        .lock()
-        .map_err(|_| "temporary directory unavailable")?;
-    let live = guard
-        .as_mut()
-        .ok_or("temporary directory already consumed")?;
-    live.verify().map_err(|e| e.to_string())?;
-    let result = action(live);
-    if live.owned.is_none() {
-        *guard = None;
+use crate::fs_write::rustv::{self, rv__DirStep as Step};
+
+impl Workspace {
+    fn step(&mut self, action: Step) -> Result<Option<PathBuf>, String> {
+        self.apply(action).map_err(|error| error.to_string())
     }
-    result.map_err(|e| e.to_string())
+
+    fn apply(&mut self, action: Step) -> io::Result<Option<PathBuf>> {
+        match action {
+            Step::v_Verify => self.verify()?,
+            Step::v_Keep => return Ok(Some(self.owned.take().unwrap().keep())),
+            Step::v_Discard => self.owned.take().unwrap().close()?,
+            Step::v_Publish(path) => self.publish(&destination(path)?)?,
+        }
+        Ok(None)
+    }
+}
+
+impl TempDir {
+    fn locked<T: Send + 'static>(
+        self,
+        action: impl FnOnce(bool, &mut Workspace) -> Result<T, String> + Send + 'static,
+    ) -> TaskFuture<Result<T, String>> {
+        Box::pin(worker(move || {
+            let mut dir = self
+                .workspace
+                .lock()
+                .map_err(|_| "temporary directory unavailable")?;
+            action(dir.owned.is_some(), &mut dir)
+        }))
+    }
 }
 
 pub fn rv_keep_dir(dir: TempDir) -> TaskFuture<Result<PathBuf, String>> {
-    Box::pin(worker(move || {
-        finish(dir, |live| Ok(live.owned.take().unwrap().keep()))
-    }))
+    dir.locked(|live, dir| rustv::rv_keep_dir(live, |step| dir.step(step)))
 }
 
 pub fn rv_discard_dir(dir: TempDir) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || {
-        finish(dir, |live| live.owned.take().unwrap().close())
-    }))
+    dir.locked(|live, dir| rustv::rv_discard_dir(live, |step| dir.step(step)))
 }
 
 pub fn rv_publish_dir(dir: TempDir, path: PathBuf) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || {
-        finish(dir, |live| live.publish(&destination(path)?))
-    }))
+    dir.locked(move |live, dir| rustv::rv_publish_dir(live, path, |step| dir.step(step)))
+}
+
+// Preserve the single-use callback ABI for native callers.
+struct Build<F>(Option<F>);
+
+impl<F: AsyncFnOnce(PathBuf) -> Result<(), String>> rustv_std::RvAction<(PathBuf,), Result<(), String>> for Build<F> {
+    async fn rv_invoke(&mut self, (path,): (PathBuf,)) -> Result<(), String> {
+        self.0.take().expect("one directory callback")(path).await
+    }
 }
 
 pub async fn rv_build_dir(
     path: PathBuf,
     build: impl AsyncFnOnce(PathBuf) -> Result<(), String>,
 ) -> Result<(), String> {
-    let path = worker(move || destination(path))
-        .await
-        .map_err(|e| e.to_string())?;
-    let stage = rv_temporary_in(path.parent().ok_or("missing parent")?.to_owned()).await?;
-    build(stage.p_path.clone()).await?;
-    rv_publish_dir(stage, path).await
+    crate::fs::policy::rv_build_dir(path, Build(Some(build))).await
 }

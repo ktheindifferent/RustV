@@ -229,6 +229,24 @@ mod stamped_read;
 #[path = "fs/staged_text.rs"]
 mod staged_text;
 pub mod fs {
+    #[allow(unused, nonstandard_style)]
+    pub(super) mod policy {
+        use crate as rustv_modules;
+        use rustv_std::prelude::*;
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/fs.rs"));
+
+        mod host {
+            pub(super) use crate::watch::rv_install;
+
+            use std::path::PathBuf;
+            pub(super) async fn rv_destination(path: PathBuf) -> Result<PathBuf, String> {
+                rustv_std::worker(move || crate::fs_directory::destination(path))
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+        }
+    }
+    pub use policy::rv_watch_paths;
     pub use super::fs_write::{
         rv_create_text, rv_replace_text, rv_replace_text_exact, rv_replace_text_preserving_mode,
         rv_replace_text_with_mode,

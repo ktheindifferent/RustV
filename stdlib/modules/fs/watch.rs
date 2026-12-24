@@ -57,25 +57,11 @@ pub async fn rv_watcher() -> Result<Watcher, String> {
     })
 }
 
-#[allow(unused, nonstandard_style)]
-mod roots {
-    use super::host;
-    use crate as rustv_modules;
-    use rustv_std::prelude::*;
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/fs.rs"));
-}
-pub use roots::rv_watch_paths;
-
-mod host {
-    use super::*;
-    use rustv_std::RvMap;
-
-    pub(super) async fn rv_install(
-        w: Watcher,
-        roots: RvMap<PathBuf, bool>,
-    ) -> Result<bool, String> {
-        rustv_std::worker(move || w.state.lock().unwrap().install(roots.into_map())).await
-    }
+pub(super) async fn rv_install(
+    w: Watcher,
+    roots: rustv_std::RvMap<PathBuf, bool>,
+) -> Result<bool, String> {
+    rustv_std::worker(move || w.state.lock().unwrap().install(roots.into_map())).await
 }
 
 pub async fn rv_watch_change(w: Watcher, milliseconds: u64) -> bool {

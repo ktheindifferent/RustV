@@ -101,6 +101,7 @@ def main():
     assert not any(item["name"] == "storage.Save" for item in api)
     assert {"fs.watch_paths", "fs.application_dir", "fs.checked_join", "fs.child_directories",
             "fs.directory", "fs.link_kind", "fs.permissions", "fs.sibling"} <= set(functions["fs"]["rustv"])
+    assert {"fs.keep_dir", "fs.discard_dir", "fs.publish_dir", "fs.build_dir", "fs.temporary"} <= set(functions["fs"]["rustv"])
     assert {"fs.copy_file", "fs.copy_tree"} <= set(functions["fs"]["rustv"])
     assert {"fs.walk_regular", "fs.read_scoped_regular"} <= set(functions["fs"]["rustv"])
     assert {"fs.read_bounded_detailed", "fs.read_bounded", "fs.read_regular_bounded",

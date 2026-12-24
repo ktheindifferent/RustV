@@ -490,3 +490,44 @@ fn test_copy_publication() -> result<unit> {
         ok(())
     })
 }
+
+fn test_temp_ownership() -> result<unit> {
+    let kept = path("owned");
+    let target = path("published");
+    let mut events = list<text>();
+    let saved = keep_dir(true, |action| {
+        match action {
+            _DirStep::Verify { push(events, "verify"); ok(none()) }
+            _DirStep::Keep { push(events, "keep"); ok(some(kept)) }
+            _ { err("unexpected keep action") }
+        }
+    })?;
+    test.equal((saved, events), (kept, ["verify", "keep"]));
+    test.equal(keep_dir(true, |action| ok(none())), err("missing kept directory path"));
+    test.equal(discard_dir(true, |action| {
+        match action {
+            _DirStep::Verify { push(events, "verify"); ok(none()) }
+            _DirStep::Discard { push(events, "discard"); err("close failed") }
+            _ { err("unexpected discard action") }
+        }
+    }), err("close failed"));
+    publish_dir(true, target, |action| {
+        match action {
+            _DirStep::Verify { push(events, "verify"); ok(none()) }
+            _DirStep::Publish(dest) { test.equal(dest, target); push(events, "publish"); ok(none()) }
+            _ { err("unexpected publication action") }
+        }
+    })?;
+    test.equal(events, ["verify", "keep", "verify", "discard", "verify", "publish"]);
+    let gone = "temporary directory already consumed";
+    test.equal(keep_dir(false, |action| err("called")), err(gone));
+    test.equal(discard_dir(false, |action| err("called")), err(gone));
+    test.equal(publish_dir(false, target, |action| err("called")), err(gone));
+    let mut checks = 0;
+    test.equal(publish_dir(true, target, |action| {
+        checks += 1;
+        err("replaced")
+    }), err("replaced"));
+    test.equal(checks, 1);
+    ok(())
+}

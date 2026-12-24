@@ -114,3 +114,31 @@ fn copy_tree(bool folder, bool link, int entries, int bytes_limit,
     publish()?;
     ok(report)
 }
+
+// A single worker holds the directory lock for the entire operation.
+// A failed check or rename leaves the original handle available for retry.
+// Never derive the path of an owned directory from a public record field.
+enum _DirStep { Verify, Keep, Discard, Publish(path) }
+
+fn _finish_dir(bool live, _DirStep action, mut fn(_DirStep) -> result<option<path>> step) -> result<option<path>> {
+    if !live { return err("temporary directory already consumed"); }
+    step(_DirStep::Verify)?;
+    step(action)
+}
+
+fn keep_dir(bool live, mut fn(_DirStep) -> result<option<path>> step) -> result<path> {
+    let some(name) = _finish_dir(live, _DirStep::Keep, step)? else {
+        return err("missing kept directory path");
+    };
+    ok(name)
+}
+
+fn discard_dir(bool live, mut fn(_DirStep) -> result<option<path>> step) -> result<unit> {
+    _finish_dir(live, _DirStep::Discard, step)?;
+    ok(())
+}
+
+fn publish_dir(bool live, path destination, mut fn(_DirStep) -> result<option<path>> step) -> result<unit> {
+    _finish_dir(live, _DirStep::Publish(destination), step)?;
+    ok(())
+}

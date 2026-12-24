@@ -139,3 +139,35 @@ fn test_directory_copy_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+fn test_directory_lifecycle() -> result<unit> {
+    let root = fs.temporary()?;
+    let kept = fs.temporary_in(root.path)?;
+    let alias = kept;
+    test.equal(fs.keep_dir(kept)?, alias.path);
+    test.expect(is_err(fs.discard_dir(alias)), "kept directory was still owned");
+    test.expect(fs.entry_exists(alias.path)?, "lost kept directory");
+    let staged = fs.temporary_in(root.path)?;
+    let old = staged.path;
+    let name = fs.join(root.path, "new");
+    test.expect(is_err(fs.publish_dir(staged, alias.path)), "published over an existing directory");
+    test.expect(fs.is_directory(old)?, "failed publication consumed the handle");
+    fs.publish_dir(staged, name)?;
+    test.expect(!fs.entry_exists(old)? && fs.is_directory(name)?, "directory rename");
+    test.expect(is_err(fs.keep_dir(staged)), "published directory was still owned");
+    let visited = fs.join(root.path, "visited");
+    let failed = fs.build_dir(name, |dir| { fs.create_text(visited, "yes")?; ok(()) });
+    test.expect(is_err(failed) && !fs.entry_exists(visited)?, "ran a callback on an existing destination");
+    let conflict = fs.join(root.path, "collision");
+    let initial = list_len(fs.entries(root.path)?);
+    let race = fs.build_dir(conflict, |dir| {
+        fs.create_text(conflict, "other")?;
+        ok(())
+    });
+    test.expect(is_err(race), "overwrote competing destination");
+    test.equal(list_len(fs.entries(root.path)?), initial + 1);
+    test.equal(fs.read_text_bounded(conflict, 5)?, "other");
+    fs.discard_dir(root)?;
+    test.expect(is_err(fs.discard_dir(root)), "discarded twice");
+    ok(())
+}

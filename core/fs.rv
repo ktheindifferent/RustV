@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std fs;
+use std env;
 
 host fn install(fs.Watcher w, map<path, bool> roots) -> result<bool>;
+host fn destination(path target) -> result<path>;
 
 // Native paths sort by component. Descendants follow their parent in one
 // run, so only the most recent recursive root can cover the next path.
@@ -24,4 +26,18 @@ fn _watch_roots(list<path> recursive, list<path> shallow) -> map<path, bool> {
 
 fn watch_paths(fs.Watcher w, list<path> recursive, list<path> shallow) -> result<bool> {
     install(w, _watch_roots(recursive, shallow))
+}
+
+fn temporary() -> result<fs.TempDir> {
+    fs.temporary_in(env.temp_dir())
+}
+
+// Check the destination before running user code. Publication checks it
+// again because the callback or another process may have created it.
+fn build_dir(path target, mut fn(path) -> result<unit> build) -> result<unit> {
+    let name = destination(target)?;
+    let some(folder) = fs.parent(name) else { return err("missing parent"); };
+    let stage = fs.temporary_in(folder)?;
+    build(stage.path)?;
+    fs.publish_dir(stage, name)
 }
