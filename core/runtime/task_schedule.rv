@@ -161,3 +161,28 @@ fn pool(int workers, mut fn(int, int) -> unit spawn_worker) -> result<int> {
     for index in 0..count { spawn_worker(index, count); }
     ok(count)
 }
+
+// A timeout outside the host clock's range contributes no bound. Keep
+// the earlier absolute instant, even if the child starts much later.
+fn deadline<T>(option<T> inherited, option<T> requested, fn(T,T) -> bool earlier) -> option<T> {
+    let some(parent) = inherited else { return requested; };
+    let some(child) = requested else { return inherited; };
+    if earlier(child, parent) { requested } else { inherited }
+}
+
+// The first signal belongs to this token. Scan ancestors iteratively so
+// neither waiting nor checking needs a recursive walk or a forwarding job.
+fn is_cancelled(bool expired, mut fn() -> option<bool> signal) -> bool {
+    if expired { return true; }
+    while let some(stopped) = signal() {
+        if stopped { return true; }
+    }
+    return false;
+}
+
+fn cancel(bool stopped, mut fn() -> bool replace) -> bool {
+    if stopped { return false; }
+    // The atomic replacement returns the previous value. Another caller
+    // could have published the same signal since the lineage check.
+    !replace()
+}

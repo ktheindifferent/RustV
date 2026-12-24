@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Shared, bounded channels. A losing select branch must leave its message queued.
+use super::task_cache::state;
 use rustv_std::RvList;
 use std::{
     future::{poll_fn, Future},
@@ -43,7 +44,7 @@ impl Cancellation {
         // Store the effective absolute deadline, so waiting on a deep chain
         // only needs one timer. A child can never extend the parent's budget.
         let inherited = parent.as_ref().and_then(|p| p.0.deadline);
-        let deadline = deadline.into_iter().chain(inherited).min();
+        let deadline = state::rv_deadline(inherited, deadline, |child, parent| child < parent);
         Self(Arc::new(Signal {
             stopped: watch::channel(false).0,
             parent,
@@ -56,12 +57,13 @@ impl Cancellation {
     }
 
     pub(crate) fn stopped(&self) -> bool {
-        self.0.deadline.is_some_and(|at| Instant::now() >= at)
-            || self.lineage().any(|token| *token.0.stopped.borrow())
+        let expired = self.0.deadline.is_some_and(|at| Instant::now() >= at);
+        let mut lineage = self.lineage();
+        state::rv_is_cancelled(expired, || lineage.next().map(|token| *token.0.stopped.borrow()))
     }
 
     pub(super) fn cancel(&self) -> bool {
-        !self.stopped() && !self.0.stopped.send_replace(true)
+        state::rv_cancel(self.stopped(), || self.0.stopped.send_replace(true))
     }
 
     async fn local(&self) {

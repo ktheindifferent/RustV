@@ -443,3 +443,40 @@ fn test_pool_lifecycle() -> result<unit> {
         ok(())
     })
 }
+
+fn test_token_inheritance_and_races() -> result<unit> {
+    trials(|n| {
+        let later = draw(n, 1);
+        let times = [none::<int>(), some(0), some(n), some(later), some(MAX_INT)];
+        for parent in times {
+            for child in times {
+                let bound = deadline(parent, child, |a, b| a < b);
+                let expected = if let some(first) = parent {
+                    if let some(limit) = child {
+                        some(if limit < first { limit } else { first })
+                    } else { parent }
+                } else { child };
+                test.equal(bound, expected);
+            }
+        }
+        let depth = 1 + n % 32;
+        for stop in [0, depth / 2, depth - 1, depth] {
+            for expired in [true, false] {
+                let mut visited = 0;
+                let stopped = is_cancelled(expired, || {
+                    let at = visited;
+                    visited += 1;
+                    if at == depth { none() } else { some(at == stop) }
+                });
+                test.equal(stopped, expired || stop < depth);
+                test.equal(visited, if expired { 0 } else { stop + 1 });
+                for raced in [false, true] {
+                    let mut count = 0;
+                    test.equal(cancel(stopped, || { count += 1; raced }), !stopped && !raced);
+                    test.equal(count, if stopped { 0 } else { 1 });
+                }
+            }
+        }
+        ok(())
+    })
+}
