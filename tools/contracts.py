@@ -94,6 +94,7 @@ STORAGE_SUITES = {"stdlib.storage", "stdlib.storage_session"}
 # Count these bodies even on a partial run, separately from SDK exports.
 TARGET_SOURCES = {
     "stdlib.adapters": ("encoding_sync", "source_playground", "disk_playground"),
+    "stdlib.library_archive": ("library_archive",),
 }
 # Link pure sources for helpers which normally run behind platform
 # adapters or require very large files. Keep these out of the SDK tally.
@@ -113,6 +114,10 @@ COMPANIONS = {
     "stdlib.identity": ("file_identity",),
     "stdlib.inotify": ("inotify",),
     "stdlib.io_policy": ("io_read",),
+    "stdlib.library_archive": (
+        *TARGET_SOURCES["stdlib.library_archive"], "zip_layout", "zip_writer", "zip_reader",
+        "digest_blocks", "sha256", "sha256_api",
+    ),
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
     "stdlib.parquet_levels": ("parquet_compact", "parquet_levels", "parquet_pages"),
     "stdlib.parquet_metadata": PARQUET_METADATA,
@@ -202,6 +207,8 @@ FRAGMENTS = {
     "websocket_frame": (("use std bytes ", "fn inspect("), ("fn header(", "fn mask("),
                         ("struct Decoded(", None)),
     "xml": (("use std bytes ", "host fn text_data("), ("struct Item(", "fn elements(")),
+    "zip_reader": (("use std bytes ", "host fn expand_file("), ("struct _Directory(", None)),
+    "zip_writer": (("use std bytes ", "host fn zip_name("), ("struct ZipFile(", None)),
 }
 
 
@@ -883,11 +890,12 @@ def batches(group, area):
     normal = []
     # Link each shared source once so two programs cannot report
     # separate LCOV counters for the same body.
-    shared = {"calendar": [], "digest_blocks": [], "parquet_compact": []}
+    # Library archives depend on both the ZIP layout and digest blocks.
+    shared = {("calendar",): [], ("digest_blocks", "zip_layout"): [], ("parquet_compact",): []}
     for suite in group:
         name = suite["name"]
         modules = COMPANIONS.get(name, ())
-        common = next((stem for stem in shared if stem in modules), None)
+        common = next((keys for keys in shared if any(stem in modules for stem in keys)), None)
         if common:
             shared[common].append(suite)
         elif name in STORAGE_SUITES or name in TARGET_SOURCES or any(

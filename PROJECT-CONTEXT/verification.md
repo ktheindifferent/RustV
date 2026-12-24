@@ -686,6 +686,15 @@ dictionary. Encode `step` as DELTA_BINARY_PACKED. Check the map value
 offsets (79 and 83) and duration offset (129) against the sentinels in
 `test_parquet_external_windows` before replacing the fixture.
 
+Run `python3 tools/contracts.py stdlib.library_archive stdlib.compression stdlib.zip_layout stdlib.digest_bytes stdlib.websocket --stage 2 --sdk-coverage --cases 128 --seed 404143 --timeout 1200`.
+The compiler builds `core/library_archive.rv` with the ZIP and digest
+sources. Register it in `TARGET_SOURCES` even for partial runs so an
+unselected archive remains visible. Keep `zip_layout` and `digest_blocks`
+users in one batch to avoid counting shared bodies twice. The test
+adapters use one stored DEFLATE block. The SDK reads the same bytes
+with the production codec. Reuse immutable buffers for the catalog limit
+and check the table before hashing or compression.
+
 Run `python3 tools/contracts.py stdlib.parquet_metadata --stage 2 --sdk-coverage --seed 719283 --cases 1024`.
 `tests/contracts/stdlib/parquet_metadata.rv` links `parquet_compact`,
 `parquet_hint` and `parquet_types` directly. The private node budget

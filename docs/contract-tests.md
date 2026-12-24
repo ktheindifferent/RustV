@@ -1213,6 +1213,25 @@ envelope to verify the original bytes, checksum and size. They check
 duplicate and invalid names, the 65,535-byte UTF-8 limit, and separate
 budgets for input and output.
 
+Run the [reader and library tests](../tests/contracts/stdlib/library_archive.rv)
+with the SDK and its shared helpers together.
+
+```sh
+python3 tools/contracts.py stdlib.compression stdlib.library_archive stdlib.zip_layout stdlib.digest_bytes stdlib.websocket --stage 2 --cases 128 --seed 404143 --sdk-coverage --timeout 1200
+```
+
+These trials build ZIP records directly, including every combination of
+ZIP64 size, stored size, offset and disk fields. The reader must return
+the original bytes in directory order, even when the records on disk are
+in another order. Rejections cover overlapping offsets, short descriptors,
+directories on several disks, non-file entries and over-budget output.
+
+The library tests compare the manifest, lockfile, dependency and ordered
+file checksums. They also build archives with a valid outer checksum and
+missing or stale file checksums. The catalog is checked at 4,096 files
+and 128 MiB and one file or byte beyond. The writer needs room for one
+more file to hold the checksums.
+
 ## Check compression kernels
 
 ```sh
