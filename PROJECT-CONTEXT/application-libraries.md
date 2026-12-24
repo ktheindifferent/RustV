@@ -295,6 +295,12 @@ an overrun up to the next delimiter. `core/mqtt.rv` separates byte decoding
 from the client session so both run on all targets. MQTT protocol errors
 invalidate the stream. Keep outgoing identifiers until the final receipt.
 Incoming QoS 2 publications wait for PUBREL to prevent duplicate delivery.
+The fields of `mqtt.Packet` are public. Keep `_check_publication` shared
+between `publish` and `_incoming` so edits after parsing cannot bypass
+wire limits. Check the topic before subtracting its byte length and the
+fixed fields from `LIMIT`. The packet limit counts field headers while
+the in-flight memory budget counts only topics and payloads. Rebuild
+all stages and run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 1093139 --cases 256`.
 
 See [Modbus on boards and desktop](bare-metal.md#modbus-on-boards-and-desktop)
 for the shared protocol code and the smaller AVR subset. The

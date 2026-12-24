@@ -265,3 +265,183 @@ fn test_mqtt_shared_byte_budget() -> result<unit> {
         ok(())
     })
 }
+
+fn test_mqtt_first_reply() -> result<unit> {
+    trials(|n| {
+        let clean = m.Options("client",true,n%65536,none(),none(),none());
+        let absent = m.Options("",false,n%65536,none(),none(),none());
+        test.equal(m.start(absent,n),err("a persistent session needs a client id"));
+        let opened = m.start(clean,n)?;
+        let wrong = m.parse(m.ping())?;
+        let reason = "expected one connection acknowledgement";
+        test.equal(m.receive(opened.client,wrong,n),err(reason));
+        let code = 1+n%5;
+        let refused = m.parse(m.connack(false,code)?)?;
+        test.equal(m.receive(opened.client,refused,n),err("MQTT connection refused with code "+int_text(code)));
+        let stale = m.parse(m.connack(true,0)?)?;
+        test.equal(m.receive(opened.client,stale,n),err("unexpected session for clean connection"));
+        let accepted = m.parse(m.connack(false,0)?)?;
+        let joined = m.receive(opened.client,accepted,n)?;
+        test.equal(m.phase(opened.client),m.Phase::Connecting);
+        test.equal(m.phase(joined.client),m.Phase::Online);
+        test.equal(list_len(joined.writes),0);
+        test.equal(list_len(joined.deliveries),0);
+        let online = joined.client;
+        let unexpected = "unexpected MQTT packet from server";
+        test.equal(m.receive(online,accepted,n),err(unexpected));
+        test.equal(m.receive(online,wrong,n),err(unexpected));
+        test.equal(m.receive(online,m.parse(m.disconnect())?,n),err(unexpected));
+
+        let id = 1+n%65535;
+        let value = m.Message("in/"+int_text(n),sample_bytes(n,n%65),1,n%2 == 0);
+        let data = m.publish(value,id,false)?;
+        let ack = option_ok_or(buf.from_octets([64,2,id/256,id%256]),"acknowledgement")?;
+        let delivered = m.receive(online,m.parse(data)?,n)?;
+        test.equal(delivered.writes,[ack]);
+        test.equal(delivered.deliveries,[value]);
+        test.equal(m.in_flight(delivered.client),(0,0));
+        // QoS 1 can deliver a duplicate. Send a second acknowledgement.
+        let duplicate = m.parse(m.publish(value,id,true)?)?;
+        let repeated = m.receive(delivered.client,duplicate,n)?;
+        test.equal(repeated.writes,[ack]);
+        test.equal(repeated.deliveries,[value]);
+        test.equal(m.in_flight(repeated.client),(0,0));
+        for qos in [0,1] {
+            let invalid = m.Message("bad/+",value.payload,qos,false);
+            test.equal(m.send(online,invalid,n),err("expected a nonempty topic name without wildcards"));
+        }
+        let sent = m.send(online,value,n)?;
+        test.equal(sent.issued,1);
+        test.equal(m.in_flight(sent.client),(1,0));
+        test.equal(m.in_flight(online),(0,0));
+        ok(())
+    })
+}
+
+fn test_mqtt_identifier_rollover() -> result<unit> {
+    // Hold id 1 while advancing the public allocator to its last id.
+    // Build this snapshot once. Each trial chooses whether to free 1
+    // before crossing the boundary.
+    let tiny = m.Message("a",b"",1,false);
+    let first = m.send(mqtt_ready(false,0,0)?,tiny,0)?;
+    test.equal(first.issued,1);
+    let mut snapshot = first.client;
+    let mut reply = mqtt_code(m.Kind::PubAck,1)?;
+    for i in 2..65535 {
+        let sent = m.send(snapshot,tiny,0)?;
+        if sent.issued != i { return err("skipped free packet identifier"); }
+        reply.id = i;
+        let done = m.receive(sent.client,reply,0)?;
+        if done.completed != i { return err("completed a different request"); }
+        snapshot = done.client;
+    }
+    test.equal(m.in_flight(snapshot),(1,0));
+    let base = snapshot;
+    trials(|n| {
+        let free = n%2 == 0;
+        let ack = mqtt_code(m.Kind::PubAck,1)?;
+        let client = if free { m.receive(base,ack,n)?.client } else { base };
+        let value = m.Message("b",sample_bytes(n,n%17),1,n%4 < 2);
+        let last = m.send(client,value,n)?;
+        test.equal(last.issued,65535);
+        test.equal(m.parse(last.writes[0])?.id,65535);
+        let next = m.send(last.client,value,n)?;
+        let expected = if free { 1 } else { 2 };
+        test.equal(next.issued,expected);
+        test.equal(m.parse(next.writes[0])?.id,expected);
+        let final_ack = mqtt_code(m.Kind::PubAck,65535)?;
+        let closed = m.receive(next.client,final_ack,n)?;
+        test.equal(closed.completed,65535);
+        test.equal(m.in_flight(closed.client),(expected,0));
+        test.expect(is_err(m.receive(closed.client,final_ack,n)),"double acknowledgement");
+        let one = m.receive(closed.client,ack,n)?;
+        let done = if free { one } else { m.receive(one.client,mqtt_code(m.Kind::PubAck,2)?,n)? };
+        test.equal(m.in_flight(done.client),(0,0));
+        test.equal(m.in_flight(base),(1,0));
+        ok(())
+    })
+}
+
+fn test_mqtt_edited_publication() -> result<unit> {
+    let online = mqtt_ready(false,0,0)?;
+    let flags = "invalid PUBLISH QoS, identifier or duplicate flag";
+    let id_error = "expected a nonzero 16-bit packet identifier";
+    let topic = "expected a nonempty topic name without wildcards";
+    let bad_topic = text.repeat("t",65536);
+    trials(|n| {
+        let id = 1+n%65535;
+        let data = sample_bytes(n,n%33);
+        let good = m.Message("a/雪",data,2,false);
+        let original = m.parse(m.publish(good,id,false)?)?;
+        let mut packet = original;
+        packet.message = none();
+        test.equal(m.receive(online,packet,n),err("missing PUBLISH message"));
+        let invalid = if n%2 == 0 { 0 } else { 65536+n%65536 };
+        let edits = [
+            ("t",if n%2 == 0 { 3 } else { MAX_INT },0,false,flags),
+            ("t",0,id,false,flags),
+            ("t",0,0,true,flags),
+            ("t",1,invalid,false,id_error),
+            ("t",2,invalid,true,id_error),
+            ("",0,0,false,topic),
+            ("a/+",1,id,false,topic),
+            ("b/#",2,id,false,topic),
+            ("nul\0",1,id,true,"invalid MQTT string"),
+            (bad_topic,2,id,false,"MQTT string exceeds 65535 bytes")
+        ];
+        for (name,qos,number,duplicate,issue) in edits {
+            let value = m.Message(name,data,qos,false);
+            packet.id = number;
+            packet.duplicate = duplicate;
+            packet.message = some(value);
+            test.equal(m.publish(value,number,duplicate),err(issue));
+            test.equal(m.receive(online,packet,n),err(issue));
+        }
+        // A rejected edit must neither reserve the identifier nor
+        // change the delivery that will be released for the original.
+        test.equal(m.in_flight(online),(0,0));
+        let held = m.receive(online,original,n)?;
+        test.equal(m.in_flight(held.client),(0,1));
+        test.equal(held.writes,[m.receipt(m.Kind::PubRec,id)?]);
+        let done = m.receive(held.client,mqtt_code(m.Kind::PubRel,id)?,n)?;
+        test.equal(done.deliveries,[good]);
+        test.equal(m.in_flight(done.client),(0,0));
+        ok(())
+    })
+}
+
+fn test_mqtt_edited_payload_limit() -> result<unit> {
+    let online = mqtt_ready(false,0,0)?;
+    let payload = encoding.bytes(text.repeat("x",1048576));
+    trials(|n| {
+        // Two length bytes, the UTF-8 topic and, for QoS 1 or 2,
+        // two identifier bytes all count towards the remaining length.
+        let qos = n%3;
+        let name = "雪/"+int_text(n);
+        let fields = if qos == 0 { 2 } else { 4 };
+        let size = 1048576-fields-text.byte_len(name);
+        let id = if qos == 0 { 0 } else { 1+n%65535 };
+        let small = m.Message(name,b"",qos,false);
+        let mut packet = m.parse(m.publish(small,id,false)?)?;
+        let too_many = m.Message(name,payload[..size+1],qos,false);
+        packet.message = some(too_many);
+        let issue = "remaining length exceeds one MiB";
+        test.equal(m.receive(online,packet,n),err(issue));
+        test.equal(m.publish(too_many,id,false),err(issue));
+        if n <= 2 {
+            let largest = m.Message(name,payload[..size],qos,false);
+            packet.message = some(largest);
+            let accepted = m.receive(online,packet,n)?;
+            test.equal(buf.len(m.publish(largest,id,false)?),1048580);
+            if qos == 2 {
+                test.equal(list_len(accepted.deliveries),0);
+                let ready = m.receive(accepted.client,mqtt_code(m.Kind::PubRel,id)?,n)?;
+                test.expect(ready.deliveries == [largest],"held payload changed");
+            } else {
+                test.expect(accepted.deliveries == [largest],"delivered payload changed");
+            }
+        }
+        test.equal(m.in_flight(online),(0,0));
+        ok(())
+    })
+}

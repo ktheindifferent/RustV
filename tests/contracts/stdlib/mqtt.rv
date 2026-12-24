@@ -697,40 +697,46 @@ fn test_mqtt_subscription_capacity() -> result<unit> {
     let topics = [for _ in 0..4096 { "a" }];
     let fields = [for _ in 0..4096 { ("a",2) }];
     let codes = [for _ in 0..4096 { 128 }];
-    let encoded = m.subscribe(65535,fields)?;
-    let removed = m.unsubscribe(65535,topics)?;
-    let granted = m.suback(65535,codes)?;
-    test.equal(buf.len(encoded),4+2+4*4096);
-    test.equal(buf.len(removed),3+2+3*4096);
-    test.equal(buf.len(granted),3+2+4096);
-    test.expect(m.parse(encoded)?.filters == fields,"maximum subscriptions");
-    test.expect(m.parse(granted)?.codes == codes,"maximum grant count");
-    test.equal(list_len(m.parse(removed)?.filters),4096);
-    // Build over-limit input independently of the outbound checks.
-    let too_many = mqtt_frame(130,buf.concat(encoded[4..],hex"00016102"));
-    let too_many_removals = mqtt_frame(162,buf.concat(removed[3..],hex"000161"));
-    let too_many_codes = mqtt_frame(144,buf.concat(granted[3..],hex"80"));
-    test.equal(m.parse(too_many),err("too many filters"));
-    test.equal(m.parse(too_many_removals),err("too many filters"));
-    test.equal(m.parse(too_many_codes),err("expected 1 to 4096 entries"));
-
-    // Sixteen valid fields can fill the one MiB body even though
-    // every field and the number of entries are individually allowed.
-    let large = text.repeat("x",65535);
-    let base = [for _ in 0..15 { large }];
-    let sub = [for field in base { (field,1) }];
-    let left = 1048576-2-15*65535;
-    let last = large[..left-16*3];
-    let final = large[..left-16*2];
-    test.equal(buf.len(m.subscribe(1,[..sub,(last,2)])?),1048580);
-    test.equal(buf.len(m.unsubscribe(1,[..base,final])?),1048580);
-    test.equal(m.subscribe(1,[..sub,(last+"x",2)]),err("subscription packet too large"));
-    test.equal(m.unsubscribe(1,[..base,final+"x"]),err("unsubscribe packet too large"));
     let extra = [..fields,("x",1)];
     let extra_names = [..topics,"+"];
     let extra_codes = [..codes,0];
     trials(|n| {
-        let id = 1+n%65535;
+        let id = if n == MAX_INT { 65535 } else { 1+n%65535 };
+        // Keep the largest fixtures on the boundary inputs so a long
+        // random run does not rebuild a full packet on every draw.
+        if n == 0 || n == MAX_INT {
+            let encoded = m.subscribe(id,fields)?;
+            let removed = m.unsubscribe(id,topics)?;
+            let granted = m.suback(id,codes)?;
+            test.equal(m.parse(encoded)?.id,id);
+            test.equal(buf.len(encoded),4+2+4*4096);
+            test.equal(buf.len(removed),3+2+3*4096);
+            test.equal(buf.len(granted),3+2+4096);
+            test.expect(m.parse(encoded)?.filters == fields,"maximum subscriptions");
+            test.expect(m.parse(granted)?.codes == codes,"maximum grant count");
+            test.equal(list_len(m.parse(removed)?.filters),4096);
+            // Build over-limit input independently of the outbound checks.
+            let too_many = mqtt_frame(130,buf.concat(encoded[4..],hex"00016102"));
+            let too_many_removals = mqtt_frame(162,buf.concat(removed[3..],hex"000161"));
+            let too_many_codes = mqtt_frame(144,buf.concat(granted[3..],hex"80"));
+            test.equal(m.parse(too_many),err("too many filters"));
+            test.equal(m.parse(too_many_removals),err("too many filters"));
+            test.equal(m.parse(too_many_codes),err("expected 1 to 4096 entries"));
+        }
+        if n == 0 || n == 1 {
+            // Sixteen valid fields can fill the one MiB body even though
+            // every field and the number of entries are individually allowed.
+            let large = text.repeat(if n == 0 { "x" } else { "y" },65535);
+            let base = [for _ in 0..15 { large }];
+            let sub = [for field in base { (field,1) }];
+            let left = 1048576-2-15*65535;
+            let last = large[..left-16*3];
+            let final = large[..left-16*2];
+            test.equal(buf.len(m.subscribe(id,[..sub,(last,2)])?),1048580);
+            test.equal(buf.len(m.unsubscribe(id,[..base,final])?),1048580);
+            test.equal(m.subscribe(id,[..sub,(last+"x",2)]),err("subscription packet too large"));
+            test.equal(m.unsubscribe(id,[..base,final+"x"]),err("unsubscribe packet too large"));
+        }
         let limit = "expected 1 to 4096 entries";
         test.equal(m.subscribe(id,extra),err(limit));
         test.equal(m.unsubscribe(id,extra_names),err(limit));
@@ -744,5 +750,59 @@ fn test_mqtt_subscription_capacity() -> result<unit> {
         test.expect(is_err(m.parse(mqtt_frame(162,body))),"invalid removal entry");
         test.expect(is_err(m.parse(mqtt_frame(130,buf.concat(body,hex"00")))),"invalid subscription entry");
         ok(())
+    })
+}
+
+fn test_mqtt_malformed_fields() -> result<unit> {
+    trials(|n| {
+        // Keep outer lengths valid so each failure identifies an inner field.
+        let id = mqtt_word(1+n%65535);
+        let start = buf.join([hex"00044d51545404",hex"02",mqtt_word(n%65536)],b"");
+        let client = mqtt_field(sample_bytes(n,n%11));
+        let will = buf.join([hex"00044d5154540406",id,hex"0000"],b"");
+        let version = buf.join([hex"00044d5154540502",id,client],b"");
+        let missing = "missing 16-bit MQTT field";
+        let short = "short binary field";
+        let zero = "zero packet identifier";
+        let qos = "invalid requested QoS";
+        let topic = "expected a nonempty topic name without wildcards";
+        let bad = [
+            (16,version,"expected MQTT version 3.1.1"),
+            (16,buf.join([hex"00044d5154540400",id,hex"0000"],b""),"empty client id requires a clean session"),
+            (16,buf.concat(start,hex"000200"),short),
+            (16,buf.concat(start,hex"000100"),"invalid MQTT string"),
+            (16,buf.concat(will,hex"00"),missing),
+            (16,buf.concat(will,hex"0001230000"),topic),
+            (16,buf.concat(will,hex"000161000201"),short),
+            (48,hex"00012b",topic),
+            (50,hex"000161",missing),
+            (52,hex"0001610000",zero),
+            (130,hex"000000016100",zero),
+            (130,buf.concat(id,hex"00026162"),qos),
+            (130,buf.concat(id,hex"00016103"),qos),
+            (144,hex"000080",zero),
+            (162,hex"0000000123",zero),
+            (64,hex"0000",zero)
+        ];
+        let (first,body,reason) = bad[n%list_len(bad)];
+        let wire = mqtt_frame(first,body);
+        let cut = 1+draw(n,3)%(buf.len(wire)-1);
+        let initial = m.decoder(buf.len(body))?;
+        let split = m.feed(initial,wire[..cut])?;
+        test.equal(list_len(split.packets),0);
+        test.equal(m.finish(split.next),err("truncated MQTT packet"));
+        test.equal(m.feed(split.next,wire[cut..]),err(reason));
+        test.equal(m.parse(wire),err(reason));
+        test.equal(m.finish(initial),ok(()));
+        // The same prefix can still complete with an allowed QoS.
+        let sub = mqtt_frame(130,buf.concat(id,hex"00016103"));
+        let prefix = m.feed(m.decoder(6)?,sub[..7])?.next;
+        test.equal(m.feed(prefix,hex"03"),err(qos));
+        let value = n%3;
+        let accepted = m.feed(prefix,option_unwrap_or(buf.from_octets([value]),b""))?;
+        test.equal(list_len(accepted.packets),1);
+        test.equal(accepted.packets[0].filters,[("a",value)]);
+        test.equal(accepted.packets[0].id,1+n%65535);
+        m.finish(accepted.next)
     })
 }

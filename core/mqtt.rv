@@ -81,10 +81,15 @@ fn _pair(int n) -> bytes {
     _octets([n >> 8, n & 255])
 }
 
-fn _identifier(int id) -> result<bytes> {
+fn _check_identifier(int id) -> result<unit> {
     if id == 0 || id > 65535 {
         return err("expected a nonzero 16-bit packet identifier");
     }
+    ok(())
+}
+
+fn _identifier(int id) -> result<bytes> {
+    _check_identifier(id)?;
     ok(_pair(id))
 }
 
@@ -162,14 +167,26 @@ fn connack(bool session_present, int code) -> result<bytes> {
     ok(_octets([32, 2, _bit(session_present, 1), code]))
 }
 
-fn publish(Message value, int id, bool duplicate) -> result<bytes> {
+// Packet fields are public. A caller can edit a parsed message before
+// passing it to receive. Check the wire size without copying the payload.
+fn _check_publication(Message value, int id, bool duplicate) -> result<unit> {
     _topic(value.topic)?;
     if value.qos > 2 || value.qos == 0 && (id != 0 || duplicate) {
         return err("invalid PUBLISH QoS, identifier or duplicate flag");
     }
+    if value.qos > 0 { _check_identifier(id)?; }
+    let fields = if value.qos == 0 { 2 } else { 4 };
+    if buf.len(value.payload) > LIMIT - fields - text.byte_len(value.topic) {
+        return err("remaining length exceeds one MiB");
+    }
+    ok(())
+}
+
+fn publish(Message value, int id, bool duplicate) -> result<bytes> {
+    _check_publication(value, id, duplicate)?;
     let mut parts = [_string(value.topic)?];
     if value.qos > 0 {
-        push(parts, _identifier(id)?);
+        push(parts, _pair(id));
     }
     push(parts, value.payload);
     let first = 48 | _bit(duplicate, 8) | (value.qos << 1) | _bit(value.retain, 1);
@@ -673,6 +690,7 @@ fn _welcome(mut Client state, Packet event) -> result<Step> {
 
 fn _incoming(mut Client state, Packet event) -> result<Step> {
     let message = option_ok_or(event.message, "missing PUBLISH message")?;
+    _check_publication(message, event.id, event.duplicate)?;
     let mut writes = list<bytes>();
     if message.qos == 2 {
         if let some(previous) = map_get(state.incoming, event.id) {

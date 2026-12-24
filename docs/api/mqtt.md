@@ -207,7 +207,9 @@ Inspect whether the client is connecting, online or closed. Wait for a successfu
 
 ### `mqtt.receive`
 
-Process a decoded broker packet. Validate acknowledgements against outstanding requests. For incoming QoS 2, hold a publication until PUBREL, then deliver it once and send PUBCOMP. Repeated PUBREL sends PUBCOMP again without another delivery. Inspect SUBACK codes on the packet for refused filters. Handle protocol errors by closing the connection.
+Process a decoded broker packet. Before delivering or storing a PUBLISH, `receive` checks its topic, identifier, QoS, duplicate flag and body size again. This also applies if you edit a packet after decoding. The 1 MiB limit counts the two-byte topic length, UTF-8 topic bytes, any two-byte identifier and the payload.
+
+The client validates acknowledgements against outstanding requests. For incoming QoS 2, it holds a publication until PUBREL, then delivers it once and sends PUBCOMP. Repeated PUBREL sends PUBCOMP again without another delivery. Inspect SUBACK codes on the packet for refused filters. Handle protocol errors by closing the connection.
 
 ### `mqtt.watch`
 

@@ -546,6 +546,12 @@ Map the extra suite to `mqtt` in `tools/contracts.py`. Prepare full
 queues before the trials. Reuse the immutable client in each trial,
 then check that releases change only the requested direction. The 8 MiB
 limit counts topic and payload bytes, excluding lengths and identifiers.
+Use `test_mqtt_identifier_rollover` to reach the final wire identifier
+through public calls. Prepare the first 65,534 requests once and retain
+only identifier 1. In `test_mqtt_edited_publication`, keep the input
+packet separate from its edited copy. The former implementation would
+deliver an edited QoS 3 packet or accept more than 1 MiB of body data.
+Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --cases 256 --seed 1093139 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py stdlib.docopt --stage 2 --seed 673257 --cases 1024 --sdk-coverage`.
 Use full edit-distance rows on short Unicode names in the tests so the

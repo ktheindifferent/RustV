@@ -363,6 +363,19 @@ length prefixes, reserved flags, the 65,535-byte field limit and the
 one-MiB body limit. They check up to 4,096 subscription entries per
 packet and 4,096 complete packets per read.
 
+Replay `0` and `1` in `test_mqtt_identifier_rollover` for both sides of
+the identifier wrap. The client keeps identifier 1 in flight or releases
+it before sending 65,535. The next request must skip any live identifier.
+`test_mqtt_malformed_fields` splits frames inside the header or body and
+checks that both decoding paths return the same error. A rejected QoS
+byte must leave the saved prefix usable.
+
+In `test_mqtt_edited_publication`, a caller changes a parsed packet
+before passing it to the client. Every invalid change must fail before
+any acknowledgement or delivery. Replay `0`, `1` and `2` in
+`test_mqtt_edited_payload_limit` to count the UTF-8 topic and any
+identifier against the 1 MiB packet body limit for each delivery level.
+
 Run `python3 tools/contracts.py stdlib.regex stdlib.regex_budget --stage 2 --cases 1024 --seed 678124 --sdk-coverage`
 to check regular expressions. The [replacement tests](../tests/contracts/stdlib/regex_budget.rv)
 compare capture expansion with known strings, including multibyte
