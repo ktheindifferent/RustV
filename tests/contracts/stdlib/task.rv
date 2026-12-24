@@ -235,44 +235,65 @@ fn test_pool_order_and_reuse() -> result<unit> {
 }
 
 fn test_pair_order() -> result<unit> {
-    let a: task.Channel<int> = task.channel_of(1)?;
-    let b: task.Channel<text> = task.channel_of(1)?;
-    let live = task.cancellation();
-    let stop = task.child(live);
-    task.send(a.sender, 7)?;
-    task.send(b.sender, "right")?;
-    task.cancel(stop);
-    let cancelled = task.select_pair(a.receiver, b.receiver, stop, 0);
-    test.expect(cancelled.cancelled && !cancelled.timed_out, "cancellation wins a tie");
-    let timer = task.select_pair(a.receiver, b.receiver, live, 0);
-    test.expect(timer.timed_out && !timer.cancelled, "deadline wins before a message");
-    let first = task.select_pair(a.receiver, b.receiver, live, 5000);
-    test.equal((first.left, first.right), (some(7), none::<text>()));
-    task.send(a.sender, 8)?;
-    let second = task.select_pair(a.receiver, b.receiver, live, 5000);
-    test.equal((second.left, second.right), (none::<int>(), some("right")));
-    task.close(b.receiver);
-    let third = task.select_pair(a.receiver, b.receiver, live, 5000);
-    test.equal(third.left, some(8));
-    task.close(a.receiver);
-    let done = task.select_pair(a.receiver, b.receiver, live, 5000);
-    test.expect(done.closed && !done.cancelled && !done.timed_out, "both inputs closed");
-    ok(())
+    trials(|n| {
+        let a: task.Channel<int> = task.channel_of(1 + draw(n, 0) % 4)?;
+        let b: task.Channel<text> = task.channel_of(1 + draw(n, 1) % 4)?;
+        let live = task.cancellation();
+        let stop = task.child(live);
+        let right = sample_text(n);
+        task.send(a.sender, n)?;
+        task.send(b.sender, right)?;
+        task.cancel(stop);
+        let cancelled = task.select_pair(a.receiver, b.receiver, stop, 0);
+        test.expect(cancelled.cancelled && !cancelled.timed_out && !cancelled.closed,
+                    "cancellation wins a tie");
+        test.equal((cancelled.left, cancelled.right), (none::<int>(), none::<text>()));
+        let timer = task.select_pair(a.receiver, b.receiver, live, 0);
+        test.expect(timer.timed_out && !timer.cancelled && !timer.closed,
+                    "deadline wins before a message");
+        test.equal((timer.left, timer.right), (none::<int>(), none::<text>()));
+
+        // Only a message poll advances the cursor. Refill the left side
+        // so both polls have two choices, then check the losing value.
+        let first = task.select_pair(a.receiver, b.receiver, live, 5000);
+        test.equal((first.left, first.right), (some(n), none::<text>()));
+        test.expect(!first.timed_out && !first.cancelled && !first.closed, "left ready");
+        task.send(a.sender, MAX_INT - n)?;
+        let second = task.select_pair(a.receiver, b.receiver, live, 5000);
+        test.equal((second.left, second.right), (none::<int>(), some(right)));
+        test.expect(!second.timed_out && !second.cancelled && !second.closed, "right ready");
+        task.close(b.receiver);
+        let third = task.select_pair(a.receiver, b.receiver, live, 5000);
+        test.equal((third.left, third.right), (some(MAX_INT - n), none::<text>()));
+        test.expect(!third.timed_out && !third.cancelled && !third.closed, "one open input");
+        task.close(a.receiver);
+        let done = task.select_pair(a.receiver, b.receiver, live, 5000);
+        test.expect(done.closed && !done.cancelled && !done.timed_out, "both inputs closed");
+        test.equal((done.left, done.right), (none::<int>(), none::<text>()));
+        ok(())
+    })
 }
 
 fn test_timeout_queue() -> result<unit> {
-    let q = task.channel(1)?;
-    test.expect(task.send_timeout(q.sender, "first", 0)?, "available capacity");
-    test.expect(!task.send_timeout(q.sender, "lost", 0)?, "nonblocking on full queue");
-    test.expect(!task.send_timeout(q.sender, "late", 1)?, "timeout on full queue");
-    test.equal(task.try_receive(q.receiver)?, some("first"));
-    test.equal(task.try_receive(q.receiver)?, none());
-    test.expect(task.send_timeout(q.sender, "last", 1000)?, "timed delivery");
-    task.close(q.receiver);
-    test.equal(task.try_receive(q.receiver)?, some("last"));
-    test.equal(task.try_receive(q.receiver), err("channel closed"));
-    test.equal(task.send(q.sender, "ignored"), err("channel closed"));
-    test.equal(task.send_timeout(q.sender, "ignored", 0), err("channel closed"));
-    test.equal(task.send_timeout(q.sender, "ignored", 1), err("channel closed"));
-    ok(())
+    trials(|n| {
+        let capacity = 1 + n % 8;
+        let q = task.channel(capacity)?;
+        let messages = [for i in 0..capacity { int_text(i) + sample_text(draw(n, i)) }];
+        for message in messages {
+            test.expect(task.send_timeout(q.sender, message, 0)?, "available capacity");
+        }
+        test.expect(!task.send_timeout(q.sender, "lost", 0)?, "nonblocking on full queue");
+        test.expect(!task.send_timeout(q.sender, "late", 1)?, "timeout on full queue");
+        for message in messages { test.equal(task.try_receive(q.receiver)?, some(message)); }
+        test.equal(task.try_receive(q.receiver)?, none());
+        let last = sample_text(n);
+        test.expect(task.send_timeout(q.sender, last, 1000)?, "timed delivery");
+        task.close(q.receiver);
+        test.equal(task.try_receive(q.receiver)?, some(last));
+        test.equal(task.try_receive(q.receiver), err("channel closed"));
+        test.equal(task.send(q.sender, "ignored"), err("channel closed"));
+        test.equal(task.send_timeout(q.sender, "ignored", 0), err("channel closed"));
+        test.equal(task.send_timeout(q.sender, "ignored", 1), err("channel closed"));
+        ok(())
+    })
 }

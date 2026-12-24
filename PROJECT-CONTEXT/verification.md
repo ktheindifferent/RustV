@@ -1549,6 +1549,13 @@ RustV name appears as a gap until its own module suite calls it. Prefer
 small independent reference models (see `stdlib/graph.rv` for all-pairs
 distances and `stdlib/ranges.rv` for scheduling). In `stdlib/parallel.rv`
 check the first failing batch, since workers can finish in any order.
+
+Run `python3 tools/contracts.py stdlib.task --stage 2 --cases 128 --seed 934100 --sdk-coverage`
+for `task.select_pair` and `task.send_timeout`. Start with a new pair
+per draw so that the first ready side is deterministic. Use an already
+cancelled token and a zero timer for ties. A full channel stays full
+until the blocked send has returned, with no scheduling assumptions.
+
 Run `python3 tools/contracts.py stdlib.process --stage 2 --cases 256 --seed 711013 --sdk-coverage --timeout 1200`.
 The child in `test_process_generated_child` inherits its test name.
 Handle its arguments before starting a trial to prevent recursive

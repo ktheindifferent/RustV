@@ -1089,6 +1089,13 @@ Values must arrive once, in order within each queue. Trials also compare
 cache operations with an ordered list, reject stale slot publications,
 count retry calls and reuse pools and groups after a child fails.
 
+Run `python3 tools/contracts.py stdlib.task --stage 2 --cases 128 --seed 934100 --sdk-coverage`
+for paired integer and text channels. Cancellation and a zero timeout
+must leave both values queued. With two ready inputs, successive polls
+must alternate, and closing one side must leave the other usable.
+The timed send tests fill queues of one to eight messages and check
+the exact order after both an immediate refusal and a timeout.
+
 The [policy tests](../tests/contracts/stdlib/task_policy.rv) supply
 machine limits and completed jobs directly to RustV. Replay the largest
 integer to exercise revision exhaustion, delays near overflow and
