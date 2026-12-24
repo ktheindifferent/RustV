@@ -212,3 +212,59 @@ fn test_compiler_mixed_operator_trees() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_operator_tokens() -> result<unit> {
+    let names = ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>",
+                 "&&", "||", "==", "!=", "<", "<=", ">", ">="];
+    let ops = [Opcode::Add, Opcode::Subtract, Opcode::Multiply, Opcode::Divide,
+               Opcode::Remainder, Opcode::BitAnd, Opcode::BitOr, Opcode::BitXor,
+               Opcode::ShiftLeft, Opcode::ShiftRight, Opcode::And, Opcode::Or,
+               Opcode::Equal, Opcode::Unequal, Opcode::Less, Opcode::LessEqual,
+               Opcode::Greater, Opcode::GreaterEqual];
+    let empty = operator_chars("");
+    let assign = operator_chars("=");
+    test.expect(decode_operator(assign) == some((Opcode::Store, true)), "store");
+    test.expect(is_none(read_operator(assign, empty)), "store is not infix");
+    for i, name in names {
+        let token = operator_chars(name);
+        test.expect(decode_operator(token) == some((ops[i], false)), name);
+        test.expect(read_operator(token, empty) == some((ops[i], 1)), name);
+        let update = operator_chars(name + "=");
+        if i < 10 {
+            test.expect(decode_operator(update) == some((ops[i], true)), name);
+            test.expect(is_none(read_operator(update, empty)), name);
+        } else if name != "<" && name != ">" {
+            test.expect(is_none(decode_operator(update)), name);
+        }
+    }
+    let left = operator_chars("<");
+    let right = operator_chars(">");
+    let both = operator_chars("&&");
+    test.expect(read_operator(left, left) == some((Opcode::ShiftLeft, 2)), "shift left");
+    test.expect(read_operator(right, right) == some((Opcode::ShiftRight, 2)), "shift right");
+    test.expect(read_operator(right, assign) == some((Opcode::GreaterEqual, 2)), "comparison");
+    test.expect(is_none(read_operator(both, operator_chars("let"))), "condition");
+    test.expect(read_operator(both, operator_chars("letter")) == some((Opcode::And, 1)), "name");
+    test.expect(bit_update(left, operator_chars("<="), empty) == some((Opcode::ShiftLeft, 2)), "<<=");
+    test.expect(bit_update(left, left, assign) == some((Opcode::ShiftLeft, 3)), "< < =");
+    test.expect(bit_update(right, right, assign) == some((Opcode::ShiftRight, 3)), "> > =");
+    for i, mask in ["&", "|", "^"] {
+        test.expect(bit_update(operator_chars(mask), assign, empty) == some((ops[5 + i], 2)), mask);
+    }
+    test.expect(is_none(bit_update(left, right, assign)), "mismatched angles");
+    test.expect(is_none(bit_update(right, right, empty)), "generic arguments");
+    test.expect(is_none(bit_update(assign, assign, assign)), "misplaced =");
+    for bad in ["", "\0", "+\0", "&#", "a=", "--", "!==", "<==", "≥", ">>=="] {
+        test.expect(is_none(decode_operator(operator_chars(bad))), bad);
+    }
+    test.expect(!assignment_at(["x","&=","y"],0), "scanner splits mask assignments");
+    return trials(|n| {
+        let index = n % list_len(names);
+        let name = names[index];
+        let suffix = if draw(n, 0) % 2 == 0 { "let" } else { "lets" };
+        let width = if name == "&&" && suffix == "let" { 0 } else { 1 };
+        test.equal(binary_width(operator_chars(name), operator_chars(suffix)), width);
+        test.expect(is_none(decode_operator(operator_chars(name + suffix))), "longer token");
+        ok(())
+    });
+}
