@@ -198,6 +198,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/stages/io_scopes.py
 	python3 tests/stages/file_ops.py
 	python3 tests/library/net.py
+	python3 tests/library/tls_client.py
 	python3 tests/library/crypto.py
 	python3 tests/library/vault_files.py build/rustv2
 	python3 tests/library/service_schedule.py build/rustv2

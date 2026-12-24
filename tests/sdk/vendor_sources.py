@@ -86,7 +86,8 @@ with tempfile.TemporaryDirectory() as td:
                                 "quinn", "quinn-proto", "quinn-udp"})
     assert "image-webp" not in resolved
     assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
-    assert "tokio-rustls" in resolved
+    assert "tokio-rustls" not in resolved
+    assert {"rustls", "rustls-platform-verifier", "webpki-roots"} <= resolved
     assert resolved.isdisjoint({"blake3", "memmap2", "rayon-core", "crossbeam-deque", "crossbeam-epoch"})
     assert resolved.isdisjoint({"resvg", "usvg", "svgtypes", "tiny-skia", "tiny-skia-path", "png"})
     assert resolved.isdisjoint({"image", "ravif", "rav1e", "avif-serialize", "av1-grain"})

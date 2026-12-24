@@ -16,7 +16,6 @@ use tokio::{
     net::TcpStream,
     time::{timeout, Instant},
 };
-use tokio_rustls::TlsConnector;
 
 trait Socket: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<S: AsyncRead + AsyncWrite + Send + Unpin> Socket for S {}
@@ -29,8 +28,8 @@ struct Peer {
     port: u16,
 }
 
-fn connector() -> Result<TlsConnector, String> {
-    static CLIENT: OnceLock<Result<TlsConnector, String>> = OnceLock::new();
+fn connector() -> Result<Arc<rustls::ClientConfig>, String> {
+    static CLIENT: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
             // Select the same platform trust policy on full and portable hosts.
@@ -44,7 +43,7 @@ fn connector() -> Result<TlsConnector, String> {
                 .with_custom_certificate_verifier(Arc::new(verifier))
                 .with_no_client_auth();
             config.alpn_protocols = vec![b"http/1.1".to_vec()];
-            Ok(TlsConnector::from(Arc::new(config)))
+            Ok(Arc::new(config))
         })
         .clone()
 }
@@ -65,8 +64,7 @@ impl Peer {
         }
         let name = ServerName::try_from(host.to_owned()).map_err(|_| "invalid TLS server name")?;
         let connector = rustv_std::worker(connector).await?;
-        let stream = connector
-            .connect(name, socket)
+        let stream = crate::tls_client::connect(connector, name, socket)
             .await
             .map_err(|e| e.to_string())?;
         Ok(Box::new(stream))

@@ -8,7 +8,7 @@ use tokio::{
     net::TcpStream,
     sync::Mutex,
 };
-use tokio_rustls::{rustls::pki_types::ServerName, TlsConnector};
+use rustls::pki_types::ServerName;
 
 mod codec {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/websocket.rs"));
@@ -272,7 +272,7 @@ pub struct Message {
     pub p_data: Arc<[u8]>,
     pub p_code: u64,
 }
-fn tls() -> Result<TlsConnector, String> {
+fn tls() -> Result<Arc<rustls::ClientConfig>, String> {
     // The full SDK can link multiple rustls providers. Choose one explicitly
     // here without changing the process default for the application's clients.
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -282,7 +282,7 @@ fn tls() -> Result<TlsConnector, String> {
         .map_err(error)?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(client)))
+    Ok(Arc::new(client))
 }
 
 pub async fn rv_ws_connect(address: String, milliseconds: u64) -> Result<WebSocket, String> {
@@ -332,7 +332,7 @@ pub(super) async fn rv_ws_open(
     let tcp = TcpStream::connect((host, port)).await.map_err(error)?;
     let socket: Wire = if secure {
         let name = ServerName::try_from(host.to_owned()).map_err(error)?;
-        Box::new(tls()?.connect(name, tcp).await.map_err(error)?)
+        Box::new(crate::tls_client::connect(tls()?, name, tcp).await.map_err(error)?)
     } else {
         Box::new(tcp)
     };

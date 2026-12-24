@@ -3,7 +3,9 @@
 //! Only applications importing std http link this additional library.
 pub use rustv_modules::*;
 use rustv_modules::task as task_channels;
-use rustv_std::prelude::TaskFuture;
+
+#[path = "modules/net/tls_client.rs"]
+mod tls_client;
 
 #[path = "modules/http.rs"]
 pub mod http;

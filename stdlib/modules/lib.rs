@@ -23,6 +23,8 @@ pub mod hash;
 pub mod ids;
 pub mod music;
 pub mod net;
+#[path = "net/tls_client.rs"]
+mod tls_client;
 pub mod pcm;
 #[cfg(feature = "graphics")]
 pub mod qr;
