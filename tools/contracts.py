@@ -198,6 +198,12 @@ def source_id(root):
     return digest.hexdigest()
 
 
+def run_directory():
+    # LCOV records and branch summaries use resolved source paths.
+    # Pass the same paths to the driver for snapshots and direct tests.
+    return tempfile.TemporaryDirectory(dir=BUILD.resolve())
+
+
 def snapshot(destination, source=ROOT):
     """Use the same RustV sources for discovery, attribution and execution."""
     for path in snapshot_files(source):
@@ -767,7 +773,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env.pop(name, None)
         env.update(CI="1", IGNORE_IS_TERMINAL="1", RUSTV_CONTRACT_TERMINAL="ci")
     coverage = None
-    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+    with run_directory() as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
         if any(suite["name"] in STORAGE_SUITES for suite in suites):
@@ -1133,7 +1139,7 @@ def main():
         if args.list:
             return run(args, parser, ROOT)
         BUILD.mkdir(exist_ok=True, parents=True)
-        with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        with run_directory() as tmp:
             snapshot(Path(tmp))
             return run(args, parser, Path(tmp))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:

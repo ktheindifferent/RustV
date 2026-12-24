@@ -558,10 +558,14 @@ The runner snapshots the RustV tests and all RustV files under `core`,
 instrumented SDK is compiling. `standard_functions` in `tools/contract_coverage.py`
 reads the registered module paths from the copy so public names, probes
 and direct calls agree. `source_id` in `tools/contracts.py` identifies the
-snapshot by sorted relative paths and file contents, including the Unicode
-tables and kernel test adapter. `python3 tests/contract_runner.py` checks edits and renames
-and compares the export set with `tools/stdlib_progress.py`. The ID excludes
-compiled outputs. Rebuild the SDK before running against a new library revision.
+snapshot by sorted relative paths and file contents. Include the Unicode
+and URL tables and the kernel test adapter. Exclude compiled outputs.
+Rebuild the SDK before running against a new library revision.
+`run_directory` resolves the build directory before creating snapshots
+and batches. With a symlinked build, driver paths must still match LCOV
+and the branch summary. `python3 tests/contract_runner.py` checks these
+paths, edits and renames and compares the set of exports with
+`tools/stdlib_progress.py`.
 
 For measured runs, `emit_modules` invokes the copied Makefile with a
 private `build/rustv0`. An old generated file can have exactly the right

@@ -354,7 +354,7 @@ incomplete["library"]["missing"] = ["example.size"]
 incomplete["coverage"]["missed"] = ["body"]
 assert len(contracts.coverage_gaps(incomplete)) == 5
 contracts.BUILD.mkdir(exist_ok=True, parents=True)
-with tempfile.TemporaryDirectory(dir=contracts.BUILD) as directory:
+with contracts.run_directory() as directory:
     work = Path(directory)
     # Run a generated probe before, inside and after the trial. Repeated
     # draws must not expand the log or hide the second entry after setup.
@@ -417,6 +417,22 @@ fn main() {
     assert rows["test_b"]["hits"] == ["compiler.last"]
     assert rows["test_a"]["trial_hits"] == ["compiler.last", "example.size"]
     assert rows["test_b"]["trial_hits"] == []
+    # Coverage uses both driver paths and canonical LCOV paths. Exercise
+    # the same snapshot and companion directory creation as a real run.
+    linked_build = work / "linked build"
+    target_build = work / "real build"
+    target_build.mkdir()
+    linked_build.symlink_to(target_build, target_is_directory=True)
+    with patch.object(contracts, "BUILD", linked_build), contracts.run_directory() as tmp:
+        direct_path = Path(tmp) / example.name
+        direct_path.write_bytes(example.read_bytes())
+        direct_spans = contracts.function_spans([direct_path])
+        info = Path(tmp) / "direct.info"
+        info.write_text(f"SF:{direct_path.resolve()}\nDA:2,1\nDA:4,1\nend_of_record\n", encoding="utf-8")
+        direct_rows = {"test_a": {}}
+        direct_trace = [f"covered  test_a  {direct_path}  2, 4"]
+        linked_stats = contracts.read_coverage(info, direct_spans, direct_trace, direct_rows, True)
+        assert linked_stats["hit"] == 2 and direct_rows["test_a"]["hits"] == ["compiler.first", "compiler.last"]
     first, trial, last = trace
     for bad in [trace[:-1], trace * 2, [first, last.replace("test_b", "test_c")], [first, last + "-"],
                 [first, last + "-18446744073709551615"], [first + ", 4", last],
