@@ -340,9 +340,374 @@ fn test_vision_tile_errors() -> result<unit> {
         });
         test.equal(stopped,err(problem));
         test.equal(task.slot_read(calls).revision,fail+1);
+        // A later tile can match both spatial dimensions but change
+        // depth. Stop immediately, before starting the next callback.
+        let observed: task.Slot<int> = task.slot();
+        let changed = 1 + draw(n, 2) % (columns - 1);
+        let mismatch = v.tiled(image, side, 0, 1, |tile| {
+            let index = task.slot_read(observed).revision;
+            test.expect(task.slot_publish(observed, index, index), "channel count callback");
+            if index == changed { return t.filled([1, 1, side, 2], 0f64); }
+            ok(tile)
+        });
+        test.expect(is_err(mismatch), "changed tile channel count");
+        test.equal(task.slot_read(observed).revision, changed + 1);
         for shape in [[1,2,side,1],[1,1,side+1,1],[2,1,side,1],[1,side,1]] {
             let wrong = v.tiled(image,side,0,1,|tile| { t.filled(shape,0f64) });
             test.expect(is_err(wrong),"incorrect tile shape");
+        }
+        ok(())
+    })
+}
+
+// Count equal subpixels for an area sample. At other scales evaluate a
+// nearest center or triangular filter over the entire source row. These
+// small grids need no source intervals or precomputed endpoint weights.
+fn vision_weights(int size, int count, int at, v.Filter filter) -> list<f64> {
+    let mut weights = [0f64; size];
+    if filter == v.Filter::Area {
+        for offset in 0..size {
+            let index = (at * size + offset) / count;
+            weights[index] += 1f64 / math.real(size);
+        }
+    } else if filter == v.Filter::Nearest {
+        let pos = (math.real(at) + 0.5f64) * math.real(size) / math.real(count);
+        for i in 0..size {
+            if pos >= math.real(i) && pos < math.real(i + 1) {
+                weights[i] = 1f64;
+            }
+        }
+    } else {
+        let center = (math.real(at) + 0.5f64) * math.real(size) / math.real(count);
+        let clamped = math.max64(0.5f64, math.min64(math.real(size) - 0.5f64, center));
+        for i in 0..size {
+            weights[i] = math.max64(0f64, 1f64 - math.abs64(clamped - math.real(i) - 0.5f64));
+        }
+    }
+    weights
+}
+
+fn test_vision_mixed_scales() -> result<unit> {
+    trials(|n| {
+        // Shrink just one axis and enlarge the other. The intermediate
+        // image must not quantize fractional alpha or exchange axes.
+        let short = 1 + draw(n, 0) % 3;
+        let long = short + 1 + draw(n, 1) % 4;
+        let wide = n % 2 == 0;
+        let w = if wide {
+            long
+        } else {
+            short
+        };
+        let h = if wide {
+            short
+        } else {
+            long
+        };
+        let columns = h;
+        let rows = w;
+        let rgba = sample_bytes(n, w * h * 4);
+        let bg = draw(n, 2) & 0xffffff;
+        let back = [bg >> 16, (bg >> 8) & 255, bg & 255];
+        let plan = v.plan(w, h, columns, rows, v.Fit::Stretch)?;
+        let mut channels = list<f64>();
+        for i in 0..w * h {
+            let alpha = math.real(rgba[4 * i + 3]) / 255f64;
+            for k in 0..3 {
+                let pixel = math.real(rgba[4 * i + k]) * alpha + math.real(back[k]) * (1f64 - alpha);
+                push(channels, pixel / 255f64);
+            }
+        }
+        let source = t.create([1, h, w, 3], channels)?;
+        for filter in [v.Filter::Area, v.Filter::Bilinear, v.Filter::Nearest] {
+            let tensor = v.resize(source, columns, rows, filter)?;
+            let rgb = v.prepare(rgba, plan, v.Channels::RGB, filter, bg)?;
+            let bgr = v.prepare(rgba, plan, v.Channels::BGR, filter, bg)?;
+            let gray = v.prepare(rgba, plan, v.Channels::Gray, filter, bg)?;
+            for result in [tensor, rgb, bgr] {
+                test.equal(t.shape(result), [1, rows, columns, 3]);
+            }
+            test.equal(t.shape(gray), [1, rows, columns, 1]);
+            let values = t.data(tensor);
+            let color = t.data(rgb);
+            let reversed = t.data(bgr);
+            let mono = t.data(gray);
+            for y in 0..rows {
+                let ys = vision_weights(h, rows, y, filter);
+                for x in 0..columns {
+                    let xs = vision_weights(w, columns, x, filter);
+                    let mut expected = [0f64; 3];
+                    for j, wy in ys {
+                        for i, wx in xs {
+                            for k in 0..3 {
+                                expected[k] += channels[(j * w + i) * 3 + k] * wx * wy;
+                            }
+                        }
+                    }
+                    let at = y * columns + x;
+                    for k in 0..3 {
+                        let index = at * 3 + k;
+                        test.equal(color[index], reversed[at * 3 + (2 - k)]);
+                        for a in [values[index], color[index]] {
+                            test.expect(a >= 0f64 && a <= 1f64, "sample outside [0,1]");
+                            test.expect(math.abs64(a - expected[k]) <= 1e-14f64, "mixed scale sample");
+                        }
+                    }
+                    let luminance = 0.299f64 * expected[0] + 0.587f64 * expected[1] + 0.114f64 * expected[2];
+                    test.expect(math.abs64(mono[at] - luminance) <= 1e-14f64, "grayscale sample");
+                }
+            }
+        }
+        test.equal(t.data(source), channels);
+        ok(())
+    })
+}
+
+fn test_vision_prepare_limits() -> result<unit> {
+    trials(|n| {
+        let side = 1 + n % 7;
+        let pad = 1 + draw(n, 0) % 4;
+        let height = 1 + 2 * pad + n % 2;
+        let plan = v.plan(side, 1, side, height, v.Fit::Contain)?;
+        test.equal((plan.top, plan.scaled_height), (pad, 1));
+        let pixels = sample_bytes(n, side * 4);
+        let background = n & 0xffffff;
+        let fill = [background >> 16, (background >> 8) & 255, background & 255];
+        let filter = [v.Filter::Bilinear, v.Filter::Nearest, v.Filter::Area][draw(n, 1) % 3];
+        let image = v.prepare(pixels, plan, v.Channels::RGB, filter, background)?;
+        let data = t.data(image);
+        test.equal(list_len(data), side * height * 3);
+        for y in 0..height {
+            if y == pad {
+                continue;
+            }
+            for x in 0..side {
+                for k in 0..3 {
+                    test.equal(data[(y * side + x) * 3 + k], math.real(fill[k]) / 255f64);
+                }
+            }
+        }
+        let mask = t.filled([height, side], 1f64)?;
+        let bounds = v.Bounds(0f64, 0f64, 1f64, 1f64);
+        let boxes = t.from_rows([[0f64, 0f64, 1f64, 1f64]])?;
+        let scores = t.filled([1, 1], 1f64)?;
+        for bad in [v.Plan::{width: 0, ..plan}, v.Plan::{height: MAX_INT, ..plan},
+            v.Plan::{top: pad + 1, ..plan}, v.Plan::{crop_x: MAX_INT, ..plan},
+            v.Plan::{scaled_width: 0, ..plan}, v.Plan::{scaled_height: height, ..plan}] {
+            test.expect(is_err(v.prepare(pixels, bad, v.Channels::RGB, filter, background)), "invalid placement");
+            test.expect(is_err(v.restore(mask, bad, filter, 0f64)), "invalid mask placement");
+            test.expect(is_err(v.project(bad, bounds)), "invalid image placement");
+            test.expect(is_err(v.unproject(bad, bounds)), "invalid model placement");
+            test.expect(is_err(v.detections(bad, boxes, scores, 0f64)), "invalid detection placement");
+        }
+        for side_limit in [0, 65537, MAX_INT] {
+            test.expect(is_err(v.plan(side_limit, 1, 1, 1, v.Fit::Cover)), "source side");
+            test.expect(is_err(v.plan(1, 1, 1, side_limit, v.Fit::Stretch)), "destination side");
+            test.expect(is_err(v.resize(image, side_limit, 1, filter)), "resize side");
+        }
+        let limit = v.plan(1, 1, 65536, 256, v.Fit::Stretch)?;
+        test.expect(is_err(v.plan(1, 1, 65536, 257, v.Fit::Stretch)), "pixel count");
+        test.expect(is_err(v.prepare(pixels[..4], limit, v.Channels::BGR, filter, background)), "RGB elements");
+        test.expect(is_err(v.resize(image, 65536, 256, filter)), "resized RGB elements");
+        test.expect(is_err(v.resize(mask, 1, 1, filter)), "missing batch and channels");
+        test.expect(is_err(v.plane(image, 1, 0)) && is_err(v.plane(image, 0, 3)), "plane index");
+        for bad in [pixels[..side * 4 - 1], buf.concat(pixels, b"!")] {
+            test.expect(is_err(v.prepare(bad, plan, v.Channels::Gray, filter, background)), "pixel length");
+        }
+        test.expect(is_err(v.prepare(pixels, plan, v.Channels::Gray, filter, background + 0x1000000)), "background");
+        ok(())
+    })
+}
+
+fn test_vision_island_labels() -> result<unit> {
+    trials(|n| {
+        let minimum = 2 + draw(n, 0) % 7;
+        let gap = 1 + draw(n, 1) % 4;
+        let mut scores = list<f64>();
+        let mut expected = list<f64>();
+        let mut regions = list<(v.Bounds, int, f64)>();
+        let lengths = [minimum - 1, minimum, 1, minimum + gap, minimum - 1, minimum];
+        for length in lengths {
+            let start = list_len(scores);
+            let next = if length < minimum {
+                0f64
+            } else {
+                math.real(list_len(regions) + 1)
+            };
+            if length >= minimum {
+                let bounds = v.Bounds(math.real(start), 0f64, math.real(start + length), 1f64);
+                let center = math.real(start) + math.real(length) / 2f64;
+                push(regions, (bounds, length, center));
+            }
+            for x in 0..length {
+                push(scores, if x + 1 == length {
+                    1f64
+                } else {
+                    0.5f64
+                });
+                push(expected, next);
+            }
+            push(scores, 0.25f64);
+            push(expected, 0f64);
+        }
+        let field = t.create([1, list_len(scores)], scores)?;
+        let diagonal = n % 2 == 0;
+        let marked = v.segment(field, 0.5f64, minimum, diagonal)?;
+        test.equal(t.data(marked.labels), expected);
+        test.equal(list_len(marked.regions), list_len(regions));
+        for i, region in marked.regions {
+            test.equal((region.region, region.area, region.x), regions[i]);
+            test.equal((region.y, region.peak), (0.5f64, 1f64));
+        }
+        test.equal(v.components(field, 0.5f64, minimum, diagonal)?, marked.regions);
+        test.equal(t.data(v.segment(field, 0.5f64, MAX_INT, diagonal)?.labels), [0f64; list_len(scores)]);
+        let mut faulty = scores;
+        faulty[draw(n, 2) % list_len(scores)] = if diagonal {
+            1.00001f64
+        } else {
+            -0.00001f64
+        };
+        let invalid = t.create(t.shape(field), faulty)?;
+        test.expect(is_err(v.components(invalid, 0.5f64, minimum, diagonal)), "mask outside [0,1]");
+        test.expect(is_err(v.segment(invalid, 0.5f64, minimum, diagonal)), "bad label source");
+        for (threshold, count) in [(0.5f64, 0), (1.1f64, minimum), (-0.1f64, minimum)] {
+            test.expect(is_err(v.components(field, threshold, count, diagonal)), "component limits");
+            test.expect(is_err(v.segment(field, threshold, count, diagonal)), "segment limits");
+        }
+        if n == 0 {
+            let values = [for i in 0..131073 {
+                if i % 2 == 0 {
+                    1f64
+                } else {
+                    0f64
+                }
+            }];
+            let full = t.create([1, 131071], values[..131071])?;
+            let at_cap = v.segment(full, 1f64, 1, false)?;
+            test.equal(list_len(at_cap.regions), 65536);
+            test.equal(t.at(at_cap.labels, [0, 131070]), some(65536f64));
+            let extra = t.create([1, 131073], values)?;
+            test.expect(is_err(v.segment(extra, 1f64, 1, false)), "65537 separated labels");
+            test.expect(is_err(v.components(extra, 1f64, 1, true)), "65537 components");
+            test.equal(list_len(v.components(extra, 1f64, 2, false)?), 0);
+        }
+        ok(())
+    })
+}
+
+fn test_vision_prediction_limits() -> result<unit> {
+    trials(|n| {
+        let plan = v.plan(1, 1, 1, 1, v.Fit::Stretch)?;
+        let bounds = v.Bounds(0f64, 0f64, 1f64, 1f64);
+        let hit = v.Detection(bounds, n, 0.5f64);
+        let target = v.Target(bounds, n);
+        let scores = t.filled([1, 1], 0.5f64)?;
+        let valid = t.from_rows([[0f64, 0f64, 1f64, 1f64]])?;
+        let reversed = t.from_rows([[1f64, 0f64, 0f64, 1f64]])?;
+        let padded = t.from_rows([[0f64, 0f64, 0f64, 1f64]])?;
+        test.equal(list_len(v.detections(plan, padded, scores, 0f64)?), 0);
+        test.expect(is_err(v.detections(plan, reversed, scores, 1f64)), "reversed low-score box");
+        test.expect(is_err(v.detections(plan, scores, scores, 0f64)), "short rectangle row");
+        test.expect(is_err(v.detections(plan, valid, t.filled([2, 1], 1f64)?, 0f64)), "extra scores");
+        let invalid = v.Bounds(0f64, 1f64, 1f64, 0f64);
+        test.expect(is_err(v.assign([hit], [v.Target(invalid, n)], 0f64)), "reversed target");
+        test.expect(is_err(v.nms([v.Detection(invalid, n, 1f64)], 0f64, 0, true)), "reversed detection");
+        let tied = v.assign([hit, hit], [target], 1f64)?;
+        test.equal(list_len(tied), 1);
+        test.equal((tied[0].detection, tied[0].target, tied[0].overlap), (0, 0, 1f64));
+        for score in [-0.01f64, 1.01f64] {
+            let bad = t.filled([1, 1], score)?;
+            test.expect(is_err(v.detections(plan, padded, bad, 1f64)), "invalid score in padding");
+            test.expect(is_err(v.detections(plan, valid, scores, score)), "score threshold");
+            test.expect(is_err(v.nms([hit], score, 1, true)), "suppression threshold");
+            test.expect(is_err(v.assign([hit], [target], score)), "assignment threshold");
+            let wrong = v.Detection(bounds, n, score);
+            test.expect(is_err(v.assign([wrong], [], 0f64)), "invalid score without targets");
+            test.expect(is_err(v.nms([wrong], 0f64, 1, false)), "invalid score before sorting");
+        }
+        if n == 0 {
+            let mut rows = list<f64>();
+            for i in 0..65537 {
+                list_extend(rows, [0f64, 0f64, 1f64, 1f64]);
+            }
+            let boxes = t.create([65537, 4], rows)?;
+            let mut all = [0.5f64; 65537];
+            test.expect(is_err(v.detections(plan, boxes, t.create([65537, 1], all)?, 0.5f64)), "65537 detections");
+            all[0] = 0f64;
+            let kept = v.detections(plan, boxes, t.create([65537, 1], all)?, 0.5f64)?;
+            test.equal(list_len(kept), 65536);
+            test.equal((kept[0], kept[65535]), (hit, hit));
+            test.expect(is_err(v.nms([hit; 65537], 1f64, 1, true)), "too many detections");
+            test.expect(is_err(v.assign([], [target; 65537], 0f64)), "too many targets");
+            // One target exceeds the pair cap for 65,536 hits. At the
+            // cap, all targets match early so the test stays bounded.
+            test.expect(is_err(v.assign(kept, [target; 513], 0f64)), "pair count");
+            let pairs = v.assign(kept, [target; 512], 1f64)?;
+            test.equal(list_len(pairs), 512);
+            for i, pair in pairs {
+                test.equal((pair.detection, pair.target, pair.overlap), (i, i, 1f64));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_vision_grayscale_rows() -> result<unit> {
+    trials(|n| {
+        let w = 2 + draw(n, 0) % 7;
+        let h = 2 + draw(n, 1) % 5;
+        let mut values = list<f64>();
+        let mut levels = list<int>();
+        // The middle value is exactly halfway between bytes 127 and
+        // 128. Denominators are powers of two, including the endpoints.
+        for i in 0..2 * w * h {
+            let q = if i % 4 == 0 {
+                128
+            } else {
+                draw(n, i + 2) % 257
+            };
+            let mut value = math.real(q) / 256f64;
+            let mut shade = (q * 255 + 128) / 256;
+            if i == 1 {
+                value = -1f64;
+                shade = 0;
+            }
+            if i == 2 {
+                value = 2f64;
+                shade = 255;
+            }
+            push(values, value);
+            push(levels, shade);
+        }
+        let batch = t.create([2, h, w, 1], values)?;
+        for index in 0..2 {
+            let pixels = v.rgba(batch, index, v.Channels::Gray)?;
+            test.equal(buf.len(pixels), 4 * w * h);
+            let start = index * w * h;
+            let field = v.plane(batch, index, 0)?;
+            test.equal(t.shape(field), [h, w]);
+            test.equal(t.data(field), values[start..start + w * h]);
+            for i in 0..w * h {
+                let shade = levels[start + i];
+                test.equal((pixels[4 * i], pixels[4 * i + 1], pixels[4 * i + 2], pixels[4 * i + 3]), (shade, shade, shade, 255));
+            }
+        }
+        for index in [2, MAX_INT] {
+            test.expect(is_err(v.rgba(batch, index, v.Channels::Gray)), "invalid batch");
+        }
+        test.expect(is_err(v.rgba(batch, 0, v.Channels::RGB)), "short channel axis");
+
+        let plan = v.plan(w, h, w, h + 4, v.Fit::Contain)?;
+        let border = v.Bounds(0f64, 0f64, 1f64, 1f64);
+        let outside = v.Bounds(-2f64, 0f64, -1f64, 1f64);
+        test.expect(is_none(v.unproject(plan, border)?), "padding mapped to an image pixel");
+        test.expect(is_none(v.project(plan, outside)?), "off-image projection");
+        test.expect(is_none(v.unproject(plan, outside)?), "off-canvas projection");
+        for bad in [v.Bounds(0f64, 0f64, 0f64, 1f64), v.Bounds(1f64, 1f64, 0f64, 0f64),
+            v.Bounds(0f64, 0f64, 1_000_000_000_001f64, 1f64)] {
+            test.expect(is_err(v.project(plan, bad)), "invalid projection");
+            test.expect(is_err(v.unproject(plan, bad)), "invalid inverse projection");
+            test.expect(is_err(v.iou(border, bad)), "invalid overlap");
         }
         ok(())
     })

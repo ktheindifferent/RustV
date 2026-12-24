@@ -1518,7 +1518,13 @@ way to calculate overlaps and check prediction order and matching.
 Alpha trials check rounding, clipping and hidden colors at zero opacity.
 Tile tests label each input pixel and each part of an enlarged pixel.
 They check callback order, margins, the shape of the result and the exact
-point where a callback error must stop processing.
+point where a callback error or a change in channel count must stop processing.
+
+`test_vision_mixed_scales` shrinks one axis and enlarges the other.
+It checks individual samples against a small grid using nearest centers,
+bilinear weights and equal subpixels for area averaging. Replay `0` to
+check accepted and rejected counts at 65,536 separated components and
+65,536 detections. The prediction limit counts boxes after filtering.
 
 ## Check QR codes
 

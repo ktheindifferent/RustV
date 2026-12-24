@@ -419,6 +419,11 @@ the atlas and vision batches so they share the same measured modules.
 For tiled inference, use a slot revision to count calls and label output
 channels with input and subpixel indices. This catches lost margins and
 incorrect offsets even when the final shape is correct.
+`test_vision_mixed_scales` uses the entire source grid to check all
+three filters without sharing sampling code. Replay `0` for the region,
+detection and assignment limits. With 65,536 equal boxes at the pair
+limit, each of 512 targets matches early. A 513th target must fail
+before ranking. Run `python3 tools/contracts.py stdlib.vision_inputs --stage 2 --cases 256 --seed 1050383 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py stdlib.raster_dds stdlib.raster_gif stdlib.raster_ico stdlib.raster_jpeg stdlib.raster_tiff --stage 2 --cases 512 --seed 740337 --sdk-coverage --timeout 1200`.
 The [image trials](../docs/contract-tests.md#check-image-formats) use
