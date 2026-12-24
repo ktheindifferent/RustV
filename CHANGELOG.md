@@ -315,6 +315,8 @@
 
 - [`sdl.mix`](docs/api/sdl.md#sdlmix) rejects buffers that end partway through a sample, including at zero gain. Pass a whole number of samples in each buffer.
 
+- [WAV readers](docs/api/wav.md#wavinfo) now reject frame sizes that cannot be split evenly among channels and extensible headers with more valid bits than the sample container. Use a whole number of bytes per channel and declare the storage width separately from the valid precision.
+
 - Five [native examples](docs/api/native.md) now generate matching C headers and Rust slice modules on all three compiler stages. They keep RustV canvas, timer and input records inside the kernel and export values supported by the native interface.
 
 - [Parquet index pages](docs/api/parquet.md#parquetread_page) now enforce the 320 MiB limit. The [level decoder](tests/contracts/stdlib/parquet_levels.rv) rejects out-of-range offsets even for required columns and checks counts before calculating bit and byte ranges.

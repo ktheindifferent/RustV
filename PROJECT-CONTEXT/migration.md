@@ -184,9 +184,14 @@ speaker mask uses at most 18 bits to retain the previous file layout.
 
 Inspect only the header in `wav.info`. Decode PCM16 in blocks of at most
 64 KiB so large declared lengths cannot force allocation before reading.
-Accept an odd metadata chunk with or without its zero pad. Verify with
-`python3 tests/wav_codec.py` and `python3 tests/wav_read.py`, optionally
-passing installed drivers.
+Accept an odd metadata chunk with or without its zero pad. In
+`core/wav.rv`, check that the frame size divides evenly by the channel
+count before using the integer width. Check the extensible valid bits
+against the declared container before replacing its precision. Zero
+selects the container width. A 24-bit value in 32 bits remains valid.
+Run `python3 tools/contracts.py stdlib.wav --stage 2 --cases 256 --seed 711013 --sdk-coverage --timeout 1200`,
+`python3 tests/wav_codec.py` and `python3 tests/wav_read.py`. The last two
+also accept installed driver paths.
 
 The full SDK combines `core/audio.rv` and `core/audio_device.rv` for
 `rustv_audio`. The portable SDK supports `wav` without a device.

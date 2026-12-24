@@ -1105,6 +1105,25 @@ drains without real delays.
 python3 tools/contracts.py stdlib.audio stdlib.playback stdlib.wav --stage 2 --cases 512 --seed 293129 --sdk-coverage --timeout 1200
 ```
 
+## Check WAV headers
+
+```sh
+python3 tools/contracts.py stdlib.wav --stage 2 --cases 256 --seed 711013 --sdk-coverage --timeout 1200
+python3 tests/wav_read.py
+python3 tests/wav_codec.py
+```
+
+The [WAV trials](../tests/contracts/stdlib/wav.rv) construct format and
+metadata chunks independently of the writer. They check odd-length
+metadata with and without a pad, valid bits in a wider container,
+fractional channel widths and partial frames. The writer tests check
+the last rate that fits the byte-rate field and the first one that
+overflows it, including a 32,767-channel file with no samples.
+
+Replay `0` for a header declaring 2,147,483,647 samples without a
+payload. The metadata reader reports the declared count. Decoding
+must fail at the first short block without allocating the full result.
+
 ## Check panel controls and panes
 
 ```sh

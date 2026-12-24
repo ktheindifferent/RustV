@@ -92,7 +92,9 @@ fn _format(host.Reader file, int size) -> result<_Format> {
     if 8 * width > 65535 || bits > 8 * width {
         return err(_invalid("sample bits exceeds size of sample"));
     }
-    if speed != stride * rate { return err(_invalid("inconsistent fmt chunk")); }
+    // A frame must divide into whole sample containers. A matching
+    // byte rate alone does not validate the width used by the reader.
+    if stride % channels != 0 || speed != stride * rate { return err(_invalid("inconsistent fmt chunk")); }
     if bits % 8 != 0 { return err(_invalid("bits per sample is not a multiple of 8")); }
     if bits == 0 { return err(_invalid("bits per sample is 0")); }
 
@@ -120,6 +122,7 @@ fn _format(host.Reader file, int size) -> result<_Format> {
         }
         let extra = read(file, 22)?;
         let valid = _le(extra, 0, 2);
+        if valid > bits { return err(_invalid("valid bits exceed sample size")); }
         if valid != 0 { bits = valid; }
         let subtype = extra[6..22];
         floating = subtype == hex"0300000000001000800000aa00389b71";

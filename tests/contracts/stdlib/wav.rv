@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std wav;
+use std buffer as b;
+use std encoding;
 use std fs;
 use std io;
 use std bytes;
@@ -40,6 +42,118 @@ fn test_wav_files() -> result<unit> {
         test.equal(wav.read_pcm16(file)?, samples);
         wav_fixture(file,wire[..n%header])?;
         test.expect(is_err(wav.info(file)) && is_err(wav.read_pcm16(file)), "partial WAV header");
+        ok(())
+    })
+}
+
+fn test_wav_frame_layout() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path, "layout.wav");
+    trials(|n| {
+        let rate = 8000 + draw(n, 0) % 40001;
+        let channels = 2 + n % 7;
+        let good = wav.encode_pcm16(rate, channels, [])?;
+        let stride = 2*channels + 1 + draw(n, 1) % (channels-1);
+        // A matching byte rate cannot make fractional channel widths valid.
+        let uneven = b.patch(good, [b.uint(32, stride, 2, true)?, b.uint(28, rate*stride, 4, true)?])?;
+        wav_fixture(file, uneven)?;
+        test.expect(is_err(wav.info(file)), "fractional bytes per channel");
+        test.expect(is_err(wav.read_pcm16(file)), "uneven frame accepted as PCM16");
+        let extended = wav.encode_pcm16(rate, channels+1, [])?;
+        let valid = [17, 32, 65535][n%3];
+        wav_fixture(file, b.patch(extended, [b.uint(38, valid, 2, true)?])?)?;
+        test.expect(is_err(wav.info(file)), "precision exceeds container");
+        test.expect(is_err(wav.read_pcm16(file)), "invalid precision accepted as PCM16");
+        ok(())
+    })
+}
+
+fn wav_chunk(bytes kind, bytes body) -> result<bytes> {
+    ok(bytes.join([kind, encoding.uint_le(bytes.len(body),4)?, body],b""))
+}
+
+fn wav_format(int tag, int channels, int rate, int width, int bits, bytes extra) -> result<bytes> {
+    let stride = channels*width;
+    let header = b.build(16,0,[b.uint(0,tag,2,true)?, b.uint(2,channels,2,true)?,
+        b.uint(4,rate,4,true)?, b.uint(8,stride*rate,4,true)?, b.uint(12,stride,2,true)?,
+        b.uint(14,bits,2,true)?])?;
+    wav_chunk(b"fmt ",bytes.concat(header,extra))
+}
+
+fn test_wav_metadata_and_precision() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"metadata.wav");
+    trials(|n| {
+        let rate = 8000+draw(n,0)%88001;
+        let channels = 1+draw(n,1)%8;
+        let frames = 1+draw(n,2)%7;
+        // Format tag, bytes per sample, container bits, valid bits and extension.
+        let pcm = hex"0100000000001000800000aa00389b71";
+        let floating = hex"0300000000001000800000aa00389b71";
+        let ext = hex"1600000000000000";
+        let (tag,width,bits,valid,extra) = match n%8 {
+            0 { (1,1,8,8,hex"0000") }
+            1 { (1,3,24,24,b.fill(24,0)?) }
+            2 { (3,4,32,32,b"") }
+            3 { (3,4,32,32,hex"0000") }
+            4 { (65534,4,32,24,bytes.concat(hex"1600180000000000",pcm)) }
+            5 { (65534,4,32,32,bytes.concat(ext,floating)) }
+            6 { (65534,2,16,16,bytes.join([ext,pcm,hex"0000"],b"")) }
+            _ { (1,2,16,16,hex"0000") }
+        };
+        // Construct every field independently of the WAV writer. The
+        // reader accepts a placeholder outer size from streaming writers.
+        let fmt = wav_format(tag,channels,rate,width,bits,extra)?;
+        let metadata = wav_chunk(b"JUNK",sample_bytes(n,1+2*(draw(n,3)%7)))?;
+        let padding = if draw(n,4)%2==0 { hex"00" } else { b"" };
+        let size = frames*channels*width;
+        let data = wav_chunk(b"data",b.fill(size,0)?)?;
+        let prefix = bytes.join([b"RIFF",hex"00000000",b"WAVE",metadata,padding,fmt],b"");
+        let all = bytes.concat(prefix,data);
+        wav_fixture(file,all)?;
+        let info = wav.info(file)?;
+        test.equal((info.channels,info.rate,info.frames,info.bits),(channels,rate,frames,valid));
+        if valid==16 {
+            test.equal(wav.read_pcm16(file)?,[for i in 0..channels*frames { 0.0 }]);
+        } else {
+            test.expect(is_err(wav.read_pcm16(file)),"non-PCM16 data");
+        }
+        // The metadata API reports declared frames. The decoder checks
+        // actual bytes. A malformed declared length must fail even earlier.
+        if width>1 || channels>1 {
+            let short = b.patch(data,[b.uint(4,size-1,4,true)?])?;
+            wav_fixture(file,bytes.concat(prefix,short))?;
+            test.expect(is_err(wav.info(file)),"partial declared frame");
+        }
+        if n==0 {
+            let basic = wav_format(1,1,rate,2,16,b"")?;
+            let huge = bytes.join([b"RIFF",hex"00000000",b"WAVE",basic,b"data",hex"feffffff"],b"");
+            wav_fixture(file,huge)?;
+            test.equal(wav.info(file)?.frames,2147483647);
+            test.expect(is_err(wav.read_pcm16(file)),"missing content of large declaration");
+        }
+        ok(())
+    })
+}
+
+fn test_wav_writer_field_limits() -> result<unit> {
+    trials(|n| {
+        let channels = [1,2,3,17,18,19,32767,1+draw(n,0)%32767][n%8];
+        let stride = 2*channels;
+        let last = 0xffffffff/stride;
+        let file = wav.encode_pcm16(last,channels,[])?;
+        test.equal(encoding.read_uint_le(file,22,2),some(channels));
+        test.equal(encoding.read_uint_le(file,24,4),some(last));
+        test.equal(encoding.read_uint_le(file,28,4),some(last*stride));
+        test.equal(encoding.read_uint_le(file,32,2),some(stride));
+        if channels>2 {
+            let speakers = if channels<18 { channels } else { 18 };
+            test.equal(encoding.read_uint_le(file,40,4),some((1<<speakers)-1));
+        }
+        test.expect(is_err(wav.encode_pcm16(last+1,channels,[])),"byte rate exceeds 32 bits");
+        test.expect(is_err(wav.encode_pcm16(1,32768+n%32768,[])),"stride exceeds 16 bits");
+        test.expect(is_err(wav.encode_pcm16(1,65536+channels,[])),"channel count exceeds 16 bits");
+        test.expect(is_err(wav.encode_pcm16(0x100000000+n%256,channels,[])),"rate exceeds 32 bits");
         ok(())
     })
 }
