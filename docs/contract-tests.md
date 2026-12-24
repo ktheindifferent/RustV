@@ -477,6 +477,16 @@ the exact limit and check that one more context position is rejected.
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --cases 1024`.
 
+Run `python3 tools/contracts.py stdlib.spatial --stage 2 --seed 821771 --cases 2048`
+to check the [image operations](../tests/contracts/stdlib/spatial.rv)
+and their gradients. A filter with a single 1 isolates one coefficient
+in a grouped convolution. When the same scalar is both the input and
+the filter, its gradient must include both contributions.
+The pooling test counts the windows containing
+each pixel, including border pixels that no window covers. The shuffle
+test checks the address of every channel in a tile. It also passes
+incomplete tiles and scale factors above the size limit.
+
 The [quantization trials](../tests/contracts/stdlib/quantized.rv) read
 four-bit and eight-bit weights from individual samples and reject
 reserved codes, invalid padding and extra bytes. They check the shape

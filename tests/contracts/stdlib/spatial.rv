@@ -167,3 +167,181 @@ fn test_spatial_padding_only() -> result<unit> {
     if ad.gradient(ad.backward(trace,x)?,"x")? != empty { return err("padding-only gradient"); }
     ok(())
 }
+
+// Bounded integer data make all dot products exact, including weight
+// derivatives for grouped and dilated filters.
+fn spatial_integers(list<int> dims, int seed) -> result<t.Tensor> {
+    let mut size = 1;
+    for axis in dims { size *= axis; }
+    t.create(dims,[for i in 0..size { math.real(draw(seed,i)%17)-8f64 }])
+}
+
+fn test_spatial_graph_products() -> result<unit> {
+    let graph = ad.graph(["x","w"])?;
+    trials(|n| {
+        let (dims,filter,p,ey,ex) = spatial_geometry(n%120);
+        let x = spatial_integers(dims,n)?;
+        let w = spatial_integers(filter,draw(n,0))?;
+        let y = t.conv2d_with(x,w,p)?;
+        let probe = spatial_integers(t.shape(y),draw(n,1))?;
+        let projected = t.conv_transpose2d(probe,w,p,ey,ex)?;
+        let plan = ad.conv2d_with(graph,"y","x","w",p)?;
+        let reverse = ad.conv_transpose2d(graph,"y","x","w",p,ey,ex)?;
+        let forward = ad.run(plan,map["x"=>x,"w"=>w],"y")?;
+        let backward = ad.run(reverse,map["x"=>probe,"w"=>w],"y")?;
+        let slopes = ad.backward(forward,probe)?;
+        let other = ad.backward(backward,x)?;
+        if ad.output(forward) != y || ad.output(backward) != projected ||
+            ad.gradient(slopes,"x")? != projected || ad.gradient(other,"x")? != y {
+            return err("convolution input derivative");
+        }
+        // A single unit filter isolates one partial derivative without
+        // reusing the graph's gradient implementation or a tolerance.
+        let tap = draw(n,2)%t.size(w);
+        let mut values = [for i in 0..t.size(w) { 0f64 }];
+        values[tap] = 1f64;
+        let basis = t.create(filter,values)?;
+        let expected = inner_product(t.conv2d_with(x,basis,p)?,probe)?;
+        let dw = ad.gradient(slopes,"w")?;
+        if t.shape(dw) != filter || dw != ad.gradient(other,"w")? || t.data(dw)[tap] != expected {
+            return err(f"filter derivative {tap}");
+        }
+        if is_ok(ad.conv_transpose2d(graph,"y","x","w",p,p.stride_y,ex)) ||
+           is_ok(ad.conv_transpose2d(graph,"y","x","w",p,ey,p.stride_x)) ||
+           is_ok(ad.backward(forward,t.filled([t.size(y)],1f64)?)) {
+            return err("output adjustment or gradient rank accepted");
+        }
+        ok(())
+    })
+}
+
+fn test_spatial_pool_gradients() -> result<unit> {
+    let graph = ad.graph(["x"])?;
+    trials(|n| {
+        let window = 1+n%4;
+        let step = if n%7 == 0 { MAX_INT } else { 1+draw(n,0)%4 };
+        let h = window+draw(n,1)%4;
+        let w = window+draw(n,2)%4;
+        let channels = 1+draw(n,3)%3;
+        let count = 1+draw(n,4)%2;
+        let oh = 1+(h-window)/step;
+        let ow = 1+(w-window)/step;
+        let out = [count,oh,ow,channels];
+        let divisor = math.real(window*window);
+        // Scale both operands by the window area, so even 3x3 windows
+        // have exact averages and exact gradients.
+        let mut input = list<f64>();
+        let mut output = [for i in 0..count*oh*ow*channels { 0f64 }];
+        let mut dx = list<f64>();
+        let dy = [for i in 0..list_len(output) { (math.real(i)-4f64)*divisor }];
+        // Count every output covering an input, including uncovered
+        // borders and holes when the stride exceeds the window.
+        for i in 0..count*h*w*channels {
+            let sample = math.real(draw(n,i+5)%31)-15f64;
+            push(input,sample*divisor);
+            let plane = i/channels;
+            let y = (plane/w)%h;
+            let x = plane%w;
+            let mut value = 0f64;
+            for r in 0..oh {
+                if y < r*step || y-r*step >= window { continue; }
+                for c in 0..ow {
+                    if x < c*step || x-c*step >= window { continue; }
+                    let j = ((plane/(w*h)*oh+r)*ow+c)*channels+i%channels;
+                    output[j] += sample;
+                    value += dy[j]/divisor;
+                }
+            }
+            push(dx,value);
+        }
+        let image = t.create([count,h,w,channels],input)?;
+        let plan = ad.avg_pool2d(graph,"y","x",window,step)?;
+        let trace = ad.run(plan,map["x"=>image],"y")?;
+        let slopes = ad.backward(trace,t.create(out,dy)?)?;
+        let want = t.create(out,output)?;
+        if t.avg_pool2d(image,window,step)? != want || ad.output(trace) != want ||
+            ad.gradient(slopes,"x")? != t.create(t.shape(image),dx)? {
+            return err("average pooling or its gradient");
+        }
+        if is_ok(t.avg_pool2d(image,h+1,step)) || is_ok(t.avg_pool2d(image,MAX_INT,step)) ||
+           is_ok(ad.avg_pool2d(graph,"y","x",window,0)) || is_ok(ad.avg_pool2d(graph,"y","x",0,step)) {
+            return err("invalid window or stride");
+        }
+        ok(())
+    })
+}
+
+// Check the permutation itself. Inverse operations alone could agree
+// while both put channels in the wrong order.
+fn test_spatial_channel_gradients() -> result<unit> {
+    let graph = ad.graph(["x"])?;
+    trials(|n| {
+        let r = 1+n%4;
+        let h = 1+draw(n,0)%3;
+        let w = 1+draw(n,1)%3;
+        let channels = 1+draw(n,2)%4;
+        let count = 1+draw(n,3)%2;
+        let low = [count,h,w,channels*r*r];
+        let high = [count,h*r,w*r,channels];
+        let size = count*h*w*channels*r*r;
+        let addresses = [for i in 0..size { math.real(i) }];
+        let mut expected = list<f64>();
+        for i in 0..size {
+            let column = (i/channels)%(w*r);
+            let row = i/(channels*w*r);
+            let tile = row/r*w+column/r;
+            let index = (tile*channels+i%channels)*r*r+(row%r)*r+column%r;
+            push(expected,math.real(index));
+        }
+        let a = t.create(low,addresses)?;
+        let b = t.create(high,expected)?;
+        let up = ad.pixel_shuffle(graph,"y","x",r)?;
+        let down = ad.pixel_unshuffle(graph,"y","x",r)?;
+        let high_trace = ad.run(up,map["x"=>a],"y")?;
+        let low_trace = ad.run(down,map["x"=>b],"y")?;
+        if ad.output(high_trace) != b || ad.output(low_trace) != a ||
+            ad.gradient(ad.backward(high_trace,b)?,"x")? != a ||
+            ad.gradient(ad.backward(low_trace,a)?,"x")? != b {
+            return err("subpixel channel or derivative order");
+        }
+        for factor in [0,4097+n%512,MAX_INT] {
+            if is_ok(ad.pixel_shuffle(graph,"y","x",factor)) ||
+               is_ok(ad.pixel_unshuffle(graph,"y","x",factor)) ||
+               is_ok(t.pixel_shuffle(a,factor)) || is_ok(t.pixel_unshuffle(b,factor)) {
+                return err("invalid scale accepted");
+            }
+        }
+        if r > 1 {
+            let odd = t.filled([1,1,1,channels*r*r+1],0f64)?;
+            if is_ok(ad.run(up,map["x"=>odd],"y")) || is_ok(ad.run(down,map["x"=>odd],"y")) {
+                return err("incomplete tile accepted");
+            }
+        }
+        ok(())
+    })
+}
+
+// A tied scalar contributes once through the image and once through
+// the filter. Dropping either path halves its derivative.
+fn test_spatial_shared_input() -> result<unit> {
+    trials(|n| {
+        let value = math.real(draw(n,0)%101)-50f64;
+        let seed = math.real(draw(n,1)%31)-15f64;
+        let dims = [1,1,1,1];
+        let x = t.filled(dims,value)?;
+        let dy = t.filled(dims,seed)?;
+        let graph = ad.graph(["tied"])?;
+        let skipped = n%3 == 0;
+        let pad = if skipped { 1+draw(n,2)%16777216 } else { 0 };
+        let p = t.Conv2d(MAX_INT,MAX_INT,1,1,pad,0,0,pad,1);
+        let plan = ad.conv2d_with(graph,"y","tied","tied",p)?;
+        let trace = ad.run(plan,map["tied"=>x],"y")?;
+        let dx = ad.gradient(ad.backward(trace,dy)?,"tied")?;
+        let result = if skipped { 0f64 } else { value*value };
+        let slope = if skipped { 0f64 } else { 2f64*value*seed };
+        if ad.output(trace) != t.filled(dims,result)? || dx != t.filled(dims,slope)? {
+            return err("shared parameter derivative");
+        }
+        ok(())
+    })
+}

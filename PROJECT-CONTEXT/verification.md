@@ -330,6 +330,12 @@ and transformer entries. Exclude incidental imports like the math and
 byte helpers from its direct-call count. Check discovery with
 `python3 tests/contract_runner.py`.
 
+Run `python3 tools/contracts.py stdlib.spatial --stage 2 --cases 2048 --seed 821771 --sdk-coverage --timeout 1200`.
+The graph and tensor operations need direct calls inside trials.
+The fixed examples in `tests/contracts/stdlib/spatial.rv` alone miss
+six entries. Keep the graph inputs and probes integral. For pooling,
+multiply both by the window area so every quotient is exact.
+
 Run `python3 tools/contracts.py stdlib.quantized stdlib.tensor_quantized stdlib.transformer stdlib.raster stdlib.raster_png stdlib.raster_qoi --stage 2 --cases 256 --seed 44756 --sdk-coverage --timeout 1200`.
 The quantized trials cover row selection, code padding, projection order,
 archive ranges and cache limits. The PNG writer always emits 8-bit RGBA.
