@@ -85,3 +85,39 @@ pub async fn rv_extension(path: PathBuf) -> Option<PathBuf> {
     let value = Native::new(&path);
     value.part(rustv::rv_extension(value.layout(), |i| value.at(i))?)
 }
+
+#[cfg(windows)]
+fn prefix(path: &Path) -> Option<std::path::Prefix<'_>> {
+    match path.components().next() {
+        Some(std::path::Component::Prefix(p)) => Some(p.kind()),
+        _ => None,
+    }
+}
+
+pub async fn rv_relative_to(path: PathBuf, base: PathBuf) -> Option<PathBuf> {
+    let name = Native::new(&path);
+    let root = Native::new(&base);
+    #[cfg(windows)]
+    let same_prefix = prefix(&path) == prefix(&base);
+    #[cfg(not(windows))]
+    let same_prefix = true;
+    let bounds = rustv::rv_relative_to(
+        name.layout(), root.layout(), same_prefix, |i| name.at(i), |i| root.at(i),
+    )?;
+    name.part(bounds)
+}
+
+pub async fn rv_empty(path: PathBuf) -> bool {
+    rustv::rv_empty(path.as_os_str().len() as u64)
+}
+
+pub async fn rv_os_equal(left: PathBuf, right: PathBuf) -> bool {
+    let a = left.as_os_str().as_encoded_bytes();
+    let b = right.as_os_str().as_encoded_bytes();
+    rustv::rv_os_equal(
+        a.len() as u64,
+        b.len() as u64,
+        |i| a[i as usize].into(),
+        |i| b[i as usize].into(),
+    )
+}

@@ -287,9 +287,6 @@ pub mod fs {
     pub fn rv_is_directory(path: PathBuf) -> TaskFuture<Result<bool, String>> {
         Box::pin(worker(move || Ok(std::fs::metadata(path).map_err(|e| e.to_string())?.is_dir())))
     }
-    pub async fn rv_relative_to(path: PathBuf, base: PathBuf) -> Option<PathBuf> {
-        path.strip_prefix(base).ok().map(std::path::Path::to_owned)
-    }
     pub async fn rv_join(base: PathBuf, child: String) -> PathBuf {
         base.join(child)
     }
@@ -305,16 +302,10 @@ pub mod fs {
     pub async fn rv_to_text(path: PathBuf) -> Option<String> {
         path.into_os_string().into_string().ok()
     }
-    pub async fn rv_empty(path: PathBuf) -> bool {
-        path.as_os_str().is_empty()
-    }
     pub async fn rv_append_os(value: PathBuf, suffix: PathBuf) -> PathBuf {
         let mut name = value.into_os_string();
         name.push(suffix.as_os_str());
         name.into()
-    }
-    pub async fn rv_os_equal(left: PathBuf, right: PathBuf) -> bool {
-        left.as_os_str() == right.as_os_str()
     }
     pub type Lock = std::sync::Arc<std::fs::File>;
     /// Serialize writers on a stable directory inode without creating sidecars.

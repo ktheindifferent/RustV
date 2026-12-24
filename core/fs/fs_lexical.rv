@@ -2,7 +2,7 @@
 // Inspect bytes on Unix and wide units on Windows. Only ASCII delimiters
 // matter here. Offsets refer to the original spelling, including repeated
 // separators. Never decode a name to find the final component.
-struct _Layout(int size, int prefix, int body, bool windows, bool literal, bool current);
+struct _Layout(int size, int prefix, int body, bool windows, bool literal, bool current, bool root);
 
 fn _slash(bool windows, bool literal, int code) -> bool {
     (code == 47 && !literal) || (windows && code == 92)
@@ -16,7 +16,7 @@ fn _layout(int size, int prefix, bool windows, bool literal, bool rooted,
     let current = !rooted && !physical && prefix < size && at(prefix) == 46 &&
                   (prefix+1 == size || _slash(windows,literal,at(prefix+1)));
     let body = if physical || current { prefix+1 } else { prefix };
-    _Layout(size,prefix,body,windows,literal,current)
+    _Layout(size,prefix,body,windows,literal,current,physical || (rooted && !literal))
 }
 
 fn _separator(_Layout p, int unit_value) -> bool {
@@ -83,4 +83,52 @@ fn extension(_Layout p, fn(int) -> int at) -> option<(int,int)> {
     let dot = _split_name(start,end,at);
     if dot == end { return none(); }
     some((dot+1,end))
+}
+
+fn empty(int size) -> bool { size == 0 }
+
+// Path equality compares normalized components. OS equality compares
+// every unit, including separators and trailing dots.
+fn os_equal(int size, int count, fn(int) -> int left, fn(int) -> int right) -> bool {
+    if size != count { return false; }
+    for i in 0..size { if left(i) != right(i) { return false; } }
+    true
+}
+
+fn _skip(_Layout p, mut int i, fn(int) -> int at) -> int {
+    while i < p.size {
+        if _separator(p,at(i)) { i += 1; continue; }
+        if p.literal || at(i) != 46 { break; }
+        if i+1 < p.size && !_separator(p,at(i+1)) { break; }
+        i += 1;
+    }
+    i
+}
+
+// Compare a prefix by whole components, then return a suffix of the
+// original spelling. An initial dot or a root is itself a component.
+// No filesystem resolution or parent cancellation takes place.
+fn relative_to(_Layout p, _Layout base, bool same_prefix,
+               fn(int) -> int at, fn(int) -> int expected) -> option<(int,int)> {
+    let end = _end(p,p.size,at);
+    if empty(base.size) { return some((0,end)); }
+    if !same_prefix { return none(); }
+    let mut b = _skip(base,base.body,expected);
+    // A bare drive (including C:.) matches the prefix alone. Keep a
+    // following root or leading dot in the remaining native spelling.
+    if base.prefix > 0 && !base.root && b == base.size { return some((p.prefix,end)); }
+    if p.root != base.root || (p.prefix == 0 && p.current != base.current) { return none(); }
+    let mut a = _skip(p,p.body,at);
+    while b < base.size {
+        while b < base.size && !_separator(base,expected(b)) {
+            if a == p.size || _separator(p,at(a)) || at(a) != expected(b) { return none(); }
+            a += 1;
+            b += 1;
+        }
+        if a < p.size && !_separator(p,at(a)) { return none(); }
+        a = _skip(p,a,at);
+        b = _skip(base,b,expected);
+    }
+    if a >= end { return some((a,a)); }
+    some((a,end))
 }

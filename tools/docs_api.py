@@ -186,6 +186,7 @@ ADAPTER_SIGNATURES = {
     "io.read_chunk", "io.read_chunk_detailed", "io.read_up_to", "io.read_exact",
     "io.read_all", "io.read_remaining", "io.seek", "io.seek_tail", "io.skip",
     "glob.open", "glob.next",
+    "fs.relative_to", "fs.empty", "fs.os_equal",
     "fs.parent", "fs.file_name", "fs.file_stem", "fs.extension",
     "fs.stage_text", "fs.update_text", "fs.publish_staged",
     "fs.file_stamp", "fs.entry_exists", "fs.entries", "fs.remove_stamped",

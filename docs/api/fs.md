@@ -146,7 +146,7 @@ Replace the final file name with a native path, or append it if no file name is 
 
 ### `fs.relative_to`
 
-Strip a matching path component prefix. An exact match gives an empty path, while an unrelated base gives `none()`. No parent traversals are synthesized.
+Strip a matching path component prefix. An exact match gives an empty path, while an unrelated base gives `none()`. No parent traversals are synthesized. For example, stripping `a` from `a//./b//c` gives `b//c`. An empty base still trims trailing separators and redundant dots.
 
 ## Distinguish entries from their targets
 
