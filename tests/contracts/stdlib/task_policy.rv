@@ -255,3 +255,52 @@ fn test_scope_admission_and_failure_drain() -> result<unit> {
         ok(())
     })
 }
+
+fn test_parallel_admission() -> result<unit> {
+    let mut started = false;
+    test.equal(try_map(0, 0, |step| { started = true; ok(()) }), err("parallel map needs a positive limit"));
+    parallel_map(0, 0, |step| { started = true; ok(()) })?;
+    test.expect(!started, "empty map started a job");
+    trials(|n| {
+        let count = n % 17;
+        let limit = if n % 3 == 0 { MAX_INT } else { n % 7 + 1 };
+        let mut next = 0;
+        let mut finished = 0;
+        map_limit(count, limit, |step| {
+            let _MapStep::Advance(start, end) = step else { return err("unexpected shutdown"); };
+            test.equal(start, next);
+            test.expect(start <= end && end <= count, "invalid input range");
+            test.expect(end > finished && end - finished <= limit, "invalid concurrency");
+            test.expect(end == count || end - finished == limit, "idle worker");
+            next = end;
+            finished += 1;
+            ok(())
+        })?;
+        test.equal((next, finished), (count, count));
+        let mut attempts = 0;
+        let mut stops = 0;
+        let until = n % 6 + 1;
+        let failed = try_map(MAX_INT, MAX_INT, |step| {
+            match step {
+                _MapStep::Advance(first, last) {
+                    test.equal(last, MAX_INT);
+                    test.equal(first, if attempts == 0 { 0 } else { MAX_INT });
+                    attempts += 1;
+                    if attempts == until { err("job") } else { ok(()) }
+                }
+                _MapStep::Stop { stops += 1; err("shutdown") }
+            }
+        });
+        test.equal(failed, err("job"));
+        test.equal((attempts, stops), (until, 1));
+        let mut calls = 0;
+        parallel_map(count, 0, |step| {
+            let _MapStep::Advance(a,b) = step else { return err("unexpected stop"); };
+            test.equal((a,b), (calls,calls+1));
+            calls += 1;
+            ok(())
+        })?;
+        test.equal(calls, count);
+        ok(())
+    })
+}

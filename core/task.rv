@@ -45,3 +45,41 @@ fn try_gather(mut fn(bool) -> result<bool> receive, fn() -> unit cancel) -> resu
         }
     }
 }
+
+fn _map_limit(int limit, int count) -> result<int> {
+    if limit == 0 { return err("parallel map needs a positive limit"); }
+    ok(if limit > count { count } else { limit })
+}
+
+// Advance submits the half-open range of new indices, then waits for
+// one completion in any order. Stop aborts and drains outstanding jobs.
+enum _MapStep { Advance(int,int), Stop }
+
+fn try_map(int count, int limit, mut fn(_MapStep) -> result<unit> jobs) -> result<unit> {
+    let capacity = _map_limit(limit, count)?;
+    let mut submitted = 0;
+    let mut completed = 0;
+    while completed < count {
+        // Cap before adding so even the largest requested limit is safe.
+        let left = count - completed;
+        let size = if capacity < left { capacity } else { left };
+        let end = completed + size;
+        if let err(issue) = jobs(_MapStep::Advance(submitted, end)) {
+            // Drain outstanding jobs without losing the original error.
+            is_ok(jobs(_MapStep::Stop));
+            return err(issue);
+        }
+        submitted = end;
+        completed += 1;
+    }
+    ok(())
+}
+
+fn map_limit(int count, int limit, mut fn(_MapStep) -> result<unit> jobs) -> result<unit> {
+    try_map(count, limit, jobs)
+}
+
+fn parallel_map(int count, int workers, mut fn(_MapStep) -> result<unit> jobs) -> result<unit> {
+    let limit = if workers == 0 { 1 } else { workers };
+    map_limit(count, limit, jobs)
+}

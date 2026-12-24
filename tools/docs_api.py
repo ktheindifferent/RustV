@@ -141,6 +141,7 @@ ADAPTER_SIGNATURES = {
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
     "net.ws_connect", "net.ws_accept",
     "crypto.verify_hmac_sha256",
+    "task.try_map", "task.map_limit", "task.parallel_map",
     "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
     "task.cache", "task.cache_get", "task.cache_put", "task.cache_peek", "task.cache_clear",
     "task.cache_remove", "task.cache_keys", "task.slot_publish",

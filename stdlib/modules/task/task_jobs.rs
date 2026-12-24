@@ -116,9 +116,56 @@ pub async fn rv_try_gather<T: 'static>(
     Ok(RvList::from_vec(jobs.output))
 }
 
-/// A JoinSet aborts unfinished work on drop, including when the caller
-/// itself is cancelled. Record indices so a slow first job cannot block
-/// the next submission while another worker is free.
+use super::task::policy::{self, rv__MapStep as MapStep};
+
+// JoinSet aborts unfinished work when the caller drops its future. Each
+// output moves directly into the slot for its original input, without Clone.
+struct Mapping<T, F, U> {
+    input: RvList<T>,
+    function: F,
+    jobs: JoinSet<(usize, Result<U, String>)>,
+    output: Vec<Option<U>>,
+}
+
+impl<T, F, U> Mapping<T, F, U> {
+    fn new(input: RvList<T>, function: F) -> Self {
+        Self { input, function, jobs: JoinSet::new(), output: Vec::new() }
+    }
+
+    fn finish(self) -> RvList<U> {
+        RvList::from_vec(self.output.into_iter().map(Option::unwrap).collect())
+    }
+}
+
+impl<T: Clone, F, Fut, U> rustv_std::RvAction<(MapStep,), Result<(), String>> for Mapping<T, F, U>
+where
+    F: Fn(T) -> Fut,
+    Fut: Future<Output = Result<U, String>> + Send + 'static,
+    U: Send + 'static,
+{
+    async fn rv_invoke(&mut self, (step,): (MapStep,)) -> Result<(), String> {
+        match step {
+            MapStep::v_Advance(start, end) => {
+                self.output.reserve((end - start) as usize);
+                for index in start..end {
+                    let next = self.input.as_slice()[index as usize].clone();
+                    self.output.push(None);
+                    let job = (self.function)(next);
+                    self.jobs.spawn(rustv_std::trace::child(async move {
+                        (index as usize, job.await)
+                    }));
+                }
+                let (index, value) = self.jobs.join_next().await
+                    .expect("pending parallel task")
+                    .map_err(|error| error.to_string())?;
+                self.output[index] = Some(value?);
+            }
+            MapStep::v_Stop => self.jobs.shutdown().await,
+        }
+        Ok(())
+    }
+}
+
 pub async fn rv_try_map<T, U, TryJob, Fut>(
     values: RvList<T>,
     limit: u64,
@@ -130,33 +177,10 @@ where
     TryJob: Fn(T) -> Fut,
     Fut: Future<Output = Result<U, String>> + Send + 'static,
 {
-    let limit = super::task_cache::state::rv__map_limit(limit, values.len() as u64)? as usize;
-    let mut jobs = JoinSet::new();
-    let mut input = values.elements().enumerate();
-    let mut output = Vec::with_capacity(values.len());
-    loop {
-        while jobs.len() < limit {
-            let Some((index, value)) = input.next() else {
-                break;
-            };
-            output.push(None);
-            let job = function(value);
-            jobs.spawn(rustv_std::trace::child(async move { (index, job.await) }));
-        }
-        let Some(done) = jobs.join_next().await else {
-            break;
-        };
-        match done.map_err(|error| error.to_string()) {
-            Ok((index, Ok(value))) => output[index] = Some(value),
-            Ok((_, Err(error))) | Err(error) => {
-                jobs.shutdown().await;
-                return Err(error);
-            }
-        }
-    }
-    Ok(RvList::from_vec(
-        output.into_iter().map(Option::unwrap).collect(),
-    ))
+    let count = values.len() as u64;
+    let mut mapping = Mapping::new(values, function);
+    policy::rv_try_map(count, limit, &mut mapping).await?;
+    Ok(mapping.finish())
 }
 
 pub async fn rv_map_limit<T, U, F, Fut>(
@@ -170,11 +194,13 @@ where
     F: Fn(T) -> Fut,
     Fut: Future<Output = U> + Send + 'static,
 {
-    rv_try_map(values, limit, |value| {
+    let count = values.len() as u64;
+    let mut mapping = Mapping::new(values, move |value| {
         let job = function(value);
         async move { Ok(job.await) }
-    })
-    .await
+    });
+    policy::rv_map_limit(count, limit, &mut mapping).await?;
+    Ok(mapping.finish())
 }
 
 pub async fn rv_parallel_map<T, U, F, Fut>(values: RvList<T>, function: F) -> RvList<U>
@@ -184,13 +210,16 @@ where
     F: Fn(T) -> Fut,
     Fut: Future<Output = U> + Send + 'static,
 {
-    let limit = tokio::runtime::Handle::current()
-        .metrics()
-        .num_workers()
-        .max(1);
-    rv_map_limit(values, limit as u64, function)
+    let workers = tokio::runtime::Handle::current().metrics().num_workers();
+    let count = values.len() as u64;
+    let mut mapping = Mapping::new(values, move |value| {
+        let job = function(value);
+        async move { Ok(job.await) }
+    });
+    policy::rv_parallel_map(count, workers as u64, &mut mapping)
         .await
-        .expect("parallel task failed")
+        .expect("parallel task failed");
+    mapping.finish()
 }
 
 pub async fn rv_timeout<T, U>(

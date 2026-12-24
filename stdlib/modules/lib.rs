@@ -164,9 +164,9 @@ pub mod task {
         }
     }
     pub(super) mod policy {
-        #![allow(unused_braces, unused_parens, non_snake_case)]
+        #![allow(unused_braces, unused_parens, nonstandard_style)]
         use super::host;
-        use rustv_std::RvAction;
+        use rustv_std::prelude::*;
         include!(concat!(env!("RUSTV_CORE_DIR"), "/task.rs"));
     }
     pub use policy::rv_cpu_count;
