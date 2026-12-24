@@ -3333,7 +3333,7 @@ fn devices(lantern.Frame frame, lantern.Input event, int state) -> result<option
     if lantern.pressed(event, "X") { lantern.set_maximized(event, !event.maximized)?; }
     if lantern.pressed(event, "N") { lantern.minimize(event)?; }
     if lantern.pressed(event, "M") { lantern.capture_mouse(event, !event.captured)?; }
-    if lantern.pressed(event, "Enter") { lantern.set_text_input(event, true)?; }
+    if lantern.pressed(event, "Return") { lantern.set_text_input(event, true)?; }
     if event.text != "" { print(event.text); }
     if lantern.gamepad_pressed(event, "South") { lantern.rumble(event, 0.2, 0.4, 100)?; }
     lantern.clear(frame, 0x172642);
@@ -3618,7 +3618,7 @@ Start an independent voice for a prepared sound using the current input. Enable 
 
 ### `lantern.playing`
 
-Test whether a particular voice is still active. A completed or stopped voice returns false. Copies refer to the same playback.
+Test whether a particular voice is still active. A completed or stopped voice returns false. Copies refer to the same playback. On the web a one-shot voice that ends exactly at an update boundary is already finished when the next update starts.
 
 ### `lantern.stop`
 
@@ -4025,6 +4025,49 @@ Find the position at a fraction of the measured distance. Finite values outside 
 ### `lantern.draw_path`
 
 Join consecutive points with straight lines in the given RGB color. To close the outline, repeat its first point at the end.
+
+## Follow and pick a spline
+
+Use [Catmull–Rom interpolation](https://www.cemyuksel.com/research/catmullrom_param/) for a path through waypoints. Sample the resulting line by pixel distance. The orange marker below is the closest point to the cross, with a short line showing the direction of travel.
+
+```rustv playground
+use lantern;
+
+fn main() -> result<unit> {
+    let page = lantern.frame(208,116)?;
+    lantern.clear(page,0x202e49);
+    let looped = lantern.catmull_rom([lantern.Vec2(20.0,56.0),lantern.Vec2(72.0,18.0),
+        lantern.Vec2(187.0,42.0),lantern.Vec2(144.0,96.0),lantern.Vec2(48.0,86.0)],16,true)?;
+    lantern.draw_path(page,looped,0xffe8bd)?;
+    let hit = lantern.nearest_route(looped,lantern.Vec2(125.0,48.0))?;
+    let dot = lantern.sample_route(looped,hit.distance+36.0,true)?;
+    let start = lantern.RouteSample(hit.point,hit.tangent,hit.segment,hit.distance);
+    let p = start.point;
+    let tip = lantern.add(p,lantern.scale(start.tangent,18.0));
+    lantern.line(page,120.0,48.0,130.0,48.0,0x93a9c9)?;
+    lantern.line(page,125.0,43.0,125.0,53.0,0x93a9c9)?;
+    lantern.line(page,p.x,p.y,tip.x,tip.y,0xff845e)?;
+    lantern.rect(page,p.x-3.0,p.y-3.0,7,7,0xff845e)?;
+    lantern.rect(page,dot.point.x-3.0,dot.point.y-3.0,7,7,0x71e1c2)?;
+    ok(())
+}
+```
+
+### `lantern.RouteSample`
+
+A point on the path, its direction of travel, the zero-based segment and the distance in pixels from the start. The direction has unit length except on a stationary path, where it is zero. Use `point` to place a sprite and `tangent` to aim it.
+
+### `lantern.catmull_rom`
+
+Build an open or closed centripetal spline. Supply 2 to 1,025 positions and 1 to 1,024 steps per span. Consecutive duplicates collapse. A closed path needs at least three remaining waypoints and returns to its start. An open path with a single remaining position stands still. The result can contain up to 1,024 straight segments. Both the waypoints and all sampled positions must fit the coordinate limits of [`lantern.route`](#move-along-a-route).
+
+### `lantern.sample_route`
+
+Sample a measured route at a finite distance. Set `wrap` to loop in either direction. Otherwise distances clamp at both ends. At an interior stop, take the outgoing nonempty segment. At the final stop, take the incoming segment. Interior samples use binary search on the cumulative distances. Construct the route once and rebuild it after edits.
+
+### `lantern.nearest_route`
+
+Find the closest point to a position within the same coordinate limits. This scans every segment and rejects stale cumulative distances. At a crossing with equal distances, the earliest point along the route wins. At a shared endpoint the tangent follows the same convention as `lantern.sample_route`. On a very long path two nearby distances can round to the same `f32`. Use the returned point directly for precise placement.
 
 ## Draw a packed icon
 

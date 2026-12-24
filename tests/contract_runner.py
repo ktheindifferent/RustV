@@ -52,6 +52,18 @@ assert {"arduino.compile", "arduino.profile"} <= set(avr["calls"])
 assert {"test_avr_math_results", "test_avr_clock_reads", "test_avr_poll_flags",
         "test_avr_masks_and_logic", "test_avr_interrupt_writes"} <= set(avr["cases"])
 assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 35
+for stem, targets in {
+    "color_input": {"color.parse", "color.packed_rgba", "color.components"},
+    "compression": {"hash.adler32_append", "hash.crc32_append"},
+    "filesystem": {"fs.create_text", "fs.read_range_stamped", "fs.read_text_bounded"},
+    "time_zones": {"time.zone_offset", "time.format_zoned"},
+    "url_inputs": {"url.host", "url.ip", "url.parse", "url.resolve",
+                   "url.network", "url.contains_ip", "url.contains_network"},
+}.items():
+    extra, = contracts.select(report["suites"], ["stdlib." + stem])
+    assert targets <= set(extra["calls"]), (stem, targets - set(extra["calls"]))
+    assert all(call.partition(".")[0] in contracts.EXTRA_MODULE_SUITES[extra["name"]]
+               for call in extra["calls"]), stem
 limits, = contracts.select(report["suites"], ["stdlib.json_limits"])
 assert {"json.parse", "json.pointer", "json.replace_at", "json.remove_at"} <= set(limits["calls"])
 assert all(call.startswith("json.") for call in limits["calls"])
@@ -80,9 +92,22 @@ assert {"http_stream", "local_page", "utc", "calendar"} == set(contracts.COMPANI
 # calendar only once, with the formatting and parsing tests together.
 digest, = contracts.select(report["suites"], ["stdlib.digest_bytes"])
 upgrade, = contracts.select(report["suites"], ["stdlib.websocket"])
-groups = list(contracts.batches([files] * 7 + [retry, digest, listener, upgrade], "stdlib"))
+archive, = contracts.select(report["suites"], ["stdlib.library_archive"])
+layout, = contracts.select(report["suites"], ["stdlib.zip_layout"])
+assert {"test_library_round_trip", "test_library_portable_names", "test_library_catalog",
+        "test_zip_directory_order", "test_zip64_extra_fields", "test_zip_directory_limits",
+        "test_zip_metadata", "test_zip_streamed_members"} <= set(archive["properties"])
+assert {"zip_layout", "zip_reader", "zip_writer", "library_archive", "sha256_api"} <= set(
+    contracts.COMPANIONS[archive["name"]])
+levels, = contracts.select(report["suites"], ["stdlib.parquet_levels"])
+metadata, = contracts.select(report["suites"], ["stdlib.parquet_metadata"])
+shards, = contracts.select(report["suites"], ["stdlib.parquet_storage"])
+assert {"test_parquet_storage_schema", "test_parquet_storage_cells"} <= set(shards["properties"])
+groups = list(contracts.batches([files] * 7 + [retry, digest, metadata, listener, upgrade,
+                                              levels, shards, layout, archive], "stdlib"))
+assert [group for group in groups if metadata in group] == [[metadata, levels, shards]]
 assert [group for group in groups if retry in group or listener in group] == [[retry, listener]]
-assert [group for group in groups if digest in group or upgrade in group] == [[digest, upgrade]]
+assert [group for group in groups if digest in group] == [[digest, upgrade, layout, archive]]
 # No second executable should redeclare a measured source, regardless
 # of how many unrelated suites have been inserted between its users.
 seen = set()
@@ -96,7 +121,8 @@ assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_cap
 assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule")
 urls, = contracts.select(report["suites"], ["stdlib.url_policy"])
 assert {"test_socket_records", "test_origin_and_user_fields", "test_punycode_scalar_limits"} <= set(urls["properties"])
-assert {"url_transport", "url_idna", "url_punycode"} <= set(contracts.COMPANIONS[urls["name"]])
+assert "test_url_invalid_blocks" in urls["properties"]
+assert {"url", "url_transport", "url_idna", "url_punycode"} <= set(contracts.COMPANIONS[urls["name"]])
 websocket, = contracts.select(report["suites"], ["stdlib.websocket"])
 assert {"test_websocket_upgrade", "test_websocket_upgrade_rejections", "test_websocket_headers",
         "test_websocket_message_bounds", "test_websocket_round_trip", "test_websocket_fragments",
@@ -857,7 +883,11 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["library"]["source_only"] == [
         "core/disk_playground.rv/_crc", "core/encoding_sync.rv/bytes",
         "core/encoding_sync.rv/text", "core/source_playground.rv/text_byte_at"]
-    assert not adapters["library"]["untouched"]
+    # The archive lives in the compiler. Its helpers are registered in
+    # partial runs too, but this adapter-only batch cannot execute them.
+    expected = {"core/library_archive.rv/" + name
+                for name in contract_coverage.definitions(frozen / "core/library_archive.rv")}
+    assert expected and set(adapters["library"]["untouched"]) == expected
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     assert actual == set(adapters["library"]["source_only"])
     assert adapters["sources"]["executed"] == len(actual)

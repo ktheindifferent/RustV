@@ -114,6 +114,16 @@ fn test_directory_copy_boundaries() -> result<unit> {
         let target = fs.join(copy, key);
         test.expect(is_err(fs.read_text_bounded(target, size - 1)), "read exceeded its budget");
         test.equal(fs.read_text_bounded(target, size)?, data);
+        // Ranges address bytes. The leading é lets a range begin in
+        // the middle of a character, including on the shortest input.
+        let snapshot = fs.file_stamp(target)?;
+        let start = n%(size+1);
+        let expected = encoding.bytes(data);
+        test.equal(fs.read_range_stamped(target,snapshot,start,size-start)?,expected[start..]);
+        test.expect(is_err(fs.read_range_stamped(target,snapshot,start,size-start+1)),"past copy");
+        fs.replace_text(target,data+"!")?;
+        test.expect(is_err(fs.read_range_stamped(target,snapshot,0,1)),"stale copy stamp");
+        test.equal(fs.read_text_bounded(fs.join(root,key),size)?,data);
         ok(())
     })
 }

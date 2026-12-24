@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Flat, copyable board records. Fields use the same two-byte SRAM
+// cells and array guards as locals. The record itself has no tag.
+use std source as lex;
+use std text;
+
+struct _Field(text name, text kind, int offset, option<int> length);
+struct _Record(list<_Field> fields, int cells);
+struct _Placed(list<int> w, int next, int stack);
+
+// A field path occupies one name position throughout the board grammar.
+// Keep the original first token for locations. A qualified math call
+// keeps its dot and range tokens are already distinct in the scanner.
+fn _board_code(list<lex.Token> words) -> result<_Code> {
+    let mut tokens = list<lex.Token>();
+    let mut names = list<text>();
+    let mut i = 0;
+    let n = list_len(words);
+    while i < n {
+        let first = words[i];
+        push(tokens,first);
+        let mut name = first.word;
+        if first.kind == lex.Kind::Name && i+2 < n && words[i+1].word == "." &&
+            words[i+2].kind == lex.Kind::Name && (i+3 == n || words[i+3].word != "(") {
+            name += "."+words[i+2].word;
+            i += 2;
+        }
+        push(names,name);
+        i += 1;
+    }
+    ok(_Code(tokens,lex.matching(tokens)?,names))
+}
+
+fn _record_decl(_Code src, map<text,_Literal> constants, int at, int limit)
+    -> result<(_Record,int)> {
+    let kind = _name(src,at+1)?;
+    if _element_type(kind) || kind == "unit" || kind == "text" || kind == "array" ||
+        kind == "option" || kind == "setup" || kind == "cycle" {
+        return err(_error(src,at+1,"reserved board record name"));
+    }
+    let open = at+2;
+    _need(src,open,"(")?;
+    let end = src.pair[open];
+    let mut used = set<text>();
+    let mut fields = list<_Field>();
+    let mut cells = 0;
+    let mut i = open+1;
+    while i < end {
+        if list_len(fields) == 64 { return err(_error(src,i,"more than 64 board fields")); }
+        let mut element = _word(src,i);
+        let mut length: option<int> = none();
+        if element == "array" {
+            let (item,count) = _array_type(src,constants,i)?;
+            element = item;
+            length = some(count);
+            i += 6;
+        } else {
+            if !_element_type(element) {
+                return err(_error(src,i,"expected a scalar or a fixed array in a board record"));
+            }
+            i += 1;
+        }
+        let name = _name(src,i)?;
+        if set_contains(used,name) { return err(_error(src,i,"duplicate board field")); }
+        set_insert(used,name);
+        let size = option_unwrap_or(length,1);
+        if size > limit-cells { return err(_error(src,i,"record exceeds board SRAM")); }
+        push(fields,_Field(name,element,2*cells,length));
+        cells += size;
+        i += 1;
+        if i < end { _need(src,i,",")?; i += 1; }
+    }
+    _need(src,end+1,";")?;
+    if cells == 0 { return err(_error(src,open,"a board record needs storage")); }
+    ok((_Record(fields,cells),end+2))
+}
+
+fn _bind_record(mut map<text,_Symbol> scope, text name, _Symbol var, _Record record)
+    -> map<text,_Symbol> {
+    put(scope,name,var);
+    for field in record.fields {
+        let item = _Symbol(field.kind,var.slot+field.offset,var.mutable,field.length);
+        put(scope,name+"."+field.name,item);
+    }
+    scope
+}
+
+fn _state_type(list<_Routine> functions, _Code src) -> result<text> {
+    let mut state = "";
+    for f in functions {
+        if f.name == "setup" {
+            if list_len(f.names) != 0 { return err(_error(src,f.body,"setup takes no arguments")); }
+            state = f.sig.output;
+        }
+    }
+    for f in functions {
+        if f.name == "cycle" {
+            let n = list_len(f.names);
+            let valid = if state == "unit" { n == 0 }
+                else { n == 1 && f.sig.types[0] == state && !is_some(f.lengths[0]) };
+            if !valid || f.sig.output != state {
+                return err(_error(src,f.body,
+                    "cycle must consume and return the setup state, or both entries must take no arguments and return unit"));
+            }
+        }
+    }
+    ok(state)
+}
+
+// A helper returns a record through its own static result slot. Calls
+// are acyclic. The caller copies the result before evaluating anything
+// else, including a later call to the same helper.
+fn _record_kind(_Context ctx, map<text,_Symbol> scope, int start, int end) -> text {
+    let src = ctx.tree.code;
+    let name = _word(src,start);
+    if end == start+1 {
+        if let some(var) = map_get(scope,name) { return var.kind; }
+    } else if start+1 < end && _word(src,start+1) == "(" && src.pair[start+1] == end-1 {
+        if map_contains(ctx.tree.records,name) { return name; }
+        if let some(f) = map_get(ctx.functions,name) { return f.sig.output; }
+    }
+    ""
+}
+
+fn _record_value(_Context ctx, map<text,_Symbol> scope, int start, int end, text kind,
+    int slot, mut int next, mut list<int> w) -> result<_Placed> {
+    let src = ctx.tree.code;
+    let name = _word(src,start);
+    let some(record) = map_get(ctx.tree.records,kind) else {
+        return err(_error(src,start,"expected a board record"));
+    };
+    let size = record.cells;
+    let limit = _base(ctx.tree.board)+profile(ctx.tree.board).ram;
+    if slot > limit || size > (limit-slot)/2 { return err(_error(src,start,"record exceeds SRAM")); }
+    if _record_kind(ctx,scope,start,end) != kind { return err(_error(src,start,f"expected {kind}")); }
+    if slot == next { next += 2*size; }
+    if start+1 == end {
+        let from = option_ok_or(map_get(scope,name),_error(src,start,"unknown record"))?;
+        if from.slot != slot { w = _array_fill(w,slot,size,some(from.slot)); }
+        return ok(_Placed(w,next,0));
+    }
+    if name != kind {
+        let f = option_ok_or(map_get(ctx.functions,name),_error(src,start,"expected record helper"))?;
+        let call = _call(ctx,scope,start,end,0,w)?;
+        return ok(_Placed(_array_fill(call.w,slot,size,some(f.result_slot)),next,call.stack));
+    }
+
+    // Reconstructing a live variable may read its old fields in any
+    // order. Stage the entire value first, including fixed array fields.
+    let args = _arguments(src,start+1,end-1,list_len(record.fields))?;
+    let mut target = slot;
+    for key in map_keys(scope) {
+        if let some(var) = map_get(scope,key) {
+            if var.slot == slot && var.kind == kind {
+                if next > limit || size > (limit-next)/2 {
+                    return err(_error(src,start,"record snapshot exceeds SRAM"));
+                }
+                target = next;
+                next += 2*size;
+                break;
+            }
+        }
+    }
+    let mut peak = 0;
+    for i,field in record.fields {
+        let (a,b) = args[i];
+        let to = target+field.offset;
+        if let some(count) = field.length {
+            if a+1 != b && _word(src,a) != "array" {
+                return err(_error(src,a,"expected an array name or initializer"));
+            }
+            let item = _array_init(ctx,scope,a,b,to,w)?;
+            if item.kind != field.kind || item.count != count {
+                return err(_error(src,a,f"expected array<{field.kind}, {count}>"));
+            }
+            w = item.w;
+            peak = _max(peak,item.stack);
+        } else {
+            let item = _expr(ctx,scope,a,b,0,w)?;
+            if item.kind != field.kind { return err(_error(src,a,f"expected {field.kind} for {field.name}")); }
+            w = _store_value(item.w,to);
+            peak = _max(peak,item.stack);
+        }
+        if list_len(w)*2 > profile(ctx.tree.board).flash {
+            return err(_error(src,a,"record initializer exceeds flash"));
+        }
+    }
+    if target != slot { w = _array_fill(w,slot,size,some(target)); }
+    ok(_Placed(w,next,peak))
+}
+
+fn _header(_Code src, map<text, _Literal> constants, int start, bool host,
+    map<text,_Record> records) -> result<_Routine> {
+    _need(src, start, "fn")?;
+    let name = _name(src, start + 1)?;
+    let open = start + 2;
+    _need(src, open, "(")?;
+    let close = src.pair[open];
+    let mut names = list<text>();
+    let mut types = list<text>();
+    let mut lengths = list<option<int>>();
+    let mut changes = list<bool>();
+    let mut i = open + 1;
+    while i < close {
+        if list_len(types) >= 8 { return err(_error(src, i, "more than eight parameters")); }
+        let mutable = !host && _word(src,i) == "mut";
+        if mutable { i += 1; }
+        push(changes,mutable);
+        let mut kind = _word(src, i);
+        if kind == "array" && !host {
+            let (element, count) = _array_type(src, constants, i)?;
+            kind = element;
+            push(lengths, some(count));
+            i += 6;
+        } else {
+            if !_element_type(kind) && !(host && kind == "text") &&
+                (host || !map_contains(records,kind)) {
+                return err(_error(src, i, "unsupported parameter type"));
+            }
+            push(lengths, none());
+            i += 1;
+        }
+        let param = _name(src, i)?;
+        for old in names {
+            if old == param { return err(_error(src, i, "duplicate parameter")); }
+        }
+        push(names, param);
+        push(types, kind);
+        i += 1;
+        if i < close {
+            _need(src, i, ",")?;
+            i += 1;
+        }
+    }
+    i = close + 1;
+    let mut output = "unit";
+    if _word(src, i) == "-" {
+        _need(src, i + 1, ">")?;
+        output = _word(src, i + 2);
+        if !_element_type(output) && output != "unit" && (host || !map_contains(records,output)) {
+            return err(_error(src, i + 2, "expected a scalar, board record or unit"));
+        }
+        i += 3;
+    }
+    _need(src, i, if host { ";" } else { "{" })?;
+    ok(_Routine(name, names, lengths, changes, _Signature(types, output), i, src.pair[i]))
+}
+
+fn _parse(Board target, text source) -> result<_Module> {
+    if text.byte_len(source) > 131072 { return err("board source exceeds 128 KiB"); }
+    let words = lex.tokenize(source)?;
+    if list_len(words) > 32768 { return err("board source exceeds 32768 tokens"); }
+    let src = _board_code(words)?;
+    let mut records = map<text,_Record>();
+    let mut constants = map<text, _Literal>();
+    let mut hosts = map<text, _Signature>();
+    let mut functions = list<_Routine>();
+    let mut seen = set<text>();
+    let (imports, first) = _board_imports(src)?;
+    for name in map_keys(imports) { set_insert(seen,name); }
+    let mut i = first;
+    while i < list_len(src.tokens) {
+        let keyword = _word(src, i);
+        let host = keyword == "host";
+        let record = keyword == "copy" && _word(src,i+1) == "struct";
+        let start = if host || record { i+1 } else { i };
+        let name = _name(src, start + 1)?;
+        if set_contains(seen, name) {
+            return err(_error(src, start + 1, f"duplicate definition of {name}"));
+        }
+        set_insert(seen, name);
+        if record {
+            let (layout,after) = _record_decl(src,constants,start,profile(target).ram/2)?;
+            put(records,name,layout);
+            i = after;
+            continue;
+        }
+        if keyword == "const" {
+            i += 2;
+            let mut annotation = "";
+            if _word(src, i) == ":" {
+                annotation = _word(src, i + 1);
+                i += 2;
+            }
+            _need(src, i, "=")?;
+            let number = _literal(src, i + 1)?;
+            let expected = if number.narrow { "u16" } else { "int" };
+            if annotation != "" && annotation != expected {
+                return err(_error(src, i, f"expected a {annotation} literal, found {expected}"));
+            }
+            _need(src, i + 2, ";")?;
+            put(constants, name, number);
+            i += 3;
+            continue;
+        }
+        let routine = _header(src, constants, start, host,records)?;
+        i = routine.end + 1;
+        if host {
+            let some(expected) = _interface(name) else {
+                return err(_error(src, start + 1, f"no board function named {name}"));
+            };
+            if expected.types != routine.sig.types || expected.output != routine.sig.output {
+                let params = text_join(expected.types, ", ");
+                return err(_error(src, start + 1, f"expected {name}({params}) -> {expected.output}"));
+            }
+            put(hosts, name, routine.sig);
+        } else {
+            if list_len(functions) >= 128 {
+                return err(_error(src, start, "more than 128 board functions"));
+            }
+            push(functions, routine);
+        }
+    }
+    if !set_contains(seen, "setup") || !set_contains(seen, "cycle") ||
+        map_contains(constants, "setup") || map_contains(constants, "cycle") {
+        return err("board program requires fn setup() and fn cycle()");
+    }
+    let state = _state_type(functions,src)?;
+    ok(_Module(src,target,constants,hosts,functions,imports,records,state))
+}

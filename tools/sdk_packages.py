@@ -8,6 +8,9 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 COMPRESSION_SOURCES = [ROOT / f"core/{name}.rv"
                        for name in ("checksum", "deflate", "inflate", "gzip_write", "gzip_read")]
+ZIP_SOURCES = [ROOT / f"core/zip_{part}.rv" for part in ("layout", "writer", "reader")]
+LIBRARY_ARCHIVE_SOURCES = ZIP_SOURCES + [
+    ROOT / f"core/{name}.rv" for name in ("digest_blocks", "sha256", "sha256_api", "library_archive")]
 
 
 def declarations(directory):

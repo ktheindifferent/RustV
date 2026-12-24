@@ -2,6 +2,7 @@
 use std time;
 use std text;
 use std test;
+use std math;
 
 fn test_time_calendar() -> result<unit> {
     test.equal(time.format_rfc3339(0)?, "1970-01-01T00:00:00.000Z");
@@ -28,6 +29,41 @@ fn test_time_calendar() -> result<unit> {
         test.equal(time.parse_rfc3339(time.format_utc(ms/1000,nano)?)?, ms);
         test.expect(is_err(time.parse_rfc3339(stamp + " ")), "trailing data");
         test.equal(is_ok(time.format_rfc3339(n)), n <= 253402300799999);
+        ok(())
+    })
+}
+
+fn test_time_zone_transitions() -> result<unit> {
+    let zone = "America/New_York";
+    for (instant,offset,date) in [
+        (1615705199i64,-18000i64,"2021-03-14T01:59:59-05:00"),
+        (1615705200i64,-14400i64,"2021-03-14T03:00:00-04:00"),
+        (1636263000i64,-14400i64,"2021-11-07T01:30:00-04:00"),
+        (1636266600i64,-18000i64,"2021-11-07T01:30:00-05:00")
+    ] {
+        test.equal(time.zone_offset(zone,instant)?,offset);
+        test.equal(time.format_zoned(zone,instant,0)?,date);
+    }
+    test.equal(time.zone_offset("Europe/Paris",-2208988800i64)?,561i64);
+    test.expect(is_err(time.format_zoned("Europe/Paris",-2208988800i64,0)),"sub-minute offset");
+    test.equal(time.format_zoned("UTC",-1i64,1)?,"1969-12-31T23:59:59.000000001Z");
+    test.equal(time.format_zoned("+0530",0i64,120000000)?,"1970-01-01T05:30:00.120+05:30");
+    test.equal(time.format_zoned("-03:30",0i64,120001000)?,"1969-12-31T20:30:00.120001-03:30");
+    test.equal(time.format_zoned("UTC",-62167219200i64,0)?,"0000-01-01T00:00:00Z");
+    test.equal(time.format_zoned("UTC",253402300799i64,0)?,"9999-12-31T23:59:59Z");
+    test.expect(is_err(time.format_zoned("-00:01",-62167219200i64,0)) &&
+                is_err(time.format_zoned("+00:01",253402300799i64,0)) &&
+                is_err(time.format_zoned("UTC",0i64,1000000000)),"calendar boundaries");
+    for bad in ["","europe/paris","America/Unknown","+24:00","+2360","-12:0","+:00","UTC "] {
+        test.expect(is_err(time.zone_offset(bad,0i64)),"invalid offset or name");
+    }
+    trials(|n| {
+        let seconds = n % 4102444800;
+        let fraction = draw(n,1) % 1000000000;
+        let zones = ["Etc/UTC","Pacific/Chatham","Asia/Kathmandu","Europe/Paris","America/New_York"];
+        let selected = zones[draw(n,2)%list_len(zones)];
+        let stamp = time.format_zoned(selected,math.i64_from_bits(seconds),fraction)?;
+        test.equal(time.parse_rfc3339(stamp)?,seconds*1000+fraction/1000000);
         ok(())
     })
 }

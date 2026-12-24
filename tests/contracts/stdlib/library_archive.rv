@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding as e;
+use std hash;
+use std text;
+use std test;
+use sdk zip_writer;
+
+// Use a single stored DEFLATE block so the archive tests can inspect all
+// headers and payloads directly. The SDK tests also run the native codec.
+fn zip_name(text name) -> bytes { e.bytes(name) }
+fn check_file(bytes data) -> int { hash.crc32(data) }
+
+fn compress_file(bytes data) -> result<bytes> {
+    let size = buf.len(data);
+    if size > 65535 { return err("fixture needs multiple blocks"); }
+    ok(buf.join([hex"01",e.uint_le(size,2)?,e.uint_le(65535-size,2)?,data],b""))
+}
+
+fn expand_file(bytes data, int size) -> result<bytes> {
+    if size > 65535 || buf.len(data) != size+5 { return err("stored block length"); }
+    let raw = data[5..];
+    if compress_file(raw)? != data { return err("stored block header"); }
+    ok(raw)
+}
+
+fn library_sample(text name, bytes data) -> list<ZipFile> {
+    [entry("package/RustV.toml",b"[package]\n"),entry("package/RustV.lock",b""),
+     entry(name,data)]
+}
+
+fn test_library_round_trip() -> result<unit> {
+    trials(|n| {
+        let (files,limit,archive) = library_limits();
+        test.equal((files,limit,archive),(4096,134217728,138412032));
+        let id = n%10000;
+        let name = f"dep-{id:04}/src/entry.rv";
+        let data = sample_bytes(n,draw(n,0)%129);
+        let items = library_sample(name,data);
+        let packed = library_pack(items)?;
+        let changed_order = [items[2],items[1],items[0]];
+        test.equal(library_pack(changed_order)?,packed);
+        let size = buf.len(packed);
+        test.expect(size >= 64 && size <= archive,"library extent");
+        let pin = e.sha256(packed);
+        let (actual,entries) = library_unpack(packed,some(text.upper(pin)))?;
+        test.equal(actual,pin);
+        test.equal(list_len(entries),4);
+        for i in 0..3 {
+            let original = items[2-i];
+            test.equal(entries[i].name,original.name);
+            test.equal(entries[i].data,original.data);
+        }
+        let sums = e.sha256(data)+"  "+name+"\n"+
+            e.sha256(b"")+"  package/RustV.lock\n"+
+            e.sha256(b"[package]\n")+"  package/RustV.toml\n";
+        test.equal(entries[3].name,b"SHA256SUMS");
+        test.equal(entries[3].data,e.bytes(sums));
+        test.expect(size <= archive && list_len(entries) <= files && buf.len(data) <= limit,
+                    "library limits");
+        let public = await_rust(zip_writer.read(packed,4,size))?;
+        test.equal(list_len(public),4);
+        test.equal(public[0],(name,data));
+        test.equal(public[3],("SHA256SUMS",e.bytes(sums)));
+        test.equal(packed[size-64..],e.bytes(e.sha256(packed[..size-64])));
+        test.expect(is_err(library_unpack(packed,some("invalid"))),"mismatched external pin");
+        let mut edited = packed;
+        let at = draw(n,1)%size;
+        edited[at] = packed[at] ^ (1 << (n%8));
+        test.expect(is_err(library_unpack(edited,none())),"changed library bytes");
+        test.expect(is_err(library_unpack(packed[..n%64],none())),"short library");
+        ok(())
+    })
+}
+
+fn test_library_portable_names() -> result<unit> {
+    trials(|n| {
+        let base = f"package/{n}/";
+        let count = 240-text.byte_len(base);
+        let name = base+text.repeat("é",count/2)+text.repeat("x",count%2);
+        test.equal(text.byte_len(name),240);
+        test.expect(library_name(name) && !library_name(name+"x"),"path byte limit");
+        let digit = n%10;
+        for part in ["..",".","NUL","lPt"+int_text(digit)+".txt","COM"+int_text(digit),
+                     "CONOUT$","a\x00b","x|y","trailing.","space ","over:ride","x?","x\\y"] {
+            test.expect(!library_name(base+part),"portable component");
+        }
+        let data = sample_bytes(n,n%12);
+        for bad in ["package/rustv.toml","dep-001/x","dep-1234a/x",
+                    "dep-x000/x","dep-1234/RUSTV.toml","package/RUSTV.LOCK","SHA256SUMS","single"] {
+            test.expect(is_err(library_pack(library_sample(bad,data))),"invalid catalog");
+        }
+        let mut duplicate = library_sample(name,data);
+        push(duplicate,entry(base+text.repeat("É",count/2)+text.repeat("X",count%2),data));
+        test.expect(is_err(library_pack(duplicate)),"duplicate archive path");
+        test.expect(is_err(library_pack([entry(name,data)])),"missing manifest or lockfile");
+        ok(())
+    })
+}
+
+// Store one uncompressed file. Each bit of wide independently chooses
+// a saturated size, stored size, local offset or starting disk number.
+// Streamed entries end in either form of data descriptor.
+fn zip_records(text path_name, bytes raw, int wide, int stream, bytes comment)
+    -> result<(bytes,int,int)> {
+    let name = e.bytes(path_name);
+    let size = buf.len(raw);
+    let n = e.uint_le(size,4)?;
+    let length = e.uint_le(buf.len(name),2)?;
+    let long = e.u64_le(size);
+    let crc = e.uint_le(hash.crc32(raw),4)?;
+    let flags = if stream == 0 { hex"0008" } else { hex"0808" };
+    let common = buf.join([hex"2d00",flags,hex"000000002100"],b"");
+    let full = (wide & 3) != 0;
+    let local_extra = if full { buf.join([hex"01001000",long,long],b"") } else { b"" };
+    let marker = hex"ffffffff";
+    let zero = hex"00000000";
+    let stored = if full { marker } else if stream == 0 { n } else { zero };
+    let check = if stream == 0 { crc } else { zero };
+    let local = buf.join([hex"504b0304",common,check,stored,stored,length,
+        e.uint_le(buf.len(local_extra),2)?,name,local_extra],b"");
+    let width = if full { long } else { n };
+    let signature = if stream == 2 { hex"504b0708" } else { b"" };
+    let trailer = if stream == 0 { b"" } else { buf.join([signature,crc,width,width],b"") };
+    let start = buf.len(local)+size+buf.len(trailer);
+    let a = (wide & 1) != 0;
+    let b = (wide & 2) != 0;
+    let c = (wide & 4) != 0;
+    let d = (wide & 8) != 0;
+    let values = buf.join([if a { long } else { b"" },if b { long } else { b"" },
+        if c { e.u64_le(0) } else { b"" },if d { zero } else { b"" }],b"");
+    let extension = if wide == 0 { b"" } else {
+        buf.join([hex"0100",e.uint_le(buf.len(values),2)?,values],b"")
+    };
+    // An unrelated extension precedes ZIP64, including an odd byte.
+    let extra = buf.concat(hex"3412010001",extension);
+    let directory = buf.join([hex"504b01022d03",common,crc,if b { marker } else { n },
+        if a { marker } else { n },length,e.uint_le(buf.len(extra),2)?,hex"0000",
+        if d { hex"ffff" } else { hex"0000" },hex"00000000a481",
+        if c { marker } else { zero },name,extra],b"");
+    let span = buf.len(directory);
+    let end = if wide == 0 {
+        buf.join([hex"504b05060000000001000100",e.uint_le(span,4)?,e.uint_le(start,4)?],b"")
+    } else {
+        buf.join([hex"504b0606",e.u64_le(44),hex"2d032d00",e.u64_le(0),e.u64_le(1),
+            e.u64_le(1),e.u64_le(span),e.u64_le(start),hex"504b060700000000",
+            e.u64_le(start+span),hex"01000000504b050600000000ffffffffffffffffffffffff"],b"")
+    };
+    let data = buf.join([local,raw,trailer,directory,end,e.uint_le(buf.len(comment),2)?,comment],b"");
+    ok((data,buf.len(local),start))
+}
+
+fn test_zip_streamed_members() -> result<unit> {
+    trials(|n| {
+        let name = f"tree/雪-{n}.bin";
+        let payload = sample_bytes(n,1+draw(n,0)%55);
+        let comment = sample_bytes(draw(n,1),n%37);
+        let stream = (n/16)%3;
+        let (data,body,start) = zip_records(name,payload,n%16,stream,comment)?;
+        let size = buf.len(data);
+        let files = unpack(data,1,buf.len(e.bytes(name))+buf.len(payload),65535,true,some(comment))?;
+        test.equal(list_len(files),1);
+        test.equal(files[0].name,e.bytes(name));
+        test.equal(files[0].data,payload);
+        test.equal(await_rust(zip_writer.read(data,1,size))?,[(name,payload)]);
+        test.expect(is_err(unpack(data,1,buf.len(payload),65535,true,some(comment))),"name budget");
+        test.expect(is_err(unpack(data,1,buf.len(payload)-1,65535,false,some(comment))),"body budget");
+        test.expect(is_err(unpack(data,1,MAX_INT,buf.len(e.bytes(name))-1,false,none())),"name length");
+        test.expect(is_err(read(data,0,MAX_INT)) && is_err(read(data,1,size-1)),"archive bounds");
+        test.expect(is_err(unpack(data,1,MAX_INT,65535,true,some(buf.concat(comment,b"!")))),"comment");
+        for at in [0,6,8,30,body,start-1,start,start+16,start+46,size-buf.len(comment)-2] {
+            let mut changed = data;
+            changed[at] = data[at] ^ 1;
+            test.expect(is_err(read(changed,1,MAX_INT)),"inconsistent ZIP record");
+        }
+        ok(())
+    })
+}
+
+fn test_zip_directory_order() -> result<unit> {
+    trials(|n| {
+        let a = entry("one.txt",sample_bytes(n,n%64));
+        let b = entry(f"sub/{n}.rv",sample_bytes(draw(n,0),draw(n,1)%29));
+        let packed = create([a,b],2048)?;
+        let size = buf.len(packed);
+        test.equal(create([a,b],size)?,packed);
+        test.expect(is_err(create([a,b],size-1)),"short output");
+        test.expect(is_err(create([a,a],size)),"duplicate file name");
+        test.expect(is_err(create([a],97)),"input directory limit");
+        let padded = entry("x",sample_bytes(n,98+n%20));
+        test.expect(is_err(create([padded],98)),"input byte limit");
+        test.expect(is_err(create([entry("../file",b"")],size)),"invalid writer path");
+        test.expect(is_err(create([ZipFile(hex"61c280",b"")],size)),"C1 control in name");
+        let end = size-22;
+        let middle = end-46-buf.len(b.name);
+        let start = middle-46-buf.len(a.name);
+        let reversed = buf.join([packed[..start],packed[middle..end],
+                                 packed[start..middle],packed[end..]],b"");
+        let files = read(reversed,2,size)?;
+        test.equal(list_len(files),2);
+        test.equal(files[0].name,b.name);
+        test.equal(files[1].name,a.name);
+        test.equal(files[0].data,b.data);
+        test.equal(files[1].data,a.data);
+        test.equal(await_rust(zip_writer.read(reversed,2,size))?,
+                   [(e.text(b.name)?,b.data),(e.text(a.name)?,a.data)]);
+        // A gap, an overlap and a shared local offset violate the same
+        // physical layout even with a valid central directory.
+        let offset = option_ok_or(e.read_uint_le(packed,middle+42,4),"offset")?;
+        for wrong in [0,offset-1,offset+1,0xfffffffe] {
+            let altered = buf.join([packed[..middle+42],e.uint_le(wrong,4)?,packed[middle+46..]],b"");
+            test.expect(is_err(read(altered,2,MAX_INT)),"invalid local file offset");
+        }
+        let fewer = buf.join([packed[..end+8],hex"01000100",packed[end+12..]],b"");
+        test.expect(is_err(read(fewer,2,size)),"unreported directory entry");
+        let dup = buf.join([packed[..middle],packed[start..middle],packed[end..end+12],
+            e.uint_le(2*(middle-start),4)?,packed[end+16..]],b"");
+        test.expect(is_err(read(dup,2,MAX_INT)),"duplicate directory name");
+        let short = packed[..draw(n,2)%size];
+        test.expect(is_err(read(short,2,MAX_INT)),"truncated archive");
+        ok(())
+    })
+}
+
+// Test the numeric slots without allocating the sizes they describe.
+fn test_zip64_extra_fields() -> result<unit> {
+    trials(|n| {
+        let raw = _Sizes(0xffffffff,0xffffffff,0xffffffff,65535);
+        let stored = draw(n,0);
+        let offset = draw(n,1);
+        let extra = buf.join([hex"01001c00",e.u64_le(n),e.u64_le(stored),e.u64_le(offset),
+                              hex"00000000"],b"");
+        let values = _sizes(extra,0,buf.len(extra),raw)?;
+        test.equal((values.size,values.stored,values.offset,values.disk),(n,stored,offset,0));
+        test.expect(is_err(_sizes(extra,0,buf.len(extra),_Sizes(0xffffffff,0,0,0))),
+                    "unexpected ZIP64 values");
+        let length = n%28;
+        let short = buf.concat(buf.join([hex"0100",e.uint_le(length,2)?],b""),extra[4..4+length]);
+        let mut multi = extra;
+        multi[28+draw(n,2)%4] = 1;
+        for bad in [b"",hex"01001c",short,extra[..31],multi,buf.concat(extra,hex"01000000"),
+                    buf.concat(extra,hex"75700000"),buf.concat(extra,hex"5500ff00")] {
+            test.expect(is_err(_sizes(bad,0,buf.len(bad),raw)),"invalid ZIP64 field");
+        }
+        ok(())
+    })
+}
+
+fn test_zip_metadata() -> result<unit> {
+    // An empty member must be allowed with every combination of ZIP64
+    // fields, including a descriptor with a zero checksum and sizes.
+    for wide in 0..16 {
+        for form in 0..3 {
+            let (data,_,_) = zip_records("empty",b"",wide,form,b"")?;
+            test.equal(await_rust(zip_writer.read(data,1,buf.len(data)))?,[("empty",b"")]);
+        }
+    }
+    let comment = e.bytes(text.repeat("X",65535));
+    let exact = buf.join(_zip_parts([],65557,comment,0)?,b"");
+    test.equal(buf.len(exact),65557);
+    test.equal(list_len(unpack(exact,0,0,0,false,some(comment))?),0);
+    test.expect(is_err(_zip_parts([],65556,comment,0)),"one byte short");
+    test.expect(is_err(_zip_parts([],MAX_INT,comment,1)),"overlong reserved comment");
+    test.expect(is_err(_zip_parts([],MAX_INT,buf.concat(comment,b"!"),0)),"overlong comment");
+    test.expect(is_err(read(buf.concat(exact,b"!"),0,MAX_INT)),"trailing data");
+    trials(|n| {
+        let name = if n%2 == 0 { "a/b" } else { "a/雪" };
+        let payload = sample_bytes(n,n%32);
+        let (data,_,at) = zip_records(name,payload,0,0,b"")?;
+        let mut plain = data;
+        plain[7] = 0;
+        plain[at+9] = 0;
+        if n%2 == 0 {
+            test.equal(await_rust(zip_writer.read(plain,1,buf.len(plain)))?,[(name,payload)]);
+        } else {
+            test.expect(is_err(read(plain,1,MAX_INT)),"unmarked Unicode name");
+        }
+        let mut invalid = data;
+        invalid[30] = 0xff;
+        invalid[at+46] = 0xff;
+        test.expect(is_err(read(invalid,1,MAX_INT)),"invalid UTF-8");
+        let mut different = data;
+        different[at+24] = buf.len(payload)+1;
+        test.expect(is_err(read(different,1,MAX_INT)),"different stored and original sizes");
+        let end = buf.len(data)-22;
+        let gap = buf.join([data[..at],hex"00",data[at..end+16],e.uint_le(at+1,4)?,hex"0000"],b"");
+        test.expect(is_err(read(gap,1,MAX_INT)),"gap before the central directory");
+        let mut wrong = data;
+        wrong[end+12] = data[end+12] ^ 1;
+        test.expect(is_err(read(wrong,1,MAX_INT)),"invalid directory extent");
+        // Change both headers together to isolate the format rules.
+        for flags in [1,2,4,16,32,64,128] {
+            let mut bad = data;
+            bad[6] = flags;
+            bad[at+8] = flags;
+            test.expect(is_err(read(bad,1,MAX_INT)),"reserved flags on stored data");
+        }
+        let mut other = data;
+        let method = 9+draw(n,0)%247;
+        other[8] = method;
+        other[at+10] = method;
+        test.expect(is_err(read(other,1,MAX_INT)),"unsupported method");
+        for (index,value) in [(38,8),(38,16),(41,0x40),(41,0xa0),(34,1),(33,0xff)] {
+            let mut bad = data;
+            bad[at+index] = value;
+            test.expect(is_err(read(bad,1,MAX_INT)),"non-file or inconsistent directory");
+            test.expect(is_err(await_rust(zip_writer.read(bad,1,MAX_INT))),"SDK accepted invalid member");
+        }
+        for path in ["",f"../{n}",f"dir/./{n}",f"/{n}",f"a//{n}",f"{n}/"] {
+            let (bad,_,_) = zip_records(path,payload,n%16,n%3,b"")?;
+            test.expect(is_err(read(bad,1,MAX_INT)),"invalid stored path");
+        }
+        ok(())
+    })
+}
+
+fn test_zip_directory_limits() -> result<unit> {
+    trials(|n| {
+        let (data,_,at) = zip_records("x",b"a",1+n%15,n%3,b"")?;
+        let end = buf.len(data)-22;
+        let locator = end-20;
+        let record = locator-56;
+        let parsed = _directory(data,none(),1)?;
+        test.equal((parsed.count,parsed.start,parsed.end),(1,at,record));
+        // Volume IDs, counts, locator and length must agree. The
+        // classic directory can also supply real (non-sentinel) values.
+        let classic = buf.join([data[..end+8],hex"01000100",
+            e.uint_le(record-at,4)?,e.uint_le(at,4)?,hex"0000"],b"");
+        test.equal(read(classic,1,MAX_INT)?[0].data,b"a");
+        for offset in [end+4,end+10,end+12,end+16,locator+4,locator+8,locator+16,
+                       record,record+4,record+16,record+24,record+32,record+40,record+48] {
+            let mut broken = classic;
+            broken[offset] = classic[offset] ^ (1 << (draw(n,offset)%8));
+            test.expect(is_err(_directory(broken,none(),MAX_INT)),"inconsistent ZIP64 directory");
+        }
+        let far = buf.join([data[..locator+8],e.u64_le(MAX_INT-n%65536),data[locator+16..]],b"");
+        test.expect(is_err(_directory(far,none(),MAX_INT)),"out-of-range ZIP64 locator");
+        // The CRC field of an unsigned descriptor can itself equal
+        // the optional signature. Test both widths with that value.
+        let wide = n%2 == 1;
+        let size = if wide { n } else { n & 0xffffffff };
+        let width = if wide { 8 } else { 4 };
+        let stored = size ^ 1;
+        let file = _Member(b"x",8,8,0x08074b50,_Sizes(size,stored,0,0));
+        let unsigned = buf.join([hex"504b0708",e.uint_le(stored,width)?,e.uint_le(size,width)?],b"");
+        for trailer in [unsigned,buf.concat(hex"504b0708",unsigned)] {
+            let span = buf.len(trailer);
+            test.equal(_descriptor(trailer,0,span,file,wide)?,span);
+            test.expect(is_err(_descriptor(trailer,0,span-1,file,wide)),"truncated descriptor");
+        }
+        ok(())
+    })
+}
+
+// Build a valid ZIP envelope independently of library_pack so checks
+// on the inner catalog cannot be masked by an invalid outer checksum.
+fn library_envelope(list<ZipFile> entries) -> result<bytes> {
+    let parts = _zip_parts(entries,4096,b"RustV library v1 SHA256 ",64)?;
+    let prefix = buf.join(parts,b"");
+    ok(buf.concat(prefix,e.bytes(e.sha256(prefix))))
+}
+
+fn test_library_catalog() -> result<unit> {
+    // The catalog can reach its file count without allocating payloads.
+    // The writer needs one extra slot for SHA256SUMS.
+    let mut full = library_sample("package/main.rv",b"");
+    for i in 3..4096 { push(full,entry(f"package/{i}",b"")); }
+    _catalog(full)?;
+    test.expect(is_err(library_pack(full)),"no slot for checksums");
+    push(full,entry("package/overflow",b""));
+    test.expect(is_err(_catalog(full)),"file count limit");
+    // Reuse one immutable buffer. Check the full 128 MiB catalog
+    // budget without constructing a 128 MiB archive or hashing it.
+    let chunk = e.bytes(text.repeat("x",65536));
+    let mut large = [entry("package/RustV.toml",b""),entry("package/RustV.lock",b"")];
+    for i in 0..2048 { push(large,entry(f"package/file{i}",chunk)); }
+    let table = _catalog(large)?;
+    test.equal(map_len(table),2050);
+    push(large,entry("package/over",b"z"));
+    test.expect(is_err(_catalog(large)),"catalog byte limit");
+    trials(|n| {
+        let data = sample_bytes(n,n%64);
+        let name = f"package/data-{n}";
+        let mut entries = library_sample(name,data);
+        let missing = library_envelope(entries)?;
+        test.expect(is_err(library_unpack(missing,none())),"no file checksums");
+        let sums = e.sha256(b"")+"  package/RustV.lock\n"+
+            e.sha256(b"[package]\n")+"  package/RustV.toml\n"+
+            e.sha256(data)+"  "+name+"\n";
+        push(entries,entry("SHA256SUMS",e.bytes(sums)));
+        let packed = library_envelope(entries)?;
+        let (actual,files) = library_unpack(packed,none())?;
+        test.equal(actual,e.sha256(packed));
+        test.equal(files[2].data,data);
+        entries[2] = entry(name,buf.concat(data,hex"00"));
+        let edited = library_envelope(entries)?;
+        test.expect(is_err(library_unpack(edited,some(e.sha256(edited)))),"stale file checksums");
+        ok(())
+    })
+}

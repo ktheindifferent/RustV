@@ -117,6 +117,15 @@ fn _block(_Context ctx, mut map<text, _Symbol> scope, int open, text output,
             if start == semi {
                 if output != "unit" { return err(_error(src, i, "missing return value")); }
             } else {
+                if (keyword == "return" || tail) && map_contains(ctx.tree.records,output) {
+                    let item = _record_value(ctx,scope,start,semi,output,ctx.result_slot,next,w)?;
+                    w = _ret(item.w);
+                    peak = _max(peak,item.stack);
+                    next = item.next;
+                    returns = true;
+                    i = semi+1;
+                    continue;
+                }
                 let value = _expr(ctx, scope, start, semi, 0, w)?;
                 let expected = if keyword == "return" || tail { output } else { "unit" };
                 if value.kind != expected {
@@ -149,7 +158,17 @@ fn _block(_Context ctx, mut map<text, _Symbol> scope, int open, text output,
             } else { false };
             let literal = source == "array" && !map_contains(scope, source) &&
                 (_word(src, first + 1) == "[" || _word(src, first + 1) == "<");
-            if copy_array || literal {
+            let kind = _record_kind(ctx,scope,first,semi);
+            if let some(record) = map_get(ctx.tree.records,kind) {
+                if typed && _word(src,at+2) != kind {
+                    return err(_error(src,at+2,"record type mismatch"));
+                }
+                let item = _record_value(ctx,scope,first,semi,kind,next,next,w)?;
+                w = item.w;
+                peak = _max(peak,item.stack);
+                scope = _bind_record(scope,name,_Symbol(kind,next,mutable,none()),record);
+                next = item.next;
+            } else if copy_array || literal {
                 let init = _array_init(ctx, scope, first, semi, next, w)?;
                 if typed && annotation != some((init.kind, init.count)) {
                     return err(_error(src, at, "array type or length mismatch"));
@@ -184,6 +203,15 @@ fn _block(_Context ctx, mut map<text, _Symbol> scope, int open, text output,
             if !symbol.mutable { return err(_error(src, i, f"{keyword} is immutable")); }
             if is_some(symbol.length) { return err(_error(src, i, "assign an array element by index")); }
             let op = _assignment(_word(src, i + 1));
+            if map_contains(ctx.tree.records,symbol.kind) {
+                if op != "" { return err(_error(src,i,"expected a record assignment")); }
+                let item = _record_value(ctx,scope,i+2,semi,symbol.kind,symbol.slot,next,w)?;
+                w = item.w;
+                peak = _max(peak,item.stack);
+                next = item.next;
+                i = semi+1;
+                continue;
+            }
             if op != "" {
                 if symbol.kind != "u16" && symbol.kind != "int" { return err(_error(src, i, "expected integer")); }
                 w = _save(_atom(ctx, scope, i, w)?.w);
@@ -440,13 +468,22 @@ fn _for_block(_Context ctx, mut map<text, _Symbol> scope, int at, int body,
     ok(_Body(w, branch.next, _max(peak, branch.stack), list<int>(), false))
 }
 
-fn _board_math(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
+fn _board_call(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     list<int> w) -> result<_Expr> {
     let src = ctx.tree.code;
-    if ctx.tree.math_name == "" || _word(src, start) != ctx.tree.math_name {
-        return err(_error(src, start, "expected the name from 'use std math;'"));
-    }
+    let module = option_ok_or(map_get(ctx.tree.imports,_word(src,start)),
+        _error(src,start,"expected an imported board module"))?;
     let method = _word(src, start + 2);
+    if module == "modbus" {
+        if method != "update_crc" { return err(_error(src,start+2,"expected update_crc")); }
+        let args = _arguments(src,start+3,end-1,2)?;
+        let a = _expr(ctx,scope,args[0].0,args[0].1,depth+1,w)?;
+        let b = _expr(ctx,scope,args[1].0,args[1].1,depth+1,_save(a.w))?;
+        if a.kind != "u16" || b.kind != "u16" {
+            return err(_error(src,start,"update_crc expects two u16 arguments"));
+        }
+        return ok(_Expr(_crc_octet(_restore(b.w)),"u16",_max(a.stack,2+b.stack)));
+    }
     let op = match method {
         "checked_add" | "saturating_add" | "wrapping_add" { "+" }
         "checked_sub" | "saturating_sub" | "wrapping_sub" { "-" }

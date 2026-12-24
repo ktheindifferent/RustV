@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compact page header. V2 leaves repetition and definition bytes outside
+// the compressed frame. Validate that prefix against both byte counts.
+// Keep the same bounds on both sides of a round trip. Leave room for
+// level streams and length prefixes alongside a 256 MiB repository row.
+const _PAGE_VALUES = 16777216;
+
+fn _page_sizes(int count, int plain, int stored) -> result<unit> {
+    if count>_PAGE_VALUES || plain>335544320 || stored>335544320 {
+        return err("Parquet page exceeds size limit");
+    }
+    ok(())
+}
+
+fn _footer_size(int length) -> result<unit> {
+    if length>134217728 { return err("invalid Parquet footer length"); }
+    ok(())
+}
+
+struct _Head(int tag, int header, int stored, int plain, int count, int encoding,
+             int rep, int def, int rep_bytes, int def_bytes, bool compressed, int rows, int nulls);
+
+fn _page_header(bytes data) -> result<_Head> {
+    let (record,after) = _thrift(data)?;
+    let tag = _size(record,1,5)?;
+    let plain = _size(record,2,5)?;
+    let stored = _size(record,3,5)?;
+    if tag==1 {
+        _page_sizes(0,plain,stored)?;
+        return ok(_Head(tag,after,stored,plain,0,0,0,0,0,0,false,0,0));
+    }
+    if tag>3 { return err("unsupported Parquet page"); }
+    let entry = _need(record,5+tag,12)?;
+    let count = _size(entry,1,5)?;
+    _page_sizes(count,plain,stored)?;
+    if tag==3 {
+        let nulls = _size(entry,2,5)?;
+        let rows = _size(entry,3,5)?;
+        let codec = _size(entry,4,5)?;
+        let defs = _size(entry,5,5)?;
+        let reps = _size(entry,6,5)?;
+        let compressed = _integer(entry,7,1)?!=0;
+        if defs+reps>stored || defs+reps>plain || nulls>count || rows>count {
+            return err("invalid Parquet V2 page sizes");
+        }
+        return ok(_Head(tag,after,stored,plain,count,codec,3,3,reps,defs,compressed,rows,nulls));
+    }
+    let codec = _size(entry,2,5)?;
+    if tag==2 {
+        if codec!=0 && codec!=2 { return err("unsupported Parquet dictionary encoding"); }
+        return ok(_Head(tag,after,stored,plain,count,0,0,0,0,0,true,0,0));
+    }
+    let defs = _size(entry,3,5)?;
+    let reps = _size(entry,4,5)?;
+    ok(_Head(tag,after,stored,plain,count,codec,reps,defs,0,0,true,0,0))
+}

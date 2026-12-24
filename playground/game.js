@@ -105,7 +105,7 @@ function gameBindings(vm, def) {
         if (!(gain >= 0 && gain <= 1 && pan >= -1 && pan <= 1 && rate >= 0.25 && rate <= 4)) {
             return err("Lantern sound expects gain 0..1, pan -1..1 and rate 0.25..4");
         }
-        const voice = {active: true, clip: sound.device.id, gain, pan, rate, looping, position: 0};
+        const voice = {active: true, clip: sound.device.id, gain, pan, rate, looping, position: [0, 0]};
         const added = effect(event, {kind: "play", voice});
         return added.tag === "err" ? added : ok(new SdkValue("lantern.Voice", voice));
     });
@@ -331,7 +331,7 @@ class LanternLoop {
                 bursts.push([action.hz || 0, action.seconds, action.gain, action.seed || 0]);
             }
         }
-        if (!failure && (this.voices.length || bursts.length)) {
+        if (!failure && this.options.audio) {
             this.effects = this.effects.filter(action => action.kind === "text");
             const stereo = vm.mixAudio(this.voices, bursts, hadVoices,
                                        event.fields.get("dt"), this.options.volume, at);

@@ -34,6 +34,7 @@ import subprocess
 import tarfile
 import tempfile
 
+import sdk_packages
 from prepare_libgit2 import prepare
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -170,6 +171,12 @@ def native_build(stage, work, target, profile, compiler, version):
         modules["lantern"] = lantern
     env = {**os.environ, "RUSTC": str(compiler), "RUSTV_LIBGIT2_WORKTREE_MODES": "1"}
     env.pop("LIBGIT2_NO_VENDOR", None)
+    if profile == "gitbox":
+        env["RUSTV_CORE_DIR"] = str(work)
+        subprocess.run([seed, "emit-sync", *sdk_packages.LIBRARY_ARCHIVE_SOURCES,
+                        "-o", work / "library_archive.rs"], check=True)
+        subprocess.run([seed, "emit-sync", "--slices", *sdk_packages.COMPRESSION_SOURCES,
+                        "-o", work / "compression.rs"], check=True)
     scanner = work / "scanner.rs"
     subprocess.run([seed, "emit-sync", "--inline", *sources, "-o", scanner], check=True)
     env["RUSTV_SCANNER_RS"] = str(scanner)

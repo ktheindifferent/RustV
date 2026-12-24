@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Check the optional data libraries without building any application dependencies."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -9,8 +10,7 @@ import tempfile
 
 from portable_sdk import SUFFIX, check_target
 
-LIBRARIES = ("chrono", "chrono_tz", "ipnet", "rusqlite", "serde", "serde_json", "tokio",
-             "tracing")
+LIBRARIES = ("rusqlite", "serde", "serde_json", "tokio")
 SOURCE = Path(__file__).resolve().with_suffix(".rs")
 
 
@@ -27,6 +27,11 @@ def check(sdk, work):
         assert "data-libs" in manifest, f"rebuild {target} with --data-libs"
         host, = (line.split()[1] for line in manifest if line.startswith("host: "))
         output = work / (target + (".exe" if "-windows-" in target else ""))
+        producer = work / ("observation-" + output.name)
+        subprocess.run([driver, "build", "--sdk-only", "--target", target,
+                        SOURCE.with_suffix(".rv"), "-o", producer], cwd=work, env=env,
+                       check=True, timeout=180)
+        check_target(producer, target)
         if host_mode:
             command = [driver, "build", "--sdk-only", "--rust-host", SOURCE, "--target", target,
                        "--deny-warnings"]
@@ -46,7 +51,15 @@ def check(sdk, work):
         if host_mode or host == target:
             check_target(output, target)
         if host == target:
-            subprocess.run([output], cwd=work, env=env, check=True, timeout=30)
+            record = subprocess.check_output([producer], text=True, cwd=work, env=env, timeout=30)
+            key = subprocess.check_output([output, record.strip()], text=True, cwd=work,
+                                          env=env, timeout=30).strip()
+            event = subprocess.check_output([producer, key], text=True, cwd=work, env=env, timeout=30)
+            assert json.loads(event) == {
+                "kind": "event", "level": "info", "target": "portable::data",
+                "at": 1, "span": 0, "message": "round trip complete",
+                "fields": {"id": json.loads(record)["id"]},
+            }
         print(target, "ran" if host == target else "linked" if host_mode else "type checked")
 
 

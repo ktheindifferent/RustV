@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read a contiguous range of non-null values. A dictionary never replaces
+// the physical schema. A column may switch to plain pages at any time.
+use std bytes as buf;
+use std text;
+
+fn _lengths(_Branch node, bytes data, int start, int count, int low, int high, bool shared)
+    -> result<list<_Part>> {
+    let mut cursor = start;
+    let mut common = list<int>();
+    if shared {
+        let (prefixes,end) = _deltas(data,start,count,32)?;
+        common = prefixes;
+        cursor = end;
+    }
+    let (lengths,after) = _deltas(data,cursor,count,32)?;
+    let mut at = after;
+    let mut previous = b"";
+    let mut parts = list<_Part>();
+    let mut budget = 268435456;
+    for i in 0..count {
+        let size = lengths[i];
+        let prefix = if shared { common[i] } else { 0 };
+        if size>buf.len(data)-at || prefix>buf.len(previous) || size+prefix>budget {
+            return err("invalid Parquet byte-array delta");
+        }
+        budget -= size+prefix;
+        if shared || (i>=low && i<high) {
+            let suffix = data[at..at+size];
+            previous = if prefix==0 { suffix } else { buf.concat(previous[..prefix],suffix) };
+            if i>=low && i<high { push(parts,_octets(node,previous)?); }
+        }
+        at += size;
+    }
+    if at!=buf.len(data) { return err("unused Parquet byte-array data"); }
+    ok(parts)
+}
+
+fn _fixed_values(_Branch node, bytes data, int start, int count, int low, int high, bool split)
+    -> result<list<_Part>> {
+    let widths = [0,4,8,12,4,8,0,node.width];
+    let width = widths[node.physical];
+    if width==0 || count*width!=buf.len(data)-start { return err("invalid Parquet value length"); }
+    let mut parts = list<_Part>();
+    for i in low..high {
+        let at = start+i*width;
+        if node.physical==7 || node.physical==3 {
+            let value = if split {
+                let octets = [for j in 0..width { data[start+i+j*count] }];
+                option_ok_or(buf.from_octets(octets),"invalid split value")?
+            } else { data[at..at+width] };
+            push(parts,_octets(node,value)?);
+        } else {
+            let word = if split {
+                let mut raw = 0;
+                for j in 0..width { raw |= data[start+i+j*count] << (8*j); }
+                raw
+            } else { _fixed(data,at,width)? };
+            push(parts,_numeric(node,word)?);
+        }
+    }
+    ok(parts)
+}
+
+// A short run of one index can address the same large string millions
+// of times. Check only the projection, before copying any of its values.
+fn _dictionary_span(list<_Part> dictionary, list<int> indices, int low, int high)
+    -> result<unit> {
+    let mut sizes = list<int>();
+    for part in dictionary {
+        let size = match part {
+            _Part::String(value) { text.byte_len(value) }
+            _Part::Binary(value) { buf.len(value) }
+            _Part::Decimal(digits,_,_) { text.byte_len(digits) }
+            _ { 0 }
+        };
+        push(sizes,size);
+    }
+    let mut remaining = 268435456;
+    for i in low..high {
+        let size = sizes[indices[i]];
+        if size>remaining { return err("Parquet dictionary expansion exceeds size limit"); }
+        remaining -= size;
+    }
+    ok(())
+}
+
+fn _values(_Branch node, bytes data, int start, int codec, int count, int low, int high,
+           list<_Part> dictionary) -> result<list<_Part>> {
+    let end = buf.len(data);
+    if high>count || low>high || start>end { return err("invalid Parquet value range"); }
+    if count==0 && start==end { return ok(list<_Part>()); }
+    let mut values = list<_Part>();
+    if codec==2 || codec==8 {
+        let width = _fixed(data,start,1)?;
+        if count!=0 && list_len(dictionary)==0 { return err("missing Parquet dictionary"); }
+        let max_index = if count==0 { 0 } else { list_len(dictionary)-1 };
+        let indices = _hybrid(data,start+1,end,width,count,max_index)?;
+        if low<high && (node.physical>=6 || node.physical==3) {
+            _dictionary_span(dictionary,indices,low,high)?;
+        }
+        for i in low..high { push(values,dictionary[indices[i]]); }
+    } else if codec==5 && (node.physical==1 || node.physical==2) {
+        let bits = if node.physical==1 { 32 } else { 64 };
+        let (deltas,after) = _deltas(data,start,count,bits)?;
+        if after!=end { return err("unused Parquet delta data"); }
+        for i in low..high { push(values,_numeric(node,deltas[i])?); }
+    } else if (codec==6 || codec==7) && (node.physical==6 || node.physical==7) {
+        return _lengths(node,data,start,count,low,high,codec==7);
+    } else if node.physical==0 && codec==3 {
+        let length = _fixed(data,start,4)?;
+        if end-start-4!=length { return err("invalid Boolean RLE length"); }
+        let flags = _hybrid(data,start+4,end,1,count,1)?;
+        for i in low..high { push(values,_Part::Boolean(flags[i]==1)); }
+    } else if codec!=0 && codec!=9 {
+        return err("unsupported Parquet value encoding "+int_text(codec));
+    } else if node.physical==0 && codec==0 {
+        if (count+7)/8!=end-start { return err("invalid Parquet Boolean count"); }
+        for i in low..high {
+            push(values,_Part::Boolean((data[start+(i >> 3)] & (1 << (i & 7)))!=0));
+        }
+    } else if node.physical==6 && codec==0 {
+        let mut at = start;
+        for i in 0..count {
+            let n = _fixed(data,at,4)?;
+            at += 4;
+            if n>end-at { return err("truncated Parquet byte array"); }
+            if i>=low && i<high { push(values,_octets(node,data[at..at+n])?); }
+            at += n;
+        }
+        if at!=end { return err("unused Parquet string data"); }
+    } else { return _fixed_values(node,data,start,count,low,high,codec==9); }
+    ok(values)
+}

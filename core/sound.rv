@@ -123,29 +123,75 @@ export fn clip_waveform(native.Buffer peaks, native.View stereo) -> bool {
     return true;
 }
 
-// Mix an already decoded clip into a browser update using the same
-// f64 source cursor and f32 interpolation as the engine. A negative
-// return value means the non-looping voice has finished.
+// Keep only the part that has yet to cross the worker boundary. The
+// carry is in output frames, including on ticks without active clips.
+copy struct Window(int kept, int bytes, f64 carry);
+
+export fn playback_window(native.Buffer queue, int sent, f32 seconds,
+    f64 carry, bool active) -> Window {
+    let length = native.capacity(queue);
+    if sent > length || sent % 8 != 0 || length % 8 != 0 ||
+       !(seconds >= 0.0 && seconds <= 0.25) || !(carry >= -0.5f64 && carry <= 0.5f64) {
+        return Window(0,0,0f64);
+    }
+    let kept = length - sent;
+    if sent > 0 && kept > 0 {
+        native.copy(queue,0,native.view(queue),sent,kept);
+    }
+    let elapsed = 44100f64 * math.widen(seconds) + carry;
+    let frames = if elapsed < 0.5f64 || seconds == 0.0 { 0 } else {
+        math.saturating_int64(math.round64(elapsed))
+    };
+    let bytes = if active || kept > 0 { 8 * frames } else { 0 };
+    Window(kept,bytes,elapsed - math.real(frames))
+}
+
+// Later ticks may still add to a queued tail. Limit only the prefix
+// about to leave the worker.
+export fn finish_window(native.Buffer ready) {
+    let samples = native.view(ready);
+    for i in 0..native.capacity(ready)/4 {
+        let value = native.f32(samples,4*i);
+        native.put_f32(ready,4*i,if value != value { 0.0 } else { clamp(value,-1.0,1.0) });
+    }
+}
+
+copy struct Cursor(f64 frame, f64 phase);
+
+// A one-shot caller can still work in fractional source frames.
 export fn mix_voice(native.Buffer out, native.View samples, int rate, f64 cursor,
                     f32 gain, f32 pan, f32 speed, bool looping) -> f64 {
+    let first = math.floor64(cursor);
+    let pos = play_voice(out,samples,rate,first,(cursor-first)*44100f64,gain,pan,speed,looping);
+    pos.frame + pos.phase/44100f64
+}
+
+// Keep the fractional part separate across worker replies. Dividing by
+// the output rate only when interpolating avoids accumulating drift.
+export fn play_voice(native.Buffer out, native.View samples, int rate,
+    f64 cursor, f64 phase, f32 gain, f32 pan, f32 speed, bool looping) -> Cursor {
     let count = native.length(samples) / 8;
     if count == 0 || native.length(samples) % 8 != 0 || native.capacity(out) % 8 != 0 ||
+       !(phase >= 0f64 && phase < 44100f64) || cursor != math.floor64(cursor) ||
        rate < 8000 || rate > 192000 || !(cursor >= 0.0f64 && cursor < 4294967296.0f64) ||
        !(speed >= 0.25 && speed <= 4.0 && gain >= 0.0 && gain <= 1.0 && pan >= -1.0 && pan <= 1.0) {
-        return -1.0f64;
+        return Cursor(-1f64,0f64);
     }
-    let step = (math.real(rate) / 44100.0f64) * math.widen(speed);
+    let stride = math.real(rate) * math.widen(speed);
+    let step = math.floor64(stride/44100f64);
+    let extra = stride - 44100f64*step;
+    let mut part = phase;
     let left = gain * (1.0 - math.max(pan, 0.0));
     let right = gain * (1.0 + math.min(pan, 0.0));
     let previous = native.view(out);
     let mut pos = cursor;
     for i in 0..native.capacity(out) / 8 {
         if pos >= math.real(count) {
-            if !looping { return -1.0f64; }
+            if !looping { return Cursor(-1f64,0f64); }
             pos = pos % math.real(count);
         }
         let first = option_unwrap_or(math.floor_int(pos), 0);
-        let mix = math.narrow(pos - math.real(first));
+        let mix = math.narrow(part/44100f64);
         let next = if first + 1 < count { first + 1 } else { if looping { 0 } else { first } };
         let x = native.f32(samples, first * 8);
         let y = native.f32(samples, first * 8 + 4);
@@ -154,9 +200,12 @@ export fn mix_voice(native.Buffer out, native.View samples, int rate, f64 cursor
         let at = i * 8;
         native.put_f32(out, at, native.f32(previous, at) + l * left);
         native.put_f32(out, at + 4, native.f32(previous, at + 4) + r * right);
-        pos = pos + step;
+        pos += step;
+        part += extra;
+        if part >= 44100f64 { part -= 44100f64; pos += 1f64; }
     }
-    return pos;
+    if !looping && pos >= math.real(count) { return Cursor(-1f64,0f64); }
+    Cursor(pos,part)
 }
 
 // Add one LanternEngine tone or seeded noise burst at the start of this

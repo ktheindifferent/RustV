@@ -321,3 +321,65 @@ fn test_vision_hollow_sprite() -> result<unit> {
     test.expect(is_err(v.alpha(b"",0,1)) && is_err(v.alpha(b"ab",1,1)),"invalid opacity plane");
     ok(())
 }
+
+fn test_vision_translucent_edges() -> result<unit> {
+    let rgba = hex"ff0000ff0000ff00";
+    let x = v.premultiply(rgba,2,1)?;
+    let wide = v.resize(x,3,1,v.Filter::Bilinear)?;
+    if v.straight_rgba(wide,0)? != hex"ff0000ffff00008000000000" {
+        return err("hidden blue leaked through a transparent edge");
+    }
+    let mut values = list<int>();
+    for i in 0..256 { list_extend(values,[255-i,i,(i*83)%256,i]); }
+    let all = option_ok_or(buf.from_octets(values),"alpha fixture")?;
+    let round = v.straight_rgba(v.premultiply(all,16,16)?,0)?;
+    if round[..4] != hex"00000000" || round[4..] != all[4..] { return err("alpha round trip"); }
+    let dst = t.create([2,1,1,4],[1f64,-2f64,0.05f64,0.1f64,1f64,1f64,1f64,0.00001f64])?;
+    if v.straight_rgba(dst,0)? != hex"ff00801a" || v.straight_rgba(dst,1)? != hex"00000000" ||
+        is_ok(v.straight_rgba(dst,2)) || is_ok(v.straight_rgba(t.filled([1,1,1,3],1f64)?,0)) ||
+        is_ok(v.premultiply(rgba,~0,2)) || is_ok(v.premultiply(rgba,2,0)) ||
+        is_ok(v.premultiply(rgba,1,1)) { return err("alpha range checks"); }
+    ok(())
+}
+
+fn test_vision_tiled_layers() -> result<unit> {
+    let kernel = t.create([3,3,2,4],[for i in 0..72 { math.real(i%13)/17f64-0.3f64 }])?;
+    trials(|n| {
+        let h = 1+draw(n,0)%10;
+        let w = 1+draw(n,1)%11;
+        let size = 1+draw(n,2)%5;
+        let x = t.create([2,h,w,2],[for i in 0..4*w*h { math.real((i*13+n%31)%31)/29f64 }])?;
+        let whole = t.pixel_shuffle(t.conv2d(x,kernel,1,1)?,2)?;
+        let parts = v.tiled(x,size,1,2,|tile| {
+            t.pixel_shuffle(t.conv2d(tile,kernel,1,1)?,2)
+        })?;
+        if parts != whole { return err("seam between adjacent patches"); }
+        let identity = v.tiled(x,size,0,1,|tile| { ok(tile) })?;
+        if identity != x { return err("input order"); }
+        ok(())
+    })
+}
+
+fn test_vision_tiled_errors() -> result<unit> {
+    let x = t.filled([1,4,5,1],1f64)?;
+    let bad = t.filled([1,3,5],1f64)?;
+    let many = t.filled([1,257,256,1],1f64)?;
+    if is_ok(v.tiled(x,0,0,1,|a| { ok(a) })) || is_ok(v.tiled(x,65537,0,1,|a| { ok(a) })) ||
+        is_ok(v.tiled(x,1,2,1,|a| { ok(a) })) || is_ok(v.tiled(x,1,1,0,|a| { ok(a) })) ||
+        is_ok(v.tiled(x,4,1,2,|a| { ok(a) })) || is_ok(v.tiled(x,1,0,~0,|a| { ok(a) })) ||
+        is_ok(v.tiled(x,4,0,1,|a| { ok(bad) })) || is_ok(v.tiled(bad,4,0,1,|a| { ok(a) })) ||
+        is_ok(v.tiled(many,1,0,1,|a| { ok(a) })) {
+        return err("invalid tile geometry accepted");
+    }
+    let mismatch = v.tiled(x,4,0,1,|a| {
+        if t.shape(a)[2] == 1 { return t.concat([a,a],3); }
+        ok(a)
+    });
+    if is_ok(mismatch) { return err("varying output depth"); }
+    let stopped = v.tiled(x,4,0,1,|a| {
+        if t.shape(a)[2] == 1 { return err("last tile"); }
+        ok(a)
+    });
+    if stopped != err("last tile") { return err("lost tile failure"); }
+    ok(())
+}

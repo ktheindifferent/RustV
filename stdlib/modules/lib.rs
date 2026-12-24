@@ -66,6 +66,7 @@ pub mod fuzzy;
 pub mod semver;
 pub mod plot;
 pub mod dsp;
+pub mod tracing;
 pub mod transformer;
 pub mod http_stream;
 // Native loopback servers share the transport. The WebAssembly SDK
@@ -90,6 +91,7 @@ pub mod uefi;
 pub mod arduino;
 pub mod firmware;
 pub mod source;
+pub mod modbus;
 pub mod mqtt;
 pub mod wire;
 pub mod devices;

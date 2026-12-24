@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Operator tokens are at most three bytes. Keep the parser's lookahead
+// allocation-free. The end marker from text_byte_at is outside the byte
+// range, so an embedded zero or a longer name cannot match a short token.
+type OperatorChars = (int, int, int);
+
+fn operator_chars(text word) -> OperatorChars {
+    if text_byte_at(word, 3) != 256 { return (256, 256, 256); }
+    (text_byte_at(word, 0), text_byte_at(word, 1), text_byte_at(word, 2))
+}
+
+// Only arithmetic, masks and shifts have both a value and an update form.
+fn decode_operator(OperatorChars token) -> option<(Opcode, bool)> {
+    let (a, b, c) = token;
+    match token {
+        (61, 256, 256) { some((Opcode::Store, true)) }         // =
+        (61, 61, 256) { some((Opcode::Equal, false)) }         // ==
+        (33, 61, 256) { some((Opcode::Unequal, false)) }       // !=
+        (60, 256, 256) { some((Opcode::Less, false)) }         // <
+        (62, 256, 256) { some((Opcode::Greater, false)) }      // >
+        (60, 61, 256) { some((Opcode::LessEqual, false)) }     // <=
+        (62, 61, 256) { some((Opcode::GreaterEqual, false)) }  // >=
+        (38, 38, 256) { some((Opcode::And, false)) }           // &&
+        (124, 124, 256) { some((Opcode::Or, false)) }          // ||
+        (60, 60, 256) | (60, 60, 61) { some((Opcode::ShiftLeft, c == 61)) }
+        (62, 62, 256) | (62, 62, 61) { some((Opcode::ShiftRight, c == 61)) }
+        _ {
+            if c != 256 || (b != 256 && b != 61) { return none(); }
+            let op = match a {
+                43 { Opcode::Add }
+                45 { Opcode::Subtract }
+                42 { Opcode::Multiply }
+                47 { Opcode::Divide }
+                37 { Opcode::Remainder }
+                38 { Opcode::BitAnd }
+                124 { Opcode::BitOr }
+                94 { Opcode::BitXor }
+                _ { return none(); }
+            };
+            some((op, b == 61))
+        }
+    }
+}
+
+// The scanner leaves angle brackets separate for nested generic types.
+// In a condition the separator before a let belongs to the outer parser.
+fn binary_width(OperatorChars first, OperatorChars second) -> int {
+    match (first, second) {
+        ((38, 38, 256), (108, 101, 116)) { 0 } // && let
+        ((60, 256, 256), (60, 256, 256)) |
+        ((62, 256, 256), (62, 256, 256)) |
+        ((62, 256, 256), (61, 256, 256)) { 2 }
+        _ { 1 }
+    }
+}
+
+fn read_operator(OperatorChars first, OperatorChars second) -> option<(Opcode, int)> {
+    let width = binary_width(first, second);
+    if width == 0 { return none(); }
+    let token = if width == 2 {
+        let (a, _, _) = first;
+        let (b, _, _) = second;
+        (a, b, 256)
+    } else { first };
+    if let some((op, false)) = decode_operator(token) { return some((op, width)); }
+    none()
+}
+
+// Only run after an assignment target. The spelling << plus = can arrive
+// as < followed by <= or as three separate tokens in spaced source.
+fn bit_update(OperatorChars first, OperatorChars second, OperatorChars third) -> option<(Opcode, int)> {
+    match (first, second) {
+        ((38, 256, 256), (61, 256, 256)) { some((Opcode::BitAnd, 2)) }
+        ((124, 256, 256), (61, 256, 256)) { some((Opcode::BitOr, 2)) }
+        ((94, 256, 256), (61, 256, 256)) { some((Opcode::BitXor, 2)) }
+        ((60, 256, 256), (60, 61, 256)) { some((Opcode::ShiftLeft, 2)) }
+        _ {
+            if third != (61, 256, 256) || first != second { return none(); }
+            match first {
+                (60, 256, 256) { some((Opcode::ShiftLeft, 3)) }
+                (62, 256, 256) { some((Opcode::ShiftRight, 3)) }
+                _ { none() }
+            }
+        }
+    }
+}

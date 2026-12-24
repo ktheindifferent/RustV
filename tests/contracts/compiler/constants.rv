@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std test;
+
+fn constant_bits(Constant value) -> result<int> {
+    match value {
+        Constant::Integer(_,bits) { ok(bits) }
+        Constant::Flag(b) { ok(if b { 1 } else { 0 }) }
+        Constant::Single(x) { ok(math.bits(x)) }
+        Constant::Double(x) { ok(math.bits64(x)) }
+        Constant::Quoted(_) { err("expected a numeric or Boolean constant") }
+    }
+}
+
+fn test_compile_integer_constants() -> result<unit> {
+    trials(|seed| {
+        for (name,width) in [("int",64),("i64",64),("i8",8),("u8",8),
+                             ("i16",16),("u16",16),("i32",32),("u32",32)] {
+            test.equal(integer_width(name),width);
+            let mask = MAX_INT >> (64-width);
+            let top = 1 << (width-1);
+            let signed = signed_integer_type(name);
+            let min = Constant::Integer(name,top);
+            test.equal(constant_type(min),name);
+            test.equal(constant_bits(constant_unary("~",min,true)?)?,top-1);
+            test.equal(constant_bits(constant_shift(">>",name,top,width+1))?,
+                       if signed { top | (top >> 1) } else { top >> 1 });
+            test.equal(constant_bits(constant_shift("<<",name,mask,width+1))?,mask-1);
+            test.equal(constant_bits(constant_integer("<",name,top,1,true)?)?,if signed { 1 } else { 0 });
+            test.expect(is_err(constant_unary("-",min,true)),"signed minimum or unsigned negation");
+            let high = if signed { top-1 } else { mask };
+            test.expect(is_err(constant_integer("+",name,high,1,true)),"addition overflow");
+            test.expect(is_err(constant_integer("-",name,if signed { top } else { 0 },1,true)),"subtraction overflow");
+            test.expect(is_err(constant_integer("*",name,high,2,true)),"multiplication overflow");
+            test.equal(constant_bits(constant_integer("/",name,1,0,false)?)?,0);
+            for op in ["/","%"] {
+                test.expect(is_err(constant_integer(op,name,1,0,true)),"zero divisor");
+                if signed { test.expect(is_err(constant_integer(op,name,top,mask,true)),"signed minimum by -1"); }
+            }
+        }
+        test.equal(constant_bits(constant_number("18446744073709551615",false)?)?,MAX_INT);
+        test.equal(constant_bits(constant_number("9223372036854775808i64",true)?)?,1<<63);
+        test.equal(constant_bits(constant_number("0xff32",false)?)?,0xff32);
+        test.equal(constant_bits(constant_number("0i8",true)?)?,0);
+        test.expect(is_err(constant_number("0u8",true)) && is_err(constant_number("128i8",false)),
+                    "integer type and range");
+        test.expect(is_err(constant_integer("||","i16",0,1,true)),"wrong logical operand");
+        test.equal(constant_bits(constant_unary("-",Constant::Integer("i8",1),false)?)?,0);
+        test.equal(constant_bits(constant_unary("-",Constant::Integer("i8",1),true)?)?,255);
+        let bit = seed % 64;
+        test.equal(constant_bits(constant_shift("<<","int",1,seed))?,1<<bit);
+        test.equal(constant_bits(constant_number(int_text(seed),false)?)?,seed);
+        ok(())
+    })
+}
+
+// An i64 reference can represent all intermediate signed-byte results.
+fn test_compile_signed_operations() -> result<unit> {
+    trials(|n| {
+        let a = n & 255;
+        let b = draw(n,1) & 255;
+        let x = math.i64_from_bits(a) - if a>=128 { 256i64 } else { 0i64 };
+        let y = math.i64_from_bits(b) - if b>=128 { 256i64 } else { 0i64 };
+        let mut pairs = [("+",x+y),("-",x-y),("*",x*y)];
+        if y!=0i64 && !(x== -128i64 && y== -1i64) {
+            push(pairs,("/",x/y));
+            push(pairs,("%",x%y));
+        }
+        for (op,value) in pairs {
+            let expected: option<int> = if value< -128i64 || value>127i64 { none() }
+                else { some(math.i64_bits(value)&255) };
+            test.equal(signed_calculation(op,8,a,b),expected);
+        }
+        let left = Constant::Integer("i8",a);
+        let right = Constant::Integer("i8",b);
+        for (op,bits) in [("&",a&b),("|",a|b),("^",a^b),("<<",(a<<(b%8))&255)] {
+            let rhs = if op=="<<" { Constant::Integer("int",b) } else { right };
+            test.equal(constant_bits(constant_binary(op,left,rhs,true)?)?,bits);
+        }
+        for (op,flag) in [("<",x<y),("<=",x<=y),(">",x>y),(">=",x>=y),("==",x==y),("!=",x!=y)] {
+            test.equal(constant_bits(constant_binary(op,left,right,true)?)?,if flag { 1 } else { 0 });
+        }
+        ok(())
+    })
+}
+
+fn test_compile_typed_scalars() -> result<unit> {
+    trials(|seed| {
+        let yes = Constant::Flag(true);
+        let no = Constant::Flag(false);
+        let word = Constant::Quoted("\"text\"");
+        let same = Constant::Quoted("\"text\"");
+        let one = Constant::Integer("int",1);
+        let f = constant_number("1.5f32",false)?;
+        let d = constant_number("1.5f64",false)?;
+        test.equal(constant_type(word),"text");
+        test.equal(constant_type(f),"f32");
+        test.equal(constant_type(d),"f64");
+        test.equal(constant_type(yes),"bool");
+        test.equal(constant_bits(constant_unary("!",no,true)?)?,1);
+        test.equal(constant_bits(constant_unary("-",f,true)?)?,math.bits(-1.5f32));
+        test.equal(constant_bits(constant_unary("-",d,true)?)?,math.bits64(-1.5f64));
+        test.equal(constant_bits(constant_number("1.5",true)?)?,math.bits(-1.5f32));
+        test.equal(constant_bits(constant_number("1.5f64",true)?)?,math.bits64(-1.5f64));
+        test.expect(is_err(constant_number("3ef32",false)) && is_err(constant_number("3ef64",true)),
+                    "invalid float");
+        for v in [word,no,f,d] { test.expect(is_err(constant_unary("~",v,true)),"non-integer complement"); }
+        for (op,a,b) in [("+",word,word),("&&",f,d),("||",d,no),("+",yes,no),("-",yes,one),
+                          ("%",word,yes),("&",one,d),("+",one,Constant::Integer("i8",1)),
+                          ("<<",one,Constant::Integer("i64",1)),("!",f,f),("^",d,d)] {
+            test.expect(is_err(constant_binary(op,a,b,false)),"invalid operator in skipped branch");
+        }
+        for (op,a,b,want) in [("==",word,same,1),("!=",yes,no,1),("||",no,no,0),("&&",no,yes,0),
+                              ("||",yes,no,1),("&&",yes,yes,1),("==",no,yes,0),("!=",word,same,0)] {
+            test.equal(constant_bits(constant_binary(op,a,b,true)?)?,want);
+        }
+        for (op,a,b) in [("+",7f32,7f64),("-",3f32,3f64),("*",10f32,10f64),
+                         ("/",2.5f32,2.5f64),("%",1f32,1f64)] {
+            let small = constant_f32(op,5f32,2f32,true)?;
+            let wide = constant_f64(op,5f64,2f64,true)?;
+            test.equal(constant_bits(small)?,math.bits(a));
+            test.equal(constant_bits(wide)?,math.bits64(b));
+        }
+        for (op,want) in [("<",1),("<=",1),(">",0),(">=",0),("==",0),("!=",1)] {
+            test.equal(constant_bits(constant_f32(op,1f32,2f32,true)?)?,want);
+            test.equal(constant_bits(constant_f64(op,1f64,2f64,true)?)?,want);
+        }
+        test.expect(is_err(constant_f32("/",1f32,0f32,true)) &&
+                    is_err(constant_f64("%",1f64,0f64,true)),"non-finite float");
+        test.equal(constant_bits(constant_f32("/",1f32,0f32,false)?)?,0);
+        test.equal(constant_bits(constant_f64("%",1f64,0f64,false)?)?,0);
+        let v = math.from_int(seed%4096);
+        test.equal(constant_bits(constant_f32("*",v,1.5f32,true)?)?,math.bits(v*1.5f32));
+        ok(())
+    })
+}
+
+fn constant_fault(list<list<text>> files, int file, int at, text issue) -> result<unit> {
+    let ConstantResult::Failed(index,pos,detail) = fold_constants(files)
+        else { return err("expected a constant diagnostic"); };
+    test.equal(index,file);
+    test.equal(pos,at);
+    test.equal(detail,issue);
+    ok(())
+}
+
+fn test_compile_constant_errors() -> result<unit> {
+    trials(|seed| {
+        test.expect(constant_name("ABC") && !constant_name("1") && !constant_name("mut"),"declaration name");
+        constant_fault([["const","_","="]],0,1,"expected a constant name")?;
+        constant_fault([["const","A","=","1",";"],["const","A"]],1,1,"duplicate constant A")?;
+        constant_fault([["const","A",":","list"]],0,3,
+                       "constant type must be int, i64, f32, f64, bool or text, or a fixed-width integer")?;
+        constant_fault([["const","A"]],0,2,"expected = after constant A")?;
+        constant_fault([["const","A","=","1","{"]],0,4,"expected ; after constant A")?;
+        constant_fault([["const","A","=","1"]],0,4,"expected ; after constant A")?;
+        constant_fault([["const","A","=",";"]],0,3,"expected a scalar literal or constant name")?;
+        constant_fault([["const","A","=","(","1",";"]],0,5,"expected ) in constant expression")?;
+        constant_fault([["const","A","=","1","1",";"]],0,4,"unexpected token in constant A")?;
+        constant_fault([["const","A",":","f32","=","1.5f64",";"]],0,5,"constant A expects f32, got f64")?;
+        constant_fault([["const","A","=","-","1",";"]],0,3,
+                       "a negative integer constant needs an i64 suffix or a narrower signed suffix")?;
+        constant_fault([["const","A","=","!","1",";"]],0,3,"cannot apply ! to a int constant")?;
+        constant_fault([["const","A","=","1","/","0",";"]],0,4,"division by zero in constant expression")?;
+        constant_fault([["const","A","=","true","||","missing",";"]],0,5,"unknown constant missing")?;
+        constant_fault([["const","A","=","false","&&","3","+","false",";"]],0,6,
+                       "cannot apply + to int and bool constants")?;
+        for next in ["(","."] {
+            constant_fault([["const","A","=","call",next,";"]],0,3,"constant expressions cannot call functions")?;
+        }
+        constant_fault([["const","A","=","B",";"],["const","B","=","A",";"]],1,3,
+                       "cyclic definition of constant A")?;
+        constant_fault([["const","A","=","true","||","B",";"],["const","B","=","1","/","0",";"]],
+                       1,4,"division by zero in constant expression")?;
+        let mut deep = ["const","A","="];
+        for i in 0..64 { push(deep,"!"); }
+        push(deep,"true");
+        push(deep,";");
+        constant_fault([deep],0,67,"constant expression nesting exceeds 64 levels")?;
+        test.equal(constant_unknown("X",["A"]),"unknown constant X");
+        test.equal(constant_unknown("COT",["CAT","CUT"]),"unknown constant COT");
+        test.equal(constant_unknown("COT",["COT"]),"unknown constant COT");
+        test.equal(constant_unknown("TOTALS",["TOTAL"]),"unknown constant TOTALS\n  = did you mean `TOTAL`?");
+        let key = "ITEM_"+int_text(seed);
+        constant_fault([["}","const",key,"=",key,";"]],0,4,"cyclic definition of constant "+key)?;
+        ok(())
+    })
+}
+
+fn test_compile_constant_bindings() -> result<unit> {
+    trials(|seed| {
+        let tokens = ["<","<",">",">",">","=","&&","let"];
+        test.equal(constant_operator(tokens,0),("<<",2));
+        test.equal(constant_operator(tokens,2),(">>",2));
+        test.equal(constant_operator(tokens,4),(">=",2));
+        test.equal(constant_operator(tokens,6),("",0));
+        test.equal(binary_operator(constant_opcode("+")),8);
+        test.expect(!constant_live(Constant::Flag(true),"||",true) &&
+                    !constant_live(Constant::Flag(false),"&&",true) &&
+                    constant_live(Constant::Flag(true),"&&",true),"lazy operators");
+        let files = [
+            ["fn","body","(",")","{","const","bogus",";","}","const","A",":","int","=","B","+","B",";"],
+            ["const","B","=","(","2","+","3",")","*","4",";","const","C",":","text","=","\"hi\"",";"],
+            ["const","D",":","bool","=","!","false","||","(","1","/","0","==","0",")",";"],
+            ["const","E",":","f64","=","-","1.5f64",";","const","F",":","f32","=","1.5f32",";"]
+        ];
+        let ConstantTable::Headers(table) = constant_headers(files) else { return err("headers"); };
+        test.equal(map_keys(table),["A","B","C","D","E","F"]);
+        let ConstantResult::Values(entries) = evaluate_constants(files,table,map<text,Constant>())
+            else { return err("folding"); };
+        test.equal(list_len(entries),6);
+        test.equal(entries[0].name,"B");
+        test.equal(entries[1].source.start,9);
+        test.equal(entries[1].source.expr,14);
+        test.equal(entries[1].source.end,17);
+        test.equal(constant_bits(entries[1].value)?,40);
+        test.equal(constant_bits(entries[3].value)?,1);
+        test.equal(constant_bits(entries[4].value)?,math.bits64(-1.5f64));
+        test.equal(constant_bits(entries[5].value)?,math.bits(1.5f32));
+        let mut known = map<text,Constant>();
+        put(known,"N",Constant::Integer("int",9));
+        let expression = ["N","-","1","-","2","<","<","2"];
+        test.equal(constant_bits(scalar_constant(expression,known)?)?,24);
+        test.expect(is_err(scalar_constant(["1","2"],known)),"trailing tokens");
+        test.expect(is_err(scalar_constant(["gone"],known)),"missing binding");
+        put(known,"N",Constant::Integer("int",seed));
+        let right = ["N",">",">",int_text(draw(seed,1))];
+        test.equal(constant_bits(scalar_constant(right,known)?)?,seed>>(draw(seed,1)%64));
+        put(known,"",Constant::Flag(false));
+        test.expect(is_err(scalar_constant(["1"],known)),"reserved scalar name");
+        ok(())
+    })
+}

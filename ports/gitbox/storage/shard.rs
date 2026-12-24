@@ -9,233 +9,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use arrow_array::{Array, RecordBatch, StringArray};
-use arrow_schema::Schema;
 use crate::Sha1;
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
-use parquet::arrow::{ArrowWriter, ProjectionMask};
-use parquet::basic::{Compression, ZstdLevel};
-use parquet::file::metadata::KeyValue;
-use parquet::file::properties::WriterProperties;
-use parquet::file::reader::{FileReader, SerializedFileReader};
+use rustv_parquet::storage::{Reader, Record, Schema, Writer};
 use serde_json::{Value, json};
 
-pub const DEFAULT_TARGET_BYTES: u64 = 512 * 1024 * 1024;
+include!("shard_api.rs");
 
 const EMBEDDED_MANIFEST_KEY: &str = "gitbox.parquet-shard.manifest.v1";
 const EMBEDDED_MANIFEST_VERSION: &str = "gitbox.parquet-shard.v1";
 const SIDECAR_MANIFEST_VERSION: &str = "gitbox.parquet-shard-manifest.v1";
-const SHARDS_DIRECTORY: &str = "parquet-shards";
 const SHARD_LOCK_FILE: &str = ".gitbox-shard.lock";
-const PART_PREFIX: &str = "part-";
-const PART_SUFFIX: &str = ".parquet";
 const REWRITE_TRANSACTION_PREFIX: &str = ".gitbox-shard-rewrite-";
 const REWRITE_JOURNAL_FILE: &str = "journal.json";
 const REWRITE_STAGED_DIRECTORY: &str = "new";
 const REWRITE_RETIRED_DIRECTORY: &str = "old";
 const REWRITE_JOURNAL_VERSION: &str = "gitbox.parquet-shard-rewrite.v1";
-
-#[derive(Debug, Clone, Copy)]
-pub struct ShardOptions {
-    /// Approximate target based on the sum of the compressed per-repository inputs.
-    pub target_bytes: u64,
-    /// Remove per-repository Parquet files after their part is durably verified.
-    pub remove_inputs: bool,
-}
-
-impl Default for ShardOptions {
-    fn default() -> Self {
-        Self {
-            target_bytes: DEFAULT_TARGET_BYTES,
-            remove_inputs: true,
-        }
-    }
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ShardStats {
-    pub shards_written: usize,
-    pub rows_written: usize,
-    pub existing_shards: usize,
-    pub existing_rows: usize,
-    pub existing_bytes: u64,
-    pub duplicate_inputs: usize,
-    pub input_files_removed: usize,
-    /// Older physical repository rows removed from the active shard dataset.
-    pub rows_superseded: usize,
-    /// Existing parts copied forward because one or more rows were superseded.
-    pub parts_rewritten: usize,
-    /// Bytes in parts written by this call, excluding existing immutable parts.
-    pub output_bytes: u64,
-}
-
-/// Stable repository identity used to retire previously packed training rows
-/// after a later revision is intentionally filtered out.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ShardRepositoryKey {
-    pub source: String,
-    pub provider: String,
-    pub source_name: String,
-    pub repo_path: String,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ShardRetireStats {
-    pub rows_superseded: usize,
-    pub parts_rewritten: usize,
-    pub shards_written: usize,
-    pub output_bytes: u64,
-}
-
-/// A checksum-verified lookup of exports already packed into immutable shards.
-/// Load this once per sync; lookups are then constant-time and do not rehash a
-/// 512 MiB part for every repository.
-#[derive(Debug, Default)]
-pub struct VerifiedShardIndex {
-    exports: HashMap<String, VerifiedShardReference>,
-    #[allow(dead_code)]
-    logical_repositories: HashSet<LogicalRepositoryKey>,
-    stable_candidates: HashSet<StableResumeCandidateKey>,
-    stable_exports: HashMap<StableResumeExportKey, VerifiedStableReference>,
-}
-
-impl VerifiedShardIndex {
-    pub fn shard_for_export(&self, export_fingerprint: &str) -> Option<&Path> {
-        self.exports
-            .get(export_fingerprint)
-            .map(|entry| entry.path.as_path())
-    }
-
-    /// Revalidates the cheap filesystem identity captured during the initial
-    /// checksum pass. This detects replacement and in-place mutation before a
-    /// packed export is used to authorize checkout deletion without rehashing a
-    /// 512 MiB part once for every repository row.
-    pub fn revalidate_export(&self, export_fingerprint: &str) -> Result<Option<&Path>, String> {
-        let Some(entry) = self.exports.get(export_fingerprint) else {
-            return Ok(None);
-        };
-        revalidate_reference(entry).map(Some)
-    }
-
-    /// Returns whether a verified shard contains a metadata-independent
-    /// candidate for this source, repository, and export profile. This is only
-    /// a pre-probe hint; callers must resolve the remote commit and finish with
-    /// [`Self::revalidate_stable_export`] before reusing the record.
-    pub fn has_stable_export_candidate(
-        &self,
-        source: &str,
-        provider: &str,
-        source_name: &str,
-        repo_path: &str,
-        profile: &str,
-    ) -> bool {
-        stable_resume_candidate_key(source, provider, source_name, repo_path, profile)
-            .is_some_and(|key| self.stable_candidates.contains(&key))
-    }
-
-    /// Returns whether this verified index snapshot contains any active row for
-    /// the logical repository, independent of its commit and export profile.
-    /// Reload the index after a successful [`retire_repository_rows`] call;
-    /// previously loaded indexes intentionally remain immutable snapshots.
-    #[allow(dead_code)]
-    pub fn has_logical_repository(
-        &self,
-        source: &str,
-        provider: &str,
-        source_name: &str,
-        repo_path: &str,
-    ) -> bool {
-        stable_resume_candidate_key(source, provider, source_name, repo_path, "source-v1")
-            .is_some_and(|candidate| {
-                self.logical_repositories
-                    .contains(&candidate.logical_repository_key())
-            })
-    }
-
-    /// Finds an export by immutable snapshot identity while deliberately
-    /// ignoring mutable provider API metadata. The selected shard and checksum
-    /// sidecar are revalidated before the path is returned. When the same
-    /// snapshot was exported with multiple metadata revisions, the record from
-    /// the highest-numbered verified shard is selected deterministically.
-    pub fn revalidate_stable_export(
-        &self,
-        source: &str,
-        provider: &str,
-        source_name: &str,
-        repo_path: &str,
-        profile: &str,
-        commit_id: &str,
-    ) -> Result<Option<&Path>, String> {
-        let Some(candidate) =
-            stable_resume_candidate_key(source, provider, source_name, repo_path, profile)
-        else {
-            return Ok(None);
-        };
-        if !valid_sha1_hex(commit_id) {
-            return Ok(None);
-        }
-        let key = StableResumeExportKey {
-            candidate,
-            commit_id: commit_id.to_ascii_lowercase(),
-        };
-        let Some(entry) = self.stable_exports.get(&key) else {
-            return Ok(None);
-        };
-        revalidate_reference(&entry.reference).map(Some)
-    }
-
-    pub fn len(&self) -> usize {
-        self.exports.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.exports.is_empty()
-    }
-}
-
-fn revalidate_reference(entry: &VerifiedShardReference) -> Result<&Path, String> {
-    if path_identity(&entry.path, "Parquet shard")? != entry.part_identity {
-        return Err(format!(
-            "Parquet shard {} changed after its checksum was verified",
-            entry.path.display()
-        ));
-    }
-    let sidecar = part_sidecar_path(&entry.path);
-    if path_identity(&sidecar, "Parquet shard manifest")? != entry.sidecar_identity {
-        return Err(format!(
-            "Parquet shard manifest {} changed after its checksum was verified",
-            sidecar.display()
-        ));
-    }
-    Ok(entry.path.as_path())
-}
-
-#[derive(Debug, Clone)]
-struct VerifiedShardReference {
-    path: PathBuf,
-    part_identity: PathIdentity,
-    sidecar_identity: PathIdentity,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct StableResumeCandidateKey {
-    source: String,
-    provider: String,
-    source_name: String,
-    repo_path: String,
-    profile: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct StableResumeExportKey {
-    candidate: StableResumeCandidateKey,
-    commit_id: String,
-}
-
-#[derive(Debug, Clone)]
-struct VerifiedStableReference {
-    reference: VerifiedShardReference,
-}
 
 #[derive(Debug)]
 struct StablePartExport {
@@ -248,64 +36,6 @@ struct StablePartExport {
 struct StableSnapshotIdentity {
     candidate: StableResumeCandidateKey,
     commit_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct LogicalRepositoryKey {
-    source: String,
-    provider: String,
-    source_name: String,
-    repo_path: String,
-}
-
-impl StableResumeCandidateKey {
-    fn logical_repository_key(&self) -> LogicalRepositoryKey {
-        LogicalRepositoryKey {
-            source: self.source.clone(),
-            provider: self.provider.clone(),
-            source_name: self.source_name.clone(),
-            repo_path: self.repo_path.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PathIdentity {
-    size: u64,
-    #[cfg(unix)]
-    device: u64,
-    #[cfg(unix)]
-    inode: u64,
-    #[cfg(unix)]
-    modified_seconds: i64,
-    #[cfg(unix)]
-    modified_nanoseconds: i64,
-    #[cfg(unix)]
-    changed_seconds: i64,
-    #[cfg(unix)]
-    changed_nanoseconds: i64,
-    #[cfg(not(unix))]
-    modified: Option<SystemTime>,
-}
-
-impl PathIdentity {
-    pub fn size(&self) -> u64 {
-        self.size
-    }
-
-    fn same_file_object(&self, other: &Self) -> bool {
-        if self.size != other.size {
-            return false;
-        }
-        #[cfg(unix)]
-        {
-            self.device == other.device && self.inode == other.inode
-        }
-        #[cfg(not(unix))]
-        {
-            true
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -334,10 +64,6 @@ struct ManifestInput {
     source_path: String,
     source_size: u64,
     source_sha1: String,
-}
-
-pub fn shard_output_directory(parquet_root: &Path) -> PathBuf {
-    parquet_root.with_file_name(SHARDS_DIRECTORY)
 }
 
 /// Physically removes every active row for the requested repositories using
@@ -531,7 +257,7 @@ pub fn shard_parquet_directory(
 
     for part in &existing_parts {
         match &dataset_schema {
-            Some(schema) if schema.fields() != part.schema.fields() => {
+            Some(schema) if schema.as_ref() != part.schema.as_ref() => {
                 return Err(format!(
                     "Parquet shard {} has a schema incompatible with the existing dataset",
                     part.path.display()
@@ -560,7 +286,7 @@ pub fn shard_parquet_directory(
             ));
         }
         match &dataset_schema {
-            Some(schema) if schema.fields() != input.schema.fields() => {
+            Some(schema) if schema.as_ref() != input.schema.as_ref() => {
                 return Err(format!(
                     "per-repository Parquet file {} has a schema incompatible with the shard dataset",
                     input.path.display()
@@ -1024,52 +750,34 @@ fn publish_rewritten_part(
             )
         })?;
     let mut partial = PartialFile::new(partial_path);
-    let properties = shard_writer_properties(&embedded)?;
-    let mut writer =
-        ArrowWriter::try_new(partial_file, Arc::clone(&source.schema), Some(properties))
-            .map_err(|err| format!("cannot initialize rewritten Parquet shard: {err}"))?;
-    let mut reader =
-        ParquetRecordBatchReaderBuilder::try_new(File::open(&source.path).map_err(|err| {
-            format!(
-                "cannot open source Parquet shard {}: {err}",
-                source.path.display()
-            )
-        })?)
-        .map_err(|err| {
-            format!(
-                "cannot inspect source Parquet shard {}: {err}",
-                source.path.display()
-            )
-        })?
-        .build()
-        .map_err(|err| {
-            format!(
-                "cannot read source Parquet shard {}: {err}",
-                source.path.display()
-            )
-        })?;
+    let mut writer = Writer::new(
+        partial_file,
+        Arc::clone(&source.schema),
+        EMBEDDED_MANIFEST_KEY,
+        &embedded,
+    )
+    .map_err(|err| format!("cannot initialize rewritten Parquet shard: {err}"))?;
+    let reader = open_records(&source.path)?;
     let mut row_index = 0usize;
     let mut written = 0usize;
-    for batch in &mut reader {
-        let batch = batch.map_err(|err| {
+    for record in reader {
+        let record = record.map_err(|err| {
             format!(
                 "cannot decode source Parquet shard {}: {err}",
                 source.path.display()
             )
         })?;
-        for row in 0..batch.num_rows() {
-            if kept_rows.contains(&row_index) {
-                writer.write(&batch.slice(row, 1)).map_err(|err| {
-                    format!(
-                        "cannot copy row {} from {}: {err}",
-                        row_index + 1,
-                        source.path.display()
-                    )
-                })?;
-                written += 1;
-            }
-            row_index += 1;
+        if kept_rows.contains(&row_index) {
+            writer.write(record).map_err(|err| {
+                format!(
+                    "cannot copy row {} from {}: {err}",
+                    row_index + 1,
+                    source.path.display()
+                )
+            })?;
+            written += 1;
         }
+        row_index += 1;
     }
     if row_index != source.inputs.len() || written != retained_inputs.len() {
         return Err(format!(
@@ -1087,35 +795,20 @@ fn publish_rewritten_part(
     })
 }
 
-fn shard_writer_properties(embedded: &str) -> Result<WriterProperties, String> {
-    let level = ZstdLevel::try_new(3)
-        .map_err(|err| format!("cannot configure Parquet shard compression: {err}"))?;
-    Ok(WriterProperties::builder()
-        .set_compression(Compression::ZSTD(level))
-        .set_dictionary_enabled(false)
-        .set_max_row_group_row_count(Some(1))
-        .set_key_value_metadata(Some(vec![KeyValue::new(
-            EMBEDDED_MANIFEST_KEY.to_string(),
-            embedded.to_string(),
-        )]))
-        .build())
-}
-
 fn finish_staged_part(
     output_root: &Path,
     part_path: &Path,
     partial: &mut PartialFile,
-    mut writer: ArrowWriter<File>,
+    writer: Writer,
     embedded: &str,
 ) -> Result<(), String> {
-    writer
+    let file = writer
         .finish()
         .map_err(|err| format!("cannot finish Parquet shard: {err}"))?;
-    writer
-        .inner()
-        .sync_all()
+    file.sync_all()
         .map_err(|err| format!("cannot sync partial Parquet shard: {err}"))?;
-    drop(writer);
+    drop(file);
+    // A hard link cannot overwrite a part claimed since discovery.
     fs::hard_link(partial.path(), part_path).map_err(|err| {
         format!(
             "cannot publish immutable Parquet shard {}: {err}",
@@ -1167,7 +860,7 @@ fn verify_existing_part_unchanged(part: &ExistingPart) -> Result<(), String> {
     let loaded = load_existing_part(part.path.clone())?;
     if loaded.index != part.index
         || loaded.inputs != part.inputs
-        || loaded.schema.fields() != part.schema.fields()
+        || loaded.schema != part.schema
         || loaded.size != part.size
     {
         return Err(format!(
@@ -1541,7 +1234,7 @@ fn finish_rewrite_transaction(shards_root: &Path, transaction: &Path) -> Result<
         sync_directory(shards_root)?;
         let published = load_existing_part(destination.clone())?;
         if published.inputs != staged_part.inputs
-            || published.schema.fields() != staged_part.schema.fields()
+            || published.schema != staged_part.schema
             || published.size != staged_part.size
         {
             return Err(format!(
@@ -1874,23 +1567,11 @@ fn publish_part(
             )
         })?;
     let mut partial = PartialFile::new(partial_path);
-    let level = ZstdLevel::try_new(3)
-        .map_err(|err| format!("cannot configure Parquet shard compression: {err}"))?;
-    let properties = WriterProperties::builder()
-        .set_compression(Compression::ZSTD(level))
-        .set_dictionary_enabled(false)
-        // A repository row can contain 256 MiB of text. Flush each row so a
-        // 512 MiB shard does not also require 512 MiB of writer buffers.
-        .set_max_row_group_row_count(Some(1))
-        .set_key_value_metadata(Some(vec![KeyValue::new(
-            EMBEDDED_MANIFEST_KEY.to_string(),
-            embedded.clone(),
-        )]))
-        .build();
-    let mut writer = ArrowWriter::try_new(
+    let mut writer = Writer::new(
         partial_file,
         Arc::clone(&inputs[0].schema),
-        Some(properties),
+        EMBEDDED_MANIFEST_KEY,
+        &embedded,
     )
     .map_err(|err| format!("cannot initialize Parquet shard writer: {err}"))?;
 
@@ -1901,40 +1582,13 @@ fn publish_part(
                 input.path.display()
             ));
         }
-        let mut reader =
-            ParquetRecordBatchReaderBuilder::try_new(File::open(&input.path).map_err(|err| {
-                format!("cannot open Parquet input {}: {err}", input.path.display())
-            })?)
-            .map_err(|err| {
-                format!(
-                    "cannot inspect Parquet input {}: {err}",
-                    input.path.display()
-                )
-            })?
-            .build()
-            .map_err(|err| format!("cannot read Parquet input {}: {err}", input.path.display()))?;
-        let mut rows = 0_usize;
-        for batch in &mut reader {
-            let batch = batch.map_err(|err| {
-                format!(
-                    "cannot decode Parquet input {}: {err}",
-                    input.path.display()
-                )
-            })?;
-            rows = rows.saturating_add(batch.num_rows());
-            writer.write(&batch).map_err(|err| {
-                format!(
-                    "cannot append {} to Parquet shard: {err}",
-                    input.path.display()
-                )
-            })?;
-        }
-        if rows != 1 {
-            return Err(format!(
-                "per-repository Parquet file {} contains {rows} rows instead of one",
+        let record = read_single_record(&input.path)?;
+        writer.write(record).map_err(|err| {
+            format!(
+                "cannot append {} to Parquet shard: {err}",
                 input.path.display()
-            ));
-        }
+            )
+        })?;
         if file_sha1(&input.path)? != input.sha1 {
             return Err(format!(
                 "per-repository Parquet file changed while sharding: {}",
@@ -1943,50 +1597,10 @@ fn publish_part(
         }
     }
 
-    writer
-        .finish()
-        .map_err(|err| format!("cannot finish Parquet shard: {err}"))?;
-    writer
-        .inner()
-        .sync_all()
-        .map_err(|err| format!("cannot sync partial Parquet shard: {err}"))?;
-    drop(writer);
-    // A hard-link publication is atomic and, unlike rename, cannot overwrite a
-    // part claimed by another process between discovery and publication.
-    fs::hard_link(partial.path(), &part_path).map_err(|err| {
-        format!(
-            "cannot publish immutable Parquet shard {}: {err}",
-            part_path.display()
-        )
-    })?;
-    fs::remove_file(partial.path()).map_err(|err| {
-        format!(
-            "published Parquet shard but cannot remove partial link {}: {err}",
-            partial.path().display()
-        )
-    })?;
-    sync_directory(shards_root)?;
-    partial.disarm();
-
-    let mut permissions = fs::metadata(&part_path)
-        .map_err(|err| format!("cannot inspect shard {}: {err}", part_path.display()))?
-        .permissions();
-    permissions.set_readonly(true);
-    fs::set_permissions(&part_path, permissions).map_err(|err| {
-        format!(
-            "cannot mark immutable Parquet shard {} read-only: {err}",
-            part_path.display()
-        )
-    })?;
-    sync_directory(shards_root)?;
-
+    finish_staged_part(shards_root, &part_path, &mut partial, writer, &embedded)?;
     let size = fs::metadata(&part_path)
         .map_err(|err| format!("cannot inspect shard {}: {err}", part_path.display()))?
         .len();
-    let sha1 = file_sha1(&part_path)?;
-    write_part_sidecar(&part_path, &embedded, size, &sha1)?;
-    verify_part_sidecar(&part_path, &embedded)?;
-
     if options.remove_inputs {
         for input in inputs {
             remove_verified_input(loose_root, input)?;
@@ -2054,41 +1668,21 @@ fn load_existing_part(path: PathBuf) -> Result<ExistingPart, String> {
     require_regular_file(&path, "Parquet shard")?;
     let index = parse_part_index(path.file_name().unwrap_or_default())
         .ok_or_else(|| format!("invalid Parquet shard filename {}", path.display()))?;
-    let reader = SerializedFileReader::new(
-        File::open(&path)
-            .map_err(|err| format!("cannot open Parquet shard {}: {err}", path.display()))?,
-    )
-    .map_err(|err| format!("cannot read Parquet shard {}: {err}", path.display()))?;
-    let embedded = reader
-        .metadata()
-        .file_metadata()
-        .key_value_metadata()
-        .and_then(|values| {
-            values
-                .iter()
-                .find(|value| value.key == EMBEDDED_MANIFEST_KEY)
-        })
-        .and_then(|value| value.value.as_deref())
-        .ok_or_else(|| {
-            format!(
-                "Parquet shard {} lacks its embedded gitbox manifest",
-                path.display()
-            )
-        })?;
+    let reader = open_records(&path)?;
+    let embedded = reader.property(EMBEDDED_MANIFEST_KEY)?.ok_or_else(|| {
+        format!(
+            "Parquet shard {} lacks its embedded gitbox manifest",
+            path.display()
+        )
+    })?;
     let inputs = parse_embedded_manifest(embedded, &path)?;
-    if reader.metadata().file_metadata().num_rows() != inputs.len() as i64 {
+    if reader.rows() != inputs.len() as u64 {
         return Err(format!(
             "Parquet shard {} row count does not match its embedded manifest",
             path.display()
         ));
     }
-    let schema = ParquetRecordBatchReaderBuilder::try_new(
-        File::open(&path)
-            .map_err(|err| format!("cannot open Parquet shard {}: {err}", path.display()))?,
-    )
-    .map_err(|err| format!("cannot inspect Parquet shard {}: {err}", path.display()))?
-    .schema()
-    .clone();
+    let schema = reader.schema();
     let size = fs::metadata(&path)
         .map_err(|err| format!("cannot inspect Parquet shard {}: {err}", path.display()))?
         .len();
@@ -2199,7 +1793,7 @@ fn validate_recovery_inputs(part_path: &Path, expected: &[ManifestInput]) -> Res
         .and_then(Path::parent)
         .map(|metadata_root| metadata_root.join("parquet"))
         .ok_or_else(|| format!("invalid Parquet shard path {}", part_path.display()))?;
-    let mut expected_batches = Vec::with_capacity(expected.len());
+    let mut actual = open_records(part_path)?;
     for input in expected {
         let source = dataset_root.join(&input.source_path);
         let inspected = inspect_input(&dataset_root, &source).map_err(|err| {
@@ -2215,13 +1809,21 @@ fn validate_recovery_inputs(part_path: &Path, expected: &[ManifestInput]) -> Res
                 source.display()
             ));
         }
-        expected_batches.push(read_single_record(&source)?);
+        let verified = read_single_record(&source)?;
+        let matches = actual
+            .next()
+            .transpose()?
+            .is_some_and(|record| record.same_data(&verified));
+        if !matches {
+            return Err(format!(
+                "cannot recover checksum manifest for {} because its complete row data does not match the verified source inputs",
+                part_path.display()
+            ));
+        }
     }
-
-    let actual_batches = read_record_rows(part_path)?;
-    if actual_batches != expected_batches {
+    if actual.next().transpose()?.is_some() {
         return Err(format!(
-            "cannot recover checksum manifest for {} because its complete row data does not match the verified source inputs",
+            "unexpected extra Parquet row in {}",
             part_path.display()
         ));
     }
@@ -2236,54 +1838,49 @@ fn required_json_string<'a>(value: &'a Value, key: &str, path: &Path) -> Result<
 }
 
 fn validate_part_rows(path: &Path, expected: &[ManifestInput]) -> Result<(), String> {
-    let rows = read_record_rows(path)?;
-    let logical_ids = rows
-        .iter()
-        .map(|batch| logical_row_id(batch, 0, path))
-        .collect::<Result<Vec<_>, _>>()?;
-    if logical_ids.len() != expected.len()
-        || logical_ids
-            .iter()
-            .zip(expected)
-            .any(|(actual, expected)| actual != &expected.logical_id)
-    {
+    let mut rows = open_records(path)?;
+    for input in expected {
+        let record = rows
+            .next()
+            .transpose()?
+            .ok_or("missing Parquet shard row")?;
+        if logical_row_id(&record, path)? != input.logical_id {
+            return Err(format!(
+                "Parquet shard {} rows do not match its embedded manifest",
+                path.display()
+            ));
+        }
+    }
+    if rows.next().transpose()?.is_some() {
         return Err(format!(
-            "Parquet shard {} rows do not match its embedded manifest",
+            "unexpected extra Parquet row in {}",
             path.display()
         ));
     }
     Ok(())
 }
 
-fn read_single_record(path: &Path) -> Result<RecordBatch, String> {
-    let mut rows = read_record_rows(path)?;
-    if rows.len() != 1 {
+fn open_records(path: &Path) -> Result<Reader, String> {
+    Reader::open(path)
+        .map_err(|err| format!("cannot inspect Parquet file {}: {err}", path.display()))
+}
+
+fn single(mut reader: Reader, path: &Path) -> Result<Record, String> {
+    if reader.rows() != 1 {
         return Err(format!(
             "Parquet file {} contains {} rows instead of one",
             path.display(),
-            rows.len()
+            reader.rows()
         ));
     }
-    Ok(rows.remove(0))
+    reader
+        .next()
+        .transpose()?
+        .ok_or_else(|| format!("missing Parquet row in {}", path.display()))
 }
 
-fn read_record_rows(path: &Path) -> Result<Vec<RecordBatch>, String> {
-    let mut reader = ParquetRecordBatchReaderBuilder::try_new(
-        File::open(path)
-            .map_err(|err| format!("cannot open Parquet shard {}: {err}", path.display()))?,
-    )
-    .map_err(|err| format!("cannot inspect Parquet shard {}: {err}", path.display()))?
-    .build()
-    .map_err(|err| format!("cannot decode Parquet shard {}: {err}", path.display()))?;
-    let mut rows = Vec::new();
-    for batch in &mut reader {
-        let batch = batch
-            .map_err(|err| format!("cannot validate Parquet shard {}: {err}", path.display()))?;
-        for row in 0..batch.num_rows() {
-            rows.push(batch.slice(row, 1));
-        }
-    }
-    Ok(rows)
+fn read_single_record(path: &Path) -> Result<Record, String> {
+    single(open_records(path)?, path)
 }
 
 /// Reads only the scalar snapshot-identity columns needed by resume. In
@@ -2303,103 +1900,82 @@ fn read_stable_part_exports(
         "filter_profile",
     ];
 
-    let builder = ParquetRecordBatchReaderBuilder::try_new(
-        File::open(path)
-            .map_err(|err| format!("cannot open Parquet shard {}: {err}", path.display()))?,
-    )
-    .map_err(|err| format!("cannot inspect Parquet shard {}: {err}", path.display()))?;
-    let root_indices = IDENTITY_COLUMNS
-        .iter()
-        .map(|name| {
-            builder.schema().index_of(name).map_err(|_| {
-                format!(
-                    "Parquet shard {} lacks stable identity column {name}",
-                    path.display()
-                )
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let projection = ProjectionMask::roots(builder.parquet_schema(), root_indices);
-    let mut reader = builder
-        .with_projection(projection)
-        .build()
-        .map_err(|err| format!("cannot read Parquet shard {}: {err}", path.display()))?;
+    let reader = open_records(path)?
+        .project_text(IDENTITY_COLUMNS)
+        .map_err(|err| format!("cannot project Parquet shard {}: {err}", path.display()))?;
 
     let mut stable = Vec::new();
     let mut row_index = 0_usize;
-    for batch in &mut reader {
+    for batch in reader {
         let batch = batch
             .map_err(|err| format!("cannot decode Parquet shard {}: {err}", path.display()))?;
-        for row in 0..batch.num_rows() {
-            let input = expected.get(row_index).ok_or_else(|| {
-                format!(
-                    "Parquet shard {} has more rows than its embedded manifest",
-                    path.display()
-                )
-            })?;
-            row_index += 1;
-            let expected_repo_path =
-                input.source_path.strip_suffix(".parquet").ok_or_else(|| {
-                    format!(
-                        "Parquet shard {} has an invalid embedded source path {:?}",
-                        path.display(),
-                        input.source_path
-                    )
-                })?;
-            let repo_path = string_column_value(&batch, "repo_path", row, path)?;
-            if repo_path != expected_repo_path {
-                return Err(format!(
-                    "Parquet shard {} row {row_index} repository {repo_path:?} does not match embedded source {:?}",
-                    path.display(),
-                    input.source_path
-                ));
-            }
-
-            let Some(fingerprint) = input.export_fingerprint.as_deref() else {
-                continue;
-            };
-            let Some(fingerprint_tail) = parquet_export_fingerprint_tail(fingerprint) else {
-                continue;
-            };
-            let Some((stored_profile, _)) = fingerprint_tail.rsplit_once(':') else {
-                continue;
-            };
-            let Some((stored_commit, _)) = fingerprint
-                .strip_prefix("gitbox-parquet-v1:")
-                .and_then(|value| value.split_once(':'))
-            else {
-                continue;
-            };
-            let schema_version = string_column_value(&batch, "schema_version", row, path)?;
-            if schema_version != "gitbox.parquet.v1" {
-                continue;
-            }
-            let commit_id = string_column_value(&batch, "commit_id", row, path)?;
-            let filter_profile = string_column_value(&batch, "filter_profile", row, path)?;
-            let Some(row_profile) = stable_export_profile(filter_profile) else {
-                continue;
-            };
-            if stored_commit != commit_id || stored_profile != row_profile {
-                return Err(format!(
-                    "Parquet shard {} row {row_index} is not bound to its embedded export fingerprint",
-                    path.display()
-                ));
-            }
-
-            let source = string_column_value(&batch, "source", row, path)?;
-            let provider = string_column_value(&batch, "provider", row, path)?;
-            let source_name = string_column_value(&batch, "source_name", row, path)?;
-            let Some(candidate) =
-                stable_resume_candidate_key(source, provider, source_name, repo_path, &row_profile)
-            else {
-                continue;
-            };
-            stable.push(StablePartExport {
-                row_index: row_index - 1,
-                candidate,
-                commit_id: commit_id.to_ascii_lowercase(),
-            });
+        let input = expected.get(row_index).ok_or_else(|| {
+            format!(
+                "Parquet shard {} has more rows than its embedded manifest",
+                path.display()
+            )
+        })?;
+        row_index += 1;
+        let expected_repo_path = input.source_path.strip_suffix(".parquet").ok_or_else(|| {
+            format!(
+                "Parquet shard {} has an invalid embedded source path {:?}",
+                path.display(),
+                input.source_path
+            )
+        })?;
+        let repo_path = string_column_value(&batch, "repo_path", path)?;
+        if repo_path != expected_repo_path {
+            return Err(format!(
+                "Parquet shard {} row {row_index} repository {repo_path:?} does not match embedded source {:?}",
+                path.display(),
+                input.source_path
+            ));
         }
+
+        let Some(fingerprint) = input.export_fingerprint.as_deref() else {
+            continue;
+        };
+        let Some(fingerprint_tail) = parquet_export_fingerprint_tail(fingerprint) else {
+            continue;
+        };
+        let Some((stored_profile, _)) = fingerprint_tail.rsplit_once(':') else {
+            continue;
+        };
+        let Some((stored_commit, _)) = fingerprint
+            .strip_prefix("gitbox-parquet-v1:")
+            .and_then(|value| value.split_once(':'))
+        else {
+            continue;
+        };
+        let schema_version = string_column_value(&batch, "schema_version", path)?;
+        if schema_version != "gitbox.parquet.v1" {
+            continue;
+        }
+        let commit_id = string_column_value(&batch, "commit_id", path)?;
+        let filter_profile = string_column_value(&batch, "filter_profile", path)?;
+        let Some(row_profile) = stable_export_profile(filter_profile) else {
+            continue;
+        };
+        if stored_commit != commit_id || stored_profile != row_profile {
+            return Err(format!(
+                "Parquet shard {} row {row_index} is not bound to its embedded export fingerprint",
+                path.display()
+            ));
+        }
+
+        let source = string_column_value(&batch, "source", path)?;
+        let provider = string_column_value(&batch, "provider", path)?;
+        let source_name = string_column_value(&batch, "source_name", path)?;
+        let Some(candidate) =
+            stable_resume_candidate_key(source, provider, source_name, repo_path, &row_profile)
+        else {
+            continue;
+        };
+        stable.push(StablePartExport {
+            row_index: row_index - 1,
+            candidate,
+            commit_id: commit_id.to_ascii_lowercase(),
+        });
     }
     if row_index != expected.len() {
         return Err(format!(
@@ -2428,45 +2004,16 @@ fn inspect_input(parquet_root: &Path, path: &Path) -> Result<InputFile, String> 
     let sha1 = file_sha1(path)?;
     let input_manifest = verify_input_sidecar_if_present(path, size, &sha1)?;
 
-    let builder = ParquetRecordBatchReaderBuilder::try_new(
-        File::open(path)
-            .map_err(|err| format!("cannot open Parquet input {}: {err}", path.display()))?,
-    )
-    .map_err(|err| format!("cannot inspect Parquet input {}: {err}", path.display()))?;
-    let schema = builder.schema().clone();
-    let mut reader = builder
-        .build()
-        .map_err(|err| format!("cannot read Parquet input {}: {err}", path.display()))?;
-    let mut logical_id = None;
+    let reader = open_records(path)?;
+    let schema = reader.schema();
+    let batch = single(reader, path)?;
+    let logical_id = logical_row_id(&batch, path)?;
     let mut export_fingerprint = None;
     let mut stable_snapshot = None;
-    let mut rows = 0_usize;
-    for batch in &mut reader {
-        let batch = batch
-            .map_err(|err| format!("cannot decode Parquet input {}: {err}", path.display()))?;
-        for row in 0..batch.num_rows() {
-            rows += 1;
-            if rows == 1 {
-                logical_id = Some(logical_row_id(&batch, row, path)?);
-                if let Some(manifest) = &input_manifest {
-                    validate_input_manifest_against_row(
-                        manifest,
-                        &batch,
-                        row,
-                        path,
-                        expected_repo_path,
-                    )?;
-                    export_fingerprint = Some(manifest.fingerprint.clone());
-                    stable_snapshot = Some(stable_snapshot_identity(manifest, &batch, row, path)?);
-                }
-            }
-        }
-    }
-    if rows != 1 {
-        return Err(format!(
-            "per-repository Parquet file {} contains {rows} rows instead of one",
-            path.display()
-        ));
+    if let Some(manifest) = &input_manifest {
+        validate_input_manifest_against_row(manifest, &batch, path, expected_repo_path)?;
+        export_fingerprint = Some(manifest.fingerprint.clone());
+        stable_snapshot = Some(stable_snapshot_identity(manifest, &batch, path)?);
     }
     Ok(InputFile {
         path: path.to_path_buf(),
@@ -2474,7 +2021,7 @@ fn inspect_input(parquet_root: &Path, path: &Path) -> Result<InputFile, String> 
         sidecar_path: input_sidecar_path(path),
         size,
         sha1,
-        logical_id: logical_id.unwrap(),
+        logical_id,
         export_fingerprint,
         stable_snapshot,
         schema,
@@ -2483,16 +2030,15 @@ fn inspect_input(parquet_root: &Path, path: &Path) -> Result<InputFile, String> 
 
 fn stable_snapshot_identity(
     manifest: &InputManifest,
-    batch: &RecordBatch,
-    row: usize,
+    batch: &Record,
     path: &Path,
 ) -> Result<StableSnapshotIdentity, String> {
-    let source = string_column_value(batch, "source", row, path)?;
-    let provider = string_column_value(batch, "provider", row, path)?;
-    let source_name = string_column_value(batch, "source_name", row, path)?;
-    let repo_path = string_column_value(batch, "repo_path", row, path)?;
-    let commit_id = string_column_value(batch, "commit_id", row, path)?;
-    let filter_profile = string_column_value(batch, "filter_profile", row, path)?;
+    let source = string_column_value(batch, "source", path)?;
+    let provider = string_column_value(batch, "provider", path)?;
+    let source_name = string_column_value(batch, "source_name", path)?;
+    let repo_path = string_column_value(batch, "repo_path", path)?;
+    let commit_id = string_column_value(batch, "commit_id", path)?;
+    let filter_profile = string_column_value(batch, "filter_profile", path)?;
     let profile = stable_export_profile(filter_profile).ok_or_else(|| {
         format!(
             "Parquet input {} has unsupported filter profile {filter_profile:?}",
@@ -2518,7 +2064,7 @@ fn stable_snapshot_identity(
     })
 }
 
-fn logical_row_id(batch: &RecordBatch, row: usize, path: &Path) -> Result<String, String> {
+fn logical_row_id(batch: &Record, path: &Path) -> Result<String, String> {
     const IDENTITY_COLUMNS: &[&str] = &[
         "schema_version",
         "source",
@@ -2532,24 +2078,7 @@ fn logical_row_id(batch: &RecordBatch, row: usize, path: &Path) -> Result<String
     let mut hasher = Sha1::new();
     hasher.update(b"gitbox.parquet-logical-row.v1\0");
     for name in IDENTITY_COLUMNS {
-        let array = batch
-            .column_by_name(name)
-            .ok_or_else(|| format!("Parquet file {} lacks column {name}", path.display()))?
-            .as_any()
-            .downcast_ref::<StringArray>()
-            .ok_or_else(|| {
-                format!(
-                    "Parquet file {} column {name} is not a UTF-8 string",
-                    path.display()
-                )
-            })?;
-        if array.is_null(row) {
-            return Err(format!(
-                "Parquet file {} column {name} is null",
-                path.display()
-            ));
-        }
-        let value = array.value(row).as_bytes();
+        let value = string_column_value(batch, name, path)?.as_bytes();
         hasher.update((*name).len().to_be_bytes());
         hasher.update(name.as_bytes());
         hasher.update(value.len().to_be_bytes());
@@ -2560,24 +2089,23 @@ fn logical_row_id(batch: &RecordBatch, row: usize, path: &Path) -> Result<String
 
 fn validate_input_manifest_against_row(
     manifest: &InputManifest,
-    batch: &RecordBatch,
-    row: usize,
+    batch: &Record,
     path: &Path,
     expected_repo_path: &str,
 ) -> Result<(), String> {
-    let row_schema = string_column_value(batch, "schema_version", row, path)?;
+    let row_schema = string_column_value(batch, "schema_version", path)?;
     if row_schema != "gitbox.parquet.v1" {
         return Err(format!(
             "Parquet input {} has unsupported row schema {row_schema:?}",
             path.display()
         ));
     }
-    let source = string_column_value(batch, "source", row, path)?;
-    let source_name = string_column_value(batch, "source_name", row, path)?;
-    let repo_path = string_column_value(batch, "repo_path", row, path)?;
-    let commit_id = string_column_value(batch, "commit_id", row, path)?;
-    let _api_metadata = string_column_value(batch, "api_metadata_json", row, path)?;
-    let filter_profile = string_column_value(batch, "filter_profile", row, path)?;
+    let source = string_column_value(batch, "source", path)?;
+    let source_name = string_column_value(batch, "source_name", path)?;
+    let repo_path = string_column_value(batch, "repo_path", path)?;
+    let commit_id = string_column_value(batch, "commit_id", path)?;
+    let _api_metadata = string_column_value(batch, "api_metadata_json", path)?;
+    let filter_profile = string_column_value(batch, "filter_profile", path)?;
     let fingerprint_profile = stable_export_profile(filter_profile).ok_or_else(|| {
         format!(
             "Parquet input {} has unsupported filter profile {filter_profile:?}",
@@ -2615,21 +2143,6 @@ fn validate_input_manifest_against_row(
     Ok(())
 }
 
-fn valid_extraction_filter_profile(profile: &str) -> bool {
-    if matches!(
-        profile,
-        "code-binary-synopsis-v1" | "text-binary-synopsis-v1"
-    ) {
-        return true;
-    }
-
-    valid_document_filter_profile(profile)
-        || valid_document_capability_profile(
-            profile,
-            &["code-documents-binary-v1-", "text-documents-binary-v1-"],
-        )
-}
-
 fn parquet_export_fingerprint_tail(fingerprint: &str) -> Option<&str> {
     let value = fingerprint.strip_prefix("gitbox-parquet-v1:")?;
     let (commit_id, tail) = value.split_once(':')?;
@@ -2660,104 +2173,10 @@ fn stable_export_profile(filter_profile: &str) -> Option<String> {
     valid_stable_export_profile(filter_profile).then(|| filter_profile.to_string())
 }
 
-fn valid_stable_export_profile(profile: &str) -> bool {
-    let base = research_profile_parts(profile).map_or(profile, |(base, _)| base);
-    matches!(base, "code-only-v1" | "source-v1") || valid_extraction_filter_profile(base)
-}
-
-fn research_profile_parts(profile: &str) -> Option<(&str, &str)> {
-    let (base, digest) = profile.rsplit_once("-research-v1-")?;
-    (!base.is_empty() && digest.len() == 12 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then_some((base, digest))
-}
-
-fn valid_sha1_hex(value: &str) -> bool {
-    value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn stable_resume_candidate_key(
-    source: &str,
-    provider: &str,
-    source_name: &str,
-    repo_path: &str,
-    profile: &str,
-) -> Option<StableResumeCandidateKey> {
-    let relative_repo_path = Path::new(repo_path);
-    if source.is_empty()
-        || provider.is_empty()
-        || source_name.is_empty()
-        || relative_repo_path.components().next().is_none()
-        || relative_repo_path
-            .components()
-            .any(|component| !matches!(component, std::path::Component::Normal(_)))
-        || !valid_stable_export_profile(profile)
-    {
-        return None;
-    }
-    Some(StableResumeCandidateKey {
-        source: source.to_string(),
-        provider: provider.to_string(),
-        source_name: source_name.to_string(),
-        repo_path: repo_path.to_string(),
-        profile: profile.to_string(),
-    })
-}
-
-fn valid_document_filter_profile(profile: &str) -> bool {
-    valid_document_capability_profile(profile, &["code-documents-v1-", "text-documents-v1-"])
-}
-
-fn valid_document_capability_profile(profile: &str, prefixes: &[&str]) -> bool {
-    const CAPABILITY_SUFFIXES: &[&str] = &[
-        "none",
-        "pdf",
-        "office",
-        "ebook",
-        "pdf-office",
-        "pdf-ebook",
-        "office-ebook",
-        "pdf-office-ebook",
-    ];
-    prefixes
-        .iter()
-        .find_map(|prefix| profile.strip_prefix(prefix))
-        .is_some_and(|suffix| {
-            CAPABILITY_SUFFIXES.contains(&suffix)
-                || suffix
-                    .rsplit_once('-')
-                    .is_some_and(|(capabilities, digest)| {
-                        CAPABILITY_SUFFIXES.contains(&capabilities)
-                            && capabilities != "none"
-                            && digest.len() == 12
-                            && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    })
-        })
-}
-
-fn string_column_value<'a>(
-    batch: &'a RecordBatch,
-    name: &str,
-    row: usize,
-    path: &Path,
-) -> Result<&'a str, String> {
-    let array = batch
-        .column_by_name(name)
-        .ok_or_else(|| format!("Parquet file {} lacks column {name}", path.display()))?
-        .as_any()
-        .downcast_ref::<StringArray>()
-        .ok_or_else(|| {
-            format!(
-                "Parquet file {} column {name} is not a UTF-8 string",
-                path.display()
-            )
-        })?;
-    if row >= array.len() || array.is_null(row) {
-        return Err(format!(
-            "Parquet file {} column {name} is null or out of bounds",
-            path.display()
-        ));
-    }
-    Ok(array.value(row))
+fn string_column_value<'a>(batch: &'a Record, name: &str, path: &Path) -> Result<&'a str, String> {
+    batch
+        .text(name)
+        .map_err(|err| format!("Parquet file {} {err}", path.display()))
 }
 
 fn collect_input_paths(directory: &Path, output: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -3174,37 +2593,6 @@ fn directory_identity(path: &Path, description: &str) -> Result<DirectoryIdentit
     }
 }
 
-pub(super) fn path_identity(path: &Path, description: &str) -> Result<PathIdentity, String> {
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|err| format!("cannot inspect {description} {}: {err}", path.display()))?;
-    if !metadata.file_type().is_file() {
-        return Err(format!(
-            "{description} {} is not a regular file",
-            path.display()
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Ok(PathIdentity {
-            size: metadata.len(),
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            modified_seconds: metadata.mtime(),
-            modified_nanoseconds: metadata.mtime_nsec(),
-            changed_seconds: metadata.ctime(),
-            changed_nanoseconds: metadata.ctime_nsec(),
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        Ok(PathIdentity {
-            size: metadata.len(),
-            modified: metadata.modified().ok(),
-        })
-    }
-}
-
 struct ShardLock {
     _file: File,
 }
@@ -3295,25 +2683,6 @@ fn require_regular_file(path: &Path, description: &str) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-fn parse_part_index(name: &OsStr) -> Option<u64> {
-    let name = name.to_str()?;
-    let digits = name.strip_prefix(PART_PREFIX)?.strip_suffix(PART_SUFFIX)?;
-    (digits.len() >= 5 && digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| digits.parse().ok())
-        .flatten()
-}
-
-fn input_sidecar_path(path: &Path) -> PathBuf {
-    let mut name = OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(".manifest.json");
-    path.with_file_name(name)
-}
-
-fn part_sidecar_path(path: &Path) -> PathBuf {
-    input_sidecar_path(path)
 }
 
 fn unique_partial_path(path: &Path) -> Result<PathBuf, String> {
@@ -3455,4 +2824,45 @@ pub(super) fn retire_loose(
         return Err("loose export is owned by a different source".into());
     }
     remove_verified_input(root, &input)
+}
+
+// The worker runs the same locked transaction and verification functions
+// as native Gitbox. A desktop client can then query the immutable index
+// without reopening a worker or hashing the entire part on each lookup.
+fn packet(index: VerifiedShardIndex) -> Result<IndexPacket, String> {
+    fn relative(mut entry: VerifiedShardReference) -> Result<VerifiedShardReference, String> {
+        let name = entry.path.file_name().ok_or("missing shard file name")?;
+        if parse_part_index(name).is_none() {
+            return Err("invalid shard file name".into());
+        }
+        entry.path = PathBuf::from(name);
+        Ok(entry)
+    }
+    let mut exports = Vec::with_capacity(index.exports.len());
+    let mut stable = Vec::with_capacity(index.stable_exports.len());
+    for (fingerprint, reference) in index.exports {
+        exports.push((fingerprint, relative(reference)?));
+    }
+    for (key, value) in index.stable_exports {
+        stable.push((key, relative(value.reference)?));
+    }
+    Ok(IndexPacket { exports, stable })
+}
+
+pub(super) fn library_request(root: &Path, op: &str, body: &str) -> Result<String, String> {
+    let output = match op {
+        "shard-write" => {
+            let options = serde_json::from_str(body).map_err(|e| e.to_string())?;
+            serde_json::to_string(&shard_parquet_directory(root, options)?)
+        }
+        "shard-retire" => {
+            let repositories: Vec<ShardRepositoryKey> =
+                serde_json::from_str(body).map_err(|e| e.to_string())?;
+            serde_json::to_string(&retire_repository_rows(root, &repositories)?)
+        }
+        "shard-loose" => serde_json::to_string(&has_loose_parquet_files(root)?),
+        "shard-index" => serde_json::to_string(&packet(load_verified_shard_index(root)?)?),
+        _ => return Err("unsupported shard operation".into()),
+    };
+    output.map_err(|e| e.to_string())
 }

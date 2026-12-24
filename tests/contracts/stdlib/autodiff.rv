@@ -548,3 +548,23 @@ fn test_autodiff_class_gradients() -> result<unit> {
         ok(())
     })
 }
+
+fn test_autodiff_spatial() -> result<unit> {
+    let p = t.Conv2d(2,2,2,1,1,2,0,1,2);
+    let mut plan = ad.graph(["x","w"])?;
+    plan = ad.conv2d_with(plan,"encoded","x","w",p)?;
+    plan = ad.conv_transpose2d(plan,"decoded","encoded","w",p,1,1)?;
+    let w = ad_values([2,2,2,4],19)?;
+    let inputs = map["x"=>ad_values([1,3,4,4],42)?,"w"=>w];
+    ad_check(plan,inputs,"encoded",["x","w"])?;
+    // The same weights receive both encoder and decoder contributions.
+    ad_check(plan,inputs,"decoded",["x","w"])?;
+    let decoder = ad.conv_transpose2d(ad.graph(["z","w"])?,"image","z","w",p,1,1)?;
+    ad_check(decoder,map["z"=>ad_values([1,2,2,4],7)?,"w"=>w],"image",["z","w"])?;
+    let mut tiles = ad.pixel_shuffle(ad.graph(["x"])?,"large","x",2)?;
+    tiles = ad.avg_pool2d(tiles,"mean","large",2,1)?;
+    tiles = ad.pixel_unshuffle(tiles,"back","large",2)?;
+    let feed = map["x"=>ad_values([1,2,2,8],17)?];
+    ad_check(tiles,feed,"mean",["x"])?;
+    ad_check(tiles,feed,"back",["x"])
+}

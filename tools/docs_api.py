@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "calendar", "case", "cli", "collections", "color", "cron", "csv", "datagrid", "devices", "diff", "disk", "docopt", "dsp", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "fuzzy", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "calendar", "case", "cli", "collections", "color", "cron", "csv", "datagrid", "devices", "diff", "disk", "docopt", "dsp", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "fuzzy", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
 
 
 # These workers and codecs borrow callbacks, record metadata or streams.
@@ -154,9 +154,10 @@ ADAPTER_SIGNATURES = {
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"autodiff": ("Carry",),
-             "http_stream": ("ResponseHead", "Received", "Response", "RequestBlock"),
+             "http_stream": ("ResponseHead", "Received", "Response", "RequestBlock", "Upload"),
              "bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
              "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar", "Layer", "MenuRow", "Menu",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
+             "modbus": ("Query", "Reply", "Change", "Frame", "Batch", "SerialStep"),
              "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
              "pcm": ("Level",),
@@ -168,7 +169,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "dsp": ("Response", "Block", "AudioBlock"),
              "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",), "storage": ("Save",),
              "terminal": ("Colors", "Size"), "text": ("SplitPair",),
-             "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",), "xml": ("Item",)}
+             "url": ("Ip", "Network"), "uuid": ("Timestamp",), "wav": ("Info",), "xml": ("Item",)}
 
 
 def rustv_sources():
@@ -189,7 +190,8 @@ def rustv_sources():
     yield "error", ROOT / "core/error_context.rv"
     yield "regex", ROOT / "core/regex_api.rv"
     yield "regex", ROOT / "core/regex_rewrite.rv"
-    yield "http", ROOT / "core/http_json.rv"
+    yield "http", ROOT / "core/http_client.rv"
+    yield "http", ROOT / "core/http_store.rv"
     yield "json", ROOT / "core/json_path.rv"
     yield "json", ROOT / "core/json_raw.rv"
     yield "json", ROOT / "core/json_stream.rv"
@@ -201,7 +203,10 @@ def rustv_sources():
     yield "json", ROOT / "core/json_snapshot.rv"
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
+    yield "service", ROOT / "core/service.rv"
     yield "system", ROOT / "core/system.rv"
+    yield "vault", ROOT / "core/vault.rv"
+    yield "uefi", ROOT / "core/uefi_link.rv"
     yield "storage", ROOT / "core/storage.rv"
     yield "storage", ROOT / "core/storage_list.rv"
     yield "toml", ROOT / "core/toml_document.rv"
@@ -212,9 +217,11 @@ def rustv_sources():
     yield "toml", ROOT / "core/toml_codec.rv"
     yield "http_stream", ROOT / "core/http_content.rv"
     yield "http_stream", ROOT / "core/http_response.rv"
+    yield "http_stream", ROOT / "core/http_tus.rv"
     yield "sensors", ROOT / "core/sensors_trace.rv"
     yield "autodiff", ROOT / "core/autodiff_recurrent.rv"
     yield "tensor", ROOT / "core/tensor_quantized.rv"
+    yield "tensor", ROOT / "core/tensor_spatial.rv"
     yield "ui", ROOT / "core/ui_view.rv"
     yield "ui", ROOT / "core/ui_overlay.rv"
     yield "math", ROOT / "core/math_text.rv"

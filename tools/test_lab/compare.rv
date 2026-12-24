@@ -49,6 +49,80 @@ fn changed_suites() -> text {
     "<button class='live-only' id='select-changed'>Add to selection</button></div>"
 }
 
+// Missing locations survive in the report even when a fixed example
+// covered them. For each direction, subtract the other run's gaps.
+fn missing_in_one_trial_run(FunctionCoverage missed, FunctionCoverage other) -> text {
+    let missing = set_from([..missed.uncovered,..option_unwrap_or(missed.example_lines,[])]);
+    let exclude = set_from([..other.uncovered,..option_unwrap_or(other.example_lines,[])]);
+    let lines = set_values(set_difference(missing,exclude));
+    let mut outcomes = list<Outcome>();
+    if is_some(missed.trial_taken) && is_some(other.trial_taken) {
+        // Block and arm identify a decision inside one source file.
+        // Labels are optional and are only used when displaying it.
+        let mut prior = set<(int,int,int)>();
+        for site in [..other.unobserved,..option_unwrap_or(other.example_outcomes,[])] {
+            set_insert(prior,(site.line,site.block,site.arm));
+        }
+        for site in [..missed.unobserved,..option_unwrap_or(missed.example_outcomes,[])] {
+            if !set_contains(prior,(site.line,site.block,site.arm)) { push(outcomes,site); }
+        }
+    }
+    line_locations("Lines",lines) + outcome_locations("Outcomes",outcomes)
+}
+
+fn location_side(text phase, text label, text body) -> text {
+    if body=="" { return ""; }
+    f"<div data-phase='{phase}'><b>{label}</b>{body}</div>"
+}
+
+// A function can be entered in both runs and take opposite branches,
+// even when the two totals agree. Compare each execution area separately.
+fn trial_locations(Report current, Report earlier) -> (int,int,text) {
+    if is_none(current.source_id) || current.source_id!=earlier.source_id { return (0,0,""); }
+    let mut rows = list<text>();
+    let mut paired = 0;
+    let mut branches = 0;
+    let areas = [("Compiler",current.coverage,earlier.coverage),
+                 ("SDK",current.sdk_coverage,earlier.sdk_coverage),
+                 ("Direct source",current.direct_coverage,earlier.direct_coverage),
+                 ("Kernel",current.kernel_coverage,earlier.kernel_coverage)];
+    for (name,left,right) in areas {
+        let some(now) = left else { continue; };
+        let some(old) = right else { continue; };
+        if is_none(now.trial_lines) || is_none(old.trial_lines) { continue; }
+        let mut previous = map<text,FunctionCoverage>();
+        for item in option_unwrap_or(old.functions,[]) {
+            if option_unwrap_or(item.trial_lines,0)>0 { put(previous,item.name,item); }
+        }
+        for item in option_unwrap_or(now.functions,[]) {
+            if option_unwrap_or(item.trial_lines,0)==0 { continue; }
+            let some(before) = map_get(previous,item.name) else { continue; };
+            if before.start!=item.start || before.source!=item.source ||
+               before.lines!=item.lines || before.branches!=item.branches { continue; }
+            paired += 1;
+            let decisions = is_some(now.trial_taken) && is_some(old.trial_taken);
+            if decisions { branches += 1; }
+            if item.trial_lines==some(item.lines) && before.trial_lines==some(item.lines) &&
+               (!decisions || item.trial_taken==some(item.branches) && before.trial_taken==some(item.branches)) {
+                continue;
+            }
+            let lost = missing_in_one_trial_run(item,before);
+            let gained = missing_in_one_trial_run(before,item);
+            if lost=="" && gained=="" { continue; }
+            let label = f"<span>{name} · {escape(item.source)}:{item.start}</span>";
+            push(rows,"<div class='location-change'><div class='chips'>" +
+                function_chip(item.name,false) + label + "</div><div class='location-sides'>" +
+                location_side("baseline","Baseline only",lost) +
+                location_side("current","Current only",gained) + "</div></div>");
+        }
+    }
+    if paired==0 { return (0,0,""); }
+    let hint = f"<p>Compared lines for {paired} functions reached during input trials in both runs. " +
+        f"Both runs measured outcomes for {branches} of these. Each area is counted separately. " +
+        "Locations combine all tests in each run.</p>";
+    (list_len(rows),paired,hint+compared_group("Different trial locations","location-changes",rows))
+}
+
 // Compare actual test outcomes only. A timed-out suite can have no
 // results, or a partial list. Suite and coverage failures stay separate.
 fn comparison(Report current, Report earlier) -> text {
@@ -116,6 +190,8 @@ fn comparison(Report current, Report earlier) -> text {
         trials += f"<p>Passing tests missing trial measurements in one or both runs · {unmeasured}. " +
             "Enable measurement in both runs to compare compiler and standard library calls during trials.</p>";
     }
+    let (changed,paired,locations) = trial_locations(current,earlier);
+    if paired>0 { push(counts,f"Trial locations changed · {changed}/{paired}"); }
     let actions = if list_len(failing)+list_len(passing)+list_len(differences) > 0 {
         changed_suites()
     } else { "" };
@@ -134,5 +210,5 @@ fn comparison(Report current, Report earlier) -> text {
     f"<p>Only results with matching suite and test names are compared. Current only · {counted - matched}" +
     f" · Baseline only · {old - matched} · No current result · {missing}</p>" +
     actions + compared_group("Now failing","worse",failing) + compared_group("Now passing","better",passing) +
-    compared_group("Still failing","unchanged",repeated) + trials + "</details>"
+    compared_group("Still failing","unchanged",repeated) + trials + locations + "</details>"
 }

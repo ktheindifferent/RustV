@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import ssl
+from http_component import tls_peer
 import subprocess
 import sys
 import tempfile
@@ -39,12 +39,7 @@ if reference := os.environ.get("GITBOX_REFERENCE_CLI"):
 
 with tempfile.TemporaryDirectory() as temp, ExitStack() as servers:
     root = Path(temp)
-    cert, key = root / "tls.pem", root / "tls.key"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=fixture", "-addext", "subjectAltName=IP:127.0.0.1",
-                    "-keyout", key, "-out", cert], check=True, capture_output=True)
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(cert, key)
+    tls, cert = tls_peer(root)
     source = root / "source"
     target = root / "mirror"
     subprocess.run(["git", "init", "-q", "-b", "main", source], check=True)

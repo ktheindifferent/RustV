@@ -307,8 +307,28 @@ fn test_uefi_generated_table_entry() -> result<unit> {
             test.equal(is_some(buf.find(loader,hex"80b4249814000001")),tty);
             test.expect(is_some(buf.find(loader,hex"e4643cff")), "keyboard status");
             test.expect(is_some(buf.find(loader,hex"e46089c34531ff")), "keyboard data");
+            test.equal(buf.find(loader,hex"b0d4e664"),none());
             for bad in [uefi.with_serial(keys),uefi.with_ata(keys),uefi.with_timer(keys)] {
                 test.expect(is_err(uefi.application(bad,config,resource)), "mixed keyboard ABI");
+            }
+        }
+        test.expect(is_err(uefi.link_mouse(obj,"main","","",false,false)), "mouse table check");
+        for mode in 0..4 {
+            let tty = (mode & 1) != 0;
+            let disk = (mode & 2) != 0;
+            let mouse = uefi.with_pci(uefi.link_mouse(obj,"main","collect",prepare,tty,disk)?);
+            let efi = uefi.application(mouse,config,resource)?;
+            let loader = efi[port..object_at];
+            test.equal(uefi.summary(mouse).entry,0x3000);
+            test.equal(efi[object_at..object_at+4096],ata[code_offset..code_offset+4096]);
+            test.equal(is_some(buf.find(loader,hex"baff030000b05aeeec")),tty);
+            test.equal(is_some(buf.find(loader,hex"baf0010000b900010000fc66f36d")),disk);
+            test.equal(is_some(buf.find(loader,hex"80b4249814000001")),tty);
+            test.expect(is_some(buf.find(loader,hex"b0a8e664")), "port two enable");
+            test.expect(is_some(buf.find(loader,hex"b0d4e664")), "second device command");
+            test.expect(is_some(buf.find(loader,hex"0b84249c140000e460")), "mouse data and id");
+            for bad in [uefi.with_serial(mouse),uefi.with_ata(mouse),uefi.with_timer(mouse)] {
+                test.expect(is_err(uefi.application(bad,config,resource)), "mixed mouse ABI");
             }
         }
         for conflict in ["main","collect","same","missing"] {
@@ -380,6 +400,59 @@ fn test_uefi_generated_paged_relocations() -> result<unit> {
         test.equal(file[pos..pos+at],b.fill(at,0)?);
         test.equal(file[pos+at+4..pos+32],b.fill(28-at,0)?);
         test.expect(is_some(buf.find(file,hex"0f22d8")),"missing paging activation");
+        ok(())
+    })
+}
+
+fn test_uefi_generated_fault_image() -> result<unit> {
+    let code = elf.Part(".text",6,16,b.fill(64,0)?,0);
+    let symbols = [elf.Symbol("entry",1,2,0,1,0,8),elf.Symbol("tables",1,2,0,1,8,8),
+        elf.Symbol("report",1,2,0,1,16,8),elf.Symbol("capture",1,2,0,1,24,8),
+        elf.Symbol("pages",1,2,0,1,32,8),elf.Symbol("alias",1,2,0,1,16,8)];
+    let obj = elf.relocatable64(62,true,[code],symbols,list<elf.Relocation>())?;
+    let none_used = uefi.Devices(false,false,false,false,false);
+    let clock = uefi.Devices(false,false,true,false,false);
+    test.expect(is_err(uefi.link_faults(obj,"entry","","","tables","report",clock)),"timer needs ACPI");
+    for name in ["","entry","alias","report","pages","capture","missing"] {
+        test.expect(is_err(uefi.link_faults(obj,"entry","capture","pages",name,"report",none_used)),
+            "invalid or aliased exception setup");
+        test.expect(is_err(uefi.link_faults(obj,"entry","capture","pages","report",name,none_used)),
+            "invalid or aliased exception reporter");
+    }
+    trials(|n| {
+        let mask = draw(n,0);
+        let tty = (mask&1) != 0;
+        let ata = (mask&2) != 0;
+        let timer = (mask&4) != 0;
+        let keys = (mask&8) != 0;
+        let mouse = (mask&16) != 0;
+        let prepare = if (mask&32) != 0 { "pages" } else { "" };
+        let modes = uefi.Devices(tty,ata,timer,keys,mouse);
+        let app = uefi.link_faults(obj,"entry","capture",prepare,"tables","report",modes)?;
+        let plain = uefi.link_acpi(obj,"entry","capture",prepare)?;
+        let more = keys || mouse || (tty && ata) || (timer && (tty || ata));
+        let added = if more { 8192 } else { 4096 };
+        let first = 8192+added-4096;
+        test.equal(uefi.summary(app).entry,first+4096);
+        let opt = uefi.Options(4096,65536,65536,(mask&64) != 0);
+        let data = sample_bytes(n,draw(n,1)%4097);
+        let previous = uefi.application(plain,opt,data)?;
+        let file = uefi.application(app,opt,data)?;
+        let exe = pe.parse(file)?;
+        test.equal(buf.len(file),buf.len(previous)+added);
+        test.equal(pe.header(exe).image_size,pe.header(pe.parse(previous)?).image_size+added+71*4096);
+        test.equal(uefi_word(exe,file,first+97,4)?,0x405b010f);
+        test.equal(uefi_word(exe,file,0x1c0b,2)?,0xffcd);
+        for vector in [0,2,8,10,11,12,13,14,17,18,21,29,30,255,draw(n,2)%256] {
+            let at = first+512+12*vector;
+            let word = vector == 8 || (vector >= 10 && vector <= 14) || vector == 17 ||
+                vector == 21 || vector == 29 || vector == 30;
+            test.equal(uefi_word(exe,file,at,2)?,if word { 0x9090 } else { 0x006a });
+            test.equal(uefi_word(exe,file,at+2,1)?,0x68);
+            test.equal(uefi_word(exe,file,at+3,4)?,vector);
+            test.equal(uefi_word(exe,file,at+7,1)?,0xe9);
+            test.equal(uefi_word(exe,file,at+8,4)?+at+12,0x100000000+first+160);
+        }
         ok(())
     })
 }

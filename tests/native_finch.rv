@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run the editor model in a guest, including the same packed state,
+// cursor transitions and export framing as the interactive program.
+use native;
+
+fn buttons(int before, int after, bool lost) -> native.MouseEvent {
+    let changed = before^after;
+    native.MouseEvent(native.Pointer(0,0,before),native.Pointer(0,0,after),
+        changed&after,changed&before,0,0,false,false,lost)
+}
+
+fn press(native.Buffer work, Studio s, int id) -> Studio {
+    let down = gesture(work,s,buttons(0,1,false),id);
+    gesture(work,down,buttons(1,0,false),id)
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    if native.capacity(work) < WORKSPACE || size_Studio() != 32 { return 1; }
+    let data = native.view(work);
+    let mut s = begin_studio(work,b"",true);
+    if !write_Studio(work,0,s) || read_Studio(data,0) != some(s) || s.serial != 1 { return 2; }
+    // Confirm clear. Fill the entire frame with no recursion.
+    s = press(work,s,CLEAR);
+    if s.past != 0 || s.confirm != CLEAR { return 3; }
+    s = press(work,s,CLEAR);
+    s = command(work,s,22);
+    s = press(work,s,64);
+    for i in 0..256 {
+        if color_at(data,0,i) != swatch(12) { return 4; }
+    }
+    s = command(work,s,20);
+    s = command(work,s,30);
+    s = gesture(work,s,buttons(0,1,false),64);
+    s = gesture(work,s,buttons(1,1,false),319);
+    if color_at(data,0,119) != swatch(0) || s.past != 2 { return 5; }
+    s = gesture(work,s,buttons(1,0,true),319);
+    if color_at(data,0,119) != swatch(12) || s.past != 2 || s.drag != 0 { return 6; }
+    // A line preview is replaced on movement. Its final shape is one edit.
+    s = command(work,s,21);
+    s = gesture(work,s,buttons(0,1,false),64);
+    s = gesture(work,s,buttons(1,1,false),319);
+    s = gesture(work,s,buttons(1,0,false),79);
+    if color_at(data,0,119) != swatch(12) || color_at(data,0,8) != swatch(0) || s.past != 3 { return 7; }
+    s = command(work,s,COPY);
+    if s.frame != 1 || color_at(data,1,8) != swatch(0) { return 8; }
+    s = command(work,s,UNDO);
+    if s.past != 3 || color_at(data,1,8) != 0 { return 9; }
+    s = command(work,s,20);
+    s = gesture(work,s,buttons(0,2,false),64);
+    s = gesture(work,s,buttons(2,0,false),64);
+    if s.changes != 4 { return 10; }
+    s = command(work,s,REDO);
+    if s.past != 4 || color_at(data,1,8) != swatch(0) { return 11; }
+    // Rotate the undo ring, then walk it in both directions.
+    s = new_studio();
+    for i in 0..96 {
+        s.frame = i%3;
+        s.ink = 0x128500ff+(i<<8);
+        s = press(work,s,64);
+    }
+    if s.changes != 64 || s.past != 64 { return 12; }
+    for i in 0..64 {
+        s = history(work,s,false);
+        if s.frame != (95-i)%3 || color_at(data,s.frame,0) != 0x128500ff+((92-i)<<8) { return 13; }
+    }
+    if history(work,s,false) != s { return 14; }
+    for i in 32..96 {
+        s = history(work,s,true);
+        if s.frame != i%3 || color_at(data,s.frame,0) != 0x128500ff+(i<<8) { return 15; }
+    }
+    s = history(work,s,false);
+    s.ink = swatch(9);
+    s = press(work,s,64);
+    if history(work,s,true) != s { return 16; }
+    // Use spare space normally occupied by the saved cursor.
+    let log = native.region(work,SAVED,2*RECORD+6);
+    native.copy(log,0,b"boot\r\n",0,6);
+    let first = native.region(log,6,RECORD);
+    let next = native.region(log,6+RECORD,RECORD);
+    if save_sheet(native.region(first,0,RECORD-1),data) != native.Writer(0,true) ||
+        save_sheet(first,data) != native.Writer(RECORD,false) { return 17; }
+    s.ink = 0x9978a1be;
+    s = press(work,s,64);
+    if save_sheet(next,data) != native.Writer(RECORD,false) { return 18; }
+    let files = native.view(log);
+    let prefix = native.slice(files,0,2*RECORD+5);
+    if !restore_sheet(work,prefix) || color_at(data,2,0) != swatch(9) { return 19; }
+    if !restore_sheet(work,files) || color_at(data,2,0) != 0x9978a1be { return 20; }
+    let saved = native.slice(native.view(next),13,ARCHIVE);
+    if !restore_sheet(work,saved) || color_at(data,2,0) != 0x9978a1be { return 21; }
+    native.put_u8(next,9,native.u8(native.view(next),9)^1);
+    if !restore_sheet(work,files) || color_at(data,2,0) != swatch(9) { return 22; }
+    // A well-framed record may still have an invalid last entry.
+    // Recompute its checksum and verify fallback to the previous sheet.
+    native.put_u8(next,13+83,48);
+    native.put_uint(next,9,native.crc32(saved),4,true);
+    if !restore_sheet(work,files) || color_at(data,2,0) != swatch(9) { return 25; }
+    if target(native.Point(279,327)) != 319 || target(native.Point(280,328)) != 0 { return 23; }
+    if phase(s,0) != 0 || phase(s,PERIOD) != 1 || phase(s,2*PERIOD) != 2 ||
+        phase(s,3*PERIOD) != 1 { return 24; }
+    79
+}

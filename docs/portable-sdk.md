@@ -410,11 +410,20 @@ with `--sdk-crate`. The profile can be combined with `--prebuilt-runtime`.
 
 | Library | Available in this profile |
 | --- | --- |
-| chrono and chrono-tz | System clock and Serde for timestamps and named time zones |
-| ipnet | Serde for IP network values |
 | rusqlite | Bundled SQLite, statement caching, progress hooks, backup and checked unsigned parameters |
 | tokio | Async file operations and Rust macros |
-| tracing | Events and spans with the standard library |
+
+Use [`std tracing`](api/tracing.md) to emit structured events and time
+nested spans. The data example sends the stored identifier back to RustV
+for logging. Rust hosts using `--sdk-crate tracing` should now declare
+`tracing` in Cargo.
+
+Use [`std time`](api/time.md#show-local-time-for-a-utc-instant) for the clock,
+zone offsets and RFC 3339 timestamps. The [data example](../tests/portable_data.rv)
+passes a formatted timestamp and its IANA name to a Rust host as JSON strings.
+Use [`url.network`](api/url.md#check-a-cidr-block) for CIDR strings.
+Rust hosts importing `chrono`, `chrono-tz` or `ipnet` should declare them
+in Cargo.
 
 Use [`std uuid`](api/uuid.md) for identifiers. A Rust host can exchange
 `uuid.hyphenated` text or `uuid.bytes` with RustV. Hosts using the Rust
@@ -449,11 +458,11 @@ The 0.0.8 portable kits include this binding. The 0.0.2 archives
 include only the read package.
 
 Add `--package zip_writer` for [in-memory ZIP files](api/zip_writer.md).
-RustV 0.0.8 portable kits include it. The package now writes ZIP records
-and compresses the data in RustV. Kits with this package also supply the
-precompiled Rust `zip` crate with the flate2 DEFLATE backend to Rust
-hosts using `--sdk-crate zip`. Run `python3 tests/zip_writer.py KIT` to link both compiler stages
-and check a native archive with an independent reader.
+Use `zip_writer.create` to write ZIP and ZIP64 records and
+`zip_writer.read` to check and decompress files on a worker. Native
+Rust hosts using `--sdk-crate zip` or `--sdk-crate flate2` now need to
+declare those dependencies in Cargo. Run `python3 tests/zip_writer.py KIT`
+to link both compiler stages and check interoperability with Python.
 
 ## Extend an installed SDK offline
 

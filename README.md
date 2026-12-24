@@ -241,6 +241,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Tide Pool](docs/lantern.md#bank-a-pearl-through-the-reefs) | Aim a pearl at three stars, use the reef walls for bank shots and navigate moving obstacles. |
 | [Night Ferry](examples/lantern/night_ferry.rv) | Click a beacon to chart a course around the islands. Press Space to visit the nearest reachable beacon. |
 | [Print Studio](examples/lantern/print_studio.rv) | Edit a poster with a mouse or keyboard, change inks and save an edition locally. |
+| [Petal Post](docs/lantern.md#deliver-mail-in-petal-post) | Switch loops at flowers and collect 19 letters with a bird drawn in Finch. |
 | [Reef Roll](docs/lantern.md#play-reef-roll) | Search a moving reef using mouse or keyboard. Play three rounds with a sheet built in Cutline. |
 | [Cutline](docs/web-forms.md#pack-sprites-in-cutline) | Cut a PNG into sprites, compare packing options and download a Lantern atlas. |
 | [Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) | Draw island maps with a tile palette, searchable menus, modal settings and 64 undo steps. |
@@ -251,12 +252,15 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [File server](examples/web/download.rv) | Run `build/rustv1 run examples/web/download.rv -- README.md` for a local download with [resumable byte ranges](docs/api/http_stream.md#resume-a-download). |
 | [Weather relay](docs/web-forms.md#watch-a-recording-arrive) | Watch a temperature chart update as data arrives, download a CSV or resume the same readings in a RustV client. |
 | [Parcel](docs/web-forms.md#receive-a-delivery-in-parcel) | Receive a batch of files over loopback, check the receipt and publish the folder in one step. |
+| [Waypoint and Carry](docs/web-forms.md#resume-with-waypoint-and-carry) | Pause a file transfer, restart the server and resume from its last committed byte. |
 | [Fieldbook](docs/web-forms.md) | Plot sensor readings from several CSV files, validate uploads and resume an event feed in a local RustV server. |
 | [Horizon Press](examples/web/horizon_press.rv) | Run `build/rustv1 run examples/web/horizon_press.rv` with the full SDK, then open the printed address to design a landscape and download its PNG. |
 | [Causal transformers](docs/api/transformer.md) | [Train a flag predictor](docs/text-models.md#try-a-trained-model), inspect probabilities in Lantern and [compare compressed checkpoints](docs/text-models.md#compare-weight-formats). |
 | [Byte pair tokenizer](docs/api/tokenizer.md) | Train a vocabulary and [convert files](examples/ai/tokens.rv) to 16-bit token IDs and back. |
 | [Sprite sheets](docs/api/atlas.md) | Cut artwork, pack a texture and [draw trimmed animation frames](docs/lantern.md#draw-a-trimmed-frame). |
+| [Loupe](docs/learning.md#enlarge-a-sprite-with-loupe) | Double a sprite or atlas and train a tiny image model from generated masks. |
 | [Image inference](docs/api/vision.md) | Prepare an image, restore a mask and compare detections with labeled targets. |
+| [Image reconstruction](docs/api/tensor.md#reconstruct-an-image) | Train grouped, depthwise, dilated and transposed convolutions, average pools and subpixel layers. |
 | [Recurrent layers](docs/api/autodiff.md#carry-state-across-a-stream) | Train GRU and LSTM layers on variable-length sequences or carry their states between chunks. |
 | [Windpost](docs/learning.md#recognize-a-drawn-gesture) | Train a recurrent model to recognize eight pen gestures and guide a mail plane in Lantern. |
 | [Ink Lab](docs/learning.md) | Train a convolutional network, save its weights and draw on an interactive pad in Lantern. |
@@ -264,6 +268,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Disk Browser](docs/kernels.md#browse-a-disk-over-serial) | Select GPT and [primary MBR](docs/kernels.md#select-a-primary-mbr-partition) partitions, list directories, read a byte range or check a file over serial. |
 | [File Reader](docs/kernels.md#open-a-file-on-a-second-disk) | Read files from a separate disk after firmware exit. Check the whole file and display a preview with a fixed buffer. |
 | [Partition map](docs/kernels.md#find-partitions-on-a-disk) | Read both GPT copies in a kernel, display the partition layout and inspect a [four-volume data disk](examples/os/volume_data.rv). |
+| [Finch](docs/kernels.md#paint-a-sprite-in-finch) | Boot a mouse-driven pixel editor. Preview three frames, undo strokes and export sprites for Lantern. |
 | [Trailhead](docs/kernels.md#boot-trailhead) | Boot a packing list, stopwatch and PCI browser. Edit with the keyboard, undo changes and reopen the last serial export. |
 | [Split Clock](docs/kernels.md#time-laps-with-split-clock) | Record laps over serial with a live display. Export CSV and load the times as targets on the next boot. |
 | [Cadence](docs/kernels.md#run-periodic-jobs) | Schedule three jobs on the ACPI PM timer after firmware exit and display completed and missed deadlines. |
@@ -275,7 +280,11 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [System inventory](examples/os/inventory.rv) | Display PCI addresses, interrupt capacities and memory totals with a [freestanding console](docs/kernels.md#print-a-boot-log). |
 | [Boot log](examples/os/logbook.rv) | [Run cooperative jobs](docs/kernels.md#run-cooperative-jobs) and route UTF-8 messages through a bounded mailbox. |
 | [UEFI boot report](examples/os/boot_card.rv) | Run `make compiler-os` and `build/rustv-os examples/os/boot_card.rv -o build/BOOTX64.EFI`. The [kernel guide](docs/kernels.md) covers QEMU, memory maps and the framebuffer. |
+| [Kernel fault banner](examples/os/fault_banner.rv) | Add [a stack-guard diagnostic](docs/kernels.md#stop-on-a-kernel-fault) to a paged kernel with `--fault-handler`. |
 | [Two-channel sampler](examples/arduino/trace.rv) | [Record timed ADC pairs](docs/boards.md#capture-two-channels), change the interval over serial and replay a checked waveform on an emulator. |
+| [Panel Meter](examples/iot/panel_meter.rv) | [Simulate three concurrent reads](docs/boards.md#follow-the-station-on-a-desktop) on loopback, or decode a recorded serial reply. |
+| [Register station](examples/arduino/register_bank.rv) | [Read two analog channels](docs/boards.md#read-a-register-station) over Modbus RTU or [simulate a register bank](docs/api/modbus.md) in the playground. |
+| [Arduino rolling meter](examples/arduino/meter.rv) | [Keep an eight-sample window](docs/boards.md#run-the-rolling-meter) between calls and stream CSV. |
 | [Arduino light probe](examples/arduino/light_probe.rv) | Run `make compiler-arduino` and `build/rustv-arduino uno examples/arduino/light_probe.rv build/probe.hex` to produce Intel HEX. The [board guide](docs/boards.md) also shows how to send emulated readings to MQTT. |
 | [Trace Scope](examples/lantern/trace_scope.rv) | [Read a board capture](docs/boards.md#inspect-a-recording), zoom in on rising edges and export the visible samples as CSV. |
 | [Climate logger](examples/iot/climate_log.rv) | Convert SHT3x or SHT4x serial captures into temperature and humidity CSV files for [Fieldbook](examples/web/fieldbook.rv). See the [sensor guide](docs/api/sensors.md). |

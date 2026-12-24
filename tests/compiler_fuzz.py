@@ -332,12 +332,69 @@ def generate_constructors(seed):
         (f"@match@ x {{ {guard} {arms} }}", message, ""),
     ])
     source, message, hint = cases[seed % len(cases)]
+    return marked_case(head, source, message, hint)
+
+
+def marked_case(head, source, message="", hint="", code=None):
     if not message:
         return head + source + " }\n", None
     prefix, token, suffix = source.split("@")
     offset = len((head + prefix).encode())
     help_lines = [f"did you mean `{hint}`?"] if hint else []
-    return head + prefix + token + suffix + " }\n", (message, help_lines, offset, offset + len(token.encode()))
+    expected = (code, message, help_lines, offset, offset + len(token.encode()))
+    return head + prefix + token + suffix + " }\n", expected
+
+
+def generate_calls(seed):
+    rng = random.Random(seed)
+    head = (f"// call seed {seed}\n"
+            "struct Tag(int first, int second);\n"
+            "fn combine(int first, int second, int third = first, int fourth = second) -> int {\n"
+            "    first ^ second ^ third ^ fourth\n"
+            "}\n"
+            'fn sample() { let mark = "雪 🐦"; ')
+    names = ["first", "second", "third", "fourth"]
+    values = [str(rng.getrandbits(64)) for _ in names]
+    labels = [f"{k}: {v}" for k, v in zip(names, values)]
+    # Required slots are present in the control call. Optional arguments
+    # can be omitted independently. Only shuffle the labeled suffix.
+    count = rng.randrange(3)
+    suffix = [labels[i] for i in range(count, 4) if i < 2 or rng.getrandbits(1)]
+    rng.shuffle(suffix)
+    control = ", ".join(values[:count] + suffix)
+    i = rng.randrange(4)
+    name, value = names[i], values[i]
+    typo = ["frist", "secod", "thrid", "foruth"][i]
+    duplicate = f"argument {name} was supplied more than once"
+    last = ", ".join(values[:i+1])
+    order = "positional arguments must come before named arguments"
+    target = "named arguments need a function declared in RustV source or a standard module operation"
+    missing = f"expected a value for argument {name}"
+    wrong, kind = rng.choice([("mark", "text"), ('"☂"', "text"), ("true", "bool")])
+    typed = labels.copy()
+    typed[i] = f"{name}: @{wrong}@"
+    cases = [
+        (f"combine({control},);",),
+        (f"combine(second: {value}, first: combine({control}));",),
+        (f"combine({', '.join(reversed(labels))});",),
+        (f"combine({labels[i]}, @{name}@: 0);", duplicate),
+        (f"combine({last}, @{name}@: 1);", duplicate),
+        (f"combine(@{typo}@: {value});", f"unknown parameter {typo}", name),
+        (f"combine({control}, @xylophone@: 2);", "unknown parameter xylophone"),
+        (f"combine({labels[i]}, @{value}@);", order),
+        (f"combine({labels[i]}, @combine@(1,2));", order),
+        (f"combine({name}:@)@;", missing),
+        (f"combine({name}: @,@ first: {value});", missing),
+        (f"combine({labels[1]}, {labels[3]}@)@;", "missing argument first"),
+        (f"combine({values[0]}, {labels[2]},@)@;", "missing argument second"),
+        (f"combine({', '.join(typed)});", f"expected `int`, found `{kind}`", "", "E0308"),
+        (f"@combine@({', '.join(values)}, 0);", "combine expects 4 arguments, got 5"),
+        (f"Tag(@first@: {value}, second: 0);", "use Record::{ field: value } for named record fields"),
+        ('print(@message@: mark);', target),
+        (f"let f: fn(int)->int = |x| {{ x }}; f(@{name}@: {value});", target),
+        (f"combine(1, 2, @雪@: {value});", "unexpected character '雪'"),
+    ]
+    return marked_case(head, *cases[seed % len(cases)])
 
 
 def generate_fields(seed):
@@ -484,10 +541,10 @@ def generate_shapes(seed):
 
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
-             shapes=False, constructors=False):
+             shapes=False, constructors=False, calls=False):
     expected = None
-    if constructors:
-        text, expected = generate_constructors(seed)
+    if constructors or calls:
+        text, expected = generate_calls(seed) if calls else generate_constructors(seed)
         edits = expected is not None
     elif shapes:
         text, expected = generate_shapes(seed)
@@ -515,12 +572,12 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if constructors and expected:
+            if (constructors or calls) and expected:
                 assert len(rows) == 1, (driver, expected, response)
                 issue = rows[0]
                 at = issue["location"]
-                assert issue["severity"] == "error" and issue["code"] is None and Path(at["path"]) == path, issue
-                actual = (issue["message"], issue["help"], at["start"], at["end"])
+                assert issue["severity"] == "error" and Path(at["path"]) == path, issue
+                actual = (issue["code"], issue["message"], issue["help"], at["start"], at["end"])
                 assert actual == expected, (driver, expected, response)
             elif shapes and expected:
                 actual = [(row["code"], row["message"], row["location"]["start"], row["location"]["end"])
@@ -550,7 +607,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
                 assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
-            if (floats or records or arguments or modules or shapes or constructors) and response["ok"]:
+            if (floats or records or arguments or modules or shapes or constructors or calls) and response["ok"]:
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, *modules, "-o", output],
@@ -608,6 +665,7 @@ def main():
     corpus.add_argument("--fields", action="store_true", help="check field privacy and diagnostic spans across modules")
     corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
     corpus.add_argument("--constructors", action="store_true", help="check variant payloads, field hints and matches")
+    corpus.add_argument("--calls", action="store_true", help="check labels, default arguments and call diagnostics")
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
@@ -622,7 +680,8 @@ def main():
         root = Path(tmp)
         modules = field_modules(root) if args.fields else ()
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
-                                                 args.records, args.arguments, modules, args.shapes, args.constructors), seeds)
+                                                 args.records, args.arguments, modules, args.shapes, args.constructors,
+                                                 args.calls), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -633,7 +692,7 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.arguments or args.fields or args.shapes or args.constructors:
+        if args.arguments or args.fields or args.shapes or args.constructors or args.calls:
             check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within

@@ -35,6 +35,7 @@ function compare(name, file, steps, assets = [], options = {}) {
         assert.equal(sound(a)?.segment, sound(b)?.segment, label + " audio start times");
         const left = sound(a)?.data || new Float32Array(), right = sound(b)?.data || new Float32Array();
         assert.equal(left.length, right.length, label + " samples");
+        if (left.length) assert.equal(left.length, sound(a).segment * 2, label + " scheduled duration");
         if (!Buffer.from(left.buffer).equals(Buffer.from(right.buffer))) {
             const at = left.findIndex((v, k) => !Object.is(v, right[k]));
             assert.fail(label + " sample " + at + ", playground " + left[at] + ", SDK " + right[at]);
@@ -51,7 +52,9 @@ assert.equal(compare("tea", "../docs/tutorials/tea.rv", playbackSteps(tea), [], 
 const jumps = fs.readFileSync(path.join(__dirname, "../examples/lantern/sunskip.json"), "utf8");
 const rings = compare("sunskip", "../examples/lantern/sunskip.rv", playbackSteps(jumps), [], {replay: jumps});
 assert.equal(rings.stdout, "High five!\n");
-assert.equal(rings.total, 198450);
+// Each jump spans six 60 Hz blocks. The fifth landing reaches the
+// end of the replay two updates before its full 22-block tail.
+assert.equal(rings.total, (5 * 6 + 4 * 22 + 20) * 735 * 2);
 const grove = fs.readFileSync(path.join(__dirname, "../examples/lantern/pearlight.json"), "utf8");
 assert.deepEqual(compare("pearlight", "../examples/lantern/pearlight.rv", playbackSteps(grove), [], {replay: grove}),
     {total: 458640, stdout: "Harvest home!\n"});
@@ -102,7 +105,9 @@ compare("ferry", "../docs/tutorials/ferry.rv", [
     {leftPressed: true}, ...Array.from({length: 34}, () => ({})), {keys: ["Space"]}, {dt: 0.037}
 ], files);
 const night = fs.readFileSync(path.join(__dirname, "../docs/tutorials/night_line.json"), "utf8");
-assert.equal(compare("night", "../docs/tutorials/night_line.rv", playbackSteps(night), [], {replay: night}).total, 97020);
+// Five pickups, five 50 ms updates each, including the final padded block.
+assert.equal(compare("night", "../docs/tutorials/night_line.rv", playbackSteps(night), [], {replay: night}).total,
+    5 * 5 * 2205 * 2);
 const aurora = fs.readFileSync(path.join(__dirname, "../docs/tutorials/aurora_post.json"), "utf8");
 const stamp = fs.readFileSync(path.join(__dirname, "../docs/tutorials/post/aurora.bmp"));
 assert.equal(compare("aurora", "../docs/tutorials/aurora_post.rv", playbackSteps(aurora),

@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LANTERN = ROOT / "stdlib/lantern"
@@ -39,6 +40,7 @@ def lantern_revision():
 def update():
     """Refresh from already staged gitlinks. Never move either repository."""
     import rustv_sdl
+    import vendor_sdk
 
     engine = gitlink(LANTERN)
     revision = gitlink(SDL)
@@ -46,6 +48,12 @@ def update():
         if not (folder / ".git").exists():
             raise ValueError(f"initialize {folder.name} with git submodule update --init")
         subprocess.run(["git", "-C", folder, "cat-file", "-e", pin + "^{commit}"], check=True)
+    # Inspect the exact recorded object, even when a developer is editing
+    # the engine checkout. Fail before replacing either source lock.
+    with tempfile.TemporaryDirectory() as tmp:
+        lock = Path(tmp) / "Cargo.lock"
+        lock.write_bytes(subprocess.check_output(["git", "-C", LANTERN, "show", f"{engine}:Cargo.lock"]))
+        vendor_sdk.require_graphics_pins(lock)
     rustv_sdl.refresh(SDL, revision)
     LANTERN_LOCK.write_text(engine + "\n")
     print(f"LanternEngine {engine}\nRustV-SDL {revision}")

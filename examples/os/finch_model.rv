@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Three 16 by 16 frames live side by side in a 48 by 16 RGBA sheet.
+// History stores only the affected frame. Reserved regions are disjoint.
+use native;
+
+const SHEET = 256;
+const BEFORE = 3328;
+const TILE = 4352;
+const FLOOD = 5376;
+const HISTORY = 5632;
+const SAVED = 71680;
+const WORKSPACE = 102400;
+const ARCHIVE = 3156;
+const RECORD = 3169;
+const PERIOD = 180000000;
+
+fn swatch(int i) -> int {
+    let colors = array[0x1c2344ff,0x374776ff,0x26688bff,0x119d9eff,
+        0x47d8bdff,0x9cf2cdff,0xfff5d1ff,0xffffffff,
+        0x72385dff,0xcb4059ff,0xf45b4bff,0xff944dff,
+        0xffcf5aff,0xc39aefff,0x8466b8ff,0x5860beff];
+    colors[i%16]
+}
+
+fn new_studio() -> Studio {
+    Studio(0,0,1,0,0,0,0,0,0,0,0,0,0,0,swatch(12),1)
+}
+
+fn place(int frame, int cell) -> int {
+    SHEET+4*(48*(cell/16)+frame*16+cell%16)
+}
+
+fn color_at(native.View data, int frame, int cell) -> int {
+    let some(rgba) = native.read_uint(data,place(frame,cell),4,false) else { return 0; };
+    rgba
+}
+
+fn paint(native.Buffer work, int frame, int cell, int ink) {
+    native.put_uint(work,place(frame,cell),ink,4,false);
+}
+
+fn take_frame(native.Buffer work, int frame, int target) {
+    for y in 0..16 {
+        native.copy(work,target+y*64,native.view(work),place(frame,y*16),64);
+    }
+}
+
+fn put_frame(native.Buffer work, int frame, int source) {
+    for y in 0..16 {
+        native.copy(work,place(frame,y*16),native.view(work),source+y*64,64);
+    }
+}
+
+fn same_frame(native.View data, int frame, int source) -> bool {
+    for y in 0..16 {
+        let row = native.slice(data,place(frame,y*16),64);
+        if !native.equal(row,native.slice(data,source+y*64,64)) { return false; }
+    }
+    true
+}
+
+fn forget_drag(native.Buffer work, mut Studio s) -> Studio {
+    if s.drag != 0 { put_frame(work,s.frame,BEFORE); }
+    s.drag = 0;
+    s.capture = 0;
+    s
+}
+
+// Record exactly one change per completed gesture. An empty stroke
+// leaves the redo path alone. The oldest of 64 edits drops on overflow.
+fn commit_frame(native.Buffer work, mut Studio s) -> Studio {
+    s.drag = 0;
+    if same_frame(native.view(work),s.frame,BEFORE) { return s; }
+    if s.past == 64 { s.oldest = (s.oldest+1)%64; s.past -= 1; }
+    let at = HISTORY+1028*((s.oldest+s.past)%64);
+    native.put_u8(work,at,s.frame);
+    native.copy(work,at+4,native.view(work),BEFORE,1024);
+    s.past += 1;
+    s.changes = s.past;
+    s.notice = 0;
+    s
+}
+
+fn history(native.Buffer work, mut Studio s, bool forward) -> Studio {
+    if (forward && s.past == s.changes) || (!forward && s.past == 0) { return s; }
+    if !forward { s.past -= 1; }
+    let at = HISTORY+1028*((s.oldest+s.past)%64);
+    s.frame = native.u8(native.view(work),at);
+    for y in 0..16 {
+        native.swap(work,at+4+y*64,place(s.frame,16*y),64);
+    }
+    if forward { s.past += 1; }
+    s.notice = 0;
+    s
+}
+
+// A 16-color original sprite. Dots are transparent. Digits and A..F
+// select palette entries. Each frame uses the same body and a new wing.
+fn stripe(native.Buffer work, int frame, int y, native.View row) {
+    for x in 0..16 {
+        let c = native.u8(row,x);
+        if c != 46 {
+            let color = if c < 65 { c-48 } else { c-55 };
+            paint(work,frame,16*y+x,swatch(color));
+        }
+    }
+}
+
+fn bird(native.Buffer work) {
+    native.fill_u8(work,SHEET,3072,0);
+    for i in 0..3 {
+        stripe(work,i,1,b".........0000...");
+        stripe(work,i,2,b"........034530..");
+        stripe(work,i,3,b".......03444400.");
+        stripe(work,i,4,b"......034444080.");
+        stripe(work,i,5,b"......0344460700");
+        stripe(work,i,6,b".....02336A66CC0");
+        stripe(work,i,7,b".....0236BBB600.");
+        stripe(work,i,8,b"0...0236BBBB60..");
+        stripe(work,i,9,b"0200236BBBB60...");
+        stripe(work,i,10,b"0223336BBB60....");
+        stripe(work,i,11,b".0022336660.....");
+        stripe(work,i,12,b"...0022200......");
+        stripe(work,i,13,b"..02000.........");
+        stripe(work,i,14,b"..00............");
+    }
+    stripe(work,0,0,b"..00............");
+    stripe(work,0,1,b"..050...........");
+    stripe(work,0,2,b"..04500.........");
+    stripe(work,0,3,b"..033450........");
+    stripe(work,0,4,b".00234450.......");
+    stripe(work,0,5,b".02333440.......");
+    stripe(work,0,6,b"..0223340.......");
+    stripe(work,0,7,b"....02230.......");
+    stripe(work,0,8,b".....000........");
+    stripe(work,1,5,b"....0000........");
+    stripe(work,1,6,b".00035540.......");
+    stripe(work,1,7,b"054443340.......");
+    stripe(work,1,8,b"03333220........");
+    stripe(work,1,9,b".022200.........");
+    stripe(work,1,10,b"..000...........");
+    stripe(work,2,6,b".....000........");
+    stripe(work,2,7,b"....03540.......");
+    stripe(work,2,8,b"....03440.......");
+    stripe(work,2,9,b"...034330.......");
+    stripe(work,2,10,b"...03320........");
+    stripe(work,2,11,b"..03220.........");
+    stripe(work,2,12,b"..0220..........");
+    stripe(work,2,13,b"..020...........");
+    stripe(work,2,14,b"..00............");
+}
+
+// Keep the most recent complete snapshot from a COM1 log. The prefix
+// makes a record distinguishable from both firmware text and raw RVAT.
+// Its CRC covers only the archive. Ignore an interrupted last write.
+fn restore_sheet(native.Buffer work, native.View data) -> bool {
+    if native.atlas_storage(data) == some(24) && load_frames(work,data) { return true; }
+    let n = native.length(data);
+    let mut at = n;
+    while at >= RECORD {
+        let origin = at-RECORD;
+        if native.u8(data,origin) == 10 &&
+            native.equal(native.slice(data,origin,9),b"\nFINCH 1\n") {
+            let file = native.slice(data,origin+13,ARCHIVE);
+            if native.atlas_storage(file) == some(24) &&
+                native.read_uint(data,origin+9,4,true) == some(native.crc32(file)) &&
+                load_frames(work,file) { return true; }
+        }
+        at -= 1;
+    }
+    false
+}
+
+fn load_frames(native.Buffer work, native.View raw) -> bool {
+    let index = native.region(work,200,24);
+    let some(a) = native.atlas_open(raw,index) else { return false; };
+    if a.count != 3 { return false; }
+    for i in 0..3 {
+        let some(frame) = native.atlas_frame(raw,a,native.view(index),i) else { return false; };
+        if frame.width != 16 || frame.height != 16 { return false; }
+    }
+    for i in 0..3 {
+        let some(frame) = native.atlas_frame(raw,a,native.view(index),i) else { return false; };
+        for cell in 0..256 {
+            let p = native.Point(cell%16,cell/16);
+            let some(ink) = native.sprite_rgba(raw,frame,16,16,p) else { return false; };
+            paint(work,i,cell,ink);
+        }
+    }
+    true
+}
+
+fn save_sheet(native.Buffer out, native.View data) -> native.Writer {
+    if native.capacity(out) < RECORD { return native.Writer(0,true); }
+    let pixels = native.slice(data,SHEET,3072);
+    let file = native.region(out,13,ARCHIVE);
+    if native.atlas_grid(file,b"finch",48,16,3,1,pixels) != some(ARCHIVE) {
+        return native.Writer(0,true);
+    }
+    native.copy(out,0,b"\nFINCH 1\n",0,9);
+    native.put_uint(out,9,native.crc32(native.view(file)),4,true);
+    native.Writer(RECORD,false)
+}
+
+fn begin_studio(native.Buffer work, native.View file, bool serial) -> Studio {
+    let mut s = new_studio();
+    if serial { s.serial = 1; }
+    if native.length(file) != 0 && restore_sheet(work,file) {
+        s.notice = 4;
+    } else {
+        bird(work);
+        if native.length(file) != 0 { s.notice = 3; }
+    }
+    s
+}
+
+fn distance(int a, int b) -> int { if a > b { a-b } else { b-a } }
+
+fn toward(int a, int b, int amount) -> int {
+    if a > b { a-amount } else { a+amount }
+}
+
+// Rasterize the segment between packets. Even a fast drag is connected.
+fn segment(native.Buffer work, int frame, int a, int b, int ink) {
+    let x = distance(a%16,b%16);
+    let y = distance(a/16,b/16);
+    let steps = if x > y { x } else { y };
+    if steps == 0 { paint(work,frame,a,ink); return; }
+    for i in 0..steps+1 {
+        let col = toward(a%16,b%16,(i*x+steps/2)/steps);
+        let row = toward(a/16,b/16,(i*y+steps/2)/steps);
+        paint(work,frame,row*16+col,ink);
+    }
+}
+
+// Recolor on enqueue. Each cell can enter the 256-byte queue once.
+fn visit(native.Buffer work, int frame, int index, int from, int ink, int next) -> int {
+    if color_at(native.view(work),frame,index) != from { return next; }
+    paint(work,frame,index,ink);
+    native.put_u8(work,FLOOD+next,index);
+    next+1
+}
+
+fn fill_area(native.Buffer work, int frame, int index, int ink) {
+    let before = color_at(native.view(work),frame,index);
+    if ink == before { return; }
+    let mut head = 0;
+    let mut tail = visit(work,frame,index,before,ink,0);
+    while head < tail {
+        let here = native.u8(native.view(work),FLOOD+head);
+        head += 1;
+        if here >= 16 { tail = visit(work,frame,here-16,before,ink,tail); }
+        if here < 240 { tail = visit(work,frame,here+16,before,ink,tail); }
+        if here%16 > 0 { tail = visit(work,frame,here-1,before,ink,tail); }
+        if here%16 < 15 { tail = visit(work,frame,here+1,before,ink,tail); }
+    }
+}
+
+fn draw(native.Buffer work, mut Studio s, int cell) -> Studio {
+    let erasing = s.drag == 2 || s.tool == 3;
+    let ink = if erasing { 0 } else { s.ink };
+    if !erasing && s.tool == 2 {
+        if s.last == 256 { fill_area(work,s.frame,s.anchor,ink); }
+    } else if !erasing && s.tool == 1 {
+        put_frame(work,s.frame,BEFORE);
+        segment(work,s.frame,s.anchor,cell,ink);
+    } else {
+        let start = if s.last == 256 { cell } else { s.last };
+        segment(work,s.frame,start,cell,ink);
+    }
+    s.last = cell;
+    s
+}
+
+const UNDO = 1;
+const REDO = 2;
+const CLEAR = 3;
+const PLAY = 4;
+const COPY = 5;
+const SAVE = 6;
+const QUIT = 7;
+const GRID = 8;
+
+fn phase(Studio s, int now) -> int {
+    if s.playing == 0 { return s.frame; }
+    let index = (now/PERIOD)%4;
+    if index == 3 { 1 } else { index }
+}
+
+fn spin(mut Studio s, int up, int down) -> Studio {
+    let mut next = 0;
+    for i in 0..16 {
+        if swatch(i) == s.ink { next = i; }
+    }
+    s.ink = swatch((16+next+down%16-up%16)%16);
+    if s.tool == 3 { s.tool = 0; }
+    s.confirm = 0;
+    s.notice = 0;
+    s
+}
+
+fn command(native.Buffer work, mut Studio s, int id) -> Studio {
+    let confirm = s.confirm;
+    s.confirm = 0;
+    s.notice = 0;
+    s.capture = 0;
+    if (id == QUIT || id == CLEAR) && confirm != id { s.confirm = id; return s; }
+    if id == QUIT { s.request = 2; }
+    if id == SAVE {
+        if s.serial == 0 { s.notice = 2; }
+        else { s.request = 1; s.notice = 1; }
+    }
+    if id == PLAY { s.playing = 1-s.playing; }
+    if id == GRID { s.grid = 1-s.grid; }
+    if id == UNDO || id == REDO { return history(work,s,id == REDO); }
+    if id == COPY {
+        let source = s.frame;
+        s.frame = (s.frame+1)%3;
+        take_frame(work,s.frame,BEFORE);
+        take_frame(work,source,TILE);
+        put_frame(work,s.frame,TILE);
+        s = commit_frame(work,s);
+        s.notice = 5;
+    }
+    if id == CLEAR {
+        take_frame(work,s.frame,BEFORE);
+        for y in 0..16 { native.fill_u8(work,place(s.frame,16*y),64,0); }
+        s = commit_frame(work,s);
+    }
+    if id >= 10 && id < 13 { s.frame = id-10; }
+    if id >= 20 && id < 24 { s.tool = id-20; }
+    if id >= 30 && id < 46 {
+        s.ink = swatch(id-30);
+        if s.tool == 3 { s.tool = 0; }
+    }
+    s
+}
+
+fn shortcut(native.Buffer work, mut Studio s, native.KeyEvent key) -> Studio {
+    if !key.pressed || key.repeat || key.modifiers.alt || key.modifiers.meta { return s; }
+    if key.code == 1 {
+        s.confirm = 0;
+        s.notice = 0;
+        return forget_drag(work,s);
+    }
+    if s.drag != 0 || s.capture != 0 { return s; }
+    if key.code == 28 && s.confirm != 0 { return command(work,s,s.confirm); }
+    if key.modifiers.control {
+        if key.code == 44 {
+            return command(work,s,if key.modifiers.shift { REDO } else { UNDO });
+        }
+        if key.code == 21 { return command(work,s,REDO); }
+        if key.code == 31 { return command(work,s,SAVE); }
+        return s;
+    }
+    if key.code >= 2 && key.code <= 4 { return command(work,s,8+key.code); }
+    if key.code == 0xcb { return command(work,s,10+(s.frame+2)%3); }
+    if key.code == 0xcd { return command(work,s,10+(s.frame+1)%3); }
+    let id = match key.code {
+        16 { QUIT }
+        18 { 23 }
+        21 { REDO }
+        22 { UNDO }
+        31 { SAVE }
+        32 { 20 }
+        33 { 22 }
+        34 { GRID }
+        38 { 21 }
+        46 { COPY }
+        57 { PLAY }
+        0xd3 { CLEAR }
+        _ { 0 }
+    };
+    if id != 0 { return command(work,s,id); }
+    s
+}
+
+fn contains(native.Point p, int x, int y, int width, int height) -> bool {
+    p.x >= x && p.y >= y && p.x-x < width && p.y-y < height
+}
+
+fn target(native.Point p) -> int {
+    if contains(p,24,72,256,256) { return 64+(p.y-72)/16*16+(p.x-24)/16; }
+    if contains(p,444,10,96,28) { return SAVE; }
+    if contains(p,550,10,58,28) { return QUIT; }
+    if contains(p,125,51,52,17) { return GRID; }
+    if contains(p,424,139,66,33) { return PLAY; }
+    if contains(p,496,139,112,33) { return COPY; }
+    for i in 0..3 {
+        if contains(p,424+63*i,70,56,56) { return 10+i; }
+        if contains(p,20+90*i,340,82,30) { return UNDO+i; }
+    }
+    for i in 0..4 {
+        if contains(p,304+78*i,204,70,34) { return 20+i; }
+    }
+    for i in 0..16 {
+        if contains(p,305+38*(i%8),261+34*(i/8),34,30) { return 30+i; }
+    }
+    0
+}
+
+fn gesture(native.Buffer work, mut Studio s, native.MouseEvent e, int hit) -> Studio {
+    if e.cancelled || e.lost_x || e.lost_y { return forget_drag(work,s); }
+    if s.drag != 0 {
+        let released = (e.released&s.drag) != 0;
+        if hit < 64 {
+            if released { return forget_drag(work,s); }
+            s.last = 256;
+        } else if s.last != hit-64 { s = draw(work,s,hit-64); }
+        if released { return commit_frame(work,s); }
+        return s;
+    }
+    if s.capture != 0 {
+        if (e.released&1) != 0 {
+            if hit == s.capture { return command(work,s,hit); }
+            s.capture = 0;
+        }
+        return s;
+    }
+    if e.wheel_up != 0 || e.wheel_down != 0 { return spin(s,e.wheel_up,e.wheel_down); }
+    if (e.pressed & 8) != 0 { return command(work,s,UNDO); }
+    if (e.pressed & 16) != 0 { return command(work,s,REDO); }
+    if e.pressed == 0 { return s; }
+    if hit >= 64 {
+        s.confirm = 0;
+        s.notice = 0;
+        if (e.pressed&4) != 0 {
+            s.ink = color_at(native.view(work),s.frame,hit-64);
+            if s.tool == 3 { s.tool = 0; }
+        } else if (e.pressed&3) != 0 {
+            s.drag = if (e.pressed&2) != 0 { 2 } else { 1 };
+            s.anchor = hit-64;
+            s.last = 256;
+            take_frame(work,s.frame,BEFORE);
+            s = draw(work,s,s.anchor);
+        }
+    } else if (e.pressed&1) != 0 { s.capture = hit; }
+    s
+}

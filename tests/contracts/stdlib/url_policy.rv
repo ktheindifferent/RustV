@@ -112,3 +112,26 @@ fn test_punycode_scalar_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Only the direct source tests can construct inconsistent records.
+fn test_url_invalid_blocks() -> result<unit> {
+    trials(|n| {
+        let raw = sample_bytes(n,16);
+        let address = "2001:db8::2";
+        let block = option_ok_or(network(address+"/0"),"IPv6 wildcard")?;
+        let high = 129+draw(n,16)%871;
+        for prefix in [129,high,MAX_INT] {
+            let broken = Network(block.text,block.address,prefix,block.first,block.last);
+            test.expect(!contains_ip(broken,block.address),"outer prefix overflow");
+            test.expect(!contains_network(block,broken),"inner prefix overflow");
+        }
+        for invalid in [Ip(address,4,raw),Ip(address,6,raw[..n%16]),
+                        Ip(address,6,sample_bytes(n,17)),Ip(address,MAX_INT,raw)] {
+            let broken = Network(block.text,invalid,0,block.first,block.last);
+            test.expect(!contains_ip(block,invalid),"invalid member");
+            test.expect(!contains_ip(broken,block.address),"invalid family or byte count");
+            test.expect(!contains_network(block,broken),"invalid subnet address");
+        }
+        ok(())
+    })
+}

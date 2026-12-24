@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RustV library v1. Keep the checksum over the entire ZIP prefix,
+// the ordered per-file checksums and the optional external pin distinct.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+const LIBRARY_FILES = 4096;
+const LIBRARY_BYTES = 134217728;
+const LIBRARY_ARCHIVE = 138412032;
+const _SUMS = "SHA256SUMS";
+const _HEADER = "RustV library v1 SHA256 ";
+
+fn library_limits() -> (int, int, int) { (LIBRARY_FILES, LIBRARY_BYTES, LIBRARY_ARCHIVE) }
+
+fn library_name(text name) -> bool {
+    if utf8.byte_len(name) > 240 || !valid_name(encoding.bytes(name)) { return false; }
+    for symbol in ["\"", "*", "?", "<", ">", "|"] {
+        if text_contains(name, symbol) { return false; }
+    }
+    for part in text_split(name, "/") {
+        if utf8.ends_with(part, ".") || utf8.ends_with(part, " ") { return false; }
+        let stub = utf8.ascii_lower(utf8.trim_end(text_split(part, ".")[0]));
+        if list_contains(["con", "prn", "aux", "nul", "conin$", "conout$"], stub) {
+            return false;
+        }
+        if utf8.byte_len(stub) == 4 && (utf8.starts_with(stub, "com") || utf8.starts_with(stub, "lpt")) {
+            let c = text_byte_at(stub, 3);
+            if c >= 48 && c <= 57 { return false; }
+        }
+    }
+    true
+}
+
+fn _dependency(text name) -> bool {
+    if utf8.byte_len(name) != 8 || !utf8.starts_with(name, "dep-") { return false; }
+    for i in 4..8 {
+        let c = text_byte_at(name, i);
+        if c < 48 || c > 57 { return false; }
+    }
+    true
+}
+
+fn _directory_name(text name) -> result<unit> {
+    let parts = text_split(name, "/");
+    if list_len(parts) < 2 { return err("missing package directory"); }
+    if parts[0] != "package" && !_dependency(parts[0]) {
+        return err("invalid library directory " + parts[0]);
+    }
+    if list_len(parts) == 2 && utf8.ascii_lower(parts[1]) == "rustv.toml" && parts[1] != "RustV.toml" {
+        return err("invalid manifest name");
+    }
+    ok(())
+}
+
+fn _catalog(list<ZipFile> files) -> result<map<text, bytes>> {
+    if list_len(files) > LIBRARY_FILES { return err("library exceeds 4096 files"); }
+    let mut available = LIBRARY_BYTES;
+    let mut names = set<text>();
+    let mut table = map<text, bytes>();
+    for file in files {
+        let name = encoding.text(file.name)?;
+        if !library_name(name) || !set_insert(names, utf8.lower(name)) {
+            return err("invalid or duplicate archive path " + name);
+        }
+        if name != _SUMS { _directory_name(name)?; }
+        if buf.len(file.data) > available { return err("archive size limit exceeded"); }
+        available -= buf.len(file.data);
+        put(table, name, file.data);
+    }
+    if !map_contains(table, "package/RustV.toml") || !map_contains(table, "package/RustV.lock") {
+        return err("missing library manifest or lockfile");
+    }
+    ok(table)
+}
+
+fn _checksums(map<text, bytes> table) -> bytes {
+    let mut lines = list<text>();
+    for name, data in table {
+        if name != _SUMS { push(lines, sha256(data) + "  " + name + "\n"); }
+    }
+    encoding.bytes(text_join(lines, ""))
+}
+
+fn library_pack(list<ZipFile> files) -> result<bytes> {
+    let table = _catalog(files)?;
+    if list_len(files) >= LIBRARY_FILES { return err("library exceeds 4096 files"); }
+    let mut entries = list<ZipFile>();
+    let mut available = LIBRARY_BYTES;
+    for name, data in table {
+        if utf8.ascii_lower(name) == "sha256sums" { return err("invalid or duplicate archive path"); }
+        push(entries, entry(name, data));
+        available -= buf.len(data);
+    }
+    let sums = _checksums(table);
+    if buf.len(sums) > available { return err("archive size limit exceeded"); }
+    push(entries, entry(_SUMS, sums));
+    // Include the final comment length in the hashed prefix. Hash in
+    // parts before joining the payloads into one contiguous allocation.
+    let mut parts = _zip_parts(entries, LIBRARY_ARCHIVE, encoding.bytes(_HEADER), 64)?;
+    let digest = sha256_parts(parts);
+    push(parts, encoding.bytes(digest));
+    ok(buf.join(parts, b""))
+}
+
+fn library_unpack(bytes data, option<text> expected) -> result<(text, list<ZipFile>)> {
+    let size = buf.len(data);
+    if size > LIBRARY_ARCHIVE { return err("archive size limit exceeded"); }
+    let actual = sha256(data);
+    if let some(pin) = expected {
+        if utf8.ascii_lower(pin) != actual {
+            return err("library SHA-256 does not match the supplied digest");
+        }
+    }
+    if size < 64 { return err("incomplete library archive"); }
+    let state = _sha256_feed(_sha256_start(), size - 64, |i| byte_at(data, i));
+    let comment = encoding.bytes(_HEADER + _sha256_hex(state));
+    if !buf.ends_with(data, comment) { return err("invalid RustV library version or ZIP checksum mismatch"); }
+    let files = unpack(data, LIBRARY_FILES, LIBRARY_BYTES, 240, false, some(comment))?;
+    let table = _catalog(files)?;
+    let some(sums) = map_get(table, _SUMS) else { return err("missing SHA256SUMS"); };
+    if _checksums(table) != sums { return err("library contents differ from SHA256SUMS"); }
+    ok((actual, files))
+}

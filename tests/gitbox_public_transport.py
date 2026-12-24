@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import ssl
+from http_component import tls_peer
 import subprocess
 import tempfile
 import threading
@@ -185,16 +185,13 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     work = Path(tmp)
     git_env = dict(PATH=os.defpath, HOME=str(work), GIT_CONFIG_NOSYSTEM="1",
                    GIT_AUTHOR_DATE="2001-02-03T04:05:06Z", GIT_COMMITTER_DATE="2001-02-03T04:05:06Z")
-    certificate, key = work/"ca.pem", work/"ca.key"
-    untrusted = work/"wrong.pem"
-    for cert, private in [(certificate,key),(untrusted,work/"wrong.key")]:
-        subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=fixture",
-                        "-addext","subjectAltName=IP:127.0.0.1","-keyout",private,"-out",cert],
-                       env=git_env, capture_output=True, check=True)
+    tls, certificate = tls_peer(work)
+    untrusted_dir = work / "other"
+    untrusted_dir.mkdir()
+    _, untrusted = tls_peer(untrusted_dir)
     commits = {fmt: history(fmt) for fmt in ("sha1", "sha256")}
     service = TLSServer(("127.0.0.1", 0), SmartHTTP)
-    service.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    service.context.load_cert_chain(certificate, key)
+    service.context = tls
     service.handshakes = 0
     service.advertisements = []
     service.failures = 0

@@ -154,8 +154,9 @@ The explicit `project generate-lockfile` command in `tools/rust-import/src/proje
 
 On x86-64 and ARM64 Linux musl, exclusive publication invokes the kernel's
 `renameat2` syscall because musl may not export the libc wrapper. Other musl
-architectures use the no-replace hard-link fallback. Run `cargo test --locked
---manifest-path tools/rust-import/Cargo.toml --target x86_64-unknown-linux-musl
+architectures use the no-replace hard-link fallback. Generate the [importer inputs](#offline-library-zips) first. Run
+`RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml
+--target-dir build/import-tests --manifest-path tools/rust-import/Cargo.toml --target x86_64-unknown-linux-musl
 project::lockfile_tests` on an x86-64 host with that Rust target installed.
 
 For standalone packages without `RustV.toml` or a Cargo `[workspace]`, the
@@ -196,8 +197,9 @@ declarations. Reuse its spans only for exactly equal text. Reparse changed
 text before visiting it and validate any output distinct from both parsed
 inputs. Ordinary lowering has no previous source to trust. The importer
 unit tests cover both paths, including changes in byte offsets and syntax
-errors after a different declaration. Run `cargo test --locked
---manifest-path tools/rust-import/Cargo.toml`.
+errors after a different declaration. Run `make build/library_archive.rs build/compression.rs` followed by
+`RUSTV_CORE_DIR="$PWD/build" cargo test --offline --locked --config build/vendor.toml
+--manifest-path tools/rust-import/Cargo.toml --target-dir build/import-tests`.
 
 Canonicalize the temporary root before conversion and before matching a
 generated file to its workspace. This keeps a relative `TMPDIR` valid across
@@ -254,7 +256,12 @@ with the project.
 canonical dependency, ordered by dependency route. Each manifest lists
 its sources, resources and sibling edges explicitly. The lock is generated
 in the staged layout. The `rustv-import` helper in
-`tools/rust-import/src/archive.rs` uses the SDK's ZIP and SHA-256 crates.
+`tools/rust-import/src/archive.rs` handles file access, manifest parsing
+and TOML edits. `core/library_archive.rv` validates paths, enforces limits
+and builds the checksum list. It compiles with the SDK ZIP reader, writer
+and SHA-256 code in `build/library_archive.rs`. The shared `stdlib/zip.rs`
+adapter calls RustV DEFLATE and CRC kernels. The same generated digest
+state serves the streaming file hash and project cache.
 The v1 ZIP comment ends with 64 lowercase hexadecimal characters covering
 all preceding bytes, including the format marker. `SHA256SUMS` lists the
 payload files in path order. An out-of-band pin covers the entire ZIP.
@@ -266,7 +273,7 @@ check sources without running the library. Stage the receiver's manifest
 and lock together. Restore its manifest on a lock publication error.
 The previous version remains untouched on upgrade. For relocation,
 edited inputs, damaged archives and rollback run
-`python3 tests/library_archive.py`. [User guide](../docs/toolchain.md#share-a-library-offline).
+`make build/rustv-import` then `python3 tests/library_archive.py`. [User guide](../docs/toolchain.md#share-a-library-offline).
 
 ### Native project console
 

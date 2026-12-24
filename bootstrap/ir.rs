@@ -68,6 +68,18 @@ pub(super) struct Checked {
     pub snapshot: bool,
 }
 
+// Borrow no more than three bytes, with the same sentinel as text_byte_at.
+// Stage parsers pass this fixed-size value across the RustV boundary.
+#[cfg(rv_scanner)]
+pub(super) fn operator_chars(word: &str) -> (u64, u64, u64) {
+    match *word.as_bytes() {
+        [a] => (a as u64, 256, 256),
+        [a, b] => (a as u64, b as u64, 256),
+        [a, b, c] => (a as u64, b as u64, c as u64),
+        _ => (256, 256, 256),
+    }
+}
+
 impl Instruction {
     pub fn binary(
         left: (usize, Id),
@@ -92,6 +104,12 @@ impl Instruction {
         })
     }
 
+    #[cfg(rv_scanner)]
+    pub fn decode(token: &str) -> Option<(Op, bool)> {
+        super::scanner::rv_decode_operator(operator_chars(token))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn decode(token: &str) -> Option<(Op, bool)> {
         use Op::*;
         let (op, update) = match token {

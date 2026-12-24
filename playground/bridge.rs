@@ -195,6 +195,34 @@ fn integers(value: &Value) -> Result<RvList<u64>, String> {
 
 // The generated RustV encoder uses only value operations. Poll it here so
 // nested CSV cells and optional binary fields can share the same conversion.
+fn wire_ip(ip: crate::url::Ip) -> (String, u64, String) {
+    (ip.p_text, ip.p_version, wire_hex(ip.p_octets))
+}
+
+fn ip_input(value: &Value) -> Result<crate::url::Ip, String> {
+    let Some([name, version, octets]) = value.as_array().map(Vec::as_slice) else {
+        return Err("expected an IP address".into());
+    };
+    Ok(crate::url::Ip {
+        p_text: text(name)?,
+        p_version: number(version)?,
+        p_octets: bytes(octets)?,
+    })
+}
+
+fn network_input(value: &Value) -> Result<crate::url::Network, String> {
+    let Some([name, address, prefix, first, last]) = value.as_array().map(Vec::as_slice) else {
+        return Err("expected an IP network".into());
+    };
+    Ok(crate::url::Network {
+        p_text: text(name)?,
+        p_address: ip_input(address)?,
+        p_prefix: number(prefix)?,
+        p_first: ip_input(first)?,
+        p_last: ip_input(last)?,
+    })
+}
+
 fn wire_hex(data: impl Into<Arc<[u8]>>) -> String {
     ready(async { Ok(crate::encoding::rv_hex(data.into()).await) })
         .expect("hex encoding has no suspension points")
@@ -908,9 +936,16 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         )),
         "url.segment" => Ok(json!(crate::url::rv_segment(text(a)?).await)),
         "url.decode_segment" => Ok(json!(crate::url::rv_decode_segment(text(a)?).await?)),
-        "url.ip" => Ok(json!(crate::url::rv_ip(text(a)?).await.map(|ip| {
-            (ip.p_text, ip.p_version, wire_hex(ip.p_octets))
+        "url.ip" => Ok(json!(crate::url::rv_ip(text(a)?).await.map(wire_ip))),
+        "url.network" => Ok(json!(crate::url::rv_network(text(a)?).await.map(|net| {
+            (net.p_text, wire_ip(net.p_address), net.p_prefix, wire_ip(net.p_first), wire_ip(net.p_last))
         }))),
+        "url.contains_ip" => Ok(json!(
+            crate::url::rv_contains_ip(network_input(a)?, ip_input(b)?).await
+        )),
+        "url.contains_network" => Ok(json!(
+            crate::url::rv_contains_network(network_input(a)?, network_input(b)?).await
+        )),
         "math.fixed64" => Ok(json!(crate::math::rv_fixed64(real(a)?, number(b)?).await)),
         _ if op.starts_with("text.") => text_calls::dispatch(op, v).await,
         _ if op.starts_with("stats.")

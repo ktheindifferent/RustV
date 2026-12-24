@@ -84,6 +84,8 @@ def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, 
            "RUSTV_WEB_CORE": str(module), "RUSTV_SDL_SLICES_RS": str(generated / "sdl_slices.rs"),
            "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
     key_flags = []
+    if worker_api():
+        key_flags.append("--cfg=lantern_audio_blocks")
     input_api = engine_api("input")
     if re.search(r"^\s*F6\s*=", input_api, re.M):
         key_flags.append("--cfg=lantern_key_f6")

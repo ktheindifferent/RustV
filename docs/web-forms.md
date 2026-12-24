@@ -116,6 +116,46 @@ The server returns a JSON receipt. Retrying a completed upload creates another f
 
 Only after the HTTP message and multipart form are complete does Parcel check the files, write the receipt and publish the whole directory with `fs.publish_dir`. If an upload ends early, the staged files are discarded. A successful save does not check whether a file is safe to open. Keep untrusted uploads separate from programs and configuration.
 
+## Resume with Waypoint and Carry
+
+[Waypoint](../examples/web/waypoint.rv) accepts files up to 256 MiB from local [tus 1.0](https://tus.io/protocols/resumable-upload) clients. [Carry](../examples/web/carry.rv) sends one MiB at a time. Try pausing after a single chunk and restarting both programs.
+
+Start Waypoint in a terminal. Use a dedicated directory on a filesystem that supports publishing a directory without replacing another.
+
+```sh
+build/rustv1 run examples/web/waypoint.rv -- build/waypoint 8246
+```
+
+Copy the printed address into `STATION` in a second terminal. The random part belongs to this directory and survives restarts. Keep the address, receipts and download links private. The example listens only on loopback and rejects browser requests that carry an Origin header. It does not authenticate local clients.
+
+Use a file larger than one MiB. This example sends the compiler executable itself. The last argument limits this run to one chunk.
+
+```sh
+STATION='http://127.0.0.1:8246/replace-with-the-printed-key/files'
+build/rustv1 run examples/web/carry.rv -- "$STATION" build/rustv1 build/receipt.json 1
+```
+
+Carry creates a receipt with the assigned upload path, file length and SHA-256 digest. A successful first run pauses at byte 1048576. Stop Waypoint with Ctrl+C and start it again using the same directory. Omit the chunk count to finish the transfer.
+
+```sh
+build/rustv1 run examples/web/carry.rv -- "$STATION" build/rustv1 build/receipt.json
+```
+
+Check the starting offset. Carry asks Waypoint for the saved count, checks the receipt and seeks to that byte. Repeat the command after a lost reply. A changed file or a different station fails before new bytes are sent. If the port changed, use the newly printed station address. To send a different file, choose a fresh receipt name.
+
+Copy the final `/content` link into `DOWNLOAD` and compare the bytes.
+
+```sh
+curl -fsS "$DOWNLOAD" -o build/copy
+cmp build/rustv1 build/copy
+```
+
+### What survives a restart
+
+[http.tus_store](api/http.md#store-resumable-uploads) assigns an ID and stores metadata in `upload.json`. A numbered directory contains one committed PATCH, with `body` and `extent.json` published together. Competing uploads to the same position cannot both publish. The first complete directory wins. GET and HEAD on the download path reject unfinished files. Completed files support ranges across chunk boundaries.
+
+Keep the folder under application control. The server treats the supplied digest as metadata. Use an independent comparison when integrity matters. Successful and abandoned uploads consume disk space until removed. Stop the server before clearing its dedicated folder. Deleting `station.txt` changes the station identity and invalidates existing receipts.
+
 ## Receive a file
 
 Serve a file in one terminal. In another terminal, replace the example URL with the one printed by the server.

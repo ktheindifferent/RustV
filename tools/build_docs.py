@@ -448,13 +448,16 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                           (ROOT / "core/uefi_ata.rv").read_text(),
                           (ROOT / "core/uefi_io.rv").read_text(),
                           (ROOT / "core/uefi_timer.rv").read_text(),
-                          (ROOT / "core/uefi_events.rv").read_text()],
+                          (ROOT / "core/uefi_events.rv").read_text(),
+                          (ROOT / "core/uefi_fault.rv").read_text(),
+                          (ROOT / "core/uefi_link.rv").read_text()],
                  "arduino": [(ROOT / f"core/{name}.rv").read_text()
-                             for name in ("arduino", "arduino_blocks", "arduino_control", "arduino_avr")],
+                             for name in ("arduino", "arduino_records", "arduino_blocks", "arduino_control", "arduino_avr")],
                  "firmware": [(ROOT / "core/firmware.rv").read_text()],
                  "source": [(ROOT / path).read_text() for path in (
                      "core/source.rv", "compiler/scanner.rv", "compiler/integers.rv",
                      "compiler/escapes.rv", "compiler/names.rv", "core/source_playground.rv")],
+                 "modbus": [(ROOT / "core/modbus.rv").read_text()],
                  "mqtt": [(ROOT / "core/mqtt.rv").read_text()],
                  "wire": [(ROOT / "core/wire.rv").read_text()],
                  "devices": [(ROOT / "core/devices.rv").read_text()],
@@ -476,12 +479,14 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "sensors": [(ROOT / ("core/" + part + ".rv")).read_text()
                              for part in ("sensors", "sensors_trace")],
                  "http_stream": [(ROOT / ("core/" + part + ".rv")).read_text()
-                                 for part in ("http_stream", "calendar", "utc", "http_date", "http_content", "http_response")],
+                                 for part in ("http_stream", "calendar", "utc", "http_date", "http_content", "http_response", "http_tus")],
                  "multipart": [(ROOT / "core/multipart.rv").read_text()],
                  "sse": [(ROOT / "core/sse.rv").read_text()],
                  "neural": [(ROOT / "core/neural.rv").read_text()],
-                 "tensor": [(ROOT / "core/tensor.rv").read_text(), (ROOT / "core/tensor_quantized.rv").read_text()],
+                 "tensor": [(ROOT / ("core/" + part + ".rv")).read_text()
+                            for part in ("tensor", "tensor_quantized", "tensor_spatial")],
                  "tokenizer": [(ROOT / "core/tokenizer.rv").read_text()],
+                 "tracing": [(ROOT / "core/tracing.rv").read_text(), (ROOT / "core/json_string.rv").read_text()],
                  "transformer": [(ROOT / "core/transformer.rv").read_text()],
                  "grid": [(ROOT / "core/grid.rv").read_text()],
                  "collections": [collections],

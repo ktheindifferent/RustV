@@ -6,7 +6,7 @@ use super::super::{
     integers::Integer,
     ir::{Checked, Instruction, Op, Value},
 };
-use super::{binary_operator, operator_level, FlowOp, Parser, Result, Scope, PREFIX};
+use super::{infix_at, operator_level, FlowOp, Parser, Result, Scope, PREFIX};
 
 #[cfg(rv_scanner)]
 use super::super::scanner::{
@@ -133,17 +133,11 @@ impl Parser {
     }
 
     pub(super) fn infix(&self, minimum: u8) -> Option<Infix> {
-        let token = binary_operator(self.words.as_slice())?;
-        let (op, false) = Instruction::decode(token)? else { return None };
+        let (op, width) = infix_at(self.words.as_slice())?;
         let level = operator_level(op);
         if level < minimum {
             return None;
         }
-        let width = if matches!(token, "<<" | ">>" | ">=") {
-            2
-        } else {
-            1
-        };
         Some(Infix {
             site: self.words.pos,
             op,

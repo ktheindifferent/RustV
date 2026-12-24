@@ -45,6 +45,14 @@ function sdkBindings(vm, def) {
         if (value instanceof PathValue) return value.name;
         if (value instanceof RecordValue) {
             const field = (key, type) => argument(requireType(value.fields.get(key), type, at), at, true);
+            if (value.name === "url.Ip") {
+                return [field("text", "text"), field("version", "int"),
+                    toHex(requireType(value.fields.get("octets"), "bytes", at))];
+            }
+            if (value.name === "url.Network") {
+                return [field("text", "text"), field("address", "url.Ip"), field("prefix", "int"),
+                    field("first", "url.Ip"), field("last", "url.Ip")];
+            }
             if (value.name === "lantern.Sound" && !nested && value.device) {
                 vm.tick(at, Math.ceil(value.device.frames / 32));
                 return value.device.id;
@@ -294,8 +302,14 @@ function sdkBindings(vm, def) {
     fallible("url.scoped", "text text text");
     bind("url.segment", "text");
     fallible("url.decode_segment", "text");
-    bind("url.ip", "text", optional(([text, version, octets]) =>
-        new RecordValue("url.Ip", [["text", text], ["version", BigInt(version)], ["octets", fromHex(octets)]])));
+    const ipAddress = ([text, version, octets]) =>
+        new RecordValue("url.Ip", [["text", text], ["version", BigInt(version)], ["octets", fromHex(octets)]]);
+    bind("url.ip", "text", optional(ipAddress));
+    bind("url.network", "text", optional(([text, address, prefix, first, last]) =>
+        new RecordValue("url.Network", [["text", text], ["address", ipAddress(address)],
+            ["prefix", BigInt(prefix)], ["first", ipAddress(first)], ["last", ipAddress(last)]])));
+    bind("url.contains_ip", "url.Network url.Ip");
+    bind("url.contains_network", "url.Network url.Network");
     bind("math.fixed64", "f64 int", optional());
     bind("text.escape_html", "text");
     bind("text.parse_f32", "text", optional(Number));
@@ -733,20 +747,19 @@ function sdkBindings(vm, def) {
         const active = voices.filter(voice => voice.active);
         for (const burst of bursts) vm.tick(at, Math.ceil(burst[1] * 44100 / 32));
         const commands = active.map(v => [v.clip, v.position, Math.fround(v.gain * volume), v.pan, v.rate, v.looping]);
-        const reply = request("mix-voices", [Math.min(0.25, dt), commands, bursts, volume], at);
+        const reply = request("mix-voices", [Math.min(0.25, dt), commands, bursts, volume, hadVoices], at);
         if ("Err" in reply) throw new Diagnostic(at, reply.Err);
         const [size, cursors, frames] = reply.Ok;
         for (const [index, cursor] of cursors.entries()) {
             active[index].position = cursor;
-            active[index].active = cursor >= 0;
+            active[index].active = cursor[0] >= 0;
         }
         if (!size) return null;
         vm.allocate(at, size);
         const pointer = vm.wasm.sdk_audio();
         const data = new Float32Array(vm.wasm.memory.buffer.slice(pointer, pointer + size));
-        const segment = hadVoices || active.some(v => v.active) ? frames : 0;
-        if (!segment && !data.some(sample => sample !== 0)) return null;
-        return {kind: "stereo", data, segment};
+        if (!hadVoices && !active.some(v => v.active) && !data.some(sample => sample !== 0)) return null;
+        return {kind: "stereo", data, segment: frames};
     };
     bind("image_width image_height", "image", BigInt);
     bind("image_pixel", "image int int", BigInt);

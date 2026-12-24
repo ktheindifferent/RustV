@@ -125,6 +125,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`tokenizer` · Tokenize bytes and text](api/tokenizer.md)
 - [`test` · Check a RustV program](api/test.md)
 - [`time` · Measure intervals and format timestamps](api/time.md)
+- [`tracing` · Record events and spans](api/tracing.md)
 - [`transformer` · Train a causal transformer](api/transformer.md)
 - [`tween` · Animate a value or sample a curve](api/tween.md)
 
@@ -162,7 +163,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`unicode` · Keep visible characters together](api/unicode.md)
 - [`uuid` · Generate, parse and inspect UUIDs](api/uuid.md)
 - [`xml` · Read XML elements and events](api/xml.md)
-- [`zip_writer` · Create a ZIP archive](api/zip_writer.md)
+- [`zip_writer` · Read and write ZIP archives](api/zip_writer.md)
 
 ### Files and commands
 
@@ -187,6 +188,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`http_stream` · Frame HTTP requests and streamed replies](api/http_stream.md)
 - [`lfs` · Update a Git LFS checkout](api/lfs.md)
 - [`local_http` · Serve a page on loopback](api/local_http.md)
+- [`modbus` · Read sensors and simulate devices with Modbus](api/modbus.md)
 - [`mqtt` · Exchange sensor messages with MQTT](api/mqtt.md)
 - [`multipart` · Upload files with multipart forms](api/multipart.md)
 - [`net` · Connect with TCP, UDP and WebSockets](api/net.md)

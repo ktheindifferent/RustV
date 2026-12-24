@@ -470,7 +470,7 @@ Run `python3 tests/instructions.py`, `python3 tests/operator_order.py` and `pyth
 
 ## Compound assignments
 
-Keep `assignment_at` in `compiler/syntax.rv` in sync with the seed, `bit_assignment` in `bootstrap/parser.rs`, formatting and lint. Recognize `>>=` after a writable place. Scanning it as one token would break `list<list<int>>=...`. The scanner sees `<<=` as `<` followed by `<=`. The formatter must preserve the distinct tokens of a spaced `< < =`.
+In stages one and two, `assignment_at` in `compiler/syntax.rv`, formatting and lint use `bit_update` in `compiler/operators.rv`. Keep the stage-zero `bit_assignment` in `bootstrap/parser.rs` in sync. Recognize `>>=` after a writable place. Scanning it as one token would break `list<list<int>>=...`. The scanner sees `<<=` as `<` followed by `<=`. The formatter must preserve the distinct tokens of a spaced `< < =`.
 
 Evaluate indices and the right operand before taking the destination's mutable borrow. `RvAdd`, `RvNumber` and `RvInteger` in `bootstrap/scalar.rs` supply the operand types for assignments whose payload comes from `?`. Run `python3 tests/bit_updates.py` to check signed and unsigned values, shift masking, evaluation order, early return and editor handling across all stages.
 

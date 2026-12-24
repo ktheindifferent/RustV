@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+export fn test_kernel_atlas_grid(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let columns = 1+n%10;
+    let rows = 1+(n/53)%6;
+    let count = rows*columns;
+    let w = columns*2;
+    let h = rows*3;
+    let image = native.region(work,0,w*h*4);
+    for i in 0..w*h { native.put_uint(image,i*4,(i<<8)|((i^n)&255),4,false); }
+    let raw = native.view(image);
+    let name = hex"ce940062";
+    let some(size) = native.atlas_grid_size(name,w,h,columns,rows)
+        else { return violation(report,b"grid size"); };
+    let expected = 12+4*w*h+23*count+(if count>10 { count-10 } else { 0 });
+    if size != expected || native.atlas_grid(native.region(out,0,size-1),name,w,h,columns,rows,raw) != none() ||
+        native.atlas_grid(out,name,w,h,columns,rows,native.slice(raw,0,w*h*4-1)) != none() ||
+        !guard(out,0) || native.atlas_grid(out,name,w,h,columns,rows,raw) != some(size) ||
+        !guard(out,size) { return violation(report,b"grid storage"); }
+    let archive = native.slice(native.view(out),0,size);
+    let index = native.region(work,1600,8*count);
+    let slots = native.view(index);
+    if native.atlas_storage(archive) != some(count*8) ||
+        native.atlas_open(archive,native.region(index,0,8*count-1)) != none() {
+        return violation(report,b"index length");
+    }
+    let some(a) = native.atlas_open(archive,index) else { return violation(report,b"atlas open"); };
+    if a.width != w || a.height != h || a.count != count ||
+        native.atlas_frame(archive,a,slots,count) != none() ||
+        native.atlas_find(archive,a,slots,b"other") != none() || !guard(work,1600+8*count) {
+        return violation(report,b"header or index limit");
+    }
+    let key = native.region(work,2100,16);
+    for i in 0..count {
+        let some(s) = native.atlas_frame(archive,a,slots,i)
+            else { return violation(report,b"ordered frame"); };
+        let label = native.write_number(key,native.write_bytes(key,native.writer(),hex"ce9400622d"),i,10,1);
+        let wanted = native.slice(native.view(key),0,label.size);
+        if label.failed || !native.equal(native.sprite_name(archive,s),wanted) ||
+            native.atlas_find(archive,a,slots,wanted) != some(s) ||
+            s.left != 0 || s.top != 0 || s.width != 2 || s.height != 3 ||
+            s.columns != 2 || s.rows != 3 { return violation(report,b"name or bounds"); }
+        for q in 0..6 {
+            let p = native.Point(q%2,q/2);
+            let at = (i/columns*3+p.y)*w+i%columns*2+p.x;
+            if native.sprite_rgba(archive,s,2,3,p) != some((at<<8)|((at^n)&255)) {
+                return violation(report,b"wrong texel");
+            }
+        }
+    }
+    0
+}
+
+export fn test_kernel_atlas_reject(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let pixels = hex"ff0000ff11223344";
+    let index = native.region(work,0,16);
+    if native.atlas_grid_size(b"",2,1,2,1) != none() ||
+        native.atlas_grid_size(b"z",2,1,0,1) != none() ||
+        native.atlas_grid_size(hex"eda080",2,1,2,1) != none() ||
+        native.atlas_grid_size(native.slice(native.view(work),0,127),2,1,2,1) != none() ||
+        native.atlas_grid_size(b"z",~0,~0,~0,~0) != none() ||
+        native.atlas_grid_size(b"z",4097,1,4097,1) != none() ||
+        native.atlas_grid_size(b"z",3,4,1,3) != none() ||
+        native.atlas_grid(out,b"z",2,1,2,1,pixels) != some(60) {
+        return violation(report,b"invalid grid");
+    }
+    let root = native.view(out);
+    let page = native.slice(root,0,60);
+    for length in 0..60 {
+        if native.atlas_open(native.slice(page,0,length),index) != none() {
+            return violation(report,b"short sheet");
+        }
+    }
+    if native.atlas_open(native.slice(root,0,61),index) != none() {
+        return violation(report,b"trailing sheet");
+    }
+    for offset in array[0,4,5,6,8,10,12,13,15,17,19,21,23,26,28,29,32,49] {
+        let saved = native.u8(page,offset);
+        native.put_u8(out,offset,255);
+        if native.atlas_open(page,index) != none() { return violation(report,b"malformed entry"); }
+        native.put_u8(out,offset,saved);
+    }
+    native.put_u8(out,51,48);
+    if native.atlas_open(page,index) != none() { return violation(report,b"duplicate"); }
+    native.put_u8(out,51,49);
+    let some(a) = native.atlas_open(page,index) else { return violation(report,b"restore"); };
+    let short = native.slice(native.view(index),0,15);
+    let some(s) = native.atlas_frame(page,a,native.view(index),1)
+        else { return violation(report,b"frame"); };
+    native.fill_u8(index,0,16,255);
+    if native.atlas_frame(page,a,short,0) != none() ||
+        native.atlas_find(page,a,short,b"z-0") != none() ||
+        native.atlas_frame(page,a,native.view(index),1) != none() ||
+        native.atlas_find(page,a,native.view(index),b"z-1") != none() ||
+        native.sprite_rgba(native.slice(page,0,59),s,1,1,native.Point(0,0)) != none() ||
+        native.sprite_rgba(page,s,~0,1,native.Point(1,0)) != none() ||
+        native.sprite_rgba(page,s,1,1,native.Point(1,0)) != none() ||
+        native.sprite_rgba(page,s,1,1,native.Point(0,0)) != some(0x11223344) ||
+        !guard(out,60) || !guard(work,16) { return violation(report,b"stale index or pixels"); }
+    0
+}
+
+export fn test_kernel_atlas_canvas(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // A 2-by-1 trim in the middle of a 4-by-3 logical frame. A texel
+    // outside the source region must never leak into the scaled copy.
+    let page = hex"525641540100030001000100010100000002000100010001000400030041ff00ffffFF00008000ff00ff";
+    let some(a) = native.atlas_open(page,work) else { return violation(report,b"trimmed header"); };
+    let some(s) = native.atlas_find(page,a,native.view(work),b"A")
+        else { return violation(report,b"trimmed lookup"); };
+    if s.left != 1 || s.top != 1 || s.width != 4 || s.height != 3 ||
+        s.columns != 2 || s.rows != 1 { return violation(report,b"trim"); }
+    let some(screen) = native.surface(18,12,20,n%2) else { return violation(report,b"surface"); };
+    let some(c) = native.canvas_at(screen,1,1,8,5,2) else { return violation(report,b"canvas"); };
+    let origin = native.Point(1,1);
+    if native.canvas_sprite(out,c,origin,8,3,page,s) ||
+        native.canvas_sprite(out,c,origin,~0,~0,page,s) ||
+        native.canvas_sprite(out,c,origin,6,3,native.slice(page,0,41),s) ||
+        native.canvas_sprite(native.region(out,0,959),c,origin,6,3,page,s) ||
+        !native.canvas_sprite(out,c,origin,0,3,page,s) || !guard(out,0) ||
+        !native.surface_fill(out,screen,0,0,18,12,0x204060) ||
+        !native.canvas_sprite(out,c,origin,6,3,page,s) {
+        return violation(report,b"draw validation");
+    }
+    let pixels = native.view(out);
+    for y in 0..12 {
+        for x in 0..18 {
+            let colored = y>=5 && y<7 && x>=7 && x<13;
+            let want = if !colored { 0x204060 } else if x<9 { 0x902030 } else { 0x00ff00 };
+            if native.surface_read(pixels,screen,x,y) != some(want) {
+                return violation(report,b"scale or blend");
+            }
+        }
+        if native.u64(pixels,80*y+72) != 0xa5a5a5a5a5a5a5a5 { return violation(report,b"row pad"); }
+    }
+    for y in 0..3 {
+        for x in 0..6 {
+            let want = if y != 1 || x < 2 || x >= 5 { 0 } else if x == 2 { 0xff000080 } else { 0x00ff00ff };
+            if native.sprite_rgba(page,s,6,3,native.Point(x,y)) != some(want) {
+                return violation(report,b"hit test");
+            }
+        }
+    }
+    if !guard(out,960) || !guard(work,8) { return violation(report,b"canvas scratch"); }
+    0
+}
+
+export fn test_kernel_atlas_raw(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1+n%9;
+    let h = 1+(n/9)%7;
+    let width = 1+(n/17)%17;
+    let height = 1+(n/43)%13;
+    if (native.sprite(data,w,h) != none()) != (native.length(data) == 4*w*h) || native.sprite(data,~0,h) != none() ||
+        native.sprite(data,0,0) != none() { return violation(report,b"buffer length"); }
+    native.copy(work,0,data,0,native.length(data));
+    let raw = native.slice(native.view(work),0,4*w*h);
+    let some(frame) = native.sprite(raw,w,h) else { return violation(report,b"raw data"); };
+    if native.length(native.sprite_name(raw,frame)) != 0 { return violation(report,b"raw name"); }
+    let some(s) = native.surface(width,height,width,n%2)
+        else { return violation(report,b"target"); };
+    let some(c) = native.canvas_fit(s,width,height)
+        else { return violation(report,b"target canvas"); };
+    if !native.surface_fill(out,s,0,0,width,height,0xc47253) ||
+        !native.canvas_sprite(out,c,native.Point(0,0),width,height,raw,frame) {
+        return violation(report,b"draw raw");
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let col = (x*w+w/2)/width;
+            let row = (y*h+h/2)/height;
+            let p = (row*w+col)*4;
+            let packet = native.read_uint(raw,p,4,false);
+            if native.sprite_rgba(raw,frame,width,height,native.Point(x,y)) != packet {
+                return violation(report,b"center sample");
+            }
+            let alpha = native.u8(raw,p+3);
+            let mut rgb = 0;
+            for i, backdrop in array[196,114,83] {
+                let color = native.u8(raw,p+i);
+                rgb = 256*rgb+(backdrop*(255-alpha)+alpha*color+127)/255;
+            }
+            if native.surface_read(native.view(out),s,x,y) != some(rgb) {
+                return violation(report,b"alpha");
+            }
+        }
+    }
+    if !guard(out,4*width*height) { return violation(report,b"pixel bounds"); }
+    0
+}
+
+export fn test_kernel_atlas_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    native.fill_u8(work,0,128,65);
+    let p = native.view(work);
+    if native.atlas_grid_size(native.slice(p,0,126),11,1,11,1) != none() ||
+        native.atlas_grid_size(native.slice(p,0,126),10,1,10,1) == none() ||
+        native.atlas_grid_size(native.slice(p,0,123),4096,1,4096,1) == none() ||
+        native.atlas_grid_size(native.slice(p,0,124),4096,1,4096,1) != none() ||
+        native.atlas_grid_size(b"a",4096,4097,1,1) != none() ||
+        native.atlas_grid_size(b"a",16385,1,1,1) != none() ||
+        native.atlas_grid_size(b"a",16384,1024,1,1) == none() {
+        return violation(report,b"sheet or name limit");
+    }
+    let some(size) = native.atlas_grid(out,b"i",2,1,2,1,hex"0102030405060708")
+        else { return violation(report,b"pair"); };
+    let page = native.slice(native.view(out),0,size);
+    native.put_uint(out,25,4096,2,true);
+    native.put_uint(out,27,4096,2,true);
+    if native.atlas_open(page,work) != none() { return violation(report,b"restored area"); }
+    native.put_uint(out,27,4095,2,true);
+    let some(a) = native.atlas_open(page,work) else { return violation(report,b"area near limit"); };
+    let some(s) = native.atlas_frame(page,a,p,0) else { return violation(report,b"small trim"); };
+    let x = n%0x7fffffff;
+    if native.sprite_rgba(page,s,1,1,native.Point(0,0)) != some(0) ||
+        native.sprite_rgba(page,s,0x7fffffff,0x7fffffff,native.Point(0,0)) != some(0x01020304) ||
+        native.sprite_rgba(page,s,0x7fffffff,0x7fffffff,native.Point(x,0x7ffffffe)) != some(0) ||
+        !guard(out,size) || !guard(work,128) { return violation(report,b"extreme scale"); }
+    0
+}

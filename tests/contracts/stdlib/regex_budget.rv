@@ -121,3 +121,191 @@ fn test_regex_record_failures() -> result<unit> {
         ok(())
     })
 }
+
+// Classify bytes using literal alphabets, independently of the parser's
+// interval lists. No non-ASCII byte belongs to an ASCII class.
+fn regex_ascii_byte(text name, int c) -> bool {
+    if c >= 128 { return false; }
+    let lower = bytes.contains(b"abcdefghijklmnopqrstuvwxyz",c);
+    let upper = bytes.contains(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ",c);
+    let digit = bytes.contains(b"0123456789",c);
+    let alnum = lower || upper || digit;
+    let control = c < 32 || c == 127;
+    match name {
+        "alnum" { alnum }
+        "alpha" { upper || lower }
+        "ascii" { true }
+        "blank" { c == 9 || c == 32 }
+        "cntrl" { control }
+        "digit" { digit }
+        "graph" { !control && c != 32 }
+        "lower" { lower }
+        "print" { !control }
+        "punct" { !control && c != 32 && !alnum }
+        "space" { bytes.contains(hex"090a0b0c0d20",c) }
+        "upper" { upper }
+        "word" { alnum || c == 95 }
+        _ { digit || bytes.contains(b"ABCDEFabcdef",c) }
+    }
+}
+
+fn test_regex_ascii_classes() -> result<unit> {
+    let names = ["alnum","alpha","ascii","blank","cntrl","digit","graph",
+                 "lower","print","punct","space","upper","word","xdigit"];
+    trials(|n| {
+        let cases = if n == 0 { names } else { [names[draw(n,1)%list_len(names)]] };
+        let data = if n == 0 {
+            option_ok_or(bytes.from_octets([for i in 0..256 { i }]),"byte table")?
+        } else { sample_bytes(n,n%65) };
+        for name in cases {
+            for negated in [false,true] {
+                let class = if negated { "^"+name } else { name };
+                let pattern = "(?-u:[[:"+class+":]])";
+                let source = compile_bytes(pattern,false,false,false)?;
+                let native = regex.compile_bytes(pattern,false,false,false)?;
+                let mut kept = list<int>();
+                for i in 0..bytes.len(data) {
+                    if regex_ascii_byte(name,data[i]) == negated { push(kept,data[i]); }
+                }
+                let expected = option_ok_or(bytes.from_octets(kept),"filtered bytes")?;
+                test.equal(replace_bytes(source,data,b"",0,true),expected);
+                test.equal(regex.replace_bytes(native,data,b"",0,true),expected);
+                test.equal(matches_bytes(source,data),bytes.len(expected) != bytes.len(data));
+                test.equal(regex.matches_bytes(native,data),bytes.len(expected) != bytes.len(data));
+                // A complemented byte class can match an invalid UTF-8 byte.
+                test.equal(is_ok(compile(pattern)),!negated);
+                test.equal(is_ok(regex.compile(pattern)),!negated);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_regex_boundary_offsets() -> result<unit> {
+    let patterns = ["\\b","\\B","\\<","\\>","\\b{start}","\\b{end}","\\b{start-half}","\\b{end-half}"];
+    let symbols = ["A","β","_","9","猫","\u{301}"," ","。","💡","\0","-","\n"];
+    let widths = [1,2,1,1,3,2,1,3,4,1,1,1];
+    trials(|n| {
+        let mut input = "";
+        let mut offsets = [0];
+        let mut words = [false];
+        let size = if n == 0 { list_len(symbols) } else { n%24 };
+        for i in 0..size {
+            let index = if n == 0 { i } else { draw(n,i)%list_len(symbols) };
+            input += symbols[index];
+            push(offsets,offsets[i]+widths[index]);
+            push(words,index < 6);
+        }
+        push(words,false);
+        for k, pattern in patterns {
+            let mut expected = list<int>();
+            for i in 0..size+1 {
+                let before = words[i];
+                let after = words[i+1];
+                let valid = match k {
+                    0 { before != after }
+                    1 { before == after }
+                    2 | 4 { !before && after }
+                    3 | 5 { before && !after }
+                    6 { !before }
+                    _ { !after }
+                };
+                if valid { push(expected,offsets[i]); }
+            }
+            let source = compile(pattern)?;
+            let native = regex.compile(pattern)?;
+            let a = find_all(source,input);
+            let b = regex.find_all(native,input);
+            test.equal(list_len(a),list_len(expected));
+            test.equal(list_len(b),list_len(expected));
+            for i, at in expected {
+                test.equal((a[i].start,a[i].end,a[i].text),(at,at,""));
+                test.equal((b[i].start,b[i].end,b[i].text),(at,at,""));
+            }
+        }
+        ok(())
+    })
+}
+
+// The braced and eight-digit forms denote scalars. Only a fixed two-digit
+// escape with Unicode disabled may consume an arbitrary raw byte.
+fn test_regex_escape_limits() -> result<unit> {
+    trials(|n| {
+        let choices = [0,127,128,2047,2048,0xd7ff,0xe000,0xffff,0x10000,0x10ffff,n%0x110000];
+        for i, code in choices {
+            if n != 0 && i < 10 && i != draw(n,0)%10 { continue; }
+            if code >= 0xd800 && code <= 0xdfff { continue; }
+            let mut scalar = "";
+            text_push_codepoint(scalar,code);
+            let octets = option_ok_or(bytes.from_octets([0,code/65536,(code/256)%256,code%256]),"escape bytes")?;
+            let digits = encoding.hex(octets);
+            let spelling = "\\A\\U"+digits+"\\x{"+digits+"}\\z";
+            let source = compile(spelling)?;
+            let native = regex.compile(spelling)?;
+            let pair = scalar+scalar;
+            test.equal(find(source,pair),some(pair));
+            test.equal(regex.find(native,pair),some(pair));
+            test.expect(!is_match(source,scalar) && !regex.is_match(native,pair+"!"),"unanchored escape");
+        }
+        let raw = option_ok_or(bytes.from_octets([128+n%128]),"raw byte")?;
+        let spelling = "(?-u:\\x"+encoding.hex(raw)+")";
+        test.expect(is_err(compile(spelling)) && is_err(regex.compile(spelling)),"raw byte in text");
+        test.expect(matches_bytes(compile_bytes(spelling,false,false,false)?,raw),"raw byte");
+        test.expect(regex.matches_bytes(regex.compile_bytes(spelling,false,false,false)?,raw),"raw byte in SDK");
+
+        let invalid = ["\\","\\x","\\x{}","\\x{1","\\uD800","\\uDFFF","\\U00110000","\\x{ffffffff}",
+                       "\\p","\\p{Greek","(?-u:\\pL)","\\b{bad}","\\b{start","[\\A]","[\\d-z]",
+                       "[a-\\s]","[x-","(?i-i:x)","(?--u:a)","(?q:z)","(?=x)","(?<1x>x)",
+                       "a{4294967296}","a{4,2}","a{1,3","(?<unfinished","\\y","\\0"];
+        for i, pattern in invalid {
+            if n == 0 || i == n%list_len(invalid) {
+                test.expect(is_err(compile(pattern)),"source accepted "+pattern);
+                test.expect(is_err(regex.compile(pattern)),"SDK accepted "+pattern);
+            }
+        }
+        ok(())
+    })
+}
+
+// Split a run of Greek letters into bounded captures. ASCII and nonword
+// punctuation terminate the run even when the following word is Greek.
+fn test_regex_unicode_runs() -> result<unit> {
+    trials(|n| {
+        let limit = 1+draw(n,0)%8;
+        let count = 1+n%19;
+        let word = text.repeat("β",count);
+        let first = text.repeat("β",if count < limit { count } else { limit });
+        let prefix = "字a_💡";
+        let input = prefix+word+"!Ω";
+        let expression = "(?P<token>[\\w&&\\p{sc:Greek}]{1,"+int_text(limit)+"})";
+        let source = compile(expression)?;
+        let native = regex.compile(expression)?;
+        let groups = [some(first),some(first)];
+        test.equal(captures(source,input),some(groups));
+        test.equal(regex.captures(native,input),some(groups));
+        test.expect(is_none(captures(source,prefix)),"non-Greek capture");
+        let cap = draw(n,1)%(count+3);
+        let amount = (count+limit-1)/limit;
+        let hits = _collect(source,input,cap);
+        test.equal(list_len(hits),if cap > amount { amount+1 } else { cap });
+        for i, hit in hits {
+            let at = if i == amount { 10+2*count } else { 9+2*limit*i };
+            let size = if i == amount { 2 } else if (i+1)*limit > count {
+                2*(count-i*limit)
+            } else { 2*limit };
+            test.equal((hit.start,hit.end),(at,at+size));
+        }
+        let mut expected = prefix;
+        for i in 0..amount {
+            let length = if (i+1)*limit > count { count-i*limit } else { limit };
+            let piece = text.repeat("β",length);
+            if cap == 0 || i < cap { expected += "("+piece+")"; }
+            else { expected += piece; }
+        }
+        expected += if cap == 0 || cap > amount { "!(Ω)" } else { "!Ω" };
+        let template = "($"+"{token})";
+        test.equal(replace(source,input,template,cap,false),expected);
+        test.equal(regex.replace(native,input,template,cap,false),expected);
+        ok(())
+    })
+}

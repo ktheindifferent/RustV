@@ -296,6 +296,8 @@ fn main() -> result<unit> {
     let object = elf.relocatable64(62,true,[code],symbols,list<elf.Relocation>())?;
     let app = uefi.link_events(object,"events","tables","",true,false)?;
     let keys = uefi.link_keyboard(object,"events","tables","",false,false)?;
+    let mouse = uefi.link_mouse(object,"events","tables","",false,false)?;
+    if uefi.summary(mouse).entry != uefi.summary(keys).entry { return err("pointer layout"); }
     if uefi.summary(keys).entry != uefi.summary(app).entry { return err("loader size changed"); }
     let image = pe.parse(uefi.application(app,uefi.defaults(),b"")?)?;
     if pe.header(image).image_size > 0 { print(int_text(uefi.summary(app).entry)); }
@@ -318,3 +320,43 @@ Task `~0` asks the entry to initialize the clock with [native.timer_open](native
 ### `uefi.link_keyboard`
 
 Link the same timed adapter with a polling keyboard. The booleans still select serial and disk. Passing `false,false` gives a keyboard and clock alone. Use [native.keyboard_present](native.md#read-the-pc-keyboard) before opening the clock, then decode reports with `native.poll_keyboard`. The loader reads the keyboard after a successful clock setup. It uses no controller configuration commands. Use [rustv-os --keyboard](../kernels.md#read-a-pc-keyboard) for a checked entry.
+
+### `uefi.link_mouse`
+
+Link the same entry with the keyboard and a PS/2 mouse. The booleans select COM1 and primary ATA. Before returning a valid clock descriptor on task `~0`, check `native.keyboard_present`. The loader enables the second port, negotiates a packet format and starts reporting. Use [native.poll_mouse](native.md#read-a-pc-mouse) for later calls. The stack reservation and kernel offsets stay the same. Use [rustv-os --mouse](../kernels.md#read-a-pc-mouse) for a checked adapter.
+
+## Link an exception handler
+
+Use [`rustv-os --faults`](../kernels.md#stop-on-a-kernel-fault) for a source kernel. The low-level linker accepts a complete object with trusted setup and reporting functions. This example reserves the loader page with three one-byte symbols and checks the entry layout without running the image.
+
+```rustv playground
+use std elf;
+use std uefi;
+
+fn main() -> result<unit> {
+    let part = elf.Part(".text",6,16,hex"c3c3c3",0);
+    let names = [elf.Symbol("entry",1,2,0,1,0,1),elf.Symbol("install",1,2,0,1,1,1),
+        elf.Symbol("report",1,2,0,1,2,1)];
+    let obj = elf.relocatable64(62,true,[part],names,list<elf.Relocation>())?;
+    let devices = uefi.Devices(false,false,false,false,false);
+    let program = uefi.link_faults(obj,"entry","","","install","report",devices)?;
+    print(int_text(uefi.summary(program).entry));
+    ok(())
+}
+```
+
+```text
+12288
+```
+
+### `uefi.Devices`
+
+Select the serial, ATA, timer, keyboard and mouse entry options in that order. Mouse input implies keyboard input. Both require a timer. Timed entries require an ACPI collector. Select five false values for the ordinary kernel entry.
+
+### `uefi.link_faults`
+
+Supply the object or archive, entry, ACPI collector, page setup, descriptor builder, fault reporter and device options. Use an empty name for an unused collector or page setup. All named functions must have distinct addresses in executable sections of the selected object. The linker checks names and addresses. The caller is responsible for matching the entry types.
+
+The descriptor builder takes `(native.Buffer data, int base, int first)`. Return 1 after [building the tables](native.md#prepare-x64-exception-tables) with a 12-byte vector stride, stacks at `base+12288` and 69,632 bytes per stack including the guard. For paged kernels use [`native.x64_fault_map`](native.md#map-exception-stacks-and-draw-a-report). The loader installs the tables after ACPI capture and before page setup.
+
+The reporter takes `(native.Buffer video, native.View boot, native.View frame, native.Buffer message)`. The frame holds 192 bytes in [RustV exception order](native.md#inspect-an-x64-fault). Write the message into the supplied 1,024-byte buffer and return its length. A length above 1,024 suppresses emulator output. The source command generates this adapter for you.

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use local loupe;
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std io;
+use std atlas as a;
+
+fn open_sprite(bytes raw) -> result<image> {
+    // Bound the expanded image as well as the compressed file.
+    if buf.len(raw) < 33 || raw[..16] != hex"89504e470d0a1a0a0000000d49484452" {
+        return err("expected PNG input");
+    }
+    let width = option_ok_or(encoding.read_uint_be(raw,16,4),"missing PNG width")?;
+    let height = option_ok_or(encoding.read_uint_be(raw,20,4),"missing PNG height")?;
+    if width == 0 || width > 512 || height == 0 || height > 512 || width*height > 65536 {
+        return err("PNG exceeds the sprite limits");
+    }
+    let pic = decode_png(raw)?;
+    if image_width(pic) != width || image_height(pic) != height { return err("PNG size mismatch"); }
+    ok(pic)
+}
+
+fn main() -> result<unit> {
+    let argv = args();
+    let sprites = list_first(argv) == some(path("--atlas"));
+    let paths = if sprites { argv[1..] } else { argv };
+    if list_len(paths) != 2 && list_len(paths) != 3 {
+        return err("usage: enlarge [--atlas] INPUT OUTPUT [MODEL.safetensors]");
+    }
+    let output = paths[1];
+    if fs.entry_exists(output)? { return err("choose a new output file"); }
+    let raw = fs.read_regular_bounded(paths[0],4*1024*1024)?;
+    let model = if list_len(paths) == 3 { fs.read_regular_bounded(paths[2],65536)? }
+        else { embed_bytes("loupe.safetensors") };
+    let weights = loupe.load(model)?;
+    let (encoded,summary) = if sprites {
+        let scaled = loupe.enlarge_sheet(weights,a.decode(raw)?,16)?;
+        let (w,h) = a.size(scaled);
+        let n = list_len(a.frames(scaled));
+        (a.encode(scaled)?,f"{n} frames in {w} x {h} RVAT")
+    } else {
+        let src = open_sprite(raw)?;
+        let w = image_width(src);
+        let h = image_height(src);
+        let pixels = loupe.enlarge(weights,image_bytes(src),w,h,16)?;
+        let bigger = image_rgba(w*2,h*2,pixels)?;
+        (encode_png(bigger),f"{w} x {h} to {w*2} x {h*2} RGBA")
+    };
+    let writer = io.stage(output)?;
+    io.write(writer,encoded)?;
+    io.commit(writer)?;
+    io.write_line(summary)
+}

@@ -243,6 +243,18 @@ Native API topics can follow the RustV block with a `text` fence. Confirm that o
 
 `core/stats.rv` implements finite sample operations and `core/stats_series.rv` computes running population summaries and medians. `stdlib/modules/stats_series.rs` shares list snapshots with the synchronous code. `stats_types.rs` supplies the fused multiply-add to recover the division remainder in a compensated mean. The column worker uses the same median on its private values. Both run on native, synchronous and compiled WebAssembly targets. `core/stats_columns.rv` owns table selections, batch validation, repeated-handle merges, frequency counts, modes and ranking. Keep `Rows` bound to the native CSV rows to avoid copying the outer list. Check the widest requested column against the shortest input row before taking the lock. Each merge first snapshots the source and releases its lock. A ranking holds an immutable count map while the table can accept more rows. A limited result keeps only the best requested keys. Run `python3 tools/contracts.py stdlib.stats --measure-stdlib` and `python3 tests/data.py`.
 
+In `core/stats.rv`, `_totals` uses base 2³² digits for each sign and
+the weight sum. Finite samples have at most 2,098 bits in units of
+2⁻¹⁰⁷⁴. Doubling the numerator supplies the final rounding bit.
+`_divide_sample` divides by an ordinary window length one digit at a
+time. `_rounded_total` also handles exact products and large divisors.
+Moving windows add the opposite of each outgoing value. A single
+floating correction loses the unit in `[1e200, 1e100, 1, -1e200, -1e100]`.
+Keep products exact too. With weights `[3, 1, 5]`, normalizing first
+loses the small term in `[2⁶⁰, -3 × 2⁶⁰, 1]`. Run
+`python3 tools/contracts.py stdlib.stats_inputs --stage 2 --seed 73161 --cases 512`
+for cancellation, subnormals and both sides of the overflow tie.
+
 `_Sum` in `core/stats_columns.rv` holds exact signed totals as two words until the first float. A u64 count of i64 inputs cannot overflow a signed 128-bit sum. Preserve a sticky bit for any discarded nonzero digits before converting the high 64 bits to binary64. Rounding the words separately can double-round near a midpoint. `test_stats_column_totals` in `tests/contracts/stdlib/stats.rv` checks both sides of the tie at 2⁶⁵ and repeated doubling near the count limit.
 
 `core/stats_fields.rv` promotes a column from integers to reals, text and bytes. Preserve raw byte extrema when an early prefix looks numeric. `core/table_summary.rv` handles extrema, population moments and batch merging. The worker adapter in `stats_table.rs` takes the cell out of its slot while updating it. Cloning on every row would repeatedly detach its frequency map and median list. The two SDK builders emit the shared synchronous runtime from `core/native_core.rv`. Empty batches must preserve the populated side. Run `python3 tests/data.py` to check finite and overflowing populations, mixed byte fields and the optional treatment of missing values as zero. The compiler checks table calls and types at the source in synchronous and compiled web builds, including aliases. Keep the `n - 1` sample denominator separate from the existing population API.
@@ -253,7 +265,7 @@ Rolling summaries combine adjacent block suffixes and prefixes, avoiding cancell
 
 Shape statistics use `centered` offsets, so the common scale cancels and huge samples do not overflow. `kendall` sorts by x and then y, so the discordant pairs are exactly the inversions that a merge sort counts in y. `_erfc` sums a positive series below 1 and evaluates the continued fraction with Lentz's method from 1 up to 27.5, where it underflows. `_gaussian` splits its argument at a multiple of 1/16 as in Cody's algorithm so squaring adds no rounding error. Against `math.erfc` the CDF stays within 9e-15 relative error for |z| ≤ 6 and 2e-13 in the far tails, where rounding `z / sqrt(2)` dominates. Python's `NormalDist.cdf` returns zero at z = -20, so use `0.5 * math.erfc(-z / math.sqrt(2))` as the reference. The AS 241 coefficients in `normal_quantile` match `statistics._normal_dist_inv_cdf` exactly.
 
-Run `python3 tests/stats_windows.py` for 5,352 windows compared with Python, extreme magnitudes, input validation, synchronous hosts and executable examples. Run `python3 tests/stats_numeric.py` for the three-stage edge cases, 1,920 comparisons with Python and the reference programs. `tests/lantern_component.py` checks the same edge cases in compiled WebAssembly.
+Run `python3 tests/stats_windows.py` for 5,352 windows compared with Python, extreme magnitudes, input validation, synchronous hosts and executable examples. Run `python3 tests/stats_numeric.py` for the three-stage edge cases, 1,920 distribution checks, 5,073 comparisons with exact rational arithmetic and the reference programs. `tests/lantern_component.py` checks the same edge cases in compiled WebAssembly.
 
 ## Complex arithmetic and integration
 
@@ -980,10 +992,18 @@ Use `make build/zip_writer.rs build/compression.rs` before a standalone
 Cargo test. Run `RUSTV_CORE_DIR="$PWD/build" cargo test --offline --locked --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p zip_writer`
 for synthetic 64-bit fields, limits and names. Run
 `python3 tests/zip_writer.py KIT` to verify both drivers, Python
-interoperability, the ZIP64 member threshold and the independent Rust
-host reader. The latter consumes `zip` through `--sdk-crate zip`. Select
-`rustv_modules/portable-zip` when packaging the writer to preserve this
-host interface. The standalone package needs only `rustv_std`.
+interoperability and the ZIP64 member threshold. The standalone
+package needs only `rustv_std`.
+
+`core/zip_reader.rv` checks the directory before inflating any files.
+Traversal by increasing local offset detects duplicate and overlapping
+records and gaps. A separate index preserves directory order in the result.
+The checks bound both compressed and uncompressed bytes. `stdlib/zip.rs`
+adapts the borrowed RustV kernels. Its first inflation pass counts output
+even if the short buffer fills. Only a matching end position and exact
+decoded length permit a second pass with a larger allocation.
+`test_zip_member_offsets` and `tests/zip_writer.py` cover round trips,
+streaming descriptors, ZIP64 fields and invalid archives.
 
 ## Collections
 
@@ -1234,6 +1254,27 @@ Run `python3 tools/contracts.py stdlib.http_stream stdlib.http stdlib.http_conte
 The loopback tests gate the next block on sink delivery, reject invalid
 trailers and check that cancellation leaves the previous file in place.
 
+[Waypoint and Carry](../docs/web-forms.md#resume-with-waypoint-and-carry)
+use `core/http_tus.rv` on both sides of an upload. Keep protocol and size
+checks in `http_stream` so a browser or a test can exercise the same state
+transitions without files or sockets. List the source after `http_response.rv`
+in the codec builds. `http.serve_uploads_with` admits a sink before
+100 Continue and lets application refusals preserve protocol headers.
+
+The full SDK adds `core/http_store.rv` to `http`. Each upload has an
+immutable creation record. Publish each nonempty PATCH or length
+declaration with its bytes in the next numbered directory. The no-replace
+rename decides the winner across processes. Never infer completion from
+a staged file or skip a committed number. Find the last directory by
+exponential and binary search. Downloads cache one stamped extent and
+seek on a new range. Keep external edits and online cleanup out of the
+store. A killed process may leave an unnumbered workspace.
+
+Run `python3 tools/contracts.py stdlib.http_tus stdlib.http_store stdlib.http --stage 2 --cases 256`.
+Repeat Carry with its receipt after a server restart, then compare
+the downloaded bytes. Keep the initial station route when restarting
+on a different loopback port.
+
 [Parcel](../docs/web-forms.md#receive-a-delivery-in-parcel) receives one
 raw PUT or a browser multipart batch. Keep committed items inside a
 temporary directory until final HTTP and form validation. Only the
@@ -1287,7 +1328,7 @@ the corresponding weekday must change. In the default policy an explicit
 
 `emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url.rv` and `core/url_address.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/bridge.rs` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/synchronous_ip.py` and compare `tests/url_segments.rv` with `python3 tests/language_programs.py --playground`.
 
-Native, web and browser programs share the URL record and [WHATWG parsing rules](https://url.spec.whatwg.org/#url-parsing) in `core/url_value.rv`. `stdlib/modules/url.rs` links the existing RustV NFC implementation. `tools/idna_tables.py UCD.zip IdnaMappingTable.txt` checks the pinned Unicode 18 tables. Use `python3` to run it and pass `--write` to regenerate. Retain rejection of malformed `xn--` domains even on the ASCII fast path. `core/url_transport.rv` supplies Git and WebSocket policy. Git also checks the origin against the transport parser before accepting a remote.
+Native, web and browser programs share the URL record and [WHATWG parsing rules](https://url.spec.whatwg.org/#url-parsing) in `core/url_value.rv`. `stdlib/modules/url.rs` links the existing RustV NFC implementation. `tools/idna_tables.py UCD.zip IdnaMappingTable.txt` checks the pinned Unicode 18 tables. Use `python3` to run it and pass `--write` to regenerate. Retain rejection of malformed `xn--` domains even on the ASCII fast path. `core/url_transport.rv` supplies HTTP, Git and WebSocket policy. Git also checks the origin against the transport parser before accepting a remote.
 
 The Punycode limits in `core/url_punycode.rv` apply in both directions.
 A label of 961 successive code points starting at U+4E00 fits the scalar
@@ -1300,9 +1341,9 @@ The companion uses `unicode.normalize(value,"NFC")` for the adapter hook.
 
 `core/url_scope.rv` checks continuations on normalized components. Avoid basing the decision on a string prefix of the whole URL. Keep the path prefix case sensitive, trim trailing slashes only on the base and require a component boundary. Run `build/rustv1 run tests/url_scope.rv` and `make build/gitbox && python3 tests/gitbox_pagination.py build/gitbox` after a change.
 
-Both native clients compile `core/http_json.rv`. Keep this source separate from the full server in `core/http.rv`. Send `json.encode_record` output so field order and single-precision numbers survive. `http.read_json` decodes only the unread text. Run `python3 tests/http_client.py` to exercise the wire format and a partially consumed stream.
+Both native clients compile `core/http_client.rv`. Keep this source separate from the full server in `core/http.rv`. Send `json.encode_record` output so field order and single-precision numbers survive. `http.read_json` decodes only the unread text. Run `python3 tests/http_client.py` to exercise the wire format and a partially consumed stream.
 
-`stdlib/modules/http_client.rs` adds reusable requests and a native connection pool. Each response holds an active permit until the body ends, fails, closes or drops. After a frame, `response.content_length()` gives the remaining length, when known. Release the permit at zero. The caller’s byte limit can reach zero before an unknown-length body ends. Check HTTP/1.1 reuse by counting requests per connection at the peer because a pool can choose any idle connection. Keep bytes in the shared cursor until the read completes so a cancelled reader cannot silently consume part of a body. Wake the reader before locking the cursor in `http.close`. Run `python3 tests/http_client.py` for HTTP/1.1 reuse, bounded reads, delayed bodies, JSON and the three reference examples against loopback.
+`stdlib/modules/http_client.rs` manages stream cursors. `stdlib/modules/http_connection.rs` pools sockets by scheme, hostname and port. Each response holds an active permit until the body ends, fails, closes or drops. Release the permit as soon as the RustV receiver reports a complete message. The caller’s byte limit can reach zero before an unknown-length body ends. Check HTTP/1.1 reuse by counting requests per connection at the peer because a pool can choose any idle connection. Keep bytes in the shared cursor until the read completes so a cancelled reader cannot silently consume part of a body. Wake the reader before locking the cursor in `http.close`. Run `python3 tests/http_client.py` for HTTP/1.1 reuse, bounded reads, delayed bodies, JSON and the three reference examples against loopback.
 
 `stdlib/modules/net.rs` owns native sockets. Each shared handle stores an optional endpoint in a Tokio watch channel so explicit close wakes outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `core/websocket_upgrade.rv` handles the [RFC 6455 handshake](https://www.rfc-editor.org/rfc/rfc6455#section-4) and reuses the RustV SHA-1 and Base64 code. `core/websocket_frame.rv` validates the direction, opcode and lengths before reading the body, enforces a 4 MiB aggregate limit and decodes UTF-8 after reassembly. `net_websocket.rs` retains partial input and pong writes across receive timeouts. `tests/websocket_peer.py` exchanges raw frames with both roles through `tests/net.py`. TLS clients use the SDK's rustls provider and WebPKI roots. The plain server example is for loopback. Run `python3 tests/net.py` for local transport, WebSocket and guide coverage.
 

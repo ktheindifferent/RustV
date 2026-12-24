@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std service;
+use std env;
+use std fs;
+use std time;
+
+fn main() -> result<unit> {
+    let some(home) = env.get("RUSTV_TIMER_TEST") else { return err("run tests/service_schedule.py"); };
+    if env.get("XDG_DATA_HOME") != some(home) { return err("missing temporary timer directory"); }
+    let args = args();
+    let op = path_text(args[0])?;
+    let name = "timer-test";
+    if op == "worker" { return service.serve(path_text(args[1])?); }
+    if op == "refuse" { return err("simulated startup failure"); }
+    if op == "job" {
+        if fs.exists(path("started"))? { return fs.replace_text(path("duplicate"), "unexpected"); }
+        fs.replace_text(path("started"), path_text(args[1])?)?;
+        for i in 0..1000 {
+            if fs.exists(path("finish"))? { return fs.replace_text(path("done"), "finished"); }
+            time.sleep(10);
+        }
+        return err("test job timed out");
+    }
+    if op == "status" { print(service.status(name)?); return ok(()); }
+    if op == "start" { return service.start(name, "worker"); }
+    if op == "remove" { return service.remove(name); }
+    let job = [path("job"), path("a \"line\"\nwith 雪")];
+    if op == "install" { return service.install(name, "worker", job, 0, 1); }
+    if op == "fail" { return service.install(name, "refuse", job, 0, 1); }
+    if op == "login" {
+        return service.install_on_login(name, "refuse", job, 0, 1, [path("start")]);
+    }
+    err("unknown fixture operation")
+}

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+
+// Emit standard three-level lists. An absent list, an empty list and a
+// list containing a single null have three distinct definition levels.
+
+copy struct _Step(int index, bool nullable, int repeated);
+struct _Leaf(int physical, list<text> path, list<_Step> steps, int definition, int repetition);
+struct _Build(Field field, int index, list<text> path, list<_Step> steps, int definition, int repetition);
+struct _Layout(list<_Leaf> leaves, list<bytes> schema, text arrow);
+
+// Unsigned varints store lengths. Compact integers are zigzag encoded.
+// Every metadata integer emitted by the writer is nonnegative.
+fn _var(int n) -> bytes {
+    let mut value = n;
+    let mut digits = list<int>();
+    while value >= 128 {
+        push(digits,128 | (value & 127));
+        value = value >> 7;
+    }
+    push(digits,value);
+    option_unwrap_or(buf.from_octets(digits),b"")
+}
+
+fn _pos(int value) -> bytes { _var(value << 1) }
+
+fn _blob(text value) -> bytes {
+    let data = encoding.bytes(value);
+    buf.concat(_var(buf.len(data)),data)
+}
+
+fn _vector(int count, int tag) -> bytes {
+    if count<15 { return _var_byte((count << 4) | tag); }
+    buf.concat(_var_byte(240 | tag),_var(count))
+}
+
+fn _var_byte(int value) -> bytes {
+    option_unwrap_or(buf.from_octets([value]),b"")
+}
+
+fn _sequence(int tag, list<bytes> items) -> bytes {
+    buf.concat(_vector(list_len(items),tag),buf.join(items,b""))
+}
+
+fn _layout(list<Field> fields) -> result<_Layout> {
+    let mut todo = list<_Build>();
+    let mut n = list_len(fields);
+    let mut schema = [buf.join([hex"48",_blob("rustv"),hex"15",_pos(n),b"\0"],b"")];
+    while n!=0 {
+        n -= 1;
+        push(todo,_Build(fields[n],n,list<text>(),list<_Step>(),0,0));
+    }
+    let mut leaves = list<_Leaf>();
+    let mut order = list<Field>();
+    while let some(item) = list_pop(todo) {
+        let field = item.field;
+        push(order,field);
+        let mut path = item.path;
+        let mut steps = item.steps;
+        let mut definition = item.definition;
+        let mut repetition = item.repetition;
+        push(path,field.name);
+        let present = if field.nullable { 1 } else { 0 };
+        definition += present;
+        let sequence = field.kind==_Kind::Sequence;
+        if sequence { repetition += 1; }
+        push(steps,_Step(item.index,field.nullable,if sequence { repetition } else { 0 }));
+        let common = buf.join([_pos(present),hex"18",_blob(field.name)],b"");
+        if sequence || field.kind==_Kind::Record {
+            let mut count = list_len(field.members);
+            // The converted and logical annotations describe the same list.
+            let end = if sequence { hex"15064c3c000000" } else { b"\0" };
+            push(schema,buf.join([hex"35",common,hex"15",_pos(count),end],b""));
+            if sequence {
+                definition += 1;
+                push(path,"list");
+                push(schema,hex"350418046c697374150200");
+            }
+            while count!=0 {
+                count -= 1;
+                let index = if sequence { ~0 } else { count };
+                push(todo,_Build(field.members[count],index,path,steps,definition,repetition));
+            }
+        } else {
+            let physical = match field.kind {
+                _Kind::Boolean { 0 }
+                _Kind::Integer { 2 }
+                _ { 6 }
+            };
+            let end = if physical==6 { hex"25004c1c000000" } else { b"\0" };
+            push(schema,buf.join([hex"15",_pos(physical),hex"25",common,end],b""));
+            push(leaves,_Leaf(physical,path,steps,definition,repetition));
+        }
+    }
+    ok(_Layout(leaves,schema,_ipc_schema(order,list_len(fields))?))
+}

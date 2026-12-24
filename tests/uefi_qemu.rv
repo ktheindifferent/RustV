@@ -2,6 +2,7 @@
 // End-to-end check for x86-64 Linux with OVMF and QEMU. Only files in
 // the temporary directory are writable. The guest has no network device.
 use std bytes as buf;
+use std atlas;
 use std csv;
 use std time;
 use std buffer;
@@ -221,48 +222,108 @@ fn key_packet(text code, bool down) -> bytes {
         ",\"key\":{\"type\":\"qcode\",\"data\":\""+code+"\"}}}")
 }
 
-fn keyboard_dialog(net.Connection monitor, path log, list<text> taps, int delay) -> result<unit> {
+fn input_dialog(net.Connection monitor, path log, text marker, list<list<bytes>> packets, int delay) -> result<unit> {
     let greeting = serial_until(monitor,b"\r\n",16384)?;
     if is_none(buf.find(greeting,b"\"QMP\"")) { return err("expected QMP greeting"); }
     net.tcp_write(monitor,b"{\"execute\":\"qmp_capabilities\"}\r\n",5000)?;
     qmp_return(monitor)?;
     let mut budget = 900;
-    while !text_contains(fs.read_text_bounded(log,1024)?,"B") {
-        if budget == 0 { return err("keyboard never opened"); }
+    while !text_contains(fs.read_text_bounded(log,1024)?,marker) {
+        if budget == 0 { return err("input never opened"); }
         time.sleep(50);
         budget -= 1;
     }
     if delay > 30 { time.sleep(900); }
-    for i, tap in taps {
+    for i, keys in packets {
+        let packet = buf.join([b"{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[",
+            buf.join(keys,b","),b"]}}\r\n"],b"");
+        net.tcp_write(monitor,packet,5000)?;
+        if i+1 == list_len(packets) { return ok(()); }
+        qmp_return(monitor)?;
+        time.sleep(delay);
+    }
+    err("input ended early")
+}
+
+fn input_boot(mut list<text> options, path log, list<list<bytes>> packets, int delay,
+    int code, text trace) -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    list_extend(options,["-qmp","tcp:"+room.address+",nodelay=on"]);
+    let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
+    let mouse = text_contains(trace,"M");
+    let kind = if mouse { "mouse" } else { "keyboard" };
+    let marker = if mouse { "M" } else { "B" };
+    let outcome = serial_dialog(room,|monitor| { input_dialog(monitor,log,marker,packets,delay) });
+    net.listener_close(room);
+    while let some(line) = process.next_line(child)? { stderr(line); }
+    let status = process.finish(child)?;
+    let debug = fs.read_text_bounded(log,1024)?;
+    if let err(why) = outcome { return err(f"QEMU {kind} exit {status}, trace {debug}, {why}"); }
+    if status != code*2+1 || debug != trace { return err(f"QEMU {kind} exit {status}, trace {debug}"); }
+    print(f"QEMU {kind}   kernel status {code}   trace {debug}");
+    ok(())
+}
+
+fn taps_for(list<text> taps) -> list<list<bytes>> {
+    let mut presses = list<list<bytes>>();
+    for tap in taps {
         let code = if tap == "A" { "a" } else { tap };
         let mut keys = [key_packet(code,true),key_packet(code,false)];
         if tap == "A" {
             keys = [key_packet("shift",true),keys[0],keys[1],key_packet("shift",false)];
         }
-        let packet = buf.join([b"{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[",
-            buf.join(keys,b","),b"]}}\r\n"],b"");
-        net.tcp_write(monitor,packet,5000)?;
-        if i+1 == list_len(taps) { return ok(()); }
-        qmp_return(monitor)?;
-        time.sleep(delay);
+        push(presses,keys);
     }
-    err("keyboard input ended early")
+    presses
 }
 
-fn keyboard_boot(mut list<text> options, path log, list<text> keys, int delay,
-    int code, text trace) -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    list_extend(options,["-qmp","tcp:"+room.address+",nodelay=on"]);
-    let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
-    let outcome = serial_dialog(room,|monitor| { keyboard_dialog(monitor,log,keys,delay) });
-    net.listener_close(room);
-    while let some(line) = process.next_line(child)? { stderr(line); }
-    let status = process.finish(child)?;
-    let debug = fs.read_text_bounded(log,1024)?;
-    if let err(why) = outcome { return err(f"QEMU keyboard exit {status}, trace {debug}, {why}"); }
-    if status != code*2+1 || debug != trace { return err(f"QEMU keyboard exit {status}, trace {debug}"); }
-    print(f"QEMU keyboard   kernel status {code}   trace {debug}");
+fn mouse_button(text name, bool down) -> bytes {
+    let state = if down { "true" } else { "false" };
+    encoding.bytes("{\"type\":\"btn\",\"data\":{\"down\":"+state+
+        ",\"button\":\""+name+"\"}}")
+}
+
+// Keep a pair of displacements in the same QMP frame. A relative
+// displacement can be negative even though RustV's int is unsigned.
+fn motion(text x, text y) -> list<bytes> {
+    [encoding.bytes("{\"type\":\"rel\",\"data\":{\"axis\":\"x\",\"value\":"+x+"}}"),
+        encoding.bytes("{\"type\":\"rel\",\"data\":{\"axis\":\"y\",\"value\":"+y+"}}")]
+}
+
+fn mouse_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let raw = fs.join(root,"pointing.raw");
+    write_fixture(raw,tiny_disk()?)?;
+    let message = fs.join(root,"pointing.txt");
+    fs.replace_text(message,"serial")?;
+    let others = ["right","middle","side","extra"];
+    let packets = [motion("57","-31"),[mouse_button("left",true)],motion("-19","29"),
+        [mouse_button("left",false)],[for name in others { mouse_button(name,true) }],
+        [for name in others { mouse_button(name,false) }],
+        [mouse_button("wheel-up",true)],[mouse_button("wheel-up",false)],
+        [mouse_button("wheel-down",true)],[mouse_button("wheel-down",false)],
+        [key_packet("ret",true),key_packet("ret",false)]];
+    for (mask,trace) in [(0,"EAKTBM"),(1,"EAKSTBM"),(2,"EAKTBMD"),(3,"EAPKSTBMD")] {
+        let mut flags = [path("tests/native_mouse.rv"),path("--emulator"),path("--mouse"),path("-o"),target];
+        let uart = (mask & 1) != 0;
+        let ata = (mask & 2) != 0;
+        if uart { list_extend(flags,[path("--serial"),path("--resource"),message]); }
+        if ata { push(flags,path("--ata")); }
+        if mask == 3 {
+            list_extend(flags,[path("--pci"),path("--paging"),path("--keyboard"),path("--timer"),
+                path("--stack"),path("65536")]);
+        }
+        if command(sdk,flags)? != 0 { return err("mouse build failed"); }
+        let serial = if uart { "null" } else { "none" };
+        let drive = if ata { path_text(raw)? } else { "" };
+        let options = disk_options(machine(esp,log,true,"max",2,false,serial)?,drive);
+        input_boot(options,log,packets,80,88+mask,trace)?;
+    }
     ok(())
+}
+
+fn keyboard_boot(list<text> options, path log, list<text> keys, int delay,
+    int code, text trace) -> result<unit> {
+    input_boot(options,log,taps_for(keys),delay,code,trace)
 }
 
 fn keyboard_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
@@ -287,6 +348,80 @@ fn keyboard_checks(path sdk, path root, path esp, path target, path log) -> resu
         let keys = ["A","c","d","left","left","b","delete","end","ret"];
         keyboard_boot(options,log,keys,30,70+mask,trace)?;
     }
+    ok(())
+}
+
+// A fixed display selects the 1x canvas. All relative displacements
+// below are shorter than a single PS/2 packet's axis range.
+fn finch_machine(path esp, path log, path uart) -> result<list<text>> {
+    let serial = "file:"+text_replace(path_text(uart)?,",",",,");
+    let mut options = machine(esp,log,true,"max",2,false,serial)?;
+    for i in 0..list_len(options)-1 {
+        if options[i] == "-vga" {
+            options[i] = "-device";
+            options[i+1] = "VGA,xres=800,yres=600";
+            return ok(options);
+        }
+    }
+    err("missing display")
+}
+
+fn finch_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let base = [path("examples/os/finch.rvp"),path("examples/os/finch_model.rv"),
+        path("--stack"),path("65536"),path("--workspace"),path("102400"),path("--paging"),
+        path("--emulator"),path("-o"),target];
+    let mut model = base;
+    push(model,path("tests/native_finch.rv"));
+    if command(sdk,model)? != 0 { return err("Finch model did not build"); }
+    boot(esp,log,true,79,"EPK")?;
+
+    let mut program = base;
+    list_extend(program,[path("examples/os/finch.rv"),path("--mouse"),path("--serial")]);
+    if command(sdk,program)? != 0 { return err("Finch did not build"); }
+    let uart = fs.join(root,"finch.out");
+    // From (292,184), move to the first cell on the last row.
+    // Paint across the entire row in two jumps. Replay the stroke
+    // from history, copy to the next frame and export again.
+    let mut packets = taps_for(["spc","g","s"]);
+    list_extend(packets,[motion("-130","136"),motion("-130","0"),
+        [mouse_button("left",true)],motion("120","0"),motion("120","0"),
+        [mouse_button("left",false)]]);
+    list_extend(packets,taps_for(["u","y","c","s","q","esc","q","ret"]));
+    input_boot(finch_machine(esp,log,uart)?,log,packets,180,0,"EAPKSTBM")?;
+    let output = fs.read_regular_bounded(uart,65536)?;
+    let n = buf.len(output);
+    if n < 6338 { return err("missing Finch records"); }
+    for at in [n-6338,n-3169] {
+        let raw = output[at+13..at+3169];
+        if output[at..at+9] != b"\nFINCH 1\n" ||
+            encoding.read_uint_le(output,at+9,4) != some(hash.crc32(raw)) {
+            return err("Finch checksum");
+        }
+        let page = atlas.decode(raw)?;
+        let a = atlas.extract(page,"finch-0")?;
+        let b = atlas.extract(page,"finch-1")?;
+        let z = atlas.extract(page,"finch-2")?;
+        if a.width != 16 || a.height != 16 || (a.rgba == b.rgba) != (at == n-3169) {
+            return err("Finch frame copy");
+        }
+        for i in 240..256 {
+            let ink = if at == n-3169 { hex"ffcf5aff" } else { hex"00000000" };
+            if a.rgba[i*4..i*4+4] != ink || z.rgba[i*4..i*4+4] != hex"00000000" {
+                return err("Finch stroke");
+            }
+        }
+    }
+
+    // Append the first part of a third snapshot. A second boot must
+    // find the most recent intact record and export it unmodified.
+    let saved = fs.join(root,"finch-session.log");
+    write_fixture(saved,buf.concat(output,output[n-3169..n-2048]))?;
+    list_extend(program,[path("--resource"),saved]);
+    if command(sdk,program)? != 0 { return err("Finch restore did not build"); }
+    let again = fs.join(root,"finch-second.out");
+    input_boot(finch_machine(esp,log,again)?,log,taps_for(["s","q","ret"]),180,0,"EAPKSTBM")?;
+    let exported = fs.read_regular_bounded(again,65536)?;
+    if !buf.ends_with(exported,output[n-3169..]) { return err("Finch restore mismatch"); }
     ok(())
 }
 
@@ -444,6 +579,30 @@ fn timer_checks(path sdk, path esp, path target, path log) -> result<unit> {
         return err("periodic work compilation failed");
     }
     boot(esp,log,true,0,"EAKT")
+}
+
+// Build the expected RGBA and grid bytes with the public host API.
+// The kernel uses the same resource without linking the hosted library.
+fn atlas_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let archive = fs.read_regular_bounded(path("examples/lantern/reef_roll.rvat"),1048576)?;
+    let reef = atlas.decode(archive)?;
+    let mut parts = [encoding.u64_le(buf.len(archive)),archive];
+    for frame in atlas.frames(reef) { push(parts,atlas.extract(reef,frame.name)?.rgba); }
+    // Maximal 64 by 64 directory with deliberately unsorted name bytes.
+    let mut entries = list<atlas.Frame>();
+    for i in 0..4096 {
+        let region = atlas.Region(i%64,i/64,1,1);
+        push(entries,atlas.Frame("tile-"+int_text(i),region,0,0,1,1));
+    }
+    let rgba = atlas.pixels(reef);
+    if buf.len(rgba) < 16384 { return err("expected sample pixels"); }
+    push(parts,atlas.encode(atlas.sheet(64,64,rgba[..16384],entries)?)?);
+    let file = fs.join(root,"frames.bin");
+    write_fixture(file,buf.join(parts,b""))?;
+    if command(sdk,[path("tests/native_atlas.rv"),path("--emulator"),path("--paging"),
+        path("--workspace"),path("196608"),path("--stack"),path("65536"),
+        path("--resource"),file,path("-o"),target])? != 0 { return err("atlas build"); }
+    boot(esp,log,true,78,"EPK")
 }
 
 fn serial_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
@@ -1074,11 +1233,15 @@ fn main() -> result<unit> {
     packed_files(sdk, root.path, esp, target, log)?;
     nested_files(sdk, root.path, esp, target, log)?;
     boot_filesystem(sdk, root.path, esp, target, log)?;
+    fault_checks(sdk,root.path,esp,target,log)?;
     timer_checks(sdk,esp,target,log)?;
     event_checks(sdk,root.path,esp,target,log)?;
     keyboard_checks(sdk,root.path,esp,target,log)?;
+    mouse_checks(sdk,root.path,esp,target,log)?;
     trailhead_checks(sdk,root.path,esp,target,log)?;
+    finch_checks(sdk,root.path,esp,target,log)?;
     split_checks(sdk,root.path,esp,target,log)?;
+    atlas_checks(sdk,root.path,esp,target,log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;
     partition_checks(sdk,root.path,esp,target,log)?;

@@ -24,10 +24,31 @@ fn _url_socket(text address) -> result<_SocketUrl> {
         value.username != "" || value.password != "" || is_some(value.fragment) {
         return err("expected a ws:// or wss:// URL without credentials or a fragment");
     }
+    ok(_url_peer(value))
+}
+
+// Both clients send the origin form. Only the authority carries brackets
+// for IPv6 and an explicit non-default port. Omit fragments on the wire.
+fn _url_peer(Value value) -> _SocketUrl {
     let port = option_unwrap_or(value.port, _url_default(value.scheme));
     let mut authority = value.hostname;
     if let some(explicit) = value.port { authority += ":" + int_text(explicit); }
     let mut target = value.path;
     if let some(query) = value.query { target += "?" + query; }
-    ok(_SocketUrl(authority, target, value.hostname, port, value.scheme == "wss"))
+    _SocketUrl(authority, target, value.hostname, port, value.scheme == "wss" || value.scheme == "https")
+}
+
+// The optional client is a separate crate. Keep the parsed record private
+// and expose just the fields needed by its request and redirect policies.
+fn _url_request(Value value) -> (text,bool,bool) {
+    (value.scheme,value.hostname!="",value.username!="" || value.password!="")
+}
+
+fn _url_query(Value value) -> text {
+    option_unwrap_or(value.query,"")
+}
+
+fn _url_queried(mut Value value, text query) -> Value {
+    value.query = some(query);
+    value
 }

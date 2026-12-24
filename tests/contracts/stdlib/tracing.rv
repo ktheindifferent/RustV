@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std tracing as tr;
+use std text;
+use std test;
+use std json;
+
+fn test_trace_filters() -> result<unit> {
+    let rules = tr.filter("debug, db=off, db::load=Trace, WARN, ui = error, ui=INFO")?;
+    test.equal(rules.level, "warn");
+    test.equal(map_get(rules.targets, "ui"), some("info"));
+    test.expect(tr.enabled(rules, "db::load::file", "TRACE"), "most specific override");
+    test.expect(!tr.enabled(rules, "db::loaders", "error"), "match full segments");
+    test.expect(tr.enabled(rules, "db2", "warn") && !tr.enabled(rules, "db2", "info"), "default");
+    test.expect(!tr.enabled(rules, "ui", "off") && !tr.enabled(rules, "ui", "bad"), "invalid level");
+    test.expect(!tr.enabled(rules, "ui::", "info"), "invalid target");
+    test.equal(tr.filter("  ")?, tr.Filter("info", map<text, text>()));
+    for bad in ["bad", "info,", "off,,trace", "a:b=warn", "a::=warn", "a::::b=warn",
+                "=debug", "a=bad", "a=warn=trace", "a b=warn", "a\nb=warn"] {
+        test.expect(is_err(tr.filter(bad)), bad);
+    }
+    trials(|n| {
+        let levels = ["off", "error", "warn", "info", "debug", "trace"];
+        let a = n % 6;
+        let b = n / 6 % 6;
+        let target = "worker::" + int_text(n);
+        let filter = tr.filter(levels[a] + ",worker=" + levels[b])?;
+        for i in 0..6 {
+            test.equal(tr.enabled(filter, target, levels[i]), i > 0 && i <= b);
+            test.equal(tr.enabled(filter, "workers", levels[i]), i > 0 && i <= a);
+        }
+        ok(())
+    })
+}
+
+fn test_trace_records() -> result<unit> {
+    let rules = tr.filter("info")?;
+    let blank = map<text, text>();
+    let root = tr.span(1, none(), "db", "INFO", "root", 4, blank)?;
+    test.equal(root, tr.Span(1, 0, "db", "info", "root", 4, blank));
+    test.equal(tr.open(rules, root), some("{\"kind\":\"open\",\"at\":4,\"target\":\"db\",\"level\":\"info\",\"span\":1,\"parent\":0,\"name\":\"root\",\"fields\":{}}"));
+    let disabled = tr.filter("off")?;
+    test.equal(tr.open(disabled, root), none());
+    test.equal(tr.close(disabled, root, 4)?, none());
+    test.equal(tr.event(disabled, none(), "db", "error", "", 1, blank)?, none());
+    test.expect(is_err(tr.close(disabled, root, 3)), "time regression");
+    test.expect(is_err(tr.span(0, none(), "db", "info", "name", 5, blank)), "id zero");
+    test.expect(is_err(tr.span(1, some(root), "db", "info", "name", 5, blank)), "reused id");
+    test.expect(is_err(tr.span(2, some(root), "db", "info", "name", 3, blank)), "early child");
+    test.expect(is_err(tr.span(2, none(), "db", "off", "name", 0, blank)), "disabled level");
+    test.expect(is_err(tr.span(2, none(), "", "info", "name", 0, blank)), "empty target");
+    test.expect(is_err(tr.event(rules, some(root), "db", "info", "", 3, blank)), "early event");
+    test.expect(is_err(tr.event(rules, none(), "", "info", "", 0, blank)), "empty target");
+    test.expect(is_err(tr.event(rules, none(), "db", "off", "", 0, blank)), "disabled level");
+    trials(|n| {
+        let id = n % 10000 + 2;
+        let at = n % 65536 + 5;
+        let name = "row \t雪\n\"\\\0" + int_text(n);
+        let span = tr.span(id, some(root), "db::read", "info", name, at, blank)?;
+        let changed = tr.record(tr.record(span, "z", "old"), "z", name);
+        test.equal(map_get(span.fields, "z"), none());
+        test.equal(map_get(changed.fields, "z"), some(name));
+        let result = tr.close(rules, changed, at + 3)?;
+        let line = option_ok_or(result, "closing line")?;
+        test.expect(!text_contains(line, "\n"), "one JSON line");
+        let report = json.parse(line)?;
+        test.equal(json.get(report, "duration"), some(json.value(3)?));
+        test.equal(json.get(report, "parent"), some(json.value(1)?));
+        test.equal(json.get(report, "name"), some(json.value(name)?));
+        test.equal(json.pointer(report, "/fields/z"), some(json.value(name)?));
+        let mut fields = map<text, text>();
+        put(fields, name, "café");
+        put(fields, "state", "ready");
+        let message = tr.event(rules, some(span), "db", "warn", name, at, fields)?;
+        let row = json.parse(option_ok_or(message, "event line")?)?;
+        test.equal(json.get(row, "span"), some(json.value(id)?));
+        test.equal(json.get(row, "message"), some(json.value(name)?));
+        test.equal(json.get(row, "fields"), some(json.value(fields)?));
+        ok(())
+    })
+}
+
+fn test_trace_directives() -> result<unit> {
+    trials(|n| {
+        let levels = ["off","error","warn","info","debug","trace"];
+        let root = "db"+int_text(n);
+        let target = root+"::雪";
+        let leaf = target+"::commit";
+        let a = n%6;
+        let b = draw(n,0)%6;
+        let c = draw(n,1)%6;
+        // A later ancestor cannot override the more specific target.
+        // A later directive for exactly the same target must replace it.
+        let spec = "trace,"+target+"=off, "+target+" = "+text.upper(levels[c])+
+            ", "+root+"="+levels[b]+", "+levels[a];
+        let rules = tr.filter(spec)?;
+        test.equal(map_len(rules.targets),2);
+        for (name,limit) in [(root,b),(target,c),(leaf,c),(target+"x",b),(root+"0",a)] {
+            for i in 0..6 {
+                test.equal(tr.enabled(rules,name,levels[i]),i>0 && i<=limit);
+            }
+        }
+        let raw = n%66;
+        let code = if raw<=32 { raw } else { 127+raw-33 };
+        let control = option_ok_or(text.from_codepoint(code),"control character")?;
+        let blank = map<text,text>();
+        let empty = text.repeat(" \n\t",n%9);
+        test.equal(tr.filter(empty)?,tr.Filter("info",blank));
+        for invalid in ["off","NONE"+int_text(n),"info"+control] {
+            test.expect(!tr.enabled(rules,target,invalid),"invalid enabled level");
+            test.expect(is_err(tr.span(1,none(),target,invalid,"x",n,blank)),"invalid span level");
+            test.expect(is_err(tr.event(rules,none(),target,invalid,"x",n,blank)),"invalid event level");
+        }
+        for bad in [root+control+"x",root+"::",root+":x","::"+root,root+"=x",root+",x"] {
+            test.expect(!tr.enabled(rules,bad,"error"),"invalid trace target");
+            test.expect(is_err(tr.span(1,none(),bad,"error","x",n,blank)),"invalid span target");
+            test.expect(is_err(tr.event(rules,none(),bad,"error","x",n,blank)),"invalid event target");
+        }
+        for bad in [root+control+"x=debug",root+"::=warn",root+"=error=debug",root+"=other",",info"] {
+            test.expect(is_err(tr.filter(bad)),"invalid directive");
+        }
+        ok(())
+    })
+}
+
+fn test_trace_limits() -> result<unit> {
+    let all = tr.filter("trace")?;
+    let off = tr.filter("off")?;
+    trials(|n| {
+        let blank = map<text,text>();
+        let name = f"row/{n}~雪\n\"\x00";
+        let parent = tr.span(MAX_INT-1,none(),"db","INFO",name,n,blank)?;
+        let child = tr.span(MAX_INT,some(parent),"db::write","WaRn",name,n,blank)?;
+        let active = tr.record(child,"quoted",name);
+        test.equal(tr.open(off,active),none());
+        test.equal(tr.close(off,active,n)?,none());
+        test.equal(tr.event(off,some(active),"db","info",name,n,blank)?,none());
+        let first = option_ok_or(tr.open(all,active),"opening line")?;
+        let last = option_ok_or(tr.close(all,active,MAX_INT)?,"closing line")?;
+        for (line,kind,at) in [(first,"open",n),(last,"close",MAX_INT)] {
+            test.expect(!text_contains(line,"\n") && !text_contains(line,"\x00"),"raw control in JSON");
+            let record = json.parse(line)?;
+            test.equal(json.get(record,"kind"),some(json.value(kind)?));
+            test.equal(json.get(record,"at"),some(json.value(at)?));
+            test.equal(json.get(record,"span"),some(json.value(MAX_INT)?));
+            test.equal(json.get(record,"parent"),some(json.value(MAX_INT-1)?));
+            test.equal(json.get(record,"level"),some(json.value("warn")?));
+            test.equal(json.get(record,"target"),some(json.value("db::write")?));
+            test.equal(json.pointer(record,"/fields/quoted"),some(json.value(name)?));
+            let duration = if kind=="open" { none() } else { some(json.value(MAX_INT-n)?) };
+            test.equal(json.get(record,"duration"),duration);
+        }
+        let root = tr.event(all,none(),"db","INFO",name,n,blank)?;
+        let event = json.parse(option_ok_or(root,"root event")?)?;
+        test.equal(json.get(event,"span"),some(json.value(0)?));
+        test.equal(json.get(event,"message"),some(json.value(name)?));
+        test.expect(is_err(tr.span(n,some(active),"db","info","x",MAX_INT,blank)),"exhausted ids");
+        test.expect(is_err(tr.span(1,none(),"db","info","",n,blank)),"empty span name");
+        if n>0 {
+            test.expect(is_err(tr.close(off,active,n-1)),"hidden close precedes open");
+            test.expect(is_err(tr.event(off,some(active),"db","info","x",n-1,blank)),"hidden early event");
+            test.expect(is_err(tr.span(MAX_INT,some(parent),"db","info","x",n-1,blank)),"early child");
+        }
+        ok(())
+    })
+}

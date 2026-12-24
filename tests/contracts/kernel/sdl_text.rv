@@ -188,6 +188,82 @@ export fn test_kernel_sdl_unicode_cursors(int n, native.View data, native.Buffer
     return 0;
 }
 
+// Unicode 15.1 full default case folding. For each 256-code-point page,
+// record the count of changed scalars and a positional sum over their
+// one-, two- and three-scalar expansions. Identity pages need no table.
+fn fold_reference(int page) -> (int,int) {
+    match page {
+        0x00 { (58,8535224) }
+        0x01 { (134,68051724) }
+        0x02 { (39,2186394) }
+        0x03 { (68,16304361016) }
+        0x04 { (124,17723891) }
+        0x05 { (63,53862896) }
+        0x10 { (40,83402868) }
+        0x13 { (6,7705726) }
+        0x1c { (55,40359679) }
+        0x1e { (130,279935644) }
+        0x1f { (149,124676677944) }
+        0x21 { (21,15945054) }
+        0x24 { (26,47967192) }
+        0x2c { (116,132127535) }
+        0xa6 { (37,169977885) }
+        0xa7 { (86,385539304) }
+        0xab { (80,61817360) }
+        0xfb { (12,103171274) }
+        0xff { (26,79018680) }
+        0x104 { (76,522325292) }
+        0x105 { (35,307130385) }
+        0x10c { (51,540562600) }
+        0x118 { (32,406023328) }
+        0x16e { (32,241650848) }
+        0x1e9 { (34,74517800) }
+        _ { (0,0) }
+    }
+}
+
+fn stable_fold(int code) -> bool {
+    if code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) { return false; }
+    let next = sdl_case_fold(code);
+    return next.first == code && next.second == 0 && next.third == 0;
+}
+
+export fn test_kernel_sdl_fold_pages(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // The fixed zero input covers all nontrivial pages. Other trials
+    // sample the entire Unicode range and opaque out-of-range inputs.
+    let mut page = if n == 0 { 0 } else { _draw(n,0)%0x1100 };
+    let last = if n == 0 { 0x1ea } else { page+1 };
+    while page < last {
+        let (expected,weight) = fold_reference(page);
+        if n != 0 || expected != 0 {
+            let mut count = 0;
+            let mut total = 0;
+            for offset in 0..256 {
+                let code = (page<<8)+offset;
+                let f = sdl_case_fold(code);
+                if f.first == code && f.second == 0 && f.third == 0 { continue; }
+                if !stable_fold(f.first) || !stable_fold(f.second) || !stable_fold(f.third) ||
+                    f.first == 0 || (f.second == 0 && f.third != 0) {
+                    return violation(report,b"invalid or unstable folded expansion");
+                }
+                count += 1;
+                total += (offset+1)*(f.first+257*f.second+65537*f.third);
+            }
+            if count != expected || total != weight {
+                return violation(report,b"Unicode case folding page");
+            }
+        }
+        page += 1;
+    }
+    let raw = n | (1<<63);
+    let unchanged = sdl_case_fold(raw);
+    if unchanged.first != raw || unchanged.second != 0 || unchanged.third != 0 {
+        return violation(report,b"outside Unicode range");
+    }
+    return 0;
+}
+
 export fn test_kernel_sdl_folded_search(int n, native.View data, native.Buffer out,
     native.Buffer work, native.Buffer report) -> int {
     let fold = sdl_case_fold(0xfb03);

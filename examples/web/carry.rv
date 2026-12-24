@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Repeat this command with the same file and receipt after a pause or
+// connection failure. The receiver's HEAD response decides where to seek.
+use std encoding;
+use std fs;
+use std http;
+use std http_stream as wire;
+use std io;
+use std json;
+use std text;
+use std uuid;
+
+const CHUNK = 1048576;
+
+struct Station(text origin, text base);
+json struct Receipt(text location, int size, text sha256);
+
+fn station(text url) -> result<Station> {
+    let address = option_ok_or(text.strip_prefix(url,"http://127.0.0.1:"),"expected a loopback address")?;
+    let parts = text.split_once(address,"/")?;
+    let number = parts[0];
+    let tail = parts[1];
+    let port = parse_int(number)?;
+    if port == 0 || port > 65535 || int_text(port) != number { return err("invalid port"); }
+    let key = option_ok_or(text.strip_suffix(tail,"/files"),"missing upload route")?;
+    if uuid.simple(uuid.parse(key)?) != key { return err("invalid station"); }
+    ok(Station("http://127.0.0.1:"+number,"/"+tail))
+}
+
+// A receipt never selects an origin. Check its path before the next
+// request, even if the server returned it moments ago.
+fn validate(Station site, Receipt receipt, int size, text digest) -> result<unit> {
+    let id = option_ok_or(text.strip_prefix(receipt.location,site.base+"/"),"different station")?;
+    if uuid.simple(uuid.parse(id)?) != id { return err("invalid upload location"); }
+    if receipt.size != size || receipt.sha256 != digest { return err("source changed since creation"); }
+    ok(())
+}
+
+fn call(text method, text url) -> result<http.Call> {
+    http.set_header(http.request(method,url)?,"Tus-Resumable","1.0.0")
+}
+
+fn metadata(text digest) -> result<text> {
+    wire.tus_encode([("sha256",encoding.bytes(digest))])
+}
+
+fn create(http.Client client, Station site, int size, text digest) -> result<Receipt> {
+    let post = call("POST",site.origin+site.base)?;
+    let sized = http.set_header(post,"Upload-Length",int_text(size))?;
+    let request = http.set_header(sized,"Upload-Metadata",metadata(digest)?)?;
+    let reply = http.open(client,request,4096)?;
+    let version = http.header_values(reply,"tus-resumable");
+    let locations = http.header_values(reply,"location");
+    http.close(reply);
+    if reply.status != 201 || version != ["1.0.0"] || list_len(locations) != 1 {
+        return err(f"upload creation failed (HTTP {reply.status})");
+    }
+    let receipt = Receipt(locations[0],size,digest);
+    validate(site,receipt,size,digest)?;
+    ok(receipt)
+}
+
+fn remember(http.Client client, Station site, path note, int size, text digest) -> result<Receipt> {
+    if fs.entry_exists(note)? {
+        let receipt: Receipt = json.decode(encoding.text(fs.read_regular_bounded(note,4096)?)?)?;
+        validate(site,receipt,size,digest)?;
+        return ok(receipt);
+    }
+    let receipt = create(client,site,size,digest)?;
+    fs.publish_staged(fs.stage_text(note,json.encode_record_pretty(receipt)?,none())?)?;
+    ok(receipt)
+}
+
+fn resume(http.Client client, text url, Receipt receipt) -> result<int> {
+    let reply = http.open(client,call("HEAD",url)?,4096)?;
+    let result = wire.tus_resume(reply.status,receipt.size,|name| http.header_values(reply,name));
+    http.close(reply);
+    let saved = result?;
+    if saved.length != some(receipt.size) || saved.metadata != metadata(receipt.sha256)? {
+        return err("upload does not match receipt");
+    }
+    ok(saved.offset)
+}
+
+fn advance(http.Client client, text url, path source, fs.FileStamp stamp, int offset) -> result<int> {
+    if offset >= stamp.size { return err("no data left"); }
+    let size = if stamp.size-offset > CHUNK { CHUNK } else { stamp.size-offset };
+    let data = fs.read_range_stamped(source,stamp,offset,size)?;
+    let patch = http.set_header(call("PATCH",url)?,"Upload-Offset",int_text(offset))?;
+    let request = http.set_header(patch,"Content-Type","application/offset+octet-stream")?;
+    let reply = http.open(client,http.bytes_body(request,data),4096)?;
+    let confirmed = wire.tus_confirm(reply.status,offset+size,|name| http.header_values(reply,name));
+    http.close(reply);
+    if !confirmed { return err(f"unconfirmed bytes (HTTP {reply.status}). Resume with the same receipt."); }
+    ok(offset+size)
+}
+
+fn main() -> result<unit> {
+    let inputs = args();
+    if list_len(inputs) < 3 || list_len(inputs) > 4 {
+        return err("usage: carry STATION FILE RECEIPT [CHUNKS]");
+    }
+    let limit = if list_len(inputs) == 3 { ~0 } else { parse_int(path_text(inputs[3])?)? };
+    let site = station(path_text(inputs[0])?)?;
+    let file = inputs[1];
+    let stamp = fs.file_stamp(file)?;
+    let digest = fs.sha256_stamped(file,stamp)?;
+    let client = http.client(1,60000)?;
+    let receipt = remember(client,site,inputs[2],stamp.size,digest)?;
+    let url = site.origin+receipt.location;
+    let mut at = resume(client,url,receipt)?;
+    io.write_line(f"Starting at byte {at} of {stamp.size}")?;
+    let mut sent = 0;
+    while at < stamp.size && sent < limit {
+        at = advance(client,url,file,stamp,at)?;
+        sent += 1;
+    }
+    if at == stamp.size { return io.write_line(url+"/content"); }
+    io.write_line(f"Paused at byte {at}. Use the same receipt to resume.")
+}
+
+fn test_carry_destination() -> result<unit> {
+    let id = uuid.simple(uuid.v4());
+    let root = "/"+uuid.simple(uuid.v4())+"/files";
+    let host = "http://127.0.0.1:4200";
+    let site = station(host+root)?;
+    let file = root+"/"+id;
+    let receipt = Receipt(file,6,"blue");
+    validate(site,receipt,6,"blue")?;
+    if is_ok(validate(site,receipt,6,"pink")) || is_ok(validate(site,receipt,7,"blue")) {
+        return err("accepted a different file");
+    }
+    for path in [file+"/content",host+file,"//host/f",root+"/../"+id,file+"?a",file+"\r\n"] {
+        if is_ok(validate(site,Receipt(path,6,"blue"),6,"blue")) { return err("unsafe location"); }
+    }
+    for prefix in ["http://127.0.0.1:0","http://127.0.0.1:80@other","http://localhost:80",
+        "http://127.0.0.1:65536","http://127.0.0.1:+80"] {
+        if is_ok(station(prefix+root)) { return err("unsafe origin"); }
+    }
+    ok(())
+}

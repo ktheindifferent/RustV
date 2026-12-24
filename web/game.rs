@@ -445,12 +445,18 @@ where
             b.audio.clear();
             if window.p_audio {
                 let mix = lantern_engine::rustv_audio_samples(&mut audio);
-                // Tone bursts may extend beyond this update. The next
-                // segment still starts on the simulation time line.
-                if had_voices || !voices.is_empty() {
-                    b.reply.segment = (slice * 44100.0) as usize;
-                }
-                if b.reply.segment > 0 || mix.iter().any(|&sample| sample != 0.0) {
+                let playing = had_voices || !voices.is_empty();
+                if playing || mix.iter().any(|&sample| sample != 0.0) {
+                    // The worker owns the unplayed tail and carries partial
+                    // frames across ticks. Its slice is exactly one block.
+                    // Older archives return the entire burst immediately.
+                    b.reply.segment = if cfg!(lantern_audio_blocks) {
+                        mix.len() / 2
+                    } else if playing {
+                        (slice * 44100.0) as usize
+                    } else {
+                        0
+                    };
                     b.audio.extend_from_slice(mix);
                 }
             }

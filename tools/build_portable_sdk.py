@@ -58,8 +58,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
-    for name in ("algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "calendar", "case", "cli", "collections", "cron", "csv_file", "cuid", "datagrid", "devices", "diff", "disk", "docopt", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "fuzzy", "geo", "glob", "graph", "grid", "history", "html", "http_json", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "object_id", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire"):
+    for name in ("algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "calendar", "case", "cli", "collections", "cron", "csv_file", "cuid", "datagrid", "devices", "diff", "disk", "docopt", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "fuzzy", "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "object_id", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "random", "random_native", "ranges",
+                 "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
@@ -75,12 +75,16 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/calendar.rv")
             sources.extend(ROOT / f"core/toml_{part}.rv" for part in ("scalars", "input", "document", "edit", "tables"))
             sources.extend(ROOT / f"core/{part}.rv" for part in ("record_values", "toml_value", "toml_codec"))
+        if name == "tracing":
+            sources.append(ROOT / "core/json_string.rv")
         if name == "time":
             sources.extend(calendar)
+            sources.append(ROOT / "core/zone_lookup.rv")
         if name == "random":
             sources.append(ROOT / "core/random_host.rv")
         if name == "tensor":
             sources.append(ROOT / "core/tensor_quantized.rv")
+            sources.append(ROOT / "core/tensor_spatial.rv")
         if name == "autodiff":
             sources.append(ROOT / "core/autodiff_ops.rv")
             sources.append(ROOT / "core/autodiff_recurrent.rv")
@@ -94,6 +98,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/uefi_io.rv")
             sources.append(ROOT / "core/uefi_timer.rv")
             sources.append(ROOT / "core/uefi_events.rv")
+            sources.append(ROOT / "core/uefi_fault.rv")
+            sources.append(ROOT / "core/uefi_link.rv")
         if name == "ui":
             sources.append(ROOT / "core/ui_view.rv")
             sources.append(ROOT / "core/ui_overlay.rv")
@@ -110,8 +116,18 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/http_date.rv")
             sources.append(ROOT / "core/http_content.rv")
             sources.append(ROOT / "core/http_response.rv")
+            sources.append(ROOT / "core/http_tus.rv")
+        if name == "parquet":
+            sources.extend(ROOT / "core" / part for part in
+                           ("parquet_layout.rv", "parquet_ipc.rv", "parquet_plain.rv", "parquet_footer.rv",
+                            "parquet_compact.rv", "parquet_hint.rv", "parquet_types.rv",
+                            "parquet_schema.rv", "parquet_catalog.rv",
+                            "calendar.rv", "utc.rv", "parquet_temporal.rv",
+                            "parquet_decode.rv", "parquet_levels.rv", "parquet_pages.rv",
+                            "parquet_values.rv", "parquet_rows.rv", "parquet_project.rv",
+                            "parquet_storage.rv"))
         if name == "arduino":
-            sources.extend([ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_control.rv", ROOT / "core/arduino_avr.rv"])
+            sources.extend([ROOT / "core/arduino_records.rv", ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_control.rv", ROOT / "core/arduino_avr.rv"])
         if name == "source":
             sources.extend(ROOT / "compiler" / part for part in ("scanner.rv", "integers.rv", "escapes.rv", "names.rv"))
         if name == "math":
@@ -136,8 +152,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("websocket", [ROOT / f"core/{name}.rv" for name in websocket], "emit-sync")
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
-    scanner = ("utf8_decode", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
-               "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages")
+    scanner = ("utf8_decode", "json_string", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
+               "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages", "vault_json", "service_json")
     translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")
@@ -161,22 +177,26 @@ def build_drivers(sdk, target, host, version, *, headless=False):
               "emit-sync", "--inline")
     translate("local_page", [ROOT / "core/local_page.rv"], "emit-sync", "--inline")
     syntax = ("utf8_decode", "syntax_lexer", "syntax_arena", "syntax_repair", "syntax_machine",
-              "syntax_walk", "syntax_engine", "syntax_languages")
+              "syntax_walk", "syntax_engine", "syntax_languages",
+              "syntax_external", "syntax_cpp", "syntax_rust", "syntax_script", "syntax_python", "syntax_strings")
     translate("syntax_machine", [ROOT / f"core/{x}.rv" for x in syntax], "emit-sync", "--inline")
     translate("parquet_number", [ROOT / f"core/{part}.rv" for part in
               ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
-    translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
+    translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
+    translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
     translate("zstandard", [ROOT / f"core/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
     translate("snappy", [ROOT / "core/snappy.rv"], "emit-sync", "--slices")
     translate("native_core", [ROOT / "core/native_core.rv"], "emit-sync", "--export-runtime")
+    translate("service", [ROOT / "core/service_policy.rv", ROOT / "core/service.rv"], "emit-sync",
+              "--use-runtime", "crate::native_core::rustv")
     stats = ("stats_columns", "table_summary", "decimal", "byte_integer", "stats_fields")
     translate("stats_columns", [ROOT / f"core/{name}.rv" for name in stats], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
     translate("glob_walk", [ROOT / "core/glob_walk.rv", ROOT / "core/glob_cursor.rv"],
               "emit-sync", "--use-runtime", "crate::native_core::rustv")
-    for name in ("archive", "csv_index", "fsevents", "fs_paths", "fs_write", "inotify", "json_snapshot", "random_stream", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
+    for name in ("archive", "csv_index", "fsevents", "fs_paths", "fs_write", "inotify", "json_snapshot", "random_stream", "vault", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync", "--use-runtime",
                   "crate::native_core::rustv")
     if not headless:
@@ -243,8 +263,6 @@ def portable_packages():
 def library_options(packages, *, data_libs=False, headless=False):
     """Select the same base Cargo features for the kit and any runtime extensions."""
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
-    if "zip_writer" in packages:
-        selected.extend(["--features", "rustv_modules/portable-zip"])
     if not headless:
         selected.extend(["--features", "rustv_modules/graphics"])
     if data_libs:
@@ -321,10 +339,10 @@ def install_lantern(pack, target, env):
                     "--out-dir", pack], env=env, cwd=ROOT, check=True)
 
 
-def install_importer(sdk, host):
+def install_importer(sdk, host, env):
     # Explicitly request the host even if Cargo defaults to a cross target.
     for event in cargo_events("tools/rust-import/Cargo.toml", BUILD / "portable-import",
-                              os.environ, "--target", host, "--release"):
+                              env, "--target", host, "--release"):
         if event.get("executable") and event["target"]["name"] == "rustv-import":
             shutil.copy2(event["executable"], sdk)
             return
@@ -503,7 +521,7 @@ def main():
         sdk.mkdir()
         vendor_sdk.prepare(BUILD)
         base = build_drivers(sdk, default, host, version, headless=args.headless)
-        install_importer(sdk, host)
+        install_importer(sdk, host, base)
         for name in ("native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
             shutil.copy2(ROOT / "tools" / name, sdk / name)
         for folder in ("ai", "arduino", "iot", "os", "web"):
@@ -514,13 +532,14 @@ def main():
         for schema in (ROOT / "examples/os").glob("*.rvp"):
             shutil.copy2(schema, sdk / "examples/os")
         for asset in ("ink.safetensors", "ink_pad.json", "flags.safetensors", "flag_lab.json",
-                      "ribbons.safetensors", "windpost.json"):
+                      "ribbons.safetensors", "windpost.json", "loupe.safetensors"):
             shutil.copy2(ROOT / "examples/ai" / asset, sdk / "examples/ai")
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
         shutil.copy2(ROOT / "LICENSE", sdk)
         shutil.copy2(ROOT / "core/LICENSE.color.txt", sdk)
         shutil.copy2(ROOT / "core/LICENSE.syntax.txt", sdk)
         shutil.copy2(ROOT / "core/LICENSE.unicode.txt", sdk)
+        shutil.copy2(ROOT / "core/LICENSE.zones.txt", sdk)
         if many:
             shutil.copy2(ROOT / "VERSION", sdk)
         if use_zig:

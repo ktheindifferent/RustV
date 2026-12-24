@@ -1,40 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
-//! Assemble in-memory ZIP files on the SDK worker pool.
+//! Read and write in-memory ZIP files on the SDK worker pool.
 
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::sync::Arc;
 
-mod host {
-    use std::sync::Arc;
-
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/compression.rs"));
-
-    pub(super) fn rv_zip_name(value: String) -> Arc<[u8]> {
-        value.into_bytes().into()
-    }
-
-    pub(super) fn rv_check_file(data: Arc<[u8]>) -> u64 {
-        rustv::rv_crc32(&data)
-    }
-
-    pub(super) fn rv_compress_file(data: Arc<[u8]>) -> Result<Arc<[u8]>, String> {
-        let size = data.len() as u64;
-        let mut work = vec![0; rustv::rv_deflate_workspace(size, 6) as usize];
-        let bound =
-            usize::try_from(rustv::rv_deflate_bound(size)).map_err(|_| "ZIP file too large")?;
-        let mut output = Vec::new();
-        output.try_reserve_exact(bound).map_err(|e| e.to_string())?;
-        output.resize(bound, 0);
-        let written = rustv::rv_deflate(&data, 6, &mut output, &mut work);
-        if written == 0 {
-            return Err("ZIP compression failed".into());
-        }
-        output.truncate(written as usize);
-        Ok(output.into())
-    }
-}
-
+#[path = "../../zip.rs"]
+mod host;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/zip_writer.rs"));
 
 #[derive(Clone)]
@@ -59,6 +31,27 @@ fn encode(entries: RvList<Entry>, limit: u64) -> Result<Arc<[u8]>, String> {
 /// Bound the total name and payload bytes, and separately the returned archive.
 pub fn create(entries: RvList<Entry>, limit: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || encode(entries, limit)))
+}
+
+type Members = RvList<(String, Arc<[u8]>)>;
+
+fn decode(data: Arc<[u8]>, files: u64, limit: u64) -> Result<Members, String> {
+    let entries = rustv::rv_read(data, files, limit)?;
+    let mut members = Vec::with_capacity(entries.len());
+    for entry in entries.into_vec() {
+        let name = std::str::from_utf8(&entry.p_name).map_err(|e| e.to_string())?;
+        members.push((name.to_owned(), entry.p_data));
+    }
+    Ok(RvList::new(members))
+}
+
+/// Read checked (name, contents) pairs in directory order, without disk access.
+pub fn read(
+    data: Arc<[u8]>,
+    files: u64,
+    limit: u64,
+) -> TaskFuture<Result<RvList<(String, Arc<[u8]>)>, String>> {
+    Box::pin(worker(move || decode(data, files, limit)))
 }
 
 #[cfg(test)]

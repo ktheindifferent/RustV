@@ -467,3 +467,54 @@ Add a long short-term memory layer with the same input shapes, lengths and rever
 Read the final hidden state and optional cell from any trace that evaluated the named layer. Supply the original layer name even when the target was `.hidden`, `.cell` or a downstream loss. Pass these tensors into the next run to continue a stream. Backpropagation stops between separate runs. To propagate derivatives through several chunks, connect the named states to later layers inside the same graph.
 
 Each scan reserves `.states` for its trajectory. For a GRU, allow `batch*(steps+1)*H` saved elements. An LSTM needs twice as many. Each trajectory must fit the [tensor limit](tensor.md), and selected views also count toward the graph's trace budget. The backward pass recomputes each step's gates.
+
+## Train a tied encoder and decoder
+
+Use the same filter to encode and decode a small image. Unshuffling packs each 2 × 2 block into four channels. Shuffling it back preserves the pixels and the gradient. The encoder samples alternate columns. An output adjustment of one restores the fourth column when decoding. Finally, average each block. The gradient of the sum of those averages includes both uses of the filter.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let p = t.Conv2d(1,2,1,1,0,0,0,0,1);
+    let mut g = ad.graph(["x","w"])?;
+    g = ad.pixel_unshuffle(g,"packed","x",2)?;
+    g = ad.pixel_shuffle(g,"restored","packed",2)?;
+    g = ad.conv2d_with(g,"encoded","restored","w",p)?;
+    g = ad.conv_transpose2d(g,"image","encoded","w",p,0,1)?;
+    g = ad.avg_pool2d(g,"summary","image",2,2)?;
+    let x = t.create([1,2,4,1],[2f64,3f64,5f64,7f64,0f64,0f64,0f64,0f64])?;
+    let w = t.filled([1,1,1,1],2f64)?;
+    let pass = ad.run(g,map["x"=>x,"w"=>w],"summary")?;
+    let y = ad.output(pass);
+    let seed = t.filled(t.shape(y),1f64)?;
+    let dw = ad.gradient(ad.backward(pass,seed)?,"w")?;
+    print(f"means {t.data(y)[0]:.0} {t.data(y)[1]:.0}   weight gradient {t.data(dw)[0]:.0}");
+    ok(())
+}
+```
+
+```text
+means 2 5   weight gradient 7
+```
+
+### `autodiff.conv2d_with`
+
+Add a [grouped or dilated convolution](tensor.md#reconstruct-an-image) with independent strides and borders. Input and filter derivatives use the same channel groups and tap locations as the forward operation.
+
+### `autodiff.conv_transpose2d`
+
+Add the transposed operation with the same filter layout. The final two arguments select the trailing output adjustment for height and width. The input derivative applies the corresponding forward convolution. Shared filter names accumulate all paths.
+
+### `autodiff.avg_pool2d`
+
+Average complete square windows. Backward divides the incoming derivative evenly over each window and adds contributions where windows overlap.
+
+### `autodiff.pixel_shuffle`
+
+[Rearrange channels into spatial tiles](tensor.md#move-channels-into-pixels). Backward unshuffles the incoming derivative.
+
+### `autodiff.pixel_unshuffle`
+
+Group nonoverlapping square tiles into channels. Backward shuffles the incoming derivative into image order.

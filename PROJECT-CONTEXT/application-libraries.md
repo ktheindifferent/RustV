@@ -26,6 +26,14 @@ art is part of the source. Its RVAT export is also the game fixture.
 
 Run `python3 tools/contracts.py stdlib.vision stdlib.tensor --stage 2 --cases 256`. [Vision tests](../tests/contracts/stdlib/vision.rv) cover area conservation, byte-level compositing, half-pixel centers, extreme aspect ratios, NMS ordering, target reuse, and region connectivity. Numeric spot checks used [PyTorch bilinear](https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.interpolate.html) with corner alignment and antialiasing disabled, separate overlap weights for area sampling and SciPy region labeling. Those external checks are supplementary.
 
+`vision.tiled` grows each patch into the surrounding image, then copies only the scaled interior. This keeps the same padding boundary for convolution and pixel shuffle. The callback may change depth. Contract tests compare two-image batches with a whole-image run and check asymmetric last tiles, rejected counts, propagated errors and all 256 byte alpha values. Premultiplied RGB prevents hidden colors from leaking into interpolated edges.
+
+## Sprite enlargement
+
+[Loupe](../docs/learning.md#enlarge-a-sprite-with-loupe) uses two stride-one 3 × 3 layers, so `examples/ai/loupe.rv` asks `vision.tiled` for a two-pixel margin. Keep the per-plane range limiter inside the tile callback and restore each atlas frame before inference. The area constraint holds for the unbounded prediction. The F32 model was generated entirely by `learn_loupe.rv`. Training seeds are 184–4023, validation begins at 40241 and the test batch at 71761.
+
+Run the training command in the guide followed by `cmp build/learned.safetensors examples/ai/loupe.safetensors` on the Linux SDK. Use the tests in `examples/ai/loupe_test.rv` for the held-out error, area round trip, tile independence and a sheet containing two touching sprites and an empty frame. Keep the portable asset list in `tools/build_portable_sdk.py` aligned with the Makefile glob.
+
 ## Sprite sheets
 
 `core/atlas.rv` uses `vision.segment` to isolate alpha-connected sprites even when boxes overlap. Packing preserves frame order and untrimmed origins for animation and hit testing. The skyline search is deterministic and bounded, without rotation or a fit guarantee. [RVAT v1](../docs/api/atlas.md#atlasdirectory) stores the same directory before raw pixels or beside a separate PNG. Imported frames may alias texels. Limits apply independently to output and total original area so repeated references cannot expand without bound.
@@ -39,6 +47,33 @@ Run `python3 tools/contracts.py stdlib.atlas stdlib.vision --stage 2 --cases 256
 `core/safetensors.rv` parses the restricted JSON directory directly to detect duplicate names before any map can overwrite one. Validate byte ranges independently of member order. Raw inspection permits empty entries and nonfinite bit patterns. Converting to a tensor enforces dense, finite values. Round binary64 directly to the two 16-bit formats to preserve ties around a binary32 rounding boundary.
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central differences, masked attention, deterministic replay, optimizer restart, malformed files and conversion edges. [Ink Lab](../docs/learning.md) uses the same RustV graph for training and interactive inference. Regenerate the original `examples/ai/ink.safetensors` with the guide’s trainer and verify the two `ink_test.rv` cases. Its JSON replay exercises the sample buttons, drawing and undo.
+
+## Spatial layers
+
+`core/tensor_spatial.rv` uses the same HWIO weights for both directions.
+The input-channel axis is local to one group. The output axis spans all
+groups. The forward and transposed maps share the loop over valid taps.
+Keep `_tap_range` in `core/autodiff_ops.rv` in sync with `_taps`. Clipping
+before iteration bounds work even with a large virtual border. Each
+extent check precedes multiplication. A stride or dilation of `~0` can
+be valid when the corresponding step count is zero.
+
+Run `python3 tools/contracts.py stdlib.spatial stdlib.tensor stdlib.autodiff --stage 2 --cases 256 --timeout 720`.
+The tests include adjoint identities, generated shapes, empty tap ranges,
+a depthwise multiplier, and finite differences through a shared encoder
+and decoder. Additional comparison used double precision
+[Conv2d](https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html),
+[ConvTranspose2d](https://docs.pytorch.org/docs/stable/generated/torch.nn.ConvTranspose2d.html)
+and [PixelShuffle](https://docs.pytorch.org/docs/stable/generated/torch.nn.PixelShuffle.html).
+Convert NHWC to NCHW and HWIO to OIHW. For asymmetric padding, pad before
+the forward operation and crop after its transpose. The output adjustment
+uses the [per-axis equation](https://onnx.ai/onnx/operators/onnx__ConvTranspose.html).
+These checks need no external packages in the RustV suite.
+
+Run `python3 tests/module_targets.py` to check synchronous imports. Its
+independent `PARTS` table includes `tensor_spatial` for tensor and
+`url_address` for URL parsing. A missing companion stops the test before
+it reaches tensor emission.
 
 ## Recurrent layers
 

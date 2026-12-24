@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Indentation tokens have zero width. Look past blank and comment-only
+// lines, then leave the whitespace and comments to the normal lexer.
+// Suppress dedents inside bracketed expressions and format strings.
+fn _python(bytes data, bytes source, int length, int flags, _Point pos,
+           int context, _Frame frame) -> option<_Token> {
+    if (flags & 18) == 18 { return none(); }
+    if frame.delimiter != 0 && (flags & 16) != 0 {
+        return _py_body(data, source, length, flags, pos, context, frame);
+    }
+    if (flags & 32) != 0 && (frame.delimiter & 256) != 0 {
+        let c = _byte(source, length, pos.at);
+        if (c == 123 || c == 125) && _byte(source, length, pos.at + 1) == c {
+            return _external(data, 5, pos, _Point(pos.at+2, pos.row), context);
+        }
+    }
+    let mut start = pos;
+    let mut line = false;
+    let mut indent = 0;
+    let mut comment = ~0;
+    while start.at < length {
+        let c = byte_at(source, start.at);
+        if c == 10 {
+            line = true;
+            indent = 0;
+            start.row += 1;
+        } else if c == 32 { indent += 1; }
+        else if c == 9 { indent += 8; }
+        else if c == 13 || c == 12 { indent = 0; }
+        else if c == 35 && (flags & 2055) != 0 {
+            if !line { return none(); }
+            if comment == ~0 { comment = indent; }
+            while start.at < length && byte_at(source, start.at) != 10 { start.at += 1; }
+            continue;
+        } else if c == 92 {
+            start.at += 1;
+            if _byte(source, length, start.at) == 13 { start.at += 1; }
+            if start.at == length { break; }
+            if byte_at(source, start.at) != 10 { return none(); }
+            start.row += 1;
+        } else { break; }
+        start.at += 1;
+    }
+    if start.at == length { line = true; indent = 0; }
+    if line {
+        if (flags & 2) != 0 && indent > frame.indent {
+            return _py_push(data, 1, pos, pos, _Frame(context, indent, 0));
+        }
+        let next = _byte(source, length, start.at);
+        let quote = (flags & 8) != 0 && (next == 34 || next == 39 || next == 96);
+        let outside = (flags & 1793) == 0 && !quote;
+        if ((flags & 4) != 0 || outside) && frame.delimiter == 0 && indent < frame.indent &&
+           (comment == ~0 || comment < frame.indent) {
+            return _external(data, 2, pos, pos, frame.parent);
+        }
+        if (flags & 1) != 0 { return _external(data, 0, pos, pos, context); }
+    }
+    if comment == ~0 && (flags & 8) != 0 {
+        return _py_open(data, source, length, start, context, frame.indent);
+    }
+    none()
+}

@@ -3,7 +3,7 @@
 //! of each successful input/output pair next to the previous snapshot.
 //! Ordinary modules still run emit-sync, which uses a separate compiler.
 use super::syntax;
-use sha2::{Digest, Sha256};
+use crate::archive::Sha256;
 use std::{
     collections::BTreeSet,
     env, fs,
@@ -18,12 +18,11 @@ const FILE: &str = ".rustv-native-v1";
 type Hash = [u8; 32];
 
 fn pair(source: &str, generated: &str) -> Hash {
-    Sha256::new()
-        .chain_update((source.len() as u64).to_le_bytes())
-        .chain_update(source)
-        .chain_update(generated)
-        .finalize()
-        .into()
+    let mut digest = Sha256::new();
+    digest.update((source.len() as u64).to_le_bytes());
+    digest.update(source);
+    digest.update(generated);
+    digest.into_bytes()
 }
 
 fn previous(root: &Path, compiler: Hash) -> Option<BTreeSet<Hash>> {
@@ -57,8 +56,10 @@ impl Index {
     pub fn open(root: &Path) -> Option<Self> {
         // Do not depend on version strings or installation paths. Two
         // development builds can have the same version but different syntax.
-        let binary = fs::read(env::current_exe().ok()?).ok()?;
-        let compiler = Sha256::digest(binary).into();
+        let mut binary = fs::File::open(env::current_exe().ok()?).ok()?;
+        let mut digest = Sha256::new();
+        io::copy(&mut binary, &mut digest).ok()?;
+        let compiler = digest.into_bytes();
         Some(Self {
             compiler,
             valid: previous(root, compiler).unwrap_or_default(),

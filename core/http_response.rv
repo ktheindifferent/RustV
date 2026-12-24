@@ -175,8 +175,56 @@ fn _body_rule(mut Receiver s) -> result<Receiver> {
     ok(s)
 }
 
-fn _response_line(mut Receiver s) -> result<Receiver> {
-    let line = encoding.text(_collect(s.line))?;
+// A network peer can send opaque bytes in field values. Keep the slot
+// so a missing first value never exposes a later one as the first. Never
+// repair a field name or framing metadata. The public decoder is strict.
+fn _client_field(bytes raw) -> result<(text,text)> {
+    let mut colon = buf.len(raw);
+    let mut opaque = false;
+    for i in 0..buf.len(raw) {
+        let c = raw[i];
+        if c==58 && colon==buf.len(raw) { colon = i; }
+        if c==127 || (c<32 && c!=9) { return err("invalid response field"); }
+        if c>127 { opaque = true; }
+    }
+    if !opaque {
+        let ok(pair) = _field(encoding.text(raw)?) else { return err("invalid response field"); };
+        return ok(pair);
+    }
+    if colon==buf.len(raw) { return err("invalid response field"); }
+    let name = text.ascii_lower(encoding.text(raw[..colon])?);
+    if !_name(name) || name=="content-length" || name=="connection" ||
+        name=="transfer-encoding" || name=="upgrade" {
+        return err("invalid response field");
+    }
+    ok((name,"�"))
+}
+
+// Yield the headers before processing the first body byte. A redirect or
+// a retry can discard the connection without buffering the error page.
+fn _client_head(Receiver state, bytes data) -> result<(Receiver,bytes,option<int>)> {
+    let read = _receive(state,data,true,true)?;
+    let next = read.state;
+    let mut length = none::<int>();
+    if next.complete { length = some(0); }
+    else if next.phase==_Reading::Fixed { length = some(next.pending); }
+    ok((next,read.rest,length))
+}
+
+fn _client_body(Receiver state, bytes data) -> result<Received> {
+    _receive(state,data,true,false)
+}
+
+fn _response_line(mut Receiver s, bool client) -> result<Receiver> {
+    let raw = _collect(s.line);
+    if client && s.phase==_Reading::Fields && buf.len(raw)!=0 {
+        if list_len(s.current.fields)>=100 { return err("too many response fields"); }
+        push(s.current.fields,_client_field(raw)?);
+        s.line = _empty();
+        s.cr = false;
+        return ok(s);
+    }
+    let line = encoding.text(raw)?;
     s.line = _empty();
     s.cr = false;
     if s.phase==_Reading::Status {
@@ -196,8 +244,14 @@ fn _response_line(mut Receiver s) -> result<Receiver> {
             s.phase = _Reading::Trailers;
             s.overhead = 0;
         } else {
-            if s.chunks==65536 { return err("too many response chunks"); }
-            s.chunks += 1;
+            // A long-lived stream already has a deadline and a payload
+            // limit. Charge framing per chunk so a live feed can continue.
+            if client {
+                s.overhead = 0;
+            } else {
+                if s.chunks==65536 { return err("too many response chunks"); }
+                s.chunks += 1;
+            }
             s.phase = _Reading::Payload;
         }
     } else if s.phase==_Reading::Break {
@@ -213,7 +267,11 @@ fn _response_line(mut Receiver s) -> result<Receiver> {
     ok(s)
 }
 
-fn receive(mut Receiver state, bytes data) -> result<Received> {
+fn receive(Receiver state, bytes data) -> result<Received> {
+    _receive(state,data,false,false)
+}
+
+fn _receive(mut Receiver state, bytes data, bool client, bool headers_only) -> result<Received> {
     state = _checkpoint(state,true)?;
     let n = buf.len(data);
     let mut pos = 0;
@@ -248,7 +306,10 @@ fn receive(mut Receiver state, bytes data) -> result<Received> {
         pos = next;
         state.overhead += pos-first;
         if state.overhead>_metadata_limit(chunk) { return err("response metadata exceeds limit"); }
-        if done { state = _response_line(state)?; }
+        if done {
+            state = _response_line(state,client)?;
+            if headers_only && is_some(state.head) { break; }
+        }
     }
     ok(Received(_checkpoint(state,false)?,_collect(out),data[pos..]))
 }

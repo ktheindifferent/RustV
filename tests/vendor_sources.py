@@ -66,10 +66,24 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"gif", "color_quant"})
     assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
     assert resolved.isdisjoint({"arrow-json", "arrow-cast", "arrow-ord", "lexical-core"})
-    assert resolved.isdisjoint({"tree-sitter-java", "tree-sitter-go", "tree-sitter-c"})
+    assert not any(name == "parquet" or name.startswith("arrow-") for name in resolved)
+    compat = vendor_sdk.ROOT / "ports/gitbox/compat"
+    assert not any(p["name"] == "parquet" or p["name"].startswith("arrow-")
+                   for p in vendor_sdk.packages(compat))
+    assert not any(name == "tree-sitter" or name.startswith("tree-sitter-") for name in resolved)
+    assert "streaming-iterator" not in resolved
+    assert resolved.isdisjoint({"chrono", "chrono-tz", "iana-time-zone"})
+    assert "ipnet" not in resolved
+    assert resolved.isdisjoint({"zip", "flate2"})
+    assert resolved.isdisjoint({"tracing", "tracing-core"})
+    assert resolved.isdisjoint({"foreign-types", "foreign-types-shared", "openssl", "openssl-macros"})
+    importer = {p["name"] for p in vendor_sdk.packages(ROOT / "tools/rust-import")}
+    assert importer.isdisjoint({"zip", "flate2", "sha2"})
     for language, digest in syntax_tables.TABLES.items():
         assert vendor_sdk.sha256(ROOT / f"core/syntax_{language}.bin") == digest
-    assert "httpdate" not in resolved
+    assert resolved.isdisjoint({"httpdate", "reqwest", "http", "hyper", "hyper-util", "hyper-rustls",
+                                "http-body", "http-body-util", "httparse", "tower", "tower-http",
+                                "quinn", "quinn-proto", "quinn-udp"})
     assert "image-webp" not in resolved
     assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
     assert "tokio-rustls" in resolved
@@ -78,7 +92,7 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"image", "ravif", "rav1e", "avif-serialize", "av1-grain"})
     assert resolved.isdisjoint({"exr", "bit_field", "lebe", "multiversion", "multiversion-macros", "target-features", "zune-inflate"})
     assert resolved.isdisjoint({"tiff", "weezl", "jpeg-decoder"})
-    # Native build tooling and tree-sitter still use regex transitively.
+    # Native build tooling still uses regex transitively.
     assert "regex" not in {name for name, _, _ in listed}
     assert not {"regex", "regex-automata", "regex-syntax", "aho-corasick"} & {
         p["name"] for p in vendor_sdk.packages(ROOT / "playground")}

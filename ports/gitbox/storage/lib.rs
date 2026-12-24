@@ -281,17 +281,21 @@ pub fn filtered_value(receipt: Receipt) -> serde_json::Value {
         "reason": disposition_value(receipt.disposition)
     })
 }
+pub fn shard_request(root: PathBuf, op: String, body: String) -> TaskFuture<Result<String, String>> {
+    Box::pin(worker(move || shard::library_request(&root, &op, &body)))
+}
+
 pub fn scan_value(
     paths: rustv_std::RvList<String>,
     contents: rustv_std::RvList<String>,
-) -> TaskFuture<Result<serde_json::Value, String>> {
+) -> TaskFuture<Result<rustv_modules::json::Value, String>> {
     Box::pin(worker(move || {
         if paths.len() != contents.len() {
             return Err("inconsistent training text".into());
         }
         Ok(disposition_value(rustv_std::block_on(research::evaluate_training_text(
             0, 0, true, paths, contents,
-        ))))
+        ))).into())
     }))
 }
 pub fn filtered_reason(receipt: Receipt) -> String {

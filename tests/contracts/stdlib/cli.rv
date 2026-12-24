@@ -265,3 +265,90 @@ fn test_cli_generated_help() -> result<unit> {
         ok(())
     })
 }
+
+// A detached value can be confused with the following switch. Check
+// which token caused the error as well as the diagnostic's exit status.
+fn test_cli_detached_arguments() -> result<unit> {
+    let key = cli.value("key","k","TEXT","Plain");
+    let name = cli.allow_hyphen(cli.value("name","n","TEXT","May begin with a dash"));
+    let verbose = cli.count("verbose","v","Details");
+    let quiet = cli.flag("quiet","q","Quiet");
+    let spec = cli.command("args","1","Parsing",[key,name,verbose,quiet]);
+    trials(|n| {
+        let token = int_text(n);
+        let prefix = if n%2 == 0 { path("-k") } else { path("--key") };
+        for word in ["--quiet","-q","--verbose","--help","--version","--name="+token,"--"] {
+            let err(issue) = cli.parse(spec,[prefix,path(word)]) else { return err("missing option value"); };
+            test.expect(issue.stderr && issue.status == 2 && text_contains(issue.message,"a value is required"),
+                        "expected a missing value before "+word);
+            let found = cli_matches(spec,[path("-n"),path(word)])?;
+            test.equal(cli.get(found,"name"),some(word));
+            test.equal(cli.occurrences(found,"verbose"),0);
+            test.expect(!cli.has(found,"quiet"),"switch escaped a value");
+        }
+        for flag in ["--quiet","--verbose","--help","--version"] {
+            let word = path(flag+"="+token);
+            for argv in [[word],[prefix,word]] {
+                let err(issue) = cli.parse(spec,argv) else { return err("accepted value for "+flag); };
+                test.expect(issue.stderr && issue.status == 2 &&
+                            text_contains(issue.message,"unexpected value '"+token+"'"),
+                            "missing attached value diagnostic");
+            }
+        }
+        for word in ["--unknown"+token,"--unknown="+token,"-Z"+token,"-雪"] {
+            cli_reject(spec,[prefix,path(word)])?;
+        }
+        let extra = path("tail"+token);
+        cli_reject(spec,[prefix,path("--"),extra])?;
+        let single = cli_matches(spec,[prefix,path("-"),path("-vv")])?;
+        test.equal(cli.get(single,"key"),some("-"));
+        test.equal(cli.occurrences(single,"verbose"),2);
+        let attached = cli_matches(spec,[path("-vk=--"+token)])?;
+        test.equal(cli.get(attached,"key"),some("--"+token));
+        test.equal(cli.occurrences(attached,"verbose"),1);
+        ok(())
+    })
+}
+
+fn test_cli_switch_runs() -> result<unit> {
+    let args = cli.repeat(cli.allow_hyphen(cli.value("tag","t","TAG","Label")));
+    let flag = cli.count("verbose","v","Details");
+    let files = cli.repeat(cli.operand("files","FILE","Input files"));
+    let spec = cli.command("list","","",[args,flag,files]);
+    let pass = cli.command("pass","","",[flag,cli.allow_hyphen(files)]);
+    trials(|n| {
+        let length = n%16+1;
+        let mut values = list<text>();
+        let mut words = list<path>();
+        let mut count = if n == 0 { 255 } else { draw(n,0)%261 };
+        if count != 0 { push(words,path("-"+text.repeat("v",count))); }
+        for i in 0..length {
+            let seed = draw(n,i+1);
+            let value = ["--","-","-v","--tag","-vv","--help","=","",sample_text(seed)][seed%9];
+            push(values,value);
+            match draw(seed,0)%5 {
+                0 { push(words,path("-t="+value)); }
+                1 { push(words,path("--tag="+value)); }
+                2 { push(words,path("-vt="+value)); count += 1; }
+                _ {
+                    push(words,if seed%2 == 0 { path("-t") } else { path("--tag") });
+                    push(words,path(value));
+                }
+            }
+        }
+        let tail = [path("-vv"),path("--"),path("--tag"),path("雪")];
+        push(words,path("--"));
+        for item in tail { push(words,item); }
+        let result = cli_matches(spec,words)?;
+        test.equal(cli.values(result,"tag"),values);
+        test.equal(cli.occurrences(result,"verbose"),if count > 255 { 255 } else { count });
+        test.equal(cli.paths(result,"files"),tail);
+        let first = ["-vx","--other="+int_text(n),"-字","-"][n%4];
+        let start = [path("-vv"),path(first),path("--verbose"),path("--")];
+        let collected = cli_matches(pass,start)?;
+        test.equal(cli.occurrences(collected,"verbose"),2);
+        test.equal(cli.paths(collected,"files"),start[1..]);
+        cli_reject(pass,[path("--verbose="+int_text(n))])?;
+        ok(())
+    })
+}

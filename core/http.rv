@@ -226,15 +226,24 @@ fn _exchange(net.Connection peer, http_stream.Limits limits,
     _send_stream(peer,limits,req,service.respond(req))
 }
 
-fn _refuse_upload(net.Connection peer, int code, int timeout) -> result<bool> {
+fn _refuse_upload(net.Connection peer, http_stream.Request head, int code, int timeout,
+    http_stream.Rejections rejected) -> result<bool> {
     let status = if code >= 400 && code <= 599 { code } else { 500 };
-    _reject_stream(peer,status,timeout)?;
-    if status >= 500 { return err("upload handler failed"); }
-    ok(false)
+    let attempted = rejected.respond(head,status);
+    if let ok(reply) = attempted {
+        if !http_stream.streaming(reply) && http_stream.reply_status(reply) == status {
+            let data = http_stream.start(reply,head.method == "HEAD",time.unix_ms()?/1000)?;
+            net.tcp_write(peer,data,timeout)?;
+            if status >= 500 { return err("upload handler failed"); }
+            return ok(false);
+        }
+    }
+    _reject_stream(peer,500,timeout)?;
+    err("invalid upload rejection")
 }
 
 fn _upload(net.Connection peer, http_stream.Limits limits,
-    http_stream.UploadHandler service) -> result<bool> {
+    http_stream.UploadHandler service, http_stream.Rejections rejected) -> result<bool> {
     let start = time.monotonic_ms();
     let mut state = http_stream.incoming(limits.max_body);
     let mut active = none::<http_stream.UploadSink>();
@@ -262,7 +271,7 @@ fn _upload(net.Connection peer, http_stream.Limits limits,
         let some(head) = block.head else { continue; };
         if is_none(active) {
             match service.accept(head) {
-                err(code) { return _refuse_upload(peer,code,limits.write_ms); }
+                err(code) { return _refuse_upload(peer,head,code,limits.write_ms,rejected); }
                 ok(sink) { active = some(sink); }
             }
         }
@@ -273,7 +282,7 @@ fn _upload(net.Connection peer, http_stream.Limits limits,
         // Do not schedule another read until the consumer has returned.
         if buf.len(block.data) != 0 {
             if let err(code) = sink.write(block.data) {
-                return _refuse_upload(peer,code,limits.write_ms);
+                return _refuse_upload(peer,head,code,limits.write_ms,rejected);
             }
         }
         if block.complete {
@@ -337,7 +346,17 @@ fn serve_content(net.Listener listener, int max_connections, http_stream.Limits 
 
 fn serve_uploads(net.Listener listener, int max_connections, http_stream.Limits limits,
     task.Cancellation stop, http_stream.UploadHandler service) -> result<http_stream.Summary> {
-    let work = _StreamWork(|peer,cap| _upload(peer,cap,service));
+    let rejected = http_stream.Rejections(|head,code| {
+        let _ = head;
+        http_stream.reply(code,"text/plain",b"")
+    });
+    serve_uploads_with(listener,max_connections,limits,stop,service,rejected)
+}
+
+fn serve_uploads_with(net.Listener listener, int max_connections, http_stream.Limits limits,
+    task.Cancellation stop, http_stream.UploadHandler service, http_stream.Rejections rejected)
+    -> result<http_stream.Summary> {
+    let work = _StreamWork(|peer,cap| _upload(peer,cap,service,rejected));
     _serve(listener,max_connections,limits,stop,work)
 }
 

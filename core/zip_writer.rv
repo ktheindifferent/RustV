@@ -65,11 +65,15 @@ fn _room(int remaining, int count) -> result<int> {
     ok(remaining - count)
 }
 
-fn create(list<ZipFile> entries, int limit) -> result<bytes> {
+// Callers can append a fixed-size digest to the comment after hashing
+// these parts. Its length is included in the end record and byte limit.
+fn _zip_parts(list<ZipFile> entries, int limit, bytes comment, int suffix) -> result<list<bytes>> {
     _check_inputs(entries, limit)?;
     let mut parts = list<bytes>();
     let mut directory = list<bytes>();
-    let mut remaining = limit;
+    let length = buf.len(comment);
+    if length > 65535 || suffix > 65535 - length { return err("ZIP comment too long"); }
+    let mut remaining = _room(limit, length + suffix)?;
     let mut offset = 0;
     let mut index_size = 0;
     let mut large = false;
@@ -92,6 +96,16 @@ fn create(list<ZipFile> entries, int limit) -> result<bytes> {
     let end = zip_directory(list_len(directory), index_size, offset, large)?;
     _room(remaining, buf.len(end))?;
     for record in directory { push(parts, record); }
-    push(parts, end);
-    ok(buf.join(parts, b""))
+    if length + suffix == 0 {
+        push(parts, end);
+    } else {
+        push(parts, end[..buf.len(end) - 2]);
+        push(parts, zip_field(length + suffix, 2)?);
+        push(parts, comment);
+    }
+    ok(parts)
+}
+
+fn create(list<ZipFile> entries, int limit) -> result<bytes> {
+    ok(buf.join(_zip_parts(entries, limit, b"", 0)?, b""))
 }

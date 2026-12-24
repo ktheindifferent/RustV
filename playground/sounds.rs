@@ -9,6 +9,7 @@ const RATE: u32 = 44100;
 
 thread_local! {
     static AUDIO: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static WINDOW: std::cell::Cell<(u64, f64)> = const { std::cell::Cell::new((0, 0.0)) };
 }
 
 #[no_mangle]
@@ -73,7 +74,7 @@ fn float(value: &Value) -> Result<f64, String> {
         .ok_or_else(|| "expected a finite audio value".into())
 }
 
-fn mix(time: &Value, voices: &Value, bursts: &Value, volume: &Value) -> Reply {
+fn mix(time: &Value, voices: &Value, bursts: &Value, volume: &Value, had_voices: bool) -> Reply {
     let seconds = float(time)? as f32;
     let volume = float(volume)? as f32;
     let actions = voices.as_array().ok_or("expected audio commands")?;
@@ -83,10 +84,18 @@ fn mix(time: &Value, voices: &Value, bursts: &Value, volume: &Value) -> Reply {
     {
         return Err("invalid audio update".into());
     }
-    let frames = (seconds * RATE as f32) as usize;
     AUDIO.with_borrow_mut(|out| {
-        out.clear();
-        out.resize(frames * 8, 0);
+        let (sent, carry) = WINDOW.get();
+        let window = sound::rv_playback_window(
+            out,
+            sent,
+            seconds,
+            carry,
+            had_voices || !actions.is_empty() || !bursts.is_empty(),
+        );
+        let size = window.p_bytes as usize;
+        out.truncate(window.p_kept as usize);
+        out.resize(size.max(out.len()), 0);
         // A burst can ring past the end of this simulation update. Only
         // advance the cursors of decoded clips by the update duration.
         for entry in bursts {
@@ -106,23 +115,22 @@ fn mix(time: &Value, voices: &Value, bursts: &Value, volume: &Value) -> Reply {
         let mut cursors = Vec::with_capacity(actions.len());
         for entry in actions {
             let clip = Selection::read(&entry[0])?;
-            let pos = sound::rv_mix_voice(
-                &mut out[..frames * 8],
+            let pos = sound::rv_play_voice(
+                &mut out[..size],
                 clip.samples(),
                 clip.master.rate.into(),
-                float(&entry[1])?,
+                float(&entry[1][0])?,
+                float(&entry[1][1])?,
                 float(&entry[2])? as f32,
                 float(&entry[3])? as f32,
                 float(&entry[4])? as f32,
                 flag(&entry[5])?,
             );
-            cursors.push(pos);
+            cursors.push((pos.p_frame, pos.p_phase));
         }
-        for bytes in out.chunks_exact_mut(4) {
-            let value = f32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-            bytes.copy_from_slice(&value.clamp(-1.0, 1.0).to_ne_bytes());
-        }
-        Ok(json!([out.len(), cursors, frames]))
+        sound::rv_finish_window(&mut out[..size]);
+        WINDOW.set((window.p_bytes, window.p_carry));
+        Ok(json!([size, cursors, size / 8]))
     })
 }
 
@@ -181,10 +189,11 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
                 clip.stereo
             };
             let size = data.len();
+            WINDOW.set((size as u64, 0.0));
             AUDIO.with_borrow_mut(|out| *out = data);
             Ok(json!([clip.rate, size]))
         }
-        "mix-voices" => mix(a, b, c, d),
+        "mix-voices" => mix(a, b, c, d, flag(&v[5])?),
         _ => Err(format!("unsupported Lantern call {op}")),
     }
 }

@@ -466,6 +466,18 @@ A callback `fn(http_stream.Request) -> result<http_stream.UploadSink, int> accep
 
 Use `fn(bytes) -> result<unit, int> write` for body blocks and `fn(http_stream.Request) -> result<http_stream.Content> finish` to prepare the final reply. See [accepting a body](api/http_stream.md#accept-a-body).
 
+### `http_stream.Rejections`
+
+A callback `fn(http_stream.Request, int) -> result<http_stream.Reply> respond` that prepares a fixed error response for [serve_uploads_with](api/http.md#store-resumable-uploads).
+
+### `http_stream.Upload`
+
+A [resumable upload](api/http_stream.md#resume-an-upload) snapshot has `int limit`, `int offset`, `option<int> length` and `text metadata`. The offset counts committed bytes. An absent length represents a deferred declaration.
+
+### `http_stream.Patch`
+
+Opaque provisional state for one [upload request](api/http_stream.md#resume-an-upload). Advance with `tus_write` and validate with `tus_finish` before committing.
+
 ### `http_stream.Request`
 
 A decoded `text method`, `text path`, `text query` and `bytes body`. Read fields through `http_stream.header`, `http_stream.headers` and `http_stream.trailers`.
@@ -684,6 +696,46 @@ A serial frame reader with a format, maximum payload size, optional checksum and
 
 One read returns `wire.Decoder next`, `list<bytes> frames` in receive order, and the counts `int invalid`, `int oversized` and `int corrupt` for the current chunk.
 
+### `modbus.Table`
+
+Choose `modbus.Table::Coils` for writable bits, `Discrete` for input bits, `Holding` for writable registers or `Inputs` for input registers.
+
+### `modbus.Query`
+
+A request has `int code`, `modbus.Table table`, `int first`, `int count`, `int target` and `list<int> values`. A combined operation has a separate write target and read span. The values of a mask query are the keep and replacement masks.
+
+### `modbus.Reply`
+
+A response carries `int code`, `option<int> exception` and `list<int> values`. The code is the original function, including when the device reports a fault.
+
+### `modbus.Bank`
+
+The four zero-based tables are `list<int> coils`, `list<int> discrete`, `list<int> holding` and `list<int> inputs`. Each word is an unsigned 16-bit value. Each bit is 0 or 1.
+
+### `modbus.Change`
+
+A simulation step returns `modbus.Bank next` and the outgoing `bytes response` without a transport header.
+
+### `modbus.Frame`
+
+Both transports carry `int unit_id` and `bytes pdu`. The `option<int> transaction` is present for TCP and absent for RTU.
+
+### `modbus.Decoder`
+
+Opaque state for a TCP stream. Keep one per connection.
+
+### `modbus.Batch`
+
+A TCP read yields `modbus.Decoder next` and `list<modbus.Frame> frames` in arrival order.
+
+### `modbus.Serial`
+
+Opaque state for an RTU receiver. Keep one per serial line.
+
+### `modbus.SerialStep`
+
+Use `modbus.Serial next` for the following bytes. The previous packet appears as `option<modbus.Frame> frame` at a separator. The flag `bool discarded` reports a malformed packet at that boundary.
+
 ### `mqtt.Kind`
 
 One of `mqtt.Kind::Connect`, `ConnAck`, `Publish`, `PubAck`, `PubRec`, `PubRel`, `PubComp`, `Subscribe`, `SubAck`, `Unsubscribe`, `UnsubAck`, `PingReq`, `PingResp` and `Disconnect`.
@@ -844,6 +896,10 @@ A checked PE32 or PE32+ image. Resolve initialized ranges with `pe.offset`.
 
 Sizes in bytes for `int workspace`, `int stack` and `int map_capacity`, plus `bool emulator` to enable the QEMU debug and exit ports. Start with `uefi.defaults`.
 
+### `uefi.Devices`
+
+The [exception linker](api/uefi.md#link-an-exception-handler) selects the entry with `bool serial`, `bool ata`, `bool timer`, `bool keyboard` and `bool mouse`.
+
 ### `uefi.Kernel`
 
 A linked freestanding program, ready to embed in an EFI application. Reuse it with different resources and memory settings.
@@ -1000,6 +1056,18 @@ A span returned by `tokenizer.spans`. Read the token number `int id`, inclusive 
 
 The incomplete UTF-8 prefix from `tokenizer.feed`. Keep this state until all IDs arrive, then check `tokenizer.finish`.
 
+### `tracing.Filter`
+
+[Tracing rules](api/tracing.md) store the default verbosity in `text level`.
+The `map<text, text> targets` field maps each target prefix to its maximum verbosity.
+
+### `tracing.Span`
+
+A [timed operation](api/tracing.md#follow-a-request) uses `int id` and
+`int parent` to describe nesting. A root has parent ID zero. The labels
+are `text target`, `text level` and `text name`. Record `int start` using
+a shared clock and put any extra attributes in `map<text, text> fields`.
+
 ### `transformer.Config`
 
 A [decoder configuration](api/transformer.md). The constructor takes `int vocabulary`, `int context`, `int width`, `int heads`, `int layers`, `int hidden` and `f64 dropout` in that order.
@@ -1019,6 +1087,12 @@ A reusable computation graph for a configuration, sequence length and selected o
 ### `transformer.Cache`
 
 A decoder’s saved keys and values for a single prompt. Read the token count with `transformer.length` and the latest scores with `transformer.logits`.
+
+### `tensor.Conv2d`
+
+[Convolution settings](api/tensor.md#reconstruct-an-image) for both directions. The stride and dilation pairs are in row, column order. Each side has its own padding.
+
+`int stride_y` · `int stride_x` · `int dilation_y` · `int dilation_x` · `int top` · `int bottom` · `int left` · `int right` · `int groups`
 
 ### `tensor.Quantized`
 
@@ -1886,6 +1960,12 @@ The optional time information returned by `uuid.timestamp`. Seconds use the Unix
 
 A numeric address from [`url.ip`](api/url.md#read-a-numeric-address). The fields are `text text` for the canonical spelling, `int version` for 4 or 6 and `bytes octets` for the 4 or 16 bytes in network order.
 
+### `url.Network`
+
+A [CIDR block](api/url.md#check-a-cidr-block) with canonical `text text`, the
+supplied `url.Ip address`, an `int prefix` in bits and inclusive endpoints
+`url.Ip first` and `url.Ip last`.
+
 ### `url.Value`
 
 An address parsed with `url.parse`. Keep the value to resolve relative links with `url.resolve` or inspect its host with `url.host`. Use `url.text` for the serialized address.
@@ -2463,6 +2543,12 @@ A path with one distance in pixels for each point. Build it once with `lantern.r
 
 `list<lantern.Vec2> points` · `list<f32> stops` · `f32 length`
 
+### `lantern.RouteSample`
+
+A [position along a route](api/lantern.md#follow-and-pick-a-spline), its forward direction, the zero-based segment number and the pixel distance along the path.
+
+`lantern.Vec2 point` · `lantern.Vec2 tangent` · `int segment` · `f32 distance`
+
 ### `lantern.GridRoutes`
 
 A map of distances towards one goal. Obtain it with `lantern.routes_to` or [`lantern.routes_for`](api/lantern.md#trace-a-walk-on-a-board). The cells are stored one row at a time. Use `lantern.grid_distance` to distinguish a reachable cell from a wall or an isolated region.
@@ -3034,6 +3120,18 @@ Heap size includes metadata. `blocks` counts live allocations. `used` and `peak`
 
 `int base` · `int size` · `int blocks` · `int used` · `int peak` · `int available` · `int largest`
 
+### `native.Gate`
+
+An [x64 IDT gate](api/native.md#prepare-x64-exception-tables) holds `int address`, `int selector`, `int stack`, `int privilege` and `bool trap`.
+
+### `native.Fault`
+
+An [x64 exception](api/native.md#inspect-an-x64-fault) records `int vector`, `int error`, `int rip`, `int cs`, `int flags`, `int rsp`, `int ss`, `int cr2` and `int cr3`.
+
+### `native.PageFault`
+
+The [page-fault details](api/native.md#inspect-an-x64-fault) contain `int address`, `bool protection`, `bool write`, `bool user`, `bool reserved`, `bool execute`, `bool key` and `bool shadow`.
+
 ### `native.PageFlags`
 
 Translation permissions and page attribute table index for a leaf, created by `native.x64_flags`. The private encoding allows checks before a mapping is changed.
@@ -3051,6 +3149,14 @@ One page from `native.x64_walk`. The virtual and physical addresses refer to the
 The physical PML4 address, width and allocation counts from `native.x64_stats`. Capacity and table counts include the root and exclude the metadata page. Small, large and huge count 4 KiB, 2 MiB and 1 GiB leaves respectively.
 
 `int root` · `int physical_bits` · `int capacity` · `int tables` · `int small` · `int large` · `int huge`
+
+### `native.Atlas`
+
+The [atlas descriptor](api/native.md#draw-sprites-from-an-atlas) gives `int width` and `int height` in pixels and `int count` in frames. Keep the matching archive and index alive and unchanged.
+
+### `native.Sprite`
+
+A [sprite](api/native.md#draw-sprites-from-an-atlas) has `int width` and `int height` before trimming. The stored region starts at `int left`, `int top` in that image and spans `int columns` by `int rows`. Pixel bytes belong to the original input.
 
 ### `native.Canvas`
 
@@ -3124,7 +3230,7 @@ Allocation-free [byte output](api/native.md#format-into-a-fixed-buffer) with `in
 
 ### `native.IoEvent`
 
-A [combined device callback](api/native.md#handle-serial-input-and-disk-reads-together) supplies up to one of `option<native.SerialEvent> serial`, `option<native.AtaEvent> disk` and `option<native.KeySample> keyboard`. The first disk event has `opened` set. Check its `fault` before using `option<native.AtaDrive> drive`. Later serial events can carry the identified drive even though there is no current sector. A [timed wake](api/native.md#wait-for-a-device-or-a-deadline) can have all three input fields empty.
+A [combined device callback](api/native.md#handle-serial-input-and-disk-reads-together) supplies up to one of `option<native.SerialEvent> serial`, `option<native.AtaEvent> disk`, `option<native.KeySample> keyboard` and `option<native.MouseSample> mouse`. The first disk event has `opened` set. Check its `fault` before using `option<native.AtaDrive> drive`. Later serial events can carry the identified drive even though there is no current sector. A [timed wake](api/native.md#wait-for-a-device-or-a-deadline) can have all four input fields empty.
 
 ### `native.IoReply`
 
@@ -3137,6 +3243,10 @@ One [serial callback](api/native.md#handle-a-serial-event). `bool opened` marks 
 ### `native.SerialReply`
 
 A `native.Writer output`, a `bool more` continuation flag and an `option<int> status` exit code. Return one of the three serial actions to the adapter.
+
+### `native.MouseSample`
+
+One [PS/2 mouse byte](api/native.md#read-a-pc-mouse) has `int id`, `int data`, `bool timeout` and `bool parity`. Pass the containing event to `native.read_mouse` for packet assembly.
 
 ### `native.KeySample`
 

@@ -86,7 +86,7 @@ def generate(api, worker):
 
     # These modules expose a strict subset of their native exports.
     client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http_client.rs")
-    client.update(name for name, *_ in rustv_exports(ROOT / "core/http_json.rv"))
+    client.update(name for name, *_ in rustv_exports(ROOT / "core/http_client.rv"))
     seeded = {name for source in ("random", "seeded")
               for name, *_ in rustv_exports(ROOT / f"core/{source}.rv")}
     auth = exports("stdlib/modules/auth.rs")
@@ -126,7 +126,7 @@ def generate(api, worker):
                     or group == "csv" and member not in csv
                     or group == "io" and member not in console):
                 status = status.replace("S", "-").replace("W", "-")
-            if group == "url" and member not in {"ip", "segment", "decode_segment"}:
+            if group == "url" and member not in {"ip", "network", "contains_ip", "contains_network", "segment", "decode_segment"}:
                 status = status.replace("S", "-")
             if group == "crypto" and member not in auth:
                 status = status.replace("W", "-")

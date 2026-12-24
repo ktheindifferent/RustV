@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Operations run on a blocking worker. A control lock serializes updates
+// and spawning. A separate lease lives for the lifetime of a supervisor.
+use std text as utf8;
+
+host fn directory(text name) -> result<path>;
+host fn exclusive<T>(path root, fn() -> result<T> operation) -> result<T>;
+host fn current(path root) -> result<option<_Job>>;
+host fn prepare(text name, list<path> args, int first, int interval, bool login) -> result<_Job>;
+host fn save(path root, _Job job) -> result<unit>;
+host fn erase(path root) -> result<unit>;
+host fn running(path root) -> result<bool>;
+host fn launch(text name, text entry, text executable) -> result<unit>;
+host fn add_login(path root, text name, text executable, text file, list<path> args) -> result<option<bytes>>;
+host fn remove_login(text name, text file) -> result<unit>;
+host fn restore_login(text file, bytes data) -> result<unit>;
+host fn reset_link(path root, option<text> executable) -> result<unit>;
+host fn lease(path root, fn() -> result<unit> operation) -> result<unit>;
+host fn ready() -> result<unit>;
+host fn clock() -> int;
+host fn step(path root, _Job job, int due) -> result<option<_Step>>;
+host fn pause(int nanos) -> unit;
+
+fn _location(text name) -> result<path> {
+    let n = utf8.byte_len(name);
+    let issue = "invalid SDK timer name";
+    if n == 0 || n > 100 { return err(issue); }
+    for i in 0..n {
+        let c = text_byte_at(name, i);
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+            (c >= 48 && c <= 57) || c == 45 || c == 95 { continue; }
+        return err(issue);
+    }
+    directory(name)
+}
+
+fn _required(path root) -> result<_Job> {
+    let some(job) = current(root)? else { return err("SDK timer is not installed"); };
+    ok(job)
+}
+
+fn _start(path root, text name, text entry, _Job job) -> result<unit> {
+    if running(root)? { return ok(()); }
+    launch(name, entry, job.executable)
+}
+
+fn start(text name, text entry) -> result<unit> {
+    let root = _location(name)?;
+    exclusive(root, || _start(root, name, entry, _required(root)?))
+}
+
+fn status(text name) -> result<text> {
+    let root = _location(name)?;
+    exclusive(root, || {
+        let some(job) = current(root)? else { return ok("not installed"); };
+        let state = if running(root)? { "active" } else { "stopped" };
+        ok(state + " (every " + int_text(job.interval) + " seconds)")
+    })
+}
+
+fn remove(text name) -> result<unit> {
+    let root = _location(name)?;
+    exclusive(root, || {
+        // A malformed schedule can still be removed. Never guess its login path.
+        if let ok(some(job)) = current(root) {
+            if let some(file) = job.login { remove_login(name, file)?; }
+        }
+        reset_link(root, none())?;
+        erase(root)
+    })
+}
+
+fn _restore(path root, text name, option<_Job> previous, option<text> file,
+            option<bytes> backup) -> result<unit> {
+    if let some(old) = previous {
+        save(root, old)?;
+        if is_some(old.login) { reset_link(root, some(old.executable))?; }
+    } else { erase(root)?; }
+    if let some(target) = file {
+        if let some(data) = backup { restore_login(target, data)?; }
+        else { remove_login(name, target)?; }
+    }
+    ok(())
+}
+
+fn _replace(path root, text name, text entry, _Job job, option<list<path>> login) -> result<unit> {
+    let previous = current(root)?;
+    let mut backup = none::<bytes>();
+    if let some(file) = job.login {
+        let some(argv) = login else { return err("missing login arguments"); };
+        backup = add_login(root, name, job.executable, file, argv)?;
+    }
+    let attempt = match save(root, job) {
+        ok(_) { _start(root, name, entry, job) }
+        err(issue) { err(issue) }
+    };
+    if let err(issue) = attempt {
+        _restore(root, name, previous, job.login, backup)?;
+        return err(issue);
+    }
+    if let some(old) = previous {
+        if let some(target) = old.login {
+            if job.login != old.login { remove_login(name, target)?; }
+        }
+    }
+    ok(())
+}
+
+fn _install(text name, text entry, list<path> args, int first, int interval,
+            option<list<path>> login) -> result<unit> {
+    _validate(first, interval)?;
+    let root = _location(name)?;
+    let job = prepare(name, args, first, interval, is_some(login))?;
+    exclusive(root, || _replace(root, name, entry, job, login))
+}
+
+fn install(text name, text entry, list<path> args, int first, int interval) -> result<unit> {
+    _install(name, entry, args, first, interval, none())
+}
+
+fn install_on_login(text name, text entry, list<path> args, int first, int interval,
+                    list<path> login_args) -> result<unit> {
+    _install(name, entry, args, first, interval, some(login_args))
+}
+
+fn _supervise(path root) -> result<unit> {
+    // The installer still holds the control lock until this handshake.
+    let mut job = _required(root)?;
+    ready()?;
+    let mut due = _due(clock(), job.first);
+    loop {
+        // A single native step reads the current schedule, calls _plan and
+        // spawns under the same lock. Waiting happens after releasing it.
+        let some(next) = step(root, job, due)? else { return ok(()); };
+        job = next.job;
+        due = next.due;
+        if !next.launch { pause(_sleep(due, clock())); }
+    }
+}
+
+fn serve(text name) -> result<unit> {
+    let root = _location(name)?;
+    lease(root, || _supervise(root))
+}

@@ -916,6 +916,52 @@ fn test_upload_rejections() -> result<unit> {
     ok(())
 }
 
+fn test_upload_error_responses() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let handler = protocol.UploadHandler(|head| {
+        if head.path == "/old" { return err(409); }
+        if head.path == "/version" { return err(412); }
+        if head.path == "/large" {
+            return ok(protocol.UploadSink(|_| err(413),|_| err("unexpected commit")));
+        }
+        err(403)
+    });
+    let rejected = protocol.Rejections(|head,code| {
+        if head.path == "/wrong" { return protocol.reply(200,"text/plain",b"ok"); }
+        if head.path == "/stream" { return protocol.stream(code,"text/plain"); }
+        if head.path == "/error" { return err("could not render response"); }
+        if head.path == "/detail" { return protocol.reply(code,"text/plain",b"denied"); }
+        protocol.tus_error(code)
+    });
+    let stop = task.cancellation();
+    let jobs: task.Group<result<protocol.Summary>> = task.group();
+    task.submit(jobs,room,|listener| http.serve_uploads_with(listener,7,stream_defaults(),stop,handler,rejected));
+    for (method,path,tail,status) in [
+        ("PATCH","old","Content-Length: 3\r\nExpect: 100-continue\r\n\r\n",409),
+        ("HEAD","version","\r\n",412), ("PATCH","large","Content-Length: 4\r\n\r\nabcd",413),
+        ("HEAD","detail","\r\n",403), ("POST","wrong","\r\n",500),
+        ("POST","stream","\r\n",500), ("POST","error","\r\n",500)
+    ] {
+        let raw = encoding.bytes(f"{method} /{path} HTTP/1.1\r\nHost: peer\r\n{tail}");
+        let response = protocol.response(stream_raw(room,raw)?,method,0)?;
+        let head = response.head;
+        if head.status != status || list_len(response.interim) != 0 || response.body != b"" {
+            return err("bad upload rejection for "+path);
+        }
+        if status == 409 || status == 412 || status == 413 {
+            if protocol.response_headers(head,"tus-resumable") != ["1.0.0"] ||
+                (status == 412 && protocol.response_headers(head,"tus-version") != ["1.0.0"]) {
+                return err("missing upload negotiation");
+            }
+        }
+        if path == "detail" && protocol.response_header(head,"content-length") != some("6") {
+            return err("HEAD lost the representation length");
+        }
+    }
+    if stream_done(room,jobs)? != protocol.Summary(7,0,4,3,0) { return err("rejection counts"); }
+    ok(())
+}
+
 fn test_upload_incomplete() -> result<unit> {
     let dir = fs.temporary()?;
     let path = fs.join(dir.path,"current");
@@ -953,4 +999,114 @@ fn test_upload_incomplete() -> result<unit> {
     if stream_done(room,jobs)? != protocol.Summary(2,0,1,0,1) ||
         fs.read_text_bounded(path,6)? != "before" { return err("upload cancellation"); }
     ok(())
+}
+
+// A listener can outlive a worker group. Use a new sink for each
+// trial and check the worker's report after the response is drained.
+fn test_generated_upload_sinks() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    trials(|n| {
+        let mode = n%8;
+        let size = if mode == 0 { 0 } else { 1+draw(n,0)%97 };
+        let body = sample_bytes(n,size);
+        let received: task.Slot<bytes> = task.slot();
+        let accepted: task.Slot<bool> = task.slot();
+        let finished: task.Slot<bool> = task.slot();
+        let handler = protocol.UploadHandler(|head| {
+            if head.body != b"" || head.method != "PUT" || head.path != "/part" ||
+                list_len(protocol.trailers(head)) != 0 || !task.slot_publish(accepted,0,true) {
+                return err(500);
+            }
+            if mode == 4 { return err(403); }
+            if mode == 6 { return err(if n%16 == 6 { 399 } else { MAX_INT }); }
+            ok(protocol.UploadSink(|block| {
+                let prior = task.slot_read(received);
+                let next = wire.concat(option_unwrap_or(prior.value,b""),block);
+                if wire.len(block) == 0 || wire.len(next) > size ||
+                    !task.slot_publish(received,prior.revision,next) { return err(500); }
+                if mode == 5 { return err(422); }
+                ok(())
+            },|complete| {
+                if !task.slot_publish(finished,0,true) { return err("duplicate finish"); }
+                if mode == 7 { return err("private finish failure"); }
+                let tail = protocol.trailers(complete);
+                if complete.body != b"" || (mode == 2 && tail != [("x-ok","yes")]) ||
+                    (mode != 2 && list_len(tail) != 0) { return err("wrong metadata"); }
+                let bytes = option_unwrap_or(task.slot_read(received).value,b"");
+                protocol.fixed(protocol.reply(201,"application/octet-stream",bytes)?)
+            }))
+        });
+        let stop = task.cancellation();
+        task.cancel(stop);
+        let workers = if n%2 == 0 { 0 } else { 129+draw(n,1)%1000 };
+        let bad = protocol.Limits(workers,MAX_INT,10000,10000,30000);
+        test.expect(is_err(http.serve_uploads(room,1,bad,stop,handler)),"upload worker count");
+        let refusals: task.Slot<int> = task.slot();
+        let denied = protocol.Rejections(|head,code| {
+            if head.method!="PUT" || head.path!="/part" || !task.slot_publish(refusals,0,code) {
+                return err("unexpected refusal");
+            }
+            protocol.reply(code,"text/plain",b"denied")
+        });
+        // Even an unlimited listener must stop before accepting a peer.
+        // Worker count and timeouts are checked before cancellation.
+        let timeout = if n%2==0 { 0 } else { 86400001+draw(n,3)%1000 };
+        for invalid in [bad,protocol.Limits(1,size,timeout,1,1),protocol.Limits(1,size,1,timeout,1),
+                        protocol.Limits(1,size,1,1,timeout)] {
+            let failed = http.serve_uploads_with(room,n,invalid,stop,handler,denied);
+            test.equal(failed,err("invalid stream concurrency, body limit or timeout"));
+        }
+        let cap = protocol.Limits(128,MAX_INT,86400000,86400000,86400000);
+        test.equal(http.serve_uploads_with(room,n,cap,stop,handler,denied)?,protocol.Summary(0,0,0,0,0));
+        let limits = protocol.Limits(1,size,10000,10000,30000);
+        let custom = (n/8)%2==1;
+        let jobs = if custom {
+            let group: task.Group<result<protocol.Summary>> = task.group();
+            task.submit(group,room,|listener|
+                http.serve_uploads_with(listener,1,limits,task.cancellation(),handler,denied));
+            group
+        } else { upload_server(room,1,limits,task.cancellation(),handler) };
+        let prefix = b"PUT /part HTTP/1.1\r\nHost: local\r\n";
+        let length = if mode == 3 { size+1 } else { size };
+        let fixed = encoding.bytes(f"Content-Length: {length}\r\n\r\n");
+        let client = net.tcp_connect(room.address,5000)?;
+        if mode == 2 {
+            let first = 1+draw(n,2)%size;
+            net.tcp_write(client,wire.concat(prefix,b"Transfer-Encoding: chunked\r\n\r\n"),5000)?;
+            for part in [body[..first],body[first..]] {
+                if wire.len(part) == 0 { continue; }
+                let line = encoding.bytes(encoding.hex_int(wire.len(part))+"\r\n");
+                net.tcp_write(client,wire.join([line,part,b"\r\n"],b""),5000)?;
+            }
+            net.tcp_write(client,b"0\r\nX-Ok: yes\r\n\r\n",5000)?;
+        } else if mode == 3 || mode == 4 || mode == 6 {
+            // A rejected length or denied request must not wait for bytes.
+            net.tcp_write(client,wire.concat(prefix,fixed),5000)?;
+        } else {
+            net.tcp_write(client,wire.join([prefix,fixed,body],b""),5000)?;
+        }
+        let response = stream_receive(client)?;
+        let some(item) = task.next_timeout(jobs,12000)? else { return err("upload worker stalled"); };
+        let counts = option_ok_or(item,"missing upload summary")??;
+        let status = [201,201,201,413,403,422,500,500][mode];
+        let expected = if mode < 3 { protocol.Summary(1,1,0,0,0) }
+                       else if mode < 6 { protocol.Summary(1,0,1,0,0) }
+                       else { protocol.Summary(1,0,0,1,0) };
+        test.equal(counts,expected);
+        test.equal(is_some(task.slot_read(accepted).value),mode != 3);
+        test.equal(is_some(task.slot_read(finished).value),mode < 3 || mode == 7);
+        let copied = option_unwrap_or(task.slot_read(received).value,b"");
+        if mode < 3 || mode == 7 { test.equal(copied,body); }
+        else if mode == 5 { test.expect(wire.len(copied) > 0 && wire.starts_with(body,copied),"sink prefix"); }
+        else { test.equal(copied,b""); }
+        let refused = custom && mode>=4 && mode<=6;
+        test.equal(task.slot_read(refusals).value,if refused { some(status) } else { none() });
+        let payload = if mode < 3 { body } else if refused { b"denied" } else { b"" };
+        test.expect(wire.starts_with(response,encoding.bytes(f"HTTP/1.1 {status} ")) &&
+                    wire.ends_with(response,wire.concat(b"\r\n\r\n",payload)) &&
+                    wire.len(response) <= wire.len(payload)+512 &&
+                    (mode < 3 || is_none(wire.find(response,b"private "))),"upload response");
+        ok(())
+    })
 }

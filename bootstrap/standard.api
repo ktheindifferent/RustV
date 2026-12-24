@@ -66,11 +66,14 @@ autodiff	Gates	autodiff.Gates	text	text	text	text
 autodiff	adam	result<autodiff.Adam>	map<text, tensor.Tensor>
 autodiff	add	result<autodiff.Graph>	autodiff.Graph	text	text	text
 autodiff	attention	result<autodiff.Graph>	autodiff.Graph	text	text	text	text	bool
+autodiff	avg_pool2d	result<autodiff.Graph>	autodiff.Graph	text	text	int	int
 autodiff	backward	result<autodiff.Gradients>	autodiff.Trace	tensor.Tensor
 autodiff	carry	result<autodiff.Carry>	autodiff.Trace	text
 autodiff	checkpoint	result<map<text, tensor.Tensor>>	autodiff.Adam
 autodiff	concat	result<autodiff.Graph>	autodiff.Graph	text	list<text>	int
 autodiff	conv2d	result<autodiff.Graph>	autodiff.Graph	text	text	text	int	int
+autodiff	conv2d_with	result<autodiff.Graph>	autodiff.Graph	text	text	text	tensor.Conv2d
+autodiff	conv_transpose2d	result<autodiff.Graph>	autodiff.Graph	text	text	text	tensor.Conv2d	int	int
 autodiff	cross_entropy	result<autodiff.Graph>	autodiff.Graph	text	text	text
 autodiff	detach	result<autodiff.Graph>	autodiff.Graph	text	text
 autodiff	divide	result<autodiff.Graph>	autodiff.Graph	text	text	text
@@ -94,6 +97,8 @@ autodiff	multiply	result<autodiff.Graph>	autodiff.Graph	text	text	text
 autodiff	output	tensor.Tensor	autodiff.Trace
 autodiff	parameters	map<text, tensor.Tensor>	autodiff.Adam
 autodiff	permute	result<autodiff.Graph>	autodiff.Graph	text	text	list<int>
+autodiff	pixel_shuffle	result<autodiff.Graph>	autodiff.Graph	text	text	int
+autodiff	pixel_unshuffle	result<autodiff.Graph>	autodiff.Graph	text	text	int
 autodiff	relu	result<autodiff.Graph>	autodiff.Graph	text	text
 autodiff	reshape	result<autodiff.Graph>	autodiff.Graph	text	text	list<int>
 autodiff	resume	result<autodiff.Adam>	map<text, tensor.Tensor>
@@ -1252,15 +1257,18 @@ http	serve	result<unit>	http.Listener	int	fn(http.Request) -> result<http.Reply>
 http	serve_content	result<http_stream.Summary>	net.Listener	int	http_stream.Limits	task.Cancellation	http_stream.Handler
 http	serve_streams	result<http_stream.Summary>	net.Listener	int	http_stream.Limits	task.Cancellation	http_stream.Service
 http	serve_uploads	result<http_stream.Summary>	net.Listener	int	http_stream.Limits	task.Cancellation	http_stream.UploadHandler
+http	serve_uploads_with	result<http_stream.Summary>	net.Listener	int	http_stream.Limits	task.Cancellation	http_stream.UploadHandler	http_stream.Rejections
 http	set_header	result<http.Call>	http.Call	text	text
 http	stream_header	option<text>	http.Stream	text
 http	text_body	http.Call	http.Call	text
+http	tus_store	result<http_stream.UploadSink, int>	http_stream.Request	path	text	int
 http	upload	result<list<multipart.Part>>	http.Request	int	int
 http	with_header	result<http.Reply>	http.Reply	text	text
 http_stream	Handler	http_stream.Handler	fn(http_stream.Request) -> result<http_stream.Content>
 http_stream	Limits	http_stream.Limits	int	int	int	int	int
 http_stream	Producer	http_stream.Producer	fn(int) -> result<option<bytes>>
 http_stream	Reader	http_stream.Reader	fn(int, int) -> result<bytes>
+http_stream	Rejections	http_stream.Rejections	fn(http_stream.Request, int) -> result<http_stream.Reply>
 http_stream	Resource	http_stream.Resource	text	int	text	option<int>	bool
 http_stream	Service	http_stream.Service	fn(http_stream.Request) -> result<http_stream.Reply>	fn(http_stream.Request, int) -> result<option<bytes>>
 http_stream	Summary	http_stream.Summary	int	int	int	int	int
@@ -1287,6 +1295,7 @@ http_stream	receive	result<http_stream.Received>	http_stream.Receiver	bytes
 http_stream	receive_request	result<http_stream.RequestBlock, int>	http_stream.Incoming	bytes
 http_stream	receiver	result<http_stream.Receiver>	text	int
 http_stream	reply	result<http_stream.Reply>	int	text	bytes
+http_stream	reply_status	int	http_stream.Reply
 http_stream	request	option<http_stream.Request>	http_stream.Decoder
 http_stream	response	result<http_stream.Response>	bytes	text	int
 http_stream	response_header	option<text>	http_stream.ResponseHead	text
@@ -1295,6 +1304,21 @@ http_stream	start	result<bytes>	http_stream.Reply	bool	int
 http_stream	stream	result<http_stream.Reply>	int	text
 http_stream	streaming	bool	http_stream.Reply
 http_stream	trailers	list<(text, text)>	http_stream.Request
+http_stream	tus_confirm	bool	int	int	fn(text) -> list<text>
+http_stream	tus_create	result<http_stream.Upload, int>	http_stream.Request	int
+http_stream	tus_created	result<http_stream.Reply>	text
+http_stream	tus_encode	result<text>	list<(text, bytes)>
+http_stream	tus_error	result<http_stream.Reply>	int
+http_stream	tus_finish	result<http_stream.Upload, int>	http_stream.Patch	http_stream.Request
+http_stream	tus_head	result<http_stream.Reply>	http_stream.Upload
+http_stream	tus_metadata	result<list<(text, bytes)>>	text
+http_stream	tus_method	result<text, int>	http_stream.Request
+http_stream	tus_options	result<http_stream.Reply>	int
+http_stream	tus_patch	result<http_stream.Patch, int>	http_stream.Upload	http_stream.Request
+http_stream	tus_patched	result<http_stream.Reply>	http_stream.Upload
+http_stream	tus_restore	result<http_stream.Upload>	int	int	option<int>	text
+http_stream	tus_resume	result<http_stream.Upload>	int	int	fn(text) -> list<text>
+http_stream	tus_write	result<http_stream.Patch, int>	http_stream.Patch	int
 http_stream	with_header	result<http_stream.Reply>	http_stream.Reply	text	text
 humanize	clock	text	int
 humanize	compact	text	int
@@ -1544,6 +1568,7 @@ lantern	ProjectedTriangleHit	lantern.ProjectedTriangleHit	f32	lantern.Vec3
 lantern	RayInterval	lantern.RayInterval	f64	f64
 lantern	Rect2	lantern.Rect2	f32	f32	f32	f32
 lantern	Route	lantern.Route	list<lantern.Vec2>	list<f32>	f32
+lantern	RouteSample	lantern.RouteSample	lantern.Vec2	lantern.Vec2	int	f32
 lantern	Scene	lantern.Scene	text	text	f32	f32	f32	bool
 lantern	SceneStack	lantern.SceneStack	lantern.Scene	list<lantern.Scene>
 lantern	ScreenPick	lantern.ScreenPick	f64	f64
@@ -1594,6 +1619,7 @@ lantern	camera_bounds	option<lantern.Rect2>	lantern.Camera2	lantern.Rect2
 lantern	camera_valid	bool	lantern.Camera2
 lantern	caption	result<unit>	lantern.Frame	f32	int	text	int
 lantern	capture_mouse	result<unit>	lantern.Input	bool
+lantern	catmull_rom	result<lantern.Route>	list<lantern.Vec2>	int	bool
 lantern	cell	result<sdl.Rect>	lantern.Sprite	int	int	int
 lantern	center	lantern.Vec2	lantern.Frame
 lantern	change_scene	lantern.Scene	lantern.Scene	text	f32
@@ -1717,6 +1743,7 @@ lantern	move_bindings	lantern.MoveBindings
 lantern	move_rect	result<lantern.Motion2>	lantern.Rect2	lantern.Vec2	f32	list<lantern.Rect2>	f32
 lantern	move_toward	lantern.Vec2	lantern.Vec2	lantern.Vec2	f32
 lantern	movement	lantern.Vec2	lantern.Input
+lantern	nearest_route	result<lantern.RouteSample>	lantern.Route	lantern.Vec2
 lantern	noise	result<unit>	lantern.Input	f32	f32	int
 lantern	normalize	lantern.Vec2	lantern.Vec2
 lantern	normalize3	lantern.Vec3	lantern.Vec3
@@ -1776,6 +1803,7 @@ lantern	routes_for	option<lantern.GridRoutes>	grid.Grid<T>	lantern.GridPoint	fn(
 lantern	routes_to	option<lantern.GridRoutes>	int	list<bool>	lantern.GridPoint
 lantern	rumble	result<unit>	lantern.Input	f32	f32	int
 lantern	run	result<unit>	lantern.Window	S	mut fn(lantern.Frame, lantern.Input, S) -> result<option<S>>
+lantern	sample_route	result<lantern.RouteSample>	lantern.Route	f32	bool
 lantern	scale	lantern.Vec2	lantern.Vec2	f32
 lantern	scale3	lantern.Vec3	lantern.Vec3	f32
 lantern	scene	lantern.Scene	text
@@ -2037,6 +2065,30 @@ matrix	transform	result<list<f64>>	matrix.Matrix	list<f64>
 matrix	transpose	result<matrix.Matrix>	matrix.Matrix
 matrix	valid	bool	matrix.Matrix
 matrix	zeros	result<matrix.Matrix>	int	int
+modbus	Bank	modbus.Bank	list<int>	list<int>	list<int>	list<int>
+modbus	apply	result<modbus.Change>	modbus.Bank	bytes
+modbus	confirm	result<modbus.Reply>	modbus.Frame	modbus.Frame
+modbus	crc16	int	bytes
+modbus	decoder	modbus.Decoder
+modbus	exception	result<bytes>	int	int
+modbus	feed	result<modbus.Batch>	modbus.Decoder	bytes
+modbus	finish	result<unit>	modbus.Decoder
+modbus	mask	result<modbus.Query>	int	int	int
+modbus	parse_reply	result<modbus.Reply>	modbus.Query	bytes
+modbus	parse_request	result<modbus.Query, int>	bytes
+modbus	parse_rtu	result<modbus.Frame>	bytes
+modbus	parse_tcp	result<modbus.Frame>	bytes
+modbus	read	result<modbus.Query>	modbus.Table	int	int
+modbus	read_write	result<modbus.Query>	int	int	int	list<int>
+modbus	receive	modbus.SerialStep	modbus.Serial	int	bytes
+modbus	reply	result<bytes>	modbus.Query	list<int>
+modbus	request	result<bytes>	modbus.Query
+modbus	rtu	result<bytes>	int	bytes
+modbus	serial	result<modbus.Serial>	int
+modbus	tcp	result<bytes>	int	int	bytes
+modbus	update_crc	u16	u16	u16
+modbus	write_many	result<modbus.Query>	modbus.Table	int	list<int>
+modbus	write_one	result<modbus.Query>	modbus.Table	int	int
 mqtt	Message	mqtt.Message	text	bytes	int	bool
 mqtt	Options	mqtt.Options	text	bool	int	option<text>	option<bytes>	option<mqtt.Message>
 mqtt	advance	result<mqtt.Step>	mqtt.Client	int
@@ -2494,6 +2546,7 @@ sdk/volume_metrics	local	Future<result<volume_metrics.Listing>>
 sdk/windows_metrics	performance	Future<option<windows_metrics.Performance>>	bool	bool	bool
 sdk/zip_writer	create	Future<result<bytes>>	list<zip_writer.Entry>	int
 sdk/zip_writer	entry	zip_writer.Entry	text	bytes
+sdk/zip_writer	read	Future<result<list<(text, bytes)>>>	bytes	int	int
 sdl	audio_frames	result<int>	bytes	sdl.AudioSpec
 sdl	audio_spec	result<sdl.AudioSpec>	text	int	int
 sdl	audio_stream	result<sdl.AudioStream>	sdl.AudioSpec	sdl.AudioSpec
@@ -2883,13 +2936,17 @@ task	try_send	result<bool>	task.Sender<T>	T
 task	wait_cancelled	unit	task.Cancellation
 task	wait_cancelled_timeout	bool	task.Cancellation	int
 task	worker_index	option<int>	task.Pool
+tensor	Conv2d	tensor.Conv2d	int	int	int	int	int	int	int	int	int
 tensor	add	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	argmax	result<list<int>>	tensor.Tensor	int
 tensor	at	option<f64>	tensor.Tensor	list<int>
 tensor	attention	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Tensor	bool
+tensor	avg_pool2d	result<tensor.Tensor>	tensor.Tensor	int	int
 tensor	broadcast	result<tensor.Tensor>	tensor.Tensor	list<int>
 tensor	concat	result<tensor.Tensor>	list<tensor.Tensor>	int
 tensor	conv2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	int	int
+tensor	conv2d_with	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Conv2d
+tensor	conv_transpose2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Conv2d	int	int
 tensor	create	result<tensor.Tensor>	list<int>	list<f64>
 tensor	data	list<f64>	tensor.Tensor
 tensor	dequantize	tensor.Tensor	tensor.Quantized
@@ -2909,6 +2966,8 @@ tensor	maximum	result<tensor.Tensor>	tensor.Tensor	int
 tensor	mean	result<tensor.Tensor>	tensor.Tensor	int
 tensor	multiply	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	permute	result<tensor.Tensor>	tensor.Tensor	list<int>
+tensor	pixel_shuffle	result<tensor.Tensor>	tensor.Tensor	int
+tensor	pixel_unshuffle	result<tensor.Tensor>	tensor.Tensor	int
 tensor	quantize	result<tensor.Quantized>	tensor.Tensor	int	int
 tensor	quantized_bits	int	tensor.Quantized
 tensor	quantized_codes	bytes	tensor.Quantized
@@ -3047,12 +3106,14 @@ text	view_trim	text.View	text.View
 text	wrap	result<list<text>>	text	int
 time	format_rfc3339	result<text>	int
 time	format_utc	result<text>	int	int
+time	format_zoned	result<text>	text	i64	int
 time	monotonic_ms	int
 time	now_rfc3339	result<text>
 time	parse_rfc3339	result<int>	text
 time	sleep	unit	int
 time	unix_ms	result<int>
 time	unix_nanos_le	bytes
+time	zone_offset	result<i64>	text	i64
 tokenizer	decode	result<bytes>	tokenizer.Vocabulary	list<int>
 tokenizer	decode_text	result<text>	tokenizer.Vocabulary	list<int>
 tokenizer	decoder	tokenizer.Decoder
@@ -3086,6 +3147,15 @@ toml	render	text	toml.Document
 toml	restore_entry	result<text>	text	text	text	text
 toml	set_json	result<toml.Document>	toml.Document	toml.Query	json.Value
 toml	set_text	result<toml.Document>	toml.Document	toml.Query	text
+tracing	Filter	tracing.Filter	text	map<text, text>
+tracing	Span	tracing.Span	int	int	text	text	text	int	map<text, text>
+tracing	close	result<option<text>>	tracing.Filter	tracing.Span	int
+tracing	enabled	bool	tracing.Filter	text	text
+tracing	event	result<option<text>>	tracing.Filter	option<tracing.Span>	text	text	text	int	map<text, text>
+tracing	filter	result<tracing.Filter>	text
+tracing	open	option<text>	tracing.Filter	tracing.Span
+tracing	record	tracing.Span	tracing.Span	text	text
+tracing	span	result<tracing.Span>	int	option<tracing.Span>	text	text	text	int	map<text, text>
 transformer	Config	transformer.Config	int	int	int	int	int	int	f64
 transformer	cache	result<transformer.Cache>	transformer.Model	list<int>
 transformer	config	transformer.Config	transformer.Model
@@ -3144,14 +3214,17 @@ tween	sine_in_out	f32	f32
 tween	sine_out	f32	f32
 tween	smooth	f32	f32
 tween	smoother	f32	f32
+uefi	Devices	uefi.Devices	bool	bool	bool	bool	bool
 uefi	Options	uefi.Options	int	int	int	bool
 uefi	application	result<bytes>	uefi.Kernel	uefi.Options	bytes
 uefi	defaults	uefi.Options
 uefi	link	result<uefi.Kernel>	bytes	text
 uefi	link_acpi	result<uefi.Kernel>	bytes	text	text	text
 uefi	link_events	result<uefi.Kernel>	bytes	text	text	text	bool	bool
+uefi	link_faults	result<uefi.Kernel>	bytes	text	text	text	text	text	uefi.Devices
 uefi	link_io	result<uefi.Kernel>	bytes	text	text	text
 uefi	link_keyboard	result<uefi.Kernel>	bytes	text	text	text	bool	bool
+uefi	link_mouse	result<uefi.Kernel>	bytes	text	text	text	bool	bool
 uefi	link_paged	result<uefi.Kernel>	bytes	text	text
 uefi	summary	uefi.Summary	uefi.Kernel
 uefi	with_ata	uefi.Kernel	uefi.Kernel
@@ -3247,9 +3320,12 @@ unicode	word_spans	list<(int, int)>	text
 unicode	word_views	list<text.View>	text.View
 unicode	words	list<text>	text
 unicode	wrap	result<list<text>>	text	int
+url	contains_ip	bool	url.Network	url.Ip
+url	contains_network	bool	url.Network	url.Network
 url	decode_segment	result<text>	text
 url	host	option<text>	url.Value
 url	ip	option<url.Ip>	text
+url	network	option<url.Network>	text
 url	parse	result<url.Value>	text
 url	resolve	result<url.Value>	url.Value	text
 url	scoped	result<text>	text	text	text
@@ -3298,12 +3374,15 @@ vision	nms	result<list<vision.Detection>>	list<vision.Detection>	f64	int	bool
 vision	normalize	result<tensor.Tensor>	tensor.Tensor	list<f64>	list<f64>
 vision	plan	result<vision.Plan>	int	int	int	int	vision.Fit
 vision	plane	result<tensor.Tensor>	tensor.Tensor	int	int
+vision	premultiply	result<tensor.Tensor>	bytes	int	int
 vision	prepare	result<tensor.Tensor>	bytes	vision.Plan	vision.Channels	vision.Filter	int
 vision	project	result<option<vision.Bounds>>	vision.Plan	vision.Bounds
 vision	resize	result<tensor.Tensor>	tensor.Tensor	int	int	vision.Filter
 vision	restore	result<tensor.Tensor>	tensor.Tensor	vision.Plan	vision.Filter	f64
 vision	rgba	result<bytes>	tensor.Tensor	int	vision.Channels
 vision	segment	result<vision.Segments>	tensor.Tensor	f64	int	bool
+vision	straight_rgba	result<bytes>	tensor.Tensor	int
+vision	tiled	result<tensor.Tensor>	tensor.Tensor	int	int	int	fn(tensor.Tensor) -> result<tensor.Tensor>
 vision	unproject	result<option<vision.Bounds>>	vision.Plan	vision.Bounds
 wav	encode_pcm16	result<bytes>	int	int	list<f32>
 wav	info	result<wav.Info>	path

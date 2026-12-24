@@ -38,20 +38,49 @@ fn aes_key(bytes: &[u8]) -> Result<RandomizedNonceKey, String> {
     RandomizedNonceKey::new(&AES_256_GCM, bytes).map_err(|_| "AES-256-GCM unavailable".into())
 }
 
+// Share the provider with the vault without scheduling a second worker
+// while its transaction owns a file lock.
+pub(super) fn seal_bytes(
+    key: &[u8],
+    mut data: Vec<u8>,
+    associated: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let key = aes_key(key)?;
+    let nonce = key
+        .seal_in_place_append_tag(Aad::from(associated), &mut data)
+        .map_err(|_| "AES-256-GCM encryption failed")?;
+    Ok((nonce.as_ref().to_vec(), data))
+}
+
+pub(super) fn open_bytes(
+    key: &[u8],
+    nonce: &[u8],
+    mut data: Vec<u8>,
+    associated: &[u8],
+) -> Result<Vec<u8>, String> {
+    if key.len() != 32 || nonce.len() != 12 || data.len() < 16 {
+        return Err("invalid AES-256-GCM key, nonce or tag length".into());
+    }
+    let key = aes_key(key)?;
+    let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| "invalid nonce")?;
+    let size = key
+        .open_in_place(nonce, Aad::from(associated), &mut data)
+        .map_err(|_| "AES-256-GCM authentication failed")?
+        .len();
+    data.truncate(size);
+    Ok(data)
+}
+
 pub async fn rv_seal(
     key: Arc<[u8]>,
     plaintext: Arc<[u8]>,
     associated: Arc<[u8]>,
 ) -> Result<Sealed, String> {
     worker(move || {
-        let key = aes_key(&key)?;
-        let mut data = plaintext.to_vec();
-        let nonce = key
-            .seal_in_place_append_tag(Aad::from(associated), &mut data)
-            .map_err(|_| "AES-256-GCM encryption failed")?;
+        let (nonce, data) = seal_bytes(&key, plaintext.to_vec(), &associated)?;
         Ok(Sealed {
-            p_nonce: Arc::from(nonce.as_ref().as_slice()),
-            p_data: Arc::from(data),
+            p_nonce: nonce.into(),
+            p_data: data.into(),
         })
     })
     .await
@@ -63,18 +92,7 @@ pub async fn rv_open(
     data: Arc<[u8]>,
     associated: Arc<[u8]>,
 ) -> Result<Arc<[u8]>, String> {
-    worker(move || {
-        if key.len() != 32 || nonce.len() != 12 || data.len() < 16 {
-            return Err("invalid AES-256-GCM key, nonce or tag length".into());
-        }
-        let key = aes_key(&key)?;
-        let nonce = Nonce::try_assume_unique_for_key(&nonce).map_err(|_| "invalid nonce")?;
-        let mut data = data.to_vec();
-        key.open_in_place(nonce, Aad::from(associated), &mut data)
-            .map(|plain| Arc::from(&*plain))
-            .map_err(|_| "AES-256-GCM authentication failed".into())
-    })
-    .await
+    worker(move || open_bytes(&key, &nonce, data.to_vec(), &associated).map(Arc::from)).await
 }
 
 #[derive(Clone)]

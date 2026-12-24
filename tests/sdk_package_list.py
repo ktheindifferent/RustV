@@ -28,12 +28,13 @@ class PackageList(unittest.TestCase):
     def test_full_and_optional_clients_share_the_host_transport(self):
         manifest = tomllib.loads((ROOT / "stdlib/modules/Cargo.toml").read_text())
         self.assertIn("portable-http", manifest["features"]["full"])
-        self.assertIn("dep:reqwest", manifest["features"]["portable-http"])
-        transport = manifest["dependencies"]["reqwest"]
-        self.assertFalse(transport["default-features"])
-        self.assertTrue({"rustls", "json", "blocking"} <= set(transport["features"]))
+        features = manifest["features"]["portable-http"]
+        self.assertEqual(features, ["dep:rustls-platform-verifier"])
+        transport = manifest["dependencies"]["rustls-platform-verifier"]
+        self.assertTrue(transport["optional"])
         locked = tomllib.loads((ROOT / "stdlib/Cargo.lock").read_text())["package"]
-        self.assertEqual([p["version"] for p in locked if p["name"] == "reqwest"],
+        self.assertFalse({"reqwest", "hyper"} & {p["name"] for p in locked})
+        self.assertEqual([p["version"] for p in locked if p["name"] == "rustls-platform-verifier"],
                          [transport["version"].removeprefix("=")])
 
     def test_http_keeps_base_features_and_rejects_a_second_runtime(self):
@@ -52,8 +53,9 @@ class PackageList(unittest.TestCase):
                  patch.object(build_http_component, "cargo_events", return_value=[event]) as build:
                 with self.assertRaisesRegex(ValueError, "libtokio-other.*libtokio-base"):
                     build_http_component.libraries(root, host, root)
-            for feature in ("graphics", "portable-data", "portable-zip", "portable-http"):
+            for feature in ("graphics", "portable-data", "portable-http"):
                 self.assertIn(f"rustv_modules/{feature}", build.call_args.args)
+            self.assertNotIn("rustv_modules/portable-zip", build.call_args.args)
 
     def test_lesson_runtime_uses_only_its_declared_files(self):
         with tempfile.TemporaryDirectory() as directory:

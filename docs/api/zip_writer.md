@@ -1,8 +1,8 @@
-# Create a ZIP archive
+# Read and write ZIP archives
 
 Import `use sdk zip_writer;` in the standard SDK or a [portable SDK](../portable-sdk.md#select-sdk-packages)
-prepared with `--package zip_writer`. The package creates an archive in
-memory. It never opens the named files.
+prepared with `--package zip_writer`. The package reads and writes archives
+in memory. It never opens the named files.
 
 ## Bundle a report
 
@@ -47,3 +47,40 @@ must fit the limit, even for highly compressible data. The writer also
 checks the finished ZIP size before returning the bytes. Both the
 original buffers and the compressed archive occupy memory during this
 operation. An error returns no partial archive.
+
+## Read files in memory
+
+Use `zip_writer.read` to inspect an attachment before choosing which files
+to keep. This example reads one binary file and prints its name.
+
+Pass archive bytes, a file count limit and a byte limit. The returned
+`list<(text, bytes)>` contains a name and the exact contents for each
+member, in directory order. Both limits are inclusive. The input archive
+and the sum of all UTF-8 names and uncompressed contents must each fit
+the byte limit. The call runs on a worker and returns an error without
+partial results if a limit or an integrity check fails.
+
+```rustv
+use sdk zip_writer;
+
+fn main() -> result<unit> {
+    let member = zip_writer.entry("point.bin", hex"00ff");
+    let archive = await_rust(zip_writer.create([member], 1024))?;
+    let files = await_rust(zip_writer.read(archive, 8, 1024))?;
+    for (name, _) in files { print(name); }
+    return ok(());
+}
+```
+
+### `zip_writer.read`
+
+The reader accepts single-disk ZIP and ZIP64 archives of regular files
+with stored or DEFLATE payloads. It checks local headers, sizes, data
+descriptors and CRC-32 values. Names follow the writer rules and must be
+ASCII or marked UTF-8. Use archives without explicit directory entries,
+alternate path fields, encryption, padding or a self-extracting prefix.
+
+Reading has no filesystem side effects. Check names against your own
+destination rules before saving them. For instance, two different names
+can identify the same file on a case-insensitive volume. CRC-32 detects
+corruption. Verify the source of untrusted downloads separately.

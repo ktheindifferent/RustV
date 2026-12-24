@@ -244,6 +244,11 @@ impl Stage {
             include_bytes!("../core/LICENSE.unicode.txt"),
             false,
         )?;
+        self.write(
+            "notices/sdk/LICENSE.zones.txt",
+            include_bytes!("../core/LICENSE.zones.txt"),
+            false,
+        )?;
         for (source, dest) in [
             ("licenses", "dependencies"),
             ("backend/licenses", "backend"),

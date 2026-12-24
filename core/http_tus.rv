@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// tus 1.0 creation and deferred length. Keep an acknowledged offset
+// separate from a pending PATCH. Storage and locking belong to the host.
+use std bytes as buf;
+use std encoding;
+use std text;
+
+eq struct Upload(int limit, int offset, option<int> length, text metadata);
+eq struct Patch(private Upload next, private int first, private option<int> count, private Request request);
+
+fn _tus_key(text name) -> bool {
+    if text.byte_len(name) == 0 || text.byte_len(name) > 128 { return false; }
+    let raw = encoding.bytes(name);
+    for i in 0..buf.len(raw) {
+        if raw[i] < 33 || raw[i] > 126 || raw[i] == 44 { return false; }
+    }
+    true
+}
+
+// Values are arbitrary bytes. Never interpret them as paths, text,
+// HTTP fields or arguments without the application checking them first.
+fn tus_metadata(text raw) -> result<list<(text,bytes)>> {
+    if text.byte_len(raw) > 4096 { return err("upload metadata exceeds 4096 bytes"); }
+    let bytes_raw = encoding.bytes(raw);
+    for i in 0..buf.len(bytes_raw) {
+        if bytes_raw[i] < 32 || bytes_raw[i] > 126 { return err("invalid metadata byte"); }
+    }
+    let mut entries = list<(text,bytes)>();
+    if raw == "" { return ok(entries); }
+    for field in text_split(raw,",") {
+        if list_len(entries) == 64 { return err("too many upload metadata fields"); }
+        let part = text.trim(field);
+        let (key,value) = if let ok(pair) = text.split_once(part," ") {
+            (pair[0],pair[1])
+        } else { (part,"") };
+        if !_tus_key(key) { return err("invalid upload metadata key"); }
+        for (prior,_) in entries {
+            if key == prior { return err("duplicate upload metadata key"); }
+        }
+        let data = encoding.decode64(value)?;
+        if encoding.base64(data) != value { return err("expected canonical base64 metadata"); }
+        push(entries,(key,data));
+    }
+    ok(entries)
+}
+
+fn tus_encode(list<(text,bytes)> entries) -> result<text> {
+    if list_len(entries) > 64 { return err("too many upload metadata fields"); }
+    let mut size = 0;
+    let mut fields = list<text>();
+    for (key,data) in entries {
+        if !_tus_key(key) || buf.len(data) > 3072 { return err("invalid upload metadata"); }
+        let entry = if buf.len(data) == 0 { key } else { key+" "+encoding.base64(data) };
+        size += text.byte_len(entry) + (if size == 0 { 0 } else { 1 });
+        if size > 4096 { return err("upload metadata exceeds 4096 bytes"); }
+        push(fields,entry);
+    }
+    let header = text_join(fields,",");
+    let _ = tus_metadata(header)?;
+    ok(header)
+}
+
+fn _tus_number(text field) -> result<int,int> {
+    if field == "" { return err(400); }
+    let raw = encoding.bytes(field);
+    let mut number = 0;
+    for i in 0..buf.len(raw) {
+        let c = raw[i];
+        if c < 48 || c > 57 { return err(400); }
+        let digit = c-48;
+        if number > ((~0)-digit)/10 { return err(400); }
+        number = number*10 + digit;
+    }
+    ok(number)
+}
+
+fn _tus_field(list<text> fields) -> result<option<text>,int> {
+    if list_len(fields) > 1 || list_first(fields) == some("") { return err(400); }
+    ok(list_first(fields))
+}
+
+fn _tus_size(list<text> fields) -> result<option<int>,int> {
+    let some(raw) = _tus_field(fields)? else { return ok(none()); };
+    ok(some(_tus_number(raw)?))
+}
+
+fn tus_method(Request head) -> result<text,int> {
+    let method = option_unwrap_or(_tus_field(headers(head,"x-http-method-override"))?,head.method);
+    if method == "OPTIONS" { return ok(method); }
+    if _tus_field(headers(head,"tus-resumable"))? != some("1.0.0") { return err(412); }
+    if method != "HEAD" && method != "POST" && method != "PATCH" { return err(405); }
+    ok(method)
+}
+
+fn tus_restore(int limit, int offset, option<int> length, text metadata) -> result<Upload> {
+    let end = option_unwrap_or(length,limit);
+    if end > limit || offset > end { return err("invalid upload offset or length"); }
+    let _ = tus_metadata(metadata)?;
+    ok(Upload(limit,offset,length,metadata))
+}
+
+fn _tus_valid(Upload item) -> bool {
+    is_ok(tus_restore(item.limit,item.offset,item.length,item.metadata))
+}
+
+fn _tus_description(int limit, int offset, list<text> lengths, list<text> deferred,
+    list<text> metadata) -> result<Upload,int> {
+    let size = _tus_size(lengths)?;
+    let flag = _tus_field(deferred)?;
+    if is_some(size) {
+        if is_some(flag) { return err(400); }
+    } else if flag != some("1") { return err(400); }
+    if option_unwrap_or(size,limit) > limit { return err(413); }
+    let fields = option_unwrap_or(_tus_field(metadata)?,"");
+    let ok(item) = tus_restore(limit,offset,size,fields) else { return err(400); };
+    ok(item)
+}
+
+// Only empty creation requests are accepted. The optional
+// creation-with-upload and concatenation extensions are not advertised.
+fn tus_create(Request head, int limit) -> result<Upload,int> {
+    if tus_method(head)? != "POST" { return err(405); }
+    if is_some(header(head,"upload-offset")) || is_some(header(head,"upload-concat")) ||
+        is_some(header(head,"transfer-encoding")) || buf.len(head.body) > 0 ||
+        option_unwrap_or(_tus_size(headers(head,"content-length"))?,0) != 0 {
+        return err(400);
+    }
+    _tus_description(limit,0,headers(head,"upload-length"),headers(head,"upload-defer-length"),
+        headers(head,"upload-metadata"))
+}
+
+// Validate all admission rules before acknowledging Expect: 100-continue.
+// A missing count denotes chunked framing. In that case the limit is
+// checked on each call to tus_write.
+fn tus_patch(Upload item, Request head) -> result<Patch,int> {
+    if tus_method(head)? != "PATCH" { return err(405); }
+    if !_tus_valid(item) { return err(500); }
+    let kind = option_unwrap_or(_tus_field(headers(head,"content-type"))?,"");
+    if text.ascii_lower(kind) != "application/offset+octet-stream" ||
+        is_some(header(head,"content-encoding")) { return err(415); }
+    let some(at) = _tus_size(headers(head,"upload-offset"))? else { return err(400); };
+    if at != item.offset { return err(409); }
+    if is_some(header(head,"upload-defer-length")) || is_some(header(head,"upload-metadata")) ||
+        is_some(header(head,"upload-concat")) || is_some(header(head,"upload-checksum")) {
+        return err(400);
+    }
+    let mut next = item;
+    if let some(size) = _tus_size(headers(head,"upload-length"))? {
+        if is_some(item.length) || size < at { return err(400); }
+        if size > item.limit { return err(413); }
+        next.length = some(size);
+    }
+    let mut count = _tus_size(headers(head,"content-length"))?;
+    if is_none(header(head,"transfer-encoding")) && is_none(count) { count = some(0); }
+    if option_unwrap_or(count,0) > option_unwrap_or(next.length,next.limit)-at { return err(413); }
+    ok(Patch(next,at,count,head))
+}
+
+fn tus_write(mut Patch pending, int count) -> result<Patch,int> {
+    let current = pending.next.offset;
+    if count > option_unwrap_or(pending.next.length,pending.next.limit)-current { return err(413); }
+    if let some(size) = pending.count {
+        if count > size-(current-pending.first) { return err(400); }
+    }
+    pending.next.offset += count;
+    ok(pending)
+}
+
+fn tus_finish(Patch pending, Request complete) -> result<Upload,int> {
+    let mut original = complete;
+    original.tail = pending.request.tail;
+    if pending.request != original { return err(400); }
+    if let some(size) = pending.count {
+        if size != pending.next.offset-pending.first { return err(400); }
+    }
+    // Framing and offset decisions cannot change in trailers.
+    for (name,_) in trailers(complete) {
+        let key = encoding.bytes(text.ascii_lower(name));
+        if buf.starts_with(key,b"upload-") || buf.starts_with(key,b"tus-") ||
+            key == b"x-http-method-override" { return err(400); }
+    }
+    ok(pending.next)
+}
+
+fn _tus_response(int code) -> result<Reply> {
+    let base = with_header(reply(code,"application/octet-stream",b"")?,"Tus-Resumable","1.0.0")?;
+    with_header(base,"Cache-Control","no-store")
+}
+
+fn tus_options(int limit) -> result<Reply> {
+    let supported = with_header(_tus_response(204)?,"Tus-Version","1.0.0")?;
+    let features = with_header(supported,"Tus-Extension","creation,creation-defer-length")?;
+    with_header(features,"Tus-Max-Size",int_text(limit))
+}
+
+fn tus_created(text location) -> result<Reply> {
+    if !_target(location) || buf.starts_with(encoding.bytes(location),b"//") {
+        return err("expected a site-local upload path");
+    }
+    with_header(_tus_response(201)?,"Location",location)
+}
+
+fn tus_head(Upload item) -> result<Reply> {
+    if !_tus_valid(item) { return err("invalid upload state"); }
+    let mut out = with_header(_tus_response(200)?,"Upload-Offset",int_text(item.offset))?;
+    if let some(length) = item.length {
+        out = with_header(out,"Upload-Length",int_text(length))?;
+    } else { out = with_header(out,"Upload-Defer-Length","1")?; }
+    if item.metadata != "" { out = with_header(out,"Upload-Metadata",item.metadata)?; }
+    ok(out)
+}
+
+fn tus_patched(Upload item) -> result<Reply> {
+    if !_tus_valid(item) { return err("invalid upload state"); }
+    with_header(_tus_response(204)?,"Upload-Offset",int_text(item.offset))
+}
+
+fn tus_error(int code) -> result<Reply> {
+    if code < 400 || code > 599 { return err("expected upload error status"); }
+    let out = _tus_response(code)?;
+    if code == 412 { return with_header(out,"Tus-Version","1.0.0"); }
+    if code == 405 { return with_header(out,"Allow","OPTIONS, POST, HEAD, PATCH"); }
+    ok(out)
+}
+
+// Accept a header lookup so the same check works with a decoded
+// ResponseHead, an open HTTP client stream or a saved receipt. Use
+// the final headers only and preserve duplicates.
+fn tus_resume(int status, int limit, fn(text) -> list<text> values) -> result<Upload> {
+    if status < 200 || status >= 300 || values("tus-resumable") != ["1.0.0"] {
+        return err("expected successful tus HEAD response");
+    }
+    let ok(raw) = _tus_size(values("upload-offset")) else {
+        return err("invalid upload offset");
+    };
+    let some(offset) = raw else { return err("missing upload offset"); };
+    let data = _tus_description(limit,offset,values("upload-length"),
+        values("upload-defer-length"),values("upload-metadata"));
+    let ok(item) = data else { return err("invalid upload status"); };
+    ok(item)
+}
+
+fn tus_confirm(int status, int expected, fn(text) -> list<text> values) -> bool {
+    if status != 204 || values("tus-resumable") != ["1.0.0"] { return false; }
+    let ok(next) = _tus_size(values("upload-offset")) else { return false; };
+    next == some(expected)
+}

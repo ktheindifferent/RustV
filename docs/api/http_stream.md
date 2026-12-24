@@ -152,6 +152,147 @@ Supply `accept` to select a sink. Return `err(status)` to send a final error bef
 
 Supply `write` for successive nonempty byte blocks and `finish` to produce a [reply](#mix-response-types) once framing is complete. Each sink belongs to one request. A body can be empty, so `finish` can run with no writes. Only `finish` receives the final trailers. Rejected or interrupted requests can skip `finish` entirely. Keep work provisional until the request and its contents pass all checks.
 
+## Create a resumable upload
+
+These helpers implement the [tus 1.0 protocol](https://tus.io/protocols/resumable-upload) with empty creation requests and deferred lengths. The `creation-with-upload`, checksum, termination, expiration and concatenation extensions are outside this implementation. See [Waypoint and Carry](../web-forms.md#resume-with-waypoint-and-carry) for a server and client that share this code.
+
+Use the server response helpers to offer a byte limit and issue a location. Here a client asks to upload five bytes with a label. The error callback handles unsupported versions.
+
+```rustv playground
+use std http_stream as wire;
+use std encoding;
+
+fn main() -> result<unit> {
+    let info = wire.tus_options(16)?;
+    print(int_text(wire.reply_status(info)));
+    let label = wire.tus_encode([("name",b"notes")])?;
+    let head = "POST /files HTTP/1.1\r\nHost: lab\r\nTus-Resumable: 1.0.0\r\n";
+    let fields = "Upload-Length: 5\r\nUpload-Metadata: "+label+"\r\n\r\n";
+    let req = wire.parse(encoding.bytes(head+fields),16)?;
+    let ok(method) = wire.tus_method(req) else { return err("version"); };
+    print(method);
+    let ok(item) = wire.tus_create(req,16) else { return err("invalid creation"); };
+    let pairs = wire.tus_metadata(item.metadata)?;
+    let (_,data) = pairs[0];
+    print(encoding.text(data)?);
+    print(int_text(wire.reply_status(wire.tus_created("/files/id")?)));
+    let errors = wire.Rejections(|_,code| wire.tus_error(code));
+    let reject = errors.respond;
+    print(int_text(wire.reply_status(reject(req,412)?)));
+    ok(())
+}
+```
+
+```text
+204
+POST
+notes
+201
+412
+```
+
+### `http_stream.tus_method`
+
+Read the effective method, honoring one `X-HTTP-Method-Override`. Except for OPTIONS, require `Tus-Resumable: 1.0.0`. Apply authorization to the effective operation. A failed check returns an HTTP status such as 412 for a missing or unsupported version.
+
+### `http_stream.tus_create`
+
+Validate an empty POST against the maximum total file size. Supply exactly one of `Upload-Length` or `Upload-Defer-Length: 1`. A declared length of zero creates a complete file. Success returns an [Upload](../api-types.md#http_streamupload) at offset zero.
+
+### `http_stream.tus_encode`
+
+Build an `Upload-Metadata` field from ordered name and byte pairs. Keys are distinct, case-sensitive, printable ASCII without spaces or commas, at most 128 bytes each. Values can be empty. The encoded field holds at most 64 entries and 4096 bytes. Omit the header for an empty list.
+
+### `http_stream.tus_metadata`
+
+Decode the same format with canonical Base64 values. Treat every byte as untrusted. Validate file names and media types independently before any use.
+
+### `http_stream.tus_options`
+
+Advertise version 1.0.0, `creation`, `creation-defer-length` and the maximum total byte count in a 204 reply.
+
+### `http_stream.tus_created`
+
+Build the 201 receipt with a site-local Location starting with a single slash. Pass a path assigned by the server.
+
+### `http_stream.tus_error`
+
+Build an empty 400–599 reply with the resumable version. A 412 also advertises supported versions. Use this in [a rejection callback](http.md#store-resumable-uploads).
+
+### `http_stream.reply_status`
+
+Read the status code of a constructed reply before rendering it.
+
+### `http_stream.Rejections`
+
+Supply a callback receiving the accepted request head and a failure status. Return a fixed reply with that status. See [serve_uploads_with](http.md#store-resumable-uploads).
+
+## Resume an upload
+
+A PATCH has two offsets. The receiver keeps the last published one while the next one advances with each successful write. Check the final request and publish the data before sending a receipt. In this example the receiver already has two bytes.
+
+```rustv playground
+use std http_stream as wire;
+use std bytes as buf;
+
+fn main() -> result<unit> {
+    let saved = wire.tus_restore(16,2,some(5),"")?;
+    let head = wire.tus_head(saved)?;
+    let raw = wire.start(head,true,1700000000)?;
+    let resume = wire.response(raw,"HEAD",0)?.head;
+    let at = wire.tus_resume(resume.status,16,|name| wire.response_headers(resume,name))?;
+    let data = b"PATCH /files/id HTTP/1.1\r\nHost: local\r\nTus-Resumable: 1.0.0\r\nUpload-Offset: 2\r\nContent-Type: application/offset+octet-stream\r\nContent-Length: 3\r\n\r\nabc";
+    let message = wire.parse(data,16)?;
+    let ok(plan) = wire.tus_patch(at,message) else { return err("bad headers"); };
+    let ok(written) = wire.tus_write(plan,buf.len(message.body)) else { return err("size"); };
+    let ok(next) = wire.tus_finish(written,message) else { return err("incomplete"); };
+    print(f"{saved.offset} -> {next.offset}");
+    let receipt = wire.tus_patched(next)?;
+    let reply = wire.response(wire.start(receipt,false,1700000000)?,"PATCH",0)?.head;
+    if wire.tus_confirm(reply.status,5,|key| wire.response_headers(reply,key)) {
+        print("Confirmed");
+    }
+    ok(())
+}
+```
+
+```text
+2 -> 5
+Confirmed
+```
+
+### `http_stream.tus_restore`
+
+Rebuild a snapshot from a byte limit, committed offset, optional length and metadata header. Reject inconsistent sizes and malformed metadata. `none()` means the client still owes a length.
+
+### `http_stream.tus_patch`
+
+Check a PATCH against the last saved state before accepting a body. A different offset returns 409, the wrong media type returns 415 and a known excess returns 413. A deferred upload may set its length exactly once. The returned [Patch](../api-types.md#http_streampatch) keeps provisional state.
+
+### `http_stream.tus_write`
+
+Advance a provisional patch by the number of bytes in one decoded block, checking both the request and total file sizes. Save the returned patch only after successfully storing the block. Discard it if the write fails.
+
+### `http_stream.tus_finish`
+
+Complete a provisional patch using the request from `end_request` or the original buffered request. Reject a short fixed-length body, different request headers or a late method override. On success, publish the new snapshot and its bytes together. Reject competing commits to the same offset.
+
+### `http_stream.tus_head`
+
+Report the committed offset and declared length or deferral flag, plus metadata when present. Send this 200 reply for a successful HEAD lookup. Upload replies use `Cache-Control: no-store`.
+
+### `http_stream.tus_patched`
+
+Build a 204 receipt carrying the new committed offset. A client can lose the receipt after the commit, so let it query HEAD again.
+
+### `http_stream.tus_resume`
+
+Validate a successful final HEAD status, the caller's maximum file size and a lookup returning all values for each header name. Use `|key| http.header_values(stream,key)` for a live client or `|key| wire.response_headers(head,key)` for a decoded response. Check the returned metadata and length against the local source before resuming.
+
+### `http_stream.tus_confirm`
+
+Pass the final PATCH status, the expected new offset and the same kind of header lookup. Only a 204 with a matching version and exactly one matching offset confirms the write. On failure, query HEAD before retrying.
+
 ## Read a response
 
 Use [std http](http.md) for an application request. If you already own a byte stream, start a reader with the method you sent. Here a hint arrives before the final headers. The body, chunk sizes and line endings cross packet boundaries. The last packet also carries the response to a second request.

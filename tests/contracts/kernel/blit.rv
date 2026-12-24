@@ -127,3 +127,174 @@ export fn test_kernel_tinted_rgb565(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Choose exact binary fractions for float storage. For 16-bit normalized
+// samples, compare the integer channels before decoding the result again.
+export fn test_kernel_blit_arrays(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let half = n%3 == 1;
+    let single = n%3 == 2;
+    let kind = if single { 11 } else if half { 10 } else { 8 };
+    let order = 1 + (n/3)%6;
+    let channels = if order == 1 || order == 4 { 3 } else { 4 };
+    let step = if single { 4 } else { 2 };
+    let size = channels * step;
+    let id = 0x10000000 | (kind << 24) | (order << 20) | (size << 11) | size;
+    let floats = pixel_format(work, 0, 0x1b208010);
+    let array_format = pixel_format(work, 32, id);
+    let wide = SdlRows(SdlPlane(1, 1, 16), false);
+    let row = SdlRows(SdlPlane(1, 1, size), false);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let linear = SdlLight(8, 1.0);
+    let normal = SdlTone(0, 1.0, 1.0, 1.0);
+    let cache = native.region(work, 80, 0);
+    for c in 0..4 {
+        let v = (n >> (16*c)) & 65535;
+        let f = if kind == 8 { math.from_int(v) / 65535.0 }
+                else { 1.0 + math.from_int(v & 1023) / 1024.0 };
+        native.put_f32(work, 64 + 4*c, f);
+    }
+    let src = native.slice(native.view(work), 64, 16);
+    if sdl_blit_float(src, wide, floats, b"", native.region(out, 0, size-1), row, array_format, b"",
+        copy, cache, linear, linear, normal, b"", b"") || !guard(out, 0) ||
+        !sdl_blit_float(src, wide, floats, b"", out, row, array_format, b"",
+        copy, cache, linear, linear, normal, b"", b"") || !guard(out, size) {
+        return violation(report, b"array pixel write extent");
+    }
+    // Read one nibble per output channel, from left to right.
+    let lanes = match order {
+        3 { 0x3012 }
+        4 | 5 { 0x2103 }
+        6 { 0x3210 }
+        _ { 0x0123 }
+    };
+    let pixel = native.slice(native.view(out), 0, size);
+    for i in 0..channels {
+        let c = (lanes >> (12 - 4*i)) & 15;
+        let word = (n >> (16*c)) & 65535;
+        let expected = if half { 0x3c00 | (word & 1023) } else { word };
+        if single {
+            if native.f32(pixel, i*step) != native.f32(src, c*4) {
+                return violation(report, b"32-bit array order");
+            }
+        } else if native.u16(pixel, i*step) != expected {
+            return violation(report, b"16-bit array encoding or order");
+        }
+    }
+    let dst = native.region(out, size, 16);
+    if sdl_blit_float(native.slice(pixel, 0, size-1), row, array_format, b"", dst, wide, floats, b"",
+        copy, cache, linear, linear, normal, b"", b"") || !guard(out, size) ||
+        !sdl_blit_float(pixel, row, array_format, b"", dst, wide, floats, b"",
+        copy, cache, linear, linear, normal, b"", b"") || !guard(out, size+16) {
+        return violation(report, b"array pixel read extent");
+    }
+    for c in 0..4 {
+        let expected = if c == channels { 1.0 } else { native.f32(src, 4*c) };
+        if native.f32(native.view(dst), 4*c) != expected {
+            return violation(report, b"array pixel or default alpha");
+        }
+    }
+    return 0;
+}
+
+// The top two bits carry alpha only in the A-prefixed formats.
+export fn test_kernel_blit_ten(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let id = match (n >> 32) & 3 {
+        0 { 0x16172004 }
+        1 { 0x16572004 }
+        2 { 0x16372004 }
+        _ { 0x16772004 }
+    };
+    let opaque = id == 0x16172004 || id == 0x16572004;
+    let reversed = id == 0x16572004 || id == 0x16772004;
+    let packed = pixel_format(work, 0, id);
+    let floats = pixel_format(work, 32, 0x1b208010);
+    let wide = SdlRows(SdlPlane(1, 1, 16), false);
+    let row = SdlRows(SdlPlane(1, 1, 4), false);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let linear = SdlLight(8, 1.0);
+    let normal = SdlTone(0, 1.0, 1.0, 1.0);
+    let cache = native.region(work, 68, 0);
+    let word = n & 0xffffffff;
+    native.put_u32(work, 64, word);
+    let src = native.slice(native.view(work), 64, 4);
+    if !sdl_blit_float(src, row, packed, b"", out, wide, floats, b"",
+        copy, cache, linear, linear, normal, b"", b"") || !guard(out, 16) {
+        return violation(report, b"ten-bit read extent");
+    }
+    let pixel = native.slice(native.view(out), 0, 16);
+    let alpha = if opaque { 3 } else { word >> 30 };
+    if native.f32(pixel, 12) != math.from_int(alpha) / 3.0 {
+        return violation(report, b"two-bit alpha");
+    }
+    for i in 0..3 {
+        let lane = if reversed { i } else { 2-i };
+        let channel = (word >> (lane*10)) & 1023;
+        if native.f32(pixel, i*4) != math.from_int(channel) / 1023.0 {
+            return violation(report, b"ten-bit channels");
+        }
+    }
+    let dst = native.region(out, 16, 4);
+    if !sdl_blit_float(pixel, wide, floats, b"", dst, row, packed, b"",
+        copy, cache, linear, linear, normal, b"", b"") || !guard(out, 20) ||
+        native.u32(native.view(dst), 0) != ((word & 0x3fffffff) | (alpha << 30)) {
+        return violation(report, b"ten-bit round trip");
+    }
+    return 0;
+}
+
+// Channels are eighths, tints are 255ths. Keep the reference in integer
+// units until the last division, including highlights above 1.0.
+export fn test_kernel_blit_mix(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let floats = pixel_format(work, 0, 0x1b208010);
+    let row = SdlRows(SdlPlane(1, 1, 16), false);
+    let linear = SdlLight(8, 1.0);
+    let cache = native.region(work, 32, 0);
+    let mode = match (n/4)%5 {
+        1 { 16 }
+        2 { 64 }
+        3 { 256 }
+        4 { 512 }
+        _ { 0 }
+    };
+    let tint = _draw(n, 0) & 0xffffffff;
+    let flags = mode | (n & 3);
+    let scale = 1 + ((n >> 11) & 1);
+    let tone = SdlTone(1, math.from_int(scale), 1.0, 1.0);
+    let alpha = 2 * ((n >> 32)%5);
+    let old = 2 * ((n >> 40)%5);
+    for i in 0..4 {
+        let s = if i == 3 { alpha } else { (n >> (i*4)) & 15 };
+        let d = if i == 3 { old } else { (n >> (16+i*4)) & 15 };
+        native.put_f32(work, 32+4*i, math.from_int(s) / 8.0);
+        native.put_f32(out, 4*i, math.from_int(d) / 8.0);
+    }
+    let src = native.slice(native.view(work), 32, 16);
+    if !sdl_blit_float(src, row, floats, b"", out, row, floats, b"",
+        SdlCopy(flags, tint, 0), cache, linear, linear, tone, b"", b"") || !guard(out, 16) {
+        return violation(report, b"float blend extent");
+    }
+    let unit_scale = 8*255;
+    let a = alpha * (if flags & 2 != 0 { tint & 255 } else { 255 });
+    for i in 0..4 {
+        let factor = if flags & 1 != 0 { (tint >> (24-8*i)) & 255 } else { 255 };
+        let s = ((n >> (4*i)) & 15) * scale * factor;
+        let d = ((n >> (16+4*i)) & 15) * 255;
+        let numerator = if i == 3 {
+            if mode == 16 { a*unit_scale + (unit_scale-a)*old*255 }
+            else if mode == 0 { a*unit_scale } else { old*255*unit_scale }
+        } else if mode == 16 { s*a + (unit_scale-a)*d }
+        else if mode == 64 { s*a + d*unit_scale }
+        else if mode == 256 { s*d }
+        else if mode == 512 { d*(s+unit_scale-a) }
+        else { s*unit_scale };
+        let expected = math.from_int(numerator) / math.from_int(unit_scale*unit_scale);
+        let actual = native.f32(native.view(out), 4*i);
+        if !(actual >= expected-0.000002 && actual <= expected+0.000002) {
+            return violation(report, b"float blend, modulation or alpha");
+        }
+    }
+    return 0;
+}

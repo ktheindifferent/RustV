@@ -44,6 +44,9 @@ with tempfile.TemporaryDirectory() as tmp:
     direct = sdl.direct_files()
     assert sdl.kernels(direct) == sdl.contents(sdl.PORT)
     sdl.include_sources(root / "direct")
+    assert sdl.direct_files(root / "direct") == direct
+    for driver in sdl.DRIVERS:
+        assert (root / "direct" / driver).stat().st_mode & 0o111
     sdl.DIRECT = root / "direct"
     for name in ("bindings/native/lib.rv", "port/adapter/abi.rv", "port/cmake/DirectLink.cmake",
                  "tools/cargo.sh", "tools/cross.sh"):

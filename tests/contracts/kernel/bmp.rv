@@ -149,3 +149,337 @@ export fn test_kernel_bmp_runs(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// RLE4 and RLE8 absolute packets are padded to 16 bits. Pack just the
+// literal payload and leave all unused bits and alignment bytes nonzero.
+fn literal_color(int n, int i) -> int {
+    return _draw(n,8+i)%15;
+}
+
+export fn test_kernel_bmp_absolute_packets(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bits = if n%2 == 0 { 4 } else { 8 };
+    let width = if n < 2 { 255 } else { 3+_draw(n,0)%253 };
+    let skip = _draw(n,1)%6;
+    let extra = 1+_draw(n,2)%11;
+    let w = width+skip+extra;
+    let bytes = (width*bits+7)/8;
+    let span = 2+bytes+bytes%2;
+    let pitch = ((w*bits+31)/32)*4;
+    let raw = 8*w;
+    let file = native.region(work,0,512);
+    let scratch = native.region(work,512,32+2*pitch);
+    if !sdl_bmp_write_header(w,2,bits,15,false,file) {
+        return violation(report,b"RLE header");
+    }
+    native.put_u8(file,30,if bits == 4 { 2 } else { 1 });
+    for i in 0..15 {
+        native.put_u8(file,54+i*4,13*i);
+        native.put_u8(file,55+i*4,255-i);
+        native.put_u8(file,56+i*4,i);
+    }
+    // A delta, literal run and repeated run fill the lower row. The
+    // upper row contains two alternating indices, followed by zeroes.
+    native.copy(file,114,hex"000200000000",0,6);
+    native.put_u8(file,116,skip);
+    native.put_u8(file,119,width);
+    for i in 0..bytes {
+        let value = if bits == 8 { literal_color(n,i) }
+            else { 16*literal_color(n,2*i) + (if 2*i+1 == width { 15 } else { literal_color(n,2*i+1) }) };
+        native.put_u8(file,120+i,value);
+    }
+    let tail = 118+span;
+    native.copy(file,tail,hex"0000000002000001",0,8);
+    native.put_u8(file,tail,extra);
+    native.put_u8(file,tail+1,if bits == 4 { 0x3c } else { 3 });
+    native.put_u8(file,tail+5,if bits == 4 { 0xe1 } else { 14 });
+    let image = native.slice(native.view(file),0,tail+8);
+    let header = sdl_bmp_open(image);
+    let start = SdlBmpRun(0,0,0);
+    let run = native.slice(image,118,span);
+    let limited = native.region(out,0,2*pitch-1);
+    if header.error != 0 || header.pitch != pitch ||
+        sdl_bmp_packet(bits,run) != span || sdl_bmp_required(header) != 116 ||
+        sdl_bmp_run(header,start,run,limited,pitch).status != 11 ||
+        sdl_bmp_run(header,SdlBmpRun(w,2,0),run,out,pitch).status != 11 ||
+        sdl_bmp_run(header,SdlBmpRun(0,0,1),run,out,pitch).status != 11 ||
+        sdl_bmp_run(header,start,run,out,0).status != 11 ||
+        sdl_bmp_run(header,start,hex"00020002",out,pitch).status != 11 ||
+        sdl_bmp_run(header,start,native.slice(run,0,span-1),out,pitch).status != 2 ||
+        !guard(out,0) {
+        return violation(report,b"BMP literal packet size, pitch or cursor bound");
+    }
+    let last = sdl_bmp_run(header,SdlBmpRun(w,1,0),hex"0000",out,pitch);
+    if last.x != 0 || last.y != 2 || last.status != 0 ||
+       sdl_bmp_run(header,last,hex"0001",out,pitch).status != 1 ||
+       sdl_bmp_decode(image,native.region(out,0,raw-1),scratch) != 12 ||
+       sdl_bmp_decode(image,out,native.region(scratch,0,31+2*pitch)) != 12 ||
+       sdl_bmp_decode(native.slice(image,0,tail+7),out,scratch) != 2 ||
+       sdl_bmp_decode(native.slice(image,0,tail+6),out,scratch) != 2 ||
+       !guard(out,0) {
+        return violation(report,b"BMP cursor end, missing terminator or short frame");
+    }
+    // An out-of-range index late in a packet must fail before any RGBA
+    // pixel is published. The decoder can use its scratch space.
+    let at = 120+bytes-1;
+    let original = native.u8(image,at);
+    native.put_u8(file,at,255);
+    if sdl_bmp_decode(native.slice(native.view(file),0,tail+8),out,scratch) != 10 || !guard(out,0) {
+        return violation(report,b"BMP invalid literal color");
+    }
+    native.put_u8(file,at,original);
+    if sdl_bmp_decode(native.slice(native.view(file),0,tail+8),out,scratch) != 0 ||
+        !guard(out,raw) || !guard(work,544+2*pitch) {
+        return violation(report,b"BMP absolute decode extent");
+    }
+    for i in 0..2*w {
+        let x = i%w;
+        let color = if i < w {
+            if x >= 2 { 0 } else if x == 0 || bits == 8 { 14 } else { 1 }
+        } else if x < skip { 0 }
+        else if x < width+skip { literal_color(n,x-skip) }
+        else if bits == 8 || (x-width-skip)%2 == 0 { 3 } else { 12 };
+        let pixels = native.view(out);
+        if native.u8(pixels,i*4) != color || native.u8(pixels,i*4+1) != 255-color ||
+           native.u8(pixels,i*4+2) != 13*color || native.u8(pixels,i*4+3) != 255 {
+            return violation(report,b"BMP literal nibble order, padding or delta");
+        }
+    }
+    return 0;
+}
+
+fn bmp_trial_field(native.Buffer dest, int at, int size, int value) {
+    for i in 0..size { native.put_u8(dest,at+i,(value>>(8*i))&255); }
+}
+
+fn bad_bmp_header(native.View bytes, int status) -> bool {
+    let plan = sdl_bmp_open(bytes);
+    return plan.error == status && plan.width == 0 && plan.height == 0 &&
+           sdl_bmp_workspace(plan) == 0 && sdl_bmp_required(plan) == 0;
+}
+
+export fn test_kernel_bmp_headers(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // OS/2 bitmap core headers have 16-bit dimensions and BGR triples.
+    let w = 1+n%255;
+    let h = 1+_draw(n,0)%255;
+    let bits = 1<<(_draw(n,1)%4);
+    let colors = 1<<bits;
+    let start = 26+3*colors;
+    let header = native.region(work,0,70);
+    native.fill_u8(header,0,70,0);
+    native.copy(header,0,b"BM",0,2);
+    bmp_trial_field(header,10,4,start);
+    native.put_u8(header,14,12);
+    native.put_u8(header,18,w);
+    native.put_u8(header,20,h);
+    native.put_u8(header,22,1);
+    native.put_u8(header,24,bits);
+    let data_in = native.view(header);
+    let file = native.slice(data_in,0,26);
+    let core = sdl_bmp_open(file);
+    let stride = ((w*bits+31)/32)*4;
+    if sdl_bmp_need(file) != 26 || core.error != 0 || core.width != w || core.height != h ||
+       core.bits != bits || core.pitch != stride || core.palette != 26 || core.entry != 3 ||
+       core.colors != colors || core.pixels != start || sdl_bmp_required(core) != start+stride*h ||
+       !bad_bmp_header(native.slice(file,0,25),2) {
+        return violation(report,b"BMP core dimensions, palette or stride");
+    }
+    bmp_trial_field(header,10,4,start-1);
+    if !bad_bmp_header(file,8) { return violation(report,b"BMP palette overlap"); }
+    native.put_u8(header,14,13+n%27);
+    if !bad_bmp_header(data_in,3) { return violation(report,b"invalid DIB size"); }
+
+    // A 40-byte header can carry three extra masks for a 16-bit pixel.
+    native.fill_u8(header,10,60,0);
+    native.put_u8(header,10,66);
+    native.put_u8(header,14,40);
+    native.put_u8(header,18,w);
+    bmp_trial_field(header,22,4,0x100000000-h);
+    native.put_u8(header,26,1);
+    native.put_u8(header,28,16);
+    native.put_u8(header,30,3);
+    bmp_trial_field(header,54,4,0xf800);
+    bmp_trial_field(header,58,4,0x07e0);
+    native.put_u8(header,62,31);
+    let fields = native.slice(data_in,0,66);
+    let plan = sdl_bmp_open(fields);
+    if sdl_bmp_need(fields) != 66 || plan.error != 0 || plan.format != 0x15151002 ||
+       !plan.top || plan.height != h || plan.row != 2*w || !bad_bmp_header(native.slice(fields,0,65),2) {
+        return violation(report,b"BMP top-down RGB565 bit fields");
+    }
+    // Exercise both an overlapping pair and a non-overlapping but
+    // unrepresentable channel mask.
+    bmp_trial_field(header,54,4,if n%2 == 0 { 0x07e0 } else { 0x10000 });
+    if !bad_bmp_header(fields,7) { return violation(report,b"BMP invalid mask"); }
+    // The red mask can identify a familiar 24-bit layout even when
+    // the other channels disagree. Require an exact match for all three.
+    native.put_u8(header,28,24);
+    bmp_trial_field(header,54,4,0xff0000);
+    bmp_trial_field(header,58,4,0x0f00);
+    if !bad_bmp_header(fields,7) { return violation(report,b"BMP partial mask match"); }
+    native.put_u8(header,28,16);
+    native.put_u8(header,30,0);
+    let plain = sdl_bmp_open(fields);
+    if plain.error != 0 || plain.format != 0x15130f02 {
+        return violation(report,b"BMP default 16-bit masks");
+    }
+    native.put_u8(header,28,4);
+    native.put_u8(header,30,2);
+    if !bad_bmp_header(fields,6) { return violation(report,b"top-down compression"); }
+    native.put_u8(header,30,0);
+    native.put_u8(header,28,17+n%6);
+    if !bad_bmp_header(fields,5) { return violation(report,b"BMP invalid depth"); }
+    native.put_u8(header,28,24);
+    native.put_u8(header,26,2+n%254);
+    if !bad_bmp_header(fields,3) { return violation(report,b"BMP invalid plane count"); }
+    native.put_u8(header,26,1);
+    bmp_trial_field(header,22,4,0x80000000);
+    if !bad_bmp_header(fields,4) { return violation(report,b"BMP height underflow"); }
+    bmp_trial_field(header,22,4,0x7fffffff);
+    if !bad_bmp_header(fields,9) || sdl_bmp_decode(fields,out,native.region(work,80,32)) != 9 ||
+       !guard(out,0) || !guard(work,70) {
+        return violation(report,b"oversized BMP before allocation");
+    }
+    return 0;
+}
+
+export fn test_kernel_bmp_status_text(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    for i in 1..13 {
+        let msg = sdl_bmp_message(i);
+        let count = native.length(msg);
+        if count < 10 || count > 64 { return violation(report,b"BMP status text length"); }
+        for j in 1..i {
+            if native.equal(msg,sdl_bmp_message(j)) { return violation(report,b"duplicate BMP reason"); }
+        }
+        for j in 0..count {
+            let c = native.u8(msg,j);
+            if c < 32 || c > 126 { return violation(report,b"BMP status character"); }
+        }
+    }
+    if !native.equal(sdl_bmp_message(0),b"Invalid BMP storage") ||
+       !native.equal(sdl_bmp_message(n|16),sdl_bmp_message(12)) {
+        return violation(report,b"unknown BMP status");
+    }
+    return 0;
+}
+
+// Row padding can contain any index. A bad visible index, including
+// one at the end of a packed row, must be reported before consuming it.
+export fn test_kernel_bmp_visible_indices(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bits = 1<<(n%4);
+    let width = 1+_draw(n,0)%19;
+    let colors = (1<<bits)-1;
+    let bytes = (width*bits+7)/8;
+    let pitch = (bytes+3)/4*4;
+    let row = native.region(work,0,pitch);
+    let header = native.region(work,32,54);
+    if !sdl_bmp_write_header(width,1,bits,colors,false,header) {
+        return violation(report,b"reduced BMP palette");
+    }
+    let info = sdl_bmp_open(native.view(header));
+    native.fill_u8(row,0,pitch,255);
+    native.fill_u8(row,0,bytes,0);
+    let x = width-1;
+    let shift = 8-bits-(x*bits)%8;
+    native.put_u8(row,bytes-1,(1<<shift)-1);
+    if info.error != 0 || info.colors != colors ||
+       sdl_bmp_finish(info,row,bytes-1) != 12 ||
+       sdl_bmp_finish(info,native.region(row,0,pitch-1),pitch) != 12 ||
+       sdl_bmp_finish(info,row,pitch) != 0 ||
+       !sdl_bmp_write_row(width,bits,colors,false,native.view(row),out) || !guard(out,pitch) {
+        return violation(report,b"BMP padding treated as an index");
+    }
+    for i in 0..pitch {
+        if native.u8(native.view(out),i) != 0 { return violation(report,b"unused BMP bits were saved"); }
+    }
+    native.put_u8(row,bytes-1,colors<<shift);
+    if sdl_bmp_finish(info,row,pitch) != 10 ||
+       sdl_bmp_write_row(width,bits,colors,false,native.view(row),out) || !guard(out,pitch) {
+        return violation(report,b"bad visible BMP color");
+    }
+    // Decode a complete file with an invalid index at a varying pixel.
+    // No output at or beyond that pixel may be overwritten on failure.
+    let start = 54+4*colors;
+    let file = native.region(work,128,start+pitch);
+    let scratch = native.region(work,96,32);
+    native.copy(file,0,native.view(header),0,54);
+    native.fill_u8(file,54,4*colors+pitch,0);
+    native.copy(file,54,hex"19428600",0,4);
+    let bad = _draw(n,1)%width;
+    let pos = start+bad*bits/8;
+    native.put_u8(file,pos,colors<<(8-bits-(bad*bits)%8));
+    native.fill_u8(out,0,pitch,0xa5);
+    if sdl_bmp_decode(native.view(file),out,scratch) != 10 || !guard(out,4*bad) {
+        return violation(report,b"BMP decode crossed a bad palette index");
+    }
+    native.put_u8(file,pos,0);
+    if sdl_bmp_decode(native.view(file),out,scratch) != 0 || !guard(out,4*width) {
+        return violation(report,b"valid packed BMP pixels");
+    }
+    for i in 0..width {
+        if !native.equal(native.slice(native.view(out),4*i,4),hex"864219ff") {
+            return violation(report,b"packed BMP palette value");
+        }
+    }
+    native.put_u8(header,46,0);
+    bmp_trial_field(header,10,4,54+4*(colors+1));
+    let all = sdl_bmp_open(native.view(header));
+    if all.colors != colors+1 || sdl_bmp_finish(all,row,pitch) != 0 {
+        return violation(report,b"full BMP palette");
+    }
+    return 0;
+}
+
+export fn test_kernel_bmp_rgb_bytes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let frame = native.region(work,0,62);
+    let scratch = native.region(work,64,32);
+    let file = native.view(frame);
+    let result = native.view(out);
+    let red = n&255;
+    let green = (n>>8)&255;
+    let blue = (n>>16)&255;
+    if sdl_bmp_need(b"BM") != 18 || sdl_bmp_write_header(1,1,24,0,false,native.region(frame,0,53)) ||
+       sdl_bmp_write_header(1,1,16,0,false,frame) || sdl_bmp_write_header(1,1,24,1,false,frame) ||
+       !guard(work,0) || !sdl_bmp_write_header(1,1,24,0,false,frame) ||
+       sdl_bmp_need(native.slice(file,0,53)) != 54 {
+        return violation(report,b"BMP header storage or unsupported output");
+    }
+    native.put_u8(frame,54,blue);
+    native.put_u8(frame,55,green);
+    native.put_u8(frame,56,red);
+    if sdl_bmp_decode(file,out,scratch) != 0 || native.u8(result,0) != red ||
+       native.u8(result,1) != green || native.u8(result,2) != blue || native.u8(result,3) != 255 ||
+       !sdl_bmp_write_row(1,24,0,false,native.slice(file,54,3),native.region(out,4,4)) ||
+       !native.equal(native.slice(result,4,3),native.slice(file,54,3)) || native.u8(result,7) != 0 {
+        return violation(report,b"BMP 24-bit channel order or row alignment");
+    }
+    native.put_u8(frame,28,16);
+    let word = ((red>>3)<<10)|((green>>3)<<5)|(blue>>3);
+    bmp_trial_field(frame,54,2,word);
+    if sdl_bmp_decode(file,out,scratch) != 0 || native.u8(result,3) != 255 {
+        return violation(report,b"BMP 16-bit RGB decoding");
+    }
+    for c in 0..3 {
+        let value = (word>>(10-5*c))&31;
+        if native.u8(result,c) != 8*value+value/4 { return violation(report,b"BMP RGB555 expansion"); }
+    }
+    if !sdl_bmp_write_header(2,1,32,0,true,frame) { return violation(report,b"legacy BMP"); }
+    native.copy(frame,54,hex"3344550066778800",0,8);
+    if sdl_bmp_decode(file,out,scratch) != 0 ||
+       !native.equal(native.slice(result,0,8),hex"554433ff887766ff") {
+        return violation(report,b"legacy BMP all-zero alpha");
+    }
+    let alpha = 1+n%255;
+    native.put_u8(frame,61,alpha);
+    if sdl_bmp_decode(file,out,scratch) != 0 || native.u8(result,3) != 0 || native.u8(result,7) != alpha ||
+       sdl_bmp_finish(sdl_bmp_open(file),native.region(work,54,8),8) != 0 ||
+       native.u32(file,54) != 0x00554433 || native.u32(file,58) != ((alpha<<24)|0x887766) ||
+       !guard(out,8) || !guard(work,96) {
+        return violation(report,b"legacy BMP explicit alpha or pixel range");
+    }
+    return 0;
+}

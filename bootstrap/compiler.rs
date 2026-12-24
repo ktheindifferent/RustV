@@ -166,6 +166,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("log", StandardLibrary::Modules),
     ("math", StandardLibrary::Modules),
     ("matrix", StandardLibrary::Modules),
+    ("modbus", StandardLibrary::Modules),
     ("mqtt", StandardLibrary::Modules),
     ("multipart", StandardLibrary::Modules),
     ("music", StandardLibrary::Modules),
@@ -212,6 +213,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("time", StandardLibrary::Modules),
     ("tokenizer", StandardLibrary::Modules),
     ("toml", StandardLibrary::Modules),
+    ("tracing", StandardLibrary::Modules),
     ("transformer", StandardLibrary::Modules),
     ("tween", StandardLibrary::Modules),
     ("uefi", StandardLibrary::Modules),
@@ -2704,7 +2706,8 @@ fn browser_files(sources: &[(&Path, &str)], program: bool) -> Result<String> {
     for (file, tokens) in libraries.browser_tokens.into_iter().enumerate() {
         let constants::Source { words, starts: offsets } = tokens;
         for (index, (offset, word)) in offsets.into_iter().zip(&words).enumerate() {
-            let level = parser::precedence(parser::binary_operator(&words[index..]).unwrap());
+            let level = parser::infix_at(&words[index..])
+                .map_or(0, |(op, _)| parser::operator_level(op));
             if sources.len() > 1 { write!(result, "{file} ").unwrap(); }
             writeln!(result, "{offset} {level} {word}").unwrap();
         }

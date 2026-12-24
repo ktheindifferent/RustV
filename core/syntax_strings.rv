@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The low byte of a Python delimiter holds its closing character.
+// Bits 8 to 11 are the format, raw, bytes and triple-quote flags.
+// The caller commits the new frame on shift, so two alternatives can
+// look into a nested interpolation without changing each other's state.
+fn _py_push(bytes data, int id, _Point start, _Point end, _Frame frame) -> option<_Token> {
+    let some(raw) = _external(data, id, start, end, frame.parent) else { return none(); };
+    let mut token = raw;
+    token.frame = some(frame);
+    some(token)
+}
+
+fn _py_open(bytes data, bytes source, int length, _Point start,
+            int context, int indent) -> option<_Token> {
+    let mut at = start.at;
+    let mut flags = 0;
+    while at < length {
+        let c = byte_at(source, at) | 32;
+        if c == 102 { flags = flags | 256; }
+        else if c == 114 { flags = flags | 512; }
+        else if c == 98 { flags = flags | 1024; }
+        else if c != 117 { break; }
+        at += 1;
+    }
+    let quote = _byte(source, length, at);
+    if quote != 34 && quote != 39 && quote != 96 { return none(); }
+    at += 1;
+    if quote != 96 && _byte(source, length, at) == quote && _byte(source, length, at+1) == quote {
+        at += 2;
+        flags = flags | 2048;
+    }
+    _py_push(data, 3, start, _Point(at, start.row), _Frame(context, indent, flags | quote))
+}
+
+fn _py_body(bytes data, bytes source, int length, int flags, _Point pos, int context,
+            _Frame frame) -> option<_Token> {
+    let delimiter = frame.delimiter;
+    let quote = delimiter & 255;
+    let formatted = (delimiter & 256) != 0;
+    let triple = (delimiter & 2048) != 0;
+    let mut end = pos;
+    let mut content = false;
+    while end.at < length {
+        let c = byte_at(source, end.at);
+        if c == 0 { return none(); }
+        if formatted && (c == 123 || c == 125) {
+            if !content && end.at == pos.at && (flags & 32) != 0 && _byte(source, length, end.at + 1) == c {
+                end.at += 2;
+                return _external(data, 5, pos, end, context);
+            }
+            break;
+        }
+        if c == 92 {
+            let next = _byte(source, length, end.at + 1);
+            if (delimiter & 512) != 0 {
+                end.at += 1;
+                if next == quote || next == 92 { end.at += 1; }
+                else if next == 13 || next == 10 {
+                    if next == 13 { end.at += 1; }
+                    if _byte(source, length, end.at) == 10 { end.at += 1; end.row += 1; }
+                }
+                continue;
+            }
+            if (delimiter & 1024) != 0 && (next == 78 || next == 117 || next == 85) {
+                end.at += 2;
+                continue;
+            }
+            break;
+        }
+        if c == quote {
+            let mut width = 1;
+            if triple {
+                while width < 3 && _byte(source, length, end.at + width) == quote { width += 1; }
+                if width < 3 { end.at += width; content = true; break; }
+            }
+            if content { break; }
+            end.at += width;
+            return _external(data, 6, pos, end, frame.parent);
+        }
+        if c == 10 {
+            if !triple && content { return none(); }
+            end.row += 1;
+        }
+        end.at += 1;
+        content = true;
+    }
+    if !content || end.at == length { return none(); }
+    _external(data, 4, pos, end, context)
+}

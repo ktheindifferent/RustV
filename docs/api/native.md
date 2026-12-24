@@ -820,6 +820,87 @@ Draw a single line of printable ASCII in transparent six-by-nine cells using [th
 
 Draw an unsigned number in base 2 through 36, using uppercase digits. Width gives the minimum number of cells from 0 through 64. Leading zeroes pad a shorter number. A longer number must fit in full.
 
+## Draw sprites from an atlas
+
+The same [RVAT v1 file](atlas.md) works in a Lantern game, a freestanding kernel and a program using `emit-sync --slices`. Pixels have four bytes per texel in R, G, B, A order with straight alpha. The top left pixel is first.
+
+Load an archive with [rustv-os --resource](../kernels.md#build-the-boot-report), then pass `native.boot_resource(boot)` as `data`. Reserve eight bytes of index storage per sprite. The [Reef Roll](../lantern.md#play-reef-roll) sprites take 64 bytes. Open the archive once. Keep both the file and the index unchanged while selecting and drawing frames.
+
+```rustv
+use native;
+
+export fn paint_fish(native.Buffer video, native.Canvas panel, native.View data,
+    native.Buffer index) -> bool {
+    let some(needed) = native.atlas_storage(data) else { return false; };
+    if native.capacity(index) < needed { return false; }
+    let some(page) = native.atlas_open(data,index) else { return false; };
+    let some(fish) = native.atlas_find(data,page,native.view(index),b"reef-0")
+        else { return false; };
+    if native.atlas_frame(data,page,native.view(index),0) != some(fish) ||
+        !native.equal(native.sprite_name(data,fish),b"reef-0") { return false; }
+    native.canvas_sprite(video,panel,native.Point(4,4),68,60,data,fish)
+}
+```
+
+### `native.atlas_storage`
+
+Check the header, dimensions and possible file length. Return the required number of scratch bytes, up to 32,768. This check alone does not validate the directory.
+
+### `native.atlas_open`
+
+Validate all frames and build the index in `work`. Require disjoint storage for the index and archive. Frames have distinct names of 1 through 128 UTF-8 bytes. Accept at most 4,096 entries. Dimensions must be 1 through 16,384. The pixel sheet and the combined untrimmed area each have a limit of 16,777,216 pixels. Invalid bounds, duplicate names, trailing data or insufficient space return `none()`. A failed validation can change scratch bytes.
+
+### `native.atlas_frame`
+
+Use a zero-based position in the original frame order. Pass the archive and the index view from the same successful open. Return `none()` for a missing position or short index.
+
+### `native.atlas_find`
+
+Look up an exact name by binary search in the sorted half of the index. Names are case-sensitive and can contain zero bytes. Return `none()` when the name is absent.
+
+### `native.sprite_name`
+
+Borrow the frame name from the archive. A raw sprite has an empty name.
+
+### `native.canvas_sprite`
+
+Draw a frame into a logical rectangle starting at `at`, blending each color over the current opaque framebuffer. Trim margins and transparent pixels leave the background alone. Rounding and nearest-neighbor sampling match [atlas.pick](atlas.md#pack-and-draw). Keep the source and destination disjoint. Return false before drawing for invalid metadata, a short buffer or a rectangle crossing the canvas boundary. A valid zero-size draw is a no-op.
+
+## Sample and export RGBA pixels
+
+Use raw RGBA for an image in memory or export it as an atlas. Keep the input and output buffers separate. This example writes two 1 by 1 tiles, `dot-0` and `dot-1`, to an RVAT file a host program can open with `atlas.decode`.
+
+```rustv
+use native;
+
+export fn dots(native.Buffer out) -> option<int> {
+    let pixels = hex"ff9900ff22445580";
+    let raw = native.sprite(pixels,2,1)?;
+    // Display at twice the source size. Select a point in the right tile.
+    let ink = native.sprite_rgba(pixels,raw,4,2,native.Point(2,1))?;
+    if ink != 0x22445580 { return none(); }
+    let needed = native.atlas_grid_size(b"dot",2,1,2,1)?;
+    if needed > native.capacity(out) { return none(); }
+    native.atlas_grid(out,b"dot",2,1,2,1,pixels)
+}
+```
+
+### `native.sprite`
+
+Describe raw, tightly packed RGBA bytes. Check the same sheet dimensions as `native.atlas_open` and require an exact byte count. A raw image has no trim. Pass the original byte view with the returned descriptor.
+
+### `native.sprite_rgba`
+
+Sample a logical point relative to the top left of a displayed sprite. Width and height are the display dimensions before integer canvas scaling and must fit in 31 bits. Return the packed `0xRRGGBBAA` value. The low byte is the alpha for hit testing. Trimmed margins give `some(0)`. A point outside the rectangle, invalid dimensions or short source gives `none()`.
+
+### `native.atlas_grid_size`
+
+Compute the exact length of an RVAT file before writing. Give the prefix, full pixel width and height, and column and row counts. Require a nonempty UTF-8 prefix, equally sized tiles and enough room for the longest generated name.
+
+### `native.atlas_grid`
+
+Write the file to `out` and return its length. Input is the entire pixel sheet in row order. The tiles use the same row-major names as `atlas.grid`, with the decimal index starting at zero. Invalid arguments, a mismatched source length or insufficient space return `none()` before changing the output.
+
 ## Write to a framebuffer console
 
 A console holds cursor and decoder state. Each operation returns the next state. The program owns the pixels and supplies them with every drawing call. This example prints a hexadecimal value and a line of UTF-8 into a 640 by 480 offscreen image. It requires no allocator.
@@ -1182,6 +1263,117 @@ Return a live allocation to the same heap and merge neighboring free spans. A st
 ### `native.heap_stats`
 
 Walk the block chain, check its bounds and sizes, and report current use, peak use and remaining space. Every operation walks this chain, so cost grows with the number of spans. Keep metadata private and serialize access. Scope every handle to one initialization of one buffer.
+
+## Prepare x64 exception tables
+
+These routines write inactive tables into borrowed bytes. A numeric address tells the builder where the target will place those bytes. It grants no memory access. Use one table set per processor. Initialization overwrites the first two pages and leaves all four stacks untouched.
+
+This example describes vector stubs 12 bytes apart, beginning at 1 MiB. The descriptor pages are at 2 MiB. Four 64 KiB stacks follow. The second page is the interrupt descriptor table (IDT).
+
+```rustv
+use native;
+
+export fn inspect(native.Buffer data) -> bool {
+    if !native.x64_fault_tables(data,0x200000,0x100000,12,0x202000,65536) {
+        return false;
+    }
+    let table = native.region(data,4096,4096);
+    let some(df) = native.x64_gate(native.view(table),8) else { return false; };
+    if df.stack != 3 || df.address != 0x100060 { return false; }
+    let debug = native.Gate(0x100024,8,1,0,true);
+    return native.x64_set_gate(table,3,debug) &&
+        native.x64_gate(native.view(table),3) == some(debug);
+}
+```
+
+### `native.Gate`
+
+An x64 interrupt or trap gate gives the handler address, code selector, interrupt stack table (IST) index, descriptor privilege level and gate kind. Keep privilege zero for kernel-only entry. A trap gate leaves the interrupt flag unchanged. See the [64-bit IDT layout](https://wiki.osdev.org/Interrupt_Descriptor_Table#64-bit_Mode).
+
+### `native.x64_set_gate`
+
+Replace one gate at index 0 through 255. The destination must have at least 4,096 bytes. A present gate needs a nonzero [canonical address](#prepare-x86-64-page-tables) and nonzero GDT selector divisible by eight. Pass a stack index from zero through seven and a privilege from zero through three. Zero selects no IST switch. Validate the code segment and backing memory separately. A failed check leaves the bytes unchanged.
+
+### `native.x64_gate`
+
+Read one present gate from a complete table. Return `none` for a bad index, a missing or unsupported gate, reserved bits or an invalid address or selector.
+
+### `native.x64_fault_tables`
+
+Supply an 8 KiB buffer and its page-aligned address. The 256 handler slots start at `first` and each reserves `stride` bytes, between 1 and 65,536. Four stacks start at `stacks` and each occupies `size` bytes. Use page multiples for both, and reserve a positive size. All three ranges must be nonempty, disjoint and in canonical address space with representable ends.
+
+The first page holds a null descriptor, long code at selector 8, writable data at 16 and an available [task state segment](https://wiki.osdev.org/Task_State_Segment#Long_Mode) at 24. The GDTR and IDTR operands are at offsets 48 and 64. The TSS starts at 128. Keep the TSS descriptor writable when loading the task register. The IDT at offset 4,096 uses kernel interrupt gates. The ordinary stack is IST1. Non-maskable interrupts use IST2, double faults use IST3 and machine checks use IST4. This layout supplies neither user-mode transitions nor a hardware interrupt controller.
+
+## Inspect an x64 fault
+
+The input below is a 192-byte snapshot in RustV handoff order. Use a separate buffer of at least 1,024 bytes for the text report. The example recognizes a kernel write to a missing page and checks its exact address.
+
+```rustv
+use native;
+
+export fn missing_page(native.View data, native.Buffer output, int address) -> bool {
+    let some(f) = native.x64_fault(data) else { return false; };
+    let some(p) = native.x64_page_fault(f) else { return false; };
+    return !p.user && p.write && !p.protection && !p.reserved && p.address == address &&
+        native.x64_register(data,4) == some(f.rsp) &&
+        native.x64_report(output,data,0,0) != none();
+}
+
+fn example() -> bool {
+    let trap = native.Fault(14,2,0x101000,8,2,0x200000,16,0x14000,0x1000);
+    let reason = native.PageFault(0x14000,false,true,false,false,false,false,false);
+    return native.x64_page_fault(trap) == some(reason);
+}
+```
+
+### `native.Fault`
+
+The exception vector and error word accompany the interrupted instruction pointer, flags, stack, selectors and control register values. Interpret CR2 as the faulting linear address only for a page fault.
+
+### `native.x64_fault`
+
+Decode 24 little-endian words. They contain CR2, CR3, the 15 integer registers other than RSP in encoding order, vector, error, RIP, CS, RFLAGS, RSP and SS. Vectors without a processor error code have a zero placeholder. This is a software snapshot with an IST switch. The raw stack at the first instruction of an exception handler has a different layout. Reject a wrong length, vector above 255, selectors wider than 16 bits or flags with bit one clear.
+
+### `native.x64_register`
+
+Return a general register by its instruction encoding number. Indices zero through seven correspond to RAX, RCX, RDX, RBX, RSP, RBP, RSI and RDI. Indices eight through fifteen give R8 through R15. An invalid index or frame returns `none`.
+
+### `native.PageFault`
+
+The address and first seven [page-fault code bits](https://cdrdv2-public.intel.com/843836/325384-sdm-vol-3abcd-dec-24.pdf#page=146) describe a protection violation, write access, user access, reserved bits, instruction fetch, protection key and shadow stack. Preserve the full error word for architecture extensions.
+
+### `native.x64_page_fault`
+
+Decode a page fault from vector 14. Other vectors yield `none`.
+
+### `native.x64_report`
+
+Write a plain text report and return its byte count. Include the image-relative offset for a saved instruction inside `[image,image+size)`. Pass zero for both values to omit that offset. A short buffer, invalid frame or overflowing range returns `none`. The report includes kernel addresses. Keep it with local diagnostics.
+
+## Map exception stacks and draw a report
+
+`rustv-os --faults --paging` supplies the setup callback. A hand-written [fault adapter](uefi.md#link-an-exception-handler) can build the same mappings and display a preformatted report.
+
+```rustv
+use native;
+
+export fn root(native.Buffer tables, native.View boot, int ro, int rw, int record, int bits) -> int {
+    let some(address) = native.x64_fault_map(tables,boot,ro,rw,record,bits) else { return 0; };
+    return address;
+}
+
+export fn display(native.Buffer video, native.View boot, native.View report) -> bool {
+    return native.x64_fault_screen(video,boot,report);
+}
+```
+
+### `native.x64_fault_map`
+
+Use the same inputs as [`native.x64_boot_map`](#set-up-a-paged-efi-handoff). Allow 71 extra pages between the end of the boot record and the 1 MiB table arena. In the last 71 pages below the arena, keep the first two pages read-only for the descriptors, the third writable for the latch and the remaining 68 as four groups of one unmapped guard and 16 writable stack pages. All are non-executable. Returns the root address or `none`. Discard the inactive map on failure.
+
+### `native.x64_fault_screen`
+
+Draw up to 1,024 bytes of report text on the boot display. This clears the visible area and chooses a text scale from 1 to 3. A missing display, resolution below 320 by 200, short framebuffer or oversized report returns `false` without drawing. The [custom handler](../kernels.md#stop-on-a-kernel-fault) receives the text ready to display.
 
 ## Prepare x86-64 page tables
 
@@ -2526,3 +2718,38 @@ Decode a task and report like [native.poll_event](#test-the-timed-device-adapter
 ### `native.read_key`
 
 Advance the [keyboard decoder](#decode-a-pc-keyboard) by one event. Leave the state untouched for an unrelated wake. On a timeout or parity error, discard the byte, release held keys and clear any pending prefix. Return `none()` on an error, an incomplete sequence or an event without a key.
+
+## Read a PC mouse
+
+Build with [rustv-os --mouse](../kernels.md#read-a-pc-mouse) to receive mouse, keyboard and timer events. Reserve [the decoder's workspace](#decode-a-pc-mouse) once. Reuse it between calls. The first device byte selects the packet layout.
+
+This example replays a standard three-byte packet through the adapter. Pass a 1,024-byte device buffer and 32 bytes of cursor storage. After a press and a small movement it returns true.
+
+```rustv
+use native;
+
+export fn replay_pointer(native.View pair, native.Buffer cursor) -> bool {
+    if !native.mouse_init(cursor,0,640,400) { return false; }
+    for byte in array[9,6,2] {
+        let some(event) = native.poll_mouse(pair,0,0x20000|byte,false,false)
+            else { return false; };
+        if event.mouse != some(native.MouseSample(0,byte,false,false)) { return false; }
+        if let some(step) = native.read_mouse(cursor,event) {
+            return step.pressed == 1 && step.after == native.Pointer(326,198,1);
+        }
+    }
+    false
+}
+```
+
+### `native.MouseSample`
+
+Represent one byte with the negotiated device ID, byte value and controller timeout and parity flags. IDs 0, 3 and 4 select the standard, wheel and five-button packet formats.
+
+### `native.poll_mouse`
+
+Decode the same events as [native.poll_keyboard](#read-the-pc-keyboard) plus second-port reports. At task zero, bit 17 marks a mouse byte, bits 14 and 15 report timeout and parity, bits 8 through 10 carry the ID and the low eight bits hold the byte. Other bits must be zero. Return `none()` for an invalid report, device ID or buffer length. Nonzero tasks retain disk semantics.
+
+### `native.read_mouse`
+
+Pass each `IoEvent` to this function with a buffer initialized by `native.mouse_init`. Ignore unrelated events. Return `none()` on an incomplete packet. The first byte can select a new ID without moving the cursor. A format change during a partial packet or drag cancels the gesture and discards that byte. Timeout and parity errors also return [a cancellation](#decode-a-pc-mouse).

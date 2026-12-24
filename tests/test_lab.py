@@ -120,6 +120,47 @@ def verify_comparison(work):
     assert "Trial coverage changed · 0/5" in stable and "class='case-diff'" not in stable
     assert "id='select-changed'" not in stable
 
+    # Equal hit counts can hide a switch between two paths. The current
+    # gap was reached by a fixed example. The earlier one was never hit.
+    path = "compiler/" + "generated" * 16 + ".rv"
+    site = dict(line=10, block=3, column=13, arm=1, label="if false <mark>")
+    other = dict(site, arm=0, label="if true")
+    row = dict(name="compiler.choose", source=path, start=9, lines=3, hit=3, trial_lines=2,
+               uncovered=[], example_lines=[12], branches=2, taken=2, trial_taken=1,
+               unobserved=[], example_outcomes=[site])
+
+    def coverage(item):
+        return dict(functions=[item], missed=[], **{field: item[field] for field in
+                    ("lines", "hit", "trial_lines", "branches", "taken", "trial_taken") if field in item})
+
+    current["coverage"] = coverage(row)
+    prior = dict(row, hit=2, taken=1, uncovered=[10], example_lines=[],
+                 unobserved=[other], example_outcomes=[])
+    earlier = dict(current, coverage=coverage(prior))
+    compared = compare(earlier)
+    assert "Trial locations changed · 1/1" in compared
+    delta = compared.split("class='location-change'", 1)[1].split("</details>", 1)[0]
+    lost, gained = delta.split("data-phase='current'", 1)
+    assert "Baseline only" in lost and "Lines</b> 12" in lost and "10:13 if false &lt;mark&gt;" in lost
+    assert "Current only" in gained and "Lines</b> 10" in gained and "10:13 if true" in gained
+    assert "<mark>" not in compared
+    if "--browser" in sys.argv:
+        (work / "location-changes.html").write_text(compared, encoding="utf-8")
+    assert "Trial locations changed · 0/1" in compare(current)
+    assert "Trial locations changed" not in compare(dict(earlier, source_id="b"*64))
+    assert "Trial locations changed" not in compare(dict(earlier, source_id=None))
+    assert "Trial locations changed" not in compare(dict(earlier, coverage=coverage(dict(prior, start=8))))
+    # A report with just trial lines must not imply unmeasured branch losses.
+    legacy = dict(prior)
+    del legacy["trial_taken"], legacy["example_outcomes"]
+    partial = compare(dict(earlier, coverage=coverage(legacy)))
+    delta = partial.split("class='location-change'", 1)[1].split("</details>", 1)[0]
+    assert "Lines</b> 10" in delta and "Lines</b> 12" in delta and "Outcomes" not in delta
+    # Changing the phase of a miss must not create a location change.
+    setup = dict(row, hit=2, taken=1, uncovered=[12], example_lines=[],
+                 unobserved=[site], example_outcomes=[])
+    assert "Trial locations changed · 0/1" in compare(dict(earlier, coverage=coverage(setup)))
+
 
 def export(work):
     # Freeze the list across imports, then change it during the second
@@ -596,6 +637,10 @@ def exercise(work, server):
             assert "frame-ancestors 'none'" in response.getheader("Content-Security-Policy")
             assert response.getheader("Cache-Control") == "no-store"
             assert key not in body
+            if path.startswith("/report.") and response.status == 200:
+                assert response.getheader("Content-Disposition") == "attachment"
+                kind = "application/json" if path.startswith("/report.json") else "text/html"
+                assert response.getheader("Content-Type") == kind + "; charset=utf-8"
             return body if expected is not None else response.status
         finally:
             client.close()
@@ -603,11 +648,30 @@ def exercise(work, server):
     plan = dict(stage=1, trials=1, seed=LIMIT, replay=LIMIT, suites=["stdlib.bytes"], measure=False)
     for asset in ("/", "/lab.css", "/lab.js"):
         assert request("GET", asset, 200, **{"X-RustV-Session": ""})
-    for endpoint in ("/state", "/view?0"):
+    for endpoint in ("/state", "/view?0", "/compare?0.0.1", "/report.json?0.0", "/report.html?0.0"):
         request("GET", endpoint, 403, **{"X-RustV-Session": ""})
     request("GET", "/run", 405)
     request("GET", "/view?x", 400)
     request("GET", "/view?1", 404)
+    for endpoint in ("/report.json", "/report.html"):
+        request("POST", endpoint + "?0.0", 405)
+        request("GET", endpoint + "?0.1", 404)
+        request("GET", endpoint + "?0.x", 400)
+        request("GET", endpoint + "?0", 400)
+        request("GET", endpoint + "?1.0", 409)
+        request("GET", endpoint + "?0.0", 403, Origin="https://example.invalid")
+    request("GET", "/report.json?0.0.1", 400)
+    request("GET", "/report.html?0.0.0", 400)
+    request("GET", "/report.html?0.0.1", 404)
+    request("GET", "/report.csv?0.0", 404)
+    request("POST", "/compare?0.0.1", 405)
+    for invalid in ("", "0", "0.1", "x.0.1", "0..1", "0.1.x", "0.1.1", "0.0.1.2",
+                    f"{int(LIMIT)+1}.0.1", f"0.{int(LIMIT)+1}.1", f"0.0.{int(LIMIT)+1}"):
+        request("GET", "/compare?" + invalid, 400)
+    request("GET", "/compare?0.0.1", 404)
+    first = request("GET", "/view?0", 200)
+    assert "id='baseline'" not in first and "id='downloads'" in first
+    assert "id='downloads'" not in request("GET", "/report.html?0.0", 200)
     request("GET", "/../VERSION", 404)
     assert "data-trial='" + LIMIT + "'" in request("GET", "/view?0", 200)
     for headers in ({"Host": "localhost"}, {"Origin": ""}, {"Origin": "https://example.invalid"},
@@ -683,6 +747,24 @@ def exercise(work, server):
         assert "No input trial reached" in view and "core/test.rv/&lt;missing&gt;" in view
         assert "id='copy-check'" in view and "data-state='failed'" not in view
     assert "Full check failed" not in request("GET", "/view?1", 200).split("<select id='history'")[0]
+    assert "id='baseline'" not in offline
+    assert "id='baseline' data-generation='2' data-index='0'" in request("GET", "/view?0", 200)
+    request("GET", "/compare?1.0.1", 409)
+    request("GET", f"/compare?2.0.{LIMIT}", 404)
+    request("GET", f"/compare?2.{LIMIT}.1", 404)
+    compare = request("GET", "/compare?2.0.2", 200)
+    assert "1 now passing" in compare and "id='snapshot'" not in compare
+    reverse = request("GET", "/compare?2.2.1", 200)
+    assert "1 now failing" in reverse and f"Replay {LIMIT}" in reverse
+    assert request("GET", "/report.html?2.0.1", 200) == offline
+    assert "id='downloads'" not in offline and "id='history'" not in offline
+    assert "class='gaps comparison'" not in request("GET", "/report.html?2.0", 200)
+    earlier = request("GET", "/report.html?2.2.1", 200)
+    assert reverse in earlier and "data-version='old-version'" in earlier
+    assert json.loads(request("GET", "/report.json?2.1", 200)) == saved
+    assert json.loads(request("GET", "/report.json?2.2", 200))["version"] == "old-version"
+    request("GET", "/report.html?1.0.1", 409)
+    assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     archived = request("GET", "/view?2", 200)
     assert f"<code>Input {LIMIT}</code>" in archived and "data-trial=" not in archived
     request("POST", "/run", 400, plan)
@@ -741,7 +823,7 @@ def exercise(work, server):
     request("GET", "/view?3", 404)
     if "--browser" in sys.argv:
         subprocess.run(["node", ROOT / "tests/test_lab_browser.cjs"], cwd=work,
-                       input=origin + "/#" + key, text=True, check=True, timeout=180)
+                       input=origin + "/#" + key, text=True, check=True, timeout=420)
 
 
 with tempfile.TemporaryDirectory(dir=BUILD) as tmp:

@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Loupe predicts four subpixels per channel. Each residual tile has
+// mean zero, so an area reduction recovers the input before clipping.
+module loupe;
+use std autodiff as ad;
+use std tensor as t;
+use std math;
+use std atlas as a;
+use std vision as v;
+use std safetensors as st;
+
+pub fn network() -> result<ad.Graph> {
+    let mut g = ad.graph(["small","edge","bias","context","offset","mix","target"])?;
+    g = ad.conv2d(g,"features","small","edge",1,1)?;
+    g = ad.add(g,"shift","features","bias")?;
+    g = ad.relu(g,"local","shift")?;
+    let separate = t.Conv2d(1,1,1,1,1,1,1,1,12);
+    g = ad.conv2d_with(g,"neighborhood","local","context",separate)?;
+    g = ad.add(g,"contrast","neighborhood","offset")?;
+    g = ad.add(g,"residual","local","contrast")?;
+    g = ad.relu(g,"detail","residual")?;
+    g = ad.conv2d(g,"cells","detail","mix",1,0)?;
+    g = ad.pixel_shuffle(g,"raw","cells",2)?;
+    g = ad.avg_pool2d(g,"center","raw",2,2)?;
+    g = ad.subtract(g,"dc","small","center")?;
+    g = ad.concat(g,"copies",["dc","dc","dc","dc"],3)?;
+    g = ad.pixel_shuffle(g,"base","copies",2)?;
+    g = ad.add(g,"image","raw","base")?;
+    ad.mean_squared_error(g,"loss","image","target")
+}
+
+pub fn load(bytes data) -> result<map<text,t.Tensor>> {
+    let archive = st.parse(data)?;
+    let dims = map["edge"=>[3,3,1,12],"bias"=>[12],"context"=>[3,3,1,12],
+        "offset"=>[12],"mix"=>[1,1,12,4]];
+    if map_get(st.metadata(archive),"model") != some("loupe-x2-v1") ||
+        list_len(st.entries(archive)) != map_len(dims) {
+        return err("expected loupe-x2-v1");
+    }
+    for item in st.entries(archive) {
+        if item.dtype != "F32" || map_get(dims,item.name) != some(item.shape) {
+            return err("unexpected Loupe tensor");
+        }
+    }
+    st.tensors(archive)
+}
+
+pub fn predict(ad.Graph g, mut map<text,t.Tensor> weights, t.Tensor x) -> result<t.Tensor> {
+    let dims = t.shape(x);
+    if list_len(dims) != 4 || dims[3] != 1 { return err("expected NHW1"); }
+    put(weights,"small",x);
+    ok(ad.output(ad.run(g,weights,"image")?))
+}
+
+// Predict detail in each premultiplied color plane and in coverage.
+// A flat neighborhood stays flat, even at the edge of the image.
+fn patch(ad.Graph model, map<text,t.Tensor> weights, t.Tensor small) -> result<t.Tensor> {
+    let larger = predict(model,weights,small)?;
+    let d = t.shape(small);
+    let w = d[2];
+    let h = d[1];
+    let src = t.data(small);
+    let mut dst = t.data(larger);
+    for y in 0..h {
+        for x in 0..w {
+            let mut low = src[y*w+x];
+            let mut high = low;
+            for i in (if y > 0 { y-1 } else { 0 })..(if y+1 < h { y+2 } else { h }) {
+                for j in (if x > 0 { x-1 } else { 0 })..(if x+1 < w { x+2 } else { w }) {
+                    low = math.min64(low,src[i*w+j]);
+                    high = math.max64(high,src[i*w+j]);
+                }
+            }
+            for i in 0..4 {
+                let at = (2*y+i/2)*(2*w)+2*x+i%2;
+                dst[at] = math.clamp64(dst[at],low,high);
+            }
+        }
+    }
+    t.create([1,h*2,w*2,1],dst)
+}
+
+pub fn enlarge(map<text,t.Tensor> weights, bytes pixels,
+    int width, int height, int side) -> result<bytes> {
+    if width == 0 || width > 512 || height == 0 || height > 512 || width*height > 65536 {
+        return err("use a sprite of at most 512 per edge and 65536 pixels");
+    }
+    if side < 2 || side > 64 { return err("tile size must be between 2 and 64"); }
+    let model = network()?;
+    let rgba = v.premultiply(pixels,width,height)?;
+    let planes = t.permute(rgba,[3,1,2,0])?;
+    let big = v.tiled(planes,side,2,2,|tile| { patch(model,weights,tile) })?;
+    v.straight_rgba(t.permute(big,[3,1,2,0])?,0)
+}
+
+// Run on the restored frames, never on neighboring packed rectangles.
+// Preserve names, sequence and full dimensions even for an empty frame.
+pub fn enlarge_sheet(map<text,t.Tensor> weights, a.Sheet sheet, int side) -> result<a.Sheet> {
+    let frames = a.frames(sheet);
+    if list_len(frames) > 256 { return err("use at most 256 frames"); }
+    let mut budget = 65536;
+    for f in frames {
+        if f.width > 512 || f.height > 512 || f.width*f.height > budget {
+            return err("sheet exceeds the limit for restored sprites");
+        }
+        budget -= f.width*f.height;
+    }
+    let mut large = list<a.Sprite>();
+    for f in frames {
+        let s = a.extract(sheet,f.name)?;
+        let pixels = enlarge(weights,s.rgba,s.width,s.height,side)?;
+        push(large,a.Sprite(f.name,2*s.width,2*s.height,pixels));
+    }
+    a.balanced(large,a.Options(2048,2048,1,1,1,false))
+}

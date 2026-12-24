@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// NHWC signals and [height, width, inputs per group, outputs] weights.
+// A transposed convolution applies the adjoint with the very same
+// weights. It interchanges the input and output grids, never the axes.
+use std math;
+
+copy struct Conv2d(int stride_y, int stride_x, int dilation_y, int dilation_x,
+    int top, int bottom, int left, int right, int groups);
+
+fn _axis_extent(int input, int taps, int stride, int dilation, int before, int after,
+    bool transpose, int extra) -> result<int> {
+    if stride == 0 || dilation == 0 || extra >= stride ||
+        before > 16_777_216 || after > 16_777_216 {
+        return err("invalid convolution stride, dilation, padding or output adjustment");
+    }
+    // Check before multiplying, even if a step or dilation is int_max.
+    let border = before+after;
+    let limit = border+(if transpose { 16_777_216 } else { input });
+    if taps-1 > (limit-1)/dilation { return err("convolution window exceeds grid"); }
+    let kernel = 1+(taps-1)*dilation;
+    if !transpose { return ok(1+(limit-kernel)/stride); }
+    if extra > limit-kernel || input-1 > (limit-kernel-extra)/stride {
+        return err("transposed convolution exceeds grid");
+    }
+    let padded = (input-1)*stride+kernel+extra;
+    if padded <= border { return err("transposed convolution has an empty axis"); }
+    ok(padded-border)
+}
+
+// Only visit taps whose dilated centers land inside the real image.
+// Clipping avoids traversing a large virtual padding rectangle.
+fn _taps(int origin, int count, int step, int padding, int length) -> (int,int) {
+    if origin >= padding+length { return (0,0); }
+    let first = if origin < padding { 1+(padding-origin-1)/step } else { 0 };
+    let end = 1+(padding+length-origin-1)/step;
+    let last = if end > count { count } else { end };
+    if first < last { (first,last) } else { (0,0) }
+}
+
+fn _convolution(Tensor x, Tensor filters, Conv2d p, bool transpose,
+    int extra_y, int extra_x) -> result<Tensor> {
+    if rank(x) != 4 || rank(filters) != 4 {
+        return err("convolution expects NHWC inputs and HWIO filters");
+    }
+    let kh = filters.dims[0];
+    let kw = filters.dims[1];
+    let inputs = filters.dims[2];
+    let outputs = filters.dims[3];
+    if p.groups == 0 || outputs%p.groups != 0 || inputs > 16_777_216/p.groups {
+        return err("invalid convolution groups");
+    }
+    let channels = inputs*p.groups;
+    let group_size = outputs/p.groups;
+    if x.dims[3] != (if transpose { outputs } else { channels }) {
+        return err("convolution channel count does not match the filters");
+    }
+    let height = _axis_extent(x.dims[1],kh,p.stride_y,p.dilation_y,p.top,p.bottom,transpose,extra_y)?;
+    let width = _axis_extent(x.dims[2],kw,p.stride_x,p.dilation_x,p.left,p.right,transpose,extra_x)?;
+    let dims = [x.dims[0],height,width,if transpose { channels } else { outputs }];
+    let n = _size(dims)?;
+    let high = if transpose { dims } else { x.dims };
+    let low = if transpose { x.dims } else { dims };
+    let mut values = list<f64>();
+    if transpose { for _ in 0..n { push(values,0f64); } }
+    for batch in 0..x.dims[0] {
+        for row in 0..low[1] {
+            let y = row*p.stride_y;
+            let (y0,y1) = _taps(y,kh,p.dilation_y,p.top,high[1]);
+            if transpose && y0 == y1 { continue; }
+            for col in 0..low[2] {
+                let z = col*p.stride_x;
+                let (x0,x1) = _taps(z,kw,p.dilation_x,p.left,high[2]);
+                let start = ((batch*low[1]+row)*low[2]+col)*outputs;
+                for o in 0..outputs {
+                    let base = o/group_size*inputs;
+                    let sample = if transpose { x.values[start+o] } else { 0f64 };
+                    let mut dot = 0f64;
+                    if x0 != x1 {
+                        for dy in y0..y1 {
+                            let py = y+dy*p.dilation_y-p.top;
+                            for dx in x0..x1 {
+                                let px = z+dx*p.dilation_x-p.left;
+                                let first = ((batch*high[1]+py)*high[2]+px)*channels+base;
+                                let tap = (dy*kw+dx)*inputs;
+                                for c in 0..inputs {
+                                    let weight = filters.values[(tap+c)*outputs+o];
+                                    if transpose { values[first+c] += sample*weight; }
+                                    else { dot += x.values[first+c]*weight; }
+                                }
+                            }
+                        }
+                    }
+                    if !transpose { push(values,dot); }
+                }
+            }
+        }
+    }
+    _checked(dims,values)
+}
+
+fn conv2d(Tensor x, Tensor filters, int stride, int padding) -> result<Tensor> {
+    conv2d_with(x,filters,Conv2d(stride,stride,1,1,padding,padding,padding,padding,1))
+}
+
+fn conv2d_with(Tensor x, Tensor filters, Conv2d settings) -> result<Tensor> {
+    _convolution(x,filters,settings,false,0,0)
+}
+
+fn conv_transpose2d(Tensor x, Tensor filters, Conv2d settings, int extra_y,
+    int extra_x) -> result<Tensor> {
+    _convolution(x,filters,settings,true,extra_y,extra_x)
+}
+
+fn avg_pool2d(Tensor x, int window, int stride) -> result<Tensor> {
+    _pool2d(x,window,stride,true)
+}
+
+fn max_pool2d(Tensor x, int window, int stride) -> result<Tensor> {
+    _pool2d(x,window,stride,false)
+}
+
+fn _pool2d(Tensor x, int window, int stride, bool average) -> result<Tensor> {
+    if rank(x) != 4 || window == 0 || stride == 0 || window > x.dims[1] || window > x.dims[2] {
+        return err("pooling needs NHWC data and a valid window");
+    }
+    let h = x.dims[1];
+    let w = x.dims[2];
+    let channels = x.dims[3];
+    let oh = (h-window)/stride+1;
+    let ow = (w-window)/stride+1;
+    let divisor = math.real(window*window);
+    let mut values = list<f64>();
+    for batch in 0..x.dims[0] {
+        for row in 0..oh {
+            for col in 0..ow {
+                for c in 0..channels {
+                    let start = ((batch*h+row*stride)*w+col*stride)*channels+c;
+                    let mut value = if average { 0f64 } else { x.values[start] };
+                    for dy in 0..window {
+                        for dx in 0..window {
+                            let v = x.values[start+(dy*w+dx)*channels];
+                            if average { value += v/divisor; }
+                            else { value = math.max64(value,v); }
+                        }
+                    }
+                    push(values,value);
+                }
+            }
+        }
+    }
+    _checked([x.dims[0],oh,ow,channels],values)
+}
+
+// Subpixel ordering is channel, row, column. An r by r block of
+// adjacent channels becomes one plane of the corresponding output tile.
+fn pixel_shuffle(Tensor x, int factor) -> result<Tensor> {
+    if rank(x) != 4 || factor == 0 || factor > x.dims[3]/factor ||
+        x.dims[3]%(factor*factor) != 0 {
+        return err("pixel shuffle needs NHWC channels divisible by the squared factor");
+    }
+    if factor == 1 { return ok(x); }
+    let d = x.dims;
+    let c = d[3]/(factor*factor);
+    let tiles = reshape(x,[d[0],d[1],d[2],c,factor,factor])?;
+    reshape(permute(tiles,[0,1,4,2,5,3])?,[d[0],d[1]*factor,d[2]*factor,c])
+}
+
+fn pixel_unshuffle(Tensor x, int factor) -> result<Tensor> {
+    if rank(x) != 4 || factor == 0 || x.dims[1]%factor != 0 || x.dims[2]%factor != 0 {
+        return err("pixel unshuffle needs NHWC height and width divisible by the factor");
+    }
+    if factor == 1 { return ok(x); }
+    let d = x.dims;
+    let h = d[1]/factor;
+    let w = d[2]/factor;
+    let tiles = reshape(x,[d[0],h,factor,w,factor,d[3]])?;
+    reshape(permute(tiles,[0,1,3,5,2,4])?,[d[0],h,w,d[3]*factor*factor])
+}

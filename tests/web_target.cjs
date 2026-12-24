@@ -274,10 +274,20 @@ assert.equal(car.game.replay, 166);
 for (let tick = 0; tick < 166; ++tick) {
     if (tick) car = cable.step();
     assert.ok(!car.error, car.error);
-    if (car.effects.length) pickups.push([tick, car.effects.length]);
+    if (car.effects.length) {
+        pickups.push([tick, car.effects.length]);
+        const block = car.effects[0];
+        assert.equal(block.segment, 2205, "pickup at " + tick);
+        assert.equal(block.data.length, 4410);
+        assert.ok(block.data.some(value => value !== 0));
+    }
     if ([0, 7, 13, 33, 42, 64, 102, 125, 131, 165].includes(tick)) save("night", tick, car, cableTape);
 }
-assert.deepEqual(pickups, [[13, 1], [42, 1], [72, 1], [102, 1], [131, 1]]);
+// One 220 ms pickup spans five 50 ms updates. Require every block and
+// no duplicates, extra starts or gaps between the first and last.
+const pickupStarts = [13, 42, 72, 102, 131];
+assert.deepEqual(pickups, pickupStarts.flatMap(start =>
+    Array.from({length: 5}, (_, i) => [start + i, 1])));
 assert.equal(car.stdout, "All five aboard!\n");
 assert.equal(car.status, 0);
 const pad = {pad: {buttons: [true], axes: [-0.75, 0, 0, 0, 0, 0]}};
@@ -366,10 +376,13 @@ assert.ok(chord.some((value, i) => !(i % 2) && Math.abs(value) > 0.01));
 assert.ok(chord.every((value, i) => !(i % 2) || value === 0));
 const overlap = song.step().effects[0];
 assert.equal(overlap.segment, 4410);
-assert.ok(overlap.data.length > overlap.segment * 2);
+assert.equal(overlap.data.length, overlap.segment * 2);
 assert.ok(overlap.data.some(v => v === 1 || v === -1));
 assert.ok(overlap.data.every(v => v >= -1 && v <= 1));
-assert.equal(song.step().stdout, "music matched\n");
+const tail = song.step();
+assert.equal(channel(tail).length, overlap.data.length);
+assert.ok(channel(tail).some(value => value !== 0));
+assert.equal(tail.stdout, "music matched\n");
 const bells = record("bells", [{keys: ["A"]}, {}, {left: true, x: 150, y: 52}, {}, {keys: ["D"]}]);
 const wave = bells.effects[0].data;
 assert.ok(wave.length > 1000 && wave.length % 2 === 0);

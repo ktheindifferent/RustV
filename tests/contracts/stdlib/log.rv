@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std log;
+use std process;
+use std test;
+use std text;
+
+fn log_sample(int n) -> text {
+    if n==0 { return ""; }
+    let piece = ["雪","🌱","\x00","\t","e\u{301}","[task=other]","%s{}"," "][draw(n,0)%8];
+    f"{n} "+text.repeat(piece,1+draw(n,1)%32)
+}
+
+fn send_log_sample(int n, text message) {
+    match n%4 {
+        0 { log.debug(message); }
+        1 { log.info(message); }
+        2 { log.warn(message); }
+        _ { log.error(message); }
+    }
+}
+
+fn test_log_levels() -> result<unit> {
+    // Capture a second invocation of the same test. Decimal arguments
+    // select the child path. Only the parent consumes trial markers.
+    let argv = args();
+    if list_len(argv)!=0 {
+        for arg in argv {
+            let n = parse_int(path_text(arg)?)?;
+            send_log_sample(n,log_sample(n));
+        }
+        return ok(());
+    }
+    let program = process.executable()?;
+    let inputs = trial_inputs()?;
+    let mut start = 0;
+    while start<list_len(inputs) {
+        let end = if list_len(inputs)-start>128 { start+128 } else { list_len(inputs) };
+        let group = inputs[start..end];
+        let run = process.capture_command(program,[for n in group { int_text(n) }])?;
+        if !run.success { return err("log child failed: "+run.stderr); }
+        test.equal(run.stdout,"");
+        test.expect(text.ends_with(run.stderr,"\n"),"missing line terminator");
+        let mut lines = list<text>();
+        for line in text.lines(run.stderr) {
+            // The instrumented SDK writes its own first-hit records.
+            if text.starts_with(line,"RustV measured ") || text.starts_with(line,"RustV SDK site ") {
+                continue;
+            }
+            push(lines,line);
+        }
+        let mut pos = 0;
+        trial_group(group,|n| {
+            let message = log_sample(n);
+            // Execute in this process too for the per-trial SDK counters.
+            send_log_sample(n,message);
+            let level = ["DEBUG","INFO","WARN","ERROR"][n%4];
+            test.equal(list_get(lines,pos),some(level+" [task=main] "+message));
+            pos += 1;
+            ok(())
+        })?;
+        test.equal(pos,list_len(lines));
+        start = end;
+    }
+    ok(())
+}

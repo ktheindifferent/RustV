@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Collect headers before resolving any reference. A declaration ends at
+// its semicolon. The driver retains the original token and byte vectors.
+use std text as utf8;
+
+struct ConstantDef(int file, int start, int expr, int end, text expected);
+enum ConstantTable { Headers(map<text,ConstantDef>), Invalid(int,int,text) }
+struct ConstantEntry(text name, ConstantDef source, Constant value);
+enum ConstantResult { Values(list<ConstantEntry>), Failed(int,int,text) }
+
+fn constant_name(text word) -> bool {
+    if !letter(text_byte_at(word,0)) { return false; }
+    match word {
+        "_" | "true" | "false" | "if" | "else" | "match" | "fn" | "let" | "mut" |
+        "struct" | "enum" | "const" | "return" | "use" | "for" | "while" | "break" |
+        "continue" | "spawn" { false }
+        _ { true }
+    }
+}
+
+fn constant_headers(list<list<text>> sources) -> ConstantTable {
+    let mut table = map<text,ConstantDef>();
+    for file, words in sources {
+        let mut depth = 0;
+        let mut i = 0;
+        while i<list_len(words) {
+            if words[i]=="{" { depth += 1; }
+            else if words[i]=="}" { if depth!=0 { depth -= 1; } }
+            else if words[i]=="const" && depth==0 &&
+                    (i==0 || words[i-1]==";" || words[i-1]=="}") {
+                let start = i;
+                i += 1;
+                let name = type_token(words,i);
+                if !constant_name(name) { return ConstantTable::Invalid(file,i,"expected a constant name"); }
+                if map_contains(table,name) {
+                    return ConstantTable::Invalid(file,i,"duplicate constant "+name);
+                }
+                i += 1;
+                let mut expected = "";
+                if type_token(words,i)==":" {
+                    i += 1;
+                    expected = type_token(words,i);
+                    if !integer_type(expected) && expected!="bool" && expected!="f32" &&
+                        expected!="f64" && expected!="text" {
+                        return ConstantTable::Invalid(file,i,
+                            "constant type must be int, i64, f32, f64, bool or text, or a fixed-width integer");
+                    }
+                    i += 1;
+                }
+                if type_token(words,i)!="=" {
+                    return ConstantTable::Invalid(file,i,"expected = after constant "+name);
+                }
+                i += 1;
+                let expr = i;
+                while i<list_len(words) && words[i]!=";" && words[i]!="{" && words[i]!="}" { i += 1; }
+                if type_token(words,i)!=";" {
+                    return ConstantTable::Invalid(file,i,"expected ; after constant "+name);
+                }
+                put(table,name,ConstantDef(file,start,expr,i,expected));
+            }
+            i += 1;
+        }
+    }
+    ConstantTable::Headers(table)
+}
+
+fn constant_unknown(text name, list<text> candidates) -> text {
+    let message = "unknown constant "+name;
+    let some(initial) = spelling_start(utf8.byte_len(name)) else { return message; };
+    let mut score = initial;
+    let mut best = "";
+    for candidate in candidates {
+        let some((next,take)) = spelling_step(score,utf8.byte_len(candidate),candidate==best,
+            |i,j| text_byte_at(name,i)==text_byte_at(candidate,j)) else { return message; };
+        if take { best = candidate; }
+        score = next;
+    }
+    if best=="" || score.tied { return message; }
+    spelling_hint(message,some(best))
+}
+
+fn constant_operator(list<text> words, int cursor) -> (text,int) {
+    let first = type_token(words,cursor);
+    if first=="<" || first==">" || first=="&&" {
+        let next = type_token(words,cursor+1);
+        let width = binary_width(operator_chars(first),operator_chars(next));
+        if width==0 { return ("",0); }
+        if width==2 { return (first+next,2); }
+    }
+    (first,1)
+}
+
+fn constant_live(Constant value, text op, bool live) -> bool {
+    if let Constant::Flag(b) = value {
+        if (op=="&&" && !b) || (op=="||" && b) { return false; }
+    }
+    live
+}
+
+// Each expression first reads its left operand and then consumes operators
+// at or above the current binding power. Finishing a referenced declaration
+// restores the caller's token cursor. An explicit stack keeps long chains
+// of operators independent of the native call stack.
+enum ConstantStep {
+    Read(int,int,int,bool), Continue(int,int,int,bool), Close(int),
+    Unary(int,int,text,bool), Binary(int,int,text,Constant,bool),
+    Bind(text,ConstantDef,int)
+}
+
+fn evaluate_constants(list<list<text>> sources, map<text,ConstantDef> declarations,
+                      mut map<text,Constant> values) -> ConstantResult {
+    let mut entries = list<ConstantEntry>();
+    let mut active = set<text>();
+    for name, def in declarations {
+        if map_contains(values,name) { continue; }
+        let mut cursor = def.expr;
+        let mut value = Constant::Flag(false);
+        let mut work = [ConstantStep::Bind(name,def,0)];
+        set_insert(active,name);
+        let initial = if name=="" { 0 } else { 1 };
+        push(work,ConstantStep::Read(def.file,1,initial,true));
+        while let some(step) = list_pop(work) {
+            match step {
+                ConstantStep::Read(file,min,depth,live) {
+                    let at = cursor;
+                    if depth>64 {
+                        return ConstantResult::Failed(file,at,"constant expression nesting exceeds 64 levels");
+                    }
+                    let words = sources[file];
+                    let word = type_token(words,at);
+                    cursor += 1;
+                    push(work,ConstantStep::Continue(file,min,depth,live));
+                    if word=="(" {
+                        push(work,ConstantStep::Close(file));
+                        push(work,ConstantStep::Read(file,1,depth+1,live));
+                        continue;
+                    }
+                    let first = text_byte_at(word,0);
+                    let negative = word=="-" && digit(text_byte_at(type_token(words,cursor),0));
+                    if digit(first) || negative {
+                        let token = if negative { cursor += 1; words[at+1] } else { word };
+                        match constant_number(token,negative) {
+                            ok(n) { value = n; }
+                            err(problem) { return ConstantResult::Failed(file,at,problem); }
+                        }
+                    } else if word=="!" || word=="~" || word=="-" {
+                        push(work,ConstantStep::Unary(file,at,word,live));
+                        push(work,ConstantStep::Read(file,10,depth+1,live));
+                    } else if word=="true" || word=="false" { value = Constant::Flag(word=="true"); }
+                    else if first==34 { value = Constant::Quoted(word); }
+                    else if letter(first) {
+                        let after = type_token(words,cursor);
+                        if after=="." || after=="(" {
+                            return ConstantResult::Failed(file,at,"constant expressions cannot call functions");
+                        }
+                        if let some(known) = map_get(values,word) { value = known; continue; }
+                        let some(source) = map_get(declarations,word) else {
+                            return ConstantResult::Failed(file,at,constant_unknown(word,map_keys(declarations)));
+                        };
+                        if !set_insert(active,word) {
+                            return ConstantResult::Failed(file,at,"cyclic definition of constant "+word);
+                        }
+                        push(work,ConstantStep::Bind(word,source,cursor));
+                        // Referenced declarations are checked even in a skipped branch.
+                        push(work,ConstantStep::Read(source.file,1,depth+1,true));
+                        cursor = source.expr;
+                    } else {
+                        return ConstantResult::Failed(file,at,"expected a scalar literal or constant name");
+                    }
+                }
+                ConstantStep::Continue(file,min,depth,live) {
+                    let (op,width) = constant_operator(sources[file],cursor);
+                    let level = binary_operator(constant_opcode(op));
+                    if level<min { continue; }
+                    let run = constant_live(value,op,live);
+                    push(work,ConstantStep::Continue(file,min,depth,live));
+                    push(work,ConstantStep::Binary(file,cursor,op,value,live));
+                    push(work,ConstantStep::Read(file,level+1,depth+1,run));
+                    cursor += width;
+                }
+                ConstantStep::Close(file) {
+                    if type_token(sources[file],cursor)!=")" {
+                        return ConstantResult::Failed(file,cursor,"expected ) in constant expression");
+                    }
+                    cursor += 1;
+                }
+                ConstantStep::Unary(file,at,op,live) {
+                    match constant_unary(op,value,live) {
+                        ok(result) { value = result; }
+                        err(problem) { return ConstantResult::Failed(file,at,problem); }
+                    }
+                }
+                ConstantStep::Binary(file,at,op,left,live) {
+                    match constant_binary(op,left,value,live) {
+                        ok(result) { value = result; }
+                        err(problem) { return ConstantResult::Failed(file,at,problem); }
+                    }
+                }
+                ConstantStep::Bind(key,source,resume) {
+                    if cursor!=source.end {
+                        let issue = if key=="" { "expected a constant expression" }
+                            else { "unexpected token in constant "+key };
+                        return ConstantResult::Failed(source.file,cursor,issue);
+                    }
+                    if source.expected!="" && constant_type(value)!=source.expected {
+                        let issue = "constant "+key+" expects "+source.expected+", got "+constant_type(value);
+                        return ConstantResult::Failed(source.file,source.expr,issue);
+                    }
+                    set_remove(active,key);
+                    put(values,key,value);
+                    push(entries,ConstantEntry(key,source,value));
+                    cursor = resume;
+                }
+            }
+        }
+    }
+    ConstantResult::Values(entries)
+}
+
+fn fold_constants(list<list<text>> sources) -> ConstantResult {
+    match constant_headers(sources) {
+        ConstantTable::Invalid(file,at,issue) { ConstantResult::Failed(file,at,issue) }
+        ConstantTable::Headers(table) {
+            evaluate_constants(sources,table,map<text,Constant>())
+        }
+    }
+}
+
+// Array dimensions use the same evaluator on a bounded token slice.
+// The empty key cannot collide with a source identifier.
+fn scalar_constant(list<text> words, map<text,Constant> values) -> result<Constant> {
+    let mut table = map<text,ConstantDef>();
+    put(table,"",ConstantDef(0,0,0,list_len(words),""));
+    match evaluate_constants([words],table,values) {
+        ConstantResult::Failed(_,_,issue) { err(issue) }
+        ConstantResult::Values(items) {
+            if list_len(items)!=1 { return err("expected a constant expression"); }
+            ok(items[0].value)
+        }
+    }
+}

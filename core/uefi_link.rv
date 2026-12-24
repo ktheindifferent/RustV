@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Select the entry ABI and reserve the corresponding loader pages.
+fn link(bytes object, text entry) -> result<Kernel> {
+    _link(object, entry, "", "", false)
+}
+
+fn link_paged(bytes object, text entry, text prepare) -> result<Kernel> {
+    if prepare == "" || prepare == entry { return err("expected a separate page setup function"); }
+    _link(object, entry, prepare, "", false)
+}
+
+fn link_acpi(bytes object, text entry, text collect, text prepare) -> result<Kernel> {
+    if collect == "" || collect == entry || collect == prepare || prepare == entry {
+        return err("expected distinct entry, table collection and optional page setup functions");
+    }
+    _link(object, entry, prepare, collect, false)
+}
+
+// The combined serial and disk ABI needs an additional executable
+// loader page. Reserve it before applying any section relocations.
+fn link_io(bytes object, text entry, text collect, text prepare) -> result<Kernel> {
+    if entry == "" || collect == entry || prepare == entry || (collect != "" && collect == prepare) {
+        return err("expected a distinct device entry and optional setup functions");
+    }
+    _link(object,entry,prepare,collect,true)
+}
+
+fn link_events(bytes object, text entry, text collect, text prepare, bool serial, bool ata) -> result<Kernel> {
+    _link_devices(object,entry,collect,prepare,serial,ata,false)
+}
+
+fn link_keyboard(bytes object, text entry, text collect, text prepare, bool serial, bool ata)
+    -> result<Kernel> {
+    _link_devices(object,entry,collect,prepare,serial,ata,true)
+}
+
+fn link_mouse(bytes object, text entry, text collect, text prepare, bool serial, bool ata)
+    -> result<Kernel> {
+    let mut program = link_keyboard(object,entry,collect,prepare,serial,ata)?;
+    program.events |= 8;
+    ok(program)
+}
+
+// Entry modes for a kernel with an exception callback. Timed polling
+// and PS/2 devices share the existing combined event ABI.
+copy struct Devices(bool serial, bool ata, bool timer, bool keyboard, bool mouse);
+
+fn link_faults(bytes object, text entry, text collect, text prepare, text install,
+    text report, Devices devices) -> result<Kernel> {
+    let keys = devices.keyboard || devices.mouse;
+    let clock = devices.timer || keys;
+    let events = clock && (keys || devices.serial || devices.ata);
+    if entry == "" || install == "" || report == "" || (clock && collect == "") {
+        return err("expected an entry, fault setup, fault report and ACPI capture for timed events");
+    }
+    let mut program = _link_image(object,entry,prepare,collect,
+        events || (devices.serial && devices.ata),install,report)?;
+    if events {
+        program.events = (if devices.serial { 1 } else { 0 }) | (if devices.ata { 2 } else { 0 }) |
+            (if keys { 4 } else { 0 }) | (if devices.mouse { 8 } else { 0 });
+    } else if clock { program.timer = true; }
+    else if !program.devices {
+        program.serial = devices.serial;
+        program.ata = devices.ata;
+    }
+    ok(program)
+}
+
+// Ask the firmware's existing PCI I/O drivers for an inventory. Leave
+// all address assignment, bus ownership and device control to firmware.
+fn with_pci(mut Kernel program) -> Kernel {
+    program.pci = true;
+    program
+}
+
+// Select the serial callback ABI only for an entry built for that ABI.
+fn with_serial(mut Kernel program) -> Kernel {
+    program.serial = true;
+    program
+}
+
+// Select the deadline callback ABI on an image with ACPI capture.
+fn with_timer(mut Kernel program) -> Kernel {
+    program.timer = true;
+    program
+}
+
+// Select the primary ATA disk callback ABI. The loader checks for a
+// conflicting serial entry before constructing the executable.
+fn with_ata(mut Kernel program) -> Kernel {
+    program.ata = true;
+    program
+}

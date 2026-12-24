@@ -12,6 +12,9 @@ use std encoding;
 use std wire;
 use std sensors;
 use std net;
+use std json;
+use std time;
+use std modbus as bus;
 
 fn run_board(a.Board board, text machine, text name, text code) -> result<bytes> {
     simulate(board, machine, name, code, false)
@@ -193,6 +196,102 @@ fn receive_board(a.Board board, text machine) -> result<unit> {
     outcome
 }
 
+// Measure silence in the guest. Under host load, sleeping 250 ms here
+// can still advance the simulated timer by less than one 3.5-byte gap.
+fn qmp_value(net.Connection monitor, text key) -> result<json.Value> {
+    let mut data = b"";
+    let mut budget = 16384;
+    while budget > 0 {
+        let some(block) = net.tcp_read(monitor,4096,5000)? else { return err("QMP timeout"); };
+        if buf.len(block) == 0 || buf.len(block) > budget { return err("missing QMP reply"); }
+        budget -= buf.len(block);
+        data = buf.concat(data,block);
+        if !buf.ends_with(data,b"\r\n") { continue; }
+        while let some(end) = buf.find(data,b"\r\n") {
+            let packet = json.parse_bytes(data[..end])?;
+            data = data[end+2..];
+            if is_some(json.get(packet,"error")) { return err("AVR monitor command failed"); }
+            if let some(value) = json.get(packet,key) { return ok(value); }
+        }
+    }
+    err("QMP reply limit")
+}
+
+fn instruction_count(net.Connection monitor) -> result<int> {
+    net.tcp_write(monitor,b"{\"execute\":\"query-replay\"}\r\n",5000)?;
+    let data = qmp_value(monitor,"return")?;
+    let value = option_ok_or(json.get(data,"icount"),"missing instruction count")?;
+    option_ok_or(json.int(value),"invalid instruction count")
+}
+
+fn idle_bus(net.Connection monitor) -> result<unit> {
+    // At shift=1 each instruction advances virtual time by two ns.
+    let start = time.monotonic_ms();
+    let begin = instruction_count(monitor)?;
+    while time.monotonic_ms()-start < 10000 {
+        sleep(16);
+        if instruction_count(monitor)? >= begin+3500000 { return ok(()); }
+    }
+    err("station clock did not advance")
+}
+
+fn station_bytes(net.Connection tty, net.Connection monitor, bytes pdu, bytes expected) -> result<bytes> {
+    let wire = bus.rtu(17,pdu)?;
+    net.tcp_write(tty,wire,5000)?;
+    let want = bus.rtu(17,expected)?;
+    let some(got) = net.tcp_read_exact(tty,buf.len(want),5000)? else {
+        return err("station timed out for "+encoding.hex(pdu));
+    };
+    if got != want { return err("station sent "+encoding.hex(got)+" expected "+encoding.hex(want)); }
+    idle_bus(monitor)?;
+    ok(got)
+}
+
+fn station_trace(net.Connection tty, net.Connection monitor, text machine) -> result<unit> {
+    let _ = qmp_value(monitor,"QMP")?;
+    net.tcp_write(monitor,b"{\"execute\":\"qmp_capabilities\"}\r\n",5000)?;
+    let _ = qmp_value(monitor,"return")?;
+    idle_bus(monitor)?;
+    let first = station_bytes(tty,monitor,hex"0400000004",hex"04080071038e00010071")?;
+    let sample = io.stage(path("build/avr-registers-"+machine+".out"))?;
+    io.write(sample,first)?;
+    io.commit(sample)?;
+    let _ = station_bytes(tty,monitor,hex"0400000000",hex"8403")?;
+    let _ = station_bytes(tty,monitor,hex"0400030002",hex"8402")?;
+    let _ = station_bytes(tty,monitor,hex"0300000001",hex"8301")?;
+    let pdu = hex"0400020001";
+    let mut bad = bus.rtu(17,pdu)?;
+    bad[7] ^= 1;
+    for frame in [bus.rtu(0,pdu)?,bus.rtu(18,pdu)?,bad,bad[..5],buf.concat(bad,b"x")] {
+        net.tcp_write(tty,frame,5000)?;
+        idle_bus(monitor)?;
+        if is_some(net.tcp_read(tty,64,24)?) { return err("replied to a different or invalid frame"); }
+    }
+    let _ = station_bytes(tty,monitor,pdu,hex"04020002")?;
+    let _ = station_bytes(tty,monitor,hex"0400010003",hex"0406038c00030073")?;
+    ok(())
+}
+
+fn station_guest(text machine, text file) -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let control = net.tcp_listen("127.0.0.1:0")?;
+    let serial = "tcp:" + room.address + ",nodelay=on";
+    let guest = process.start_program(path("qemu-system-avr"), [path("-machine"), path(machine),
+        path("-bios"), path(file), path("-nographic"), path("-monitor"), path("none"),
+        path("-serial"),path(serial),path("-qmp"),path("tcp:"+control.address+",nodelay=on"),
+        path("-icount"), path("shift=1,align=off,sleep=off")])?;
+    let peer = net.tcp_accept(room,12000)?;
+    net.listener_close(room);
+    let some(tty) = peer else { return err(f"{machine} did not connect to the station"); };
+    let channel = net.tcp_accept(control,12000)?;
+    net.listener_close(control);
+    let some(monitor) = channel else { return err("no AVR monitor"); };
+    let outcome = station_trace(tty,monitor,machine);
+    net.tcp_close(monitor);
+    net.tcp_close(tty);
+    outcome
+}
+
 fn main() -> result<unit> {
     for pair in [(a.Board::Uno, "uno"), (a.Board::Duemilanove168, "2009"),
         (a.Board::Mega2560, "mega2560")] {
@@ -201,6 +300,17 @@ fn main() -> result<unit> {
         let actual = run_board(board, machine, machine, program)?;
         if encoding.bytes(expected) != actual { return err(f"{machine} arithmetic or UART mismatch"); }
         print(f"{machine} matched all 48 vectors");
+    }
+    let states = fs.read_text_bounded(path("tests/fixtures/arduino_state.rv"),65536)?;
+    let state_trace = fs.read_regular_bounded(path("build/avr-state.ref"),65536)?;
+    let meter = fs.read_text_bounded(path("examples/arduino/meter.rv"),65536)?;
+    let meter_trace = fs.read_regular_bounded(path("build/avr-meter.ref"),65536)?;
+    let scalar = "host fn serial_begin(int rate); host fn serial_u16(u16 v); " +
+        "fn setup() -> u16 { serial_begin(115200); 65533u16 } " +
+        "fn cycle(mut u16 n) -> u16 { if n == 3u16 { return n; } serial_u16(n); " +
+        "n += 1u16; n }";
+    if !buf.ends_with(meter_trace,b"64,0,224,0,448,0\n") || !buf.ends_with(state_trace,b"638/2601/2639/32\n") {
+        return err("invalid desktop state trace");
     }
     let choices = fs.read_text_bounded(path("tests/fixtures/arduino_choices.rv"),65536)?;
     let oracle = fs.read_regular_bounded(path("build/avr-choices.ref"),65536)?;
@@ -215,10 +325,17 @@ fn main() -> result<unit> {
         let output = run_board(board,machine,"choices-"+machine,choices)?;
         if output != oracle { return err(f"{machine} branching differs from desktop RustV"); }
         print(f"{machine} matched the desktop choices and guard evaluations");
+        if run_board(board,machine,"scalar-"+machine,scalar)? != b"655336553465535012" ||
+            run_board(board,machine,"state-"+machine,states)? != state_trace ||
+            run_board(board,machine,"meter-"+machine,meter)? != meter_trace {
+            return err(f"{machine} state handoff differs from desktop RustV");
+        }
+        print(f"{machine} matched scalar state, record snapshots and 64 meter samples");
     }
     let clocks = fs.read_text_bounded(path("tests/fixtures/arduino_clock.rv"), 65536)?;
     let expected = clock_reference()?;
     let sampler = fs.read_text_bounded(path("examples/arduino/trace.rv"), 65536)?;
+    let registers = fs.read_text_bounded(path("examples/arduino/register_bank.rv"),65536)?;
     for pair in [(a.Board::Uno, "uno"), (a.Board::Duemilanove168, "2009"),
         (a.Board::Mega2560, "mega2560")] {
         let (board, machine) = pair;
@@ -230,6 +347,12 @@ fn main() -> result<unit> {
         print(f"{machine} matched 256 timed dual-channel samples");
         receive_board(board, machine)?;
         print(f"{machine} matched all 256 UART inputs and status flags");
+        let file = "build/avr-registers-"+machine+".bin";
+        let writer = io.stage(path(file))?;
+        io.write(writer,a.compile(board,registers)?.flash)?;
+        io.commit(writer)?;
+        station_guest(machine,file)?;
+        print(f"{machine} matched the Modbus RTU station trace");
     }
     let before = "host fn serial_begin(int baud); host fn serial_text(text value); " +
         "host fn eeprom_update(int address, u16 value); " +

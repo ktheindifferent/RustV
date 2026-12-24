@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Validate the footer and every range against the same end position.
+// A projected read never follows an external path from ColumnChunk.
+use std bytes as buf;
+use std encoding;
+
+struct _Location(int start, int stored, int plain, int values, int codec, int data);
+struct _Band(int rows, int stored, int plain, list<_Location> chunks);
+struct _Catalog(int rows, list<_Branch> fields, list<_Band> groups, list<(text,text)> properties);
+
+fn _location(_T chunk, _Path expected, int stop) -> result<_Location> {
+    if chunk.tag!=12 { return err("invalid Parquet column chunk"); }
+    if let some(path) = _attr(chunk,1) {
+        if path.tag!=8 || buf.len(path.data)!=0 { return err("external Parquet column"); }
+    }
+    if let some(_) = _attr(chunk,8) { return err("encrypted Parquet column"); }
+    let meta = _need(chunk,3,12)?;
+    let physical = _size(meta,1,5)?;
+    let names = _many(meta,3)?;
+    if physical!=expected.physical || list_len(names)!=list_len(expected.names) {
+        return err("Parquet column does not match schema");
+    }
+    for i, part in names {
+        if part.tag!=8 || encoding.text(part.data)?!=expected.names[i] {
+            return err("wrong Parquet column path");
+        }
+    }
+    let codec = _size(meta,4,5)?;
+    let values = _size(meta,5,6)?;
+    let plain = _size(meta,6,6)?;
+    let stored = _size(meta,7,6)?;
+    let data = _size(meta,9,6)?;
+    let start = _integer(meta,11,data)?;
+    if start>data || start>stop || stored>stop-start ||
+        (values!=0 && (start<4 || data>=start+stored)) {
+        return err("Parquet column outside data section");
+    }
+    ok(_Location(start,stored,plain,values,codec,data))
+}
+
+fn _catalog(bytes footer, int stop) -> result<_Catalog> {
+    let (meta,end) = _thrift(footer)?;
+    if end!=buf.len(footer) { return err("trailing Parquet metadata"); }
+    let version = _size(meta,1,5)?;
+    if version!=1 && version!=2 { return err("unsupported Parquet file version"); }
+    let rows = _size(meta,3,6)?;
+    let mut properties = list<(text,text)>();
+    let mut hints = _absent();
+    if let some(pairs) = _attr(meta,5) {
+        if pairs.tag!=9 { return err("invalid Parquet properties"); }
+        for entry in pairs.members {
+            let key = _string(entry,1)?;
+            if let some(field) = _attr(entry,2) {
+                if key=="ARROW:schema" {
+                    hints = _hints(encoding.text(field.data)?)?;
+                } else if let ok(value) = encoding.text(field.data) {
+                    push(properties,(key,value));
+                }
+            }
+        }
+    }
+    let fields = _columns(_many(meta,2)?,hints)?;
+    let paths = _paths(fields);
+    let mut groups = list<_Band>();
+    let mut seen = 0;
+    for group in _many(meta,4)? {
+        let count = _size(group,3,6)?;
+        if count>rows-seen { return err("too many Parquet rows"); }
+        seen += count;
+        let plain = _size(group,2,6)?;
+        let mut stored = 0;
+        let mut chunks = list<_Location>();
+        let columns = _many(group,1)?;
+        if list_len(columns)!=list_len(paths) { return err("incomplete Parquet row group"); }
+        for i, column in columns {
+            let chunk = _location(column,paths[i],stop)?;
+            if chunk.stored>stop-stored { return err("oversized Parquet row group"); }
+            stored += chunk.stored;
+            push(chunks,chunk);
+        }
+        push(groups,_Band(count,stored,plain,chunks));
+    }
+    if seen!=rows { return err("missing Parquet rows"); }
+    ok(_Catalog(rows,fields,groups,properties))
+}
+
+fn _summary(_Catalog catalog) -> (int,list<Column>,list<(int,int,int)>) {
+    let mut columns = list<Column>();
+    for field in catalog.fields {
+        push(columns,Column(field.name,field.title,field.nullable));
+    }
+    let mut groups = list<(int,int,int)>();
+    for band in catalog.groups { push(groups,(band.rows,band.stored,band.plain)); }
+    (catalog.rows,columns,groups)
+}

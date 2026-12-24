@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The v1 plaintext is a JSON object of strings. Read it directly to
+// avoid a second tree of values or including a secret in a diagnostic.
+use std text as utf8;
+
+fn _vault_decode(bytes data) -> result<map<text, text>> {
+    let src = _Source(data, 0, length(data), false);
+    let mut at = _opening(src, 123)?;
+    let mut store = map<text, text>();
+    while _peek(src, at) != 125 {
+        let (start, key) = _key(src, at, true)?;
+        if _peek(src, start) != 34 { return err("invalid credential value"); }
+        let (end, value) = _quoted(src, start, true)?;
+        put(store, key, value);
+        at = _advance(src, end, 125)?;
+    }
+    _complete(src, at + 1)?;
+    ok(store)
+}
+
+// Account for the two braces, the colon, separators and the exact
+// escaped byte length. Check each entry before appending to the buffer.
+fn _vault_encode(map<text, text> store, int limit) -> result<text> {
+    let issue = "vault size limit exceeded";
+    if limit < 2 { return err(issue); }
+    let mut out = "{";
+    let mut remaining = limit - 2;
+    for name, value in store {
+        let comma = remaining != limit - 2;
+        let key = _json_string(name);
+        let entry = _json_string(value);
+        let size = utf8.byte_len(key) + utf8.byte_len(entry) + if comma { 2 } else { 1 };
+        if size > remaining { return err(issue); }
+        remaining -= size;
+        if comma { text_append(out, ","); }
+        text_append(out, key);
+        text_append(out, ":");
+        text_append(out, entry);
+    }
+    ok(out + "}")
+}

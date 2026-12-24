@@ -16,11 +16,24 @@ async function inspect(page, name) {
     assert.equal(await page.textContent("#function-name"), name);
 }
 
+async function saveRun(page, format) {
+    const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        page.click("#downloads [data-format='" + format + "']")
+    ]);
+    assert.match(download.suggestedFilename(), /^rustv-stage-[012]-run-\d+-\d+\.(html|json)$/);
+    assert.ok(download.suggestedFilename().endsWith("." + format));
+    const name = "download." + format;
+    await download.saveAs(name);
+    return fs.readFileSync(name, "utf8");
+}
+
 async function test(browser) {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(pathToFileURL("comparison.html").href);
+    assert.equal(await page.locator("#baseline, #downloads").count(), 0);
     await page.click(".comparison > summary");
     assert.equal(await page.locator(".comparison .visit-case").count(), 3);
     assert.equal(await page.locator("new").count(), 0);
@@ -42,6 +55,23 @@ async function test(browser) {
         assert.equal(await page.inputValue("#status"), "all");
         assert.equal(await page.inputValue("#search-box"), "");
     }
+    await page.goto(pathToFileURL("location-changes.html").href);
+    await page.click(".comparison > summary");
+    const change = page.locator(".location-change");
+    assert.equal(await change.count(), 1);
+    assert.match(await change.locator("[data-phase=baseline]").textContent(), /if false <mark>/);
+    assert.match(await change.locator("[data-phase=current]").textContent(), /if true/);
+    assert.equal(await change.locator("mark").count(), 0);
+    for (const width of [1440, 760, 320]) {
+        await page.setViewportSize({width, height: 720});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            ".location-changes, .location-change, .location-sides, .location-change .chips"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await change.locator(".lookup").click();
+    assert.equal(await page.textContent("#function-name"), "compiler.choose");
+    assert.match(await page.textContent("#function-suites"), /Compiler/);
+    await page.keyboard.press("Escape");
     await page.goto(pathToFileURL("trial-changes.html").href);
     await page.click(".comparison > summary");
     assert.equal(await page.locator(".case-diff").count(), 4);
@@ -263,6 +293,61 @@ async function test(browser) {
     // still show its hits, but cannot select it or launch an empty plan.
     await page.goto(fs.readFileSync(0, "utf8"));
     await page.waitForSelector("#history");
+    assert.equal(await page.inputValue("#baseline"), "1");
+    assert.deepEqual(await page.locator("#baseline option").evaluateAll(items =>
+        items.map(item => item.value)), ["", "1", "2"]);
+    for (const width of [1280, 840, 390, 320]) {
+        await page.setViewportSize({width, height: 760});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(".history, #downloads"))
+            .every(label => label.scrollWidth <= label.clientWidth + 1)), width);
+    }
+    await page.setViewportSize({width: 1280, height: 800});
+
+    // Complete the first response last. Switching off comparison must
+    // also supersede an outstanding request without losing the report.
+    let resume, reached;
+    const blocked = new Promise(resolve => resume = resolve);
+    const started = new Promise(resolve => reached = resolve);
+    await page.route(/\/compare\?/, async route => {
+        const response = await route.fetch();
+        reached();
+        await blocked;
+        await route.fulfill({response});
+    }, {times: 1});
+    await page.selectOption("#baseline", "2");
+    await started;
+    assert.equal(await page.getAttribute("#baseline", "aria-busy"), "true");
+    await page.selectOption("#baseline", "");
+    const returned = page.waitForResponse(/\/compare\?/);
+    resume();
+    await (await returned).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.locator("#changes .comparison").count(), 0);
+    assert.equal(await page.getAttribute("#baseline", "aria-busy"), null);
+    await page.selectOption("#baseline", "2");
+    await page.waitForSelector("#changes .comparison[open]");
+    assert.match(await page.textContent("#changes"), /1 now passing/);
+    assert.ok(await page.isHidden("#changes .compare-actions"));
+    assert.equal(await page.inputValue("#history"), "0");
+    const html = await saveRun(page, "html");
+    assert.match(html, /1 now passing/);
+    assert.doesNotMatch(html, /id='(history|baseline|downloads)'/);
+    const savedPage = await browser.newPage();
+    await savedPage.goto(pathToFileURL("download.html").href);
+    await savedPage.click(".comparison > summary");
+    assert.match(await savedPage.textContent("#changes"), /1 now passing/);
+    assert.equal(await savedPage.locator("#downloads").count(), 0);
+    await savedPage.close();
+
+    // A new generation invalidates the old indexes. Keep the last
+    // comparison visible and roll back the selector on rejection.
+    await page.route(/\/compare\?/, route => route.fulfill({
+        status: 409, contentType: "text/plain", body: "Run history changed."
+    }), {times: 1});
+    await page.selectOption("#baseline", "1");
+    await page.locator('#baseline option[value="2"]:checked').waitFor({state: "attached"});
+    assert.match(await page.textContent("#alert"), /Run history changed/);
+    assert.match(await page.textContent("#changes"), /1 now passing/);
     // The last valid draw must survive a browser round trip as text.
     const last = "18446744073709551615";
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
@@ -299,6 +384,14 @@ async function test(browser) {
     await page.click("#configure");
     await page.selectOption("#history", "2");
     await page.waitForSelector("#snapshot[data-version='old-version']", {state: "attached"});
+    assert.equal(await page.inputValue("#baseline"), "");
+    const data = JSON.parse(await saveRun(page, "json"));
+    assert.equal(data.version, "old-version");
+    assert.equal(Object.values(data.suites[0].results).find(item => !item.passed).trial, last);
+    await page.selectOption("#baseline", "1");
+    await page.waitForSelector("#changes .comparison[open]");
+    assert.match(await page.textContent("#changes"), /1 now failing/);
+    assert.ok((await page.textContent("#changes")).includes("Replay " + last));
     await page.click("#next-draws");
     assert.equal(await page.inputValue("#from-draw"), "64");
     assert.equal(await page.inputValue("#trials"), "64");
@@ -346,8 +439,10 @@ async function test(browser) {
     assert.ok(await page.isHidden("#batch-list"));
     assert.match(await page.textContent("#batch-time"), /stdlib\.plot/);
     progress = {...progress, completed: 10, batch: []};
-    await page.waitForFunction(() => document.querySelector("#batch-time").textContent === "Reviewing results");
-    await page.unrouteAll({behavior: "wait"});
+    // Use a locator so this wait also works with the dashboard's CSP.
+    await page.locator("#batch-time").filter({hasText: /^Reviewing results$/}).waitFor();
+    if (page.unrouteAll) await page.unrouteAll({behavior: "wait"});
+    else await page.unroute("**/state");
     assert.deepEqual(errors, []);
 }
 

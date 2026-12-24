@@ -19,3 +19,6 @@ pub type ResponseHead = rv_ResponseHead;
 pub type Receiver = rv_Receiver;
 pub type Received = rv_Received;
 pub type Response = rv_Response;
+pub type Upload = rv_Upload;
+pub type Patch = rv_Patch;
+pub type Rejections = rv_Rejections;

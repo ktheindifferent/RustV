@@ -35,13 +35,20 @@ DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 EXTRA_MODULE_SUITES = {
     "stdlib.arduino_math": ("arduino",),
     "stdlib.atlas_inputs": ("atlas",),
+    "stdlib.color_input": ("color",),
+    "stdlib.compression": ("hash",),
     "stdlib.csv_records": ("csv",),
+    "stdlib.filesystem": ("fs",),
     "stdlib.fs_bounds": ("fs",),
     "stdlib.fs_stream": ("fs",),
     "stdlib.http_content": ("http", "http_stream"),
+    "stdlib.http_fetch": ("http",),
+    "stdlib.http_store": ("http", "http_stream"),
+    "stdlib.http_tus": ("http_stream",),
     "stdlib.json_limits": ("json",),
     "stdlib.json_roundtrip": ("json",),
     "stdlib.mqtt_session": ("mqtt",),
+    "stdlib.parquet_nested": ("parquet",),
     "stdlib.parquet_pages": ("parquet",),
     "stdlib.quantized": ("tensor", "transformer"),
     "stdlib.raster_farbfeld": ("raster",),
@@ -69,12 +76,17 @@ EXTRA_MODULE_SUITES = {
     "stdlib.regex_budget": ("regex",),
     "stdlib.sensor_trace": ("sensors",),
     "stdlib.stats_columns": ("stats",),
+    "stdlib.stats_inputs": ("stats",),
     "stdlib.stats_series": ("stats",),
     "stdlib.storage_session": ("storage",),
     "stdlib.structured_text": ("csv", "json"),
+    "stdlib.syntax_inputs": ("syntax",),
     "stdlib.tensor_quantized": ("tensor",),
+    "stdlib.spatial": ("tensor", "autodiff"),
     "stdlib.text_decimal": ("text",),
+    "stdlib.time_zones": ("time",),
     "stdlib.ui_view": ("ui",),
+    "stdlib.url_inputs": ("url",),
     "stdlib.vision_inputs": ("vision",),
 }
 # On-disk saves and temporary preview sessions exercise the same public
@@ -84,9 +96,11 @@ STORAGE_SUITES = {"stdlib.storage", "stdlib.storage_session"}
 # Count these bodies even on a partial run, separately from SDK exports.
 TARGET_SOURCES = {
     "stdlib.adapters": ("encoding_sync", "source_playground", "disk_playground"),
+    "stdlib.library_archive": ("library_archive",),
 }
 # Link pure sources for helpers which normally run behind platform
 # adapters or require very large files. Keep these out of the SDK tally.
+PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 COMPANIONS = {
     **TARGET_SOURCES,
     "stdlib.desktop_input": ("system",),
@@ -102,7 +116,17 @@ COMPANIONS = {
     "stdlib.identity": ("file_identity",),
     "stdlib.inotify": ("inotify",),
     "stdlib.io_policy": ("io_read",),
+    "stdlib.library_archive": (
+        *TARGET_SOURCES["stdlib.library_archive"], "zip_layout", "zip_writer", "zip_reader",
+        "digest_blocks", "sha256", "sha256_api",
+    ),
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
+    "stdlib.parquet_levels": ("parquet_compact", "parquet_levels", "parquet_pages"),
+    "stdlib.parquet_metadata": PARQUET_METADATA,
+    "stdlib.parquet_storage": (
+        *PARQUET_METADATA, "parquet", "parquet_layout", "parquet_ipc",
+        "parquet_schema", "parquet_rows", "parquet_storage",
+    ),
     "stdlib.platform": ("archive", "glob_walk", "glob_cursor"),
     "stdlib.output_steps": ("io_write",),
     "stdlib.io_frame": ("io_frame",),
@@ -118,10 +142,11 @@ COMPANIONS = {
         "regex_parse", "regex_program", "regex_assert", "regex_search",
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
-    "stdlib.system": ("desktop_messages", "json_path"),
+    "stdlib.service": ("service_policy",),
+    "stdlib.system": ("desktop_messages", "json_string", "json_path"),
     "stdlib.task_policy": ("task", "task_state", "task_schedule"),
     "stdlib.url_policy": (
-        "unicode_properties", "url_address", "url_parts", "url_number", "url_punycode",
+        "unicode_properties", "url", "url_address", "url_parts", "url_number", "url_punycode",
         "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope",
     ),
     "stdlib.playback": ("audio", "wav"),
@@ -155,6 +180,11 @@ FRAGMENTS = {
     "fs_write": (("copy struct _Prior(", "host fn unix_modes("), ("fn _directory(", None)),
     "fsevents": (("const SCAN =", None),),
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
+    # Share the writer's field constructors and the reader's value
+    # types with the storage tests. File handles stay in the SDK.
+    "parquet": (("use std json;", "host fn parse_row("), ("enum _Cell ", "enum _Work "),
+                ("enum _Part ", "fn _scaled(")),
+    "parquet_rows": (("enum _Datum ", "struct _Mark("),),
     # Test packed pixels and control points before the renderer converts
     # the surface back to straight RGBA. Leave native views in the SDK.
     "raster_svg_numbers": (("use std math;", "copy struct _SvNumber("), ("fn _sv_unit(", "fn _sv_diag(")),
@@ -180,6 +210,8 @@ FRAGMENTS = {
     "websocket_frame": (("use std bytes ", "fn inspect("), ("fn header(", "fn mask("),
                         ("struct Decoded(", None)),
     "xml": (("use std bytes ", "host fn text_data("), ("struct Item(", "fn elements(")),
+    "zip_reader": (("use std bytes ", "host fn expand_file("), ("struct _Directory(", None)),
+    "zip_writer": (("use std bytes ", "host fn zip_name("), ("struct ZipFile(", None)),
 }
 
 
@@ -783,7 +815,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         command.extend([tests / "packed_fixture.rv", tests / "packed_reference.rv"])
     command.extend(root / suite["source"] for suite in suites)
     env = contract_coverage.trial_environment(args)
-    generated = {"language.programs", "language.conditions", "language.diagnostics", "language.packed"}
+    generated = {"language.calls", "language.programs", "language.conditions", "language.diagnostics", "language.packed"}
     if any(suite["name"] in generated for suite in suites):
         # Use the selected compiler and SDK for every generated program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
@@ -798,6 +830,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     with run_directory() as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
+        if any(suite["name"] == "stdlib.vault" for suite in suites):
+            env.update(XDG_DATA_HOME=tmp, RUSTV_CONTRACT_VAULT=tmp)
         if any(suite["name"] in STORAGE_SUITES for suite in suites):
             # Keep save transactions in the trial directory, even when
             # running the checks from a game preview or a replay.
@@ -859,14 +893,14 @@ def batches(group, area):
     # Companions and their in-memory adapters can use the same unqualified
     # names, such as _end. Keep each host boundary in its own program.
     normal = []
-    # Link shared sources once. The listener and retry code use calendar,
-    # and WebSocket handshakes and byte digests use digest_blocks. Otherwise
-    # two programs report separate LCOV counters for the same body.
-    shared = {"calendar": [], "digest_blocks": []}
+    # Link each shared source once so two programs cannot report
+    # separate LCOV counters for the same body.
+    # Library archives depend on both the ZIP layout and digest blocks.
+    shared = {("calendar",): [], ("digest_blocks", "zip_layout"): [], ("parquet_compact",): []}
     for suite in group:
         name = suite["name"]
         modules = COMPANIONS.get(name, ())
-        common = next((stem for stem in shared if stem in modules), None)
+        common = next((keys for keys in shared if any(stem in modules for stem in keys)), None)
         if common:
             shared[common].append(suite)
         elif name in STORAGE_SUITES or name in TARGET_SOURCES or any(

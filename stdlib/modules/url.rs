@@ -18,7 +18,10 @@ mod literal {
 }
 
 pub type Ip = literal::rv_Ip;
-pub use literal::{rv_decode_segment, rv_ip, rv_segment};
+pub type Network = literal::rv_Network;
+pub use literal::{
+    rv_contains_ip, rv_contains_network, rv_decode_segment, rv_ip, rv_network, rv_segment,
+};
 
 mod host {
     pub(super) fn rv_nfc(value: String) -> String {

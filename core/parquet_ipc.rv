@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+
+// Parquet does not distinguish 32-bit and 64-bit offsets. Embed an Arrow
+// IPC schema message so readers can recover LargeUtf8 and LargeList.
+// Tables are built from the leaves up. Each child fragment starts with
+// the 16-byte vtable for Field, followed by its 20-byte table.
+fn _word32(int value) -> result<bytes> {
+    if value>2147483647 { return err("Parquet length exceeds 31 bits"); }
+    encoding.uint_le(value,4)
+}
+
+fn _pad4(int size) -> bytes {
+    let pad = (4-(size & 3)) & 3;
+    hex"000000"[..pad]
+}
+
+fn _field_vector(list<bytes> children) -> result<bytes> {
+    let count = list_len(children);
+    let mut offsets = [_word32(count)?];
+    let mut start = 4 + 4*count;
+    for i, child in children {
+        push(offsets,_word32(start+16-(4+i*4))?);
+        start += buf.len(child);
+    }
+    ok(buf.concat(buf.join(offsets,b""),buf.join(children,b"")))
+}
+
+fn _ipc_field(Field field, list<bytes> children) -> result<bytes> {
+    let tag = match field.kind {
+        _Kind::Integer { 2 }
+        _Kind::SmallText { 5 }
+        _Kind::Boolean { 6 }
+        _Kind::Record { 13 }
+        _Kind::WideText { 20 }
+        _Kind::Sequence { 21 }
+    };
+    let raw = encoding.bytes(field.name);
+    let name = buf.join([_word32(buf.len(raw))?,raw,b"\0",_pad4(buf.len(raw)+1)],b"");
+    let kind = if tag==2 { hex"08000c0004000800080000004000000001000000" }
+        else { hex"0400040004000000" };
+    let table = if tag==2 { 8 } else { 4 };
+    let nullable = if field.nullable { 1 } else { 0 };
+    ok(buf.join([hex"100014000400080009000c0000001000",hex"1000000010000000",
+        _var_byte(nullable),_var_byte(tag),hex"0000",
+        _word32(8+buf.len(name)+table)?,_word32(4+buf.len(name)+buf.len(kind))?,
+        name,kind,_field_vector(children)?],b""))
+}
+
+fn _take_fields(mut list<bytes> stack, int count) -> result<(list<bytes>,list<bytes>)> {
+    let mut children = list<bytes>();
+    for _ in 0..count {
+        let some(child) = list_pop(stack) else { return err("incomplete Arrow schema"); };
+        push(children,child);
+    }
+    ok((stack,children))
+}
+
+fn _ipc_schema(list<Field> order, int roots) -> result<text> {
+    let mut stack = list<bytes>();
+    let mut i = list_len(order);
+    while i!=0 {
+        i -= 1;
+        let field = order[i];
+        let (rest,children) = _take_fields(stack,list_len(field.members))?;
+        stack = rest;
+        push(stack,_ipc_field(field,children)?);
+    }
+    let (_,columns) = _take_fields(stack,roots)?;
+    // Message version V5, Schema union, little endian, no record body.
+    let message = buf.join([hex"100000000a000c000400060008000000",
+        hex"0c000000040001000c000000",hex"08000800000004000800000004000000",
+        _field_vector(columns)?],b"");
+    let end = if buf.len(message)%8==0 { b"" } else { hex"00000000" };
+    let size = _word32(buf.len(message)+buf.len(end))?;
+    ok(encoding.base64(buf.join([hex"ffffffff",size,message,end],b"")))
+}

@@ -20,6 +20,12 @@ SOURCES = {
     "java": ("tree-sitter-java-0.23.5", "0aa6cbcdc8c679b214e616fd3300da67da0e492e066df01bcf5a5921a71e90d6", "src/parser.c"),
     "go": ("tree-sitter-go-0.23.4", "b13d476345220dbe600147dd444165c5791bf85ef53e28acbedd46112ee18431", "src/parser.c"),
     "c": ("tree-sitter-c-0.24.2", "a9b2eb57a55fed6b00812912e730b7a275cf4fe98bfd6a5d76263d4438371728", "src/parser.c"),
+    "cpp": ("tree-sitter-cpp-0.23.4", "df2196ea9d47b4ab4a31b9297eaa5a5d19a0b121dceb9f118f6790ad0ab94743", "src/parser.c"),
+    "rust": ("tree-sitter-rust-0.24.2", "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45", "src/parser.c"),
+    "javascript": ("tree-sitter-javascript-0.23.1", "bf40bf599e0416c16c125c3cec10ee5ddc7d1bb8b0c60fa5c4de249ad34dc1b1", "src/parser.c"),
+    "typescript": ("tree-sitter-typescript-0.23.2", "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff", "typescript/src/parser.c"),
+    "tsx": ("tree-sitter-typescript-0.23.2", "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff", "tsx/src/parser.c"),
+    "python": ("tree-sitter-python-0.23.6", "3d065aaa27f3aaceaf60c1f0e0ac09e1cb9eb8ed28e7bcdaa52129cffc7f4b04", "src/parser.c"),
 }
 
 # SHA-256 of each packed table as shipped in core/.
@@ -27,6 +33,12 @@ TABLES = {
     "java": "3f819e8fc602bb8a8775719fdd85114e3bbc443e7eea8dbc4211e07c92366cf9",
     "go": "4e42094e2a0e34cc54538e85ef2881fa6039fa64aba5ec9096a27ba8f4ccf863",
     "c": "2836744efee562035d9993fdcac557da3a3523f0a0c5f8cbfc0ce1a38d5ba033",
+    "cpp": "010dd987a47203fe45f7cafeff77a83442de68f6f409334254ac3f6e47c30f6f",
+    "rust": "4930ead92f42ecc322966869c90776904db4bb258dfb7895b55c4f952b345dd6",
+    "javascript": "d4175e33fef58d1682d2262b1892515f82b479dd77532f52c91c1371dab54a7e",
+    "typescript": "ce8e8b8ff8ccffd43155dcf4a1d4d3a7b6d9232a921e4d65eb4bbd46e987205b",
+    "tsx": "d86f2d807fb2f4297c791915de0bcce2ca9f795c7217b8fabaedb66364ae40c1",
+    "python": "e43c953d8a2c81a2afd66fb81b5c785a32fcc283d0fb58b96ae6345fd45df77c",
 }
 
 

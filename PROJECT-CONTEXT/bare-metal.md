@@ -4,7 +4,11 @@
 
 `core/firmware.rv` normalizes disjoint 32-bit byte regions and handles Intel HEX and main-flash UF2 blocks. The opaque type is `firmware.Memory`. The catalog maps an unqualified `Image` to the built-in graphics type. Keep the page budget checks before padding because widely spaced writes can expand a small input.
 
-`core/arduino.rv` parses the [board subset](../docs/boards.md#language-subset), assigns static slots and computes a stack bound including saved arguments, temporaries and return addresses. The helper call graph is acyclic by declaration order. The caller saves scalar arguments on the stack and defers array copies until all scalar expressions finish. A nested call to the same helper cannot clobber an earlier argument. `core/arduino_blocks.rv` handles statements, arrays and snapshots. A loop reading a mutable array copies it, except when the value is discarded. The compiler counts every slot and snapshot toward SRAM. `int` indices are checked unsigned pairs on AVR. `u16` arithmetic still wraps. A computed EEPROM address is checked before evaluating a write value. `core/arduino_avr.rv` emits [AVR instructions](https://ww1.microchip.com/downloads/en/devicedoc/AVR-Instruction-Set-Manual-DS40002198A.pdf). It keeps addresses in instruction words until serialization. Mega CALL and JMP use bit 0 of their first word for address bit 16. Keep each playground helper below 32 KiB. The browser checks individual helper files before combining them.
+[Stateful sketches](../docs/boards.md#carry-state-between-readings) use either two unit entries or `setup() -> T` and `cycle(T) -> T`. `core/arduino_records.rv` checks the pair, parses declarations and lowers record copies. Keep it in the same compiler, playground, bootstrap, target and SDK lists as `arduino_blocks.rv`. The reset loop already carries a scalar in r24:r25. Records share one persistent SRAM slot between the two entries. Helpers copy arguments by value and have private result slots. Constructors targeting live storage stage a full snapshot to preserve field order and old array contents.
+
+Run `make check-arduino` to compare the [state fixture](../tests/fixtures/arduino_state.rv) and [rolling meter](../examples/arduino/meter.rv) with the same programs on the desktop. The state driver calls `cycle` 65 times. The meter emits 64 readings and goes idle. The [window test](../tests/arduino_meter.rv) recomputes the statistics over 2,048 inputs. The [board contracts](../tests/contracts/stdlib/arduino.rv) cover exact RAM boundaries with and without a constructor snapshot, signature errors and field guards.
+
+`core/arduino.rv` compiles the [board subset](../docs/boards.md#language-subset), assigns static slots and computes a stack bound including saved arguments, temporaries and return addresses. The helper call graph is acyclic by declaration order. The caller saves scalar arguments on the stack and defers array copies until all scalar expressions finish. A nested call to the same helper cannot clobber an earlier argument. `core/arduino_blocks.rv` handles statements, arrays and snapshots. A loop reading a mutable array copies it, except when the value is discarded. The compiler counts every slot and snapshot toward SRAM. `int` indices are checked unsigned pairs on AVR. `u16` arithmetic still wraps. A computed EEPROM address is checked before evaluating a write value. `core/arduino_avr.rv` emits [AVR instructions](https://ww1.microchip.com/downloads/en/devicedoc/AVR-Instruction-Set-Manual-DS40002198A.pdf). It keeps addresses in instruction words until serialization. Mega CALL and JMP use bit 0 of their first word for address bit 16. Keep each playground helper below 32 KiB. The browser checks individual helper files before combining them.
 
 UART selection must consider divider 4095 when both mathematical candidates exceed the register range. Compare the fractional errors before rounding. At 16 MHz the low-end rate is 244.140625 baud, which is within three percent of 238 but outside three percent of 237. The contract suite enumerates all 8192 settings for each generated rate. Run `python3 tools/contracts.py stdlib.arduino --stage 2` after changing a clock or divisor.
 
@@ -17,11 +21,33 @@ and branch targets apply only to those sketches. Include both suites to
 measure the board helpers in `core/arduino_avr.rv`. Keep QEMU as the
 independent check on the complete program and boot sequence.
 
+Keep the generated `test_avr_let_else_paths` in that second suite.
+Fixed rejection examples reached `_early_exit` in `core/arduino_control.rv`
+only outside trials. In `avr_run` the early path requires a return
+before the final instruction and zero stores. The normal path still
+requires every address in order. Replay `0` for a failed checked
+subtraction and its matching `none()` branch.
+
+Run `python3 tools/contracts.py stdlib.arduino_math --stage 2 --cases 256 --seed 985132 --sdk-coverage`.
+`avr_run` also checks the SRAM write sequence for record copies and
+statement matches. The test supports at most 64 local bytes, including
+the compiler's temporary record for a field swap. Decode the X and Z
+post-increments one byte at a time and check initialization before each
+load. Test the full snapshot budget separately with `arduino.compile`.
+The six input residues in `test_avr_assignment_errors` each select
+three invalid sketches.
+
 Run `make compiler-arduino` and `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{source,arduino,firmware}.rv`. The compiler tool in `examples/arduino/compile.rv` accepts only file output. Ordinary `check --fast --lib` can also validate board declarations. Check the [SDK examples](../examples/arduino) in `Makefile`, `tools/build_portable_sdk.py` and `tools/package_backend.py`.
 
 On Linux with GNU timeout and QEMU's AVR emulator, `make check-arduino` compares 48 arithmetic vectors and the [array fixture](../tests/fixtures/arduino_arrays.rv) against desktop output per machine. It checks nine runtime guards and decodes the light and climate traces. `tests/arduino_bus.rv` links the same climate sampling code with simulated host functions and checks 71 traces, including each single-bit error in a six-octet reply, failed commands, short reads and STOP recovery. `tests/arduino_qemu.rv` places the Mega entry points above 128 KiB. The Uno tests also check that division and remainder by zero stop transmission at a known marker. Require the emulator to stay alive until timeout so an early exit cannot masquerade as a stopped board. Pass `build/avr-light-probe.out` as the second argument to `examples/iot/sensor_node.rv` after the loopback port. Expect ADC medians 113, 510 and 913. To cross-check HEX, run `avr-objcopy -I binary -O ihex build/avr-light-probe.bin build/reference.hex` and normalize line endings.
 
 QEMU covers CPU and USART behavior. SimAVR 1.6 also exercised digital output, pull-ups, PWM endpoints, ADC, EEPROM read-back and the no-device I²C path on the three MCU types. For that last case run `build/rustv-arduino uno examples/arduino/register_reader.rv build/register.hex` and `timeout 2s simavr -m atmega328p -f 16000000 build/register.hex`. Expect repeated `No response` output. For an EEPROM loop, check nested `eeprom_update(i, eeprom_read(j))` across byte 255. SimAVR read all 24 test values back on the three chips. Physical pin behavior, timing and transactions with attached SPI and I²C devices remain unverified.
+
+## Modbus on boards and desktop
+
+`core/modbus.rv` implements the PDU checks, four-table simulator, RTU timing and incremental TCP framing. Use the same input corpus through `tests/contracts/stdlib/modbus.rv` on stages 0, 1 and 2. The serial decoder takes silence between characters. `examples/arduino/register_bank.rv` instead samples a wrapping clock at the end of each character, so it adds one character time to both thresholds on a nonempty read.
+
+The AVR compiler accepts separate aliases for `math` and `modbus`. The only board operation from the latter is `update_crc`. `core/arduino_avr.rv` emits the reflected 16-bit loop directly. `serial_config` sets the UART frame width, parity and stop bits. `tests/contracts/stdlib/arduino.rv` checks all 24 formats. `make check-arduino` compares serial replies against the desktop codec in `tests/arduino_qemu.rv`. Save the first reply for `examples/iot/panel_meter.rv`, which also checks pipelined traffic with out-of-order responses. The AVR integration reads the guest instruction count through QMP between requests. Wall time alone can leave a partial frame pending under host load. Check exact character gaps, error flags and wraparound independently with `tests/arduino_station.rv` in the same target.
 
 ## Board control flow
 

@@ -2,8 +2,18 @@
 //! Collect file-scope scalar constants before resolving function bodies. Fold
 //! them once for every target, preserving the offsets of all other tokens.
 
-use super::{integers::Integer as Width, parser, spelling, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use super::{integers::Integer as Width, Result};
+use std::collections::BTreeMap;
+#[cfg(not(rv_scanner))]
+use {super::{parser, spelling}, std::collections::BTreeSet};
+
+#[cfg(rv_scanner)]
+#[path = "constant_bridge.rs"]
+mod bridge;
+#[cfg(rv_scanner)]
+pub(super) use bridge::scalar;
+#[cfg(rv_scanner)]
+use bridge::resolve;
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
@@ -61,6 +71,10 @@ impl Value {
         }
     }
 
+}
+
+#[cfg(not(rv_scanner))]
+impl Value {
     fn number(word: &str, negative: bool) -> Result<Self> {
         if super::literals::is_float(word) {
             // Both lexers normalize floats to round-trip decimals with a suffix.
@@ -193,6 +207,9 @@ pub(super) type Values = BTreeMap<String, Value>;
 pub(super) type Failure = (usize, usize, String);
 type Checked<T> = std::result::Result<T, Failure>;
 
+type Edits = Vec<BTreeMap<usize, (usize, usize, String)>>;
+
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 struct Definition<'a> {
     file: usize,
@@ -202,6 +219,7 @@ struct Definition<'a> {
     expected: Option<&'a str>,
 }
 
+#[cfg(not(rv_scanner))]
 struct Resolver<'a> {
     sources: &'a [Source],
     definitions: BTreeMap<&'a str, Definition<'a>>,
@@ -209,6 +227,7 @@ struct Resolver<'a> {
     values: Values,
 }
 
+#[cfg(not(rv_scanner))]
 impl<'a> Resolver<'a> {
     fn collect(&mut self, file: usize) -> Checked<()> {
         let words = &self.sources[file].words;
@@ -404,10 +423,8 @@ impl<'a> Resolver<'a> {
     }
 }
 
-// Replace each declaration with a compact marker, name and canonical literal.
-// The interpreter can then read forward references and pattern bounds without
-// evaluating a second implementation of this expression language.
-pub(super) fn fold(sources: &mut [Source]) -> Checked<Values> {
+#[cfg(not(rv_scanner))]
+fn resolve(sources: &mut [Source]) -> Checked<(Values, Edits)> {
     let mut resolver = Resolver {
         sources,
         definitions: BTreeMap::new(),
@@ -418,14 +435,21 @@ pub(super) fn fold(sources: &mut [Source]) -> Checked<Values> {
         resolver.collect(file)?;
     }
     if resolver.definitions.is_empty() {
-        return Ok(Values::new());
+        return Ok((Values::new(), Vec::new()));
     }
     let mut folded = vec![BTreeMap::new(); sources.len()];
     for (name, def) in resolver.definitions.clone() {
         let value = resolver.value(name, def.file, def.start + 1, 0)?;
         folded[def.file].insert(def.start, (def.expr, def.end, value.literal()));
     }
-    let values = resolver.values;
+    Ok((resolver.values, folded))
+}
+
+// Replace each declaration with a compact marker, name and canonical literal.
+// The interpreter can then read forward references and pattern bounds without
+// evaluating a second implementation of this expression language.
+pub(super) fn fold(sources: &mut [Source]) -> Checked<Values> {
+    let (values, folded) = resolve(sources)?;
     for (source, mut changes) in sources.iter_mut().zip(folded) {
         if changes.is_empty() {
             continue;
@@ -451,6 +475,7 @@ pub(super) fn fold(sources: &mut [Source]) -> Checked<Values> {
 
 // The same scalar evaluator handles array type arguments and repetitions.
 // Bound the input so a closing > is never parsed as a comparison or shift.
+#[cfg(not(rv_scanner))]
 pub(super) fn scalar(words: &[String], values: &Values) -> Result<Value> {
     let source = Source { words: words.to_vec(), starts: vec![] };
     let mut resolver = Resolver {

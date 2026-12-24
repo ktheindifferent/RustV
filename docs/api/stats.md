@@ -166,11 +166,11 @@ fn main() -> result<unit> {
 
 ### `stats.sum`
 
-Accumulate finite values with compensation to retain small contributions. An empty list sums to zero. Overflow produces an error.
+Accumulate finite values while retaining small contributions through cancellation. For example, the sum of `[1e200f64, 1e100f64, 1f64, -1e200f64, -1e100f64]` is one. An empty list sums to zero. A nonfinite input or a final sum that overflows produces an error. Sums and means round once to the nearest `f64`, with ties going to the even significand.
 
 ### `stats.mean`
 
-Return the arithmetic mean of a nonempty finite sample. If the sum overflows, this call retries with scaled observations.
+Return the arithmetic mean of a nonempty finite sample. The mean can remain finite even when the sum exceeds the range of `f64`.
 
 ### `stats.trimmed_mean`
 
@@ -178,7 +178,7 @@ Sort a nonempty finite sample, remove `floor(count * fraction)` observations fro
 
 ### `stats.weighted_mean`
 
-Give each finite observation a finite, nonnegative weight. At least one weight must be positive. Relative weights work directly, so they need no conversion to percentages.
+Give each finite observation a finite, nonnegative weight. At least one weight must be positive. Relative weights work directly, so they need no conversion to percentages. Products and weights accumulate exactly before division. For example, the mean of `[1e308f64, -1e308f64, 3f64]` with three equal weights of `1e308f64` is one.
 
 ## Average rates and ratios
 
@@ -463,7 +463,7 @@ fn main() -> result<unit> {
 
 ### `stats.moving_mean`
 
-Average every consecutive window of the given width. A width of zero is an error. A width larger than the sample yields an empty list.
+Average every consecutive window of the given width. A width of zero is an error. A width larger than the sample yields an empty list. Each result has the same rounding as calling `stats.mean` on the corresponding window.
 
 ### `stats.smooth`
 

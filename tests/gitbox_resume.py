@@ -5,7 +5,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-import ssl
+from http_component import tls_peer
 from pathlib import Path
 import subprocess
 import sys
@@ -112,12 +112,7 @@ with tempfile.TemporaryDirectory() as tmp, FixtureServer(("127.0.0.1", 0), Handl
     mirror = work / "mirror"
     source = work / "source"
     base = f"https://127.0.0.1:{server.server_port}"
-    cert, key = work / "tls.pem", work / "tls.key"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=fixture", "-addext", "subjectAltName=IP:127.0.0.1",
-                    "-keyout", key, "-out", cert], check=True, capture_output=True)
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(cert, key)
+    tls, cert = tls_peer(work)
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     source.mkdir()
     def git(*args):

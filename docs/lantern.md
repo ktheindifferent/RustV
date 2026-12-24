@@ -39,6 +39,34 @@ In a game, preview runs the actual update callback without opening a window. It 
 
 [Play Firefly Cove](index.html#play/cove) to see how the pieces fit together. Steer with a finger, mouse, stick, D-pad, WASD or arrow keys. Gather the five sparks, then return to the striped tower. Tap, press Enter or use the south button to play again. [Read the game](../examples/lantern/firefly_cove.rv) or download it in the playground.
 
+## Deliver mail in Petal Post
+
+[Petal Post](../examples/lantern/petal_post.rv) is a one-button game. Fly a bird through Honey Hill, Coral Coast and Moon Orchard. Collect 19 letters across the three maps.
+
+![A teal bird follows a loop past letters and flower junctions in Petal Post](assets/petal-post.png)
+
+Tap the playfield or press Space or Enter to start. Tap again to change loops at the next flower. A second tap cancels that change. You can take as many laps as you need. Finish a map before its gold time to earn a medal. **P** pauses and **R** retries the current map. The same controls appear below the flight path.
+
+Run from the checkout with a [development SDK](#build-the-development-sdk). The [replay](../examples/lantern/petal_post.json) uses both clicks and the keyboard.
+
+```sh
+build/lantern-local/rustv1 test examples/lantern/petal_post.rv
+build/lantern-local/rustv1 run examples/lantern/petal_post.rv
+build/lantern-local/rustv1 preview --replay examples/lantern/petal_post.json --frame 781 examples/lantern/petal_post.rv -o build/post.png
+```
+
+With the Lantern Web SDK, build a single offline page. Open it locally to play or watch the delivery route.
+
+```sh
+build/lantern-local/rustv1 web --replay examples/lantern/petal_post.json examples/lantern/petal_post.rv -o build/petal-post.html
+```
+
+### Fly your own bird
+
+[Draw three 16 by 16 poses in Finch](kernels.md) and export a sheet. Copy the game source to a new folder, put your sheet beside it as `petal_post.rvat` and rebuild. Include at least one visible pixel in every frame. The game precomputes reversed sprites for the trip back.
+
+The loops are [centripetal splines](api/lantern.md#follow-and-pick-a-spline). `mark` places each flower using the nearest point on both paths. `fly` moves to the junction and spends any remaining travel on the new path. A letter counts if the bird passed it anywhere in that update.
+
 ## Play Reef Roll
 
 [Reef Roll](../examples/lantern/reef_roll.rv) is a three-round search game built from one [sprite sheet](api/atlas.md), `reef_roll.rvat`. The yellow card shows the creature to catch. The next two cards give you a preview.
@@ -71,7 +99,7 @@ The game uses [atlas.destination](api/atlas.md) to place the visible pixels in e
 
 ## Bank a pearl through the reefs
 
-In [Tide Pool](../examples/lantern/tide_pool.rv), light all three stars with up to four pearls in each of three coves. Point toward a star or aim with the arrow keys. Click or press Space to fire. Press again to recall a pearl early. Press R to start over or Escape to quit.
+In [Tide Pool](../examples/lantern/tide_pool.rv), light all three stars with up to four pearls in each of three coves. Point toward a star or aim with the arrow keys. Click or press Space or Enter to fire. Press again to recall a pearl early. Press R to start over or Escape to quit.
 
 ![A pearl bouncing between two rotating reef walls in the third cove](assets/tide-pool.png)
 
@@ -493,6 +521,7 @@ fn main() -> result<unit> {
 ```
 
 - `lantern.bezier(start, handle_a, handle_b, end, segments)?` samples a cubic curve as 1 to 1,024 straight segments. More segments make a smoother line. For a path through exact waypoints, use `lantern.route(points)?` with 2 to 1,025 points.
+- For a smooth curve through the exact waypoints, use [`lantern.catmull_rom(points, steps, closed)?`](api/lantern.md#follow-and-pick-a-spline). Sample by distance with `lantern.sample_route` or find the closest point to a click with `lantern.nearest_route`.
 - Build the `lantern.Route` once. Its `points` are the positions along the line. Each entry of `stops` gives the distance from the start in pixels. The last distance is `length`. Call `lantern.route` again after editing the points to refresh the distances.
 - `lantern.follow(route, progress)?` measures a fraction of the total length. Use `0.0` at the start and `1.0` at the end. Values outside that interval stop at the nearest end. A route with zero length stays at its first point.
 - For constant speed, advance progress by `event.dt * pixels_per_second / route.length` when `route.length` is positive. The car in Night Line spends the same time on either crossing, so the longer route moves faster in pixels per second.
@@ -560,7 +589,7 @@ The callback takes a `lantern.Frame`, a `lantern.Input` and a value of the initi
 
 * `event.frame` starts at zero. `event.dt` measures the update interval in seconds.
 * `event.mouse_x`, `event.mouse_y`, `event.mouse_dx`, `event.mouse_dy` and `event.wheel` are floating point values. `event.left` and `event.right` report held buttons. `event.clicked` reports a left click. Use `left_pressed`, `left_released`, `right_pressed` and `right_released` for the button transitions.
-* `lantern.down(event, "Left")` reports a held key. `lantern.pressed(event, "Escape")` reports the transition. `lantern.released(event, "Space")` reports when a previously held key is up. Key names are case sensitive. Use `A` through `Z`, `Num0` through `Num9`, arrow names, `Space`, `Return`, `Tab`, `Backspace` or other [supported key names](../native/lantern.rs). Unknown names yield false. Read typed characters in `event.text` with text input enabled.
+* `lantern.down(event, "Left")` reports a held key. `lantern.pressed(event, "Escape")` reports the transition. `lantern.released(event, "Space")` reports when a previously held key is up. Key names are case sensitive. The Enter key is named `Return` in both programs and replays. Use `A` through `Z`, `Num0` through `Num9`, arrow names, `Space`, `Return`, `Tab`, `Backspace` or other [supported key names](../native/lantern.rs). Unknown names yield false. Read typed characters in `event.text` with text input enabled.
 
 For a display-free smoke test run `SDL_VIDEO_DRIVER=dummy build/window --smoke`. The callback completes four frames and exits. This binding targets the Linux software presenter. The native callback receives a snapshot of this update. If you store a copy, its buttons and coordinates stay readable. Sending commands through an old snapshot returns an error. A callback can request up to 64 effects per update.
 
@@ -838,6 +867,8 @@ let voice = lantern.play(event, cue)?;
 ```
 
 Pan ranges from −1 on the left to 1 on the right. Gain ranges from 0 to 1 and playback rate from 0.25 to 4. Set `cue.looping = true;` before playing to repeat the clip. Store the returned `lantern.Voice` to check `lantern.playing(voice)` or call `lantern.stop(voice)`. Up to 32 clips can play at once. A one-shot clip continues when you discard the handle.
+
+The playground and compiled web games advance playback by the elapsed game time on each update. A short update can carry part of a sample into the next update. Use `lantern.playing` to tell when a clip ends. Counting updates is unreliable when the frame time varies.
 
 ## Portable geometry
 

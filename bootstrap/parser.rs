@@ -38,6 +38,24 @@ fn check_arity(module: &str, name: &str, expected: usize, actual: usize) -> Resu
 // Keep angle brackets separate in the scanner, since list<list<int>> and
 // similar types need one closing token per argument list. Only an expression
 // with a left operand may combine them into a shift or a >= comparison.
+#[cfg(rv_scanner)]
+pub(super) fn infix_at(words: &[String]) -> Option<(Op, usize)> {
+    use super::ir::operator_chars;
+    let first = operator_chars(words.first()?);
+    let second = operator_chars(words.get(1).map_or("", String::as_str));
+    let (op, width) = super::scanner::rv_read_operator(first, second)?;
+    Some((op, width as usize))
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn infix_at(words: &[String]) -> Option<(Op, usize)> {
+    let token = binary_operator(words)?;
+    let (op, false) = Instruction::decode(token)? else { return None };
+    let width = if token.len() > words.first()?.len() { 2 } else { 1 };
+    Some((op, width))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn binary_operator(words: &[String]) -> Option<&str> {
     let first = words.first()?.as_str();
     Some(match (first, words.get(1).map(String::as_str)) {
@@ -54,6 +72,27 @@ pub(super) fn binary_operator(words: &[String]) -> Option<&str> {
 // A shift assignment and the end of a nested type can both spell >>=.
 // Combine these tokens only after an assignment target. Keep the editor,
 // formatter and seed in step with assignment_at in compiler/syntax.rv.
+#[cfg(rv_scanner)]
+pub(super) fn bit_assignment(words: &[String]) -> Option<(&'static str, usize)> {
+    use super::ir::operator_chars;
+    let [first, second, rest @ ..] = words else { return None };
+    let (op, width) = super::scanner::rv_bit_update(
+        operator_chars(first),
+        operator_chars(second),
+        operator_chars(rest.first().map_or("", String::as_str)),
+    )?;
+    let spelling = match op {
+        Op::v_BitAnd => "&=",
+        Op::v_BitOr => "|=",
+        Op::v_BitXor => "^=",
+        Op::v_ShiftLeft => "<<=",
+        Op::v_ShiftRight => ">>=",
+        _ => unreachable!("unexpected compound assignment"),
+    };
+    Some((spelling, width as usize))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn bit_assignment(words: &[String]) -> Option<(&'static str, usize)> {
     let [first, second, rest @ ..] = words else { return None };
     Some(match (first.as_str(), second.as_str()) {
@@ -77,12 +116,12 @@ pub(super) fn precedence(token: &str) -> u8 {
 }
 
 #[cfg(rv_scanner)]
-fn operator_level(op: super::ir::Op) -> u8 {
+pub(super) fn operator_level(op: super::ir::Op) -> u8 {
     super::scanner::rv_binary_operator(op) as u8
 }
 
 #[cfg(not(rv_scanner))]
-fn operator_level(op: super::ir::Op) -> u8 {
+pub(super) fn operator_level(op: super::ir::Op) -> u8 {
     use super::ir::Op::*;
     match op {
         v_Or => 1,
@@ -751,8 +790,9 @@ impl Parser {
                     | "sha256" | "sha256_parts" | "Sha1" | "Sha256") => {
                     return Some(format!("encoding.{item} is unavailable in synchronous modules\n  = only encoding conversions can be embedded"));
                 }
-                "url" if !matches!(item, "ip" | "Ip" | "segment" | "decode_segment") => {
-                    return Some(format!("url.{item} is unavailable in synchronous modules\n  = only url.ip, url.Ip, url.segment and url.decode_segment can be embedded"));
+                "url" if !matches!(item, "ip" | "Ip" | "network" | "Network" |
+                                   "contains_ip" | "contains_network" | "segment" | "decode_segment") => {
+                    return Some(format!("url.{item} is unavailable in synchronous modules\n  = only IP addresses, CIDR networks and URL segment conversions can be embedded"));
                 }
                 "unicode" if !matches!(item, "utf16" | "from_utf16" | "utf16_len" | "utf16_offset" | "utf16_index") => {
                     return Some(format!("unicode.{item} is unavailable in synchronous modules\n  = only UTF-16 conversions can be embedded"));

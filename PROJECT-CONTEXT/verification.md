@@ -21,7 +21,7 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Offline Linux kit | `make sdk-linux-playground` runs the staged Sky Parade tests and exports the game with an empty PATH. |
 | API guides from source | After `make compiler` and installing the Python documentation dependencies, run `python3 tests/docs_api.py --from-source --check`. This reads the working tree even with a missing or older `build/site`. Add `-j 1` to run one compiler at a time. |
 | Manual and browser | `make docs-toolchain` for setup, then `make docs`, `make check-docs` and `make check-docs-api` |
-| Native engine and compiled web | `make check-lantern` and `make check-lantern-web` after `git submodule update --init stdlib/lantern stdlib/rustv-sdl`. Linux uses CMake, Ninja and the full direct SDL profile. |
+| Native engine and compiled web | `make check-lantern` and `make check-lantern-web` after `git submodule update --init stdlib/lantern stdlib/rustv-sdl`. Linux uses CMake, Ninja and the full direct SDL profile. Check the unmodified engine lock with `python3 tests/lantern_lock.py stdlib/lantern` and the source snapshot with `python3 tests/sdl_sources.py`. |
 | Optional native and web component | After building the single-host release kit with `--release-packages --data-libs --embed-tools --embed-cargo`, run `python3 tools/build_lantern_component.py build/kit HOST` before packaging the kit. Run `python3 tests/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
 | Full Linux acceptance | `make check-sdk-linux-full` |
 
@@ -323,12 +323,34 @@ Run `python3 tools/contracts.py stdlib.json_limits stdlib.json --stage 2 --cases
 Use both locals and freshly parsed arguments in the JSON limit tests.
 `compiler/reads.rv` can replace reads on locals with borrowed access, so
 those calls alone can miss the owned RustV entry. Check 127 open containers,
-the next rejected level and a split between surrogate escapes. List extra
-module suites as tuples of target modules in `EXTRA_MODULE_SUITES` in
-`tools/contracts.py`. For example, `stdlib.quantized` exercises both tensor
+the next rejected level and a split between surrogate escapes. For
+`json.pointer_parts`, keep the root, missing slash and invalid digits in
+trials. Fixed examples alone leave three outcomes outside the trial trace.
+
+List additional suites with their target modules in
+`EXTRA_MODULE_SUITES` in `tools/contracts.py`.
+For example, `stdlib.quantized` exercises both tensor
 and transformer entries. Exclude incidental imports like the math and
 byte helpers from its direct-call count. Check discovery with
 `python3 tests/contract_runner.py`.
+
+Run `python3 tools/contracts.py stdlib.filesystem stdlib.color_input stdlib.compression stdlib.url_inputs --sdk-coverage --stage 2 --seed 661243 --cases 384 --timeout 1200`.
+These suites target `fs`, `color`, `hash` and `url` under different file
+names. Check both the module mapping and the direct calls. A probe may
+record a hit even if the suite omits the function from its report.
+
+Run `python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.url stdlib.url_inputs stdlib.url_policy --stage 2 --cases 256 --seed 449122 --sdk-coverage --timeout 1200`.
+The time anchors come from the IANA 2025b transitions pinned in
+`tools/zone_offsets.py`. Recheck both signed timestamp limits and the
+local transition dates when updating that data. Link `core/url.rv` in
+the policy suite to construct inconsistent IP records and prefix widths.
+Keep valid IPv6 bit checks on the public SDK path in `url_inputs.rv`.
+
+Run `python3 tools/contracts.py stdlib.spatial --stage 2 --cases 2048 --seed 821771 --sdk-coverage --timeout 1200`.
+The graph and tensor operations need direct calls inside trials.
+The fixed examples in `tests/contracts/stdlib/spatial.rv` alone miss
+six entries. Keep the graph inputs and probes integral. For pooling,
+multiply both by the window area so every quotient is exact.
 
 Run `python3 tools/contracts.py stdlib.quantized stdlib.tensor_quantized stdlib.transformer stdlib.raster stdlib.raster_png stdlib.raster_qoi --stage 2 --cases 256 --seed 44756 --sdk-coverage --timeout 1200`.
 The quantized trials cover row selection, code padding, projection order,
@@ -342,6 +364,9 @@ Run `python3 tools/contracts.py stdlib.atlas_inputs stdlib.vision_inputs --stage
 The [sprite and vision properties](../docs/contract-tests.md#check-sprite-atlases-and-vision-inputs)
 check reconstructed pixels and prediction matches. Keep these suites in
 the atlas and vision batches so they share the same measured modules.
+For tiled inference, use a slot revision to count calls and label output
+channels with input and subpixel indices. This catches lost margins and
+incorrect offsets even when the final shape is correct.
 
 Run `python3 tools/contracts.py stdlib.raster_dds stdlib.raster_gif stdlib.raster_ico stdlib.raster_jpeg stdlib.raster_tiff --stage 2 --cases 512 --seed 740337 --sdk-coverage --timeout 1200`.
 The [image trials](../docs/contract-tests.md#check-image-formats) use
@@ -379,6 +404,10 @@ RGBA bytes, adding opaque alpha for RGB and skipping row padding. An
 encoder change can preserve the pixels while changing the checksum.
 
 Run `python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.raster_svg_geometry stdlib.raster_svg_filters stdlib.raster_svg_pixels --stage 2 --seed 734515 --cases 256 --sdk-coverage --timeout 1200`.
+In `test_svg_named_colors`, input zero draws all 148 entries from
+`color.named()` through the SVG byte parser. The next two pixels test an invalid
+suffix and an invalid first letter without changing the name length.
+Both must inherit the parent fill.
 [Input trials](../tests/contracts/stdlib/raster_svg_input.rv) distinguish
 IDs ending in a decoded character from IDs ending in whitespace. XML
 forbids NUL, so the parser can use it as padding and shorten only the
@@ -465,8 +494,8 @@ pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.
 
-Run `python3 tools/contracts.py stdlib.stats stdlib.stats_series stdlib.stats_columns --stage 2 --from-draw 0 --seed 171114 --cases 1024`
-for population and table limits. Keep both extra suites mapped to `stats`
+Run `python3 tools/contracts.py stdlib.stats stdlib.stats_inputs stdlib.stats_series stdlib.stats_columns --stage 2 --from-draw 0 --seed 171114 --cases 1024`
+for sample, population and table limits. Keep the three extra suites mapped to `stats`
 in `tools/contracts.py` so direct references count. Compute variance from
 integer offsets before adding a large origin, which can round the mean.
 Double equal-key histograms to test the last two row counts in constant
@@ -483,13 +512,34 @@ value. For percentages, the largest numerator is 65535 so its product
 with 100 and division by eight stay exact in both float widths. Check
 evaluation order with slot revisions even if the field value repeats.
 
+Run `python3 tools/contracts.py compiler.constants language.diagnostics --stage 2 --seed 583512 --cases 128 --timeout 1200`.
+`constant_trial` emits forward references to typed constants and compares
+the results with runtime arithmetic. Each successful comparison must
+short-circuit a division by zero. Keep a live division in the negative
+cases and check the exact failing token after the multibyte label.
+Reproduce any fixed combination with `--replay` and its index from 0 to 159.
+
 Run `python3 tools/contracts.py compiler.operators compiler.literals language.programs --stage 2 --seed 10021 --cases 1536`
 for the expression and interpolation oracles. Run
 `python3 tools/contracts.py language.conditions --stage 2 --cases 8192 --seed 4194263`
 for short-circuit evaluation, propagation and deferred cleanup. Its fixed
 sweep covers 48 condition forms and 16 assignments before generated trials.
 Keep the sweep outside `trial_group` and skip it for single-input replay.
-Both program suites use `RUSTV_CONTRACT_DRIVER` to build a fixed grammar
+Run `python3 tools/contracts.py compiler.parameters language.calls --stage 2 --cases 1024 --seed 871702`
+for argument planning and execution. The call sweep crosses 261 orders
+with ten fault choices. Keep each generated call in its own function.
+One large match containing all the fallible argument expressions took
+over two minutes and 3 GiB during native compilation. The small functions
+leave only dispatch in that match. Keep fixed sweeps outside the trial
+markers so a single failing input replays independently.
+
+Run `python3 tests/compiler_fuzz.py --calls --native --seed 18100000 --cases 190`
+to compare call acceptance, emitted code and diagnostics across stages.
+`generate_calls` and `generate_constructors` use the same byte marker
+helper. Keep a multibyte prefix and check the diagnostic path, code, help,
+severity, message and both endpoints against the source.
+
+The generated program suites use `RUSTV_CONTRACT_DRIVER` to build a fixed grammar
 with the selected compiler and SDK. Pass only decimal inputs to that child.
 `trial_inputs` supplies the same input sequence as `trials`.
 Finish each batch with `trial_group` so the runner clears stale replay
@@ -534,6 +584,11 @@ links `_fsinfo` from `core/fat.rv` so each draw can test full and nearly
 full layouts in 512 bytes. `stdlib.fat` checks the full volume and backup
 on fixed inputs. Run
 `python3 tools/contracts.py stdlib.cli stdlib.terminal stdlib.fat_info --from-draw 0 --seed 1477271 --cases 128 --measure-stdlib`.
+
+For changes to `_take_value` or `_switches` in `core/cli_parse.rv`,
+run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 408618`.
+Check both `--key --quiet=value` and `--name --quiet` in the detached
+argument test. Only the second option permits a leading dash as data.
 
 For FAT directory decoding, compare the [hosted and native readers](kernels.md#freestanding-file-access).
 Run `python3 tools/contracts.py kernel.fat stdlib.fat --stage 2 --sdk-coverage --cases 256 --timeout 720`.
@@ -585,14 +640,104 @@ Lantern from the snapshot before inserting probes. Only uninstrumented
 ports and the SDL adapter reuse normal build outputs. The kernel tests
 compile their slice sources separately.
 
+Run `python3 tools/contracts.py stdlib.syntax stdlib.syntax_inputs --stage 2 --cases 512 --seed 413431`.
+In `tests/contracts/stdlib/syntax_inputs.rv`, keep the public metadata
+edits separate from the saved node. An SDK built before the private
+slot can index outside the tree on replay `0`. Rebuild the native SDK
+after changing `core/syntax_tree.rv`. All nine grammars should expose
+the same nested call structure with different kind and field names.
+After changing the Rust or script scanners, replay `254` for a 255-hash
+delimiter and `1` for `instanceof`. Keep these and the TSX expression
+inside trials so the external scanner branches are measured.
+
+For sharding, build `make build/gitbox` and run
+`python3 tests/gitbox_shard_recovery.py build/gitbox` and
+`python3 tests/gitbox_retirement.py build/gitbox`. Use
+`GITBOX_RUSTV_BIN="$PWD/build/gitbox" cargo test --locked --offline --config build/vendor.toml --manifest-path ports/gitbox/compat/Cargo.toml --target-dir build/gitbox-compat`.
+The standalone client shares `ports/gitbox/storage/shard_api.rs` and
+receives file identities from the worker's checksum pass. Exercise both
+replacement and in-place edits before trusting a cached location.
+
+For reader changes, `test_parquet_encodings` builds V1 and V2 files
+independently of the writer. `test_parquet_timestamp_units` covers UTC
+milliseconds with matching and mismatched Arrow units. Use PyArrow to
+cross-check external data with `data_page_version="2.0"`, small
+`data_page_size`, nested lists, nulls, `use_dictionary=False` and each
+of `NONE`, `SNAPPY` and `ZSTD`. Repeat with a small dictionary limit to
+exercise fallback pages. Project a window across two row groups.
+
+Use `test_parquet_catalog` to check the header, column paths, row
+count and data offsets separately from the page decoder. Compare
+`parquet.inspect` with `pyarrow.parquet.ParquetFile(path).metadata`
+including group byte sizes and nested fields.
+
+The Parquet writer tests distinguish missing, empty and nested lists.
+Use `test_parquet_group_boundary` to check an invalid row after a complete
+group. For interoperability, write the example in `docs/api/parquet.md`
+and compare `pyarrow.parquet.read_table(path).to_pylist()` with the
+input rows. Also check the large string and list types on the Arrow schema.
+
 Run `python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --sdk-coverage --stage 2 --cases 256 --seed 759415`
 to exercise the page planner, field validation and numeric renderers.
 `tests/contracts/stdlib/parquet_pages.rv` writes raw PLAIN values
 with a compact Thrift header and footer. Keep this fixture separate
 from `parquet.write` since the reader accepts more types. For a new
 column, check the file with an independent reader before adding the
-expected text. The page and schema lengths here must fit one byte
-after zigzag encoding.
+expected text. Construct fields inside the input trial so a focused
+run also records the required and nullable schema paths. The page
+and schema lengths here must fit one byte after zigzag encoding.
+Replay `0` in `stdlib.parquet_pages` to exercise contradictory V2 counts.
+For large decimal coefficients, use repeated base-256 division by ten
+so the expected digits are independent of the reader's base-10⁹ limbs.
+Keep a binary dictionary in the trials. Integer indices alone bypass
+`_dictionary_span`, which accounts for the size of projected values.
+
+Run `python3 tools/contracts.py stdlib.parquet_pages stdlib.parquet_nested --stage 2 --sdk-coverage --cases 256 --seed 559061 --timeout 2400`.
+The four-row fixture in `tests/contracts/stdlib/parquet_nested.rv` uses
+PyArrow 26.0.1, uncompressed V2 pages and no statistics. Only `at` uses a
+dictionary. Encode `step` as DELTA_BINARY_PACKED. Check the map value
+offsets (79 and 83) and duration offset (129) against the sentinels in
+`test_parquet_external_windows` before replacing the fixture.
+
+Run `python3 tools/contracts.py stdlib.compression --stage 2 --cases 512 --seed 823581 --sdk-coverage`.
+`gzip_long_codes` builds complete canonical literal trees from lengths
+1 through 15. Keep the separate fixed and stored blocks in the same
+stream to test the decoder's output cursor. Compare the refusal strings
+in `stdlib/compression.rs` so a missing footer cannot mask acceptance
+of an invalid tree. Replay input zero for the maximum header fields.
+
+Run `python3 tools/contracts.py stdlib.library_archive stdlib.compression stdlib.zip_layout stdlib.digest_bytes stdlib.websocket --stage 2 --sdk-coverage --cases 128 --seed 404143 --timeout 1200`.
+The compiler builds `core/library_archive.rv` with the ZIP and digest
+sources. Register it in `TARGET_SOURCES` even for partial runs so an
+unselected archive remains visible. Keep `zip_layout` and `digest_blocks`
+users in one batch to avoid counting shared bodies twice. The test
+adapters use one stored DEFLATE block. The SDK reads the same bytes
+with the production codec. Reuse immutable buffers for the catalog limit
+and check the table before hashing or compression.
+
+Run `python3 tools/contracts.py stdlib.parquet_metadata --stage 2 --sdk-coverage --seed 719283 --cases 1024`.
+`tests/contracts/stdlib/parquet_metadata.rv` links `parquet_compact`,
+`parquet_hint` and `parquet_types` directly. The private node budget
+makes it possible to test one-node differences without creating a
+multi-million-element record. Hand-built vtables cover both signs
+of the object offset. Keep the compact number reference based on
+division to check the decoder’s shifts independently.
+
+Run `python3 tools/contracts.py stdlib.parquet_metadata stdlib.parquet_storage --stage 2 --cases 256 --seed 329538 --sdk-coverage --timeout 1200`.
+The shard helpers in `core/parquet_storage.rv` normally run behind
+`stdlib/parquet/storage.rs`. Keep the field constructors and value enums
+in `FRAGMENTS` so the shard tests can use them without file handles.
+Group metadata, storage and level tests on `parquet_compact` in
+`tools/contracts.py`.
+Run `python3 tests/contract_runner.py` to check that each measured
+source has one set of counters across the selected programs.
+
+Run `python3 tools/contracts.py stdlib.parquet_levels --stage 2 --cases 2048 --seed 69038`.
+The level decoder in `core/parquet_levels.rv` uses `_PAGE_VALUES`
+from `core/parquet_pages.rv` before multiplying counts by bit widths.
+Replay `0` to check the index page size limit and an offset past the end
+of a required column. The tests exercise the declared page
+limits with compact headers only.
 
 Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage`.
 The standalone Parquet codec crates cannot call `rustv_std` probes.
@@ -623,8 +768,10 @@ Run `python3 tests/contract_runner.py` and
 The full run used to report repeated coverage for
 `core/digest_blocks.rv/_digest_word` after both programs had passed.
 
-Test the shared function dialog with `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`
-and search for `core/regex_rewrite.rv/_rewrite` in the exported report.
+Run `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`.
+Keep the independent byte classifier in the test and compare the public
+API with the same engine linked directly. Replay `0` for the full byte
+table. Test the shared function dialog by searching for `core/regex_rewrite.rv/_rewrite` in the exported report.
 Rebuild stage 0 after changing the emitter. Check ordinary LCOV with
 `python3 tests/test_coverage.py` and live, saved and older results with
 `python3 tests/test_lab.py --browser`.
@@ -640,6 +787,13 @@ RustV's `core/lantern*.rv`, `stdlib/sdl/src` and new local subdirectories.
 Otherwise a recursive checkout adds duplicate SDL files and external
 examples with no corresponding SDK probes. Run `python3 tests/contract_runner.py`
 to check both forms of checkout and changes to the compiled sources.
+
+Run `python3 tools/contracts.py stdlib.log stdlib.tracing --stage 2 --cases 512 --seed 52961 --sdk-coverage --timeout 1200`.
+`test_log_levels` sends batches of up to 128 decimal inputs to a child
+running the same test. No arguments means the parent. Capture stderr,
+excluding SDK probe records, and keep public calls in the parent trial
+so they count in the measured process. The trace checks include disabled
+filters, span order, C0 and C1 controls and 64-bit JSON fields.
 
 `source_coverage` in `tools/contracts.py` checks that each body in the
 snapshot has both a probe and a recorded hit from an individual test.
@@ -821,6 +975,12 @@ and `python3 tests/binary_expressions.py`. `binary_expression` returns
 empty text for invalid postorder plans. Reject forward references and
 repeated operands before rendering. Folding can leave unused leaves,
 but every remaining operation except the root must have one parent.
+`test_compiler_operator_lookahead` in `tests/contracts/compiler/operators.rv`
+uses a table of scanner spellings for updates. Keep the distinction between
+`<` followed by `<=` and `>` followed by two separate tokens. Run
+`python3 tools/contracts.py compiler.operators compiler.syntax --stage 2 --cases 512 --seed 823581 --sdk-coverage`
+to check trial hits in `compiler/operators.rv` and `assignment_at`.
+
 Run `python3 tools/contracts.py compiler.literals compiler.interpolation compiler.tables --seed 522128 --cases 1024`
 for digit separators, suffix boundaries and decimal overflow. The table
 reader derives the integer width from its destination. The RustV readers
@@ -946,6 +1106,13 @@ with a flat buffer and checks that propagation skips the write.
 32 bits, including every signed byte pair. Run
 `python3 tools/contracts.py language.updates language.widths --stage 2 --cases 4096`.
 
+Run `python3 tools/contracts.py language.bits language.guards --stage 2 --cases 1024 --seed 748537`
+after changing shift lowering or compound updates. In `bits.rv`, drop
+the high bit before doubling and add back the sign bit after halving
+a negative lane. This reference avoids shifts. An indexed byte uses a
+64-bit count modulus. The `byte-shift` child in `guards.rv` chooses
+8 through 55 after reduction, so the result fits an int but exceeds 255.
+
 The seed pairs parameter names and bounds with `zip` in `bootstrap/parser.rs`.
 Keep the same upper limit in `compiler/records.rv` when a metadata list is
 short. Run `python3 tools/contracts.py compiler.record_metadata compiler.syntax language.records`
@@ -1023,13 +1190,33 @@ Use `python3 tests/contract_runner.py` and
 
 [compare.rv](../tools/test_lab/compare.rv) pairs only recorded results
 by suite and case name. Keep omitted outcomes distinct from passes.
-Live reports compare with the next older entry. Use
-`build/contracts/test-lab --export current.json --baseline earlier.json`
+Live reports default to the next older entry. The authenticated
+`GET /compare?generation.current.baseline` request uses one session
+snapshot to resolve both zero-based positions. Reject stale generations
+and discard late responses after a selection change. Exercise reversal,
+cancellation and stale history with `python3 tests/test_lab.py --browser`.
+
+Keep downloads on the same authenticated snapshot. `/report.json`
+takes a generation and a position. `/report.html` also accepts the
+displayed baseline position. Neither request names a file. Use the
+same `report_page` renderer as the CLI and leave the latest files intact.
+The browser saves the response bytes directly so it preserves inputs
+above the JavaScript integer precision limit.
+
+Use `build/contracts/test-lab --export current.json --baseline earlier.json`
 for two saved reports. Validate both before saving either output.
 The offline page keeps the counts, settings and case links without
 embedding the earlier diagnostics. Test replays by input alone and
 distinguish an explicit first draw of zero from the default boundary
 set. The browser tests cover keyboard navigation from a filtered view.
+
+`trial_locations` in `tools/test_lab/compare.rv` compares the union of
+uncovered and example-only locations per function across two runs. Match
+by source snapshot, area, name, file, start line and instrumentation totals.
+Require positive trial hits on both sides and match outcomes by line, block
+and arm, since labels are optional. Equal counts can hide opposite paths.
+Keep these run-wide differences separate from per-test rerun commands.
+Verify both kinds of changes with `python3 tests/test_lab.py --browser`.
 
 `compared_trials` compares sets of `trial_hits` for passing pairs with
 positive input counts. A missing phase or incomplete result cannot
@@ -1106,11 +1293,35 @@ and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.
 
 Run `python3 tools/contracts.py kernel.sdl_devices kernel.sdl_policy kernel.sdl_paths kernel.sdl_text kernel.sdl_graphics --cases 1024 --seed 892747`.
+For `test_kernel_sdl_fold_pages`, use Unicode 15.1 full default folding
+(common and full mappings). The 1,530 changed scalars occupy 25 pages.
+Recompute `fold_reference` with Python's Unicode 15.1 `chr(code).casefold()`.
+Skip identities, pad each result to three code points with zeroes and
+sum `(code % 256 + 1) * (a + 257*b + 65537*c)` per page. The test also
+checks that every resulting scalar is stable on a second fold.
+
 Test the pinned SDL cursor's four-byte behavior separately from Unicode
 conversion. The cursor treats NUL as a terminator and masks a payload bit
 in the second byte. The conversion API preserves embedded NULs and must
 round-trip complete scalars. Use a checked transfer size for allocations,
 since the texture ABI truncates products to 32 bits.
+
+Run `python3 tools/contracts.py kernel.video kernel.alpha kernel.bmp --stage 2 --sdk-coverage --cases 1024 --seed 471179`.
+In `tests/contracts/kernel/video.rv` fill the source and expected buffer
+from the same grid with different padding. Keep the P010 low byte for a
+same-format copy. For packed to planar conversion, truncate the average
+of two 8-bit chroma samples before shifting to 16 bits.
+In `bmp.rv`, a bad RLE index may change scratch space. It must leave the
+RGBA buffer untouched. Use odd deltas to test both halves of a byte.
+Raw indexed rows decode in order. Check the output guard from the
+first invalid pixel, since earlier pixels can already be visible.
+
+Run `python3 tools/contracts.py kernel.blit kernel.blit_bounds kernel.color --stage 2 --cases 1024 --seed 687301 --sdk-coverage --timeout 1200`.
+These three suites exercise every recorded outcome in
+`stdlib/sdl/src/blit_float.rv`. The blend reference uses eighths for
+samples and 255ths for modulation. A half-to-float round trip cannot
+test finite overflow, so `kernel.color` also starts with magnitudes of
+at least 65,536 and checks both signs of infinity.
 
 Run `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --sdk-coverage --cases 256`.
 The hash module calls `native.adler32` and `native.crc32` directly.
@@ -1166,6 +1377,41 @@ Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder
 with split headers, loopback names and wrong ports. Check the exact page
 limit by length in the RustV policy. Use `tests/local_http.py` for actual
 socket and SDK package behavior.
+
+Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 256 --seed 468654`
+after changes to `core/http_client.rv`. Use one loopback listener for
+the generated trials. Keep retry delays at zero on the error path and
+check the exact byte count after a redirect. The invalid UTF-8 fixture
+uses separate failures on either side of a NUL. The redirect test counts
+down in the query so the terminal response is independent of listener
+state. Replay `0` at both hop limits and one hop beyond each. Keep
+`http.query` and `http.header_values` inside the generated round trip.
+A fixed example of both calls left two entries without trial hits.
+
+Run `python3 tools/contracts.py stdlib.http stdlib.http_stream --stage 2 --seed 414151 --cases 128`
+to check streaming uploads. In `test_generated_upload_sinks`, drain each
+response before collecting the worker summary. Reuse the listener and
+create new callback state for every trial. Check a prefix when the sink
+rejects a write because the transport can split it anywhere. Compare
+the complete body for a successful write followed by a failed finish.
+`test_incoming_chunk_limits` checks fragment offsets, trailers, the
+continue signal and the exact size limit directly on the decoder.
+
+For resumable uploads, run `python3 tools/contracts.py stdlib.http_tus stdlib.http_store stdlib.http --stage 2 --cases 256`.
+Cover two sinks admitted at one offset, a declaration without new bytes,
+short parts, multipart ranges and a refusal before 100 Continue. In
+`test_store_live_race` hold two chunked requests open after both clients
+see 100 Continue. A disconnected writer must leave no committed length.
+For a live restart use [Waypoint and Carry](../docs/web-forms.md#resume-with-waypoint-and-carry).
+Keep the receipt and compare the final download with the source.
+Run `python3 tools/contracts.py stdlib.http_tus stdlib.http_store stdlib.http --stage 2 --seed 740091 --cases 64 --sdk-coverage --timeout 1200`.
+`test_tus_counter_limits` checks decimal offsets without allocating large
+bodies. `test_store_resumed_ranges` always commits two nonempty parts so
+the range includes the final byte of one part and the first of the next.
+The disk test checks a new HEAD receipt after each refusal.
+`test_generated_upload_sinks` alternates default and custom rejections in
+groups of eight inputs. Check status, body and callback counts independently.
+Input 11 is a declared length rejection before the upload handler.
 
 The HTTP server routes in `tests/contracts/stdlib/http.rv` run in the
 listener task while `test_http_generated_boundaries` varies client requests.

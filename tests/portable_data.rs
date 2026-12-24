@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Exercise the portable data profile with a temporary in-memory database.
-use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
-use ipnet::IpNet;
 use rusqlite::{Connection, backup::Backup};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -13,21 +10,20 @@ compile_error!("the installed host compiler did not expose the data library prof
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Observation {
     id: String,
-    at: DateTime<Utc>,
-    zone: Tz,
-    network: IpNet,
+    at: String,
+    zone: String,
+    network: String,
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let here = std::env::current_exe()?;
     assert!(tokio::fs::metadata(here).await?.is_file());
-    let sample = Observation {
-        id: "4a63a3ed-c1d1-5183-95b9-8491ccc69182".to_owned(),
-        at: Utc::now(),
-        zone: chrono_tz::Europe::Paris,
-        network: "192.0.2.0/24".parse()?,
-    };
+    let sample: Observation =
+        serde_json::from_str(&std::env::args().nth(1).ok_or("missing record")?)?;
+    assert_eq!(sample.at, "2021-07-01T02:00:00.250+02:00");
+    assert_eq!(sample.zone, "Europe/Paris");
+    assert_eq!(sample.network, "192.0.2.0/24");
     let record = serde_json::to_string(&sample)?;
     let mut db = Connection::open_in_memory()?;
     db.progress_handler(100, Some(|| false))?;
@@ -45,6 +41,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         copy.query_row("SELECT sample FROM records WHERE id = 2", [], |r| r.get(0))?;
     let actual: Observation = serde_json::from_str(&row)?;
     assert_eq!(actual, sample);
-    tracing::info!(id = %actual.id, "round trip complete");
+    println!("{}", actual.id);
     Ok(())
 }

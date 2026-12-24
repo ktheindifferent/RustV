@@ -118,3 +118,53 @@ c000020a
 ### `url.ip`
 
 Parse a bare IPv4 or IPv6 literal into an optional [`url.Ip`](../api-types.md#urlip). Hostnames, ports, brackets, zone identifiers and surrounding whitespace give `none()`. When sorting numeric addresses, compare the version first and then the octets.
+
+## Check a CIDR block
+
+A CIDR prefix fixes the first bits of an address. In a `/26` IPv4
+block the remaining six bits give 64 addresses. This example prints
+`192.0.2.128` and `192.0.2.191`, then confirms that the block
+contains the entire smaller `/28`.
+
+```rustv playground
+use std url;
+
+fn main() -> result<unit> {
+    let net = option_ok_or(url.network("192.0.2.173/26"), "invalid block")?;
+    let part = option_ok_or(url.network("192.0.2.160/28"), "invalid subnet")?;
+    print(net.first.text);
+    print(net.last.text);
+    if url.contains_network(net, part) && url.contains_ip(net, part.address) {
+        print("included");
+    }
+    return ok(());
+}
+```
+
+```text
+192.0.2.128
+192.0.2.191
+included
+```
+
+### `url.network`
+
+Parse a numeric address, a slash and a decimal prefix into an optional
+[`url.Network`](../api-types.md#urlnetwork). IPv4 accepts one or two
+digits from 0 through 32. IPv6 accepts one to three digits from 0
+through 128. Leading zeroes in the prefix are decimal. `text` keeps
+the supplied address in canonical form. Use `first.text` and `prefix`
+for the network base. Missing prefixes, ports and whitespace return
+`none()`.
+
+### `url.contains_ip`
+
+`url.contains_ip(network, address)` tests an `Ip` against all addresses
+in a block, including both endpoints. A zero prefix matches every address
+in its family. An IPv4-mapped IPv6 address belongs to the IPv6 family.
+
+### `url.contains_network`
+
+`url.contains_network(outer, inner)` returns true when the two networks
+have the same address family and every address in `inner` belongs to
+`outer`. Equal blocks contain one another.

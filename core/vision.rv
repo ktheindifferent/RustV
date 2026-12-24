@@ -603,3 +603,106 @@ fn assign(list<Detection> hits, list<Target> targets, f64 minimum) -> result<lis
     }
     ok(pairs)
 }
+
+// Carry transparency through interpolation. Hidden RGB in fully
+// transparent pixels has zero weight, even at the edge of a sprite.
+fn premultiply(bytes rgba, int width, int height) -> result<tensor.Tensor> {
+    if !_size(width,height) || width*height > 4_194_304 || buf.len(rgba) != width*height*4 {
+        return err("expected one RGBA image of at most 4194304 pixels");
+    }
+    let mut data = list<f64>();
+    for i in 0..width*height {
+        let a = math.real(rgba[i*4+3])/255f64;
+        for c in 0..3 { push(data,math.real(rgba[i*4+c])*(a/255f64)); }
+        push(data,a);
+    }
+    tensor.create([1,height,width,4],data)
+}
+
+fn straight_rgba(tensor.Tensor batch, int index) -> result<bytes> {
+    let d = tensor.shape(batch);
+    if list_len(d) != 4 || index >= d[0] || d[3] != 4 || !_size(d[2],d[1]) {
+        return err("expected a valid premultiplied RGBA image index");
+    }
+    let values = tensor.data(batch);
+    let mut rows = list<bytes>();
+    for y in 0..d[1] {
+        let mut row = list<int>();
+        for x in 0..d[2] {
+            let start = ((index*d[1]+y)*d[2]+x)*4;
+            let alpha = math.clamp64(values[start+3],0f64,1f64);
+            let a = _byte(alpha);
+            for c in 0..3 {
+                let v = math.clamp64(values[start+c],0f64,alpha);
+                push(row,if a == 0 { 0 } else { _byte(v/alpha) });
+            }
+            push(row,a);
+        }
+        push(rows,option_ok_or(buf.from_octets(row),"invalid channel")?);
+    }
+    ok(buf.join(rows,b""))
+}
+
+// Include neighboring input pixels around each region. At a real image
+// edge the callback sees the true boundary. Keep only the interior of
+// each result, scaled by the model's integer enlargement factor.
+fn tiled(tensor.Tensor batch, int side, int margin, int scale,
+    fn(tensor.Tensor) -> result<tensor.Tensor> apply) -> result<tensor.Tensor> {
+    let d = tensor.shape(batch);
+    if list_len(d) != 4 || !_size(d[2],d[1]) || side == 0 || side > 65536 ||
+        margin > side || scale == 0 || scale > 65536 {
+        return err("use NHWC, a positive tile side and scale, and a margin no larger than the side");
+    }
+    let h = d[1];
+    let w = d[2];
+    let c = d[3];
+    let oh = h*scale;
+    let ow = w*scale;
+    let rows = (h+side-1)/side;
+    let cols = (w+side-1)/side;
+    if d[0]*rows*cols > 65536 || !_size(ow,oh) || d[0] > 16_777_216/(ow*oh) {
+        return err("too many tiles or scaled pixels");
+    }
+    let pixels = d[0]*ow*oh;
+    let src = tensor.data(batch);
+    let mut out = list<f64>();
+    let mut channels = 0;
+    for n in 0..d[0] {
+        for r in 0..rows {
+            let y = side*r;
+            let end_y = if side < h-y { y+side } else { h };
+            let top = if y > margin { y-margin } else { 0 };
+            let bottom = if margin < h-end_y { end_y+margin } else { h };
+            for k in 0..cols {
+                let x = side*k;
+                let end_x = if side < w-x { x+side } else { w };
+                let left = if x > margin { x-margin } else { 0 };
+                let right = if margin < w-end_x { end_x+margin } else { w };
+                let mut tile = list<f64>();
+                for i in top..bottom {
+                    let first = ((n*h+i)*w+left)*c;
+                    list_extend(tile,src[first..first+(right-left)*c]);
+                }
+                let input = tensor.create([1,bottom-top,right-left,c],tile)?;
+                let result = apply(input)?;
+                let shape = tensor.shape(result);
+                if list_len(shape) != 4 || shape[0] != 1 || shape[1] != (bottom-top)*scale ||
+                    shape[2] != (right-left)*scale || shape[3] > 16_777_216/pixels {
+                    return err("tile output has the wrong shape or exceeds the tensor limit");
+                }
+                if channels == 0 {
+                    channels = shape[3];
+                    for _ in 0..pixels*channels { push(out,0f64); }
+                } else if channels != shape[3] { return err("inconsistent tile channel count"); }
+                let values = tensor.data(result);
+                let length = (end_x-x)*scale*channels;
+                for i in 0..(end_y-y)*scale {
+                    let from = (((y-top)*scale+i)*shape[2]+(x-left)*scale)*channels;
+                    let to = (((n*h+y)*scale+i)*ow+x*scale)*channels;
+                    for j in 0..length { out[to+j] = values[from+j]; }
+                }
+            }
+        }
+    }
+    tensor.create([d[0],oh,ow,channels],out)
+}

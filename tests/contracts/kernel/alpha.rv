@@ -82,3 +82,178 @@ export fn test_kernel_alpha_uniform(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Blend into a palette with a different color at each destination
+// index. Quantize the resulting RGB channels separately to 3, 3, 2 bits.
+export fn test_kernel_alpha_palette(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgba = pixel_format(work,0,0x16462004);
+    let indexed = pixel_format(work,32,0x13000801);
+    let input = native.region(work,64,16);
+    let palette = native.region(work,80,1028);
+    let map = native.region(work,1112,256);
+    let src = native.view(input);
+    let table = native.view(map);
+    let colors = native.slice(native.view(palette),0,1024);
+    let op = SdlCopy(16,0xffffffff,0);
+    let from = SdlRows(SdlPlane(2,2,8),true);
+    let to = SdlRows(SdlPlane(2,2,3),false);
+    for i in 0..256 { native.put_u8(map,i,255-i); }
+    for i in 0..4 {
+        let alpha = if i == 0 { 0 } else if i == 1 { 255 } else { _draw(n,i)&255 };
+        let word = (_draw(n,4+i)&0xffffff00)|alpha;
+        native.put_u32(input,4*i,word);
+        let old = (n&255)^i;
+        for j in 0..4 { native.put_u8(palette,4*old+j,_draw(n,8+4*i+j)&255); }
+    }
+    if sdl_blit_alpha(src,from,b"",out,to,indexed,colors,table,op,true) ||
+       sdl_blit_alpha(src,from,rgba,out,to,b"",colors,table,op,false) ||
+       sdl_blit_alpha(src,from,rgba,out,to,indexed,b"",table,op,true) ||
+       sdl_blit_alpha(src,from,rgba,out,to,indexed,native.slice(colors,0,1023),table,op,true) ||
+       sdl_blit_alpha(src,from,rgba,out,to,indexed,native.view(palette),table,op,false) ||
+       sdl_blit_alpha(src,from,rgba,out,to,indexed,colors,native.slice(table,0,255),op,false) ||
+       sdl_blit_alpha(src,from,rgba,native.region(out,0,4),to,indexed,colors,table,op,false) ||
+       !guard(out,0) {
+        return violation(report,b"alpha palette metadata, table or destination length");
+    }
+    for mode in 0..2 {
+        let buf = native.region(out,mode*5,5);
+        for i in 0..4 { native.put_u8(buf,i+i/2,(n&255)^i); }
+        let lookup = if mode == 1 { table } else { b"" };
+        if !sdl_blit_alpha(src,from,rgba,buf,to,indexed,colors,lookup,op,n%2 == 0) ||
+           native.u8(native.view(buf),2) != 0xa5 || !guard(out,(mode+1)*5) {
+            return violation(report,b"palette row stride");
+        }
+        for i in 0..4 {
+            let front = native.u32(src,(i^2)*4);
+            let a = front&255;
+            let old = (n&255)^i;
+            let mut packed = 0;
+            for c in 0..3 {
+                let value = (front>>(24-c*8))&255;
+                let back = native.u8(colors,4*old+c);
+                let blended = (value*a+back*(255-a))/255;
+                let bits = if c == 2 { 2 } else { 3 };
+                packed = (packed<<bits)|(blended>>(8-bits));
+            }
+            let expected = if mode == 1 { 255-packed } else { packed };
+            if native.u8(native.view(buf),i+i/2) != expected {
+                return violation(report,b"indexed alpha blend, quantization or remapping");
+            }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_alpha_keys(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgb = pixel_format(work,0,0x16161804);
+    let rgba = pixel_format(work,32,0x16462004);
+    let triple = pixel_format(work,64,0x17101803);
+    let from = SdlRows(SdlPlane(2,1,8),false);
+    let to = SdlRows(SdlPlane(2,1,6),false);
+    let buf = native.region(work,96,8);
+    let key = n&0xffffff;
+    let ink = key^0xffffff;
+    let a = _draw(n,0)&255;
+    native.put_u32(buf,0,key);
+    native.put_u32(buf,4,ink);
+    let op = SdlCopy(1042,0xffffff00|a,key);
+    let old = _draw(n,1)&0xffffffff;
+    native.put_u32(out,4,old);
+    if sdl_blit_alpha(native.view(buf),from,rgba,out,from,rgba,b"",b"",op,true) ||
+       !sdl_blit_alpha(native.view(buf),from,rgb,out,from,rgba,b"",b"",op,false) ||
+       native.u32(native.view(out),0) != 0xa5a5a5a5 || !guard(out,8) {
+        return violation(report,b"color key, uniform opacity or alpha policy");
+    }
+    let color = (ink<<8)|255;
+    for c in 0..4 {
+        let front = (color>>(c*8))&255;
+        let back = (old>>(c*8))&255;
+        if ((native.u32(native.view(out),4)>>(c*8))&255) != (front*a+back*(255-a))/255 {
+            return violation(report,b"uniform opacity with channel rotation");
+        }
+    }
+    let fade = SdlCopy(16,0xffffffff,0);
+    native.put_u32(buf,0,(key<<8)|a);
+    native.put_u32(buf,4,(ink<<8)|(255-a));
+    let dst = native.region(out,8,6);
+    if !sdl_blit_alpha(native.view(buf),from,rgba,dst,to,triple,b"",b"",fade,n%2 == 0) ||
+       !guard(out,14) {
+        return violation(report,b"three-byte alpha destination length");
+    }
+    for i in 0..6 {
+        let front = native.u32(native.view(buf),4*(i/3));
+        let alpha = front&255;
+        let value = (front>>(24-8*(i%3)))&255;
+        if native.u8(native.view(dst),i) != (value*alpha+0xa5*(255-alpha))/255 {
+            return violation(report,b"three-byte alpha order or rounding");
+        }
+    }
+    return 0;
+}
+
+// Fast 16-bit blending reduces the source before interpolating. The
+// generic path blends 8-bit components first and then packs the result.
+export fn test_kernel_alpha_formats(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let argb = pixel_format(work,0,0x16362004);
+    let rgb = pixel_format(work,32,0x16161804);
+    let rgba = pixel_format(work,64,0x16462004);
+    let bgr = pixel_format(work,96,0x15551002);
+    let rgb555 = pixel_format(work,128,0x15130f02);
+    let from = SdlRows(SdlPlane(1,1,4),false);
+    let short = SdlRows(SdlPlane(1,1,2),false);
+    let src = native.region(work,160,4);
+    let front = _draw(n,0)&0xffffff;
+    let alpha = n&255;
+    let blend = SdlCopy(16,0xffffffff,0);
+    let fade = SdlCopy(18,0xffffff00|alpha,0);
+    let pixels = native.view(src);
+    let result = native.view(out);
+    native.fill_u8(out,0,18,0);
+    native.put_u32(src,0,front|(alpha<<24));
+    if !sdl_blit_alpha(pixels,from,argb,out,short,rgb555,b"",b"",blend,false) {
+        return violation(report,b"RGB555 pixel alpha rejected");
+    }
+    native.put_u32(src,0,front);
+    if !sdl_blit_alpha(pixels,from,rgb,native.region(out,2,2),short,rgb555,b"",b"",fade,true) ||
+       !sdl_blit_alpha(pixels,from,rgb,native.region(out,4,4),from,rgba,b"",b"",fade,false) ||
+       !sdl_blit_alpha(pixels,from,rgb,native.region(out,8,4),from,rgba,b"",b"",blend,true) {
+        return violation(report,b"opaque alpha source");
+    }
+    native.put_u32(src,0,(front<<8)|alpha);
+    if !sdl_blit_alpha(pixels,from,rgba,native.region(out,12,2),short,bgr,b"",b"",blend,false) {
+        return violation(report,b"RGBA to BGR565 rejected");
+    }
+    let amount = if alpha >= 248 { 32 } else { alpha>>3 };
+    let mut fast = 0;
+    let mut narrow = 0;
+    let mut swapped = 0;
+    let mut full = alpha;
+    for i in 0..3 {
+        let value = (front>>(8*i))&255;
+        let mixed = value*alpha/255;
+        fast = fast|((((value>>3)*amount)/32)<<(5*i));
+        narrow = narrow|((mixed>>3)<<(5*i));
+        full = full|(mixed<<(8*i+8));
+        swapped = swapped|(if i == 0 { (mixed>>3)<<11 }
+                          else if i == 1 { (mixed>>2)<<5 } else { mixed>>3 });
+    }
+    if native.u16(result,0) != fast || native.u16(result,2) != narrow ||
+       native.u32(result,4) != full || native.u32(result,8) != ((front<<8)|255) ||
+       native.u16(result,12) != swapped {
+        return violation(report,b"alpha precision, channel order or missing alpha");
+    }
+    // Reject an invalid source shift in the 565 path. The RGBA
+    // fallback can use the format code without applying any shifts.
+    native.put_u8(work,64+28+n%4,25+_draw(n,1)%231);
+    let end = native.region(out,14,4);
+    if sdl_blit_alpha(pixels,from,rgba,end,short,bgr,b"",b"",blend,false) ||
+        native.u32(result,14) != 0 ||
+        !sdl_blit_alpha(pixels,from,rgba,end,from,rgba,b"",b"",blend,true) ||
+        native.u32(result,14) != full || !guard(out,18) {
+        return violation(report,b"invalid alpha shift or fallback");
+    }
+    return 0;
+}

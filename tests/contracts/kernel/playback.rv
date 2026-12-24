@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_playback_window(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bytes = 8*(2+n%191);
+    let sent = 8*(_draw(n,0)%(bytes/8));
+    let queue = native.region(out,0,bytes);
+    for i in 0..bytes { native.put_u8(queue,i,i%256); }
+    let invalid = playback_window(queue,bytes+8,0.0,0f64,true);
+    let zero = Window(0,0,0f64);
+    if invalid != zero || playback_window(queue,1,0.25,0f64,true) != zero ||
+        playback_window(queue,0,0.5,0f64,true) != zero || playback_window(queue,0,0.1,2f64,true) != zero ||
+        playback_window(queue,8,math.from_bits(0x7fc00000),0f64,true) != zero {
+        return violation(report,b"invalid playback window");
+    }
+    let next = playback_window(queue,sent,0.125,0f64,false);
+    if next.kept != bytes-sent || next.bytes != 5513*8 || next.carry != -0.5f64 || !guard(out,bytes) {
+        return violation(report,b"queued tail, rounding or output extent");
+    }
+    for i in 0..next.kept {
+        if native.u8(native.view(out),i) != (i+sent)%256 {
+            return violation(report,b"corrupted queued bytes");
+        }
+    }
+    let empty = native.region(work,0,0);
+    if playback_window(empty,0,0.0,next.carry,true) != Window(0,0,next.carry) ||
+        playback_window(queue,bytes,0.125,next.carry,false) != zero {
+        return violation(report,b"pause or idle");
+    }
+    // 32 exact binary ticks. One is empty and should consume the same
+    // time without sending a block of silence.
+    let mut carry = 0f64;
+    let mut total = 0;
+    for i in 0..32 {
+        let active = i != n%32;
+        let window = playback_window(empty,0,0.03125,carry,active);
+        let first = (i*44100+16)/32;
+        let after = ((i+1)*44100+16)/32;
+        if window.bytes != (if active { 8*(after-first) } else { 0 }) {
+            return violation(report,b"per-update frame budget");
+        }
+        total += if active { window.bytes/8 } else { after-first };
+        carry = window.carry;
+    }
+    if total != 44100 || carry != 0f64 { return violation(report,b"one-second drift"); }
+    native.put_f32(queue,0,-2.0);
+    native.put_f32(queue,4,math.from_bits(0x7fc00000));
+    native.put_f32(queue,8,2.0);
+    finish_window(native.region(queue,0,8));
+    if native.f32(native.view(queue),0) != -1.0 || native.f32(native.view(queue),4) != 0.0 ||
+        native.f32(native.view(queue),8) != 2.0 || !guard(out,bytes) {
+        return violation(report,b"clamped unplayed samples");
+    }
+    return 0;
+}
+
+export fn test_kernel_playback_cursor(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // 80 silent source frames at 8 kHz end on frame 441 at 44.1 kHz.
+    native.fill_u8(work,0,640,0);
+    let input = native.slice(native.view(work),0,640);
+    let ready = native.region(out,0,441*8);
+    native.fill_u8(ready,0,441*8,0);
+    let split = n%441;
+    let part = native.region(ready,0,split*8);
+    let a = play_voice(part,input,8000,0f64,0f64,1.0,0.0,1.0,false);
+    if a.frame != math.real(split*8000/44100) || a.phase != math.real((split*8000)%44100) {
+        return violation(report,b"source phase lost precision");
+    }
+    let rest = native.region(ready,split*8,(441-split)*8);
+    let b = play_voice(rest,input,8000,a.frame,a.phase,1.0,0.0,1.0,false);
+    if b.frame != -1f64 || b.phase != 0f64 || !guard(out,441*8) || !guard(work,640) ||
+        play_voice(rest,input,8000,0f64,44100f64,1.0,0.0,1.0,true).frame >= 0f64 {
+        return violation(report,b"end boundary or invalid phase");
+    }
+    return 0;
+}

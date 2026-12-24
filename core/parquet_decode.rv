@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Convert physical values to JSON parts without passing integers, wide
+// decimal digits or floating-point payloads through a text parser.
+use std bytes as buf;
+use std encoding;
+use std math;
+
+fn _half(int raw) -> f32 {
+    let sign = (raw & 32768) << 16;
+    let exp = (raw >> 10) & 31;
+    let mut frac = raw & 1023;
+    if exp==31 { return math.from_bits(sign | 0x7f800000 | (frac << 13)); }
+    if exp!=0 { return math.from_bits(sign | ((exp+112) << 23) | (frac << 13)); }
+    if frac==0 { return math.from_bits(sign); }
+    let mut biased = 113;
+    while frac<1024 { frac <<= 1; biased -= 1; }
+    math.from_bits(sign | (biased << 23) | ((frac & 1023) << 13))
+}
+
+// Byte-array decimals use signed big endian, unlike integer columns.
+// Keep little-endian limbs in base 10^9 and add one at the end when
+// converting the complement of a negative number.
+fn _big_digits(bytes data) -> result<text> {
+    let n = buf.len(data);
+    if n==0 || n>32 { return err("invalid Parquet decimal length"); }
+    let negative = data[0]>=128;
+    let mut limbs = [0];
+    for i in 0..n {
+        let mut carry = if negative { 255-data[i] } else { data[i] };
+        if negative && i+1==n { carry += 1; }
+        let size = list_len(limbs);
+        for k in 0..size {
+            let value = 256*limbs[k]+carry;
+            limbs[k] = value%1000000000;
+            carry = value/1000000000;
+        }
+        if carry!=0 { push(limbs,carry); }
+    }
+    let mut pos = list_len(limbs)-1;
+    let mut digits = int_text(limbs[pos]);
+    while pos>0 {
+        pos -= 1;
+        digits += _pad(limbs[pos],9);
+    }
+    if negative { return ok("-"+digits); }
+    ok(digits)
+}
+
+fn _decimal_part(_Type kind, text digits) -> _Part {
+    let scale = math.i64_from_bits(kind.scale);
+    _Part::Decimal(digits,_magnitude(scale),scale<0i64)
+}
+
+fn _numeric(_Branch node, int word) -> result<_Part> {
+    let desc = node.item;
+    let bits = if node.physical==1 { 32 } else { 64 };
+    let signed = _extend(word,bits);
+    match desc.kind {
+        _Format::Nothing { ok(_Part::Null) }
+        _Format::Truth { ok(_Part::Boolean(word!=0)) }
+        _Format::Signed { ok(_Part::Signed(_extend(word,desc.param))) }
+        _Format::Unsigned { ok(_Part::Unsigned(word)) }
+        _Format::Single { ok(_Part::Single(math.from_bits(word))) }
+        _Format::Double { ok(_Part::Real(math.from_bits64(word))) }
+        _Format::Decimal { ok(_decimal_part(desc,f"{signed}")) }
+        _Format::Day { ok(_Part::String(_civil(signed)?)) }
+        _Format::DateTime {
+            let millis = if desc.param==32 { signed*86400000i64 } else { signed };
+            ok(_Part::String(_timestamp(millis,1,"")?))
+        }
+        _Format::Clock {
+            let (seconds,nanos) = _split_seconds(signed,desc.param);
+            if seconds<0i64 || seconds>=86400i64 { return err("invalid Parquet time of day"); }
+            ok(_Part::String(_clock_text(math.i64_bits(seconds),nanos)))
+        }
+        _Format::Stamp { ok(_Part::String(_timestamp(signed,desc.param,desc.zone)?)) }
+        _Format::Span { ok(_Part::String(_span(signed,desc.param))) }
+        _ { err("unexpected numeric Parquet column") }
+    }
+}
+
+fn _octets(_Branch node, bytes value) -> result<_Part> {
+    if node.physical==7 && node.width!=buf.len(value) { return err("wrong fixed Parquet width"); }
+    match node.item.kind {
+        _Format::Nothing { ok(_Part::Null) }
+        _Format::Bytes { ok(_Part::Binary(value)) }
+        _Format::String { ok(_Part::String(encoding.text(value)?)) }
+        _Format::Decimal { ok(_decimal_part(node.item,_big_digits(value)?)) }
+        _Format::Half { ok(_Part::Single(_half(_fixed(value,0,2)?))) }
+        _Format::Julian {
+            let date = _fixed(value,8,4)?;
+            let nanos = _fixed(value,0,8)?;
+            let days = math.wrapping_sub(date,2440588);
+            let scales = [1,1000,1000000,1000000000];
+            let factor = scales[node.item.param];
+            let raw = math.wrapping_add(math.wrapping_mul(days,86400*factor),nanos/(1000000000/factor));
+            ok(_Part::String(_timestamp(math.i64_from_bits(raw),node.item.param,node.item.zone)?))
+        }
+        _Format::Interval {
+            let months = _extend(_fixed(value,0,4)?,32);
+            let days = _extend(_fixed(value,4,4)?,32);
+            let ms = _extend(_fixed(value,8,4)?,32);
+            if node.item.param==0 { return ok(_Part::Interval(months,0i64,0i64,0)); }
+            if node.item.param==2 { return ok(_Part::Interval(months,days,ms*1000000i64,9)); }
+            ok(_Part::Interval(0i64,days,ms,3))
+        }
+        _ { err("unexpected binary Parquet column") }
+    }
+}

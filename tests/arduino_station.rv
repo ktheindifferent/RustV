@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Link the board code to a manual clock. The emulator checks the actual
+// bytes it transmits. Here we can place arrivals exactly one tick apart.
+use std math;
+use std modbus as bus;
+
+fn pin_input(int pin, bool pullup) {}
+fn digital_read(int pin) -> bool { false }
+fn analog_read(int channel) -> u16 { 65535u16 }
+fn serial_config(int baud, text format) {}
+fn serial_poll() -> u16 { 65535u16 }
+fn serial_put(u16 value) {}
+fn micros() -> u16 { 0u16 }
+
+fn octets(mut Station s, bytes data, u16 start, u16 spacing) -> result<Station> {
+    let mut now = start;
+    for value in data {
+        s = receive(s,now,option_ok_or(to_u16(value),"octet")?);
+        now = math.wrapping_add(now,spacing);
+    }
+    ok(s)
+}
+
+fn idle(Station s, u16 ticks) -> Station {
+    receive(s,math.wrapping_add(s.last,ticks),EMPTY)
+}
+
+fn test_station_spacing() -> result<unit> {
+    let read = bus.rtu(17,hex"0400000004")?;
+    for start in [0u16,56800u16,65410u16] {
+        for spacing in [1145u16,1146u16,2864u16] {
+            let s = octets(setup(),read,start,spacing)?;
+            if s.used != WIDTH || s.bad || s.count != 0u16 || idle(s,4010u16) != s {
+                return err("premature end of frame");
+            }
+            let end = idle(s,4011u16);
+            if end.used != 0 || end.bad || end.count != 1u16 || end.peak != 113u16 ||
+                idle(end,4011u16) != end { return err("expected one read after 3.5 characters"); }
+        }
+        let stale = octets(setup(),read,start,2865u16)?;
+        if !stale.bad || idle(stale,4011u16).count != 0u16 { return err("missed a gap"); }
+    }
+    ok(())
+}
+
+fn test_station_restart() -> result<unit> {
+    let read = bus.rtu(17,hex"0400020001")?;
+    let whole = octets(setup(),read,52000u16,1146u16)?;
+    // There was no empty poll while the next character was in flight.
+    let merged = octets(whole,read,math.wrapping_add(whole.last,5156u16),1146u16)?;
+    if !merged.bad || idle(merged,4011u16).count != 0u16 { return err("missing line break"); }
+    let twice = octets(whole,read,math.wrapping_add(whole.last,5157u16),1146u16)?;
+    if twice.count != 1u16 || twice.bad || twice.used != WIDTH ||
+        idle(twice,4011u16).count != 2u16 { return err("separated frames"); }
+    let mut real = setup();
+    real.demo = false;
+    let failed = octets(real,read,0u16,1146u16)?;
+    if idle(failed,4011u16).count != 0u16 { return err("ADC error counted"); }
+    ok(())
+}
+
+fn test_station_recovery() -> result<unit> {
+    let read = bus.rtu(17,hex"0400000004")?;
+    for i in 0..8 {
+        for status in [1u16,2u16,4u16,7u16] {
+            let mut s = setup();
+            for j in 0..8 {
+                let raw = option_ok_or(to_u16(read[j]),"value")?;
+                let word = if i == j { raw | (status << 8) } else { raw };
+                s = receive(s,math.wrapping_add(s.last,1146u16),word);
+            }
+            if !s.bad { return err("ignored UART errors"); }
+            s = idle(s,4011u16);
+            if s.bad || s.used != 0 || s.count != 0u16 { return err("bad frame recovery"); }
+            let next = octets(s,read,math.wrapping_add(s.last,6000u16),1146u16)?;
+            if idle(next,4011u16).count != 1u16 { return err("lost next request"); }
+        }
+        for bit in 0..8 {
+            let mut corrupt = read;
+            corrupt[i] ^= 1 << bit;
+            let skipped = octets(setup(),corrupt,6600u16,1146u16)?;
+            if idle(skipped,4011u16).count != 0u16 { return err("corrupt read counted"); }
+        }
+    }
+    ok(())
+}

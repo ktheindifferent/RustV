@@ -92,7 +92,7 @@ fn test_syntax_edits() -> result<unit> {
         for i in 0..15 {
             source += inputs[draw(n, i) % list_len(inputs)];
         }
-        for language in ["java", "go", "c"] {
+        for language in ["java", "go", "c", "cpp", "rust", "javascript", "typescript", "tsx", "python"] {
             let tree = syntax.parse(language, source)?;
             let nodes = syntax.nodes(tree, [], ~0);
             test.expect(list_len(nodes) > 0, "root");
@@ -161,5 +161,110 @@ fn test_c_declarations() -> result<unit> {
     test.equal(syntax.text(left, 1), "n");
     let incomplete = syntax.parse("c", "int f() { return 0 }")?;
     test.equal(list_len(syntax.nodes(incomplete, ["return_statement"], 1)), 1);
+    ok(())
+}
+
+fn test_cpp_delimiters() -> result<unit> {
+    trials(|n| {
+        let delimiter = text.repeat("x", 1 + draw(n, 0) % 14);
+        let body = "A\")x\nB";
+        let input = "const char *s=R\"" + delimiter + "(" + body + ")" + delimiter + "\";";
+        let tree = syntax.parse("cpp", input)?;
+        let items = syntax.nodes(tree, ["raw_string_literal"], ~0);
+        test.equal(list_len(items), 1);
+        let some(tag) = syntax.field(items[0], "delimiter") else { return err("raw delimiter"); };
+        test.equal(syntax.text(tag, ~0), delimiter);
+        let parts = syntax.within(items[0], ["raw_string_content"], ~0);
+        test.equal(list_len(parts), 1);
+        test.equal(syntax.text(parts[0], ~0), body);
+        test.equal(parts[0].end_line, 2);
+        test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+        ok(())
+    })?;
+    let empty = syntax.parse("cpp", "auto t = R\"()\";")?;
+    test.equal(list_len(syntax.nodes(empty, ["raw_string_content"], ~0)), 1);
+    ok(())
+}
+
+fn test_rust_delimiters() -> result<unit> {
+    let input = "//! x\n/* top /* nested */ end */\nfn raw() { let s = r##\"\n body\"#\"##; let value = 1.25e+3f64; }";
+    let tree = syntax.parse("rust", input)?;
+    test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+    let comments = syntax.nodes(tree, ["block_comment"], ~0);
+    test.equal(list_len(comments), 1);
+    test.equal(syntax.text(comments[0], ~0), "/* top /* nested */ end */");
+    let values = syntax.nodes(tree, ["raw_string_literal", "string_content", "float_literal"], ~0);
+    test.equal(list_len(values), 3);
+    test.equal(syntax.text(values[0], ~0), "r##\"\n body\"#\"##");
+    test.equal(syntax.text(values[1], ~0), "body\"#");
+    test.equal(values[1].start_line, 4);
+    test.equal(syntax.text(values[2], ~0), "1.25e+3f64");
+    let deep = "fn f(){ " + text.repeat("g(", 1024) + "0" + text.repeat(")", 1024) + "; }";
+    let nested = syntax.parse("rust", deep)?;
+    test.equal(list_len(syntax.nodes(nested, ["call_expression"], ~0)), 1024);
+    ok(())
+}
+
+fn test_javascript_semicolons() -> result<unit> {
+    let source = "const f = (x) => `hi ${x}`\nlet t = f(2) // hi\nx ? .4 : .5";
+    let tree = syntax.parse("javascript", source)?;
+    test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+    let declarations = syntax.nodes(tree, ["lexical_declaration"], ~0);
+    test.equal(list_len(declarations), 2);
+    test.equal(syntax.text(declarations[1], ~0), "let t = f(2) // hi");
+    let subs = syntax.nodes(tree, ["template_substitution"], ~0);
+    test.equal(list_len(subs), 1);
+    test.equal(syntax.text(subs[0], ~0), "${x}");
+    let ternary = syntax.nodes(tree, ["ternary_expression"], ~0);
+    test.equal(list_len(ternary), 1);
+    let some(no) = syntax.field(ternary[0], "alternative") else { return err("alternative"); };
+    test.equal(syntax.text(no, ~0), ".5");
+    let chain = syntax.parse("javascript", "x\n .f(value ?? 0)\n .g(y?.z)")?;
+    test.equal(list_len(syntax.nodes(chain, ["call_expression"], ~0)), 2);
+    ok(())
+}
+
+fn test_typescript_expressions() -> result<unit> {
+    let source = "interface Mapper<T> { run(x?: T): number }\nlet a: number = 1 + 2";
+    let tree = syntax.parse("typescript", source)?;
+    test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+    let types = syntax.nodes(tree, ["interface_declaration"], 1);
+    test.equal(list_len(types), 1);
+    let some(name) = syntax.field(types[0], "name") else { return err("interface name"); };
+    test.equal(syntax.text(name, ~0), "Mapper");
+    let optional = syntax.within(types[0], ["optional_parameter"], ~0);
+    test.equal(list_len(optional), 1);
+    test.equal(syntax.text(optional[0], ~0), "x?: T");
+    let jsx = syntax.parse("tsx", "const App = () => <div id=\"x\">Hi {name}!</div>")?;
+    test.equal(list_len(syntax.nodes(jsx, ["ERROR"], 1)), 0);
+    let parts = syntax.nodes(jsx, ["jsx_text", "jsx_expression"], ~0);
+    test.equal(list_len(parts), 3);
+    test.equal(syntax.text(parts[0], ~0), "Hi ");
+    test.equal(syntax.text(parts[1], ~0), "{name}");
+    test.equal(syntax.text(parts[2], ~0), "!");
+    ok(())
+}
+
+fn test_python_indentation() -> result<unit> {
+    let input = "class Demo:\n    def foo(self, x):\n        # note\n        return f\"{{a}}={x!r}\"\n\nv = r'\\\\'\n";
+    let tree = syntax.parse("python", input)?;
+    test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+    let items = syntax.nodes(tree, ["class_definition", "function_definition", "expression_statement", "assignment"], ~0);
+    test.equal(list_len(items), 4);
+    test.equal(items[0].start_line, 1);
+    test.equal(items[1].start_line, 2);
+    test.equal(items[0].after, items[2].index);
+    test.equal(items[2].start_line, 6);
+    test.equal(items[3].index, items[2].index + 1);
+    test.equal(items[3].after, items[2].after);
+    let some(body) = syntax.field(items[1], "body") else { return err("function body"); };
+    let exprs = syntax.within(body, ["interpolation"], ~0);
+    test.equal(list_len(exprs), 1);
+    let some(value) = syntax.field(exprs[0], "expression") else { return err("interpolation"); };
+    test.equal(syntax.text(value, ~0), "x");
+    test.equal(list_len(syntax.within(body, ["escape_interpolation"], ~0)), 2);
+    let strings = syntax.within(items[3], ["string"], 1);
+    test.equal(list_len(strings), 1);
+    test.equal(syntax.text(strings[0], ~0), "r'\\\\'");
     ok(())
 }

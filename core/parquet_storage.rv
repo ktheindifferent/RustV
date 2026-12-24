@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A shard is a sequence of rows in the writer's typed subset. Rebuild the
+// logical fields rather than comparing serialized schemas. Different Arrow
+// writers can encode the same schema with different FlatBuffer layouts.
+use std text;
+
+fn _storage_field(_Branch node) -> result<Field> {
+    if node.repeated { return err("unexpected repeated Parquet storage field"); }
+    let name = node.name;
+    let nullable = node.nullable;
+    match node.shape {
+        _Shape::Record {
+            let mut fields = list<Field>();
+            for child in node.children { push(fields,_storage_field(child)?); }
+            return ok(record(name,fields,nullable));
+        }
+        _Shape::Sequence {
+            if text.starts_with(node.title,"LargeList(") && list_len(node.children)==1 {
+                let wrapper = node.children[0];
+                if list_len(wrapper.children)==1 {
+                    let child = _storage_field(wrapper.children[0])?;
+                    return ok(large_list(name,child,nullable));
+                }
+            }
+        }
+        _Shape::Value {
+            if node.title=="Utf8" { return ok(utf8(name,nullable)); }
+            if node.title=="LargeUtf8" { return ok(large_utf8(name,nullable)); }
+            if node.title=="Boolean" { return ok(boolean(name,nullable)); }
+            if node.title=="Int64" { return ok(int64(name,nullable)); }
+        }
+        _ {}
+    }
+    err("unsupported Parquet storage field "+name+" of type "+node.title)
+}
+
+fn _storage_schema(list<_Branch> columns) -> result<(list<Field>,text)> {
+    let mut fields = list<Field>();
+    for column in columns { push(fields,_storage_field(column)?); }
+    let layout = _layout(fields)?;
+    ok((fields,layout.arrow))
+}
+
+// No JSON round trip. In particular, preserve nulls in sparse records and
+// compare signed integers exactly even outside the binary64 integer range.
+fn _storage_cell(_Datum value) -> result<_Cell> {
+    match value {
+        _Datum::Null { ok(_Cell::Empty) }
+        _Datum::Atom(part) {
+            match part {
+                _Part::Signed(n) { ok(_Cell::Integer(n)) }
+                _Part::Boolean(flag) { ok(_Cell::Flag(flag)) }
+                _Part::String(s) { ok(_Cell::String(s)) }
+                _ { err("unsupported Parquet storage cell") }
+            }
+        }
+        _Datum::Fields(fields) {
+            let mut children = list<_Cell>();
+            for pair in fields {
+                let (_,item) = pair;
+                push(children,_storage_cell(item)?);
+            }
+            ok(_Cell::Children(children))
+        }
+        _Datum::Items(items) {
+            let mut children = list<_Cell>();
+            for item in items { push(children,_storage_cell(item)?); }
+            ok(_Cell::Children(children))
+        }
+    }
+}
+
+fn _same_cells(list<_Cell> left, list<_Cell> right) -> bool {
+    if list_len(left)!=list_len(right) { return false; }
+    for i, a in left {
+        let b = right[i];
+        match a {
+            _Cell::Empty {
+                if let _Cell::Empty = b { continue; }
+                return false;
+            }
+            _Cell::Integer(x) {
+                let _Cell::Integer(y) = b else { return false; };
+                if x!=y { return false; }
+            }
+            _Cell::Flag(x) {
+                let _Cell::Flag(y) = b else { return false; };
+                if x!=y { return false; }
+            }
+            _Cell::String(x) {
+                let _Cell::String(y) = b else { return false; };
+                if x!=y { return false; }
+            }
+            _Cell::Children(xs) {
+                let _Cell::Children(ys) = b else { return false; };
+                if !_same_cells(xs,ys) { return false; }
+            }
+        }
+    }
+    true
+}

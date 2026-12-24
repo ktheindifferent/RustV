@@ -155,9 +155,11 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")),
         (Path::new("core/native_initrd.rv"), include_str!("../core/native_initrd.rv")),
         (Path::new("core/native_paging.rv"), include_str!("../core/native_paging.rv")),
+        (Path::new("core/native_fault.rv"), include_str!("../core/native_fault.rv")),
         (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
         (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
         (Path::new("core/native_canvas.rv"), include_str!("../core/native_canvas.rv")),
+        (Path::new("core/native_atlas.rv"), include_str!("../core/native_atlas.rv")),
         (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
         (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
         (Path::new("core/native_keys.rv"), include_str!("../core/native_keys.rv")),
@@ -191,10 +193,13 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         ""
     };
     let items = compile_sources(&sources, &mut libraries)?;
-    Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
+    Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvSequence, RvWriteIndex}};\n{items}
         pub type Allocation = rv_Allocation;
         pub type HeapStats = rv_HeapStats;
         pub type PageFlags = rv_PageFlags;
+        pub type Gate = rv_Gate;
+        pub type Fault = rv_Fault;
+        pub type PageFault = rv_PageFault;
         pub type Mapping = rv_Mapping;
         pub type PageStats = rv_PageStats;
         pub type BootFile = rv_BootFile;
@@ -219,6 +224,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type PciLocation = rv_PciLocation;
         pub type Console = rv_Console;
         pub type Canvas = rv_Canvas;
+        pub type Atlas = rv_Atlas;
+        pub type Sprite = rv_Sprite;
         pub type Point = rv_Point;
         pub type WorkId = rv_WorkId;
         pub type Dispatch = rv_Dispatch;
@@ -256,6 +263,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type KeyEvent = rv_KeyEvent;
         pub type Pointer = rv_Pointer;
         pub type MouseEvent = rv_MouseEvent;
+        pub type MouseSample = rv_MouseSample;
         pub type KeySample = rv_KeySample;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
@@ -332,6 +340,7 @@ embedded_modules! {
     "arduino" => include_str!("../stdlib/modules/arduino_types.rs"),
     "firmware" => include_str!("../stdlib/modules/firmware_types.rs"),
     "source" => include_str!("../stdlib/modules/source_types.rs"),
+    "modbus" => include_str!("../stdlib/modules/modbus_types.rs"),
     "mqtt" => include_str!("../stdlib/modules/mqtt_types.rs"),
     "wire" => include_str!("../stdlib/modules/wire_types.rs"),
     "devices" => include_str!("../stdlib/modules/devices_types.rs"),
@@ -354,9 +363,10 @@ embedded_modules! {
     "seq" => include_str!("../stdlib/modules/seq_types.rs"),
     "stats" => include_str!("../stdlib/modules/stats_types.rs"),
     "text" => include_str!("../stdlib/modules/text_types.rs"),
+    "tracing" => include_str!("../stdlib/modules/tracing_types.rs"),
     "tween" => "",
     "unicode" => "",
-    "url" => "pub type Ip = rv_Ip;\n",
+    "url" => "pub type Ip = rv_Ip;\npub type Network = rv_Network;\n",
 }
 
 // A RustV library can import other libraries. Follow their declarations
@@ -377,6 +387,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 ..Default::default()
             };
             let mut inputs = vec![(Path::new(&filename), source)];
+            if name == "tracing" {
+                inputs.push((Path::new("core/json_string.rv"), include_str!("../core/json_string.rv")));
+            }
             if name == "url" {
                 inputs.push((Path::new("core/url_address.rv"), include_str!("../core/url_address.rv")));
             }
@@ -409,6 +422,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             }
             if name == "tensor" {
                 inputs.push((Path::new("core/tensor_quantized.rv"), include_str!("../core/tensor_quantized.rv")));
+                inputs.push((Path::new("core/tensor_spatial.rv"), include_str!("../core/tensor_spatial.rv")));
             }
             if name == "autodiff" {
                 inputs.push((Path::new("core/autodiff_ops.rv"), include_str!("../core/autodiff_ops.rv")));
@@ -426,6 +440,8 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/uefi_io.rv"), include_str!("../core/uefi_io.rv")));
                 inputs.push((Path::new("core/uefi_timer.rv"), include_str!("../core/uefi_timer.rv")));
                 inputs.push((Path::new("core/uefi_events.rv"), include_str!("../core/uefi_events.rv")));
+                inputs.push((Path::new("core/uefi_fault.rv"), include_str!("../core/uefi_fault.rv")));
+                inputs.push((Path::new("core/uefi_link.rv"), include_str!("../core/uefi_link.rv")));
             }
             if name == "ui" {
                 inputs.push((Path::new("core/ui_view.rv"), include_str!("../core/ui_view.rv")));
@@ -447,6 +463,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/http_date.rv"), include_str!("../core/http_date.rv")));
                 inputs.push((Path::new("core/http_content.rv"), include_str!("../core/http_content.rv")));
                 inputs.push((Path::new("core/http_response.rv"), include_str!("../core/http_response.rv")));
+                inputs.push((Path::new("core/http_tus.rv"), include_str!("../core/http_tus.rv")));
             }
             if name == "encoding" {
                 inputs.push((Path::new("core/encoding_sync.rv"), include_str!("../core/encoding_sync.rv")));
@@ -456,6 +473,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/seeded.rv"), include_str!("../core/seeded.rv")));
             }
             if name == "arduino" {
+                inputs.push((Path::new("core/arduino_records.rv"), include_str!("../core/arduino_records.rv")));
                 inputs.push((Path::new("core/arduino_blocks.rv"), include_str!("../core/arduino_blocks.rv")));
                 inputs.push((Path::new("core/arduino_control.rv"), include_str!("../core/arduino_control.rv")));
                 inputs.push((Path::new("core/arduino_avr.rv"), include_str!("../core/arduino_avr.rv")));
@@ -698,13 +716,16 @@ pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()>
         library(backend, name, &file.ok_or_else(|| format!("missing LanternEngine library {name}"))?)?;
     }
     // The portable game component contains SDL and Lantern. The full SDK
-    // additionally publishes the network and serialization dependencies.
+    // also exposes its RustV HTTP client and the host serialization libraries.
     if cfg!(portable_sdk) {
         return Ok(());
     }
+    backend.arg("-L").arg(sdk).arg("-L").arg(sdk.join("stdlib-deps"));
+    library(backend, "rustv_std", &sdk.join("librustv_std.rlib"))?;
+    library(backend, "rustv_modules", &sdk.join("librustv_modules.rlib"))?;
     let libraries = fs::read_to_string(sdk.join("packages/host-libraries.txt"))
         .map_err(|e| format!("missing native host library manifest: {e}"))?;
-    let mut required = std::collections::BTreeSet::from(["serde", "serde_json", "reqwest"]);
+    let mut required = std::collections::BTreeSet::from(["serde", "serde_json", "url"]);
     for line in libraries.lines() {
         let (name, file) = line
             .split_once(' ')

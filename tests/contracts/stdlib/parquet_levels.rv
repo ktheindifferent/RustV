@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std binary;
+use std bytes as buf;
+use std encoding as enc;
+use std test;
+
+// Read individual bits without sharing the decoder's byte-at-a-time
+// logic. Legacy streams put the first bit at the top of each byte.
+fn parquet_bits(bytes data, int width, int count, bool legacy) -> list<int> {
+    let mut values = list<int>();
+    for i in 0..count {
+        let mut value = 0;
+        for j in 0..width {
+            let pos = i*width+j;
+            let bit = if legacy { 7-pos%8 } else { pos%8 };
+            let shift = if legacy { width-j-1 } else { j };
+            value |= ((data[pos/8] >> bit)&1) << shift;
+        }
+        push(values,value);
+    }
+    values
+}
+
+fn test_parquet_bit_slices() -> result<unit> {
+    trials(|n| {
+        let width = n%65;
+        let count = draw(n,0)%35;
+        let size = (width*count+7)/8;
+        let raw = sample_bytes(n,size);
+        let data = buf.join([hex"aa55",raw,hex"ee"],b"");
+        let mask = if width == 64 { MAX_INT } else { (1<<width)-1 };
+        test.equal(_bit_width(mask),width);
+        for legacy in [false,true] {
+            let expected = parquet_bits(raw,width,count,legacy);
+            let actual = _unpack(data,2,width,count,legacy,[n])?;
+            test.equal(actual,[n,..expected]);
+            if size > 0 {
+                let short = data[..size+1];
+                test.expect(is_err(_unpack(short,2,width,count,legacy,[])),"partial final byte");
+            }
+            if legacy && width != 0 {
+                test.equal(_level_stream(data,2,count,mask,4,false,0)?,(expected,size+2));
+            }
+        }
+        test.expect(is_err(_unpack(data,MAX_INT,width,count,false,[])),"impossible offset");
+        test.expect(is_err(_unpack(data,2,65,count,false,[])),"width above 64");
+        test.expect(is_err(_level_stream(data,2,count,0,3,true,1)),"levels on a required field");
+        test.expect(is_err(_level_stream(data,2,count,1,4,true,0)),"legacy encoding on a V2 page");
+        ok(())
+    })
+}
+
+fn test_parquet_hybrid_counts() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%32;
+        let maximum = (1<<width)-1;
+        let repeat = 1+draw(n,0)%63;
+        let take = 1+draw(n,1)%8;
+        let count = repeat+take;
+        let packed = sample_bytes(draw(n,2),width);
+        let run = buf.join([enc.uint_le(repeat*2,1)?,enc.uint_le(maximum,(width+7)/8)?,
+                            hex"03",packed],b"");
+        let size = buf.len(run);
+        let values = parquet_bits(packed,width,take,false);
+        let first = [for i in 0..repeat { maximum }];
+        let expected = [..first,..values];
+        let v1 = buf.join([hex"ab",enc.uint_le(size,4)?,run,hex"ff"],b"");
+        test.equal(_level_stream(v1,1,count,maximum,3,false,0)?,(expected,size+5));
+        test.equal(_level_stream(v1,5,count,maximum,3,true,size)?,(expected,size+5));
+        test.expect(is_err(_hybrid(run,0,size,width,repeat,maximum)),"unused packed group");
+        test.expect(is_err(_hybrid(run,0,size,width,repeat-1,maximum)),"repetition past limit");
+        test.expect(is_err(_hybrid(run,0,size,width,repeat+9,maximum)),"absent packed group");
+        test.expect(is_err(_hybrid(run,0,size,width,count,maximum-1)),"repeated value outside range");
+        test.expect(is_err(_hybrid(run,0,size-1,width,count,maximum)),"missing packed byte");
+        test.expect(is_err(_hybrid(run,size,0,width,count,maximum)),"inverted range");
+        test.expect(is_err(_hybrid(run,0,size+1,width,count,maximum)),"range past input");
+        test.expect(is_err(_hybrid(run,0,size,33,count,maximum)),"width above 32");
+        for bad in [hex"00",hex"01",hex"8080808010",hex"0380"] {
+            test.expect(is_err(_hybrid(bad,0,buf.len(bad),1,8,0)),"bad group or packed level");
+        }
+        ok(())
+    })
+}
+
+// A 128-value block has four 32-value mini-blocks. Cross both boundaries
+// and put arbitrary nonzero bits after the last requested value.
+fn test_parquet_delta_windows() -> result<unit> {
+    trials(|n| {
+        let bits = if draw(n,0)%2 == 0 { 32 } else { 64 };
+        let mask = if bits == 32 { 0xffffffff } else { MAX_INT };
+        let first = n&mask;
+        let starts = [1,2,31,32,33,34,64,65,128,129,130,136];
+        let count = starts[draw(n,1)%list_len(starts)];
+        let zig = if first <= mask/2 { 2*first } else { 2*(mask-first)+1 };
+        let falling = draw(n,2)%2 == 0;
+        let mut chunks = [hex"800104",binary.pack_varint(count),binary.pack_varint(zig)];
+        let mut values = [first];
+        let mut value = first;
+        while list_len(values) < count {
+            push(chunks,if falling { hex"0101010101" } else { hex"0001010101" });
+            for i in 0..4 {
+                if list_len(values) == count { break; }
+                let block = sample_bytes(draw(n,list_len(values)+3),4);
+                push(chunks,block);
+                for j in 0..32 {
+                    if list_len(values) == count { break; }
+                    let one = block[j/8] & (1 << (j%8)) != 0;
+                    if falling && !one { value = if value == 0 { mask } else { value-1 }; }
+                    if !falling && one { value = if value == mask { 0 } else { value+1 }; }
+                    push(values,value);
+                }
+            }
+        }
+        let packed = buf.join(chunks,b"");
+        let data = buf.join([hex"55",packed,hex"ffe0"],b"");
+        let stop = 1+buf.len(packed);
+        test.equal(_deltas(data,1,count,bits)?,(values,stop));
+        test.expect(is_err(_deltas(data[..stop-1],1,count,bits)),"short delta mini-block");
+        test.expect(is_err(_deltas(data,1,count+1,bits)),"different delta count");
+        let oversized = buf.join([hex"800104020000",enc.uint_le(bits+1,1)?,hex"000000"],b"");
+        test.expect(is_err(_deltas(oversized,0,2,bits)),"delta width past physical size");
+        for malformed in [hex"00010100",hex"8001000100",hex"8001030100",hex"8001080100"] {
+            test.expect(is_err(_deltas(malformed,0,1,bits)),"invalid block geometry");
+        }
+        ok(())
+    })
+}
+
+fn page_bound_header(int count, int plain, int stored, int rows, int nulls,
+                     int definitions, int repetitions) -> result<bytes> {
+    ok(buf.join([hex"150615",binary.pack_varint(plain*2),hex"15",binary.pack_varint(stored*2),hex"5c15",
+                 binary.pack_varint(count*2),hex"15",binary.pack_varint(nulls*2),hex"15",binary.pack_varint(rows*2),
+                 hex"150015",binary.pack_varint(definitions*2),hex"15",binary.pack_varint(repetitions*2),
+                 hex"120000"],b""))
+}
+
+// Check container bounds without allocating multi-megabyte page bodies.
+fn test_parquet_header_limits() -> result<unit> {
+    trials(|n| {
+        let limit = 335544320;
+        let cells = 16777216;
+        let footer = 134217728;
+        let span = 1+n%limit;
+        let count = 1+n%cells;
+        let rep = draw(n,0)%(span+1);
+        let defs = span-rep;
+        let nulls = draw(n,1)%(count+1);
+        let page = page_bound_header(count,span,span,count,nulls,defs,rep)?;
+        let header = _page_header(buf.concat(page,hex"ff"))?;
+        test.equal((header.count,header.header,header.rows,header.nulls),(count,buf.len(page),count,nulls));
+        test.equal((header.plain,header.stored,header.rep_bytes,header.def_bytes),(span,span,rep,defs));
+        test.expect(!header.compressed,"incorrect compression flag");
+        let large = page_bound_header(cells,limit,limit,cells,cells,0,0)?;
+        test.equal(_page_header(large)?.count,cells);
+        for bad in [
+            page_bound_header(cells+1,1,1,0,0,0,0)?,
+            page_bound_header(1,limit+1,1,0,0,0,0)?,
+            page_bound_header(1,1,limit+1,0,0,0,0)?,
+            page_bound_header(count,span,span,count+1,0,defs,rep)?,
+            page_bound_header(count,span,span,0,count+1,defs,rep)?,
+            page_bound_header(count,span-1,span,0,0,defs,rep)?,
+            page_bound_header(count,span,span-1,0,0,defs,rep)?,
+            page[..buf.len(page)-1]
+        ] { test.expect(is_err(_page_header(bad)),"invalid V2 header"); }
+        for bound in [limit,limit+1] {
+            let wide = binary.pack_varint(2*bound);
+            for lengths in [buf.join([wide,hex"1500"],b""),buf.join([hex"0015",wide],b"")] {
+                let index = buf.join([hex"150215",lengths,hex"3c0000"],b"");
+                test.equal(is_ok(_page_header(index)),bound==limit);
+            }
+        }
+        test.expect(is_ok(_footer_size(footer)) && is_err(_footer_size(footer+1)),"footer boundary");
+        test.equal(is_ok(_footer_size(n)),n<=footer);
+        test.equal(is_ok(_page_sizes(n,0,0)),n<=cells);
+        test.equal(is_ok(_page_sizes(0,n,n)),n<=limit);
+        ok(())
+    })
+}
+
+// Forwarding an invalid count or offset between helpers must still
+// return an error before a bit count or a byte range can overflow.
+fn test_parquet_level_ranges() -> result<unit> {
+    trials(|n| {
+        let size = draw(n,0)%18;
+        let data = sample_bytes(n,size);
+        let too_many = if n%2 == 0 { 16777217 } else { MAX_INT };
+        test.expect(is_err(_level_stream(data,size+1,1,0,3,false,0)),"offset after end");
+        test.expect(is_err(_level_stream(data,size,too_many,0,3,true,0)),"page count limit");
+        test.expect(is_err(_level_stream(data,size,1,1,3,true,MAX_INT)),"overflowing byte range");
+        test.expect(is_err(_unpack(data,size,1,too_many,false,[])),"overflowing bit count");
+        test.expect(is_err(_hybrid(hex"0300",0,2,1,too_many,1)),"overflowing group count");
+        test.expect(is_err(_deltas(hex"8001040100",0,1,1+n%31)),"wrong delta word size");
+        ok(())
+    })
+}

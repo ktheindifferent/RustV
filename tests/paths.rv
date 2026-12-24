@@ -10,7 +10,129 @@ fn check(lantern.Route track, f32 t, f32 x, f32 y) -> result<unit> {
     return ok(());
 }
 
+fn rail_close(f32 a, f32 b) -> bool {
+    math.abs(a-b) <= 0.0002
+}
+
+fn route_examples() -> result<unit> {
+    let a = lantern.Vec2(8.0,12.0);
+    let b = lantern.Vec2(20.0,12.0);
+    let c = lantern.Vec2(20.0,48.0);
+    let d = lantern.Vec2(8.0,48.0);
+    let path = lantern.route([a,a,b,b,b,c,c])?;
+    let start = lantern.sample_route(path,-10.0,false)?;
+    let bend = lantern.sample_route(path,12.0,false)?;
+    let end = lantern.sample_route(path,99.0,false)?;
+    if start.segment != 1 || start.tangent.x != 1.0 || start.distance != 0.0 ||
+        bend.segment != 4 || bend.tangent.y != 1.0 || bend.point.y != 12.0 ||
+        end.segment != 4 || end.tangent.y != 1.0 || end.distance != 48.0 || end.point.y != 48.0 {
+        return err("stops and tangents");
+    }
+    if lantern.sample_route(path,-1.0,true)?.distance != 47.0 ||
+        lantern.sample_route(path,96.0,true)?.distance != 0.0 ||
+        lantern.sample_route(path,61.0,true)?.point.y != 13.0 { return err("route wrap"); }
+    let crossing = lantern.route([a,c,d,b])?;
+    let center = lantern.nearest_route(crossing,lantern.Vec2(14.0,30.0))?;
+    if center.segment != 0 || center.point.x != 14.0 || center.point.y != 30.0 {
+        return err("crossing tie order");
+    }
+    let corner = lantern.nearest_route(path,lantern.Vec2(32.0,9.0))?;
+    let side = lantern.nearest_route(path,lantern.Vec2(29.0,32.0))?;
+    let tied = lantern.nearest_route(path,lantern.Vec2(17.0,15.0))?;
+    if corner.segment != 4 || corner.distance != 12.0 || !rail_close(side.distance,32.0) ||
+        !rail_close(side.point.x,20.0) || !rail_close(side.point.y,32.0) || tied.segment != 1 {
+        return err("closest point on right angle");
+    }
+    let detail = lantern.route([lantern.Vec2(-16000.0,0.0),lantern.Vec2(16000.0,0.0),
+        lantern.Vec2(0.0,0.0),lantern.Vec2(0.0,0.001),lantern.Vec2(0.001,0.001)])?;
+    let tip = lantern.sample_route(detail,detail.length,false)?;
+    let tiny = lantern.nearest_route(detail,lantern.Vec2(0.0,0.0005))?;
+    let turn = lantern.nearest_route(detail,lantern.Vec2(-0.001,0.002))?;
+    if tip.point.x != 0.001 || tip.segment != 3 || tip.tangent.x < 0.999 ||
+        tiny.segment != 2 || !rail_close(tiny.point.y,0.0005) ||
+        turn.segment != 3 || turn.point.y != 0.001 || turn.point.x != 0.0 {
+        return err("lost local detail after long span");
+    }
+    let still = lantern.catmull_rom([c,c,c],16,false)?;
+    let frozen = lantern.nearest_route(still,d)?;
+    if still.length != 0.0 || lantern.sample_route(still,9.0,true)?.point.x != c.x ||
+        frozen.distance != 0.0 || lantern.length(frozen.tangent) != 0.0 { return err("stationary"); }
+    let invalid = math.from_bits(0x7fc00000);
+    let bad = lantern.Vec2(invalid,0.0);
+    let mut altered = path;
+    altered.stops[3] = 13.0;
+    if is_ok(lantern.nearest_route(altered,a)) || is_ok(lantern.nearest_route(path,bad)) ||
+        is_ok(lantern.sample_route(path,invalid,true)) || is_ok(lantern.catmull_rom([a,bad],1,false)) ||
+        is_ok(lantern.catmull_rom([a,b],2,true)) || is_ok(lantern.catmull_rom([a,b,c],513,false)) ||
+        is_ok(lantern.catmull_rom([a],6,false)) || is_ok(lantern.catmull_rom([a,b],0,false)) ||
+        is_ok(lantern.catmull_rom([a,b,c,d],257,true)) {
+        return err("invalid spline or stale distances");
+    }
+    let line = lantern.catmull_rom([a,a,b,b],8,false)?;
+    if list_len(line.points) != 9 || !rail_close(line.points[3].x,12.5) || line.length != 12.0 {
+        return err("collinear endpoints");
+    }
+    let ring = lantern.catmull_rom([a,b,c,c,d,a],12,true)?;
+    if list_len(ring.points) != 49 || ring.points[12].x != b.x || ring.points[24].y != c.y ||
+        ring.points[36].x != d.x || ring.points[48].y != a.y || !(ring.length > 96.0) {
+        return err("missing spline waypoints");
+    }
+    let first = lantern.sample_route(ring,0.0,false)?;
+    let last = lantern.sample_route(ring,ring.length,false)?;
+    if lantern.dot(first.tangent,last.tangent) < 0.94 { return err("closed seam"); }
+    ok(())
+}
+
+
+fn route_trials() -> result<unit> {
+    // Native tests run all trials. The manual runs the same set in
+    // independent browser sessions with one half-open range per session.
+    let mut first = 1;
+    let mut stop = 257;
+    if list_len(args()) == 2 {
+        first = parse_int(path_text(args()[0])?)?;
+        stop = parse_int(path_text(args()[1])?)?;
+        if first == 0 || stop > 257 || first >= stop { return err("invalid trial range"); }
+    }
+    for i in first..stop {
+        // Independently project onto an axis-aligned segment. Include
+        // end clamps, signed wraps and a reversed direction.
+        let width = math.from_int(3+(i*67)%512);
+        let left = math.from_int((i*11)%57)-28.0;
+        let x = math.from_int((i*37)%709)-80.0;
+        let y = math.from_int((i*7)%131)-65.0;
+        let a = lantern.Vec2(left,y);
+        let b = lantern.Vec2(left+width,y);
+        let forward = i%2 == 0;
+        let path = if forward { lantern.route([a,a,b])? } else { lantern.route([b,a,a])? };
+        let hit = lantern.nearest_route(path,lantern.Vec2(x,100.0))?;
+        let along = clamp(x-left,0.0,width);
+        let d = if forward { along } else { width-along };
+        if !rail_close(hit.point.x,left+along) || hit.point.y != y ||
+            !rail_close(hit.distance,d) || !rail_close(hit.tangent.x,if forward { 1.0 } else { -1.0 }) {
+            return err(f"closest point {i}");
+        }
+        let again = lantern.sample_route(path,d-width*3.0,true)?;
+        if !rail_close(again.distance,if d == width { 0.0 } else { d }) {
+            return err(f"wrapped sample {i}");
+        }
+        let curve = lantern.catmull_rom([a,b,lantern.Vec2(b.x+23.0,y+50.0),
+            lantern.Vec2(a.x,y+80.0)],8,i%2 == 0)?;
+        let q = curve.length*math.from_int(i)/257.0;
+        let rider = lantern.sample_route(curve,q,false)?;
+        let near = lantern.nearest_route(curve,rider.point)?;
+        if !rail_close(1.0,lantern.length(rider.tangent)) ||
+            lantern.distance(near.point,rider.point) > 0.0005 ||
+            math.abs(near.distance-q) > 0.0005 {
+            return err(f"sample round trip {i}");
+        }
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    route_examples()?;
+    route_trials()?;
     let a = lantern.Vec2(8.0, 12.0);
     let b = lantern.Vec2(20.0, 12.0);
     let c = lantern.Vec2(20.0, 48.0);

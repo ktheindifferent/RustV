@@ -128,3 +128,42 @@ fn test_url_origins() -> result<unit> {
         ok(())
     })
 }
+
+fn test_url_networks() -> result<unit> {
+    let block = option_ok_or(url.network("192.0.2.173/26"),"IPv4 block")?;
+    test.equal(block.text,"192.0.2.173/26");
+    test.equal(block.first.text,"192.0.2.128");
+    test.equal(block.last.text,"192.0.2.191");
+    let mapped = option_ok_or(url.network("::ffff:192.0.2.173/122"),"mapped block")?;
+    test.equal(mapped.first.text,"::ffff:192.0.2.128");
+    test.equal(mapped.last.text,"::ffff:192.0.2.191");
+    test.expect(!url.contains_ip(block,mapped.address) && !url.contains_network(mapped,block),
+                "different address families");
+    for bad in ["","/24","192.0.2.0","192.0.2.0/","192.0.2.0/33","192.0.2.0/-1",
+                "192.0.2.0/000","192.0.2.01/24","192.0.2.1/0/0","::/129","::/ 7",
+                "[::]/64","::/+1","fe80::1%a/64","a.invalid/8","::/١","::/128 "] {
+        test.expect(is_none(url.network(bad)),"invalid CIDR literal");
+    }
+    trials(|n| {
+        let raw = draw(n,0) & 0xffffffff;
+        let prefix = n%33;
+        let literal = text_join([for shift in [24,16,8,0] { int_text((raw >> shift)&255) }],".");
+        let v4 = option_ok_or(url.network(literal+"/"+int_text(prefix)),"CIDR spelling")?;
+        let host = (1 << (32-prefix))-1;
+        for i in 0..4 {
+            let bit = (3-i)*8;
+            test.equal(v4.first.octets[i],((raw & ~host) >> bit)&255);
+            test.equal(v4.last.octets[i],((raw | host) >> bit)&255);
+        }
+        let v6 = option_ok_or(url.network("2001:0DB8:ABCD::ff/"+int_text(n%129)),"IPv6 block")?;
+        for net in [v4,v6] {
+            test.expect(url.contains_ip(net,net.first) && url.contains_ip(net,net.last) &&
+                        url.contains_ip(net,net.address) && url.contains_network(net,net),"inclusive range");
+            let single = net.last.text + "/" + int_text(bytes.len(net.last.octets)*8);
+            let last = option_ok_or(url.network(single),"last address")?;
+            test.expect(url.contains_network(net,last),"contained address");
+            test.equal(url.contains_network(last,net),net.prefix==last.prefix);
+        }
+        ok(())
+    })
+}

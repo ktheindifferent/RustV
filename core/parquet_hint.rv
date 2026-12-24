@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Optional Arrow IPC hints retain offsets, duration units and time zones.
+// Physical paths, offsets, lengths and repetition always come from Parquet.
+use std bytes as buf;
+use std encoding;
+
+struct _Hint(bytes data, int pointer);
+
+fn _absent() -> _Hint { _Hint(b"",0) }
+
+// A vtable can follow its object when FlatBuffers reuses a prior layout.
+fn _slot(_Hint table, int key, int width) -> result<int> {
+    let at = table.pointer;
+    if at==0 { return ok(0); }
+    let data = table.data;
+    let word = _fixed(data,at,4)?;
+    if word<=2147483647 && word>at { return err("invalid Arrow vtable"); }
+    let start = if word>2147483647 { at+(4294967296-word) } else { at-word };
+    let size = _fixed(data,start,2)?;
+    let object = _fixed(data,start+2,2)?;
+    if size<4 || size>buf.len(data)-start || object<4 || object>buf.len(data)-at {
+        return err("truncated Arrow table");
+    }
+    if size<6+2*key { return ok(0); }
+    let pos = _fixed(data,start+4+2*key,2)?;
+    if pos==0 { return ok(0); }
+    if pos<4 || pos+width>object { return err("invalid Arrow field"); }
+    ok(at+pos)
+}
+
+fn _scalar(_Hint table, int key, int width, int fallback) -> result<int> {
+    let at = _slot(table,key,width)?;
+    if at==0 { return ok(fallback); }
+    _fixed(table.data,at,width)
+}
+
+fn _target(bytes data, int pos) -> result<_Hint> {
+    let rel = _fixed(data,pos,4)?;
+    if rel<4 || pos+rel+4>buf.len(data) { return err("invalid Arrow offset"); }
+    ok(_Hint(data,pos+rel))
+}
+
+fn _link(_Hint table, int key) -> result<_Hint> {
+    let at = _slot(table,key,4)?;
+    if at==0 { return ok(_absent()); }
+    _target(table.data,at)
+}
+
+fn _hint_text(_Hint table, int key) -> result<text> {
+    let dest = _link(table,key)?;
+    if dest.pointer==0 { return ok(""); }
+    let size = _fixed(dest.data,dest.pointer,4)?;
+    let at = dest.pointer+4;
+    if size>buf.len(dest.data)-at { return err("truncated Arrow string"); }
+    encoding.text(dest.data[at..at+size])
+}
+
+fn _subfield(_Hint vector, int index) -> result<_Hint> {
+    if vector.pointer==0 { return ok(_absent()); }
+    let count = _fixed(vector.data,vector.pointer,4)?;
+    if index>=count { return err("missing Arrow field"); }
+    _target(vector.data,vector.pointer+4+index*4)
+}
+
+fn _dict_key(_Hint field) -> result<text> {
+    let dict = _link(field,4)?;
+    if dict.pointer==0 { return ok(""); }
+    let kind = _link(dict,1)?;
+    let width = _scalar(kind,0,4,32)?;
+    let sign = _scalar(kind,1,1,1)?;
+    if width!=8 && width!=16 && width!=32 && width!=64 {
+        return err("invalid Arrow dictionary key");
+    }
+    let prefix = if sign==0 { "UInt" } else { "Int" };
+    ok(prefix+int_text(width))
+}
+
+fn _hints(text encoded) -> result<_Hint> {
+    let data = encoding.decode64(encoded)?;
+    let marker = _fixed(data,0,4)?;
+    let (at,size) = if marker==4294967295 { (8,_fixed(data,4,4)?) } else { (4,marker) };
+    if size>buf.len(data)-at { return err("truncated Arrow schema"); }
+    let message = _target(data[at..at+size],0)?;
+    if _scalar(message,1,1,0)?!=1 { return err("expected Arrow schema message"); }
+    let schema = _link(message,2)?;
+    _link(schema,1)
+}

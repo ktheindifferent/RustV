@@ -21,24 +21,25 @@ def command(driver, *args, success=True):
 # files may import modules the main file never names (e.g. tensor uses
 # bytes only in its quantized operations).
 PARTS = {
-    "arduino": ("arduino_blocks", "arduino_control", "arduino_avr"),
+    "arduino": ("arduino_records", "arduino_blocks", "arduino_control", "arduino_avr"),
     "autodiff": ("autodiff_ops", "autodiff_recurrent"),
     "bytes": ("byte_search", "byte_runs", "byte_segments", "utf8_decode"),
     "disk": ("disk_tables",),
     "encoding": ("encoding_sync",),
     "error": ("error_context",),
     "fat": ("fat_tables",),
-    "http_stream": ("calendar", "utc", "http_date", "http_content", "http_response"),
+    "http_stream": ("calendar", "utc", "http_date", "http_content", "http_response", "http_tus"),
     "initrd": ("cpio",),
     "music": ("notes",),
     "physics": ("physics_contacts", "physics_solver"),
     "random": ("random_draw", "seeded"),
     "sensors": ("sensors_trace",),
     "stats": ("stats_series",),
-    "tensor": ("tensor_quantized",),
+    "tensor": ("tensor_quantized", "tensor_spatial"),
     "text": ("byte_search", "text_case", "text_views", "decimal", "decimal_shortest", "text_decimal"),
-    "uefi": ("uefi_serial", "uefi_ata", "uefi_io", "uefi_timer", "uefi_events"),
+    "uefi": ("uefi_serial", "uefi_ata", "uefi_io", "uefi_timer", "uefi_events", "uefi_fault", "uefi_link"),
     "ui": ("ui_view", "ui_overlay"),
+    "url": ("url_address",),
 }
 LEXER = ("scanner", "integers", "escapes", "names")
 

@@ -186,3 +186,96 @@ export fn test_kernel_mouse_stream(int n, native.View data, native.Buffer out,
     if !guard(out,32) { return violation(report,b"stream guard"); }
     0
 }
+
+export fn test_kernel_mouse_reports(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    native.fill_u8(work,0,1024,0);
+    native.put_u16(work,0,0x40);
+    native.put_u16(work,98,512);
+    native.put_u16(work,166,0x4000);
+    native.put_u32(work,120,128);
+    let pair = native.slice(native.view(work),0,1024);
+    let id = if n%3 == 0 { 0 } else { 3+n%2 };
+    let port = (n & 1024) != 0;
+    let drive = (n & 2048) != 0;
+    let raw = 0x20000 | (id<<8) | (n&255) | (n&0xc000);
+    let some(event) = native.poll_mouse(pair,0,raw,port,drive)
+        else { return violation(report,b"valid report"); };
+    let byte = native.MouseSample(id,n&255,(n&0x4000)!=0,(n&0x8000)!=0);
+    if event.mouse != some(byte) || event.keyboard != none() || event.serial != none() ||
+        event.disk != none() || (event.drive != none()) != drive ||
+        native.length(native.io_data(pair,event)) != 0 ||
+        native.poll_keyboard(pair,0,raw,port,drive) != none() ||
+        native.poll_mouse(native.slice(pair,0,1023),0,raw,port,drive) != none() {
+        return violation(report,b"second port routing");
+    }
+    for bad in array[0x20100,0x20200,0x20500,0x20600,0x20700,0x2c500,0x30000,~0,raw|(1<<(11+n%3))] {
+        if native.poll_mouse(pair,0,bad,port,drive) != none() {
+            return violation(report,b"unrecognized status");
+        }
+    }
+    for other in array[0,1,2,0x10000|(n&255),0x1c0ff,0x1ffff] {
+        if native.poll_mouse(pair,0,other,port,drive) != native.poll_keyboard(pair,0,other,port,drive) {
+            return violation(report,b"shared report");
+        }
+    }
+    // A device fault can set the same upper bit. The task takes precedence.
+    let task = native.ata_start();
+    let some(fault) = native.poll_mouse(pair,task,0x20001,port,true)
+        else { return violation(report,b"disk fault"); };
+    if fault.mouse != none() || fault.disk != native.ata_event(pair,task,0x20001) ||
+        native.poll_mouse(pair,task,0x20001,port,false) != none() {
+        return violation(report,b"disk routing");
+    }
+    0
+}
+
+export fn test_kernel_mouse_handoff(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let pair = native.slice(native.view(work),0,1024);
+    let id = if n%3 == 0 { 0 } else { 3+n%2 };
+    let dx = n%200;
+    let mode = 0x20000 | (id << 8);
+    let state = native.view(out);
+    if !native.mouse_init(out,0,510,100) || !native.mouse_place(out,native.Point(8,20)) {
+        return violation(report,b"pointer setup");
+    }
+    let some(quiet) = native.poll_mouse(pair,0,2,false,false)
+        else { return violation(report,b"deadline"); };
+    let some(key) = native.poll_mouse(pair,0,0x1001e,false,false)
+        else { return violation(report,b"keyboard"); };
+    let frame = array[9,dx,3,1];
+    let size = if id == 0 { 3 } else { 4 };
+    for i in 0..size {
+        let value = frame[i];
+        let some(event) = native.poll_mouse(pair,0,mode|value,false,false)
+            else { return violation(report,b"input byte"); };
+        if native.read_mouse(out,key) != none() || native.read_mouse(out,quiet) != none() {
+            return violation(report,b"interleaved report");
+        }
+        let change = native.read_mouse(out,event);
+        if i+1 < size {
+            if change != none() { return violation(report,b"short frame"); }
+        } else {
+            let some(e) = change else { return violation(report,b"last byte"); };
+            let down = if id == 0 { 0 } else { 1 };
+            if e.before != native.Pointer(8,20,0) || e.after != native.Pointer(8+dx,17,1) ||
+                e.wheel_down != down || e.pressed != 1 || e.cancelled {
+                return violation(report,b"negotiated packet");
+            }
+        }
+    }
+    // A mid-drag switch of packet format must cancel the press just
+    // as a corrupted byte would. No extra click may follow the loss.
+    let other = if id == 0 { 0x20300 } else { 0x20000 };
+    let fault = if n%4 == 0 { other } else { mode | ((n%4)<<14) };
+    let some(input) = native.poll_mouse(pair,0,fault|9,false,false)
+        else { return violation(report,b"lost input"); };
+    if native.mouse_step(out,9) != none() { return violation(report,b"start"); }
+    let some(stopped) = native.read_mouse(out,input) else { return violation(report,b"cancel"); };
+    if !stopped.cancelled || stopped.released != 1 || stopped.after != native.Pointer(8+dx,17,0) ||
+        native.mouse_pointer(state) != some(stopped.after) || native.u8(state,7) != 0 || !guard(out,32) {
+        return violation(report,b"lost gesture");
+    }
+    0
+}

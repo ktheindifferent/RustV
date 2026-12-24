@@ -26,7 +26,9 @@ def main():
     assert "binary.Decoder" not in found and "encoding._hex" not in found
     assert len(functions["error"]["rustv"]) == 21
     assert set(functions["error"]["other"]) == {"error.here", "error.trace"}
-    assert {"http.json_body", "http.read_json"} <= set(functions["http"]["rustv"])
+    assert {"http.request", "http.query", "http.set_header", "http.send", "http.json_body",
+            "http.read_json", "http.get", "http.get_retry", "http.get_retry_all", "http.link",
+            "http.get_text", "http.get_public_bytes"} <= set(functions["http"]["rustv"])
     assert {"encoding.base64", "encoding.hex", "encoding.sha1",
             "encoding.sha1_parts", "encoding.sha1_bucket", "encoding.sha256",
             "encoding.sha256_parts", "encoding.u64_le", "encoding.uint_le", "encoding.uint_be",
@@ -39,6 +41,12 @@ def main():
             "text.view_find", "text.view_trim", "text.view_split", "text.view_join",
             "text.lower", "text.upper", "text.identifier_words", "text.is_alphanumeric",
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
+    assert {"service.install", "service.install_on_login", "service.remove", "service.start",
+            "service.status", "service.serve"} == set(functions["service"]["rustv"])
+    assert {"vault.delete", "vault.get", "vault.merge", "vault.names", "vault.set"} == set(functions["vault"]["rustv"])
+    assert set(functions["log"]["rustv"]) == {"log.error", "log.debug", "log.info", "log.warn"}
+    assert {"tracing.filter", "tracing.enabled", "tracing.event", "tracing.span",
+            "tracing.record", "tracing.open", "tracing.close"} == set(functions["tracing"]["rustv"])
     assert {"json.pointer_parts", "json.pointer_text", "json.fixed", "json.number_between"} <= set(functions["json"]["rustv"])
     assert {"json.raw_array", "json.raw_field", "json.stream", "json.stream_bytes", "json.buffer",
             "json.feed", "json.finish", "json.offset", "json.buffered"} <= set(functions["json"]["rustv"])
@@ -143,7 +151,8 @@ def main():
     for name in ("stats.Table", "stats.Column", "stats.Frequency", "stats.Series", "stats.Summary"):
         assert not any(item["name"] == name for item in api)
     assert set(functions["time"]["rustv"]) == {
-        "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339"}
+        "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339",
+        "time.zone_offset", "time.format_zoned"}
     assert "task.cpu_count" in functions["task"]["rustv"]
     assert len(functions["terminal"]["rustv"]) == 6 and not functions["terminal"]["other"]
     assert not any(item["name"] in {"terminal.Colors", "terminal.Size"} for item in api)

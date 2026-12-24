@@ -140,6 +140,9 @@ In a measured report, **Direct calls** counts functions reached during
 trials by a test that references them. A dashed outline marks a function
 without a matching trial in this suite. The expanded source summary
 lists functions with no match across all suites.
+For example, `stdlib.filesystem` calls `fs.read_range_stamped` on a copy.
+It checks byte ranges that start inside a UTF-8 character, an extra byte
+past the end and a stale stamp after replacing the copy.
 
 Test Lab runs one job at a time. It keeps the six most recent reports
 in memory and saves the latest one in `build/contracts/last.json` and
@@ -166,12 +169,25 @@ build/contracts/test-lab --export build/contracts/math-run.json
 
 ## Compare test results
 
-Open **Test changes** in a report to compare it with the next older
-run in Test Lab’s history. Select a test under **Now failing**,
-**Now passing** or **Still failing** to open it in the inspector. This
-clears the filters and preserves your suite selections. The latest
-saved HTML keeps the comparison. Restarting the server restores only
-the latest JSON report.
+Choose the run to inspect under **Recent runs**. Test Lab compares it
+with the next older run by default. Use **Compare with** to pick another
+run from the same session or choose **No comparison**. Changing the
+run you inspect restores the default. Choosing a baseline leaves your
+suite selections and saved reports intact.
+
+Open **Test changes** and choose a test under **Now failing**,
+**Now passing** or **Still failing** to inspect the result. This clears
+the filters and preserves your suite selections. The saved HTML keeps
+the comparison with the previous run. Restarting the server restores
+only the latest JSON report.
+
+Before a run leaves the six-run history, select it and choose **Save
+HTML** to download a self-contained report with the comparison on
+screen. Choose **No comparison** first to omit that comparison.
+**Save JSON** downloads the displayed run alone, including its exact
+replay inputs, so you can use it as a baseline later. Downloads leave
+the server’s saved files unchanged. Review diagnostics before sharing
+reports since they can include input text and local paths.
 
 **Trial coverage changed** counts passing tests that reached different
 sets of functions during their input trials. Both runs must have
@@ -182,13 +198,22 @@ comparison and check **Baseline only** and **Current only** under
 each test. Select a function to see where the current run reached it.
 A removed call can also reflect a rename, a new seed or a changed test.
 
+**Trial locations changed** compares functions that input trials reached
+in both runs on the same source snapshot. Expand **Test changes** to
+see which lines and branch outcomes only one run reached.
+A location reached only in a fixed example still counts as missed by
+trials. Results combine all tests in each run, so check the selected
+suites, seed and draw range when investigating a change. Select the
+function name to inspect its current coverage. Test Lab counts compiler,
+SDK, direct source and kernel measurements separately.
+
 Choose **Copy command** to rerun suites with a changed result or a
 different set of functions reached. This uses the displayed run’s
 settings. In the live dashboard, **Add to selection** preserves the
 suites you already selected. Neither control includes archived suites
 or a test whose only change is the order of the recorded calls.
 
-To choose a different baseline, keep both JSON files and run
+To compare two saved reports offline, keep both JSON files and run
 
 ```sh
 build/contracts/test-lab --export build/contracts/current.json \
@@ -248,6 +273,13 @@ characters and arbitrary bytes. They exercise joins around 512 pieces
 and require the browser engine to reject an output one byte past its
 128 KiB budget. In-memory readers and writers fail at selected records.
 The test checks the exact number of calls before processing stops.
+
+Replay `0` to filter all 256 byte values through the 14 ASCII classes
+and their complements. The tests compare the directly linked engine and
+the SDK with a separate byte classifier. They also check Unicode scalar
+escapes, zero-width word boundaries and byte offsets for Greek captures.
+A collection limit of zero returns no matches. A replacement limit of
+zero replaces all matches.
 
 Run `python3 tools/contracts.py stdlib.docopt --stage 2 --cases 1024 --seed 673257`
 for [usage patterns](api/docopt.md). The [parser tests](../tests/contracts/stdlib/docopt.rv)
@@ -331,6 +363,14 @@ index and value expressions. Invalid replacements and a failed `?`
 must leave the destination intact. Run both with
 `python3 tools/contracts.py language.widths language.updates --cases 4096`.
 
+Run `python3 tools/contracts.py language.bits language.guards --stage 2 --seed 748537 --cases 1024`
+to check shifts and bit masks. The [bit tests](../tests/contracts/language/bits.rv)
+use doubling and division to predict the result for all eight integer
+types. They check expression and assignment forms, sign extension and
+the effect on a saved copy of the list. A byte read produces an `int`.
+Shifting it is legal, but storing a result greater than 255 must stop
+the child process with a byte-range diagnostic.
+
 Use `python3 tools/contracts.py stdlib.seq stdlib.iter --cases 1024`
 for unequal inputs, stable ordering of tied keys and callbacks that
 must stop at the first error. The lazy iterator tests count input
@@ -350,6 +390,13 @@ ones and reject repeated, unknown or out-of-range fields. Run
 `python3 tools/contracts.py compiler.record_metadata compiler.syntax language.records`
 to test both the compiler helpers and their behavior in a compiled program.
 
+The [pointer tests](../tests/contracts/stdlib/json.rv) escape each key
+independently before joining the path. They check an empty path, an empty
+key, invalid escapes and strings such as `~01` that decode only once.
+A failed typed read must report the key and array index where it failed.
+For example, a map can take a list of pairs, so a malformed first pair
+must point to element zero.
+
 The [JSON limit tests](../tests/contracts/stdlib/json_limits.rv) split
 surrogate pairs at different byte offsets and check which bytes remain
 after each read. They also check signed zero, exponent overflow, field
@@ -359,6 +406,9 @@ must agree with reads on newly parsed values. Run
 
 The [command tests](../tests/contracts/stdlib/cli.rv) compare both version
 flags with the expected display name, message, stream and exit status.
+They also mix attached values, separate values, empty tags and switches
+after `--`. A value beginning with a dash must stay intact when its
+option allows it. Repeating a count flag must stop at 255.
 [Terminal tests](../tests/contracts/stdlib/terminal.rv) check the escape
 sequence for mixed-case hex channels, leading plus signs and invalid bytes
 at each position. Run
@@ -383,7 +433,18 @@ compile small sketches and decode the instructions that compute each
 result. They compare 16-bit checked, saturating and wrapping operations
 with wider integer arithmetic. They also simulate empty and ready serial
 ports and a clock tick between loads, check interrupt vectors, and reject
-unexpected memory accesses. Run `make check-arduino` for full programs in QEMU.
+unexpected memory accesses. The `let … else` sketches check both paths.
+A failed pattern must return before any store. A successful pattern
+writes the expected two bytes to SRAM.
+
+The record sketches swap fields, copy fixed arrays and restore a saved
+record. The test checks the address and value of each store, including
+temporary copies. It rejects reads from unwritten memory and checks the
+largest record that fits beside the return address. The assignment tests
+compare the line, column and message for 18 invalid forms. Replay
+`python3 tools/contracts.py stdlib.arduino_math --replay 5` for a type
+mismatch, an invalid empty array and extra tokens after an array. Run `make check-arduino`
+for full programs in QEMU.
 
 ```sh
 python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.fat_info stdlib.initrd kernel.initrd --cases 256
@@ -405,8 +466,21 @@ snapshots unchanged. Mixed integer and fractional columns check how the
 zero option affects means and variance while leaving the median and
 extrema unchanged. A column with an overflowing sum or variance must
 report an error while numeric and retain the original fields if it
-later widens to text or bytes. Run all three suites with
-`python3 tools/contracts.py stdlib.stats stdlib.stats_series stdlib.stats_columns --stage 2 --seed 171114 --cases 1024`.
+later widens to text or bytes.
+
+The [sample tests](../tests/contracts/stdlib/stats_inputs.rv) vary the
+payload of a nonfinite value, move large readings through a window
+and check the result after they leave. Replay `0` to recover a single
+unit after two larger terms cancel. The weighted trials also cancel
+unequal products and test both sides of the overflow boundary.
+The independent Python check converts binary64 readings and weights
+to exact fractions, then compares the bits of each sum, mean, weighted
+mean and complete moving window, including the sign of underflow.
+
+```sh
+python3 tools/contracts.py stdlib.stats stdlib.stats_inputs stdlib.stats_series stdlib.stats_columns --stage 2 --seed 171114 --cases 1024
+python3 tests/stats_numeric.py
+```
 
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
 derivatives with finite differences and exact dot-product gradients.
@@ -429,6 +503,16 @@ before loading the weights again. The size tests count parameters at
 the exact limit and check that one more context position is rejected.
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --cases 1024`.
+
+Run `python3 tools/contracts.py stdlib.spatial --stage 2 --seed 821771 --cases 2048`
+to check the [image operations](../tests/contracts/stdlib/spatial.rv)
+and their gradients. A filter with a single 1 isolates one coefficient
+in a grouped convolution. When the same scalar is both the input and
+the filter, its gradient must include both contributions.
+The pooling test counts the windows containing
+each pixel, including border pixels that no window covers. The shuffle
+test checks the address of every channel in a tile. It also passes
+incomplete tiles and scale factors above the size limit.
 
 The [quantization trials](../tests/contracts/stdlib/quantized.rv) read
 four-bit and eight-bit weights from individual samples and reject
@@ -472,6 +556,28 @@ edits. The scanner checks source ranges and Unicode columns. The byte
 and encoding tests check replacement characters and Base64 padding
 against independent decoders.
 
+## Check syntax trees
+
+```sh
+python3 tools/contracts.py stdlib.syntax stdlib.syntax_inputs --stage 2 --seed 413431 --cases 512
+```
+
+Replay `0` to exercise all nine languages. The [generated programs](../tests/contracts/stdlib/syntax_inputs.rv)
+include a nest of calls next to an unrelated call. The test changes the
+visible fields on a node and checks that it still reads the original
+text and children, without crossing into its sibling. It also tries
+every byte limit in a comment containing multibyte characters.
+
+Replay `254` for a Rust raw string with 255 hashes. An almost matching
+delimiter inside the string must stay in the content. JavaScript trials
+put a line break before `in` or `instanceof`, then an identifier starting
+with `in`. They check both arms of a conditional after a Unicode line
+separator. TSX trials check where JSX text ends and an expression begins.
+
+Other trials remove a span of source and insert a broken token, a NUL
+or a line break. Every repaired child must fit its parent, and a text
+query must return a complete UTF-8 prefix within the requested limit.
+
 ## Check JSON numbers and record boundaries
 
 ```sh
@@ -507,12 +613,48 @@ one-column files in memory. They compare finite float values bit for
 bit, including negative zero and subnormals. Infinities and NaNs must
 read back as JSON null. Other columns exercise unsigned integers,
 fixed binary data, decimal scale and intervals where days and time
-have different signs.
+have different signs. The tests also decode half floats, decimal values
+up to 32 bytes wide and dictionary indices. They compare delta-encoded
+lengths with the actual byte strings, reject a truncated suffix and check
+that a V2 page's row and null counts agree with the decoded values.
 
 Replay `0` to truncate the file, request a page at the largest offset
 and try invalid writes over an existing file. Both the original bytes
 and the saved row must survive. The generated inputs also cover duplicate
 and missing columns, zero page sizes and impossible footer lengths.
+Duplicate names must fail whether the field permits nulls or requires a value.
+
+Run `python3 tools/contracts.py stdlib.parquet_nested --stage 2 --seed 559061 --cases 256`
+to check [nested row windows](../tests/contracts/stdlib/parquet_nested.rv).
+The tests distinguish null lists, empty lists and null elements, then
+compare a selection of rows and columns with the expected JSON. A small
+file made with PyArrow exercises maps, nanosecond durations, two time
+zones and delta-encoded integers. Running the tests needs no PyArrow
+installation.
+
+Run `python3 tools/contracts.py stdlib.parquet_metadata --stage 2 --cases 1024 --seed 719283`
+to check [compact Thrift and Arrow metadata](../tests/contracts/stdlib/parquet_metadata.rv)
+in memory. The tests read signed and unsigned limits, shrink the node
+budget by one and compare 32 levels of nesting with 33. They mutate the
+record bytes and reparse each accepted record without its suffix.
+Arrow tests cover offset direction, dictionary widths and time units.
+Replay `0` and `1` for lists of 14 and 15 items, where the count
+moves from the header into a separate integer.
+
+Run `python3 tools/contracts.py stdlib.parquet_storage --stage 2 --seed 529416 --cases 4096`
+for the [shard checks](../tests/contracts/stdlib/parquet_storage.rv).
+They rebuild the writer’s fields from compact metadata and Arrow hints,
+compare every leaf path and reject incomplete schemas. A separate test
+changes one typed value in a nested row. Replay `9223372036854775808`
+to compare the smallest signed 64-bit integer with its neighbor.
+
+Run `python3 tools/contracts.py stdlib.parquet_levels --stage 2 --cases 2048 --seed 69038`
+to check [packed levels and page sizes](../tests/contracts/stdlib/parquet_levels.rv).
+The tests read one bit at a time to check both packing orders. They mix
+repeated and packed levels, vary the last group’s padding and cross
+32-value and 128-value delta boundaries. Replay `0` for an index page
+at the size limit, another one byte over and a level offset past the
+end of a required column.
 
 ## Check web request limits
 
@@ -532,6 +674,31 @@ weights and quoted separators. They insert control characters and
 Unicode whitespace at token boundaries. A malformed tag must never
 match. A malformed byte range requests the whole representation.
 
+## Check resumable uploads
+
+```sh
+python3 tools/contracts.py stdlib.http_tus stdlib.http_store stdlib.http --stage 2 --cases 64 --seed 740091 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.http_tus --stage 2 --replay 18446744073709551615
+```
+
+The [protocol checks](../tests/contracts/stdlib/http_tus.rv) round-trip
+sizes and offsets through HTTP headers. They check the maximum integer,
+a decimal one higher, repeated length fields and the exact upload limit
+without allocating a body of that size.
+
+The [storage checks](../tests/contracts/stdlib/http_store.rv) use a fresh
+temporary directory for each input. An incomplete first write must leave
+the offset and a deferred length untouched. A stale retry and a one-byte
+overrun must leave the last successful receipt valid. The test downloads
+the complete bytes, reads a range across two parts and requests a range
+beginning just past the final byte.
+
+On a loopback listener, the [upload tests](../tests/contracts/stdlib/http.rv)
+check whether the body, refusal and completion callbacks ran. A declared
+length over the limit must stop before the handler. Valid worker and
+timeout limits with a cancelled token must return zero counts, even on
+an unlimited listener. Invalid limits still return an error.
+
 ## Check HTTP response boundaries
 
 Run the listener, retry and response tests together to check both
@@ -548,6 +715,33 @@ the 16 KiB request header, 64-field and 16 MiB page limits. The
 byte in header names and values and check which status codes allow a body.
 To check real connections, run `python3 tests/http_server.py build/rustv2`
 and `python3 tests/local_http.py build/rustv2` with a full SDK.
+
+Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 256 --seed 468654`
+to check the [HTTP client](../tests/contracts/stdlib/http_fetch.rv)
+on a loopback listener. The response ends in a three-byte character.
+Replay `0` for the retrying client, `1` for a relative redirect and
+`2` for invalid UTF-8. Strict decoding must fail, text download must
+replace the broken sequences and byte download must preserve them.
+Replay `7` to check a final 404 with a zero-byte budget and a timeout
+that cannot fit in milliseconds. Replay `0` in the same suite to check
+redirection chains of 10, 11, 50 and 51 hops against the text and
+byte download limits. The listener stays on loopback. Query trials send
+the original and edited requests through one client. They check escaped
+bytes, the reported content length and whether the original query survives.
+
+For streaming request bodies, run both sides of a transfer.
+
+```sh
+python3 tools/contracts.py stdlib.http_stream stdlib.http --stage 2 --cases 128 --seed 414151
+```
+
+The decoder test varies the cut points and checks each piece against
+the original upload. Trailers become available only after the last
+chunk. Repeat with one byte less than the required budget to check
+rejection. The loopback test sends fixed-length and chunked bodies
+and checks the callbacks and worker counts. Replay `3` for a rejected
+length or `7` for a failing finish callback. The client must receive
+the correct status without private error details.
 
 ```sh
 python3 tools/contracts.py stdlib.http_stream --stage 2 --seed 957581 --cases 256 --sdk-coverage --timeout 1200
@@ -566,6 +760,22 @@ budgets and 65,536 nonempty chunks. Replay `1` uses 1 KiB size lines to
 fill exactly 1 MiB of chunk framing, then adds a single byte. These cases
 use byte buffers and require no server.
 
+## Check time zone boundaries
+
+```sh
+python3 tools/contracts.py stdlib.time stdlib.time_zones --stage 2 --seed 449122 --cases 256
+```
+
+The [time zone tests](../tests/contracts/stdlib/time_zones.rv) subtract
+a generated offset from a known local clock, then check the formatted
+date, fractional seconds and suffix. The first and last seconds of local
+years 0000 and 9999 can fall outside those years in UTC.
+
+The named cases use the bundled 2025b data. They compare offsets one
+second before and at each selected transition. Examples include the
+half-hour change on Lord Howe Island and the date skipped in Apia.
+The tests also check the offset at each signed 64-bit timestamp limit.
+
 ## Check URL normalization and transport fields
 
 ```sh
@@ -579,6 +789,12 @@ and delimiters, compare alternate numeric host spellings and check
 that serialized URLs parse back to the same record. They exercise
 Unicode domains, empty query and fragment fields, file drives and
 path component boundaries in pagination links.
+
+Each IPv6 prefix from 0 through 128 has a fixed example. Generated
+cases check all 128 bits of both endpoints. Changing a single bit
+inside the prefix must move the address outside the block. A changed
+host bit keeps it inside. The tests also compare subnet containment
+in both directions and reject malformed decimal prefixes.
 
 The [policy tests](../tests/contracts/stdlib/url_policy.rv) pass
 the real RustV parser and transport helpers the same NFC normalization
@@ -650,6 +866,25 @@ independently of the number of entries.
 The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.
+
+## Check task logs and tracing
+
+```sh
+python3 tools/contracts.py stdlib.log stdlib.tracing --stage 2 --cases 512 --seed 52961 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.tracing --stage 2 --replay 18446744073709551615
+```
+
+The [log test](../tests/contracts/stdlib/log.rv) captures stderr from
+a second invocation of the same test. It checks every message, level,
+task label and line ending, and requires stdout to stay empty. The inputs
+include empty messages, NULs, combining characters and text resembling
+a second task label.
+
+The [tracing tests](../tests/contracts/stdlib/tracing.rv) compare nested
+filters, reject malformed targets, and parse each emitted JSON object.
+They check parent and child IDs through the largest integer and compare
+the closing duration with the difference between the supplied timestamps.
+An event or close before the start must fail even when output is disabled.
 
 ## Check task limits and cleanup
 
@@ -864,6 +1099,10 @@ look up packed frames through the directory. The [vision tests](../tests/contrac
 check channel counts, normalization and the placement of cropped or
 padded pixels after restoring a mask. Single-row boxes give an independent
 way to calculate overlaps and check prediction order and matching.
+Alpha trials check rounding, clipping and hidden colors at zero opacity.
+Tile tests label each input pixel and each part of an enlarged pixel.
+They check callback order, margins, the shape of the result and the exact
+point where a callback error must stop processing.
 
 ## Check image formats
 
@@ -964,7 +1203,9 @@ python3 tools/contracts.py stdlib.raster_svg_input stdlib.raster_svg_filters std
 
 The [reader tests](../tests/contracts/stdlib/raster_svg_input.rv)
 construct SVGZ members, change XML bytes and distinguish encoded
-characters from literal whitespace in IDs. Replay `0` to check 8 MiB
+characters from literal whitespace in IDs. The color test compares
+rendered swatches with `color.named()`. Replay `0` to check all 148
+names, invalid suffixes and same-length misses. The same input tests 8 MiB
 documents and a single extra byte in both raw and compressed form.
 The [geometry tests](../tests/contracts/stdlib/raster_svg_geometry.rv)
 compare transformed coordinates, gradient colors, reflected control
@@ -1016,6 +1257,26 @@ Use `language.packed` for a hosted program and `kernel.records` for a
 native buffer. The native test checks that a bad final element cannot
 change even the first byte. Use `kernel.packed` for SDL pixel formats.
 
+## Check gzip limits
+
+```sh
+python3 tools/contracts.py stdlib.compression --stage 2 --cases 512 --seed 823581 --sdk-coverage
+python3 tools/contracts.py stdlib.compression --stage 2 --replay 0
+```
+
+The [gzip tests](../tests/contracts/stdlib/compression.rv) pack the bits of
+dynamic and fixed Huffman blocks directly. They compare decoded bytes
+with the input literals, check each output limit and distinguish truncated
+streams from invalid codes. The inputs include missing distance codes,
+reserved symbols and repeat counts that run past the alphabet.
+
+Replay zero for 65,535-byte names, comments and extra data. One more
+byte in the name or comment must return a length error. Other trials
+change header and data checksums, alter the recorded size and join two
+members so a stored block follows a highly compressed member. The same
+output budget applies to both, including when the decoder needs a
+larger destination.
+
 ## Check ZIP records
 
 ```sh
@@ -1032,6 +1293,25 @@ directory offset, check names and wrap each compressed body in a gzip
 envelope to verify the original bytes, checksum and size. They check
 duplicate and invalid names, the 65,535-byte UTF-8 limit, and separate
 budgets for input and output.
+
+Run the [reader and library tests](../tests/contracts/stdlib/library_archive.rv)
+with the SDK and its shared helpers together.
+
+```sh
+python3 tools/contracts.py stdlib.compression stdlib.library_archive stdlib.zip_layout stdlib.digest_bytes stdlib.websocket --stage 2 --cases 128 --seed 404143 --sdk-coverage --timeout 1200
+```
+
+These trials build ZIP records directly, including every combination of
+ZIP64 size, stored size, offset and disk fields. The reader must return
+the original bytes in directory order, even when the records on disk are
+in another order. Rejections cover overlapping offsets, short descriptors,
+directories on several disks, non-file entries and over-budget output.
+
+The library tests compare the manifest, lockfile, dependency and ordered
+file checksums. They also build archives with a valid outer checksum and
+missing or stale file checksums. The catalog is checked at 4,096 files
+and 128 MiB and one file or byte beyond. The writer needs room for one
+more file to hold the checksums.
 
 ## Check compression kernels
 
@@ -1074,10 +1354,37 @@ python3 tools/contracts.py kernel.sdl_policy kernel.sdl_devices kernel.sdl_paths
 
 The [text tests](../tests/contracts/kernel/sdl_text.rv) compare aligned
 substring searches with an exhaustive scan and check partial Unicode
-writes. The [graphics tests](../tests/contracts/kernel/sdl_graphics.rv)
+writes. Replay `0` in `kernel.sdl_text` to exercise every page of the
+Unicode 15.1 default case-folding table that changes a character.
+The [graphics tests](../tests/contracts/kernel/sdl_graphics.rv)
 distinguish SDL's 32-bit texture queries from checked transfer sizes.
 They compare each panel pixel with a separate coordinate calculation
 and check row padding and both ends of the output buffer.
+
+Run `python3 tools/contracts.py kernel.blit kernel.blit_bounds kernel.color --stage 2 --cases 1024 --seed 687301`.
+The [conversion tests](../tests/contracts/kernel/blit.rv) compare channel
+order and values in 18 array formats and four packed 10-bit formats.
+They compute the expected blend using integer fractions before comparing
+the floating-point output. The [bounds tests](../tests/contracts/kernel/blit_bounds.rv)
+check the sRGB table at 255, 256 and 257 pixels, a palette cache at
+2,047 and 2,048 bytes, HDR transfer and malformed format records.
+Rejected formats must leave output and cache bytes untouched.
+
+```sh
+python3 tools/contracts.py kernel.video kernel.alpha kernel.bmp --stage 2 --seed 471179 --cases 1024
+```
+
+Replay `0` in the [video tests](../tests/contracts/kernel/video.rv)
+for all 64 pairs of planar, interleaved, packed and P010 formats.
+The reference assigns channel values by coordinate. It checks the last
+pair on odd rows, vertical chroma averaging and every byte of padding.
+The [alpha tests](../tests/contracts/kernel/alpha.rv) check channel
+rounding, color keys and palette remapping with reversed source rows.
+The [BMP tests](../tests/contracts/kernel/bmp.rv) check short headers,
+overlapping masks, invalid dimensions and both 4-bit and 8-bit compressed
+rows. Replay `0` and `1` for maximum-length literal packets. For a
+packed row with a missing palette entry, the decoder must stop before
+writing the affected pixel or any later byte.
 
 Use `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --seed 623901 --cases 2048`
 to test the exported Adler-32 and CRC-32 slice functions and their native
@@ -1516,6 +1823,27 @@ happens when a local has the name of a collection constructor. For example,
 The tests also compare the emitted text of byte literals in native
 and hosted code, including empty literals and incomplete hex pairs.
 
+## Check folded constants
+
+```sh
+python3 tools/contracts.py compiler.constants language.diagnostics --stage 2 --cases 128 --seed 583512 --timeout 1200
+python3 tools/contracts.py language.diagnostics --stage 2 --replay 18446744073709551615
+```
+
+The [RustV source generator](../tests/contracts/language/diagnostics.rv)
+checks forward references, both shift directions and bitwise complements
+for all eight integer types. Each declaration compares the folded value
+with an expected integer computed using division and multiplication.
+If the comparison fails, a division by zero must surface. Separate cases
+require that same diagnostic when evaluation reaches the division.
+
+The last line varies by input. It checks valid expressions, overflow,
+short-circuit evaluation, unknown names, dependency cycles and type
+errors. A multibyte label precedes the expression so the diagnostic must
+use the right byte range and character column. Before generated trials
+the test checks all 160 combinations of eight types and twenty final
+expressions. Replay skips the sweep.
+
 ## Check generated arithmetic programs
 
 ```sh
@@ -1527,7 +1855,11 @@ python3 tools/contracts.py language.conditions --stage 2 --replay 767
 
 The [operator checks](../tests/contracts/compiler/operators.rv) predict the
 parentheses and checked operations for generated token sequences by recursively
-splitting at the weakest operator. The [literal checks](../tests/contracts/compiler/literals.rv)
+splitting at the weakest operator. They also generate assignments to
+nested fields and indices, truncate each split assignment operator and
+check the number of tokens consumed in an expression. For an isolated
+run, use `python3 tools/contracts.py compiler.operators --stage 2 --cases 512 --seed 823581`.
+The [literal checks](../tests/contracts/compiler/literals.rv)
 also vary interpolation fields, padding and alignment. Generated cases
 include zero-padded decimals, operator cursors at the largest valid
 offset and tuple indices just past the last field, even when you skip
@@ -1557,6 +1889,37 @@ tracks the calls that short-circuit evaluation should make. The test checks
 their exact order, the first propagated error or final value and a single
 deferred cleanup before the result. Replay one input to skip the initial
 sweep. Inputs 0 through 767 reproduce every case in that sweep.
+
+## Check named and default arguments
+
+```sh
+python3 tools/contracts.py compiler.parameters language.calls --stage 2 --seed 871702 --cases 1024
+python3 tools/contracts.py language.calls --stage 2 --replay 18446744073709551615
+```
+
+Run `python3 tests/compiler_fuzz.py --calls --native --seed 18100000 --cases 190`
+to compare call diagnostics across all three compiler stages. Every 19
+consecutive seeds cover three valid call forms and sixteen invalid ones.
+The fuzzer mixes positional prefixes, reordered labels, omitted defaults
+and nested calls. It checks duplicate, missing and misspelled arguments,
+type errors and labels on records, builtins and closures. Multibyte text
+precedes each error so a character offset cannot pass as a byte offset.
+Use the failing seed with `--cases 1` to replay it.
+
+The [call test](../tests/contracts/language/calls.rv) compiles all 261
+ways to pass one required argument and any subset of four optional
+arguments by name. Each explicit argument records when it runs. The
+omitted defaults use earlier parameters and record their own calls.
+The test compares the order, the first propagated error, entry into
+the function body, deferred cleanup and the returned bytes.
+
+A normal run checks 2,610 fixed inputs before the boundary and random
+inputs. Replay any input to skip that sweep. For input `n`, `n % 261`
+selects the written order and `(n / 261) % 10` selects an error.
+Positions 0 through 4 affect explicit arguments, 5 through 8 affect
+defaults and 9 leaves the call error free. An error on a skipped
+expression must have no effect. Inputs 0 through 2,609 reproduce the
+entire sweep.
 
 ## Check decimal input and output
 

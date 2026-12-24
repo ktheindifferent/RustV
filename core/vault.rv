@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The host keeps the same file lock across authentication, the operation
+// and atomic publication. Only a successful write returns a replacement.
+use std text as utf8;
+use std bytes as buf;
+
+type _Secrets = map<text, text>;
+
+host fn locked<T>(path dir, fn(_Secrets) -> result<(T, option<_Secrets>)> operation) -> result<T>;
+
+fn _check_entry(text name, text value) -> result<unit> {
+    let size = utf8.byte_len(name);
+    let issue = "invalid credential name or length";
+    if size == 0 || size > 1024 || utf8.byte_len(value) > 65536 { return err(issue); }
+    for code in utf8.iter_codepoints(name) {
+        if code < 32 || (code >= 127 && code <= 159) { return err(issue); }
+    }
+    ok(())
+}
+
+fn _merge(mut _Secrets store, _Secrets entries) -> result<(int, option<_Secrets>)> {
+    let before = map_len(store);
+    let mut changed = false;
+    for name, value in entries {
+        _check_entry(name, value)?;
+        if map_get(store, name) != some(value) {
+            put(store, name, value);
+            changed = true;
+        }
+    }
+    if !changed { return ok((0, none())); }
+    ok((map_len(store) - before, some(store)))
+}
+
+fn merge(path dir, map<text, text> entries) -> result<int> {
+    locked(dir, |store| _merge(store, entries))
+}
+
+fn _set(mut _Secrets store, text name, text value) -> result<(unit, option<_Secrets>)> {
+    _check_entry(name, value)?;
+    put(store, name, value);
+    ok(((), some(store)))
+}
+
+fn set(path dir, text name, text value) -> result<unit> {
+    locked(dir, |store| _set(store, name, value))
+}
+
+fn get(path dir, text name) -> result<option<text>> {
+    locked(dir, |store| ok((map_get(store, name), none())))
+}
+
+fn names(path dir) -> result<list<text>> {
+    locked(dir, |store| ok((map_keys(store), none())))
+}
+
+fn _delete(mut _Secrets store, text name) -> result<(bool, option<_Secrets>)> {
+    if is_none(map_take(store, name)) { return ok((false, none())); }
+    ok((true, some(store)))
+}
+
+fn delete(path dir, text name) -> result<bool> {
+    locked(dir, |store| _delete(store, name))
+}
+
+// Unix v1 stores the authentication tag before the ciphertext. The
+// provider takes it at the end. The same magic bytes are authenticated.
+fn _magic() -> bytes { b"RustV vault v1\0" }
+
+fn _budget() -> int { 8 * 1024 * 1024 }
+
+fn _sealed_limit() -> int { _budget() + buf.len(_magic()) + 28 }
+
+fn _split(bytes sealed) -> result<(bytes, bytes)> {
+    let start = buf.len(_magic());
+    let size = buf.len(sealed);
+    if size < start + 28 || size > _sealed_limit() || sealed[0..start] != _magic() {
+        return err("invalid vault header");
+    }
+    let nonce = sealed[start..start + 12];
+    let tag = sealed[start + 12..start + 28];
+    ok((nonce, buf.concat(sealed[start + 28..size], tag)))
+}
+
+fn _join(bytes nonce, bytes sealed) -> result<bytes> {
+    let size = buf.len(sealed);
+    if buf.len(nonce) != 12 || size < 16 || size > _budget() + 16 {
+        return err("invalid sealed vault");
+    }
+    ok(buf.join([_magic(), nonce, sealed[size - 16..size], sealed[0..size - 16]], b""))
+}

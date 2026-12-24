@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes as buf;
 use std math;
+use std task;
 use std tensor as t;
 use std test;
 use std vision as v;
@@ -179,6 +180,170 @@ fn test_vision_prediction_order() -> result<unit> {
         test.expect(is_err(v.detections(plan,coords,classes,bad)),"invalid score threshold");
         scores[n%list_len(scores)] = 2f64;
         test.expect(is_err(v.detections(plan,coords,t.create([rows,2],scores)?,1f64)),"invalid class score");
+        ok(())
+    })
+}
+
+// Compare every sample with the integer color times the coverage.
+// Transparent samples must lose their hidden RGB channels.
+fn test_vision_alpha_roundtrip() -> result<unit> {
+    trials(|n| {
+        let w = 1+n%9;
+        let h = 1+draw(n,0)%6;
+        let mut rgba = sample_bytes(n,w*h*4);
+        let alphas = [0,1,2,127,128,254,255];
+        for i in 0..w*h {
+            if i < 7 { rgba[4*i+3] = alphas[(i+n%7)%7]; }
+        }
+        let image = v.premultiply(rgba,w,h)?;
+        test.equal(t.shape(image),[1,h,w,4]);
+        let data = t.data(image);
+        let mut expected = rgba;
+        for i in 0..w*h {
+            let a = rgba[4*i+3];
+            let alpha = data[4*i+3];
+            test.equal(alpha,math.real(a)/255f64);
+            for c in 0..3 {
+                let index = 4*i+c;
+                let value = data[index];
+                test.expect(value >= 0f64 && value <= alpha+1e-15f64,"premultiplied range");
+                test.expect(math.abs64(value*65025f64-math.real(rgba[index]*a)) < 1e-10f64,
+                            "coverage product");
+                if a == 0 { expected[index] = 0; }
+            }
+        }
+        let blank = t.filled([1,h,w,4],0f64)?;
+        let batch = t.concat([blank,image],0)?;
+        test.equal(v.straight_rgba(batch,0)?,option_ok_or(buf.from_octets([for j in 0..4*w*h { 0 }]),"zero pixels")?);
+        test.equal(v.straight_rgba(batch,1)?,expected);
+        for bad in [2,MAX_INT] { test.expect(is_err(v.straight_rgba(batch,bad)),"absent image"); }
+        for invalid in [rgba[..buf.len(rgba)-1],buf.concat(rgba,b"x")] {
+            test.expect(is_err(v.premultiply(invalid,w,h)),"incorrect pixel count");
+        }
+        test.expect(is_err(v.premultiply(rgba,MAX_INT,h)),"image size overflow");
+        test.expect(is_err(v.premultiply(rgba,65536,65)),"too many pixels");
+        test.expect(is_err(v.premultiply(rgba,w,0)),"zero height");
+        ok(())
+    })
+}
+
+// Use exact binary fractions for network outputs. Compute the expected
+// byte rounding with integers, including channels outside the gamut.
+fn test_vision_alpha_clipping() -> result<unit> {
+    trials(|n| {
+        let a = 1+n%256;
+        let color = draw(n,0)%(a+1);
+        let alpha = math.real(a)/256f64;
+        let value = math.real(color)/256f64;
+        let images = t.create([1,1,4,4],[
+            -1f64,value,2f64,alpha, 1f64,1f64,1f64,1f64/1024f64,
+            1f64,0f64,1f64,-alpha, 0.5f64,2f64,-1f64,1f64+alpha
+        ])?;
+        let rgba = v.straight_rgba(images,0)?;
+        let c = (2*color*255+a)/(2*a);
+        let coverage = (a*255+128)/256;
+        let first = option_ok_or(buf.from_octets([0,c,255,coverage]),"invalid reference color")?;
+        test.equal(rgba,buf.concat(first,hex"000000000000000080ff00ff"));
+        test.expect(is_err(v.straight_rgba(t.filled([1,1,4,3],0f64)?,0)),"missing alpha");
+        test.expect(is_err(v.straight_rgba(t.filled([1,1,4],0f64)?,0)),"missing batch");
+        ok(())
+    })
+}
+
+// The value of each input sample is its original address. Check the
+// entire callback region, including the margin that will be discarded.
+// Return a second channel with the sample's position inside a scaled pixel.
+fn test_vision_tile_addresses() -> result<unit> {
+    trials(|n| {
+        let batches = 1+n%2;
+        let h = 1+draw(n,0)%8;
+        let w = 1+draw(n,1)%9;
+        let side = if n == MAX_INT { 65536 } else { 1+draw(n,2)%6 };
+        let margin = draw(n,3)%(side+1);
+        let scale = 1+draw(n,4)%3;
+        let src = t.create([batches,h,w,1],[for i in 0..batches*h*w { math.real(i) }])?;
+        let calls: task.Slot<int> = task.slot();
+        let across = 1+(w-1)/side;
+        let down = 1+(h-1)/side;
+        let output = v.tiled(src,side,margin,scale,|tile| {
+            let seq = task.slot_read(calls).revision;
+            let batch = seq/(across*down);
+            let y = ((seq/across)%down)*side;
+            let x = (seq%across)*side;
+            let mut members = list<f64>();
+            let mut rows = 0;
+            let mut cols = 0;
+            for r in 0..h {
+                if r+margin < y || r >= y+side+margin { continue; }
+                rows += 1;
+                cols = 0;
+                for c in 0..w {
+                    if c+margin < x || c >= x+side+margin { continue; }
+                    cols += 1;
+                    push(members,math.real((batch*h+r)*w+c));
+                }
+            }
+            test.equal(t.shape(tile),[1,rows,cols,1]);
+            let values = t.data(tile);
+            test.equal(values,members);
+            test.expect(task.slot_publish(calls,seq,seq),"callback order");
+            let mut enlarged = list<f64>();
+            for r in 0..rows*scale {
+                for c in 0..cols*scale {
+                    push(enlarged,values[(r/scale)*cols+c/scale]);
+                    push(enlarged,math.real((r%scale)*scale+c%scale));
+                }
+            }
+            t.create([1,rows*scale,cols*scale,2],enlarged)
+        })?;
+        test.equal(task.slot_read(calls).revision,batches*across*down);
+        test.equal(t.shape(output),[batches,h*scale,w*scale,2]);
+        let actual = t.data(output);
+        test.equal(list_len(actual),batches*h*w*scale*scale*2);
+        for i in 0..batches*h*w {
+            for sub in 0..scale*scale {
+                let row = (i/w)*scale+sub/scale;
+                let col = (i%w)*scale+sub%scale;
+                let address = (row*w*scale+col)*2;
+                test.equal(actual[address],math.real(i));
+                test.equal(actual[address+1],math.real(sub));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_vision_tile_errors() -> result<unit> {
+    trials(|n| {
+        let side = 1+n%4;
+        let columns = 2+draw(n,0)%5;
+        let width = columns*side;
+        let image = t.filled([1,1,width,1],1f64)?;
+        let calls: task.Slot<int> = task.slot();
+        for limits in [(0,0,1),(65537,0,1),(side,side+1,1),(side,0,0),
+                       (side,0,65536),(side,0,65537),(side,0,MAX_INT)] {
+            let (size,pad,factor) = limits;
+            let bad = v.tiled(image,size,pad,factor,|tile| {
+                let _ = task.slot_publish(calls,0,0);
+                ok(tile)
+            });
+            test.expect(is_err(bad),"invalid tile limits");
+        }
+        test.equal(task.slot_read(calls).revision,0);
+        let fail = draw(n,1)%columns;
+        let problem = f"tile {fail}";
+        let stopped = v.tiled(image,side,0,1,|tile| {
+            let index = task.slot_read(calls).revision;
+            test.expect(task.slot_publish(calls,index,index),"tile count");
+            if index == fail { return err(problem); }
+            ok(tile)
+        });
+        test.equal(stopped,err(problem));
+        test.equal(task.slot_read(calls).revision,fail+1);
+        for shape in [[1,2,side,1],[1,1,side+1,1],[2,1,side,1],[1,side,1]] {
+            let wrong = v.tiled(image,side,0,1,|tile| { t.filled(shape,0f64) });
+            test.expect(is_err(wrong),"incorrect tile shape");
+        }
         ok(())
     })
 }

@@ -119,3 +119,79 @@ fn test_url_mutated_records() -> result<unit> {
         ok(())
     })
 }
+
+fn v6_spelling(bytes raw) -> text {
+    let mut words = list<text>();
+    for i in 0..8 {
+        let word = 256*raw[2*i]+raw[2*i+1];
+        push(words,f"{word:04x}");
+    }
+    text_join(words,":")
+}
+
+// The implementation masks whole octets. Check each bit separately,
+// numbering the most significant bit of the first byte zero.
+fn check_v6_block(bytes raw, int prefix, int change, int other) -> result<unit> {
+    let name = v6_spelling(raw);
+    let block = option_ok_or(url.network(f"{name}/{prefix:03}"),"IPv6 block")?;
+    test.equal(block.address.octets,raw);
+    test.equal(block.prefix,prefix);
+    test.equal(block.text,block.address.text+f"/{prefix}");
+    let parsed = option_ok_or(url.network(block.text),"canonical IPv6 block")?;
+    test.equal(parsed.address.octets,raw);
+    test.equal(parsed.prefix,prefix);
+    for address in [block.address,block.first,block.last] {
+        test.equal(address.version,6);
+        test.equal(bytes.len(address.octets),16);
+        let again = option_ok_or(url.ip(address.text),"IPv6 endpoint")?;
+        test.equal(again.octets,address.octets);
+        test.equal(again.text,address.text);
+        test.expect(url.contains_ip(block,address),"inclusive endpoints");
+    }
+    for bit in 0..128 {
+        let i = bit/8;
+        let mask = 128 >> (bit%8);
+        let fixed = bit < prefix;
+        let set = (raw[i]&mask) != 0;
+        test.equal((block.first.octets[i]&mask) != 0,fixed && set);
+        test.equal((block.last.octets[i]&mask) != 0,!fixed || set);
+    }
+    let mut altered = raw;
+    let index = change/8;
+    altered[index] = raw[index] ^ (128 >> (change%8));
+    let changed = v6_spelling(altered);
+    let inner = option_ok_or(url.network(f"{changed}/{other}"),"changed block")?;
+    test.equal(url.contains_ip(block,inner.address),change >= prefix);
+    test.equal(url.contains_network(block,inner),other >= prefix && change >= prefix);
+    test.equal(url.contains_network(inner,block),prefix >= other && change >= other);
+    ok(())
+}
+
+fn test_url_ipv6_block_bits() -> result<unit> {
+    for prefix in 0..129 {
+        let raw = hex"20010db80000000080000000ffff0001";
+        check_v6_block(raw,prefix,prefix%128,128)?;
+    }
+    trials(|n| {
+        let raw = sample_bytes(n,16);
+        check_v6_block(raw,n%129,draw(n,16)%128,draw(n,17)%129)
+    })
+}
+
+fn test_url_prefix_limits() -> result<unit> {
+    trials(|n| {
+        let raw = sample_bytes(n,16);
+        let address = v6_spelling(raw);
+        let tail = n%129;
+        let high = 129+draw(n,16)%871;
+        for bad in [f"+{tail}",f"-{tail}",f"{high}",f"{tail:04}",f"{tail}/0",
+                    f" {tail}",f"{tail}\x00",f"{tail} ",f"{tail}９","٠",""] {
+            test.expect(is_none(url.network(address+"/"+bad)),"malformed IPv6 prefix");
+        }
+        let block = option_ok_or(url.network(address+"/0"),"IPv6 wildcard")?;
+        let v4 = option_ok_or(url.network("192.0.2.1/0"),"IPv4 wildcard")?;
+        test.expect(!url.contains_network(v4,block) && !url.contains_network(block,v4),
+                    "wildcards retain address family");
+        ok(())
+    })
+}

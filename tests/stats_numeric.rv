@@ -19,6 +19,22 @@ fn main() -> result<unit> {
        stats.quantiles(values, [1f64, 0.125f64, 0f64, 1f64])? != [30f64, 1.5f64, 1f64, 30f64] ||
        stats.iqr(values)? != 2f64 || stats.mad(values)? != 1f64 ||
        stats.trimmed_mean(values, 0.2f64)? != 3f64 { return err("location"); }
+    let readings = [big, 1e100f64, 1f64, -big, -1e100f64];
+    let largest = math.from_bits64(0x7fefffffffffffff);
+    let smallest = math.from_bits64(1);
+    let half = math.from_bits64(1993<<52);
+    let power = math.from_bits64(1083<<52);
+    if stats.sum([largest, half, -smallest])? != largest ||
+       !is_err(stats.sum([largest, half])) ||
+       stats.weighted_mean([power, -3f64*power, 1f64], [3f64, 1f64, 5f64])? != 5f64/9f64 ||
+       stats.sum(readings)? != 1f64 || stats.mean(readings)? != 0.2f64 ||
+       stats.weighted_mean(readings, [1f64; 5])? != 0.2f64 ||
+       stats.weighted_mean([largest, 0f64], [smallest, largest])? != smallest ||
+       stats.moving_mean([big, 1e100f64, 1f64, 0f64, 0f64], 3)?[2] != 1f64 / 3f64 ||
+       stats.moving_mean([largest, largest, 1f64, 0f64], 2)?[2] != 0.5f64 ||
+       stats.sum([largest, largest, smallest, -largest, -largest])? != smallest {
+        return err("lost reading after cancellation");
+    }
     if stats.ranks([4f64, 0f64, -0f64, 3f64])? != [4f64, 1.5f64, 1.5f64, 3f64] ||
        stats.histogram(values, [1f64, 3f64, 4f64, 30f64])? != [0, 2, 1, 1, 1] ||
        stats.histogram(empty, empty)? != [0] ||

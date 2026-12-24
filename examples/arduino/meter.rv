@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A0 rolling meter. Ground D2 at reset for a finite UART demonstration.
+// Each call to cycle receives the state returned by the previous call.
+use std math;
+
+host fn serial_begin(int rate);
+host fn serial_u16(u16 value);
+host fn serial_text(text message);
+host fn millis() -> u16;
+host fn pin_input(int pin, bool pullup);
+host fn pin_output(int pin);
+host fn digital_read(int pin) -> bool;
+host fn digital_write(int pin, bool high);
+host fn analog_read(int channel) -> u16;
+
+const WIDTH = 8;
+const PERIOD: u16 = 125u16;
+
+copy struct Meter(array<u16,WIDTH> window, int cursor, int used, u16 last,
+    u16 count, u16 mean, u16 low, u16 high, bool lit, bool demo);
+
+fn begin(u16 now, bool demo) -> Meter {
+    Meter(array[0u16; WIDTH],0,0,now,0u16,0u16,0u16,0u16,false,demo)
+}
+
+// Advance at most once per cycle. A long stall skips missed slots.
+// Reject the ADC timeout sentinel before changing the history.
+fn observe(mut Meter s, u16 now, u16 raw) -> Meter {
+    if raw > 1023u16 { return s; }
+    let age = math.wrapping_sub(now,s.last);
+    if !s.demo && age < PERIOD { return s; }
+    s.last = math.wrapping_sub(now,age%PERIOD);
+    s.window[s.cursor] = raw;
+    s.cursor = (s.cursor+1)%WIDTH;
+    if s.used < WIDTH { s.used += 1; }
+    let mut total = 0u16;
+    s.low = raw;
+    s.high = raw;
+    for i in 0..s.used {
+        let sample = s.window[i];
+        total += sample;
+        if sample < s.low { s.low = sample; }
+        if sample > s.high { s.high = sample; }
+    }
+    s.mean = total / option_unwrap_or(to_u16(s.used),1u16);
+    if s.mean >= 640u16 { s.lit = true; }
+    if s.mean <= 384u16 { s.lit = false; }
+    s.count = math.wrapping_add(s.count,1u16);
+    s
+}
+
+fn report(Meter state, u16 raw) {
+    serial_u16(state.count);
+    serial_text(",");
+    serial_u16(raw);
+    serial_text(",");
+    serial_u16(state.mean);
+    serial_text(",");
+    serial_u16(state.low);
+    serial_text(",");
+    serial_u16(state.high);
+    serial_text(",");
+    if state.lit { serial_text("1\n"); }
+    else { serial_text("0\n"); }
+}
+
+fn setup() -> Meter {
+    pin_input(2,true);
+    pin_output(13);
+    digital_write(13,false);
+    serial_begin(115200);
+    serial_text("sample,raw,mean,low,high,led\n");
+    begin(millis(),!digital_read(2))
+}
+
+fn cycle(Meter state) -> Meter {
+    let now = millis();
+    if state.demo {
+        if state.count == 64u16 { return state; }
+    } else if math.wrapping_sub(now,state.last) < PERIOD { return state; }
+    let mut raw = 0u16;
+    if state.demo {
+        let phase = state.count%32u16;
+        raw = if phase < 16u16 { 64u16*phase } else { 64u16*(31u16-phase) };
+    } else { raw = analog_read(0); }
+    let next = observe(state,now,raw);
+    if state.count != next.count {
+        digital_write(13,next.lit);
+        report(next,raw);
+    }
+    next
+}

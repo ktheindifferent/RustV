@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import zipfile
 from lantern_pixels import rgba
 
@@ -177,14 +178,19 @@ assert api["color.mix"]["browser"] and not api["color.distinct"]["browser"]
 assert api["text.fixed"]["browser"] and api["text.parse_f64"]["returns"] == "option<f64>"
 assert api["text.parse_f32"]["returns"] == "option<f32>"
 for name in ("text.parse_f32", "text.escape_html", "math.integer", "math.fixed64",
-             "math.truncate_u64", "url.ip", "url.segment", "url.decode_segment"):
+             "math.truncate_u64", "url.ip", "url.network", "url.contains_ip", "url.contains_network", "url.segment", "url.decode_segment"):
     assert api[name]["browser"], name
-assert not api["url.scoped"]["browser"]
+for name in ("url.scoped", "tracing.Filter", "tracing.Span", "tracing.filter", "tracing.enabled",
+             "tracing.span", "tracing.open", "tracing.close", "tracing.event", "tracing.record"):
+    assert api[name]["browser"], name
 assert manual["apiFields"]["url.Ip"] == {"text": "text", "version": "int", "octets": "bytes"}
+assert manual["apiFields"]["url.Network"] == {
+    "text": "text", "address": "url.Ip", "prefix": "int", "first": "url.Ip", "last": "url.Ip",
+}
 assert api["fs.read_range_stamped"]["returns"] == "result<bytes>"
 assert api["fs.find_stamped"]["returns"] == "result<option<int>>"
 assert not api["fs.sha256_stamped"]["browser"]
-for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_metrics.cpu",
+for name in ("zip_writer.read", "gzip.compress", "gzip.decompress", "host_metrics.memory", "host_metrics.cpu",
              "directory_reader.open", "directory_reader.next", "directory_reader.read_regular",
              "directory_reader.open_if_present", "directory_reader.next_paths",
              "host_metrics.topology", "file_metadata.inspect", "pressure_metrics.system", "pressure_metrics.current_group",
@@ -194,6 +200,7 @@ for name in ("gzip.compress", "gzip.decompress", "host_metrics.memory", "host_me
     assert bool(item.get("awaitRust")) == (item["module"] != "host_metrics")
     assert item["statement"] == "use sdk " + item["module"] + ";"
     assert not item["browser"] and item["platform"] == "sdk"
+assert api["zip_writer.read"]["returns"] == "result<list<(text, bytes)>>"
 assert api["directory_reader.open"]["returns"] == "result<directory_reader.Reader>"
 assert api["directory_reader.open_if_present"]["returns"] == "result<option<directory_reader.Reader>>"
 assert api["directory_reader.next_paths"]["returns"] == "result<directory_reader.Paths>"
@@ -399,8 +406,12 @@ with zipfile.ZipFile(BUILD / "rustv-docs.zip") as archive:
     assert manifest["nativeCore"] == sorted(name for name, item in api.items() if "." not in name and not item["browser"])
     assert not api["lantern.line_layout"]["browser"]
     notices = archive.read("compiled/third-party.txt")
-    assert b"blake3 1.8.9" in notices and b"image 0.25.2" in notices
-    for retired in (b"qrcode 0.14.1", b"docopt 1.1.1", b"rqrr 0.11.0", b"g2p 1.1.0", b"lru 0.18.5",
+    packages = tomllib.loads((ROOT / "playground/Cargo.lock").read_text())["package"]
+    for package in packages:
+        if "checksum" in package:
+            title = f"{package['name']} {package['version']}    ".encode()
+            assert title in notices and b"SHA-256 " + package["checksum"].encode() in notices, title
+    for retired in (b"blake3 1.8.9", b"image 0.25.2", b"qrcode 0.14.1", b"docopt 1.1.1", b"rqrr 0.11.0", b"g2p 1.1.0", b"lru 0.18.5",
                     b"unicode-width 0.2.3"):
         assert retired not in notices, retired
     assert (ROOT / "core/LICENSE.color.txt").read_bytes() in notices
@@ -495,6 +506,7 @@ guide_outputs = {
     "guide-light-stamp": "128\n0\n",
     "guide-scan": "16\n255\n",
     "guide-two-rows": "255\n128\n",
+    "guide-atlas-spark": "",
     "guide-jewels": "",
     "guide-cable": "",
     "guide-pennant": "144\n",
@@ -831,8 +843,13 @@ fn main() {
 """),
 ]
 cases.extend({"id": label, "source": source} for label, source in extra)
-for name in ["drawing", "shapes", "lantern_menu", "tiles", "sprites", "labels", "textured_mesh", "tinted", "paths", "burst", "lighting"]:
+for name in ["drawing", "shapes", "lantern_menu", "tiles", "sprites", "labels", "textured_mesh", "tinted", "burst", "lighting"]:
     cases.append({"id": name, "visual": True, "source": (ROOT / f"tests/{name}.rv").read_text()})
+# Run every spline trial under the ordinary per-program work limit.
+paths = (ROOT / "tests/paths.rv").read_text()
+for first in range(1, 257, 32):
+    cases.append({"id": f"paths-{first}", "visual": True, "source": paths,
+                  "args": [str(first), str(first + 32)]})
 # One process renders every lesson, including the full input recordings.
 # Reserve wall time for every launch as well as each replay. Each program
 # still has its own instruction, frame and allocation budgets in the worker.

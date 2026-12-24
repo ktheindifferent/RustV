@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// ACPI PM timer with optional UART, PC keyboard and primary disk. The
+// ACPI PM timer with optional UART, PC keyboard, mouse and primary disk. The
 // second loader page has room for both the dispatcher and ATA routines.
 // RSP+0x40: two sectors. +0x440: output, task word, timer state.
 // +0x1488: port, mask, last count and delay, four 32-bit words private
-// to the loader. Never keep state in a callback's incoming arguments.
+// to the loader. +0x1498 alternation byte, +0x149c mouse report prefix.
+// Never keep state in a callback's incoming arguments.
 use std buffer as b;
 
 const EVENT_SETUP = 0x2040;
@@ -50,9 +51,13 @@ fn _event_setup() -> _Block {
     _relative(_emit(x,hex"b9ffffffff"),hex"e9",EVENT_BEGIN)
 }
 
-fn _event_begin(bool emulator, bool disk, bool keys, int port) -> _Block {
+fn _event_begin(bool emulator, bool disk, bool keys, bool mouse, int port) -> _Block {
     let mut x = _signal(_Block(EVENT_BEGIN,hex"898c248c140000"),emulator,84); // T
     if keys { x = _signal(x,emulator,66); } // B
+    if mouse {
+        x = _relative(x,hex"e8",AUX_OPEN);
+        x = _signal(_emit(x,hex"8984249c140000"),emulator,77); // M
+    }
     if disk {
         x = _signal(x,emulator,68); // D
         x = _emit(x,hex"4c8d64244041bfa0ec0000"); // IDENTIFY DEVICE
@@ -107,7 +112,7 @@ fn _event_keys(int resume, bool serial) -> _Block {
     _relative(x,hex"e9",EVENT_SAMPLE)
 }
 
-fn _event_wait(bool serial, bool keys) -> list<b.Patch> {
+fn _event_wait(bool serial, bool keys, bool mouse) -> list<b.Patch> {
     let mut parts = list<b.Patch>();
     let mut x = _Block(EVENT_WAIT,hex"be00000001"); // 2^24 attempts
     if serial { x = _emit(x,hex"4183e51e"); } // retain line errors
@@ -115,7 +120,7 @@ fn _event_wait(bool serial, bool keys) -> list<b.Patch> {
     if keys {
         x = _relative(x,hex"e9",EVENT_KEYS);
         push(parts,_part(_event_keys(_here(x),serial)));
-        push(parts,_part(_relative(_Block(EVENT_AUX,hex"e460"),hex"e9",_here(x))));
+        push(parts,_part(_event_aux(mouse,_here(x))));
     }
     if serial {
         x = _emit(x,hex"bafd030000ec3cff");
@@ -134,15 +139,17 @@ fn _event_parts(int entry, bool emulator, int shift, int mode) -> result<list<b.
     let serial = (mode & 1) != 0;
     let disk = (mode & 2) != 0;
     let keys = (mode & 4) != 0;
+    let mouse = (mode & 8) != 0;
     let port = _ata_port(shift);
     let wake = _Block(EVENT_WAKE,hex"4531ffbb0200000089842490140000");
     let fail = _signal(_Block(EVENT_ERROR,b""),emulator,67); // C
     let mut parts = [_part(_event_init(keys && serial)),_part(_event_setup()),
-        _part(_event_begin(emulator,disk,keys,port)),_part(_event_call(entry,serial,disk)),
+        _part(_event_begin(emulator,disk,keys,mouse,port)),_part(_event_call(entry,serial,disk)),
         _part(_event_sample()),
         _part(_relative(wake,hex"e9",_io_callback())),
         _part(_stop(_emit(fail,hex"b878000000"),emulator))];
-    for part in _event_wait(serial,keys) { push(parts,part); }
+    for part in _event_wait(serial,keys,mouse) { push(parts,part); }
+    if mouse { for p in _aux_parts() { push(parts,p); } }
     if serial {
         push(parts,_part(_serial_error(emulator)));
         push(parts,_part(_serial_init(emulator,true)));
@@ -159,4 +166,126 @@ fn _event_parts(int entry, bool emulator, int shift, int mode) -> result<list<b.
         for p in _ata_transfer()? { push(parts,b.Patch(p.offset+shift,p.data)); }
     }
     ok(parts)
+}
+
+// The optional mouse setup runs once after the firmware and ACPI checks.
+// Helpers use EAX, ECX, EDX, ESI and EDI only. Calls are internal to the
+// loader and all failures stop, including an absent or unresponsive port.
+const AUX_OPEN = 0x2480;
+const AUX_READY = 0x2600;
+const AUX_FLUSH = 0x2640;
+const AUX_CONFIG = 0x2680;
+const AUX_REPLY = 0x26c0;
+const AUX_SEND = 0x2700;
+const AUX_EXTEND = 0x2780;
+const AUX_START = 0x27c0;
+
+fn _aux_command(_Block x, bytes instruction) -> _Block {
+    _emit(_relative(x,hex"e8",AUX_READY),instruction)
+}
+
+fn _aux_ready() -> _Block {
+    let mut x = _Block(AUX_READY,hex"b900000100"); // bounded input buffer wait
+    let read = _here(x);
+    x = _relative(_emit(x,hex"e4643cff"),hex"0f84",EVENT_ERROR);
+    x = _relative(_emit(x,hex"a802740ff390ffc9"),hex"0f85",read);
+    _emit(_relative(x,hex"e9",EVENT_ERROR),hex"c3")
+}
+
+fn _aux_flush() -> _Block {
+    // Both ports are inhibited. Discard firmware bytes without
+    // treating a delayed scan code as a controller configuration.
+    let mut x = _relative(_Block(AUX_FLUSH,b""),hex"e8",AUX_READY);
+    x = _emit(x,hex"b900010000");
+    let read = _here(x);
+    x = _relative(_emit(x,hex"e464a801740fe460ffc9"),hex"0f85",read);
+    _emit(_relative(x,hex"e9",EVENT_ERROR),hex"c3")
+}
+
+// Read a controller response or a marked auxiliary byte. Require a
+// clean status with the requested source before using the data port.
+fn _aux_read(bool device) -> _Block {
+    let entry = if device { AUX_REPLY } else { AUX_CONFIG };
+    let mut x = _Block(entry,hex"b900000100");
+    let read = _here(x);
+    x = _relative(_emit(x,hex"e464a801750ff390ffc9"),hex"0f85",read);
+    x = _relative(x,hex"e9",EVENT_ERROR);
+    x = _emit(x,if device { hex"24e03c20" } else { hex"a8e0" });
+    _emit(_relative(x,hex"0f85",EVENT_ERROR),hex"e460c3")
+}
+
+fn _aux_send() -> _Block {
+    // DL is the payload, ESI counts attempts. Only RESEND may retry.
+    let mut x = _Block(AUX_SEND,hex"be03000000");
+    let retry = _here(x);
+    x = _aux_command(x,hex"b0d4e664"); // route next write to port two
+    x = _aux_command(x,hex"88d0e660");
+    x = _relative(x,hex"e8",AUX_REPLY);
+    x = _relative(_emit(x,hex"3cfa7501c33cfe"),hex"0f85",EVENT_ERROR);
+    x = _relative(_emit(x,hex"ffce"),hex"0f85",retry);
+    _relative(x,hex"e9",EVENT_ERROR)
+}
+
+fn _aux_write(_Block x, bytes word) -> _Block {
+    _relative(_emit(_emit(x,hex"b2"),word),hex"e8",AUX_SEND)
+}
+
+fn _aux_probe(_Block x, bytes second) -> _Block {
+    // Sample rates 200,100,80 request ID 3. Then 200,200,80 request ID 4.
+    let mut y = x;
+    for word in [hex"f3",hex"c8",hex"f3",second,hex"f3",hex"50",hex"f2"] {
+        y = _aux_write(y,word);
+    }
+    _relative(y,hex"e8",AUX_REPLY)
+}
+
+fn _aux_open() -> _Block {
+    // Inhibit both ports, then verify that toggling the second clock
+    // changes bit 5. A single-port controller might send D4 data to
+    // the keyboard. Do not issue device writes without this check.
+    let mut x = _aux_command(_Block(AUX_OPEN,b""),hex"b0ade664");
+    x = _aux_command(x,hex"b0a7e664");
+    x = _relative(x,hex"e8",AUX_FLUSH);
+    x = _aux_command(x,hex"b020e664");
+    x = _relative(x,hex"e8",AUX_CONFIG);
+    x = _relative(_emit(x,hex"24303c30"),hex"0f85",EVENT_ERROR);
+    x = _aux_command(x,hex"b0a8e664");
+    x = _aux_command(x,hex"b020e664");
+    x = _relative(x,hex"e8",AUX_CONFIG);
+    x = _relative(_emit(x,hex"24303c10"),hex"0f85",EVENT_ERROR);
+    x = _aux_write(x,hex"f5"); // disable reporting
+    x = _aux_write(x,hex"f2"); // identify the attached device first
+    x = _relative(x,hex"e8",AUX_REPLY);
+    x = _relative(_emit(x,hex"3c04"),hex"0f84",AUX_START);
+    x = _relative(_emit(x,hex"3c03"),hex"0f84",AUX_EXTEND);
+    x = _relative(_emit(x,hex"84c0"),hex"0f85",EVENT_ERROR);
+    x = _aux_probe(_aux_write(x,hex"f6"),hex"64");
+    x = _relative(_emit(x,hex"3c03"),hex"0f84",AUX_EXTEND);
+    _relative(x,hex"e9",AUX_START)
+}
+
+fn _aux_start() -> _Block {
+    // AL is the final device ID. Only 0, 3 and 4 have known packet
+    // formats. Leave the existing translation and interrupt bits alone.
+    let mut x = _Block(AUX_START,hex"84c0740c3c0374083c04");
+    x = _relative(x,hex"0f85",EVENT_ERROR);
+    x = _emit(x,hex"0fb6f8c1e70881cf00000200"); // edi = report prefix
+    x = _aux_write(_aux_write(x,hex"f3"),hex"64"); // 100 samples/s
+    x = _aux_write(x,hex"f4"); // enable data reporting
+    x = _aux_command(x,hex"b0aee664"); // release the keyboard
+    _emit(x,hex"89f8c3")
+}
+
+fn _aux_parts() -> list<b.Patch> {
+    let extended = _aux_probe(_Block(AUX_EXTEND,b""),hex"c8");
+    return [_part(_aux_open()),_part(_aux_ready()),_part(_aux_flush()),
+        _part(_aux_read(false)),_part(_aux_read(true)),_part(_aux_send()),
+        _part(_relative(extended,hex"e9",AUX_START)),_part(_aux_start())];
+}
+
+fn _event_aux(bool mouse, int resume) -> _Block {
+    if !mouse { return _relative(_Block(EVENT_AUX,hex"e460"),hex"e9",resume); }
+    // Merge timeout and parity with bit 17 and the stored device ID.
+    let x = _Block(EVENT_AUX,hex"25c0000000c1e0080b84249c140000e46089c34531ff");
+    _relative(x,hex"e9",EVENT_SAMPLE)
 }

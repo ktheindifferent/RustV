@@ -116,6 +116,67 @@ Supply tightly packed RGBA bytes and the source width and height. Each output va
 
 Find the same regions as `vision.components` and return a label plane with the original shape. A label of zero means background or a region below the minimum area. Positive label `i` selects `regions[i-1]`. Use these labels to isolate sprites even when their rectangles overlap.
 
+## Preserve transparent edges
+
+The second pixel below hides blue under zero alpha. Interpolate red and blue in straight RGBA and the edge turns purple. Multiply RGB by alpha first and the middle pixel stays red at half opacity. Convert back just before encoding or drawing.
+
+```rustv playground
+use std vision as v;
+use std encoding;
+
+fn main() -> result<unit> {
+    let pixels = hex"ff0000ff0000ff00";
+    let x = v.premultiply(pixels,2,1)?;
+    let y = v.resize(x,3,1,v.Filter::Bilinear)?;
+    print(encoding.hex(v.straight_rgba(y,0)?));
+    ok(())
+}
+```
+
+```text
+ff0000ffff00008000000000
+```
+
+### `vision.premultiply`
+
+Decode one tightly packed RGBA8 image into `[1,height,width,4]`. The first three channels are the normalized color values times normalized alpha. The fourth channel is alpha. Up to 4,194,304 pixels fit. The input retains its color space.
+
+### `vision.straight_rgba`
+
+Convert one image from a four-channel premultiplied batch into tightly packed RGBA8. Alpha is clipped to zero through one. Clip the color channels to the alpha before dividing by it. Pixels whose alpha rounds to zero become transparent black. Use `vision.rgba` for ordinary RGB or gray model output.
+
+## Process an image in tiles
+
+Suppose each output pixel uses a 3 × 3 neighborhood. Each tile needs one pixel of context from the next tile. This example visits six single-pixel interiors. The two middle outputs see all six input values.
+
+```rustv playground
+use std vision as v;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let x = t.create([1,2,3,1],[1f64,2f64,3f64,4f64,5f64,6f64])?;
+    let weights = t.filled([3,3,1,1],1f64)?;
+    let y = v.tiled(x,1,1,1,|patch| {
+        t.conv2d(patch,weights,1,1)
+    })?;
+    let row = t.data(y);
+    print(f"{row[0]} {row[1]} {row[2]}");
+    ok(())
+}
+```
+
+```text
+12.0 21.0 16.0
+```
+
+### `vision.tiled`
+
+`tiled(batch,side,margin,scale,apply)` traverses NHWC images in order and tiles from left to right, top to bottom. Each callback receives one image with an interior of at most `side` pixels on either axis plus up to `margin` input pixels on each edge. At image edges the patch stops at the true boundary. Return a batch of one with both patch dimensions multiplied by `scale`. Output channels may change from the input but must agree across all tiles. The operation discards the scaled margins and returns the first callback error immediately.
+
+Use a margin of two for two successive 3 × 3 stride-one convolutions. A final [2× pixel shuffle](tensor.md#move-channels-into-pixels) needs `scale = 2` with the same margin. Operations that depend on a whole image, such as a global mean, can give different results in tiles. The full input and output remain resident. The smaller patches reduce the space needed for intermediate layers.
+
+`side` and `scale` are between 1 and 65,536. The margin is at most `side` and can be zero. The call accepts up to 65,536 tiles across the batch. Each result axis is at most 65,536 pixels and the assembled output fits the tensor limit of 16,777,216 values.
+
 ## Select detections
 
 Two predictions below describe the same object. Keep the stronger one and compare it with a labeled target. Both boxes and targets use pixel edges in `left, top, right, bottom` order. The first pixel spans zero through one with its center at 0.5. The right and bottom edges are exclusive.

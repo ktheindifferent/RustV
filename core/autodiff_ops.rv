@@ -193,39 +193,59 @@ fn _norm(tensor.Tensor x, tensor.Tensor y, f64 epsilon, tensor.Tensor upstream) 
     tensor.create(dims, grad)
 }
 
-fn _conv(tensor.Tensor x, tensor.Tensor filters, int stride, int padding,
-    tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
-    let dims = tensor.shape(x);
+// For y = A(w)x, the adjoint has input y and output shaped like x.
+// In either direction the weight gradient contracts the same two grids.
+// All products below were bounded by the successful forward evaluation.
+fn _tap_range(int origin, int count, int step, int padding, int length) -> (int,int) {
+    if origin >= padding+length { return (0,0); }
+    let first = if origin < padding { 1+(padding-origin-1)/step } else { 0 };
+    let end = 1+(padding+length-origin-1)/step;
+    let last = if end > count { count } else { end };
+    if first < last { (first,last) } else { (0,0) }
+}
+
+fn _conv(tensor.Tensor x, tensor.Tensor filters, tensor.Conv2d p,
+    tensor.Tensor upstream, bool transpose) -> result<list<tensor.Tensor>> {
+    let high = if transpose { upstream } else { x };
+    let low = if transpose { x } else { upstream };
+    let dims = tensor.shape(high);
     let filter = tensor.shape(filters);
-    let out = tensor.shape(upstream);
-    let data = tensor.data(x);
+    let out = tensor.shape(low);
+    let data = tensor.data(high);
     let weights = tensor.data(filters);
-    let grad = tensor.data(upstream);
-    let mut dx = _zeros(list_len(data));
+    let grad = tensor.data(low);
+    let mut dx = _zeros(tensor.size(x));
     let mut dw = _zeros(list_len(weights));
-    let h = dims[1];
-    let w = dims[2];
-    let channels = dims[3];
+    let inputs = filter[2];
     let outputs = out[3];
+    let group_size = outputs/p.groups;
     for batch in 0..dims[0] {
         for row in 0..out[1] {
+            let y = row*p.stride_y;
+            let (y0,y1) = _tap_range(y,filter[0],p.dilation_y,p.top,dims[1]);
+            if y0 == y1 { continue; }
             for col in 0..out[2] {
-                let start = ((batch * out[1] + row) * out[2] + col) * outputs;
-                for dy in 0..filter[0] {
-                    let py = row * stride + dy;
-                    if py < padding || py >= h + padding { continue; }
-                    for dx_col in 0..filter[1] {
-                        let px = col * stride + dx_col;
-                        if px < padding || px >= w + padding { continue; }
-                        let at = ((batch * h + py - padding) * w + px - padding) * channels;
-                        let offset = (dy * filter[1] + dx_col) * channels;
-                        for c in 0..channels {
-                            let i = at + c;
-                            for o in 0..outputs {
-                                let j = (offset + c) * outputs + o;
-                                let g = grad[start + o];
-                                dx[i] += g * weights[j];
-                                dw[j] += g * data[i];
+                let z = col*p.stride_x;
+                let (x0,x1) = _tap_range(z,filter[1],p.dilation_x,p.left,dims[2]);
+                if x0 == x1 { continue; }
+                let start = ((batch*out[1]+row)*out[2]+col)*outputs;
+                for dy in y0..y1 {
+                    let py = y+dy*p.dilation_y-p.top;
+                    for tap in x0..x1 {
+                        let px = z+tap*p.dilation_x-p.left;
+                        let at = ((batch*dims[1]+py)*dims[2]+px)*dims[3];
+                        let offset = (dy*filter[1]+tap)*inputs;
+                        for g in 0..p.groups {
+                            let first = g*group_size;
+                            for c in 0..inputs {
+                                let i = at+g*inputs+c;
+                                for o in first..first+group_size {
+                                    let j = (offset+c)*outputs+o;
+                                    let k = start+o;
+                                    if transpose { dx[k] += data[i]*weights[j]; }
+                                    else { dx[i] += grad[k]*weights[j]; }
+                                    dw[j] += grad[k]*data[i];
+                                }
                             }
                         }
                     }
@@ -233,34 +253,38 @@ fn _conv(tensor.Tensor x, tensor.Tensor filters, int stride, int padding,
             }
         }
     }
-    ok([tensor.create(dims, dx)?, tensor.create(filter, dw)?])
+    ok([tensor.create(tensor.shape(x),dx)?,tensor.create(filter,dw)?])
 }
 
-fn _pool(tensor.Tensor x, int window, int stride, tensor.Tensor upstream) -> result<tensor.Tensor> {
+fn _pool(tensor.Tensor x, int window, int stride, tensor.Tensor upstream,
+    bool average) -> result<tensor.Tensor> {
     let dims = tensor.shape(x);
     let out = tensor.shape(upstream);
     let values = tensor.data(x);
     let grad = tensor.data(upstream);
     let mut dx = _zeros(list_len(values));
+    let divisor = math.real(window*window);
     for batch in 0..dims[0] {
         for row in 0..out[1] {
             for col in 0..out[2] {
                 for c in 0..dims[3] {
-                    let start = ((batch * dims[1] + row * stride) * dims[2] + col * stride) * dims[3] + c;
+                    let start = ((batch*dims[1]+row*stride)*dims[2]+col*stride)*dims[3]+c;
+                    let slope = grad[((batch*out[1]+row)*out[2]+col)*out[3]+c];
                     let mut best = start;
                     for y in 0..window {
                         for j in 0..window {
-                            let pos = start + (y * dims[2] + j) * dims[3];
-                            if values[pos] > values[best] { best = pos; }
+                            let pos = start+(y*dims[2]+j)*dims[3];
+                            if average { dx[pos] += slope/divisor; }
+                            else if values[pos] > values[best] { best = pos; }
                         }
                     }
                     // Route ties to the first maximum in row-major order.
-                    dx[best] += grad[((batch * out[1] + row) * out[2] + col) * out[3] + c];
+                    if !average { dx[best] += slope; }
                 }
             }
         }
     }
-    tensor.create(dims, dx)
+    tensor.create(dims,dx)
 }
 
 // Recompute a single distribution per query row. A masked key never
@@ -423,8 +447,14 @@ fn _pull(_Node node, list<tensor.Tensor> args, tensor.Tensor out,
         return ok([_softmax(out, opts[0], op == _Op::LogSoftmax, upstream)?]);
     }
     if op == _Op::LayerNorm { return ok([_norm(x, out, node.scalar, upstream)?]); }
-    if op == _Op::Convolution { return _conv(x, args[1], opts[0], opts[1], upstream); }
-    if op == _Op::Pool { return ok([_pool(x, opts[0], opts[1], upstream)?]); }
+    if op == _Op::Convolution || op == _Op::TransposeConv {
+        return _conv(x,args[1],_conv_spec(opts),upstream,op == _Op::TransposeConv);
+    }
+    if op == _Op::Pool || op == _Op::AveragePool {
+        return ok([_pool(x,opts[0],opts[1],upstream,op == _Op::AveragePool)?]);
+    }
+    if op == _Op::Shuffle { return ok([tensor.pixel_unshuffle(upstream,opts[0])?]); }
+    if op == _Op::Unshuffle { return ok([tensor.pixel_shuffle(upstream,opts[0])?]); }
     if op == _Op::Attention { return _attention(args, opts[0] == 1, upstream); }
     if op == _Op::Dropout { return ok([_mask(node, upstream, seed)?]); }
     if op == _Op::CrossEntropy || op == _Op::Squared { return _objective(op, x, args[1], upstream); }

@@ -341,6 +341,79 @@ Cross-correlate `[batch,height,width,channels]` with filters shaped `[height,wid
 
 Take each channel’s maximum independently over square windows. Supply a positive window and stride. The input uses the same channels-last layout as `conv2d`. There is no padding.
 
+## Reconstruct an image
+
+Start with a row of three two-channel pixels. Each channel has two filters. A dilation of two reads the first and third columns. Project the filter responses back onto those positions with the same weights.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let x = t.create([1,1,3,2], [1f64,10f64,2f64,20f64,3f64,30f64])?;
+    let weights = t.create([1,2,1,4], [1f64,2f64,3f64,4f64,5f64,6f64,7f64,8f64])?;
+    let p = t.Conv2d(1,1,1,2,0,0,0,0,2);
+    let y = t.conv2d_with(x,weights,p)?;
+    let back = t.conv_transpose2d(y,weights,p,0,0)?;
+    print(f"responses {t.data(y)[0]:.0} and {t.data(y)[3]:.0}");
+    print(f"first channel {t.data(back)[0]:.0} {t.data(back)[2]:.0} {t.data(back)[4]:.0}");
+    ok(())
+}
+```
+
+```text
+responses 16 and 280
+first channel 56 0 200
+```
+
+### `tensor.Conv2d`
+
+The nine arguments are vertical and horizontal stride, vertical and horizontal dilation, top, bottom, left and right zero padding, then groups. Strides, dilations and the group count must be positive. Each padding is at most 16,777,216. Dilation counts the distance between taps. A three-tap filter at dilation two spans five cells.
+
+### `tensor.conv2d_with`
+
+Cross-correlate an NHWC image with a filter bank `[height,width,channels per group,outputs]`. Both channel counts must divide evenly into groups. Each output sees only the corresponding contiguous group of input channels. Use one group per input channel for depthwise convolution. The output channel count divided by groups gives the number of filters per group. For a standard bias, add a vector with one entry per output channel.
+
+For each axis let `span = (taps - 1) * dilation + 1`. If the window fits, the output length is `1 + floor((input + before + after - span) / stride)`. With equal strides, unit dilation, symmetric padding and one group, this is `tensor.conv2d`.
+
+### `tensor.conv_transpose2d`
+
+Apply the transpose of the linear map above. The same filters map `outputs` channels back to `groups * channels per group`. Overlapping contributions add. Values skipped by the forward filter cannot be recovered. In the example no filter reads the middle pixel.
+
+After the settings, pass `extra_y` and `extra_x`. Each is smaller than its stride. The output length is `(input - 1) * stride + span + extra - before - after` and must be positive. To match a particular encoder input, set `extra` to the remainder of `(original + before + after - span) % stride`. This resolves a size ambiguity at the trailing edge. A newly included pixel can receive a nonzero contribution. See [shared gradients](autodiff.md#train-a-tied-encoder-and-decoder).
+
+## Move channels into pixels
+
+A filter can predict a square of output pixels in separate channels. Rearrange them for display without interpolating. Here the four values in one pixel become a 2 × 2 image with one channel.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let tile = t.create([1,1,1,4], [1f64,3f64,5f64,7f64])?;
+    let picture = t.pixel_shuffle(tile,2)?;
+    let average = t.avg_pool2d(picture,2,2)?;
+    let round_trip = t.pixel_unshuffle(picture,2)?;
+    print(f"average {t.data(average)[0]:.0}   exact {tile == round_trip}");
+    ok(())
+}
+```
+
+```text
+average 4   exact true
+```
+
+### `tensor.avg_pool2d`
+
+Average each channel over a square window with positive side length and stride. Include only complete windows. No padding is added.
+
+### `tensor.pixel_shuffle`
+
+For positive factor `r`, rearrange `[N,H,W,C*r*r]` to `[N,H*r,W*r,C]`. Channel `c*r*r + y*r + x` becomes channel `c` at offset `(x,y)` inside its output square. The input channel count must be divisible by `r*r`.
+
+### `tensor.pixel_unshuffle`
+
+Invert the rearrangement. Both spatial axes must be divisible by the factor. The order and values are preserved exactly.
+
 ## Store weights in four or eight bits
 
 A linear layer with two outputs and three inputs has two weight rows. Pack those rows once and keep the activations as ordinary tensors. A zero weight stays zero. A group of zeros uses scale one. Use [the compact decoder](transformer.md#run-a-compressed-decoder) to apply the same operations to a language model.
