@@ -977,7 +977,9 @@ python3 tools/contracts.py stdlib.raster_svg_input stdlib.raster_svg_filters std
 
 The [reader tests](../tests/contracts/stdlib/raster_svg_input.rv)
 construct SVGZ members, change XML bytes and distinguish encoded
-characters from literal whitespace in IDs. Replay `0` to check 8 MiB
+characters from literal whitespace in IDs. The color test compares
+rendered swatches with `color.named()`. Replay `0` to check all 148
+names, invalid suffixes and same-length misses. The same input tests 8 MiB
 documents and a single extra byte in both raw and compressed form.
 The [geometry tests](../tests/contracts/stdlib/raster_svg_geometry.rv)
 compare transformed coordinates, gradient colors, reflected control
@@ -1087,7 +1089,9 @@ python3 tools/contracts.py kernel.sdl_policy kernel.sdl_devices kernel.sdl_paths
 
 The [text tests](../tests/contracts/kernel/sdl_text.rv) compare aligned
 substring searches with an exhaustive scan and check partial Unicode
-writes. The [graphics tests](../tests/contracts/kernel/sdl_graphics.rv)
+writes. Replay `0` in `kernel.sdl_text` to exercise every page of the
+Unicode 15.1 default case-folding table that changes a character.
+The [graphics tests](../tests/contracts/kernel/sdl_graphics.rv)
 distinguish SDL's 32-bit texture queries from checked transfer sizes.
 They compare each panel pixel with a separate coordinate calculation
 and check row padding and both ends of the output buffer.

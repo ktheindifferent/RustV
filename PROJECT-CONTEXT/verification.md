@@ -379,6 +379,10 @@ RGBA bytes, adding opaque alpha for RGB and skipping row padding. An
 encoder change can preserve the pixels while changing the checksum.
 
 Run `python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.raster_svg_geometry stdlib.raster_svg_filters stdlib.raster_svg_pixels --stage 2 --seed 734515 --cases 256 --sdk-coverage --timeout 1200`.
+In `test_svg_named_colors`, input zero draws all 148 entries from
+`color.named()` through the SVG byte parser. The next two pixels test an invalid
+suffix and an invalid first letter without changing the name length.
+Both must inherit the parent fill.
 [Input trials](../tests/contracts/stdlib/raster_svg_input.rv) distinguish
 IDs ending in a decoded character from IDs ending in whitespace. XML
 forbids NUL, so the parser can use it as padding and shorten only the
@@ -1100,6 +1104,13 @@ and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.
 
 Run `python3 tools/contracts.py kernel.sdl_devices kernel.sdl_policy kernel.sdl_paths kernel.sdl_text kernel.sdl_graphics --cases 1024 --seed 892747`.
+For `test_kernel_sdl_fold_pages`, use Unicode 15.1 full default folding
+(common and full mappings). The 1,530 changed scalars occupy 25 pages.
+Recompute `fold_reference` with Python's Unicode 15.1 `chr(code).casefold()`.
+Skip identities, pad each result to three code points with zeroes and
+sum `(code % 256 + 1) * (a + 257*b + 65537*c)` per page. The test also
+checks that every resulting scalar is stable on a second fold.
+
 Test the pinned SDL cursor's four-byte behavior separately from Unicode
 conversion. The cursor treats NUL as a terminator and masks a payload bit
 in the second byte. The conversion API preserves embedded NULs and must

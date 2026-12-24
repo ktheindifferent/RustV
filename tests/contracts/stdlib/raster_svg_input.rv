@@ -1,10 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
+use std color as svg_color;
 use std encoding;
 use std hash;
 use std raster;
 use std test;
 use std text;
+
+// The SVG kernel parses byte spans in place. Compare a rendered swatch
+// with std color's public catalog, including aliases and mixed case.
+fn test_svg_named_colors() -> result<unit> {
+    let colors = svg_color.named();
+    let count = list_len(colors);
+    test.equal(count,148);
+    trials(|n| {
+        // The fixed input visits every name, independent of the seed.
+        let size = if n == 0 { count } else { 1+draw(n,0)%6 };
+        let start = draw(n,1)%count;
+        let width = 3*size+2;
+        let mut parts = [f"<svg width='{width}' height='1' color='#090807' fill='#123456'>"];
+        let mut expected = list<int>();
+        for i in 0..size {
+            let entry = colors[(i+start)%count];
+            let name = entry.name;
+            let at = draw(n,i+2)%(text.byte_len(name)+1);
+            let mixed = text.upper(text.take_chars(name,at))+text.drop_chars(name,at);
+            let unknown = "x"+text.drop_chars(mixed,1);
+            let x = 3*i;
+            let y = x+1;
+            let z = x+2;
+            push(parts,f"<rect x='{x}' width='1' height='1' fill='{mixed}'/>");
+            push(parts,f"<rect x='{y}' width='1' height='1' fill='{mixed}!'/>");
+            push(parts,f"<rect x='{z}' width='1' height='1' fill='{unknown}'/>");
+            push(expected,svg_color.packed_rgba(entry.value));
+            push(expected,0x123456ff);
+            push(expected,0x123456ff);
+        }
+        let last = width-1;
+        let prior = last-1;
+        push(parts,f"<rect x='{prior}' width='1' height='1' fill='CurrentColor'/>");
+        push(parts,f"<rect x='{last}' width='1' height='1' fill='Transparent'/></svg>");
+        push(expected,0x090807ff);
+        push(expected,0);
+        let image = raster.decode_svg(encoding.bytes(text_join(parts,"")))?;
+        test.equal((image_width(image),image_height(image)),(width,1));
+        for i, value in expected { test.equal(image_pixel(image,i,0),value); }
+        ok(())
+    })
+}
 
 fn vx_word(int number) -> bytes {
     let mut encoded = hex"00000000";
