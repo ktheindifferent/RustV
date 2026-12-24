@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// Compact Thrift encodes the field number delta in the high nibble and
+// the type in the low nibble. Each struct ends with a STOP byte.
+// See https://github.com/apache/parquet-format/blob/master/src/main/thrift/parquet.thrift
+struct _Chunk(bytes header, bytes metadata, int plain, int stored);
+
+fn _chunk(_Leaf leaf, int offset, int count, int raw, int compressed) -> result<_Chunk> {
+    if compressed>2147483647 { return err("compressed Parquet page too large"); }
+    // One V1 data page per column chunk, PLAIN values and RLE levels.
+    let header = buf.join([hex"150015",_pos(raw),hex"15",_pos(compressed),
+        hex"2c15",_pos(count),hex"1500150615060000"],b"");
+    let plain = buf.len(header)+raw;
+    let stored = buf.len(header)+compressed;
+    let path = _sequence(8,[for name in leaf.path { _blob(name) }]);
+    // ColumnChunk.file_offset is deprecated. data_page_offset is absolute.
+    let metadata = buf.join([hex"26001c15",_pos(leaf.physical),hex"1925000619",path,
+        hex"150c16",_pos(count),hex"16",_pos(plain),hex"16",_pos(stored),
+        hex"26",_pos(offset),hex"0000"],b"");
+    ok(_Chunk(header,metadata,plain,stored))
+}
+
+fn _row_group(list<bytes> columns, int plain, int rows, int stored) -> bytes {
+    buf.join([hex"19",_sequence(12,columns),hex"16",_pos(plain),hex"16",_pos(rows),
+        hex"36",_pos(stored),hex"00"],b"")
+}
+
+fn _entry(text key, text value) -> bytes {
+    buf.join([hex"18",_blob(key),hex"18",_blob(value),hex"00"],b"")
+}
+
+fn _footer(_Layout layout, int rows, list<bytes> groups, list<(text,text)> entries) -> result<bytes> {
+    let mut extra = [_entry("ARROW:schema",layout.arrow)];
+    for (key,value) in entries {
+        if key=="ARROW:schema" { return err("duplicate Parquet schema"); }
+        push(extra,_entry(key,value));
+    }
+    let footer = buf.join([hex"150219",_sequence(12,layout.schema),hex"16",_pos(rows),
+        hex"19",_sequence(12,groups),hex"19",_sequence(12,extra),hex"18",
+        _blob("RustV parquet 1"),hex"00"],b"");
+    ok(buf.join([footer,_word32(buf.len(footer))?,b"PAR1"],b""))
+}

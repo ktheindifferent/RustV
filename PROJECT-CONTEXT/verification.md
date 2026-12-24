@@ -583,6 +583,12 @@ Lantern from the snapshot before inserting probes. Only uninstrumented
 ports and the SDL adapter reuse normal build outputs. The kernel tests
 compile their slice sources separately.
 
+The Parquet writer tests distinguish missing, empty and nested lists.
+Use `test_parquet_group_boundary` to check an invalid row after a complete
+group. For interoperability, write the example in `docs/api/parquet.md`
+and compare `pyarrow.parquet.read_table(path).to_pylist()` with the
+input rows. Also check the large string and list types on the Arrow schema.
+
 Run `python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --sdk-coverage --stage 2 --cases 256 --seed 759415`
 to exercise the page planner, field validation and numeric renderers.
 `tests/contracts/stdlib/parquet_pages.rv` writes raw PLAIN values

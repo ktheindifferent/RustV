@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std math;
+use std encoding;
+
+// Split only a bounded row group into physical columns. Walking one path
+// at a time keeps the level and value buffers local to the current page.
+struct _Visit(_Cell cell, int step, int definition, int repetition);
+struct _Plain(int count, bytes data);
+
+fn _bits(list<int> flags) -> bytes {
+    let mut out = list<int>();
+    let mut byte = 0;
+    for i, flag in flags {
+        byte |= flag << (i & 7);
+        if (i & 7)==7 { push(out,byte); byte = 0; }
+    }
+    if (list_len(flags) & 7)!=0 { push(out,byte); }
+    option_unwrap_or(buf.from_octets(out),b"")
+}
+
+// Hybrid RLE with length-prefixed V1 levels. The schema depth bound
+// implies at most 253 definition levels, so one byte holds any level.
+fn _levels(list<int> values, int maximum) -> result<bytes> {
+    if maximum==0 { return ok(b""); }
+    if maximum>255 { return err("Parquet level overflow"); }
+    let mut raw = list<int>();
+    let mut first = 0;
+    while first<list_len(values) {
+        let value = values[first];
+        let mut end = first+1;
+        while end<list_len(values) && values[end]==value { end += 1; }
+        let mut run = (end-first) << 1;
+        while run>=128 {
+            push(raw,128 | (run & 127));
+            run = run >> 7;
+        }
+        push(raw,run);
+        push(raw,value);
+        first = end;
+    }
+    let some(data) = buf.from_octets(raw) else { return err("invalid Parquet level"); };
+    ok(buf.concat(_word32(buf.len(data))?,data))
+}
+
+fn _plain(_Leaf leaf, list<_Cell> rows) -> result<_Plain> {
+    let mut defs = list<int>();
+    let mut reps = list<int>();
+    let mut values = list<bytes>();
+    let mut flags = list<int>();
+    let mut stack = list<_Visit>();
+    for row in rows {
+        push(stack,_Visit(row,0,0,0));
+        while let some(item) = list_pop(stack) {
+            let step = leaf.steps[item.step];
+            let mut cell = item.cell;
+            if step.index!=~0 {
+                let _Cell::Children(parts) = cell else { return err("expected Parquet record"); };
+                if step.index>=list_len(parts) { return err("missing Parquet field"); }
+                cell = parts[step.index];
+            }
+            let mut level = item.definition;
+            if let _Cell::Empty = cell {
+                if !step.nullable { return err("missing required Parquet value"); }
+            } else {
+                if step.nullable { level += 1; }
+                if step.repeated!=0 {
+                    let _Cell::Children(children) = cell else { return err("expected Parquet list"); };
+                    let mut n = list_len(children);
+                    if n!=0 {
+                        while n!=0 {
+                            n -= 1;
+                            let repeat = if n==0 { item.repetition } else { step.repeated };
+                            push(stack,_Visit(children[n],item.step+1,level+1,repeat));
+                        }
+                        continue;
+                    }
+                } else if item.step+1<list_len(leaf.steps) {
+                    push(stack,_Visit(cell,item.step+1,level,item.repetition));
+                    continue;
+                } else {
+                    match cell {
+                        _Cell::Integer(value) { push(values,encoding.u64_le(math.i64_bits(value))); }
+                        _Cell::Flag(on) { push(flags,if on { 1 } else { 0 }); }
+                        _Cell::String(value) {
+                            let data = encoding.bytes(value);
+                            push(values,_word32(buf.len(data))?);
+                            push(values,data);
+                        }
+                        _ { return err("invalid Parquet scalar"); }
+                    }
+                }
+            }
+            push(defs,level);
+            if leaf.repetition!=0 { push(reps,item.repetition); }
+        }
+    }
+    let count = list_len(defs);
+    let data = buf.join([_levels(reps,leaf.repetition)?,_levels(defs,leaf.definition)?,
+        _bits(flags),buf.join(values,b"")],b"");
+    if count>2147483647 || buf.len(data)>2147483647 { return err("Parquet page too large"); }
+    ok(_Plain(count,data))
+}

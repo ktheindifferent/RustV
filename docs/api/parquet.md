@@ -29,6 +29,14 @@ Declare a UTF-8 string field with standard offsets. Set `nullable` to false for 
 
 Write strict JSON rows to a staged Zstandard-compressed Parquet file with default creation mode `0o600`. Parent directories are created. Each input string must decode to exactly one row matching the schema. A Unix directory sync can fail after replacement.
 
+The writer groups up to 8,192 rows at a time and starts a new group
+when the previous one reaches 8 MiB of input JSON. It writes
+[Parquet data pages](https://parquet.apache.org/docs/file-format/data-pages/encodings/)
+with plain values and run-length encoded levels. An embedded
+[Arrow IPC schema](https://arrow.apache.org/docs/format/Columnar.html)
+preserves large list and string offsets. Check decoded values and schema
+when comparing files across writer versions.
+
 RustV checks the schema even for an empty file. Give each record at least
 one field and use distinct names within it. The outer row object counts
 toward the limit of 127 nested JSON containers. Missing nullable fields

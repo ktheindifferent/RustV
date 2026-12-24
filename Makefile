@@ -252,6 +252,8 @@ build/json.rs: core/record_values.rv core/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
 build/arduino.rs: core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv
 build/http_stream.rs: core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv
+PARQUET_FORMAT := core/parquet_layout.rv core/parquet_ipc.rv core/parquet_plain.rv core/parquet_footer.rv
+build/parquet.rs: $(PARQUET_FORMAT)
 build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
 build/disk.rs: core/disk_tables.rv
@@ -709,7 +711,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs
 	build/rustv2 emit-module core/packed.rv -o build/packed-stage2.rs
 	cmp build/packed.rs build/packed-stage2.rs
-	build/rustv2 emit-module core/parquet.rv -o build/parquet-stage2.rs
+	build/rustv2 emit-module core/parquet.rv $(PARQUET_FORMAT) -o build/parquet-stage2.rs
 	cmp build/parquet.rs build/parquet-stage2.rs
 	build/rustv2 emit-sync --inline $(PARQUET_NUMBER_SOURCES) -o build/parquet_number-stage2.rs
 	cmp build/parquet_number.rs build/parquet_number-stage2.rs

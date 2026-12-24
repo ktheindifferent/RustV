@@ -110,6 +110,9 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/http_date.rv")
             sources.append(ROOT / "core/http_content.rv")
             sources.append(ROOT / "core/http_response.rv")
+        if name == "parquet":
+            sources.extend(ROOT / "core" / part for part in
+                           ("parquet_layout.rv", "parquet_ipc.rv", "parquet_plain.rv", "parquet_footer.rv"))
         if name == "arduino":
             sources.extend([ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_control.rv", ROOT / "core/arduino_avr.rv"])
         if name == "source":

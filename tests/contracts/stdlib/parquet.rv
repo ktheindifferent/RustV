@@ -52,3 +52,48 @@ fn test_page_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_parquet_repeated_levels() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"levels.parquet");
+    let flag = parquet.boolean("value",true);
+    let items = parquet.large_list("inner",flag,true);
+    let matrix = parquet.large_list("matrix",items,true);
+    let fields = [parquet.large_utf8("label",false),matrix];
+    let rows = [
+        "{\"label\":\"a\",\"matrix\":null}",
+        "{\"label\":\"b\",\"matrix\":[]}",
+        "{\"label\":\"c\",\"matrix\":[null,[],[null]]}",
+        "{\"label\":\"d\",\"matrix\":[[true,false,true,true,false,false,false,true,false],[],null,[false]]}"
+    ];
+    parquet.write(file,fields,rows)?;
+    let info = parquet.inspect(file)?;
+    test.equal(info.columns[0].data_type,"LargeUtf8");
+    test.equal(info.rows,4);
+    test.expect(info.groups[0].compressed_bytes>0 && info.groups[0].uncompressed_bytes>0,"missing page sizes");
+    test.equal(parquet.read_page(file,0,4,[])?.rows,rows);
+    parquet.write(file,fields,[rows[0]])?;
+    test.expect(is_err(parquet.required_text_row(file,["label"])),"large string has wide offsets");
+    parquet.write(file,fields,[])?;
+    test.equal(parquet.inspect(file)?.rows,0);
+    test.equal(list_len(parquet.read_page(file,0,1,[])?.rows),0);
+    ok(())
+}
+
+fn test_parquet_group_boundary() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"groups.parquet");
+    let fields = [parquet.int64("n",false)];
+    let mut rows = [for n in 0..8193 { "{\"n\":"+int_text(n)+"}" }];
+    parquet.write(file,fields,rows)?;
+    let info = parquet.inspect(file)?;
+    test.equal(info.rows,8193);
+    test.equal(list_len(info.groups),2);
+    test.equal(info.groups[1].start,8192);
+    test.equal(parquet.read_page(file,8191,3,[])?.rows,rows[8191..]);
+    // A late failure after flushing the first group must preserve the file.
+    rows[8192] = "{\"n\":false}";
+    test.expect(is_err(parquet.write(file,fields,rows)),"replaced file after invalid final row");
+    test.equal(parquet.read_page(file,8192,1,[])?.rows,["{\"n\":8192}"]);
+    ok(())
+}
