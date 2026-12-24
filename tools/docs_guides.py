@@ -15,7 +15,7 @@ GROUPS = {
     "Text and data": ["binary", "buffer", "bytes", "case", "cbor", "crypto", "csv", "diff", "editing", "encoding", "forms", "fuzzy", "hash", "html", "humanize", "ids", "json", "packed", "parquet",
                       "regex", "semver", "sketch", "source", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
-    "Network and repositories": ["git", "http", "http_stream", "lfs", "modbus", "mqtt", "multipart", "net", "sse", "url", "webapp"],
+    "Network and repositories": ["git", "http", "http_stream", "lfs", "modbus", "mqtt", "multipart", "net", "packet", "sse", "url", "webapp"],
     "Graphics and sound": ["atlas", "audio", "color", "datagrid", "dsp", "engine", "geo", "lantern", "layout", "music", "pcm", "physics", "plot", "qr", "raster", "resample", "sdl", "strokes", "ui", "vision", "wav"],
     "System integration": ["arduino", "desktop", "devices", "devicetree", "disk", "document", "elf", "fat", "firmware", "initrd", "multiboot", "native", "pe", "psf", "sensors", "service", "system", "tar", "uefi", "vault", "wire"],
 }

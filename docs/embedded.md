@@ -503,6 +503,7 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 | --- | --- |
 | Trace events and timed operations | [tracing](api/tracing.md) |
 | Parse IP addresses, compare CIDR networks or convert a path segment | [url](api/url.md) (`ip`, `Ip`, `network`, `Network`, `contains_ip`, `contains_network`, `segment` and `decode_segment`) |
+| Build and parse Ethernet, ARP, IP, ICMP, UDP and TCP headers or pcap captures | [packet](api/packet.md) |
 | Convert UTF-16 code units, lengths and offsets | [unicode conversions](api/unicode.md#convert-utf-16-positions) |
 | Work with text and bytes | [buffer](api/buffer.md), [binary](api/binary.md), [packed](api/packed.md), [bytes](api/bytes.md), [editing](api/editing.md), [source](api/source.md), [text](api/text.md), [semver](api/semver.md), [fuzzy](api/fuzzy.md), [humanize](api/humanize.md), [diff](api/diff.md), [sketch](api/sketch.md), [case](api/case.md), [cron](api/cron.md), [cbor](api/cbor.md) |
 | Organize values and iterate | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [navigation](api/navigation.md), [physics](api/physics.md), [plot](api/plot.md), [atlas](api/atlas.md), [strokes](api/strokes.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |

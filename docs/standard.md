@@ -34,6 +34,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`wire`](api/wire.md) | Encode COBS and SLIP frames, check CRC-16 and recover after damaged packets. |
 | [`modbus`](api/modbus.md) | Poll coils and registers, simulate a station and exchange binary frames over serial or TCP. |
 | [`mqtt`](api/mqtt.md) | Encode MQTT 3.1.1 packets and drive a transport-independent client with QoS 0, 1 and 2. |
+| [`packet`](api/packet.md) | Build and parse [Ethernet, ARP, IPv4, IPv6, ICMP, UDP and TCP headers](api/packet.md) with their checksums, split and join IPv4 fragments and read or write pcap captures. |
 | [`source`](api/source.md) | Token positions, balanced delimiters, literal conversion and ordered edits. |
 | [`forms`](api/forms.md) | Define reusable fields, validate editable drafts and bind submitted values in declaration order. |
 | [`editing`](api/editing.md) | [Move a caret and edit a selection](api/editing.md) with Unicode scalar positions and a size limit. |

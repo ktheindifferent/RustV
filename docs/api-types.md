@@ -696,6 +696,46 @@ A serial frame reader with a format, maximum payload size, optional checksum and
 
 One read returns `wire.Decoder next`, `list<bytes> frames` in receive order, and the counts `int invalid`, `int oversized` and `int corrupt` for the current chunk.
 
+### `packet.Ethernet`
+
+An [Ethernet II frame](api/packet.md#send-and-receive-a-datagram) with `bytes destination`, `bytes source`, `option<int> vlan` for an 802.1Q tag, `int ethertype` and `bytes payload`.
+
+### `packet.Arp`
+
+An [ARP message](api/packet.md#answer-arp-and-ping) for IPv4 over Ethernet with `int operation`, `bytes sender_mac`, `bytes sender_ip`, `bytes target_mac` and `bytes target_ip`.
+
+### `packet.Ipv4`
+
+An [IPv4 packet](api/packet.md#send-and-receive-a-datagram) with `int dscp`, `int ecn`, `int identification`, `bool dont_fragment`, `bool more_fragments`, `int fragment_offset` in bytes, `int ttl`, `int protocol`, `bytes source`, `bytes destination`, `bytes options` and `bytes payload`.
+
+### `packet.Ipv6`
+
+An [IPv6 packet](api/packet.md#inspect-a-tcp-handshake) with `int traffic_class`, `int flow_label`, `int next_header`, `int hop_limit`, `bytes source`, `bytes destination` and `bytes payload`.
+
+### `packet.Udp`
+
+A [UDP datagram](api/packet.md#send-and-receive-a-datagram) with `int source_port`, `int destination_port` and `bytes payload`.
+
+### `packet.Tcp`
+
+A [TCP segment](api/packet.md#inspect-a-tcp-handshake) with `int source_port`, `int destination_port`, `int sequence`, `int acknowledgment`, the 12-bit `int flags`, `int window`, `int urgent`, `bytes options` and `bytes payload`.
+
+### `packet.TcpOption`
+
+A [TCP option](api/packet.md#inspect-a-tcp-handshake) with `int kind` and its `bytes data`.
+
+### `packet.Icmp`
+
+An [ICMP or ICMPv6 message](api/packet.md#answer-arp-and-ping) with `int kind`, `int code`, the 32-bit `int rest` of the header and `bytes payload`.
+
+### `packet.Record`
+
+One frame in a [pcap capture](api/packet.md#split-and-capture-fragments) with `int seconds`, `int fraction`, `int original_length` and `bytes data`.
+
+### `packet.Capture`
+
+A [pcap capture](api/packet.md#split-and-capture-fragments) with `int link_type`, `int snap_length`, `bool nanoseconds` and `list<packet.Record> records`.
+
 ### `modbus.Table`
 
 Choose `modbus.Table::Coils` for writable bits, `Discrete` for input bits, `Holding` for writable registers or `Inputs` for input registers.

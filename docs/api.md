@@ -193,6 +193,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`mqtt` · Exchange sensor messages with MQTT](api/mqtt.md)
 - [`multipart` · Upload files with multipart forms](api/multipart.md)
 - [`net` · Connect with TCP, UDP and WebSockets](api/net.md)
+- [`packet` · Build and read network packets](api/packet.md)
 - [`sse` · Read and write server-sent events](api/sse.md)
 - [`url` · Parse and resolve URLs](api/url.md)
 - [`webapp` · Route requests and decode form data](api/webapp.md)

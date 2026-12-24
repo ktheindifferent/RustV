@@ -179,6 +179,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("numeric", StandardLibrary::Modules),
     ("option", StandardLibrary::Modules),
     ("packed", StandardLibrary::Modules),
+    ("packet", StandardLibrary::Modules),
     ("parallel", StandardLibrary::Modules),
     ("parquet", StandardLibrary::Parquet),
     ("pcm", StandardLibrary::Modules),
