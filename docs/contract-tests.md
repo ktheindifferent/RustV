@@ -479,6 +479,24 @@ paths because they can give different answers. The same [short
 program](../tests/json_numbers.rv) runs on the native compiler, compiled
 WebAssembly and playground targets in `tests/language_programs.py`.
 
+## Check web request limits
+
+```sh
+python3 tools/contracts.py stdlib.webapp --stage 2 --seed 318447 --cases 256 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.webapp --replay 0
+```
+
+The [request tests](../tests/contracts/stdlib/webapp.rv) compare route
+selection across method, path and registration order. They check the
+encoded length of a path before decoding, preserve repeated query fields
+and distinguish missing values from empty ones. Replay `0` to exercise
+the largest route and query tables and the 8,192-byte header boundary.
+
+For header parsing, the trials generate matching offers with different
+weights and quoted separators. They insert control characters and
+Unicode whitespace at token boundaries. A malformed tag must never
+match. A malformed byte range requests the whole representation.
+
 ## Check retry dates and delays
 
 ```sh

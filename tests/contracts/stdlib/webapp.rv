@@ -235,3 +235,319 @@ fn test_webapp_generated_routes_and_headers() -> result<unit> {
         ok(())
     })
 }
+
+fn test_webapp_header_whitespace() -> result<unit> {
+    trials(|n| {
+        let good = [" ","\t"," \t\t "][n%3];
+        let tag = "\"item,"+int_text(n)+"\"";
+        let media = "text/item"+int_text(n);
+        let offer = media+";charset=utf-8";
+        let range = "bytes=1-3";
+        let malformed = ["\n","\r","\r\n","\u{b}","\u{c}","\u{85}","\u{a0}","\u{3000}","\0","\u{7f}"][n%10];
+        test.expect(w.etag_matches(good+tag+good,tag,true),"header whitespace");
+        test.equal(w.byte_range(good+range+good,5).kind,w.RangeKind::Partial);
+        test.equal(w.content_type(good+media+good+";"+good+"charset"+good+"="+good+"UTF-8"+good)?,media);
+        test.equal(w.negotiate(good+media+good+";q="+good+"0.5"+good,[offer])?,some(offer));
+        for bad in [malformed+tag,tag+malformed,malformed+"*","*"+malformed] {
+            test.expect(!w.etag_matches(bad,tag,false),"invalid whitespace accepted in tag condition");
+        }
+        for bad in [malformed+range,range+malformed,"bytes="+malformed+"1-3"] {
+            test.equal(w.byte_range(bad,5).kind,w.RangeKind::Whole);
+        }
+        for bad in [malformed+media,media+malformed,media+";"+malformed+"charset=utf-8",
+                    media+";charset="+malformed+"utf-8",offer+malformed] {
+            test.expect(is_err(w.content_type(bad)),"invalid whitespace in Content-Type");
+        }
+        for bad in [malformed+media,media+malformed,media+";q="+malformed+"1",media+";"+malformed+"q=0"] {
+            test.expect(is_err(w.negotiate(bad,[offer])),"invalid whitespace in Accept");
+        }
+        // Whitespace within a quoted parameter is data.
+        let quoted = media+";name=\""+good+"\u{a0}\"";
+        test.equal(w.negotiate(quoted,[offer,quoted])?,some(quoted));
+        ok(())
+    })
+}
+
+fn test_webapp_dispatch_policy() -> result<unit> {
+    trials(|n| {
+        let label = int_text(n);
+        let home = "/p"+label;
+        let tail = w.Route("tail","GET",home+"/*rest");
+        let base = w.Route("base","POST",home);
+        let view = w.Route("view","GET",home+"/:id");
+        let edit = w.Route("edit","HEAD",home+"/:name");
+        let opts = w.Route("opts","OPTIONS",home+"/:info");
+        let choices = if n%2 == 0 { [tail,base,edit,view,opts] } else { [opts,view,edit,base,tail] };
+        let table = w.router(choices)?;
+        let root = w.dispatch(table,"GET",home)?;
+        test.equal(root.status,w.Status::MethodNotAllowed);
+        test.equal(root.allowed,["OPTIONS","POST"]);
+        test.equal(w.dispatch(table,"HEAD",home)?.status,w.Status::MethodNotAllowed);
+        test.equal(w.dispatch(table,"OPTIONS",home)?.status,w.Status::Options);
+        test.equal(w.dispatch(table,"POST",home)?.name,"base");
+        test.equal(w.dispatch(table,"GET","/no"+label)?.status,w.Status::NotFound);
+        let at = home+"/a%252f";
+        let head = w.dispatch(table,"HEAD",at)?;
+        test.equal(head.name,"edit");
+        test.equal(head.allowed,["GET","HEAD","OPTIONS"]);
+        test.equal(w.parameter(head,"name")?,"a%2f");
+        test.expect(is_err(w.parameter(head,"id")),"capture name from a different method");
+        test.equal(w.dispatch(table,"OPTIONS",at)?.name,"opts");
+        test.equal(w.dispatch(table,"HEAD",at+"/b")?.name,"tail");
+        test.equal(w.build_path(table,"tail",map["rest"=>"a%2f/b"])?,at+"/b");
+        let only = w.router([tail])?;
+        test.equal(w.build_path(only,"tail",map["rest"=>""])?,home);
+        test.equal(w.parameter(w.dispatch(only,"GET",home)?,"rest")?,"");
+        for path in ["","x","../a","a/.","a//b","a/","a\\b"] {
+            test.expect(is_err(w.build_path(table,"tail",map["rest"=>path])),"invalid or reserved tail");
+        }
+        test.expect(is_err(w.build_path(table,"view",map<text,text>())),"missing parameter");
+        test.expect(is_err(w.build_path(table,"absent",map<text,text>())),"missing route");
+        test.expect(is_err(w.build_path(table,"view",map["id"=>label,"extra"=>""])),"extra parameter");
+        test.expect(is_err(w.build_path(table,"view",map["id"=>label+"/a"])),"unescaped separator");
+        test.expect(is_err(w.router([view,w.Route("same","GET",home+"/:other")])),"ambiguous route");
+        test.expect(is_err(w.router([view,w.Route("view","POST",home)])),"duplicate route name");
+        for method in ["","Get","GET ","G\tT",text.repeat("X",33)] {
+            test.expect(is_err(w.router([w.Route("a",method,home)])) &&
+                is_err(w.dispatch(table,method,home)),"invalid method");
+        }
+        for name in ["","0"+label,"_."+label,text.repeat("x",129),"é"] {
+            test.expect(is_err(w.router([w.Route(name,"GET",home)])) &&
+                is_err(w.router([w.Route("route","GET",home+"/:"+name)])),"invalid identifier");
+        }
+        for path in ["","other",home+"?q",home+"#frag",home+"/./",home+"/%2e%2E",home+"/%2F",home+"//x"] {
+            test.expect(is_err(w.segments(path)) && is_err(w.router([w.Route("bad","GET",path)])),
+                "bad path");
+        }
+        for pattern in [home+"/:x/:x",home+"/*rest/x",home+"/x/*"] {
+            test.expect(is_err(w.router([w.Route("bad","GET",pattern)])),"invalid capture");
+        }
+        ok(())
+    })
+}
+
+fn test_webapp_path_budgets() -> result<unit> {
+    let name = text.repeat("_",128);
+    let method = text.repeat("X",32);
+    let table = w.router([w.Route(name,method,"/*tail")])?;
+    trials(|n| {
+        let count = if n == 0 { 128 } else { 1+n%129 };
+        let input = text.repeat("/a",count);
+        test.equal(w.segments("/")?,list<text>());
+        test.equal(w.build_path(table,name,map["tail"=>""])?, "/");
+        let tail = "a"+text.repeat("/a",count-1);
+        let built = w.build_path(table,name,map["tail"=>tail]);
+        test.equal(is_ok(built),count <= 128);
+        test.equal(is_ok(w.segments(input)),count <= 128);
+        if count <= 128 {
+            test.equal(built,ok(input));
+            test.equal(w.parameter(w.dispatch(table,method,input)?,"tail")?,tail);
+        }
+        if n == 0 {
+            let escaped = text.repeat("雪",910)+"x";
+            let encoded = "/"+text.repeat("%E9%9B%AA",910)+"x";
+            test.equal(text.byte_len(encoded),8192);
+            test.equal(w.build_path(table,name,map["tail"=>escaped])?,encoded);
+            test.equal(w.segments(encoded)?,[escaped]);
+            test.expect(is_err(w.build_path(table,name,map["tail"=>escaped+"y"])) &&
+                is_err(w.segments(encoded+"y")),"escaped path budget");
+            test.expect(is_err(w.build_path(table,name,map["tail"=>text.repeat("x",8193)])),"input budget");
+            let mut routes = [for i in 0..4096 { w.Route(f"r{i}","GET",f"/r{i}") }];
+            let all = w.router(routes)?;
+            test.equal(w.dispatch(all,"GET","/r4095")?.name,"r4095");
+            push(routes,w.Route("last","GET","/last"));
+            test.expect(is_err(w.router(routes)),"route count");
+        }
+        ok(())
+    })
+}
+
+fn test_webapp_query_limits() -> result<unit> {
+    let form = f.create([f.required(f.input("name","Name","A",20)),f.toggle("sent","Sent",true)])?;
+    let restricted = f.enable(form,"sent",false)?;
+    trials(|n| {
+        let key = "x"+int_text(n);
+        let raw = "&&"+key+"&"+key+"=1+%2B&&x=a=b=&";
+        let pairs = w.query(raw)?;
+        test.equal(pairs,[(key,""),(key,"1 +"),("x","a=b=")]);
+        test.equal(w.values(pairs,key),["","1 +"]);
+        test.equal(w.single(pairs,"missing")?,none());
+        test.equal(w.encode_query(pairs)?,key+"=&"+key+"=1+%2B&x=a%3Db%3D");
+        for bad in ["%","%0","%gg","%ED%A0%80","%F5%80%80%80","%C0%AF"] {
+            test.expect(is_err(w.query(bad)) && is_err(w.query(bad+"=v")) &&
+                is_err(w.query(key+"="+bad)),"invalid URL escape or UTF-8");
+        }
+        test.equal(w.encode_form(w.bind_form(form,"name="+int_text(n))?)?,"name="+int_text(n));
+        test.expect(is_err(w.bind_form(restricted,"sent=1")) &&
+            is_err(w.bind_form(form,"name=a&%6Eame=b")) && is_err(w.bind_form(form,key+"=1")) &&
+            is_err(w.bind_form(form,"name=%")),"invalid form submission");
+        test.expect(is_err(w.encode_form(w.bind_form(form,"name=")?)),"empty required field");
+        if n == 0 {
+            // The equals sign uses the last remaining byte after the
+            // percent escapes, even though the key is empty.
+            let value = text.repeat("%",349525);
+            let encoded = w.encode_query([("",value)])?;
+            test.equal(text.byte_len(encoded),1048576);
+            test.equal(encoded,"="+text.repeat("%25",349525));
+            test.equal(w.query(encoded)?,[("",value)]);
+            test.expect(is_err(w.query(encoded+"&")) && is_err(w.encode_query([("x",value)])),
+                "one byte over form budget");
+            let large = text.repeat("a",1048577);
+            test.expect(is_err(w.encode_query([("",large)])) && is_err(w.encode_query([(large,"")])),
+                "raw field limit");
+        }
+        if n == 1 {
+            let full = [(key,"");4096];
+            let encoded = w.encode_query(full)?;
+            test.equal(w.query(encoded)?,full);
+            test.expect(is_err(w.query(encoded+"&x")) && is_err(w.encode_query([..full,("x","")])),
+                "one too many pairs");
+        }
+        ok(())
+    })
+}
+
+fn web_quality(int thousandths) -> text {
+    if thousandths == 1000 { return "1.000"; }
+    "0."+int_text(thousandths/100)+int_text((thousandths/10)%10)+int_text(thousandths%10)
+}
+
+fn test_webapp_weights() -> result<unit> {
+    let plain = "text/plain";
+    let json = "application/json";
+    trials(|n| {
+        let a = n%1001;
+        let b = if n%5 == 0 { a } else { draw(n,1)%1001 };
+        let aq = web_quality(a);
+        let bq = web_quality(b);
+        let header = "*/*;q=1,text/*;q=1,"+plain+";q="+aq+","+json+";Q="+bq;
+        // Exact fields override both wildcards. A zero weight excludes
+        // the offer and reversing server order can only affect a tie.
+        for reverse in [false,true] {
+            let offers = if reverse { [json,plain] } else { [plain,json] };
+            let expected = if a == 0 && b == 0 { none() }
+                else if a > b || (a == b && !reverse) { some(plain) } else { some(json) };
+            test.equal(w.negotiate(header,offers)?,expected);
+            test.equal(w.negotiate(" \t, ,",offers)?,some(offers[0]));
+        }
+        let item = plain+";charset=utf-8;profile=\"a,b;\\\""+int_text(n)+"\"";
+        let detail = plain+";profile=\"a,b;\\\""+int_text(n)+"\";charset=\"UTF-8\"";
+        test.equal(w.negotiate(detail,[plain,item])?,some(item));
+        test.equal(w.negotiate(plain+";q=1,"+detail+";q=0",[item])?,none());
+        test.equal(w.negotiate(plain+";q=0,"+plain+";q=1.",[plain])?,some(plain));
+        test.equal(w.negotiate(plain+";q=0.",[plain])?,none());
+        for invalid in ["0.0000","1.001","2","-1",".5","0.x","1.0.0","\"1\"",""] {
+            test.expect(is_err(w.negotiate(plain+";q="+invalid,[plain])),"invalid quality");
+        }
+        for suffix in [";a",";=x",";foo=",";a=a b",";a=\"b\"x",";a=\"b\"\"c\"",";a=\"x\\",
+                       ";q=1;Q=0",";x=1;X=2",";a=b\u{7f}",";b=\r"] {
+            test.expect(is_err(w.negotiate(plain+suffix,[item])),"invalid parameter");
+        }
+        for invalid in ["text/*","*/x","text/foo*","plain","a/b/c",plain+";q=0"] {
+            test.expect(is_err(w.negotiate("*/*",[invalid])),"invalid offer");
+            test.expect(is_err(w.content_type(invalid)),"invalid request type");
+        }
+        for suffix in [";charset",";other=0",";charset=utf8",";charset=utf-8;charset=utf-8"] {
+            test.expect(is_err(w.content_type(plain+suffix)),"unsupported request parameter");
+        }
+        ok(())
+    })
+}
+
+fn test_webapp_tag_lists() -> result<unit> {
+    trials(|n| {
+        let key = int_text(n);
+        let tag = "\"a,"+key+"\"";
+        let weak = (n&1) != 0;
+        let soft = (n&2) != 0;
+        let expected = if weak { "W/"+tag } else { tag };
+        let entry = if soft { "W/"+tag } else { tag };
+        let header = "\"first\" \t,\t "+entry+" \t, \"last\"";
+        test.expect(w.etag_matches(header,expected,false),"weak equality");
+        test.equal(w.etag_matches(header,expected,true),!weak && !soft);
+        test.expect(w.etag_matches("*",expected,true),"representation exists");
+        test.expect(!w.etag_matches(header,"\"A,"+key+"\"",false),"opaque value changed case");
+        for bad in [entry+",",entry+",\t",entry+" \"tail\"",entry+"x",entry+",bad",entry+",*",
+                    entry+",\"missing",entry+",\" \"",entry+",\"\u{7f}\"",entry+",W/"] {
+            test.expect(!w.etag_matches(bad,expected,false),"ignored malformed suffix");
+        }
+        for invalid in ["",key,"w/"+tag,tag+" ",tag+","+tag,"\"a\nb\""] {
+            test.expect(!w.etag_matches("*",invalid,false),"invalid comparison tag");
+        }
+        if n == 0 {
+            let max = "\""+text.repeat("x",8190)+"\"";
+            let over = "\""+text.repeat("x",8191)+"\"";
+            test.expect(w.etag_matches(max,max,true),"maximum tag");
+            test.expect(!w.etag_matches("*",over,false) && !w.etag_matches(max+" ",max,true),
+                "tag byte limits");
+        }
+        ok(())
+    })
+}
+
+fn test_webapp_header_limits() -> result<unit> {
+    trials(|n| {
+        let name = "x/"+int_text(n);
+        let offered = name+";p=\"";
+        let size = if n == 0 { 1024 } else { 64+draw(n,0)%960 };
+        let offer = offered+text.repeat("x",size-1-text.byte_len(offered))+"\"";
+        test.equal(w.negotiate(name,[offer])?,some(offer));
+        test.expect(is_err(w.negotiate(name,[offer+text.repeat(" ",1025-size)])),"offer bytes");
+        if n == 0 {
+            let many = [name;256];
+            test.equal(w.negotiate(name,many)?,some(name));
+            test.expect(is_err(w.negotiate(name,[..many,name])),"offer count");
+            let ranges = text_join(many,",");
+            test.equal(w.negotiate(ranges,[name])?,some(name));
+            test.expect(is_err(w.negotiate(ranges+","+name,[name])),"range count");
+            let params = text_join([for i in 0..64 { f"p{i}=v" }],";");
+            let full = name+";"+params;
+            test.equal(w.negotiate(full,[full])?,some(full));
+            test.expect(is_err(w.negotiate(full+";extra=1",[full])),"parameter count");
+            let header = name+text.repeat(" ",8192-text.byte_len(name));
+            test.equal(w.content_type(header)?,name);
+            test.equal(w.negotiate(header,[name])?,some(name));
+            test.expect(is_err(w.content_type(header+" ")) && is_err(w.negotiate(header+" ",[name])),
+                "header bytes before trimming");
+            let bytes_in = "bytes=1-"+text.repeat("9",8184);
+            test.equal(w.byte_range(bytes_in,MAX_INT).kind,w.RangeKind::Partial);
+            test.equal(w.byte_range(bytes_in+"0",MAX_INT).kind,w.RangeKind::Whole);
+        }
+        ok(())
+    })
+}
+
+fn test_webapp_wide_ranges() -> result<unit> {
+    trials(|n| {
+        let length = n;
+        let first = draw(n,0);
+        let last = draw(n,1);
+        let range = w.byte_range(f"bytes={first}-{last}",length);
+        if length == 0 || first > last {
+            test.equal((range.kind,range.start,range.end),(w.RangeKind::Whole,0,length));
+        } else if first >= length {
+            test.equal((range.kind,range.start,range.end),(w.RangeKind::Unsatisfiable,0,0));
+        } else {
+            let end = if last >= length { length } else { last+1 };
+            test.equal((range.kind,range.start,range.end),(w.RangeKind::Partial,first,end));
+        }
+        let count = [0,1,length,MAX_INT,first][n%5];
+        let suffix = w.byte_range(f"BYTES=-{count}",length);
+        if length == 0 { test.equal(suffix.kind,w.RangeKind::Whole); }
+        else if count == 0 { test.equal(suffix.kind,w.RangeKind::Unsatisfiable); }
+        else {
+            let start = if count > length { 0 } else { length-count };
+            test.equal((suffix.kind,suffix.start,suffix.end),(w.RangeKind::Partial,start,length));
+        }
+        for bad in ["bytes=-","bytes=-x","bytes=--"+int_text(n)] {
+            let full = w.byte_range(bad,length);
+            test.equal((full.kind,full.start,full.end),(w.RangeKind::Whole,0,length));
+        }
+        let overflow = "18446744073709551616"+int_text(n);
+        test.equal(w.byte_range("bytes=1-"+overflow,MAX_INT).end,MAX_INT);
+        test.equal(w.byte_range("bytes="+overflow+"-",MAX_INT).kind,w.RangeKind::Unsatisfiable);
+        test.equal(w.byte_range("bytes="+overflow+"x-",MAX_INT).kind,w.RangeKind::Whole);
+        test.equal(w.byte_range("bytes=0-1,2-3",length).kind,w.RangeKind::Whole);
+        ok(())
+    })
+}

@@ -393,15 +393,31 @@ fn _size(text digits) -> option<int> {
     some(n)
 }
 
+// HTTP optional whitespace is a space or horizontal tab. General
+// Unicode trimming can turn an invalid header into a matching one.
+fn _ows(text value) -> text {
+    let chars = text.codepoints(value);
+    let mut first = 0;
+    let mut end = list_len(chars);
+    while first < end && (chars[first] == 32 || chars[first] == 9) {
+        first += 1;
+    }
+    while end > first && (chars[end - 1] == 32 || chars[end - 1] == 9) {
+        end -= 1;
+    }
+    if first == 0 && end == list_len(chars) { return value; }
+    option_unwrap_or(text.slice_chars(value, first, end), value)
+}
+
 fn byte_range(text header, int length) -> ByteRange {
     let whole = ByteRange(RangeKind::Whole, 0, length);
     if text.byte_len(header) > 8192 || length == 0 {
         return whole;
     }
-    let some(range) = text.strip_prefix(text.ascii_lower(text.trim(header)), "bytes=") else {
+    let some(range) = text.strip_prefix(text.ascii_lower(_ows(header)), "bytes=") else {
         return whole;
     };
-    let ok(pair) = text.split_once(text.trim(range), "-") else {
+    let ok(pair) = text.split_once(_ows(range), "-") else {
         return whole;
     };
     let invalid = ByteRange(RangeKind::Unsatisfiable, 0, 0);
@@ -455,7 +471,7 @@ fn _token(text part) -> bool {
 }
 
 fn _media(text name, bool wildcard) -> option<(text, text)> {
-    let ok(pair) = text.split_once(text.ascii_lower(text.trim(name)), "/") else {
+    let ok(pair) = text.split_once(text.ascii_lower(_ows(name)), "/") else {
         return none();
     };
     if !_token(pair[0]) || !_token(pair[1]) {
@@ -483,8 +499,8 @@ fn content_type(text header) -> result<text> {
     }
     if list_len(pieces) == 2 {
         let pair = text.split_once(pieces[1], "=")?;
-        let charset = text.ascii_lower(text.trim(pair[1]));
-        if text.ascii_lower(text.trim(pair[0])) != "charset" ||
+        let charset = text.ascii_lower(_ows(pair[1]));
+        if text.ascii_lower(_ows(pair[0])) != "charset" ||
             charset != "utf-8" && charset != "\"utf-8\"" {
             return err("expected UTF-8");
         }
@@ -530,7 +546,7 @@ fn _header_parts(text source, int separator, int limit) -> result<list<text>> {
             if list_len(parts) + 1 >= limit {
                 return err("too many header elements");
             }
-            push(parts, text.trim(part));
+            push(parts, _ows(part));
             part = "";
             continue;
         }
@@ -546,7 +562,7 @@ fn _header_parts(text source, int separator, int limit) -> result<list<text>> {
     if quoted {
         return err("unclosed media parameter");
     }
-    push(parts, text.trim(part));
+    push(parts, _ows(part));
     ok(parts)
 }
 
@@ -592,8 +608,8 @@ fn _representation(text source, bool wildcard) -> result<_Media> {
     let mut weighted = false;
     for i in 1..list_len(parts) {
         let pair = text.split_once(parts[i], "=")?;
-        let key = text.ascii_lower(text.trim(pair[0]));
-        let raw = text.trim(pair[1]);
+        let key = text.ascii_lower(_ows(pair[0]));
+        let raw = _ows(pair[1]);
         if !_token(key) || map_contains(parameters, key) {
             return err("invalid or duplicate media parameter");
         }
@@ -711,7 +727,7 @@ fn etag_matches(text header, text tag, bool strong) -> bool {
     if end != list_len(expected) {
         return false;
     }
-    let raw = text.trim(header);
+    let raw = _ows(header);
     if raw == "*" {
         return true;
     }

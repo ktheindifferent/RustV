@@ -115,6 +115,8 @@ Encode a valid form in declaration order, omitting disabled fields and unchecked
 
 Use media ranges to choose a format, then check whether a client already has that representation or only needs part of it.
 
+Header readers accept up to 8,192 bytes, including surrounding whitespace. Only spaces and horizontal tabs count as optional whitespace. Remove the line ending before passing a field value. Whitespace inside a quoted media parameter is part of its value.
+
 ```rustv playground
 use std webapp as w;
 
@@ -151,4 +153,4 @@ Parse a [single byte range](https://www.rfc-editor.org/rfc/rfc9110.html#section-
 
 ### `webapp.etag_matches`
 
-Compare a list of entity tags with a single quoted tag. Set `strong` to reject matches involving weak tags. A wildcard matches an existing representation. Invalid input gives `false`. Header readers in this module limit the input to 8,192 bytes.
+Compare a list of entity tags with a single quoted tag. Set `strong` to reject matches involving weak tags. A wildcard matches an existing representation. Invalid input gives `false`.

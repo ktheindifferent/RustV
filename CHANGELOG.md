@@ -248,9 +248,11 @@
 
 ### Fixed
 
+- `make docs` now generates the encoding, URL and UUID modules needed by the Playground on a fresh checkout.
 - The [embedded module checks](tests/module_targets.py) follow imports through every file in a synchronous module, including the byte operations in quantized tensors. The missing Lantern SDK test now uses a small input to keep its timeout independent of the full callback example.
 - The [named-argument checks](tests/standard_labels.py) use a CSV record for typed reads and writes. This restores the compiler test that reverses the argument order of each standard call.
 - The [stream reader](docs/api/io.md) checks record limits before adding space for line endings. It rejects oversized replies, short exact reads and skips beyond the requested distance.
+- [Web header readers](docs/api/webapp.md#choose-a-representation) now accept only spaces and tabs as optional whitespace. Strip line endings before parsing a field. [Request tests](docs/contract-tests.md#check-web-request-limits) cover routing, query limits, media weights, entity tags and byte ranges.
 - [Stroke timestamps](docs/contract-tests.md#check-stroke-timing-and-limits) retain low bits when interpolating across long time spans. Distance queries, hit tests, clipping and resampling round half ticks toward the later sample.
 - [Plot summaries](docs/contract-tests.md#check-plot-limits) keep the root mean square within the sample magnitudes and at least as large as the absolute mean. Tests cover nearly identical readings, gaps, zoom limits and the maximum sample, point and crossing counts.
 - [JSON numbers](docs/api/json.md#jsondecode) round to the requested precision. A large ID stored as a real number keeps its value on a second read. Reading an overflowing `f32` now returns an error. The playground checks the original spelling of numeric and Boolean object keys. [Generated tests](docs/contract-tests.md#check-json-numbers-and-record-boundaries) cover rounding, edited JSON and CSV records, and compressed snapshots.

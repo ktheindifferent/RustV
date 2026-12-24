@@ -1072,6 +1072,14 @@ parameter. Reverse links verify the selected route. Parse media parameters
 before comparing weights. Chromium can include a versioned media type even
 when the user requests HTML. `core/html.rv` keeps fragments opaque and
 renders the standard form model. Both modules use all five targets.
+
+Use `_ows` at HTTP token boundaries. `text.trim` removed line breaks
+and Unicode spaces, so a malformed condition could match an entity tag.
+Keep quoted parameter values intact and check byte limits before trimming.
+Use `text.codepoints` and `text.slice_chars` here because the Playground
+loads this source directly and does not expose `text_byte_at`.
+Run `python3 tools/contracts.py stdlib.webapp --stage 2 --seed 318447 --cases 256 --sdk-coverage`.
+
 Use `_local` for media, poster, caption and download addresses. It already
 escapes HTML, so writing the result through `_attr` would double escape
 query separators. Test `stdlib.html` with generated labels, multi-track
