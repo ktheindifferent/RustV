@@ -8,7 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const live = !$('#snapshot');
   const selected = new Set();
   const locations = new Map();
-  let rows = [], active, group = 'all', generation, timer, fade;
+  let rows = [], active, group = 'all', generation, revision, timer, fade;
   let busy = live, submitting = false, key, viewId = 0, comparisonId = 0;
 
   function mode(label) {
@@ -44,6 +44,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const failures = () => rows.filter(r => r.box && r.state === 'failed').map(r => r.name);
   function controls() {
     const disabled = busy || submitting || !rows.length;
+    $('#refresh').disabled = busy || submitting || !live;
     $('#failed').disabled = disabled || !failures().length;
     $('#start').disabled = disabled;
     $('#verify').disabled = disabled;
@@ -528,17 +529,44 @@ document.addEventListener('DOMContentLoaded', () => {
         ' in batch · ' + pulse.timeout + 's limit'
       : pulse.completed ? 'Reviewing results' : 'Preparing tests and SDK';
   }
+  async function refreshView(error) {
+    // Refreshing the catalog doesn't move run history. Keep the open
+    // report, comparison, filters and any selections still available.
+    const index = $('#history')?.value || '0';
+    const prior = $('#baseline')?.value;
+    const before = selected.size;
+    await view(index);
+    const baseline = $('#baseline');
+    if (prior !== undefined && baseline?.dataset.index === index && prior !== baseline.value) {
+      baseline.value = prior;
+      await compareWith(baseline);
+    }
+    if (error) {
+      warn(error);
+    } else {
+      const dropped = before - selected.size;
+      if (dropped > 0) warn(dropped + ' unavailable ' + (dropped === 1 ? 'suite was' : 'suites were') + ' removed from the selection.');
+      toast('Suites refreshed');
+    }
+  }
+
   async function poll() {
     clearTimeout(timer);
     try {
       const pulse = await (await request('/state')).json();
-      busy = pulse.running;
-      mode('Local runner');
+      busy = pulse.running || pulse.refreshing;
+      $('#refresh').setAttribute('aria-busy', String(pulse.refreshing));
+      mode(pulse.refreshing ? 'Refreshing suites' : 'Local runner');
       progress(pulse);
       if (generation !== pulse.generation) {
         await view(0, true);
         generation = pulse.generation;
+        revision = pulse.revision;
         warn(pulse.error);
+      } else if (revision !== pulse.revision) {
+        warn('');
+        await refreshView(pulse.error);
+        revision = pulse.revision;
       }
     } catch (error) {
       busy = true;
@@ -576,6 +604,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  $('#refresh').onclick = async () => {
+    if (!live || busy || submitting) return;
+    submitting = true;
+    controls();
+    try {
+      warn('');
+      await request('/refresh', {generation, revision});
+      busy = true;
+      await poll();
+    } catch (error) {
+      warn(error.message);
+    } finally {
+      submitting = false;
+      controls();
+    }
+  };
   $('#guide').onclick = () => $('#help').showModal();
   $('#configure').onclick = () => settings($('#settings-panel').hidden);
   $('#sdk-coverage').onchange = () => {

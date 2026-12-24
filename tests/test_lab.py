@@ -651,6 +651,14 @@ def exercise(work, server):
     for endpoint in ("/state", "/view?0", "/compare?0.0.1", "/report.json?0.0", "/report.html?0.0"):
         request("GET", endpoint, 403, **{"X-RustV-Session": ""})
     request("GET", "/run", 405)
+    request("GET", "/refresh", 405)
+    initial = dict(generation=0, revision=0)
+    request("POST", "/refresh", 403, initial, **{"X-RustV-Session": ""})
+    request("POST", "/refresh", 403, initial, Origin="https://example.invalid")
+    request("POST", "/refresh", 403, initial, **{"Content-Type": "text/plain"})
+    request("POST", "/refresh", 400, {**initial, "unknown": True})
+    request("POST", "/refresh", 400, {})
+    request("POST", "/refresh", 409, {**initial, "revision": 1})
     request("GET", "/view?x", 400)
     request("GET", "/view?1", 404)
     for endpoint in ("/report.json", "/report.html"):
@@ -691,6 +699,7 @@ def exercise(work, server):
     with ThreadPoolExecutor(max_workers=2) as pool:
         starts = list(pool.map(lambda _: request("POST", "/run", None, plan), range(2)))
     assert sorted(starts) == [202, 409], starts
+    request("POST", "/refresh", 409, initial)
     deadline = time.monotonic() + 150
     active = False
     while True:
@@ -821,6 +830,45 @@ def exercise(work, server):
     assert (work / "build/contracts/last.json").read_bytes() == saved_window
     assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     request("GET", "/view?3", 404)
+
+    def refresh(current, expect_success):
+        # Hold discovery until these checks complete, independent of machine speed.
+        gate = work / "hold-inventory"
+        gate.touch()
+        version = dict(generation=current["generation"], revision=current["revision"])
+        request("POST", "/refresh", 202, version)
+        try:
+            pending = json.loads(request("GET", "/state", 200))
+            assert pending["refreshing"] and not pending["running"]
+            request("POST", "/run", 409, window)
+            request("POST", "/refresh", 409, version)
+            assert "id='history'" in request("GET", "/view?2", 200)
+        finally:
+            gate.unlink()
+        deadline = time.monotonic() + 30
+        while True:
+            updated = json.loads(request("GET", "/state", 200))
+            if not updated["refreshing"]:
+                break
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        assert not updated["running"] and updated["generation"] == version["generation"]
+        assert updated["revision"] == version["revision"] + 1
+        assert (not updated["error"]) == expect_success, updated
+        request("POST", "/refresh", 409, version)
+        return updated
+
+    original = (work / "catalog.json").read_bytes()
+    (work / "catalog.json").write_bytes(b"{")
+    state = refresh(state, False)
+    assert "Could not refresh" in state["error"]
+    stale = request("GET", "/view?0", 200)
+    assert "stdlib.replacement" in stale and "source identifier is unavailable" in stale
+    (work / "catalog.json").write_bytes(original)
+    state = refresh(state, True)
+    assert "Sources differ" in request("GET", "/view?0", 200)
+    assert (work / "build/contracts/last.json").read_bytes() == saved_window
+    assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     if "--browser" in sys.argv:
         subprocess.run(["node", ROOT / "tests/test_lab_browser.cjs"], cwd=work,
                        input=origin + "/#" + key, text=True, check=True, timeout=420)
@@ -836,6 +884,11 @@ with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
 import json, os, sys
 from pathlib import Path
 if "--list" in sys.argv:
+    import time
+    for _ in range(600):
+        if not Path("hold-inventory").exists():
+            break
+        time.sleep(0.05)
     print(Path("catalog.json").read_text(encoding="utf-8"))
     sys.exit(0)
 if "--require-all" not in sys.argv:

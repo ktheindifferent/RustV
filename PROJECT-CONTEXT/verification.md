@@ -1238,7 +1238,13 @@ Powers through 10^22 are exact in binary64 and exercise
 
 Use `make check-contracts` for the stage 2 gate and offline report, or
 `make test-lab` for interactive selection. [Test Lab](../tools/test_lab/main.rv)
-reads the catalog at startup and again after a job. Saved runs use their
+reads the catalog at startup, after a job and on `POST /refresh`. Both
+operations reserve the session slot before the worker runs. Refresh
+advances the catalog revision without changing the history generation,
+so a second tab can reload the open report and keep its comparison.
+A failed refresh clears the source identifier and retains the previous
+suites. Check this path with `python3 tests/test_lab.py --browser`.
+Saved runs use their
 own counts and may have a different or absent `source_id`. Keep removed
 suites reviewable but exclude them from run selection. Its RustV server validates an explicit
 suite list, compiler stage and unsigned inputs, then passes arguments

@@ -153,7 +153,14 @@ sharing a report.
 
 **Sources** shows the first 12 digits of the selected run’s `source_id`.
 The full value is in the JSON report. Test Lab compares the run with the
-catalog it loaded at startup, after a run or at export. **Sources differ**
+catalog loaded at startup, after a run, on manual refresh or at export.
+In the live runner, choose **Refresh suites** beside the suite count to
+discover tests without starting a run. Your current report, comparison,
+filters and selections for suites that still exist stay in place. If
+discovery fails, the previous list remains available. Fix the reported
+error and refresh again. Refreshing does not rebuild the SDK.
+
+**Sources differ**
 means a RustV source or test changed. The report keeps its original totals.
 You can still inspect a removed suite and its failing inputs. **Run failed**
 skips these archived suites. Rebuild the SDK and restart Test Lab after

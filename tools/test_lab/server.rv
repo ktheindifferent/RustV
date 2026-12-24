@@ -9,10 +9,12 @@ use std text;
 use std time;
 
 json strict struct Batch(list<text> suites, int completed, int failed, int total);
-struct Session(Report catalog, list<Report> history, int generation, option<Plan> active,
+json strict struct Refresh(int generation, int revision);
+struct Session(Report catalog, list<Report> history, int generation, int revision, bool refreshing,
+               option<Plan> active,
                option<Batch> current, int started, int since, text last, text error);
 struct Site(text address, text key, task.Slot<Session> session, Assets assets);
-json struct Pulse(int generation, bool running, int completed, int total, text last, text error,
+json struct Pulse(int generation, int revision, bool refreshing, bool running, int completed, int total, text last, text error,
                   list<text> batch, int failed, int elapsed, int batch_seconds, int timeout);
 
 // Counts refer to suites in earlier batches. The final event has no
@@ -105,21 +107,35 @@ fn execute(task.Slot<Session> slot, mut Session state, Plan plan) -> result<Repo
     ok(report)
 }
 
+// Only replace the suite list after successful discovery. Suppress a
+// stale source match if the current checkout cannot be read.
+fn reload_catalog(mut Session state) -> Session {
+    match inventory() {
+        ok(current) { state.catalog = current; }
+        err(reason) {
+            state.catalog.source_id = none();
+            state.error = "Could not refresh the suite list. " + reason;
+        }
+    }
+    state.revision += 1;
+    state
+}
+
 fn worker(task.Slot<Session> slot, Assets assets) {
     loop {
         let some(saved) = task.slot_read(slot).value else { return; };
         let mut state = saved;
+        if state.refreshing {
+            // A manual refresh keeps run history and download indices stable.
+            state = reload_catalog(state);
+            state.refreshing = false;
+            publish(slot,state);
+            continue;
+        }
         let some(plan) = state.active else { sleep(120); continue; };
         let outcome = execute(slot,state,plan);
-        // The checkout can move while a long measured run uses its snapshot.
-        // Refresh once per run, keeping the last usable suite list on error.
-        match inventory() {
-            ok(current) { state.catalog = current; }
-            err(reason) {
-                state.catalog.source_id = none();
-                state.error = "Could not refresh the suite list. " + reason;
-            }
-        }
+        // A run can outlive its checkout. Compare it with the current sources.
+        state = reload_catalog(state);
         match outcome {
             ok(report) {
                 list_insert(state.history,0,report);
@@ -195,12 +211,26 @@ fn route(http.Request request, Site site) -> result<http.Reply> {
     }
     let snapshot = task.slot_read(site.session);
     let some(state) = snapshot.value else { return message(503,"Starting"); };
-    if request.path == "/run" {
+    if request.path == "/run" || request.path == "/refresh" {
         if request.method != "POST" { return message(405,"POST required."); }
         if origin != expected || http.request_header(request,"Content-Type") != some("application/json") {
             return message(403,"This operation requires a same-origin JSON request.");
         }
         if is_some(state.active) { return message(409,"A test run is already active."); }
+        if state.refreshing { return message(409,"Refreshing the suite list."); }
+        if request.path == "/refresh" {
+            let ok(view) = json.decode_bytes::<Refresh>(request.body) else {
+                return message(400,"Invalid refresh request.");
+            };
+            if view.generation != state.generation || view.revision != state.revision {
+                return message(409,"The suite list changed. Retry with the current view.");
+            }
+            let reserved = Session::{refreshing: true, error: "", ..state};
+            if !task.slot_publish(site.session,snapshot.revision,reserved) {
+                return message(409,"The runner is busy. Try again.");
+            }
+            return message(202,"Refreshing");
+        }
         let ok(plan) = json.decode_bytes::<Plan>(request.body) else { return message(400,"Invalid test plan."); };
         if let err(problem) = validate(plan,state.catalog) { return message(400,problem); }
         let reserved = Session::{active: some(plan), started: time.monotonic_ms(), error: "", ..state};
@@ -223,7 +253,8 @@ fn route(http.Request request, Site site) -> result<http.Reply> {
         }
         let current = option_unwrap_or(state.current,Batch([],0,0,total));
         if list_len(current.suites) > 0 { seconds = (now-state.since)/1000; }
-        let pulse = Pulse(state.generation,is_some(state.active),current.completed,current.total,state.last,state.error,
+        let pulse = Pulse(state.generation,state.revision,state.refreshing,is_some(state.active),
+                          current.completed,current.total,state.last,state.error,
                           current.suites,current.failed,elapsed,seconds,limit);
         return reply(200,"application/json",json.encode_record(pulse)?);
     }

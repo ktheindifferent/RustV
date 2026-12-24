@@ -33,6 +33,7 @@ async function test(browser) {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(pathToFileURL("comparison.html").href);
+    assert.ok(!await page.isVisible("#refresh"));
     assert.equal(await page.locator("#baseline, #downloads").count(), 0);
     await page.click(".comparison > summary");
     assert.equal(await page.locator(".comparison .visit-case").count(), 3);
@@ -411,6 +412,44 @@ async function test(browser) {
     await page.click("#select-related");
     assert.equal(await page.textContent("#start span"), "Run selected (1)");
     assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
+
+    // Change discovery while an archived run and a non-default comparison
+    // are open. Only one of the two selected suites remains available.
+    assert.ok(await page.isVisible("#refresh"));
+    await page.fill("#search-box", "stdlib.color");
+    await page.check('tr[data-name="stdlib.color"] input');
+    assert.equal(await page.textContent("#start span"), "Run selected (2)");
+    const source = fs.readFileSync("catalog.json");
+    const edited = JSON.parse(source);
+    edited.suites.find(s => s.name === "stdlib.color").name = "stdlib.color_new";
+    fs.writeFileSync("catalog.json", JSON.stringify(edited));
+    fs.writeFileSync("hold-inventory", "");
+    try {
+        await page.click("#refresh");
+        await page.waitForSelector('#refresh[aria-busy="true"]');
+        assert.ok(await page.isDisabled("#start") && await page.isDisabled("#refresh"));
+        assert.ok(!await page.isVisible("#progress"));
+    } finally {
+        fs.unlinkSync("hold-inventory");
+    }
+    await page.waitForSelector('tr[data-name="stdlib.color_new"]');
+    await page.waitForSelector("#refresh:enabled");
+    assert.equal(await page.inputValue("#history"), "2");
+    assert.equal(await page.inputValue("#baseline"), "1");
+    assert.ok((await page.textContent("#changes")).includes("Replay " + last));
+    assert.equal(await page.inputValue("#search-box"), "stdlib.color");
+    assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
+    assert.ok(!await page.isChecked('tr[data-name="stdlib.color_new"] input'));
+    assert.equal(await page.textContent("#start span"), "Run selected (1)");
+    assert.match(await page.textContent("#alert"), /1 unavailable suite/);
+    fs.writeFileSync("catalog.json", source);
+    await page.click("#refresh");
+    await page.waitForSelector('tr[data-name="stdlib.color"]');
+    await page.waitForSelector("#refresh:enabled");
+    assert.ok(!await page.isVisible("#alert"));
+    assert.ok(!await page.isChecked('tr[data-name="stdlib.color"] input'));
+    assert.equal(await page.inputValue("#history"), "2");
+    assert.equal(await page.inputValue("#baseline"), "1");
 
     // Real single-suite progress is checked by test_lab.py. Exercise
     // the longer batch states without starting the entire catalog.
