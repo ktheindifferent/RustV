@@ -362,3 +362,163 @@ fn test_rust_block_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+fn test_script_template_ranges() -> result<unit> {
+    trials(|n| {
+        let lang = ["javascript", "typescript", "tsx"][n % 3];
+        let breaks = 1 + draw(n, 0) % 4;
+        let name = "n" + int_text(draw(n, 1));
+        let first = "雪$" + txt.repeat("\n", breaks) + "🪴";
+        let sub = "${" + name + "}";
+        let escapes = ["\\n", "\\`", "\\\\", "\\$"];
+        let escape = escapes[draw(n, 2) % list_len(escapes)];
+        let literal = "`" + first + sub + escape + "水`";
+        let tree = sx.parse(lang, "const message = " + literal + ";\nnext()")?;
+        test.equal(list_len(sx.nodes(tree, ["ERROR"], 1)), 0);
+        let parts = sx.nodes(tree, ["template_string", "string_fragment", "template_substitution", "escape_sequence", "call_expression"], MAX_INT);
+        test.equal(list_len(parts), 6);
+        for i, expected in [literal, first, sub, escape, "水", "next()"] {
+            test.equal(sx.text(parts[i], MAX_INT), expected);
+            test.equal(parts[i].start_line, if i < 2 {
+                1
+            } else if i < 5 {
+                breaks + 1
+            } else {
+                breaks + 2
+            });
+            test.equal(parts[i].end_line, if i < 5 {
+                breaks + 1
+            } else {
+                breaks + 2
+            });
+        }
+        test.equal(parts[0].after, parts[4].after);
+        test.expect(parts[0].after <= parts[5].index, "template crossed statement boundary");
+        test.equal(sx.text(parts[1], txt.byte_len(first) - 1), "雪$" + txt.repeat("\n", breaks));
+        test.equal(sx.text(parts[4], 2), "");
+
+        // An incomplete tail may be repaired. No fragment may consume a
+        // sentinel or read beyond the input while looking for a delimiter.
+        let tails = ["", "\\", "$", "${", "\0", "\0`", "\0${bad}"];
+        let broken = "const message = `" + name + tails[n % list_len(tails)];
+        let partial = sx.parse(lang, broken)?;
+        let nodes = sx.nodes(partial, [], MAX_INT);
+        test.expect(list_len(nodes) > 0, "missing partial template root");
+        test.equal(nodes[0].after, list_len(nodes));
+        for i, node in nodes {
+            let span = sx.text(node, MAX_INT);
+            test.expect(i < node.after && node.after <= list_len(nodes), "partial template subtree");
+            test.expect(span == "" || is_some(txt.find(broken, span)), "partial template span");
+            if node.kind == "string_fragment" {
+                test.expect(is_none(txt.find(span, "\0")), "fragment crossed NUL");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_script_comment_breaks() -> result<unit> {
+    trials(|n| {
+        let close = ["\u{2028}", "\u{2029}", "\n"][n % 3];
+        let note = " €\u{200d} " + int_text(draw(n, 0));
+        let open = "<!--" + note;
+        let last = "-->" + note;
+        let source = open + close + "read()\n" + last + "\nwrite()";
+        let tree = sx.parse("javascript", source)?;
+        test.equal(list_len(sx.nodes(tree, ["ERROR"], 1)), 0);
+        let tokens = sx.nodes(tree, ["html_comment", "call_expression"], MAX_INT);
+        test.equal(list_len(tokens), 4);
+        for i, expected in [open, "read()", last, "write()"] {
+            test.equal(sx.text(tokens[i], MAX_INT), expected);
+            if i > 0 {
+                test.expect(tokens[i - 1].after <= tokens[i].index, "HTML comment overlap");
+            }
+        }
+        let next_line = if close == "\n" {
+            2
+        } else {
+            1
+        };
+        test.equal((tokens[0].end_line, tokens[1].start_line), (1, next_line));
+        test.equal((tokens[2].start_line, tokens[3].start_line), (next_line + 1, next_line + 2));
+        let line = "//" + note;
+        let block = "/*" + note + "\n*/";
+        let op = ["+", "-", "!=", "/"][draw(n, 1) % 4];
+        let binary = "left\n" + line + close + block + "\n" + op + " right";
+        let update = if n % 2 == 0 {
+            "++count"
+        } else {
+            "--count"
+        };
+        let expr = sx.parse("javascript", binary + "\n" + update + "\n!ok")?;
+        test.equal(list_len(sx.nodes(expr, ["ERROR"], 1)), 0);
+        let values = sx.nodes(expr, ["binary_expression", "comment", "update_expression", "unary_expression"], MAX_INT);
+        test.equal(list_len(values), 5);
+        for i, expected in [binary, line, block, update, "!ok"] {
+            test.equal(sx.text(values[i], MAX_INT), expected);
+        }
+        test.equal(values[2].start_line, next_line + 1);
+        test.equal(values[2].end_line, values[2].start_line + 1);
+        test.equal(values[3].start_line, values[0].end_line + 1);
+        ok(())
+    })
+}
+
+fn test_script_optional_parameters() -> result<unit> {
+    trials(|n| {
+        let gap = txt.repeat(" \t", draw(n, 0) % 6);
+        let annotation = "a?" + gap + ": number";
+        let arg = "b?";
+        let last = "c?";
+        let condition = "a ?" + gap + " ." + int_text(n % 10) + " : b ?? c";
+        let body = "function f(" + annotation + "," + arg + gap + "," + last + gap + ") { return " + condition + " }";
+        let lang = if n % 2 == 0 {
+            "typescript"
+        } else {
+            "tsx"
+        };
+        let tree = sx.parse(lang, body)?;
+        test.equal(list_len(sx.nodes(tree, ["ERROR"], 1)), 0);
+        let parts = sx.nodes(tree, ["optional_parameter", "ternary_expression", "binary_expression"], MAX_INT);
+        test.equal(list_len(parts), 5);
+        for i, expected in [annotation, arg, last, condition, "b ?? c"] {
+            test.equal(sx.text(parts[i], MAX_INT), expected);
+        }
+        let yes = option_ok_or(sx.field(parts[3], "consequence"), "missing decimal")?;
+        let no = option_ok_or(sx.field(parts[3], "alternative"), "missing fallback")?;
+        test.equal(sx.text(yes, 2), "." + int_text(n % 10));
+        test.equal((no.index, no.after), (parts[4].index, parts[3].after));
+
+        let member = "obj\n." + gap + "field";
+        let decimal = "." + int_text(draw(n, 1) % 10);
+        let separate = sx.parse("javascript", member + "\n" + decimal)?;
+        let statements = sx.nodes(separate, ["expression_statement"], MAX_INT);
+        test.equal(list_len(statements), 2);
+        test.equal((sx.text(statements[0], MAX_INT), sx.text(statements[1], MAX_INT)), (member, decimal));
+        ok(())
+    })
+}
+
+fn test_script_jsx_indentation() -> result<unit> {
+    trials(|n| {
+        let indent = txt.repeat(" \t", draw(n, 0) % 8);
+        let gap = "\n" + indent;
+        let label = gap + "水" + int_text(n) + gap;
+        let value = "{name?.title ?? fallback}";
+        let markup = "<h>" + label + "<span/>" + gap + value + gap + "</h>";
+        let tree = sx.parse("tsx", "const title = " + markup)?;
+        test.equal(list_len(sx.nodes(tree, ["ERROR"], 1)), 0);
+        let parts = sx.nodes(tree, ["jsx_text", "jsx_self_closing_element", "jsx_expression", "jsx_closing_element"], MAX_INT);
+        test.equal(list_len(parts), 4);
+        for i, expected in [label, "<span/>", value, "</h>"] {
+            test.equal(sx.text(parts[i], MAX_INT), expected);
+            test.equal(parts[i].end_line, if i == 0 {
+                3
+            } else {
+                i + 2
+            });
+        }
+        test.equal(sx.text(parts[0], txt.byte_len(gap) + 2), gap);
+        ok(())
+    })
+}

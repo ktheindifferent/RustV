@@ -730,7 +730,12 @@ Replay `254` for a Rust raw string with 255 hashes. An almost matching
 delimiter inside the string must stay in the content. JavaScript trials
 put a line break before `in` or `instanceof`, then an identifier starting
 with `in`. They check both arms of a conditional after a Unicode line
-separator. TSX trials check where JSX text ends and an expression begins.
+separator. `test_script_comment_breaks` checks both HTML comment markers
+and a line comment followed by a block comment. The scanner must keep a
+binary operator with the previous expression and start a new statement
+for a prefix increment. TypeScript trials distinguish an optional
+parameter from a conditional with a decimal value. Other trials check
+TSX indentation, template escapes, truncated substitutions and NUL bytes.
 
 Other trials remove a span of source and insert a broken token, a NUL
 or a line break. Every repaired child must fit its parent, and a text

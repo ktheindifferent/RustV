@@ -783,6 +783,11 @@ the same nested call structure with different kind and field names.
 After changing the Rust or script scanners, replay `254` for a 255-hash
 delimiter and `1` for `instanceof`. Keep these and the TSX expression
 inside trials so the external scanner branches are measured.
+`test_script_comment_breaks` covers JavaScript comment lookahead with
+U+2028, U+2029 and LF. All three terminate comments. Only LF advances
+the stored row. In `core/syntax/syntax_script.rv`, template and JSX
+text consume line breaks directly. Check `start_line`, `end_line` and
+UTF-8 byte limits separately. Replay `4` for a NUL in a template.
 
 Run `python3 tools/contracts.py stdlib.syntax_inputs --stage 2 --cases 256 --seed 939369 --sdk-coverage`.
 The Rust scanner in `core/syntax/syntax_rust.rv` uses the lexer's
