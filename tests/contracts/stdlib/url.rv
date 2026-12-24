@@ -71,3 +71,60 @@ fn test_url_ip() -> result<unit> {
         ok(())
     })
 }
+
+fn test_url_records() -> result<unit> {
+    let source = " \tHtTpS://n:a:b@BÜCHER。example:0443/a/../雪?x='y'#a b\n";
+    let base = url.parse(source)?;
+    test.equal(url.parse("https://EXAMPLE.org:443")?, url.parse("https://example.org/")?);
+    test.not_equal(base, url.resolve(base, "?changed")?);
+    test.equal(url.host(base), some("xn--bcher-kva.example"));
+    test.equal(url.text(base), "https://n:a%3Ab@xn--bcher-kva.example/%E9%9B%AA?x=%27y%27#a%20b");
+    test.equal(url.text(url.resolve(base, "?#")?), "https://n:a%3Ab@xn--bcher-kva.example/%E9%9B%AA?#");
+    test.equal(url.text(url.resolve(base, "//%65xample.org:0/a//b")?), "https://example.org:0/a//b");
+    test.equal(url.text(url.parse("ws://0x7f.01:80")?), "ws://127.0.0.1/");
+    test.equal(url.text(url.parse("http://[::ffff:192.0.2.1]")?), "http://[::ffff:c000:201]/");
+    test.equal(url.host(url.parse("https://%3C%CC%B8/")?), some("xn--gdh"));
+    test.equal(url.host(url.parse("https://faß.example/")?), some("xn--fa-hia.example"));
+    test.equal(url.host(url.parse("https://e%cc%81.example/")?), some("xn--9ca.example"));
+    test.equal(url.host(url.parse("ftp://Ｅｘａｍｐｌｅ．ｏｒｇ:21")?), some("example.org"));
+    test.equal(url.text(url.parse("test://HoSt:0")?), "test://HoSt:0");
+    test.equal(url.text(url.parse("test:/.//path")?), "test:/.//path");
+    test.equal(url.text(url.parse("data:opaque  ?#")?), "data:opaque %20?#");
+    let data = url.parse("data:text/plain,hello?x")?;
+    test.expect(is_none(url.host(data)), "opaque URL with a host");
+    test.equal(url.text(url.resolve(data, "#top")?), "data:text/plain,hello?x#top");
+    test.expect(is_err(url.resolve(data, "other")), "opaque base");
+    let file = url.parse("file://localHOST/c|/path/a")?;
+    test.equal(url.text(url.resolve(file, "../../../../x")?), "file:///c:/x");
+    test.equal(url.text(url.resolve(file, "/x")?), "file:///c:/x");
+    test.equal(url.text(url.resolve(file, "//server/share")?), "file://server/share");
+    for bad in ["/", "http://", "http://exa mple", "https://%FF", "https://%2F",
+                "https://a:65536", "http://a:1a", "http://[1::2::]", "http://1.2.3.256",
+                "http://a.09", "http://0x100000000", "http://xn--", "https://%CC%81x",
+                "https://a%E2%80%8Db", "http://aא", "file://user@host/path", "test://:42"] {
+        test.expect(is_err(url.parse(bad)), "accepted " + bad);
+    }
+    ok(())
+}
+
+fn test_url_origins() -> result<unit> {
+    let root = "https://bücher.example:443/a/";
+    let page = "https://xn--bcher-kva.example/a/list?q";
+    test.equal(url.scoped(root, page, ".%2e/a/news?x=%2f")?,
+               "https://xn--bcher-kva.example/a/news?x=%2f");
+    for target in ["/a/%2e./b", "/a\\.\\..\\b", "/a/%25ff", "/a/%5C",
+                   "//bücher.example:444/a", "https://user@bücher.example/a",
+                   "https://bücher.example.example/a", "/a#"] {
+        test.expect(is_err(url.scoped(root, page, target)), "allowed external link " + target);
+    }
+    trials(|n| {
+        let octet = int_text(n & 255);
+        let base = url.parse("http://127.0.0." + octet + ":80/a/b")?;
+        let child = url.resolve(base, "../c/" + octet + "?q#")?;
+        let expected = "http://127.0.0." + octet + "/c/" + octet + "?q#";
+        test.equal(url.text(child), expected);
+        test.equal(url.text(url.parse(expected)?), expected);
+        test.equal(url.host(child), url.host(base));
+        ok(())
+    })
+}

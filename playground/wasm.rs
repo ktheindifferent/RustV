@@ -19,8 +19,8 @@ mod polygons;
 #[path = "../stdlib/modules/seeded.rs"]
 mod seeded;
 use seeded as random;
-#[path = "../stdlib/modules/ip.rs"]
-mod ip;
+#[path = "../stdlib/modules/url.rs"]
+mod url;
 #[path = "../stdlib/modules/regex_text.rs"]
 mod regex_text;
 #[path = "../stdlib/modules/math_values.rs"]

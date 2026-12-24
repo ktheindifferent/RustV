@@ -33,6 +33,7 @@ enum Object {
     Code(qr::Code),
     Picture(Image),
     Identifier(uuid::Value),
+    Address(crate::url::Value),
     Color(color::Value),
     Gradient(color::Gradient),
     Arg(cli::Argument),
@@ -886,9 +887,19 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         )),
         "toml.parse" => checked_json(settings::rv_parse(text(a)?).await?),
         "regex.escape" => Ok(json!(crate::regex_text::rv_escape(text(a)?).await)),
-        "url.segment" => Ok(json!(crate::ip::rv_segment(text(a)?).await)),
-        "url.decode_segment" => Ok(json!(crate::ip::rv_decode_segment(text(a)?).await?)),
-        "url.ip" => Ok(json!(crate::ip::rv_ip(text(a)?).await.map(|ip| {
+        "url.parse" => save(Object::Address(crate::url::rv_parse(text(a)?).await?)),
+        "url.resolve" => save(Object::Address(
+            crate::url::rv_resolve(handle!(a, Address), text(b)?).await?,
+        )),
+        "url.equal" => Ok(json!(handle!(a, Address) == handle!(b, Address))),
+        "url.text" => Ok(json!(crate::url::rv_text(handle!(a, Address)).await)),
+        "url.host" => Ok(json!(crate::url::rv_host(handle!(a, Address)).await)),
+        "url.scoped" => Ok(json!(
+            crate::url::rv_scoped(text(a)?, text(b)?, text(c)?).await?
+        )),
+        "url.segment" => Ok(json!(crate::url::rv_segment(text(a)?).await)),
+        "url.decode_segment" => Ok(json!(crate::url::rv_decode_segment(text(a)?).await?)),
+        "url.ip" => Ok(json!(crate::url::rv_ip(text(a)?).await.map(|ip| {
             (ip.p_text, ip.p_version, wire_hex(ip.p_octets))
         }))),
         "math.fixed64" => Ok(json!(crate::math::rv_fixed64(real(a)?, number(b)?).await)),

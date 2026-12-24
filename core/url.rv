@@ -1,115 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // URL path components and numeric addresses. Neither requires DNS.
 use std bytes as buf;
-use std text;
+use std text as utf8;
 
 struct Ip(text text, int version, bytes octets);
 
-fn _ipv4(text value) -> option<list<int>> {
-    let parts = text_split(value, ".");
-    if list_len(parts) != 4 { return none(); }
-    let mut octets = list<int>();
-    for part in parts {
-        let size = text.byte_len(part);
-        if size == 0 || size > 3 { return none(); }
-        if size > 1 && text_byte_at(part, 0) == 48 { return none(); }
-        let mut n = 0;
-        for i in 0..size {
-            let c = text_byte_at(part, i);
-            if c < 48 || c > 57 { return none(); }
-            n = n * 10 + (c - 48);
-        }
-        if n > 255 { return none(); }
-        push(octets, n);
-    }
-    some(octets)
-}
-
-// A dotted tail uses two words and is allowed only at the very end.
-fn _words(text side, bool tail) -> option<list<int>> {
-    let mut words = list<int>();
-    if side == "" { return some(words); }
-    let groups = text_split(side, ":");
-    let count = list_len(groups);
-    if count > 8 { return none(); }
-    for i in 0..count {
-        let group = groups[i];
-        if tail && i + 1 == count && text_contains(group, ".") {
-            let digits = _ipv4(group)?;
-            push(words, digits[0] * 256 + digits[1]);
-            push(words, digits[2] * 256 + digits[3]);
-        } else {
-            let size = text.byte_len(group);
-            if size == 0 || size > 4 { return none(); }
-            let mut word = 0;
-            for j in 0..size {
-                let c = text_byte_at(group, j);
-                let digit = _digit(c);
-                if digit == 16 { return none(); }
-                word = word * 16 + digit;
-            }
-            push(words, word);
-        }
-    }
-    some(words)
-}
-
-fn _ipv6(text value) -> option<list<int>> {
-    let sides = text_split(value, "::");
-    let count = list_len(sides);
-    if count > 2 { return none(); }
-    let mut words = _words(sides[0], count == 1)?;
-    if count == 2 {
-        let tail = _words(sides[1], true)?;
-        let used = list_len(words) + list_len(tail);
-        if used >= 8 { return none(); }
-        for _ in used..8 { push(words, 0); }
-        list_extend(words, tail);
-    }
-    if list_len(words) != 8 { return none(); }
-    some(words)
-}
-
-fn _canonical(list<int> words) -> text {
-    // Compress the leftmost longest run of two or more zero words.
-    let mut start = 8;
-    let mut width = 1;
-    let mut run = 0;
-    for i in 0..8 {
-        if words[i] == 0 {
-            run += 1;
-            if run > width {
-                width = run;
-                start = i + 1 - run;
-            }
-        } else { run = 0; }
-    }
-    if start == 0 && width == 5 && words[5] == 65535 {
-        let a = words[6] / 256;
-        let b = words[6] % 256;
-        let c = words[7] / 256;
-        let d = words[7] % 256;
-        return f"::ffff:{a}.{b}.{c}.{d}";
-    }
-    let mut out = "";
-    let mut i = 0;
-    while i < 8 {
-        if i == start {
-            out += "::";
-            i += width;
-        } else {
-            if i > 0 && i != start + width { out += ":"; }
-            let word = words[i];
-            out += f"{word:x}";
-            i += 1;
-        }
-    }
-    out
-}
-
 fn ip(text value) -> option<Ip> {
     // The longest legal spelling has six four-digit words and a dotted tail.
-    if text.byte_len(value) > 45 { return none(); }
+    if utf8.byte_len(value) > 45 { return none(); }
     if !text_contains(value, ":") {
         let octets = buf.from_octets(_ipv4(value)?)?;
         return some(Ip(value, 4, octets));
@@ -120,7 +18,7 @@ fn ip(text value) -> option<Ip> {
         push(octets, word >> 8);
         push(octets, word & 255);
     }
-    some(Ip(_canonical(words), 6, buf.from_octets(octets)?))
+    some(Ip(_canonical(words, true), 6, buf.from_octets(octets)?))
 }
 
 // Encode the UTF-8 bytes of one path segment. Only unreserved
@@ -144,64 +42,6 @@ fn segment(text text) -> text {
     }
 }
 
-fn _digit(int c) -> int {
-    if c >= 48 && c <= 57 { return c - 48; }
-    if c >= 65 && c <= 70 { return c - 55; }
-    if c >= 97 && c <= 102 { return c - 87; }
-    16
-}
-
-// Accumulate one scalar at a time without allocating a list of octets.
-// A malformed escape anywhere takes precedence over invalid UTF-8.
 fn decode_segment(text segment) -> result<text> {
-    if !text_contains(segment, "%") { return ok(segment); }
-    let mut decoded = "";
-    let mut i = 0;
-    let mut invalid = false;
-    let mut remaining = 0;
-    let mut point = 0;
-    let mut minimum = 0;
-    loop {
-        let mut c = text_byte_at(segment, i);
-        if c == 256 { break; }
-        i += 1;
-        if c == 37 {
-            let high = _digit(text_byte_at(segment, i));
-            let low = _digit(text_byte_at(segment, i + 1));
-            if high >= 16 || low >= 16 { return err("invalid percent-encoding"); }
-            c = high * 16 + low;
-            i += 2;
-        }
-        if invalid { continue; }
-        if remaining > 0 {
-            if c < 128 || c > 191 {
-                invalid = true;
-                continue;
-            }
-            point = (point << 6) | (c & 63);
-            remaining -= 1;
-            if remaining == 0 {
-                invalid = point < minimum || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff);
-                if !invalid { text_push_codepoint(decoded, point); }
-            }
-        } else if c < 128 {
-            text_push_codepoint(decoded, c);
-        } else if c < 0xc2 || c > 0xf4 {
-            invalid = true;
-        } else if c < 0xe0 {
-            remaining = 1;
-            point = c & 31;
-            minimum = 0x80;
-        } else if c < 0xf0 {
-            remaining = 2;
-            point = c & 15;
-            minimum = 0x800;
-        } else {
-            remaining = 3;
-            point = c & 7;
-            minimum = 0x10000;
-        }
-    }
-    if remaining > 0 || invalid { return err("URI component is not valid UTF-8"); }
-    ok(decoded)
+    _decode_segment(segment)
 }

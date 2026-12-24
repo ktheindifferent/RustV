@@ -6,7 +6,7 @@ Keep addresses as `url.Value` while resolving relative references. Encode each p
 
 A trailing slash makes the base a directory. The slash in `July/August` is part of a single name, so encode it before resolving the relative URL. The sample produces `https://example.org/data/July%2FAugust`.
 
-```rustv
+```rustv playground
 use std url;
 
 fn main() -> result<unit> {
@@ -20,9 +20,17 @@ fn main() -> result<unit> {
 }
 ```
 
+```text
+https://example.org/data/July%2FAugust
+example.org
+July/August
+```
+
 ### `url.parse`
 
-Parse an absolute URL into a reusable value. Relative input needs a base and will produce a parse error here.
+Parse an absolute URL into a reusable value. Relative input needs a base and will produce a parse error here. Parsing runs locally without DNS in native programs, compiled WebAssembly and the playground.
+
+For HTTP, HTTPS, WS, WSS, FTP and file URLs, parsing normalizes domain names using [Unicode 18 IDNA](https://www.unicode.org/reports/tr46/) and canonicalizes numeric hosts. For example, `https://bücher.example:443/` becomes `https://xn--bcher-kva.example/`. Malformed `xn--` labels return an error. URL hosts accept some abbreviated, hexadecimal and octal IPv4 spellings. Use [`url.ip`](#read-a-numeric-address) when you need a strict numeric literal.
 
 ### `url.resolve`
 
@@ -30,7 +38,7 @@ Resolve a relative or absolute reference against a parsed base. An absolute targ
 
 ### `url.text`
 
-Serialize a parsed URL to its normalized text form, including any query and fragment. Parsing can normalize the original spelling.
+Serialize a parsed URL to its normalized text form, including any query and fragment. Parsing can normalize the original spelling. Equality compares all normalized components. For example, `https://EXAMPLE.org:443` and `https://example.org/` compare equal, while an empty query and a missing query differ.
 
 ### `url.host`
 
@@ -38,7 +46,7 @@ Return the host portion without the port, or `none()` for a URL without a host.
 
 ## Work with one path segment
 
-The two segment operations work in native programs, [embedded modules](../embedded.md#scope), compiled WebAssembly and the playground. Parsing or resolving a complete URL requires the native SDK.
+The two segment operations work in native programs, [embedded modules](../embedded.md#scope), compiled WebAssembly and the playground. The embedded subset also includes `url.ip`.
 
 ```rustv playground
 use std url;
@@ -67,7 +75,7 @@ Decode one layer of percent escapes, preserving literal plus signs. For example,
 
 Resolve a continuation relative to the current page, then check it against the original API prefix. The query changes from `page=1` to `page=2`.
 
-```rustv
+```rustv playground
 use std url;
 
 fn main() -> result<unit> {
@@ -76,6 +84,10 @@ fn main() -> result<unit> {
     print(url.scoped(api, page, "?page=2")?);
     return ok(());
 }
+```
+
+```text
+https://example.org/v1/items?page=2
 ```
 
 ### `url.scoped`

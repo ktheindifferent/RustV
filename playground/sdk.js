@@ -231,7 +231,7 @@ function sdkBindings(vm, def) {
     bind("uuid.timestamp", "uuid.Value", optional(([seconds, nanos]) =>
         new RecordValue("uuid.Timestamp", [["seconds", BigInt(seconds)], ["nanos", BigInt(nanos)]])));
     vm.identical = (left, right, at) =>
-        invoke(left.type === "uuid.Value" ? "uuid.equal" : "color.equal", [left, right], at).Ok;
+        invoke(left.type.split(".")[0] + ".equal", [left, right], at).Ok;
 
     const decimal = x => new Double(Number(x));
     const optionalText = (value, at) => value === null ? none : some(vm.track(value, at));
@@ -283,6 +283,12 @@ function sdkBindings(vm, def) {
             [["offset", BigInt(offset)], ["length", BigInt(length)], ["text", text]]));
         return new RecordValue("bytes.AsciiRuns", [["total", BigInt(total)], ["entries", entries]]);
     });
+    const address = handle("url.Value");
+    fallible("url.parse", "text", address);
+    fallible("url.resolve", "url.Value text", address);
+    bind("url.text", "url.Value");
+    bind("url.host", "url.Value", optional());
+    fallible("url.scoped", "text text text");
     bind("url.segment", "text");
     fallible("url.decode_segment", "text");
     bind("url.ip", "text", optional(([text, version, octets]) =>

@@ -122,10 +122,11 @@ def generate(api, worker):
             if name in snapshots:
                 status = "F----"
             if (group == "stats" and member in table or group == "random" and member not in seeded
-                    or group == "url" and member not in {"ip", "segment", "decode_segment"}
                     or group == "csv" and member not in csv
                     or group == "io" and member not in console):
                 status = status.replace("S", "-").replace("W", "-")
+            if group == "url" and member not in {"ip", "segment", "decode_segment"}:
+                status = status.replace("S", "-")
             if group == "encoding" and member not in encodings:
                 status = status.replace("S", "-")
             if group == "unicode" and member != "from_utf16" and not member.startswith("utf16"):

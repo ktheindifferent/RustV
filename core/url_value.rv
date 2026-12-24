@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A URL record distinguishes a missing query/fragment from an empty
+// one. The same applies to an empty authority and a missing authority.
+use std text as utf8;
+
+eq struct Value(private text scheme, private bool authority, private text username,
+                private text password, private text hostname, private option<int> port,
+                private text path, private option<text> query, private option<text> fragment,
+                private bool opaque);
+
+fn _url_empty(text scheme) -> Value {
+    Value(scheme, scheme == "file", "", "", "", none(), "", none(), none(), false)
+}
+
+fn host(Value value) -> option<text> {
+    if value.hostname == "" { return none(); }
+    some(value.hostname)
+}
+
+fn text(Value value) -> text {
+    let mut out = value.scheme + ":";
+    if value.authority {
+        out += "//";
+        if value.username != "" || value.password != "" {
+            out += value.username;
+            if value.password != "" { out += ":" + value.password; }
+            out += "@";
+        }
+        out += value.hostname;
+        if let some(port) = value.port { out += ":" + int_text(port); }
+    } else if !value.opaque && text_byte_at(value.path, 0) == 47 && text_byte_at(value.path, 1) == 47 {
+        // Keep a leading pair of slashes distinct from an authority.
+        out += "/.";
+    }
+    out += value.path;
+    if let some(query) = value.query { out += "?" + query; }
+    if let some(fragment) = value.fragment { out += "#" + fragment; }
+    out
+}
+
+fn _url_absolute(text scheme, text raw, int start) -> result<Value> {
+    let special = _url_default(scheme) != 0;
+    let file = scheme == "file";
+    let mut value = _url_empty(scheme);
+    let end = _url_position(raw, start, 47);
+    let authority = _url_slice(raw, start, end);
+    if file && _url_drive(authority, 0) {
+        value.path = _url_path("", _url_slice(raw, start, utf8.byte_len(raw)), true);
+        return ok(value);
+    }
+    value = _url_authority(value, authority)?;
+    if end != utf8.byte_len(raw) || special || file {
+        value.path = _url_path("", _url_slice(raw, end, utf8.byte_len(raw)), file);
+    }
+    ok(value)
+}
+
+// Inputs here exclude the query and fragment. Treat backslashes as
+// separators only for special URLs, before separating the authority.
+fn _url_location(Value base, text explicit, text input) -> result<Value> {
+    let relative = explicit == "";
+    let scheme = if relative { base.scheme } else { explicit };
+    let file = scheme == "file";
+    let special = _url_default(scheme) != 0;
+    let raw = if special || file { text_replace(input, "\\", "/") } else { input };
+    let slash = text_byte_at(raw, 0) == 47;
+    let pair = slash && text_byte_at(raw, 1) == 47;
+    if special && (pair || scheme != base.scheme) {
+        let mut start = 0;
+        while text_byte_at(raw, start) == 47 { start += 1; }
+        return _url_absolute(scheme, raw, start);
+    }
+    if pair { return _url_absolute(scheme, raw, 2); }
+    if relative || (scheme == base.scheme && (special || file)) {
+        let mut value = base;
+        if raw != "" {
+            value.query = none();
+            value.path = _url_path(value.path, raw, file);
+        }
+        return ok(value);
+    }
+    let mut value = _url_empty(scheme);
+    if file || slash {
+        value.path = _url_path("", raw, file);
+    } else {
+        value.opaque = true;
+        let size = utf8.byte_len(raw);
+        if size > 0 && text_byte_at(raw, size-1) == 32 {
+            value.path = _url_encode(_url_slice(raw, 0, size-1), _URL_OPAQUE) + "%20";
+        } else { value.path = _url_encode(raw, _URL_OPAQUE); }
+    }
+    ok(value)
+}
+
+fn _url_parse(Value base, text input) -> result<Value> {
+    let raw = _url_clean(input);
+    let scheme = _url_scheme(raw);
+    if scheme == "" {
+        if base.scheme == "" { return err("relative URL without a base"); }
+        if base.opaque && text_byte_at(raw, 0) != 35 {
+            return err("relative URL with a cannot-be-a-base base");
+        }
+    }
+    let start = if scheme == "" { 0 } else { utf8.byte_len(scheme)+1 };
+    let size = utf8.byte_len(raw);
+    let hash = _url_position(raw, start, 35);
+    let mark = _url_position(raw, start, 63);
+    let end = if mark < hash { mark } else { hash };
+    let mut value = _url_location(base, scheme, _url_slice(raw, start, end))?;
+    if mark < hash {
+        let special = value.scheme == "file" || _url_default(value.scheme) != 0;
+        let set = if special { _URL_SPECIAL_QUERY } else { _URL_QUERY };
+        value.query = some(_url_encode(_url_slice(raw, mark+1, hash), set));
+    }
+    value.fragment = none();
+    if hash < size {
+        value.fragment = some(_url_encode(_url_slice(raw, hash+1, size), _URL_FRAGMENT));
+    }
+    ok(value)
+}
+
+fn parse(text text) -> result<Value> {
+    _url_parse(_url_empty(""), text)
+}
+
+fn resolve(Value base, text path) -> result<Value> {
+    _url_parse(base, path)
+}

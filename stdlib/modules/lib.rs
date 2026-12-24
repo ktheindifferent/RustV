@@ -104,27 +104,7 @@ mod json_snapshot;
 use rustv_zstd as zstandard;
 pub mod json;
 mod json_scan;
-mod ip;
-mod url_scope;
-pub mod url {
-    pub type Value = ::url::Url;
-
-    pub use super::ip::{rv_decode_segment, rv_ip, rv_segment, Ip};
-    pub use super::url_scope::rv_scoped;
-
-    pub async fn rv_parse(text: String) -> Result<Value, String> {
-        Value::parse(&text).map_err(|e| e.to_string())
-    }
-    pub async fn rv_resolve(base: Value, path: String) -> Result<Value, String> {
-        base.join(&path).map_err(|e| e.to_string())
-    }
-    pub async fn rv_host(value: Value) -> Option<String> {
-        value.host_str().map(str::to_owned)
-    }
-    pub async fn rv_text(value: Value) -> String {
-        value.into()
-    }
-}
+pub mod url;
 #[cfg(feature = "full")]
 pub mod http;
 mod csv_format;

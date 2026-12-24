@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Internal SDK consumers use the same URL records as url.scoped.
+
+fn _url_same_origin(Value a, Value b) -> bool {
+    a.scheme == b.scheme && a.hostname == b.hostname && a.port == b.port
+}
+
+fn _url_public(Value value) -> bool {
+    (value.scheme == "http" || value.scheme == "https") && value.hostname != "" &&
+    value.username == "" && value.password == "" && !is_some(value.query) && !is_some(value.fragment)
+}
+
+fn _url_credentials(mut Value origin, text username, text password) -> text {
+    origin.username = _url_encode(username, _URL_USER);
+    origin.password = _url_encode(password, _URL_USER);
+    text(origin)
+}
+
+struct _SocketUrl(text address, text hostname, int port, bool tls);
+
+fn _url_socket(text address) -> result<_SocketUrl> {
+    let value = parse(address)?;
+    if (value.scheme != "ws" && value.scheme != "wss") ||
+        value.username != "" || value.password != "" || is_some(value.fragment) {
+        return err("expected a ws:// or wss:// URL without credentials or a fragment");
+    }
+    let port = option_unwrap_or(value.port, _url_default(value.scheme));
+    ok(_SocketUrl(text(value), value.hostname, port, value.scheme == "wss"))
+}

@@ -59,12 +59,14 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
     for name in ("algorithms", "arduino", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "devices", "disk", "docopt", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "geo", "glob", "graph", "grid", "history", "html", "http_json", "http_stream", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "object_id", "option", "packed", "parallel", "pcm", "pe", "physics", "plot", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "strokes", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "transformer", "tween", "uefi", "ui", "unicode", "url", "url_scope", "uuid", "uuid_native", "webapp", "wire"):
+                 "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "strokes", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
         if name == "cuid":
             sources.extend([ROOT / "core/cuid_state.rv", ROOT / "core/sha3.rv"])
+        if name == "url":
+            sources.append(ROOT / "core/url_address.rv")
         if name == "uuid_native":
             sources.extend([ROOT / "core/uuid.rv", ROOT / "core/uuid_clock.rv"])
         if name == "json":
@@ -126,6 +128,10 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("io_write", [ROOT / "core/io_write.rv"], "emit-sync", "--use-runtime", "crate::io::publish")
     translate("io_frame", [ROOT / "core/io_frame.rv"], "emit-sync", "--use-runtime", "crate::native_core::rustv")
     translate("error", [ROOT / "core/error.rv"], "emit-sync", "--use-runtime", "crate::error")
+    urls = ("unicode_properties", "url_address", "url_parts", "url_number", "url_punycode",
+            "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope")
+    translate("url_scope", [ROOT / f"core/{name}.rv" for name in urls], "emit-sync", "--use-runtime",
+              "crate::unicode::shared::rustv")
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     scanner = ("utf8_decode", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",

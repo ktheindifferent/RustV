@@ -70,30 +70,18 @@ fn tls() -> Result<Connector, String> {
 }
 
 pub async fn rv_ws_connect(address: String, milliseconds: u64) -> Result<WebSocket, String> {
-    let url = url::Url::parse(&address).map_err(error)?;
-    if !matches!(url.scheme(), "ws" | "wss")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("expected a ws:// or wss:// URL without credentials or a fragment".into());
-    }
-    let host = url
-        .host_str()
-        .ok_or("missing WebSocket host")?
-        .trim_matches(['[', ']']);
-    let port = url
-        .port_or_known_default()
-        .ok_or("missing WebSocket port")?;
+    let url = crate::url::rustv::rv__url_socket(address)?;
+    let host = url.p_hostname.trim_matches(['[', ']']);
+    let port = u16::try_from(url.p_port).map_err(error)?;
     deadline(milliseconds, async {
-        let connector = if url.scheme() == "wss" {
+        let connector = if url.p_tls {
             tls()?
         } else {
             Connector::Plain
         };
         let tcp = TcpStream::connect((host, port)).await.map_err(error)?;
         let (socket, _) =
-            client_async_tls_with_config(url.as_str(), tcp, Some(config()), Some(connector))
+            client_async_tls_with_config(url.p_address.as_str(), tcp, Some(config()), Some(connector))
                 .await
                 .map_err(error)?;
         Ok(WebSocket::new(socket))

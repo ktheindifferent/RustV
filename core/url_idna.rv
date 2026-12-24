@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// UTS #46 nontransitional processing, without STD3 or DNS length
+// checks. The tables come from tools/idna_tables.py. NFC is shared
+// with the RustV Unicode library.
+use std text as utf8;
+
+host fn nfc(text value) -> text;
+
+fn _idna_entry(bytes table, int cp) -> int {
+    _page(table, cp) + ((cp & 63) << 2)
+}
+
+fn _idna_join(bytes table, list<int> label, int index) -> bool {
+    // RFC 5892, Appendix A.1 and A.2.
+    if index == 0 { return false; }
+    if (byte_at(table, _idna_entry(table, label[index-1]) + 1) & 8) != 0 { return true; }
+    if label[index] == 0x200d { return false; }
+    let mut left = index;
+    loop {
+        if left == 0 { return false; }
+        left -= 1;
+        let joining = byte_at(table, _idna_entry(table, label[left]) + 1) & 7;
+        if joining == 1 { continue; }
+        if joining != 2 && joining != 4 { return false; }
+        break;
+    }
+    let mut right = index + 1;
+    while right < list_len(label) {
+        let joining = byte_at(table, _idna_entry(table, label[right]) + 1) & 7;
+        if joining != 1 { return joining == 3 || joining == 4; }
+        right += 1;
+    }
+    false
+}
+
+// RFC 5893. A right-to-left character makes these validation rules
+// apply to every non-empty label of the domain.
+struct _HostLabel(text ascii, bool rtl, bool direction_ok);
+
+fn _idna_label(bytes table, text name) -> option<_HostLabel> {
+    if name == "" { return some(_HostLabel("", false, true)); }
+    let encoded = utf8.starts_with(name, "xn--");
+    let mut points = list<int>();
+    if encoded {
+        points = _puny_decode(name)?;
+        let mut decoded = "";
+        for cp in points { text_push_codepoint(decoded, cp); }
+        if utf8.starts_with(decoded, "xn--") || nfc(decoded) != decoded { return none(); }
+    } else {
+        for cp in utf8.iter_codepoints(name) { push(points, cp); }
+    }
+    let mut basic = true;
+    let mut first = 0;
+    let mut last = 0;
+    let mut classes = 0;
+    for i in 0..list_len(points) {
+        let cp = points[i];
+        if cp >= 128 { basic = false; }
+        let pos = _idna_entry(table, cp);
+        let tag = byte_at(table, pos);
+        if (tag >> 4) != 0 || cp == 46 || _url_forbidden(cp, true) { return none(); }
+        let direction = tag & 15;
+        if i == 0 {
+            if (byte_at(table, pos + 1) & 16) != 0 { return none(); }
+            first = direction;
+        }
+        if direction != 10 { last = direction; }
+        classes = classes | (1 << direction);
+        if (cp == 0x200c || cp == 0x200d) && !_idna_join(table, points, i) { return none(); }
+    }
+    let rtl = (classes & 0x2c) != 0;
+    let valid = if rtl {
+        (first == 2 || first == 3) && (classes & 2) == 0 &&
+        (classes & 0x30) != 0x30 && last >= 2 && last <= 5
+    } else { first == 1 && (last == 1 || last == 4) };
+    if !basic && list_len(points) > 1000 { return none(); }
+    let ascii = if basic || encoded { name } else { _puny_encode(points) };
+    some(_HostLabel(ascii, rtl, valid && (classes & 0x8000) == 0))
+}
+
+fn _idna(text name) -> option<text> {
+    let table = embed_bytes("url_idna.bin");
+    let pool = embed_bytes("url_mappings.bin");
+    let mut mapped = "";
+    for cp in utf8.iter_codepoints(name) {
+        let pos = _idna_entry(table, cp);
+        let status = byte_at(table, pos) >> 4;
+        if status == 0 {
+            text_push_codepoint(mapped, cp);
+        } else if status == 1 {
+            return none();
+        } else if status == 3 {
+            let start = _word(table, pos + 2);
+            for i in 0..byte_at(pool, start) {
+                let at = start + 1 + 3*i;
+                text_push_codepoint(mapped, _word(pool, at) | (byte_at(pool, at+2) << 16));
+            }
+        }
+    }
+    let normalized = nfc(mapped);
+    if normalized == "" { return none(); }
+    let mut out = list<text>();
+    let mut bidi = false;
+    let mut valid = true;
+    for name_part in text_split(normalized, ".") {
+        let label = _idna_label(table, name_part)?;
+        if label.rtl { bidi = true; }
+        if !label.direction_ok { valid = false; }
+        push(out, label.ascii);
+    }
+    if bidi && !valid { return none(); }
+    some(text_join(out, "."))
+}

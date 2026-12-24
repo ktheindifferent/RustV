@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bootstring for Unicode labels, RFC 3492 sections 5 and 6.
+// The IDNA layer bounds work to 1000 scalars and 2000 encoded bytes.
+use std text as utf8;
+
+fn _puny_adapt(int distance, int count, bool first) -> int {
+    let mut delta = if first { distance / 700 } else { distance / 2 };
+    delta += delta / count;
+    let mut bias = 0;
+    while delta > 455 {
+        delta = delta / 35;
+        bias += 36;
+    }
+    bias + 36 * delta / (delta + 38)
+}
+
+fn _puny_step(int k, int bias) -> int {
+    if k <= bias { return 1; }
+    if k >= bias + 26 { return 26; }
+    k - bias
+}
+
+fn _puny_digit(int value) -> int {
+    if value < 26 { value + 97 } else { value + 22 }
+}
+
+fn _puny_encode(list<int> label) -> text {
+    let mut out = "xn--";
+    let mut basic = 0;
+    for cp in label {
+        if cp < 128 {
+            text_push_codepoint(out, cp);
+            basic += 1;
+        }
+    }
+    if basic != 0 { out += "-"; }
+    let mut handled = basic;
+    let mut n = 128;
+    let mut delta = 0;
+    let mut bias = 72;
+    while handled < list_len(label) {
+        let mut next = 0x110000;
+        for cp in label {
+            if cp >= n && cp < next { next = cp; }
+        }
+        delta += (next - n) * (handled + 1);
+        n = next;
+        for cp in label {
+            if cp < n { delta += 1; }
+            if cp != n { continue; }
+            let mut q = delta;
+            let mut k = 36;
+            loop {
+                let threshold = _puny_step(k, bias);
+                if q < threshold { break; }
+                q -= threshold;
+                text_push_codepoint(out, _puny_digit(threshold + q % (36 - threshold)));
+                q = q / (36 - threshold);
+                k += 36;
+            }
+            text_push_codepoint(out, _puny_digit(q));
+            bias = _puny_adapt(delta, handled + 1, handled == basic);
+            delta = 0;
+            handled += 1;
+        }
+        delta += 1;
+        n += 1;
+    }
+    out
+}
+
+// A mapped ASCII label starts with xn--. Accept only scalar values and
+// check the 32-bit Bootstring accumulator before every multiplication.
+fn _puny_decode(text label) -> option<list<int>> {
+    let size = utf8.byte_len(label);
+    if size <= 4 || size > 2004 { return none(); }
+    let mut separator = 0;
+    for i in 4..size {
+        let b = text_byte_at(label, i);
+        if b >= 128 { return none(); }
+        if b == 45 { separator = i; }
+    }
+    let mut out = list<int>();
+    let mut pos = 4;
+    if separator != 0 {
+        if separator == 4 || separator + 1 == size { return none(); }
+        for i in 4..separator { push(out, text_byte_at(label, i)); }
+        pos = separator + 1;
+    }
+    let mut n = 128;
+    let mut index = 0;
+    let mut bias = 72;
+    while pos < size {
+        let start = index;
+        let mut weight = 1;
+        let mut k = 36;
+        loop {
+            if pos == size { return none(); }
+            let c = text_byte_at(label, pos);
+            pos += 1;
+            let digit = if c >= 97 && c <= 122 { c - 97 }
+                        else if c >= 48 && c <= 57 { c - 22 }
+                        else { 36 };
+            if digit >= 36 || digit > (0xffffffff - index) / weight { return none(); }
+            index += digit * weight;
+            let threshold = _puny_step(k, bias);
+            if digit < threshold { break; }
+            let factor = 36 - threshold;
+            if weight > 0xffffffff / factor { return none(); }
+            weight *= factor;
+            k += 36;
+        }
+        let count = list_len(out) + 1;
+        if count > 1000 { return none(); }
+        bias = _puny_adapt(index - start, count, start == 0);
+        n += index / count;
+        if n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) { return none(); }
+        index = index % count;
+        push(out, 0);
+        let mut i = count - 1;
+        while i > index {
+            out[i] = out[i - 1];
+            i -= 1;
+        }
+        out[index] = n;
+        index += 1;
+    }
+    some(out)
+}

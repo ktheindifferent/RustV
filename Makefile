@@ -71,7 +71,7 @@ COMPILER_SOURCES += core/music.rv core/notes.rv stdlib/modules/music_types.rs
 COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/geo_types.rs stdlib/modules/pcm_types.rs
 COMPILER_SOURCES += core/resample.rv stdlib/modules/resample_types.rs
 COMPILER_SOURCES += core/random.rv core/random_draw.rv core/seeded.rv
-COMPILER_SOURCES += core/math.rv core/math_text.rv core/url.rv
+COMPILER_SOURCES += core/math.rv core/math_text.rv core/url.rv core/url_address.rv
 COMPILER_SOURCES += $(wildcard core/native_*.rv)
 COMPILER_SOURCES += core/text.rv core/text_case.rv core/text_views.rv core/decimal.rv core/decimal_shortest.rv core/text_decimal.rv core/unicode_case.bin core/LICENSE.unicode.txt stdlib/modules/text_types.rs
 BYTE_SOURCES := core/bytes.rv core/byte_search.rv core/byte_runs.rv core/byte_segments.rv core/utf8_decode.rv
@@ -103,7 +103,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_json http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url url_scope uuid uuid_native webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_json http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url uuid uuid_native webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -271,6 +271,7 @@ build/file_identity.rs build/tree_walk.rs: build/%.rs: core/%.rv build/rustv0 Ma
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 CLI_HELPERS := $(sort $(wildcard core/cli_*.rv))
+build/url.rs: core/url_address.rv
 build/cli.rs: $(CLI_HELPERS)
 build/cuid.rs: core/cuid_state.rv core/sha3.rv
 build/uuid_native.rs: core/uuid.rv core/uuid_clock.rv
@@ -320,6 +321,12 @@ UNICODE_TABLES := core/unicode_graphemes.bin core/unicode_words.bin core/unicode
     core/unicode_forms.bin core/unicode_mappings.bin
 build/unicode_text.rs: $(UNICODE_SOURCES) $(UNICODE_TABLES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $(UNICODE_SOURCES))
+
+URL_SOURCES := core/unicode_properties.rv core/url_address.rv core/url_parts.rv \
+    core/url_number.rv core/url_punycode.rv core/url_idna.rv core/url_host.rv core/url_path.rv \
+    core/url_value.rv core/url_transport.rv core/url_scope.rv
+build/url_scope.rs: $(URL_SOURCES) core/url_idna.bin core/url_mappings.bin build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES))
 
 TASK_STATE := core/task_state.rv core/task_schedule.rv
 build/task_state.rs: $(TASK_STATE) build/rustv0 Makefile
@@ -434,7 +441,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT += build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
@@ -488,8 +495,8 @@ docs-toolchain:
 	python3 tools/build_web_frontend.py --fetch
 
 WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs docopt.rs hash.rs json_value.rs record_values.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs uuid.rs) bootstrap/texture.rs
-WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_storage.rs byte_segments.rs ip.rs seq.rs seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
-WEB_SDK_SOURCES += build/encoding.rs build/url.rs build/uuid.rs
+WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_storage.rs byte_segments.rs url.rs seq.rs seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
+WEB_SDK_SOURCES += build/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs build/raster.rs
 WEB_SDK_SOURCES += stdlib/modules/stats_types.rs build/stats_series.rs
 WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
@@ -610,9 +617,9 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/unicode.rs build/unicode-stage2.rs
 	build/rustv2 emit-sync --export-runtime $(UNICODE_SOURCES) -o build/unicode_text-stage2.rs
 	cmp build/unicode_text.rs build/unicode_text-stage2.rs
-	build/rustv2 emit-module core/url.rv -o build/url-stage2.rs
+	build/rustv2 emit-module core/url.rv core/url_address.rv -o build/url-stage2.rs
 	cmp build/url.rs build/url-stage2.rs
-	build/rustv2 emit-module core/url_scope.rv -o build/url_scope-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES) -o build/url_scope-stage2.rs
 	cmp build/url_scope.rs build/url_scope-stage2.rs
 	build/rustv2 emit-module core/encoding.rv -o build/encoding-stage2.rs
 	cmp build/encoding.rs build/encoding-stage2.rs

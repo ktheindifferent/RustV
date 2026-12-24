@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The bracketed and numeric forms share the URL address algorithms.
+// Opaque hosts preserve case and existing escapes.
+use std text as utf8;
+
+fn _url_domain(text input) -> result<text> {
+    let ok(raw) = _decode_segment(input) else { return err("invalid international domain name"); };
+    let mut lower = "";
+    let mut ascii = true;
+    let mut forbidden = false;
+    for i in 0..utf8.byte_len(raw) {
+        let c = text_byte_at(raw, i);
+        if c >= 128 { ascii = false; break; }
+        if _url_forbidden(c, true) { forbidden = true; }
+        text_push_codepoint(lower, _url_lower(c));
+    }
+    // A following overlay can compose with < or > during NFC. Only
+    // reject these characters early if the entire host is ASCII.
+    if ascii && forbidden { return err("invalid international domain name"); }
+    if ascii && !text_contains(lower, "xn--") { return _url_numeric(lower); }
+    let some(name) = _idna(raw) else { return err("invalid international domain name"); };
+    _url_numeric(name)
+}
+
+fn _url_host(text raw, bool special) -> result<text> {
+    let size = utf8.byte_len(raw);
+    if text_byte_at(raw, 0) == 91 {
+        if size < 4 || size > 47 || text_byte_at(raw, size-1) != 93 {
+            return err("invalid IPv6 address");
+        }
+        let some(words) = _ipv6(_url_slice(raw, 1, size-1)) else {
+            return err("invalid IPv6 address");
+        };
+        return ok("[" + _canonical(words, false) + "]");
+    }
+    if special { return _url_domain(raw); }
+    for i in 0..size {
+        if _url_forbidden(text_byte_at(raw, i), false) { return err("invalid domain character"); }
+    }
+    ok(_url_encode(raw, _URL_OPAQUE))
+}
+
+fn _url_port(text token, int standard) -> result<option<int>> {
+    if token == "" { return ok(none()); }
+    let mut n = 0;
+    for i in 0..utf8.byte_len(token) {
+        let c = text_byte_at(token, i);
+        if c < 48 || c > 57 { return err("invalid port number"); }
+        n = n*10 + c - 48;
+        if n > 65535 { return err("invalid port number"); }
+    }
+    if n == standard && n != 0 { return ok(none()); }
+    ok(some(n))
+}
+
+fn _url_authority(mut Value value, text raw) -> result<Value> {
+    value.authority = true;
+    let size = utf8.byte_len(raw);
+    let file = value.scheme == "file";
+    let standard = _url_default(value.scheme);
+    let mut start = 0;
+    let mut colon = size;
+    for i in 0..size {
+        let c = text_byte_at(raw, i);
+        if c == 64 { start = i + 1; }
+        if c == 58 && colon == size { colon = i; }
+    }
+    if start > 0 {
+        if file { return err("invalid international domain name"); }
+        if colon < start {
+            value.username = _url_encode(_url_slice(raw, 0, colon), _URL_USER);
+            value.password = _url_encode(_url_slice(raw, colon + 1, start - 1), _URL_USER);
+        } else {
+            value.username = _url_encode(_url_slice(raw, 0, start - 1), _URL_USER);
+        }
+    }
+    let mut last = start;
+    if text_byte_at(raw, start) == 91 {
+        let bracket = _url_position(raw, start, 93);
+        if bracket == size { return err("invalid IPv6 address"); }
+        last = bracket + 1;
+        if last < size && text_byte_at(raw, last) != 58 { return err("invalid IPv6 address"); }
+    } else { last = _url_position(raw, start, 58); }
+    if start == last {
+        if standard != 0 || start != 0 || last < size { return err("empty host"); }
+    } else {
+        let hostname = _url_host(_url_slice(raw, start, last), standard != 0 || file)?;
+        if !file || hostname != "localhost" { value.hostname = hostname; }
+    }
+    if last < size {
+        if file { return err("invalid international domain name"); }
+        value.port = _url_port(_url_slice(raw, last+1, size), standard)?;
+    }
+    ok(value)
+}

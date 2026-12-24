@@ -173,23 +173,39 @@ pub fn rv_blob_size(repo: Repository, oid: String) -> TaskFuture<Result<u64, Str
 /// An explicitly granted HTTPS origin. Credentials are never embedded in the remote URL.
 #[derive(Clone)]
 pub struct HttpsCredentials {
-    pub(crate) origin: url::Url,
+    origin: crate::url::Value,
     username: String,
     password: String,
 }
+
+// Keep the previous transport parser as a second check at the Git
+// credential boundary. A disagreement must never widen the set of
+// addresses that can receive the caller's credentials.
+fn compatible_remote(address: &str, url: &crate::url::Value) -> bool {
+    reqwest::Url::parse(address).is_ok_and(|wire| {
+        wire.scheme() == url.p_scheme
+            && wire.host_str() == Some(url.p_hostname.as_str())
+            && wire.port().map(u64::from) == url.p_port
+            && wire.username().is_empty()
+            && wire.password().is_none()
+            && wire.fragment().is_none()
+            && wire.query().is_none()
+            && (url.p_path != "/" || wire.path() == "/")
+    })
+}
+
 impl HttpsCredentials {
     pub(crate) fn permits(&self, address: &str) -> bool {
-        public_http(address)
-            && url::Url::parse(address).is_ok_and(|u| u.origin() == self.origin.origin())
+        crate::url::rustv::rv_parse(address.into()).is_ok_and(|next| {
+            compatible_remote(address, &next)
+                && crate::url::rustv::rv__url_public(next.clone())
+                && crate::url::rustv::rv__url_same_origin(self.origin.clone(), next)
+        })
     }
     pub(crate) fn store_record(&self) -> Result<String, String> {
-        let mut record = self.origin.clone();
-        record
-            .set_username(&self.username)
-            .map_err(|_| "invalid credential origin")?;
-        record
-            .set_password(Some(&self.password))
-            .map_err(|_| "invalid credential origin")?;
+        let record = crate::url::rustv::rv__url_credentials(
+            self.origin.clone(), self.username.clone(), self.password.clone(),
+        );
         Ok(format!("{record}\n"))
     }
 }
@@ -198,10 +214,11 @@ pub async fn rv_https_credentials(
     username: String,
     password: String,
 ) -> Result<HttpsCredentials, String> {
-    let parsed = url::Url::parse(&origin).map_err(|_| "invalid Git credential origin")?;
-    if !public_http(&origin)
-        || parsed.scheme() != "https"
-        || parsed.path() != "/"
+    let parsed = crate::url::rustv::rv_parse(origin.clone()).map_err(|_| "invalid Git credential origin")?;
+    if parsed.p_scheme != "https"
+        || parsed.p_path != "/"
+        || !crate::url::rustv::rv__url_public(parsed.clone())
+        || !compatible_remote(&origin, &parsed)
         || username.is_empty()
         || password.is_empty()
         || username
@@ -292,13 +309,8 @@ pub fn rv_clone_https(
     clone_repository(address, destination, TransportAuth::Https(credentials), None)
 }
 fn public_http(address: &str) -> bool {
-    url::Url::parse(address).is_ok_and(|u| {
-        matches!(u.scheme(), "http" | "https")
-            && u.host_str().is_some()
-            && u.username().is_empty()
-            && u.password().is_none()
-            && u.fragment().is_none()
-            && u.query().is_none()
+    crate::url::rustv::rv_parse(address.into()).is_ok_and(|url| {
+        compatible_remote(address, &url) && crate::url::rustv::rv__url_public(url)
     })
 }
 

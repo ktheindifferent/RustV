@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Numeric hosts accept the legacy URL spellings independently of the
+// stricter dotted-decimal rules in url.ip and IPv6 dotted tails.
+use std text as utf8;
+
+fn _url_number(text part) -> option<int> {
+    let size = utf8.byte_len(part);
+    if size == 0 { return none(); }
+    let mut pos = 0;
+    let mut radix = 10;
+    if size > 1 && text_byte_at(part, 0) == 48 {
+        if _url_lower(text_byte_at(part, 1)) == 120 {
+            pos = 2;
+            radix = 16;
+        } else {
+            pos = 1;
+            radix = 8;
+        }
+    }
+    let mut value = 0;
+    while pos < size {
+        let digit = _digit(text_byte_at(part, pos));
+        if digit >= radix { return none(); }
+        // Keep checking syntax after overflow. A final hexadecimal
+        // number still selects IPv4 parsing when it is out of range.
+        if value <= 0xffffffff { value = value * radix + digit; }
+        pos += 1;
+    }
+    some(value)
+}
+
+fn _url_numeric(text ascii) -> result<text> {
+    let mut parts = text_split(ascii, ".");
+    if list_len(parts) > 1 && parts[list_len(parts)-1] == "" { list_pop(parts); }
+    let count = list_len(parts);
+    let tail = parts[count-1];
+    if tail == "" { return ok(ascii); }
+    if let none() = _url_number(tail) {
+        for i in 0..utf8.byte_len(tail) {
+            let c = text_byte_at(tail, i);
+            if c < 48 || c > 57 { return ok(ascii); }
+        }
+    }
+    if count > 4 { return err("invalid IPv4 address"); }
+    let mut address = 0;
+    for i in 0..count {
+        let some(n) = _url_number(parts[i]) else { return err("invalid IPv4 address"); };
+        if i + 1 == count {
+            if n >= (1 << ((5 - count)*8)) { return err("invalid IPv4 address"); }
+            address += n;
+        } else {
+            if n > 255 { return err("invalid IPv4 address"); }
+            address += n << ((3-i)*8);
+        }
+    }
+    let a = address >> 24;
+    let b = (address >> 16) & 255;
+    let c = (address >> 8) & 255;
+    let d = address & 255;
+    ok(f"{a}.{b}.{c}.{d}")
+}

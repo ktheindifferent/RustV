@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// WHATWG URL Standard sections 1, 3 and 4. Positions are UTF-8 byte
+// offsets. Separators are ASCII, so every substring starts on a scalar.
+use std text as utf8;
+
+fn _url_slice(text value, int start, int end) -> text {
+    option_unwrap_or(utf8.get_range(value, start, some(end), false), "")
+}
+
+fn _url_position(text value, int start, int needle) -> int {
+    let size = utf8.byte_len(value);
+    let mut at = start;
+    while at < size && text_byte_at(value, at) != needle { at += 1; }
+    at
+}
+
+fn _url_letter(int c) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90)
+}
+
+fn _url_lower(int c) -> int {
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+// Strip leading and trailing C0 controls and spaces, then remove ASCII
+// tabs and line endings throughout the input.
+fn _url_clean(text value) -> text {
+    let size = utf8.byte_len(value);
+    let mut i = 0;
+    let mut end = size;
+    while i < end && text_byte_at(value, i) <= 32 { i += 1; }
+    while i < end && text_byte_at(value, end-1) <= 32 { end -= 1; }
+    let trimmed = if i == 0 && end == size { value } else { _url_slice(value, i, end) };
+    if !text_contains(trimmed, "\t") && !text_contains(trimmed, "\n") && !text_contains(trimmed, "\r") {
+        return trimmed;
+    }
+    text_replace(text_replace(text_replace(trimmed, "\n", ""), "\r", ""), "\t", "")
+}
+
+fn _url_scheme(text raw) -> text {
+    if !_url_letter(text_byte_at(raw, 0)) { return ""; }
+    let mut scheme = "";
+    for i in 0..utf8.byte_len(raw) {
+        let c = text_byte_at(raw, i);
+        if c == 58 { return scheme; }
+        if !_url_letter(c) && (c < 48 || c > 57) && c != 43 && c != 45 && c != 46 { break; }
+        text_push_codepoint(scheme, _url_lower(c));
+    }
+    ""
+}
+
+fn _url_default(text scheme) -> int {
+    if scheme == "http" || scheme == "ws" { return 80; }
+    if scheme == "https" || scheme == "wss" { return 443; }
+    if scheme == "ftp" { return 21; }
+    0
+}
+
+fn _url_forbidden(int c, bool domain) -> bool {
+    if domain && (c <= 32 || c == 37 || c == 127) { return true; }
+    c == 0 || c == 9 || c == 10 || c == 13 || c == 32 || c == 35 || c == 47 ||
+    c == 58 || c == 60 || c == 62 || c == 63 || c == 64 || c == 91 || c == 92 ||
+    c == 93 || c == 94 || c == 124
+}
+
+const _URL_OPAQUE = 0;
+const _URL_FRAGMENT = 1;
+const _URL_QUERY = 2;
+const _URL_SPECIAL_QUERY = 3;
+const _URL_PATH = 4;
+const _URL_USER = 5;
+
+fn _url_escape(int c, int set) -> bool {
+    if c < 32 || c >= 127 { return true; }
+    if set == _URL_OPAQUE { return false; }
+    if c == 32 || c == 34 || c == 60 || c == 62 { return true; }
+    if set == _URL_FRAGMENT { return c == 96; }
+    if c == 35 { return true; }
+    if set == _URL_QUERY { return false; }
+    if set == _URL_SPECIAL_QUERY { return c == 39; }
+    if c == 63 || c == 94 || c == 96 || c == 123 || c == 125 { return true; }
+    set == _URL_USER && (c == 47 || c == 58 || c == 59 || c == 61 || c == 64 ||
+                          c == 91 || c == 92 || c == 93 || c == 124)
+}
+
+fn _url_encode(text value, int set) -> text {
+    let digits = "0123456789ABCDEF";
+    let mut out = "";
+    for i in 0..utf8.byte_len(value) {
+        let c = text_byte_at(value, i);
+        if _url_escape(c, set) {
+            text_push_codepoint(out, 37);
+            text_push_codepoint(out, text_byte_at(digits, c >> 4));
+            text_push_codepoint(out, text_byte_at(digits, c & 15));
+        } else { text_push_codepoint(out, c); }
+    }
+    out
+}

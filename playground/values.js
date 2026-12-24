@@ -309,7 +309,7 @@ function equal(vm, a, b, at) {
     if (a instanceof PathValue) return comparePaths(vm, a, b, at) === 0;
     if (a instanceof OrderedSet) return equal(vm, a.items, b.items, at);
     if (a instanceof OrderedMap) return equal(vm, a.entries, b.entries, at);
-    if (a instanceof SdkValue && ["uuid.Value", "color.Value"].includes(a.type)) return vm.identical(a, b, at);
+    if (a instanceof SdkValue && ["uuid.Value", "color.Value", "url.Value"].includes(a.type)) return vm.identical(a, b, at);
     if (Array.isArray(a) || a instanceof Uint8Array) {
         return a.length === b.length && a.every((v, i) => equal(vm, v, b[i], at));
     }

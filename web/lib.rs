@@ -62,7 +62,7 @@ pub mod pcm;
 pub mod resample;
 #[path = "../stdlib/modules/geo.rs"]
 pub mod geo;
-#[path = "../stdlib/modules/ip.rs"]
+#[path = "../stdlib/modules/url.rs"]
 pub mod url;
 #[path = "../stdlib/modules/json.rs"]
 pub mod json;
