@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use local ribbons;
+use local ribbon_samples as samples;
+use std autodiff as ad;
+use std safetensors as st;
+use std tensor as t;
+use std io;
+use std math;
+use std random;
+
+fn matrix(int rows, int columns, int seed) -> result<t.Tensor> {
+    let gain = math.sqrt64(6f64/math.real(rows+columns));
+    t.create([rows,columns],[for i in 0..rows*columns {
+        (2f64*math.widen(random.unit_at(seed,i))-1f64)*gain
+    }])
+}
+
+fn initial() -> result<ad.Adam> {
+    ad.adam(map["wx"=>matrix(36,4,681)?,"wh"=>matrix(36,12,731)?,
+        "bx"=>t.filled([36],0f64)?,"bh"=>t.filled([36],0f64)?,
+        "head"=>matrix(12,8,91)?,"offset"=>t.filled([8],0f64)?])
+}
+
+fn correct(ad.Graph model, map<text,t.Tensor> weights, int seed, int n) -> result<int> {
+    let (lines,expected) = samples.examples(seed,n)?;
+    let predicted = t.argmax(ribbons.predict(model,weights,lines)?,1)?;
+    let mut hits = 0;
+    for i,v in predicted { if v == expected[i] { hits += 1; } }
+    ok(hits)
+}
+
+fn main() -> result<unit> {
+    if list_len(args())>1 { return err("usage: learn_ribbons [OUTPUT.safetensors]"); }
+    let model = ribbons.network()?;
+    let mut state = initial()?;
+    for step in 0..240 {
+        let (lines,targets) = samples.examples(1000+step,3)?;
+        let mut inputs = ribbons.batch(ad.parameters(state),lines)?;
+        put(inputs,"labels",t.indices([list_len(lines)],targets)?);
+        let trace = ad.run(model,inputs,"loss")?;
+        let rate = if step < 160 { 0.024f64 } else { 0.008f64 };
+        state = ad.step(state,ad.gradients(trace)?,rate,1f64)?;
+        if step%40 == 39 || step == 0 {
+            let loss = t.data(ad.output(trace))[0];
+            let hits = correct(model,ad.parameters(state),341,8)?;
+            io.write_line(f"Step {step+1}  loss {loss:.5}  validation {hits}/64")?;
+        }
+    }
+    let raw = st.encode(ad.parameters(state),"F32",map["model"=>"ribbons-gru-v1"])?;
+    let weights = ribbons.load(raw)?;
+    let count = correct(model,weights,59031,64)?;
+    io.write_line(f"Held-out synthetic strokes after reload {count}/512")?;
+    if let some(file) = list_first(args()) {
+        let writer = io.stage(file)?;
+        io.write(writer,raw)?;
+        io.commit(writer)?;
+    }
+    ok(())
+}

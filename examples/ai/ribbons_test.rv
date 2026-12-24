@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Separate from the training generator. These paths include a delayed
+// start, off-center peaks, open loops and two-point swipes.
+use local ribbons;
+use std tensor as t;
+use std math;
+use std strokes as s;
+use local ribbon_samples as samples;
+use std safetensors as st;
+
+fn hand_paths() -> list<list<int>> {
+    [
+        [11,22,80,19],
+        [20,21,17,93],
+        [75,85,61,87,42,86,11,77],
+        [40,74,36,64,35,52,39,40,37,23,36,6],
+        [44,8,60,9,81,23,86,48,80,68,60,81,35,79,18,68,9,51,11,31,22,17,40,10],
+        [37,91,54,93,69,82,85,53,78,25,60,12,30,8,12,28,11,55,20,77,34,88],
+        [14,85,27,53,39,19,45,9,51,18,66,57,89,84],
+        [93,10,68,61,57,86,48,90,35,57,14,6],
+        [6,44,6,44,6,44,22,48,29,50,36,49,52,44,91,46],
+        [22,19,23,23,23,26,22,33,17,43,17,65,26,97],
+        [90,22,18,33],
+        [45,78,52,25],
+        [8,53,13,30,40,14,65,16,79,32,82,67,71,84,29,81,11,67,10,43],
+        [91,42,83,23,49,17,19,21,7,43,25,72,56,81,78,70,88,57],
+        [9,80,44,5,83,73],
+        [17,26,41,95,70,13]
+    ]
+}
+
+fn hand_path(list<int> raw) -> result<s.Stroke> {
+    let mut points = list<s.Point>();
+    for i in 0..list_len(raw)/2 {
+        push(points,s.Point(math.real(raw[2*i]),math.real(raw[2*i+1]),0.5f64,i));
+    }
+    s.stroke(points)
+}
+
+fn test_hand_paths() -> result<unit> {
+    let weights = ribbons.load(embed_bytes("ribbons.safetensors"))?;
+    let network = ribbons.network()?;
+    let mut lines = list<s.Stroke>();
+    let mut expected = list<int>();
+    for i,path in hand_paths() {
+        let line = hand_path(path)?;
+        let pts = s.points(line);
+        let moved = [for j,p in pts { s.Point(3f64*p.x-845f64,3f64*p.y+57f64,1f64,8*j) }];
+        let mut reversed = list<s.Point>();
+        for j in 0..list_len(pts) {
+            let p = pts[list_len(pts)-1-j];
+            push(reversed,s.Point(p.x,p.y,0f64,j));
+        }
+        push(lines,line);
+        push(lines,s.stroke(moved)?);
+        push(lines,s.stroke(reversed)?);
+        push(expected,i%8);
+        push(expected,i%8);
+        push(expected,[2,3,0,1,5,4,6,7][i%8]);
+    }
+    let probabilities = ribbons.predict(network,weights,lines)?;
+    let values = t.data(probabilities);
+    for i,label in t.argmax(probabilities,1)? {
+        let score = values[8*i+label];
+        if label != expected[i] || score < 0.6f64 {
+            return err(f"stroke {i} expected {expected[i]}, got {label} with score {score}");
+        }
+        if i%3 == 1 {
+            for k in 0..8 {
+                if math.abs64(values[8*i+k]-values[8*(i-1)+k]) > 1e-10f64 {
+                    return err("translation or uniform scale changed the prediction");
+                }
+            }
+        }
+    }
+    ok(())
+}
+
+fn test_stroke_reader() -> result<unit> {
+    let network = ribbons.network()?;
+    let weights = ribbons.load(embed_bytes("ribbons.safetensors"))?;
+    let (lines,answers) = samples.examples(59031,5)?;
+    let predicted = ribbons.predict(network,weights,lines)?;
+    if t.argmax(predicted,1)? != answers { return err("held-out strokes"); }
+    let one = ribbons.predict(network,weights,[lines[0]])?;
+    if t.data(predicted)[..8] != t.data(one) { return err("single and batch predictions"); }
+    let dot = hand_path([11,17,11,17])?;
+    if is_ok(ribbons.batch(weights,[dot])) || is_ok(ribbons.batch(weights,[])) ||
+        is_ok(samples.sample(8,1)) || is_ok(samples.examples(0,129)) {
+        return err("invalid stroke batch");
+    }
+    ok(())
+}
+
+fn test_stroke_file() -> result<unit> {
+    let mut weights = ribbons.load(embed_bytes("ribbons.safetensors"))?;
+    let attributes = map["model"=>"ribbons-gru-v1"];
+    if is_ok(ribbons.load(b"")) || is_ok(ribbons.load(st.encode(weights,"F32",map["model"=>"other"])?)) ||
+        is_ok(ribbons.load(st.encode(weights,"F64",attributes)?)) {
+        return err("accepted an unrelated model or dtype");
+    }
+    put(weights,"head",t.filled([8,12],0f64)?);
+    if is_ok(ribbons.load(st.encode(weights,"F32",attributes)?)) { return err("transposed head"); }
+    ok(())
+}

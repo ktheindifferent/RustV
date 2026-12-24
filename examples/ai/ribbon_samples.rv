@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Synthetic examples. Vary the sampling rate, angle, speed, start point,
+// scale and jitter independently of the direction label.
+module ribbon_samples;
+use std strokes as s;
+use std math;
+use std random;
+
+fn jitter(int key, int i) -> f64 {
+    if key == 0 { 0f64 } else { 2f64*math.widen(random.unit_at(key,i))-1f64 }
+}
+
+pub fn sample(int kind, int key) -> result<s.Stroke> {
+    if kind >= 8 { return err("unknown stroke"); }
+    let count = if key == 0 { 32 } else { 7+random.int_at(key,0)%52 };
+    let skew = 0.42f64*jitter(key,1);
+    let angle = 0.39f64*jitter(key,2);
+    let cs = math.cos64(angle);
+    let sn = math.sin64(angle);
+    let width = 82f64+26f64*jitter(key,3);
+    let height = 82f64+26f64*jitter(key,4);
+    let theta = math.pi64()*jitter(key,5);
+    let amount = 1f64+0.15f64*jitter(key,6);
+    let bow = 0.18f64*jitter(key,7);
+    let direction = if jitter(key,8) < 0f64 { -1f64 } else { 1f64 };
+    let mut data = list<s.Point>();
+    for i in 0..count+1 {
+        let fraction = math.real(i)/math.real(count);
+        let u = fraction+skew*fraction*(1f64-fraction);
+        let mut x = 0f64;
+        let mut y = 0f64;
+        if kind < 4 {
+            let main = 2f64*u-1f64;
+            let bend = bow*math.sin64(math.pi64()*u);
+            x = [main,bend,-main,-bend][kind];
+            y = [bend,main,-bend,-main][kind];
+        } else if kind < 6 {
+            let turn = 2f64*math.pi64()*amount*u;
+            let phase = theta+(if kind == 4 { turn } else { -turn });
+            x = math.cos64(phase);
+            y = math.sin64(phase);
+        } else {
+            x = direction*(2f64*u-1f64);
+            let tip = 2f64*math.abs64(x)-1f64;
+            y = if kind == 6 { tip } else { -tip };
+        }
+        let px = 140f64+width*x*cs-height*y*sn+2.8f64*jitter(key,10+2*i);
+        let py = 150f64+height*y*cs+width*x*sn+2.8f64*jitter(key,11+2*i);
+        push(data,s.Point(px,py,0.5f64,i));
+    }
+    s.stroke(data)
+}
+
+pub fn examples(int seed, int per_class) -> result<(list<s.Stroke>,list<int>)> {
+    if per_class == 0 || per_class > 128 { return err("expected 1 to 128 examples per label"); }
+    let mut lines = list<s.Stroke>();
+    let mut targets = list<int>();
+    for i in 0..per_class {
+        let key = if seed == 0 { 0 } else { random.int_at(seed,i) };
+        for kind in 0..8 {
+            push(lines,sample(kind,key)?);
+            push(targets,kind);
+        }
+    }
+    ok((lines,targets))
+}

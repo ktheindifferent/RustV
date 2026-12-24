@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Windpost. Read a wind signal and fly the next leg of the mail route.
+use lantern as art;
+use local ribbons;
+use local ribbon_samples as samples;
+use std autodiff as ad;
+use std math;
+use std json;
+use std strokes as s;
+use std tensor as t;
+
+const INK = 0x141b32;
+const DEEP = 0x0e162b;
+const PANEL = 0x232e4b;
+const EDGE = 0x394664;
+const CLOUD = 0xfff0cc;
+const SUN = 0xffc669;
+const FOAM = 0x71e4cf;
+const CORAL = 0xff9283;
+const PAPER = 0xfffbef;
+const FAINT = 0xaab9d7;
+const FLIGHT = 18;
+
+struct Model(ad.Graph graph, map<text,t.Tensor> weights, list<list<s.Point>> icons,
+    list<list<s.Point>> guides);
+struct Guess(int label, f64 probability, bool hit);
+struct Pilot(int leg, int attempts, int flight, int practice, bool free, bool hint,
+    option<int> pointer, int action, list<s.Point> line, option<Guess> guess, text status);
+
+fn initial() -> Pilot {
+    Pilot(0,0,0,0,false,false,none(),0,[],none(),"Draw in the sky to launch the plane")
+}
+
+fn model() -> result<Model> {
+    let mut icons = list<list<s.Point>>();
+    let mut guides = list<list<s.Point>>();
+    for i in 0..8 {
+        let shape = samples.sample(i,0)?;
+        let path = s.resample(shape,41)?;
+        push(icons,s.points(s.fit(path,s.Bounds(795f64,116f64,921f64,224f64))?));
+        push(guides,s.points(s.fit(path,s.Bounds(189f64,166f64,519f64,411f64))?));
+    }
+    let weights = ribbons.load(embed_bytes("ribbons.safetensors"))?;
+    ok(Model(ribbons.network()?,weights,icons,guides))
+}
+
+fn finished(Pilot p) -> bool { p.leg == 8 && !p.free }
+
+fn target(Pilot p) -> int {
+    if p.free { return p.practice; }
+    if p.leg == 8 { return 3; }
+    [0,6,1,4,2,7,5,3][p.leg]
+}
+
+fn pickup(mut Pilot p) -> Pilot {
+    p.pointer = none();
+    p.line = [];
+    p.action = 0;
+    p.guess = none();
+    p
+}
+
+fn classify(Model m, mut Pilot p) -> result<Pilot> {
+    p.pointer = none();
+    if list_len(p.line) < 2 {
+        p.status = "Hold and drag to draw a signal";
+        return ok(pickup(p));
+    }
+    let line = s.stroke(p.line)?;
+    let bounds = s.bounds(line);
+    let span = math.max64(bounds.right-bounds.left,bounds.bottom-bounds.top);
+    if span < 38f64 || s.length(line) > 9f64*span {
+        p.status = if span < 38f64 { "Try a larger stroke" } else { "Draw one clear shape" };
+        return ok(pickup(p));
+    }
+    let scores = ribbons.predict(m.graph,m.weights,[line])?;
+    let best = t.argmax(scores,1)?[0];
+    let prob = t.data(scores)[best];
+    let hit = prob >= 0.6f64 && (p.free || target(p) == best);
+    p.guess = some(Guess(best,prob,hit));
+    if p.free {
+        p.status = if hit { "Try a new shape or draw it backwards" } else { "Try a clearer signal" };
+        if hit { p.practice = best; }
+    } else {
+        p.attempts += 1;
+        if hit {
+            p.leg += 1;
+            p.flight = FLIGHT;
+            p.hint = false;
+            p.status = if finished(p) { "Mail delivered to Beacon Island" } else { "Wind caught! Draw the next signal" };
+        } else {
+            p.status = if prob < 0.6f64 { "Try again with a clearer shape" } else { "Follow the direction of the arrow" };
+        }
+    }
+    ok(p)
+}
+
+fn button_id(f32 x, f32 y) -> int {
+    if x < 738.0 || x >= 978.0 { return 0; }
+    if y >= 434.0 && y < 480.0 { return 1; }
+    if y >= 492.0 && y < 538.0 { return 2; }
+    if y >= 550.0 && y < 596.0 { return 3; }
+    0
+}
+
+fn command(mut Pilot p, int button) -> Pilot {
+    if button == 3 { return initial(); }
+    if button == 2 {
+        p = pickup(p);
+        p.free = !p.free;
+        p.hint = false;
+        p.flight = 0;
+        p.status = if p.free { "Try any of the eight signals" }
+            else if finished(p) { "Mail delivered to Beacon Island" } else { "Back to the mail route" };
+    }
+    if button == 1 {
+        if finished(p) { return initial(); }
+        p = pickup(p);
+        p.hint = !p.hint;
+        p.status = if p.hint { "Trace the dots from the circle to the arrow" } else { "Draw a signal in the sky" };
+    }
+    p
+}
+
+fn extend_line(mut list<s.Point> line, s.Point point) -> list<s.Point> {
+    if let some(last) = list_last(line) {
+        if math.hypot64(last.x-point.x,last.y-point.y) < 1.5f64 { return line; }
+    }
+    push(line,point);
+    line
+}
+
+fn update(art.Input e, Model m, mut Pilot p) -> result<Pilot> {
+    if p.flight > 0 { p.flight -= 1; }
+    if e.focus_lost || art.pressed(e,"Escape") {
+        if is_some(p.pointer) { p = pickup(p); p.status = "Stroke cancelled"; }
+        return ok(p);
+    }
+    if art.pressed(e,"R") { return ok(initial()); }
+    if art.pressed(e,"P") { return ok(command(p,2)); }
+    if art.pressed(e,"Space") { return ok(command(p,1)); }
+    if p.free && (art.pressed(e,"Left") || art.pressed(e,"Right")) {
+        p = pickup(p);
+        p.practice = (p.practice+(if art.pressed(e,"Left") { 7 } else { 1 }))%8;
+        return ok(p);
+    }
+    let mut tracked = false;
+    for tip in art.contacts(e) {
+        if tip.pressed && !is_some(p.pointer) && !tip.canceled {
+            let command_id = button_id(tip.x,tip.y);
+            let sky = tip.x >= 0.0 && tip.x < 716.0 && tip.y >= 0.0 && tip.y < 640.0;
+            if command_id == 0 && (!sky || finished(p)) { continue; }
+            if command_id == 0 {
+                p = pickup(p);
+                p.status = "Release to send";
+            }
+            p.action = command_id;
+            p.pointer = some(tip.id);
+        }
+        if p.pointer != some(tip.id) { continue; }
+        tracked = true;
+        if tip.canceled || tip.eraser {
+            p = pickup(p);
+            p.status = "Stroke cancelled";
+            return ok(p);
+        }
+        if p.action != 0 {
+            if tip.released {
+                let id = p.action;
+                p.pointer = none();
+                p.action = 0;
+                if button_id(tip.x,tip.y) == id { p = command(p,id); }
+            }
+            return ok(p);
+        }
+        let x = math.clamp64(math.widen(tip.x),3f64,712f64);
+        let y = math.clamp64(math.widen(tip.y),3f64,636f64);
+        let point = s.Point(x,y,math.widen(tip.pressure),e.frame);
+        p.line = extend_line(p.line,point);
+        if list_len(p.line) > 512 {
+            p = pickup(p);
+            p.status = "That trail was too long. Try one quick stroke";
+            return ok(p);
+        }
+        if tip.released {
+            return classify(m,p);
+        }
+    }
+    if !tracked && is_some(p.pointer) {
+        p = pickup(p);
+        p.status = "Stroke cancelled";
+    }
+    ok(p)
+}
+
+fn v(f32 x, f32 y) -> art.Vec2 { art.Vec2(x,y) }
+
+fn point(s.Point p) -> art.Vec2 { v(math.narrow(p.x),math.narrow(p.y)) }
+
+fn line(art.Frame page, art.Vec2 a, art.Vec2 b, f32 w, int color) -> result<unit> {
+    art.line_thick(page,a.x,a.y,b.x,b.y,w,color)
+}
+
+fn triangle(art.Frame page, f32 ax, f32 ay, f32 bx, f32 by, f32 cx, f32 cy, int color)
+    -> result<unit> {
+    art.triangle(page,v(ax,ay),v(bx,by),v(cx,cy),color)
+}
+
+fn star(art.Frame page, f32 x, f32 y, f32 r, int color) -> result<unit> {
+    triangle(page,x-r,y,x,y-r*1.4,x+r,y,color)?;
+    triangle(page,x-r,y,x,y+r*1.4,x+r,y,color)
+}
+
+fn arrow(art.Frame page, art.Vec2 a, art.Vec2 b, f32 size, int color) -> result<unit> {
+    let dx = b.x-a.x;
+    let dy = b.y-a.y;
+    let n = math.hypot(dx,dy);
+    if n < 0.001 { return ok(()); }
+    let x = size*dx/n;
+    let y = size*dy/n;
+    triangle(page,b.x+x*0.42,b.y+y*0.42,b.x-x+y*0.76,b.y-y-x*0.76,
+        b.x-x-y*0.76,b.y-y+x*0.76,color)
+}
+
+// Draw the arrow partway around a loop, away from the starting bead.
+fn pattern(art.Frame page, list<s.Point> path, int kind, bool large, int tick) -> result<unit> {
+    let looped = kind == 4 || kind == 5;
+    let end = if looped { 34 } else { 40 };
+    let dot = point(path[0]);
+    for i in 1..end+1 {
+        let x = point(path[i]);
+        if large {
+            art.circle(page,x.x,x.y,3.0,0x9ca7b5)?;
+        } else { line(page,point(path[i-1]),x,4.0,0x5f8b9e)?; }
+    }
+    let progress = (tick%84)/2;
+    let cursor = if progress > end { end } else { progress };
+    if !large {
+        for i in 0..cursor { line(page,point(path[i]),point(path[i+1]),4.0,FOAM)?; }
+    }
+    let now = point(path[cursor]);
+    art.circle(page,now.x,now.y,if large { 7.0 } else { 4.5 },PAPER)?;
+    art.circle(page,dot.x,dot.y,if large { 9.0 } else { 6.0 },SUN)?;
+    art.circle(page,dot.x,dot.y,2.5,DEEP)?;
+    arrow(page,point(path[end-2]),point(path[end]),if large { 15.0 } else { 10.0 },FOAM)
+}
+
+fn ribbon(art.Frame page, Pilot state) -> result<unit> {
+    let n = list_len(state.line);
+    if n == 0 { return ok(()); }
+    let color = if let some(guess) = state.guess { if guess.hit { FOAM } else { CORAL } }
+        else { PAPER };
+    for layer in 0..2 {
+        for i in 1..n {
+            let weight = 3.0+5.0*math.narrow(state.line[i].pressure);
+            let width = if layer == 0 { weight+3.0 } else { weight };
+            line(page,point(state.line[i-1]),point(state.line[i]),width,
+                if layer == 0 { INK } else { color })?;
+        }
+    }
+    let start = point(state.line[0]);
+    let end = point(state.line[n-1]);
+    art.circle(page,start.x,start.y,5.5,SUN)?;
+    art.circle(page,end.x,end.y,6.0,color)?;
+    ok(())
+}
+
+fn letter(art.Frame page, f32 x, f32 y, int paper, int fold) -> result<unit> {
+    art.rounded_rect(page,x,y,28,19,3,paper)?;
+    line(page,v(x+1.0,y+2.0),v(x+14.0,y+11.0),2.0,fold)?;
+    line(page,v(x+27.0,y+2.0),v(x+14.0,y+11.0),2.0,fold)?;
+    art.circle(page,x+14.0,y+11.0,3.0,fold)
+}
+
+fn cloud(art.Frame page, f32 x, f32 y, f32 r, int color) -> result<unit> {
+    art.circle(page,x,y,r*0.64,color)?;
+    art.circle(page,x+r*0.98,y-r*0.22,r,color)?;
+    art.circle(page,x+r*2.0,y,r*0.71,color)?;
+    art.rounded_rect(page,x-r*1.24,y,math.saturating_int(r*4.7),math.saturating_int(r*0.82),9,color)
+}
+
+fn summit(art.Frame page, f32 x, f32 y, f32 radius, int light, int shade) -> result<unit> {
+    triangle(page,x-radius,486.0,x,y,x+radius,486.0,light)?;
+    triangle(page,x-radius,486.0,x,y,x-radius*0.21,486.0,shade)
+}
+
+fn fir(art.Frame page, f32 x, f32 y, f32 h, int color) -> result<unit> {
+    triangle(page,x-h*0.15,y,x,y-h*0.86,x+h*0.15,y,color)?;
+    triangle(page,x-h*0.11,y-h*0.33,x,y-h,x+h*0.11,y-h*0.33,color)
+}
+
+fn tower(art.Frame page) -> result<unit> {
+    art.fill_polygon(page,[v(477.0,555.0),v(576.0,474.0),v(614.0,456.0),
+        v(673.0,456.0),v(722.0,430.0),v(722.0,555.0)],0x273255)?;
+    triangle(page,478.0,555.0,616.0,456.0,551.0,555.0,0x41486a)?;
+    art.fill_polygon(page,[v(610.0,457.0),v(622.0,372.0),v(648.0,372.0),v(660.0,457.0)],0xffd2a0)?;
+    triangle(page,642.0,372.0,660.0,457.0,636.0,457.0,0xcb7781)?;
+    art.fill_polygon(page,[v(617.0,407.0),v(619.0,391.0),v(651.0,391.0),v(653.0,407.0)],0xdf6370)?;
+    art.rect(page,619.0,350.0,32,22,0x36324c)?;
+    art.rect(page,623.0,352.0,24,16,CLOUD)?;
+    art.rect(page,633.0,352.0,4,16,SUN)?;
+    art.rect(page,614.0,369.0,42,6,INK)?;
+    triangle(page,612.0,350.0,635.0,334.0,658.0,350.0,0x993e59)?;
+    art.rect(page,629.0,427.0,12,30,0x593859)?;
+    art.rect(page,625.0,385.0,4,8,INK)?;
+    for i in 0..7 {
+        fir(page,665.0+10.0*math.from_int(i),458.0,math.from_int(25+i*7),0x283454)?;
+    }
+    ok(())
+}
+
+fn coast(art.Frame page) -> result<unit> {
+    art.gradient(page,0.0,0.0,716,312,0x303363,0xb86d89)?;
+    art.gradient(page,0.0,312.0,716,174,0xb86d89,0xffbd89)?;
+    for i in 0..49 {
+        let x = math.from_int((i*129+37)%692+13);
+        let y = math.from_int((i*i*19+116)%225+21);
+        if i%11 == 0 { star(page,x,y,2.5,CLOUD)?; }
+        else { art.circle(page,x,y,0.9,0xba9faa)?; }
+    }
+    art.circle(page,464.0,375.0,89.0,0xe99180)?;
+    art.circle(page,464.0,375.0,76.0,0xffbd80)?;
+    art.circle(page,464.0,375.0,60.0,0xffdf9f)?;
+    cloud(page,230.0,334.0,21.0,0xd4838a)?;
+    cloud(page,519.0,344.0,20.0,0xf6a480)?;
+    art.rounded_rect(page,373.0,359.0,76,5,3,0xfeb988)?;
+    for i in 0..8 {
+        let height = [352,398,344,405,441,426,355,321][i];
+        summit(page,math.from_int(i*110),math.from_int(height),128.0,0x946285,0x77567b)?;
+    }
+    summit(page,97.0,282.0,173.0,0x75517b,0x544875)?;
+    summit(page,182.0,356.0,167.0,0x5a4873,0x45416c)?;
+    summit(page,12.0,384.0,227.0,0x3d3b68,0x313962)?;
+    art.gradient(page,0.0,486.0,716,154,0x745779,0x182943)?;
+    for i in 0..41 {
+        let x = math.from_int((17+i*99)%686);
+        let y = math.from_int(489+(i*i*37)%117);
+        let light = x > 395.0 && x < 517.0;
+        art.rect(page,x,y,6+(i*17)%36,2,if light { 0xe68f89 } else { 0x856180 })?;
+    }
+    tower(page)?;
+    triangle(page,0.0,448.0,0.0,532.0,259.0,532.0,0x202e53)?;
+    for i in 0..19 {
+        fir(page,math.from_int(i*10),461.0+math.from_int(i*3),math.from_int(25+(i*41)%43),0x202e53)?;
+    }
+    triangle(page,0.0,473.0,0.0,640.0,395.0,640.0,DEEP)?;
+    triangle(page,716.0,468.0,716.0,640.0,280.0,640.0,DEEP)?;
+    for i in 0..7 { fir(page,math.from_int(i*16),555.0,math.from_int(133-i*10),DEEP)?; }
+    ok(())
+}
+
+fn shimmer(art.Frame page, int tick) -> result<unit> {
+    let breeze = 15.0*math.sin(math.from_int(tick%600)*0.010472);
+    cloud(page,68.0+breeze,157.0,23.0,0x896186)?;
+    cloud(page,546.0+breeze,126.0,16.0,0x785681)?;
+    for j in 0..5 {
+        let i = (j*11+tick/19)%49;
+        let x = math.from_int((i*129+37)%692+13);
+        let y = math.from_int((i*i*19+116)%225+21);
+        art.circle(page,x,y,1.1,CLOUD)?;
+    }
+    if tick%90 < 38 { star(page,626.0,358.0,9.0,PAPER)?; }
+    for i in 0..10 {
+        let x = math.from_int(376+(i*49+tick/3)%110);
+        let y = math.from_int(490+(i*19)%57);
+        let width = 5+(i*3+tick/5)%21;
+        art.rect(page,x,y,width,2,0xf4a087)?;
+    }
+    ok(())
+}
+
+fn station(int i) -> art.Vec2 {
+    let height = [231,184,151,208,248,202,160,188,260][i];
+    v(62.0+math.from_int(i)*71.0,math.from_int(height))
+}
+
+fn fly(art.Vec2 pos, f32 tilt, f32 x, f32 y) -> art.Vec2 {
+    let cs = math.cos(tilt);
+    let sn = math.sin(tilt);
+    v(pos.x+cs*x-sn*y,pos.y+sn*x+cs*y)
+}
+
+fn plane(art.Frame page, art.Vec2 pos, f32 tilt) -> result<unit> {
+    let nose = fly(pos,tilt,31.0,-4.0);
+    let back = fly(pos,tilt,-25.0,-18.0);
+    let fold = fly(pos,tilt,-13.0,0.0);
+    let wing = fly(pos,tilt,-23.0,18.0);
+    let keel = fly(pos,tilt,-7.0,11.0);
+    art.triangle(page,nose,fold,keel,0xae566a)?;
+    art.triangle(page,nose,back,fold,PAPER)?;
+    art.triangle(page,nose,wing,fly(pos,tilt,-9.0,3.0),0xffcf88)?;
+    art.triangle(page,wing,fly(pos,tilt,-9.0,3.0),keel,0xf68b6c)?;
+    line(page,nose,fold,1.5,0xcf8183)
+}
+
+fn route(art.Frame page, int tick, Pilot p) -> result<unit> {
+    let pulse = math.sin(math.from_int(tick%90)*0.069813);
+    for i in 0..8 {
+        let a = station(i);
+        let b = station(i+1);
+        let color = if i < p.leg { FOAM } else { 0xe3acb5 };
+        for j in 1..6 {
+            let u = math.from_int(j)/6.0;
+            art.circle(page,a.x+(b.x-a.x)*u,a.y+(b.y-a.y)*u,1.75,color)?;
+        }
+    }
+    for i in 0..9 {
+        let q = station(i);
+        if i == p.leg { continue; }
+        if i == p.leg+1 {
+            art.circle(page,q.x,q.y,14.0+1.5*pulse,SUN)?;
+            art.circle(page,q.x,q.y,10.5,INK)?;
+            star(page,q.x,q.y,5.5,SUN)?;
+        } else {
+            art.circle(page,q.x,q.y,6.0,if i <= p.leg { FOAM } else { 0xd599a6 })?;
+            if i > p.leg { art.circle(page,q.x,q.y,3.5,0x734e73)?; }
+        }
+    }
+    let mut pos = station(p.leg);
+    let mut tilt = -0.09;
+    if p.flight > 0 && p.leg > 0 {
+        let a = station(p.leg-1);
+        let u = 1.0-math.from_int(p.flight)/math.from_int(FLIGHT);
+        let f = u*u*(3.0-2.0*u);
+        pos = v(a.x+(pos.x-a.x)*f,a.y+(pos.y-a.y)*f-19.0*math.sin(f*3.141593));
+        tilt += 0.55*math.sin(f*6.28318)*(if pos.y < a.y { -1.0 } else { 1.0 });
+    }
+    pos.y += 3.5*pulse;
+    plane(page,pos,tilt+0.08*pulse)
+}
+
+fn caption(art.Frame page, f32 x, f32 y, text word, int color) -> result<unit> {
+    art.label(page,x,y,word,color,art.typeface("comfortable",1))
+}
+
+fn center(art.Frame page, f32 x, f32 y, text word, int scale, int ink) -> result<unit> {
+    let style = art.typeface("comfortable",scale);
+    let size = art.measure_label(word,style)?;
+    art.label(page,math.round(x-size.x*0.5),y,word,ink,style)
+}
+
+fn choice(art.Frame page, int hit, int id, f32 y, text name, text shortcut) -> result<unit> {
+    let fill = if hit == id { if id == 1 { CLOUD } else { EDGE } }
+        else if id == 1 { SUN } else { PANEL };
+    let ink = if id == 1 { DEEP } else { PAPER };
+    art.rounded_rect(page,738.0,y,240,46,12,fill)?;
+    caption(page,755.0,y+14.0,name,ink)?;
+    let right = art.measure_label(shortcut,art.typeface("comfortable",1))?;
+    caption(page,960.0-right.x,y+14.0,shortcut,if id == 1 { 0x734345 } else { FAINT })
+}
+
+fn instrument(art.Frame page, art.Input e, Model m, Pilot p) -> result<unit> {
+    art.rect(page,716.0,0.0,284,640,INK)?;
+    art.rect(page,716.0,0.0,2,640,0x4d4161)?;
+    let current = target(p);
+    let done = finished(p);
+    let title = if done { "DELIVERY REPORT" }
+        else if p.free { "PRACTICE" } else { "NEXT SIGNAL" };
+    caption(page,740.0,31.0,title,FAINT)?;
+    let progress = if p.free { f"{current+1} / 8" } else { f"{p.leg} / 8" };
+    caption(page,925.0,31.0,progress,SUN)?;
+    art.rounded_rect(page,738.0,70.0,240,224,18,DEEP)?;
+    if done {
+        art.circle(page,858.0,151.0,45.0,PANEL)?;
+        art.circle(page,858.0,151.0,38.0,FOAM)?;
+        letter(page,844.0,142.0,DEEP,FOAM)?;
+        star(page,907.0,111.0,5.0,SUN)?;
+        star(page,811.0,174.0,4.0,PAPER)?;
+        center(page,858.0,214.0,"Delivered",2,PAPER)?;
+        center(page,858.0,257.0,f"{p.attempts} attempts",1,FAINT)?;
+    } else {
+        for row in 0..7 {
+            for col in 0..9 {
+                art.circle(page,770.0+22.0*math.from_int(col),104.0+22.0*math.from_int(row),1.0,0x2a3756)?;
+            }
+        }
+        pattern(page,m.icons[current],current,false,e.frame)?;
+        let label = ribbons.labels()[current];
+        if current == 5 { center(page,858.0,251.0,label,1,PAPER)?; }
+        else { center(page,858.0,242.0,label,2,PAPER)?; }
+    }
+    caption(page,741.0,321.0,"YOUR STROKE",FAINT)?;
+    if let some(last) = p.guess {
+        let ink = if last.hit { FOAM } else { CORAL };
+        let percent = math.saturating_int64(math.round64(last.probability*100f64));
+        let score = f"{percent}%";
+        let width = art.measure_label(score,art.typeface("comfortable",1))?.x;
+        caption(page,741.0,356.0,ribbons.labels()[last.label],ink)?;
+        caption(page,975.0-width,356.0,score,ink)?;
+        art.rounded_rect(page,741.0,391.0,234,7,4,EDGE)?;
+        let fill = (234*percent)/100;
+        if fill > 0 { art.rounded_rect(page,741.0,391.0,fill,7,3,ink)?; }
+    } else {
+        let text = if list_len(p.line) > 0 { "Reading the trail" } else { "Waiting for ink" };
+        caption(page,741.0,357.0,text,FAINT)?;
+        art.rounded_rect(page,741.0,391.0,234,7,3,EDGE)?;
+    }
+    let hit = button_id(e.mouse_x,e.mouse_y);
+    let prompt = if done { "Fly again" } else if p.hint { "Hide guide" } else { "Show guide" };
+    choice(page,hit,1,434.0,prompt,"Space")?;
+    choice(page,hit,2,492.0,if p.free { "Back to route" } else { "Practice" },"P")?;
+    choice(page,hit,3,550.0,"Start over","R")?;
+    ok(())
+}
+
+fn draw(art.Frame page, art.Input e, Pilot p, Model m) -> result<unit> {
+    shimmer(page,e.frame)?;
+    if !p.free { route(page,e.frame,p)?; }
+    if p.hint || is_some(p.pointer) {
+        art.blend_rect(page,0.0,0.0,716,640,DEEP,95)?;
+    }
+    if p.hint { pattern(page,m.guides[target(p)],target(p),true,e.frame)?; }
+    letter(page,32.0,42.0,SUN,INK)?;
+    art.label(page,75.0,34.0,"Windpost",PAPER,art.typeface("comfortable",2))?;
+    caption(page,34.0,88.0,if p.free { "FLIGHT SCHOOL" } else { "BEACON ISLAND" },CLOUD)?;
+    let detail = if p.free { "Left / right   Browse signals" }
+        else if finished(p) { "All signals received" } else { "One stroke per signal" };
+    let size = art.measure_label(detail,art.typeface("comfortable",1))?;
+    caption(page,681.0-size.x,43.0,detail,PAPER)?;
+    if !finished(p) || p.flight != 0 { ribbon(page,p)?; }
+    art.blend_rounded_rect(page,26.0,565.0,664,51,14,DEEP,224)?;
+    art.circle(page,50.0,591.0,4.0,if finished(p) { FOAM } else { SUN })?;
+    caption(page,68.0,581.0,p.status,PAPER)?;
+    instrument(page,e,m,p)
+}
+
+struct World(Pilot pilot, option<art.Sprite> island);
+
+fn main() -> result<unit> {
+    let loaded = model()?;
+    let mut window = art.window("Windpost",1000,640);
+    window.fps = 30;
+    window.scale = 1;
+    window.audio = false;
+    art.run(window,World(initial(),none()),|page,event,old| {
+        let pilot = update(event,loaded,old.pilot)?;
+        let island = if let some(scene) = old.island {
+            art.stamp(page,scene,0.0,0.0,1)?;
+            scene
+        } else {
+            art.clear(page,DEEP);
+            coast(page)?;
+            art.freeze(page)?
+        };
+        draw(page,event,pilot,loaded)?;
+        ok(some(World(pilot,some(island))))
+    })
+}
+
+// Verify the actual saved strokes, including point spacing and direction.
+// A swapped pair of individually valid gestures can stall the route.
+fn test_windpost_route() -> result<unit> {
+    let m = model()?;
+    let replay = json.parse_bytes(embed_bytes("windpost.json"))?;
+    let frames = json.array(option_ok_or(json.get(replay,"frames"),"missing frames")?)?;
+    let mut p = initial();
+    for i, frame in frames {
+        let mut point = frame;
+        let mut release = "leftReleased";
+        if let some(tips) = json.get(frame,"contacts") {
+            point = option_ok_or(json.at(tips,0),"missing point")?;
+            release = "released";
+        }
+        let some(x) = json.get(point,"x") else { continue; };
+        let a = option_ok_or(json.int(x),"bad horizontal coordinate")?;
+        let b: int = json.decode_at(point,"/y")?;
+        p.line = extend_line(p.line,s.Point(math.real(a),math.real(b),0.5f64,i));
+        if let some(end) = json.get(point,release) {
+            if json.bool(end) != some(true) { continue; }
+            let next = p.leg+1;
+            p = classify(m,p)?;
+            if p.leg != next { return err(f"gesture for stop {next} failed"); }
+            p = pickup(p);
+        }
+    }
+    if !finished(p) || p.attempts != 8 || p.line != [] {
+        return err("the replay did not complete the delivery");
+    }
+    ok(())
+}
+
+fn test_windpost_actions() -> result<unit> {
+    let m = model()?;
+    let mut p = initial();
+    p.line = [s.Point(33f64,220f64,1f64,0),s.Point(35f64,225f64,1f64,3)];
+    p = classify(m,p)?;
+    if p.attempts != 0 || p.line != [] { return err("tiny stroke"); }
+    p.line = m.guides[2];
+    let miss = classify(m,p)?;
+    if miss.leg != 0 || miss.attempts != 1 { return err("miss advanced route"); }
+    p = command(miss,2);
+    p.line = m.guides[1];
+    p = classify(m,p)?;
+    if p.leg != 0 || p.attempts != 1 || !p.free || p.practice != 1 {
+        return err("practice affected route");
+    }
+    p = command(p,2);
+    p.line = m.guides[0];
+    p = classify(m,p)?;
+    if p.leg != 1 || p.attempts != 2 || p.flight != FLIGHT { return err("delivery"); }
+    if command(p,3).leg != 0 || command(p,1).line != [] { return err("button reset"); }
+    if button_id(737.0,434.0) != 0 || button_id(738.0,434.0) != 1 ||
+        button_id(977.0,595.0) != 3 || button_id(978.0,595.0) != 0 {
+        return err("button boundaries");
+    }
+    ok(())
+}

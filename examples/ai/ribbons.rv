@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Learn the direction of a single stroke. The same preprocessing and
+// graph run during training, evaluation and live pointer input.
+module ribbons;
+use std strokes as s;
+use std autodiff as ad;
+use std tensor as t;
+use std safetensors as st;
+use std math;
+
+pub fn labels() -> list<text> {
+    ["Right","Down","Left","Up","Clockwise","Counterclockwise","Peak","Valley"]
+}
+
+pub fn network() -> result<ad.Graph> {
+    let graph = ad.graph(["steps","length","hidden","wx","wh","bx","bh","head","offset","labels"])?;
+    let gates = ad.Gates("wx","wh","bx","bh");
+    let mut plan = ad.gru(graph,"read","steps","hidden",gates,some("length"),false)?;
+    plan = ad.matmul(plan,"linear","read.hidden","head")?;
+    plan = ad.add(plan,"scores","linear","offset")?;
+    plan = ad.softmax(plan,"probability","scores",1)?;
+    ad.sparse_cross_entropy(plan,"loss","scores","labels")
+}
+
+// Keep a variable number of steps per row, based on the number of
+// measured points. The reader sees 2D position and motion direction.
+pub fn batch(mut map<text,t.Tensor> weights, list<s.Stroke> lines) -> result<map<text,t.Tensor>> {
+    let size = list_len(lines);
+    if size == 0 || size > 1024 { return err("expected 1 to 1024 pen strokes"); }
+    let mut data = list<f64>();
+    let mut lengths = list<int>();
+    for line in lines {
+        if s.length(line) == 0f64 { return err("the pen did not move"); }
+        let n = s.count(line);
+        let steps = if n >= 50 { 24 } else { 12+n/4 };
+        let clean = if n >= 10 { s.smooth(line,1)? } else { line };
+        let fit = s.fit(clean,s.Bounds(-1f64,-1f64,1f64,1f64))?;
+        let points = s.points(s.resample(fit,steps+1)?);
+        push(lengths,steps);
+        for i in 0..steps {
+            let a = points[i];
+            let b = points[i+1];
+            let dx = b.x-a.x;
+            let dy = b.y-a.y;
+            let d = math.max64(math.hypot64(dx,dy),1e-9f64);
+            push(data,b.x);
+            push(data,b.y);
+            push(data,dx/d);
+            push(data,dy/d);
+        }
+        for _ in 0..(24-steps)*4 { push(data,0f64); }
+    }
+    put(weights,"steps",t.create([size,24,4],data)?);
+    put(weights,"length",t.indices([size],lengths)?);
+    put(weights,"hidden",t.filled([size,12],0f64)?);
+    ok(weights)
+}
+
+pub fn predict(ad.Graph plan, map<text,t.Tensor> weights, list<s.Stroke> lines)
+    -> result<t.Tensor> {
+    let inputs = batch(weights,lines)?;
+    ok(ad.output(ad.run(plan,inputs,"probability")?))
+}
+
+pub fn load(bytes data) -> result<map<text,t.Tensor>> {
+    let archive = st.parse(data)?;
+    let sizes = map["wx"=>[36,4],"wh"=>[36,12],"bx"=>[36],"bh"=>[36],"head"=>[12,8],"offset"=>[8]];
+    if map_get(st.metadata(archive),"model") != some("ribbons-gru-v1") ||
+        list_len(st.entries(archive)) != map_len(sizes) { return err("expected ribbons-gru-v1"); }
+    for item in st.entries(archive) {
+        if map_get(sizes,item.name) != some(item.shape) || item.dtype != "F32" {
+            return err("unexpected stroke model parameter");
+        }
+    }
+    st.tensors(archive)
+}

@@ -37,6 +37,22 @@ GRU and LSTM layers with one direction, batch first, no projection and
 bias enabled. Evaluate each valid prefix separately and reverse its input
 and output for a reverse scan. A zero-length row bypasses the layer.
 
+## Gesture reader
+
+[Windpost](../docs/learning.md#recognize-a-drawn-gesture) shares preprocessing
+and the model between training and play in `examples/ai/ribbons.rv`.
+The mask excludes padded points from the final GRU state. The generator
+varies the sampling rate, but direction comes from the order of points.
+Changing features, gate order or label order requires a new model identifier,
+weights and validation examples. The sample set is synthetic.
+
+Keep `ribbons.safetensors` and `windpost.json` beside the source in the SDK.
+The first test in `ribbons_test.rv` uses paths independent of the generator.
+Run `build/rustv1 test examples/ai/{ribbons,ribbon_samples,ribbons_test}.rv`
+and `build/lantern-local/rustv1 test examples/ai/{ribbons,ribbon_samples,windpost}.rv`.
+The latter also verifies all eight gestures in the replay. See the guide for
+training, the held-out check and compiled web export.
+
 ## Tokenization and indexed losses
 
 `core/tokenizer.rv` orders candidate pairs by rule ID and byte offset. Existing entries in the heap can become stale after another merge. Check both current neighbors before applying a candidate. Raw ID files from [the converter](../examples/ai/tokens.rv) carry no vocabulary ID, so keep them with the exact vocabulary. The stream decoder validates incomplete UTF-8 prefixes before saving them.

@@ -4,6 +4,8 @@ Ink Lab learns four marks on an eight-by-eight grid. Draw a plus, a cross, a box
 
 ![Ink Lab showing a hand-drawn cross, four sample buttons and class scores](assets/ink.png)
 
+To learn from the order of a stroke instead, [fly a mail route in Windpost](#recognize-a-drawn-gesture).
+
 ## Try the pad
 
 With the [Lantern development SDK](lantern.md#build-the-development-sdk), run the two source files together from the checkout root.
@@ -70,3 +72,50 @@ build/rustv1 test examples/ai/ink.rv examples/ai/ink_test.rv
 ```
 
 The [tests](../examples/ai/ink_test.rv) check all 64 clean marks. A second set uses only the held-out centers, removes one lit cell from each mark and increases pixel noise from 12% to 20%. The supplied weights recognized 233 of those 256 damaged marks on the reference run. The test requires at least 224. These synthetic examples measure this generator’s four shapes. For handwriting or a new drawing style, train and evaluate on examples of that style.
+
+## Recognize a drawn gesture
+
+[Windpost](../examples/ai/windpost.rv) uses the order of the points in a stroke. Draw a circle clockwise, then draw over the same path in reverse. The shape stays the same, but your direction tells the pilot which signal you meant.
+
+![A mail plane over the island with the next wind signal on a card](assets/windpost.png)
+
+### Fly the route
+
+From a checkout with the [Lantern SDK](lantern.md#build-the-development-sdk), run the shared model, sample generator and game together.
+
+```sh
+make compiler-lantern
+build/lantern-local/rustv1 run examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/windpost.rv
+```
+
+Draw the signal on the card in one continuous stroke over the island. Lift your finger or release the mouse button to submit it. Follow the arrow for swipes and circles. Either direction works for a peak or a valley. Deliver all eight signals to finish.
+
+- Press **Space** to toggle the guide and **Escape** to cancel a stroke.
+- Press **P** for practice. Move between signals with **Left** and **Right**. Watch how a reversed swipe changes the answer. Press **P** again to return to the route.
+- Press **R** to start over. A score of at least 60% on the requested signal advances the plane if that signal wins. Short strokes and long scribbles can be rejected before scoring. The eight scores compare the available choices. An unfamiliar shape can still score highly.
+
+Export a self-contained page with the [recorded route](../examples/ai/windpost.json) and the trained weights. Open it locally and pick **Replays → Watch example**. Use the compiled [web target](lantern-web.md) for this canvas.
+
+```sh
+make compiler-lantern-web
+build/lantern-local/rustv1 web --replay examples/ai/windpost.json examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/windpost.rv -o build/windpost.html
+```
+
+### Train the gesture reader
+
+The regular SDK can [train](../examples/ai/learn_ribbons.rv) and [test](../examples/ai/ribbons_test.rv) the model without opening a window. Choose a new output file to keep the supplied weights. Omit the output path to train and evaluate in memory.
+
+```sh
+build/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/ribbons_test.rv
+build/rustv1 build -O examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/learn_ribbons.rv -o build/learn_ribbons
+build/learn_ribbons build/reader.safetensors
+```
+
+1. The [generator](../examples/ai/ribbon_samples.rv) varies angle, speed, sampling rate, size, start position and jitter. Each training batch has three examples of each signal.
+2. [Preprocessing](../examples/ai/ribbons.rv) fits a [stroke](api/strokes.md) inside a square and resamples it by distance. Each time step carries two coordinates and a unit direction. Training and gameplay call the same function.
+3. A [GRU](api/autodiff.md#carry-state-across-a-stream) reads 12–24 steps per row. Lengths mask the padding. A linear layer maps the last valid 12-value state to eight scores. Training minimizes sparse cross-entropy and uses Adam with gradient clipping.
+4. After 240 updates the trainer writes 752 parameters as F32 values in a [SafeTensors](api/safetensors.md) buffer. It reloads that buffer to measure accuracy on 512 fresh synthetic strokes. The separate test suite uses manually specified paths and their scaled, translated and reversed copies.
+
+The shipped model recognized all 512 generated test strokes in the reference run. That measures performance on this generator. To evaluate a drawing app, collect new examples across people, devices and input speeds, keep them out of training and measure each class separately.
+
+To try another checkpoint in Windpost, copy the three game sources and `windpost.json` into a new directory. Put the new weights there as `ribbons.safetensors` and rebuild using those copies. The program embeds the model when compiled.
