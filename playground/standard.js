@@ -233,9 +233,6 @@ function standard(vm) {
     def("math.log2_64", "f64", n => new Double(vm.wasm.math_log2_64(n.value)));
     def("math.log10_64", "f64", n => new Double(vm.wasm.math_log10_64(n.value)));
     def("math.pow64", "f64 f64", (n, e) => new Double(Math.pow(n.value, e.value)));
-    for (const name of ["sin", "cos", "tan"]) {
-        def("math." + name + "64", "f64", n => new Double(Math[name](n.value)));
-    }
     def("math.trunc_i64", "f64", n => new Signed(saturate(n.value, MIN_I64, MAX_I64)));
     def("math.saturating_int64", "f64", n => saturate(n.value, 0n, MAX_INT));
     def("math.atan2_64", "f64 f64", (y, x) => new Double(vm.wasm.math_atan2_64(y.value, x.value)));
@@ -289,8 +286,6 @@ function standard(vm) {
         def("math." + name, "f32", n => Boolean(vm.wasm["math_" + name](n)));
         def("math." + name + "64", "f64", n => Boolean(vm.wasm["math_" + name + "64"](n.value)));
     }
-    def("math.sin", "f32", a => Math.fround(Math.sin(a)));
-    def("math.cos", "f32", a => Math.fround(Math.cos(a)));
     def("math.atan2", "f32 f32", (y, x) => vm.wasm.math_atan2(y, x));
     def("math.hypot", "f32 f32", (x, y) => vm.wasm.math_hypot(x, y));
     def("math.log2", "f32", n => vm.wasm.math_log2(n));
@@ -299,8 +294,7 @@ function standard(vm) {
     def("math.ln_1p", "f32", n => vm.wasm.math_ln_1p(n));
     def("math.exp", "f32", n => vm.wasm.math_exp(n));
     def("math.exp_m1", "f32", n => vm.wasm.math_exp_m1(n));
-    def("math.tan", "f32", n => Math.fround(Math.tan(n)));
-    for (const name of ["asin", "acos"]) {
+    for (const name of ["sin", "cos", "tan", "asin", "acos"]) {
         def("math." + name, "f32", n => vm.wasm["math_" + name](n));
         def("math." + name + "64", "f64", n => new Double(vm.wasm["math_" + name + "64"](n.value)));
     }

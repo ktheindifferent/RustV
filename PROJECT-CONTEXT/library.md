@@ -694,6 +694,10 @@ and the browser precision case in `tests/browser/docs_worker.cjs`.
 `pi/4`. Inspect the sign bits before dividing so `atan2_64` distinguishes
 both sides of the negative axis at signed zero. Factor `1-x*x` for
 inverse sine and cosine to preserve the small factor near either endpoint.
+`_angle` uses split multiples of `pi/2` below 2^19. For larger inputs
+`_wide_angle` multiplies nine limbs of `2/pi` by the significand and keeps
+the quadrant and 156 fractional bits. Recompute the table and compare
+each exponent against host math with `python3 tests/stages/integer_math.py`.
 
 `stdlib/modules/math_values.rs` combines these algorithms with host
 primitives from `math.rs`. Standalone, C and borrowed-slice outputs

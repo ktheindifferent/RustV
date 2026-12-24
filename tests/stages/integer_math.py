@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Checked arithmetic, bit operations and standard generic constraints."""
+from decimal import Decimal, localcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
@@ -8,6 +9,28 @@ import subprocess
 from module_examples import ROOT, STAGES, SUFFIX, program, run
 
 SOURCE = ROOT / "tests/programs/math/integer_math.rv"
+
+
+def check_angle_digits():
+    # Machin's identity, with enough terms for all 1,196 retained bits.
+    def atan_inverse(divisor):
+        x = Decimal(1) / divisor
+        total = Decimal(0)
+        for n in reversed(range(352)):
+            total = Decimal(1) / (2*n + 1) - x*x*total
+        return x*total
+
+    with localcontext() as ctx:
+        ctx.prec = 480
+        remainder = 1 / (8*atan_inverse(5) - 2*atan_inverse(239))
+        code = (ROOT / "core/math/angles.rv").read_text(encoding="utf-8")
+        for index in range(4, 50):
+            remainder *= 1 << 26
+            assert f"{index} {{ 0x{int(remainder):07x} }}" in code, index
+            remainder -= int(remainder)
+
+
+check_angle_digits()
 
 
 def emit(work, path, *options):
@@ -95,6 +118,7 @@ fn combine<T: integer>(T a, T b, int n) -> T {
 export fn level(f64 x) -> f64 { m.log2_64(x) + m.ln_1p64(x) }
 export fn growth(f64 x) -> f64 { m.exp_m1_64(x) + m.sinh64(x) }
 export fn angle(f64 a, f64 b) -> f64 { m.atan2_64(a, b) }
+export fn turn(f64 x) -> f64 { m.cos64(x) + m.sin64(x) + m.tan64(x) }
 export fn norm(f64 a, f64 b) -> f64 { m.sqrt64(m.hypot64(a, b)) }
 export fn signed(i64 a, i64 b, int n) -> i64 { combine(a, b, n) }
 export fn unsigned(int a, int b, int n) -> int { combine(a, b, n) }

@@ -374,6 +374,10 @@ fn elementary() {
             elementary_close("ln_1p", x, increment, x.ln_1p(), 3);
             elementary_close("log2", x, binary, x.log2(), 3);
             elementary_close("log10", x, decimal, x.log10(), 3);
+            let (sine, cosine, tangent) = rustv::rv_circle(x);
+            elementary_close("sin", x, sine, x.sin(), 3);
+            elementary_close("cos", x, cosine, x.cos(), 3);
+            elementary_close("tan", x, tangent, x.tan(), 4);
         }
     }
 }

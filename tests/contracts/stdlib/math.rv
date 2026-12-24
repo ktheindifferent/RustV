@@ -694,3 +694,41 @@ fn test_math_inverse_angles() -> result<unit> {
         ok(())
     })
 }
+
+fn test_math_reduced_angles() -> result<unit> {
+    test.equal(m.bits64(m.sin64(-0f64)), 0x8000000000000000);
+    test.equal(m.bits64(m.tan64(-0f64)), 0x8000000000000000);
+    test.equal(m.cos64(-0f64), 1f64);
+    let infinity = m.from_bits64(0x7ff0000000000000);
+    for x in [infinity, -infinity, m.from_bits64(0x7ff8000000000000)] {
+        test.equal(m.is_nan64(m.sin64(x)), true);
+        test.equal(m.is_nan64(m.cos64(x)), true);
+        test.equal(m.is_nan64(m.tan64(x)), true);
+    }
+    let near = m.pi64() / 2f64;
+    test.close64(m.cos64(near), 6.123233995736766e-17f64, 2e-32f64);
+    test.close64(m.tan64(near), 1.633123935319537e16f64, 4f64);
+    test.close64(m.sin64(524288f64), 0.1676180272206543f64, 6e-17f64);
+    test.close64(m.cos64(1e20f64), 0.7639704044417283f64, 3e-16f64);
+    test.close64(m.tan64(1e100f64), -0.4116229628832498f64, 2e-16f64);
+    let maximum = m.from_bits64(0x7fefffffffffffff);
+    test.close64(m.sin64(maximum), 0.004961954789184062f64, 2e-18f64);
+    test.close64(m.cos64(maximum), -0.9999876894265599f64, 3e-16f64);
+    test.close(m.sin(1.0), 0.841471, 0.0000001);
+    test.close(m.cos(1.0), 0.5403023, 0.0000001);
+    test.close(m.tan(1.0), 1.5574077, 0.0000002);
+    trials(|n| {
+        let tail = n & 0xfffffffffffff;
+        for index in 0..40 {
+            let exponent = 1043 + 25*index + n % 25;
+            let x = m.from_bits64((exponent << 52) | tail);
+            let sine = m.sin64(x);
+            let cosine = m.cos64(x);
+            test.close64(sine*sine + cosine*cosine, 1f64, 5e-16f64);
+            test.equal(m.sin64(-x), -sine);
+            test.equal(m.cos64(-x), cosine);
+            test.equal(m.tan64(-x), -m.tan64(x));
+        }
+        ok(())
+    })
+}

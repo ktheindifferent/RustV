@@ -354,6 +354,10 @@ require("./pearlight.cjs")(options => {
                math.acos(-1.0) == math.pi() && math.asin64(1f64) == math.pi64()/2f64 &&
                math.atan2_64(-0f64, -0f64) == -math.pi64() && math.atan2(1.0, 0.0) == math.asin(1.0) &&
                math.is_nan64(math.acos64(-2f64)) &&
+               math.bits64(math.sin64(-0f64)) == 0x8000000000000000 &&
+               math.cos(0.0) == 1.0 && math.tan(0.0) == 0.0 && math.sin(0.0) == 0.0 &&
+               math.sin64(1e100f64) < -0.38f64 && math.cos64(1e20f64) > 0.76f64 &&
+               math.tan64(math.pi64()/2f64) > 1e16f64 &&
                math.exp(0.0) == 1.0 && math.bits64(math.exp64(-745f64)) == 1 &&
                math.finite64(math.sinh64(710f64)) && math.is_infinite64(math.exp64(710f64)) &&
                math.bits64(math.sqrt64(2f64)) == 0x3ff6a09e667f3bcd &&
