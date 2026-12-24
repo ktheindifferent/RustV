@@ -167,7 +167,7 @@ ADAPTER_SIGNATURES = {
     "glob.open", "glob.next",
     "fs.stage_text", "fs.update_text", "fs.publish_staged",
     "fs.file_stamp", "fs.entry_exists", "fs.entries", "fs.remove_stamped",
-    "fs.keep_dir", "fs.publish_dir", "fs.discard_dir",
+    "fs.build_dir", "fs.keep_dir", "fs.publish_dir", "fs.discard_dir",
     "fs.copy_file", "fs.copy_tree",
     "fs.walk_regular", "fs.read_scoped_regular",
     "fs.application_dir", "fs.checked_join", "fs.child_directories", "fs.directory", "fs.link_kind",

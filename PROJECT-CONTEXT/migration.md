@@ -384,6 +384,10 @@ fail. Stop before creation in that case. `verify` and `discard` check
 the open handle against the current entry. The internal `rustv_temp`
 crate in `stdlib/temporary` supplies operating system entropy, exclusive
 creation and guard lifetimes for `temp_space` and `fs.temporary_in`.
+Keep `fs.build_dir` in `ADAPTER_SIGNATURES`. Its public single-use
+callback in `stdlib/modules/fs/fs_directory.rs` wraps the stateful
+callback in `core/fs.rv`. Check the labels with `python3 tools/standard_signatures.py`
+and `python3 tests/stages/standard_labels.py`.
 The same guard covers the Git clone, LFS, document and service scratch
 directories. Keep the `.gitbox-clone-` prefix and `.partial` suffix so
 discovery skips incomplete clones. The prune path keeps its quarantine

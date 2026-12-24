@@ -331,6 +331,7 @@
 
 ### Fixed
 
+- The API reference for `fs.build_dir` keeps the `path` and `build` labels and the single-use callback accepted by the compiler.
 - [`rustv-prototype`](rustv-prototype) can check and run programs that import Lantern again after the texture helper moved to `core/lantern/`.
 
 - [Git searches](docs/api/git.md#gitgrep_tree) now preserve newlines inside file names in both working trees and committed revisions. Bounded HEAD snapshots mark drive-prefixed path components invalid on every host. Check `entry.valid` before using `entry.path`.
