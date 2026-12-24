@@ -467,6 +467,13 @@ same factor. A negative exact multiple must produce negative zero.
 When converting to single precision, check the two doubles adjacent
 to a tie as well as the tie itself.
 
+Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1051537 --cases 512 --sdk-coverage --timeout 1200`.
+The [single-precision trials](../tests/contracts/stdlib/math_f32.rv)
+compare the result with a series evaluated in double precision near zero.
+They allow one representable step from the rounded value. Replay `0`
+for all 279 integer exponents from −150 through 128, including exact
+subnormal results, the tie at zero and overflow to infinity.
+
 The [signed](../tests/contracts/language/widths.rv) and
 [unsigned](../tests/contracts/language/integers.rv) tests check all
 65,536 byte pairs for each type. Wider arithmetic gives the expected

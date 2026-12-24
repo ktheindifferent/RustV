@@ -1770,6 +1770,12 @@ exact. The remaining fallback in `math.floor_multiple_i64` follows a
 positive-step guard. Integer remainder can fail only for a zero divisor
 or the signed minimum divided by minus one.
 Run `python3 tools/contracts.py stdlib.math --stage 2 --seed 1017553 --cases 1024 --sdk-coverage --timeout 1200`.
+Keep `stdlib.math_f32` in `EXTRA_MODULE_SUITES`. These trials name the
+single-precision functions and reach them directly. Testing a double
+implementation alone leaves its single-precision wrapper unmeasured.
+Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1051537 --cases 512 --sdk-coverage --timeout 1200`
+and inspect `trial_calls`. The series comparison allows one representable
+step within the small input interval. Accuracy elsewhere can differ.
 `stdlib.text` checks exact field widths and a
 round trip through scientific notation. Lantern reuses generated pixels
 across two PPM encodings. Check these with

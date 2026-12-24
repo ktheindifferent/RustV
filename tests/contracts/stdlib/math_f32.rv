@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math as m;
+use std test;
+
+// Reference values in this suite stay within the finite f32 range.
+// Allow one representable step from the rounded series result.
+fn f32_near(f32 actual, f64 reference) -> bool {
+    let a = m.bits(actual);
+    let b = m.bits(m.narrow(reference));
+    m.finite(actual) && (a == b || (a >> 31 == b >> 31 && m.abs_diff(a, b) == 1))
+}
+
+fn test_f32_logarithm_scales() -> result<unit> {
+    trials(|n| {
+        let normal = 1 + n % 254;
+        let bit = draw(n, 0) % 23;
+        for (value, power) in [(m.from_bits(normal << 23), m.real(normal) - 127f64),
+            (m.from_bits(1 << bit), m.real(bit) - 149f64)] {
+            test.equal(m.widen(m.log2(value)), power);
+            test.expect(f32_near(m.ln(value), power * 0.69314718055994530942f64), "natural log of a power of two");
+            test.expect(f32_near(m.log10(value), power * 0.30102999566398119521f64), "decimal log of a power of two");
+            test.expect(m.is_nan(m.ln(-value)), "negative logarithm");
+            test.expect(m.is_nan(m.log2(-value)), "negative binary logarithm");
+            test.expect(m.is_nan(m.log10(-value)), "negative decimal logarithm");
+        }
+        let sign = (n & 1) << 31;
+        let zero = m.from_bits(sign);
+        for value in [m.ln(zero), m.log2(zero), m.log10(zero), m.ln_1p(-1.0)] {
+            test.equal(m.bits(value), 0xff800000);
+        }
+        test.equal(m.bits(m.ln_1p(zero)), sign);
+        test.equal(m.bits(m.exp_m1(zero)), sign);
+        test.equal(m.exp(zero), 1.0);
+        test.expect(m.is_nan(m.ln_1p(m.from_bits(0xbf800001))), "just below -1");
+        test.expect(m.finite(m.ln_1p(m.from_bits(0xbf7fffff))), "just above -1");
+        ok(())
+    })
+}
+
+// For |x| <= 1/2 the remaining logarithm terms after 56 are bounded
+// by 2 * (1/2)^57. Sum exp(x) - 1 directly to retain small increments.
+fn test_f32_exp_and_log_series() -> result<unit> {
+    trials(|n| {
+        let half = 1 + n % 2048;
+        let magnitude = m.real(half) / 4096f64;
+        for x in [magnitude, -magnitude] {
+            let mut term = 1f64;
+            let mut power = 1f64;
+            let mut increment = 0f64;
+            let mut logarithm = 0f64;
+            for k in 1..=56 {
+                term *= x / m.real(k);
+                increment += term;
+                power *= - x;
+                logarithm -= power / m.real(k);
+            }
+            let value = m.narrow(x);
+            test.expect(f32_near(m.exp(value), 1f64 + increment), "exp series");
+            test.expect(f32_near(m.exp_m1(value), increment), "exp_m1 series");
+            test.expect(f32_near(m.ln_1p(value), logarithm), "ln_1p series");
+            test.expect(f32_near(m.ln(1.0 + value), logarithm), "ln series");
+        }
+        let tiny = m.from_bits(1 + n % 0x7fffff);
+        for x in [tiny, -tiny] {
+            test.equal(m.bits(m.exp_m1(x)), m.bits(x));
+            test.equal(m.bits(m.ln_1p(x)), m.bits(x));
+            test.equal(m.exp(x), 1.0);
+        }
+        let large = m.narrow(110f64 + m.real(n % 1024));
+        test.equal(m.bits(m.exp(large)), 0x7f800000);
+        test.equal(m.bits(m.exp(-large)), 0);
+        test.equal(m.exp_m1(-large), -1.0);
+        let nan = m.from_bits(0x7fc00000 | (n & 0x3fffff));
+        for value in [m.exp(nan), m.exp_m1(nan), m.ln_1p(nan), m.ln(nan), m.log2(nan), m.log10(nan)] {
+            test.expect(m.is_nan(value), "NaN propagation");
+        }
+        ok(())
+    })
+}
+
+fn test_f32_angle_series() -> result<unit> {
+    trials(|n| {
+        let magnitude = m.real(1 + n % 2048) / 4096f64;
+        let pi_half = 1.57079632679489661923f64;
+        for x in [magnitude, -magnitude] {
+            let mut s = x;
+            let mut c = 1f64;
+            let mut sine = s;
+            let mut cosine = c;
+            let mut angle = x;
+            let mut arcsine = x;
+            let mut a = x;
+            let mut odd = x;
+            for i in 1..=28 {
+                let k = m.real(2 * i);
+                s *= - x * x / (k * (k + 1f64));
+                c *= - x * x / (k * (k - 1f64));
+                sine += s;
+                cosine += c;
+                odd *= - x * x;
+                angle += odd / (k + 1f64);
+                a *= x * x * (k - 1f64) / k;
+                arcsine += a / (k + 1f64);
+            }
+            let value = m.narrow(x);
+            test.expect(f32_near(m.sin(value), sine), "sin series");
+            test.expect(f32_near(m.cos(value), cosine), "cos series");
+            test.expect(f32_near(m.tan(value), sine / cosine), "tan series");
+            test.expect(f32_near(m.asin(value), arcsine), "asin series");
+            test.expect(f32_near(m.acos(value), pi_half - arcsine), "acos series");
+            test.expect(f32_near(m.atan2(value, 1.0), angle), "atan2 series");
+            let opposite = if x < 0f64 {
+                -2f64 * pi_half
+            } else {
+                2f64 * pi_half
+            };
+            test.expect(f32_near(m.atan2(value, -1.0), opposite - angle), "atan2 opposite quadrant");
+        }
+        let outside = m.from_bits(0x3f800001 + draw(n, 1) % 0x800000);
+        for value in [outside, -outside] {
+            test.expect(m.is_nan(m.asin(value)) && m.is_nan(m.acos(value)), "inverse angle domain");
+        }
+        let inputs = [0, 0x80000000, 1, 0x80000001, 0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc00001];
+        let bits = if n < list_len(inputs) {
+            inputs[n]
+        } else {
+            draw(n, 2) & 0xffffffff
+        };
+        let input = m.from_bits(bits);
+        if m.finite(input) {
+            let first = m.sin(input);
+            let second = m.cos(input);
+            test.expect(m.abs(first) <= 1.0 && m.abs(second) <= 1.0, "angle bounds");
+            test.close(first * first + second * second, 1.0, 0.00000024);
+            test.equal(m.bits(m.sin(-input)), m.bits(-first));
+            test.equal(m.bits(m.cos(-input)), m.bits(second));
+        } else {
+            test.expect(m.is_nan(m.sin(input)) && m.is_nan(m.cos(input)) && m.is_nan(m.tan(input)), "nonfinite angle");
+        }
+        ok(())
+    })
+}
+
+// Powers of two give exact expected normal and subnormal results and
+// cover the first exponent past either end of binary32.
+fn test_f32_power_range() -> result<unit> {
+    trials(|n| {
+        let first = n % 279;
+        let count = if n == 0 {
+            279
+        } else {
+            1
+        };
+        for p in first..first + count {
+            let exponent = m.narrow(m.real(p) - 150f64);
+            let bits = if p == 0 {
+                0
+            } else if p <= 23 {
+                1 << (p - 1)
+            } else {
+                (p - 23) << 23
+            };
+            test.equal(m.bits(m.pow(2.0, exponent)), bits);
+            let sign = (p % 2) << 31;
+            test.equal(m.bits(m.pow(-2.0, exponent)), bits | sign);
+            test.expect(m.is_nan(m.pow(-2.0, exponent + 0.5)), "fractional power of a negative base");
+        }
+        test.equal(m.bits(m.pow(2.0, 128.0)), 0x7f800000);
+        test.equal(m.bits(m.pow(2.0, -149.0)), 1);
+        test.equal(m.bits(m.pow(2.0, -150.0)), 0);
+        ok(())
+    })
+}

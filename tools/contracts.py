@@ -48,6 +48,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.http_tus": ("http_stream",),
     "stdlib.json_limits": ("json",),
     "stdlib.json_roundtrip": ("json",),
+    "stdlib.math_f32": ("math",),
     "stdlib.mqtt_session": ("mqtt",),
     "stdlib.parquet_nested": ("parquet",),
     "stdlib.parquet_pages": ("parquet",),
