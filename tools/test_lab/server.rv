@@ -149,6 +149,21 @@ fn reply(int status, text kind, text body) -> result<http.Reply> {
 
 fn message(int status, text body) -> result<http.Reply> { reply(status,"text/plain",body) }
 
+// Positions in history move on completion. Check the generation and
+// resolve both positions against one snapshot before comparing them.
+fn compare_runs(text query, Session state) -> result<http.Reply> {
+    let parts = text_split(query,".");
+    if list_len(parts) != 3 { return message(400,"Invalid comparison."); }
+    let ok(generation) = parse_int(parts[0]) else { return message(400,"Invalid generation."); };
+    let ok(current) = parse_int(parts[1]) else { return message(400,"Invalid report number."); };
+    let ok(baseline) = parse_int(parts[2]) else { return message(400,"Invalid baseline number."); };
+    if generation != state.generation { return message(409,"Run history changed. Choose the runs again."); }
+    if current == baseline { return message(400,"Choose two different runs."); }
+    let some(shown) = list_get(state.history,current) else { return message(404,"Report expired."); };
+    let some(other) = list_get(state.history,baseline) else { return message(404,"Baseline expired."); };
+    reply(200,"text/html",comparison(shown,other))
+}
+
 fn route(http.Request request, Site site) -> result<http.Reply> {
     if http.request_header(request,"Host") != some(site.address) { return message(403,"Invalid host."); }
     let origin = http.request_header(request,"Origin");
@@ -196,10 +211,11 @@ fn route(http.Request request, Site site) -> result<http.Reply> {
                           current.suites,current.failed,elapsed,seconds,limit);
         return reply(200,"application/json",json.encode_record(pulse)?);
     }
+    if request.path == "/compare" { return compare_runs(request.query,state); }
     if request.path == "/view" {
         let ok(index) = parse_int(request.query) else { return message(400,"Invalid report number."); };
         if index != 0 && index >= list_len(state.history) { return message(404,"Report expired."); }
-        return reply(200,"text/html",render(state.catalog,state.history,index,list_get(state.history,index+1)));
+        return reply(200,"text/html",render(state.catalog,state.history,index,list_get(state.history,index+1),state.generation));
     }
     message(404,"Not found")
 }

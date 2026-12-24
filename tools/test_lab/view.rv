@@ -442,7 +442,16 @@ fn next_draws(Report report) -> text {
         f"title='Load {count} generated inputs starting at draw {first}'>Load next range</button>"
 }
 
-fn render(Report catalog, list<Report> history, int index, option<Report> baseline) -> text {
+fn run_option(int index, Report report, bool chosen) -> text {
+    let selected = if chosen { " selected" } else { "" };
+    let title = if index == 0 { "Latest run" } else { f"Run −{index}" };
+    let outcome = if let some(check) = report.full_check {
+        if check.passed { " · Full check passed" } else { " · Full check failed" }
+    } else { "" };
+    f"<option value='{index}'{selected}>{title} · Stage {report.stage} · {case_total(report)} tests{outcome}</option>"
+}
+
+fn render(Report catalog, list<Report> history, int index, option<Report> baseline, int generation) -> text {
     let shown = option_unwrap_or(list_get(history,index),catalog);
     let reports = map[for suite in shown.suites { (suite.name,suite) }];
     let mut out = list<text>();
@@ -462,13 +471,13 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     push(out,next_draws(shown));
     if list_len(history) > 1 {
         push(out,"<label class='history'>"+icon("recent")+"<select id='history' aria-label='Recent runs'>");
+        for i, report in history { push(out,run_option(i,report,i == index)); }
+        push(out,"</select></label>");
+        push(out,"<label class='history baseline'><span>Compare with</span>" +
+            f"<select id='baseline' data-generation='{generation}' data-index='{index}' aria-controls='changes'>" +
+            "<option value=''>No comparison</option>");
         for i, report in history {
-            let selected = if i == index { " selected" } else { "" };
-            let title = if i == 0 { "Latest run" } else { f"Run −{i}" };
-            let outcome = if let some(check) = report.full_check {
-                if check.passed { " · Full check passed" } else { " · Full check failed" }
-            } else { "" };
-            push(out,f"<option value='{i}'{selected}>{title} · Stage {report.stage} · {case_total(report)} tests{outcome}</option>");
+            if i != index { push(out,run_option(i,report,i == index+1)); }
         }
         push(out,"</select></label>");
     }
@@ -485,7 +494,9 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
             push(out,"</details>");
         }
     }
+    push(out,"<div id='changes'>");
     if let some(earlier) = baseline { push(out,comparison(shown,earlier)); }
+    push(out,"</div>");
     let mut missing = shown.missing;
     let mut untouched = list<text>();
     if let some(paths) = shown.sdk_coverage { push(out,coverage_summary(paths,"SDK")); }

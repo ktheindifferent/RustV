@@ -603,11 +603,17 @@ def exercise(work, server):
     plan = dict(stage=1, trials=1, seed=LIMIT, replay=LIMIT, suites=["stdlib.bytes"], measure=False)
     for asset in ("/", "/lab.css", "/lab.js"):
         assert request("GET", asset, 200, **{"X-RustV-Session": ""})
-    for endpoint in ("/state", "/view?0"):
+    for endpoint in ("/state", "/view?0", "/compare?0.0.1"):
         request("GET", endpoint, 403, **{"X-RustV-Session": ""})
     request("GET", "/run", 405)
     request("GET", "/view?x", 400)
     request("GET", "/view?1", 404)
+    request("POST", "/compare?0.0.1", 405)
+    for invalid in ("", "0", "0.1", "x.0.1", "0..1", "0.1.x", "0.1.1", "0.0.1.2",
+                    f"{int(LIMIT)+1}.0.1", f"0.{int(LIMIT)+1}.1", f"0.0.{int(LIMIT)+1}"):
+        request("GET", "/compare?" + invalid, 400)
+    request("GET", "/compare?0.0.1", 404)
+    assert "id='baseline'" not in request("GET", "/view?0", 200)
     request("GET", "/../VERSION", 404)
     assert "data-trial='" + LIMIT + "'" in request("GET", "/view?0", 200)
     for headers in ({"Host": "localhost"}, {"Origin": ""}, {"Origin": "https://example.invalid"},
@@ -683,6 +689,16 @@ def exercise(work, server):
         assert "No input trial reached" in view and "core/test.rv/&lt;missing&gt;" in view
         assert "id='copy-check'" in view and "data-state='failed'" not in view
     assert "Full check failed" not in request("GET", "/view?1", 200).split("<select id='history'")[0]
+    assert "id='baseline'" not in offline
+    assert "id='baseline' data-generation='2' data-index='0'" in request("GET", "/view?0", 200)
+    request("GET", "/compare?1.0.1", 409)
+    request("GET", f"/compare?2.0.{LIMIT}", 404)
+    request("GET", f"/compare?2.{LIMIT}.1", 404)
+    compare = request("GET", "/compare?2.0.2", 200)
+    assert "1 now passing" in compare and "id='snapshot'" not in compare
+    reverse = request("GET", "/compare?2.2.1", 200)
+    assert "1 now failing" in reverse and f"Replay {LIMIT}" in reverse
+    assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     archived = request("GET", "/view?2", 200)
     assert f"<code>Input {LIMIT}</code>" in archived and "data-trial=" not in archived
     request("POST", "/run", 400, plan)

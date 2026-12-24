@@ -21,6 +21,7 @@ async function test(browser) {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(pathToFileURL("comparison.html").href);
+    assert.equal(await page.locator("#baseline").count(), 0);
     await page.click(".comparison > summary");
     assert.equal(await page.locator(".comparison .visit-case").count(), 3);
     assert.equal(await page.locator("new").count(), 0);
@@ -263,6 +264,52 @@ async function test(browser) {
     // still show its hits, but cannot select it or launch an empty plan.
     await page.goto(fs.readFileSync(0, "utf8"));
     await page.waitForSelector("#history");
+    assert.equal(await page.inputValue("#baseline"), "1");
+    assert.deepEqual(await page.locator("#baseline option").evaluateAll(items =>
+        items.map(item => item.value)), ["", "1", "2"]);
+    for (const width of [1280, 840, 390, 320]) {
+        await page.setViewportSize({width, height: 760});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(".history"))
+            .every(label => label.scrollWidth <= label.clientWidth + 1)), width);
+    }
+    await page.setViewportSize({width: 1280, height: 800});
+
+    // Complete the first response last. Switching off comparison must
+    // also supersede an outstanding request without losing the report.
+    let resume, reached;
+    const blocked = new Promise(resolve => resume = resolve);
+    const started = new Promise(resolve => reached = resolve);
+    await page.route(/\/compare\?/, async route => {
+        const response = await route.fetch();
+        reached();
+        await blocked;
+        await route.fulfill({response});
+    }, {times: 1});
+    await page.selectOption("#baseline", "2");
+    await started;
+    assert.equal(await page.getAttribute("#baseline", "aria-busy"), "true");
+    await page.selectOption("#baseline", "");
+    const returned = page.waitForResponse(/\/compare\?/);
+    resume();
+    await (await returned).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.locator("#changes .comparison").count(), 0);
+    assert.equal(await page.getAttribute("#baseline", "aria-busy"), null);
+    await page.selectOption("#baseline", "2");
+    await page.waitForSelector("#changes .comparison[open]");
+    assert.match(await page.textContent("#changes"), /1 now passing/);
+    assert.ok(await page.isHidden("#changes .compare-actions"));
+    assert.equal(await page.inputValue("#history"), "0");
+
+    // A new generation invalidates the old indexes. Keep the last
+    // comparison visible and roll back the selector on rejection.
+    await page.route(/\/compare\?/, route => route.fulfill({
+        status: 409, contentType: "text/plain", body: "Run history changed."
+    }), {times: 1});
+    await page.selectOption("#baseline", "1");
+    await page.waitForFunction(() => document.querySelector("#baseline").value === "2");
+    assert.match(await page.textContent("#alert"), /Run history changed/);
+    assert.match(await page.textContent("#changes"), /1 now passing/);
     // The last valid draw must survive a browser round trip as text.
     const last = "18446744073709551615";
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
@@ -299,6 +346,11 @@ async function test(browser) {
     await page.click("#configure");
     await page.selectOption("#history", "2");
     await page.waitForSelector("#snapshot[data-version='old-version']", {state: "attached"});
+    assert.equal(await page.inputValue("#baseline"), "");
+    await page.selectOption("#baseline", "1");
+    await page.waitForSelector("#changes .comparison[open]");
+    assert.match(await page.textContent("#changes"), /1 now failing/);
+    assert.ok((await page.textContent("#changes")).includes("Replay " + last));
     await page.click("#next-draws");
     assert.equal(await page.inputValue("#from-draw"), "64");
     assert.equal(await page.inputValue("#trials"), "64");

@@ -166,12 +166,17 @@ build/contracts/test-lab --export build/contracts/math-run.json
 
 ## Compare test results
 
-Open **Test changes** in a report to compare it with the next older
-run in Test Lab’s history. Select a test under **Now failing**,
-**Now passing** or **Still failing** to open it in the inspector. This
-clears the filters and preserves your suite selections. The latest
-saved HTML keeps the comparison. Restarting the server restores only
-the latest JSON report.
+Choose the run to inspect under **Recent runs**. Test Lab compares it
+with the next older run by default. Use **Compare with** to pick another
+run from the same session or choose **No comparison**. Changing the
+run you inspect restores the default. Choosing a baseline leaves your
+suite selections and saved reports intact.
+
+Open **Test changes** and choose a test under **Now failing**,
+**Now passing** or **Still failing** to inspect the result. This clears
+the filters and preserves your suite selections. The saved HTML keeps
+the comparison with the previous run. Restarting the server restores
+only the latest JSON report.
 
 **Trial coverage changed** counts passing tests that reached different
 sets of functions during their input trials. Both runs must have
@@ -188,7 +193,7 @@ settings. In the live dashboard, **Add to selection** preserves the
 suites you already selected. Neither control includes archived suites
 or a test whose only change is the order of the recorded calls.
 
-To choose a different baseline, keep both JSON files and run
+To compare two saved reports offline, keep both JSON files and run
 
 ```sh
 build/contracts/test-lab --export build/contracts/current.json \

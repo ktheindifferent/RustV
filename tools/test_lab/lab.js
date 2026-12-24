@@ -9,7 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const selected = new Set();
   const locations = new Map();
   let rows = [], active, group = 'all', generation, timer, fade;
-  let busy = live, submitting = false, key, viewId = 0;
+  let busy = live, submitting = false, key, viewId = 0, comparisonId = 0;
 
   function mode(label) {
     $('#mode').lastChild.textContent = label;
@@ -327,6 +327,17 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const section of all('.by-function')) prepareCoverage(section);
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     for (const name of selected) if (!available.has(name)) selected.delete(name);
+    const baseline = $('#baseline');
+    if (baseline) baseline.dataset.shown = baseline.value;
+    activateChanges();
+    if (!live) {
+      for (const button of all('.replay')) button.lastChild.textContent = 'Copy replay ' + button.dataset.trial;
+    }
+    filter();
+  }
+
+  function activateChanges() {
+    const available = new Set(rows.filter(r => r.box).map(r => r.name));
     const changes = $('.compare-actions');
     if (changes) {
       const changed = new Set(all('.comparison .case-group:not(.unchanged) .visit-case')
@@ -349,10 +360,6 @@ document.addEventListener('DOMContentLoaded', () => {
         };
       }
     }
-    if (!live) {
-      for (const button of all('.replay')) button.lastChild.textContent = 'Copy replay ' + button.dataset.trial;
-    }
-    filter();
   }
 
   function settings(show) {
@@ -424,6 +431,30 @@ document.addEventListener('DOMContentLoaded', () => {
     if (id !== viewId) return;
     $('#report').innerHTML = html;
     mount(fresh);
+  }
+  async function compareWith(field) {
+    const value = field.value, panel = $('#changes');
+    const {generation: version, index} = field.dataset;
+    const stamp = ++comparisonId;
+    field.setAttribute('aria-busy', 'true');
+    const current = () => stamp === comparisonId && field.isConnected;
+    try {
+      const path = '/compare?' + [version, index, value].join('.');
+      const html = value === '' ? '' : await (await request(path)).text();
+      if (!current()) return;
+      panel.innerHTML = html;
+      field.dataset.shown = value;
+      activateChanges();
+      const details = panel.querySelector('.comparison');
+      if (details) details.open = true;
+    } catch (error) {
+      if (current()) {
+        field.value = field.dataset.shown;
+        warn(error.message);
+      }
+    } finally {
+      if (current()) field.removeAttribute('aria-busy');
+    }
   }
   function duration(seconds) {
     return Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's';
@@ -538,6 +569,10 @@ document.addEventListener('DOMContentLoaded', () => {
   for (const button of all('[data-group]')) button.onclick = () => filter(button.dataset.group);
   $('#report').addEventListener('change', event => {
     const field = event.target;
+    if (field.id === 'baseline') {
+      compareWith(field);
+      return;
+    }
     if (field.id === 'history') {
       view(field.value, true).catch(error => warn(error.message));
       return;

@@ -1036,7 +1036,12 @@ Use `python3 tests/contract_runner.py` and
 
 [compare.rv](../tools/test_lab/compare.rv) pairs only recorded results
 by suite and case name. Keep omitted outcomes distinct from passes.
-Live reports compare with the next older entry. Use
+Live reports default to the next older entry. The authenticated
+`GET /compare?generation.current.baseline` request uses one session
+snapshot to resolve both zero-based positions. Reject stale generations
+and discard late responses after a selection change. Exercise reversal,
+cancellation and stale history with `python3 tests/test_lab.py --browser`.
+Use
 `build/contracts/test-lab --export current.json --baseline earlier.json`
 for two saved reports. Validate both before saving either output.
 The offline page keeps the counts, settings and case links without
