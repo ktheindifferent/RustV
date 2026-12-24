@@ -1262,6 +1262,14 @@ limit is reproducible. The first error and
 seven reparses in `bootstrap/recovery.rs` bound the returned spans.
 Reproduce with `python3 tools/contracts.py language.diagnostics --replay 1`.
 
+Run `python3 tools/contracts.py compiler.package_scope language.diagnostics --stage 2 --cases 128 --seed 886405 --sdk-coverage`.
+The package cases compare graph reachability and import spans with local
+oracles. Keep `rustv-import` beside the selected driver in
+`tools/contract_coverage.py`. Without it the measured SDK fails to read
+the temporary manifest before it can report the ambiguous import at
+`language.diagnostics --replay 0`. Check the staged files separately with
+`python3 tests/contract_runner.py`.
+
 Run `python3 tools/contracts.py compiler.syntax language.variants language.diagnostics --seed 46462 --cases 512`
 for changes to `compiler/records.rv`. Compare the order of all variant pairs
 with their declaration ranks, including payloads at complementary integer

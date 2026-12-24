@@ -23,6 +23,10 @@ fn contract_check_files(text driver, path file, text source, list<path> modules)
     fs.replace_text(file, source)?;
     let mut args = ["check", "--fast", "--lib", "--json", path_text(file)?];
     for part in modules { push(args,path_text(part)?); }
+    checked_diagnostics(driver,args)
+}
+
+fn checked_diagnostics(text driver, list<text> args) -> result<CheckReport> {
     let run = process.capture_command(path(driver), args)?;
     if run.stderr != "" || text.byte_len(run.stdout) > 65536 {
         return err("unexpected checker output: " + run.stderr);
@@ -493,4 +497,113 @@ fn test_language_folded_constants() -> result<unit> {
         }
     }
     trials(|n| check_constant_trial(driver,file,n))
+}
+
+// Give each sibling a distinct copy of a transitive module. The two
+// public records have the same spelling and the same private layout.
+fn test_language_package_imports() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"),"use tools/contracts.py language.diagnostics")?;
+    let root = fs.temporary()?;
+    let app = fs.join(root.path,"app");
+    fs.create_dirs(app)?;
+    let main = fs.join(app,"main.rv");
+    fs.create_text(fs.join(app,"RustV.toml"),
+        "[dependencies]\nwest-kit = \"../west\"\neast = \"../east\"\n")?;
+    for name in ["east","west"] {
+        let folder = fs.join(root.path,name);
+        let nested = fs.join(folder,"lib");
+        fs.create_dirs(nested)?;
+        fs.create_text(fs.join(folder,"RustV.toml"),"[dependencies]\nbase = \"lib\"\n")?;
+        fs.create_text(fs.join(nested,"lib.rv"),"module seed; pub const STEP: int = 1;\n")?;
+        fs.create_text(fs.join(folder,"lib.rv"),"module config; use local base.seed;\n"+
+            "pub struct Settings(private int raw);\n"+
+            "pub fn load(int n) -> Settings { Settings(n+seed.STEP) }\n"+
+            "pub fn read(Settings item) -> int { item.raw }\n")?;
+    }
+    trials(|n| {
+        let indent = text.repeat(" ",draw(n,0)%7);
+        let head = "// 雪 "+int_text(n)+"\n";
+        let alias = "cfg"+int_text(n);
+        let west = draw(n,1)%2==1;
+        let target = if west { "\"west-kit\"" } else { "east" };
+        let other = if west { "east" } else { "\"west-kit\"" };
+        let own = if west { "west-kit.config.Settings" } else { "east.config.Settings" };
+        let foreign = if west { "east.config.Settings" } else { "west-kit.config.Settings" };
+        let missing = "\"missing-"+int_text(n)+"\"";
+        let imports = "use local "+target+".config as "+alias+"; use local "+other+".config as second; ";
+        let body = imports+"fn main() { ";
+        let opening = body+"print(int_text("+alias+".read(";
+        let close = "(3)))); }";
+        let mut before = "use local ";
+        let mut token = "";
+        let mut after = "; fn main() {}";
+        let mut message = "";
+        let mut code: option<text> = none();
+        let mut help = list<text>();
+        match n%9 {
+            0 {
+                token = "config";
+                message = "ambiguous module config";
+                push(help,"use local east.config as alias; or use local \"west-kit\".config as alias;");
+            }
+            1 {
+                token = "seed";
+                message = "ambiguous module seed";
+                push(help,"declare a direct dependency and qualify the import");
+            }
+            2 {
+                token = target;
+                after = ".seed as "+alias+after;
+                message = "dependency "+token+" has no module seed";
+            }
+            3 {
+                token = missing;
+                after = ".config as "+alias+after;
+                message = "unknown dependency "+token+". Add a path for it under [dependencies]";
+            }
+            4 {
+                before = opening+"second.";
+                token = "load";
+                after = close;
+                message = "expected `"+own+"`, found `"+foreign+"`";
+                code = some("E0308");
+            }
+            5 {
+                before = body+"let item = "+alias+".load(0); print(int_text(item.";
+                token = "raw";
+                after = ")); }";
+                message = "field raw of "+own+" is private";
+                code = some("E0616");
+            }
+            6 {
+                before = body+"let item = "+alias+".";
+                token = "Settings";
+                after = "(3); }";
+                message = "cannot construct or update "+own+" outside its module because it has private fields";
+                code = some("E0451");
+                push(help,"use a public factory from the defining module");
+            }
+            _ {
+                before = opening+alias+".load";
+                after = close;
+            }
+        }
+        let prefix = head+indent+before;
+        let source = prefix+token+after+"\n";
+        test.expect(text.byte_len(source)<512,"generated package source bound");
+        fs.replace_text(main,source)?;
+        let report = checked_diagnostics(driver,["check","--fast","--json",path_text(app)?])?;
+        if report.ok != (message=="") { return err("unexpected package check for "+source); }
+        test.equal(list_len(report.diagnostics),if message=="" { 0 } else { 1 });
+        if !report.ok {
+            let issue = report.diagnostics[0];
+            test.equal((issue.severity,issue.code,issue.message,issue.help),("error",code,message,help));
+            let at = issue.location;
+            test.equal(at.path,path_text(main)?);
+            let start = text.byte_len(prefix);
+            test.equal((at.start,at.end),(start,start+text.byte_len(token)));
+            test.equal((at.line,at.column),(2,1+text.byte_len(indent+before)));
+        }
+        ok(())
+    })
 }

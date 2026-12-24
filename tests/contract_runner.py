@@ -278,6 +278,19 @@ for markers in ([2, 1, 7, None], [1, 1, 7, None], [1, 2, None], [1, 2, 7], [None
     row = traced(markers)
     assert not row["passed"] and row["trial"] is None and "input" in row["detail"].lower(), row
 
+with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+    build = Path(tmp)
+    sdk = build / "measured"
+    sdk.mkdir()
+    for name in ("rustv0", "rustv2", "rustv-import"):
+        (build / name).write_bytes(name.encode())
+        (build / name).chmod(0o755)
+    contract_coverage.install_driver(build, sdk, 2)
+    assert {p.name for p in sdk.iterdir()} == {"rustv2", "rustv-import"}
+    for path in sdk.iterdir():
+        assert path.read_bytes() == path.name.encode() and os.access(path, os.X_OK)
+
+
 def verify_sdk_coverage():
     # The driver emits two statements on line 2 and two outcomes there.
     # Re-embedding the same module must not increase the denominator.

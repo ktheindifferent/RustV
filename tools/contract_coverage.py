@@ -330,6 +330,12 @@ def copy_dependencies(events, deps, direct):
                 shutil.copy2(lib, deps / lib.name)
 
 
+def install_driver(build, sdk, stage):
+    # Manifest and lockfile reads locate the importer beside the running driver.
+    for name in (f"rustv{stage}", "rustv-import"):
+        shutil.copy2(build / name, sdk / name)
+
+
 def compile_sdk(sdk, stage):
     """Use locked, offline dependencies in a separate Cargo target directory."""
     patched, _ = prepare_libgit2.prepare(ROOT, CACHE)
@@ -381,8 +387,7 @@ def compile_sdk(sdk, stage):
                     "--extern", f"rustv_modules={sdk}/librustv_modules.rlib",
                     "-L", sdk, "-L", sdk / "stdlib-deps", source / "lantern.rs",
                     "-o", sdk / "librustv_lantern.rlib"], check=True, cwd=ROOT)
-    driver = f"rustv{stage}"
-    shutil.copy2(BUILD / driver, sdk / driver)
+    install_driver(BUILD, sdk, stage)
     # Give the driver a separate identity to avoid sharing normal build cache entries.
     (sdk / "sdk.version").write_text("contract probes " + sdk.name + "\n", encoding="utf-8")
 

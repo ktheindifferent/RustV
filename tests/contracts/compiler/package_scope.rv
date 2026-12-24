@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text;
 
 fn test_package_identity() -> result<unit> {
     trials(|n| {
@@ -90,6 +91,153 @@ fn test_portable_names() -> result<unit> {
         test.expect(is_err(bad), "incomplete import");
         let unknown = package_exports([source], |i,k,t| err("unknown"), |x| false);
         test.expect(is_err(unknown), "resolution failed");
+        ok(())
+    })
+}
+
+// Compute reachability by closing a small adjacency matrix, independently
+// of the resolver's stack and visited set. Self-edges and cycles are legal
+// inputs to the walk, even when the manifest reader would reject them.
+fn test_package_graph_closure() -> result<unit> {
+    trials(|n| {
+        let count = 2+n%7;
+        let labels = [for i in 0..count { "p"+int_text(i) }];
+        let mut graph = list<list<(text,text)>>();
+        let mut mask = list<int>();
+        let mut defined = set<text>();
+        let declarations = draw(n,1);
+        for i in 0..count {
+            if declarations & (1<<i) != 0 { set_insert(defined,labels[i]); }
+            let edges = draw(n,i+2)%(1<<count);
+            let mut links = list<(text,text)>();
+            for j in 0..count {
+                if edges & (1<<j) != 0 {
+                    push(links,("edge"+int_text(j),labels[j]));
+                    if j==i+1 { push(links,("other"+int_text(j),labels[j])); }
+                }
+            }
+            push(graph,links);
+            push(mask,edges | (1<<i));
+        }
+        for via in 0..count {
+            for i in 0..count {
+                if mask[i] & (1<<via) != 0 { mask[i] |= mask[via]; }
+            }
+        }
+        let own = draw(n,0)%count;
+        let owner = labels[own];
+        let name = "config";
+        let mut targets = list<text>();
+        for j in 0..count {
+            if mask[own] & (1<<j) != 0 && set_contains(defined,labels[j]) {
+                push(targets,labels[j]);
+            }
+        }
+        let total = set_len(defined);
+        let mut reads = [0; count];
+        let mut direct = 0;
+        let resolved = package_import(owner,none(),name,total,|id| set_contains(defined,id),
+            |key| {
+                direct += 1;
+                none()
+            },|id| {
+                for i,label in labels {
+                    if label==id {
+                        reads[i] += 1;
+                        return graph[i];
+                    }
+                }
+                return list<(text,text)>();
+            },|alias| alias);
+        test.equal(direct,0);
+        let local = set_contains(defined,owner);
+        let ambiguous = !local && list_len(targets)>1;
+        for i,visits in reads {
+            if total==0 || local || mask[own] & (1<<i) == 0 { test.equal(visits,0); }
+            else {
+                let limit = if ambiguous && i==own { 2 } else { 1 };
+                test.expect(visits<=limit,"package expanded twice");
+            }
+        }
+        if total==0 { test.equal(resolved,ok(name)); }
+        else if local || list_len(targets)==1 {
+            let target = if local { owner } else { targets[0] };
+            test.equal(resolved,ok(if total==1 { name } else { target+".config" }));
+        } else if ambiguous {
+            let mut choices = list<text>();
+            for (alias,to) in graph[own] {
+                if set_contains(defined,to) { push(choices,"use local "+alias+".config as alias;"); }
+            }
+            let hint = if list_len(choices)==0 { "declare a direct dependency and qualify the import" }
+                else { text_join(choices," or ") };
+            test.equal(resolved,err("ambiguous module config\n  = "+hint));
+        } else { test.equal(resolved,err("module config is outside this package's dependencies")); }
+        ok(())
+    })
+}
+
+fn test_package_edit_ranges() -> result<unit> {
+    trials(|n| {
+        let reserved = draw(n,0)%21;
+        let count = 2+draw(n,1)%13;
+        let mut files = list<list<text>>();
+        let mut expected = list<(int,int,int,int,text)>();
+        let first = "rv_package_"+int_text(reserved+1);
+        let second = "rv_package_"+int_text(reserved+2);
+        let name = "theme"+int_text(n);
+        let width = 5+text.byte_len(int_text(n));
+        for i in 0..count {
+            let target = if i%2==0 { "red" } else { "blue" };
+            let alias = if i%2==0 { first } else { second };
+            let skip = draw(n,2+i)%5;
+            let mut tokens = [";";skip];
+            list_extend(tokens,["use","local",target,".",name]);
+            let explicit = draw(n,20+i)%2==1;
+            if explicit { list_extend(tokens,["as","shown"]); }
+            list_extend(tokens,[";","use","std","text",";"]);
+            let replacement = if explicit { alias } else { alias+" as "+name };
+            push(files,tokens);
+            push(expected,(i,skip+2,skip+4,width,replacement));
+        }
+        let mut visits = 0;
+        let mut names = 0;
+        let edits = package_exports(files,|file,key,word| {
+            test.equal(file,visits);
+            visits += 1;
+            test.equal(word,name);
+            let target = if file%2==0 { "red" } else { "blue" };
+            test.equal(key,some(target));
+            ok(target+"."+name)
+        },|label| {
+            names += 1;
+            test.equal(label,"rv_package_"+int_text(names));
+            names<=reserved
+        })?;
+        test.equal((list_len(edits),visits,names),(count,count,reserved+2));
+        for i,e in edits {
+            test.equal((e.file,e.first,e.last,e.width,e.value),expected[count-i-1]);
+        }
+        // An incomplete header may never be resolved or produce an edit.
+        let mut called = false;
+        for partial in [["module"],["module",name],["use","local"],["use","local",name],
+                        ["use","local","red","."],["use","local","red",".",name]] {
+            let invalid = package_exports([partial],|file,key,word| {
+                called = true;
+                ok(word)
+            },|label| false);
+            let err(reason) = invalid else { return err("accepted incomplete import"); };
+            test.equal(reason,"incomplete local module header");
+        }
+        test.expect(!called,"resolver saw an incomplete header");
+        let stop = draw(n,40)%count;
+        let mut seen = 0;
+        let aborted = package_exports(files,|file,key,word| {
+            seen += 1;
+            if file==stop { return err("unresolved"); }
+            ok(word)
+        },|label| false);
+        let err(reason) = aborted else { return err("ignored import failure"); };
+        test.equal((reason,seen),("unresolved",stop+1));
         ok(())
     })
 }

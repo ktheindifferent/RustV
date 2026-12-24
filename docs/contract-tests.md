@@ -2360,6 +2360,20 @@ The native checker type-checks batches of accepted functions. The mutation
 fuzzer never runs the mutated source. To reproduce a difference use the seed in
 the reported source comment with `--cases 1`.
 
+## Check package imports
+
+Run `python3 tools/contracts.py compiler.package_scope language.diagnostics --stage 2 --cases 128 --seed 886405 --sdk-coverage`.
+The resolver tests compare the modules it visits with reachability in a
+small graph. They include cycles and self references and check the byte
+ranges replaced when exported names collide.
+
+The language test creates local packages that export the same module and
+type names. It checks that qualified imports select the intended types
+and that ambiguous imports, unknown dependencies and private field access
+report the right source file and exact token span. Use
+`python3 tools/contracts.py language.diagnostics --stage 2 --replay 0 --sdk-coverage`
+to repeat the ambiguous import case with a measured SDK.
+
 ## Check field visibility across modules
 
 ```sh
