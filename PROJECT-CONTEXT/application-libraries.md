@@ -84,7 +84,17 @@ Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submis
 
 `native/lantern/panel.rv` shares geometry between drawing and hit testing. It uses the comfortable bitmap face at seven logical pixels per scalar, an 18-pixel line, a nine-pixel horizontal inset and nine-pixel endpoint padding for slider thumbs. Mouse clicks use release coordinates. Immediate actions live for one step. Pass changed models back through `ui.replace`. Windowed and browser inputs are normalized before calling `ui.step`.
 
-Run `python3 tools/contracts.py stdlib.ui`. Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, then run it with `RUSTV_LANTERN_REPLAY=examples/lantern/print_studio.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. Expect `Saved Morning ferry / 12 prints` in isolated storage. Use the [web export](../docs/lantern.md#build-a-form-with-a-live-preview) to check the same recording. Rebuild the frontend before regenerating capabilities when a new helper imports a new standard module.
+Run `python3 tools/contracts.py stdlib.ui --stage 2 --seed 637468 --cases 256 --sdk-coverage`.
+The [panel tests](../tests/contracts/stdlib/ui.rv) check full-width slider
+ratios by carrying the integer remainder through at most 64 additions.
+Exercise a single-pixel track separately from normal pointer rounding.
+The nested pane tests check how wheel movement passes to a parent and
+whether a scrollbar thumb returns to the original offset after rounding.
+Desktop input trials cover focus restoration and typed menu selection
+at 699, 700 and 701 ms, near the largest tick and after a clock rewind.
+Replay `0` to check the dialog and command limits in `core/ui_overlay.rv`.
+
+Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, then run it with `RUSTV_LANTERN_REPLAY=examples/lantern/print_studio.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. Expect `Saved Morning ferry / 12 prints` in isolated storage. Use the [web export](../docs/lantern.md#build-a-form-with-a-live-preview) to check the same recording. Rebuild the frontend before regenerating capabilities when a new helper imports a new standard module.
 
 ## Nested scroll panes
 

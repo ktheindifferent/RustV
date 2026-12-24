@@ -578,6 +578,28 @@ output range and overflow in both passes of a zero-phase filter. The
 lengths directly to the RustV helper. This covers the 16,777,216-sample
 limit and checks padding without allocating a large signal.
 
+## Check panel controls and panes
+
+```sh
+python3 tools/contracts.py stdlib.ui --stage 2 --seed 637468 --cases 256 --sdk-coverage --timeout 1200
+```
+
+The [panel trials](../tests/contracts/stdlib/ui.rv) drive keyboard and
+pointer events without a display. They check that disabled controls
+block clicks, lost capture cancels an action, and a selection still
+indexes Unicode scalars after wrapping or replacing the form.
+
+For wide sliders the expected position comes from integer addition
+with a carry. For nested panes the trial checks how many pixels each
+pane consumes and returns a dragged scrollbar to the original position.
+Input `0` also builds 128 adjacent panes and 16 nested levels, then
+checks that one more pane or level fails.
+
+Desktop trials check that only the front dialog receives input, closing
+it restores the previous focus, and popup choices last for one event.
+They exercise the 700 ms search timeout and a clock that moves backwards.
+Replay `0` to test the limits of 16 dialogs and 4,096 menu commands.
+
 ## Check stroke timing and limits
 
 ```sh
