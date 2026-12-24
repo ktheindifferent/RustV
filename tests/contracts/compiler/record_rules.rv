@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_compiler_record_modifiers() -> result<unit> {
+    trials(|n| {
+        let name = "v" + int_text(n);
+        let literal = "\"雪" + int_text(n) + "\"";
+        let first = ["csv", "strict", "sparse", "struct", "Item", "<", "T", ">", "("];
+        let mut words = first;
+        for token in ["alias", "(", literal, ")", "default", "(", "(", "OLD", "+", "1", ")", ")",
+                      "int", name, ",", "T", "second", ")", ";"] { push(words, token); }
+        let ok(rules) = record_rules(words, |s| "\"" + s + "\"") else { return err("valid record"); };
+        test.equal(list_len(rules), 1);
+        let rule = rules[0];
+        test.equal(rule.name, "Item");
+        test.equal(rule.strict, some(1));
+        test.equal(list_len(rule.fields), 1);
+        let field = rule.fields[0];
+        test.equal(field.name, name);
+        test.equal((field.start, field.end), (9, 21));
+        test.equal(field.aliases, [literal]);
+        test.equal(field.fallback, some(["(", "OLD", "+", "1", ")"]));
+        test.equal(record_defaults(["_", "OLD", "true", "false", "1", "+", literal], name + "_"),
+                   [name + "__", name + "_OLD", "true", "false", "1", "+", literal]);
+        test.equal(modifier_end(words, 15, 22), some(20));
+        test.equal(modifier_end(words, 15, 20), none::<int>());
+        let ok(fields) = field_rules(["private", "int", name], "A", false, [(0, 2, 3)], |s| s)
+            else { return err("private field"); };
+        test.expect(fields[0].hidden, "private field");
+        test.equal((fields[0].start, fields[0].end), (0, 1));
+        ok(())
+    })
+}
+
+fn test_compiler_record_errors() -> result<unit> {
+    trials(|n| {
+        let tag = "x" + int_text(n);
+        for (source, at, reason) in [
+            ("strict sparse strict struct A ( int x ) ;", 0, "duplicate strict modifier"),
+            ("strict struct A ( int x ) ;", 0, "strict requires a json or csv record"),
+            ("json struct A ( private int x ) ;", 4, "automatic decoding would bypass private fields of A"),
+            ("struct A ( alias ( \"a\" ) int x ) ;", 3, "A.x: alias and default require"),
+            ("csv struct A ( alias ( \"y\" ) int x , int y ) ;", 4, "A.x: duplicate input name \"y\""),
+            ("json struct A ( alias ( \"\" ) int x ) ;", 4, "A.x: alias needs a nonempty string literal"),
+            ("json struct A ( default ( ) int x ) ;", 4, "A.x: default needs a constant value"),
+            ("csv struct A ( default ( 1 ) default ( 2 ) int x ) ;", 8, "A.x: duplicate default for field"),
+            ("csv struct A ( default ( 1 ) int x , default ( 2 ) int x ) ;", 11, "A.x: duplicate default for field"),
+            ("json struct A ( default ( 1 ) x ) ;", 4, "A.x: expected a field type after the modifier")] {
+            let input = text_split(source, " ");
+            let err(problem) = record_rules(input, |s| "\"" + s + "\"")
+                else { return err("accepted " + source); };
+            test.equal(problem.0, at);
+            test.expect(text.starts_with(problem.1, reason), problem.1);
+        }
+        let one = "\"" + tag + "\"";
+        let tokens = ["alias", "(", one, ")", "int", tag];
+        let err(issue) = field_rules(tokens, "B", true, [(0, 5, 6)], |s| "\"" + s + "\"")
+            else { return err("duplicate input"); };
+        test.equal(issue, (0, "B." + tag + ": duplicate input name " + one));
+        ok(())
+    })
+}
+
+fn test_compiler_unmodified_fields() -> result<unit> {
+    trials(|n| {
+        for source in ["fn a ( ) { }", "struct A ;", "struct A < T ) ;", "struct A x x ) ;",
+                       "struct A ( int x = 1 , int alias ) ;", "struct A ( private < T > x ) ;",
+                       "struct A ( private . T x ) ;", "struct A ( private : : T x ) ;"] {
+            let ok(rules) = record_rules(text_split(source, " "), |s| s)
+                else { return err("unexpected modifier in " + source); };
+            test.equal(list_len(rules), 0);
+        }
+        let name = "v" + int_text(n);
+        let ok(items) = record_rules(["struct", "A", "(", "private", "T", name, ")", ";"], |s| s)
+            else { return err("hidden field"); };
+        test.equal(items[0].fields[0].name, name);
+        test.expect(items[0].fields[0].hidden, "private");
+        test.expect(is_none(items[0].strict), "plain record");
+        ok(())
+    })
+}

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Strip field modifiers once before signature discovery. Keep the same
 //! record layout and token offsets for all existing parser passes.
-use super::{
-    constants::{Failure, Source},
-    generics, modules, signatures, symbols,
-};
+use super::{constants::{Failure, Source}, modules};
+#[cfg(not(rv_scanner))]
+use super::{generics, signatures, symbols};
+#[cfg(rv_scanner)]
+use super::scanner;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Default)]
@@ -21,6 +22,11 @@ pub(super) fn default_value(
     tokens: &[String],
     declarations: &super::declarations::Declarations,
 ) -> super::Result<super::constants::Value> {
+    #[cfg(rv_scanner)]
+    let local = scanner::rv_record_defaults(
+        scanner::RvList::new(tokens.to_vec()), modules::symbol(&declarations.namespace, ""),
+    ).into_vec();
+    #[cfg(not(rv_scanner))]
     let local: Vec<_> = tokens
         .iter()
         .map(|token| {
@@ -64,6 +70,63 @@ impl Records {
         {
             return Ok(());
         }
+        let skip = self.modifiers(index, module, source)?;
+        if !skip.is_empty() {
+            let Source { words, starts } = std::mem::take(source);
+            for (i, (word, start)) in words.into_iter().zip(starts).enumerate() {
+                if !skip.contains(&i) {
+                    source.words.push(word);
+                    source.starts.push(start);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(rv_scanner)]
+    fn modifiers(
+        &mut self,
+        index: usize,
+        module: &str,
+        source: &mut Source,
+    ) -> Result<BTreeSet<usize>, Failure> {
+        let records = scanner::with_words(&mut source.words, |words| {
+            scanner::rv_record_rules(words, |name| format!("{name:?}"))
+        }).map_err(|(pos, reason)| (index, pos as usize, reason))?;
+        let mut skip = BTreeSet::new();
+        for record in records.into_vec() {
+            let mut rule = Record {
+                module: module.into(),
+                strict: record.p_strict.is_some(),
+                ..Default::default()
+            };
+            if let Some(pos) = record.p_strict {
+                skip.insert(pos as usize);
+            }
+            for field in record.p_fields.into_vec() {
+                skip.extend(field.p_start as usize..field.p_end as usize);
+                if field.p_hidden {
+                    rule.private.insert(field.p_name);
+                } else {
+                    let entry = rule.migrations.entry(field.p_name).or_default();
+                    entry.aliases.extend(field.p_aliases.into_vec());
+                    if let Some(tokens) = field.p_fallback {
+                        entry.default = Some(tokens.into_vec());
+                    }
+                }
+            }
+            self.declarations.insert(modules::symbol(module, &record.p_name), rule);
+        }
+        Ok(skip)
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn modifiers(
+        &mut self,
+        index: usize,
+        module: &str,
+        source: &mut Source,
+    ) -> Result<BTreeSet<usize>, Failure> {
         let symbols = symbols::source_symbols(&mut source.words);
         let words = &source.words;
         let mut skip = BTreeSet::new();
@@ -167,16 +230,7 @@ impl Records {
                     .insert(modules::symbol(module, label), rule);
             }
         }
-        if !skip.is_empty() {
-            let Source { words, starts } = std::mem::take(source);
-            for (i, (word, start)) in words.into_iter().zip(starts).enumerate() {
-                if !skip.contains(&i) {
-                    source.words.push(word);
-                    source.starts.push(start);
-                }
-            }
-        }
-        Ok(())
+        Ok(skip)
     }
 
     pub fn schema(&self, name: &str) -> Record {

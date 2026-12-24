@@ -13,6 +13,11 @@ ERRORS = (
     ('csv struct A(alias("next") int value, int next);', "duplicate input name"),
     ('json struct A(alias("n") int value, alias("n") int next);', "duplicate input name"),
     ('csv struct A(alias("") int value);', "nonempty string literal"),
+    ('csv struct A(alias("n") alias("n") int value);', "duplicate input name"),
+    ('csv struct A(default(1) int x, default(2) int x);', "duplicate default for field"),
+    ('csv struct A(alias("位置") int value, alias("位置") int other);', "duplicate input name"),
+    ('json struct A(default((1 + 2)) value);', "expected a field type"),
+    ('csv strict struct A(private int value);', "automatic decoding would bypass private fields"),
     ('json struct A(alias(3) int value);', "nonempty string literal"),
     ('json struct A(default() int value);', "needs a constant"),
     ('json struct A(default(3) default(4) int value);', "duplicate default"),
@@ -27,7 +32,7 @@ use std csv;
 use std json;
 const FALLBACK = 6;
 pub json struct Flags(default(1 < 2) bool ok, default(1 << 3) int mask);
-pub csv strict struct Item(alias("rh") int humidity_pct, default(FALLBACK + 3) int calibrated);
+pub csv strict struct Item(alias("旧") alias("rh") int humidity_pct, default((FALLBACK + 3)) int calibrated);
 '''
 APP = '''use std csv;
 use local humidity;

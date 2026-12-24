@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Collect field modifiers before binding local modules. Every span is a
+// half-open range in the original token list, so stripping a modifier also
+// strips precisely the corresponding source offsets.
+struct FieldRule(text name, int start, int end, bool hidden, list<text> aliases,
+                 option<list<text>> fallback);
+struct RecordRule(text name, option<int> strict, list<FieldRule> fields);
+
+// Resolve names in defaults in the declaring module, before the regular
+// binding pass. Literal booleans stay unqualified.
+fn record_defaults(list<text> tokens, text prefix) -> list<text> {
+    let mut local = list<text>();
+    for token in tokens {
+        if letter(text_byte_at(token, 0)) && token != "true" && token != "false" {
+            push(local, prefix + token);
+        } else {
+            push(local, token);
+        }
+    }
+    local
+}
+
+fn modifier_end(list<text> words, int start, int name) -> option<int> {
+    let mut depth = 1;
+    let mut end = start;
+    while end < name {
+        if words[end] == "(" { depth += 1; }
+        if words[end] == ")" {
+            depth -= 1;
+            if depth == 0 {
+                // The closing parenthesis must precede a type and a name.
+                if end + 1 < name { return some(end); }
+                return none();
+            }
+        }
+        end += 1;
+    }
+    none()
+}
+
+fn field_rules(list<text> words, text label, bool typed, list<(int,int,int)> args,
+               fn(text) -> text quote) -> result<list<FieldRule>, (int,text)> {
+    // Reserve all declared names before interpreting the first alias.
+    let mut used = set<text>();
+    // A repeated field name is rejected later. Keep the earlier diagnostic
+    // on the second default, just as for two modifiers on a single field.
+    let mut defaulted = set<text>();
+    for arg in args { set_insert(used, quote(words[arg.1])); }
+    let mut fields = list<FieldRule>();
+    for arg in args {
+        let mut pos = arg.0;
+        let name = arg.1;
+        let field = words[name];
+        let hidden = words[pos] == "private" && pos + 1 < name &&
+                     words[pos + 1] != "<" && words[pos + 1] != "." && words[pos + 1] != ":";
+        if hidden {
+            if typed {
+                return err((pos, "automatic decoding would bypass private fields of " + label +
+                            ". Decode a public record and validate it first"));
+            }
+            pos += 1;
+        }
+        let mut aliases = list<text>();
+        let mut fallback = none::<list<text>>();
+        while pos + 1 < name && (words[pos] == "alias" || words[pos] == "default") &&
+              words[pos + 1] == "(" {
+            let prefix = label + "." + field + ": ";
+            if !typed {
+                return err((pos, prefix + "alias and default require a json or csv record"));
+            }
+            let some(end) = modifier_end(words, pos + 2, name) else {
+                return err((pos, prefix + "expected a field type after the modifier"));
+            };
+            if words[pos] == "alias" {
+                let literal = words[pos + 2];
+                if end != pos + 3 || text_byte_at(literal, 0) != 34 || text_byte_at(literal, 2) == 256 {
+                    return err((pos, prefix + "alias needs a nonempty string literal"));
+                }
+                if !set_insert(used, literal) {
+                    return err((pos, prefix + "duplicate input name " + literal));
+                }
+                push(aliases, literal);
+            } else {
+                if end == pos + 2 { return err((pos, prefix + "default needs a constant value")); }
+                if !set_insert(defaulted, field) { return err((pos, prefix + "duplicate default for field")); }
+                fallback = some([for i in pos + 2..end { words[i] }]);
+            }
+            pos = end + 1;
+        }
+        if pos != arg.0 { push(fields, FieldRule(field, arg.0, pos, hidden, aliases, fallback)); }
+    }
+    ok(fields)
+}
+
+fn record_rules(list<text> words, fn(text) -> text quote) -> result<list<RecordRule>, (int,text)> {
+    let mut result = list<RecordRule>();
+    for item in source_symbols(words) {
+        let first = item.first;
+        if words[first] != "struct" || item.end <= first + 3 || words[item.end - 1] != ")" { continue; }
+        let open = after_arguments(words, first + 2, item.end);
+        if open >= item.end || words[open] != "(" { continue; }
+        let label = words[first + 1];
+        let mut strict = none::<int>();
+        let mut before = first;
+        while before > 0 && (words[before - 1] == "sparse" || words[before - 1] == "strict") {
+            before -= 1;
+            if words[before] == "strict" {
+                if is_some(strict) { return err((before, "duplicate strict modifier")); }
+                strict = some(before);
+            }
+        }
+        let typed = before > 0 && (words[before - 1] == "json" || words[before - 1] == "csv");
+        if is_some(strict) && !typed { return err((before, "strict requires a json or csv record")); }
+        let close = item.end - 1;
+        let args = parameter_spans(open, close,
+            |i| if text_byte_at(words[i], 1) == 256 { text_byte_at(words[i], 0) } else { 0 },
+            |i| default_end(words, i, close));
+        let fields = field_rules(words, label, typed, args, |name| quote(name))?;
+        if is_some(strict) || list_len(fields) > 0 { push(result, RecordRule(label, strict, fields)); }
+    }
+    ok(result)
+}
