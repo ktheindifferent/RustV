@@ -479,7 +479,10 @@ build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $(SDL_KERNELS),python3 tools/rustv_sdl.py)
 
 SDL_API := core/sdl_time.rv core/sdl_controls.rv core/sdl_stream.rv \
-           $(addprefix stdlib/sdl/src/,$(addsuffix .rv,calendar casefold checksum color gamepad iostream random string timer unicode))
+           core/sdl_audio.rv core/sdl_audio_stream.rv core/sdl_audio_frames.rv \
+           $(addprefix stdlib/sdl/src/,$(addsuffix .rv,audio audio_convert audio_queue audio_stream \
+           calendar casefold channels checksum clip color gamepad iostream mixer random resample string timer \
+           unicode wave wave_clip wave_decode wave_scan wave_write))
 build/sdl_api.rs: $(SDL_API) $(SDL_SUPPORT) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(SDL_API),python3 tools/rustv_sdl.py)
 

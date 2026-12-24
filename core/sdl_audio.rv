@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SDL clips use packed frames. Validate the source and expanded byte
+// counts before asking the platform for output and temporary storage.
+use native;
+use local sample_count;
+use std math;
+
+eq struct AudioSpec(text format, int channels, int rate);
+eq struct Wave(AudioSpec spec, int frames, text encoding, int bits, bytes samples);
+
+host fn _render(int size, int work,
+                fn(native.Buffer, native.Buffer) -> result<unit> fill) -> result<bytes>;
+host fn _message(native.View data) -> text;
+
+fn _sample_format(text format) -> result<int> {
+    match format {
+        "u8" { ok(0x0008) }
+        "s8" { ok(0x8008) }
+        "s16le" { ok(0x8010) }
+        "s16be" { ok(0x9010) }
+        "s32le" { ok(0x8020) }
+        "s32be" { ok(0x9020) }
+        "f32le" { ok(0x8120) }
+        "f32be" { ok(0x9120) }
+        _ { err(f"unknown SDL sample format '{format}'") }
+    }
+}
+
+fn _audio_layout(AudioSpec spec) -> result<SdlAudioSpec> {
+    let id = _sample_format(spec.format)?;
+    if spec.channels < 1 || spec.channels > 8 {
+        return err("SDL audio expects 1 to 8 channels");
+    }
+    if spec.rate < 8000 || spec.rate > 192000 {
+        return err("SDL audio expects a sample rate from 8000 to 192000 Hz");
+    }
+    ok(SdlAudioSpec(id, spec.channels, spec.rate))
+}
+
+fn audio_spec(text format, int channels, int rate) -> result<AudioSpec> {
+    let spec = AudioSpec(format, channels, rate);
+    _audio_layout(spec)?;
+    ok(spec)
+}
+
+fn _audio_bytes(bytes data) -> int {
+    _byte_view(data, |view| native.length(view))
+}
+
+fn _audio_limit(int size, int mib) -> result<unit> {
+    if size > mib * 1024 * 1024 {
+        return err(f"SDL audio input and output are limited to {mib} MiB each");
+    }
+    ok(())
+}
+
+fn _audio_plan(SdlAudioPlan plan) -> result<SdlAudioPlan> {
+    if !plan.valid { return err("SDL audio requires complete interleaved sample frames"); }
+    ok(plan)
+}
+
+fn _count_frames(bytes data, AudioSpec spec) -> result<int> {
+    sample_count.audio_frames(data, spec)
+}
+
+fn _wave_error(int code) -> text { _message(sdl_wave_message(code)) }
+
+fn _decode_wave(native.View file, int mib) -> result<Wave> {
+    _audio_limit(native.length(file), mib)?;
+    // Use SDL's default hints for public reads. Packaged Lantern assets
+    // use the separate, stricter sdl_wave_clip policy.
+    let info = sdl_wave_inspect(file, 0, 10000);
+    if info.error != 0 { return err(_wave_error(info.error)); }
+    let name = match info.format {
+        0x0008 { "u8" }
+        0x8010 { "s16le" }
+        0x9010 { "s16be" }
+        0x8020 { "s32le" }
+        0x8120 { "f32le" }
+        _ { return err(_wave_error(13)); }
+    };
+    let encoding = match info.encoding {
+        1 { "pcm" }
+        2 { "ms-adpcm" }
+        3 { "float" }
+        6 { "alaw" }
+        7 { "mulaw" }
+        17 { "ima-adpcm" }
+        _ { return err(_wave_error(13)); }
+    };
+    let spec = audio_spec(name, info.channels, info.rate)?;
+    _audio_limit(info.size, mib)?;
+    let samples = _render(info.size, 0, |target, scratch| {
+        let code = sdl_wave_unpack(target, file, 0, 10000);
+        if code != 0 { return err(_wave_error(code)); }
+        ok(())
+    })?;
+    ok(Wave(spec, info.frames, encoding, info.bits, samples))
+}
+
+fn load_wav(bytes data, int mib) -> result<Wave> {
+    _byte_view(data, |file| _decode_wave(file, mib))
+}
+
+fn _encode_wave(native.View pcm, AudioSpec spec, int mib) -> result<bytes> {
+    _audio_limit(native.length(pcm), mib)?;
+    let layout = _audio_layout(spec)?;
+    let size = sdl_wave_size(native.length(pcm), layout);
+    if size == 0 { return err("SDL audio requires complete interleaved sample frames"); }
+    _audio_limit(size, mib)?;
+    _render(size, 0, |file, scratch| {
+        if !sdl_wave_encode(file, pcm, layout) { return err("Could not encode WAVE samples"); }
+        ok(())
+    })
+}
+
+fn save_wav(bytes samples, AudioSpec spec, int mib) -> result<bytes> {
+    _byte_view(samples, |pcm| _encode_wave(pcm, spec, mib))
+}
+
+fn convert_audio(bytes data, AudioSpec input, AudioSpec output, int mib) -> result<bytes> {
+    let from = _audio_layout(input)?;
+    let to = _audio_layout(output)?;
+    let size = _audio_bytes(data);
+    let plan = _audio_plan(sdl_audio_plan(size, from, to))?;
+    _audio_limit(size, mib)?;
+    _audio_limit(plan.size, mib)?;
+    if from == to { return ok(data); }
+    _byte_view(data, |src| _render(plan.size, plan.work, |dst, work| {
+        if !sdl_convert_clip(dst, src, work, from, to) { return err("SDL audio conversion failed"); }
+        ok(())
+    }))
+}
+
+fn mix(bytes base, bytes source, text format, f32 volume) -> result<bytes> {
+    let id = _sample_format(format)?;
+    if !(volume >= 0.0f32 && volume <= 1.0f32) {
+        return err("sdl.mix volume must be between 0 and 1");
+    }
+    let count = _audio_bytes(base);
+    if count != _audio_bytes(source) { return err("sdl.mix expects equal-length sample buffers"); }
+    _byte_view(base, |initial| _byte_view(source, |src| _render(count, 0, |dst, work| {
+        native.copy(dst, 0, initial, 0, count);
+        if !sdl_mix_audio(dst, src, id, volume) { return err("invalid SDL audio buffers"); }
+        ok(())
+    })))
+}

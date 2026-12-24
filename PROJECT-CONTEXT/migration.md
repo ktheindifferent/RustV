@@ -122,6 +122,12 @@ cursor returned by RustV. Preserve prefix writes for fixed byte buffers
 and all-or-nothing integer writes. Check `tests/sdl.rv`, `tests/sdl_time.rv`
 and `tests/sdl_streams.rv` on both native and web targets.
 
+`core/sdl_audio.rv` checks source and expanded sizes before allocating PCM
+or WAVE buffers. `core/sdl_audio_stream.rv` commits only the suffix and
+phase of a successful push. The host shares the immutable filter across
+streams. Keep the Lantern playback policy in `sdl_wave_clip` separate
+from the default hints used for public reads.
+
 ### Colors
 
 `core/color.rv` supplies packed RGB and RGBA, hue and lightness edits,

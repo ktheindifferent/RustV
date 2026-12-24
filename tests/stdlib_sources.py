@@ -48,7 +48,9 @@ def main():
             "sdl.crc32", "sdl.murmur3", "sdl.pq_to_nits", "sdl.pq_from_nits", "sdl.srgb_to_linear",
             "sdl.srgb_from_linear", "sdl.memory", "sdl.writer", "sdl.tell", "sdl.stream_size", "sdl.seek",
             "sdl.contents", "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
-            "sdl.write_uint", "sdl.write_int"} <= set(functions["sdl"]["rustv"])
+            "sdl.write_uint", "sdl.write_int", "sdl.audio_spec", "sdl.audio_frames", "sdl.audio_stream",
+            "sdl.push_audio", "sdl.finish_audio", "sdl.remap_audio", "sdl.load_wav", "sdl.save_wav",
+            "sdl.convert_audio", "sdl.mix"} <= set(functions["sdl"]["rustv"])
     assert {"vault.delete", "vault.get", "vault.merge", "vault.names", "vault.set"} == set(functions["vault"]["rustv"])
     assert set(functions["log"]["rustv"]) == {"log.error", "log.debug", "log.info", "log.warn"}
     assert {"tracing.filter", "tracing.enabled", "tracing.event", "tracing.span",

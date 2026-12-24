@@ -124,6 +124,8 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "sdl.load_wav", "sdl.save_wav", "sdl.audio_stream", "sdl.push_audio", "sdl.finish_audio",
+    "sdl.remap_audio", "sdl.convert_audio",
     "sdl.memory", "sdl.writer", "sdl.tell", "sdl.stream_size", "sdl.seek", "sdl.contents",
     "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
     "sdl.write_uint", "sdl.write_int",
@@ -164,7 +166,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
              "pcm": ("Level",),
-             "sdl": ("DateTime", "DayInfo", "Roll"),
+             "sdl": ("DateTime", "DayInfo", "Roll", "Wave", "AudioSpec"),
              "sensors": ("Plan", "Climate", "Probe", "Environment", "Observation", "TraceBatch"),
              "plot": ("Mark", "Summary", "Point", "Crossing"),
              "atlas": ("Cut",),
@@ -211,6 +213,9 @@ def rustv_sources():
     yield "sdl", ROOT / "core/sdl_time.rv"
     yield "sdl", ROOT / "core/sdl_controls.rv"
     yield "sdl", ROOT / "core/sdl_stream.rv"
+    yield "sdl", ROOT / "core/sdl_audio.rv"
+    yield "sdl", ROOT / "core/sdl_audio_stream.rv"
+    yield "sdl", ROOT / "core/sdl_audio_frames.rv"
     yield "system", ROOT / "core/system.rv"
     yield "vault", ROOT / "core/vault.rv"
     yield "uefi", ROOT / "core/uefi_link.rv"

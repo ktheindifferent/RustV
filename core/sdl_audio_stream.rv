@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A recording retains only the filter window and a 32.32 sample
+// position. Reject a bad input frame before replacing either field.
+use native;
+use std math;
+
+host fn _audio_window<T>(bytes prefix, bytes input, fn(native.View) -> T read) -> T;
+host fn _audio_table(fn(native.Buffer) -> bool init) -> result<bytes>;
+
+struct _Recording(SdlAudioSpec input, SdlAudioSpec output, int limit, int mib, bytes tail, int origin);
+
+fn audio_stream(AudioSpec input, AudioSpec output, int limit, int mib) -> result<_Recording> {
+    ok(_Recording(_audio_layout(input)?, _audio_layout(output)?, limit, mib, _copied(b""), 0))
+}
+
+fn _block(_Recording state, int size) -> result<unit> {
+    _audio_limit(size, state.mib)?;
+    if size > state.limit { return err(f"SDL audio block exceeds {state.limit} bytes"); }
+    ok(())
+}
+
+fn _convert_block(_Recording state, native.View src, SdlAudioBatch batch, bool finish)
+    -> result<(bytes, _Recording)> {
+    let from = state.input;
+    let to = state.output;
+    let plan = batch.output;
+    let table = if from.rate == to.rate {
+        _copied(b"")
+    } else { _audio_table(|filter| sdl_resample_filter(filter, 6))? };
+    let samples = _byte_view(table, |filter| _render(plan.size, plan.work, |dst, work| {
+        if !sdl_push_audio(dst, src, work, from, to, state.origin, finish, filter) {
+            return err("SDL streaming audio conversion failed");
+        }
+        ok(())
+    }))?;
+    let tail = _copied(native.slice(src, native.length(src) - batch.keep, batch.keep));
+    ok((samples, _Recording(from, to, state.limit, state.mib, tail, batch.next)))
+}
+
+fn _advance_audio(_Recording state, bytes data, bool finish) -> result<(bytes, _Recording)> {
+    let length = _audio_bytes(data);
+    _block(state, length)?;
+    let size = _audio_bytes(state.tail) + length;
+    let batch = sdl_audio_batch(size, state.input, state.output, state.origin, finish);
+    let plan = _audio_plan(batch.output)?;
+    _block(state, plan.size)?;
+    if state.input == state.output { return ok((data, state)); }
+    _audio_window(state.tail, data, |src| _convert_block(state, src, batch, finish))
+}
+
+fn push_audio(_Recording state, bytes data) -> result<(bytes, _Recording)> {
+    _advance_audio(state, data, false)
+}
+
+fn finish_audio(_Recording state) -> result<(bytes, _Recording)> {
+    _advance_audio(state, _copied(b""), true)
+}
+
+fn remap_audio(bytes data, AudioSpec spec, list<i64> channels, int mib) -> result<bytes> {
+    let layout = _audio_layout(spec)?;
+    let count = layout.channels;
+    if list_len(channels) != count { return err(f"SDL channel map needs {count} entries"); }
+    let mut identity = true;
+    for i in 0..count {
+        let lane = channels[i];
+        if lane < -1i64 || lane >= math.i64_from_bits(count) {
+            let high = count - 1;
+            return err(f"SDL channel index must be -1 or 0 through {high}");
+        }
+        if lane != math.i64_from_bits(i) { identity = false; }
+    }
+    let size = _audio_bytes(data);
+    _audio_limit(size, mib)?;
+    _audio_plan(sdl_audio_plan(size, layout, layout))?;
+    if size == 0 || identity { return ok(data); }
+    let io = SdlChannels(layout.format, count);
+    _byte_view(data, |src| _render(size, count * 4, |dst, mapping| {
+        for i in 0..count {
+            native.put_u32(mapping, i * 4, math.i64_bits(channels[i]) & 0xffffffff);
+        }
+        if !sdl_convert_audio(dst, src, native.region(mapping, 0, 0), io, io,
+                              native.view(mapping), b"", 1.0f32, 1, true) {
+            return err("SDL channel remapping failed");
+        }
+        ok(())
+    }))
+}

@@ -15,7 +15,7 @@ use generated::rustv as port;
 // byte slices only for the duration of one synchronous call.
 #[allow(non_snake_case)]
 mod host {
-    use super::policy::native::View;
+    use super::policy::native::{Buffer, View};
     use std::sync::Arc;
 
     pub(super) fn rv__string_view<T>(text: String, read: impl Fn(View) -> T) -> T {
@@ -24,6 +24,48 @@ mod host {
 
     pub(super) fn rv__byte_view<T>(data: Arc<[u8]>, read: impl Fn(View) -> T) -> T {
         read(View::Read(&data))
+    }
+
+    pub(super) fn rv__render(
+        size: u64,
+        work: u64,
+        fill: impl Fn(Buffer, Buffer) -> Result<(), String>,
+    ) -> Result<Arc<[u8]>, String> {
+        let mut out = vec![0; size as usize];
+        let mut scratch = vec![0; work as usize];
+        fill(Buffer::new(&mut out), Buffer::new(&mut scratch))?;
+        Ok(out.into())
+    }
+
+    pub(super) fn rv__message(data: View<'_>) -> String {
+        String::from_utf8_lossy(&rv__copied(data)).into_owned()
+    }
+
+    // Borrow either input alone if possible. The allocation is temporary
+    // and the retained suffix never holds the full recording alive.
+    pub(super) fn rv__audio_window<T>(
+        prefix: Arc<[u8]>,
+        input: Arc<[u8]>,
+        read: impl Fn(View) -> T,
+    ) -> T {
+        if prefix.is_empty() {
+            read(View::Read(&input))
+        } else if input.is_empty() {
+            read(View::Read(&prefix))
+        } else {
+            read(View::Read(&[&prefix[..], &input[..]].concat()))
+        }
+    }
+
+    pub(super) fn rv__audio_table(init: impl Fn(Buffer) -> bool) -> Result<Arc<[u8]>, String> {
+        static TABLE: std::sync::OnceLock<Option<Arc<[u8]>>> = std::sync::OnceLock::new();
+        TABLE
+            .get_or_init(|| {
+                let mut data = [0; 1536];
+                init(Buffer::new(&mut data)).then(|| Arc::from(data))
+            })
+            .clone()
+            .ok_or_else(|| "SDL audio filter initialization failed".into())
     }
 
     pub(super) fn rv__copied(input: View<'_>) -> Arc<[u8]> {
@@ -593,76 +635,39 @@ pub async fn rv_unpack(format: String, pixel: u64) -> Result<u64, String> {
 
 const AUDIO_MIB: u64 = if cfg!(target_arch = "wasm32") { 8 } else { 32 };
 
-/// Original WAVE encoding and the decoded, interleaved sample buffer.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Wave {
-    pub p_spec: AudioSpec,
-    pub p_frames: u64,
-    pub p_encoding: String,
-    pub p_bits: u64,
-    pub p_samples: Arc<[u8]>,
+pub use policy::{rv_AudioSpec as AudioSpec, rv_Wave as Wave};
+
+// The old host records implemented Debug. RustV derives equality
+// independently of Debug for records containing owned strings.
+macro_rules! debug_record {
+    ($name:ident, $($field:ident),+) => {
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                out.debug_struct(stringify!($name))
+                    $(.field(stringify!($field), &self.$field))+
+                    .finish()
+            }
+        }
+    };
 }
 
+debug_record!(AudioSpec, p_format, p_channels, p_rate);
+debug_record!(Wave, p_spec, p_frames, p_encoding, p_bits, p_samples);
+
 pub async fn rv_load_wav(data: Arc<[u8]>) -> Result<Wave, String> {
-    wave::check_size(data.len() as u64)?;
-    worker(move || wave::load(&data)).await
+    worker(move || policy::rv_load_wav(data, AUDIO_MIB)).await
 }
 
 pub async fn rv_save_wav(samples: Arc<[u8]>, spec: AudioSpec) -> Result<Arc<[u8]>, String> {
-    wave::check_size(samples.len() as u64)?;
-    worker(move || wave::save(&samples, spec)).await
-}
-
-fn sample_format(format: &str) -> Result<u64, String> {
-    Ok(match format {
-        "u8" => 0x0008,
-        "s8" => 0x8008,
-        "s16le" => 0x8010,
-        "s16be" => 0x9010,
-        "s32le" => 0x8020,
-        "s32be" => 0x9020,
-        "f32le" => 0x8120,
-        "f32be" => 0x9120,
-        _ => return Err(format!("unknown SDL sample format '{format}'")),
-    })
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct AudioSpec {
-    pub p_format: String,
-    pub p_channels: u64,
-    pub p_rate: u64,
-}
-
-impl AudioSpec {
-    fn native(&self) -> Result<port::rv_SdlAudioSpec, String> {
-        let id = sample_format(&self.p_format)?;
-        if !(1..=8).contains(&self.p_channels) {
-            return Err("SDL audio expects 1 to 8 channels".into());
-        }
-        if !(8000..=192000).contains(&self.p_rate) {
-            return Err("SDL audio expects a sample rate from 8000 to 192000 Hz".into());
-        }
-        Ok(port::rv_SdlAudioSpec(id, self.p_channels, self.p_rate))
-    }
+    worker(move || policy::rv_save_wav(samples, spec, AUDIO_MIB)).await
 }
 
 pub async fn rv_audio_spec(format: String, channels: u64, rate: u64) -> Result<AudioSpec, String> {
-    let spec = AudioSpec {
-        p_format: format,
-        p_channels: channels,
-        p_rate: rate,
-    };
-    spec.native()?;
-    Ok(spec)
+    policy::rv_audio_spec(format, channels, rate)
 }
 
 pub async fn rv_audio_frames(data: Arc<[u8]>, spec: AudioSpec) -> Result<u64, String> {
-    let layout = spec.native()?;
-    let plan = port::rv_sdl_audio_plan(data.len() as u64, layout, layout);
-    plan.p_valid
-        .then_some(plan.p_frames)
-        .ok_or_else(|| "SDL audio requires complete interleaved sample frames".into())
+    policy::rv__count_frames(data, spec)
 }
 
 /// Start a reusable converter for interleaved PCM sample frames.
@@ -672,12 +677,12 @@ pub async fn rv_audio_stream(from: AudioSpec, to: AudioSpec) -> Result<AudioStre
 
 /// Return all complete output available without padding the recording.
 pub async fn rv_push_audio(stream: AudioStream, data: Arc<[u8]>) -> Result<Arc<[u8]>, String> {
-    worker(move || stream.push(data, false)).await
+    worker(move || stream.push(Some(data))).await
 }
 
 /// Drain the filter and reset the stream for the next recording.
 pub async fn rv_finish_audio(stream: AudioStream) -> Result<Arc<[u8]>, String> {
-    worker(move || stream.push(Arc::from([]), true)).await
+    worker(move || stream.push(None)).await
 }
 
 /// Each output lane selects a zero-based input channel or -1 for silence.
@@ -686,7 +691,15 @@ pub async fn rv_remap_audio(
     spec: AudioSpec,
     channels: RvList<i64>,
 ) -> Result<Arc<[u8]>, String> {
-    worker(move || audio_stream::remap(data, spec, channels)).await
+    worker(move || {
+        policy::rv_remap_audio(
+            data,
+            spec,
+            policy::RvList::from_shared(channels.into_shared()),
+            AUDIO_MIB,
+        )
+    })
+    .await
 }
 
 pub async fn rv_convert_audio(
@@ -694,28 +707,7 @@ pub async fn rv_convert_audio(
     from: AudioSpec,
     to: AudioSpec,
 ) -> Result<Arc<[u8]>, String> {
-    let from = from.native()?;
-    let to = to.native()?;
-    let plan = port::rv_sdl_audio_plan(data.len() as u64, from, to);
-    if !plan.p_valid {
-        return Err("SDL audio requires complete interleaved sample frames".into());
-    }
-    // Check the expanded size before allocating, including on wasm32.
-    wave::check_size(data.len() as u64)?;
-    wave::check_size(plan.p_size)?;
-    if from.p_rate == to.p_rate && from.p_format == to.p_format && from.p_channels == to.p_channels
-    {
-        return Ok(data);
-    }
-    worker(move || {
-        let mut result = vec![0; plan.p_size as usize];
-        let mut scratch = vec![0; plan.p_work as usize];
-        if !port::rv_sdl_convert_clip(&mut result, &data, &mut scratch, from, to) {
-            return Err("SDL audio conversion failed".into());
-        }
-        Ok(Arc::from(result))
-    })
-    .await
+    worker(move || policy::rv_convert_audio(data, from, to, AUDIO_MIB)).await
 }
 
 pub async fn rv_mix(
@@ -724,21 +716,7 @@ pub async fn rv_mix(
     format: String,
     volume: f32,
 ) -> Result<Arc<[u8]>, String> {
-    let id = sample_format(&format)?;
-    if !(0.0..=1.0).contains(&volume) {
-        return Err("sdl.mix volume must be between 0 and 1".into());
-    }
-    if base.len() != source.len() {
-        return Err("sdl.mix expects equal-length sample buffers".into());
-    }
-    worker(move || {
-        let mut output = base.to_vec();
-        if !port::rv_sdl_mix_audio(&mut output, &source, id, volume) {
-            return Err("invalid SDL audio buffers".into());
-        }
-        Ok(Arc::from(output))
-    })
-    .await
+    worker(move || policy::rv_mix(base, source, format, volume)).await
 }
 
 pub async fn rv_srgb_to_linear(value: f32) -> f32 {
