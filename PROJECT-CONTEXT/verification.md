@@ -657,6 +657,14 @@ multi-million-element record. Hand-built vtables cover both signs
 of the object offset. Keep the compact number reference based on
 division to check the decoder’s shifts independently.
 
+Run `python3 tools/contracts.py stdlib.parquet_metadata stdlib.parquet_storage --stage 2 --cases 256 --seed 329538 --sdk-coverage --timeout 1200`.
+The shard helpers in `core/parquet_storage.rv` normally run behind
+`stdlib/parquet/storage.rs`. Keep the field constructors and value enums
+in `FRAGMENTS` so the shard tests can use them without file handles.
+Group both suites on `parquet_compact` in `tools/contracts.py`.
+Run `python3 tests/contract_runner.py` to check that each measured
+source has one set of counters across the selected programs.
+
 Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage`.
 The standalone Parquet codec crates cannot call `rustv_std` probes.
 `tools/contract_coverage.py` emits their normal SDK files from the

@@ -91,6 +91,7 @@ TARGET_SOURCES = {
 }
 # Link pure sources for helpers which normally run behind platform
 # adapters or require very large files. Keep these out of the SDK tally.
+PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 COMPANIONS = {
     **TARGET_SOURCES,
     "stdlib.desktop_input": ("system",),
@@ -107,7 +108,11 @@ COMPANIONS = {
     "stdlib.inotify": ("inotify",),
     "stdlib.io_policy": ("io_read",),
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
-    "stdlib.parquet_metadata": ("parquet_compact", "parquet_hint", "parquet_types"),
+    "stdlib.parquet_metadata": PARQUET_METADATA,
+    "stdlib.parquet_storage": (
+        *PARQUET_METADATA, "parquet", "parquet_layout", "parquet_ipc",
+        "parquet_schema", "parquet_rows", "parquet_storage",
+    ),
     "stdlib.platform": ("archive", "glob_walk", "glob_cursor"),
     "stdlib.output_steps": ("io_write",),
     "stdlib.io_frame": ("io_frame",),
@@ -160,6 +165,11 @@ FRAGMENTS = {
     "fs_write": (("copy struct _Prior(", "host fn unix_modes("), ("fn _directory(", None)),
     "fsevents": (("const SCAN =", None),),
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
+    # Share the writer's field constructors and the reader's value
+    # types with the storage tests. File handles stay in the SDK.
+    "parquet": (("use std json;", "host fn parse_row("), ("enum _Cell ", "enum _Work "),
+                ("enum _Part ", "fn _scaled(")),
+    "parquet_rows": (("enum _Datum ", "struct _Mark("),),
     # Test packed pixels and control points before the renderer converts
     # the surface back to straight RGBA. Leave native views in the SDK.
     "raster_svg_numbers": (("use std math;", "copy struct _SvNumber("), ("fn _sv_unit(", "fn _sv_diag(")),
@@ -864,10 +874,9 @@ def batches(group, area):
     # Companions and their in-memory adapters can use the same unqualified
     # names, such as _end. Keep each host boundary in its own program.
     normal = []
-    # Link shared sources once. The listener and retry code use calendar,
-    # and WebSocket handshakes and byte digests use digest_blocks. Otherwise
-    # two programs report separate LCOV counters for the same body.
-    shared = {"calendar": [], "digest_blocks": []}
+    # Link each shared source once so two programs cannot report
+    # separate LCOV counters for the same body.
+    shared = {"calendar": [], "digest_blocks": [], "parquet_compact": []}
     for suite in group:
         name = suite["name"]
         modules = COMPANIONS.get(name, ())

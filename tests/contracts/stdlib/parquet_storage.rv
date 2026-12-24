@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std math;
+use std test;
+
+// Read the writer's compact schema and Arrow type hints. Compare the
+// reconstructed storage fields with the original layout, including the
+// names and optionality of fields inside list elements.
+fn test_parquet_storage_schema() -> result<unit> {
+    trials(|n| {
+        let wide = "值"+int_text(n);
+        let item = record("item",[boolean("active",n%2==0),large_utf8(wide,n%3==0),
+                                  int64("total",n%5==0)],n%7==0);
+        let mut nested = large_list("rows",item,n%2==1);
+        for i in 0..n%4 {
+            nested = large_list("layer"+int_text(i),nested,draw(n,i)%2==0);
+        }
+        let fields = [utf8("key",false),nested];
+        _schema(fields)?;
+        let layout = _layout(fields)?;
+        let mut nodes = list<_T>();
+        for raw in layout.schema {
+            let (node,used) = _thrift(raw)?;
+            test.equal(used,buf.len(raw));
+            push(nodes,node);
+        }
+        let hints = _hints(layout.arrow)?;
+        let columns = _columns(nodes,hints)?;
+        test.equal(list_len(columns),2);
+        test.equal((columns[0].name,columns[0].nullable,columns[0].title),("key",false,"Utf8"));
+        test.equal((columns[1].first,columns[1].span),(1,3));
+        let (restored,identity) = _storage_schema(columns)?;
+        test.equal(identity,layout.arrow);
+        test.equal(_layout(restored)?.schema,layout.schema);
+        let paths = _paths(columns);
+        test.equal(list_len(paths),4);
+        for i, path in paths {
+            test.equal(path.names,layout.leaves[i].path);
+            test.equal(path.physical,layout.leaves[i].physical);
+        }
+        test.expect(is_err(_columns(nodes[..list_len(nodes)-1],hints)),"missing schema node");
+        test.expect(is_err(_columns([..nodes,nodes[0]],hints)),"extra schema node");
+        let mut wrong = columns[0];
+        wrong.repeated = true;
+        test.expect(is_err(_storage_schema([wrong])),"unexpected repetition");
+        wrong.repeated = false;
+        wrong.title = ["UInt64","Utf8View","Binary","Float32"][n%4];
+        test.expect(is_err(_storage_field(wrong)),"unsupported storage field");
+        let mut list_field = columns[1];
+        list_field.children = list<_Branch>();
+        test.expect(is_err(_storage_field(list_field)),"missing list wrapper");
+        ok(())
+    })
+}
+
+// Distinguish nulls from empty child lists and exact integers from
+// neighboring values even when binary64 would round the pair together.
+fn test_parquet_storage_cells() -> result<unit> {
+    trials(|n| {
+        let signed = math.i64_from_bits(n);
+        let word = sample_text(n);
+        let yes = n%2==0;
+        let fields = _Datum::Fields([
+            ("id",_Datum::Atom(_Part::Signed(signed))),
+            ("flag",_Datum::Atom(_Part::Boolean(yes))),
+            ("title",_Datum::Atom(_Part::String(word))),
+            ("missing",_Datum::Null)
+        ]);
+        let nested = _Datum::Items([_Datum::Null,fields,_Datum::Items(list<_Datum>())]);
+        let cell = _storage_cell(nested)?;
+        let _Cell::Children(entries) = cell else { return err("missing storage list"); };
+        test.equal(list_len(entries),3);
+        let _Cell::Empty = entries[0] else { return err("null list entry"); };
+        let _Cell::Children(row) = entries[1] else { return err("missing storage record"); };
+        let _Cell::Children(empty) = entries[2] else { return err("lost empty list"); };
+        test.equal(list_len(empty),0);
+        test.equal(list_len(row),4);
+        let _Cell::Integer(value) = row[0] else { return err("expected integer"); };
+        let _Cell::Flag(flag) = row[1] else { return err("expected flag"); };
+        let _Cell::String(label) = row[2] else { return err("expected string"); };
+        let _Cell::Empty = row[3] else { return err("missing null"); };
+        test.equal((value,flag,label),(signed,yes,word));
+        let expected = [_Cell::Integer(signed),_Cell::Flag(yes),_Cell::String(word),_Cell::Empty];
+        test.expect(_same_cells(row,expected),"typed values changed");
+        test.expect(_same_cells([cell],[_storage_cell(nested)?]),"recursive equality");
+        let changes = [_Cell::Integer(math.i64_from_bits(n^1)),_Cell::Flag(!yes),
+                       _Cell::String(word+"\0"),_Cell::Children(list<_Cell>())];
+        for i, replacement in changes {
+            let mut changed = expected;
+            changed[i] = replacement;
+            let left = [_Cell::Children(changed)];
+            let right = [_Cell::Children(row)];
+            test.expect(!_same_cells(left,right) && !_same_cells(right,left),"ignored changed field");
+        }
+        let distinct = [..expected,_Cell::Children(row)];
+        for i, a in distinct {
+            for j, b in distinct { test.equal(_same_cells([a],[b]),i==j); }
+        }
+        test.expect(!_same_cells(row,distinct) && !_same_cells(distinct,row),"wrong column count");
+        for part in [_Part::Unsigned(n),_Part::Null,_Part::Binary(sample_bytes(n,4)),_Part::Key(word)] {
+            let bad = _Datum::Items([fields,_Datum::Atom(part)]);
+            test.expect(is_err(_storage_cell(bad)),"unsupported value in child list");
+        }
+        ok(())
+    })
+}

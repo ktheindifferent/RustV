@@ -603,6 +603,13 @@ Arrow tests cover offset direction, dictionary widths and time units.
 Replay `0` and `1` for lists of 14 and 15 items, where the count
 moves from the header into a separate integer.
 
+Run `python3 tools/contracts.py stdlib.parquet_storage --stage 2 --seed 529416 --cases 4096`
+for the [shard checks](../tests/contracts/stdlib/parquet_storage.rv).
+They rebuild the writer’s fields from compact metadata and Arrow hints,
+compare every leaf path and reject incomplete schemas. A separate test
+changes one typed value in a nested row. Replay `9223372036854775808`
+to compare the smallest signed 64-bit integer with its neighbor.
+
 ## Check web request limits
 
 ```sh
