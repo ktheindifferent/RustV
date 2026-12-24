@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use local loupe;
+use local loupe_samples as masks;
+use std atlas as a;
+use std bytes as buf;
+use std math;
+use std safetensors as st;
+use std tensor as t;
+use std vision as v;
+
+fn loss(t.Tensor x, t.Tensor y) -> f64 {
+    let mut sum = 0f64;
+    let target = t.data(y);
+    for i,p in t.data(x) {
+        let delta = p-target[i];
+        sum += delta*delta;
+    }
+    sum/math.real(list_len(target))
+}
+
+fn test_loupe_masks() -> result<unit> {
+    let weights = loupe.load(embed_bytes("loupe.safetensors"))?;
+    let model = loupe.network()?;
+    let target = masks.batch(71761,128)?;
+    let x = t.avg_pool2d(target,2,2)?;
+    let y = loupe.predict(model,weights,x)?;
+    if t.shape(y) != t.shape(target) || loss(t.avg_pool2d(y,2,2)?,x) > 1e-24f64 {
+        return err("area reduction did not recover the input");
+    }
+    let nearest = loss(v.resize(x,16,16,v.Filter::Nearest)?,target);
+    let linear = loss(v.resize(x,16,16,v.Filter::Bilinear)?,target);
+    let score = loss(y,target);
+    if score > 0.016f64 || score > nearest*0.8f64 || score > linear*0.8f64 {
+        return err(f"mask error {score} vs nearest {nearest} and bilinear {linear}");
+    }
+    ok(())
+}
+
+fn test_loupe_weights() -> result<unit> {
+    let raw = embed_bytes("loupe.safetensors");
+    let mut weights = loupe.load(raw)?;
+    let right = map["model"=>"loupe-x2-v1"];
+    if is_ok(loupe.load(raw[..100])) ||
+        is_ok(loupe.load(st.encode(weights,"F32",map["model"=>"other"])?)) ||
+        is_ok(loupe.load(st.encode(weights,"F64",right)?)) ||
+        is_ok(loupe.predict(loupe.network()?,weights,t.filled([1,2,2,2],1f64)?)) ||
+        is_ok(masks.batch(~0,2)) { return err("invalid input accepted"); }
+    put(weights,"edge",t.filled([1,108],0f64)?);
+    if is_ok(loupe.load(st.encode(weights,"F32",right)?)) {
+        return err("invalid kernel shape accepted");
+    }
+    ok(())
+}
+
+fn test_loupe_tiles() -> result<unit> {
+    let weights = loupe.load(embed_bytes("loupe.safetensors"))?;
+    let mut raw = list<int>();
+    let mut hidden = list<int>();
+    for i in 0..77 {
+        let alpha = (i*23)%255;
+        list_extend(raw,[0,i,2*i,alpha]);
+        list_extend(hidden,[if alpha == 0 { 255 } else { 0 },i,2*i,alpha]);
+    }
+    let pixels = option_ok_or(buf.from_octets(raw),"pixel fixture")?;
+    let other = option_ok_or(buf.from_octets(hidden),"hidden fixture")?;
+    let big = loupe.enlarge(weights,pixels,11,7,16)?;
+    if big != loupe.enlarge(weights,other,11,7,3)? ||
+        big != loupe.enlarge(weights,pixels,11,7,2)? || buf.len(big) != 4*22*14 {
+        return err("tile edge or hidden color");
+    }
+    for i in 0..22*14 { if big[4*i] != 0 { return err("unexpected red"); } }
+    for sample in [hex"ff34c208",hex"467fee80",hex"0197faff",hex"00000000"] {
+        let small = buf.join([sample;7],b"");
+        let flat = buf.join([sample;28],b"");
+        if loupe.enlarge(weights,small,1,7,3)? != flat ||
+            loupe.enlarge(weights,small,7,1,2)? != flat {
+            return err("flat neighborhood");
+        }
+    }
+    if is_ok(loupe.enlarge(weights,b"",0,4,4)) || is_ok(loupe.enlarge(weights,b"",~0,4,2)) ||
+        is_ok(loupe.enlarge(weights,pixels,11,7,1)) || is_ok(loupe.enlarge(weights,pixels,11,7,65)) ||
+        is_ok(loupe.enlarge(weights,pixels,10,7,3)) { return err("input or tile limits"); }
+    ok(())
+}
+
+fn test_loupe_sheet() -> result<unit> {
+    let weights = loupe.load(embed_bytes("loupe.safetensors"))?;
+    // Red and blue touch in the packed sheet. Restore each trimmed
+    // source canvas before predicting, including the empty frame.
+    let sheet = a.sheet(3,1,hex"ff0000ff0000ffff00000000",[
+        a.Frame("a",a.Region(0,0,1,1),1,0,3,2),
+        a.Frame("b",a.Region(1,0,1,1),0,0,1,1),
+        a.Frame("c",a.Region(2,0,1,1),0,0,4,5)
+    ])?;
+    let larger = a.decode(a.encode(loupe.enlarge_sheet(weights,sheet,2)?)?)?;
+    if list_len(a.frames(larger)) != 3 { return err("missing frame"); }
+    for i,f in a.frames(sheet) {
+        let src = a.extract(sheet,f.name)?;
+        let dst = a.extract(larger,f.name)?;
+        if a.frames(larger)[i].name != f.name || dst.width != 2*f.width || dst.height != 2*f.height ||
+            dst.rgba != loupe.enlarge(weights,src.rgba,src.width,src.height,16)? {
+            return err("frames influenced each other");
+        }
+    }
+    let alias = a.sheet(1,1,hex"123456ff",[
+        a.Frame("a",a.Region(0,0,1,1),0,0,256,256),
+        a.Frame("b",a.Region(0,0,1,1),0,0,1,1)
+    ])?;
+    if is_ok(loupe.enlarge_sheet(weights,alias,2)) { return err("unbounded restored area"); }
+    ok(())
+}

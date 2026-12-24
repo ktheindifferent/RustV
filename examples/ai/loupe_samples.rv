@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A deterministic collection of masks with varied offsets and contrast.
+// Each seed chooses new geometry, with no stored training images.
+module loupe_samples;
+use std random;
+use std tensor as t;
+use std math;
+
+fn pick(int seed, int index) -> f64 { math.widen(random.unit_at(seed,index)) }
+
+fn shape(int seed) -> list<f64> {
+    let kind = seed%8;
+    let x = 3f64+10f64*pick(seed,1);
+    let y = 3f64+10f64*pick(seed,2);
+    let a = 1.2f64+6.2f64*pick(seed,3);
+    let b = 1.2f64+6.2f64*pick(seed,4);
+    let slope = 2f64*pick(seed,5)-1f64;
+    let wide = 0.45f64+1.75f64*pick(seed,6);
+    let dark = if seed%3 == 0 { 0.6f64*pick(seed,7) } else { 0f64 };
+    let light = if seed%5 == 0 { dark+(1f64-dark)*pick(seed,8) } else { 1f64 };
+    let invert = pick(seed,9) < 0.35f64;
+    let mut pixels = list<f64>();
+    for row in 0..16 {
+        let v = math.real(row)+0.5f64-y;
+        for col in 0..16 {
+            let u = math.real(col)+0.5f64-x;
+            let dx = math.abs64(u-v*slope);
+            let dy = math.abs64(v+u*slope);
+            let inside = match kind {
+                0 { u*u/(a*a)+v*v/(b*b) <= 1f64 }
+                1 { math.abs64(u) <= a && math.abs64(v) <= b }
+                2 { dx <= wide && dy < b+2f64 }
+                3 { dx/a+dy/b <= 1f64 }
+                4 { dx <= a && dy <= b }
+                5 { (dx <= wide && dy < a) || (dy <= wide && dx < b) }
+                6 { math.abs64(u*u+v*v-a*a) < a*wide }
+                _ { math.abs64(v-slope*u) < wide || math.abs64(u+slope*v) < wide }
+            };
+            push(pixels,if inside != invert { light } else { dark });
+        }
+    }
+    pixels
+}
+
+pub fn batch(int first, int n) -> result<t.Tensor> {
+    if n == 0 || n > 256 { return err("use 1 to 256 masks"); }
+    if first > ~0-(n-1) { return err("mask seed overflow"); }
+    let mut data = list<f64>();
+    for i in 0..n { list_extend(data,shape(first+i)); }
+    t.create([n,16,16,1],data)
+}

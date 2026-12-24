@@ -525,7 +525,7 @@ def main():
         for schema in (ROOT / "examples/os").glob("*.rvp"):
             shutil.copy2(schema, sdk / "examples/os")
         for asset in ("ink.safetensors", "ink_pad.json", "flags.safetensors", "flag_lab.json",
-                      "ribbons.safetensors", "windpost.json"):
+                      "ribbons.safetensors", "windpost.json", "loupe.safetensors"):
             shutil.copy2(ROOT / "examples/ai" / asset, sdk / "examples/ai")
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
         shutil.copy2(ROOT / "LICENSE", sdk)

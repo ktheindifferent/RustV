@@ -1208,6 +1208,9 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/transformer.rv
 	build/rustv1 check --fast examples/ai/ink.rv examples/ai/learn_ink.rv
 	build/rustv1 test examples/ai/ink.rv examples/ai/ink_test.rv
+	build/rustv1 check --fast examples/ai/loupe.rv examples/ai/loupe_samples.rv examples/ai/learn_loupe.rv
+	build/rustv1 check --fast examples/ai/loupe.rv examples/ai/enlarge.rv
+	build/rustv1 test examples/ai/loupe.rv examples/ai/loupe_samples.rv examples/ai/loupe_test.rv
 	build/rustv1 test examples/ai/tokens.rv
 	build/rustv1 check --fast examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/learn_flags.rv
 	build/rustv1 check --fast examples/ai/flags.rv examples/ai/ask_flags.rv

@@ -26,6 +26,14 @@ art is part of the source. Its RVAT export is also the game fixture.
 
 Run `python3 tools/contracts.py stdlib.vision stdlib.tensor --stage 2 --cases 256`. [Vision tests](../tests/contracts/stdlib/vision.rv) cover area conservation, byte-level compositing, half-pixel centers, extreme aspect ratios, NMS ordering, target reuse, and region connectivity. Numeric spot checks used [PyTorch bilinear](https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.interpolate.html) with corner alignment and antialiasing disabled, separate overlap weights for area sampling and SciPy region labeling. Those external checks are supplementary.
 
+`vision.tiled` grows each patch into the surrounding image, then copies only the scaled interior. This keeps the same padding boundary for convolution and pixel shuffle. The callback may change depth. Contract tests compare two-image batches with a whole-image run and check asymmetric last tiles, rejected counts, propagated errors and all 256 byte alpha values. Premultiplied RGB prevents hidden colors from leaking into interpolated edges.
+
+## Sprite enlargement
+
+[Loupe](../docs/learning.md#enlarge-a-sprite-with-loupe) uses two stride-one 3 × 3 layers, so `examples/ai/loupe.rv` asks `vision.tiled` for a two-pixel margin. Keep the per-plane range limiter inside the tile callback and restore each atlas frame before inference. The area constraint holds for the unbounded prediction. The F32 model was generated entirely by `learn_loupe.rv`. Training seeds are 184–4023, validation begins at 40241 and the test batch at 71761.
+
+Run the training command in the guide followed by `cmp build/learned.safetensors examples/ai/loupe.safetensors` on the Linux SDK. Use the tests in `examples/ai/loupe_test.rv` for the held-out error, area round trip, tile independence and a sheet containing two touching sprites and an empty frame. Keep the portable asset list in `tools/build_portable_sdk.py` aligned with the Makefile glob.
+
 ## Sprite sheets
 
 `core/atlas.rv` uses `vision.segment` to isolate alpha-connected sprites even when boxes overlap. Packing preserves frame order and untrimmed origins for animation and hit testing. The skyline search is deterministic and bounded, without rotation or a fit guarantee. [RVAT v1](../docs/api/atlas.md#atlasdirectory) stores the same directory before raw pixels or beside a separate PNG. Imported frames may alias texels. Limits apply independently to output and total original area so repeated references cannot expand without bound.

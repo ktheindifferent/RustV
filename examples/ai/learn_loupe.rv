@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use local loupe;
+use local loupe_samples as masks;
+use std autodiff as ad;
+use std tensor as t;
+use std vision;
+use std io;
+use std math;
+use std random;
+use std safetensors as st;
+
+fn filter(int seed, int side, int inputs, int outputs, f64 gain) -> result<t.Tensor> {
+    t.create([side,side,inputs,outputs],[for i in 0..side*side*inputs*outputs {
+        (math.widen(random.unit_at(seed,i))*2f64-1f64)*gain
+    }])
+}
+
+fn initial() -> result<ad.Adam> {
+    ad.adam(map["edge"=>filter(123,3,1,12,0.55f64)?,"bias"=>t.filled([12],0.05f64)?,
+        "context"=>filter(424,3,1,12,0.18f64)?,"offset"=>t.filled([12],0f64)?,
+        "mix"=>filter(57,1,12,4,0.14f64)?])
+}
+
+fn mse(t.Tensor x, t.Tensor target) -> result<f64> {
+    let p = t.data(x);
+    let q = t.data(target);
+    if t.shape(x) != t.shape(target) { return err("image size"); }
+    let mut sum = 0f64;
+    for i,v in p {
+        let diff = v-q[i];
+        sum += diff*diff;
+    }
+    ok(sum/math.real(list_len(p)))
+}
+
+fn main() -> result<unit> {
+    if list_len(args()) > 1 { return err("usage: learn_loupe [OUTPUT.safetensors]"); }
+    let model = loupe.network()?;
+    let mut state = initial()?;
+    let validation = masks.batch(40241,24)?;
+    let small = t.avg_pool2d(validation,2,2)?;
+    for i in 0..480 {
+        let target = masks.batch(184+i*8,8)?;
+        let mut inputs = ad.parameters(state);
+        put(inputs,"target",target);
+        put(inputs,"small",t.avg_pool2d(target,2,2)?);
+        let trace = ad.run(model,inputs,"loss")?;
+        let rate = if i < 300 { 0.016f64 } else if i < 430 { 0.006f64 } else { 0.002f64 };
+        state = ad.step(state,ad.gradients(trace)?,rate,1f64)?;
+        if i%60 == 59 || i == 0 {
+            let sample = loupe.predict(model,ad.parameters(state),small)?;
+            let score = mse(sample,validation)?;
+            let loss = t.data(ad.output(trace))[0];
+            io.write_line(f"Step {i+1}  loss {loss:.6}  validation MSE {score:.6}")?;
+        }
+    }
+    let raw = st.encode(ad.parameters(state),"F32",map["model"=>"loupe-x2-v1"])?;
+    let weights = loupe.load(raw)?;
+    let target = masks.batch(71761,128)?;
+    let x = t.avg_pool2d(target,2,2)?;
+    let nearest = mse(vision.resize(x,16,16,vision.Filter::Nearest)?,target)?;
+    let linear = mse(vision.resize(x,16,16,vision.Filter::Bilinear)?,target)?;
+    let learned = mse(loupe.predict(model,weights,x)?,target)?;
+    io.write_line(f"128 held-out masks   nearest {nearest:.6}   bilinear {linear:.6}   model {learned:.6}")?;
+    if let some(file) = list_first(args()) {
+        let writer = io.stage(file)?;
+        io.write(writer,raw)?;
+        io.commit(writer)?;
+    }
+    ok(())
+}
