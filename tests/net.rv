@@ -1,4 +1,7 @@
 use std bytes;
+use std encoding;
+use std error;
+use std text;
 use std net;
 use std task;
 use std test;
@@ -44,6 +47,51 @@ fn check_frames() -> result<unit> {
     net.tcp_close(server);
     net.tcp_close(client);
     return ok(());
+}
+
+fn check_limits() -> result<unit> {
+    let invalid = "expected an IP address and port, such as 127.0.0.1:0";
+    for value in ["", "localhost:1", "1:2", "127.0.0.1", "127.0.0.1:", "127.0.0.1:65536",
+                  "127.0.0.1:-1", "127.0.0.1:+2", "127.00.0.1:0", "127.0.0.1:3:4", "::1:0",
+                  "[127.0.0.1]:0", "[::1%]:0", "[::1%xyz]:0", "[::1%4294967296]:0",
+                  "[::1]:", "[::1%0%1]:0", "[::1]：0", "δ:1234"] {
+        let err(listen) = net.tcp_listen(value) else { return err("accepted malformed listener"); };
+        let err(bind) = net.udp_bind(value) else { return err("accepted malformed UDP bind"); };
+        test.equal(listen, invalid);
+        test.equal(bind, invalid);
+    }
+    let socket = net.udp_bind("127.0.0.1:0000")?;
+    let err(peer) = net.udp_send(socket, "localhost:1", b"", 1000) else { return err("UDP peer"); };
+    test.equal(peer, invalid);
+    let large = encoding.bytes(text.repeat("!", 65508));
+    let err(size) = net.udp_send(socket, socket.address, large, 1000) else { return err("UDP size"); };
+    test.equal(size, "UDP payload exceeds 65507 bytes");
+    net.udp_close(socket);
+    let err(closed) = net.udp_send(socket, "invalid", b"", 1000) else { return err("UDP state"); };
+    test.equal(closed, "socket closed");
+
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(listener.address, 5000)?;
+    let some(server) = net.tcp_accept(listener, 5000)? else { return err("accept limits"); };
+    net.listener_close(listener);
+    test.equal(net.tcp_read_exact(server, 0, 1000)?, some(b""));
+    for limit in [0, 16777217, ~0] {
+        let err(bad) = net.tcp_read_detailed(server, limit, 1000) else { return err("read limit"); };
+        test.equal(error.kind(bad), some("invalid_input"));
+        let err(plain) = net.tcp_read(server, limit, 1000) else { return err("simple read limit"); };
+        test.equal(plain, "TCP read limit must be between 1 byte and 16 MiB");
+    }
+    // A length check cannot consume the header or the following bytes.
+    net.tcp_write(client, hex"ffffffffabab", 5000)?;
+    let err(big) = net.tcp_receive_frame(server, 16777216, 5000) else { return err("frame length"); };
+    test.equal(big, "TCP message exceeds the receive limit");
+    test.equal(net.tcp_read_exact(server, 6, 5000)?, some(hex"ffffffffabab"));
+    net.tcp_send_frame(client, large, 5000)?;
+    test.equal(net.tcp_read_exact(server, 4, 5000)?, some(hex"0000ffe4"));
+    test.equal(net.tcp_read_exact(server, 65508, 5000)?, some(large));
+    net.tcp_close(server);
+    net.tcp_close(client);
+    ok(())
 }
 
 fn check_tcp() -> result<unit> {
@@ -196,6 +244,7 @@ fn main() -> result<unit> {
         return ok(());
     }
     check_frames()?;
+    check_limits()?;
     check_tcp()?;
     check_udp()?;
     check_websocket()?;

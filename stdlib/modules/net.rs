@@ -3,7 +3,7 @@
 //! explicit close, and never hold a standard mutex across a suspension.
 use crate::error::Error;
 use rustv_std::RvList;
-use std::{collections::HashSet, future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{lookup_host, tcp, TcpListener, TcpStream, UdpSocket},
@@ -19,11 +19,22 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn address(text: &str) -> Result<SocketAddr, String> {
-    text.parse()
-        .map_err(|_| "expected an IP address and port, such as 127.0.0.1:0".into())
-}
+#[path = "net_host.rs"]
+mod host;
 
+#[allow(unused, nonstandard_style)]
+mod protocol {
+    use super::host;
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/net.rs"));
+}
+pub use protocol::{
+    rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,
+    rv_tcp_read_detailed, rv_tcp_read_exact, rv_tcp_receive_frame, rv_tcp_send_frame, rv_tcp_write,
+    rv_udp_bind, rv_udp_receive, rv_udp_send,
+};
+pub type Datagram = protocol::rv_Datagram;
 async fn deadline<T>(
     ms: u64,
     future: impl Future<Output = Result<T, String>>,
@@ -97,25 +108,6 @@ impl<T> Shared<T> {
     }
 }
 
-pub async fn rv_resolve(
-    host: String,
-    port: u64,
-    milliseconds: u64,
-) -> Result<RvList<String>, String> {
-    let port = u16::try_from(port).map_err(|_| "port must be in 0..=65535")?;
-    deadline(milliseconds, async {
-        let mut seen = HashSet::new();
-        let addresses = lookup_host((host.as_str(), port))
-            .await
-            .map_err(error)?
-            .filter(|addr| seen.insert(*addr))
-            .map(|addr| addr.to_string())
-            .collect();
-        Ok(RvList::from_vec(addresses))
-    })
-    .await
-}
-
 #[derive(Clone)]
 pub struct Listener {
     pub p_address: String,
@@ -123,21 +115,9 @@ pub struct Listener {
     inner: Shared<TcpListener>,
 }
 
-pub async fn rv_tcp_listen(bind: String) -> Result<Listener, String> {
-    let socket = TcpListener::bind(address(&bind)?).await.map_err(error)?;
-    let local = socket.local_addr().map_err(error)?;
-    Ok(Listener {
-        p_address: local.to_string(),
-        p_port: u64::from(local.port()),
-        inner: Shared::new(socket),
-    })
-}
-
 pub async fn rv_listener_close(listener: Listener) {
     listener.inner.close();
 }
-
-const MAX_MESSAGE: u64 = 16 * 1024 * 1024;
 
 // Hold incomplete messages on the connection. A timeout can cancel a future
 // during any read, so only drain after receiving the complete message.
@@ -197,24 +177,6 @@ fn connection(socket: TcpStream) -> std::io::Result<Connection> {
     })
 }
 
-pub async fn rv_tcp_connect(address: String, milliseconds: u64) -> Result<Connection, String> {
-    rv_tcp_connect_detailed(address, milliseconds)
-        .await
-        .map_err(Error::plain)
-}
-
-pub async fn rv_tcp_connect_detailed(
-    address: String,
-    milliseconds: u64,
-) -> Result<Connection, Error> {
-    timeout(Duration::from_millis(milliseconds), async {
-        connection(TcpStream::connect(address).await?)
-    })
-    .await
-    .map_err(|_| Error::failure("connect TCP", "timed_out", "network operation timed out"))?
-    .map_err(|e| Error::native("connect TCP", e))
-}
-
 pub async fn rv_tcp_accept(
     listener: Listener,
     milliseconds: u64,
@@ -223,143 +185,6 @@ pub async fn rv_tcp_accept(
         .inner
         .wait(milliseconds, |socket| async move {
             connection(socket.accept().await.map_err(error)?.0).map_err(error)
-        })
-        .await
-}
-
-pub async fn rv_tcp_read(
-    stream: Connection,
-    limit: u64,
-    milliseconds: u64,
-) -> Result<Option<Arc<[u8]>>, String> {
-    rv_tcp_read_detailed(stream, limit, milliseconds)
-        .await
-        .map_err(Error::plain)
-}
-
-pub async fn rv_tcp_read_detailed(
-    stream: Connection,
-    limit: u64,
-    milliseconds: u64,
-) -> Result<Option<Arc<[u8]>>, Error> {
-    if !(1..=MAX_MESSAGE).contains(&limit) {
-        return Err(Error::failure(
-            "read TCP",
-            "invalid_input",
-            "TCP read limit must be between 1 byte and 16 MiB",
-        ));
-    }
-    stream
-        .inner
-        .wait_with(
-            milliseconds,
-            |socket| async move {
-                let mut input = socket.input.lock().await;
-                if !input.pending.is_empty() {
-                    let n = input.pending.len().min(limit as usize);
-                    return Ok(input.take(n));
-                }
-                let mut buf = vec![0; limit as usize];
-                let count = input
-                    .half
-                    .read(&mut buf)
-                    .await
-                    .map_err(|e| Error::native("read TCP", e))?;
-                Ok(Arc::from(&buf[..count]))
-            },
-            || Error::failure("read TCP", "closed", "socket closed"),
-        )
-        .await
-}
-
-pub async fn rv_tcp_read_exact(
-    stream: Connection,
-    count: u64,
-    milliseconds: u64,
-) -> Result<Option<Arc<[u8]>>, String> {
-    if count > MAX_MESSAGE {
-        return Err("TCP read count exceeds 16 MiB".into());
-    }
-    stream
-        .inner
-        .wait(milliseconds, |socket| async move {
-            let mut input = socket.input.lock().await;
-            input.fill(count as usize).await?;
-            Ok(input.take(count as usize))
-        })
-        .await
-}
-
-pub async fn rv_tcp_send_frame(
-    stream: Connection,
-    data: Arc<[u8]>,
-    milliseconds: u64,
-) -> Result<(), String> {
-    if data.len() > MAX_MESSAGE as usize {
-        return Err("TCP message exceeds 16 MiB".into());
-    }
-    stream
-        .inner
-        .write(milliseconds, |socket| async move {
-            let mut output = socket.output.lock().await;
-            output.write_u32(data.len() as u32).await.map_err(error)?;
-            output.write_all(&data).await.map_err(error)
-        })
-        .await
-}
-
-pub async fn rv_tcp_receive_frame(
-    stream: Connection,
-    limit: u64,
-    milliseconds: u64,
-) -> Result<Option<Arc<[u8]>>, String> {
-    if limit > MAX_MESSAGE {
-        return Err("TCP message limit exceeds 16 MiB".into());
-    }
-    stream
-        .inner
-        .wait(milliseconds, |socket| async move {
-            let mut input = socket.input.lock().await;
-            input.fill(4).await?;
-            let mut header = [0; 4];
-            for (dst, byte) in header.iter_mut().zip(input.pending.iter()) {
-                *dst = *byte;
-            }
-            let size = u32::from_be_bytes(header) as usize;
-            if size > limit as usize {
-                return Err("TCP message exceeds the receive limit".into());
-            }
-            input.fill(4 + size).await?;
-            input.pending.drain(..4);
-            Ok(input.take(size))
-        })
-        .await
-}
-
-pub async fn rv_tcp_write(
-    stream: Connection,
-    data: Arc<[u8]>,
-    milliseconds: u64,
-) -> Result<(), String> {
-    stream
-        .inner
-        .write(milliseconds, |socket| async move {
-            socket
-                .output
-                .lock()
-                .await
-                .write_all(&data)
-                .await
-                .map_err(error)
-        })
-        .await
-}
-
-pub async fn rv_tcp_finish(stream: Connection, milliseconds: u64) -> Result<(), String> {
-    stream
-        .inner
-        .write(milliseconds, |socket| async move {
-            socket.output.lock().await.shutdown().await.map_err(error)
         })
         .await
 }
@@ -373,61 +198,6 @@ pub struct DatagramSocket {
     pub p_address: String,
     pub p_port: u64,
     inner: Shared<UdpSocket>,
-}
-
-#[derive(Clone)]
-pub struct Datagram {
-    pub p_peer: String,
-    pub p_data: Arc<[u8]>,
-}
-
-pub async fn rv_udp_bind(bind: String) -> Result<DatagramSocket, String> {
-    let socket = UdpSocket::bind(address(&bind)?).await.map_err(error)?;
-    let local = socket.local_addr().map_err(error)?;
-    Ok(DatagramSocket {
-        p_address: local.to_string(),
-        p_port: u64::from(local.port()),
-        inner: Shared::new(socket),
-    })
-}
-
-pub async fn rv_udp_send(
-    socket: DatagramSocket,
-    peer: String,
-    data: Arc<[u8]>,
-    milliseconds: u64,
-) -> Result<(), String> {
-    if data.len() > 65_507 {
-        return Err("UDP payload exceeds 65507 bytes".into());
-    }
-    socket
-        .inner
-        .wait(milliseconds, |udp| async move {
-            let count = udp.send_to(&data, address(&peer)?).await.map_err(error)?;
-            if count != data.len() {
-                return Err("incomplete UDP datagram".into());
-            }
-            Ok(())
-        })
-        .await?
-        .ok_or_else(|| "UDP send timed out".into())
-}
-
-pub async fn rv_udp_receive(
-    socket: DatagramSocket,
-    milliseconds: u64,
-) -> Result<Option<Datagram>, String> {
-    socket
-        .inner
-        .wait(milliseconds, |udp| async move {
-            let mut buffer = vec![0; 65_535];
-            let (count, peer) = udp.recv_from(&mut buffer).await.map_err(error)?;
-            Ok(Datagram {
-                p_peer: peer.to_string(),
-                p_data: Arc::from(&buffer[..count]),
-            })
-        })
-        .await
 }
 
 pub async fn rv_udp_close(socket: DatagramSocket) {

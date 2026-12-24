@@ -33,7 +33,7 @@ Resolve a host and port using the system resolver. Returns unique socket address
 
 ### `net.tcp_listen`
 
-Bind a numeric address such as `127.0.0.1:0` or `[::1]:0`. Read `address` and `port` from the returned listener to learn where it is listening.
+Bind a numeric address such as `127.0.0.1:0` or `[::1]:0`. A bracketed IPv6 address can include a numeric interface scope, as in `[fe80::1%3]:8080`. Read `address` and `port` from the returned listener to learn where it is listening.
 
 ### `net.tcp_connect`
 

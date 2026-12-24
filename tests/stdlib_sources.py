@@ -152,6 +152,13 @@ def main():
     assert not {"color.Named", "color.Value", "color.Gradient", "color.Components", "color.Iteration", "color.Palette"} & {item["name"] for item in api}
     assert not functions["random"]["other"]
     assert len(functions["random"]["rustv"]) == 15
+    assert set(functions["net"]["rustv"]) == {
+        "net.resolve", "net.tcp_connect", "net.tcp_connect_detailed", "net.tcp_finish",
+        "net.tcp_listen", "net.tcp_read", "net.tcp_read_detailed", "net.tcp_read_exact",
+        "net.tcp_receive_frame", "net.tcp_send_frame", "net.tcp_write", "net.udp_bind",
+        "net.udp_receive", "net.udp_send",
+    }
+    assert "net.Datagram" not in {item["name"] for item in api}
     assert functions["audio"]["rustv"] == ["audio.play_wav"]
     assert functions["wav"]["rustv"] == ["wav.encode_pcm16", "wav.info", "wav.read_pcm16"]
     assert "wav.Info" not in {item["name"] for item in api}

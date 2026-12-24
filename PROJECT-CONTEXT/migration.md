@@ -44,6 +44,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/local_page.rv` validates loopback pages. The client shares the response decoder and URL parser with the portable kit. Run `python3 tests/http_server.py` and `python3 tests/local_http.py build/rustv0 build/rustv1`.
 
+- `core/net.rv` parses IP literals and numeric scopes, deduplicates DNS results and sets TCP and UDP limits. `stdlib/modules/net_host.rs` owns OS calls. Use one deadline and one lock for both parts of a framed read. Decode the length in RustV before committing the prefix. A failed or timed-out write closes the shared handle. Run `python3 tests/net.py` for short reads, mixed raw and framed I/O and loopback peers.
+
 - WebSocket upgrades, mask application, length bounds and message decoding run in `core/websocket_upgrade.rv` and `core/websocket_frame.rv`. The native adapter handles entropy, buffering, deadlines, socket I/O and TLS with `tokio-rustls`. Keep `python3 tests/net.py` passing for both roles.
 
 - HMAC-SHA256 and HKDF-SHA256 share the RustV SHA-256 implementation on native and web targets. The SDK retains `constant_time_eq` for verification and AWS-LC for native cryptographic operations and TLS. See [the library notes](library.md).

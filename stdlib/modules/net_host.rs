@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Native socket primitives. The watch channel owns each connection.
+//! Hold its read or write lock across a complete operation.
+use super::{
+    protocol::{rv__Endpoint as Endpoint, rv__length},
+    *,
+};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
+
+fn address(value: Endpoint) -> Result<SocketAddr, String> {
+    let port = u16::try_from(value.p_port).map_err(error)?;
+    let bytes = value.p_address.as_ref();
+    if let Ok(v4) = <[u8; 4]>::try_from(bytes) {
+        Ok(SocketAddr::new(Ipv4Addr::from(v4).into(), port))
+    } else {
+        let v6 = <[u8; 16]>::try_from(bytes).map_err(error)?;
+        let scope = u32::try_from(value.p_scope).map_err(error)?;
+        Ok(SocketAddrV6::new(Ipv6Addr::from(v6), port, 0, scope).into())
+    }
+}
+
+pub(super) async fn rv_lookup(
+    name: String,
+    port: u64,
+    ms: u64,
+) -> Result<Option<RvList<String>>, String> {
+    let port = u16::try_from(port).map_err(error)?;
+    let Ok(result) = timeout(
+        Duration::from_millis(ms),
+        lookup_host((name.as_str(), port)),
+    )
+    .await
+    else {
+        return Ok(None);
+    };
+    let addresses = result
+        .map_err(error)?
+        .map(|addr| addr.to_string())
+        .collect();
+    Ok(Some(RvList::from_vec(addresses)))
+}
+
+pub(super) async fn rv_listen(bind: Endpoint) -> Result<Listener, String> {
+    let socket = TcpListener::bind(address(bind)?).await.map_err(error)?;
+    let local = socket.local_addr().map_err(error)?;
+    Ok(Listener {
+        p_address: local.to_string(),
+        p_port: u64::from(local.port()),
+        inner: Shared::new(socket),
+    })
+}
+
+pub(super) async fn rv_issue(operation: String, kind: String, detail: String) -> Error {
+    Error::failure(&operation, &kind, detail)
+}
+
+pub(super) async fn rv_connect(name: String, ms: u64) -> Result<Option<Connection>, Error> {
+    let result = timeout(Duration::from_millis(ms), TcpStream::connect(name)).await;
+    result
+        .ok()
+        .map(|stream| stream.and_then(connection))
+        .transpose()
+        .map_err(|e| Error::native("connect TCP", e))
+}
+
+pub(super) async fn rv_read_some(
+    stream: Connection,
+    size: u64,
+    ms: u64,
+) -> Result<Option<Arc<[u8]>>, Error> {
+    stream
+        .inner
+        .wait_with(
+            ms,
+            |socket| async move {
+                let mut input = socket.input.lock().await;
+                if !input.pending.is_empty() {
+                    let n = input.pending.len().min(size as usize);
+                    return Ok(input.take(n));
+                }
+                let mut buf = vec![0; size as usize];
+                let count = input
+                    .half
+                    .read(&mut buf)
+                    .await
+                    .map_err(|e| Error::native("read TCP", e))?;
+                Ok(Arc::from(&buf[..count]))
+            },
+            || Error::failure("read TCP", "closed", "socket closed"),
+        )
+        .await
+}
+
+pub(super) async fn rv_receive(
+    stream: Connection,
+    prefix: u64,
+    size: u64,
+    ms: u64,
+) -> Result<Option<Arc<[u8]>>, String> {
+    stream
+        .inner
+        .wait(ms, |socket| async move {
+            let mut input = socket.input.lock().await;
+            let header = prefix as usize;
+            input.fill(header).await?;
+            let bytes = input.pending.iter().take(header).copied().collect();
+            let count = rv__length(bytes, size).await? as usize;
+            input.fill(header + count).await?;
+            input.pending.drain(..header);
+            Ok(input.take(count))
+        })
+        .await
+}
+
+pub(super) async fn rv_transmit(
+    stream: Connection,
+    prefix: Arc<[u8]>,
+    data: Option<Arc<[u8]>>,
+    ms: u64,
+) -> Result<bool, String> {
+    let result = stream
+        .inner
+        .wait(ms, |socket| async move {
+            let mut output = socket.output.lock().await;
+            if !prefix.is_empty() {
+                output.write_all(&prefix).await.map_err(error)?;
+            }
+            match data {
+                Some(payload) => output.write_all(&payload).await.map_err(error),
+                None => output.shutdown().await.map_err(error),
+            }
+        })
+        .await?;
+    Ok(result.is_some())
+}
+
+pub(super) async fn rv_bind_datagram(bind: Endpoint) -> Result<DatagramSocket, String> {
+    let socket = UdpSocket::bind(address(bind)?).await.map_err(error)?;
+    let local = socket.local_addr().map_err(error)?;
+    Ok(DatagramSocket {
+        p_address: local.to_string(),
+        p_port: u64::from(local.port()),
+        inner: Shared::new(socket),
+    })
+}
+
+pub(super) async fn rv_send_datagram(
+    socket: DatagramSocket,
+    peer: Result<Endpoint, String>,
+    data: Arc<[u8]>,
+    ms: u64,
+) -> Result<Option<u64>, String> {
+    socket
+        .inner
+        .wait(ms, |udp| async move {
+            let count = udp.send_to(&data, address(peer?)?).await.map_err(error)?;
+            Ok(count as u64)
+        })
+        .await
+}
+
+pub(super) async fn rv_read_datagram(
+    socket: DatagramSocket,
+    size: u64,
+    ms: u64,
+) -> Result<Option<(String, Arc<[u8]>)>, String> {
+    socket
+        .inner
+        .wait(ms, |udp| async move {
+            let mut buffer = vec![0; size as usize];
+            let (count, peer) = udp.recv_from(&mut buffer).await.map_err(error)?;
+            Ok((peer.to_string(), Arc::from(&buffer[..count])))
+        })
+        .await
+}

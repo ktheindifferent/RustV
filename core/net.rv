@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The OS owns sockets and deadlines. Keep presentation, bounds,
+// network byte order and the rules for reusing a connection here.
+use std net;
+use std binary;
+use std bytes as buf;
+use std error;
+use std text as utf8;
+use std url;
+
+const MAX_MESSAGE = 16777216;
+const ADDRESS_ERROR = "expected an IP address and port, such as 127.0.0.1:0";
+struct _Endpoint(bytes address, int port, int scope);
+
+host fn lookup(text name, int port, int delay) -> result<option<list<text>>>;
+host fn listen(_Endpoint local) -> result<net.Listener>;
+host fn connect(text name, int delay) -> result<option<net.Connection>,error.Error>;
+host fn issue(text operation, text kind, text detail) -> error.Error;
+host fn read_some(net.Connection stream, int size, int delay) -> result<option<bytes>,error.Error>;
+host fn receive(net.Connection stream, int prefix, int size, int delay) -> result<option<bytes>>;
+host fn transmit(net.Connection stream, bytes prefix, option<bytes> payload, int delay) -> result<bool>;
+host fn bind_datagram(_Endpoint local) -> result<net.DatagramSocket>;
+host fn send_datagram(net.DatagramSocket socket, result<_Endpoint> peer, bytes data, int delay)
+    -> result<option<int>>;
+host fn read_datagram(net.DatagramSocket socket, int size, int delay) -> result<option<(text,bytes)>>;
+
+fn _number(text value, int maximum) -> option<int> {
+    let n = utf8.byte_len(value);
+    if n == 0 { return none(); }
+    let mut result = 0;
+    for i in 0..n {
+        let c = text_byte_at(value, i);
+        if c < 48 || c > 57 { return none(); }
+        result = result * 10 + (c - 48);
+        if result > maximum { return none(); }
+    }
+    some(result)
+}
+
+// A literal bind never resolves a DNS name. A scope number belongs to
+// the interface, so keep it separate from the 16 network-order octets.
+fn _literal(text value) -> option<_Endpoint> {
+    let v6 = utf8.starts_with(value, "[");
+    let fields = text_split(value, if v6 { "]:" } else { ":" });
+    if list_len(fields) != 2 { return none(); }
+    let port = _number(fields[1], 65535)?;
+    let mut host = fields[0];
+    let mut scope = 0;
+    if v6 {
+        let parts = text_split(utf8.get_range(host, 1, none(), false)?, "%");
+        if list_len(parts) > 2 { return none(); }
+        if list_len(parts) == 2 { scope = _number(parts[1], 4294967295)?; }
+        host = parts[0];
+    }
+    let ip = url.ip(host)?;
+    if (ip.version == 6) != v6 { return none(); }
+    some(_Endpoint(ip.octets, port, scope))
+}
+
+fn _endpoint(text name) -> result<_Endpoint> {
+    option_ok_or(_literal(name), ADDRESS_ERROR)
+}
+
+fn resolve(text host, int port, int milliseconds) -> result<list<text>> {
+    if port > 65535 { return err("port must be in 0..=65535"); }
+    let some(found) = lookup(host, port, milliseconds)? else { return err("network operation timed out"); };
+    let mut seen = set<text>();
+    let mut addresses = list<text>();
+    for address in found {
+        if set_contains(seen, address) { continue; }
+        set_insert(seen, address);
+        push(addresses, address);
+    }
+    ok(addresses)
+}
+
+fn tcp_listen(text bind) -> result<net.Listener> { listen(_endpoint(bind)?) }
+
+fn _plain<T>(result<T,error.Error> outcome) -> result<T> {
+    match outcome {
+        ok(value) { ok(value) }
+        err(reason) { err(error.message(error.root(reason))) }
+    }
+}
+
+fn tcp_connect_detailed(text address, int milliseconds) -> result<net.Connection,error.Error> {
+    let some(stream) = connect(address, milliseconds)? else {
+        return err(issue("connect TCP", "timed_out", "network operation timed out"));
+    };
+    ok(stream)
+}
+
+fn tcp_connect(text address, int milliseconds) -> result<net.Connection> {
+    _plain(tcp_connect_detailed(address, milliseconds))
+}
+
+fn tcp_read_detailed(net.Connection stream, int limit, int milliseconds)
+    -> result<option<bytes>,error.Error> {
+    if limit == 0 || limit > MAX_MESSAGE {
+        return err(issue("read TCP", "invalid_input", "TCP read limit must be between 1 byte and 16 MiB"));
+    }
+    read_some(stream, limit, milliseconds)
+}
+
+fn tcp_read(net.Connection stream, int limit, int milliseconds) -> result<option<bytes>> {
+    _plain(tcp_read_detailed(stream, limit, milliseconds))
+}
+
+// The native cursor keeps the prefix and incomplete payload together
+// under one lock. Never advance the cursor until both are available.
+fn tcp_read_exact(net.Connection stream, int count, int milliseconds) -> result<option<bytes>> {
+    if count > MAX_MESSAGE { return err("TCP read count exceeds 16 MiB"); }
+    receive(stream, 0, count, milliseconds)
+}
+
+fn _length(bytes prefix, int limit) -> result<int> {
+    if buf.len(prefix) == 0 { return ok(limit); }
+    let ok(size) = binary.uint(binary.reader(prefix), 4, false) else { return err("short TCP header"); };
+    if size.value > limit { return err("TCP message exceeds the receive limit"); }
+    ok(size.value)
+}
+
+fn tcp_receive_frame(net.Connection stream, int limit, int milliseconds) -> result<option<bytes>> {
+    if limit > MAX_MESSAGE { return err("TCP message limit exceeds 16 MiB"); }
+    receive(stream, 4, limit, milliseconds)
+}
+
+// A failed write can leave a partial message on the wire. A later
+// writer must never append to a stream in that state.
+fn _write(net.Connection stream, bytes prefix, option<bytes> payload, int delay) -> result<unit> {
+    let reason = match transmit(stream, prefix, payload, delay) {
+        ok(sent) {
+            if sent { return ok(()); }
+            "network write timed out"
+        }
+        err(problem) { problem }
+    };
+    net.tcp_close(stream);
+    err(reason)
+}
+
+fn tcp_send_frame(net.Connection stream, bytes data, int milliseconds) -> result<unit> {
+    let n = buf.len(data);
+    if n > MAX_MESSAGE { return err("TCP message exceeds 16 MiB"); }
+    let ok(prefix) = binary.pack_uint(n, 4, false) else { return err("invalid TCP length"); };
+    _write(stream, prefix, some(data), milliseconds)
+}
+
+fn tcp_write(net.Connection stream, bytes data, int milliseconds) -> result<unit> {
+    _write(stream, b"", some(data), milliseconds)
+}
+
+fn tcp_finish(net.Connection stream, int milliseconds) -> result<unit> {
+    _write(stream, b"", none(), milliseconds)
+}
+
+struct Datagram(text peer, bytes data);
+
+fn udp_bind(text bind) -> result<net.DatagramSocket> {
+    bind_datagram(_endpoint(bind)?)
+}
+
+fn udp_send(net.DatagramSocket socket, text peer, bytes data, int milliseconds) -> result<unit> {
+    let n = buf.len(data);
+    if n > 65507 { return err("UDP payload exceeds 65507 bytes"); }
+    // Resolve the handle state before reporting a malformed peer.
+    let sent = send_datagram(socket, _endpoint(peer), data, milliseconds)?;
+    let some(count) = sent else { return err("UDP send timed out"); };
+    if count != n { return err("incomplete UDP datagram"); }
+    ok(())
+}
+
+fn udp_receive(net.DatagramSocket socket, int milliseconds) -> result<option<Datagram>> {
+    let some((peer, data)) = read_datagram(socket, 65535, milliseconds)? else { return ok(none()); };
+    ok(some(Datagram(peer, data)))
+}

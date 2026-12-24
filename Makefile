@@ -109,7 +109,7 @@ IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/sha256_stream.rs build/library_arc
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records layout log math matrix modbus mqtt multipart music navigation neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records layout log math matrix modbus mqtt multipart music navigation net neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -810,6 +810,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/forms.rs build/forms-stage2.rs
 	build/rustv2 emit-module core/navigation.rv -o build/navigation-stage2.rs
 	cmp build/navigation.rs build/navigation-stage2.rs
+	build/rustv2 emit-module core/net.rv -o build/net-stage2.rs
+	cmp build/net.rs build/net-stage2.rs
 	build/rustv2 emit-module core/neural.rv -o build/neural-stage2.rs
 	cmp build/neural.rs build/neural-stage2.rs
 	build/rustv2 emit-module core/tensor.rv core/tensor_quantized.rv core/tensor_spatial.rv -o build/tensor-stage2.rs
