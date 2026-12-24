@@ -159,6 +159,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
         (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
         (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
+        (Path::new("core/native_keys.rv"), include_str!("../core/native_keys.rv")),
         (Path::new("core/native_ata.rv"), include_str!("../core/native_ata.rv")),
         (Path::new("core/native_io.rv"), include_str!("../core/native_io.rv")),
         (Path::new("core/native_blocks.rv"), include_str!("../core/native_blocks.rv")),
@@ -247,6 +248,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type PmTimer = rv_PmTimer;
         pub type Tick = rv_Tick;
         pub type Alarm = rv_Alarm;
+        pub type Modifiers = rv_Modifiers;
+        pub type KeyEvent = rv_KeyEvent;
         pub type BootInfo = rv_BootInfo;
         pub type MemoryRegion = rv_MemoryRegion;
         pub type FrameStats = rv_FrameStats;

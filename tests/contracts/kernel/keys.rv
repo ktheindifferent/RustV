@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+fn key_feed(native.Buffer state, native.View bytes) -> option<native.KeyEvent> {
+    let mut last = none::<native.KeyEvent>();
+    for i in 0..native.length(bytes) { last = native.key_step(state,native.u8(bytes,i)); }
+    last
+}
+
+fn key_characters(native.Buffer state, int first, native.View expected) -> bool {
+    let view = native.view(state);
+    for i in 0..native.length(expected) {
+        let code = first+i;
+        let some(a) = native.key_step(state,code) else { return false; };
+        let some(b) = native.key_step(state,code) else { return false; };
+        if a.code!=code || !a.pressed || a.repeat || a.ascii!=some(native.u8(expected,i)) ||
+            b.ascii!=a.ascii || !b.pressed || !b.repeat || !native.key_held(view,code) { return false; }
+        let some(up) = native.key_step(state,code+128) else { return false; };
+        if up.code!=code || up.pressed || up.repeat || up.ascii!=none() ||
+            native.key_for_line(up)!=none() || native.key_held(view,code) ||
+            native.key_step(state,code+128)!=none() { return false; }
+    }
+    true
+}
+
+export fn test_kernel_keys_layout(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let short = native.region(out,0,n%40);
+    if native.keyboard_init(short) || native.key_release_all(short) || !guard(out,0) ||
+        native.key_modifiers(native.view(short))!=none() || native.key_step(short,0x1e)!=none() {
+        return violation(report,b"short keyboard state");
+    }
+    if !native.keyboard_init(out) || !guard(out,40) { return violation(report,b"keyboard bounds"); }
+    let keys = native.view(out);
+    if !key_characters(out,2,b"1234567890-=") || !key_characters(out,16,b"qwertyuiop[]") ||
+        !key_characters(out,30,b"asdfghjkl;'`") || !key_characters(out,43,b"\\zxcvbnm,./") {
+        return violation(report,b"lowercase");
+    }
+    let shift = if n%2==0 { 0x2a } else { 0x36 };
+    native.key_step(out,shift);
+    if !key_characters(out,2,b"!@#$%^&*()_+") || !key_characters(out,16,b"QWERTYUIOP{}") ||
+        !key_characters(out,30,b"ASDFGHJKL:\"~") || !key_characters(out,43,b"|ZXCVBNM<>?") {
+        return violation(report,b"shifted");
+    }
+    let some(caps) = key_feed(out,hex"3a3a") else { return violation(report,b"caps"); };
+    if !caps.repeat || !caps.modifiers.caps_lock || !caps.modifiers.shift ||
+        !key_characters(out,30,b"asdfghjkl:\"~") { return violation(report,b"caps repeat"); }
+    native.key_step(out,shift+128);
+    native.key_step(out,0xba);
+    if !key_characters(out,16,b"QWERTYUIOP[]") || !key_characters(out,2,b"1234567890-=") {
+        return violation(report,b"caps lock");
+    }
+    let some(ctrl) = key_feed(out,hex"e01d1d9d") else { return violation(report,b"control"); };
+    if !ctrl.modifiers.control || !native.key_held(keys,0x9d) || native.key_held(keys,0x1d) ||
+        !key_characters(out,16,hex"11170512141915090f101b1d") {
+        return violation(report,b"right control");
+    }
+    let some(locks) = key_feed(out,hex"e09d4545c546c6") else { return violation(report,b"locks"); };
+    if !locks.modifiers.num_lock || !locks.modifiers.scroll_lock || locks.modifiers.control ||
+        !key_characters(out,0x47,b"789-456+1230.") { return violation(report,b"numeric keypad"); }
+    native.put_u8(out,7,7);
+    if native.key_modifiers(keys)!=none() || native.key_step(out,0)!=none() ||
+        native.key_held(keys,~0) || native.u8(keys,7)!=7 || !guard(out,40) {
+        return violation(report,b"corrupt state");
+    }
+    0
+}
+
+export fn test_kernel_keys_sequences(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    native.keyboard_init(out);
+    let keys = native.view(out);
+    let some(shot) = key_feed(out,hex"e02ae037") else { return violation(report,b"print screen"); };
+    if shot.code!=0xb7 || !shot.pressed || shot.repeat || shot.modifiers.shift ||
+        shot.ascii!=none() || !native.key_held(keys,0xb7) { return violation(report,b"fake shift"); }
+    let some(up) = key_feed(out,hex"e0b7") else { return violation(report,b"print screen break"); };
+    if up.pressed || up.code!=shot.code || key_feed(out,hex"e0aa")!=none() {
+        return violation(report,b"fake release");
+    }
+    let pause = hex"e11d45e19dc5";
+    for i in 0..5 {
+        if native.key_step(out,native.u8(pause,i))!=none() { return violation(report,b"pause prefix"); }
+    }
+    let some(hit) = native.key_step(out,0xc5) else { return violation(report,b"pause"); };
+    if hit.code!=255 || hit.modifiers.control || hit.modifiers.num_lock || !hit.pressed ||
+        native.key_held(keys,255) { return violation(report,b"momentary pause"); }
+    key_feed(out,native.slice(pause,0,1+n%5));
+    let some(letter) = native.key_step(out,0x10) else { return violation(report,b"resync"); };
+    if letter.ascii!=some(113) { return violation(report,b"lost key after broken prefix"); }
+    let some(block) = key_feed(out,hex"e038e05b1e") else { return violation(report,b"modifiers"); };
+    if !block.modifiers.meta || !block.modifiers.alt || block.ascii!=none() ||
+        native.key_for_line(block)!=none() { return violation(report,b"consumed shortcut"); }
+    key_feed(out,hex"3a2ae01de0");
+    if n%3==0 { native.key_release_all(out); }
+    else { native.key_step(out,if n%3==1 { 0 } else { 255 }); }
+    let some(m) = native.key_modifiers(keys) else { return violation(report,b"after overrun"); };
+    if !m.caps_lock || m.shift || m.control || m.alt || m.meta || native.key_held(keys,0x10) ||
+        !key_characters(out,16,b"Q") { return violation(report,b"stuck modifiers"); }
+    0
+}
+
+export fn test_kernel_keys_line(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    native.keyboard_init(out);
+    let line = native.region(work,0,80);
+    native.line_init(line);
+    // "Acd", left twice, insert b, delete c, End, keypad Enter.
+    let packet = hex"2a1e9eaa2eae20a0e04be0cbe04be0cb30b0e053e0d3e04fe0cfe01ce09c";
+    let mut replies = 0;
+    for i in 0..native.length(packet) {
+        let some(event) = native.key_step(out,native.u8(packet,i)) else { continue; };
+        let some(c) = native.key_for_line(event) else { continue; };
+        let some(s) = native.line_step(line,c) else { return violation(report,b"editor state"); };
+        if s.rejected || s.cancelled { return violation(report,b"rejected command"); }
+        if s.complete { replies += 1; }
+    }
+    if replies!=1 || !native.equal(native.line_text(native.view(line)),b"Abd") {
+        return violation(report,b"unexpected edit");
+    }
+    let some(escape) = key_feed(out,hex"01") else { return violation(report,b"escape"); };
+    if native.key_for_line(escape)!=some(3) { return violation(report,b"cancel"); }
+    let some(ctrl) = key_feed(out,hex"1d2e") else { return violation(report,b"interrupt"); };
+    if native.key_for_line(ctrl)!=some(3) { return violation(report,b"control C"); }
+    0
+}
+
+// Reference model with one byte per key. Interleave both sides of each
+// modifier with navigation, toggle and character events.
+export fn test_kernel_keys_stream(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let ordinary = hex"2a361d383a45461e302e4739521c";
+    let extra = hex"1d385b5c4b4d47531c35";
+    if !native.keyboard_init(out) { return violation(report,b"init"); }
+    native.fill_u8(work,0,256,0);
+    let keys = native.view(out);
+    let seen = native.view(work);
+    let mut caps = false;
+    let mut digits = false;
+    let mut scroll = false;
+    for i in 0..native.length(data) {
+        let c = native.u8(data,i);
+        let ext = (c & 64)!=0;
+        let down = (c & 128)==0;
+        let pool = if ext { extra } else { ordinary };
+        let raw = native.u8(pool,(c & 63)%native.length(pool));
+        let code = if ext { 128+raw } else { raw };
+        let held = native.u8(seen,code)!=0;
+        if ext && native.key_step(out,224)!=none() { return violation(report,b"early event"); }
+        let got = native.key_step(out,if down { raw } else { raw+128 });
+        if down && !held {
+            if code==0x3a { caps = !caps; }
+            if code==0x45 { digits = !digits; }
+            if code==0x46 { scroll = !scroll; }
+        }
+        native.put_u8(work,code,if down { 1 } else { 0 });
+        if let some(event) = got {
+            if event.code!=code || event.pressed!=down || event.repeat!=(held && down) || (!down && !held) {
+                return violation(report,b"key transition");
+            }
+            let m = event.modifiers;
+            if m.shift!=(native.u8(seen,42)+native.u8(seen,54)>0) ||
+                m.control!=(native.u8(seen,29)+native.u8(seen,157)>0) ||
+                m.alt!=(native.u8(seen,56)+native.u8(seen,184)>0) ||
+                m.meta!=(native.u8(seen,219)+native.u8(seen,220)>0) ||
+                m.caps_lock!=caps || m.num_lock!=digits || m.scroll_lock!=scroll ||
+                native.key_modifiers(keys)!=some(m) { return violation(report,b"keyboard flags"); }
+        } else if down || held { return violation(report,b"lost input"); }
+        if native.key_held(keys,code)!=down { return violation(report,b"held bit"); }
+    }
+    for k in 0..256 {
+        if native.key_held(keys,k)!=(native.u8(seen,k)!=0) { return violation(report,b"bitset"); }
+    }
+    if !guard(out,40) || !guard(work,256) { return violation(report,b"write outside state"); }
+    0
+}

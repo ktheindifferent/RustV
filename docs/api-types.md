@@ -3010,6 +3010,14 @@ One [serial callback](api/native.md#handle-a-serial-event). `bool opened` marks 
 
 A `native.Writer output`, a `bool more` continuation flag and an `option<int> status` exit code. Return one of the three serial actions to the adapter.
 
+### `native.KeyEvent`
+
+A [key transition](api/native.md#decode-a-pc-keyboard) exposes `int code`, `bool pressed`, `bool repeat`, `native.Modifiers modifiers` and `option<int> ascii`. Check `pressed` and `repeat` separately to handle a shortcut only on the first press.
+
+### `native.Modifiers`
+
+A [keyboard](api/native.md#decode-a-pc-keyboard) snapshot has `bool shift`, `bool control`, `bool alt`, `bool meta`, `bool caps_lock`, `bool num_lock` and `bool scroll_lock`.
+
 ### `native.LineState`
 
 A snapshot of an [editable line](api/native.md#edit-a-line-of-input). The `int size`, `int cursor` and `int limit` count bytes. Check `bool complete`, `bool cancelled` and `bool rejected` before processing a submitted line.

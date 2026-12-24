@@ -1649,6 +1649,78 @@ Send the final prefix, drain transmission and stop with a status between 0 and 1
 
 Encode the output size in the low 16 bits. The upper bits are zero to wait, one to continue, or the exit status plus two to stop. An invalid status, simultaneous exit and continuation, a failed writer, a size over 4,096 or an empty continuation returns `none()`. A kernel built with `--serial` returns a `native.SerialReply` and leaves encoding to the adapter.
 
+## Decode a PC keyboard
+
+Use 40 bytes per keyboard and feed translated [scan code set 1](https://wiki.osdev.org/PS2_Keyboard#Scan_Code_Set_1) from the first keyboard port. Supply the controller bytes in order. Preserve the buffer between calls, even when there is no event. For another keyboard layout, use the physical code and modifier flags to select characters yourself.
+
+This example shares a workspace between the key decoder and the [line editor](#edit-a-line-of-input). Pass `reset` on the first call. Pass `lost` if bytes went missing. Call once per input byte and use the returned length when someone submits a nonempty line. For example, `2a 1e 9e aa 30 b0 1c` submits `Ab`. Read it with `native.line_text` over the 256-byte line region.
+
+```rustv
+use native;
+
+export fn type_one(native.Buffer work, int scan, bool reset, bool lost) -> int {
+    if native.capacity(work)<296 { return 0; }
+    let keys = native.region(work,0,40);
+    let line = native.region(work,40,256);
+    if reset && (!native.keyboard_init(keys) || !native.line_init(line)) { return 0; }
+    if lost && !native.key_release_all(keys) { return 0; }
+    let some(event) = native.key_step(keys,scan) else { return 0; };
+    let state = native.view(keys);
+    let some(modifiers) = native.key_modifiers(state) else { return 0; };
+    if modifiers.meta || native.key_held(state,0x38) { return 0; }
+    let some(byte) = native.key_for_line(event) else { return 0; };
+    let some(next) = native.line_step(line,byte) else { return 0; };
+    if !next.complete || next.cancelled || next.rejected { return 0; }
+    next.size
+}
+
+// A second input source can inject a Delete press into the same editor.
+export fn delete_at_cursor(native.Buffer work) -> bool {
+    if native.capacity(work)<296 { return false; }
+    let flags = native.Modifiers(false,false,false,false,false,false,false);
+    let key = native.KeyEvent(0xd3,true,false,flags,none());
+    let some(byte) = native.key_for_line(key) else { return false; };
+    let some(next) = native.line_step(native.region(work,40,256),byte) else { return false; };
+    !next.rejected
+}
+```
+
+### `native.Modifiers`
+
+Describe Shift, Ctrl, Alt, Meta, Caps Lock, Num Lock and Scroll Lock in that order. This lets a different input device supply its own modifier snapshot.
+
+### `native.KeyEvent`
+
+Make a key transition from a physical code, press and repeat flags, modifiers and an optional ASCII value. For example, a USB keyboard driver can supply a translated event directly to `native.key_for_line`. Constructing a value leaves the decoder's state unchanged.
+
+### `native.keyboard_init`
+
+Initialize the first 40 bytes. Return false without writing to a smaller buffer. Initially no keys or locks are active. Keep a separate state per device.
+
+### `native.key_step`
+
+Consume one byte. A key event reports the physical key and modifier state after the transition. A press can carry a US ASCII value. Releases, Alt and Meta do not produce characters. Shift and Caps Lock combine on letters. Shift inverts Num Lock for keypad digits. A repeated press never toggles a lock twice.
+
+The code is the make byte without the break bit. Add 128 for a key introduced by `E0`. For example, left Ctrl is `0x1d` and right Ctrl is `0x9d`. The extended Left arrow is `0xcb` and the keypad 4 key is `0x4b`. Print Screen has code `0xb7`. Pause emits one press with code 255 and never remains held.
+
+Return `none()` for an incomplete sequence, a fake Shift prefix, an unsupported code, an unmatched release, an invalid buffer or an input above 255. The decoder handles ordinary US keys, F1–F12, keypad, navigation, Print Screen, Pause, Break, Meta and Menu. Feed translated scan bytes only, after handling device commands and any auxiliary port data.
+
+### `native.key_held`
+
+Test the physical key by code, even when it has no character. An invalid code or state returns false.
+
+### `native.key_modifiers`
+
+Read both sides of Shift, Ctrl, Alt and Meta as combined flags. The lock flags are local toggles. Driving keyboard LEDs is a separate device operation.
+
+### `native.key_release_all`
+
+Clear held keys and partial sequences after losing input. Preserve lock toggles. Input bytes `00` and `ff` trigger the same reset. Return false for invalid storage.
+
+### `native.key_for_line`
+
+Map a pressed key to a single `native.line_step` byte. Accept printable characters, Enter, Tab, Backspace, Left, Right, Home, End, Delete and the editor's Ctrl commands. Escape cancels the current line. Ignore releases and unsupported shortcuts.
+
 ## Edit a line of input
 
 Reserve 24 bytes of state and 1 to 4,096 bytes of payload. This example processes one packet, which can stop in the middle of a character. Read the submitted bytes before sending another key.

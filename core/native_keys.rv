@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Translated scan set 1, as delivered by a PC keyboard controller.
+// A tagged header holds lock toggles and the partial sequence. One
+// bit per physical key follows, independent of the character layout.
+use native;
+
+copy struct Modifiers(bool shift, bool control, bool alt, bool meta,
+    bool caps_lock, bool num_lock, bool scroll_lock);
+copy struct KeyEvent(int code, bool pressed, bool repeat, Modifiers modifiers,
+    option<int> ascii);
+
+fn keyboard_init(native.Buffer state) -> bool {
+    if native.capacity(state) < 40 { return false; }
+    native.fill_u8(state,6,34,0);
+    native.copy(state,0,b"RVKEY1",0,6)
+}
+
+fn _key_valid(native.View state) -> bool {
+    native.length(state) >= 40 && native.equal(native.slice(state,0,6),b"RVKEY1") &&
+        native.u8(state,6) < 8 && native.u8(state,7) <= 6
+}
+
+fn _held(native.View state, int key) -> bool {
+    (native.u8(state,8+key/8) & (1 << (key%8))) != 0
+}
+
+fn key_held(native.View state, int code) -> bool {
+    code > 0 && code < 255 && _key_valid(state) && _held(state,code)
+}
+
+// A controller overrun loses key transitions. Preserve lock toggles
+// but never leave an unmatched modifier held after losing a byte.
+fn key_release_all(native.Buffer state) -> bool {
+    if !_key_valid(native.view(state)) { return false; }
+    native.fill_u8(state,7,33,0)
+}
+
+fn _key_modifiers(native.View state, int locks) -> Modifiers {
+    Modifiers(_held(state,0x2a) || _held(state,0x36),
+        _held(state,0x1d) || _held(state,0x9d),
+        _held(state,0x38) || _held(state,0xb8),
+        _held(state,0xdb) || _held(state,0xdc),
+        (locks & 1)!=0,(locks & 2)!=0,(locks & 4)!=0)
+}
+
+fn key_modifiers(native.View state) -> option<Modifiers> {
+    if !_key_valid(state) { return none(); }
+    some(_key_modifiers(state,native.u8(state,6)))
+}
+
+// Ignore the fake shifts around Print Screen and some navigation keys.
+// Keep the high bit for an extended key, independent of press/release.
+fn _key_number(int raw, bool extended) -> int {
+    let code = raw & 127;
+    if !extended {
+        if (code>0 && code<=0x53) || (code>=0x56 && code<=0x58) { return code; }
+    } else if code==0x1c || code==0x1d || code==0x35 || code==0x37 || code==0x38 ||
+        (code>=0x46 && code<=0x53 && code!=0x4a && code!=0x4c && code!=0x4e) ||
+        (code>=0x5b && code<=0x5d) {
+        return code+128;
+    }
+    0
+}
+
+// US layout. Lock state affects letters and keypad digits separately.
+// Keep the physical event even when there is no ASCII representation.
+fn _key_char(int code, Modifiers m) -> option<int> {
+    if m.alt || m.meta { return none(); }
+    if code==1 { return some(27); }
+    if code==14 { return some(8); }
+    if code==15 { return some(9); }
+    if code==0x1c || code==0x9c { return some(13); }
+    if code==0x39 { return if m.control { some(0) } else { some(32) }; }
+    let mut c = 0;
+    if code>=2 && code<=13 {
+        c = if m.shift { native.u8(b"!@#$%^&*()_+",code-2) }
+            else { native.u8(b"1234567890-=",code-2) };
+    } else if code>=0x10 && code<=0x1b {
+        c = if m.shift { native.u8(b"qwertyuiop{}",code-0x10) }
+            else { native.u8(b"qwertyuiop[]",code-0x10) };
+    } else if code>=0x1e && code<=0x29 {
+        c = if m.shift { native.u8(b"asdfghjkl:\"~",code-0x1e) }
+            else { native.u8(b"asdfghjkl;'`",code-0x1e) };
+    } else if code==0x2b || code==0x56 {
+        c = if m.shift { 124 } else { 92 };
+    } else if code>=0x2c && code<=0x35 {
+        c = if m.shift { native.u8(b"zxcvbnm<>?",code-0x2c) }
+            else { native.u8(b"zxcvbnm,./",code-0x2c) };
+    } else if code==0x37 { c = 42; }
+    else if code==0xb5 { c = 47; }
+    else if code==0x4a { c = 45; }
+    else if code==0x4e { c = 43; }
+    else if code>=0x47 && code<=0x53 && m.num_lock!=m.shift {
+        c = native.u8(b"789-456+1230.",code-0x47);
+    } else { return none(); }
+    if m.control {
+        if c>=97 && c<=122 { return some(c-96); }
+        if c>=91 && c<=95 { return some(c-64); }
+        if c==64 { return some(0); }
+        return none();
+    }
+    if c>=97 && c<=122 && m.shift!=m.caps_lock { c -= 32; }
+    some(c)
+}
+
+fn key_step(native.Buffer storage, int byte) -> option<KeyEvent> {
+    let state = native.view(storage);
+    if byte>255 || !_key_valid(state) { return none(); }
+    if byte==0 || byte==255 {
+        key_release_all(storage);
+        return none();
+    }
+    if byte==0xfa || byte==0xfe { return none(); } // ACK or resend
+    let prefix = native.u8(state,7);
+    native.put_u8(storage,7,0);
+    if prefix>=2 {
+        // Pause has no separate release. Ignore its embedded Ctrl and
+        // Num Lock bytes. On a mismatch reconsider the offending byte.
+        if byte==native.u8(hex"1d45e19dc5",prefix-2) {
+            if prefix<6 {
+                native.put_u8(storage,7,prefix+1);
+                return none();
+            }
+            return some(KeyEvent(255,true,false,_key_modifiers(state,native.u8(state,6)),none()));
+        }
+    }
+    if byte==0xe0 || byte==0xe1 {
+        native.put_u8(storage,7,byte-0xdf);
+        return none();
+    }
+    let code = _key_number(byte,prefix==1);
+    if code==0 { return none(); }
+    let down = byte<128;
+    let held = _held(state,code);
+    if !down && !held { return none(); }
+    let slot = 8+code/8;
+    let mask = 1 << (code%8);
+    let old = native.u8(state,slot);
+    let bits = if down { old | mask } else { old & ~mask };
+    native.put_u8(storage,slot,bits);
+    let mut locks = native.u8(state,6);
+    if down && !held {
+        if code==0x3a { locks = locks ^ 1; }
+        if code==0x45 { locks = locks ^ 2; }
+        if code==0x46 { locks = locks ^ 4; }
+        native.put_u8(storage,6,locks);
+    }
+    let modifiers = _key_modifiers(state,locks);
+    let ascii = if down { _key_char(code,modifiers) } else { none::<int>() };
+    some(KeyEvent(code,down,down && held,modifiers,ascii))
+}
+
+// Translate editing keys directly to the control bytes understood by
+// line_step. An unsupported shortcut must not invalidate a pending line.
+fn key_for_line(KeyEvent event) -> option<int> {
+    if !event.pressed || event.modifiers.alt || event.modifiers.meta { return none(); }
+    if event.code==1 { return some(3); }
+    if let some(c) = event.ascii {
+        if (c>=1 && c<=6) || (c>=8 && c<=11) || c==13 || c==21 || c==23 ||
+            (c>=32 && c<=126) { return some(c); }
+        return none();
+    }
+    let k = event.code;
+    if k==0xc7 || k==0x47 { return some(1); }
+    if k==0xcf || k==0x4f { return some(5); }
+    if k==0xcb || k==0x4b { return some(2); }
+    if k==0xcd || k==0x4d { return some(6); }
+    if k==0xd3 || k==0x53 { return some(4); }
+    none()
+}

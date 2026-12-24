@@ -199,6 +199,18 @@ choices, intermediate sampling, early input and an injected read error.
 `tests/uefi_qemu.rv` also drives [Split Clock](../docs/kernels.md#time-laps-with-split-clock)
 with and without video and with a damaged comparison table.
 
+## Keyboard decoding
+
+`core/native_keys.rv` processes translated scan set 1 in a caller-owned
+40-byte region. Keep physical key numbers independent of ASCII. The high
+bit distinguishes an extended key and Pause has no release. Release keys
+on input loss without toggling locks. `native.key_for_line` maps editing
+commands to the same control bytes as the serial editor.
+
+Run `python3 tools/contracts.py kernel.keys kernel.serial_editor --stage 2 --cases 256 --timeout 720`.
+`tests/contracts/kernel/keys.rv` compares the held-key bitmap with a byte
+per key, checks split sequences and exercises [line editing](../docs/api/native.md#decode-a-pc-keyboard).
+
 ## Serial handoff
 
 `rustv-os --serial` replaces the entry with a checked callback. The CLI
