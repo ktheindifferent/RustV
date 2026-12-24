@@ -123,6 +123,18 @@ or **Most missed outcomes** to review the largest gaps first. Both sorts
 use trial counts when present. Older reports without both measurements
 use overall hits and omit the two trial filters.
 
+Choose **Browse** in a coverage section to search its source files.
+Files with more missed outcomes come first. Missed lines break ties.
+The progress bar counts functions where every measured line and outcome
+was reached. It uses input trials when both measurements are available.
+The same file can appear separately under SDK and Direct source.
+
+Choose a file to see its functions across all pages. This clears the
+section’s function search and status filter. **Add to selection** and
+**Copy command** include all available suites that name or reached a
+function in the file, even on another page. Use **All files** to leave
+the file while keeping the current search and filter.
+
 Each section shows up to 50 functions at a time. Choose a range or use
 the arrows beside it to turn the page. Changing the search, filter or
 order returns to the first matching page. Function details remain

@@ -419,6 +419,8 @@ def export(work):
     html = page.read_text(encoding="utf-8")
     assert "1 partial" in html and "compiler/example.rv:8" in html
     assert "Gap counts use all recorded hits" in html and "value='trial-gaps'" not in html
+    assert "Browse 1 source file" in html and "reached across all tests" in html
+    assert "1 missed line</span><span>1 missed outcome" in html
     assert "data-lines='1' data-outcomes='1'" in html
     assert "9:17 if false" in html and "2/3 lines" in html and "1/2 outcomes" in html
     assert "<b>Missed lines</b> 11" in html and "1 line in input trials" in html
@@ -465,14 +467,21 @@ def export(work):
     html = page.read_text(encoding="utf-8")
     assert "Missed in trials (2)" in html and "Full in trials (1)" in html
     assert "data-lines='3' data-outcomes='0'" in html and "data-lines='1' data-outcomes='2'" in html
+    assert "reached during input trials" in html
+    assert "1/3 complete</span><span>4 missed lines</span><span>2 missed outcomes" in html
     if "--browser" in sys.argv:
         (work / "ranking.html").write_text(html, encoding="utf-8")
         rows = [dict(full, name=f"compiler.fn{i:03d}") for i in range(100)]
+        # A search for the shorter file name matches both. Choosing the
+        # first file must filter by the exact path across every page.
+        rows[-1]["source"] = "compiler/<nested>/compiler/example.rv"
         large = dict(coverage, lines=303, hit=302, trial_lines=302, branches=202,
                      taken=201, trial_taken=200, functions=[partial, *rows])
         source.write_text(json.dumps(dict(focused, compiler=101, coverage=large)), encoding="utf-8")
         subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
         (work / "pages.html").write_bytes(page.read_bytes())
+        assert b"Browse 2 source files" in page.read_bytes()
+        assert b"compiler/<nested>" not in page.read_bytes()
     # The SDK and compiler can both report the same numeric block IDs.
     # Keep the two inventories and their trial evidence independent.
     entry = dict(sample, name="bytes.len", source="core/bytes.rv")

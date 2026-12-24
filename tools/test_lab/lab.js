@@ -253,7 +253,8 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function prepareCoverage(section) {
     const area = section.dataset.area;
-    const query = section.querySelector('input'), [status, order, page] = section.querySelectorAll('select');
+    const filters = section.querySelector('.path-filters');
+    const query = filters.querySelector('input'), [status, order, page] = filters.querySelectorAll('select');
     const paths = section.querySelector('.paths'), pages = section.querySelector('.path-pages');
     const [prev, next] = pages.querySelectorAll('button');
     const size = 50;
@@ -263,9 +264,58 @@ document.addEventListener('DOMContentLoaded', () => {
       locations.get(name).push({row, area});
       return {
         row, name, lines: Number(row.dataset.lines), outcomes: Number(row.dataset.outcomes),
+        source: row.querySelector('.path-counts code').textContent.replace(/:\d+$/, ''),
         search: (name + ' ' + row.querySelector('.path-counts code').textContent).toLowerCase()
       };
     });
+    const files = section.querySelector('.file-list'), scope = section.querySelector('.file-scope');
+    const findFile = files.querySelector('input'), fileRows = files.querySelectorAll('li');
+    const actions = scope.querySelector('.review-actions');
+    const filePrefix = '#' + section.id.replace(/-coverage$/, '-file-');
+    let source;
+    findFile.oninput = () => {
+      const term = findFile.value.trim().toLowerCase();
+      let any = false;
+      for (const row of fileRows) {
+        row.hidden = !row.querySelector('code').textContent.toLowerCase().includes(term);
+        any ||= !row.hidden;
+      }
+      files.querySelector('.file-empty').hidden = any;
+    };
+    function clearFile() {
+      source = undefined;
+      scope.hidden = true;
+      actions.hidden = true;
+    }
+    scope.querySelector('.clear-file').onclick = () => {
+      clearFile();
+      apply();
+      query.focus();
+    };
+    files.onclick = event => {
+      const button = event.target.closest('.visit-file');
+      if (!button) return;
+      source = button.querySelector('code').textContent;
+      const names = new Set(entries.filter(entry => entry.source === source).map(entry => entry.name));
+      // Include all pages and both direct references and recorded hits.
+      // A suite may reach many functions in this file, or be archived.
+      const related = rows.filter(row => row.box &&
+        Array.from(row.panel.querySelectorAll('.lookup, .case-site')).some(node =>
+          names.has(node.dataset.entry || node.textContent))).map(row => row.name).sort();
+      scope.querySelector('code').textContent = source;
+      scope.querySelector('.file-links').textContent = related.length
+        ? related.length + (related.length === 1 ? ' related suite' : ' related suites')
+        : 'No related suites available';
+      actions.hidden = true;
+      enableGroup(actions, filePrefix + 'add', filePrefix + 'copy', related);
+      scope.hidden = false;
+      files.open = false;
+      query.value = '';
+      status.value = 'all';
+      apply();
+      query.focus({preventScroll: true});
+      scope.scrollIntoView({block: 'nearest'});
+    };
     let matches = [];
     function display(index) {
       const start = index * size;
@@ -280,8 +330,8 @@ document.addEventListener('DOMContentLoaded', () => {
     function apply() {
       const term = query.value.trim().toLowerCase();
       const filter = status.value;
-      matches = entries.filter(({row, search, lines, outcomes}) => {
-        if (!search.includes(term)) return false;
+      matches = entries.filter(({row, search, lines, outcomes, source: file}) => {
+        if ((source && source !== file) || !search.includes(term)) return false;
         if (filter === 'outside') return row.hasAttribute('data-outside');
         if (filter === 'trial-gaps') return lines > 0 || outcomes > 0;
         if (filter === 'trial-full') return lines === 0 && outcomes === 0;
@@ -300,6 +350,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (area === 'Compiler' && $('#review-compiler')) {
       $('#review-compiler').onclick = () => {
+        clearFile();
+        files.open = false;
         query.value = '';
         status.value = 'trial-gaps';
         order.value = 'outcomes';

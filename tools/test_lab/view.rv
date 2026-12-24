@@ -334,6 +334,40 @@ fn function_locations(FunctionCoverage item) -> text {
     "<div class='path-info'><div class='path-counts'>" + summary + "</div>" + detail + "</div>"
 }
 
+// A direct-source test and a packaged SDK call may enter the same
+// function. Aggregate within one coverage section so each measurement
+// keeps its own set of functions and its own basis for missing hits.
+struct FileCounts(text name, int total, int full, int missed, int outcomes);
+
+fn file_list(map<text,FileCounts> files, bool trials, text area, text prefix) -> text {
+    let counts = [for name,group in files { group }];
+    let ranked = sorted_by(counts,|row| (~row.outcomes,~row.missed,row.name));
+    let mut rows = list<text>();
+    for row in ranked {
+        let name = escape(row.name);
+        let line = if row.missed==1 { "line" } else { "lines" };
+        let outcome = if row.outcomes==1 { "outcome" } else { "outcomes" };
+        push(rows,"<li><button class='visit-file' type='button'>" +
+            f"<code>{name}</code><span class='file-meter'><progress value='{row.full}' max='{row.total}' aria-hidden='true'></progress>" +
+            f"{row.full}/{row.total} complete</span>" +
+            f"<span>{row.missed} missed {line}</span><span>{row.outcomes} missed {outcome}</span>" +
+            icon("right")+"</button></li>");
+    }
+    let count = list_len(rows);
+    let label = if count==1 { "1 source file" } else { f"{count} source files" };
+    let basis = if trials { "during input trials" } else { "across all tests" };
+    f"<details class='file-list'><summary>Browse {label}</summary>" +
+        f"<p>Functions with every measured line and outcome reached {basis}. Choose a file to inspect its functions.</p>" +
+        f"<input id='{prefix}-file-search' type='search' placeholder='Find a source file' aria-label='Find {area} source file'>" +
+        f"<ul aria-label='{area} source files'>"+text_join(rows,"")+"</ul>" +
+        "<p class='file-empty' hidden>No matching files</p></details>" +
+        "<div class='file-scope' hidden><div><code></code>" +
+        "<button class='clear-file' type='button'>All files</button></div>" +
+        "<span class='file-links'></span><div class='review-actions' hidden>" +
+        f"<button id='{prefix}-file-add'>Add to selection</button>" +
+        f"<button id='{prefix}-file-copy'>Copy command</button></div></div>"
+}
+
 fn coverage_summary(Coverage cov, text area) -> text {
     let filter_name = if area == "SDK" { area } else { text.lower(area) };
     let prefix = if area == "SDK" { "sdk-path" }
@@ -346,6 +380,7 @@ fn coverage_summary(Coverage cov, text area) -> text {
     let mut complete = list<text>();
     let mut outside = 0;
     let mut trial_gaps = 0;
+    let mut files = map<text,FileCounts>();
     // Older reports can have line measurements without branch evidence.
     // Rank those by the combined counts, keeping one basis per section.
     let trials = is_some(cov.trial_lines) && is_some(cov.trial_taken);
@@ -359,7 +394,11 @@ fn coverage_summary(Coverage cov, text area) -> text {
         let flag = if extra { " data-outside" } else { "" };
         let lines = item.lines - (if trials { option_unwrap_or(item.trial_lines,0) } else { item.hit });
         let outcomes = item.branches - (if trials { option_unwrap_or(item.trial_taken,0) } else { item.taken });
-        if lines > 0 || outcomes > 0 { trial_gaps += 1; }
+        let before = option_unwrap_or(map_get(files,item.source),FileCounts(item.source,0,0,0,0));
+        let full = if lines==0 && outcomes==0 { 1 } else { 0 };
+        put(files,item.source,FileCounts(item.source,before.total+1,before.full+full,
+            before.missed+lines,before.outcomes+outcomes));
+        if full==0 { trial_gaps += 1; }
         let row = f"<div class='path-row' data-state='{state}' data-key='{escape(item.name)}'{flag} " +
             f"data-lines='{lines}' data-outcomes='{outcomes}'><div class='chips'>" +
             function_chip(item.name,false) + "</div>" + function_locations(item) + "</div>";
@@ -395,6 +434,7 @@ fn coverage_summary(Coverage cov, text area) -> text {
     } else { "Line and outcome counts include all tests in this run." };
     f"<details class='gaps by-function {tone}' data-area='{area}' id='{prefix}-coverage'><summary>{summary}{gaps}</summary>" + sampled +
         f"<p>{scope} {basis} Locations use the recorded source version.</p>" +
+        file_list(files,trials,area,prefix) +
         f"<div class='path-filters'><input id='{prefix}-search' type='search' placeholder='Find a function or file' aria-label='Find {filter_name} function or file'>" +
         f"<select id='{prefix}-status' aria-label='{area} coverage status'><option value='all'>All functions</option>" +
         "<option value='partial'>Partial</option><option value='untouched'>Untouched</option><option value='complete'>Complete</option>" +

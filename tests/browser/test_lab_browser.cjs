@@ -281,6 +281,36 @@ async function test(browser) {
     await page.selectOption("#path-status", "trial-gaps");
     assert.deepEqual(await visibleNames(), ["compiler.branch"]);
 
+    // A file selection is an exact path, independent of the previous
+    // function filters. The nested path shares the same suffix.
+    await page.click("#path-coverage .file-list > summary");
+    assert.deepEqual(await page.locator(".visit-file code").allTextContents(),
+                     ["compiler/example.rv", "compiler/<nested>/compiler/example.rv"]);
+    await page.fill("#path-file-search", "absent");
+    assert.ok(await page.isVisible(".file-empty"));
+    assert.equal(await page.locator(".visit-file:visible").count(), 0);
+    await page.fill("#path-file-search", "  EXAMPLE.RV ");
+    assert.ok(await page.isHidden(".file-empty"));
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({width, height: 720});
+      assert.ok(await page.locator(".file-list").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    }
+    await page.locator(".visit-file").first().click();
+    assert.equal(await page.inputValue("#path-status"), "all");
+    assert.equal(await page.textContent("#path-count"), "100 of 101");
+    assert.equal(await page.textContent(".file-scope code"), "compiler/example.rv");
+    assert.equal(await page.locator("#path-page option").count(), 2);
+    assert.ok(await page.isHidden(".file-scope .review-actions"));
+    const firstPage = await visibleNames();
+    await next.click();
+    const selectedFile = [...firstPage, ...await visibleNames()];
+    assert.equal(new Set(selectedFile).size, 100);
+    assert.ok(!selectedFile.includes("compiler.fn099"));
+    await page.click(".clear-file");
+    assert.equal(await page.textContent("#path-count"), "101 of 101");
+    assert.ok(await previous.isDisabled());
+    assert.ok(await page.isHidden(".file-scope"));
+
     await page.goto(pathToFileURL("trials.html").href);
     await page.click(".by-function > summary");
     await page.selectOption("#path-status", "outside");
@@ -308,6 +338,21 @@ async function test(browser) {
     await page.keyboard.press("Escape");
     await page.click(".copy:visible");
     assert.match(await page.evaluate(() => window.copied), / --sdk-coverage /);
+
+    await page.click("#sdk-path-coverage .file-list > summary");
+    await page.click("#sdk-path-coverage .visit-file");
+    assert.equal(await page.textContent("#path-count"), "0 of 1");
+    assert.equal(await page.inputValue("#sdk-path-search"), "");
+    assert.equal(await page.textContent("#sdk-path-coverage .file-links"), "1 related suite");
+    await page.evaluate(() => { window.copied = ""; });
+    await page.click("#sdk-path-file-copy");
+    const fileCommand = await page.evaluate(() => window.copied);
+    assert.match(fileCommand, /^python3 tools\/contracts\.py stdlib\.bytes --/);
+    assert.match(fileCommand, / --sdk-coverage /);
+    assert.ok(await page.isHidden("#deselect"));
+    await page.click("#sdk-path-file-add");
+    assert.equal(await page.textContent("#start span"), "Run selected (1)");
+    await page.click("#deselect");
 
     await page.goto(pathToFileURL("direct.html").href);
     for (const section of await page.locator(".by-function > summary").all()) await section.click();

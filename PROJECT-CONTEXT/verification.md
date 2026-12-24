@@ -1306,6 +1306,13 @@ after building `build/contracts/test-lab` to check private session access,
 concurrent submissions, export escaping, history and replay. The check
 uses a temporary workspace to preserve the developer's last report.
 
+In `tools/test_lab/view.rv`, group functions by source separately for
+each coverage section. Derive file totals and individual gaps from the
+same trial or overall counts. Match the exact file path across pages in
+`tools/test_lab/lab.js`, including recorded hits and direct references.
+Run `python3 tests/test_lab.py --browser` to exercise the file list with
+overlapping paths, archived results and separate SDK and compiler filters.
+
 Test Lab runs `tools/contracts.py --progress-json --report FILE`. It
 receives one JSON line before each batch, then an empty batch with
 the final counts. `completed` and `failed` count prior suites. Keep
