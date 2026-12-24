@@ -243,6 +243,11 @@ against the embedding dimensions before mutating the payload.
 In `test_transformer_quantized_bounds`, keep the dense top-token oracle
 independent of the generator. Use the same prefix after rejected requests
 and compare both cache lengths after filling the last slot.
+Run `python3 tools/contracts.py stdlib.tensor stdlib.transformer --stage 2 --cases 256 --seed 1080129 --sdk-coverage --timeout 1200`.
+In `test_transformer_selected_outputs` restart each cache at its own row
+offset. Keep the output shape and row order checks separate. The negative
+gather test in `test_tensor_invalid_shapes` supplies one valid index
+so only the invalid axis can cause rejection.
 
 Run `python3 tools/contracts.py stdlib.neural --cases 1024 --seed 827098`
 for dense network and optimizer bounds. Keep the `RVN1` and `RVA1`

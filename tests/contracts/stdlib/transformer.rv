@@ -570,3 +570,57 @@ fn test_transformer_quantized_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_transformer_selected_outputs() -> result<unit> {
+    let c = tf.Config(7,8,4,2,1,5,0f64);
+    let m = tf.create(c,1080129)?;
+    trials(|n| {
+        let steps = 2 + n%7;
+        let last = steps-1;
+        let first = draw(n,1)%last;
+        let positions = [first,last];
+        let values = [for i in 0..2*steps { draw(n,2+i)%c.vocabulary }];
+        let ids = t.indices([2,steps],values)?;
+        let selected = tf.plan(c,steps,positions)?;
+
+        // Compare two batches with independent cache prefixes. A decoder
+        // must restart each row and preserve the requested output order.
+        let scores = tf.predict(selected,m,ids)?;
+        test.equal(t.shape(scores),[2,2,c.vocabulary]);
+        let mut expected = list<f64>();
+        for offset in [0,steps] {
+            for pos in positions {
+                let cache = tf.cache(m,values[offset..offset+pos+1])?;
+                list_extend(expected,t.data(tf_scores(cache)?));
+            }
+        }
+        test.equal(t.data(scores),expected);
+
+        let bad_count = "invalid decoder length or output count";
+        let bad_order = "expected increasing positions inside the sequence";
+        test.equal(tf.plan(c,steps,[]),err(bad_count));
+        test.equal(tf.plan(c,steps,[for i in 0..steps+1 { i }]),err(bad_count));
+        test.equal(tf.plan(c,0,[0]),err(bad_count));
+        test.equal(tf.plan(c,c.context+1,[0]),err(bad_count));
+        test.equal(tf.plan(c,steps,[last,first]),err(bad_order));
+        test.equal(tf.plan(c,steps,[first,first]),err(bad_order));
+        test.equal(tf.plan(c,steps,[first,steps]),err(bad_order));
+        test.equal(tf.plan(c,steps,[MAX_INT]),err(bad_order));
+        let flat = t.indices([2*steps],values)?;
+        test.equal(tf.predict(selected,m,flat),err("expected [batch, steps] token IDs"));
+        let labels = t.indices([1,2],values[..2])?;
+        test.equal(tf.objective(selected,m,ids,labels,none()),err("expected [batch, outputs] labels"));
+
+        let empty = tf.cache(m,[])?;
+        test.equal(tf.generate(empty,1,1,1f64,0f64,n,none()),err("generation needs a prompt"));
+        let start = tf.push_token(empty,values[0])?;
+        for k in [0,c.vocabulary+1,MAX_INT] {
+            test.equal(tf.generate(start,1,k,1f64,0f64,n,none()),err("invalid class count"));
+        }
+        let nan = math.from_bits64(0x7ff8000000000000);
+        test.equal(tf.generate(start,1,1,nan,0f64,n,none()),err("expected 0 < p <= 1"));
+        test.equal(tf.generate(start,1,1,1f64,nan,n,none()),err("invalid temperature"));
+        test.equal(tf.predict(selected,m,ids)?,scores);
+        ok(())
+    })
+}

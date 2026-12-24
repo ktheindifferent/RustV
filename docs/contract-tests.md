@@ -692,6 +692,12 @@ embedding with its saved codes and scales. After a refused generation,
 the final context slot must still accept the top token from the dense
 model and yield matching logits. An empty request must leave a full
 cache unchanged.
+Run `python3 tools/contracts.py stdlib.tensor stdlib.transformer --stage 2 --cases 256 --seed 1080129`.
+In `test_transformer_selected_outputs`, each of two sequences starts
+with an empty cache. Compare the selected positions in both rows with
+independent prefix predictions. Empty, reversed, duplicate or out-of-range
+positions must fail, as must labels missing a batch row. After invalid
+sampling requests, the same input must still produce the original scores.
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --cases 1024`.
 
