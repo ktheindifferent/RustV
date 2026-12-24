@@ -561,6 +561,23 @@ The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.
 
+## Check hash snapshots and file ranges
+
+```sh
+python3 tools/contracts.py stdlib.hash --stage 2 --seed 164913 --cases 512 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.hash --replay 0
+python3 tools/contracts.py stdlib.hash --replay 1
+```
+
+The [hash tests](../tests/contracts/stdlib/hash.rv) compare snapshots,
+reader positions and worker results with independent BLAKE3 reference
+bytes. They check key lengths around 32 bytes, output windows across
+byte 65,536 and through the largest `int` offset, empty reads and
+requests above the 16 MiB output limit. Replay `0` for a 327,691-byte
+file and `1` for a one-byte prefix followed by two 64 KiB blocks.
+Reusing a file name also checks that a shorter replacement leaves
+no bytes from the previous input.
+
 ## Check glob prefixes
 
 ```sh

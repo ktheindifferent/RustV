@@ -114,3 +114,66 @@ fn test_hash_parallel_files() -> result<unit> {
     }
     ok(())
 }
+
+// These slices were generated independently with blake3::Hasher and
+// OutputReader::set_position on the same 251-byte reference pattern.
+fn test_hash_output_windows() -> result<unit> {
+    let input = hash_input(1025);
+    let across = hex"07fb495780441af84a8d41cc86a4905ffff19619d5be4fc6aec0b1f74ecca22987d485cec5e527dfbd1d1a15c114063a0b2f8db3d2d26a50ea14828db468a2aa18";
+    let final = hex"4d8dd805446955d5a3469b8653864b20915713cd48a970e2be0376a746ecc456f50f48def6b46f8d1c77b3b0a66370f2ffceaa70a39ad3b5cd3ec6617ec9dde8";
+    trials(|n| {
+        let split = draw(n,0)%1026;
+        let prefix = hash.update(hash.blake3(),input[..split]);
+        let full = hash.update(prefix,input[split..]);
+        let start = draw(n,1)%66;
+        let end = start+draw(n,2)%(66-start);
+        test.equal(hash.output(full,65535+start,end-start)?,across[start..end]);
+        let skip = draw(n,3)%64;
+        let tail = hash.output(full,MAX_INT-63+skip,64-skip)?;
+        test.equal(tail,final[skip..]);
+        test.expect(hash.equal(tail,final[skip..]) && !hash.equal(tail,b""),"output length");
+        test.equal(hash.output(full,MAX_INT,0)?,b"");
+        test.equal(hash.output(full,MAX_INT,1)?,final[63..]);
+        test.expect(is_err(hash.output(full,n,16777217+draw(n,4)%65536)) &&
+            is_err(hash.output(full,n,MAX_INT)),"output budget");
+        let length = [0,1,31,32,33,64,draw(n,5)%1026][n%7];
+        test.equal(is_ok(hash.keyed(input[..length])),length==32);
+        test.equal(hash.digest(hash.derive_key("BLAKE3 2019-12-27 16:29:52 test vectors context")),
+            hex"2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d");
+        if n == 0 {
+            test.equal(hash.output(full,65535,65)?,across);
+            test.equal(hash.output(full,MAX_INT-63,64)?,final);
+        }
+        ok(())
+    })
+}
+
+fn test_hash_reader_offsets() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"ranges");
+    let missing = fs.join(temp.path,"missing");
+    let workers = hash.pool(2)?;
+    let input = hash_input(327691);
+    trials(|n| {
+        let size = if n == 0 { 327691 } else if n == 1 { 131073 } else { draw(n,0)%513 };
+        let start = if n == 0 { 0 } else if n == 1 { 1 } else { draw(n,1)%(size+1) };
+        let base = hash.blake3();
+        let prefix = hash.update(base,input[..start]);
+        let rest = input[start..size];
+        io.with_writer(file,|out| io.write(out,rest))?;
+        let stream = io.open(file)?;
+        let cut = draw(n,2)%(size-start+1);
+        let head = hash.update(prefix,io.read_exact(stream,cut)?);
+        let whole = hash.read(head,stream)?;
+        let parallel = hash.mapped(prefix,file,workers)?;
+        let expected = if n == 0 {
+            hex"a2270f41416a859b59a7b34c98efdb021cd361b43965b71453f8fbe2ed6c3d12"
+        } else { hash.digest(hash.update(base,input[..size])) };
+        test.equal(hash.digest(whole),expected);
+        test.equal(hash.digest(parallel),expected);
+        test.equal(hash.digest(hash.read(head,stream)?),hash.digest(head));
+        test.expect(is_err(hash.mapped(base,missing,workers)) &&
+            is_err(hash.pool(65536+draw(n,3)%1024)),"invalid file or thread count");
+        ok(())
+    })
+}
