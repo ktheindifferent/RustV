@@ -695,3 +695,59 @@ fn test_physics_tick_limits() -> result<unit> {
         ok(())
     })
 }
+
+// A valid starting world can leave the allowed range during a tick.
+// Check both gravity integration and the position update, including a
+// tick split over two calls so an error cannot consume the saved time.
+fn test_physics_integrated_limits() -> result<unit> {
+    trials(|n| {
+        let sign = if n%2 == 0 { 1f64 } else { -1f64 };
+        let z = ph_origin();
+        let edge = sign*1e7f64;
+        let gravity = ph_xy(sign*64f64,0f64);
+        let dt = 1f64/64f64;
+        let mut ball = p.disc(7,z,1e5f64,1f64)?;
+        ball.velocity = ph_xy(edge,0f64);
+        let full = p.insert(p.world(gravity,64)?,ball)?;
+        let reason = "invalid geometry or motion on body 7";
+        if p.advance(full,dt) != err(reason) || ph_body(full,7)? != ball {
+            return err("gravity produced an out-of-range velocity");
+        }
+        ball.velocity.x -= sign;
+        let exactly = p.advance(p.update(full,ball)?,dt)?;
+        let reached = ph_body(exactly,7)?;
+        if reached.velocity.x != edge || !ph_close(reached.position.x,edge*dt) {
+            return err("velocity at the limit");
+        }
+
+        let speed = math.real(1+draw(n,1)%32);
+        let mut small = p.disc(7,ph_xy(edge,0f64),1f64,1f64)?;
+        small.velocity = ph_xy(sign*speed,0f64);
+        let start = p.insert(p.world(z,64)?,small)?;
+        let half = p.advance(start,dt/2f64)?;
+        if p.advance(half,dt/2f64) != err(reason) || p.ticks(half) != 0 ||
+            p.alpha(half) != 0.5f64 || ph_body(half,7)? != small {
+            return err("lost a partial tick on position overflow");
+        }
+        small.velocity.x = -small.velocity.x;
+        let inward = p.advance(p.update(half,small)?,dt/2f64)?;
+        if p.ticks(inward) != 1 || p.alpha(inward) != 0f64 ||
+            ph_body(inward,7)?.position.x != edge-sign*speed*dt {
+            return err("failed to resume a half tick after a rejected step");
+        }
+
+        // Both axis projections overlap, but the centers are farther
+        // apart than the sum of radii. A 6-8-10 triangle then touches.
+        let a = p.disc(1,z,5f64,1f64)?;
+        let mut b = p.disc(2,ph_xy(sign*6f64,8.125f64),5f64,0f64)?;
+        let pair = p.insert(p.insert(p.world(z,64)?,a)?,b)?;
+        let clear = p.advance(pair,dt)?;
+        b.position.y = 8f64;
+        let touch = p.advance(p.update(pair,b)?,dt)?;
+        if list_len(p.contacts(clear)) != 0 || list_len(p.events(clear)) != 0 ||
+            list_len(p.contacts(touch)) != 1 || p.contacts(touch)[0].depth != 0f64 {
+            return err("a bounding-box overlap was treated as a disc collision");
+        }
+        ok(())
+    })
+}

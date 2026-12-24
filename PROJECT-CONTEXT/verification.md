@@ -607,6 +607,10 @@ A moving group of 128 sensors meets 64 stations per gate in the other
 two scenes. Crossing both gates gives 4 × 8,192 events. The extra pair
 meets on the final substep so the event cap can fail independently of
 the simultaneous contact cap.
+In `test_physics_integrated_limits`, use a 64 Hz clock with gravity 64
+so a step changes the velocity by exactly one unit. Reuse the saved
+half tick after a failed step. The disc centers differ by 6 and 8 along
+the two axes at tangency. Moving one by another 1/8 must clear contact.
 Run `python3 tools/contracts.py stdlib.platform stdlib.archive --stage 2 --cases 256 --seed 970312 --sdk-coverage --timeout 1200`.
 The `archive` fragment in `tools/contracts.py` includes the GNU tar
 record builder from `core/archive.rv`. The platform fixture supplies

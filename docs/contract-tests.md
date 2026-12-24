@@ -743,6 +743,11 @@ one over its limit, then retries with a valid world. Longer runs vary
 both directions of spin, the number of subdivisions and the joint
 parameters. The impulse tests compare a single closing corner with
 a separating or locked square.
+In `test_physics_integrated_limits` gravity can put a body exactly at
+the speed limit or one unit beyond it. If a position would leave the
+world on the second half of a tick, reversing the velocity and retrying
+that half must advance exactly one tick. Two discs with overlapping
+bounds must produce no contact until their centers are ten units apart.
 
 Run `python3 tools/contracts.py stdlib.text language.guards --stage 2 --cases 256 --seed 983645 --sdk-coverage --timeout 1200`.
 Each generated string carries its own expected bytes, code points and
