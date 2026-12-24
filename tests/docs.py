@@ -843,8 +843,13 @@ fn main() {
 """),
 ]
 cases.extend({"id": label, "source": source} for label, source in extra)
-for name in ["drawing", "shapes", "lantern_menu", "tiles", "sprites", "labels", "textured_mesh", "tinted", "paths", "burst", "lighting"]:
+for name in ["drawing", "shapes", "lantern_menu", "tiles", "sprites", "labels", "textured_mesh", "tinted", "burst", "lighting"]:
     cases.append({"id": name, "visual": True, "source": (ROOT / f"tests/{name}.rv").read_text()})
+# Run every spline trial under the ordinary per-program work limit.
+paths = (ROOT / "tests/paths.rv").read_text()
+for first in range(1, 257, 32):
+    cases.append({"id": f"paths-{first}", "visual": True, "source": paths,
+                  "args": [str(first), str(first + 32)]})
 # One process renders every lesson, including the full input recordings.
 # Reserve wall time for every launch as well as each replay. Each program
 # still has its own instruction, frame and allocation budgets in the worker.

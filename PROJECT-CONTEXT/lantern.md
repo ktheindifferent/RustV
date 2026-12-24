@@ -98,7 +98,7 @@ The [Linux Lantern SDK](../docs/lantern.md#build-the-development-sdk) needs the 
 
 ## Route samples and Petal Post
 
-`native/lantern/path.rv` builds a centripetal Catmull–Rom line with exact waypoint endpoints. Search the cumulative stops by binary search on every ride. Picking scans all segments and verifies the stored distances. Keep the projected point and vertex index separately. Short segments after a long run can share one `f32` distance. `tests/paths.rv` checks the seam, repeated points, an interior crossing, round trips and that precision case.
+`native/lantern/path.rv` builds a centripetal Catmull–Rom line with exact waypoint endpoints. Search the cumulative stops by binary search on every ride. Picking scans all segments and verifies the stored distances. Keep the projected point and vertex index separately. Short segments after a long run can share one `f32` distance. `tests/paths.rv` checks the seam, repeated points, an interior crossing, round trips and that precision case. `python3 tests/docs.py` compares all 256 spline trials in eight independent browser runs. The native Lantern suite runs the same file without arguments for the full range.
 
 `examples/lantern/petal_post.rv` uses a three-frame atlas from Finch. Keep `petal_post.rvat` and `petal_post.json` beside the source. The [game guide](../docs/lantern.md#deliver-mail-in-petal-post) has build and replay commands. Frame 521 opens Moon Orchard. Frame 781 shows all 19 letters home and three gold medals. Run `make check-lantern` to exercise the course at 10, 20 and 60 updates per second and compare split crossings.
 
