@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each parse has its own small set of names. Only decode metadata used
+// by a returned node, keeping zero as the absence of a field.
+fn _label(bytes data, int offset) -> text {
+    let start = _word(|pos_| byte_at(data, pos_), offset);
+    let size = _half(|pos_| byte_at(data, pos_), start);
+    let mut at = start + 2;
+    let end = at + size;
+    let mut name = "";
+    while at < end {
+        let (point, after) = _utf8_point(data, at, end);
+        let some(code) = point else { break; };
+        text_push_codepoint(name, code);
+        at = after;
+    }
+    name
+}
+
+fn _scan(bytes data, bytes source, int length) -> option<(list<_Hit>, list<text>, list<text>)> {
+    let some(found) = _recognize(data, source, length) else { return none(); };
+    let metadata = _word(|pos_| byte_at(data, pos_), 4);
+    let names = _word(|pos_| byte_at(data, pos_), 8);
+    let symbols = _word(|pos_| byte_at(data, pos_), 40);
+    let edges = _word(|pos_| byte_at(data, pos_), 60);
+    let mut kinds = list<text>();
+    let mut fields = list<text>();
+    let mut ids = list<int>();
+    let mut roles = list<int>();
+    for i in 0..(symbols + 1) { push(ids, ~0); }
+    for i in 0..(edges + 1) { push(roles, 0); }
+    let mut hits = found;
+    for i in 0..list_len(hits) {
+        let mut hit = hits[i];
+        let kind = if hit.kind == 65535 { symbols } else { hit.kind };
+        if ids[kind] == ~0 {
+            ids[kind] = list_len(kinds);
+            if kind == symbols { push(kinds, "ERROR"); }
+            else { push(kinds, _label(data, metadata + kind * 8)); }
+        }
+        if hit.field != 0 && roles[hit.field] == 0 {
+            push(fields, _label(data, names + hit.field * 4));
+            roles[hit.field] = list_len(fields);
+        }
+        hit.kind = ids[kind];
+        hit.field = roles[hit.field];
+        hits[i] = hit;
+    }
+    some((hits, kinds, fields))
+}

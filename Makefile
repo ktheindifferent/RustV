@@ -1,7 +1,7 @@
 COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/assets.rs bootstrap/launch.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs web/entry.rs docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern_math.rv stdlib/modules/math.rs stdlib/modules/text.rs stdlib/modules/text_segments.rs stdlib/modules/text_storage.rs bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
 COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api
 COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
-COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv tools/application_archive.rv core/zip_layout.rv LICENSE core/LICENSE.color.txt core/LICENSE.unicode.txt
+COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv tools/application_archive.rv core/zip_layout.rv LICENSE core/LICENSE.color.txt core/LICENSE.syntax.txt core/LICENSE.unicode.txt
 COMPILER_SOURCES += bootstrap/api.rs tools/api_diff.rv compiler/scanner.rv compiler/integers.rv compiler/parameters.rv
 COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/constructor_checks.rs bootstrap/flow.rs bootstrap/calls.rs bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/pattern_types.rs bootstrap/list_patterns.rs bootstrap/pattern_matrix.rs bootstrap/coverage.rs bootstrap/inference.rs bootstrap/semantic_types.rs bootstrap/shape_adapter.rs bootstrap/collection_literals.rs bootstrap/sets.rs core/seq.rv stdlib/modules/seq_types.rs
 COMPILER_SOURCES += core/lantern_collision.rv core/lantern_rect.rv core/lantern_grid.rv core/lantern_mesh.rv core/lantern_movement.rv core/tween.rv
@@ -87,7 +87,7 @@ STAGE1 := build/scanner.rs
 STAGE2 := build/scanner-stage2.rs
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
 SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
-SDK_GUIDES := core/LICENSE.color.txt core/LICENSE.unicode.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/ai/*.rv examples/ai/*.safetensors examples/ai/*.json examples/arduino/*.rv examples/os/*.rv examples/os/*.rvp examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
+SDK_GUIDES := core/LICENSE.color.txt core/LICENSE.syntax.txt core/LICENSE.unicode.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/ai/*.rv examples/ai/*.safetensors examples/ai/*.json examples/arduino/*.rv examples/os/*.rv examples/os/*.rvp examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
 SDK_GUIDES += $(wildcard examples/lantern/*.rvat)
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
@@ -294,6 +294,12 @@ build/bytes.rs: $(BYTE_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(BYTE_SOURCES))
 
 ZIP_SOURCES := core/zip_layout.rv core/zip_writer.rv
+SYNTAX_SOURCES := core/utf8_decode.rv core/syntax_lexer.rv core/syntax_arena.rv core/syntax_repair.rv \
+    core/syntax_machine.rv core/syntax_walk.rv core/syntax_engine.rv core/syntax_languages.rv
+SYNTAX_TABLES := core/syntax_java.bin
+build/syntax_machine.rs: $(SYNTAX_SOURCES) $(SYNTAX_TABLES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(SYNTAX_SOURCES))
+
 PARQUET_NUMBER_SOURCES := core/decimal.rv core/decimal_shortest.rv core/parquet_number.rv
 build/parquet_number.rs: $(PARQUET_NUMBER_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(PARQUET_NUMBER_SOURCES))
@@ -458,7 +464,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/parquet_number.rs build/local_page.rs build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
@@ -688,6 +694,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/strokes.rs build/strokes-stage2.rs
 	build/rustv2 emit-module core/syntax_tree.rv -o build/syntax_tree-stage2.rs
 	cmp build/syntax_tree.rs build/syntax_tree-stage2.rs
+	build/rustv2 emit-sync --inline $(SYNTAX_SOURCES) -o build/syntax_machine-stage2.rs
+	cmp build/syntax_machine.rs build/syntax_machine-stage2.rs
 	build/rustv2 emit-module core/plot.rv -o build/plot-stage2.rs
 	cmp build/plot.rs build/plot-stage2.rs
 	build/rustv2 emit-module core/dsp.rv -o build/dsp-stage2.rs

@@ -160,6 +160,9 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("hash", [ROOT / f"core/{name}.rv" for name in ("hash", "blake3", "blake3_compress", "blake3_files")],
               "emit-sync", "--inline")
     translate("local_page", [ROOT / "core/local_page.rv"], "emit-sync", "--inline")
+    syntax = ("utf8_decode", "syntax_lexer", "syntax_arena", "syntax_repair", "syntax_machine",
+              "syntax_walk", "syntax_engine", "syntax_languages")
+    translate("syntax_machine", [ROOT / f"core/{x}.rv" for x in syntax], "emit-sync", "--inline")
     translate("parquet_number", [ROOT / f"core/{part}.rv" for part in
               ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
     translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
@@ -516,6 +519,7 @@ def main():
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
         shutil.copy2(ROOT / "LICENSE", sdk)
         shutil.copy2(ROOT / "core/LICENSE.color.txt", sdk)
+        shutil.copy2(ROOT / "core/LICENSE.syntax.txt", sdk)
         shutil.copy2(ROOT / "core/LICENSE.unicode.txt", sdk)
         if many:
             shutil.copy2(ROOT / "VERSION", sdk)

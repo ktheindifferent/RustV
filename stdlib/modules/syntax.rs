@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Tree-sitter supplies the named spans. The public tree and selectors
-//! live in core/syntax_tree.rv.
+//! Source ownership and worker dispatch for std syntax.
 #![allow(
     dead_code,
     unused_parens,
@@ -16,24 +15,15 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/syntax_tree.rs"));
 pub type Tree = rv_Tree;
 pub type Node = rv_Node;
 
+#[allow(dead_code, unused_imports, unused_variables)]
+mod engine {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/syntax_machine.rs"));
+}
+
 mod host {
     use super::{rv__Language as Language, rv__Span as Span};
     use crate::text::View;
     use rustv_std::{prelude::TaskFuture, worker, RvList};
-
-    fn grammar(language: Language) -> tree_sitter::Language {
-        match language {
-            Language::v_C => tree_sitter_c::LANGUAGE.into(),
-            Language::v_Cpp => tree_sitter_cpp::LANGUAGE.into(),
-            Language::v_Go => tree_sitter_go::LANGUAGE.into(),
-            Language::v_Java => tree_sitter_java::LANGUAGE.into(),
-            Language::v_Javascript => tree_sitter_javascript::LANGUAGE.into(),
-            Language::v_Python => tree_sitter_python::LANGUAGE.into(),
-            Language::v_Rust => tree_sitter_rust::LANGUAGE.into(),
-            Language::v_Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            Language::v_Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
-        }
-    }
 
     // Materialize only names present in this input. ERROR has the reserved
     // node kind u16::MAX, outside the grammar's ordinary symbol table.
@@ -59,9 +49,45 @@ mod host {
     }
     type Events = (RvList<Span>, RvList<u64>, RvList<String>, RvList<String>);
 
+    fn parsed(data: std::sync::Arc<[u8]>, source: &str) -> Result<Events, String> {
+        let (hits, kinds, fields) =
+            super::engine::rv__scan(data, source.as_bytes().into(), source.len() as u64)
+                .ok_or("syntax parser stopped")?;
+        let count = hits.as_slice().len();
+        let mut spans = Vec::with_capacity(count);
+        let mut depths = Vec::with_capacity(count);
+        for hit in hits.as_slice() {
+            spans.push(Span {
+                p_kind: hit.p_kind,
+                p_field: hit.p_field,
+                p_start: hit.p_start.p_at,
+                p_end: hit.p_end.p_at,
+                p_first_row: hit.p_start.p_row,
+                p_last_row: hit.p_end.p_row,
+            });
+            depths.push(hit.p_depth);
+        }
+        Ok((
+            RvList::new(spans),
+            RvList::new(depths),
+            RvList::new(kinds.into_vec()),
+            RvList::new(fields.into_vec()),
+        ))
+    }
+
     pub(super) fn rv_scan(language: Language, source: View) -> TaskFuture<Result<Events, String>> {
         Box::pin(worker(move || {
-            let grammar = grammar(language);
+            let grammar: tree_sitter::Language = match language {
+                Language::v_C => tree_sitter_c::LANGUAGE.into(),
+                Language::v_Cpp => tree_sitter_cpp::LANGUAGE.into(),
+                Language::v_Go => tree_sitter_go::LANGUAGE.into(),
+                Language::v_Java => return parsed(super::engine::rv__java(), source.as_str()),
+                Language::v_Javascript => tree_sitter_javascript::LANGUAGE.into(),
+                Language::v_Python => tree_sitter_python::LANGUAGE.into(),
+                Language::v_Rust => tree_sitter_rust::LANGUAGE.into(),
+                Language::v_Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                Language::v_Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            };
             let mut parser = tree_sitter::Parser::new();
             parser.set_language(&grammar).map_err(|e| e.to_string())?;
             let parsed = parser

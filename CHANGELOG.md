@@ -167,7 +167,7 @@
 
 - The [WebSocket client and server](docs/api/net.md#netws_connect) use RustV for handshakes and frames. Receive timeouts preserve partial messages and control replies. The decoder rejects invalid masking, nonminimal frame lengths and messages larger than 4 MiB. [WebSocket trials](docs/contract-tests.md#check-websocket-handshakes-and-frames) check those limits, fragmented UTF-8 and ping replies over loopback. Native Rust hosts importing `tokio-tungstenite` or `tungstenite` should declare them in Cargo.
 
-- [Syntax trees](docs/api/syntax.md) use RustV for subtree ranges, node selection, direct fields and UTF-8 text limits. Nodes share the source buffer and keep their original preorder positions across filtered queries.
+- [Syntax trees](docs/api/syntax.md) use RustV for subtree ranges, node selection, direct fields and UTF-8 text limits. Nodes share the source buffer and keep their original preorder positions across filtered queries. RustV also parses Java with an embedded grammar. Incomplete code and ambiguous expressions can produce different trees. Check for `ERROR` nodes and missing fields. Rust hosts importing `tree-sitter-java` should declare it directly.
 
 - [Parquet](docs/api/parquet.md) checks typed JSON rows, plans pages and renders explicit nulls in RustV. Use unique names, nonempty records and unquoted integers in the signed 64-bit range. Convert fractions, exponents and numeric strings before writing. The Rust `parquet::Field` type is now opaque. Construct fields through the SDK functions. Rust projects importing `arrow-json`, `arrow-cast`, `arrow-ord` or `lexical-core` should declare them directly.
 

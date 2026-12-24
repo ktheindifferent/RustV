@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each link describes a terminal or a reduction. Its previous link gives
+// the state below it. Alternatives ending in the same state at the same
+// byte share the next shift. When popping we can follow any such link.
+// Children are stored in reverse source order in a separate index buffer.
+copy struct _Item(int prev, int state, int symbol, bool extra, int last,
+                  int count, int arity, int production, _Point start, _Point end,
+                  int alternative, int weight);
+copy struct _Branch(int top, option<_Token> token);
+struct _Route(int at, int left, list<int> nodes);
+
+// A route runs from the top through the requested number of structural
+// children. Retain extras as well, but they do not count against arity.
+// Explore old links first. Cap simultaneous choices for ambiguous input.
+fn _routes(list<_Item> arena, int top, int arity) -> list<_Route> {
+    let mut work = list<_Route>();
+    let mut complete = list<_Route>();
+    push(work, _Route(top, arity, list<int>()));
+    while list_len(work) != 0 {
+        let some(raw) = list_pop(work) else { break; };
+        let mut at = raw.at;
+        let mut left = raw.left;
+        let mut nodes = raw.nodes;
+        while left != 0 && at != 0 {
+            let item = arena[at];
+            if item.alternative != 0 && list_len(work) + list_len(complete) < 63 {
+                push(work, _Route(item.alternative, left, nodes));
+            }
+            push(nodes, at);
+            if !item.extra { left -= 1; }
+            at = item.prev;
+        }
+        if left == 0 { push(complete, _Route(at, 0, nodes)); }
+    }
+    complete
+}
+
+fn _reduce(bytes data, int modes, list<_Item> arena, _Route route, int offset,
+           int action, bool implicit) -> option<(_Item, int)> {
+    let symbol = _half(|pos_| byte_at(data, pos_), action + 2);
+    let arity = byte_at(data, action + 1);
+    let state = arena[route.at].state;
+    let target = _cell(data, modes + state * 8, symbol);
+    if target == 0 { return none(); }
+    let size = list_len(route.nodes);
+    let mut extras = 0;
+    while extras < size && arena[route.nodes[extras]].extra { extras += 1; }
+    let mut start = arena[route.at].end;
+    let mut end = start;
+    if size > extras {
+        start = arena[route.nodes[size - 1]].start;
+        end = arena[route.nodes[extras]].end;
+    }
+    // Keep an unsigned representation for signed dynamic precedence.
+    let bias = 1 << 48;
+    let delta = _half(|pos_| byte_at(data, pos_), action + 6);
+    let mut weight = bias + delta;
+    if delta >= 32768 { weight -= 65536; }
+    for i in extras..size { weight = weight + arena[route.nodes[i]].weight - bias; }
+    let extra = implicit && target == state;
+    some((_Item(route.at, target, symbol, extra, offset, size - extras, arity,
+                _half(|pos_| byte_at(data, pos_), action + 4), start, end, 0, weight), extras))
+}
+
+// Dynamic precedence decides ambiguous reductions. For a tie use
+// grammar order, comparing the trees in preorder without recursion.
+fn _prefer(list<_Item> arena, list<int> children, int a, int b) -> bool {
+    if arena[a].weight != arena[b].weight { return arena[a].weight > arena[b].weight; }
+    let mut pending = list<(int, int)>();
+    push(pending, (a, b));
+    while list_len(pending) != 0 {
+        let some((i, j)) = list_pop(pending) else { break; };
+        if i == j { continue; }
+        let left = arena[i];
+        let right = arena[j];
+        if left.symbol != right.symbol { return left.symbol < right.symbol; }
+        if left.count != right.count { return left.count < right.count; }
+        for k in 0..left.count {
+            push(pending, (children[left.last + k], children[right.last + k]));
+        }
+    }
+    false
+}
+
+// Keep the alternatives at comparable positions so that equivalent
+// reductions can converge before reading another token.
+fn _next(list<_Item> arena, list<_Branch> paths) -> int {
+    let mut best = 0;
+    for i in 1..list_len(paths) {
+        let here = arena[paths[i].top].end.at;
+        let there = arena[paths[best].top].end.at;
+        if here < there || (here == there && is_some(paths[i].token) && !is_some(paths[best].token)) {
+            best = i;
+        }
+    }
+    best
+}
+
+fn _mergeable(list<_Item> arena, _Branch a, _Branch b) -> bool {
+    let left = arena[a.top];
+    let right = arena[b.top];
+    if left.state != right.state || left.end.at != right.end.at { return false; }
+    if let some(s) = a.token {
+        let some(t) = b.token else { return false; };
+        return s.symbol == t.symbol && s.start.at == t.start.at && s.end.at == t.end.at;
+    }
+    !is_some(b.token)
+}

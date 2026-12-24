@@ -54,3 +54,59 @@ fn test_syntax_grammars() -> result<unit> {
     test.expect(is_err(syntax.parse("Rust","")),"language keys are case-sensitive");
     ok(())
 }
+
+fn test_java_declarations() -> result<unit> {
+    trials(|n| {
+        let count = draw(n, 0) % 9;
+        let prefix = text.repeat("/* abc */\n", count);
+        let source = prefix + "class 計算<T> {\n  int size(T item) { return 42; }\n}";
+        let root = syntax.parse("java", source)?;
+        let classes = syntax.nodes(root, ["class_declaration"], 2);
+        test.equal(list_len(classes), 1);
+        let class = classes[0];
+        test.equal(class.start_line, count + 1);
+        test.equal(class.end_line, count + 3);
+        let some(name) = syntax.field(class, "name") else { return err("class name"); };
+        test.equal(syntax.text(name, 3), "計");
+        let methods = syntax.within(class, ["method_declaration"], 1);
+        test.equal(list_len(methods), 1);
+        let some(parameters) = syntax.field(methods[0], "parameters") else { return err("parameters"); };
+        test.equal(syntax.text(parameters, 20), "(T item)");
+        let comments = syntax.nodes(root, ["block_comment"], ~0);
+        test.equal(list_len(comments), count);
+        ok(())
+    })?;
+    let broken = syntax.parse("java", "class A { int n }")?;
+    test.equal(list_len(syntax.nodes(broken, ["field_declaration"], ~0)), 1);
+    let tree = syntax.parse("java", "f(")?;
+    let errors = syntax.nodes(tree, ["ERROR"], ~0);
+    test.equal(list_len(errors), 1);
+    test.equal(syntax.text(errors[0], 10), "f(");
+    ok(())
+}
+
+fn test_syntax_edits() -> result<unit> {
+    trials(|n| {
+        let inputs = ["", "π", "x(", "{}", "a =", "class ", "/*", "*/", "😀", "\n", "[]", "'"];
+        let mut source = "";
+        for i in 0..15 {
+            source += inputs[draw(n, i) % list_len(inputs)];
+        }
+        for language in ["java"] {
+            let tree = syntax.parse(language, source)?;
+            let nodes = syntax.nodes(tree, [], ~0);
+            test.expect(list_len(nodes) > 0, "root");
+            test.equal(nodes[0].after, list_len(nodes));
+            let mut i = 0;
+            for node in nodes {
+                test.equal(node.index, i);
+                test.expect(node.start_line <= node.end_line, "forward range");
+                test.expect(node.index < node.after && node.after <= list_len(nodes), "subtree");
+                let raw = syntax.text(node, ~0);
+                test.expect(text.byte_len(raw) <= text.byte_len(source), "source range");
+                i += 1;
+            }
+        }
+        ok(())
+    })
+}
