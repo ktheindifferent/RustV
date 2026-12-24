@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 import tempfile
 from unittest import TestCase
 
@@ -15,17 +16,23 @@ build_lantern.REVISION = build_lantern.DEFAULT_REVISION
 original = subprocess.check_output(
     ["git", "-C", repo, "show", f"{build_lantern.DEFAULT_REVISION}:Cargo.lock"]
 )
-patched = build_lantern.update_pinned_lock(original)
+# Only explicitly requested historical overrides may have their lock patched.
+assert build_lantern.DEFAULT_REVISION not in build_lantern.LEGACY_LOCK_REVISIONS
 with TestCase().assertRaisesRegex(RuntimeError, "unrecognized pinned"):
-    build_lantern.update_pinned_lock(original + original)
-with TestCase().assertRaisesRegex(RuntimeError, "unrecognized pinned"):
-    build_lantern.update_pinned_lock(b"")
+    build_lantern.update_legacy_lock(b"")
 
 with tempfile.TemporaryDirectory() as temp:
     build_lantern.BUILD = Path(temp)
     build_lantern.SOURCE = Path(temp) / "source"
     build_lantern.export(repo)
     lock = build_lantern.SOURCE / "Cargo.lock"
-    assert lock.read_bytes() == patched
-    assert vendor_sdk.graphics_pins(lock) == vendor_sdk.GRAPHICS.read_bytes()
-print("Verified pinned engine lock override and mirrored graphics pins")
+    assert lock.read_bytes() == original
+    vendor_sdk.require_graphics_pins(lock)
+    # Alter a registry checksum without relying on Cargo's package order.
+    package = next(p for p in tomllib.loads(original.decode())["package"] if "checksum" in p)
+    checksum = package["checksum"].encode()
+    replacement = (b"1" if checksum.startswith(b"0") else b"0") + checksum[1:]
+    lock.write_bytes(original.replace(checksum, replacement, 1))
+    with TestCase().assertRaisesRegex(RuntimeError, "graphics.lock"):
+        vendor_sdk.require_graphics_pins(lock)
+print("Verified the unmodified engine lock and mirrored graphics pins")

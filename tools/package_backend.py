@@ -119,10 +119,17 @@ if lantern:
         files["lantern-engine/LICENSE"] = visual / "LICENSE"
     if (visual / "SDL").read_text().strip() != f"RustV-SDL {sdl_pin['sdl']} {sdl_pin['revision']}":
         raise SystemExit("RustV-SDL changed after the engine build. Rebuild with make compiler-lantern.")
-    files["sources/rustv-sdl/sdl.lock"] = rustv_sdl.LOCK
-    for name in rustv_sdl.direct_files():
-        files["sources/rustv-sdl/" + name] = rustv_sdl.DIRECT / name
-    files["licenses/License.sdl3-sys.md"] = rustv_sdl.DIRECT / "bindings/License.sdl3-sys.md"
+    # Distribute the frozen SDK inputs. A submodule checkout can move after
+    # compilation, so never resolve archive entries through the live checkout.
+    sdl_source = visual.parent / "sources/rustv-sdl"
+    source_lock = sdl_source / "sdl.lock"
+    if (source_lock.is_symlink() or not source_lock.is_file()
+            or source_lock.read_bytes() != rustv_sdl.LOCK.read_bytes()):
+        raise SystemExit("RustV-SDL source lock changed. Rebuild with make compiler-lantern.")
+    files["sources/rustv-sdl/sdl.lock"] = source_lock
+    for name in rustv_sdl.direct_files(sdl_source):
+        files["sources/rustv-sdl/" + name] = sdl_source / name
+    files["licenses/License.sdl3-sys.md"] = sdl_source / "bindings/License.sdl3-sys.md"
     for library in [visual / "REVISION", visual / "NOTICE", visual / "SDL",
                     *visual.glob("*.rlib"), *visual.glob("*.so")]:
         files[f"lantern-engine/{library.name}"] = library

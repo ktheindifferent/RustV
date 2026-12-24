@@ -25,11 +25,13 @@ pin = tomllib.loads((ROOT / "stdlib/sdl.lock").read_text())
 sdl = f"RustV-SDL {pin['sdl']} {pin['revision']}"
 assert subprocess.check_output([compiler, "--sdl"], text=True).strip() == sdl
 assert sdl in (sdk / "sdk.version").read_text().splitlines()
-if (sdk / "backend").is_dir():
-    assert (sdk / "sources/rustv-sdl/sdl.lock").read_bytes() == (ROOT / "stdlib/sdl.lock").read_bytes()
-    for path in (ROOT / "stdlib/sdl").rglob("*"):
-        if path.is_file():
-            assert (sdk / "sources/rustv-sdl/port" / path.relative_to(ROOT / "stdlib/sdl")).read_bytes() == path.read_bytes()
+sdl_root = sdk / "sources/rustv-sdl"
+assert (sdl_root / "sdl.lock").read_bytes() == (ROOT / "stdlib/sdl.lock").read_bytes()
+for driver in ("cargo.sh", "cross.sh"):
+    assert (sdl_root / "tools" / driver).stat().st_mode & 0o111
+for path in (ROOT / "stdlib/sdl").rglob("*"):
+    if path.is_file():
+        assert (sdl_root / "port" / path.relative_to(ROOT / "stdlib/sdl")).read_bytes() == path.read_bytes()
 
 
 # Both native profile entry forms use the actual SDK binding and input

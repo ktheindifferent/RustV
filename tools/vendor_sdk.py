@@ -48,6 +48,15 @@ def graphics_pins(lock):
     return "".join(rows).encode()
 
 
+def require_graphics_pins(lock):
+    """Keep the engine lock and the offline mirror consistent at pin and build time."""
+    if graphics_pins(lock) != GRAPHICS.read_bytes():
+        raise RuntimeError(
+            "LanternEngine Cargo.lock differs from stdlib/vendor/graphics.lock. "
+            "Review the registry changes and refresh the graphics mirror before updating the pin."
+        )
+
+
 def registry():
     """Deduplicate only identical releases, preserving parallel versions."""
     archives = {}

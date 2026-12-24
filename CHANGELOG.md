@@ -168,7 +168,7 @@
 
 ### Changed
 
-- The [game SDK](docs/sdl.md#build-from-source) pins LanternEngine and RustV-SDL as submodules. Run `git submodule update --init stdlib/lantern stdlib/rustv-sdl` before building it from source. Linux links the direct RustV implementation and native bindings. The Linux Lantern SDK archive also includes the pinned Cargo and cross-compilation scripts. The core compiler and browser playground retain their offline source set.
+- The [game SDK](docs/sdl.md#build-from-source) pins LanternEngine and RustV-SDL as submodules. Run `git submodule update --init stdlib/lantern stdlib/rustv-sdl` before building it from source. Linux links the direct RustV implementation and native bindings. The development SDK and the Linux archive both include the matching sources and executable Cargo and cross-compilation scripts in `sources/rustv-sdl/`. Pin updates check the engine’s own Cargo lock against the offline graphics dependencies before replacing either source lock. The core compiler and browser playground retain their offline source set.
 
 - RustV now selects ready queues and cancellation signals, controls task scope admission and preserves the first failure while accepted jobs drain. The SDK no longer depends directly on `futures-util`. Native Rust hosts importing it should declare it in Cargo.
 
@@ -423,6 +423,10 @@
 
 - Cargo-backed builds and lockfile generation now agree on local dependency paths, Cargo configuration and workspace membership when staging standalone projects in temporary directories. This covers hidden directories, non-UTF-8 project names on Unix and relative `TMPDIR` paths.
 - Lockfile publication checks for concurrent edits and avoids stale temporary names. It supports cross-filesystem staging and exclusive creation on supported filesystems without hard links, including Linux musl builds without a libc `renameat2` symbol.
+
+### Removed
+
+- Removed a generated example executable and a compiler crash report from the source checkout. Git ignores future copies at the repository root.
 
 ## [0.0.9](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) — 2026-12-21
 

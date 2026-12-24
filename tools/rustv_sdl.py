@@ -64,16 +64,19 @@ def verify(*, pin=True):
     return lock
 
 
-def direct_files():
-    """Ship the port, bindings and their build drivers without the upstream tree."""
+def direct_files(directory=None):
+    """Read either the checked-out port or the SDK's frozen source tree."""
     lock = verify()
-    if not (DIRECT / "port/cmake/CMakeLists.txt").is_file():
+    directory = DIRECT if directory is None else Path(directory)
+    if directory.is_symlink():
+        raise ValueError(f"unexpected RustV-SDL symlink {directory}")
+    if not (directory / "port/cmake/CMakeLists.txt").is_file():
         raise ValueError("Initialize RustV-SDL with git submodule update --init stdlib/rustv-sdl "
                          "or set RUSTV_SDL_DIR to the pinned checkout.")
-    files = {f"{directory}/{name}": data for directory in ("port", "bindings")
-             for name, data in contents(DIRECT / directory).items()}
+    files = {f"{part}/{name}": data for part in ("port", "bindings")
+             for name, data in contents(directory / part).items()}
     for name in DRIVERS:
-        script = DIRECT / name
+        script = directory / name
         if script.parent.is_symlink() or script.is_symlink() or not script.is_file():
             raise ValueError(f"missing or invalid RustV-SDL driver {name}")
         files[name] = script.read_bytes()
@@ -87,6 +90,8 @@ def include_sources(destination):
         path = destination / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(contents)
+        if name in DRIVERS:
+            path.chmod(0o755)
     shutil.copyfile(LOCK, destination / "sdl.lock")
 
 

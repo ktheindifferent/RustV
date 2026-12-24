@@ -24,8 +24,16 @@ DEFAULT_REVISION = game_sources.lantern_revision()
 REVISION = os.environ.get("LANTERN_ENGINE_REVISION", DEFAULT_REVISION)
 
 
-def update_pinned_lock(lock):
-    """Apply reviewed security and yanked-package updates to the pinned engine."""
+# Only these historical revisions need the old SDK lock adjustment.
+# The current engine owns its Cargo.lock and is exported byte for byte.
+LEGACY_LOCK_REVISIONS = {
+    "5051e48af419e791d4fad81bb6693ecb3589789e",
+    "8bc93fbc02c97489b9e98b6c076f91d244646987",
+}
+
+
+def update_legacy_lock(lock):
+    """Keep archived checkouts compatible with the reviewed graphics mirror."""
     updates = [
         ("pin-project-lite", "0.2.17", "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
          "0.2.19", "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"),
@@ -187,8 +195,8 @@ def export(repository, *, static_desktop=False):
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         entries = {entry.name: tar.extractfile(entry).read()
                    for entry in tar.getmembers() if entry.isfile()}
-    if REVISION in (DEFAULT_REVISION, "5051e48af419e791d4fad81bb6693ecb3589789e"):
-        entries["Cargo.lock"] = update_pinned_lock(entries["Cargo.lock"])
+    if REVISION != DEFAULT_REVISION and REVISION in LEGACY_LOCK_REVISIONS:
+        entries["Cargo.lock"] = update_legacy_lock(entries["Cargo.lock"])
     # Engines with per-window state already process these events. Installing
     # a second observer there would record each touch and pen stroke twice.
     if "src/rustv/pointer.rv" not in entries:
@@ -219,8 +227,7 @@ def export(repository, *, static_desktop=False):
 
 def compile_engine(folder, *, compiler=None, upstream_sdl=False):
     before = lantern_package.source_manifest(SOURCE)
-    if vendor_sdk.graphics_pins(SOURCE / "Cargo.lock") != vendor_sdk.GRAPHICS.read_bytes():
-        raise RuntimeError("engine Cargo.lock differs from the pinned graphics sources")
+    vendor_sdk.require_graphics_pins(SOURCE / "Cargo.lock")
     # Image codecs can occur in both the SDK and the engine. Give the engine
     # graph its own crate identities even for otherwise identical versions.
     env = {**os.environ, "CARGO_PROFILE_DEV_OPT_LEVEL": "2", "CARGO_PROFILE_DEV_DEBUG": "0"}
@@ -347,6 +354,9 @@ def build(repository, test=False):
         visual = staging / "lantern-engine"
         visual.mkdir(parents=True)
         compile_engine(visual)
+        # Keep the build drivers with the exact port used for the binding.
+        # Cargo and cross builds can use the staged SDK after it moves.
+        rustv_sdl.include_sources(staging / "sources/rustv-sdl")
         base_version, tokio = snapshot_sdk(staging)
         matched = dict(line.split() for line in (staging / "packages/host-libraries.txt").read_text().splitlines())
         replay_libs = [flag for name in ("serde", "serde_json")
