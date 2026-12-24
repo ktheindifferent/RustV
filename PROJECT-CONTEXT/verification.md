@@ -1680,6 +1680,18 @@ and explain the difference. Keep `full_check` and the per-batch `timeout`
 optional in the reader. Run `python3 tests/contract_runner.py` and
 `python3 tests/test_lab.py --browser` after changing the report format.
 
+The optional `first_inputs` array parallels `trial_hits` in a passing
+case. `tools/contracts.py` keeps the first active trial at SDK and kernel
+entry or at a direct source line. `bootstrap/test_hits.rs` emits a live
+line only on the first transition to trial coverage in contract mode.
+Match these lines with the driver's final `sampled` ranges before saving
+a value. Hints alone cannot add coverage. If a helper also runs in
+the SDK, compare its two trial positions before choosing the first
+value. A null slot supports older drivers. Keep decimal strings intact
+through Test Lab to preserve all 64 bits. Compact JSON saves space in
+the bounded 8 MiB report reader. Replay must select the suite beside
+the input, even when the inspector was opened from another suite.
+
 Run `python3 tools/contracts.py stdlib.git stdlib.test --cases 256 --seed 761399`
 after editing Git or the assertion library. Keep `git_history` in
 `FRAGMENTS` so its RustV argument construction runs against the suite’s

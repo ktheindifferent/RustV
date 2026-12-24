@@ -49,6 +49,25 @@ async function test(browser) {
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
         value: {writeText: async command => { window.copied = command; }}
     }));
+    await inspect(page, "compiler.read_token");
+    const firstSamples = page.locator("#function-suites .first-input");
+    assert.equal(await firstSamples.count(), 3);
+    assert.equal(await firstSamples.locator("button").count(), 2); // Archived case stays visible.
+    assert.equal(await firstSamples.first().locator("code").textContent(), "First input 18446744073709551615");
+    for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({width, height: 680});
+        assert.ok(await firstSamples.evaluateAll(rows => rows.every(row => row.scrollWidth <= row.clientWidth + 1)));
+    }
+    // The selected test belongs to a different suite from the one in
+    // the inspector. Do not accidentally replay the active suite's input.
+    await firstSamples.nth(1).locator("button").click();
+    assert.equal(await page.evaluate(() => window.copied),
+        "python3 tools/contracts.py compiler.indirect --stage 2 --seed 9 --timeout 950 --replay 0");
+    await inspect(page, "compiler.read_token");
+    await firstSamples.first().locator("button").click();
+    assert.equal(await page.evaluate(() => window.copied),
+        "python3 tools/contracts.py compiler.direct --stage 2 --seed 9 --timeout 950 --replay 18446744073709551615");
+    await page.fill("#search-box", "");
     await page.check('tr[data-name="stdlib.untouched"] input');
     await page.fill("#search-box", "stdlib.bytes");
     await changed.locator(".select-related").click();

@@ -7,7 +7,8 @@ use std text;
 // The protocol is shared with tools/contracts.py. Large integers arrive as
 // decimal strings so browser clients cannot round seeds and replay inputs.
 json sparse struct Check(bool passed, option<text> trial, text detail, option<list<text>> hits,
-                         option<int> inputs, option<list<text>> trial_hits);
+                         option<int> inputs, option<list<text>> trial_hits,
+                         option<list<option<text>>> first_inputs);
 json sparse struct CaseSite(text name, int line, option<text> helper);
 json sparse struct Suite(text name, text source, list<text> cases, list<text> calls,
                          option<bool> passed, option<text> error, option<map<text, Check>> results,
@@ -53,10 +54,26 @@ fn valid_entries(Library lib, int count) -> bool {
 
 // Older reports have no separate trial evidence. If present, each
 // sampled name must appear once in this case's complete hit list.
-fn valid_trials(Check check) -> bool {
+fn valid_trials(Check check, option<text> replay) -> bool {
     // Bound per-case counts before the view totals them across the report.
     if option_unwrap_or(check.inputs,0) > 1000000000 { return false; }
-    let some(sampled) = check.trial_hits else { return true; };
+    let some(sampled) = check.trial_hits else { return is_none(check.first_inputs); };
+    // Entries follow the exact order of trial_hits. A driver without live
+    // locations can leave the corresponding direct-source values unknown.
+    if let some(values) = check.first_inputs {
+        if !check.passed || list_len(values) != list_len(sampled) { return false; }
+        let mut observed = false;
+        for value in values {
+            if let some(input) = value {
+                if !decimal(input) { return false; }
+                if let some(requested) = replay {
+                    if parse_int(input) != parse_int(requested) { return false; }
+                }
+                observed = true;
+            }
+        }
+        if !observed { return false; }
+    }
     let some(hits) = check.hits else { return false; };
     let some(count) = check.inputs else { return false; };
     if count == 0 && list_len(sampled) > 0 { return false; }
@@ -422,7 +439,7 @@ fn read_report(path file) -> result<Report> {
         if let some(results) = suite.results {
             for name, check in results {
                 if !set_contains(names,name) { return err("Unexpected test case."); }
-                if !valid_trials(check) { return err("Invalid trial hits."); }
+                if !valid_trials(check,report.replay) { return err("Invalid trial hits."); }
                 if check.passed && set_contains(properties,name) && option_unwrap_or(check.inputs,0) == 0 {
                     return err("Missing property inputs.");
                 }

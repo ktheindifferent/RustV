@@ -447,6 +447,7 @@ results, detail = contracts.read_results(log, measured)
 assert results["test_size"]["trial"] == "7" and results["test_size"]["detail"] == "problem\nFAILED  test_size"
 assert results["test_size"]["hits"] == ["core/example.rv/defer", "example.size", "lantern.first"]
 assert results["test_size"]["trial_hits"] == results["test_size"]["hits"]
+assert "first_inputs" not in results["test_size"]
 assert measured.report() == dict(public=2, executed=1, helpers=1, observed=1,
                                  missing=["example.identity"], untouched=[], source_only=[])
 assert measured.lantern_report() == dict(public=2, executed=1, missing=["lantern.last"])
@@ -564,6 +565,7 @@ fn main() {
     assert not detail and rows["test_a"]["inputs"] == 1
     assert rows["test_a"]["hits"] == ["demo.final", "demo.first", "demo.setup"]
     assert rows["test_a"]["trial_hits"] == ["demo.first"] and rows["test_b"]["trial_hits"] == []
+    assert rows["test_a"]["first_inputs"] == ["42"] and "first_inputs" not in rows["test_b"]
     # Check source attribution independently of the compiler. The last
     # function has no trailing newline and the path includes two spaces.
     example = work / "two  words.rv"
@@ -582,7 +584,40 @@ fn main() {
     assert rows["test_a"]["hits"] == ["compiler.first", "compiler.last", "example.size"]
     assert rows["test_b"]["hits"] == ["compiler.last"]
     assert rows["test_a"]["trial_hits"] == ["compiler.last", "example.size"]
+    assert rows["test_a"]["first_inputs"] == [None, "29"]  # Older driver.
     assert rows["test_b"]["trial_hits"] == []
+    # Live line markers are hints only. A line outside the sampled set
+    # must not provide a replay or add a hit. Take the first sample in
+    # execution order, never by numeric value or sorted function name.
+    events = contracts.CoverageTrace()
+    log = BytesIO((f"RustV measured example.setup\nRustV source line 4 {example}\n"
+                   f"RustV trial {contracts.MAX_INT}\nRustV source line 2 {example}\n"
+                   f"RustV source line 4 {example}\nRustV trial 0\nRustV source line 4 {example}\n"
+                   f"RustV measured example.size\nRustV trial 8\nRustV measured example.size\n"
+                   f"RustV trials done\ncovered  test_a  {example}  2, 4\n"
+                   f"sampled  test_a  {example}  4\nok  test_a\n"
+                   f"RustV trial 9\nRustV source line 4 {example}\nRustV trials done\n"
+                   f"covered  test_b  {example}  4\nsampled  test_b  {example}  4\nok  test_b\n").encode())
+    with_inputs, notes = contracts.read_results(log, contract_coverage.Measurement(None), events)
+    assert not notes
+    contracts.read_coverage(lcov, functions, events, with_inputs, True)
+    assert with_inputs["test_a"]["trial_hits"] == ["compiler.last", "example.size"]
+    assert with_inputs["test_a"]["first_inputs"] == [str(contracts.MAX_INT), "0"]
+    assert with_inputs["test_b"]["first_inputs"] == ["9"]
+    # A private helper can be reached in the SDK and in a linked copy.
+    # Use the first input in execution order for either ordering.
+    events = contracts.CoverageTrace()
+    log = BytesIO((f"RustV trial 17\nRustV source line 4 {example}\n"
+                   f"RustV trial 3\nRustV measured compiler.last\nRustV trials done\n"
+                   f"covered  test_a  {example}  2, 4\nsampled  test_a  {example}  4\nok  test_a\n"
+                   f"RustV trial 33\nRustV measured compiler.last\n"
+                   f"RustV trial 1\nRustV source line 4 {example}\nRustV trials done\n"
+                   f"covered  test_b  {example}  4\nsampled  test_b  {example}  4\nok  test_b\n").encode())
+    with_inputs, notes = contracts.read_results(log, contract_coverage.Measurement(None), events)
+    assert not notes
+    contracts.read_coverage(lcov, functions, events, with_inputs, True)
+    assert with_inputs["test_a"]["first_inputs"] == ["17"], with_inputs["test_a"]
+    assert with_inputs["test_b"]["first_inputs"] == ["33"], with_inputs["test_b"]
     # Coverage uses both driver paths and canonical LCOV paths. Exercise
     # the same snapshot and companion directory creation as a real run.
     linked_build = work / "linked build"
@@ -756,7 +791,9 @@ fn main() {
     dest = work / "report.json"
     command = [sys.executable, contracts.__file__, "--list", "--report", dest]
     saved = subprocess.run(command, capture_output=True, timeout=30, check=True)
-    data = json.loads(dest.read_text(encoding="utf-8"))
+    recorded = dest.read_text(encoding="utf-8")
+    data = json.loads(recorded)
+    assert recorded == json.dumps(data, separators=(",", ":")) + "\n"
     assert data["version"] == (ROOT / "VERSION").read_text().strip()
     # The checkout may gain tests during this script. Compare the two
     # outputs of each invocation against the same source inventory.

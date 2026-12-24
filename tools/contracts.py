@@ -539,6 +539,7 @@ class CoverageTrace(list):
         super().__init__()
         self.misses = {}
         self.outcomes = {}
+        self.first_inputs = {}
 
     def locations(self, log):
         # The driver writes LCOV and its summary in the same block and
@@ -655,6 +656,7 @@ def case_coverage(traces, functions, results, compiler):
     counts = Counter()
     cases = {case: set() for case in results}
     sampled = {case: set() for case in results}
+    first_values = {case: {} for case in results}
     trial_lines = set() if any("trial_hits" in result for result in results.values()) else None
     seen = set()
     prior, covered = None, set()
@@ -694,16 +696,27 @@ def case_coverage(traces, functions, results, compiler):
                 raise ValueError(f"Unexpected sampled coverage for {case} in {path.name}")
             prior = None
             entries = sampled[case]
+            # A live location is a replay hint, never evidence of coverage
+            # on its own. Only the driver's sampled row can confirm it.
+            if isinstance(traces, CoverageTrace):
+                observed, sdk = traces.first_inputs.get(case, ({}, {}))
+                for number, (order, value) in observed.get(filename, {}).items():
+                    if number in lines and number in owners[path]:
+                        key = owners[path][number]
+                        # A helper may also run in the SDK. Compare trial
+                        # positions, since values need not increase.
+                        if key not in sdk or order < sdk[key][0]:
+                            first_values[case].setdefault(key, value)
             if trial_lines is not None:
                 trial_lines.update((path, line) for line in lines)
         entries.update(owners[path][line] for line in lines if line in owners[path])
-    return counts, cases, sampled, owners, trial_lines
+    return counts, cases, sampled, owners, trial_lines, first_values
 
 
 def read_coverage(report, functions, traces, results, compiler, *, detailed=False):
     """Only count lines in the requested files, never the harness."""
     files = {path: set() for path, _, _ in functions.values()}
-    counts, cases, sampled, owners, trial_lines = case_coverage(traces, functions, results, compiler)
+    counts, cases, sampled, owners, trial_lines, first_values = case_coverage(traces, functions, results, compiler)
     contents = {path: ({}, {}) for path in files}
     lines = branches = hits = taken = 0
     current = None
@@ -744,7 +757,14 @@ def read_coverage(report, functions, traces, results, compiler, *, detailed=Fals
         row = results[case]
         row["hits"] = sorted(entries.union(row.get("hits", ())))
         if "trial_hits" in row:
+            # Keep SDK and direct-source locations paired with their names
+            # when merging the two sorted lists. Older drivers do not emit
+            # locations, so some entries may have no known replay input.
+            inputs = dict(zip(row["trial_hits"], row.get("first_inputs", ())))
+            inputs.update(first_values[case])
             row["trial_hits"] = sorted(sampled[case].union(row["trial_hits"]))
+            if inputs and row.get("passed"):
+                row["first_inputs"] = [inputs.get(key) for key in row["trial_hits"]]
     missed = [name for name, (path, start, end) in functions.items()
               if not any(start <= n < end for n in files.get(path, ()))]
     coverage = dict(lines=lines, hit=hits, branches=branches, taken=taken, missed=sorted(missed))
@@ -787,15 +807,17 @@ def invoke(command, work, env, timeout, measurement=None, traces=None):
 
 
 def read_results(log, measurement=None, traces=None, expected=None):
-    # Keep a single trial number per process, even on a long run. A compiler
-    # error or interrupted test has no status line, so retain its output too.
+    # Keep the current input and the first one for each measured entry,
+    # independent of the size of the random corpus. Retain output from
+    # an interrupted test or compiler error even without a status line.
     results = {}
     details = ""
     trial = None
     inputs = 0
     problem = ""
     entries = set()
-    sampled = set()
+    first = {}
+    locations = {}
     sites = getattr(measurement, "sites", None)
     sdk_hits, sdk_trials = set(), set()
     for raw in log:
@@ -807,6 +829,11 @@ def read_results(log, measurement=None, traces=None, expected=None):
         if traces is not None and line.startswith(("covered  ", "sampled  ")):
             traces.append(line)
             continue
+        if isinstance(traces, CoverageTrace) and line.startswith("RustV source line "):
+            location = re.fullmatch(r"RustV source line ([1-9][0-9]{0,18}) (.+)", line)
+            if trial is not None and location:
+                locations.setdefault(location[2], {}).setdefault(int(location[1]), (inputs, trial))
+            continue
         if sites is not None and line.startswith(contract_sites.MARK):
             sites.record(line.removeprefix(contract_sites.MARK), trial is not None, sdk_hits, sdk_trials)
             continue
@@ -814,7 +841,7 @@ def read_results(log, measurement=None, traces=None, expected=None):
             key = line.removeprefix(contract_coverage.MARK)
             entries.add(key)
             if trial is not None:
-                sampled.add(key)
+                first.setdefault(key, (inputs, trial))
             continue
         marker = re.fullmatch(r"RustV trial (\d+)", line)
         status = re.fullmatch(r"(ok|FAILED)  (test_\w+)(?: \(defined at .*)?", line)
@@ -859,10 +886,18 @@ def read_results(log, measurement=None, traces=None, expected=None):
                 if sites is not None:
                     sites.finish(sdk_hits, sdk_trials)
                 measurement.hits.update(entries)
-                results[status[2]]["hits"] = sorted(entries)
-                results[status[2]]["trial_hits"] = sorted(sampled)
+                row = results[status[2]]
+                row["hits"] = sorted(entries)
+                row["trial_hits"] = sorted(first)
+                if ok and first:
+                    # Positional decimal strings avoid duplicating tens of
+                    # thousands of names or rounding 64-bit inputs in JS.
+                    row["first_inputs"] = [first[key][1] for key in row["trial_hits"]]
+                if ok and locations and isinstance(traces, CoverageTrace):
+                    traces.first_inputs[status[2]] = locations, first
                 entries.clear()
-                sampled.clear()
+                first = {}
+            locations = {}
             trial = None
             inputs = 0
             problem = ""
@@ -1432,7 +1467,9 @@ def run(args, parser, root):
         # Exclusive creation also protects an existing file or a symlink.
         try:
             with args.report.open("x", encoding="utf-8") as stream:
-                json.dump(report, stream)
+                # Keep room for per-function replay inputs in the lab's
+                # bounded report reader, even for full 64-bit draws.
+                json.dump(report, stream, separators=(",", ":"))
                 stream.write("\n")
         except OSError as exc:
             parser.error(str(exc))

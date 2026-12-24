@@ -118,14 +118,27 @@ fn suite_row(Suite suite, int i, bool archived) -> text {
         f"<td class='nums ref'>{calls}</td><td>{badge(state)}</td><td>{icon("right")}</td></tr>"
 }
 
-fn function_chip(text name, bool missing) -> text {
+fn entry_chip(text name, bool missing, option<text> input) -> text {
     let mark = if missing { " class='call-gap' title='No matching trial hit for this call'" } else { "" };
-    f"<code{mark}><button class='lookup' aria-haspopup='dialog'>{escape(name)}</button></code>"
+    let attribute = if let some(n) = input { f" data-first-input='{escape(n)}'" } else { "" };
+    f"<code{mark}><button class='lookup' aria-haspopup='dialog'{attribute}>{escape(name)}</button></code>"
+}
+
+fn function_chip(text name, bool missing) -> text {
+    entry_chip(name,missing,none())
 }
 
 fn hit_group(text label, text phase, list<text> names) -> text {
+    hit_group_inputs(label,phase,names,none())
+}
+
+fn hit_group_inputs(text label, text phase, list<text> names, option<list<option<text>>> inputs) -> text {
     if list_len(names) == 0 { return ""; }
-    let entries = [for name in names { function_chip(name,false) }];
+    let mut entries = list<text>();
+    for i, name in names {
+        let value = if let some(values) = inputs { values[i] } else { none::<text>() };
+        push(entries,entry_chip(name,false,value));
+    }
     let title = if label == "" { "" } else { f"<h3>{label} <span>{list_len(names)}</span></h3>" };
     title + f"<div class='chips' data-phase='{phase}'>" + text_join(entries,"") + "</div>"
 }
@@ -135,7 +148,8 @@ fn case_entries(Check check, list<text> entries) -> text {
         if option_unwrap_or(check.inputs,0) > 0 {
             let names = set_from(sampled);
             let other = [for entry in entries if !set_contains(names,entry) { entry }];
-            return hit_group("During input trials","trial",sampled) + hit_group("Outside trials only","outside",other);
+            return hit_group_inputs("During input trials","trial",sampled,check.first_inputs) +
+                hit_group("Outside trials only","outside",other);
         }
     }
     // Older reports identify the test but may omit the phase.

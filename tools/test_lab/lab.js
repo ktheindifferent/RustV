@@ -58,7 +58,7 @@ document.addEventListener('DOMContentLoaded', () => {
       button.disabled = busy || submitting || button.dataset.index === undefined;
       button.setAttribute('aria-pressed', String(button.dataset.index === opened));
     }
-    for (const button of all('#detail .launch, #detail .replay')) button.disabled = disabled;
+    for (const button of all('#detail .launch, #detail .replay, #function-suites .first-replay')) button.disabled = disabled;
   }
   function selection() {
     const visible = rows.filter(r => r.box && !r.row.hidden);
@@ -154,6 +154,7 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const row of rows) {
       if (!row.search.includes(term)) continue;
       const cases = new Map();
+      const firstInputs = new Map();
       const sites = new Map();
       for (const site of row.panel.querySelectorAll('.case-site')) {
         if (site.dataset.entry === name) sites.set(site.closest('li'), site.dataset);
@@ -163,7 +164,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (button.textContent !== name) continue;
         const phase = button.closest('.chips').dataset.phase;
         if (phase === 'direct') direct = true;
-        else cases.set(button.closest('li'), phase);
+        else {
+          const entry = button.closest('li');
+          cases.set(entry, phase);
+          if (phase === 'trial' && button.dataset.firstInput !== undefined) {
+            firstInputs.set(entry, button.dataset.firstInput);
+          }
+        }
       }
       // A source location helps find the test even before execution.
       // Only the independently measured trial phase earns coverage.
@@ -215,6 +222,32 @@ document.addEventListener('DOMContentLoaded', () => {
             line.append(location);
             referenced++;
             if (phase === 'trial') paired++;
+          }
+          const input = firstInputs.get(entry);
+          if (input !== undefined) {
+            const evidence = document.createElement('div');
+            evidence.className = 'first-input';
+            const value = document.createElement('code');
+            value.textContent = 'First input ' + input;
+            evidence.append(value);
+            if (row.box) {
+              const replay = document.createElement('button');
+              replay.type = 'button';
+              replay.className = 'first-replay';
+              replay.textContent = live ? 'Replay' : 'Copy replay';
+              replay.setAttribute('aria-label', replay.textContent + ' ' + input + ' for ' + row.name);
+              replay.disabled = live && (busy || submitting);
+              replay.onclick = () => {
+                lookup.close();
+                if (live) run([row.name], input);
+                else {
+                  try { reproduce(recorded(input, false, [row.name])); }
+                  catch (error) { warn(error.message); }
+                }
+              };
+              evidence.append(replay);
+            }
+            line.append(evidence);
           }
           list.append(line);
           if (phase !== 'unmeasured') total++;
@@ -780,7 +813,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       submitting = true;
       controls();
-      const plan = replay === undefined ? configuration(suites) : recorded(replay);
+      const plan = replay === undefined ? configuration(suites) : recorded(replay, false, suites);
       if (replay !== undefined) plan.trials = 1;
       if (full) {
         plan.measure = true;

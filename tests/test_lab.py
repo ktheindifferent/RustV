@@ -218,6 +218,8 @@ def verify_file_edits(work, original):
     for s in old:
         hits = [called] if s["name"].startswith("compiler.") else []
         row = dict(passed=True, hits=hits, inputs=7, trial_hits=hits, detail="")
+        if hits:
+            row["first_inputs"] = ["0" if s["name"] == "compiler.indirect" else LIMIT]
         earlier.append(dict(s, passed=True, results={"test_it": row}))
     unit = "compiler/reader.rv"
     changed_test = current[2]["source"]
@@ -258,6 +260,25 @@ def verify_file_edits(work, original):
             assert f"<span>{label}</span>" in rows
         if "--browser" in sys.argv:
             (work / "file-edits.html").write_text(html, encoding="utf-8")
+        assert html.count("data-first-input='0'") == 1
+        assert html.count(f"data-first-input='{LIMIT}'") == 2
+        # Each hint belongs to one confirmed trial hit in a passing test.
+        # A null slot means that the driver had no per-input information.
+        def with_values(**changes):
+            current_row = dict(earlier[0]["results"]["test_it"], **changes)
+            revised = dict(earlier[0], results={"test_it": current_row})
+            return dict(saved, suites=[revised, *earlier[1:]])
+
+        for bad in ([], [None], ["1", "2"], ["-1"], [""], ["1'"], [str(1 << 64)]):
+            assert export_report(with_values(first_inputs=bad), False) == html
+        assert export_report(with_values(trial_hits=None), False) == html
+        assert export_report(with_values(passed=False), False) == html
+        assert export_report(dict(saved, from_draw=None, replay="2"), False) == html
+        mixed = with_values(hits=[called, "compiler.more"], trial_hits=[called, "compiler.more"],
+                            first_inputs=[LIMIT, None])
+        combined = export_report(mixed)
+        assert "compiler.more" in combined and combined.count("data-first-input=") == 3
+        assert export_report(saved) == html
         for bad in ({}, {unit: "g"*64}, {unit: "a"*63}, {"core/../a.rv": a},
                     {"/core/a.rv": a}, {"core/a\\b.rv": a}, {"core/a\nb.rv": a}):
             assert export_report(dict(saved, file_ids=bad), False) == html

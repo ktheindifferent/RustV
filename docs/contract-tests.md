@@ -122,6 +122,19 @@ its exact name across all suites in the report. For example,
 **Input trials** means the test reached the function inside a property.
 **Outside trials** covers setup, final checks and fixed examples.
 **Phase unknown** marks hits from reports that omit this detail.
+
+**First input** gives the first recorded trial value that reached this
+function in a passing test. Use **Replay** to run the named suite on
+that value, even if you opened the function from a different suite.
+In an offline report, **Copy replay** copies the command. An archived
+suite that is no longer available still shows the value. A single-input
+replay skips earlier trials, so it may reach different code if the test
+keeps state. Failed tests keep their separate failure replay.
+
+In JSON, the optional `first_inputs` list follows the same order as
+`trial_hits`. Each entry is a decimal string or `null` when the driver
+could record a hit without the active input.
+
 Test Lab lists a source file and line for each test that names the
 function. If the reference is inside a local helper, the location
 includes its name. **Source only** means there is no recorded hit in

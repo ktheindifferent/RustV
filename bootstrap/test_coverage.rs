@@ -208,6 +208,29 @@ impl Coverage {
             "None"
         };
         writeln!(code, "const __RUSTV_TRIAL: Option<fn() -> bool> = {trial};").unwrap();
+        // A per-case bitmap records that a line ran during trials, but
+        // loses which input was active. Only the contract runner asks
+        // for live locations. Branch probes have no source line entry.
+        let mut locations = Vec::new();
+        if self.trials {
+            locations.resize(self.count, ("", 0));
+            for (file, source) in &self.files {
+                let Some(name) = file.to_str() else { continue };
+                if name.contains(['\r', '\n']) {
+                    continue;
+                }
+                for (&number, line) in &source.lines {
+                    for &id in &line.probes {
+                        locations[id] = (name, number);
+                    }
+                }
+            }
+        }
+        writeln!(
+            code,
+            "const __RUSTV_INPUT_LINES: &[(&str, usize)] = &{locations:?};"
+        )
+        .unwrap();
         code.push_str(include_str!("test_hits.rs"));
     }
 
