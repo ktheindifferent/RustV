@@ -77,12 +77,19 @@ fn test_math_integer_bounds() -> result<unit> {
         test.equal(m.hypot_int(a,b),some(m.isqrt(a*a+b*b)));
         let k = n / 5;
         test.equal(m.hypot_int(3*k,4*k),some(5*k));
+        test.equal(m.hypot_int(4*k,3*k),some(5*k));
         test.equal(m.swap_bytes16(m.swap_bytes16(n)),n & 0xffff);
         test.equal(m.swap_bytes32(m.swap_bytes32(n)),n & 0xffffffff);
         let signed = m.i64_from_bits(n);
         let magnitude = if n >> 63 == 0 { n } else { MAX_INT - n + 1 };
         test.equal(m.magnitude(signed), magnitude);
         let step = option_ok_or(to_i64(d),"step")?;
+        test.equal(m.floor_multiple_i64(signed,-step),none());
+        test.equal(m.floor_multiple_i64(signed,0i64),none());
+        test.equal(m.mul_div(n,a,0), none());
+        if n > 1 { test.equal(m.mul_div(n,MAX_INT,n-1),none()); }
+        let large = MAX_INT - n%65536;
+        test.equal(m.hypot_int(large,large),none());
         let rounded = m.floor_multiple_i64(signed,step);
         if let some(lo) = rounded {
             test.expect(lo <= signed && signed-lo < step && lo % step == 0i64, "not a floor multiple");
@@ -334,6 +341,7 @@ fn test_math_bit_permutations() -> result<unit> {
     check_word(~0, 64)?;
     trials(|n| {
         let word = draw(n, 1);
+        check_word(option_ok_or(to_u8(n%256),"byte")?,8)?;
         let signed = m.i64_from_bits(word);
         test.equal(m.i64_bits(signed), word);
         check_word(word, 64)?;
@@ -436,6 +444,94 @@ fn test_math_half_word_carries() -> result<unit> {
         let low = (x & 0xffffffff) * (y & 0xffffffff);
         let cross = m.wrapping_add((x >> 32) * (y & 0xffffffff), (y >> 32) * (x & 0xffffffff));
         test.equal(product, m.wrapping_add(low, cross << 32));
+        ok(())
+    })
+}
+
+// Eighths stay exact through both conversions. Keep the dividend and
+// divisor within the significand so that integer remainders give the
+// expected result independently of either floating-point operator.
+fn test_math_generated_remainders() -> result<unit> {
+    trials(|n| {
+        let small = n & 0xffffff;
+        let wide = n & 0x1fffffffffffff;
+        let x = m.from_int(small)/8f32;
+        let y = m.real(wide)/8f64;
+        let divisor = 1 + draw(n,0)%65536;
+        let single = m.from_int(divisor)/8f32;
+        let double = m.real(divisor)/8f64;
+        let first = small%divisor;
+        let second = wide%divisor;
+        let positive = m.from_int(first)/8f32;
+        let reverse = m.from_int((divisor-first)%divisor)/8f32;
+        let positive64 = m.real(second)/8f64;
+        let reverse64 = m.real((divisor-second)%divisor)/8f64;
+        for period in [single, -single] {
+            let a = m.rem_euclid(x,period);
+            let b = m.rem_euclid(-x,period);
+            test.equal(m.bits(a), m.bits(positive));
+            test.equal(m.bits(b), if first == 0 { 0x80000000 } else { m.bits(reverse) });
+            test.expect(a >= 0f32 && a < single && b >= 0f32 && b < single, "single remainder bounds");
+            test.equal(m.bits(m.rem_euclid(-single,period)), 0x80000000);
+        }
+        for period in [double, -double] {
+            let a = m.rem_euclid64(y,period);
+            let b = m.rem_euclid64(-y,period);
+            test.equal(m.bits64(a), m.bits64(positive64));
+            test.equal(m.bits64(b), if second == 0 { 0x8000000000000000 } else { m.bits64(reverse64) });
+            test.expect(a >= 0f64 && a < double && b >= 0f64 && b < double, "double remainder bounds");
+            test.equal(m.bits64(m.rem_euclid64(-double,period)), 0x8000000000000000);
+        }
+        test.expect(m.is_nan(m.rem_euclid(x,0f32)), "single zero divisor");
+        test.expect(m.is_nan64(m.rem_euclid64(y,-0f64)), "double negative zero divisor");
+        test.equal(m.integer(y), if wide%8 == 0 { some(wide/8) } else { none() });
+        test.equal(m.integer(-double), none());
+        ok(())
+    })
+}
+
+fn test_math_generated_cast_edges() -> result<unit> {
+    trials(|n| {
+        // Adjacent representable integers are two apart here. For the
+        // midpoint, choose the one divisible by four.
+        let start = 16777216 + (n & 0x7fffff)*2;
+        let even = if start%4 == 0 { start } else { start+2 };
+        test.equal(m.saturating_int(m.from_int(start+1)), even);
+        let base = 9007199254740992 + (n & 0xfffffffffffff)*2;
+        let nearest = if base%4 == 0 { base } else { base+2 };
+        test.equal(m.saturating_int64(m.real(base+1)), nearest);
+        // The distance between consecutive normal f32 values is
+        // exactly 2^29 double units at this exponent. The samples
+        // straddle the tie by one double unit on each side.
+        let exponent = 1 + draw(n,2)%254;
+        let fraction = n & 0x7fffff;
+        let bottom = (exponent << 23) | fraction;
+        let lower = ((exponent+896) << 52) | (fraction << 29);
+        let middle = lower + (1 << 28);
+        let rounded = if fraction%2 == 0 { bottom } else { bottom+1 };
+        let payload = 1 + draw(n,1)%0x7fffff;
+        for sign in [0,0x80000000] {
+            let high = sign << 32;
+            test.equal(m.bits64(m.widen(m.from_bits(sign | bottom))), high | lower);
+            for (word, expected) in [(middle-1,bottom),(middle,rounded),(middle+1,bottom+1)] {
+                test.equal(m.bits(m.narrow(m.from_bits64(high | word))), sign | expected);
+            }
+            let nan = m.from_bits(sign | 0x7f800000 | payload);
+            let inf = m.from_bits(sign | 0x7f800000);
+            let quiet = high | 0x7ff8000000000000 | (payload << 29);
+            test.equal(m.bits64(m.widen(nan)), quiet);
+            test.equal(m.bits(m.narrow(m.from_bits64(quiet))), sign | 0x7fc00000 | payload);
+            test.equal(m.bits64(m.widen(inf)), high | 0x7ff0000000000000);
+            test.equal(m.bits(m.narrow(m.widen(inf))), sign | 0x7f800000);
+            test.equal(m.bits64(m.widen(m.from_bits(sign))), high);
+            test.equal(m.saturating_i64(nan), 0i64);
+            test.equal(m.saturating_i64(inf), if sign == 0 { 9223372036854775807i64 } else { -9223372036854775808i64 });
+            let other = m.real(n);
+            test.equal(m.min64(other,m.from_bits64(quiet)),other);
+            test.equal(m.max64(other,m.from_bits64(quiet)),other);
+            test.equal(m.integer(m.from_bits64(quiet)),none());
+            test.equal(m.integer(m.widen(inf)),none());
+        }
         ok(())
     })
 }

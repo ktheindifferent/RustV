@@ -1691,7 +1691,14 @@ fragmentation of large datagrams.
 When adding a property, vary inputs to the function under test, including
 cases that already call it during setup. `stdlib.math` determines signed
 overflow from operand signs, magnitudes and available range before
-executing the operation. `stdlib.text` checks exact field widths and a
+executing the operation. Keep `rem_euclid` and `rem_euclid64` inside
+the trial callback in `tests/contracts/stdlib/math.rv`. The reference
+uses integers with at most 24 or 53 bits so the scaled values are
+exact. The remaining fallback in `math.floor_multiple_i64` follows a
+positive-step guard. Integer remainder can fail only for a zero divisor
+or the signed minimum divided by minus one.
+Run `python3 tools/contracts.py stdlib.math --stage 2 --seed 1017553 --cases 1024 --sdk-coverage --timeout 1200`.
+`stdlib.text` checks exact field widths and a
 round trip through scientific notation. Lantern reuses generated pixels
 across two PPM encodings. Check these with
 `python3 tools/contracts.py stdlib.math stdlib.text lantern --stage 2 --cases 256`.

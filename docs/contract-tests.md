@@ -439,6 +439,14 @@ after an exact midpoint between adjacent floats. Integer powers of ten
 exercise the exact decimal conversion even with `--cases 1`. Run both with
 `python3 tools/contracts.py stdlib.math stdlib.text --seed 738126 --cases 2048`.
 
+Run `python3 tools/contracts.py stdlib.math --stage 2 --seed 1017553 --cases 1024`.
+The [floating-point tests](../tests/contracts/stdlib/math.rv) divide
+integers by eight to obtain exact fractions. For either sign of the
+divisor, compare the result with an integer remainder scaled by the
+same factor. A negative exact multiple must produce negative zero.
+When converting to single precision, check the two doubles adjacent
+to a tie as well as the tie itself.
+
 The [signed](../tests/contracts/language/widths.rv) and
 [unsigned](../tests/contracts/language/integers.rv) tests check all
 65,536 byte pairs for each type. Wider arithmetic gives the expected
