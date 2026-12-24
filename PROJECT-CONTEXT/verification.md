@@ -240,6 +240,9 @@ difference. Keep the outer archive valid in
 `test_transformer_quantized_bounds` to distinguish failures in
 `inspect_quantized` and `decode_quantized`. Check both byte counts
 against the embedding dimensions before mutating the payload.
+In `test_transformer_quantized_bounds`, keep the dense top-token oracle
+independent of the generator. Use the same prefix after rejected requests
+and compare both cache lengths after filling the last slot.
 
 Run `python3 tools/contracts.py stdlib.neural --cases 1024 --seed 827098`
 for dense network and optimizer bounds. Keep the `RVN1` and `RVA1`

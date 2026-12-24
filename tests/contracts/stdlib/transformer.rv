@@ -543,7 +543,30 @@ fn test_transformer_quantized_bounds() -> result<unit> {
             test.equal(tf.inspect_quantized(parsed)?,(c,bits,group));
         }
         test.equal(tf.decode_quantized(changed),err(expected));
-        test.equal(tf.decode_quantized(file)?,small);
+        let restored = tf.decode_quantized(file)?;
+        test.equal(restored,small);
+        test.equal(tf.quantized_config(restored),c);
+        let some(table) = map_get(tf.quantized_weights(restored),"embedding")
+            else { return err("missing restored embedding"); };
+        test.equal(t.quantized_codes(table),st.raw(base,"embedding.codes")?);
+        test.equal(t.quantized_scales(table),st.read(base,"embedding.scales")?);
+
+        // Fill the final context slot with the best class from the dense
+        // model. A rejected request must leave that slot available.
+        let id = draw(n,8)%vocab;
+        let prefix = tf.quantized_cache(restored,[id])?;
+        let dense = tf.dequantize(restored)?;
+        let choice = t.top_k(tf_scores(tf.cache(dense,[id])?)?,1)?;
+        test.equal(tf.quantized_cache(restored,[id,vocab]),err("token outside vocabulary"));
+        test.equal(tf.quantized_cache(restored,[id,id,id]),err("prompt exceeds decoder context"));
+        test.equal(tf.generate(prefix,2,1,1f64,0f64,n,none()),err("generation exceeds decoder context"));
+        test.equal(tf.generate(prefix,1,1,1f64,0f64,n,some(vocab)),err("stop token outside vocabulary"));
+        let (full,ids) = tf.generate(prefix,1,1,1f64,0f64,n,some(choice[0]))?;
+        test.equal(ids,choice);
+        test.equal(tf.logits(full),tf.logits(tf.cache(dense,[id,choice[0]])?));
+        test.equal((tf.length(prefix),tf.length(full)),(1,2));
+        test.equal(tf.generate(full,0,1,1f64,0f64,n,none())?,(full,[]));
+        test.equal(tf.push_token(full,id),err("decoder context is full"));
         ok(())
     })
 }

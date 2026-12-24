@@ -664,6 +664,11 @@ Replay 6 in `test_transformer_quantized_bounds` for a missing code table.
 Replay 11, 12 or 13 for a reserved code, a nonzero padding nibble or
 a zero scale. These three pass directory inspection and fail when the
 weights are decoded. The original model must still load.
+The same `test_transformer_quantized_bounds` trials compare the restored
+embedding with its saved codes and scales. After a refused generation,
+the final context slot must still accept the top token from the dense
+model and yield matching logits. An empty request must leave a full
+cache unchanged.
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --cases 1024`.
 
