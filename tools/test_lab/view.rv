@@ -451,7 +451,7 @@ fn run_option(int index, Report report, bool chosen) -> text {
     f"<option value='{index}'{selected}>{title} · Stage {report.stage} · {case_total(report)} tests{outcome}</option>"
 }
 
-fn render(Report catalog, list<Report> history, int index, option<Report> baseline, int generation) -> text {
+fn render(Report catalog, list<Report> history, int index, option<Report> baseline, option<int> session) -> text {
     let shown = option_unwrap_or(list_get(history,index),catalog);
     let reports = map[for suite in shown.suites { (suite.name,suite) }];
     let mut out = list<text>();
@@ -470,6 +470,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     }
     push(out,next_draws(shown));
     if list_len(history) > 1 {
+        let generation = option_unwrap_or(session,0);
         push(out,"<label class='history'>"+icon("recent")+"<select id='history' aria-label='Recent runs'>");
         for i, report in history { push(out,run_option(i,report,i == index)); }
         push(out,"</select></label>");
@@ -480,6 +481,13 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
             if i != index { push(out,run_option(i,report,i == index+1)); }
         }
         push(out,"</select></label>");
+    }
+    if let some(generation) = session {
+        if list_len(history) > 0 {
+            push(out,f"<div id='downloads' role='group' aria-label='Save this run' data-generation='{generation}' data-index='{index}'>" +
+                "<button class='small' data-format='html' title='Save a standalone report with the displayed comparison'>Save HTML</button>" +
+                "<button class='small' data-format='json' title='Save this run for later comparison'>Save JSON</button></div>");
+        }
     }
     push(out,"</div>" + source_notice(catalog,shown) + metrics(catalog,shown));
     if let some(check) = shown.full_check {

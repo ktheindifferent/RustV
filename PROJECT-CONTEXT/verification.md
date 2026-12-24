@@ -1058,8 +1058,15 @@ Live reports default to the next older entry. The authenticated
 snapshot to resolve both zero-based positions. Reject stale generations
 and discard late responses after a selection change. Exercise reversal,
 cancellation and stale history with `python3 tests/test_lab.py --browser`.
-Use
-`build/contracts/test-lab --export current.json --baseline earlier.json`
+
+Keep downloads on the same authenticated snapshot. `/report.json`
+takes a generation and a position. `/report.html` also accepts the
+displayed baseline position. Neither request names a file. Use the
+same `report_page` renderer as the CLI and leave the latest files intact.
+The browser saves the response bytes directly so it preserves inputs
+above the JavaScript integer precision limit.
+
+Use `build/contracts/test-lab --export current.json --baseline earlier.json`
 for two saved reports. Validate both before saving either output.
 The offline page keeps the counts, settings and case links without
 embedding the earlier diagnostics. Test replays by input alone and

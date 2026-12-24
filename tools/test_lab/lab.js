@@ -432,6 +432,37 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#report').innerHTML = html;
     mount(fresh);
   }
+  async function saveDownload(button) {
+    const {generation: version, index} = $('#downloads').dataset;
+    const stage = $('#snapshot').dataset.stage;
+    const format = button.dataset.format;
+    // Save the comparison on screen, even if the selector is waiting
+    // for a new one. Keep the server's encoded numbers intact.
+    const baseline = $('#baseline')?.dataset.shown;
+    const selection = [version, index];
+    if (format === 'html' && baseline) selection.push(baseline);
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    try {
+      const response = await request('/report.' + format + '?' + selection.join('.'));
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.download = 'rustv-stage-' + stage + '-run-' + version + '-' + index + '.' + format;
+      link.href = url;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+    } catch (error) {
+      if (button.isConnected) warn(error.message);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+    }
+  }
   async function compareWith(field) {
     const value = field.value, panel = $('#changes');
     const {generation: version, index} = field.dataset;
@@ -588,6 +619,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('#report').addEventListener('click', event => {
     const target = event.target;
+    const file = target.closest('#downloads button');
+    if (file) return saveDownload(file);
     const chip = target.closest('.lookup');
     if (chip) return describeFunction(chip.textContent);
     const change = target.closest('.visit-case');

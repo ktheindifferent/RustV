@@ -596,6 +596,10 @@ def exercise(work, server):
             assert "frame-ancestors 'none'" in response.getheader("Content-Security-Policy")
             assert response.getheader("Cache-Control") == "no-store"
             assert key not in body
+            if path.startswith("/report.") and response.status == 200:
+                assert response.getheader("Content-Disposition") == "attachment"
+                kind = "application/json" if path.startswith("/report.json") else "text/html"
+                assert response.getheader("Content-Type") == kind + "; charset=utf-8"
             return body if expected is not None else response.status
         finally:
             client.close()
@@ -603,17 +607,30 @@ def exercise(work, server):
     plan = dict(stage=1, trials=1, seed=LIMIT, replay=LIMIT, suites=["stdlib.bytes"], measure=False)
     for asset in ("/", "/lab.css", "/lab.js"):
         assert request("GET", asset, 200, **{"X-RustV-Session": ""})
-    for endpoint in ("/state", "/view?0", "/compare?0.0.1"):
+    for endpoint in ("/state", "/view?0", "/compare?0.0.1", "/report.json?0.0", "/report.html?0.0"):
         request("GET", endpoint, 403, **{"X-RustV-Session": ""})
     request("GET", "/run", 405)
     request("GET", "/view?x", 400)
     request("GET", "/view?1", 404)
+    for endpoint in ("/report.json", "/report.html"):
+        request("POST", endpoint + "?0.0", 405)
+        request("GET", endpoint + "?0.1", 404)
+        request("GET", endpoint + "?0.x", 400)
+        request("GET", endpoint + "?0", 400)
+        request("GET", endpoint + "?1.0", 409)
+        request("GET", endpoint + "?0.0", 403, Origin="https://example.invalid")
+    request("GET", "/report.json?0.0.1", 400)
+    request("GET", "/report.html?0.0.0", 400)
+    request("GET", "/report.html?0.0.1", 404)
+    request("GET", "/report.csv?0.0", 404)
     request("POST", "/compare?0.0.1", 405)
     for invalid in ("", "0", "0.1", "x.0.1", "0..1", "0.1.x", "0.1.1", "0.0.1.2",
                     f"{int(LIMIT)+1}.0.1", f"0.{int(LIMIT)+1}.1", f"0.0.{int(LIMIT)+1}"):
         request("GET", "/compare?" + invalid, 400)
     request("GET", "/compare?0.0.1", 404)
-    assert "id='baseline'" not in request("GET", "/view?0", 200)
+    first = request("GET", "/view?0", 200)
+    assert "id='baseline'" not in first and "id='downloads'" in first
+    assert "id='downloads'" not in request("GET", "/report.html?0.0", 200)
     request("GET", "/../VERSION", 404)
     assert "data-trial='" + LIMIT + "'" in request("GET", "/view?0", 200)
     for headers in ({"Host": "localhost"}, {"Origin": ""}, {"Origin": "https://example.invalid"},
@@ -698,6 +715,14 @@ def exercise(work, server):
     assert "1 now passing" in compare and "id='snapshot'" not in compare
     reverse = request("GET", "/compare?2.2.1", 200)
     assert "1 now failing" in reverse and f"Replay {LIMIT}" in reverse
+    assert request("GET", "/report.html?2.0.1", 200) == offline
+    assert "id='downloads'" not in offline and "id='history'" not in offline
+    assert "class='gaps comparison'" not in request("GET", "/report.html?2.0", 200)
+    earlier = request("GET", "/report.html?2.2.1", 200)
+    assert reverse in earlier and "data-version='old-version'" in earlier
+    assert json.loads(request("GET", "/report.json?2.1", 200)) == saved
+    assert json.loads(request("GET", "/report.json?2.2", 200))["version"] == "old-version"
+    request("GET", "/report.html?1.0.1", 409)
     assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     archived = request("GET", "/view?2", 200)
     assert f"<code>Input {LIMIT}</code>" in archived and "data-trial=" not in archived

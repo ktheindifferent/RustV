@@ -16,12 +16,24 @@ async function inspect(page, name) {
     assert.equal(await page.textContent("#function-name"), name);
 }
 
+async function saveRun(page, format) {
+    const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        page.click("#downloads [data-format='" + format + "']")
+    ]);
+    assert.match(download.suggestedFilename(), /^rustv-stage-[012]-run-\d+-\d+\.(html|json)$/);
+    assert.ok(download.suggestedFilename().endsWith("." + format));
+    const name = "download." + format;
+    await download.saveAs(name);
+    return fs.readFileSync(name, "utf8");
+}
+
 async function test(browser) {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(pathToFileURL("comparison.html").href);
-    assert.equal(await page.locator("#baseline").count(), 0);
+    assert.equal(await page.locator("#baseline, #downloads").count(), 0);
     await page.click(".comparison > summary");
     assert.equal(await page.locator(".comparison .visit-case").count(), 3);
     assert.equal(await page.locator("new").count(), 0);
@@ -269,7 +281,7 @@ async function test(browser) {
         items.map(item => item.value)), ["", "1", "2"]);
     for (const width of [1280, 840, 390, 320]) {
         await page.setViewportSize({width, height: 760});
-        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(".history"))
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(".history, #downloads"))
             .every(label => label.scrollWidth <= label.clientWidth + 1)), width);
     }
     await page.setViewportSize({width: 1280, height: 800});
@@ -300,6 +312,15 @@ async function test(browser) {
     assert.match(await page.textContent("#changes"), /1 now passing/);
     assert.ok(await page.isHidden("#changes .compare-actions"));
     assert.equal(await page.inputValue("#history"), "0");
+    const html = await saveRun(page, "html");
+    assert.match(html, /1 now passing/);
+    assert.doesNotMatch(html, /id='(history|baseline|downloads)'/);
+    const savedPage = await browser.newPage();
+    await savedPage.goto(pathToFileURL("download.html").href);
+    await savedPage.click(".comparison > summary");
+    assert.match(await savedPage.textContent("#changes"), /1 now passing/);
+    assert.equal(await savedPage.locator("#downloads").count(), 0);
+    await savedPage.close();
 
     // A new generation invalidates the old indexes. Keep the last
     // comparison visible and roll back the selector on rejection.
@@ -347,6 +368,9 @@ async function test(browser) {
     await page.selectOption("#history", "2");
     await page.waitForSelector("#snapshot[data-version='old-version']", {state: "attached"});
     assert.equal(await page.inputValue("#baseline"), "");
+    const data = JSON.parse(await saveRun(page, "json"));
+    assert.equal(data.version, "old-version");
+    assert.equal(Object.values(data.suites[0].results).find(item => !item.passed).trial, last);
     await page.selectOption("#baseline", "1");
     await page.waitForSelector("#changes .comparison[open]");
     assert.match(await page.textContent("#changes"), /1 now failing/);

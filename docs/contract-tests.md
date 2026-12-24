@@ -178,6 +178,14 @@ the filters and preserves your suite selections. The saved HTML keeps
 the comparison with the previous run. Restarting the server restores
 only the latest JSON report.
 
+Before a run leaves the six-run history, select it and choose **Save
+HTML** to download a self-contained report with the comparison on
+screen. Choose **No comparison** first to omit that comparison.
+**Save JSON** downloads the displayed run alone, including its exact
+replay inputs, so you can use it as a baseline later. Downloads leave
+the server’s saved files unchanged. Review diagnostics before sharing
+reports since they can include input text and local paths.
+
 **Trial coverage changed** counts passing tests that reached different
 sets of functions during their input trials. Both runs must have
 recorded trial hits and at least one input for that test. Select
