@@ -256,6 +256,7 @@
 
 - The [SVG reader](docs/api/raster.md#rasterdecode_svg) resolves IDs ending in XML character references and preserves actual trailing whitespace. Wide erosion and dilation filters now reach pixels at the opposite edge of the image.
 - `make docs` now generates the encoding, URL and UUID modules needed by the Playground on a fresh checkout.
+- A private record constructor with explicit type arguments now reports `E0451` at the constructor name. [Field visibility tests](docs/contract-tests.md#check-field-visibility-across-modules) compare diagnostic spans, field updates, patterns and public methods across compiler stages.
 - The [embedded module checks](tests/module_targets.py) follow imports through every file in a synchronous module, including the byte operations in quantized tensors. The missing Lantern SDK test now uses a small input to keep its timeout independent of the full callback example.
 - The [named-argument checks](tests/standard_labels.py) use a CSV record for typed reads and writes. This restores the compiler test that reverses the argument order of each standard call.
 - The [stream reader](docs/api/io.md) checks record limits before adding space for line endings. It rejects oversized replies, short exact reads and skips beyond the requested distance.

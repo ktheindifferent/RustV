@@ -8,16 +8,22 @@ use std process;
 use std test;
 use std text;
 
-json struct CheckSpan(int start, int end, int line, int column);
+json struct CheckSpan(text path, int start, int end, int line, int column);
 json struct CheckIssue(text severity, option<text> code, text message, CheckSpan location);
 json struct CheckReport(text format, bool ok, list<CheckIssue> diagnostics);
 
 struct MatchSource(text before, text token, text after, text issue);
 
 fn contract_check(text driver, path file, text source) -> result<CheckReport> {
+    contract_check_files(driver, file, source, [])
+}
+
+fn contract_check_files(text driver, path file, text source, list<path> modules) -> result<CheckReport> {
     test.expect(text.byte_len(source) < 4096, "diagnostic source size");
     fs.replace_text(file, source)?;
-    let run = process.capture_command(path(driver), ["check", "--fast", "--lib", "--json", path_text(file)?])?;
+    let mut args = ["check", "--fast", "--lib", "--json", path_text(file)?];
+    for part in modules { push(args,path_text(part)?); }
+    let run = process.capture_command(path(driver), args)?;
     if run.stderr != "" || text.byte_len(run.stdout) > 65536 {
         return err("unexpected checker output: " + run.stderr);
     }
@@ -223,6 +229,58 @@ fn test_language_map_type_counts() -> result<unit> {
             let at = text.byte_len(header)+text.byte_len(left);
             test.equal((issue.location.start,issue.location.end),(at,at+1));
             test.equal((issue.location.line,issue.location.column),(3,text.char_count(left)+1));
+        }
+        ok(())
+    })
+}
+
+// The method is in a separate source file of the defining module. Only
+// the client is outside the visibility boundary.
+fn test_language_record_visibility() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path,"client.rv");
+    let records = fs.join(folder.path,"stock.rv");
+    let methods = fs.join(folder.path,"read.rv");
+    fs.replace_text(records,"module stock;\npub struct Item<T>(private T id, int units);\n"+
+        "pub struct Shelf<T>(list<Item<T>> items);\n"+
+        "pub fn make<T>(T value) -> Item<T> { Item(value,0) }\n")?;
+    fs.replace_text(methods,"module stock;\nimpl<T> Item<T> { pub fn read(self) -> T { self.id } }\n")?;
+    trials(|n| {
+        let (ty,value) = [("text","\"雪\""),("int",int_text(draw(n,0))),
+            ("option<int>","some(1)"),("list<int>","[1,2]"),("(int,bool)","(3,true)")][draw(n,1)%5];
+        let head = "use local stock as s;\ntype Line = s.Item<"+ty+">;\n"+
+            "fn sample() {\n    let mut item: Line = s.make("+value+");\n";
+        let prefix = "    let label = \"台 📦\"; ";
+        let (before,token,after,code) = match n%14 {
+            0 { ("let x = s.","Item","::<"+ty+">("+value+",1);","E0451") }
+            1 { ("let x = s.","Item","::{units:2,..item};","E0451") }
+            2 { ("let f: fn("+ty+",int) -> Line = s.","Item",";","E0451") }
+            3 { ("let x = [item][0].","id",";","E0616") }
+            4 { ("item.","id"," = "+value+";","E0616") }
+            5 { ("let mut a = [item]; a[0].","id"," = "+value+";","E0616") }
+            6 { ("let s.Item::{ ","id",": value, .. } = item;","E0616") }
+            7 { ("let a = s.Shelf([item]); let x = a.items[0].","id",";","E0616") }
+            8 { ("let x = item.","absent",";","E0609") }
+            9 { ("let s.Item::{ units, .. } = item;","","","") }
+            10 { ("let x: "+ty+" = item.read();","","","") }
+            11 { ("item.units = "+int_text(n)+";","","","") }
+            12 { ("let x = s.Shelf([item]).items[0].read();","","","") }
+            _ { ("let mut a = [item]; a[0].units = 1;","","","") }
+        };
+        let left = head+prefix+before;
+        let source = left+token+after+"\n}\n";
+        let report = contract_check_files(driver,file,source,[records,methods])?;
+        if report.ok != (code == "") { return err("unexpected field access result for "+source); }
+        test.equal(list_len(report.diagnostics),if code == "" { 0 } else { 1 });
+        if code != "" {
+            let issue = report.diagnostics[0];
+            test.equal((issue.severity,issue.code),("error",some(code)));
+            let at = issue.location;
+            let start = text.byte_len(left);
+            test.equal(at.path,path_text(file)?);
+            test.equal((at.line,at.column),(5,1+text.char_count(prefix+before)));
+            test.equal((at.start,at.end),(start,start+text.byte_len(token)));
         }
         ok(())
     })

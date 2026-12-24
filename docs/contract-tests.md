@@ -1417,6 +1417,28 @@ The native checker type-checks batches of accepted functions. The mutation
 fuzzer never runs the mutated source. To reproduce a difference use the seed in
 the reported source comment with `--cases 1`.
 
+## Check field visibility across modules
+
+```sh
+python3 tools/contracts.py language.diagnostics --stage 2 --seed 819973 --cases 256
+python3 tools/contracts.py language.diagnostics --replay 0
+python3 tests/compiler_fuzz.py --fields --native --seed 0 --cases 270
+```
+
+The [RustV generator](../tests/contracts/language/diagnostics.rv)
+writes three files. A record and its methods share a module. A client
+in another module can call public methods, read public fields and update
+them directly. The client cannot construct a record that has private
+fields or read, write or bind a hidden field. Replay `0` to check the
+location reported for a constructor with explicit type arguments.
+
+The stage comparison uses 27 operations per cycle. It varies payloads,
+module aliases and generic arguments. Rejected programs must identify
+the expected field or constructor at the correct UTF-8 byte offset
+and character column. Accepted programs must produce identical generated
+code across stages. `--native` also type-checks accepted programs in
+batches. Use the failing seed with `--cases 1` to repeat one case.
+
 ## Compare record schemas across compiler stages
 
 ```sh

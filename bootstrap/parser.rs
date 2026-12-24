@@ -1932,7 +1932,9 @@ impl Parser {
             self.words.pos = pos + 1;
             return Err(error);
         }
-        self.declarations.value(pos, target, Fields::Positional(arguments.values.len()), false);
+        // The opening parenthesis may follow explicit type arguments.
+        // Attach constructor diagnostics to the name in both forms.
+        self.declarations.value(first, target, Fields::Positional(arguments.values.len()), false);
         Ok(arguments)
     }
 

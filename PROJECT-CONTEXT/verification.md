@@ -736,6 +736,15 @@ for the RustV generator that checks counts against the selected driver.
 `compiler.types` also exercises `type_argument_issue` with counts too
 large to materialize as input files, including the maximum `int`.
 
+Use `python3 tools/contracts.py language.diagnostics --stage 2 --replay 0`
+for the restricted generic constructor. In `bootstrap/parser.rs`,
+`read_arguments` receives the first token of the call before consuming
+its arguments. Pass that token to `Declarations::value` so the privacy
+diagnostic marks the constructor name even after a type argument list.
+Run `python3 tests/compiler_fuzz.py --fields --native --seed 0 --cases 270`
+to compare all stages. Keep the method in a second file of the defining
+module and the caller outside it. The two files must share private fields.
+
 Run `python3 tools/contracts.py compiler.snapshots compiler.declarations compiler.headers compiler.graphs --seed 6914378 --cases 1024`,
 `python3 tests/edit_sessions.py` and `python3 tests/incremental.py`.
 Return no body spans when an opening brace is stale. An unmatched closing

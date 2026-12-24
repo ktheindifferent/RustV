@@ -247,9 +247,87 @@ def generate(seed, declarations=False):
     return "// 🫖 seed " + str(seed) + "\n" + " ".join(tokens) + "\n", edits
 
 
-def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False):
+# Check ordinary client code alongside two source units of the same module.
+# Its constructor and method can use the field that is hidden from clients.
+def field_modules(root):
+    types = root / "records.rv"
+    methods = root / "methods.rv"
+    types.write_text("""module market;
+pub struct Quote<T>(private T price, int units);
+pub struct Open<T>(T price, int units);
+pub fn quote<T>(T value, int units) -> Quote<T> { Quote(value, units) }
+""", encoding="utf-8")
+    methods.write_text("""module market;
+impl<T> Quote<T> {
+    pub fn read(self) -> T { self.price }
+    pub fn change(self, T p) -> Quote<T> { Quote::{ price: p, ..self } }
+}
+""", encoding="utf-8")
+    return (types, methods)
+
+
+def generate_fields(seed):
+    rng = random.Random(seed)
+    ns = rng.choice(["m", "catalog", "offers"])
+    ty, value = rng.choice([
+        ("int", str(rng.getrandbits(64))), ("bool", rng.choice(["true", "false"])),
+        ("text", '"月 🐛"'), ("list<int>", "[0,1,2]"), ("option<int>", "some(42)"),
+        ("(int,bool)", "(0,false)"),
+    ])
+    record = f"{ns}.Quote"
+    ctor = f"{ns}.@Quote@"
+    good = f"{ns}.Open"
+    explicit = f"::<{ty}>" if rng.choice([False, True]) else ""
+    units = rng.choice([0, 1, 255, 65536, 2**64-1])
+    # Each cycle exercises the same operations with different payloads.
+    # Mark the offending identifier before computing its UTF-8 offset.
+    cases = [
+        ("E0451", f"let bad = {ctor}::<{ty}>({value},0);"),
+        ("E0451", f"let bad = {ctor}({value},0);"),
+        ("E0451", f"let bad = {ctor}::{{units:0,price:{value}}};"),
+        ("E0451", f"let bad = {ctor}::{{units:0,..q}};"),
+        ("E0451", f"let bad = {ctor}::{{price:{value},..q}};"),
+        ("E0451", f"let make: fn({ty},int) -> Row<{ty}> = {ctor};"),
+        ("E0616", "let v = q.@price@;"),
+        ("E0616", f"q.@price@ = {value};"),
+        ("E0616", f"let mut a = [q]; a[0].@price@ = {value};"),
+        ("E0616", f"let x = {good}(q,0).price.@price@;"),
+        ("E0616", "let v = [q][0].@price@;"),
+        ("E0616", f"let v = {ns}.quote({value},0).@price@;"),
+        ("E0616", f"let f: fn(Row<{ty}>) -> {ty} = |x| x.@price@;"),
+        ("E0616", f"let {record}::{{ @price@, .. }} = q;"),
+        ("E0616", f"if let {record}::{{ @price@: p, .. }} = q {{ let x = p; }}"),
+        ("E0616", f"for {record}::{{ @price@: p, .. }} in [q] {{ let x = p; }}"),
+        ("E0616", f"let x = match q {{ {record}::{{ @price@: p, .. }} {{ p }} }};"),
+        ("E0609", "let v = q.@missing@;"),
+        (None, f"let v: {ty} = q.read();"),
+        (None, f"let v = q.change({value}).read();"),
+        (None, f"let {record}::{{ units, .. }} = q;"),
+        (None, f"let mut a = [q]; a[0].units = {units};"),
+        (None, f"let v = {good}{explicit}({value},0); let x: {ty} = v.price;"),
+        (None, f"let mut v = {good}({value},0); v.price = {value};"),
+        (None, f"let v = {good}({value},0); let x = {good}::{{units:{units},..v}};"),
+        (None, f"let x = {good}(q,0).price.read();"),
+        (None, f"let x = match q {{ {record}::{{ units, .. }} {{ units }} }};"),
+    ]
+    code, statement = cases[seed % len(cases)]
+    source = (f"// 🫖 seed {seed}\nuse local market as {ns};\ntype Row<T> = {record}<T>;\n"
+              f"fn sample() -> result<unit> {{\n"
+              f"    let mut q: Row<{ty}> = {ns}.quote{explicit}({value},{units});\n"
+              f'    let label = "値 📐"; {statement}\n    ok(())\n}}\n')
+    if code is None:
+        return source, None
+    before, token, after = source.split("@")
+    start = len(before.encode())
+    return before + token + after, (code, start, start + len(token.encode()))
+
+
+def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=()):
     expected = None
-    if records or arguments:
+    if modules:
+        text, expected = generate_fields(seed)
+        edits = expected is not None
+    elif records or arguments:
         text, expected = generate_record(seed) if records else generate_arguments(seed)
         edits = expected is not None
     else:
@@ -262,14 +340,20 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
     output = path.with_suffix(".rs")
     try:
         for driver in drivers:
-            proc = subprocess.run([driver, "check", "--fast", "--lib", "--json", path],
+            proc = subprocess.run([driver, "check", "--fast", "--lib", "--json", path, *modules],
                                   capture_output=True, timeout=10, env=dict(os.environ, PATH=""))
             assert proc.returncode in (0, 1) and not proc.stderr, (driver, proc)
             response = json.loads(proc.stdout)
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if arguments and expected:
+            if modules and expected:
+                assert len(rows) == 1, (driver, expected, response)
+                location = rows[0]["location"]
+                assert Path(location["path"]) == path, (driver, path, response)
+                actual = (rows[0]["code"], location["start"], location["end"])
+                assert actual == expected, (driver, expected, response)
+            elif arguments and expected:
                 # Empty brackets fail at the opening '<'. An arity mismatch
                 # is known only after the last complete argument was read.
                 pos = raw.index(b"::<") + 2 if b"::<>" in raw else raw.rindex(b">")
@@ -287,10 +371,10 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
                 assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
-            if (floats or records or arguments) and response["ok"]:
+            if (floats or records or arguments or modules) and response["ok"]:
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
-                subprocess.run([driver, *emit, path, "-o", output],
+                subprocess.run([driver, *emit, path, *modules, "-o", output],
                                check=True, capture_output=True, timeout=10)
                 code = output.read_bytes()
                 output.unlink()
@@ -304,13 +388,13 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
     return text if response["ok"] else None
 
 
-def check_native(root, driver, seed, text):
+def check_native(root, driver, seed, text, modules=()):
     # Never execute a generated program. The native type checker is an
     # independent check on programs accepted by every frontend stage.
     path = root / f"accepted-{seed}.rv"
     path.write_bytes(text.encode())
     try:
-        result = subprocess.run([driver, "check", "--lib", path],
+        result = subprocess.run([driver, "check", "--lib", path, *modules],
                                 encoding="utf-8", errors="replace", capture_output=True, timeout=60)
         if result.returncode:
             raise AssertionError(f"{text}{driver} rejected an accepted case\n{result.stderr}")
@@ -318,7 +402,7 @@ def check_native(root, driver, seed, text):
         path.unlink()
 
 
-def check_argument_groups(root, driver, programs):
+def check_sample_groups(root, driver, programs, modules=()):
     # Only identical imports can be shared. In particular, "api" can
     # stand for different libraries in different generated programs.
     groups = {}
@@ -332,7 +416,7 @@ def check_argument_groups(root, driver, programs):
             batch = group[index:index + 16]
             body = imports + "".join(f"{comment}\nfn sample_{i}({sample}"
                                      for i, (_, comment, sample) in enumerate(batch))
-            check_native(root, driver, batch[0][0], body)
+            check_native(root, driver, batch[0][0], body, modules)
 
 
 def main():
@@ -342,6 +426,7 @@ def main():
     corpus.add_argument("--floats", action="store_true", help="mutate numeric literals and compare emitted code")
     corpus.add_argument("--records", action="store_true", help="check record attributes and emitted schemas")
     corpus.add_argument("--arguments", action="store_true", help="check explicit type counts and aliases")
+    corpus.add_argument("--fields", action="store_true", help="check field privacy and diagnostic spans across modules")
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
@@ -354,8 +439,9 @@ def main():
     with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
         seeds = range(args.seed, args.seed + args.cases)
         root = Path(tmp)
+        modules = field_modules(root) if args.fields else ()
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
-                                                 args.records, args.arguments), seeds)
+                                                 args.records, args.arguments, modules), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -366,8 +452,8 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.arguments:
-            check_argument_groups(root, args.drivers[-1], distinct.values())
+        if args.arguments or args.fields:
+            check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within
             # a batch and retain all seed comments for replay.
