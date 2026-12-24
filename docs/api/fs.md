@@ -544,7 +544,7 @@ Return the first matching byte offset, including matches across read boundaries.
 
 ### `fs.sha256_stamped`
 
-Stream a stamped regular file through SHA-256 on a blocking worker. The result is a lowercase hexadecimal digest. The file can be larger than the available memory.
+Stream a stamped regular file through SHA-256 on a blocking worker. The result is a lowercase hexadecimal digest. The reader feeds blocks of up to 64 KiB and checks for both early EOF and a byte beyond the stamped size. The file can be larger than the available memory.
 
 ## Load a small UTF-8 file
 

@@ -71,11 +71,7 @@ pub fn rv_sha256_stamped(path: PathBuf, stamp: FileStamp) -> TaskFuture<Result<S
     Box::pin(worker(move || {
         with_file(&path, &stamp, |file| {
             let mut hash = Sha256::new();
-            let mut input = file.take(stamp.p_size.saturating_add(1));
-            let count = io::copy(&mut input, &mut hash).map_err(|e| e.to_string())?;
-            if count != stamp.p_size {
-                return Err("file size differs from stamp".into());
-            }
+            rustv::rv_sha256_stamped(stamp.p_size, super::fs_read::blocks(file, &mut hash))?;
             Ok(hash.finish())
         })
     }))

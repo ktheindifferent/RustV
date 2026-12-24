@@ -124,3 +124,44 @@ pub fn rv_read_text_bounded(path: PathBuf, maximum: u64) -> TaskFuture<Result<St
         )
     }))
 }
+
+// The generated reader decides the read size, retries and EOF checks.
+// Borrow one reusable block for the synchronous RustV digest.
+pub(super) fn blocks<'a>(
+    mut file: impl Read + 'a,
+    mut digest: impl std::io::Write + 'a,
+) -> impl FnMut(u64) -> Result<Option<u64>, String> + 'a {
+    let mut buffer = Vec::new();
+    move |limit| {
+        let n = limit as usize;
+        if n > buffer.len() {
+            buffer.resize(n, 0);
+        }
+        match file.read(&mut buffer[..n]) {
+            Ok(count) => {
+                digest.write_all(&buffer[..count]).map_err(|e| e.to_string())?;
+                Ok(Some(count as u64))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Digest {
+    pub p_size: u64,
+    pub p_sha1: String,
+}
+
+pub fn rv_digest(path: PathBuf) -> TaskFuture<Result<Digest, String>> {
+    Box::pin(worker(move || {
+        let file = regular_reader(&path)?;
+        let mut hash = crate::encoding::Sha1::new();
+        let size = rustv::rv_digest(blocks(file, &mut hash))?;
+        Ok(Digest {
+            p_size: size,
+            p_sha1: hash.finish(),
+        })
+    }))
+}

@@ -261,6 +261,7 @@ pub mod fs {
         rv_replace_text_with_mode,
     };
     pub use super::fs_read::{
+        rv_digest, Digest,
         rv_read_bounded, rv_read_bounded_detailed, rv_read_regular_bounded, rv_read_text_bounded,
     };
     pub(super) use super::fs_read::{read_limited, read_limited_vec, regular_reader};
@@ -293,23 +294,6 @@ pub mod fs {
     }
     pub async fn rv_to_text(path: PathBuf) -> Option<String> {
         path.into_os_string().into_string().ok()
-    }
-    #[derive(Clone)]
-    pub struct Digest {
-        pub p_size: u64,
-        pub p_sha1: String,
-    }
-    pub fn rv_digest(path: PathBuf) -> TaskFuture<Result<Digest, String>> {
-        Box::pin(worker(move || {
-            use crate::encoding::Sha1;
-            let mut file = regular_reader(&path)?;
-            let mut hasher = Sha1::new();
-            let size = std::io::copy(&mut file, &mut hasher).map_err(|e| e.to_string())?;
-            Ok(Digest {
-                p_size: size,
-                p_sha1: hasher.finish(),
-            })
-        }))
     }
     pub fn rv_exists(path: PathBuf) -> TaskFuture<Result<bool, String>> {
         Box::pin(worker(move || path.try_exists().map_err(|e| e.to_string())))

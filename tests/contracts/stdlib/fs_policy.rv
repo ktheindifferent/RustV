@@ -668,3 +668,52 @@ fn test_lock_descriptor_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_stream_digest_policy() -> result<unit> {
+    test.equal(digest(|limit| err("read failed")),err("read failed"));
+    test.equal(digest(|limit| ok(some(limit+1))),err("read exceeds digest buffer"));
+    test.equal(sha256_stamped(0,|limit| ok(some(limit))),err("file size differs from stamp"));
+    test.equal(sha256_stamped(MAX_INT,|limit| {
+        test.equal(limit,65536);
+        ok(some(0))
+    }),err("file size differs from stamp"));
+    trials(|n| {
+        let length = n % 196609;
+        let mut left = length;
+        let mut interrupted = true;
+        let mut probes = 0;
+        sha256_stamped(length,|limit| {
+            test.expect(limit > 0 && limit <= 65536 && limit <= left+1,"read budget");
+            if interrupted { interrupted = false; return ok(none()); }
+            if left == 0 { probes += 1; test.equal(limit,1); }
+            let short = if limit > 4444 { 4444 } else { limit };
+            let count = if short < left { short } else { left };
+            left -= count;
+            ok(some(count))
+        })?;
+        test.equal((left,probes),(0,1));
+        let mut remaining = length;
+        let size = digest(|budget| {
+            let count = if remaining < budget { remaining } else { budget };
+            remaining -= count;
+            ok(some(count))
+        })?;
+        test.equal(size,length);
+        test.equal(sha256_stamped(length,|amount| ok(some(amount))),err("file size differs from stamp"));
+        test.equal(sha256_stamped(length,|amount| err("disk")),err("disk"));
+        ok(())
+    })
+}
+
+fn test_scoped_file_stamp_fields() -> result<unit> {
+    trials(|n| {
+        let id = _FileIdentity(n,33,MAX_INT,55);
+        let (unix,body) = scoped_file_info(1,2,3,some(id));
+        test.equal(unix,[1,2,3,n,33,MAX_INT,55]);
+        test.expect(!body,"Unix stamp used content");
+        let (basic,copy) = scoped_file_info(1,n,3,none());
+        test.equal(basic,[1,n,3]);
+        test.expect(copy,"portable stamp missing content");
+        ok(())
+    })
+}

@@ -106,3 +106,49 @@ fn find_stamped(int size, int width,
     }
     ok(none())
 }
+
+// Each callback borrows a block, feeds it to the caller's digest and
+// returns the number of bytes consumed. None means an interrupted read,
+// while a zero count marks EOF. Keep a single byte of lookahead even on
+// an empty stamped file so a concurrent extension cannot go unnoticed.
+fn _streamed(option<int> stamp, mut fn(int) -> result<option<int>> feed) -> result<int> {
+    let mut total = 0;
+    loop {
+        let mut amount = 65536;
+        if let some(size) = stamp {
+            if size - total < amount { amount = _ceiling(size - total); }
+        }
+        let some(count) = feed(amount)? else { continue; };
+        if count > amount { return err("read exceeds digest buffer"); }
+        if let some(size) = stamp {
+            if count > size - total || (count == 0 && total != size) {
+                return err("file size differs from stamp");
+            }
+        }
+        if count == 0 { return ok(total); }
+        if count > 0xffffffffffffffff - total { return err("digest size overflow"); }
+        total += count;
+    }
+}
+
+fn digest(mut fn(int) -> result<option<int>> feed) -> result<int> {
+    _streamed(none(),feed)
+}
+
+fn sha256_stamped(int size, mut fn(int) -> result<option<int>> feed) -> result<unit> {
+    _streamed(some(size),feed)?;
+    ok(())
+}
+
+struct _FileIdentity(int volume, int node, int changed, int nanos);
+
+// Preserve the existing stamp format. File length precedes the two
+// halves of a 128-bit nanosecond timestamp. Append the four Unix fields
+// when available. Other hosts append the file contents instead.
+fn scoped_file_info(int size, int modified_low, int modified_high, option<_FileIdentity> identity)
+    -> (list<int>,bool) {
+    if let some(id) = identity {
+        return ([size,modified_low,modified_high,id.volume,id.node,id.changed,id.nanos],false);
+    }
+    ([size,modified_low,modified_high],true)
+}

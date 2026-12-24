@@ -58,26 +58,33 @@ pub fn rv_scoped_file_info(
 ) -> TaskFuture<Result<ScopedFileInfo, String>> {
     Box::pin(worker(move || {
         use crate::encoding::Sha1;
+        use super::fs_read::rustv;
         let file = confined_file(&root, Path::new(&relative)).map_err(|e| e.to_string())?;
         let m = file.metadata().map_err(|e| e.to_string())?;
-        let mut digest = Sha1::new();
-        digest.update(m.len().to_le_bytes());
         let modified = m
             .modified()
             .map_err(|e| e.to_string())?
             .duration_since(UNIX_EPOCH)
-            .ok();
-        digest.update(modified.map_or(0, |d| d.as_nanos()).to_le_bytes());
+            .map_or(0, |d| d.as_nanos());
         #[cfg(unix)]
-        {
+        let identity = {
             use std::os::unix::fs::MetadataExt;
-            digest.update(m.dev().to_le_bytes());
-            digest.update(m.ino().to_le_bytes());
-            digest.update(m.ctime().to_le_bytes());
-            digest.update(m.ctime_nsec().to_le_bytes());
-        }
+            Some(rustv::rv__FileIdentity(
+                m.dev(), m.ino(), m.ctime() as u64, m.ctime_nsec() as u64,
+            ))
+        };
         #[cfg(not(unix))]
-        std::io::copy(&mut &file, &mut digest).map_err(|e| e.to_string())?;
+        let identity = None;
+        let (words, content) = rustv::rv_scoped_file_info(
+            m.len(), modified as u64, (modified >> 64) as u64, identity,
+        );
+        let mut digest = Sha1::new();
+        for word in words.as_slice() {
+            digest.update(word.to_le_bytes());
+        }
+        if content {
+            rustv::rv_digest(super::fs_read::blocks(&file, &mut digest))?;
+        }
         let (p_stamp, p_change_stamp) = digest.stamp();
         Ok(ScopedFileInfo {
             p_size: m.len(),
