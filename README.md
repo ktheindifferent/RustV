@@ -252,6 +252,8 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Horizon Press](examples/web/horizon_press.rv) | Run `build/rustv1 run examples/web/horizon_press.rv` with the full SDK, then open the printed address to design a landscape and download its PNG. |
 | [Causal transformers](docs/api/transformer.md) | [Train a flag predictor](docs/text-models.md#try-a-trained-model), inspect probabilities in Lantern and [compare compressed checkpoints](docs/text-models.md#compare-weight-formats). |
 | [Byte pair tokenizer](docs/api/tokenizer.md) | Train a vocabulary and [convert files](examples/ai/tokens.rv) to 16-bit token IDs and back. |
+| [Sprite sheets](docs/api/atlas.md) | Cut artwork, pack a texture and [draw trimmed animation frames](docs/lantern.md#draw-a-trimmed-frame). |
+| [Image inference](docs/api/vision.md) | Prepare an image, restore a mask and compare detections with labeled targets. |
 | [Recurrent layers](docs/api/autodiff.md#carry-state-across-a-stream) | Train GRU and LSTM layers on variable-length sequences or carry their states between chunks. |
 | [Windpost](docs/learning.md#recognize-a-drawn-gesture) | Train a recurrent model to recognize eight pen gestures and guide a mail plane in Lantern. |
 | [Ink Lab](docs/learning.md) | Train a convolutional network, save its weights and draw on an interactive pad in Lantern. |

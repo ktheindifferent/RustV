@@ -1,0 +1,605 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pixel edges are integer coordinates. The first center is (0.5,0.5).
+// Keep the exact integer placement alongside the tensor, including any
+// rounding during a fit. The same placement maps boxes in either direction.
+use std bytes as buf;
+use std math;
+use std tensor;
+
+copy enum Fit { Stretch, Contain, Cover }
+copy enum Filter { Nearest, Bilinear, Area }
+copy enum Channels { RGB, BGR, Gray }
+copy struct Plan(int width, int height, int columns, int rows, Fit fit,
+    int scaled_width, int scaled_height, int left, int top, int crop_x, int crop_y);
+copy struct Bounds(f64 left, f64 top, f64 right, f64 bottom);
+copy struct Detection(Bounds region, int label, f64 score);
+copy struct Component(Bounds region, int area, f64 x, f64 y, f64 peak);
+
+fn _size(int w, int h) -> bool {
+    w > 0 && h > 0 && w <= 65536 && h <= 65536 && w*h <= 16777216
+}
+
+fn _half(int longer, int shorter) -> int {
+    if longer > shorter { (longer-shorter)/2 } else { 0 }
+}
+
+fn _scaled(int length, int num, int den) -> int {
+    let n = (length*num+den/2)/den;
+    if n == 0 { 1 } else { n }
+}
+
+fn plan(int width, int height, int columns, int rows, Fit fit) -> result<Plan> {
+    if !_size(width,height) || !_size(columns,rows) {
+        return err("expected positive image sides up to 65536 and at most 16777216 pixels");
+    }
+    let mut w = columns;
+    let mut h = rows;
+    if fit != Fit::Stretch {
+        if (columns*height <= rows*width) == (fit == Fit::Contain) {
+            h = _scaled(height,columns,width);
+        } else { w = _scaled(width,rows,height); }
+    }
+    ok(Plan(width,height,columns,rows,fit,w,h,_half(columns,w),_half(rows,h),
+            _half(w,columns),_half(h,rows)))
+}
+
+fn _check(Plan p) -> result<unit> {
+    if p != plan(p.width,p.height,p.columns,p.rows,p.fit)? { return err("inconsistent image placement"); }
+    ok(())
+}
+
+// Inclusive source range. Endpoint weights and interior widths are exact
+// integer lengths, in units of 1/total. Only the final product uses f64.
+copy struct _Tap(int first, int last, int low, int high, int inner, int total);
+
+fn _one(int i) -> _Tap { _Tap(i,i,1,1,0,1) }
+
+fn _sample(int n, int scaled, int at, Filter filter) -> _Tap {
+    if filter == Filter::Area {
+        let lo = at*n;
+        let hi = lo+n;
+        let first = lo/scaled;
+        let last = (hi-1)/scaled;
+        if first == last { return _one(first); }
+        return _Tap(first,last,(first+1)*scaled-lo,hi-last*scaled,scaled,n);
+    }
+    let mid = (2*at+1)*n;
+    let step = 2*scaled;
+    if filter == Filter::Nearest { return _one(mid/step); }
+    if mid <= scaled { return _one(0); }
+    let i = (mid-scaled)/step;
+    let rest = (mid-scaled)%step;
+    if rest == 0 || i == n-1 { return _one(i); }
+    _Tap(i,i+1,step-rest,rest,0,step)
+}
+
+fn _axis(int n, int scaled, int pad, int crop, int length, Filter filter) -> list<_Tap> {
+    let mut samples = list<_Tap>();
+    for i in 0..length {
+        if i < pad || i >= pad+scaled { push(samples,_Tap(0,0,0,0,0,0)); }
+        else { push(samples,_sample(n,scaled,i-pad+crop,filter)); }
+    }
+    samples
+}
+
+fn _weight(_Tap t, int i) -> f64 {
+    if i == t.first { math.real(t.low) }
+    else if i == t.last { math.real(t.high) }
+    else { math.real(t.inner) }
+}
+
+// In a mixed area resize, shrink first. Repeating every source
+// column for each expanded output row can otherwise make two thin
+// images require the work of a huge square.
+fn _shrink(int w, int h, int columns, int rows) -> option<(int,int)> {
+    if columns < w && rows > h { return some((columns,h)); }
+    if rows < h && columns > w { return some((w,rows)); }
+    none()
+}
+
+fn _channels(Channels mode) -> int { if mode == Channels::Gray { 1 } else { 3 } }
+
+fn prepare(bytes rgba, Plan p, Channels mode, Filter filter, int background) -> result<tensor.Tensor> {
+    _check(p)?;
+    if buf.len(rgba) != p.width*p.height*4 { return err("RGBA length does not match the plan"); }
+    if background > 0xffffff { return err("background must be a 24-bit RGB color"); }
+    let depth = _channels(mode);
+    if p.rows*p.columns*depth > 16777216 { return err("image tensor exceeds 16777216 elements"); }
+    if filter == Filter::Area && p.fit == Fit::Stretch {
+        if let some((w,h)) = _shrink(p.width,p.height,p.columns,p.rows) {
+            let step = plan(p.width,p.height,w,h,Fit::Stretch)?;
+            return resize(prepare(rgba,step,mode,filter,background)?,p.columns,p.rows,filter);
+        }
+    }
+    let dx = _axis(p.width,p.scaled_width,p.left,p.crop_x,p.columns,filter);
+    let dy = _axis(p.height,p.scaled_height,p.top,p.crop_y,p.rows,filter);
+    let red = background>>16;
+    let green = (background>>8)&255;
+    let blue = background&255;
+    let mut pixels = list<f64>();
+    for y in dy {
+        for x in dx {
+            let mut r = 0f64;
+            let mut g = 0f64;
+            let mut b = 0f64;
+            if x.total == 0 || y.total == 0 {
+                r = math.real(red)/255f64;
+                g = math.real(green)/255f64;
+                b = math.real(blue)/255f64;
+            } else {
+                let total = math.real(x.total)*math.real(y.total)*65025f64;
+                for row in y.first..=y.last {
+                    let fy = _weight(y,row);
+                    for col in x.first..=x.last {
+                        let i = (row*p.width+col)*4;
+                        let a = rgba[i+3];
+                        let weight = fy*_weight(x,col);
+                        r += weight*math.real(rgba[i]*a+red*(255-a));
+                        g += weight*math.real(rgba[i+1]*a+green*(255-a));
+                        b += weight*math.real(rgba[i+2]*a+blue*(255-a));
+                    }
+                }
+                r = math.min64(1f64,r/total);
+                g = math.min64(1f64,g/total);
+                b = math.min64(1f64,b/total);
+            }
+            match mode {
+                Channels::Gray { push(pixels,(299f64*r+587f64*g+114f64*b)/1000f64); }
+                Channels::RGB { push(pixels,r); push(pixels,g); push(pixels,b); }
+                Channels::BGR { push(pixels,b); push(pixels,g); push(pixels,r); }
+            }
+        }
+    }
+    tensor.create([1,p.rows,p.columns,depth],pixels)
+}
+
+// Resize arbitrary feature maps without rounding through byte storage.
+fn resize(tensor.Tensor input, int columns, int rows, Filter filter) -> result<tensor.Tensor> {
+    let d = tensor.shape(input);
+    if list_len(d) != 4 || !_size(d[2],d[1]) || !_size(columns,rows) ||
+        d[0]*d[3] > 16777216/(columns*rows) {
+        return err("expected an NHWC tensor and a valid output size");
+    }
+    if d[1] == rows && d[2] == columns { return ok(input); }
+    if filter == Filter::Area {
+        if let some((w,h)) = _shrink(d[2],d[1],columns,rows) {
+            return resize(resize(input,w,h,filter)?,columns,rows,filter);
+        }
+    }
+    let dx = _axis(d[2],columns,0,0,columns,filter);
+    let dy = _axis(d[1],rows,0,0,rows,filter);
+    let values = tensor.data(input);
+    let mut out = list<f64>();
+    for n in 0..d[0] {
+        for y in dy {
+            for x in dx {
+                let factor = math.real(x.total)*math.real(y.total);
+                for k in 0..d[3] {
+                    let mut v = 0f64;
+                    let mut low = values[((n*d[1]+y.first)*d[2]+x.first)*d[3]+k];
+                    let mut high = low;
+                    for row in y.first..=y.last {
+                        let fy = _weight(y,row);
+                        for col in x.first..=x.last {
+                            let i = ((n*d[1]+row)*d[2]+col)*d[3]+k;
+                            let sample = values[i];
+                            if sample < low { low = sample; }
+                            if sample > high { high = sample; }
+                            v += sample*(fy*_weight(x,col)/factor);
+                        }
+                    }
+                    // A weighted average cannot escape its input range.
+                    // Keep a constant mask exact, including probabilities of one.
+                    push(out,math.min64(high,math.max64(low,v)));
+                }
+            }
+        }
+    }
+    tensor.create([d[0],rows,columns,d[3]],out)
+}
+
+fn _calibrate(tensor.Tensor batch, list<f64> mean, list<f64> stddev, bool undo)
+    -> result<tensor.Tensor> {
+    let d = tensor.shape(batch);
+    if list_len(d) != 4 || list_len(mean) != d[3] || list_len(stddev) != d[3] {
+        return err("expected a mean and standard deviation for each NHWC channel");
+    }
+    for i, scale in stddev {
+        if !math.finite64(mean[i]) || !math.finite64(scale) || scale <= 0f64 {
+            return err("expected finite means and positive finite standard deviations");
+        }
+    }
+    let mut data = tensor.data(batch);
+    for i in 0..list_len(data) {
+        let k = i%d[3];
+        let v = data[i];
+        data[i] = if undo { v*stddev[k]+mean[k] } else { (v-mean[k])/stddev[k] };
+    }
+    tensor.create(d,data)
+}
+
+fn normalize(tensor.Tensor batch, list<f64> mean, list<f64> stddev) -> result<tensor.Tensor> {
+    _calibrate(batch,mean,stddev,false)
+}
+
+fn denormalize(tensor.Tensor batch, list<f64> mean, list<f64> stddev) -> result<tensor.Tensor> {
+    _calibrate(batch,mean,stddev,true)
+}
+
+fn _byte(f64 x) -> int {
+    if x <= 0f64 { return 0; }
+    if x >= 1f64 { return 255; }
+    option_unwrap_or(math.floor_int(x*255f64+0.5f64),0)
+}
+
+fn rgba(tensor.Tensor batch, int index, Channels mode) -> result<bytes> {
+    let d = tensor.shape(batch);
+    if list_len(d) != 4 || index >= d[0] || d[3] != _channels(mode) || !_size(d[2],d[1]) {
+        return err("invalid image index, dimensions or channel order");
+    }
+    let data = tensor.data(batch);
+    let mut rows = list<bytes>();
+    for y in 0..d[1] {
+        let mut row = list<int>();
+        for x in 0..d[2] {
+            let at = ((index*d[1]+y)*d[2]+x)*d[3];
+            if mode == Channels::Gray {
+                let shade = _byte(data[at]);
+                push(row,shade);
+                push(row,shade);
+                push(row,shade);
+            } else {
+                let red = if mode == Channels::RGB { 0 } else { 2 };
+                push(row,_byte(data[at+red]));
+                push(row,_byte(data[at+1]));
+                push(row,_byte(data[at+2-red]));
+            }
+            push(row,255);
+        }
+        push(rows,option_ok_or(buf.from_octets(row),"invalid channel")?);
+    }
+    ok(buf.join(rows,b""))
+}
+
+fn _coordinate(f64 x) -> bool { math.finite64(x) && math.abs64(x) <= 1e12f64 }
+
+fn _area(Bounds b) -> f64 { (b.right-b.left)*(b.bottom-b.top) }
+
+fn _valid(Bounds b) -> bool {
+    _coordinate(b.left) && _coordinate(b.top) && _coordinate(b.right) && _coordinate(b.bottom) &&
+        b.left < b.right && b.top < b.bottom && _area(b) > 0f64
+}
+
+fn _intersect(Bounds a, Bounds b) -> option<Bounds> {
+    let u = Bounds(math.max64(a.left,b.left),math.max64(a.top,b.top),
+        math.min64(a.right,b.right),math.min64(a.bottom,b.bottom));
+    if u.right <= u.left || u.bottom <= u.top || _area(u) == 0f64 { return none(); }
+    some(u)
+}
+
+fn _clip(Bounds b, int w, int h) -> option<Bounds> {
+    _intersect(b,Bounds(0f64,0f64,math.real(w),math.real(h)))
+}
+
+fn _mapped(Plan p, Bounds region, bool back) -> option<Bounds> {
+    let dx = math.real(p.left)-math.real(p.crop_x);
+    let dy = math.real(p.top)-math.real(p.crop_y);
+    let sx = math.real(p.scaled_width)/math.real(p.width);
+    let sy = math.real(p.scaled_height)/math.real(p.height);
+    if back {
+        let canvas = _clip(region,p.columns,p.rows)?;
+        let content = Bounds(dx,dy,dx+math.real(p.scaled_width),dy+math.real(p.scaled_height));
+        let b = _intersect(canvas,content)?;
+        return _clip(Bounds((b.left-dx)/sx,(b.top-dy)/sy,(b.right-dx)/sx,(b.bottom-dy)/sy),
+                     p.width,p.height);
+    }
+    let b = _clip(region,p.width,p.height)?;
+    _clip(Bounds(b.left*sx+dx,b.top*sy+dy,b.right*sx+dx,b.bottom*sy+dy),p.columns,p.rows)
+}
+
+fn project(Plan p, Bounds region) -> result<option<Bounds>> {
+    _check(p)?;
+    if !_valid(region) { return err("invalid image bounds"); }
+    ok(_mapped(p,region,false))
+}
+
+fn unproject(Plan p, Bounds region) -> result<option<Bounds>> {
+    _check(p)?;
+    if !_valid(region) { return err("invalid model bounds"); }
+    ok(_mapped(p,region,true))
+}
+
+fn _iou(Bounds a, Bounds b) -> f64 {
+    let some(shared) = _intersect(a,b) else { return 0f64; };
+    let both = _area(shared);
+    math.min64(1f64,both/(_area(a)+_area(b)-both))
+}
+
+fn iou(Bounds a, Bounds b) -> result<f64> {
+    if !_valid(a) || !_valid(b) { return err("invalid box dimensions"); }
+    ok(_iou(a,b))
+}
+
+fn _probability(f64 score) -> bool { score >= 0f64 && score <= 1f64 }
+
+// One winning class per row. Suppress on source coordinates after
+// removing the padding. A padded row of zero-width boxes is harmless.
+fn detections(Plan p, tensor.Tensor boxes, tensor.Tensor scores, f64 minimum)
+    -> result<list<Detection>> {
+    _check(p)?;
+    let shape = tensor.shape(boxes);
+    let classes = tensor.shape(scores);
+    if list_len(shape) != 2 || shape[1] != 4 || list_len(classes) != 2 ||
+        classes[0] != shape[0] || !_probability(minimum) {
+        return err("expected [rows,4] bounds, [rows,classes] scores and a threshold in [0,1]");
+    }
+    let b = tensor.data(boxes);
+    let values = tensor.data(scores);
+    let mut hits = list<Detection>();
+    for i in 0..shape[0] {
+        let at = i*4;
+        let region = Bounds(b[at],b[at+1],b[at+2],b[at+3]);
+        let mut label = 0;
+        let row = i*classes[1];
+        for j in 0..classes[1] {
+            if !_probability(values[row+j]) { return err("class score outside [0,1]"); }
+            if values[row+j] > values[row+label] { label = j; }
+        }
+        if region.left == region.right || region.top == region.bottom { continue; }
+        if !_valid(region) { return err("invalid prediction bounds"); }
+        let best = values[row+label];
+        if best < minimum { continue; }
+        if let some(source) = _mapped(p,region,true) {
+            if list_len(hits) == 65536 { return err("too many detections, raise the score threshold"); }
+            push(hits,Detection(source,label,best));
+        }
+    }
+    ok(hits)
+}
+
+fn _rank(list<Detection> hits) -> result<list<int>> {
+    if list_len(hits) > 65536 { return err("at most 65536 detections"); }
+    // For nonnegative scores the IEEE representation is monotonic.
+    // Invert the bits after merging the two zeros. The original
+    // position gives the same order for ties on every target.
+    let mut keys = list<(int,int)>();
+    for i, d in hits {
+        if !_probability(d.score) || !_valid(d.region) { return err("invalid detection"); }
+        let rank = if d.score == 0f64 { ~0 } else { ~math.bits64(d.score) };
+        push(keys,(rank,i));
+    }
+    list_sort(keys);
+    ok([for (_,index) in keys { index }])
+}
+
+fn nms(list<Detection> hits, f64 threshold, int limit, bool class_aware) -> result<list<Detection>> {
+    if !_probability(threshold) {
+        return err("expected an IoU threshold in [0,1]");
+    }
+    let mut kept = list<Detection>();
+    let mut budget = 33554432;
+    for i in _rank(hits)? {
+        if list_len(kept) == limit { break; }
+        let next = hits[i];
+        let mut rejected = false;
+        for prior in kept {
+            if budget == 0 { return err("NMS comparison limit, filter scores or lower the output limit"); }
+            budget -= 1;
+            if class_aware && prior.label != next.label { continue; }
+            if _iou(prior.region,next.region) > threshold { rejected = true; break; }
+        }
+        if !rejected { push(kept,next); }
+    }
+    ok(kept)
+}
+
+// Extract one score plane from a batch of channel-last feature maps.
+fn plane(tensor.Tensor input, int index, int channel) -> result<tensor.Tensor> {
+    let d = tensor.shape(input);
+    if list_len(d) != 4 || index >= d[0] || channel >= d[3] {
+        return err("expected a valid NHWC batch index and channel");
+    }
+    let data = tensor.data(input);
+    let size = d[1]*d[2];
+    let first = index*size*d[3]+channel;
+    tensor.create([d[1],d[2]],[for i in 0..size { data[first+i*d[3]] }])
+}
+
+fn _previous(int i) -> int { if i == 0 { 0 } else { i-1 } }
+
+// Iterative flood fill. Mark a pixel on discovery to avoid pushing it
+// twice, including where two diagonal paths meet.
+fn _regions(tensor.Tensor mask, f64 threshold, int minimum, bool diagonal, bool label)
+    -> result<(list<Component>,list<f64>)> {
+    let d = tensor.shape(mask);
+    if list_len(d) != 2 || !_probability(threshold) || minimum == 0 {
+        return err("expected a score plane, a threshold in [0,1] and positive minimum area");
+    }
+    let scores = tensor.data(mask);
+    let mut unseen = list<bool>();
+    for value in scores {
+        if !_probability(value) { return err("mask score outside [0,1]"); }
+        push(unseen,value >= threshold);
+    }
+    let mut ids = if label { [0f64;list_len(scores)] } else { list<f64>() };
+    let mut regions = list<Component>();
+    let mut stack = list<int>();
+    for start in 0..list_len(scores) {
+        if !unseen[start] { continue; }
+        unseen[start] = false;
+        push(stack,start);
+        let id = math.real(list_len(regions)+1);
+        let mut pending = list<int>();
+        let mut area = 0;
+        let mut sx = 0;
+        let mut sy = 0;
+        let mut left = d[1];
+        let mut right = 0;
+        let mut top = d[0];
+        let mut bottom = 0;
+        let mut peak = scores[start];
+        while let some(at) = list_pop(stack) {
+            let x = at%d[1];
+            let y = at/d[1];
+            area += 1;
+            // Delay writes until the area qualifies so rejected islands
+            // never borrow the next label. No list of all members is needed.
+            if label {
+                if area < minimum { push(pending,at); }
+                else {
+                    ids[at] = id;
+                    if area == minimum {
+                        for prior in pending { ids[prior] = id; }
+                    }
+                }
+            }
+            sx += x;
+            sy += y;
+            if x < left { left = x; }
+            if y < top { top = y; }
+            if x >= right { right = x+1; }
+            if y >= bottom { bottom = y+1; }
+            if scores[at] > peak { peak = scores[at]; }
+            for r in _previous(y)..=y+1 {
+                if r >= d[0] { continue; }
+                for c in _previous(x)..=x+1 {
+                    if c >= d[1] || !diagonal && r != y && c != x { continue; }
+                    let i = r*d[1]+c;
+                    if unseen[i] {
+                        unseen[i] = false;
+                        push(stack,i);
+                    }
+                }
+            }
+        }
+        if area >= minimum {
+            if list_len(regions) == 65536 { return err("too many components, raise the minimum area"); }
+            let bounds = Bounds(math.real(left),math.real(top),math.real(right),math.real(bottom));
+            let x = math.real(sx)/math.real(area)+0.5f64;
+            let y = math.real(sy)/math.real(area)+0.5f64;
+            push(regions,Component(bounds,area,x,y,peak));
+        }
+    }
+    ok((regions,ids))
+}
+
+fn components(tensor.Tensor mask, f64 threshold, int minimum, bool diagonal)
+    -> result<list<Component>> {
+    let (found,_) = _regions(mask,threshold,minimum,diagonal,false)?;
+    ok(found)
+}
+
+eq struct Segments(tensor.Tensor labels, list<Component> regions);
+
+fn segment(tensor.Tensor mask, f64 threshold, int minimum, bool diagonal) -> result<Segments> {
+    let (found,ids) = _regions(mask,threshold,minimum,diagonal,true)?;
+    ok(Segments(tensor.create(tensor.shape(mask),ids)?,found))
+}
+
+fn alpha(bytes rgba, int width, int height) -> result<tensor.Tensor> {
+    if !_size(width,height) || buf.len(rgba) != width*height*4 {
+        return err("expected one RGBA pixel per input position");
+    }
+    let values = [for i in 0..width*height { math.real(rgba[i*4+3])/255f64 }];
+    tensor.create([height,width],values)
+}
+
+// Evaluate the model plane on the source grid. A cover crop loses
+// part of the input. Clip each tap before iterating, even when the
+// uncropped intermediate would be billions of pixels wide.
+copy struct _Band(_Tap tap, int first, int end);
+
+fn _bands(int length, int scaled, int box, int crop, Filter filter) -> list<_Band> {
+    let mut bands = list<_Band>();
+    for i in 0..length {
+        let t = _sample(scaled,length,i,filter);
+        let first = if t.first < crop { crop } else { t.first };
+        let end = if t.last+1 > crop+box { crop+box } else { t.last+1 };
+        push(bands,_Band(t,first,if end < first { first } else { end }));
+    }
+    bands
+}
+
+fn restore(tensor.Tensor mask, Plan p, Filter filter, f64 outside) -> result<tensor.Tensor> {
+    _check(p)?;
+    let dims = tensor.shape(mask);
+    if dims != [p.rows,p.columns] || !math.finite64(outside) {
+        return err("expected a model-sized plane and a finite fill value");
+    }
+    if p.fit == Fit::Stretch {
+        let batch = tensor.reshape(mask,[1,p.rows,p.columns,1])?;
+        return tensor.reshape(resize(batch,p.width,p.height,filter)?,[p.height,p.width]);
+    }
+    let dx = _bands(p.width,p.scaled_width,p.columns,p.crop_x,filter);
+    let dy = _bands(p.height,p.scaled_height,p.rows,p.crop_y,filter);
+    let data = tensor.data(mask);
+    let mut values = list<f64>();
+    for y in dy {
+        for x in dx {
+            let total = math.real(x.tap.total)*math.real(y.tap.total);
+            let mut covered = 0f64;
+            let mut value = 0f64;
+            let mut low = outside;
+            let mut high = outside;
+            if x.end > x.first {
+                for r in y.first..y.end {
+                    let fy = _weight(y.tap,r);
+                    let offset = (r-p.crop_y+p.top)*p.columns;
+                    for c in x.first..x.end {
+                        let weight = fy*_weight(x.tap,c);
+                        let sample = data[offset+(c-p.crop_x)+p.left];
+                        if covered == 0f64 || sample < low { low = sample; }
+                        if covered == 0f64 || sample > high { high = sample; }
+                        covered += weight;
+                        value += sample*(weight/total);
+                    }
+                }
+            }
+            if covered < total {
+                value += outside*((total-covered)/total);
+                low = math.min64(low,outside);
+                high = math.max64(high,outside);
+            }
+            push(values,math.min64(high,math.max64(low,value)));
+        }
+    }
+    tensor.create([p.height,p.width],values)
+}
+
+copy struct Target(Bounds region, int label);
+copy struct Assignment(int detection, int target, f64 overlap);
+
+// Greedy one-to-one pairing for one image. Prediction ties follow the
+// original order, as in NMS. A target can be credited at most once.
+fn assign(list<Detection> hits, list<Target> targets, f64 minimum) -> result<list<Assignment>> {
+    if !_probability(minimum) || list_len(targets) > 65536 ||
+        (list_len(targets) > 0 && list_len(hits) > 33554432/list_len(targets)) {
+        return err("invalid IoU threshold or too many pairs");
+    }
+    let order = _rank(hits)?;
+    let mut used = list<bool>();
+    for t in targets {
+        if !_valid(t.region) { return err("invalid target"); }
+        push(used,false);
+    }
+    let mut pairs = list<Assignment>();
+    for i in order {
+        if list_len(pairs) == list_len(targets) { break; }
+        let hit = hits[i];
+        let mut best = list_len(targets);
+        let mut score = 0f64;
+        for j, t in targets {
+            if used[j] || t.label != hit.label { continue; }
+            let overlap = _iou(hit.region,t.region);
+            if overlap >= minimum && overlap > score {
+                score = overlap;
+                best = j;
+            }
+        }
+        if best < list_len(targets) {
+            used[best] = true;
+            push(pairs,Assignment(i,best,score));
+        }
+    }
+    ok(pairs)
+}

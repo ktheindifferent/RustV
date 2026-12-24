@@ -53,6 +53,8 @@ pub mod uuid;
 pub mod math;
 pub mod matrix;
 pub mod fat;
+pub mod atlas;
+pub mod vision;
 pub mod strokes;
 pub mod plot;
 pub mod dsp;

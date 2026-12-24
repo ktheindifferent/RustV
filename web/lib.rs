@@ -76,6 +76,10 @@ pub mod math;
 pub mod matrix;
 #[path = "../stdlib/modules/fat.rs"]
 pub mod fat;
+#[path = "../stdlib/modules/atlas.rs"]
+pub mod atlas;
+#[path = "../stdlib/modules/vision.rs"]
+pub mod vision;
 #[path = "../stdlib/modules/strokes.rs"]
 pub mod strokes;
 #[path = "../stdlib/modules/plot.rs"]

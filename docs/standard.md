@@ -41,6 +41,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`physics`](api/physics.md) | Simulate discs and rotating boxes, connect springs, cast rays and react to collisions or sensor crossings. |
 | [`plot`](api/plot.md) | Plot sampled signals in a viewport, find threshold crossings and retain peaks when zooming out. |
 | [`strokes`](api/strokes.md) | Read and edit timed pointer paths, interpolate pressure and clip lines into separate strokes. |
+| [`atlas`](api/atlas.md) | Cut grids and alpha regions, pack sprite sheets and position trimmed frames. |
 | [`navigation`](api/navigation.md) | Plan paths with A*, guide crowds toward exits, budget moves and calculate visibility and clearance. |
 | [`history`](api/history.md) | [Undo and redo edits](api/history.md) to text, collections or a complete game state. Set a limit on saved versions. |
 | [`docopt`](api/docopt.md) | [Parse usage strings](data.md#parse-a-usage-string), repeatable flags and positional arguments. |
@@ -56,6 +57,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`safetensors`](api/safetensors.md) | Inspect a model directory, exchange weights in four floating-point formats and decode one batch of rows. |
 | [`neural`](api/neural.md) | Train and save dense networks with backpropagation and Adam. Fit scalers, evaluate predictions and resume checkpoints. |
 | [`tensor`](api/tensor.md) | Reshape dense data, broadcast arithmetic, reduce axes, pack weights and compute batched products, image filters and scaled dot-product attention. |
+| [`vision`](api/vision.md) | Prepare image tensors, remap masks, find connected regions and compare predicted boxes. |
 | [`tokenizer`](api/tokenizer.md) | Train and save a byte pair vocabulary, map tokens to byte ranges and decode UTF-8 incrementally. |
 | [`transformer`](api/transformer.md) | Train small causal decoders, compress their weights and continue generation with a reusable cache. |
 | [`matrix`](api/matrix.md) | Combine real matrices, solve linear systems and fit overdetermined data using `f64`. |

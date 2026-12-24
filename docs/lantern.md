@@ -399,6 +399,43 @@ fn main() -> result<unit> {
 - `lantern.draw_tinted` draws the whole sprite. A tint of `0xffffffff` keeps every channel. Set its last byte to `80` for about half opacity with `"blend"`. Try `"add"` for sparks against a dark sky.
 - Each call writes into the current frame. To keep the original picture and get a new image, use [`sdl.blit` or `sdl.blit_region`](sdl.md#copy-part-of-an-image).
 
+### Draw a trimmed frame
+
+[Pack a sprite atlas](api/atlas.md) to keep named animation frames together. Each frame remembers its original size. Scale that size to your display box, then place the cropped pixels with `atlas.destination`. This keeps frames with different transparent borders aligned.
+
+```rustv playground id=atlas-spark
+use lantern;
+use std atlas as a;
+use std math;
+use std sdl;
+
+fn main() -> result<unit> {
+    let art = lantern.pixel_art([
+        ".......",
+        "....0..",
+        "...010.",
+        "....0..",
+        ".......",
+    ], [0xffb544,0xfff3ca])?;
+    let glow = a.Sprite("spark",7,5,image_bytes(art));
+    let sheet = a.pack([glow],a.Options(16,16,1,1,1,false))?;
+    let (w,h) = a.size(sheet);
+    let sprites = lantern.rgba_sprite(w,h,a.pixels(sheet))?;
+    let page = lantern.frame(140,100)?;
+    lantern.clear(page,0x182139);
+    let frame = a.frames(sheet)[0];
+    let r = frame.region;
+    let src = sdl.rect(math.from_int(r.x),math.from_int(r.y),r.width,r.height);
+    if let some(d) = a.destination(frame,140,100)? {
+        let dst = sdl.rect(math.from_int(d.x),math.from_int(d.y),d.width,d.height);
+        lantern.draw_region(page,sprites,src,dst,0xffffffff,"blend")?;
+    }
+    ok(())
+}
+```
+
+Load a saved sheet with `atlas.decode` and build the sprite once per texture. Use `atlas.find` to select each frame by name. For a clickable sprite, subtract the display box origin from the pointer position and pass the local coordinates to `atlas.pick` along with the box size and alpha threshold.
+
 ### Ride a curve
 
 [Ride the Night Line](index.html#play/night) across the bay. Tap to switch tracks. The car picks up a star when it reaches the right place on the right track. If you miss one, the car turns around at the end.

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const USAGE: &str = "usage: rustv1 web [--playground] [--console | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console] PROJECT -o APP.wasm";
-pub(super) const MODULES: &[&str] = &["algorithms", "arduino", "autodiff", "binary", "buffer", "bytes", "collections", "color", "crypto", "csv", "datagrid", "devices", "disk", "dsp", "editing", "elf", "encoding", "error", "fat", "firmware", "forms", "geo", "graph", "grid", "hash", "history", "html", "http_stream", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "pcm", "pe", "physics", "plot", "random", "ranges", "raster",
-                           "resample", "result", "safetensors", "sdl", "sensors", "seq", "source", "sse", "stats", "storage", "strokes", "tensor", "text", "tokenizer", "transformer", "tween", "uefi", "ui", "unicode", "url", "webapp", "wire"];
+pub(super) const MODULES: &[&str] = &["algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "bytes", "collections", "color", "crypto", "csv", "datagrid", "devices", "disk", "dsp", "editing", "elf", "encoding", "error", "fat", "firmware", "forms", "geo", "graph", "grid", "hash", "history", "html", "http_stream", "initrd", "io", "iter", "json", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "pcm", "pe", "physics", "plot", "random", "ranges", "raster",
+                           "resample", "result", "safetensors", "sdl", "sensors", "seq", "source", "sse", "stats", "storage", "strokes", "tensor", "text", "tokenizer", "transformer", "tween", "uefi", "ui", "unicode", "url", "vision", "webapp", "wire"];
 const ENTRY: &str = include_str!("../web/entry.rs");
 
 // The seed compiler is dependency-free. Only the Base64 alphabet enters the

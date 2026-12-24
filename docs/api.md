@@ -206,6 +206,8 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`sdl` · Transform pixels, audio and byte buffers](api/sdl.md)
 - [`strokes` · Work with pen and pointer strokes](api/strokes.md)
 - [`ui` · Build a point-and-click panel](api/ui.md)
+- [`atlas` · Pack a sprite atlas](api/atlas.md)
+- [`vision` · Prepare images and locate objects](api/vision.md)
 - [`wav` · Read and encode PCM audio](api/wav.md)
 
 ### System integration

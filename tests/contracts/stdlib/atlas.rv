@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std atlas as a;
+use std test;
+use std buffer;
+use std bytes as buf;
+use std encoding;
+use std text;
+
+fn test_atlas_edges() -> result<unit> {
+    let sprite = a.Sprite("雪",4,3,hex"0000000000000000000000000000000000000000102030ff405060800000000000000000000000000000000000000000");
+    let some(crop) = a.trim(sprite,1)? else { return err("expected an opaque region"); };
+    test.equal(crop.source,a.Region(1,1,2,1));
+    test.equal(crop.sprite.rgba,hex"102030ff40506080");
+    let page = a.pack([sprite],a.Options(8,8,1,1,1,false))?;
+    test.equal(a.size(page),(6,5));
+    let some(frame) = a.find(page,"雪") else { return err("UTF-8 lookup"); };
+    test.equal(frame,a.Frame("雪",a.Region(2,2,2,1),1,1,4,3));
+    test.equal(a.destination(frame,12,6)?,some(a.Region(3,2,6,2)));
+    test.equal(a.destination(frame,0,6)?,none());
+    test.equal(a.extract(page,frame.name)?,sprite);
+    test.expect(a.hit(page,"雪",1,1,255)?,"left alpha");
+    test.expect(a.hit(page,"雪",2,1,128)? && !a.hit(page,"雪",2,1,129)?,"cutoff");
+    test.expect(!a.hit(page,"雪",3,1,1)? && !a.hit(page,"雪",~0,~0,1)?,"trimmed area");
+    let row = hex"00000000102030ff102030ff405060804050608000000000";
+    let clear = buffer.fill(24,0)?;
+    test.equal(a.pixels(page),buf.join([clear,row,row,row,clear],b""));
+    let power = a.pack([sprite],a.Options(8,8,1,1,1,true))?;
+    test.equal(a.size(power),(8,8));
+    test.equal(a.extract(power,"雪")?,sprite);
+    let empty = a.Sprite("blank",9,7,buffer.fill(252,0)?);
+    test.equal(a.trim(empty,1)?,none());
+    let blank = a.pack([empty],a.Options(1,1,0,0,1,true))?;
+    test.equal(a.size(blank),(1,1));
+    test.equal(a.extract(blank,"blank")?,empty);
+    ok(())
+}
+
+fn test_atlas_components() -> result<unit> {
+    let mut ring = buffer.fill(100,255)?;
+    for y in 1..4 {
+        for x in 1..4 { if x != 2 || y != 2 { ring[(5*y+x)*4+3] = 0; } }
+    }
+    let frame = a.Sprite("shape",5,5,ring);
+    let parts = a.split(frame,1,1,true)?;
+    test.equal(list_len(parts),2);
+    test.equal(parts[0].source,a.Region(0,0,5,5));
+    test.equal(parts[0].sprite.name,"shape-0");
+    test.equal(parts[0].sprite.rgba[48..52],hex"00000000");
+    test.equal(parts[0].sprite.rgba[0..4],hex"ffffffff");
+    test.equal(parts[1].source,a.Region(2,2,1,1));
+    test.equal(parts[1].sprite.rgba,hex"ffffffff");
+    test.equal(a.split(frame,255,2,false)?,[parts[0]]);
+    let layout = a.grid(frame,2,2,1,1)?;
+    test.equal(list_len(layout),4);
+    test.equal(layout[2].source,a.Region(1,3,1,1));
+    test.equal(layout[3].sprite.rgba,hex"ffffff00");
+    let center = a.cut(frame,a.Region(2,2,1,1),"dot")?;
+    test.equal(center.rgba,parts[1].sprite.rgba);
+    let corners = a.Sprite("pair",2,2,hex"ffffffff0000000000000000ffff0080");
+    test.equal(list_len(a.split(corners,128,1,true)?),1);
+    test.equal(list_len(a.split(corners,128,1,false)?),2);
+    test.equal(list_len(a.split(corners,129,1,true)?),1);
+    ok(())
+}
+
+fn test_atlas_file() -> result<unit> {
+    let red = a.Sprite("r",1,1,hex"ff0044ff");
+    let page = a.pack([red],a.Options(1,1,0,0,0,false))?;
+    let label = hex"525641540100010001000100010000000001000100000000000100010072";
+    test.equal(a.directory(page)?,label);
+    test.equal(a.open(label,red.rgba)?,page);
+    let file = a.encode(page)?;
+    test.equal(file,buf.concat(label,red.rgba));
+    test.equal(a.decode(file)?,page);
+    test.equal(a.sheet(1,1,red.rgba,a.frames(page))?,page);
+    test.equal(a.find(page,"other"),none());
+    for n in 0..buf.len(file) {
+        if is_ok(a.decode(file[..n])) { return err(f"accepted a prefix of size {n}"); }
+    }
+    for at in [0,4,5,6,8,10,12,13,15,17,19,21,23,25,27,29] {
+        let mut broken = file;
+        broken[at] = if at == 25 || at == 27 { 0 } else { 255 };
+        if is_ok(a.decode(broken)) { return err(f"accepted invalid byte {at}"); }
+    }
+    let mut wider = file;
+    wider[25] = 255;
+    let padded = a.extract(a.decode(wider)?,"r")?;
+    test.equal(padded.width,255);
+    test.equal(padded.rgba,buf.concat(red.rgba,buffer.fill(254*4,0)?));
+    test.expect(is_err(a.decode(buf.concat(file,b"!"))),"trailing data");
+    test.expect(is_err(a.open(label,b"")),"pixel length");
+    ok(())
+}
+
+fn test_atlas_layout() -> result<unit> {
+    trials(|n| {
+        let mut frames = list<a.Sprite>();
+        let pad = draw(n,1)%3;
+        let bleed = draw(n,2)%3;
+        let edge = pad+bleed;
+        let powers = n%2 == 0;
+        for i in 0..(1+n%12) {
+            let w = 1+draw(n,10+2*i)%11;
+            let h = 1+draw(n,11+2*i)%11;
+            let raw = sample_bytes(draw(n,i),4*w*h);
+            push(frames,a.Sprite(f"tile-{i}",w,h,raw));
+        }
+        let settings = a.Options(128,128,pad,bleed,0,powers);
+        let page = a.pack(frames,settings)?;
+        let (w,h) = a.size(page);
+        if powers { test.expect((w&(w-1)) == 0 && (h&(h-1)) == 0,"power-of-two dimensions"); }
+        test.expect(w <= 128 && h <= 128 && buf.len(a.pixels(page)) == 4*w*h,"output bounds");
+        let bytes = a.encode(page)?;
+        let source = a.decode(bytes)?;
+        test.equal(a.encode(a.pack(frames,settings)?)?,bytes);
+        let records = a.frames(source);
+        test.equal(list_len(records),list_len(frames));
+        for i, frame in records {
+            let name = frames[i].name;
+            let r = frame.region;
+            test.equal(frame.name,name);
+            test.equal(a.find(source,name),some(frame));
+            test.equal(a.extract(source,name)?,frames[i]);
+            test.equal(a.hit(source,name,0,0,128)?,frames[i].rgba[3]>=128);
+            test.expect(r.x >= edge && r.y >= edge && r.x+r.width+edge <= w &&
+                r.y+r.height+edge <= h,"inset bounds");
+            for j in 0..i {
+                let prev = records[j].region;
+                test.expect(r.x+r.width+edge*2 <= prev.x || prev.x+prev.width+edge*2 <= r.x ||
+                    r.y+r.height+edge*2 <= prev.y || prev.y+prev.height+edge*2 <= r.y,
+                    "overlapping borders");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_atlas_rejects() -> result<unit> {
+    let source = a.Sprite("dot",1,1,hex"aa9988ff");
+    let right = a.Region(0,0,1,1);
+    let valid = a.Options(16,16,0,0,1,false);
+    for item in [a.Sprite("bad",0,1,b""),a.Sprite("bad",~0,~0,b""),a.Sprite("",1,1,source.rgba),
+        a.Sprite("bad",1,1,b""),a.Sprite(text.repeat("雪",43),1,1,source.rgba)] {
+        test.expect(is_err(a.pack([item],valid)) && is_err(a.trim(item,0)) &&
+            is_err(a.grid(item,1,1,0,0)) && is_err(a.split(item,1,1,false)),"invalid sprite");
+    }
+    test.expect(is_err(a.cut(source,a.Region(~0,1,1,1),"bad")) &&
+        is_err(a.cut(source,a.Region(0,0,2,1),"bad")),"out of bounds");
+    test.expect(is_err(a.pack([],valid)) && is_err(a.pack([source,source],valid)),"empty or repeated");
+    test.expect(is_err(a.grid(source,1,0,0,0)) && is_err(a.grid(source,1,1,~0,0)) &&
+        is_err(a.grid(source,1,2,0,~0)) && is_err(a.grid(source,~0,~0,0,0)),"grid limits");
+    test.expect(is_err(a.trim(source,256)) && is_err(a.split(source,0,1,false)) &&
+        is_err(a.split(source,255,0,true)),"alpha or area");
+    let frames = [a.Frame("dot",right,0,0,1,1)];
+    test.expect(is_err(a.sheet(1,1,b"",frames)) && is_err(a.sheet(1,1,source.rgba,[])) &&
+        is_err(a.sheet(1,1,source.rgba,[frames[0],frames[0]])),"frame table");
+    let fake = a.Frame("none",right,~0,0,2,2);
+    test.expect(is_err(a.destination(fake,10,10)) && is_err(a.sheet(1,1,source.rgba,[fake])),
+        "invalid trim");
+    let page = a.pack([source],valid)?;
+    test.expect(is_err(a.extract(page,"bad")) && is_err(a.hit(page,"bad",0,0,1))
+        && is_err(a.hit(page,"dot",0,0,0)),"invalid lookup");
+    for option in [a.Options(0,1,0,0,0,false),a.Options(1,1,1,0,0,false),
+        a.Options(1,1,0,0,256,false),a.Options(100,100,~0,0,1,false),
+        a.Options(16,16,0,~0,0,false),a.Options(3,3,1,0,1,true)] {
+        test.expect(is_err(a.pack([source],option)),"bad options or no fit");
+    }
+    ok(())
+}
+
+fn test_atlas_skyline_ties() -> result<unit> {
+    let dots = [for i in 0..256 { a.Sprite(int_text(i),1,1,hex"abffccff") }];
+    let page = a.pack(dots,a.Options(16,16,0,0,0,false))?;
+    test.equal(a.size(page),(16,16));
+    for i, frame in a.frames(page) {
+        test.equal(frame.region,a.Region(i%16,i/16,1,1));
+    }
+    test.expect(is_err(a.pack(dots,a.Options(17,15,0,0,0,false))),"too small");
+    ok(())
+}
+
+fn test_atlas_balanced() -> result<unit> {
+    let art = [for i in 0..8 { a.Sprite(f"tile{i}",19,15,buffer.fill(19*15*4,255)?) }];
+    let options = a.Options(256,256,0,0,0,false);
+    let page = a.balanced(art,options)?;
+    let (w,h) = a.size(page);
+    test.expect(w <= 64 && h <= 64,"prefer the smallest long edge");
+    let (x,y) = a.size(a.pack(art,options)?);
+    test.equal(x*y,19*15*8);
+    for i,frame in a.frames(page) { test.equal(a.extract(page,frame.name)?,art[i]); }
+    // Width 32 fits one column, 64 and 67 start a third. Doubling
+    // the source width packs this group into a full two-by-two block.
+    let pair = a.pack([art[0],art[1],art[2],art[3]],a.Options(67,30,0,0,0,false))?;
+    test.equal(a.size(pair),(38,30));
+    ok(())
+}
+
+fn test_atlas_pick() -> result<unit> {
+    let entry = a.Frame("key",a.Region(0,0,2,1),1,1,4,3);
+    let page = a.sheet(2,1,hex"102030ff40506080",[entry])?;
+    trials(|n| {
+        let width = draw(n,0)%33;
+        let height = draw(n,1)%17;
+        let x = draw(n,2)%34;
+        let y = draw(n,3)%18;
+        let left = (width+2)/4;
+        let right = (3*width+2)/4;
+        let top = (height+1)/3;
+        let bottom = (2*height+1)/3;
+        let inside = x >= left && x < right && y >= top && y < bottom;
+        test.equal(a.pick(page,"key",width,height,x,y,128)?,inside);
+        test.equal(a.pick(page,"key",width,height,x,y,129)?,inside && x*2+1 < left+right);
+        ok(())
+    })?;
+    test.expect(!a.pick(page,"key",33,11,~0,~0,255)? &&
+        !a.pick(page,"key",0,11,0,0,1)?,"outside");
+    test.expect(is_err(a.pick(page,"lost",9,9,2,2,1)) &&
+        is_err(a.pick(page,"key",9,9,2,2,0)) &&
+        is_err(a.pick(page,"key",~0,9,2,2,1)),"invalid input");
+    ok(())
+}

@@ -10,6 +10,18 @@ Keep public implementations and tests in RustV. The [library guide](library.md#a
 
 Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdlib.neural` and `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn`. The contracts include numerical derivatives, a resumed short batch, truncated files, index extremes and an independent batched product. The classifier uses held-out noise on the same set of stroke positions. Use `python3 tests/module_targets.py` and `make docs && node tests/docs_api.cjs` for embedded and playground coverage.
 
+## Vision
+
+`core/vision.rv` accepts tightly packed RGBA bytes so model input, feature resizing, mask processing and box association can also run in synchronous imports. The public [vision guide](../docs/api/vision.md) uses NHWC like `tensor.conv2d`. Keep integer resize placement with each frame. Recomputing a single ideal scale loses the rounding on the second dimension. An area filter shrinks the smaller output axis first when the other axis grows. Clip inverse taps to the visible crop before iterating to avoid expanding a long thin image into a giant square.
+
+Run `python3 tools/contracts.py stdlib.vision stdlib.tensor --stage 2 --cases 256`. [Vision tests](../tests/contracts/stdlib/vision.rv) cover area conservation, byte-level compositing, half-pixel centers, extreme aspect ratios, NMS ordering, target reuse, and region connectivity. Numeric spot checks used [PyTorch bilinear](https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.interpolate.html) with corner alignment and antialiasing disabled, separate overlap weights for area sampling and SciPy region labeling. Those external checks are supplementary.
+
+## Sprite sheets
+
+`core/atlas.rv` uses `vision.segment` to isolate alpha-connected sprites even when boxes overlap. Packing preserves frame order and untrimmed origins for animation and hit testing. The skyline search is deterministic and bounded, without rotation or a fit guarantee. [RVAT v1](../docs/api/atlas.md#atlasdirectory) stores the same directory before raw pixels or beside a separate PNG. Imported frames may alias texels. Limits apply independently to output and total original area so repeated references cannot expand without bound.
+
+Run `python3 tools/contracts.py stdlib.atlas stdlib.vision --stage 2 --cases 256` for generated trimmed round trips, placement, label and malformed input checks. See the [Lantern example](../docs/lantern.md#draw-a-trimmed-frame) for display coordinates.
+
 ## Differentiable graphs and weight exchange
 
 `core/autodiff.rv` records only a requested target’s dependencies. `core/autodiff_ops.rv` implements the reverse rules and is included in the same module. Keep the parts below the browser source size limit. A shared input gets contributions from every path. Inverted dropout replays its mask, and attention recomputes each score row. Adam compares parameter values with the trace and clips the joint gradient before updating either moment.

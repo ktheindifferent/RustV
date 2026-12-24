@@ -1076,6 +1076,70 @@ The state for the next packet and the interleaved output from [PCM filtering](ap
 
 `dsp.Filter next` · `list<f32> samples`
 
+### `atlas.Sprite`
+
+A named image with `text name`, `int width`, `int height` and `bytes rgba` in [straight RGBA order](api/atlas.md).
+
+### `atlas.Region`
+
+A pixel rectangle with `int x`, `int y`, `int width` and `int height`. The right and bottom edges are exclusive.
+
+### `atlas.Cut`
+
+A crop with `atlas.Region source` in the original image and `atlas.Sprite sprite` containing the extracted pixels.
+
+### `atlas.Frame`
+
+A named piece of a sheet with `text name` and `atlas.Region region` in sheet coordinates. Place that rectangle at `int left` and `int top` inside the original dimensions `int width` and `int height`.
+
+### `atlas.Options`
+
+Packing limits `int width` and `int height`, per-side margins `int padding` and `int extrude`, alpha threshold `int cutoff` and a flag `bool power_of_two`. [Pack and draw](api/atlas.md#pack-and-draw) explains how the margins affect size.
+
+### `atlas.Sheet`
+
+A checked pixel buffer and frame index from [packing](api/atlas.md#pack-and-draw) or [loading a sheet](api/atlas.md#save-and-load-a-sheet). Use the module functions to read its size, pixels and named frames.
+
+### `vision.Fit`
+
+`Stretch` resizes independently on both axes. `Contain` pads the shorter dimension and `Cover` crops the longer one to preserve proportions.
+
+### `vision.Filter`
+
+`Nearest`, `Bilinear` and `Area` select [sampling rules](api/vision.md#restore-a-mask) for pixels or feature maps.
+
+### `vision.Channels`
+
+`RGB` and `BGR` select three channels in the given order. `Gray` selects one intensity channel.
+
+### `vision.Plan`
+
+An image [placement](api/vision.md#prepare-a-model-input) from `vision.plan`. `int width` and `int height` describe the source. `int columns` and `int rows` describe the output. `vision.Fit fit` determines `int scaled_width` and `int scaled_height` before padding by `int left` and `int top` or cropping at `int crop_x` and `int crop_y`.
+
+### `vision.Bounds`
+
+Four pixel edges in `f64 left`, `f64 top`, `f64 right`, `f64 bottom` order. Right and bottom are exclusive.
+
+### `vision.Detection`
+
+A predicted `vision.Bounds region`, zero-based `int label` and `f64 score` between zero and one.
+
+### `vision.Component`
+
+One connected region of a score plane. `vision.Bounds region` encloses all `int area` pixels. `f64 x` and `f64 y` locate their mean center. `f64 peak` is the highest score inside.
+
+### `vision.Segments`
+
+The `tensor.Tensor labels` plane assigns each retained pixel to an entry in `list<vision.Component> regions`. Zero marks background. Positive labels count from one.
+
+### `vision.Target`
+
+A labeled `vision.Bounds region` and `int label` in the same coordinates and class order as the detections.
+
+### `vision.Assignment`
+
+A pair of zero-based indices, `int detection` and `int target`, with their intersection over union in `f64 overlap`. [Assignment](api/vision.md#select-detections) uses each index at most once.
+
 ### `strokes.Point`
 
 A position `f64 x` and `f64 y`, contact force `f64 pressure` and time `int tick` in the caller's units.

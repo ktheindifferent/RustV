@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Unrotated sprites for source-rectangle draws. Coordinates count pixels
+// from the top left. Store straight RGBA in row order with no row padding.
+use std buffer;
+use std bytes as buf;
+use std encoding;
+use std math;
+use std tensor;
+use std text;
+use std vision;
+
+eq struct Sprite(text name, int width, int height, bytes rgba);
+copy struct Region(int x, int y, int width, int height);
+eq struct Cut(Region source, Sprite sprite);
+eq struct Frame(text name, Region region, int left, int top, int width, int height);
+copy struct Options(int width, int height, int padding, int extrude, int cutoff, bool power_of_two);
+eq struct Sheet(private int width, private int height, private bytes rgba,
+    private list<Frame> entries, private map<text,int> names);
+
+const PIXELS = 16777216;
+const FRAMES = 4096;
+
+fn _size(int width, int height) -> bool {
+    width > 0 && height > 0 && width <= 16384 && height <= 16384 && width*height <= PIXELS
+}
+
+fn _valid(text name) -> bool {
+    let n = text.byte_len(name);
+    n > 0 && n <= 128
+}
+
+fn _check(Sprite source) -> result<unit> {
+    if !_valid(source.name) { return err("expected a name of 1 to 128 UTF-8 bytes"); }
+    if !_size(source.width,source.height) || buf.len(source.rgba) != source.width*source.height*4 {
+        return err("invalid RGBA sprite size");
+    }
+    ok(())
+}
+
+fn _inside(Region r, int width, int height) -> bool {
+    r.x < width && r.y < height && r.width > 0 && r.height > 0 &&
+        r.width <= width-r.x && r.height <= height-r.y
+}
+
+fn _read(bytes pixels, int stride, Region r) -> bytes {
+    let mut rows = list<bytes>();
+    for row in 0..r.height {
+        let at = ((row+r.y)*stride+r.x)*4;
+        push(rows,pixels[at..at+r.width*4]);
+    }
+    buf.join(rows,b"")
+}
+
+fn cut(Sprite source, Region r, text name) -> result<Sprite> {
+    _check(source)?;
+    if !_valid(name) || !_inside(r,source.width,source.height) {
+        return err("invalid name or sprite cut");
+    }
+    ok(Sprite(name,r.width,r.height,_read(source.rgba,source.width,r)))
+}
+
+fn _tile(int extent, int count, int inset, int gap) -> result<int> {
+    if inset > extent || gap > 16384 { return err("invalid grid margins"); }
+    let fill = 2*inset+(count-1)*gap;
+    if fill >= extent || (extent-fill)%count != 0 { return err("grid does not divide the image"); }
+    ok((extent-fill)/count)
+}
+
+fn grid(Sprite source, int columns, int rows, int inset, int gap) -> result<list<Cut>> {
+    _check(source)?;
+    if columns == 0 || rows == 0 || columns > FRAMES/rows { return err("expected 1 to 4096 cells"); }
+    let w = _tile(source.width,columns,inset,gap)?;
+    let h = _tile(source.height,rows,inset,gap)?;
+    let mut cells = list<Cut>();
+    for i in 0..columns*rows {
+        let r = Region(inset+i%columns*(w+gap),inset+i/columns*(h+gap),w,h);
+        push(cells,Cut(r,cut(source,r,source.name+"-"+int_text(i))?));
+    }
+    ok(cells)
+}
+
+fn _index(f64 edge) -> result<int> {
+    option_ok_or(math.integer(edge),"expected an integer pixel edge")
+}
+
+// Preserve holes and overlapping bounding boxes. Only copy pixels with
+// this component's label. Limit the total area before extracting any cut.
+fn split(Sprite source, int cutoff, int minimum, bool diagonal) -> result<list<Cut>> {
+    _check(source)?;
+    if cutoff == 0 || cutoff > 255 { return err("expected an alpha threshold of 1 to 255"); }
+    let mask = vision.alpha(source.rgba,source.width,source.height)?;
+    let segments = vision.segment(mask,math.real(cutoff)/255f64,minimum,diagonal)?;
+    if list_len(segments.regions) > FRAMES { return err("more than 4096 sprites"); }
+    let mut areas = list<Region>();
+    let mut remaining = PIXELS;
+    for component in segments.regions {
+        let b = component.region;
+        let x = _index(b.left)?;
+        let y = _index(b.top)?;
+        let w = _index(b.right)?-x;
+        let h = _index(b.bottom)?-y;
+        if w*h > remaining { return err("combined sprite area exceeds 16777216 pixels"); }
+        remaining -= w*h;
+        push(areas,Region(x,y,w,h));
+    }
+    let labels = tensor.data(segments.labels);
+    let mut cells = list<Cut>();
+    for i, r in areas {
+        let name = source.name+"-"+int_text(i);
+        if !_valid(name) { return err("generated sprite name exceeds 128 bytes"); }
+        let mut pixels = buffer.fill(r.width*r.height*4,0)?;
+        let id = math.real(i+1);
+        for y in 0..r.height {
+            for x in 0..r.width {
+                let from = (y+r.y)*source.width+x+r.x;
+                if labels[from] == id {
+                    let to = (y*r.width+x)*4;
+                    for c in 0..4 { pixels[to+c] = source.rgba[from*4+c]; }
+                }
+            }
+        }
+        push(cells,Cut(r,Sprite(name,r.width,r.height,pixels)));
+    }
+    ok(cells)
+}
+
+fn _extent(Sprite item, int cutoff) -> option<Region> {
+    if cutoff == 0 { return some(Region(0,0,item.width,item.height)); }
+    let mut left = item.width;
+    let mut top = item.height;
+    let mut right = 0;
+    let mut bottom = 0;
+    for y in 0..item.height {
+        for x in 0..item.width {
+            if item.rgba[4*(y*item.width+x)+3] < cutoff { continue; }
+            if x < left { left = x; }
+            if y < top { top = y; }
+            if x >= right { right = x+1; }
+            if y >= bottom { bottom = y+1; }
+        }
+    }
+    if right == 0 { return none(); }
+    some(Region(left,top,right-left,bottom-top))
+}
+
+fn trim(Sprite source, int cutoff) -> result<option<Cut>> {
+    _check(source)?;
+    if cutoff > 255 { return err("alpha threshold exceeds 255"); }
+    let some(r) = _extent(source,cutoff) else { return ok(none()); };
+    ok(some(Cut(r,cut(source,r,source.name)?)))
+}
+
+// A skyline is a sequence of adjacent half-open horizontal intervals.
+// For each possible left edge, maintain the highest covered interval in
+// a decreasing queue. This scans the skyline once per sprite.
+copy struct _Strip(int x, int end, int level);
+copy struct _Tile(int id, int width, int height);
+struct _Layout(int width, int height, list<Region> slots);
+
+fn _place(list<_Strip> line, _Tile tile, int width, int height) -> option<Region> {
+    let mut queue = list<int>();
+    let mut start = 0;
+    let mut next = 0;
+    let mut best = height+1;
+    let mut left = 0;
+    for i, strip in line {
+        if strip.x+tile.width > width { break; }
+        while start < list_len(queue) && queue[start] < i { start += 1; }
+        while next < list_len(line) && line[next].x < strip.x+tile.width {
+            while list_len(queue) > start && line[queue[list_len(queue)-1]].level <= line[next].level {
+                list_pop(queue);
+            }
+            push(queue,next);
+            next += 1;
+        }
+        let y = line[queue[start]].level;
+        if y < best {
+            left = strip.x;
+            best = y;
+            if y == 0 { break; }
+        }
+    }
+    if best+tile.height > height { return none(); }
+    some(Region(left,best,tile.width,tile.height))
+}
+
+fn _raise(list<_Strip> line, Region place) -> list<_Strip> {
+    let mut output = list<_Strip>();
+    let right = place.x+place.width;
+    // Only the new interval and its immediate neighbors can merge.
+    let mut added = _Strip(place.x,right,place.y+place.height);
+    let mut inserted = false;
+    for strip in line {
+        if strip.end <= place.x {
+            if strip.end == place.x && strip.level == added.level { added.x = strip.x; }
+            else { push(output,strip); }
+        } else if strip.end > right {
+            if !inserted {
+                if strip.level == added.level {
+                    added.end = strip.end;
+                    push(output,added);
+                } else {
+                    push(output,added);
+                    push(output,_Strip(right,strip.end,strip.level));
+                }
+                inserted = true;
+            } else { push(output,strip); }
+        }
+    }
+    if !inserted { push(output,added); }
+    output
+}
+
+fn _power(int value) -> int {
+    let mut edge = 1;
+    while edge < value { edge *= 2; }
+    edge
+}
+
+fn _attempt(list<_Tile> tiles, int width, int height, bool power_of_two) -> option<_Layout> {
+    let mut line = [_Strip(0,width,0)];
+    let mut slots = [Region(0,0,0,0);list_len(tiles)];
+    let mut w = 0;
+    let mut h = 0;
+    for tile in tiles {
+        let r = _place(line,tile,width,height)?;
+        line = _raise(line,r);
+        slots[tile.id] = r;
+        if w < r.x+r.width { w = r.x+r.width; }
+        if h < r.y+r.height { h = r.y+r.height; }
+        if w*h > PIXELS { return none(); }
+    }
+    if power_of_two { w = _power(w); h = _power(h); }
+    if w*h > PIXELS || h > height || w > width { return none(); }
+    some(_Layout(w,h,slots))
+}
+
+fn _longest(int width, int height) -> int {
+    if width > height { width } else { height }
+}
+
+fn _better(_Layout proposal, _Layout old, bool balanced) -> bool {
+    if balanced {
+        let edge = _longest(proposal.width,proposal.height);
+        let prior = _longest(old.width,old.height);
+        if edge != prior { return edge < prior; }
+    }
+    let area = proposal.width*proposal.height;
+    if area != old.width*old.height { return area < old.width*old.height; }
+    proposal.width+proposal.height < old.width+old.height
+}
+
+// Keep the input order in the public frame table. Place tall sprites
+// first with stable width and input tie breaks, without rotating them.
+fn _arrange(list<Region> crops, Options settings, bool balanced) -> result<_Layout> {
+    let border = 2*(settings.padding+settings.extrude);
+    let mut order = list<(int,int,int)>();
+    let mut widest = 0;
+    let mut area = 0;
+    for i, crop in crops {
+        let w = crop.width+border;
+        let h = crop.height+border;
+        if w > settings.width || h > settings.height { return err("padded sprite exceeds sheet"); }
+        if w > widest { widest = w; }
+        area += w*h;
+        push(order,(~h,~w,i));
+    }
+    if area > PIXELS || area > settings.width*settings.height { return err("sprites exceed sheet area"); }
+    list_sort(order);
+    let tiles = [for (h,w,i) in order { _Tile(i,~w,~h) }];
+    let mut best = none::<_Layout>();
+    // Doubling the widest frame also tries two, four and eight equal
+    // columns when a multiple falls between conventional texture widths.
+    let mut widths = list<int>();
+    let mut cap = _power(widest);
+    while cap <= settings.width {
+        push(widths,cap);
+        cap *= 2;
+    }
+    if !settings.power_of_two {
+        cap = widest;
+        while cap < settings.width {
+            push(widths,cap);
+            cap *= 2;
+        }
+        push(widths,settings.width);
+        list_sort(widths);
+    }
+    let mut prior = 0;
+    for width in widths {
+        if width == prior || width*settings.height < area { continue; }
+        prior = width;
+        if let some(layout) = _attempt(tiles,width,settings.height,settings.power_of_two) {
+            if let some(previous) = best {
+                if _better(layout,previous,balanced) { best = some(layout); }
+            } else { best = some(layout); }
+        }
+    }
+    option_ok_or(best,"no skyline layout fits, raise the limits or reduce padding")
+}
+
+fn _lookup(list<Frame> entries, int width, int height) -> result<map<text,int>> {
+    if list_len(entries) == 0 || list_len(entries) > FRAMES || !_size(width,height) {
+        return err("expected a bounded sheet with 1 to 4096 frames");
+    }
+    let mut index = map<text,int>();
+    let mut budget = PIXELS;
+    for i, frame in entries {
+        if !_valid(frame.name) || map_contains(index,frame.name) {
+            return err("expected unique names of 1 to 128 UTF-8 bytes");
+        }
+        let r = frame.region;
+        let local = Region(frame.left,frame.top,r.width,r.height);
+        if !_inside(r,width,height) || !_size(frame.width,frame.height) ||
+            !_inside(local,frame.width,frame.height) { return err("invalid frame rectangle or trim"); }
+        if frame.width*frame.height > budget { return err("combined sprite area exceeds 16777216 pixels"); }
+        budget -= frame.width*frame.height;
+        put(index,frame.name,i);
+    }
+    ok(index)
+}
+
+fn sheet(int width, int height, bytes rgba, list<Frame> entries) -> result<Sheet> {
+    let ids = _lookup(entries,width,height)?;
+    if buf.len(rgba) != 4*width*height { return err("sheet RGBA length mismatch"); }
+    ok(Sheet(width,height,rgba,entries,ids))
+}
+
+fn size(Sheet page) -> (int,int) { (page.width,page.height) }
+fn pixels(Sheet page) -> bytes { page.rgba }
+fn frames(Sheet page) -> list<Frame> { page.entries }
+
+fn find(Sheet page, text name) -> option<Frame> {
+    let i = map_get(page.names,name)?;
+    some(page.entries[i])
+}
+
+// The extrusion duplicates the nearest edge texel, including corners.
+// Transparent padding surrounds the extrusion. Neither changes the
+// source rectangle used by a renderer.
+fn _edge(int i, int extent, int bleed) -> int {
+    if i < bleed { 0 } else if i-bleed >= extent { extent-1 } else { i-bleed }
+}
+
+// Fill the destination in one pass. Passing the output back into a
+// helper once per frame would copy the shared sheet on each write.
+struct _Blit(int left, int top, bytes pixels, int stride, Region source);
+
+fn _render(int width, int height, list<_Blit> jobs, int bleed) -> result<bytes> {
+    let mut out = buffer.fill(width*height*4,0)?;
+    for job in jobs {
+        let r = job.source;
+        for y in 0..r.height+2*bleed {
+            let source = ((_edge(y,r.height,bleed)+r.y)*job.stride+r.x)*4;
+            let target = ((job.top-bleed+y)*width+job.left-bleed)*4;
+            for x in 0..r.width+2*bleed {
+                let i = source+4*_edge(x,r.width,bleed);
+                let j = target+4*x;
+                for c in 0..4 { out[j+c] = job.pixels[i+c]; }
+            }
+        }
+    }
+    ok(out)
+}
+
+fn extract(Sheet page, text name) -> result<Sprite> {
+    let frame = option_ok_or(find(page,name),"unknown sprite name")?;
+    let job = _Blit(frame.left,frame.top,page.rgba,page.width,frame.region);
+    let rgba = _render(frame.width,frame.height,[job],0)?;
+    ok(Sprite(name,frame.width,frame.height,rgba))
+}
+
+fn pack(list<Sprite> sprites, Options settings) -> result<Sheet> {
+    _pack(sprites,settings,false)
+}
+
+fn balanced(list<Sprite> sprites, Options settings) -> result<Sheet> {
+    _pack(sprites,settings,true)
+}
+
+fn _pack(list<Sprite> sprites, Options settings, bool balanced_shape) -> result<Sheet> {
+    if settings.width == 0 || settings.height == 0 ||
+        settings.width > 16384 || settings.height > 16384 ||
+        settings.padding > 8192 || settings.extrude > 8192 ||
+        settings.cutoff > 255 || list_len(sprites) == 0 || list_len(sprites) > FRAMES {
+        return err("invalid atlas settings or sprite count");
+    }
+    let mut budget = PIXELS;
+    let mut seen = set<text>();
+    let mut crops = list<Region>();
+    let mut empty = list<bool>();
+    for sprite in sprites {
+        _check(sprite)?;
+        if set_contains(seen,sprite.name) { return err("duplicate sprite name"); }
+        set_insert(seen,sprite.name);
+        if sprite.width*sprite.height > budget { return err("combined sprite area exceeds 16777216 pixels"); }
+        budget -= sprite.width*sprite.height;
+        let border = _extent(sprite,settings.cutoff);
+        push(crops,option_unwrap_or(border,Region(0,0,1,1)));
+        push(empty,is_none(border));
+    }
+    let layout = _arrange(crops,settings,balanced_shape)?;
+    let mut jobs = list<_Blit>();
+    let mut entries = list<Frame>();
+    let inset = settings.padding+settings.extrude;
+    for i, item in sprites {
+        let crop = crops[i];
+        let slot = layout.slots[i];
+        let rect = Region(slot.x+inset,slot.y+inset,crop.width,crop.height);
+        if !empty[i] {
+            push(jobs,_Blit(rect.x,rect.y,item.rgba,item.width,crop));
+        }
+        push(entries,Frame(item.name,rect,crop.x,crop.y,item.width,item.height));
+    }
+    let rgba = _render(layout.width,layout.height,jobs,settings.extrude)?;
+    sheet(layout.width,layout.height,rgba,entries)
+}
+
+// Byte addresses for the atlas are always computed after validation.
+// Hit-test in the original frame's coordinates, including its trim.
+fn hit(Sheet page, text name, int x, int y, int cutoff) -> result<bool> {
+    if cutoff == 0 || cutoff > 255 { return err("expected an alpha threshold of 1 to 255"); }
+    let frame = option_ok_or(find(page,name),"unknown sprite name")?;
+    if x < frame.left || y < frame.top { return ok(false); }
+    let dx = x-frame.left;
+    let dy = y-frame.top;
+    let r = frame.region;
+    if dx >= r.width || dy >= r.height { return ok(false); }
+    let offset = ((r.y+dy)*page.width+r.x+dx)*4;
+    ok(page.rgba[offset+3] >= cutoff)
+}
+
+fn destination(Frame frame, int width, int height) -> result<option<Region>> {
+    let r = Region(frame.left,frame.top,frame.region.width,frame.region.height);
+    if !_size(frame.width,frame.height) || !_inside(r,frame.width,frame.height) ||
+        width > 0x7fffffff || height > 0x7fffffff { return err("invalid frame or display size"); }
+    // Round edges independently, using the same rule for adjacent frames.
+    let left = (r.x*width+frame.width/2)/frame.width;
+    let top = (r.y*height+frame.height/2)/frame.height;
+    let right = ((r.x+r.width)*width+frame.width/2)/frame.width;
+    let bottom = ((r.y+r.height)*height+frame.height/2)/frame.height;
+    if left == right || top == bottom { return ok(none()); }
+    ok(some(Region(left,top,right-left,bottom-top)))
+}
+
+// Match the independent rounding in destination. Sample at pixel
+// centers so the last pixel is reachable after a non-integer scale.
+fn pick(Sheet page, text name, int width, int height, int x, int y, int cutoff) -> result<bool> {
+    if cutoff == 0 || cutoff > 255 { return err("expected an alpha threshold of 1 to 255"); }
+    let frame = option_ok_or(find(page,name),"unknown sprite name")?;
+    let some(d) = destination(frame,width,height)? else { return ok(false); };
+    if x < d.x || y < d.y || x >= d.x+d.width || y >= d.y+d.height { return ok(false); }
+    let u = (2*(x-d.x)+1)*frame.region.width/(2*d.width);
+    let v = (2*(y-d.y)+1)*frame.region.height/(2*d.height);
+    let at = (frame.region.y+v)*page.width+frame.region.x+u;
+    ok(page.rgba[4*at+3] >= cutoff)
+}
+
+// RVAT version 1. Twelve header bytes followed by variable-sized entries
+// in user order. The directory can travel with a separate PNG or as the
+// prefix of a standalone file containing the raw sheet.
+fn directory(Sheet page) -> result<bytes> {
+    let mut data = [82,86,65,84,1,0];
+    for n in [page.width,page.height,list_len(page.entries)] {
+        push(data,n&255);
+        push(data,n>>8);
+    }
+    for frame in page.entries {
+        let r = frame.region;
+        let label = encoding.bytes(frame.name);
+        push(data,buf.len(label));
+        for n in [r.x,r.y,r.width,r.height,frame.left,frame.top,frame.width,frame.height] {
+            push(data,n&255);
+            push(data,n>>8);
+        }
+        for octet in label { push(data,octet); }
+    }
+    option_ok_or(buf.from_octets(data),"invalid atlas directory")
+}
+
+fn _word(bytes data, int at) -> int { data[at]+256*data[at+1] }
+
+fn _header(bytes data) -> result<(int,int,int)> {
+    if buf.len(data) < 12 || data[..6] != hex"525641540100" { return err("expected an RVAT v1 header"); }
+    let w = _word(data,6);
+    let h = _word(data,8);
+    let count = _word(data,10);
+    if !_size(w,h) || count == 0 || count > FRAMES { return err("invalid atlas dimensions or count"); }
+    ok((w,h,count))
+}
+
+fn open(bytes index, bytes rgba) -> result<Sheet> {
+    let (width,height,count) = _header(index)?;
+    let n = buf.len(index);
+    if n < 12+18*count || n > 12+145*count || buf.len(rgba) != 4*width*height {
+        return err("invalid atlas directory or pixel length");
+    }
+    let mut frames = list<Frame>();
+    let mut at = 12;
+    for i in 0..count {
+        if n-at < 17 { return err(f"truncated frame {i}"); }
+        let length = index[at];
+        at += 1;
+        let end = at+16+length;
+        if length == 0 || length > 128 || end > n { return err(f"invalid frame name at {i}"); }
+        let label = encoding.text(index[at+16..end])?;
+        let region = Region(_word(index,at),_word(index,at+2),_word(index,at+4),_word(index,at+6));
+        push(frames,Frame(label,region,_word(index,at+8),_word(index,at+10),
+            _word(index,at+12),_word(index,at+14)));
+        at = end;
+    }
+    if at != n { return err("trailing atlas directory bytes"); }
+    sheet(width,height,rgba,frames)
+}
+
+fn encode(Sheet page) -> result<bytes> { ok(buf.concat(directory(page)?,page.rgba)) }
+
+fn decode(bytes data) -> result<Sheet> {
+    let (w,h,count) = _header(data)?;
+    let n = buf.len(data);
+    let size = 4*w*h;
+    if n < size+12+18*count || n > size+12+145*count { return err("invalid RVAT file length"); }
+    open(data[..n-size],data[n-size..])
+}
