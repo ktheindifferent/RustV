@@ -319,7 +319,7 @@ operations are available in `core`. Byte windows, typed buffers, integer
 arithmetic, floating-point bit conversions and comparisons need no allocator
 or external library. Scalar `math` functions including `math.sqrt64`,
 `math.sin`, `math.ln64` and `math.pow64` also work in a `no_std` slice
-library. The built-in `sqrt` for `f32` uses the host square root. It requires
-`std` for slice libraries and `sqrtf` for the static C interface.
+library. Both native interfaces use the RustV square root for the built-in
+`sqrt`, including libraries that do not import `math`.
 
 Use ordinary `emit-sync` for application callbacks with strings, collections and LanternEngine types. The `--slices` option follows the stricter native-library interface and supports `use native;` and `use std math;`.

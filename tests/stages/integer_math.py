@@ -120,6 +120,7 @@ export fn growth(f64 x) -> f64 { m.exp_m1_64(x) + m.sinh64(x) }
 export fn angle(f64 a, f64 b) -> f64 { m.atan2_64(a, b) }
 export fn turn(f64 x) -> f64 { m.cos64(x) + m.sin64(x) + m.tan64(x) }
 export fn raise(f64 a, f64 b) -> f64 { m.pow64(a, b) }
+export fn length(f32 a) -> f32 { sqrt(a) }
 export fn norm(f64 a, f64 b) -> f64 { m.sqrt64(m.hypot64(a, b)) }
 export fn signed(i64 a, i64 b, int n) -> i64 { combine(a, b, n) }
 export fn unsigned(int a, int b, int n) -> int { combine(a, b, n) }

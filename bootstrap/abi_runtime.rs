@@ -13,18 +13,3 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     }
     abort()
 }
-
-// Only the f32 prelude square root still needs a platform math call.
-// The RustV math module itself works with core alone.
-trait FloatMath {
-    fn sqrt(self) -> Self;
-}
-
-impl FloatMath for f32 {
-    fn sqrt(self) -> Self {
-        unsafe extern "C" {
-            safe fn sqrtf(value: f32) -> f32;
-        }
-        sqrtf(self)
-    }
-}

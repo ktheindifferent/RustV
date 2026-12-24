@@ -19,22 +19,21 @@ const BUFFER: &str = "rustv_modules::native::Buffer";
 // C and borrowed-slice interfaces cannot depend on a string allocator.
 const SCALAR_MATH: &str = include_str!("../stdlib/modules/math.rs");
 
-// A Rust slice host can be a no_std library. Even an unused function must
-// type-check, so only bring in the hosted math when the module refers to
-// it. Include function references as well as calls (callbacks can use both).
-fn slice_support(source: &str, items: &str, prefix: &str) -> String {
-    let (portable, hosted) = source
+// Both native interfaces use core alone. Include the RustV square root
+// for calls and function references, even without an explicit math import.
+fn scalar_prelude(code: &mut String, items: &str) -> bool {
+    let (portable, _) = include_str!("scalar.rs")
         .split_once("// Floating-point operations provided by std or libm.")
         .expect("missing hosted math boundary");
-    let uses_host = hosted.split("pub async fn ").skip(1).any(|function| {
-        let name = function.split_once('(').expect("math function").0;
-        items.match_indices(&format!("{prefix}{name}")).any(|(at, found)| {
-            let ident = |ch: char| ch.is_alphanumeric() || ch == '_';
-            !items[..at].ends_with(ident) && !items[at + found.len()..].starts_with(ident)
-        })
+    code.push_str(&portable.replace("pub async fn ", "pub fn "));
+    let uses_root = items.match_indices("rv_sqrt").any(|(at, name)| {
+        let ident = |ch: char| ch.is_alphanumeric() || ch == '_';
+        !items[..at].ends_with(ident) && !items[at + name.len()..].starts_with(ident)
     });
-    let support = if uses_host { source } else { portable };
-    support.replace("pub async fn ", "pub fn ")
+    if uses_root {
+        code.push_str("\nuse self::rustv_modules::math::rv__sqrt_single as rv_sqrt;\n");
+    }
+    uses_root || items.contains("rustv_modules::math::")
 }
 
 #[cfg(not(rv_scanner))]
@@ -334,7 +333,7 @@ impl Interface {
         );
         // Shared expression lowering spells range and result paths as std.
         code.push_str("use core as std;\nuse core::convert::{TryFrom as _, TryInto as _};\n");
-        code.push_str(&slice_support(include_str!("scalar.rs"), items, ""));
+        let math = scalar_prelude(&mut code, items);
         code.push_str("\npub mod rustv_modules { pub mod native {\n");
         code.push_str("use core::convert::TryFrom as _;\n");
         code.push_str(include_str!("abi_slices.rs"));
@@ -345,7 +344,7 @@ impl Interface {
         }
         code.push_str("\n} pub mod math {\n");
         code.push_str(&SCALAR_MATH.replace("pub async fn ", "pub fn "));
-        if items.contains("rustv_modules::math::") {
+        if math {
             code.push_str(&super::synchronous::math_algorithms(false)?);
         }
         code.push_str("\nuse core::convert::TryFrom as _;\n} }\n");
@@ -399,9 +398,9 @@ impl Interface {
         let mut code = include_str!("abi_runtime.rs").to_owned();
         code.push_str(include_str!("abi_memory.rs"));
         code.push_str(
-            "\n#[forbid(unsafe_code)]\nmod rustv {\nuse core as std;\nuse super::FloatMath;\n",
+            "\n#[forbid(unsafe_code)]\nmod rustv {\nuse core as std;\n",
         );
-        code.push_str(&include_str!("scalar.rs").replace("pub async fn ", "pub fn "));
+        let math = scalar_prelude(&mut code, items);
         code.push_str("\nmod rustv_modules { pub mod native { pub use crate::memory::*;\n");
         code.push_str(include_str!("abi_bytes.rs"));
         code.push_str(include_str!("abi_arrays.rs"));
@@ -410,7 +409,7 @@ impl Interface {
         }
         code.push_str("\n} pub mod math {\n");
         code.push_str(&SCALAR_MATH.replace("pub async fn ", "pub fn "));
-        if items.contains("rustv_modules::math::") {
+        if math {
             code.push_str(&super::synchronous::math_algorithms(false)?);
         }
         code.push_str("\nuse core as std;\n} }\n");

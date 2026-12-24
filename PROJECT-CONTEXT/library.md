@@ -707,6 +707,12 @@ Tiny errors in `ln(x)` can otherwise grow to hundreds of output units
 near the limits of the exponent range. Keep tests around both neighbors
 of one in `tests/programs/math/integer_math.rs`.
 
+The slice and static library generators share `scalar_prelude` in
+`bootstrap/abi.rs`. An unqualified `sqrt` pulls in `math_algorithms`
+even without a module import. Reuse `sqrt64` between precisions.
+`python3 tests/interop/native_library.py` links the generated code and
+checks the sign, exponent boundaries and NaN behavior in a `no_std` host.
+
 `stdlib/modules/math_values.rs` combines these algorithms with host
 primitives from `math.rs`. Standalone, C and borrowed-slice outputs
 compile the scalar source using `math_algorithms` in

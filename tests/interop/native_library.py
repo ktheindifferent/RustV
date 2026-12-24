@@ -709,6 +709,40 @@ def tests(work, compiler):
     if compiler.name == "rustv1" and shutil.which("clippy-driver"):
         subprocess.run(["clippy-driver", "--edition=2024", "--crate-type=lib",
                         "--emit=metadata", "-Dwarnings", "slices.rs"], cwd=work, check=True)
+    # A bare prelude call must work without importing math or linking
+    # an application runtime. Cover each binary32 exponent and its edges.
+    (work / "roots.rv").write_text("""
+use native;
+export fn root(f32 x) -> f32 { sqrt(x) }
+""")
+    build("emit-sync --slices", ["roots.rv"], "roots.rs")
+    (work / "bare_root.rs").write_text('''#![no_std]
+#![forbid(unsafe_code)]
+include!("roots.rs");
+''')
+    subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "-Dwarnings", "bare_root.rs"],
+                   cwd=work, check=True)
+    (work / "root_test.rs").write_text("""
+fn main() {
+    for sign in [0, 0x80000000] {
+        for exp in 0..=255 {
+            for fraction in [0, 1, 0x3fffff, 0x400000, 0x7ffffe, 0x7fffff] {
+                let input = f32::from_bits(sign | (exp << 23) | fraction);
+                let output = bare_root::rustv::rv_root(input);
+                let expected = input.sqrt();
+                if expected.is_nan() {
+                    assert!(output.is_nan());
+                } else {
+                    assert_eq!(output.to_bits(), expected.to_bits(), "sqrt({input:?})");
+                }
+            }
+        }
+    }
+}
+""")
+    subprocess.run(["rustc", "--edition=2021", "--extern", "bare_root=libbare_root.rlib",
+                    "root_test.rs", "-o", "root_test"], cwd=work, check=True)
+    subprocess.run([work / "root_test"], check=True)
     # Exercise range expressions, checked conversions, callbacks and names
     # sharing prefixes with hosted operations. No allocator or runtime crate.
     (work / "freestanding.rv").write_text("""
