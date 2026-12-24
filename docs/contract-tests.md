@@ -538,6 +538,24 @@ host counts bytes. The glob walker counts Unicode scalars. Replay `0`
 supplies a byte position inside a character to both the cursor and the
 command-line matcher. Neither may produce a match.
 
+## Check sensor recordings
+
+```sh
+python3 tools/contracts.py stdlib.sensor_trace --stage 2 --cases 256 --seed 164639 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.sensor_trace --replay 0
+```
+
+The [recording trials](../tests/contracts/stdlib/sensor_trace.rv)
+assemble ADC samples, checksums and SLIP escapes independently of the
+board encoder. They split a packet between reads, damage a packet
+between good ones and check both channels. The streaming reader reports
+each kind of damage and recovers. The file reader rejects the same input.
+
+Input `0` checks the 1 MiB recording limit, the 49,152-byte export
+limit and the 66,000-byte text limit. Input `1` sends 4,096 packets
+in a single read. Adding a duplicate to that read exceeds the budget.
+Sending it in the next read succeeds and reports the duplicate.
+
 ## Check stream and filter bounds
 
 ```sh

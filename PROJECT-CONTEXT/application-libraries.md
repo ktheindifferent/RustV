@@ -222,6 +222,12 @@ cannot establish forward order. Split runs there and on changes to the
 sampling mode or period. RVADC1 checks the Base64 body because repeating
 the packet CRC over complete framed data can miss reordering.
 
+Run `python3 tools/contracts.py stdlib.sensor_trace --stage 2 --cases 256 --seed 164639 --sdk-coverage`.
+`adc_stream` in `tests/contracts/stdlib/sensor_trace.rv` assembles escaped
+frames with a four-bit CRC table independently of `wire.frame`. Keep a
+real sample at the start of the maximum-size fixtures. Legal END padding
+then isolates the byte limits from the per-read frame limit.
+
 Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{devices,sensors,sensor_trace,wire,mqtt}.rv`.
 Coverage includes repeated wraps, serial split points, damaged frame
 recovery, packet lengths and both directions of a persistent QoS 2 session.

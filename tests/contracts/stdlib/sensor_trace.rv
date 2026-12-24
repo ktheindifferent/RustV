@@ -2,6 +2,7 @@
 use std sensors as s;
 use std bytes as buf;
 use std test;
+use std math;
 use std text;
 use std wire;
 
@@ -163,6 +164,189 @@ fn test_adc_message() -> result<unit> {
         let cut = draw(n,3)%text.byte_len(body);
         let parsed = s.trace_import(body[..cut]+"\n"+body[cut..])?;
         test.equal(parsed[0].sample,a);
+        let parts = text_split(body," ");
+        let crc = parts[2];
+        let encoded = parts[3];
+        let count_prefix = "RVADC1 "+parts[1]+" ";
+        for invalid in ["",body[..text.byte_len(body)-1],"OTHER "+parts[1]+" "+crc+" "+encoded,
+                        count_prefix+"0"+crc+" "+encoded,count_prefix+crc+" ?"+encoded,
+                        "RVADC1 0"+parts[1]+" "+crc+" "+encoded] {
+            test.expect(is_err(s.trace_import(invalid)),"modified trace envelope");
+        }
         ok(())
     });
+}
+
+// Independent board encoding. Update the 0x1021 CRC four bits at a
+// time and append its high byte first. Payload words are little-endian.
+fn adc_stream(list<int> words, bool damage) -> result<bytes> {
+    let table = [0,0x1021,0x2042,0x3063,0x4084,0x50a5,0x60c6,0x70e7,
+                 0x8108,0x9129,0xa14a,0xb16b,0xc18c,0xd1ad,0xe1ce,0xf1ef];
+    let mut raw = list<int>();
+    let mut crc = 65535;
+    for word in words {
+        for byte in [word&255,word>>8] {
+            push(raw,byte);
+            for nibble in [byte>>4,byte&15] {
+                let entry = (crc>>12)^nibble;
+                crc = ((crc<<4)&65535)^table[entry];
+            }
+        }
+    }
+    if damage { crc ^= 1; }
+    push(raw,crc>>8);
+    push(raw,crc&255);
+    let mut out = list<int>();
+    for octet in raw {
+        if octet == 192 || octet == 219 {
+            push(out,219);
+            push(out,if octet == 192 { 220 } else { 221 });
+        } else { push(out,octet); }
+    }
+    push(out,192);
+    option_ok_or(buf.from_octets(out),"expected SLIP bytes")
+}
+
+fn test_adc_stream_splits() -> result<unit> {
+    trials(|n| {
+        let seq = if n < 3 { 65535 } else { draw(n,0)&65535 };
+        let ms = if n < 3 { 65535 } else { draw(n,1)&65535 };
+        let a = n&1023;
+        let b = draw(n,2)&1023;
+        let period = 4<<(draw(n,3)%6);
+        let status = draw(n,4)&15;
+        let first = s.SamplePair(seq,ms,a,b,0xdbc0,period,(status&1)!=0,(status&2)!=0,
+            (status&4)!=0,(status&8)!=0);
+        let second = s.SamplePair((seq+1)&65535,(ms+period)&65535,b,1023-a,65535,period,
+            false,false,first.demo,false);
+        let frame = adc_stream([seq,ms,a,b,0xdbc0,period|(status<<12)],false)?;
+        let next = adc_stream([second.sequence,second.millis,b,1023-a,65535,period|(status&4)<<12],false)?;
+        test.equal(s.trace_frame(first)?,frame);
+        test.equal(s.trace_frame(second)?,next);
+        let start = s.trace_reader()?;
+        s.trace_finish(start)?;
+        let cut = 1+draw(n,5)%(buf.len(frame)-1);
+        let head = s.trace_read(start,frame[..cut])?;
+        test.equal(list_len(head.readings),0);
+        test.expect(is_err(s.trace_finish(head.next)),"packet awaiting END");
+        let middle = s.trace_read(head.next,buf.concat(frame[cut..],next[..1]))?;
+        test.equal(list_len(middle.readings),1);
+        test.expect(is_err(s.trace_finish(middle.next)),"second packet unfinished");
+        let tail = s.trace_read(middle.next,next[1..])?;
+        s.trace_finish(tail.next)?;
+        let rows = [..middle.readings,..tail.readings];
+        test.equal(list_len(rows),2);
+        test.equal(rows[0].sample,first);
+        test.equal(rows[1].sample,second);
+        test.equal((rows[1].start,rows[1].run_ms,rows[1].missing),(false,period,some(0)));
+        test.equal(s.trace_channel(rows,0)?,[math.real(a),math.real(b)]);
+        test.equal(s.trace_channel(rows,1)?,[math.real(b),math.real(1023-a)]);
+        test.equal(s.trace_channel([],n%2)?,list<f64>());
+        test.expect(is_err(s.trace_channel(rows,2+(n>>1))) && is_err(s.trace_channel([],MAX_INT)),
+            "unknown channel");
+        test.equal(s.trace_decode(buf.concat(frame,next))?,rows);
+        test.equal(s.trace_breaks(rows),list<int>());
+        // Finishing a partial copy and advancing the reader leave the
+        // initial state usable for an independent replay.
+        test.equal(s.trace_read(start,frame)?.readings,middle.readings);
+        ok(())
+    })
+}
+
+fn test_adc_damage_recovery() -> result<unit> {
+    trials(|n| {
+        let sequence = n&65535;
+        let a = draw(n,1)&1023;
+        let good = [sequence,65535,a,1023,0,4];
+        let first = adc_stream(good,false)?;
+        let late = adc_stream([(sequence+2)&65535,7,192,219,1,4],false)?;
+        let mut invalid = good;
+        if n%3 == 0 { invalid[2] = 1024+draw(n,2)%64512; }
+        else if n%3 == 1 { invalid[3] = 1024+draw(n,2)%64512; }
+        else { invalid[5] = 4|(256<<(draw(n,2)%4)); }
+        let input = buf.join([first,adc_stream(good,true)?,adc_stream(invalid,false)?,first,
+            hex"db01c0",adc_stream([..good,0],false)?,late],b"");
+        let i = draw(n,3)%(buf.len(input)+1);
+        let left = s.trace_read(s.trace_reader()?,input[..i])?;
+        let right = s.trace_read(left.next,input[i..])?;
+        s.trace_finish(right.next)?;
+        test.equal(left.invalid+right.invalid,2);
+        test.equal(left.oversized+right.oversized,1);
+        test.equal(left.corrupt+right.corrupt,1);
+        test.equal(left.duplicates+right.duplicates,1);
+        let rows = [..left.readings,..right.readings];
+        test.equal(list_len(rows),2);
+        test.equal((rows[0].sample.sequence,rows[1].sample.sequence),(sequence,(sequence+2)&65535));
+        test.equal(rows[1].missing,some(1));
+        test.equal(s.trace_breaks(rows),[1]);
+        test.expect(is_err(s.trace_decode(input)) && is_err(s.trace_export(input)),"damaged recording");
+        ok(())
+    })
+}
+
+fn test_adc_counter_edges() -> result<unit> {
+    trials(|n| {
+        let step = [0,1,2,32767,32768,32769,65535,draw(n,0)&65535][n%8];
+        let ms = [0,1,7,8,32767,32768,32769,65535][draw(n,1)%8];
+        let seq = draw(n,2)&65535;
+        let clock = draw(n,3)&65535;
+        let flags = [0,0,0,0,4096,8192,16384,32768][draw(n,4)%8];
+        let first = adc_stream([seq,clock,0,1023,0,4],false)?;
+        let last = adc_stream([(seq+step)&65535,(clock+ms)&65535,1,1022,1,flags|4],false)?;
+        let rows = s.trace_decode(buf.concat(first,last))?;
+        test.equal(list_len(rows),2);
+        let forward = step >= 1 && step <= 32767 && ms >= 1 && ms <= 32767 &&
+            flags != 8192 && flags != 16384;
+        let connected = forward && step == 1 && ms < 8 && flags != 4096;
+        test.equal(rows[1].missing,if forward { some(step-1) } else { none() });
+        test.equal(rows[1].run_ms,if connected { ms } else { 0 });
+        test.equal(s.trace_breaks(rows),if connected { list<int>() } else { [1] });
+        ok(())
+    })
+}
+
+fn test_adc_recording_limits() -> result<unit> {
+    trials(|n| {
+        let value = draw(n,0)&1023;
+        let frame = adc_stream([65535,0,value,1023-value,0xdbc0,4],false)?;
+        let bad = [65536,1024,1025,1024+draw(n,2)%65536,MAX_INT][n%5];
+        let invalid = s.SamplePair(0,0,value,bad,0,4,false,false,false,false);
+        test.expect(is_err(s.trace_payload(sample_bytes(n,if n%2 == 0 { 11 } else { 13 }))),"payload length");
+        test.expect(is_err(s.trace_decode(if n%2 == 0 { b"" } else { hex"c0c0" })),"empty recording");
+        test.expect(is_err(s.trace_frame(invalid)),"ADC channel B width");
+        test.expect(is_err(s.trace_frame(adc_pair(0,0,[0,2,5,127,129,MAX_INT][n%6]))),"ADC interval");
+        let mut split = draw(n,1)%buf.len(frame);
+        if split == 0 { split = 1; }
+        test.expect(is_err(s.trace_decode(frame[..split])),"partial capture");
+        if n == 0 {
+            // SLIP END is legal padding. Preserve a single real sample
+            // while moving just the byte count across each limit.
+            let mut padding = hex"c0";
+            for _ in 0..20 { padding = buf.concat(padding,padding); }
+            let capture = buf.concat(frame,padding[..1048576-buf.len(frame)]);
+            let over = buf.concat(capture,hex"c0");
+            let batch = s.trace_read(s.trace_reader()?,capture)?;
+            s.trace_finish(batch.next)?;
+            test.equal(list_len(batch.readings),1);
+            test.equal(batch.readings[0].sample.a,value);
+            test.equal(s.trace_decode(capture)?,batch.readings);
+            test.expect(is_err(s.trace_read(s.trace_reader()?,over)) && is_err(s.trace_decode(over)),
+                "capture over one MiB");
+            let message = s.trace_export(capture[..49152])?;
+            test.expect(is_err(s.trace_export(capture[..49153])),"export limit");
+            let folded = message+text.repeat("\n",66000-text.byte_len(message));
+            test.equal(text.byte_len(folded),66000);
+            test.equal(s.trace_import(folded)?,batch.readings);
+            test.expect(is_err(s.trace_import(folded+"\n")),"text envelope limit");
+        }
+        if n == 1 {
+            let packet_bytes = buf.join([frame;4096],b"");
+            let batch = s.trace_read(s.trace_reader()?,packet_bytes)?;
+            test.equal((list_len(batch.readings),batch.duplicates),(1,4095));
+            test.expect(is_err(s.trace_read(s.trace_reader()?,buf.concat(packet_bytes,frame))),"frame limit");
+            let extra = s.trace_read(batch.next,frame)?;
+            test.equal((list_len(extra.readings),extra.duplicates),(0,1));
+        }
+        ok(())
+    })
 }
