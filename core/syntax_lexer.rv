@@ -3,7 +3,8 @@
 // offsets are relative to the start of the embedded bytes. Input offsets
 // and rows use the original UTF-8 source, including skipped whitespace.
 copy struct _Point(int at, int row);
-copy struct _Token(int symbol, _Point start, _Point end, bool keyword, int context);
+copy struct _Frame(int parent, int indent, int delimiter);
+copy struct _Token(int symbol, _Point start, _Point end, bool keyword, int context, option<_Frame> frame);
 
 fn _half(fn(int) -> int read, int at) -> int {
     read(at) | (read(at + 1) << 8)
@@ -56,7 +57,7 @@ fn _run_lexer(bytes data, bytes source, int length, int table, int first, _Point
     while true {
         let entry = table + state * 8;
         let symbol = _half(|pos_| byte_at(data, pos_), entry);
-        if symbol != 0 { accepted = some(_Token(symbol - 1, start, pos, false, 0)); }
+        if symbol != 0 { accepted = some(_Token(symbol - 1, start, pos, false, 0, none())); }
         let step = if pos.at == length {
             if eof { break; }
             eof = true;
@@ -82,10 +83,11 @@ fn _run_lexer(bytes data, bytes source, int length, int table, int first, _Point
     accepted
 }
 
-fn _lookahead(bytes data, bytes source, int length, int mode, _Point pos, int context) -> option<_Token> {
+fn _lookahead(bytes data, bytes source, int length, int mode, _Point pos, int context,
+              list<_Frame> frames) -> option<_Token> {
     let state = _half(|pos_| byte_at(data, pos_), mode + 4);
-    if state == 65535 { return some(_Token(0, pos, pos, false, context)); }
-    if let some(outside) = _outside(data, source, length, mode, pos, context) {
+    if state == 65535 { return some(_Token(0, pos, pos, false, context, none())); }
+    if let some(outside) = _outside(data, source, length, mode, pos, context, frames) {
         return some(outside);
     }
     let some(raw) = _run_lexer(data, source, length, _word(|pos_| byte_at(data, pos_), 24), state, pos) else {
@@ -97,7 +99,7 @@ fn _lookahead(bytes data, bytes source, int length, int mode, _Point pos, int co
     let keyword = _run_lexer(data, source, length, _word(|pos_| byte_at(data, pos_), 28), 0, token.start);
     if let some(word) = keyword {
         if word.end.at == token.end.at && _cell(data, mode, word.symbol) != 0 {
-            return some(_Token(word.symbol, token.start, token.end, true, context));
+            return some(_Token(word.symbol, token.start, token.end, true, context, none()));
         }
     }
     some(token)

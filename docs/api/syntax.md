@@ -29,9 +29,7 @@ preorder position. Its subtree occupies `[index, after)`, including the
 node itself. A child starts at the previous sibling's `after` index.
 Line numbers start at one.
 
-The Java, Go, C, C++, Rust, JavaScript, TypeScript, and TSX parsers run in RustV using embedded grammar data. Their named
-nodes, fields and positions use the same conventions as the other
-parsers. While editing, look for `ERROR` nodes and allow missing fields.
+All nine parsers run in RustV using embedded grammar data. While editing, look for `ERROR` nodes and allow missing fields.
 A missing delimiter may have an empty span. The shape of recovered or
 ambiguous constructs can differ from previous SDKs.
 

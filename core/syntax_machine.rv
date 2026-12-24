@@ -9,6 +9,8 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
     let mut origin = _Point(0, 0);
     if length >= 3 && byte_at(source, 0) == 239 && byte_at(source, 1) == 187 &&
         byte_at(source, 2) == 191 { origin.at = 3; }
+    let mut frames = list<_Frame>();
+    push(frames, _Frame(0, 0, 0));
     let mut arena = list<_Item>();
     push(arena, _Item(0, 1, 0, false, 0, 0, 0, 0, origin, origin, 0, 1 << 48));
     let mut children = list<int>();
@@ -29,7 +31,7 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
             blocked = none();
             let head = arena[stopped.top];
             let pos = head.end;
-            let unexpected = _unexpected(data, source, length, modes, pos);
+            let unexpected = _unexpected(data, source, length, modes, pos, frames);
             if pos.at != repair_position {
                 repair_position = pos.at;
                 retries = 0;
@@ -38,7 +40,7 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
                 let missing = _missing(data, modes, actions, arena, stopped.top, unexpected.symbol);
                 if missing != 0 {
                     retries += 1;
-                    push(paths, _Branch(stopped.top, some(_Token(missing, pos, pos, false, stopped.context)), stopped.context));
+                    push(paths, _Branch(stopped.top, some(_Token(missing, pos, pos, false, stopped.context, none())), stopped.context));
                     continue;
                 }
             }
@@ -96,7 +98,7 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
         let implicit = _half(|pos_| byte_at(data, pos_), mode + 4) == 65535;
         let mut next = branch.token;
         if !is_some(next) {
-            next = _lookahead(data, source, length, mode, head.end, branch.context);
+            next = _lookahead(data, source, length, mode, head.end, branch.context, frames);
         }
         let some(raw) = next else {
             blocked = some(branch);
@@ -172,6 +174,10 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
                     }
                 } else {
                     path.context = token.context;
+                    if let some(frame) = token.frame {
+                        path.context = list_len(frames);
+                        push(frames, frame);
+                    }
                     let state = if op == 2 { head.state } else { _half(|pos_| byte_at(data, pos_), action + 2) };
                     push(arena, _Item(branch.top, state, token.symbol, op == 2, 0, 0, 0, 0,
                                       token.start, token.end, 0, 1 << 48));

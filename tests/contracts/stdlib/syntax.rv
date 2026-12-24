@@ -92,7 +92,7 @@ fn test_syntax_edits() -> result<unit> {
         for i in 0..15 {
             source += inputs[draw(n, i) % list_len(inputs)];
         }
-        for language in ["java", "go", "c", "cpp", "rust", "javascript", "typescript", "tsx"] {
+        for language in ["java", "go", "c", "cpp", "rust", "javascript", "typescript", "tsx", "python"] {
             let tree = syntax.parse(language, source)?;
             let nodes = syntax.nodes(tree, [], ~0);
             test.expect(list_len(nodes) > 0, "root");
@@ -242,5 +242,29 @@ fn test_typescript_expressions() -> result<unit> {
     test.equal(syntax.text(parts[0], ~0), "Hi ");
     test.equal(syntax.text(parts[1], ~0), "{name}");
     test.equal(syntax.text(parts[2], ~0), "!");
+    ok(())
+}
+
+fn test_python_indentation() -> result<unit> {
+    let input = "class Demo:\n    def foo(self, x):\n        # note\n        return f\"{{a}}={x!r}\"\n\nv = r'\\\\'\n";
+    let tree = syntax.parse("python", input)?;
+    test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+    let items = syntax.nodes(tree, ["class_definition", "function_definition", "expression_statement", "assignment"], ~0);
+    test.equal(list_len(items), 4);
+    test.equal(items[0].start_line, 1);
+    test.equal(items[1].start_line, 2);
+    test.equal(items[0].after, items[2].index);
+    test.equal(items[2].start_line, 6);
+    test.equal(items[3].index, items[2].index + 1);
+    test.equal(items[3].after, items[2].after);
+    let some(body) = syntax.field(items[1], "body") else { return err("function body"); };
+    let exprs = syntax.within(body, ["interpolation"], ~0);
+    test.equal(list_len(exprs), 1);
+    let some(value) = syntax.field(exprs[0], "expression") else { return err("interpolation"); };
+    test.equal(syntax.text(value, ~0), "x");
+    test.equal(list_len(syntax.within(body, ["escape_interpolation"], ~0)), 2);
+    let strings = syntax.within(items[3], ["string"], 1);
+    test.equal(list_len(strings), 1);
+    test.equal(syntax.text(strings[0], ~0), "r'\\\\'");
     ok(())
 }

@@ -2,12 +2,14 @@
 // Most lexer states use the generated automaton alone. Contextual tokens
 // get a mask from the grammar. A speculative scan never commits a change
 // to a delimiter until a branch shifts that token.
-fn _outside(bytes data, bytes source, int length, int mode, _Point pos, int context) -> option<_Token> {
+fn _outside(bytes data, bytes source, int length, int mode, _Point pos, int context,
+            list<_Frame> frames) -> option<_Token> {
     let external = _half(|i| byte_at(data, i), mode + 6);
     if external == 0 { return none(); }
     let masks = _word(|i| byte_at(data, i), 52);
     let flags = _word(|i| byte_at(data, i), masks + 4 * external);
     let count = _word(|i| byte_at(data, i), 44);
+    if count == 12 { return _python(data, source, length, flags, pos, context, frames[context]); }
     if count == 8 || count == 10 { return _script(data, source, length, flags, pos, count == 10); }
     if count == 11 { return _rust(data, source, length, flags, pos, context); }
     if count == 2 { return _cpp(data, source, length, flags, pos, context); }
@@ -17,7 +19,7 @@ fn _outside(bytes data, bytes source, int length, int mode, _Point pos, int cont
 fn _external(bytes data, int id, _Point start, _Point end, int context) -> option<_Token> {
     let ids = _word(|i| byte_at(data, i), 48);
     let symbol = _half(|i| byte_at(data, i), ids + 2 * id);
-    some(_Token(symbol, start, end, false, context))
+    some(_Token(symbol, start, end, false, context, none()))
 }
 
 fn _space(int c) -> bool { c == 32 || (c >= 9 && c <= 13) }

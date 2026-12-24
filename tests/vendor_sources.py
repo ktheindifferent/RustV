@@ -66,7 +66,8 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"gif", "color_quant"})
     assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
     assert resolved.isdisjoint({"arrow-json", "arrow-cast", "arrow-ord", "lexical-core"})
-    assert resolved.isdisjoint({"tree-sitter-java", "tree-sitter-go", "tree-sitter-c", "tree-sitter-cpp", "tree-sitter-rust", "tree-sitter-javascript", "tree-sitter-typescript"})
+    assert not any(name == "tree-sitter" or name.startswith("tree-sitter-") for name in resolved)
+    assert "streaming-iterator" not in resolved
     for language, digest in syntax_tables.TABLES.items():
         assert vendor_sdk.sha256(ROOT / f"core/syntax_{language}.bin") == digest
     assert "httpdate" not in resolved
@@ -78,7 +79,7 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"image", "ravif", "rav1e", "avif-serialize", "av1-grain"})
     assert resolved.isdisjoint({"exr", "bit_field", "lebe", "multiversion", "multiversion-macros", "target-features", "zune-inflate"})
     assert resolved.isdisjoint({"tiff", "weezl", "jpeg-decoder"})
-    # Native build tooling and tree-sitter still use regex transitively.
+    # Native build tooling still uses regex transitively.
     assert "regex" not in {name for name, _, _ in listed}
     assert not {"regex", "regex-automata", "regex-syntax", "aho-corasick"} & {
         p["name"] for p in vendor_sdk.packages(ROOT / "playground")}

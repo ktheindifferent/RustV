@@ -332,7 +332,7 @@ to combine `seq` with ordered sets, or [open the program](index.html#play/statio
 
 ## Source syntax trees
 
-`use std syntax;` exposes the SDK's precompiled tree-sitter grammars for Rust, C, C++, Go, Java, JavaScript, Python, TypeScript and TSX. Supply the lowercase grammar name to `syntax.parse(language, source)`, using `cpp` for C++. Parsing returns a `result<syntax.Tree>`. The tree owns the UTF-8 source and retains incomplete syntax for editor workloads.
+`use std syntax;` parses source in RustV with embedded Tree-sitter grammar tables for Rust, C, C++, Go, Java, JavaScript, Python, TypeScript and TSX. Supply the lowercase grammar name to `syntax.parse(language, source)`, using `cpp` for C++. Parsing returns a `result<syntax.Tree>`. The tree owns the UTF-8 source and retains incomplete syntax for editor workloads.
 
 | Operation | Returned data |
 | --- | --- |
