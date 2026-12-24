@@ -48,7 +48,16 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#failed').disabled = disabled || !failures().length;
     $('#start').disabled = disabled;
     $('#verify').disabled = disabled;
-    $('#start span').textContent = selected.size ? 'Run selected (' + selected.size + ')' : 'Run all';
+    const stages = $('#stage').value === 'all';
+    $('#stage-guide').hidden = !stages;
+    const runLabel = selected.size ? 'Run selected (' + selected.size + ')' : 'Run all';
+    const scope = selected.size ? 'Run ' + selected.size + (selected.size === 1 ? ' suite' : ' suites') : 'Run all';
+    $('#start span').textContent = stages ? scope + ' · 3 stages' : runLabel;
+    const opened = $('#history')?.value || '0';
+    for (const button of all('#stage-reviews button')) {
+      button.disabled = busy || submitting || button.dataset.index === undefined;
+      button.setAttribute('aria-pressed', String(button.dataset.index === opened));
+    }
     for (const button of all('#detail .launch, #detail .replay')) button.disabled = disabled;
   }
   function selection() {
@@ -429,6 +438,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const data = $('#snapshot').dataset;
     $('#seed').value = data.seed;
     $('#stage').value = data.stage;
+    controls();
     $('#trials').value = count;
     $('#timeout').value = data.timeout;
     $('#from-draw').value = first;
@@ -535,8 +545,10 @@ document.addEventListener('DOMContentLoaded', () => {
     return plan;
   }
   function configuration(suites) {
-    const plan = {suites, seed: $('#seed').value, stage: Number($('#stage').value),
+    const stage = $('#stage').value;
+    const plan = {suites, seed: $('#seed').value, stage: stage === 'all' ? 0 : Number(stage),
       timeout: Number($('#timeout').value), trials: Number($('#trials').value), replay: $('#input').value || null, measure: $('#measure').checked};
+    if (stage === 'all') plan.all_stages = true;
     if ($('#sdk-coverage').checked) plan.sdk_coverage = plan.measure = true;
     if ($('#from-draw').value) plan.from_draw = $('#from-draw').value;
     if (plan.trials > 10000 || plan.trials < 1 || !Number.isInteger(plan.trials)) {
@@ -642,7 +654,33 @@ document.addEventListener('DOMContentLoaded', () => {
     batchList.hidden = !batchList.hidden;
     batchToggle.setAttribute('aria-expanded', String(!batchList.hidden));
   });
+  function stageReviews(pulse) {
+    const reports = pulse.stages || [];
+    const active = pulse.active_stage;
+    const section = $('#stage-reviews');
+    section.hidden = active == null && reports.length === 0;
+    all('#stage-reviews button').forEach((button, i) => {
+      const report = reports[i];
+      delete button.dataset.index;
+      let state = 'waiting', label = 'Waiting';
+      if (report) {
+        button.dataset.index = String(reports.length - 1 - i);
+        state = report.failed ? 'failed' : report.gaps ? 'gaps' : 'passed';
+        label = report.passed + '/' + report.total +
+          (report.failed ? ' · Failed' : report.gaps ? ' · Coverage gaps' : ' passed');
+      } else if (active === i) {
+        state = 'running';
+        label = 'Running';
+      } else if (active == null) {
+        label = i === reports.length ? 'Stopped' : 'Skipped';
+      }
+      button.dataset.outcome = state;
+      const note = button.querySelector('span');
+      if (note.textContent !== label) note.textContent = label;
+    });
+  }
   function progress(pulse) {
+    stageReviews(pulse);
     $('#progress').hidden = !pulse.running;
     if (!pulse.running) {
       batchToggle.setAttribute('aria-expanded', 'false');
@@ -651,7 +689,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     $('#completion').max = pulse.total;
     $('#completion').value = pulse.completed;
-    const heading = pulse.completed + ' of ' + pulse.total +
+    const prefix = pulse.active_stage == null ? '' : 'Stage ' + pulse.active_stage + ' · ';
+    const heading = prefix + pulse.completed + ' of ' + pulse.total +
       (pulse.total === 1 ? ' suite complete' : ' suites complete');
     if ($('#running').textContent !== heading) $('#running').textContent = heading;
     $('#run-failed').hidden = !pulse.failed;
@@ -775,6 +814,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!$('#measure').checked) $('#sdk-coverage').checked = false;
   };
   $('#open-live').onclick = () => copy('make test-lab');
+  $('#stage').onchange = controls;
+  $('#stage-reviews').onclick = event => {
+    const button = event.target.closest('button[data-index]');
+    if (button && !button.disabled) view(button.dataset.index, true).catch(error => warn(error.message));
+  };
   $('#start').onclick = () => run(Array.from(selected));
   $('#failed').onclick = () => run(failures());
   $('#verify').onclick = () => run([], undefined, true);

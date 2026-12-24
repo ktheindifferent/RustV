@@ -609,6 +609,25 @@ async function test(browser) {
     assert.equal(await page.inputValue("#history"), "2");
     assert.equal(await page.inputValue("#baseline"), "1");
 
+    await page.click("#configure");
+    await page.selectOption("#stage", "all");
+    assert.ok(await page.isVisible("#stage-guide"));
+    assert.equal(await page.textContent("#start span"), "Run 1 suite · 3 stages");
+    // Record the plan without starting the full suite from the browser.
+    await page.route("**/run", route => route.fulfill({status: 202, body: "Started"}));
+    const submitted = page.waitForRequest(request => request.url().endsWith("/run"));
+    await page.click("#verify");
+    const across = (await submitted).postDataJSON();
+    assert.deepEqual(across.suites, []);
+    assert.equal(across.all_stages, true);
+    assert.equal(across.stage, 0);
+    assert.equal(across.require_all, true);
+    assert.equal(across.from_draw, "64");
+    assert.equal(across.trials, 64);
+    assert.equal(across.seed, "42");
+    await page.waitForSelector("#settings-panel", {state: "hidden"});
+    await page.unroute("**/run");
+
     // Real single-suite progress is checked by test_lab.py. Exercise
     // the longer batch states without starting the entire catalog.
     const batch = ["stdlib.bytes", "stdlib.raster_tiff", "stdlib.very_long_name_for_a_mobile_view"];
@@ -627,8 +646,20 @@ async function test(browser) {
     await page.click("#batch-toggle");
     assert.deepEqual(await page.locator("#batch-list li").allTextContents(), batch);
     assert.equal(await page.getAttribute("#batch-toggle", "aria-expanded"), "true");
+    const results = [
+        {stage: 0, total: 24, passed: 24, gaps: false, failed: false},
+        {stage: 1, total: 24, passed: 24, gaps: true, failed: false}
+    ];
+    progress = {...progress, active_stage: 2, stages: results};
+    await page.waitForSelector("#stage-reviews");
+    assert.equal(await page.textContent("#running"), "Stage 2 · 6 of 10 suites complete");
+    assert.equal(await page.locator("#stage-reviews button:disabled").count(), 3);
+    assert.deepEqual(await page.locator("#stage-reviews span").allTextContents(),
+        ["24/24 passed", "24/24 · Coverage gaps", "Running"]);
     for (const width of [320, 760, 1440]) {
         await page.setViewportSize({width, height: 850});
+        assert.ok(await page.locator("#stage-reviews").evaluate(el => el.scrollWidth <= el.clientWidth));
+        assert.ok(await page.locator("#start").evaluate(el => el.scrollWidth <= el.clientWidth));
         assert.ok(await page.locator("#progress").evaluate(el => el.scrollWidth <= el.clientWidth));
     }
     progress = {...progress, completed: 9, batch: ["stdlib.plot"]};
@@ -638,6 +669,16 @@ async function test(browser) {
     progress = {...progress, completed: 10, batch: []};
     // Use a locator so this wait also works with the dashboard's CSP.
     await page.locator("#batch-time").filter({hasText: /^Reviewing results$/}).waitFor();
+    progress = {...progress, running: false, active_stage: null,
+        stages: [...results, {stage: 2, total: 24, passed: 23, failed: true, gaps: false}]};
+    await page.waitForSelector('#stage-reviews button[data-outcome="failed"]:enabled');
+    assert.equal(await page.textContent('#stage-reviews [data-index="0"] span'), "23/24 · Failed");
+    await page.click('#stage-reviews [data-index="1"]');
+    await page.waitForSelector('#stage-reviews [data-index="1"][aria-pressed="true"]');
+    assert.equal(await page.inputValue("#history"), "1");
+    await page.click('#stage-reviews [data-index="2"]');
+    await page.waitForSelector("#snapshot[data-version='old-version']", {state: "attached"});
+    assert.equal(await page.inputValue("#history"), "2");
     if (page.unrouteAll) await page.unrouteAll({behavior: "wait"});
     else await page.unroute("**/state");
     assert.deepEqual(errors, []);

@@ -10,12 +10,14 @@ use std time;
 
 json strict struct Batch(list<text> suites, int completed, int failed, int total);
 json strict struct Refresh(int generation, int revision);
+json struct StageReview(int stage, int total, int passed, bool failed, bool gaps);
 struct Session(Report catalog, list<Report> history, int generation, int revision, bool refreshing,
                option<Plan> active,
-               option<Batch> current, int started, int since, text last, text error);
+               option<Batch> current, int started, int since, text last, text error, list<StageReview> stages);
 struct Site(text address, text key, task.Slot<Session> session, Assets assets);
 json struct Pulse(int generation, int revision, bool refreshing, bool running, int completed, int total, text last, text error,
-                  list<text> batch, int failed, int elapsed, int batch_seconds, int timeout);
+                  list<text> batch, int failed, int elapsed, int batch_seconds, int timeout,
+                  option<int> active_stage, list<StageReview> stages);
 
 // Counts refer to suites in earlier batches. The final event has no
 // active suites. Validate before subtracting or publishing a new count.
@@ -121,6 +123,17 @@ fn reload_catalog(mut Session state) -> Session {
     state
 }
 
+fn review_stage(Report report) -> StageReview {
+    let mut passed = 0;
+    let mut failed = false;
+    for suite in report.suites {
+        passed += passed_cases(suite);
+        if suite.passed != some(true) { failed = true; }
+    }
+    let gaps = if let some(check) = report.full_check { !check.passed } else { false };
+    StageReview(report.stage,case_total(report),passed,failed,gaps)
+}
+
 fn worker(task.Slot<Session> slot, Assets assets) {
     loop {
         let some(saved) = task.slot_read(slot).value else { return; };
@@ -136,8 +149,18 @@ fn worker(task.Slot<Session> slot, Assets assets) {
         let outcome = execute(slot,state,plan);
         // A run can outlive its checkout. Compare it with the current sources.
         state = reload_catalog(state);
+        // Reserve the entire sequence. Keep an ordinary report for each
+        // stage, including test failures. A runner error has no trustworthy
+        // report, so keep earlier results and end the sequence.
+        let mut next: option<Plan> = none();
         match outcome {
             ok(report) {
+                if plan.all_stages == some(true) {
+                    push(state.stages,review_stage(report));
+                    if plan.stage < 2 {
+                        next = some(Plan::{stage: plan.stage+1, ..plan});
+                    }
+                }
                 list_insert(state.history,0,report);
                 list_truncate(state.history,6);
                 if let err(reason) = save_report(assets,state.catalog,report,list_get(state.history,1)) {
@@ -146,7 +169,7 @@ fn worker(task.Slot<Session> slot, Assets assets) {
             }
             err(problem) { state.error += problem; }
         }
-        state.active = none();
+        state.active = next;
         state.current = none();
         state.last = "";
         state.generation += 1;
@@ -233,7 +256,7 @@ fn route(http.Request request, Site site) -> result<http.Reply> {
         }
         let ok(plan) = json.decode_bytes::<Plan>(request.body) else { return message(400,"Invalid test plan."); };
         if let err(problem) = validate(plan,state.catalog) { return message(400,problem); }
-        let reserved = Session::{active: some(plan), started: time.monotonic_ms(), error: "", ..state};
+        let reserved = Session::{active: some(plan), started: time.monotonic_ms(), error: "", stages: [], ..state};
         if !task.slot_publish(site.session,snapshot.revision,reserved) {
             return message(409,"The run changed. Refresh and retry.");
         }
@@ -246,7 +269,9 @@ fn route(http.Request request, Site site) -> result<http.Reply> {
         let mut limit = 0;
         let mut elapsed = 0;
         let mut seconds = 0;
+        let mut active_stage: option<int> = none();
         if let some(plan) = state.active {
+            if plan.all_stages == some(true) { active_stage = some(plan.stage); }
             if list_len(plan.suites) > 0 { total = list_len(plan.suites); }
             elapsed = (now-state.started)/1000;
             limit = batch_limit(plan);
@@ -255,7 +280,7 @@ fn route(http.Request request, Site site) -> result<http.Reply> {
         if list_len(current.suites) > 0 { seconds = (now-state.since)/1000; }
         let pulse = Pulse(state.generation,state.revision,state.refreshing,is_some(state.active),
                           current.completed,current.total,state.last,state.error,
-                          current.suites,current.failed,elapsed,seconds,limit);
+                          current.suites,current.failed,elapsed,seconds,limit,active_stage,state.stages);
         return reply(200,"application/json",json.encode_record(pulse)?);
     }
     if request.path == "/compare" || request.path == "/report.html" || request.path == "/report.json" {

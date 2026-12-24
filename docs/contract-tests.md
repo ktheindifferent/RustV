@@ -45,6 +45,16 @@ defaults to 420 seconds in Test Lab. Choose 1 to 3,600 seconds. For a
 large measured run try 1,200 seconds. Preparing the separate SDK can
 take additional time.
 
+Choose **All stages** in **Compiler stage** to run 0, 1 and 2 in order.
+Test Lab uses the same suite selection and inputs for each stage.
+One request reserves the runner until the sequence ends. Failed tests and
+coverage gaps still produce a report, so the next stage can run.
+If the runner stops without a valid report, earlier results stay available.
+Choose a stage button when the sequence finishes to view its report.
+Use **Compare with** to compare stages. Check **Sources** because each
+stage takes its own snapshot. **Replay** beside a failure uses the recorded
+stage. To replay on all three, set **Replay input** and choose **All stages**.
+
 Leave **First draw**
 and **Replay input** empty to include the 22 fixed boundary inputs. Enter
 a **First draw** to try only generated inputs from that zero-based index.

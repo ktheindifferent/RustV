@@ -1426,6 +1426,13 @@ advances the catalog revision without changing the history generation,
 so a second tab can reload the open report and keep its comparison.
 A failed refresh clears the source identifier and retains the previous
 suites. Check this path with `python3 tests/test_lab.py --browser`.
+
+The **All stages** option sends `all_stages: true` with initial stage 0.
+In `tools/test_lab/server.rv` the worker publishes each report and the
+next active plan together. This keeps the reservation while advancing
+the history generation and resetting progress for the next compiler.
+A valid failed report advances the sequence. An invalid or missing report
+ends it. Check both paths with `python3 tests/test_lab.py --browser`.
 Saved runs use their own counts and may have a different or absent
 `source_id`. The RustV view renders `#catalog-edits` for differing source
 identifiers. Compare test and call names as sets. Only a recorded

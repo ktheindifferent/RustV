@@ -772,6 +772,7 @@ def exercise(work, server):
                     {"X-RustV-Session": "invalid"}, {"Content-Type": "text/plain"}):
         request("POST", "/run", 403, plan, **headers)
     for invalid in (dict(stage=3), dict(stage=-1), dict(trials=0), dict(trials=10001),
+                    dict(all_stages=True), dict(stage=0, all_stages="true"),
                     dict(seed="1e9"), dict(seed=str(1 << 64)), dict(replay="-1"),
                     dict(from_draw="0"), dict(replay=None, from_draw=LIMIT, trials=2),
                     dict(replay=None, from_draw=str(1 << 64)), dict(replay=None, from_draw="-1"),
@@ -963,6 +964,57 @@ def exercise(work, server):
         subprocess.run(["node", ROOT / "tests/browser/test_lab_browser.cjs"], cwd=work,
                        input=origin + "/#" + key, text=True, check=True, timeout=420)
 
+    # A single reservation spans three independent reports. An unmet
+    # full check still yields a report and must not suppress later stages.
+    marker = work / "stage-sequence"
+    gate = work / "hold-stage"
+    marker.write_text("compare", encoding="utf-8")
+    gate.touch()
+    sequence = {**window, "stage": 0, "all_stages": True}
+    version = state["generation"]
+    request("POST", "/run", 202, sequence)
+    deadline = time.monotonic() + 60
+    try:
+        while True:
+            progress = json.loads(request("GET", "/state", 200))
+            assert progress["running"] and progress["active_stage"] in (0, 1), progress
+            if progress["active_stage"] == 1:
+                break
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        assert progress["generation"] == version + 1
+        assert len(progress["stages"]) == 1 and progress["stages"][0]["stage"] == 0
+        request("POST", "/run", 409, sequence)
+        request("POST", "/refresh", 409, initial)
+    finally:
+        gate.unlink()
+
+    def finished():
+        deadline = time.monotonic() + 60
+        while True:
+            status = json.loads(request("GET", "/state", 200))
+            if not status["running"]:
+                assert status.get("active_stage") is None
+                return status
+            assert time.monotonic() < deadline, status
+            time.sleep(0.1)
+
+    complete = finished()
+    assert complete["generation"] == version + 3 and not complete["error"], complete
+    assert [item["stage"] for item in complete["stages"]] == [0, 1, 2]
+    for item in complete["stages"]:
+        assert item["gaps"] and not item["failed"] and item["passed"] == item["total"] > 0
+    for index in range(3):
+        result = json.loads(request("GET", f"/report.json?{version+3}.{index}", 200))
+        assert result["stage"] == 2-index and result["seed"] == LIMIT
+        assert result["from_draw"] == LIMIT and result["trials"] == 1 and result["timeout"] == 3600
+    marker.write_text("mismatch", encoding="utf-8")
+    request("POST", "/run", 202, sequence)
+    partial = finished()
+    assert partial["generation"] == version + 5 and "different inputs" in partial["error"], partial
+    assert [item["stage"] for item in partial["stages"]] == [0]
+    assert json.loads((work / "build/contracts/last.json").read_text(encoding="utf-8"))["stage"] == 0
+
 
 with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
     work = Path(tmp)
@@ -987,6 +1039,16 @@ assert "--measure-stdlib" not in sys.argv and "stdlib.bytes" not in sys.argv
 Path("arguments.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
 report = json.loads(Path("build/contracts/last.json").read_text(encoding="utf-8"))
 assert all(s["passed"] for s in report["suites"])
+if Path("stage-sequence").exists():
+    import time
+    stage = int(sys.argv[sys.argv.index("--stage") + 1])
+    if stage == 1:
+        for _ in range(600):
+            if not Path("hold-stage").exists():
+                break
+            time.sleep(0.05)
+    wrong = stage == 1 and Path("stage-sequence").read_text(encoding="utf-8") == "mismatch"
+    report["stage"] = 0 if wrong else stage
 assert "--replay" not in sys.argv and sys.argv[sys.argv.index("--from-draw") + 1] in ("{LIMIT}", "000")
 assert "--progress-json" in sys.argv
 print("   Compiling SDK", file=sys.stderr, flush=True)
