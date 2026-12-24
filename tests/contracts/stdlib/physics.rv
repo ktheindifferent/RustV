@@ -492,3 +492,206 @@ fn test_physics_capacity() -> result<unit> {
     }
     ok(())
 }
+
+// For a 2 by 2 square the inverse moment of inertia is 3/(2*mass).
+// At the end of integration the square is level and flush with the
+// floor. Spin closes just one corner, whose lever arm has length one.
+fn test_physics_face_impulses() -> result<unit> {
+    trials(|n| {
+        let z = ph_origin();
+        let mut floor = p.block(0,ph_xy(0f64,2f64),8f64,2f64,0f64)?;
+        floor.friction = 0f64;
+        let mass = 1f64 + math.real(draw(n,1)%16);
+        let speed = 1f64 + math.real(draw(n,2)%12);
+        let mut square = p.block(1,z,2f64,2f64,mass)?;
+        square.friction = 0f64;
+        let mode = n%4;
+        let mut rebound = 0f64;
+        let mut spin = 0f64;
+        let mut impulse = 0f64;
+        if mode < 2 {
+            square.spin = if mode == 0 { speed } else { -speed };
+            square.angle = -square.spin/64f64;
+            rebound = -0.4f64 * speed;
+            spin = 0.4f64 * square.spin;
+            impulse = mass * -rebound;
+        } else {
+            // A locked square needs only one of the two normal impulses.
+            // A separating square should receive no pulling impulse.
+            square.lock_rotation = mode == 2;
+            square.velocity.y = if mode == 2 { speed } else { -speed };
+            square.position.y = -square.velocity.y/64f64;
+            if mode == 2 { impulse = mass * speed; } else { rebound = -speed; }
+        }
+        let start = p.insert(p.insert(p.world(z,64)?,floor)?,square)?;
+        let end = p.advance(start,1f64/64f64)?;
+        let result = ph_body(end,1)?;
+        let hits = p.contacts(end);
+        if list_len(hits) != 1 || !ph_close(hits[0].impulse,impulse) ||
+            !ph_close(result.spin,spin) || !ph_same(result.velocity,ph_xy(0f64,rebound)) ||
+            !ph_close(result.angle,0f64) || ph_body(end,0)? != floor {
+            return err(f"face mode {mode}, velocity {result.velocity.y}, spin {result.spin}");
+        }
+        for x in [-1f64,1f64] {
+            let velocity = p.velocity_at(result,ph_xy(x,1f64));
+            if velocity.y > 1e-7f64 { return err("corner still approaching floor"); }
+        }
+        ok(())
+    })
+}
+
+// An isolated pin has independent x and y constraints. Solve the
+// implicit spring equation for one step from rest on each axis.
+fn test_physics_joint_targets() -> result<unit> {
+    trials(|n| {
+        let z = ph_origin();
+        let hz = 10 + n%231;
+        let rate = math.real(hz);
+        let dt = 1f64/rate;
+        let mut anchor = p.disc(0,z,0.25f64,0f64)?;
+        anchor.mask = 0;
+        let at = ph_xy(math.real(1+draw(n,0)%5),-math.real(1+draw(n,1)%3));
+        let mass = math.real(1+draw(n,2)%10);
+        let bob = p.disc(1,at,0.25f64,mass)?;
+        let start = p.insert(p.insert(p.world(z,hz)?,anchor)?,bob)?;
+        let frequencies = [0f64,0.0001f64,1f64,rate/2f64];
+        let frequency = frequencies[n%4];
+        let damping = math.real(draw(n,3)%101)/10f64;
+        let pin = p.Joint(4,0,1,z,z,0f64,frequency,damping);
+        let next = p.advance(p.connect(start,pin)?,dt)?;
+        let item = ph_body(next,1)?;
+        let omega = 2f64*math.pi64()*frequency;
+        let coefficient = if frequency == 0f64 { -0.2f64*rate }
+            else { -dt*omega*omega / (1f64+2f64*damping*dt*omega+dt*dt*omega*omega) };
+        if !ph_same(item.velocity,ph_xy(coefficient*at.x,coefficient*at.y)) ||
+            item.position != at || ph_body(next,0)? != anchor || list_len(p.contacts(next)) != 0 {
+            return err("pin velocity, position or filtered contact");
+        }
+        // Coincident anchors with a nonzero rest length need a stable
+        // direction. No correction applies between immovable endpoints.
+        let coincident = p.update(start,p.disc(1,z,1f64,mass)?)?;
+        let link = p.Joint(5,0,1,z,z,2f64,0f64,0f64);
+        let separated = p.advance(p.connect(coincident,link)?,dt)?;
+        if !ph_same(ph_body(separated,1)?.velocity,ph_xy(0.4f64*rate,0f64)) {
+            return err("coincident joint axis");
+        }
+        let fixed = p.disc(1,z,1f64,0f64)?;
+        anchor.mask = MAX_INT;
+        let pair = p.update(p.update(start,anchor)?,fixed)?;
+        let held = p.advance(p.connect(pair,link)?,dt)?;
+        if p.bodies(held) != p.bodies(pair) || list_len(p.contacts(held)) != 0 {
+            return err("static pair moved");
+        }
+        ok(())
+    })
+}
+
+// 1,448 mutually overlapping x ranges cost 1,047,628 scans. The
+// rightmost disc adds 948 more. Separate every disc vertically.
+fn ph_scan_limit() -> result<unit> {
+    let mut w = p.world(ph_origin(),64)?;
+    for i in 0..1449 {
+        let x = if i < 948 { 1f64 } else if i == 1448 { 2.75f64 } else { 0f64 };
+        w = p.insert(w,p.disc(i,ph_xy(x,3f64*math.real(i)),1f64,0f64)?)?;
+    }
+    let mut extra = ph_body(w,948)?;
+    extra.position.x = 1f64;
+    let over = p.update(w,extra)?;
+    let dt = 1f64/64f64;
+    if p.advance(over,dt) != err("physics broad phase limit exceeded") {
+        return err("accepted one scan over budget");
+    }
+    let at = p.advance(w,dt)?;
+    if p.ticks(over) != 0 || p.ticks(at) != 1 ||
+        list_len(p.contacts(at)) != 0 || list_len(p.events(at)) != 0 {
+        return err("rejected or changed a separated world at the scan limit");
+    }
+    ok(())
+}
+
+fn ph_sensor(int id, f64 x, f64 y, f64 speed) -> result<p.Body> {
+    let moving = speed != 0f64;
+    let mut item = p.disc(id,ph_xy(x,y),1f64,if moving { 1f64 } else { 0f64 })?;
+    item.sensor = true;
+    item.layer = if moving { 1 } else { 2 };
+    item.mask = if moving { 2 } else { 1 };
+    item.velocity = ph_xy(speed,0f64);
+    ok(item)
+}
+
+// The masks allow 128 movers to touch 64 stationary sensors in each
+// gate. A short trip stops inside gate one. A long trip passes both.
+fn ph_contact_budget(bool crossing) -> result<unit> {
+    let speed = if crossing { 768f64 } else { 128f64 };
+    let mut w = p.world(ph_origin(),64)?;
+    for i in 0..128 {
+        w = p.insert(w,ph_sensor(i,0f64,0f64,speed)?)?;
+    }
+    let gates = if crossing { 2 } else { 1 };
+    for i in 0..gates*64 {
+        let x = if i < 64 { 3f64 } else { 9f64 };
+        w = p.insert(w,ph_sensor(128+i,x,0f64,0f64)?)?;
+    }
+
+    // One extra pair meets only on the last half-unit step.
+    let extra = p.insert(w,ph_sensor(300,0f64,16f64,speed)?)?;
+    let stop = if crossing { 13.75f64 } else { 3.75f64 };
+    let over = p.insert(extra,ph_sensor(301,stop,16f64,0f64)?)?;
+    let dt = 1f64/64f64;
+    let failure = if crossing { "too many contact events in one advance" }
+                  else { "physics contact limit exceeded" };
+    if p.advance(over,dt) != err(failure) || p.ticks(over) != 0 ||
+        list_len(p.events(over)) != 0 || list_len(p.contacts(over)) != 0 {
+        return err("contact or event overflow");
+    }
+    let at = p.advance(p.remove(over,301)?,dt)?;
+    let log = p.events(at);
+    let count = if crossing { 32768 } else { 8192 };
+    let remaining = if crossing { 0 } else { 8192 };
+    if list_len(log) != count || list_len(p.contacts(at)) != remaining ||
+        p.ticks(at) != 1 || !ph_same(ph_body(at,300)?.position,ph_xy(speed*dt,16f64)) {
+        return err("wrong contact or event count at the limit");
+    }
+    for i, event in log {
+        let phase = if i/8192%2 == 0 { p.Phase::Begin } else { p.Phase::End };
+        let hit = event.contact;
+        if event.tick != 1 || event.phase != phase || !hit.sensor || hit.impulse != 0f64 ||
+            hit.a != i%8192/64 || hit.b != 128 + i/16384*64 + i%64 {
+            return err("lost, misordered or impulsive sensor event");
+        }
+    }
+    ok(())
+}
+
+fn test_physics_tick_limits() -> result<unit> {
+    trials(|n| {
+        let z = ph_origin();
+        let sign = if draw(n,0)%2 == 0 { 1f64 } else { -1f64 };
+        let steps = 31f64 + math.real(n%2);
+        let mut ball = p.disc(1,z,1f64,1f64)?;
+        ball.angle = sign*3f64;
+        ball.spin = sign*64f64;
+        ball.velocity = ph_xy(sign*steps*32f64,0f64);
+        let w = p.insert(p.world(z,64)?,ball)?;
+        let mut fast = ball;
+        fast.velocity.x = sign*33f64*32f64;
+        let over = p.update(w,fast)?;
+        let dt = 1f64/64f64;
+        if p.advance(over,dt) !=
+            err("motion exceeds 32 subdivisions per tick, increase the rate or use a cast") ||
+            p.ticks(over) != 0 || ph_body(over,1)? != fast {
+            return err("partial update after exceeding the subdivision budget");
+        }
+        let after = p.advance(p.update(over,ball)?,dt)?;
+        let item = ph_body(after,1)?;
+        if !ph_same(item.position,ph_xy(sign*steps*0.5f64,0f64)) ||
+            !ph_close(item.angle,sign*(4f64 - 2f64*math.pi64())) ||
+            p.ticks(after) != 1 || ph_body(w,1)? != ball {
+            return err("wrong displacement or rotation at the subdivision limit");
+        }
+        if n == 0 { ph_scan_limit()?; }
+        if n == 1 { ph_contact_budget(false)?; }
+        if n == 2 { ph_contact_budget(true)?; }
+        ok(())
+    })
+}

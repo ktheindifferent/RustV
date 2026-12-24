@@ -694,6 +694,14 @@ ticks with an integer clock, check adjacent floating-point values at input
 limits and verify cast order when two objects are hit at the same time.
 They fill a world to 4,096 bodies and 4,096 joints, remove entries and
 refill both slots. Run `python3 tools/contracts.py stdlib.physics --cases 512`.
+For a quick check, use `python3 tools/contracts.py stdlib.physics --stage 2 --cases 3 --seed 1080129`.
+In `test_physics_tick_limits`, replay 0 checks 1,048,576 overlapping
+horizontal ranges, 1 checks 8,192 simultaneous sensor contacts and 2
+checks 32,768 ordered events in a single tick. Each trial also checks
+one over its limit, then retries with a valid world. Longer runs vary
+both directions of spin, the number of subdivisions and the joint
+parameters. The impulse tests compare a single closing corner with
+a separating or locked square.
 
 Run `python3 tools/contracts.py stdlib.text language.guards --stage 2 --cases 256 --seed 983645 --sdk-coverage --timeout 1200`.
 Each generated string carries its own expected bytes, code points and

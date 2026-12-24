@@ -595,6 +595,13 @@ Run
 `python3 tools/contracts.py stdlib.physics --seed 30981 --cases 512`
 for world capacity, contact, clock and query checks. The clock oracle
 uses exact multiples of 1/1024 second for integer ticks and remainders.
+Run `python3 tools/contracts.py stdlib.physics --stage 2 --cases 256 --seed 1080129 --sdk-coverage --timeout 1200`.
+In `test_physics_tick_limits`, keep the large worlds on replays 0 to 2.
+The first scene has 1,448 × 1,447 / 2 + 948 horizontal comparisons.
+A moving group of 128 sensors meets 64 stations per gate in the other
+two scenes. Crossing both gates gives 4 × 8,192 events. The extra pair
+meets on the final substep so the event cap can fail independently of
+the simultaneous contact cap.
 Run `python3 tools/contracts.py stdlib.platform stdlib.archive --stage 2 --cases 256 --seed 970312 --sdk-coverage --timeout 1200`.
 The `archive` fragment in `tools/contracts.py` includes the GNU tar
 record builder from `core/archive.rv`. The platform fixture supplies
