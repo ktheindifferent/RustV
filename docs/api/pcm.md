@@ -35,7 +35,7 @@ Return the number of complete frames. Zero channels or an incomplete frame retur
 
 ### `pcm.mono`
 
-Take the arithmetic mean of the channels in each frame, accumulating in double precision. An empty input produces an empty list.
+Take the arithmetic mean of the channels in each frame. The sum retains small contributions when larger positive and negative samples cancel. An empty input produces an empty list.
 
 ### `pcm.peak`
 
@@ -47,7 +47,7 @@ Scale finite, nonzero peaks to one. One gain across all channels preserves their
 
 ### `pcm.remove_dc`
 
-Subtract each channel's own mean. The sum and mean use double precision. This is a whole-clip operation. For a signal with non-finite samples, the affected channel's mean can be non-finite.
+Subtract each channel's own mean across the whole clip. The calculation keeps the small remainder of the mean until after subtraction. If the result for a channel of finite samples would round to infinity, the call returns an error. Reduce the gain before centering such a clip. A channel that already contains non-finite samples can have a non-finite mean.
 
 ### `pcm.fade`
 

@@ -1109,6 +1109,16 @@ squares before taking the root. With plain addition, 590 copies of the
 `python3 tools/contracts.py stdlib.pcm stdlib.html --stage 2 --replay 0`
 for the rounding regression and both column limits.
 
+Use `_sample_means` in [PCM](../core/pcm.rv) for mixing and centering.
+The expansions retain small samples through nested cancellations.
+Keep the remainder of the mean separate until subtraction. For example,
+centering `[1.0, 2.0, t]` leaves `-t/3` at the first sample even if the
+mean rounds to 1 in double precision. For values near an `f32` midpoint,
+compare the total with the scaled midpoint before rounding. Reproduce
+with `python3 tools/contracts.py stdlib.pcm --stage 2 --seed 371054 --cases 2048`.
+To check a new rounding case independently, write each finite sample as
+an integer multiple of 2^-149 and round the exact rational result once.
+
 The [Listening Room example](../examples/web/listening_room.rv) combines
 `multipart.parse`, `wav.read_pcm16`, two `dsp` cascades and
 `http_stream.download`. Keep the upload bound in sync with the form and

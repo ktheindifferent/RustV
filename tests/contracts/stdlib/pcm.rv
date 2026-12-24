@@ -212,3 +212,171 @@ fn test_pcm_level_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_pcm_cancellation() -> result<unit> {
+    trials(|n| {
+        let large = math.from_bits(0x7f7fffff);
+        let middle = math.from_bits((207+n%12)<<23);
+        let value = math.from_int(1+draw(n,0)%255)/256.0;
+        // The surviving sample may be smaller than the rounding error
+        // of the middle pair, which is itself lost beside the largest.
+        let sets = [[large,value,-large],[large,-large,value],[value,large,-large],
+            [large,value,middle,-large,-middle],[large,middle,value,-middle,-large],
+            [large,middle,value,-large,-middle],[-middle,value,large,middle,-large]];
+        for data in sets {
+            let count = list_len(data);
+            let expected = math.widen(value)/math.real(count);
+            test.equal(p.mono(data,count)?,[math.narrow(expected)]);
+            let centered = p.remove_dc(data,1)?;
+            test.equal(list_len(centered),count);
+            for i,sample in data {
+                test.equal(centered[i],math.narrow(math.widen(sample)-expected));
+            }
+        }
+        // The mean itself can round to the first sample in f64.
+        // Subtract its small remainder separately.
+        let half = large*0.5;
+        test.equal(p.remove_dc([half,large,value],1)?[0],-math.narrow(math.widen(value)/3f64));
+        let small = math.from_bits((1+n%72)<<23);
+        test.equal(p.remove_dc([1.0,2.0,small],1)?[0],-math.narrow(math.widen(small)/3f64));
+        let a = [large,1.0,value,1.0,-large,1.0];
+        let removed = p.remove_dc(a,2)?;
+        let residual = math.narrow(math.widen(value)*2f64/3f64);
+        test.equal(removed,[large,0.0,residual,0.0,-large,0.0]);
+        for sign in [large,-large] {
+            test.expect(is_err(p.remove_dc([sign,-sign,-sign],1)),"DC removal exceeded sample range");
+        }
+        ok(())
+    })
+}
+
+fn test_pcm_rounding_steps() -> result<unit> {
+    trials(|n| {
+        // Dividing the sum of adjacent samples by four puts it exactly
+        // halfway between their halves. One subnormal tips the result.
+        let bits = ((10+n%222)<<23) + 1+draw(n,0)%0x7ffffc;
+        let x = math.from_bits(bits);
+        let y = math.from_bits(bits+1);
+        let lower = x*0.5;
+        let higher = y*0.5;
+        let tiny = math.from_bits(1);
+        let tie = if (bits&1) == 0 { lower } else { higher };
+        test.equal(p.mono([x,y,0.0,0.0],4)?,[tie]);
+        for sign in [-1.0,1.0] {
+            let input = [sign*x,sign*y,sign*tiny,0.0];
+            test.equal(p.mono(input,4)?,[sign*higher]);
+            test.equal(p.mono([sign*x,sign*y,-sign*tiny,0.0],4)?,[sign*lower]);
+            let centered = p.remove_dc(input,1)?;
+            let first = math.from_bits(bits-1)*0.5;
+            test.equal(centered,[sign*first,sign*higher,-sign*lower,-sign*higher]);
+        }
+
+        // At the overflow threshold the even choice lies outside f32.
+        let top = math.from_bits(0x7f7fffff);
+        let shift = math.from_bits(232<<23);
+        test.expect(is_err(p.remove_dc([top,-top,-shift,0.0],1)),"rounded to infinity");
+        test.equal(p.remove_dc([top,-top,-shift,tiny],1)?[0],top);
+        test.equal(p.remove_dc([-top,top,shift,-tiny],1)?[0],-top);
+        ok(())
+    })
+}
+
+fn test_pcm_special_samples() -> result<unit> {
+    trials(|n| {
+        let nan = math.from_bits(0x7fc00000+draw(n,0)%0x400000);
+        let inf = math.from_bits(0x7f800000);
+        let smallest = math.from_bits(1);
+        let values = [nan,smallest,-smallest];
+        let normal = p.normalize(values);
+        test.expect(math.is_nan(normal[0]),"normalized NaN");
+        test.equal((normal[1],normal[2],p.peak(values)),(1.0,-1.0,smallest));
+        test.equal(p.normalize([-inf,0.5]),[-inf,0.5]);
+        test.equal(p.mono([inf,1.0,-1.0],3)?,[inf]);
+        test.expect(math.is_nan(p.mono([inf,-inf,0.0],3)?[0]),"opposite infinities");
+        let dc = p.remove_dc([nan,0.25,1.0,0.75],2)?;
+        test.expect(math.is_nan(dc[0]) && math.is_nan(dc[2]),"nonfinite channel");
+        test.equal((dc[1],dc[3]),(-0.25,0.25));
+        test.expect(is_err(p.frames([],0)) && is_err(p.mono([0.0],2)) &&
+            is_err(p.fade([0.0],0,n,1)) && is_err(p.remove_dc([1.0],MAX_INT)),"invalid frame");
+        let data = [0.25,0.5,0.75,1.0];
+        test.equal(p.fade(data,1,0,0)?,data);
+        test.equal(p.fade(data,1,0,2)?,[0.25,0.5,0.375,0.0]);
+        test.equal(p.fade(data,1,2,0)?,[0.0,0.25,0.75,1.0]);
+        test.equal(p.hann([smallest]),[smallest]);
+        ok(())
+    })
+}
+
+fn test_pcm_transform_bounds() -> result<unit> {
+    trials(|n| {
+        let size = 1 << (draw(n,1)%7);
+        let bad = [math.from_bits(0x7f800000),math.from_bits(0xff800000),
+            math.from_bits(0x7fc00000 + draw(n,0)%0x400000)][n%3];
+        let mut data = [0.0; size];
+        data[draw(n,2)%size] = bad;
+        let bin = p.Bin(0f64,math.widen(bad));
+        test.expect(is_err(p.fft(data)) && is_err(p.spectrum(data)) &&
+            is_err(p.dominant_frequency(data,1)) && is_err(p.ifft([bin])) &&
+            is_err(p.transform([bin],false)),"nonfinite transform");
+        let huge = p.Bin(math.from_bits64(0x7fefffffffffffff),0f64);
+        test.expect(is_err(p.ifft([huge])) && is_err(p.transform([huge,huge],false)),
+            "unrepresentable transform");
+        test.expect(is_err(p.tone(bad,1,0)) && is_err(p.tone(-1.0,1,0)) &&
+            is_err(p.tone(0.0,0,0)) && is_err(p.tone(0.0,2,16777217)),"invalid tone");
+        test.expect(is_err(p.spectrogram([0.0,bad],2,1)) && is_err(p.spectrogram([],3,1)) &&
+            is_err(p.spectrogram([],1,1)) && is_err(p.spectrogram([],2097152,1)),
+            "invalid spectrogram");
+        test.equal(list_len(p.spectrogram([0.0],2,MAX_INT)?),0);
+        test.expect(is_err(p.dominant_frequency([0.0],0)),"zero rate");
+        test.equal(p.dominant_frequency([0.0,0.0],1)?,none());
+        test.equal(p.fft([1.0])?,[p.Bin(1f64,0f64)]);
+        if n == 0 {
+            test.expect(is_err(p.fft([0.0;1048577])),"oversized FFT");
+            // 2,045 windows with 513 bins each exceed the output limit.
+            test.expect(is_err(p.spectrogram([0.0;3068],1024,1)),"too many bins");
+        }
+        ok(())
+    })
+}
+
+// A subnormal's positive bit pattern counts steps of 2^-149.
+// Keep the expected sum, quotient and half-step test entirely integral.
+fn pcm_ratio_units(int total, int size) -> f32 {
+    let q = total/size;
+    let twice = 2*(total%size);
+    let up = twice > size || (twice == size && (q&1) == 1);
+    math.from_bits(if up { q+1 } else { q })
+}
+
+fn test_pcm_small_means() -> result<unit> {
+    trials(|n| {
+        let channels = 1+draw(n,0)%9;
+        let frames = 1+draw(n,1)%19;
+        let mut sums = [0;channels];
+        let mut input = list<f32>();
+        let mut wanted = list<f32>();
+        let mut units = list<int>();
+        for i in 0..frames {
+            let mut total = 0;
+            for c in 0..channels {
+                let value = draw(n,2+i*channels+c)%0x800000;
+                push(units,value);
+                push(input,math.from_bits(value));
+                sums[c] += value;
+                total += value;
+            }
+            push(wanted,pcm_ratio_units(total,channels));
+        }
+        test.equal(p.mono(input,channels)?,wanted);
+        let centered = p.remove_dc(input,channels)?;
+        test.equal(list_len(centered),frames*channels);
+        for i,number in centered {
+            let current = units[i]*frames;
+            let sum = sums[i%channels];
+            let expected = if current >= sum { pcm_ratio_units(current-sum,frames) }
+                else { -pcm_ratio_units(sum-current,frames) };
+            test.equal(number,expected);
+        }
+        ok(())
+    })
+}

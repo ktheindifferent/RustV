@@ -9,18 +9,151 @@ fn frames(list<f32> samples, int channels) -> result<int> {
     return ok(count / channels);
 }
 
+// Keep nonzero rounding errors in increasing order of magnitude. A
+// single correction can itself lose a small value between larger pairs
+// that cancel. A finite sum of f32 samples fits in the f64 range.
+struct _SampleSum(f64 high, list<f64> parts, int used);
+
+fn _sample_add(_SampleSum sum, mut f64 x) -> _SampleSum {
+    let mut parts = sum.parts;
+    let mut kept = 0;
+    for j in 0..(sum.used + 1) {
+        let prior = if j == sum.used { sum.high } else { parts[j] };
+        // TwoSum splits the exact addition into next and tail.
+        let next = prior + x;
+        let delta = next - prior;
+        let tail = (prior - (next - delta)) + (x - delta);
+        if tail != 0f64 && math.finite64(tail) {
+            if kept == list_len(parts) { push(parts, tail); }
+            else { parts[kept] = tail; }
+            kept += 1;
+        }
+        x = next;
+    }
+    if x == 0f64 && kept > 0 {
+        kept -= 1;
+        x = parts[kept];
+    }
+    _SampleSum(x, parts, kept)
+}
+
+// After cancellation the leading value may have only a few significant
+// bits. Fold the remaining pieces into it before dividing.
+fn _sample_total(_SampleSum sum) -> f64 {
+    let mut lower = 0f64;
+    for i in 0..sum.used { lower += sum.parts[i]; }
+    lower + sum.high
+}
+
+// Each endpoint or midpoint between adjacent f32 values has at most
+// 25 significant bits. Up to 28 count bits fit in each exact product.
+fn _sample_subtract(mut _SampleSum sum, f64 value, mut int count) -> _SampleSum {
+    if value == 0f64 { return sum; }
+    let mut scale = value;
+    while count != 0 {
+        sum = _sample_add(sum, -scale * math.real(count & 0xfffffff));
+        count = count >> 28;
+        scale *= 268435456f64;
+    }
+    sum
+}
+
+// A small term can tip an apparent halfway case in either direction.
+// Compare the original sum with the exact midpoint times the count.
+fn _sample_round(_SampleSum sum, int count, f64 sample, f64 value, bool dc) -> f32 {
+    let rounded = math.narrow(value);
+    let mag = math.abs64(value);
+    let code = math.bits(math.abs(rounded));
+    let lo = if math.widen(math.abs(rounded)) > mag { code - 1 } else { code };
+    // 2^128 is the next step past the largest finite magnitude.
+    let right = if lo == 0x7f7fffff { 2f64 * math.widen(math.from_bits(0x7f000000)) }
+                else { math.widen(math.from_bits(lo + 1)) };
+    let half = (math.widen(math.from_bits(lo)) + right) * 0.5f64;
+    // Allow a few f64 steps for summing the parts, division and subtraction.
+    if math.bits64(mag) + 4 < math.bits64(half) || math.bits64(half) + 4 < math.bits64(mag) {
+        return rounded;
+    }
+    let midpoint = if value < 0f64 { -half } else { half };
+    let diff = if dc {
+        _sample_subtract(_sample_subtract(sum, sample, count), -midpoint, count)
+    } else { _sample_subtract(sum, midpoint, count) };
+    let exact = _sample_total(diff);
+    let sign = if dc { -exact } else { exact };
+    let higher = if sign == 0f64 { (lo & 1) == 1 } else { (sign < 0f64) == (value < 0f64) };
+    let result = math.from_bits(if higher { lo + 1 } else { lo });
+    if value < 0f64 { -result } else { result }
+}
+
+// Both reductions use the same strided mean. Downmixing produces one
+// sample per frame. DC removal subtracts one mean per channel.
+fn _sample_means(list<f32> samples, int channels, int frames, bool dc) -> result<list<f32>> {
+    let groups = if dc { channels } else { frames };
+    let count = if dc { frames } else { channels };
+    let step = if dc { channels } else { 1 };
+    let n = math.real(count);
+    let empty = _SampleSum(0f64, list<f64>(), 0);
+    let mut output = [0.0; if dc { list_len(samples) } else { frames }];
+    for group in 0..groups {
+        let first = if dc { group } else { group * channels };
+        let mut high = math.widen(samples[first]);
+        let mut errors = empty;
+        for i in 1..count {
+            let x = math.widen(samples[first + i * step]);
+            let next = high + x;
+            // Most f32 inputs add exactly in f64. Only extend the
+            // correction if the running sum actually rounded.
+            let delta = next - high;
+            let tail = (high - (next - delta)) + (x - delta);
+            if tail != 0f64 && math.finite64(tail) { errors = _sample_add(errors, tail); }
+            high = next;
+        }
+        // An exact sum divided by a power of two needs only a final
+        // rounding. This includes ordinary stereo and four-channel mixes.
+        if !dc && errors.high == 0f64 && (count & (count - 1)) == 0 {
+            output[group] = math.narrow(high / n);
+            continue;
+        }
+        let sum = if errors.high == 0f64 { _SampleSum(high, empty.parts, 0) }
+                  else { _sample_add(errors, high) };
+        let total = if sum.used == 0 { sum.high } else { _sample_total(sum) };
+        let mut center = total / n;
+        let mut rest = 0f64;
+        if dc && count > 2 && math.finite64(center) {
+            // Subtract a nearby f32 before dividing so a mean that rounds
+            // to a sample still leaves its small difference available.
+            center = math.widen(math.narrow(center));
+            if sum.used == 0 && count < (1 << 29) {
+                rest = (sum.high - center * n) / n;
+            } else {
+                rest = _sample_total(_sample_subtract(sum, center, count)) / n;
+            }
+        }
+        let outputs = if dc { count } else { 1 };
+        for i in 0..outputs {
+            let at = if dc { first + i * step } else { group };
+            let source = if dc { math.widen(samples[at]) } else { 0f64 };
+            let value = if dc { (source - center) - rest } else { center };
+            let mut sample = math.narrow(value);
+            // A midpoint has at most 25 bits of precision. The low
+            // 28 of the 53 f64 bits must be zero or nearly zero.
+            let low = math.bits64(value) & 0xfffffff;
+            if count > 2 && (low <= 4 || low >= 0xffffffc) &&
+               math.widen(sample) != value && math.finite64(value) {
+                sample = _sample_round(sum, count, source, value, dc);
+            }
+            if !math.finite(sample) && math.finite64(value) {
+                return err("DC removal exceeds sample range");
+            }
+            output[at] = sample;
+        }
+    }
+    ok(output)
+}
+
 fn mono(list<f32> samples, int channels) -> result<list<f32>> {
     let count = frames(samples, channels)?;
     if channels == 1 || count == 0 { return ok(samples); }
-    let mut output = list<f32>();
-    let divisor = math.real(channels);
-    for frame in 0..count {
-        let base = frame * channels;
-        let mut sum = 0f64;
-        for channel in 0..channels { sum += math.widen(samples[base + channel]); }
-        push(output, math.narrow(sum / divisor));
-    }
-    return ok(output);
+    _sample_means(samples, channels, count, false)
 }
 
 fn peak(list<f32> samples) -> f32 {
@@ -45,15 +178,7 @@ fn normalize(list<f32> samples) -> list<f32> {
 fn remove_dc(list<f32> samples, int channels) -> result<list<f32>> {
     let count = frames(samples, channels)?;
     if count == 0 { return ok(samples); }
-    let mut means = [0f64; channels];
-    for i, sample in samples { means[i % channels] += math.widen(sample); }
-    let divisor = math.real(count);
-    for c in 0..channels { means[c] /= divisor; }
-    let mut output = list<f32>();
-    for i, value in samples {
-        push(output, math.narrow(math.widen(value) - means[i % channels]));
-    }
-    return ok(output);
+    _sample_means(samples, channels, count, true)
 }
 
 fn fade(list<f32> samples, int channels, int attack, int release) -> result<list<f32>> {

@@ -671,6 +671,14 @@ samples of equal magnitude. The resulting RMS must match that magnitude
 exactly. Replay `0` checks three lengths that previously rounded outside
 the bin and verifies the final frame at 65,536 columns.
 
+The same suite mixes opposite large samples around a much smaller
+one. It changes their order and checks the part that remains after
+removing each channel's mean. For halfway cases it adds or subtracts
+the smallest positive `f32`. This tests rounding in both directions,
+including the first result that would overflow. Input `0` also checks
+a transform of 1,048,577 samples and a spectrogram that would require
+more than 1,048,576 bins.
+
 The [preview tests](../tests/contracts/stdlib/html.rv) compute SVG stroke
 positions in integer sixteenths and check clipping and label escaping.
 Replay `0` also checks the 4,096-column display limit, 64 caption tracks,
