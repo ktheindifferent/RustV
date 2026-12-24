@@ -173,6 +173,13 @@ Keep the shared `library_options` in `tools/build_portable_sdk.py`. Dropping
 and linked a second Tokio whose reactor was never entered. Check the
 target Tokio filename against the kit before packaging. Run
 `python3 tests/sdk_package_list.py` for a mismatched runtime fixture.
+The RustV URL parser removed the base kit's dependency on ICU derives.
+The optional client still enables them via reqwest. Align their three
+`syn` features with `tokio-macros` through the host build dependency in
+`portable-data`. This keeps the installed runtime identical without
+shipping ICU in the base kit. `python3 tests/vendor_sources.py` compares
+both Tokio dependency trees offline. Recheck the feature list when
+changing the transport.
 `tools/target_matrix.py` extracts the client subset. The server remains
 full-only. Check `tests/capabilities.py` for target behavior and
 `tests/http_client.py` for streaming, cancellation, deadlines and limits.

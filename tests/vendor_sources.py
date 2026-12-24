@@ -14,6 +14,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import vendor_sdk
+import build_portable_sdk
+import sdk_packages
 
 
 class ShortReads(BytesIO):
@@ -63,6 +65,8 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"gif", "color_quant"})
     assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
     assert "image-webp" not in resolved
+    assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
+    assert "tokio-rustls" in resolved
     assert resolved.isdisjoint({"blake3", "memmap2", "rayon-core", "crossbeam-deque", "crossbeam-epoch"})
     assert resolved.isdisjoint({"resvg", "usvg", "svgtypes", "tiny-skia", "tiny-skia-path", "png"})
     assert resolved.isdisjoint({"image", "ravif", "rav1e", "avif-serialize", "av1-grain"})
@@ -101,6 +105,37 @@ with tempfile.TemporaryDirectory() as td:
             if package["source"]:
                 assert Path(package["manifest_path"]).parent == (
                     build / "registry" / f"{package['name']}-{package['version']}")
+    # Compare the host macros as well as target dependencies. Different
+    # feature flags on syn can produce two incompatible Tokio runtimes.
+    def runtime_graph(*extra):
+        base = build_portable_sdk.library_options(sdk_packages.RELEASE, data_libs=True)
+        rows = subprocess.check_output([
+            "cargo", "tree", "--locked", "--offline", "--config", build / "vendor.toml",
+            "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target", "x86_64-unknown-linux-gnu",
+            "-p", "rustv_modules", *base, "--no-default-features", *extra,
+            "--no-dedupe", "--prefix", "depth", "--edges", "normal,build", "--format", "{p} {f}",
+        ], env={**os.environ, "CARGO_HOME": str(build / "empty-home")}, text=True)
+        start = None
+        graph = []
+        for row in rows.splitlines():
+            package = row.lstrip("0123456789")
+            if package == row:
+                continue
+            depth = int(row[:len(row) - len(package)])
+            if start is None:
+                if not package.startswith("tokio v"):
+                    continue
+                start = depth
+            elif depth <= start:
+                break
+            graph.append((depth - start, package))
+        assert graph, "missing Tokio runtime"
+        return graph
+
+    kit = runtime_graph()
+    http = runtime_graph("--features", "rustv_modules/portable-http")
+    assert kit == http, (kit, http)
+
     # The mirror covers all targets, including BSD.
     # Every binding in crates.txt must also resolve on each native target.
     for target in ("x86_64-unknown-linux-gnu", "aarch64-linux-android",

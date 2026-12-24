@@ -10,6 +10,8 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+from websocket_peer import check_protocol
+
 ROOT = Path(__file__).resolve().parents[1]
 stages = sys.argv[1:] or [ROOT / "build" / f"rustv{i}" for i in range(3)]
 
@@ -51,6 +53,7 @@ with tempfile.TemporaryDirectory() as directory:
         for _ in range(3):
             assert subprocess.check_output([app], text=True, timeout=30) == "network\n"
     untrusted_certificate(work, app)
+    check_protocol(app)
 
     examples = re.findall(r"^\x60{3}rustv\n(.*?)^\x60{3}$", (ROOT / "docs/api/net.md").read_text(), re.M | re.S)
     for example, expected in zip(examples, ["Ready\n", "Hello\n", "Hello, Ari\n", "Ready\nOK\n", "peer closed\n"], strict=True):

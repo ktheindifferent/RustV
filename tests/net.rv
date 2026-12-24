@@ -1,3 +1,4 @@
+use std bytes;
 use std net;
 use std task;
 use std test;
@@ -138,7 +139,54 @@ fn check_websocket() -> result<unit> {
     return ok(());
 }
 
+// The other endpoint in these tests is an independent local wire peer.
+fn peer_socket(text endpoint) -> result<net.WebSocket> {
+    if endpoint != "server" { return net.ws_connect(endpoint, 10000); }
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    print(listener.address);
+    let some(socket) = net.ws_accept(listener, 10000)? else { return err("accept timeout"); };
+    net.listener_close(listener);
+    ok(socket)
+}
+
+fn peer(text endpoint, text mode) -> result<unit> {
+    let opened = peer_socket(endpoint);
+    if mode == "reject" {
+        if !is_err(opened) { return err("accepted invalid handshake"); }
+        print("rejected");
+        return ok(());
+    }
+    let socket = opened?;
+    if mode == "invalid" {
+        if !is_err(net.ws_receive(socket, 10000)) { return err("accepted invalid frame"); }
+        print("rejected");
+        return ok(());
+    }
+    if mode == "resume" {
+        let none() = net.ws_receive(socket, 250)? else { return err("expected partial message"); };
+        net.ws_text(socket, "resume", 5000)?;
+    }
+    let some(first) = net.ws_receive(socket, 10000)? else { return err("expected fragmented text"); };
+    test.equal(first.kind, "text");
+    test.equal(first.text, "a🌱b");
+    net.ws_text(socket, first.text, 5000)?;
+    for size in [0, 125, 126, 65535, 65536, 4194304] {
+        let some(item) = net.ws_receive(socket, 10000)? else { return err("expected binary"); };
+        test.equal(item.kind, "binary");
+        test.equal(bytes.len(item.data), size);
+        net.ws_binary(socket, item.data, 10000)?;
+    }
+    let some(end) = net.ws_receive(socket, 10000)? else { return err("expected close"); };
+    test.equal(end.kind, "close");
+    test.equal(end.text, "done");
+    test.equal(end.code, 1000);
+    if !is_err(net.ws_receive(socket, 1)) { return err("receive after close"); }
+    print("done");
+    ok(())
+}
+
 fn main() -> result<unit> {
+    if list_len(args()) == 2 { return peer(path_text(args()[0])?, path_text(args()[1])?); }
     if list_len(args()) == 1 {
         let port = path_text(args()[0])?;
         let err(reason) = net.ws_connect(f"wss://127.0.0.1:{port}/", 5000) else {

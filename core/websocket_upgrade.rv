@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 6455 sections 4.1 and 4.2. The accept value hashes the ASCII
+// spelling of the client's key. No WebSocket extensions are negotiated.
+use std bytes as buf;
+use std encoding as codec;
+use std text as utf8;
+use native;
+
+const MAX_UPGRADE = 65536;
+const MAX_HEADERS = 124;
+
+fn handshake_end(native.View data, int previous) -> result<option<int>> {
+    let size = native.length(data);
+    let mut i = if previous >= 3 { previous - 3 } else { 0 };
+    while i+4 <= size && i+4 <= MAX_UPGRADE {
+        if native.u8(data, i) == 13 && native.u8(data, i+1) == 10 &&
+           native.u8(data, i+2) == 13 && native.u8(data, i+3) == 10 { return ok(some(i+4)); }
+        i += 1;
+    }
+    if size >= MAX_UPGRADE { return err("WebSocket handshake exceeds 64 KiB"); }
+    ok(none())
+}
+
+fn _accept(text key) -> result<text> {
+    let combined = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    let state = _sha1_feed(_sha1_start(), utf8.byte_len(combined), |i| text_byte_at(combined, i));
+    let words = _sha1_finish(state);
+    let mut digest = list<int>();
+    for word in words {
+        for i in 0..4 {
+            push(digest, option_unwrap_or(to_int((word >> (24 - i*8)) & 255u32), 0));
+        }
+    }
+    let some(raw) = buf.from_octets(digest) else { return err("invalid WebSocket accept bytes"); };
+    ok(codec.base64(raw))
+}
+
+struct Request(text data, text accept);
+
+fn request(text authority, text target, bytes nonce) -> result<Request> {
+    if buf.len(nonce) != 16 { return err("expected 16 WebSocket nonce bytes"); }
+    if !_authority(authority) || !_target(target) { return err("invalid WebSocket URL"); }
+    let key = codec.base64(nonce);
+    let data = f"GET {target} HTTP/1.1\r\nHost: {authority}\r\n" +
+               "Connection: Upgrade\r\nUpgrade: websocket\r\n" +
+               f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n\r\n";
+    if utf8.byte_len(data) > MAX_UPGRADE { return err("WebSocket handshake exceeds 64 KiB"); }
+    ok(Request(data, _accept(key)?))
+}
+
+// Resend the version supported by this endpoint on a version mismatch.
+fn rejection(text reason) -> text {
+    if reason == "unsupported WebSocket version" {
+        return "HTTP/1.1 426 Upgrade Required\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    }
+    "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+}
+
+fn _visible(text value) -> bool {
+    for i in 0..utf8.byte_len(value) {
+        let c = text_byte_at(value, i);
+        if c <= 32 || c >= 127 { return false; }
+    }
+    true
+}
+
+fn _authority(text value) -> bool {
+    value != "" && _visible(value) && !text_contains(value, ",") &&
+    !text_contains(value, "/") && !text_contains(value, "\\") &&
+    !text_contains(value, "@") && !text_contains(value, "#") && !text_contains(value, "?")
+}
+
+fn _target(text value) -> bool {
+    text_byte_at(value, 0) == 47 && _visible(value) && !text_contains(value, "#")
+}
+
+fn _token(int c) -> bool {
+    if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { return true; }
+    c == 33 || (c >= 35 && c <= 39) || c == 42 || c == 43 || c == 45 || c == 46 ||
+    (c >= 94 && c <= 96) || c == 124 || c == 126
+}
+
+fn _space(int c) -> bool { c == 9 || c == 32 }
+
+fn _trim(text value, int start) -> text {
+    let mut first = start;
+    let mut end = utf8.byte_len(value);
+    while first < end && _space(text_byte_at(value, first)) { first += 1; }
+    while end > first && _space(text_byte_at(value, end-1)) { end -= 1; }
+    option_unwrap_or(utf8.get_range(value, first, some(end), false), "")
+}
+
+fn _field(text line) -> result<(text, text)> {
+    let mut i = 0;
+    let size = utf8.byte_len(line);
+    while i < size && _token(text_byte_at(line, i)) { i += 1; }
+    if i == 0 || text_byte_at(line, i) != 58 { return err("invalid WebSocket header name"); }
+    let key = utf8.ascii_lower(option_unwrap_or(utf8.get_range(line, 0, some(i), false), ""));
+    ok((key, _trim(line, i+1)))
+}
+
+fn _has_token(text list_value, text expected) -> bool {
+    for part in text_split(list_value, ",") {
+        if utf8.ascii_lower(_trim(part, 0)) == expected { return true; }
+    }
+    false
+}
+
+fn _start(text line, bool server) -> bool {
+    if !server { return utf8.starts_with(line, "HTTP/1.1 101 "); }
+    let fields = text_split(line, " ");
+    list_len(fields) == 3 && fields[0] == "GET" && _target(fields[1]) && fields[2] == "HTTP/1.1"
+}
+
+fn _upgrade(text input, bool server) -> result<text> {
+    let lines = text_split(input, "\r\n");
+    let count = list_len(lines);
+    if count < 3 || count > MAX_HEADERS+3 || lines[count-1] != "" || lines[count-2] != "" {
+        return err("invalid WebSocket header block");
+    }
+    if !_start(lines[0], server) { return err("invalid WebSocket upgrade start line"); }
+    let mut connection = false;
+    let mut upgrade = false;
+    let mut host = false;
+    let mut version = false;
+    let mut length = false;
+    let mut challenge: option<text> = none();
+    for i in 0..(count-2) {
+        let line = lines[i];
+        for j in 0..utf8.byte_len(line) {
+            let c = text_byte_at(line, j);
+            if (c < 32 && c != 9) || c == 127 { return err("control byte in WebSocket header"); }
+        }
+        if i == 0 { continue; }
+        let (name, value) = _field(line)?;
+        if name == "connection" {
+            if _has_token(value, "upgrade") { connection = true; }
+            if _has_token(value, "close") { return err("conflicting connection options"); }
+        } else if name == "upgrade" {
+            if upgrade || utf8.ascii_lower(value) != "websocket" {
+                return err("invalid WebSocket upgrade protocol");
+            }
+            upgrade = true;
+        } else if name == "transfer-encoding" {
+            return err("unexpected transfer encoding on WebSocket upgrade");
+        } else if name == "content-length" {
+            if length || value != "0" { return err("unexpected WebSocket upgrade body"); }
+            length = true;
+        } else if server && name == "host" {
+            if host || !_authority(value) { return err("invalid WebSocket host"); }
+            host = true;
+        } else if server && name == "sec-websocket-version" {
+            if version || value != "13" { return err("unsupported WebSocket version"); }
+            version = true;
+        } else if (server && name == "sec-websocket-key") || (!server && name == "sec-websocket-accept") {
+            if is_some(challenge) { return err("duplicate WebSocket challenge header"); }
+            challenge = some(value);
+        } else if !server && (name == "sec-websocket-protocol" || name == "sec-websocket-extensions") {
+            return err("unsupported WebSocket negotiation");
+        }
+    }
+    if !connection || !upgrade || (server && !host) { return err("missing WebSocket upgrade header"); }
+    if server && !version { return err("unsupported WebSocket version"); }
+    let some(key) = challenge else { return err("missing WebSocket challenge header"); };
+    ok(key)
+}
+
+fn check_response(text data, text expected) -> result<unit> {
+    if _upgrade(data, false)? != expected { return err("invalid WebSocket accept value"); }
+    ok(())
+}
+
+fn response(text data) -> result<text> {
+    let key = _upgrade(data, true)?;
+    if utf8.byte_len(key) != 24 { return err("invalid WebSocket key length"); }
+    let ok(raw) = codec.decode64(key) else { return err("invalid WebSocket key"); };
+    if buf.len(raw) != 16 || codec.base64(raw) != key { return err("invalid WebSocket key"); }
+    let accept = _accept(key)?;
+    ok("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n" +
+       f"Upgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n")
+}

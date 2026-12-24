@@ -16,7 +16,7 @@ fn _url_credentials(mut Value origin, text username, text password) -> text {
     text(origin)
 }
 
-struct _SocketUrl(text address, text hostname, int port, bool tls);
+struct _SocketUrl(text authority, text target, text hostname, int port, bool tls);
 
 fn _url_socket(text address) -> result<_SocketUrl> {
     let value = parse(address)?;
@@ -25,5 +25,9 @@ fn _url_socket(text address) -> result<_SocketUrl> {
         return err("expected a ws:// or wss:// URL without credentials or a fragment");
     }
     let port = option_unwrap_or(value.port, _url_default(value.scheme));
-    ok(_SocketUrl(text(value), value.hostname, port, value.scheme == "wss"))
+    let mut authority = value.hostname;
+    if let some(explicit) = value.port { authority += ":" + int_text(explicit); }
+    let mut target = value.path;
+    if let some(query) = value.query { target += "?" + query; }
+    ok(_SocketUrl(authority, target, value.hostname, port, value.scheme == "wss"))
 }

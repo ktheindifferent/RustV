@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- WebSocket upgrades, mask application, length bounds and message decoding run in `core/websocket_upgrade.rv` and `core/websocket_frame.rv`. The native adapter handles entropy, buffering, deadlines, socket I/O and TLS with `tokio-rustls`. Keep `python3 tests/net.py` passing for both roles.
+
 - HMAC-SHA256 and HKDF-SHA256 share the RustV SHA-256 implementation on native and web targets. The SDK retains `constant_time_eq` for verification and AWS-LC for native cryptographic operations and TLS. See [the library notes](library.md).
 
 - `core/hash.rv`, `core/blake3.rv`, `core/blake3_compress.rv` and `core/blake3_files.rv` handle BLAKE3, including key derivation, output seeking and parallel subtrees. `stdlib/modules/hash_files.rs` hosts file and thread operations. `hash.equal` retains `constant_time_eq` for equal-length buffers. Run `make build/hash.rs` and `python3 tools/contracts.py stdlib.hash --stage 2` after rebuilding the SDK.
@@ -437,8 +439,7 @@ SDK components, runtime checks and cache receipts in later stages.
 raw bytes and streaming with `tests/digest_driver.rs`. Only the independent
 portable seed enables the driver's `seed` feature. It and the Rust import
 tool still need `sha2`. The standalone GitBox adapter under
-`ports/gitbox/compat` uses both hash crates. The WebSocket dependency
-`tungstenite` also requires `sha1`.
+`ports/gitbox/compat` uses both hash crates. WebSocket upgrades now use the same RustV SHA-1 code.
 
 On Linux x86-64, five interleaved SHA-1 reads of a warm 32 MiB file gave a
 median of 294 MiB/s with this port and 552 MiB/s with 0.0.9. Recheck

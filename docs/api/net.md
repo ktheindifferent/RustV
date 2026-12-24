@@ -138,7 +138,7 @@ Open a `ws://` or `wss://` URL. The timeout covers name resolution, connection a
 
 ### `net.ws_accept`
 
-Accept one plain WebSocket on a TCP listener. The timeout covers both accepting the connection and completing the handshake. Expiration returns `ok(none())`. A malformed handshake returns an error.
+Accept one plain WebSocket on a TCP listener. The timeout covers both accepting the connection and completing the handshake. Expiration returns `ok(none())`. A malformed handshake returns an error. Upgrade headers have a 64 KiB limit and up to 124 fields. The server accepts HTTP/1.1 GET requests with an origin-form target and WebSocket version 13. It does not negotiate subprotocols or extensions.
 
 ### `net.ws_text`
 
@@ -150,7 +150,7 @@ Send one binary message of up to 4 MiB. This can carry any byte sequence, includ
 
 ### `net.ws_receive`
 
-Receive one [`net.Message`](../api-types.md#netmessage) with kind `text`, `binary` or `close`. Messages are limited to 4 MiB. Ping and pong frames are handled internally. A timeout returns `ok(none())`. A close message ends the connection.
+Receive one [`net.Message`](../api-types.md#netmessage) with kind `text`, `binary` or `close`. Messages are limited to 4 MiB. Ping and pong frames are handled internally. A timeout returns `ok(none())` and preserves partial frames for the next receive. Fragmented text can split a UTF-8 character across frames. The size limit applies to the complete message. A close message ends the connection.
 
 ### `net.ws_close`
 

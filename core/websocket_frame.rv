@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 6455 sections 5 and 7. Check lengths, direction and fragmentation
+// before the reader reserves space for the payload.
+use native;
+use std bytes as buf;
+
+const MAX_MESSAGE = 4 * 1024 * 1024;
+
+copy struct Frame(int header, int size, int kind, bool last);
+
+fn _known(int op) -> bool {
+    op == 0 || op == 1 || op == 2 || op == 8 || op == 9 || op == 10
+}
+
+// A header can straddle any number of reads. None means that its
+// remaining length bytes or masking key have yet to arrive.
+fn inspect(native.View data, bool server, int active, int used) -> result<option<Frame>> {
+    let available = native.length(data);
+    if available < 2 { return ok(none()); }
+    let first = native.u8(data, 0);
+    let second = native.u8(data, 1);
+    let opcode = first & 15;
+    let last = (first & 128) != 0;
+    let masked = (second & 128) != 0;
+    let marker = second & 127;
+    if (first & 112) != 0 || !_known(opcode) { return err("reserved WebSocket bits or opcode"); }
+    if masked != server { return err("invalid WebSocket masking direction"); }
+    if opcode >= 8 && (!last || marker > 125 || (opcode == 8 && marker == 1)) {
+        return err("invalid WebSocket control frame");
+    }
+    if opcode == 0 && active == 0 { return err("unexpected WebSocket continuation"); }
+    if (opcode == 1 || opcode == 2) && active != 0 { return err("interleaved WebSocket messages"); }
+    let mut size = marker;
+    let mut width = 0;
+    if marker >= 126 {
+        width = if marker == 126 { 2 } else { 8 };
+        if available < 2 + width { return ok(none()); }
+        if width == 8 && native.u8(data, 2) >= 128 { return err("invalid WebSocket frame length"); }
+        size = 0;
+        for i in 0..width { size = (size << 8) | native.u8(data, i+2); }
+        if size < 126 || (width == 8 && size < 65536) {
+            return err("nonminimal WebSocket frame length");
+        }
+    }
+    if opcode < 8 && (size > MAX_MESSAGE || used > MAX_MESSAGE - size) {
+        return err("WebSocket message exceeds 4 MiB");
+    }
+    let header = if masked { 6 + width } else { 2 + width };
+    if available < header { return ok(none()); }
+    let kind = if opcode == 0 { active } else { opcode };
+    ok(some(Frame(header, size, kind, last)))
+}
+
+// Emit a single complete message, pong or close response. The host
+// supplies a fresh four-byte mask for every frame sent by a client.
+fn header(int opcode, int size, bytes key) -> result<bytes> {
+    if size > MAX_MESSAGE { return err("WebSocket message exceeds 4 MiB"); }
+    if !_known(opcode) || opcode == 0 || (opcode >= 8 && size > 125) || (opcode == 8 && size == 1) {
+        return err("invalid outgoing WebSocket frame");
+    }
+    let count = buf.len(key);
+    if count != 0 && count != 4 { return err("invalid WebSocket mask length"); }
+    let flag = if count == 0 { 0 } else { 128 };
+    let mut prefix = [128 | opcode];
+    if size < 126 {
+        push(prefix, flag | size);
+    } else {
+        let width = if size <= 65535 { 2 } else { 8 };
+        push(prefix, flag | (if width == 2 { 126 } else { 127 }));
+        for i in 0..width { push(prefix, (size >> (8*(width-1-i))) & 255); }
+    }
+    for i in 0..count { push(prefix, byte_at(key, i)); }
+    let some(out) = buf.from_octets(prefix) else { return err("invalid WebSocket header"); };
+    ok(out)
+}
+
+// Both words are read in the same native order. Repeating the full
+// four-byte key this way works on both little and big endian hosts.
+fn mask(native.Buffer payload, native.View key) {
+    let size = native.capacity(payload);
+    let word = native.u32(key, 0);
+    let both = word | (word << 32);
+    let source = native.view(payload);
+    let mut at = 0;
+    while at+8 <= size {
+        native.put_u64(payload, at, native.u64(source, at) ^ both);
+        at += 8;
+    }
+    while at < size {
+        native.put_u8(payload, at, native.u8(source, at) ^ native.u8(key, at & 3));
+        at += 1;
+    }
+}
+
+struct Decoded(text kind, text text, bytes data, int code);
+
+fn _close_code(int code) -> bool {
+    (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) ||
+    (code >= 3000 && code <= 4999)
+}
+
+// Text is decoded once the final continuation arrives. A scalar may
+// span several frames and control frames may occur between them.
+fn complete(int kind, bytes data) -> result<Decoded> {
+    if kind == 2 { return ok(Decoded("binary", "", data, 0)); }
+    if kind == 1 {
+        if !buf.valid_utf8(data) { return err("invalid UTF-8 in WebSocket message"); }
+        return ok(Decoded("text", buf.utf8_lossy(data), data[..0], 0));
+    }
+    if kind != 8 || buf.len(data) == 1 { return err("invalid WebSocket message"); }
+    if buf.len(data) == 0 { return ok(Decoded("close", "", data, 0)); }
+    let code = (byte_at(data, 0) << 8) | byte_at(data, 1);
+    if !_close_code(code) { return err("invalid WebSocket close code"); }
+    let reason = data[2..];
+    if !buf.valid_utf8(reason) { return err("invalid UTF-8 in WebSocket close reason"); }
+    ok(Decoded("close", buf.utf8_lossy(reason), data[..0], code))
+}

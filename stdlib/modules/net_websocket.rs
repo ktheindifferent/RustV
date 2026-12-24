@@ -1,62 +1,284 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The client and server use the same bounded frame decoder and independent
-//! read and write halves. Control frames stay inside the protocol library.
+//! Native transport for the RustV WebSocket codec. Keep the read buffer,
+//! partial messages, and the write cursor with the shared connection.
 use super::{deadline, error, Listener, Shared};
-use futures_util::{
-    stream::{SplitSink, SplitStream},
-    SinkExt, StreamExt,
-};
 use std::sync::Arc;
-use tokio::{net::TcpStream, sync::Mutex};
-use tokio_tungstenite::{
-    accept_async_with_config, client_async_tls_with_config,
-    tungstenite::{protocol::WebSocketConfig, Message as Frame},
-    Connector, MaybeTlsStream, WebSocketStream,
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
+    net::TcpStream,
+    sync::Mutex,
+};
+use tokio_rustls::{rustls::pki_types::ServerName, TlsConnector};
+
+mod codec {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/websocket.rs"));
+}
+use codec::rustv::{
+    self as protocol,
+    native::{Buffer, View},
 };
 
-type Stream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
+type Wire = Box<dyn Transport>;
 
-const MAX_MESSAGE: usize = 4 * 1024 * 1024;
+async fn read_more(
+    stream: &mut (impl AsyncRead + Unpin),
+    data: &mut Vec<u8>,
+) -> Result<(), String> {
+    data.reserve(8192);
+    if stream.take(16384).read_buf(data).await.map_err(error)? == 0 {
+        return Err("WebSocket connection ended without a close frame".into());
+    }
+    Ok(())
+}
 
-fn config() -> WebSocketConfig {
-    WebSocketConfig::default()
-        .read_buffer_size(16 * 1024)
-        .write_buffer_size(16 * 1024)
-        .max_write_buffer_size(2 * MAX_MESSAGE)
-        .max_message_size(Some(MAX_MESSAGE))
-        .max_frame_size(Some(MAX_MESSAGE))
+// Preserve bytes after CRLF CRLF. The opening frame may already be in
+// the same TCP segment as the upgrade response.
+async fn headers(stream: &mut Wire, data: &mut Vec<u8>) -> Result<String, String> {
+    loop {
+        let previous = data.len() as u64;
+        read_more(stream, data).await?;
+        if let Some(end) = protocol::rv_handshake_end(View::Read(data), previous)? {
+            let text = String::from_utf8_lossy(&data[..end as usize]).into_owned();
+            data.drain(..end as usize);
+            return Ok(text);
+        }
+    }
+}
+
+fn random<const N: usize>() -> Result<Arc<[u8]>, String> {
+    let mut bytes = [0; N];
+    aws_lc_rs::rand::fill(&mut bytes).map_err(|_| "random source unavailable")?;
+    Ok(bytes.into())
+}
+
+fn packet(server: bool, kind: u64, data: &[u8]) -> Result<Vec<u8>, String> {
+    let mask = if server {
+        Arc::from([])
+    } else {
+        random::<4>()?
+    };
+    let header = protocol::rv_header(kind, data.len() as u64, mask.clone())?;
+    let mut frame = Vec::with_capacity(header.len() + data.len());
+    frame.extend_from_slice(&header);
+    frame.extend_from_slice(data);
+    if !server {
+        protocol::rv_mask(Buffer::new(&mut frame[header.len()..]), View::Read(&mask));
+    }
+    Ok(frame)
+}
+
+struct Writer {
+    stream: WriteHalf<Wire>,
+    pending: Vec<u8>,
+    sent: usize,
+    closing: bool,
+}
+
+impl Writer {
+    // A receive can time out while flushing a pong. Keep each completed
+    // write visible so that a later send or receive can finish the frame.
+    async fn flush(&mut self) -> Result<(), String> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        while self.sent < self.pending.len() {
+            let n = self
+                .stream
+                .write(&self.pending[self.sent..])
+                .await
+                .map_err(error)?;
+            if n == 0 {
+                return Err("WebSocket write made no progress".into());
+            }
+            self.sent += n;
+        }
+        self.stream.flush().await.map_err(error)?;
+        self.pending = Vec::new();
+        self.sent = 0;
+        Ok(())
+    }
+
+    async fn send(&mut self, item: &mut Option<Vec<u8>>, closing: bool) -> Result<(), String> {
+        self.flush().await?;
+        if self.closing && item.is_some() {
+            return Err("socket closed".into());
+        }
+        if let Some(packet) = item.take() {
+            self.pending = packet;
+            self.closing = closing;
+            self.flush().await?;
+        }
+        Ok(())
+    }
+}
+
+struct Reply {
+    packet: Option<Vec<u8>>,
+    close: Option<Message>,
+}
+
+struct Reader {
+    stream: ReadHalf<Wire>,
+    server: bool,
+    data: Vec<u8>,
+    start: usize,
+    active: u64,
+    fragments: Vec<u8>,
+    reply: Option<Reply>,
+}
+
+enum Step {
+    NeedBytes,
+    Continue,
+    Deliver(Message),
+}
+
+impl Reader {
+    fn advance(&mut self) -> Result<Step, String> {
+        let remaining = &mut self.data[self.start..];
+        let Some(frame) = protocol::rv_inspect(
+            View::Read(remaining),
+            self.server,
+            self.active,
+            self.fragments.len() as u64,
+        )?
+        else {
+            return Ok(Step::NeedBytes);
+        };
+        let end = (frame.p_header + frame.p_size) as usize;
+        if remaining.len() < end {
+            return Ok(Step::NeedBytes);
+        }
+        let (prefix, payload) = remaining[..end].split_at_mut(frame.p_header as usize);
+        self.start += end;
+        if self.server {
+            protocol::rv_mask(
+                Buffer::new(payload),
+                View::Read(&prefix[prefix.len() - 4..]),
+            );
+        }
+        let kind = frame.p_kind;
+        if kind == 10 {
+            return Ok(Step::Continue);
+        }
+        if kind == 9 {
+            self.reply = Some(Reply {
+                packet: Some(packet(self.server, 10, payload)?),
+                close: None,
+            });
+            return Ok(Step::Continue);
+        }
+        if !frame.p_last {
+            self.active = kind;
+            self.fragments.extend_from_slice(payload);
+            return Ok(Step::Continue);
+        }
+        // Only a data frame can finish a fragmented data message.
+        let body = if kind < 8 && self.active != 0 {
+            self.fragments.extend_from_slice(payload);
+            self.active = 0;
+            Arc::from(std::mem::take(&mut self.fragments))
+        } else {
+            Arc::from(&*payload)
+        };
+        let item = protocol::rv_complete(kind, body)?;
+        let message = Message {
+            p_kind: item.p_kind,
+            p_text: item.p_text,
+            p_data: item.p_data,
+            p_code: item.p_code,
+        };
+        if kind == 8 {
+            self.reply = Some(Reply {
+                packet: Some(packet(self.server, 8, payload)?),
+                close: Some(message),
+            });
+            return Ok(Step::Continue);
+        }
+        Ok(Step::Deliver(message))
+    }
+
+    async fn receive(&mut self, output: &Mutex<Writer>) -> Result<Message, String> {
+        loop {
+            if let Some(reply) = self.reply.as_mut() {
+                let mut writer = output.lock().await;
+                let sent = writer.send(&mut reply.packet, reply.close.is_some()).await;
+                if let Some(close) = reply.close.take() {
+                    return Ok(close);
+                }
+                sent?;
+                self.reply = None;
+            }
+            match self.advance()? {
+                Step::Deliver(message) => return Ok(message),
+                Step::Continue => continue,
+                Step::NeedBytes => {
+                    // Compact only between reads, even if hundreds of
+                    // short frames arrived in the same read.
+                    if self.start != 0 {
+                        self.data.drain(..self.start);
+                        self.start = 0;
+                    }
+                    read_more(&mut self.stream, &mut self.data).await?;
+                }
+            }
+        }
+    }
 }
 
 struct Duplex {
-    input: Mutex<SplitStream<Stream>>,
-    output: Mutex<SplitSink<Stream, Frame>>,
+    input: Mutex<Reader>,
+    output: Mutex<Writer>,
 }
 
 #[derive(Clone)]
-pub struct WebSocket(Shared<Duplex>);
+pub struct WebSocket(Shared<Duplex>, bool);
 
 impl WebSocket {
-    fn new(socket: Stream) -> Self {
-        let (output, input) = socket.split();
-        Self(Shared::new(Duplex {
-            input: Mutex::new(input),
-            output: Mutex::new(output),
-        }))
+    fn new(socket: Wire, server: bool, data: Vec<u8>) -> Self {
+        let (input, output) = tokio::io::split(socket);
+        Self(
+            Shared::new(Duplex {
+                input: Mutex::new(Reader {
+                    stream: input,
+                    server,
+                    data,
+                    start: 0,
+                    active: 0,
+                    fragments: Vec::new(),
+                    reply: None,
+                }),
+                output: Mutex::new(Writer {
+                    stream: output,
+                    pending: Vec::new(),
+                    sent: 0,
+                    closing: false,
+                }),
+            }),
+            server,
+        )
     }
 
-    async fn send(&self, frame: Frame, milliseconds: u64) -> Result<(), String> {
-        if frame.len() > MAX_MESSAGE {
-            return Err("WebSocket message exceeds 4 MiB".into());
-        }
+    async fn send(&self, kind: u64, data: &[u8], milliseconds: u64) -> Result<(), String> {
+        let mut frame = Some(packet(self.1, kind, data)?);
         self.0
-            .write(milliseconds, |stream| async move {
-                stream.output.lock().await.send(frame).await.map_err(error)
+            .write(milliseconds, |socket| async move {
+                socket.output.lock().await.send(&mut frame, kind == 8).await
             })
             .await
     }
 }
 
-fn tls() -> Result<Connector, String> {
+#[derive(Clone)]
+pub struct Message {
+    pub p_kind: String,
+    pub p_text: String,
+    pub p_data: Arc<[u8]>,
+    pub p_code: u64,
+}
+fn tls() -> Result<TlsConnector, String> {
     // The full SDK can link multiple rustls providers. Choose one explicitly
     // here without changing the process default for the application's clients.
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -66,7 +288,7 @@ fn tls() -> Result<Connector, String> {
         .map_err(error)?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    Ok(Connector::Rustls(Arc::new(client)))
+    Ok(TlsConnector::from(Arc::new(client)))
 }
 
 pub async fn rv_ws_connect(address: String, milliseconds: u64) -> Result<WebSocket, String> {
@@ -74,17 +296,23 @@ pub async fn rv_ws_connect(address: String, milliseconds: u64) -> Result<WebSock
     let host = url.p_hostname.trim_matches(['[', ']']);
     let port = u16::try_from(url.p_port).map_err(error)?;
     deadline(milliseconds, async {
-        let connector = if url.p_tls {
-            tls()?
-        } else {
-            Connector::Plain
-        };
+        let request = protocol::rv_request(url.p_authority, url.p_target, random::<16>()?)?;
         let tcp = TcpStream::connect((host, port)).await.map_err(error)?;
-        let (socket, _) =
-            client_async_tls_with_config(url.p_address.as_str(), tcp, Some(config()), Some(connector))
-                .await
-                .map_err(error)?;
-        Ok(WebSocket::new(socket))
+        let mut socket: Wire = if url.p_tls {
+            let name = ServerName::try_from(host.to_owned()).map_err(error)?;
+            Box::new(tls()?.connect(name, tcp).await.map_err(error)?)
+        } else {
+            Box::new(tcp)
+        };
+        socket
+            .write_all(request.p_data.as_bytes())
+            .await
+            .map_err(error)?;
+        socket.flush().await.map_err(error)?;
+        let mut data = Vec::new();
+        let reply = headers(&mut socket, &mut data).await?;
+        protocol::rv_check_response(reply, request.p_accept)?;
+        Ok(WebSocket::new(socket, false, data))
     })
     .await
 }
@@ -97,16 +325,24 @@ pub async fn rv_ws_accept(
         .inner
         .wait(milliseconds, |inner| async move {
             let (tcp, _) = inner.accept().await.map_err(error)?;
-            let stream = accept_async_with_config(MaybeTlsStream::Plain(tcp), Some(config()))
-                .await
-                .map_err(error)?;
-            Ok(WebSocket::new(stream))
+            let mut socket: Wire = Box::new(tcp);
+            let mut data = Vec::new();
+            let request = headers(&mut socket, &mut data).await?;
+            match protocol::rv_response(request) {
+                Ok(response) => socket.write_all(response.as_bytes()).await.map_err(error)?,
+                Err(reason) => {
+                    let response = protocol::rv_rejection(reason.clone());
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    return Err(reason);
+                }
+            }
+            Ok(WebSocket::new(socket, true, data))
         })
         .await
 }
 
 pub async fn rv_ws_text(socket: WebSocket, text: String, milliseconds: u64) -> Result<(), String> {
-    socket.send(Frame::Text(text.into()), milliseconds).await
+    socket.send(1, text.as_bytes(), milliseconds).await
 }
 
 pub async fn rv_ws_binary(
@@ -114,20 +350,7 @@ pub async fn rv_ws_binary(
     data: Arc<[u8]>,
     milliseconds: u64,
 ) -> Result<(), String> {
-    if data.len() > MAX_MESSAGE {
-        return Err("WebSocket message exceeds 4 MiB".into());
-    }
-    socket
-        .send(Frame::binary(data.to_vec()), milliseconds)
-        .await
-}
-
-#[derive(Clone)]
-pub struct Message {
-    pub p_kind: String,
-    pub p_text: String,
-    pub p_data: Arc<[u8]>,
-    pub p_code: u64,
+    socket.send(2, &data, milliseconds).await
 }
 
 pub async fn rv_ws_receive(
@@ -137,36 +360,7 @@ pub async fn rv_ws_receive(
     let result = socket
         .0
         .wait(milliseconds, |stream| async move {
-            let mut input = stream.input.lock().await;
-            let mut message = Message {
-                p_kind: "close".into(),
-                p_text: String::new(),
-                p_data: Arc::from([]),
-                p_code: 0,
-            };
-            while let Some(frame) = input.next().await {
-                match frame.map_err(error)? {
-                    Frame::Text(text) => {
-                        message.p_kind = "text".into();
-                        message.p_text = text.to_string();
-                    }
-                    Frame::Binary(bytes) => {
-                        message.p_kind = "binary".into();
-                        message.p_data = Arc::from(bytes.as_ref());
-                    }
-                    Frame::Close(reason) => {
-                        if let Some(reason) = reason {
-                            message.p_code = u16::from(reason.code).into();
-                            message.p_text = reason.reason.to_string();
-                        }
-                        // Send the close acknowledgement queued by tungstenite.
-                        let _ = stream.output.lock().await.flush().await;
-                    }
-                    Frame::Ping(_) | Frame::Pong(_) | Frame::Frame(_) => continue,
-                }
-                break;
-            }
-            Ok(message)
+            stream.input.lock().await.receive(&stream.output).await
         })
         .await;
     if result.is_err() || matches!(result, Ok(Some(ref message)) if message.p_kind == "close") {
@@ -176,7 +370,51 @@ pub async fn rv_ws_receive(
 }
 
 pub async fn rv_ws_close(socket: WebSocket, milliseconds: u64) -> Result<(), String> {
-    let result = socket.send(Frame::Close(None), milliseconds).await;
+    let result = socket.send(8, &[], milliseconds).await;
     socket.0.close();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::duplex;
+
+    // A three-byte queue stops in the middle of the pong. The next
+    // receive must finish that frame before handling the text message.
+    #[tokio::test]
+    async fn partial_pong_survives_timeout() {
+        let (wire, mut remote) = duplex(3);
+        let mut input = packet(false, 9, b"abcdef").unwrap();
+        input.extend(packet(false, 1, b"ok").unwrap());
+        let socket = WebSocket::new(Box::new(wire), true, input);
+        assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
+        let mut reply = [0; 8];
+        let (item, bytes) = tokio::join!(
+            rv_ws_receive(socket, 1000),
+            tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                remote.read_exact(&mut reply)
+            ),
+        );
+        assert_eq!(bytes.unwrap().unwrap(), reply.len());
+        assert_eq!(reply, *b"\x8a\x06abcdef");
+        assert_eq!(item.unwrap().unwrap().p_text, "ok");
+    }
+
+    #[tokio::test]
+    async fn partial_data_send_closes_every_handle() {
+        let (wire, _remote) = duplex(3);
+        let socket = WebSocket::new(Box::new(wire), true, vec![]);
+        assert_eq!(
+            rv_ws_text(socket.clone(), "abcdef".into(), 10)
+                .await
+                .unwrap_err(),
+            "network write timed out"
+        );
+        assert_eq!(
+            rv_ws_binary(socket, Arc::from([]), 10).await.unwrap_err(),
+            "socket closed"
+        );
+    }
 }

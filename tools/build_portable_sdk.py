@@ -132,6 +132,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope")
     translate("url_scope", [ROOT / f"core/{name}.rv" for name in urls], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
+    websocket = ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame")
+    translate("websocket", [ROOT / f"core/{name}.rv" for name in websocket], "emit-sync")
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     scanner = ("utf8_decode", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",

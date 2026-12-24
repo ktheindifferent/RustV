@@ -96,7 +96,8 @@ def check_profile(driver, packs, work, env):
                     "unicode_segmentation", "unicode_width", "unicode_normalization",
                     "qrcode", "rqrr", "g2p", "g2gen", "g2poly", "lru",
                     "image", "ravif", "rav1e", "resvg", "usvg", "tiny_skia", "png",
-                    "blake3", "rayon_core", "memmap2", "crossbeam_deque", "crossbeam_epoch"]
+                    "blake3", "rayon_core", "memmap2", "crossbeam_deque", "crossbeam_epoch",
+                    "tokio_tungstenite", "tungstenite", "data_encoding", "rand_chacha", "ppv_lite86"]
         if "headless" in lines:
             headless.append(pack)
         for crate in excluded:

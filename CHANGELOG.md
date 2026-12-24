@@ -153,6 +153,8 @@
 
 - [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. [Task trials](docs/contract-tests.md#check-task-limits-and-cleanup) check queue ordering, cache links, revision exhaustion and cleanup after job failures. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
 
+- The [WebSocket client and server](docs/api/net.md#netws_connect) use RustV for handshakes and frames. Receive timeouts preserve partial messages and control replies. The decoder rejects invalid masking, nonminimal frame lengths and messages larger than 4 MiB. Native Rust hosts importing `tokio-tungstenite` or `tungstenite` should declare them in Cargo.
+
 - [HMAC-SHA256 and HKDF-SHA256](docs/api/crypto.md) use RustV on native targets, compiled WebAssembly and the playground. Verification requires a complete 32-byte tag. Native calls still run on workers.
 
 - [Hashing](docs/api/hash.md) uses RustV for BLAKE3 snapshots, keyed hashes, key derivation and extended output on native targets, compiled WebAssembly and the playground. Native `hash.mapped` uses bounded reads and reusable workers. Keep the source file stable until it returns. [Hash trials](docs/contract-tests.md#check-hash-snapshots-and-file-ranges) check file splits, key lengths, reader positions and output windows through the largest byte offset. Rust hosts importing `blake3`, `rayon-core`, `memmap2` or their private dependencies should declare them in Cargo.
@@ -257,6 +259,7 @@
 
 ### Fixed
 
+- The portable SDK and optional HTTP client build with the same Tokio runtime after the URL parser change.
 - The [SVG reader](docs/api/raster.md#rasterdecode_svg) resolves IDs ending in XML character references and preserves actual trailing whitespace. Wide erosion and dilation filters now reach pixels at the opposite edge of the image.
 - `make docs` now generates the encoding, URL and UUID modules needed by the Playground on a fresh checkout.
 - A private record constructor with explicit type arguments now reports `E0451` at the constructor name. [Field visibility tests](docs/contract-tests.md#check-field-visibility-across-modules) compare diagnostic spans, field updates, patterns and public methods across compiler stages.
