@@ -40,6 +40,35 @@ fn test_weekdays_and_iso_weeks() -> result<unit> {
     ok(())
 }
 
+fn test_iso_week_date_round_trips() -> result<unit> {
+    let vectors = [("0001-W01-1", "0001-01-01"), ("2015-W53-4", "2015-12-31"),
+                   ("2016-W01-1", "2016-01-04"), ("2020-W53-7", "2021-01-03"),
+                   ("2021-W01-1", "2021-01-04"), ("9999-W52-5", "9999-12-31")];
+    for (week_spelling, date_spelling) in vectors {
+        let value = calendar.parse_date(date_spelling)?;
+        test.equal(calendar.parse_iso_week(week_spelling)?, value);
+        test.equal(calendar.format_iso_week(value), week_spelling);
+        let iso = calendar.iso_week(value);
+        test.equal(calendar.from_iso_week(iso.0, iso.1, calendar.weekday(value))?, value);
+    }
+    for bad in ["", "2024-01-1", "2024-w01-1", "2024-W00-1", "2021-W53-1", "2024-W54-1",
+                "2024-W01-0", "2024-W01-8", "0000-W01-1", "10000-W01-1"] {
+        test.expect(is_err(calendar.parse_iso_week(bad)), f"'{bad}' is rejected");
+    }
+    test.expect(is_err(calendar.from_iso_week(2021, 53, 1)), "week 53 must exist");
+    test.expect(is_err(calendar.from_iso_week(2024, 1, 0)), "weekday must be positive");
+    test.expect(is_err(calendar.from_iso_week(10000, 1, 1)), "week-years after 9999 are rejected");
+    trials(|n| {
+        let year = draw(n, 0) % 9999 + 1;
+        let month = draw(n, 1) % 12 + 1;
+        let value = calendar.make_date(year, month, draw(n, 2) % 28 + 1)?;
+        test.equal(calendar.parse_iso_week(calendar.format_iso_week(value))?, value);
+        let iso = calendar.iso_week(value);
+        test.equal(calendar.from_iso_week(iso.0, iso.1, calendar.weekday(value))?, value);
+        ok(())
+    })
+}
+
 fn test_epoch_and_arithmetic() -> result<unit> {
     let vectors = [("0001-01-01", -719162i64), ("1969-12-31", -1i64), ("1970-01-01", 0i64),
                    ("2000-02-29", 11016i64), ("9999-12-31", 2932896i64)];

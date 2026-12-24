@@ -62,6 +62,41 @@ year 1900 leap false
 
 `iso_week(calendar.Date value) -> (int, int)` returns `(week_year, week_number)`. The week containing January 4 is week 1; dates near New Year can belong to the previous or next ISO week-year.
 
+## Parse ISO week dates
+
+The ISO week date `YYYY-Www-D` identifies a week-based year, a week from 01 to 53 and a weekday from 1 (Monday) to 7 (Sunday). Some dates in late December belong to week 1 of the following year, and some early January dates belong to week 52 or 53 of the previous year. `parse_iso_week` rejects week 53 when that week does not exist.
+
+```rustv
+use std calendar;
+
+fn main() -> result<unit> {
+    let thursday = calendar.parse_iso_week("2015-W53-4")?;
+    let sunday = calendar.from_iso_week(2020, 53, 7)?;
+    print(f"{calendar.format_iso_week(thursday)} is {calendar.format_date(thursday)}");
+    print(f"{calendar.format_iso_week(sunday)} is {calendar.format_date(sunday)}");
+    print(f"week 53 in 2021 exists: {!is_err(calendar.from_iso_week(2021, 53, 1))}");
+    ok(())
+}
+```
+
+```text
+2015-W53-4 is 2015-12-31
+2020-W53-7 is 2021-01-03
+week 53 in 2021 exists: false
+```
+
+### `calendar.from_iso_week`
+
+`from_iso_week(int year, int week, int weekday) -> result<calendar.Date>` converts an ISO week-year, week and weekday to a date. It rejects nonexistent week 53 values and results outside years 1–9999.
+
+### `calendar.parse_iso_week`
+
+`parse_iso_week(text value) -> result<calendar.Date>` accepts strict `YYYY-Www-D` text, with an uppercase `W`, two week digits and one weekday digit.
+
+### `calendar.format_iso_week`
+
+`format_iso_week(calendar.Date value) -> text` returns the strict `YYYY-Www-D` form for a validated date.
+
 ## Add dates and compare them
 
 `days_from_epoch` uses whole days from `1970-01-01`, including negative results before that date. `add_days` accepts a signed offset, handles leap days and year boundaries, and returns `none()` when the result is outside years 1–9999. `days_between(first, second)` is positive when `second` is later.
