@@ -387,6 +387,9 @@ must agree with reads on newly parsed values. Run
 
 The [command tests](../tests/contracts/stdlib/cli.rv) compare both version
 flags with the expected display name, message, stream and exit status.
+They also mix attached values, separate values, empty tags and switches
+after `--`. A value beginning with a dash must stay intact when its
+option allows it. Repeating a count flag must stop at 255.
 [Terminal tests](../tests/contracts/stdlib/terminal.rv) check the escape
 sequence for mixed-case hex channels, leading plus signs and invalid bytes
 at each position. Run

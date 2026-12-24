@@ -533,6 +533,11 @@ full layouts in 512 bytes. `stdlib.fat` checks the full volume and backup
 on fixed inputs. Run
 `python3 tools/contracts.py stdlib.cli stdlib.terminal stdlib.fat_info --from-draw 0 --seed 1477271 --cases 128 --measure-stdlib`.
 
+For changes to `_take_value` or `_switches` in `core/cli_parse.rv`,
+run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 408618`.
+Check both `--key --quiet=value` and `--name --quiet` in the detached
+argument test. Only the second option permits a leading dash as data.
+
 For FAT directory decoding, compare the [hosted and native readers](kernels.md#freestanding-file-access).
 Run `python3 tools/contracts.py kernel.fat stdlib.fat --stage 2 --sdk-coverage --cases 256 --timeout 720`.
 Check `_fat_oem` in both reports. The same table is compiled in two contexts.
