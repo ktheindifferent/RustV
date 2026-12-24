@@ -323,6 +323,8 @@ To try the [HTTP server](examples/server.rv), run `rustv run examples/server.rv`
 
 ## Compiler and tests
 
+See [Expansion suggestions](EXPANSION-SUGGESTIONS.md) for open projects and a first test for each idea.
+
 To follow a standard import, start in [the RustV library](core/README.md) and check [the native adapters](stdlib/README.md). See [the test suites](tests/README.md) for examples and [the Make recipes](mk/README.md) for build targets. [Repository layout](PROJECT-CONTEXT/structure.md) explains how to move or add files.
 
 RustV owns its standard API. Implementations can start in Rust and move into RustV while callers keep the same source. The CSV encoder, glob collector, RFC 3339 clock helper and Lantern library compile from RustV during the SDK build. The SDK also precompiles the matching and date libraries behind `use std regex;` and `use std time;`. [Standard API](docs/standard.md)

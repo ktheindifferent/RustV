@@ -11,6 +11,10 @@ Development builds use `0.1.0-dev`. Keep the public installers, downloads and pu
 The numbered goals below track development. The six-host check is repeated
 after SDK changes. Publication remains a separate decision.
 
+The [expansion guide](../EXPANSION-SUGGESTIONS.md) lists proposals outside
+the numbered goals. Check the linked example and current API before starting
+one. Remove completed rows as their changes enter the changelog.
+
 | Goal | Implementation or remaining work | Verification |
 | --- | --- | --- |
 | 0 | Development baseline and stable installer pins | `tests/sdk/release_consistency.py --published` |

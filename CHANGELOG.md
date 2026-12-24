@@ -9,6 +9,8 @@
 
 ### Added
 
+- The [expansion guide](EXPANSION-SUGGESTIONS.md) pairs open library, language and SDK projects with examples and acceptance tests.
+
 - [Native SDL and Lantern games](docs/lantern.md#build-with-the-rustv-engine-modules) can supply a native RustV file or module directory directly to `rustv1 build --sdl-host` or `--lantern-host`. The game SDK exposes the engine, its full binary glTF importer and the SDL3 bindings together. Existing Rust hosts still work.
 - [`sdl.nine_slice`](docs/api/sdl.md#sdlnine_slice) stretches a panel’s center and edges while preserving its corners and alpha in the SDK and playground.
 
