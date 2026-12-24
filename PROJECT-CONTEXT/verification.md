@@ -955,6 +955,12 @@ and `python3 tests/binary_expressions.py`. `binary_expression` returns
 empty text for invalid postorder plans. Reject forward references and
 repeated operands before rendering. Folding can leave unused leaves,
 but every remaining operation except the root must have one parent.
+`test_compiler_operator_lookahead` in `tests/contracts/compiler/operators.rv`
+uses a table of scanner spellings for updates. Keep the distinction between
+`<` followed by `<=` and `>` followed by two separate tokens. Run
+`python3 tools/contracts.py compiler.operators compiler.syntax --stage 2 --cases 512 --seed 823581 --sdk-coverage`
+to check trial hits in `compiler/operators.rv` and `assignment_at`.
+
 Run `python3 tools/contracts.py compiler.literals compiler.interpolation compiler.tables --seed 522128 --cases 1024`
 for digit separators, suffix boundaries and decimal overflow. The table
 reader derives the integer width from its destination. The RustV readers

@@ -263,8 +263,73 @@ fn test_compiler_operator_tokens() -> result<unit> {
         let name = names[index];
         let suffix = if draw(n, 0) % 2 == 0 { "let" } else { "lets" };
         let width = if name == "&&" && suffix == "let" { 0 } else { 1 };
-        test.equal(binary_width(operator_chars(name), operator_chars(suffix)), width);
+        let token = operator_chars(name);
+        let next = operator_chars(suffix);
+        test.equal(binary_width(token, next), width);
+        let value = read_operator(token, next);
+        if width==0 { test.expect(is_none(value), "condition boundary"); }
+        else { test.expect(value==some((ops[index],width)), "binary operator"); }
+        test.expect(decode_operator(token)==some((ops[index],false)), "expression opcode");
+        for update in [operator_chars("="),operator_chars(names[draw(n,1)%10]+"=")] {
+            test.expect(is_none(read_operator(update,next)), "assignment in expression");
+        }
+        test.expect(read_operator(operator_chars(">"),operator_chars("="))==
+            some((Opcode::GreaterEqual,2)), "split comparison");
         test.expect(is_none(decode_operator(operator_chars(name + suffix))), "longer token");
         ok(())
     });
+}
+
+// Enumerate the scanner's split spellings and try unrelated third
+// tokens too. Neither a field nor an index in the place is an operator.
+fn test_compiler_operator_lookahead() -> result<unit> {
+    let updates = [("&","=","",Opcode::BitAnd),("|","=","",Opcode::BitOr),
+                   ("^","=","",Opcode::BitXor),("<","<=","",Opcode::ShiftLeft),
+                   ("<","<","=",Opcode::ShiftLeft),(">",">","=",Opcode::ShiftRight)];
+    let other = ["",">=","<=",">","<","&","|","^","=","==","&&","let","lett","=\0","≤"];
+    trials(|n| {
+        let start = n%5;
+        let mut place = [";","if","(",")",";"][..start];
+        push(place,"v"+int_text(n));
+        for i in 0..draw(n,0)%5 {
+            place = [..place,".","column","[","i","[",int_text(i),"]","]"];
+        }
+        let junk = other[draw(n,1)%list_len(other)];
+        let tail = operator_chars(junk);
+        for (first,second,third,op) in updates {
+            let width = if third=="" { 2 } else { 3 };
+            let a = operator_chars(first);
+            let b = operator_chars(second);
+            let c = if width==3 { operator_chars(third) } else { tail };
+            test.expect(bit_update(a,b,c)==some((op,width)),"split update");
+            let words = [..place,first,second,third,junk];
+            for count in 0..=4 {
+                test.equal(assignment_at(words[..list_len(place)+count],start),count>=width);
+            }
+            // Read the same prefix where an expression is expected.
+            let value = if width==3 { op } else if first=="<" { Opcode::Less } else { op };
+            let size = if width==3 { 2 } else { 1 };
+            test.expect(read_operator(a,b)==some((value,size)),"expression prefix");
+            test.equal(binary_width(a,b),size);
+        }
+        let a = other[draw(n,2)%list_len(other)];
+        let b = other[draw(n,3)%list_len(other)];
+        let mut expected = none::<(Opcode,int)>();
+        for (x,y,z,op) in updates {
+            if a==x && b==y && (z=="" || z==junk) {
+                expected = some((op,if z=="" { 2 } else { 3 }));
+            }
+        }
+        test.expect(bit_update(operator_chars(a),operator_chars(b),tail)==expected,"random lookahead");
+        test.equal(assignment_at([..place,a,b,junk],start),a=="=" || is_some(expected));
+        for op in ["=","+=","-=","*=","/=","%="] {
+            test.expect(assignment_at([..place,op,junk],start),"arithmetic update");
+            test.expect(!assignment_at([..place,"[",op,"=","]"],start),"inside index");
+            test.expect(!assignment_at([..place,"[","i",op],start),"incomplete index");
+            test.expect(!assignment_at([..place,op+"\0",junk],start),"embedded zero");
+        }
+        test.expect(!assignment_at(place,MAX_INT),"cursor beyond input");
+        test.expect(!assignment_at([..place,"."],start),"missing field name");
+        ok(())
+    })
 }
