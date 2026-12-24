@@ -22,6 +22,9 @@ scalar! {
     math_isqrt(value: u64) -> u64 = rv_isqrt;
     math_abs(x: f32) -> f32 = rv_abs;
     math_abs64(x: f64) -> f64 = rv_abs64;
+    math_sqrt64(value: f64) -> f64 = rv_sqrt64;
+    math_hypot(x: f32, y: f32) -> f32 = rv_hypot;
+    math_hypot64(x: f64, y: f64) -> f64 = rv_hypot64;
     math_finite(x: f32) -> bool = rv_finite;
     math_finite64(x: f64) -> bool = rv_finite64;
     math_is_nan(x: f32) -> bool = rv_is_nan;

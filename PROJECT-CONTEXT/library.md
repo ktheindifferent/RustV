@@ -677,6 +677,14 @@ rounding to zero and the payload when the input is NaN. A tie in
 implementation through WebAssembly. The standalone test covers each
 exponent at both signs and the adjacent values around exact halves.
 
+`core/math/elementary.rv` normalizes the square root to [1,4) and compares
+the exact residual with the squared midpoints after four Newton steps.
+Keep operations separate in `_square_tail` so its correction survives.
+`hypot64` scales both inputs together before squaring, including subnormals.
+Compare the host reference across every exponent with
+`python3 tests/stages/integer_math.py`. Run `python3 tools/contracts.py stdlib.math --stage 2`
+and the browser precision case in `tests/browser/docs_worker.cjs`.
+
 `stdlib/modules/math_values.rs` combines these algorithms with host
 primitives from `math.rs`. Standalone, C and borrowed-slice outputs
 compile the scalar source using `math_algorithms` in

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared by the SDK, freestanding scalar libraries and the web runtime.
+use std math as raw;
+
+// The upper part has at most 26 significant bits. Products of two
+// upper parts are exact. Recover the rounding error in a square.
+fn _square_tail(f64 value, f64 square) -> f64 {
+    let expanded = value * 134217729f64;
+    let upper = expanded - (expanded - value);
+    let lower = value - upper;
+    ((upper * upper - square) + (upper + upper) * lower) + lower * lower
+}
+
+// Normalize to [1,4) so a square and its low part always fit. The
+// initial estimate averages the exponent fields of x and 1. Its
+// relative error is at most 6.1%. Four Newton steps give a candidate
+// within one representable number of the correctly rounded square root.
+fn sqrt64(f64 value) -> f64 {
+    let bits = raw.bits64(value);
+    let magnitude = bits & 0x7fffffffffffffff;
+    if magnitude == 0 || bits == 0x7ff0000000000000 { return value; }
+    if magnitude > 0x7ff0000000000000 { return value + value; }
+    if value < 0f64 { return raw.from_bits64(0x7ff8000000000000); }
+    let tiny = magnitude < 0x10000000000000;
+    let word = if tiny { raw.bits64(value * 18014398509481984f64) } else { bits };
+    let exponent = (word >> 52) + if tiny { 969 } else { 1023 };
+    let normal = ((1023 + (exponent & 1)) << 52) | (word & 0xfffffffffffff);
+    let input = raw.from_bits64(normal);
+    let mut root = raw.from_bits64((normal >> 1) + 0x1ff8000000000000);
+    for _ in 0..4 { root = 0.5f64 * (root + input / root); }
+
+    // Compare the exact residual with each squared midpoint. Here one
+    // unit is 2^-52. The residual and root times one unit are multiples
+    // of 2^-104. The extra quarter unit squared breaks ties upwards in
+    // the midpoint, hence the strict upper and inclusive lower tests.
+    let square = root * root;
+    let error = (input - square) - _square_tail(root, square);
+    let limit = root * 2.220446049250313e-16f64;
+    let candidate = raw.bits64(root);
+    let rounded = if error > limit { candidate + 1 }
+        else if error <= -limit { candidate - 1 }
+        else { candidate };
+    raw.from_bits64((rounded - 0x3ff0000000000000) + ((exponent >> 1) << 52))
+}
+
+fn _norm(f64 a, f64 b) -> f64 {
+    let x = a * a;
+    let y = b * b;
+    let sum = x + y;
+    let root = raw.sqrt64(sum);
+    let square = root * root;
+    let tail = (x - sum + y) + _square_tail(a, x) + _square_tail(b, y);
+    let error = (sum - square) + (tail - _square_tail(root, square));
+    root + error / (root + root)
+}
+
+fn hypot64(f64 x, f64 y) -> f64 {
+    let a = raw.bits64(x) & 0x7fffffffffffffff;
+    let b = raw.bits64(y) & 0x7fffffffffffffff;
+    // Infinity dominates NaN irrespective of argument order.
+    let infinity = 0x7ff0000000000000;
+    if a == infinity || b == infinity { return raw.from_bits64(infinity); }
+    let large = if a > b { a } else { b };
+    let small = if a > b { b } else { a };
+    if large > infinity { return x + y; }
+    let hi = raw.from_bits64(large);
+    let lo = raw.from_bits64(small);
+    // A gap of 30 exponent steps puts the correction below half an
+    // ulp. Scale both inputs together so the squares stay normal.
+    if small == 0 || (large >> 52) - (small >> 52) >= 30 { return hi; }
+    let up = raw.from_bits64(1623 << 52);
+    let down = raw.from_bits64(423 << 52);
+    if large > (1473 << 52) { return _norm(hi * down, lo * down) * up; }
+    if large < (573 << 52) { return _norm(hi * up, lo * up) * down; }
+    _norm(hi, lo)
+}
+
+fn hypot(f32 x, f32 y) -> f32 {
+    if raw.is_infinite(x) || raw.is_infinite(y) { return raw.from_bits(0x7f800000); }
+    // Every finite binary32 value has an exact square in binary64.
+    let a = raw.widen(x);
+    let b = raw.widen(y);
+    raw.narrow(raw.sqrt64(a * a + b * b))
+}

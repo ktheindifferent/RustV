@@ -220,7 +220,7 @@ function standard(vm) {
     }
     def("math.widen", "f32", n => new Double(n));
     def("math.narrow", "f64", n => Math.fround(n.value));
-    def("math.sqrt64", "f64", n => new Double(Math.sqrt(n.value)));
+    def("math.sqrt64", "f64", n => new Double(vm.wasm.math_sqrt64(n.value)));
     def("math.ln64", "f64", n => new Double(Math.log(n.value)));
     def("math.ln_1p64", "f64", n => new Double(Math.log1p(n.value)));
     def("math.exp_m1_64", "f64", n => new Double(Math.expm1(n.value)));
@@ -237,7 +237,7 @@ function standard(vm) {
     def("math.trunc_i64", "f64", n => new Signed(saturate(n.value, MIN_I64, MAX_I64)));
     def("math.saturating_int64", "f64", n => saturate(n.value, 0n, MAX_INT));
     def("math.atan2_64", "f64 f64", (y, x) => new Double(Math.atan2(y.value, x.value)));
-    def("math.hypot64", "f64 f64", (x, y) => new Double(Math.hypot(x.value, y.value)));
+    def("math.hypot64", "f64 f64", (x, y) => new Double(vm.wasm.math_hypot64(x.value, y.value)));
     // Dispatch to the same generic implementation as the native SDK.
     // Width carries the sign. Counts and data remain 64-bit BigInts.
     function integerMath(name, x, y, at) {
@@ -290,7 +290,7 @@ function standard(vm) {
     def("math.sin", "f32", a => Math.fround(Math.sin(a)));
     def("math.cos", "f32", a => Math.fround(Math.cos(a)));
     def("math.atan2", "f32 f32", (y, x) => Math.fround(Math.atan2(y, x)));
-    def("math.hypot", "f32 f32", (x, y) => Math.fround(Math.hypot(x, y)));
+    def("math.hypot", "f32 f32", (x, y) => vm.wasm.math_hypot(x, y));
     def("math.ln", "f32", n => Math.fround(Math.log(n)));
     def("math.ln_1p", "f32", n => Math.fround(Math.log1p(n)));
     def("math.exp_m1", "f32", n => Math.fround(Math.expm1(n)));

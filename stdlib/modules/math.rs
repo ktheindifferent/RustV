@@ -14,7 +14,6 @@ pub async fn rv_ln64(value: f64) -> f64 { value.ln() }
 pub async fn rv_ln_1p64(value: f64) -> f64 { value.ln_1p() }
 pub async fn rv_exp64(value: f64) -> f64 { value.exp() }
 pub async fn rv_exp_m1_64(value: f64) -> f64 { value.exp_m1() }
-pub async fn rv_sqrt64(value: f64) -> f64 { value.sqrt() }
 pub async fn rv_pow64(value: f64, exponent: f64) -> f64 { value.powf(exponent) }
 pub async fn rv_sin64(angle: f64) -> f64 { angle.sin() }
 pub async fn rv_cos64(angle: f64) -> f64 { angle.cos() }
@@ -23,11 +22,9 @@ pub async fn rv_acos64(value: f64) -> f64 { value.acos() }
 pub async fn rv_tan64(angle: f64) -> f64 { angle.tan() }
 pub async fn rv_sinh64(value: f64) -> f64 { value.sinh() }
 pub async fn rv_atan2_64(y: f64, x: f64) -> f64 { y.atan2(x) }
-pub async fn rv_hypot64(x: f64, y: f64) -> f64 { x.hypot(y) }
 pub async fn rv_sin(angle: f32) -> f32 { angle.sin() }
 pub async fn rv_cos(angle: f32) -> f32 { angle.cos() }
 pub async fn rv_atan2(y: f32, x: f32) -> f32 { y.atan2(x) }
-pub async fn rv_hypot(x: f32, y: f32) -> f32 { x.hypot(y) }
 pub async fn rv_exp(value: f32) -> f32 { value.exp() }
 pub async fn rv_exp_m1(value: f32) -> f32 { value.exp_m1() }
 pub async fn rv_ln(value: f32) -> f32 { value.ln() }

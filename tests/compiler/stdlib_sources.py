@@ -41,6 +41,7 @@ def main():
     assert {"math.from_int", "math.from_i64", "math.real", "math.real_i64", "math.saturating_int", "math.saturating_int64", "math.saturating_i64", "math.trunc_i64"} <= set(functions["math"]["rustv"])
     assert {"math.narrow", "math.widen", "math.rem_euclid", "math.rem_euclid64"} <= set(functions["math"]["rustv"])
     assert {"math.overflowing_add", "math.overflowing_sub", "math.overflowing_mul"} <= set(functions["math"]["rustv"])
+    assert {"math.sqrt64", "math.hypot", "math.hypot64"} <= set(functions["math"]["rustv"])
     assert {"math.isqrt", "math.mul_div", "math.hypot_int", "math.total_less",
             "math.integer", "math.fixed64", "math.checked_add", "math.checked_div_euclid", "math.saturating_mul",
             "math.wrapping_sub", "math.abs_diff", "math.rotate_left", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])

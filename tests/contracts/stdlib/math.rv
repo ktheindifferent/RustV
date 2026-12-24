@@ -535,3 +535,52 @@ fn test_math_generated_cast_edges() -> result<unit> {
         ok(())
     })
 }
+
+fn test_math_principal_root() -> result<unit> {
+    let inf = m.from_bits64(0x7ff0000000000000);
+    test.equal(m.bits64(m.sqrt64(-0f64)), 0x8000000000000000);
+    test.equal(m.bits64(m.sqrt64(0f64)), 0);
+    test.equal(m.sqrt64(inf), inf);
+    for value in [-1f64, -inf, m.from_bits64(0x7ff0000000000001)] {
+        test.equal(m.is_nan64(m.sqrt64(value)), true);
+    }
+    test.equal(m.bits64(m.sqrt64(m.from_bits64(1))), 486 << 52);
+    test.equal(m.bits64(m.sqrt64(m.from_bits64(0x7fefffffffffffff))), 0x5fefffffffffffff);
+    test.equal(m.bits64(m.sqrt64(2f64)), 0x3ff6a09e667f3bcd);
+    test.equal(m.bits64(m.sqrt64(m.from_bits64(0x3ff0000000000001))), 0x3ff0000000000000);
+    test.equal(m.bits64(m.sqrt64(m.from_bits64(0x3fffffffffffffff))), 0x3ff6a09e667f3bcc);
+    trials(|n| {
+        let whole = m.real(n & 0x3ffffff);
+        test.equal(m.sqrt64(whole * whole), whole);
+        let power = 1 + 2*(n % 1023);
+        test.equal(m.bits64(m.sqrt64(m.from_bits64(power << 52))), ((power+1023) >> 1) << 52);
+        ok(())
+    })
+}
+
+fn test_math_scaled_norms() -> result<unit> {
+    let inf = m.from_bits64(0x7ff0000000000000);
+    let nan = m.from_bits64(0x7ff8000000000010);
+    test.equal(m.bits64(m.hypot64(-0f64, -0f64)), 0);
+    test.equal(m.hypot64(-inf, nan), inf);
+    test.equal(m.hypot64(nan, -inf), inf);
+    test.equal(m.is_nan64(m.hypot64(1f64, nan)), true);
+    test.equal(m.bits64(m.hypot64(m.from_bits64(3), m.from_bits64(4))), 5);
+    test.equal(m.hypot64(1f64, 1e-100f64), 1f64);
+    test.equal(m.hypot64(1.7e308f64, 1.7e308f64), inf);
+    test.equal(m.is_infinite(m.hypot(m.narrow(nan), m.narrow(inf))), true);
+    test.equal(m.is_infinite(m.hypot(m.narrow(-inf), 0.0)), true);
+    test.equal(m.is_nan(m.hypot(m.narrow(nan), -1.0)), true);
+    trials(|n| {
+        for exponent in [1, 572, 900, 1474, 2044, 1 + n % 2044] {
+            let k = m.from_bits64(exponent << 52);
+            test.equal(m.hypot64(-3f64*k, 4f64*k), 5f64*k);
+            test.equal(m.hypot64(4f64*k, -3f64*k), 5f64*k);
+            test.equal(m.hypot64(k, 0f64), k);
+        }
+        let scale = m.from_bits((1 + n % 252) << 23);
+        test.equal(m.hypot(-4.0*scale, 3.0*scale), 5.0*scale);
+        test.equal(m.hypot(3.0*scale, -4.0*scale), 5.0*scale);
+        ok(())
+    })
+}

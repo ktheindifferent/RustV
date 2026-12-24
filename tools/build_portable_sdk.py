@@ -138,6 +138,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "source":
             sources.extend(ROOT / "compiler" / part for part in ("scanner.rv", "integers.rv", "escapes.rv", "names.rv"))
         if name == "math":
+            sources.append(ROOT / "core/math/elementary.rv")
             sources.append(ROOT / "core/text/math_text.rv")
         if name == "music":
             sources.append(ROOT / "core/notes.rv")

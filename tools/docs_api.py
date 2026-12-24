@@ -291,6 +291,7 @@ def rustv_sources():
     yield "ui", ROOT / "core/ui/ui_view.rv"
     yield "ui", ROOT / "core/ui/ui_overlay.rv"
     yield "ui", ROOT / "core/ui/ui_canvas.rv"
+    yield "math", ROOT / "core/math/elementary.rv"
     yield "math", ROOT / "core/text/math_text.rv"
     yield "text", ROOT / "core/text/text_case.rv"
     yield "text", ROOT / "core/text/text_views.rv"

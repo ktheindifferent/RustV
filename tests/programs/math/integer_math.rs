@@ -333,7 +333,33 @@ fn remainders(a: u64, b: u64) {
     assert!((s.is_nan() && g.is_nan()) || s.to_bits() == g.to_bits());
 }
 
+// Compare adjacent representable values, including the subnormal range.
+// Match sign, zero and infinity exactly and ignore the payload of a NaN.
+fn elementary_close(label: &str, x: f64, actual: f64, expected: f64, steps: u64) {
+    if expected.is_nan() && actual.is_nan() {
+        return;
+    }
+    let exact = expected.to_bits() == actual.to_bits();
+    let near = actual.is_finite() && expected.is_finite() && actual != 0.0 && expected != 0.0
+        && actual.is_sign_negative() == expected.is_sign_negative()
+        && actual.to_bits().abs_diff(expected.to_bits()) <= steps;
+    assert!(exact || near, "{label}({x:?}): {actual:?}, expected {expected:?}");
+}
+
+fn elementary() {
+    // Sweep exponent transitions and both ends of the significand.
+    for exponent in 0..=2047 {
+        for tail in [0, 1, 0x7ffffffffffff, 0xffffffffffffe, 0xfffffffffffff] {
+            let x = f64::from_bits(exponent << 52 | tail);
+            let (root, length) = rustv::rv_roots(x, -x);
+            elementary_close("sqrt", x, root, x.sqrt(), 0);
+            elementary_close("hypot", x, length, x.hypot(-x), 2);
+        }
+    }
+}
+
 fn main() {
+    elementary();
     rounding();
     casts();
     short_formats();
