@@ -99,6 +99,12 @@ pub(super) enum Projection {
 }
 
 impl Projection {
+    #[cfg(rv_scanner)]
+    fn select(self, source: &Term) -> Id {
+        super::scanner::select_type(self, source)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn select(self, source: &Term) -> Id {
         match (self, source.name, source.args) {
             (Self::Item(byte), "bytes", _) => byte,

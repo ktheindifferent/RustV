@@ -204,3 +204,31 @@ fn test_compiler_invalid_type_offsets() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_immediate_projections() -> result<unit> {
+    trials(|n| {
+        let arity = n % 10;
+        let parts = [for offset in 0..arity { n ^ offset }];
+        let layout = TypeTerm(TypeKind::Function, 0, arity);
+        for index in [0, arity, n, MAX_INT] {
+            let read = select_projection(TypeKind::Function, arity, Projection::Input(index),
+                |field| parts[field]);
+            test.equal(read, projected_type(layout, parts, Projection::Input(index)));
+            let tuple = select_projection(TypeKind::Tuple, arity, Projection::Tuple(index),
+                |field| parts[field]);
+            test.equal(tuple, if index < arity { n ^ index } else { 0 });
+        }
+        for name in [TypeKind::Bytes, TypeKind::Text, TypeKind::Map, TypeKind::Iterator(n)] {
+            let input = TypeTerm(name, 0, arity);
+            let item = Projection::IterValue(7, 9);
+            test.equal(select_projection(name, arity, item, |field| parts[field]),
+                projected_type(input, parts, item));
+        }
+        let last = select_projection(TypeKind::Function, MAX_INT, Projection::Output,
+            |index| index);
+        test.equal(last, MAX_INT - 1);
+        test.equal(select_projection(TypeKind::Function, MAX_INT, Projection::Input(MAX_INT),
+            |index| 9), 0);
+        ok(())
+    })
+}

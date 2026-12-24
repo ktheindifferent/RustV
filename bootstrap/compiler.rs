@@ -2107,6 +2107,52 @@ mod scanner {
         lengths.0.iter().map(|&(start, end)| (start as usize, end as usize)).collect()
     }
 
+    fn known_kind(name: &str) -> Option<rv_TypeKind> {
+        use rv_TypeKind as Kind;
+        Some(match name {
+            "?" => Kind::v_Variable,
+            "bytes" => Kind::v_Bytes,
+            "list" => Kind::v_List,
+            "array" => Kind::v_Array,
+            "text" => Kind::v_Text,
+            "set" => Kind::v_Set,
+            "map" => Kind::v_Map,
+            "map_key_view" => Kind::v_Keys,
+            "map_value_view" => Kind::v_Values,
+            "iter.Iter" => Kind::v_Iterator(0),
+            "tuple" => Kind::v_Tuple,
+            "option" => Kind::v_Option,
+            "result" => Kind::v_Result,
+            "fn" => Kind::v_Function,
+            view => Kind::v_Iterator(super::inference::view_index(view)? as u64 + 1),
+        })
+    }
+
+    fn projection(access: super::inference::Projection) -> rv_Projection {
+        use super::inference::Projection;
+        match access {
+            Projection::Direct => rv_Projection::v_Direct,
+            Projection::Item(id) => rv_Projection::v_Item(id),
+            Projection::IterIndex(index) => rv_Projection::v_IterIndex(index),
+            Projection::IterValue(byte, ch) => rv_Projection::v_IterValue(byte, ch),
+            Projection::Tuple(index) => rv_Projection::v_Tuple(index as u64),
+            Projection::Payload => rv_Projection::v_Payload,
+            Projection::Error => rv_Projection::v_Error,
+            Projection::Input(index) => rv_Projection::v_Input(index as u64),
+            Projection::Output => rv_Projection::v_Output,
+        }
+    }
+
+    pub(super) fn select_type(
+        access: super::inference::Projection,
+        source: &super::inference::Term<'_>,
+    ) -> u64 {
+        let Some(kind) = known_kind(source.name) else { return super::inference::UNKNOWN };
+        rv_select_projection(kind, source.args.len() as u64, projection(access), |index| {
+            source.args[index as usize]
+        })
+    }
+
     pub(super) fn solve_types(terms: &super::inference::Terms, edges: &[super::inference::Edge])
         -> super::inference::Solution
     {
@@ -2114,47 +2160,17 @@ mod scanner {
         // Intern only names without a dedicated projection or binding rule.
         let mut names = std::collections::HashMap::new();
         let nodes = RvList::new(terms.ranges().map(|(name, args)| rv_TypeTerm {
-            p_kind: match name {
-                "?" => Kind::v_Variable,
-                "bytes" => Kind::v_Bytes,
-                "list" => Kind::v_List,
-                "array" => Kind::v_Array,
-                "text" => Kind::v_Text,
-                "set" => Kind::v_Set,
-                "map" => Kind::v_Map,
-                "map_key_view" => Kind::v_Keys,
-                "map_value_view" => Kind::v_Values,
-                "iter.Iter" => Kind::v_Iterator(0),
-                "tuple" => Kind::v_Tuple,
-                "option" => Kind::v_Option,
-                "result" => Kind::v_Result,
-                "fn" => Kind::v_Function,
-                name => match super::inference::view_index(name) {
-                    Some(view) => Kind::v_Iterator(view as u64 + 1),
-                    None => {
-                        let next = names.len() as u64;
-                        Kind::v_Named(*names.entry(name).or_insert(next))
-                    }
-                },
-            },
+            p_kind: known_kind(name).unwrap_or_else(|| {
+                let next = names.len() as u64;
+                Kind::v_Named(*names.entry(name).or_insert(next))
+            }),
             p_start: args.start as u64,
             p_arity: args.len() as u64,
         }).collect());
-        use super::inference::Projection;
         let edges = RvList::new(edges.iter().map(|edge| rv_TypeEdge {
             p_expected: edge.expected,
             p_actual: edge.actual,
-            p_access: match edge.access {
-                Projection::Direct => rv_Projection::v_Direct,
-                Projection::Item(id) => rv_Projection::v_Item(id),
-                Projection::IterIndex(index) => rv_Projection::v_IterIndex(index),
-                Projection::IterValue(byte, ch) => rv_Projection::v_IterValue(byte, ch),
-                Projection::Tuple(index) => rv_Projection::v_Tuple(index as u64),
-                Projection::Payload => rv_Projection::v_Payload,
-                Projection::Error => rv_Projection::v_Error,
-                Projection::Input(index) => rv_Projection::v_Input(index as u64),
-                Projection::Output => rv_Projection::v_Output,
-            },
+            p_access: projection(edge.access),
         }).collect());
         let result = rv_infer_types(nodes, RvList(terms.arguments.clone()), edges);
         super::inference::Solution {

@@ -76,55 +76,61 @@ fn can_bind_type(list<TypeTerm> terms, list<int> parts, list<int> links, int var
 // using earlier constraints before selecting the next part of the value.
 fn projected_type(TypeTerm source, list<int> parts, Projection access) -> int {
     if !type_parts_fit(source, list_len(parts)) { return 0; }
+    select_projection(source.kind, source.arity, access, |index| parts[source.start + index])
+}
+
+// Both the in-progress graph and the completed table supply an argument
+// by index. Check its position before asking either caller for a value.
+fn select_projection(TypeKind kind, int arity, Projection access, fn(int) -> int part) -> int {
     match access {
         Projection::Item(byte_type) {
-            if source.kind == TypeKind::Bytes { return byte_type; }
-            if source.kind == TypeKind::Array && source.arity == 2 { return parts[source.start]; }
-            if source.kind == TypeKind::List && source.arity == 1 { return parts[source.start]; }
+            if kind == TypeKind::Bytes { return byte_type; }
+            if kind == TypeKind::Array && arity == 2 { return part(0); }
+            if kind == TypeKind::List && arity == 1 { return part(0); }
         }
         Projection::IterIndex(index) {
-            if source.kind == TypeKind::Map && source.arity == 2 { return parts[source.start]; }
-            match source.kind {
+            if kind == TypeKind::Map && arity == 2 { return part(0); }
+            match kind {
                 TypeKind::Array | TypeKind::List | TypeKind::Bytes | TypeKind::Text | TypeKind::Set |
                 TypeKind::Keys | TypeKind::Values | TypeKind::Iterator(_) { return index; }
                 _ {}
             }
         }
         Projection::IterValue(byte_type, character) {
-            match source.kind {
+            match kind {
                 TypeKind::Bytes { return byte_type; }
                 TypeKind::Text { return character; }
                 TypeKind::List | TypeKind::Set | TypeKind::Iterator(_) {
-                    if source.arity == 1 { return parts[source.start]; }
+                    if arity == 1 { return part(0); }
                 }
-                TypeKind::Array { if source.arity == 2 { return parts[source.start]; } }
-                TypeKind::Keys { if source.arity == 2 { return parts[source.start]; } }
+                TypeKind::Array { if arity == 2 { return part(0); } }
+                TypeKind::Keys { if arity == 2 { return part(0); } }
                 TypeKind::Map | TypeKind::Values {
-                    if source.arity == 2 { return parts[source.start + 1]; }
+                    if arity == 2 { return part(1); }
                 }
                 _ {}
             }
         }
         Projection::Tuple(index) {
-            if source.kind == TypeKind::Tuple && index < source.arity { return parts[source.start + index]; }
+            if kind == TypeKind::Tuple && index < arity { return part(index); }
         }
         Projection::Payload {
-            if (source.kind == TypeKind::Option || source.kind == TypeKind::Result) && source.arity > 0 {
-                return parts[source.start];
+            if (kind == TypeKind::Option || kind == TypeKind::Result) && arity > 0 {
+                return part(0);
             }
         }
         Projection::Error {
-            if source.kind == TypeKind::Result && source.arity == 2 { return parts[source.start + 1]; }
+            if kind == TypeKind::Result && arity == 2 { return part(1); }
         }
         Projection::Input(index) {
             // The last slot is the result. Do not increment an unchecked index.
-            if source.kind == TypeKind::Function && source.arity > 0 && index < source.arity - 1 {
-                return parts[source.start + index];
+            if kind == TypeKind::Function && arity > 0 && index < arity - 1 {
+                return part(index);
             }
         }
         Projection::Output {
-            if source.kind == TypeKind::Function && source.arity > 0 {
-                return parts[source.start + source.arity - 1];
+            if kind == TypeKind::Function && arity > 0 {
+                return part(arity - 1);
             }
         }
         Projection::Direct {}
