@@ -556,7 +556,13 @@ for world capacity, contact, clock and query checks. The clock oracle
 uses exact multiples of 1/1024 second for integer ticks and remainders.
 Run `python3 tools/contracts.py stdlib.platform stdlib.windows_arguments --seed 9381 --cases 128`
 for the Windows wildcard and UTF-16 checks. Supply paths from the fixture
-so the same ordered substitutions run on every host. The compiler suites
+so the same ordered substitutions run on every host.
+Run `python3 tools/contracts.py stdlib.windows_arguments --stage 2 --cases 128 --seed 934100 --sdk-coverage`
+to check `_shortcut_description` and `_shortcut_args` during input trials.
+Each field adds two quotes plus a separator or final NUL. Quoting
+may at most double the input units before that overhead.
+
+The compiler suites
 pass all frontend files to `rustv test --lcov`. Only lines inside
 `compiler/` count toward the reported execution totals. Test the driver
 separately with the randomized frontend checks above.

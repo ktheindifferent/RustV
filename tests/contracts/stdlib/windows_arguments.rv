@@ -66,8 +66,29 @@ fn test_windows_timer_arguments() -> result<unit> {
     test.equal([for word in words { word.units }], items);
     return trials(|n| {
         let prefix = text.repeat("\\", n % 64);
-        let fields = [u.utf16(prefix), u.utf16(prefix + "\"b"), u.utf16("a " + prefix)];
+        let name = sample_text(n);
+        let description = _shortcut_description(name);
+        test.equal(description, "RustV SDK timer " + name);
+        test.equal(text.byte_len(description), 16 + text.byte_len(name));
+
+        let broken = if n & 1 == 0 { 0xd800u16 } else { 0xdc00u16 };
+        let fields = [u.utf16(prefix), u.utf16(prefix + "\"b"), u.utf16("a " + prefix),
+                      u.utf16("🌱" + int_text(n)), [broken, 42u16, 63u16]];
         let data = _shortcut_args(fields)?;
+        // Two quotes per field, separators and a single final NUL.
+        // A quote or a trailing backslash expands to at most two units.
+        let mut size = 0;
+        for field in fields { size += list_len(field); }
+        let overhead = 3 * list_len(fields);
+        test.expect(list_len(data) >= overhead + size && list_len(data) <= overhead + 2 * size,
+                    "shortcut command line length");
+        test.equal(list_last(data), some(0u16));
+        for i in 0..list_len(data) - 1 { test.expect(data[i] != 0u16, "early terminator"); }
+        let mut invalid = u.utf16(prefix);
+        push(invalid, 0u16);
+        push(invalid, broken);
+        test.equal(_shortcut_args([fields[1], invalid, fields[2]]),
+                   err("timer argument contains a NUL character"));
         let decoded = arguments([for i in 0..list_len(data) - 1 { data[i] }]);
         test.equal([for arg in decoded { arg.units }], fields);
         ok(())

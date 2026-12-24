@@ -1039,6 +1039,13 @@ login items. Replay 3 to see the checks for restoring a prior schedule,
 link and login bytes after launch fails. The [public timer tests](../tests/contracts/stdlib/service.rv)
 exercise invalid names, deadline calculations and argument escaping.
 
+Run `python3 tools/contracts.py stdlib.windows_arguments --stage 2 --cases 128 --seed 934100 --sdk-coverage`
+to test Windows shortcuts on any host. The tests compare each description
+with the expected prefix and name, check the UTF-8 byte count and pass
+the quoted arguments through the Windows parser. Each field must survive
+as its original UTF-16 units, including isolated surrogates. Only the
+final terminator can be zero.
+
 The [vault tests](../tests/contracts/stdlib/vault.rv) use a temporary data
 home. Each generated transaction must either publish all requested
 changes or leave the file untouched. Replay zero for the longest name
