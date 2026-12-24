@@ -15,6 +15,10 @@ pub use stream::*;
 mod writer;
 pub use writer::*;
 
+// Keep the one-shot native callback signatures, including non-Clone results.
+pub use stream::rv_with_reader;
+pub use writer::rv_with_writer;
+
 fn prompted(prompt: String, secret: bool) -> Result<Option<String>, String> {
     let mut line = String::new();
     let ask = |newline, budget| {

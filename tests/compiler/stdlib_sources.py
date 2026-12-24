@@ -112,6 +112,7 @@ def main():
     assert {"io.next_line", "io.next_line_bounded", "io.read_line", "io.read_until"} <= set(functions["io"]["rustv"])
     assert {"io.tail_lines", "io.prompt_line", "io.secret_line", "io.write_line"} <= set(functions["io"]["rustv"])
     assert {"io.write", "io.write_bytes", "io.write_text", "io.flush"} <= set(functions["io"]["rustv"])
+    assert {"io.with_reader", "io.with_writer"} <= set(functions["io"]["rustv"])
     assert {"io.stage", "io.stage_detailed", "io.commit", "io.commit_detailed", "io.discard",
             "io.commit_until", "io.commit_until_detailed"} <= set(functions["io"]["rustv"])
     assert {"io.local_exchange_line", "io.local_read_line", "io.local_write_line"} <= set(functions["io"]["rustv"])

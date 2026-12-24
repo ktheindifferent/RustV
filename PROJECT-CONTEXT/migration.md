@@ -275,6 +275,12 @@ line endings in their 64 KiB budget and trim all trailing CR and LF. The
 native adapter retains terminal echo guards across the prompt and read.
 `tail_lines` rotates a growing circular list with `list_swap`.
 
+`core/io.rv` opens or stages a scoped file, invokes the callback, then
+closes, discards or publishes it. Expire the weak handle before cleanup.
+The adapters retain the one-shot callback and its result so Rust callers
+can return non-Clone types. Check `python3 tests/stages/io_scopes.py`
+including callback cancellation.
+
 `core/io/io_write.rv` checks staged destinations, masks modes and orders each
 operation through directory sync. `stdlib/modules/io/io_writer.rs` takes the
 owner once and holds the temporary handle until the rename. Take it before

@@ -308,3 +308,39 @@ fn test_io_local_frames() -> result<unit> {
     test.equal(io.local_read_line(peer,1),err("local socket frame exceeds size limit"));
     ok(())
 }
+
+fn test_io_scope_expiry() -> result<unit> {
+    let dir = fs.temporary()?;
+    let file = fs.join(dir.path, "scope");
+    trials(|n| {
+        let data = sample_bytes(n, n % 113 + 1);
+        let writer = io.with_writer(file, |output| {
+            io.write(output, data)?;
+            io.flush(output)?;
+            test.expect(is_err(io.commit(output)), "only the enclosing scope publishes");
+            ok(output)
+        })?;
+        test.expect(is_err(io.write(writer, data)), "expired writer");
+        let failed = io.with_writer(file, |output| {
+            io.write(output, b"never published")?;
+            return err::<int>("callback failed");
+        });
+        test.equal(failed, err("callback failed"));
+        let input = io.with_reader(file, |reader| {
+            test.expect(is_err(io.close(reader)), "only the enclosing scope closes");
+            test.equal(io.tell(reader)?, 0);
+            test.equal(io.peek_byte(reader)?, io.peek_byte(reader)?);
+            let initial = io.peek_byte(reader)?;
+            test.equal(io.read_byte(reader)?, initial);
+            test.equal(io.tell(reader)?, 1);
+            test.equal(io.read_all(reader, MAX_INT)?, data[1..]);
+            test.equal(io.peek_byte(reader)?, none::<int>());
+            test.equal(io.read_byte(reader)?, none::<int>());
+            ok(reader)
+        })?;
+        test.expect(is_err(io.read_byte(input)), "expired reader");
+        let read = io.with_reader(file, |reader| io.read_all(reader, MAX_INT));
+        test.equal(read?, data);
+        ok(())
+    })
+}

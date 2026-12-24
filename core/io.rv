@@ -116,3 +116,26 @@ fn local_exchange_line(io.LocalStream stream, text line) -> result<text> {
     io.local_write_line(stream,line)?;
     option_ok_or(io.local_read_line(stream,65536)?,"connection closed before returning a line")
 }
+
+// The adapter lends the callback a weak handle and keeps its generic
+// return value. The loan expires before either close or publication.
+// Close the owner even on a callback error, preserving the first failure.
+fn with_reader(path file, mut fn(io.Reader) -> result<unit> invoke) -> result<unit> {
+    let owner = io.open(file)?;
+    let outcome = invoke(owner);
+    let closed = io.close(owner);
+    outcome?;
+    closed
+}
+
+fn with_writer(path file, mut fn(io.Writer) -> result<unit> invoke) -> result<unit> {
+    let owner = io.stage(file)?;
+    match invoke(owner) {
+        ok(_) { io.commit(owner) }
+        err(problem) {
+            // A failed write may already have discarded the staged file.
+            let ignored = io.discard(owner);
+            err(problem)
+        }
+    }
+}

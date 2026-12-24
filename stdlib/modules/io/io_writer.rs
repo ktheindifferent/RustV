@@ -263,22 +263,15 @@ pub async fn rv_with_writer<T>(
     file: PathBuf,
     body: impl AsyncFnOnce(Writer) -> Result<T, String>,
 ) -> Result<T, String> {
-    let owner = rv_stage(file).await?;
-    let lifetime = Arc::new(());
-    let writer = Writer(owner.0.as_ref().map(|state| state.scoped(&lifetime)));
-    let result = body(writer).await;
-    drop(lifetime);
-    match result {
-        Ok(value) => {
-            rv_commit(owner).await?;
-            Ok(value)
-        }
-        Err(problem) => {
-            // A failed write may have already discarded the file.
-            let _ = rv_discard(owner).await;
-            Err(problem)
-        }
-    }
+    let mut call = super::handle::Loan {
+        run: Some(body),
+        result: None,
+        lend: |owner: Writer, lifetime| {
+            Writer(owner.0.as_ref().map(|state| state.scoped(lifetime)))
+        },
+    };
+    super::pipelines::rv_with_writer(file, &mut call).await?;
+    Ok(call.result.expect("successful writer callback"))
 }
 
 pub fn rv_commit_until(

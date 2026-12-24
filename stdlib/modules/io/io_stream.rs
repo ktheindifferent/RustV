@@ -205,15 +205,15 @@ pub async fn rv_with_reader<T>(
     file: PathBuf,
     body: impl AsyncFnOnce(Reader) -> Result<T, String>,
 ) -> Result<T, String> {
-    let owner = rv_open(file).await?;
-    let lifetime = Arc::new(());
-    let reader = Reader(owner.0.as_ref().map(|state| state.scoped(&lifetime)));
-    let result = body(reader).await;
-    drop(lifetime);
-    let close = rv_close(owner).await;
-    let value = result?;
-    close?;
-    Ok(value)
+    let mut call = super::handle::Loan {
+        run: Some(body),
+        result: None,
+        lend: |owner: Reader, lifetime| {
+            Reader(owner.0.as_ref().map(|state| state.scoped(lifetime)))
+        },
+    };
+    super::pipelines::rv_with_reader(file, &mut call).await?;
+    Ok(call.result.expect("successful reader callback"))
 }
 
 pub fn rv_tell(reader: Reader) -> TaskFuture<Result<u64, String>> {
