@@ -3,8 +3,9 @@
 //! Use its synchronous functions for the SDK too.
 use crate::unicode::shared::{self, text_values as values};
 use rustv_std::RvList;
-use values::rv__case_one;
-pub use values::{SplitPair, View};
+pub use values::{
+    Codepoints, Lines, Lowercase, Split, SplitPair, TrimmedLines, Uppercase, View, Words,
+};
 
 include!("text.rs");
 
@@ -17,6 +18,13 @@ macro_rules! forward {
 }
 
 forward! {
+    rv_iter_codepoints(source: String) -> Codepoints;
+    rv_iter_lowercase(source: String) -> Lowercase;
+    rv_iter_uppercase(source: String) -> Uppercase;
+    rv_iter_lines(source: String) -> Lines;
+    rv_iter_trimmed_lines(source: String) -> TrimmedLines;
+    rv_iter_words(source: String) -> Words;
+    rv_iter_split(source: String, separator: String) -> Split;
     rv_decimal(value: f64) -> String;
     rv_decimal32(value: f32) -> String;
     rv_fixed(value: f64, places: u64) -> Result<String, String>;

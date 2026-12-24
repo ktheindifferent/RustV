@@ -140,7 +140,7 @@ strings in JSON.
 `core/text/text_case.rv` uses the Unicode 18 property trie and translation
 pool in `core/text/unicode_case.bin`. Lowercasing a whole string delays
 a possible final sigma until the next significant character. Lazy
-views map one scalar at a time. Their Rust and browser adapters use
+views map one scalar at a time. `core/text/text_segments.rv` and the browser adapter use
 `_case_one` and preserve U+0000 by marking unused positions with
 0x110000. Use `bootstrap/assets.rs` to supply bundled data in a
 separate namespace for each embedded module. This keeps library

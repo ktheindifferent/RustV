@@ -6,11 +6,6 @@ pub use storage::*;
 
 #[path = "text/text_segments.rs"]
 mod segments;
-pub use segments::{
-    rv_iter_codepoints, rv_iter_lines, rv_iter_lowercase, rv_iter_split, rv_iter_trimmed_lines,
-    rv_iter_uppercase, rv_iter_words, Codepoints, Lines, Lowercase, Split, TrimmedLines, Uppercase,
-    Words,
-};
 
 pub async fn rv_debug_literal(value: String) -> String {
     format!("{value:?}")

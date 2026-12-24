@@ -341,3 +341,38 @@ fn test_text_decimal_output() -> result<unit> {
         ok(())
     })
 }
+
+fn test_text_lazy_segments() -> result<unit> {
+    trials(|n| {
+        let part = "A" + int_text(n) + "é雪🦔";
+        let sep = if n % 2 == 0 { "🌱:" } else { "abababababa" };
+        let split = t.iter_split(sep + part + sep + sep, sep);
+        let want = ["", part, "", ""];
+        let mut right = list<text>();
+        for field in split {
+            let mut left = list<text>();
+            for inner in split { push(left, inner); }
+            test.equal(left, want);
+            push(right, field);
+        }
+        test.equal(right, want);
+        let lines = t.iter_lines("\r\n" + part + "\n\n\r");
+        let words = t.iter_words(" \u{a0}" + part + "　β\n  ");
+        let trimmed = t.iter_trimmed_lines(" \r\n　" + part + "   雪　\r\n\n\tβ");
+        test.equal([for line in lines { line }], ["", part, "", "\r"]);
+        test.equal([for item in words { item }], [part, "β"]);
+        test.equal([for item in trimmed { item }], [part + "   雪", "β"]);
+        let points = t.iter_codepoints(part);
+        test.equal([for point in points { point }], t.codepoints(part));
+        ok(())
+    })?;
+    let scalars = t.iter_split("Å雪🦔", "");
+    test.equal([for s in scalars { s }], ["", "Å", "雪", "🦔", ""]);
+    let empty = t.iter_split("", "");
+    test.equal([for s in empty { s }], ["", ""]);
+    let lower = t.iter_lowercase("İΣ\u{0}");
+    let upper = t.iter_uppercase("aß\u{0}");
+    test.equal([for p in lower { p }], [105, 775, 963, 0]);
+    test.equal([for p in upper { p }], [65, 83, 83, 0]);
+    ok(())
+}

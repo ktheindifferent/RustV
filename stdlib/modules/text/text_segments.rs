@@ -1,116 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Adapt RustV byte cursors to the host's borrowed iterator interface.
+use super::values::{
+    rv__case_step, rv__line_step, rv__read_point, rv__split_step, rv__word_step, Codepoints,
+    Lines, Lowercase, Split, TrimmedLines, Uppercase, View, Words,
+};
 use rustv_std::RvSequence;
-use std::sync::Arc;
 
-#[derive(Clone)]
-pub struct Lines(Arc<String>);
-
-impl RvSequence for Lines {
-    type Item = String;
-
-    fn elements(&self) -> impl Iterator<Item = String> + '_ {
-        self.0.lines().map(str::to_owned)
-    }
+fn reader(input: &str) -> impl Fn(u64) -> u64 + Copy + '_ {
+    move |at| u64::from(input.as_bytes()[at as usize])
 }
-
-pub async fn rv_iter_lines(source: String) -> Lines {
-    Lines(Arc::new(source))
-}
-
-#[derive(Clone)]
-pub struct Codepoints(Arc<String>);
 
 impl RvSequence for Codepoints {
     type Item = u64;
 
     fn elements(&self) -> impl Iterator<Item = u64> + '_ {
-        self.0.chars().map(u64::from)
+        let input = self.p_source.as_str();
+        let mut pos = 0;
+        std::iter::from_fn(move || {
+            let (point, next) = rv__read_point(input.len() as u64, pos, reader(input))?;
+            pos = next;
+            Some(point)
+        })
     }
 }
 
-pub async fn rv_iter_codepoints(source: String) -> Codepoints {
-    Codepoints(Arc::new(source))
+fn mapped(source: &View, upper: bool) -> impl Iterator<Item = u64> + '_ {
+    let input = source.as_str();
+    let mut pos = 0;
+    std::iter::from_fn(move || {
+        let ((a, b, c), next) = rv__case_step(input.len() as u64, pos, upper, reader(input))?;
+        pos = next;
+        Some(IntoIterator::into_iter([a, b, c]).take_while(|&point| point < 0x110000))
+    })
+    .flatten()
 }
-
-fn mapped(ch: char, upper: bool) -> impl Iterator<Item = u64> {
-    let (a, b, c) = super::rv__case_one(u64::from(ch), upper);
-    IntoIterator::into_iter([a, b, c]).take_while(|&code| code < 0x110000)
-}
-
-/// Per-scalar casing retains expansions without allocating the mapped string.
-/// Whole-string casing (notably final sigma) is available through rv_lower.
-#[derive(Clone)]
-pub struct Lowercase(Arc<String>);
 
 impl RvSequence for Lowercase {
     type Item = u64;
 
     fn elements(&self) -> impl Iterator<Item = u64> + '_ {
-        self.0.chars().flat_map(|ch| mapped(ch, false))
+        mapped(&self.p_source, false)
     }
 }
-
-pub async fn rv_iter_lowercase(source: String) -> Lowercase {
-    Lowercase(Arc::new(source))
-}
-
-#[derive(Clone)]
-pub struct Uppercase(Arc<String>);
 
 impl RvSequence for Uppercase {
     type Item = u64;
 
     fn elements(&self) -> impl Iterator<Item = u64> + '_ {
-        self.0.chars().flat_map(|ch| mapped(ch, true))
+        mapped(&self.p_source, true)
     }
 }
 
-pub async fn rv_iter_uppercase(source: String) -> Uppercase {
-    Uppercase(Arc::new(source))
+fn slices<'a>(
+    input: &'a str,
+    advance: impl Fn(u64) -> Option<(u64, u64, u64)> + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    let mut pos = 0;
+    std::iter::from_fn(move || {
+        let (first, end, next) = advance(pos)?;
+        pos = next;
+        Some(input[first as usize..end as usize].to_owned())
+    })
 }
 
-#[derive(Clone)]
-pub struct Words(Arc<String>);
+impl RvSequence for Lines {
+    type Item = String;
+
+    fn elements(&self) -> impl Iterator<Item = String> + '_ {
+        let input = self.p_source.as_str();
+        slices(input, move |pos| rv__line_step(input.len() as u64, pos, reader(input)))
+    }
+}
 
 impl RvSequence for Words {
     type Item = String;
 
     fn elements(&self) -> impl Iterator<Item = String> + '_ {
-        self.0.split_whitespace().map(str::to_owned)
+        let input = self.p_source.as_str();
+        slices(input, move |pos| rv__word_step(input.len() as u64, pos, false, reader(input)))
     }
 }
-
-pub async fn rv_iter_words(source: String) -> Words {
-    Words(Arc::new(source))
-}
-
-#[derive(Clone)]
-pub struct Split(Arc<(String, String)>);
-
-impl RvSequence for Split {
-    type Item = String;
-
-    fn elements(&self) -> impl Iterator<Item = String> + '_ {
-        let (source, separator) = self.0.as_ref();
-        source.split(separator).map(str::to_owned)
-    }
-}
-
-pub async fn rv_iter_split(source: String, separator: String) -> Split {
-    Split(Arc::new((source, separator)))
-}
-
-/// A reusable view over nonblank lines. Only yielded strings are copied.
-#[derive(Clone)]
-pub struct TrimmedLines(Arc<String>);
 
 impl RvSequence for TrimmedLines {
     type Item = String;
 
     fn elements(&self) -> impl Iterator<Item = String> + '_ {
-        self.0.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+        let input = self.p_source.as_str();
+        slices(input, move |pos| rv__word_step(input.len() as u64, pos, true, reader(input)))
     }
 }
 
-pub async fn rv_iter_trimmed_lines(source: String) -> TrimmedLines {
-    TrimmedLines(Arc::new(source))
+impl RvSequence for Split {
+    type Item = String;
+
+    fn elements(&self) -> impl Iterator<Item = String> + '_ {
+        let input = self.p_source.as_str();
+        let separator = self.p_separator.as_str();
+        slices(input, move |pos| {
+            rv__split_step(self.p_plan.clone(), input.len() as u64, pos, reader(input), reader(separator))
+        })
+    }
 }

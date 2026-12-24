@@ -39,7 +39,7 @@ PARTS = {
     "stats": ("stats_series",),
     "tensor": ("tensor_quantized", "tensor_spatial"),
     "tracing": ("json_string",),
-    "text": ("byte_search", "text_case", "text_views", "decimal", "decimal_shortest", "text_decimal"),
+    "text": ("byte_search", "text_case", "text_views", "text_segments", "decimal", "decimal_shortest", "text_decimal"),
     "uefi": ("uefi_serial", "uefi_ata", "uefi_io", "uefi_timer", "uefi_events", "uefi_fault", "uefi_link"),
     "ui": ("ui_view", "ui_overlay", "ui_canvas"),
     "url": ("url_address",),

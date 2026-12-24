@@ -39,6 +39,8 @@ def main():
     assert {"math.isqrt", "math.mul_div", "math.hypot_int", "math.total_less",
             "math.integer", "math.fixed64", "math.checked_add", "math.checked_div_euclid", "math.saturating_mul",
             "math.wrapping_sub", "math.abs_diff", "math.rotate_left", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])
+    assert {"text.iter_codepoints", "text.iter_lines", "text.iter_trimmed_lines", "text.iter_split",
+            "text.iter_lowercase", "text.iter_uppercase", "text.iter_words"} <= set(functions["text"]["rustv"])
     assert {"text.char_windows", "text.char_offset", "text.ellipsize", "text.escape_html",
             "text.wrap", "text.dedent", "text.rsplit_once", "text.find", "text.split_once",
             "text.view_find", "text.view_trim", "text.view_split", "text.view_join",

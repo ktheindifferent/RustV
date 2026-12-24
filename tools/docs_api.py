@@ -285,6 +285,7 @@ def rustv_sources():
     yield "math", ROOT / "core/text/math_text.rv"
     yield "text", ROOT / "core/text/text_case.rv"
     yield "text", ROOT / "core/text/text_views.rv"
+    yield "text", ROOT / "core/text/text_segments.rv"
     yield "text", ROOT / "core/text/text_decimal.rv"
     yield "bytes", ROOT / "core/bytes/byte_runs.rv"
     yield "bytes", ROOT / "core/bytes/byte_segments.rv"

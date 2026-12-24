@@ -1,4 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+pub type Codepoints = rv_Codepoints;
+pub type Lines = rv_Lines;
+pub type Lowercase = rv_Lowercase;
+pub type Split = rv_Split;
+pub type TrimmedLines = rv_TrimmedLines;
+pub type Uppercase = rv_Uppercase;
+pub type Words = rv_Words;
 pub type SplitPair = rv_SplitPair;
 
 impl Eq for SplitPair {}

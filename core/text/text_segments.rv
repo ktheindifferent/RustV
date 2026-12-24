@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reusable cursors keep the input alive. Each traversal starts at byte
+// zero and advances independently, including two loops over one cursor.
+use std text as raw;
+
+struct Codepoints(private raw.View source);
+struct Lines(private raw.View source);
+struct TrimmedLines(private raw.View source);
+struct Words(private raw.View source);
+struct Lowercase(private raw.View source);
+struct Uppercase(private raw.View source);
+struct Split(private raw.View source, private raw.View separator, private _Pattern plan);
+
+fn iter_codepoints(text source) -> Codepoints { Codepoints(raw.view(source)) }
+fn iter_lines(text source) -> Lines { Lines(raw.view(source)) }
+fn iter_trimmed_lines(text source) -> TrimmedLines { TrimmedLines(raw.view(source)) }
+fn iter_words(text source) -> Words { Words(raw.view(source)) }
+fn iter_lowercase(text source) -> Lowercase { Lowercase(raw.view(source)) }
+fn iter_uppercase(text source) -> Uppercase { Uppercase(raw.view(source)) }
+
+fn iter_split(text source, text separator) -> Split {
+    let plan = _prepare(raw.byte_len(separator), |i| text_byte_at(separator, i));
+    Split(raw.view(source), raw.view(separator), plan)
+}
+
+// The backing text is valid UTF-8. A byte offset from a caller can
+// still point at the end of the view or inside a multibyte scalar.
+fn _read_point(int size, int at, fn(int) -> int read) -> option<(int,int)> {
+    if at >= size { return none(); }
+    let first = read(at);
+    if first < 128 { return some((first, at+1)); }
+    if first < 192 { return none(); }
+    let width = _next(first);
+    let mut value = first & (127 >> width);
+    for i in 1..width { value = (value << 6) | (read(at+i) & 63); }
+    some((value, at+width))
+}
+
+fn _case_step(int size, int at, bool upper, fn(int) -> int read) -> option<((int,int,int),int)> {
+    let (point, next) = _read_point(size, at, read)?;
+    some((_case_one(point, upper), next))
+}
+
+// Each segment returns a half-open range and the next cursor position.
+// LF ends a line. Strip a preceding CR only when paired with that LF.
+fn _line_step(int size, int at, fn(int) -> int read) -> option<(int,int,int)> {
+    if at >= size { return none(); }
+    let mut end = at;
+    while end < size && read(end) != 10 { end += 1; }
+    if end == size { return some((at, end, end)); }
+    let stop = if end > at && read(end-1) == 13 { end-1 } else { end };
+    some((at, stop, end+1))
+}
+
+// Use the same Unicode whitespace data as eager trim. Remember the
+// last non-space caret so a trimmed line needs no backward scan.
+fn _word_step(int size, mut int at, bool lines, fn(int) -> int read) -> option<(int,int,int)> {
+    let mut first = size;
+    let mut last = size;
+    while let some((point, next)) = _read_point(size, at, |i| read(i)) {
+        if is_whitespace(point) {
+            if first < size && (!lines || point == 10) { return some((first, last, next)); }
+        } else {
+            if first == size { first = at; }
+            last = next;
+        }
+        at = next;
+    }
+    if first == size { return none(); }
+    some((first, last, size))
+}
+
+// For an empty separator emit both empty edge fields and advance one
+// scalar at a time. For a nonempty separator reuse its search plan.
+fn _split_step(_Pattern plan, int size, int pos, fn(int) -> int read,
+               fn(int) -> int letter) -> option<(int,int,int)> {
+    if plan.width == 0 {
+        if pos == 0 { return some((0, 0, 1)); }
+        let at = pos-1;
+        if at > size { return none(); }
+        let end = if at == size { size } else { at + _next(read(at)) };
+        let step = if at == size { pos+1 } else { end+1 };
+        return some((at, end, step));
+    }
+    if pos > size { return none(); }
+    let some(hit) = _scan(plan, size-pos, |i| read(pos+i), |i| _word(pos+i, |j| read(j)), letter)
+        else { return some((pos, size, size+1)); };
+    let end = pos+hit;
+    some((pos, end, end+plan.width))
+}
