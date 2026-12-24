@@ -66,8 +66,11 @@ fn _sv_local(native.View data, _SvSpan name) -> _SvSpan {
     if colon < name.end { _SvSpan(colon + 1, name.end) } else { name }
 }
 
-fn _sv_part(native.View data, _SvSpan s, int split) -> _SvSpan {
-    _sv_trim(data, _SvSpan(s.at, _sv_find(data, s.at, s.end, split)))
+// Trimming can move both ends. Keep the delimiter position so the
+// next token starts at the original boundary without a second scan.
+fn _sv_part(native.View data, _SvSpan s, int split) -> (_SvSpan, int) {
+    let end = _sv_find(data, s.at, s.end, split);
+    (_sv_trim(data, _SvSpan(s.at, end)), end)
 }
 
 fn _sv_word(native.View data, int at, int end) -> _SvSpan {
@@ -80,9 +83,9 @@ fn _sv_word(native.View data, int at, int end) -> _SvSpan {
 fn _sv_ref(native.View data, mut _SvSpan s) -> _SvSpan {
     s = _sv_trim(data, s);
     if _sv_match(data, s.at, s.end, b"url(") {
-        let end = _sv_find(data, s.at + 4, s.end, 41);
+        let (inner, end) = _sv_part(data, _SvSpan(s.at + 4, s.end), 41);
         if end == s.end { return _sv_none(); }
-        s = _sv_trim(data, _SvSpan(s.at + 4, end));
+        s = inner;
         let quote = _sv_at(data, s);
         if (quote == 39 || quote == 34) && s.at + 1 < s.end && native.u8(data, s.end - 1) == quote {
             s = _SvSpan(s.at + 1, s.end - 1);

@@ -373,6 +373,19 @@ such as GdkPixbuf with AVIF support. Compare each row with the input
 RGBA bytes, adding opaque alpha for RGB and skipping row padding. An
 encoder change can preserve the pixels while changing the checksum.
 
+Run `python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.raster_svg_geometry stdlib.raster_svg_filters stdlib.raster_svg_pixels --stage 2 --seed 734515 --cases 256 --sdk-coverage --timeout 1200`.
+[Input trials](../tests/contracts/stdlib/raster_svg_input.rv) distinguish
+IDs ending in a decoded character from IDs ending in whitespace. XML
+forbids NUL, so the parser can use it as padding and shorten only the
+decoded spans. [Filter trials](../tests/contracts/stdlib/raster_svg_filters.rv)
+scan each clipped half-open window directly. Clip its ends independently
+or large radii will miss pixels near the opposite edge. Browser kernels
+can differ by a pixel at small radii. The pixel suite links unmodified
+declarations through `FRAGMENTS` to check control points, premultiplied
+bytes and out-of-range channel indices separately from image decoding.
+Keep the delimiter offset from `_sv_part` when trimming a transform name
+or local URL. A space before the delimiter must not shift the next token.
+
 Run `python3 tools/contracts.py stdlib.sensors --stage 2 --replay 8082603314235940354`
 for a pressure pair starting at 0x7ffff and replay 91591 for 0x80000.
 The latter raw count marks a skipped channel. Compare the nearest

@@ -229,4 +229,6 @@ Use paths, basic shapes, groups, transforms and local `<use>` instances. The ren
 
 When updating artwork from an earlier SDK, check antialiased edges, gradient interpolation and filtered regions. `rebeccapurple` resolves to `#663399`. Displacement maps apply the specified scale once to unassociated color values. Express an intended sampling offset of 4 pixels with `scale="8"` and a channel at full intensity.
 
+Local references match the decoded ID exactly. For example, `href="#a"` selects `id="&#97;"` and leaves `id="a "` alone. For erosion and dilation, a positive integer radius `r` on one axis includes pixels from `x - r` through `x + r - 1` along that axis. The renderer clips the sample window to the image.
+
 The reader accepts UTF-8 and the predefined and numeric XML references. It rejects document type subsets, more than 128 nested elements and more than 262,144 elements. Complex paths, repeated references, nested surfaces and filters also have work and memory limits. Simplify or flatten a drawing that exceeds a limit.

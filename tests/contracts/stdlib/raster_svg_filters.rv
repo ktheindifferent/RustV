@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std raster;
+use std test;
+use std text;
+
+// The input is a 2x2 red square, one pixel from the top. The filter
+// region is larger than the painted shape and covers the whole canvas.
+fn vf_apply(text steps) -> result<image> {
+    let start = "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='5'>";
+    let named = "<defs><rect id='dot' x='8' y='4' width='1' height='1' fill='lime'/></defs>";
+    let filter = "<filter id='p' filterUnits='userSpaceOnUse' color-interpolation-filters='sRGB' x='0' y='0' width='9' height='5'>";
+    let shape = "</filter><rect fill='red' x='3' y='1' width='2' height='2' filter='url(#p)'/></svg>";
+    let frame = raster.decode_svg(encoding.bytes(start+named+filter+steps+shape))?;
+    test.equal((image_width(frame),image_height(frame)),(9,5));
+    ok(frame)
+}
+
+fn vf_square(int x,int y) -> bool {
+    x >= 3 && x < 5 && y >= 1 && y < 3
+}
+
+fn test_svg_filter_motion() -> result<unit> {
+    trials(|n| {
+        let dx = draw(n,0)%11;
+        let dy = draw(n,1)%7;
+        let left = (n&1) != 0;
+        let up = (n&2) != 0;
+        let horizontal = if left { "-" } else { "" };
+        let vertical = if up { "-" } else { "" };
+        let shift = f" dx='{horizontal}{dx}' dy='{vertical}{dy}'";
+        let plain = vf_apply("<feOffset"+shift+"/>")?;
+        let shadow = vf_apply("<feDropShadow stdDeviation='0' flood-color='blue'"+shift+"/>")?;
+        for y in 0..5 {
+            for x in 0..9 {
+                let sx = if left { x+dx } else if x >= dx { x-dx } else { 9 };
+                let sy = if up { y+dy } else if y >= dy { y-dy } else { 5 };
+                let moved = vf_square(sx,sy);
+                test.equal(image_pixel(plain,x,y),if moved { 0xff0000ff } else { 0 });
+                let expected = if vf_square(x,y) { 0xff0000ff } else if moved { 0xffff } else { 0 };
+                test.equal(image_pixel(shadow,x,y),expected);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_svg_filter_blends() -> result<unit> {
+    trials(|n| {
+        let flood = "<feFlood flood-color='blue' result='b'/>";
+        // With pure red over pure blue, hue and color preserve blue's
+        // luminosity by reducing red to 11/30. The reverse operation
+        // lifts red and green to 19/89 before rounding to bytes.
+        let choices = [("normal",0xff0000ff),("multiply",0xff),("screen",0xff00ffff),
+            ("overlay",0xffff),("darken",0xff),("lighten",0xff00ffff),
+            ("color-dodge",0xffff),("color-burn",0xffff),("hard-light",0xff0000ff),
+            ("soft-light",0xffff),("difference",0xff00ffff),("exclusion",0xff00ffff),
+            ("hue",0x5e0000ff),("saturation",0xffff),("color",0x5e0000ff),
+            ("luminosity",0x3636ffff)];
+        let (mode,inside) = choices[n%list_len(choices)];
+        let blend = vf_apply(flood+f"<feBlend in='SourceGraphic' in2='b' mode='{mode}'/>")?;
+        let ops = [("over",0xff0000ff,0xffff),("in",0xff0000ff,0),("out",0,0),
+            ("atop",0xff0000ff,0xffff),("xor",0,0xffff),("lighter",0xff00ffff,0xffff),
+            ("arithmetic",0xff0000ff,0)];
+        let (op,p,q) = ops[draw(n,0)%list_len(ops)];
+        let composite = vf_apply(flood+f"<feComposite in='SourceGraphic' in2='b' operator='{op}' k2='1'/>")?;
+        for y in 0..5 {
+            for x in 0..9 {
+                test.equal(image_pixel(blend,x,y),if vf_square(x,y) { inside } else { 0xffff });
+                test.equal(image_pixel(composite,x,y),if vf_square(x,y) { p } else { q });
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_svg_filter_channels() -> result<unit> {
+    trials(|n| {
+        let r = draw(n,0)%256;
+        let g = draw(n,1)%256;
+        let b = draw(n,2)%256;
+        let solid = f"<feFlood flood-color='rgb({r},{g},{b})'/>";
+        let swap = "<feColorMatrix values='0 1 0 0 0  0 0 1 0 0  1 0 0 0 0  0 0 0 1 0'/>";
+        let rotated = vf_apply(solid+swap)?;
+        let transfer = "<feComponentTransfer><feFuncR type='table' tableValues='1 0'/>"+
+            "<feFuncG type='discrete' tableValues='0 1'/><feFuncB type='gamma' exponent='2'/>"+
+            "<feFuncA type='linear' slope='2'/></feComponentTransfer>";
+        let corrected = vf_apply(solid+transfer)?;
+        let expected = ((255-r)<<24)|((if g < 128 { 0 } else { 255 })<<16)|(((b*b+127)/255)<<8)|255;
+        for loc in [(0,0),(4,2),(8,4)] {
+            let (x,y) = loc;
+            test.equal(image_pixel(rotated,x,y),(g<<24)|(b<<16)|(r<<8)|255);
+            test.equal(image_pixel(corrected,x,y),expected);
+        }
+        ok(())
+    })
+}
+
+fn test_svg_filter_samples() -> result<unit> {
+    trials(|n| {
+        let amount = draw(n,0)%5;
+        let scale = 2*amount;
+        let flood = "<feFlood flood-color='red' result='map'/>";
+        let map = f"<feDisplacementMap in='SourceGraphic' in2='map' scale='{scale}'";
+        let moved = vf_apply(flood+map+" xChannelSelector='R' yChannelSelector='A'/>")?;
+        let period = 2+n%4;
+        let tile = vf_apply(f"<feOffset x='3' y='1' width='{period}' height='2'/><feTile/>")?;
+        let morph = vf_apply("<feMorphology radius='1' operator='dilate'/>")?;
+        for y in 0..5 {
+            for x in 0..9 {
+                let displaced = vf_square(x+amount,y+amount);
+                test.equal(image_pixel(moved,x,y),if displaced { 0xff0000ff } else { 0 });
+                let inside = (x+2*period-3)%period < 2;
+                test.equal(image_pixel(tile,x,y),if inside { 0xff0000ff } else { 0 });
+                let expanded = x >= 3 && x <= 5 && y >= 1 && y <= 3;
+                test.equal(image_pixel(morph,x,y),if expanded { 0xff0000ff } else { 0 });
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_svg_filter_convolution() -> result<unit> {
+    trials(|n| {
+        let mode = ["wrap","none","duplicate"][n%3];
+        let shifted = "<feOffset dx='-3' dy='-1'/>";
+        let conv = f"<feConvolveMatrix order='3 1' edgeMode='{mode}' kernelMatrix='1 0 0'/>";
+        let frame = vf_apply(shifted+conv)?;
+        for y in 0..5 {
+            for x in 0..9 {
+                let red = y < 2 && (x == 0 || (x == 8 && mode == "wrap"));
+                test.equal(image_pixel(frame,x,y),if red { 0xff0000ff } else { 0 });
+            }
+        }
+        let bad = ["order='0'","order='1' targetY='1' kernelMatrix='1'",
+            "order='3 1' kernelMatrix='1 2'","order='1' kernelMatrix='2 1'",
+            "order='129 1'","order='1 129'","order='2 1' kernelMatrix='1 2' targetX='2'"][n%7];
+        test.expect(is_err(vf_apply("<feConvolveMatrix "+bad+"/>")),"invalid convolution");
+        if n == 0 {
+            let kernel = text.repeat("0 ",64)+"1"+text.repeat(" 0",63);
+            let line = "<feConvolveMatrix order='128 1' targetX='63' preserveAlpha='true'";
+            let copy = vf_apply(line+" kernelMatrix='"+kernel+"'/>")?;
+            test.equal(image_bytes(copy),image_bytes(vf_apply("<feOffset/>")?));
+        }
+        ok(())
+    })
+}
+
+fn test_svg_filter_lighting() -> result<unit> {
+    trials(|n| {
+        let x = draw(n,0)%9;
+        let y = draw(n,1)%5;
+        let light = f" x='{x}' y='{y}' z='8'";
+        let direction = f" pointsAtX='{x}' pointsAtY='{y}' limitingConeAngle='1'";
+        let lights = ["<feDistantLight elevation='90'/>","<fePointLight"+light+"/>",
+            "<feSpotLight"+light+direction+"/>"];
+        let lamp = lights[n%3];
+        let tag = if n%2 == 0 { "feDiffuseLighting" } else { "feSpecularLighting" };
+        let lit = vf_apply(f"<{tag} surfaceScale='0' lighting-color='lime'>{lamp}</{tag}>")?;
+        test.equal(image_pixel(lit,x,y),0x00ff00ff);
+        if n%3 == 0 {
+            for i in 0..9 { test.equal(image_pixel(lit,i,y),0x00ff00ff); }
+        } else {
+            let next = image_pixel(lit,(x+4)%9,y);
+            if n%2 == 0 { test.expect(((next>>16)&255) < 255,"diffuse falloff"); }
+            else { test.expect((next&255) < 255,"specular falloff"); }
+        }
+        ok(())
+    })
+}
+
+fn test_svg_filter_references() -> result<unit> {
+    trials(|n| {
+        let label = f"layer{n}";
+        let first = f"<feOffset result='{label}' dx='-3'/>";
+        let second = "<feOffset in='SourceGraphic' dx='3' result='right'/>";
+        let merge = f"<feMerge><feMergeNode in='right'/><feMergeNode in='{label}'/></feMerge>";
+        let pair = vf_apply(first+second+merge)?;
+        for i in 0..9 {
+            test.equal(image_pixel(pair,i,1),if i < 2 || (i >= 6 && i < 8) { 0xff0000ff } else { 0 });
+        }
+        let href = ["#dot","#missing","missing.png","data:,ignored","https://example.invalid/blank"][n%5];
+        let linked = vf_apply(f"<feImage href='{href}'/>")?;
+        test.equal(image_pixel(linked,8,4),if n%5 == 0 { 0x00ff00ff } else { 0 });
+        test.equal(image_pixel(linked,3,2),0);
+        if n == 0 {
+            let steps = text.repeat("<feOffset/>",64);
+            let full = vf_apply(steps)?;
+            test.equal(image_pixel(full,3,2),0xff0000ff);
+            test.expect(is_err(vf_apply(steps+"<feOffset/>")),"extra filter primitive");
+        }
+        ok(())
+    })
+}
+
+fn test_svg_filter_blur_and_noise() -> result<unit> {
+    trials(|n| {
+        let sigma = ["0",".25",".5","1.5","2","3","7","1e18"][n%8];
+        let blurred = vf_apply(f"<feGaussianBlur stdDeviation='{sigma} 0'/>")?;
+        for y in 0..5 {
+            let mut alpha = 0;
+            for x in 0..9 {
+                let pixel = image_pixel(blurred,x,y);
+                let a = pixel&255;
+                if y == 0 || y >= 3 { test.equal(pixel,0); }
+                if a > 0 { test.equal(pixel>>8,0xff0000); }
+                if x <= 3 { test.expect(a >= alpha,"blur decreased toward center"); }
+                if x >= 5 { test.expect(a <= alpha,"blur increased away from center"); }
+                if n%8 == 0 { test.equal(a,if vf_square(x,y) { 255 } else { 0 }); }
+                alpha = a;
+            }
+        }
+        let seed = draw(n,0)%100003;
+        let fractal = (n&1) == 0;
+        let mode = if fractal { "fractalNoise" } else { "turbulence" };
+        let noise = f"<feTurbulence type='{mode}' seed='{seed}' stitchTiles='stitch' baseFrequency='.23 .37'";
+        let count = if n%13 == 0 { 16 } else { 1+n%4 };
+        let again = if count == 16 { 1000000 } else { count };
+        let normal = vf_apply(noise+f" numOctaves='{count}'/>")?;
+        let other = vf_apply(noise+f" numOctaves='{again}'/>")?;
+        test.equal(image_bytes(normal),image_bytes(other));
+        if n == 0 {
+            // An out-of-range SVG number falls back to one octave.
+            let invalid = vf_apply(noise+f" numOctaves='{MAX_INT}'/>")?;
+            test.equal(image_bytes(invalid),image_bytes(vf_apply(noise+"/>")?));
+        }
+        // The gradient dot product at a lattice point is zero.
+        test.equal(image_pixel(normal,0,0),if fractal { 0x80808080 } else { 0 });
+        ok(())
+    })
+}
+
+// Scan the full input rectangle independently of the renderer's two
+// running extrema queues. Each axis includes samples in [x-r,x+r),
+// clipped to the canvas. A radius as large as the axis sees every pixel.
+fn test_svg_filter_wide_radii() -> result<unit> {
+    trials(|n| {
+        let (rx,ry) = if n == 0 { (9,5) } else { (1+draw(n,0)%12,1+draw(n,1)%8) };
+        let dims = f" radius='{rx} {ry}'";
+        let shape = "<feOffset dx='-3' dy='-1'/>";
+        let spread = vf_apply(shape+"<feMorphology operator='dilate'"+dims+"/>")?;
+        let inverse = "<feComponentTransfer><feFuncA type='linear' slope='-1' intercept='1'/></feComponentTransfer>";
+        let narrow = vf_apply(shape+inverse+"<feMorphology operator='erode'"+dims+"/>")?;
+        for y in 0..5 {
+            for x in 0..9 {
+                let mut covered = false;
+                for sy in 0..5 {
+                    for sx in 0..9 {
+                        let near = sx+rx >= x && sx < x+rx && sy+ry >= y && sy < y+ry;
+                        if near && sx < 2 && sy < 2 { covered = true; }
+                    }
+                }
+                test.equal(image_pixel(spread,x,y),if covered { 0xff0000ff } else { 0 });
+                test.equal(image_pixel(narrow,x,y)&255,if covered { 0 } else { 255 });
+            }
+        }
+        if n == 0 {
+            let huge = vf_apply(shape+"<feMorphology operator='dilate' radius='1e18'/>")?;
+            test.equal(image_bytes(huge),image_bytes(spread));
+        }
+        ok(())
+    })
+}

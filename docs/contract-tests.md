@@ -788,6 +788,27 @@ both tile lengths on an image large enough to need a sizing pass.
 python3 tools/contracts.py stdlib.raster_avif --stage 2 --replay 0 --timeout 1200
 ```
 
+Check the SVG reader and renderer together.
+
+```sh
+python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.raster_svg_geometry stdlib.raster_svg_filters stdlib.raster_svg_pixels --stage 2 --cases 256 --seed 734515 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.raster_svg_input stdlib.raster_svg_filters stdlib.raster_svg_pixels --replay 0
+```
+
+The [reader tests](../tests/contracts/stdlib/raster_svg_input.rv)
+construct SVGZ members, change XML bytes and distinguish encoded
+characters from literal whitespace in IDs. Replay `0` to check 8 MiB
+documents and a single extra byte in both raw and compressed form.
+The [geometry tests](../tests/contracts/stdlib/raster_svg_geometry.rv)
+compare transformed coordinates, gradient colors, reflected control
+points and repeated references. The [filter tests](../tests/contracts/stdlib/raster_svg_filters.rv)
+check the resulting pixels, including erosion and dilation against
+a direct scan of the sample rectangle. Replay `0` in the
+[pixel tests](../tests/contracts/stdlib/raster_svg_pixels.rv) to
+check every pair of channel and alpha bytes before the final conversion
+back to straight RGBA. This suite also checks curve interpolation and
+perpendicular vectors using coordinates with exact binary fractions.
+
 ## Check CSV records
 
 ```sh

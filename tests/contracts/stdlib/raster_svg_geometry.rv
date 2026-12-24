@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std raster;
+use std test;
+use std text;
+
+fn vg_scene(text body) -> result<image> {
+    let root = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='8'>";
+    let frame = raster.decode_svg(encoding.bytes(root+body+"</svg>"))?;
+    test.equal((image_width(frame),image_height(frame)),(16,8));
+    ok(frame)
+}
+
+fn test_svg_generated_styles() -> result<unit> {
+    trials(|n| {
+        // For #f808 the green channel is 136. Premultiplying by
+        // alpha 136 gives 73, which rounds back to 137.
+        let tones = [("hsl(0deg 100% 50%)",0xff0000ff),("hsl(120,100%,50%)",0x00ff00ff),
+            ("hsl(-120,100%,50%)",0x0000ffff),("hsl(.5turn 100% 50% / 50%)",0x00ffff80),
+            ("#f808",0xff890088),("RebeccaPurple",0x663399ff),("rgb(100% 0% 100%)",0xff00ffff),
+            ("hsla(0,100%,50%,.5)",0xff000080),("transparent",0)];
+        let (ink,expected) = tones[n%list_len(tones)];
+        let swatch = f"<g color='{ink}'><rect width='2' height='2' fill='currentColor'/></g>";
+        let id = f"card{draw(n,0)%1000}";
+        let css = "<style>/* base */ rect.sample, .unused { fill: red } "+
+            "g .sample { fill: blue } #"+id+" { fill: "+ink+" !important }</style>";
+        let rect = f"<rect id='{id}' x='4' width='2' height='2' class='a sample b' style='fill:orange'/>";
+        let diagram = vg_scene(css+swatch+"<g>"+rect+"</g>")?;
+        test.equal(image_pixel(diagram,0,0),expected);
+        test.equal(image_pixel(diagram,4,1),expected);
+        test.equal(image_pixel(diagram,2,0),0);
+        ok(())
+    })
+}
+
+fn test_svg_matrix_and_view() -> result<unit> {
+    trials(|n| {
+        let x = draw(n,0)%4;
+        let y = draw(n,1)%4;
+        let w = 1+draw(n,2)%4;
+        let h = 1+draw(n,3)%4;
+        let right = x+w;
+        let end = y+h;
+        let points = f"{x},{y} {right},{y} {right},{end} {x},{end}";
+        let rotated = f"<polygon points='{points}' transform='translate(8 0) rotate(90)' fill='red'/>";
+        let second = f"<rect x='{x}' y='{y}' width='{w}' height='{h}' fill='lime'/>";
+        let shifted = vg_scene("<g transform=' translate   (8 0)  rotate (90)'>"+
+            f"<polygon points='{points}' fill='red'/></g>")?;
+        test.equal(image_bytes(shifted),image_bytes(vg_scene(rotated)?));
+        if n == 0 {
+            let bad = vg_scene("<g transform='translate(5) scale '> "+second+"</g>")?;
+            test.equal(image_bytes(bad),image_bytes(vg_scene(second)?));
+        }
+        let window = "<svg x='8' width='8' height='8' viewBox='0 0 4 4'>"+second+"</svg>";
+        let both = vg_scene(rotated+window)?;
+        for j in 0..8 {
+            for i in 0..16 {
+                let a = i >= 8-end && i < 8-y && j >= x && j < right;
+                let b = i >= 8+x*2 && i < 8+right*2 && j >= y*2 && j < end*2;
+                let pixel = if a { 0xff0000ff } else if b { 0x00ff00ff } else { 0 };
+                test.equal(image_pixel(both,i,j),pixel);
+            }
+        }
+        let auto = raster.decode_svg(encoding.bytes("<svg><g transform='translate(3 2)'>"+second+"</g></svg>"))?;
+        test.equal((image_width(auto),image_height(auto)),(3+right,2+end));
+        test.equal(image_pixel(auto,2+right,1+end),0x00ff00ff);
+        ok(())
+    })
+}
+
+fn test_svg_gradient_pixels() -> result<unit> {
+    trials(|n| {
+        let span = 2<<(draw(n,0)%3);
+        let repeat = (n&1) == 0;
+        let mode = if repeat { "repeat" } else { "reflect" };
+        let stops = "<stop stop-color='red'/><stop offset='1' stop-color='blue'/>";
+        let base = "<linearGradient id='base'>"+stops+"</linearGradient>";
+        let link = f"<linearGradient id='g' href='#base' gradientUnits='userSpaceOnUse' x2='{span}' spreadMethod='{mode}'/>";
+        let shape = "<rect width='16' height='8' fill='url(#g)'/>";
+        let stripe = vg_scene(base+link+shape)?;
+        for x in 0..16 {
+            let forward = repeat || x/span%2 == 0;
+            let i = if forward { x%span } else { span-1-x%span };
+            let blue = ((2*i+1)*255+span)/(2*span);
+            test.equal(image_pixel(stripe,x,3),((255-blue)<<24)|(blue<<8)|255);
+        }
+        let disk = "<radialGradient id='g' gradientUnits='userSpaceOnUse' cx='8.5' cy='4.5' r='3'>";
+        let circle = vg_scene(disk+stops+"</radialGradient>"+shape)?;
+        test.equal(image_pixel(circle,8,4),0xff0000ff);
+        test.equal(image_pixel(circle,11,4),0x0000ffff);
+        for i in 0..4 {
+            test.equal(image_pixel(circle,8+i,4),image_pixel(circle,8,4-i));
+            test.equal(image_pixel(circle,8+i,4),image_pixel(circle,8-i,4));
+        }
+        ok(())
+    })
+}
+
+fn test_svg_pattern_and_layers() -> result<unit> {
+    trials(|n| {
+        let period = 2+draw(n,0)%6;
+        let start = draw(n,1)%period;
+        let shape = "<rect width='16' height='8' fill='url(#p)'/>";
+        let open = f"<pattern id='p' patternUnits='userSpaceOnUse' width='{period}' height='2' x='-{start}'";
+        let stripe = "<rect width='1' height='2' fill='red'/></pattern>";
+        let sample = vg_scene(open+">"+stripe+shape)?;
+        let solid = f"<rect width='{period}' height='2' fill='cyan'/></pattern>";
+        let shifted = vg_scene(open+" patternTransform='translate(.25 .5)'>"+solid+shape)?;
+        for x in 0..16 {
+            test.equal(image_pixel(sample,x,5),if (x+start)%period == 0 { 0xff0000ff } else { 0 });
+            test.equal(image_pixel(shifted,x,2),0x00ffffff);
+        }
+        let x0 = draw(n,2)%16;
+        let y1 = 1+draw(n,3)%8;
+        let mask = f"<mask id='m'><rect width='16' height='{y1}' fill='white'/></mask>";
+        let clip = f"<clipPath id='c'><rect x='{x0}' width='16' height='8'/></clipPath>";
+        let layer = "<g clip-path='url(#c)' mask='url(#m)' opacity='.5'>";
+        let back = "<rect width='16' height='8' fill='red'/>";
+        let front = "<rect x='8' width='8' height='8' fill='blue'/>";
+        let clipped = vg_scene(mask+clip+layer+back+front+"</g>")?;
+        for y in 0..8 {
+            for x in 0..16 {
+                let color = if x < 8 { 0xff000080 } else { 0x0000ff80 };
+                test.equal(image_pixel(clipped,x,y),if x >= x0 && y < y1 { color } else { 0 });
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_svg_strokes_and_curves() -> result<unit> {
+    trials(|n| {
+        let color = " stroke='blue' stroke-width='2' fill='none'";
+        let baseline = 2+draw(n,0)%5;
+        let dash = 1+draw(n,1)%4;
+        let row = f"<line y1='{baseline}' y2='{baseline}' x2='16'";
+        let dashed = vg_scene(row+color+f" stroke-dasharray='{dash} {dash}'/>")?;
+        for y in 0..8 {
+            for x in 0..16 {
+                let ink = (y == baseline || y+1 == baseline) && x/dash%2 == 0;
+                test.equal(image_pixel(dashed,x,y),if ink { 0x0000ffff } else { 0 });
+            }
+        }
+        // A reflected handle must give the same samples as the
+        // equivalent absolute control point.
+        let height = 1+draw(n,2)%3;
+        let top = 4-height;
+        let bottom = 4+height;
+        let start = f"M0 4Q2 {top} 4 4";
+        let short = start+f"t4 0c1 -{height} 3 -{height} 4 0s3 {height} 4 0";
+        let long = start+f"Q6 {bottom} 8 4C9 {top} 11 {top} 12 4C13 {bottom} 15 {bottom} 16 4";
+        let a = vg_scene(f"<path d='{short}'"+color+"/>")?;
+        let b = vg_scene(f"<path d='{long}'"+color+"/>")?;
+        test.equal(image_bytes(a),image_bytes(b));
+        test.expect((image_pixel(a,0,3)&255) != 0,"missing curve");
+        let circle = vg_scene("<path d='M5 4a3 3 0 0 1 6 0a3 3 0 0 1-6 0Z' fill='red'/>")?;
+        let round = vg_scene("<circle cx='8' cy='4' r='3' fill='red'/>")?;
+        for y in 0..8 {
+            for x in 0..16 {
+                let dx = if x < 8 { 7-x } else { x-8 };
+                let dy = if y < 4 { 3-y } else { y-4 };
+                if dx < 2 && dy < 2 || dx > 2 || dy > 2 {
+                    let expected = if dx < 2 && dy < 2 { 0xff0000ff } else { 0 };
+                    test.equal(image_pixel(circle,x,y),expected);
+                    test.equal(image_pixel(round,x,y),expected);
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_svg_markers_and_rings() -> result<unit> {
+    trials(|n| {
+        let y = 1+draw(n,0)%7;
+        let id = f"marker{n}";
+        let attrs = " refX='1' refY='1' markerWidth='2' markerHeight='2' orient='auto-start-reverse'";
+        let marker = f"<marker id='{id}'"+attrs+"><rect width='2' height='2' fill='lime'/></marker>";
+        let node = f"<polyline points='2,{y} 8,{y} 14,{y}' stroke='red' marker='url(#{id})'/>";
+        let image = vg_scene(marker+node)?;
+        for i in [2,8,14] {
+            test.equal(image_pixel(image,i-1,y-1),0x00ff00ff);
+            test.equal(image_pixel(image,i,y),0x00ff00ff);
+        }
+        let hole = 1+draw(n,1)%3;
+        let right = 16-hole;
+        let bottom = 8-hole;
+        let path = f"M0 0H16V8H0ZM{hole} {hole}H{right}V{bottom}H{hole}Z";
+        let ring = vg_scene(f"<path fill-rule='evenodd' fill='red' d='{path}'/>")?;
+        let solid = vg_scene(f"<path fill-rule='nonzero' fill='red' d='{path}'/>")?;
+        for j in 0..8 {
+            for i in 0..16 {
+                let inside = i >= hole && i < right && j >= hole && j < bottom;
+                test.equal(image_pixel(ring,i,j),if inside { 0 } else { 0xff0000ff });
+                test.equal(image_pixel(solid,i,j),0xff0000ff);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_svg_reference_depth() -> result<unit> {
+    trials(|n| {
+        let name = f"id{n}";
+        let cycle = f"<g id='{name}'><use href='#{name}'/></g>";
+        test.expect(is_err(vg_scene(cycle)),"recursive use");
+        let count = 1+draw(n,0)%6;
+        let mut prefix = "";
+        for i in 0..count {
+            let next = (i+1)%count;
+            prefix += f"<linearGradient id='p{i}' href='#p{next}'/>";
+        }
+        let body = "<rect width='2' height='2' fill='url(#p0)'/>";
+        test.expect(is_err(vg_scene(prefix+body)),"recursive gradient");
+        if n == 0 {
+            let stop = "<stop stop-color='lime'/></linearGradient>";
+            let mut chain = "";
+            for i in 0..31 {
+                let next = i+1;
+                chain += f"<linearGradient id='p{i}' href='#p{next}'/>";
+            }
+            let full = vg_scene(chain+"<linearGradient id='p31'>"+stop+body)?;
+            test.equal(image_pixel(full,1,1),0x00ff00ff);
+            let extra = "<linearGradient id='p31' href='#p32'/><linearGradient id='p32'>";
+            test.expect(is_err(vg_scene(chain+extra+stop+body)),"extra template");
+            let css = "<style>"+text.repeat("rect{fill:red}",4096);
+            let shape = "</style><rect width='1' height='1'/>";
+            test.equal(image_pixel(vg_scene(css+shape)?,0,0),0xff0000ff);
+            test.expect(is_err(vg_scene(css+"rect{fill:red}"+shape)),"extra matching rule");
+        }
+        ok(())
+    })
+}

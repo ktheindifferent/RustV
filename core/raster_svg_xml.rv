@@ -80,10 +80,26 @@ fn _sv_expand(native.View data, _SvDoc doc) -> result<bytes> {
                     pos = pos + 1;
                 }
             }
-            native.fill_u8(out, next, value.end - next, 32);
+            native.fill_u8(out, next, value.end - next, 0);
         }
         ok(native.length(data))
     })
+}
+
+// Character references shorten values. Only the unused bytes after a
+// decoded attribute are zero. XML disallows NUL both literally and in
+// references. Keep real whitespace and the original offsets of later
+// attributes, and shorten each span once before resolving references.
+fn _sv_decoded_doc(native.View data, mut _SvDoc doc) -> _SvDoc {
+    let mut attrs = doc.attrs;
+    for i in 0..list_len(attrs) {
+        let attr = attrs[i];
+        let mut end = attr.value.end;
+        while end > attr.value.at && native.u8(data, end - 1) == 0 { end = end - 1; }
+        if end != attr.value.end { attrs[i] = _SvAttr(attr.name, _SvSpan(attr.value.at, end)); }
+    }
+    doc.attrs = attrs;
+    doc
 }
 
 fn _sv_name(native.View data, int start, int end) -> result<_SvSpan> {

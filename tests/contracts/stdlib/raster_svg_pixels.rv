@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Test the exact stored bytes, including before unpremultiplication.
+use std test;
+use std math;
+
+fn vp_scale(int byte, int alpha) -> int {
+    let product = byte*alpha;
+    let floor = product/255;
+    if 2*(product%255) > 255 { floor+1 } else { floor }
+}
+
+fn vp_compare(int red, int green, int blue, int alpha) -> unit {
+    let raw = (red<<24)|(green<<16)|(blue<<8)|alpha;
+    let expected = (vp_scale(red,alpha)<<24)|(vp_scale(green,alpha)<<16)|
+        (vp_scale(blue,alpha)<<8)|alpha;
+    test.equal(_sv_premultiply(raw),expected);
+    let straight = _SvPixel(math.real(red)/255f64,math.real(green)/255f64,
+        math.real(blue)/255f64,math.real(alpha)/255f64);
+    test.equal(_sv_pack(straight),expected);
+    test.equal(_sv_pack(_sv_pixel(expected)),expected);
+    test.equal(_sv_scale_color(raw|255,alpha),expected);
+    test.equal(_sv_alpha(raw|255,alpha),raw);
+    for i,byte in [red,green,blue,alpha] {
+        test.equal(_sv_component(raw,i),byte);
+        test.expect(_sv_component(expected,i) <= alpha,"channel larger than alpha");
+    }
+}
+
+fn test_svg_packed_pixels() -> result<unit> {
+    trials(|n| {
+        let a = n&255;
+        let r = draw(n,0)&255;
+        let g = draw(n,1)&255;
+        let b = draw(n,2)&255;
+        vp_compare(r,g,b,a);
+        // Every possible byte and alpha, including the rounding boundary.
+        if n == 0 {
+            for alpha in 0..256 {
+                for byte in 0..256 { vp_compare(byte,255-byte,alpha,alpha); }
+            }
+        }
+        let strong = math.from_bits64(0x7fefffffffffffff);
+        test.equal(_sv_pack(_SvPixel(-strong,1f64,strong,2f64)),0x00ffffff);
+        test.equal(_sv_pack(_SvPixel(1f64,1f64,1f64,-0.5f64)),0);
+        for slot in [4,5,255,4+(n%1024),MAX_INT] { test.equal(_sv_component(0xffffffff,slot),0); }
+        ok(())
+    })
+}
+
+fn test_svg_control_points() -> result<unit> {
+    trials(|n| {
+        // Dyadic coordinates keep the intermediate products exact.
+        let x = (math.real(draw(n,0)%65537)-32768f64)/8f64;
+        let y = (math.real(draw(n,1)%65537)-32768f64)/8f64;
+        let p = _sv_point(x,y);
+        let normal = _sv_perp(p);
+        test.equal((p.x,p.y,normal.x,normal.y),(x,y,-y,x));
+        test.equal(_sv_dot(p,normal),0f64);
+        test.equal(_sv_cross(p,normal),x*x+y*y);
+        test.equal(_sv_distance(normal),math.sqrt64(x*x+y*y));
+        let q = _sv_point(x+1f64,y-2f64);
+        let k = math.real(n%257)/256f64;
+        let mixed = _sv_mix(p,q,k);
+        test.equal((mixed.x,mixed.y),(x+k,y-2f64*k));
+        test.expect(_sv_coincident(p,_sv_mix(p,q,0f64)) &&
+            !_sv_coincident(p,q) && _sv_coincident(q,_sv_mix(p,q,1f64)),"curve endpoints");
+        ok(())
+    })
+}

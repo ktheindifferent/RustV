@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std hash;
+use std raster;
+use std test;
+use std text;
+
+fn vx_word(int number) -> bytes {
+    let mut encoded = hex"00000000";
+    for i in 0..4 { encoded[i] = (number>>(8*i))&255; }
+    encoded
+}
+
+// A single stored DEFLATE block. The two lengths, CRC and file size
+// are independent of the standard gzip package and SVGZ reader.
+fn vx_member(bytes data) -> bytes {
+    let n = bytes.len(data);
+    test.expect(n <= 65535,"stored block length");
+    let header = hex"1f8b08000000000000ff01";
+    let size = vx_word(n);
+    let complement = vx_word(65535-n);
+    bytes.join([header,size[..2],complement[..2],data,vx_word(hash.crc32(data)),size],b"")
+}
+
+fn test_svgz_members() -> result<unit> {
+    trials(|n| {
+        let w = 1+draw(n,0)%17;
+        let h = 1+draw(n,1)%13;
+        let raw = encoding.bytes(f"<svg width='{w}' height='{h}'><rect width='100%' height='100%' fill='red'/></svg>");
+        let member = vx_member(raw);
+        let end = bytes.len(member);
+        let tail = if n%2 == 0 { vx_member(b"<svg width='0'/>") } else { sample_bytes(n,n%37) };
+        let data = bytes.concat(member,tail);
+        let decoded = raster.decode_svg(data)?;
+        test.equal((image_width(decoded),image_height(decoded)),(w,h));
+        let expect = image_bytes(image_from_pixels(w,h,[0xff0000ff;w*h])?);
+        test.equal(image_bytes(decoded),expect);
+        test.equal(image_bytes(raster.decode_as(data,"SvgZ")?),expect);
+        test.equal(image_bytes(raster.decode_as(raw,"svgZ")?),expect);
+        let cut = draw(n,2)%end;
+        test.expect(is_err(raster.decode_svg(member[..cut])),"incomplete first member");
+        let mut corrupt = member;
+        let at = [13,14,end-8+draw(n,3)%8][n%3];
+        corrupt[at] = member[at]^(1<<(draw(n,4)%8));
+        test.expect(is_err(raster.decode_svg(bytes.concat(corrupt,member))),"bad first member");
+        test.expect(is_err(raster.decode_svg(bytes.concat(vx_member(b""),member))),"empty first member");
+        ok(())
+    })
+}
+
+fn test_svg_xml_characters() -> result<unit> {
+    trials(|n| {
+        let key = ["a","b","c","d","e","f","g"][n%7];
+        let number = 97+n%7;
+        let prolog = "\u{feff}<?xml version='1.0'?><!--ok--><!DOCTYPE svg>";
+        let root = "<svg xmlns='http://www.w3.org/2000/svg' width='&#x33;' height='&#50;'>";
+        let desc = "<desc>&amp;&gt;&lt;&apos;&quot;&#x10ffff;<![CDATA[&raw;]]></desc>";
+        let mark = f"<defs><rect id='&#{number};' width='3' height='2' fill='&#35;00f'/></defs>";
+        let link = f"<use href='#{key}'/></svg>";
+        let source = encoding.bytes(prolog+root+desc+mark+link);
+        let decoded = raster.decode_svg(source)?;
+        test.equal((image_width(decoded),image_height(decoded)),(3,2));
+        for x in 0..3 { test.equal(image_pixel(decoded,x,1),0x0000ffff); }
+        // Decoding shortens a value without changing its matching
+        // semantics. A literal trailing space remains part of the ID.
+        let (plain,escaped) = [("a","&#97;"),("a","&#x61;"),("é","&#233;"),
+            ("雪","&#x96ea;"),("𐀀","&#65536;"),("p&q","p&amp;q")][n%6];
+        let addr = if plain == "p&q" { "p&amp;q" } else { plain };
+        for suffix in [""," ","&#32;"] {
+            let id = escaped+suffix;
+            let definition = f"<defs><rect id='{id}' width='1' height='1' fill='red'/></defs>";
+            let used = encoding.bytes(root+definition+f"<use href='#{addr}'/></svg>");
+            let selected = raster.decode_svg(used)?;
+            test.equal(image_pixel(selected,0,0),if suffix == "" { 0xff0000ff } else { 0 });
+        }
+        let gradient = "<linearGradient id='a'><stop stop-color='red'/></linearGradient>";
+        for url in ["url(   #a  )","url( &quot;#a&quot;  )","url( &#39;#a&#39; )","url( #a "] {
+            let xml = root+gradient+f"<rect width='1' height='1' fill='{url}'/></svg>";
+            let result = raster.decode_svg(encoding.bytes(xml))?;
+            test.equal(image_pixel(result,0,0),if url == "url( #a " { 0 } else { 0xff0000ff });
+        }
+        let invalid = ["#0","#xB","#x1f","#xD800","#xDFFF","#65534","#65535","#1114112",
+            "#999999999999999999999","#","#x","#xg","#-1","unknown",""][n%15];
+        let bad_attr = f"<svg title='&{invalid};'/>";
+        let bad_text = f"<svg><desc>&{invalid};</desc></svg>";
+        test.expect(is_err(raster.decode_svg(encoding.bytes(bad_attr))) &&
+            is_err(raster.decode_svg(encoding.bytes(bad_text))),"invalid character reference");
+        ok(())
+    })
+}
+
+fn test_svg_xml_shape() -> result<unit> {
+    trials(|n| {
+        let start = "<svg width='1' height='1'>";
+        let depth = 1+n%10;
+        let opened = text.repeat("<g>",depth);
+        let closed = text.repeat("</g>",depth);
+        let broken = ["</svg>","<!--x--y-->","<g a='x'a='z'/>","<g id='x' id='x'/>",
+            "<g a=''b=''/>","<g a>","<g a=1/>","<g a='<'/>","<g a='missing>",
+            "<g ?/>","<g>","<2x/>","\0","<!DOCTYPE svg>","<?a","&test","<![CDATA[x"][n%17];
+        let raw = encoding.bytes(start+opened+broken+closed+"</svg>");
+        test.expect(is_err(raster.decode_svg(raw)),"malformed XML");
+        let blocked = "<!DOCTYPE svg [<!ENTITY x 'text'>]>";
+        test.expect(is_err(raster.decode_svg(encoding.bytes(blocked+start+"</svg>"))),"internal subset");
+        if n == 0 {
+            // The root and the final empty element both count.
+            let full = start+text.repeat("<g>",126)+"<g/>"+text.repeat("</g>",126)+"</svg>";
+            let extra = start+text.repeat("<g>",127)+"<g/>"+text.repeat("</g>",127)+"</svg>";
+            test.expect(is_ok(raster.decode_svg(encoding.bytes(full))) &&
+                is_err(raster.decode_svg(encoding.bytes(extra))),"element depth");
+            let mut attrs = "";
+            for i in 0..256 { attrs += f" a{i}='1'"; }
+            test.expect(is_ok(raster.decode_svg(encoding.bytes(start+"<g"+attrs+"/></svg>"))) &&
+                is_err(raster.decode_svg(encoding.bytes(start+"<g"+attrs+" next='1'/></svg>"))),"attribute count");
+        }
+        ok(())
+    })
+}
+
+fn test_svg_mutate_markup() -> result<unit> {
+    trials(|n| {
+        let open = b"<svg width='12' height='6'>";
+        let close = b"</svg>";
+        let seeds = [b"<path d='M0,1q4,8 9,0t3,0' stroke='blue'/>",
+            b"<rect x='2.4' width='50%' height='2' transform='translate(-2,3)'/>",
+            b"<g opacity='.5'><ellipse cx='2' cy='3' rx='3' ry='2' fill='#faf'/></g>",
+            b"<style>/* rule */ .one { fill: #CC2; }</style><circle class='one' r='4'/>",
+            b"<defs><rect id='a' width='3' height='4'/></defs><use href='#a'/>"];
+        let base = seeds[n%list_len(seeds)];
+        for edit in byte_mutations(base,n)? {
+            let source = bytes.join([open,edit.data,close],b"");
+            let result = raster.decode_svg(source);
+            if edit.kind == "malformed UTF-8" { test.expect(is_err(result),"invalid UTF-8"); }
+            if let ok(frame) = result {
+                test.equal((image_width(frame),image_height(frame)),(12,6));
+                test.equal(bytes.len(image_bytes(frame)),288);
+                test.equal(image_bytes(frame),image_bytes(raster.decode_as(source,"svg")?));
+            }
+        }
+        ok(())
+    })
+}
+
+// Two zlib-generated gzip members for <svg width='1' height='1'/> and
+// enough trailing spaces to reach 8 MiB or one byte more. Spell out
+// the long zero runs so the fixture stays small.
+fn vx_limit_member(bool extra) -> bytes {
+    let first = hex"1f8b0800000000000203ecc6b10d80201000c055bea334f4e8341a9e1a22eb1bf7b8abaecdb7c71ef7cab3d412f98c9eebef7105";
+    let next = if extra { hex"7cedc101010000008090ffaf1b12" } else { hex"7cedc1010900000080a0ffaffb112a" };
+    let tail = if extra { hex"808100679d200a01008000" } else { hex"f0178830592f00008000" };
+    let zeros = encoding.bytes(text.repeat("\0",4089));
+    bytes.join([first,zeros,next,zeros[..4038],tail],b"")
+}
+
+fn test_svg_size_limits() -> result<unit> {
+    trials(|n| {
+        let edge = [1,2,511,512,513,16383,16384][n%7];
+        let (w,h) = if (n&1) == 0 { (edge,1) } else { (1,edge) };
+        let raw = encoding.bytes(f"<svg width='{w}' height='{h}'/>");
+        let decoded = raster.decode_svg(raw)?;
+        test.equal((image_width(decoded),image_height(decoded)),(w,h));
+        test.equal(bytes.len(image_bytes(decoded)),4*edge);
+        test.equal(image_pixel(decoded,w-1,h-1),0);
+        let too_wide = 16385+draw(n,0)%10000;
+        for bad in [(1,too_wide),(too_wide,1),(8192,8193),(16384,4097)] {
+            let (x,y) = bad;
+            test.expect(is_err(raster.decode_svg(encoding.bytes(f"<svg width='{x}' height='{y}'/>"))),
+                "SVG edge or pixel limit");
+        }
+        if n == 0 {
+            let start = "<svg width='1' height='1'/>";
+            let source = encoding.bytes(start+text.repeat(" ",8388608-text.byte_len(start)));
+            test.equal(bytes.len(source),8388608);
+            test.equal(image_bytes(raster.decode_svg(source)?),hex"00000000");
+            test.expect(is_err(raster.decode_svg(bytes.concat(source,b" "))),"extra SVG byte");
+            test.equal(image_bytes(raster.decode_svg(vx_limit_member(false))?),hex"00000000");
+            test.expect(is_err(raster.decode_svg(vx_limit_member(true))),"extra expanded SVG byte");
+        }
+        ok(())
+    })
+}

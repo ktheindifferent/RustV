@@ -58,6 +58,9 @@ EXTRA_MODULE_SUITES = {
     "stdlib.raster_dwa": ("raster",),
     "stdlib.raster_avif": ("raster",),
     "stdlib.raster_svg": ("raster",),
+    "stdlib.raster_svg_filters": ("raster",),
+    "stdlib.raster_svg_geometry": ("raster",),
+    "stdlib.raster_svg_input": ("raster",),
     "stdlib.raster_png": ("raster",),
     "stdlib.raster_qoi": ("raster",),
     "stdlib.recurrent": ("autodiff",),
@@ -99,6 +102,10 @@ COMPANIONS = {
     "stdlib.platform": ("archive", "glob_walk", "glob_cursor"),
     "stdlib.output_steps": ("io_write",),
     "stdlib.io_frame": ("io_frame",),
+    "stdlib.raster_svg_pixels": (
+        "raster_svg_numbers", "raster_svg_colors", "raster_svg_paint", "raster_svg_filter_pixels",
+        "raster_svg_matrix", "raster_svg_curve",
+    ),
     # Exercise the browser byte budget and inject read/write failures
     # using the actual regex engine, without staging a real file.
     "stdlib.regex_budget": (
@@ -138,6 +145,15 @@ FRAGMENTS = {
     "fs_write": (("copy struct _Prior(", "host fn unix_modes("), ("fn _directory(", None)),
     "fsevents": (("const SCAN =", None),),
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
+    # Test packed pixels and control points before the renderer converts
+    # the surface back to straight RGBA. Leave native views in the SDK.
+    "raster_svg_numbers": (("use std math;", "copy struct _SvNumber("), ("fn _sv_unit(", "fn _sv_diag(")),
+    "raster_svg_matrix": (("copy struct _SvPoint(", "copy struct _SvMat("),),
+    "raster_svg_curve": (("fn _sv_point(", "fn _sv_scale("),),
+    "raster_svg_colors": (("fn _sv_channel(", "fn _sv_hsl("),),
+    "raster_svg_paint": (("fn _sv_fraction(", "fn _sv_blend("),),
+    "raster_svg_filter_pixels": (("use std math;", "copy struct _SvGrid("),
+                                 ("copy struct _SvPixel(", "fn _sv_lut(")),
     "regex_api": (("use std bytes ", "host fn text_data("), ("struct Pattern(", None)),
     "system": (("use std text;", "host fn write_clipboard("), ("fn copy_text(", None)),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
