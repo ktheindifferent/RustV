@@ -49,14 +49,14 @@ def libraries(kit, host, stage):
             if file.suffix == ".rlib" and file.is_relative_to(directory / host):
                 if name == "tokio" and file.name != runtime:
                     raise ValueError(f"HTTP client requires {file.name} but the kit has {runtime}")
-                if name in {"reqwest", "hyper"}:
+                if name == "reqwest":
                     extra[name] = file
             elif ("proc-macro" not in event["target"]["kind"]
                   or file.suffix not in {".dll", ".so", ".dylib"}):
                 continue
             if not (base / file.name).is_file():
                 shutil.copy2(file, added)
-    if set(extra) != {"reqwest", "hyper"}:
+    if set(extra) != {"reqwest"}:
         raise ValueError("missing HTTP client dependencies")
     return extra
 

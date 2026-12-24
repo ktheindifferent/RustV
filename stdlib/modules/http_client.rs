@@ -2,7 +2,6 @@
 //! Reusable outbound requests and a shared, bounded response cursor.
 use super::{byte, policy::rustv as policy, Response};
 use crate::task_channels::{rv_cancel, rv_cancellation, Cancellation};
-use hyper::body::Bytes;
 use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE},
     Method, Url,
@@ -63,7 +62,7 @@ pub struct Call {
     method: Method,
     address: Url,
     headers: HeaderMap,
-    content: Option<(Bytes, &'static str)>,
+    content: Option<(Arc<Vec<u8>>, &'static str)>,
 }
 
 pub async fn rv_request(method: String, address: String) -> Result<Call, String> {
@@ -104,12 +103,12 @@ pub async fn rv_set_header(mut call: Call, name: String, value: String) -> Resul
 }
 
 pub async fn rv_bytes_body(mut call: Call, body: Arc<[u8]>) -> Call {
-    call.content = Some((Bytes::copy_from_slice(&body), "application/octet-stream"));
+    call.content = Some((Arc::new(body.to_vec()), "application/octet-stream"));
     call
 }
 
 pub async fn rv_text_body(mut call: Call, body: String) -> Call {
-    call.content = Some((body.into(), "text/plain; charset=utf-8"));
+    call.content = Some((std::sync::Arc::new(body.into_bytes()), "text/plain; charset=utf-8"));
     call
 }
 
@@ -122,7 +121,7 @@ mod records {
         use super::super::Call;
 
         pub(super) async fn rv_request_content(mut call: Call, data: String) -> Call {
-            call.content = Some((data.into(), "application/json"));
+            call.content = Some((std::sync::Arc::new(data.into_bytes()), "application/json"));
             call
         }
     }
@@ -138,7 +137,7 @@ pub async fn rv_form_body(mut call: Call, fields: RvList<(String, String)>) -> C
         let pair = &fields[i as usize];
         byte(if value { &pair.1 } else { &pair.0 }, j)
     });
-    call.content = Some((encoded.into(), "application/x-www-form-urlencoded"));
+    call.content = Some((std::sync::Arc::new(encoded.into_bytes()), "application/x-www-form-urlencoded"));
     call
 }
 
@@ -190,7 +189,7 @@ pub fn rv_open(
             if !call.headers.contains_key(CONTENT_TYPE) {
                 request = request.header(CONTENT_TYPE, default_type);
             }
-            request = request.body(bytes);
+            request = request.body(Arc::unwrap_or_clone(bytes));
         }
         let response = timeout_at(deadline, request.headers(call.headers).send())
             .await

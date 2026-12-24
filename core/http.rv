@@ -286,3 +286,83 @@ fn file_content(http_stream.Request request, http_stream.Resource info, path fil
     let reader = http_stream.Reader(|at,n| fs.read_range_stamped(file,stamp,at,n));
     http_stream.download(request,info,time.unix_ms()?/1000,reader)
 }
+
+// The small server buffers one request and one reply. Keep data in its
+// shared byte storage. Only the socket adapter reads the private fields.
+struct Request(text method, text path, text query, bytes body, private list<(text,text)> fields);
+struct Reply(private int status, private text media, private bytes data, private list<(text,text)> fields);
+
+fn request_header(Request request, text name) -> option<text> {
+    let key = text.ascii_lower(name);
+    for (field,value) in request.fields {
+        if field == key { return some(value); }
+    }
+    return none();
+}
+
+fn _response_value(text value) -> bool {
+    for i in 0..text.byte_len(value) {
+        let c = text_byte_at(value,i);
+        if c == 127 || (c < 32 && c != 9) { return false; }
+    }
+    return true;
+}
+
+fn _response_name(text name) -> bool {
+    let count = text.byte_len(name);
+    if count == 0 || count > 65535 { return false; }
+    for i in 0..count {
+        let c = text_byte_at(name,i);
+        if c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 { continue; }
+        if c == 33 || c >= 35 && c <= 39 || c == 42 || c == 43 || c == 45 || c == 46 ||
+            c == 94 || c == 95 || c == 96 || c == 124 || c == 126 { continue; }
+        return false;
+    }
+    return true;
+}
+
+fn plain(int status, text body) -> result<Reply> {
+    reply(status,"text/plain; charset=utf-8",encoding.bytes(body))
+}
+
+fn reply(int status, text content_type, bytes body) -> result<Reply> {
+    if !_response_value(content_type) { return err("invalid content type"); }
+    if status < 200 || status > 599 { return err("expected a final HTTP status in 200..=599"); }
+    if buf.len(body) != 0 && (status == 204 || status == 205 || status == 304) {
+        return err("this status requires an empty body");
+    }
+    ok(Reply(status,content_type,body,list<(text,text)>()))
+}
+
+// Unlike a streaming header append, an update here replaces a previous
+// value even if the supplied name uses a different case.
+fn with_header(mut Reply response, text name, text value) -> result<Reply> {
+    if !_response_name(name) { return err("invalid HTTP header name"); }
+    let key = text.ascii_lower(name);
+    if set_contains(set["connection","keep-alive","upgrade","te","transfer-encoding",
+        "content-length","trailer","proxy-connection"],key) {
+        return err("HTTP framing is handled by the server");
+    }
+    if !_response_value(value) { return err("invalid HTTP header value"); }
+    if key == "content-type" {
+        response.media = value;
+        return ok(response);
+    }
+    for i in 0..list_len(response.fields) {
+        let (field,_) = response.fields[i];
+        if field == key {
+            response.fields[i] = (key,value);
+            return ok(response);
+        }
+    }
+    if list_len(response.fields) >= 32767 { return err("too many HTTP headers"); }
+    push(response.fields,(key,value));
+    ok(response)
+}
+
+fn redirect(int status, text location) -> result<Reply> {
+    if !(status == 301 || status == 302 || status == 303 || status == 307 || status == 308) ||
+        text.trim(location) == "" { return err("expected a redirect status and a nonempty location"); }
+    if !_response_value(location) { return err("invalid HTTP location"); }
+    with_header(plain(status,"")?,"location",location)
+}

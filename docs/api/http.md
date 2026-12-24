@@ -293,6 +293,16 @@ Bind a numeric IP address and port. Use `127.0.0.1:0` or `[::1]:0` to ask the sy
 
 The second argument limits each incoming body in bytes. Zero accepts empty bodies. Both content-length and chunked requests are checked. A body over the limit gets status 413 before the handler runs.
 
+The server shares the [RustV HTTP decoder](http_stream.md) for request lines,
+headers and chunks. Use an origin-form target such as `/items?page=2` and
+one `Host` header for HTTP/1.1. A request line or field can contain at most
+8 KiB. The header section has a 32 KiB limit including the request line
+and accepts at most 100 fields. Send one length or a single chunked
+transfer coding. The server rejects duplicate lengths, conflicting framing,
+and upgrades. A valid `Expect: 100-continue` can receive an interim reply
+once the server accepts the headers and size. HTTP/1.0 requests can omit
+`Host` and must use a fixed body length.
+
 ### `http.serve`
 
 Pass a listener, a connection count and a named function taking one `http.Request` and returning `result<http.Reply>`. Each connection serves one request. With a positive count, the server waits for all accepted connections to finish before returning. A count of zero keeps the listener running. At most 32 connections run concurrently. Each has a 30-second deadline covering input, handler and output.

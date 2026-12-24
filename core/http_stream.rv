@@ -23,9 +23,13 @@ eq struct Summary(int accepted, int completed, int rejected, int failed, int can
 
 copy enum _Phase { Start, Headers, Fixed, Size, Data, Break, Trailers, Done }
 eq struct _Store(int size, list<bytes> blocks);
+// The public codec requires HTTP/1.1. The buffered adapter can also
+// serve HTTP/1.0 and acknowledge validated 100-continue requests.
+// A nonzero local port enables the read-only loopback policy.
+eq struct _Peer(bool buffered, int local, bool legacy, bool expect);
 eq struct Decoder(private int limit, private _Phase phase, private Request request,
     private _Store line, private bool cr, private int overhead, private _Store body,
-    private int pending, private int chunks);
+    private int pending, private int chunks, private _Peer peer);
 
 // Coalesce adjacent fragments geometrically. In particular, a one-byte
 // feed never requires copying the entire accumulated body at every step.
@@ -103,10 +107,11 @@ fn _target(text value) -> bool {
 }
 
 // Keep the origin form so routing can decode one path component at a time.
-fn _start(text line) -> result<Request,int> {
+fn _start(text line, bool buffered) -> result<(Request,bool),int> {
     let parts = text_split(line," ");
     if list_len(parts) != 3 || !_name(parts[0]) { return err(400); }
-    if parts[2] != "HTTP/1.1" { return err(505); }
+    let legacy = buffered && parts[2] == "HTTP/1.0";
+    if !legacy && parts[2] != "HTTP/1.1" { return err(505); }
     if parts[0] == "CONNECT" { return err(501); }
     if !_target(parts[1]) && !(parts[0] == "OPTIONS" && parts[1] == "*") {
         return err(400);
@@ -114,7 +119,7 @@ fn _start(text line) -> result<Request,int> {
     let mut path = parts[1];
     let mut query = "";
     if let ok(pair) = text.split_once(path,"?") { path = pair[0]; query = pair[1]; }
-    ok(Request(parts[0],path,query,b"",list<(text,text)>(),list<(text,text)>()))
+    ok((Request(parts[0],path,query,b"",list<(text,text)>(),list<(text,text)>()),legacy))
 }
 
 fn _field(text line) -> result<(text,text),int> {
@@ -184,17 +189,37 @@ fn _complete(mut Decoder state) -> Decoder {
     state
 }
 
+fn _local_host(text host, int port) -> bool {
+    let key = text.ascii_lower(host);
+    let suffix = ":" + int_text(port);
+    if key == "127.0.0.1"+suffix || key == "localhost"+suffix { return true; }
+    return port == 80 && (key == "127.0.0.1" || key == "localhost");
+}
+
 fn _begin(mut Decoder state) -> result<Decoder,int> {
     let req = state.request;
     let hosts = headers(req,"host");
-    if list_len(hosts) != 1 || !_host(hosts[0]) { return err(400); }
+    if !state.peer.legacy || list_len(hosts) != 0 || state.peer.local != 0 {
+        if list_len(hosts) != 1 || !_host(hosts[0]) { return err(400); }
+    }
+    if state.peer.local != 0 {
+        if !_local_host(hosts[0],state.peer.local) { return err(400); }
+        if req.method != "GET" && req.method != "HEAD" { return err(405); }
+    }
     let lengths = headers(req,"content-length");
     let codings = headers(req,"transfer-encoding");
     if list_len(lengths) + list_len(codings) > 1 { return err(400); }
-    if is_some(header(req,"expect")) { return err(417); }
+    let expectations = headers(req,"expect");
+    if list_len(expectations) != 0 && !state.peer.legacy {
+        if !state.peer.buffered || state.peer.local != 0 || list_len(expectations) != 1 ||
+            text.ascii_lower(expectations[0]) != "100-continue" { return err(417); }
+        state.peer.expect = true;
+    }
     if is_some(header(req,"upgrade")) { return err(501); }
     state.overhead = 0;
     if let some(coding) = list_first(codings) {
+        if state.peer.legacy { return err(400); }
+        if state.peer.local != 0 { return err(413); }
         if text.ascii_lower(coding) != "chunked" { return err(501); }
         state.phase = _Phase::Size;
         return ok(state);
@@ -206,8 +231,9 @@ fn _begin(mut Decoder state) -> result<Decoder,int> {
         for i in 0..buf.len(digits) {
             let c = digits[i];
             if c < 48 || c > 57 { return err(400); }
-            state.pending = state.pending * 10 + (c-48);
-            if state.pending > state.limit { return err(413); }
+            let digit = c-48;
+            if digit > state.limit || state.pending > (state.limit-digit)/10 { return err(413); }
+            state.pending = state.pending * 10 + digit;
         }
         if state.pending > 0 {
             state.phase = _Phase::Fixed;
@@ -285,10 +311,13 @@ fn _consume(mut Decoder state) -> result<Decoder,int> {
     state.line = _empty();
     state.cr = false;
     if state.phase == _Phase::Start {
-        state.request = _start(line)?;
+        let (request,legacy) = _start(line,state.peer.buffered)?;
+        state.request = request;
+        state.peer.legacy = legacy;
         state.phase = _Phase::Headers;
     } else if state.phase == _Phase::Headers {
         if line == "" { return _begin(state); }
+        if state.peer.local != 0 && list_len(state.request.fields) >= 64 { return err(431); }
         if list_len(state.request.fields) >= 100 { return err(431); }
         push(state.request.fields,_field(line)?);
     } else if state.phase == _Phase::Size {
@@ -317,8 +346,12 @@ fn _consume(mut Decoder state) -> result<Decoder,int> {
 
 fn decoder(int max_body) -> result<Decoder> {
     if max_body > _BODY { return err("request limit exceeds 16 MiB"); }
+    ok(_decoder(max_body,false,0))
+}
+
+fn _decoder(int limit, bool buffered, int local) -> Decoder {
     let empty = Request("","","",b"",list<(text,text)>(),list<(text,text)>());
-    ok(Decoder(max_body,_Phase::Start,empty,_empty(),false,0,_empty(),0,0))
+    Decoder(limit,_Phase::Start,empty,_empty(),false,0,_empty(),0,0,_Peer(buffered,local,false,false))
 }
 
 fn _line_limit(bool chunk) -> int { if chunk { 1024 } else { _LINE } }
@@ -379,6 +412,7 @@ fn feed(mut Decoder state, bytes data) -> result<Decoder,int> {
         state.cr = cr;
         pos = next;
         state.overhead += pos-first;
+        if state.peer.local != 0 && state.overhead > 16384 { return err(431); }
         if state.overhead>_metadata_limit(chunk) { return err(if chunk { 413 } else { 431 }); }
         if done { state = _consume(state)?; }
     }
@@ -481,19 +515,37 @@ fn start(Reply response, bool head, int unix_seconds) -> result<bytes> {
 }
 
 fn _render(Reply response, bool head, int unix_seconds, option<int> length) -> result<bytes> {
-    let code = response.status;
-    let stamp = _stamp(unix_seconds)?;
-    let phrase = _reason(code);
-    let mut lines = [f"HTTP/1.1 {code} {phrase}",f"Date: {stamp}","Connection: close",
-        "Content-Type: "+response.media];
-    for (name,value) in response.fields { push(lines,name+": "+value); }
-    if response.streamed { push(lines,"Transfer-Encoding: chunked"); }
-    else if code != 204 && code != 304 {
-        push(lines,"Content-Length: "+int_text(option_unwrap_or(length,buf.len(response.data))));
-    }
-    let fields = encoding.bytes(text_join(lines,"\r\n")+"\r\n\r\n");
+    let fields = _reply_head(response.status,response.media,response.fields,response.streamed,
+        option_unwrap_or(length,buf.len(response.data)),unix_seconds,false,false)?;
     if head || response.streamed { return ok(fields); }
     ok(buf.concat(fields,response.data))
+}
+
+// Emit just the header block for buffered sockets. The host can then
+// write the existing body without allocating another full-size copy.
+fn _reply_head(int code, text media, list<(text,text)> fields, bool streamed,
+               int length, int unix_seconds, bool legacy, bool buffered) -> result<bytes> {
+    let phrase = _reason(code);
+    let version = if legacy { "HTTP/1.0" } else { "HTTP/1.1" };
+    let mut lines = [f"{version} {code} {phrase}"];
+    let mut date = false;
+    for (name,_) in fields {
+        if name == "date" { date = true; }
+    }
+    if !date {
+        let name = if buffered { "date: " } else { "Date: " };
+        push(lines,name+_stamp(unix_seconds)?);
+    }
+    push(lines,if buffered { "connection: close" } else { "Connection: close" });
+    let kind = if buffered { "content-type: " } else { "Content-Type: " };
+    push(lines,kind+media);
+    for (name,value) in fields { push(lines,name+": "+value); }
+    if streamed { push(lines,"Transfer-Encoding: chunked"); }
+    else if code != 204 && code != 304 {
+        let name = if buffered { "content-length: " } else { "Content-Length: " };
+        push(lines,name+int_text(length));
+    }
+    ok(encoding.bytes(text_join(lines,"\r\n")+"\r\n\r\n"))
 }
 
 fn chunk(bytes data) -> result<bytes> {
@@ -503,3 +555,24 @@ fn chunk(bytes data) -> result<bytes> {
 }
 
 fn finish() -> bytes { b"0\r\n\r\n" }
+
+// Split at the request line once. Keep the method and protocol version
+// available even when the rest of this packet fails validation.
+fn _listener_feed(mut Decoder state, bytes data) -> result<Decoder,(int,bool,bool)> {
+    let mut first = 0;
+    if state.phase == _Phase::Start {
+        if let some(line) = buf.find_byte(data,0,10) { first = line + 1; }
+        else { first = buf.len(data); }
+        match feed(state,data[..first]) {
+            err(status) { return err((status,false,false)); }
+            ok(next) { state = next; }
+        }
+        if first == buf.len(data) { return ok(state); }
+    }
+    let head = state.request.method == "HEAD";
+    let legacy = state.peer.legacy;
+    match feed(state,data[first..]) {
+        err(status) { err((status,head,legacy)) }
+        ok(next) { ok(next) }
+    }
+}

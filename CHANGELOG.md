@@ -159,6 +159,8 @@
 
 - The [WebSocket client and server](docs/api/net.md#netws_connect) use RustV for handshakes and frames. Receive timeouts preserve partial messages and control replies. The decoder rejects invalid masking, nonminimal frame lengths and messages larger than 4 MiB. [WebSocket trials](docs/contract-tests.md#check-websocket-handshakes-and-frames) check those limits, fragmented UTF-8 and ping replies over loopback. Native Rust hosts importing `tokio-tungstenite` or `tungstenite` should declare them in Cargo.
 
+- The [HTTP server](docs/api/http.md#httplisten) and [loopback package](docs/api/local_http.md) use RustV to decode requests and prepare responses. Send origin-form targets, one Host field for HTTP/1.1 and unambiguous body framing. The fixed server keeps the configured body limit and accepts HTTP/1.0 with fixed lengths. Rust hosts importing `bytes`, `hyper`, `hyper-util`, `http-body-util` or `httpdate` directly should list them in Cargo.
+
 - [HMAC-SHA256 and HKDF-SHA256](docs/api/crypto.md) use RustV on native targets, compiled WebAssembly and the playground. Verification requires a complete 32-byte tag. Native calls still run on workers.
 
 - [Hashing](docs/api/hash.md) uses RustV for BLAKE3 snapshots, keyed hashes, key derivation and extended output on native targets, compiled WebAssembly and the playground. Native `hash.mapped` uses bounded reads and reusable workers. Keep the source file stable until it returns. [Hash trials](docs/contract-tests.md#check-hash-snapshots-and-file-ranges) check file splits, key lengths, reader positions and output windows through the largest byte offset. Rust hosts importing `blake3`, `rayon-core`, `memmap2` or their private dependencies should declare them in Cargo.

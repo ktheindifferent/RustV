@@ -768,3 +768,29 @@ fn test_http_json_bytes_and_limits() -> result<unit> {
     task.cancel_group(jobs);
     checks
 }
+
+fn test_buffered_reply_validation() -> result<unit> {
+    trials(|n| {
+        let location = "/page?number=" + int_text(n);
+        for status in [301,302,303,307,308] {
+            let response = http.redirect(status,location)?;
+            let replaced = http.with_header(response,"LOCATION",location)?;
+            test.expect(is_ok(http.with_header(replaced,"X-Note","a\tb")),"horizontal tab in header");
+        }
+        test.expect(is_err(http.redirect(200,location)),"final status without redirect");
+        for invalid in [""," \t",location+"\r\nLocation: /other",location+"\0"] {
+            test.expect(is_err(http.redirect(302,invalid)),"invalid redirect location");
+        }
+        let response = http.plain(200,"ok")?;
+        for name in ["Connection","TE","trailer","Keep-Alive","Proxy-Connection","Content-Length",
+                     "Transfer-Encoding","Upgrade","has space","",":","a\u{7f}b"] {
+            test.expect(is_err(http.with_header(response,name,"x")),"invalid or reserved header");
+        }
+        test.expect(is_err(http.reply(200,"text/html\r\nBad: line",b"")),"invalid response media");
+        for status in [204,205,304] {
+            test.expect(is_ok(http.plain(status,"")),"empty status");
+            test.expect(is_err(http.plain(status,"data")),"status forbids a body");
+        }
+        ok(())
+    })
+}

@@ -1158,6 +1158,15 @@ batch. One client deadline covers the entire event stream. Run
 `build/rustv1 run examples/web/fieldbook.rv` and follow the
 [upload and reconnect checks](../docs/web-forms.md).
 
+The fixed server uses `_decoder` with the listener limit. The public
+streaming decoder keeps its 16 MiB maximum. Check decimal length overflow
+before multiplying, even at the native maximum. The loopback package
+sets a zero body limit and validates its port before dispatch. Keep
+the 100-continue handshake after the framing and body checks. A streaming
+API caller still receives status 417 for expectations. `tests/http_server.py`
+uses raw peers to check the two protocol versions, response replacement,
+limits, interim replies, trailers and private handler failures.
+
 `core/http_stream.rv` implements single-request HTTP/1.1 framing on
 all five targets. Keep `core/calendar.rv` and `core/utc.rv` in the same
 module for Date formatting. The decoder buffers bounded bodies. Trailers

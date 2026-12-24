@@ -293,6 +293,9 @@ build/bytes.rs: $(BYTE_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(BYTE_SOURCES))
 
 ZIP_SOURCES := core/zip_layout.rv core/zip_writer.rv
+build/local_page.rs: core/local_page.rv build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline core/local_page.rv)
+
 build/zip_writer.rs: $(ZIP_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(ZIP_SOURCES))
 
@@ -450,7 +453,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT += build/local_page.rs build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
@@ -630,6 +633,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/url.rs build/url-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES) -o build/url_scope-stage2.rs
 	cmp build/url_scope.rs build/url_scope-stage2.rs
+	build/rustv2 emit-sync --inline core/local_page.rv -o build/local_page-stage2.rs
+	cmp build/local_page.rs build/local_page-stage2.rs
 	build/rustv2 emit-sync $(WEBSOCKET_SOURCES) -o build/websocket-stage2.rs
 	cmp build/websocket.rs build/websocket-stage2.rs
 	build/rustv2 emit-module core/encoding.rv -o build/encoding-stage2.rs

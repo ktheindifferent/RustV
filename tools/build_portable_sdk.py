@@ -159,6 +159,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("task_state", [ROOT / "core/task_state.rv", ROOT / "core/task_schedule.rv"], "emit-sync", "--inline")
     translate("hash", [ROOT / f"core/{name}.rv" for name in ("hash", "blake3", "blake3_compress", "blake3_files")],
               "emit-sync", "--inline")
+    translate("local_page", [ROOT / "core/local_page.rv"], "emit-sync", "--inline")
     translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")

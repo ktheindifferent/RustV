@@ -5,3 +5,8 @@ use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/http_stream.rs"));
 include!("http_stream_types.rs");
+
+// Shared with the loopback SDK package.
+#[doc(hidden)]
+#[path = "http_listener.rs"]
+pub mod listener;

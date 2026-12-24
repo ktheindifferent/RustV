@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/local_page.rv` validates loopback pages. Only the outbound HTTP transport still pulls in Hyper and its body utilities through reqwest. Run `python3 tests/http_server.py` and `python3 tests/local_http.py build/rustv0 build/rustv1`.
+
 - WebSocket upgrades, mask application, length bounds and message decoding run in `core/websocket_upgrade.rv` and `core/websocket_frame.rv`. The native adapter handles entropy, buffering, deadlines, socket I/O and TLS with `tokio-rustls`. Keep `python3 tests/net.py` passing for both roles.
 
 - HMAC-SHA256 and HKDF-SHA256 share the RustV SHA-256 implementation on native and web targets. The SDK retains `constant_time_eq` for verification and AWS-LC for native cryptographic operations and TLS. See [the library notes](library.md).
@@ -383,7 +385,7 @@ The bounded
 client takes the first numeric header. The all-errors policy takes the last
 header and accepts dates or signed-64-bit-range decimal prefixes. Only a
 server hint is capped at six hours. `stdlib/modules/http.rs` supplies header
-values and the host clock. Hyper still needs the `httpdate` archive.
+values and the host clock. The server date formatter also runs in RustV. The `httpdate` archive has been retired.
 
 Run `python3 tests/http_retry.py` for all compiler stages and the fixed-clock
 calendar and policy cases. For real waits against a local peer use

@@ -64,6 +64,7 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"snap", "zstd", "zstd-safe", "zstd-sys"})
     assert resolved.isdisjoint({"gif", "color_quant"})
     assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
+    assert "httpdate" not in resolved
     assert "image-webp" not in resolved
     assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
     assert "tokio-rustls" in resolved
