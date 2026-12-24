@@ -1213,6 +1213,26 @@ Use `language.packed` for a hosted program and `kernel.records` for a
 native buffer. The native test checks that a bad final element cannot
 change even the first byte. Use `kernel.packed` for SDL pixel formats.
 
+## Check gzip limits
+
+```sh
+python3 tools/contracts.py stdlib.compression --stage 2 --cases 512 --seed 823581 --sdk-coverage
+python3 tools/contracts.py stdlib.compression --stage 2 --replay 0
+```
+
+The [gzip tests](../tests/contracts/stdlib/compression.rv) pack the bits of
+dynamic and fixed Huffman blocks directly. They compare decoded bytes
+with the input literals, check each output limit and distinguish truncated
+streams from invalid codes. The inputs include missing distance codes,
+reserved symbols and repeat counts that run past the alphabet.
+
+Replay zero for 65,535-byte names, comments and extra data. One more
+byte in the name or comment must return a length error. Other trials
+change header and data checksums, alter the recorded size and join two
+members so a stored block follows a highly compressed member. The same
+output budget applies to both, including when the decoder needs a
+larger destination.
+
 ## Check ZIP records
 
 ```sh

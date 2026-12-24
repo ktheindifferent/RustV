@@ -230,3 +230,166 @@ fn test_zip_input_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Each tuple holds the value and bit width, least significant bit first.
+fn deflate_fields(list<(int,int)> fields) -> result<bytes> {
+    let mut raw = list<int>();
+    let mut pending = 0;
+    let mut bits = 0;
+    for (value,width) in fields {
+        if width>16 || value>=(1<<width) { return err("invalid test field"); }
+        pending |= value<<bits;
+        bits += width;
+        while bits>=8 {
+            push(raw,pending&255);
+            pending >>= 8;
+            bits -= 8;
+        }
+    }
+    if bits>0 { push(raw,pending); }
+    option_ok_or(bytes.from_octets(raw),"test bit packing")
+}
+
+fn gzip_envelope(bytes blocks, bytes raw) -> result<bytes> {
+    ok(bytes.join([hex"1f8b0800000000000003",blocks,encoding.uint_le(hash.crc32(raw),4)?,
+                   encoding.uint_le(bytes.len(raw),4)?],b""))
+}
+
+// Give fifteen consecutive literal symbols lengths 1 through 15.
+// Their canonical bit strings are zero, 10, 110, ... and the end
+// marker is fifteen ones. Every stream exercises the long codes.
+fn gzip_long_codes(int n) -> result<(bytes,bytes)> {
+    let start = n%242;
+    let mut fields = [(5,3),(0,5),(0,5),(15,4)];
+    // The three repeat codes are unused. All sixteen literal lengths
+    // have four-bit codes, in numerical order.
+    for i in 0..19 { push(fields,(if i<3 { 0 } else { 4 },3)); }
+    for i in 0..258 {
+        let width = if i==256 { 15 } else if i==257 { n%2 }
+            else if i>=start && i<start+15 { i-start+1 } else { 0 };
+        let code = ((width&1)<<3) | ((width&2)<<1) | ((width&4)>>1) | ((width&8)>>3);
+        push(fields,(code,4));
+    }
+    let mut octets = list<int>();
+    for i in 0..15 {
+        let index = (i+draw(n,0)%15)%15;
+        push(octets,start+index);
+        push(fields,((1<<index)-1,index+1));
+    }
+    push(fields,(32767,15));
+    let raw = option_ok_or(bytes.from_octets(octets),"literal bytes")?;
+    ok((gzip_envelope(deflate_fields(fields)?,raw)?,raw))
+}
+
+fn gzip_refusal(bytes data, int limit, text reason) -> result<unit> {
+    let err(detail) = await_rust(gzip.decompress(data,limit)) else {
+        return err("accepted a gzip member despite expected error "+reason);
+    };
+    test.equal(detail,reason);
+    ok(())
+}
+
+// The length alphabet has one-bit codes for zero and one. The only
+// literal code is the end marker, optionally followed by length 257.
+// Emit code 1, which either has no entry or needs a missing distance.
+fn missing_code(bool length) -> result<bytes> {
+    let mut fields = [(5,3),(if length { 1 } else { 0 },5),(0,5),(14,4)];
+    for i in 0..18 { push(fields,(if i==3 || i==17 { 1 } else { 0 },3)); }
+    for i in 0..16 { push(fields,(0,16)); }
+    push(fields,if length { (11,4) } else { (5,3) });
+    deflate_fields(fields)
+}
+
+fn test_gzip_huffman_lengths() -> result<unit> {
+    trials(|n| {
+        let (packed,raw) = gzip_long_codes(n)?;
+        test.equal(await_rust(gzip.decompress(packed,15))?,raw);
+        test.expect(is_err(await_rust(gzip.decompress(packed,14))),"literal budget");
+        let mut bad = packed;
+        let stop = bytes.len(packed)-8;
+        bad[stop-1] ^= 1;
+        test.expect(is_err(await_rust(gzip.decompress(bad,15))),"damaged end marker");
+        // A dynamic literal alphabet cannot exceed 286 symbols.
+        // A repeat of the previous length cannot be the first code.
+        let large = deflate_fields([(5,3),(30+n%2,5),(0,5),(0,4)])?;
+        let repeat = deflate_fields([(5,3),(0,14),(1,3),(0,3),(0,3),(1,3),(1,1),(n%4,2)])?;
+        let crowded = deflate_fields([(5,3),(0,14),(1,3),(1,3),(1,3),(0,3)])?;
+        let reserved = deflate_fields([(3,3),(99+128*(n%2),8)])?;
+        let distance = deflate_fields([(3,3),(64,7),(15+16*(n%2),5)])?;
+        let excess = deflate_fields([(5,3),(0,14),(0,3),(0,3),(1,3),(1,3),(65535,16)])?;
+        let header = packed[..10];
+        for blocks in [large,repeat,crowded,reserved,distance,excess,missing_code(false)?,
+                       missing_code(true)?,hex"07",hex"0100000000"] {
+            gzip_refusal(bytes.concat(header,blocks),15,"corrupt deflate stream")?;
+        }
+        let short = deflate_fields([(5,3),(0,14),(1,3),(0,3),(0,3),(1,3)])?;
+        let run = deflate_fields([(5,3),(0,14),(0,3),(0,3),(1,3),(1,3),(1,1)])?;
+        for blocks in [short,run,b"",hex"05",hex"050000",hex"01",hex"010100feff",
+                       hex"000000ffff",packed[10..stop-1]] {
+            gzip_refusal(bytes.concat(header,blocks),15,"unexpected end of file")?;
+        }
+        // Two fixed end markers share one bitstream. A stored block
+        // immediately before them must not reset the output count.
+        let fixed = deflate_fields([(2,3),(0,7),(3,3),(0,7)])?;
+        let stored = bytes.join([hex"000f00f0ff",raw,fixed],b"");
+        let joined = gzip_envelope(stored,raw)?;
+        test.equal(await_rust(gzip.decompress(joined,15))?,raw);
+        test.expect(is_err(await_rust(gzip.decompress(joined,14))),"stored block budget");
+        ok(())
+    })
+}
+
+fn test_gzip_header_limits() -> result<unit> {
+    trials(|n| {
+        let end = "unexpected end of file";
+        let checksum = "corrupt gzip stream does not have a matching checksum";
+        let budget = "gzip output exceeds the byte limit";
+        let prefix = hex"1f8b081e000000000003";
+        let extra = sample_bytes(n,n%83);
+        let name = encoding.bytes("name"+int_text(n)+"\0");
+        let note = encoding.bytes(text.repeat("q",n%59)+"\0");
+        let sized = bytes.concat(prefix,encoding.uint_le(bytes.len(extra),2)?);
+        let header = bytes.join([sized,extra,name,note],b"");
+        let crc = encoding.uint_le(hash.crc32(header)&65535,2)?;
+        let body = gzip_envelope(hex"0300",b"")?;
+        let member = bytes.join([header,crc,body[10..]],b"");
+        test.equal(await_rust(gzip.decompress(member,0))?,b"");
+        let length = bytes.len(member);
+        // Corrupt each checksum or the recorded size independently.
+        for at in [bytes.len(header)+n%2,length-8+n%4,length-4+n%4] {
+            let mut wrong = member;
+            wrong[at] ^= 1<<(n%8);
+            gzip_refusal(wrong,0,checksum)?;
+        }
+        for cut in [0,n%10,10,11,bytes.len(sized)+bytes.len(extra),
+                    bytes.len(header)-1,bytes.len(header),bytes.len(header)+1,length-1] {
+            gzip_refusal(member[..cut],0,end)?;
+        }
+        let mut reserved = member;
+        reserved[3] |= 32<<(n%3);
+        gzip_refusal(reserved,0,"invalid gzip header")?;
+        if n==0 {
+            let full = encoding.bytes(text.repeat("a",65535));
+            let good = bytes.join([hex"1f8b081c000000000003ffff",full,full,b"\0",full,b"\0",body[10..]],b"");
+            test.equal(await_rust(gzip.decompress(good,0))?,b"");
+            for flag in [8,16] {
+                let mut over = bytes.join([body[..10],full,b"a\0",body[10..]],b"");
+                over[3] = flag;
+                gzip_refusal(over,0,"gzip header field too long")?;
+            }
+        }
+        // The first member expands past the initial destination. Counting
+        // still has to include the stored bytes from the second member.
+        let original = encoding.bytes(text.repeat("z",2048+n%127));
+        let encoded = await_rust(gzip.compress(original,9))?;
+        let second = gzip_envelope(bytes.concat(hex"010300fcff",b"xyz"),b"xyz")?;
+        let both = bytes.concat(encoded,second);
+        let size = bytes.len(original)+3;
+        test.equal(await_rust(gzip.decompress(both,size))?,bytes.concat(original,b"xyz"));
+        gzip_refusal(both,size-1,budget)?;
+        let mut broken = both;
+        broken[bytes.len(both)-8] ^= 1;
+        gzip_refusal(broken,size,checksum)?;
+        ok(())
+    })
+}
