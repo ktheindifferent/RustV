@@ -46,7 +46,7 @@ Append a text component using native path rules. Absolute child paths can replac
 
 ### `fs.join_path`
 
-Join two native paths without converting either to text. The host’s path rules apply, including how absolute paths are handled.
+Join two native paths without converting either to text. A child with a Windows drive or share prefix replaces the base. A rooted child without a prefix retains the base’s drive or share on Windows. A rooted child on Unix replaces the base.
 
 ### `fs.empty`
 

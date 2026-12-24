@@ -132,3 +132,66 @@ fn relative_to(_Layout p, _Layout base, bool same_prefix,
     if a >= end { return some((a,a)); }
     some((a,end))
 }
+
+// A raw append never interprets its suffix. A join may replace the
+// base, keep a drive prefix, or insert exactly one native separator.
+struct _Piece(bool child, int start, int end, bool normal);
+enum _Merge { Keep, Replace, Append(int,bool), Verbatim(int,bool,list<_Piece>) }
+
+fn append_os(int size, int suffix) -> _Merge {
+    if empty(suffix) { return _Merge::Keep; }
+    if empty(size) { return _Merge::Replace; }
+    _Merge::Append(size,false)
+}
+
+// Under a verbatim Windows prefix the original components are literal.
+// Process only the added path's . and .. components. A parent cannot
+// consume the prefix or cross the root.
+fn _parts(mut list<_Piece> parts, _Layout p, bool child, fn(int) -> int at) -> list<_Piece> {
+    let mut i = _skip(p,p.body,at);
+    while i < p.size {
+        let start = i;
+        while i < p.size && !_separator(p,at(i)) { i += 1; }
+        let up = i == start+2 && at(start) == 46 && at(start+1) == 46;
+        let dot = i == start+1 && at(start) == 46;
+        if child && up {
+            let count = list_len(parts);
+            if count > 0 && parts[count-1].normal { let _ = list_pop(parts); }
+        } else if !child || !dot {
+            push(parts,_Piece(child,start,i,!dot && !up));
+        }
+        i = _skip(p,i,at);
+    }
+    parts
+}
+
+fn join_path(_Layout base, _Layout child, bool drive, fn(int) -> int at,
+             fn(int) -> int next) -> _Merge {
+    if child.prefix != 0 || base.size == 0 { return _Merge::Replace; }
+    if base.literal && child.size > 0 {
+        let mut parts = list<_Piece>();
+        if !child.root { parts = _parts(parts,base,false,at); }
+        parts = _parts(parts,child,true,next);
+        return _Merge::Verbatim(base.prefix,base.root || child.root,parts);
+    }
+    if child.root {
+        if base.prefix == 0 { return _Merge::Replace; }
+        return _Merge::Append(base.prefix,false);
+    }
+    let bare_drive = drive && base.size == base.prefix;
+    let slash = !bare_drive && !_slash(base.windows,false,at(base.size-1));
+    _Merge::Append(base.size,slash)
+}
+
+fn join(path base, text child, fn(path,path) -> path combine) -> path {
+    combine(base,path(child))
+}
+
+fn with_file_name(mut _Layout base, _Layout name, bool drive,
+                  fn(int) -> int at, fn(int) -> int next) -> _Merge {
+    if let some(bounds) = file_name(base,at) {
+        let (start,unused) = bounds;
+        base.size = _end(base,start,at);
+    }
+    join_path(base,name,drive,at,next)
+}

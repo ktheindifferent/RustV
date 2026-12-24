@@ -60,6 +60,8 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	    --extern rustv_modules=build/librustv_modules.rlib \
 	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-watch-events
 	build/test-watch-events
+	rustc --edition=2021 --test tests/programs/storage/native_paths.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-native-paths
+	build/test-native-paths
 	python3 tests/sdk/lantern_package.py
 	python3 tests/compiler/generated_sources.py
 	python3 tests/sdk/vendor_sources.py

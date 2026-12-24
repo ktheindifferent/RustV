@@ -121,3 +121,73 @@ pub async fn rv_os_equal(left: PathBuf, right: PathBuf) -> bool {
         |i| b[i as usize].into(),
     )
 }
+
+fn combine(base: PathBuf, child: PathBuf, replace: bool) -> PathBuf {
+    use rustv::rv__Merge as Merge;
+    let a = Native::new(&base);
+    let b = Native::new(&child);
+    #[cfg(windows)]
+    let drive = matches!(prefix(&base), Some(std::path::Prefix::Disk(_)));
+    #[cfg(not(windows))]
+    let drive = false;
+    let edit = if replace {
+        rustv::rv_with_file_name(a.layout(), b.layout(), drive, |i| a.at(i), |i| b.at(i))
+    } else {
+        rustv::rv_join_path(a.layout(), b.layout(), drive, |i| a.at(i), |i| b.at(i))
+    };
+    match edit {
+        Merge::v_Keep => base,
+        Merge::v_Replace => child,
+        Merge::v_Append(end, slash) => {
+            let mut value = if end == a.len() {
+                base.into_os_string()
+            } else {
+                a.part((0, end)).expect("native prefix").into_os_string()
+            };
+            if slash {
+                value.push(std::path::MAIN_SEPARATOR_STR);
+            }
+            value.push(child);
+            value.into()
+        }
+        Merge::v_Verbatim(end, root, parts) => {
+            let mut value = a.part((0, end)).expect("verbatim prefix").into_os_string();
+            if root && parts.as_slice().is_empty() {
+                value.push("\\");
+            }
+            for part in parts.as_slice() {
+                let source = if part.p_child { &b } else { &a };
+                let name = source.part((part.p_start, part.p_end)).expect("native component");
+                value.push("\\");
+                value.push(name);
+            }
+            value.into()
+        }
+    }
+}
+
+pub async fn rv_join_path(base: PathBuf, child: PathBuf) -> PathBuf {
+    combine(base, child, false)
+}
+
+pub async fn rv_join(base: PathBuf, child: String) -> PathBuf {
+    rustv::rv_join(base, child, |a, b| combine(a, b, false))
+}
+
+pub async fn rv_with_file_name(path: PathBuf, name: PathBuf) -> PathBuf {
+    combine(path, name, true)
+}
+
+pub async fn rv_append_os(value: PathBuf, suffix: PathBuf) -> PathBuf {
+    use rustv::rv__Merge as Merge;
+    match rustv::rv_append_os(value.as_os_str().len() as u64, suffix.as_os_str().len() as u64) {
+        Merge::v_Keep => value,
+        Merge::v_Replace => suffix,
+        Merge::v_Append(_, _) => {
+            let mut joined = value.into_os_string();
+            joined.push(suffix);
+            joined.into()
+        }
+        Merge::v_Verbatim(..) => unreachable!("raw append has no components"),
+    }
+}

@@ -184,7 +184,7 @@
 
 - [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. [Task trials](docs/contract-tests.md#check-task-limits-and-cleanup) check queue ordering, cache links, revision exhaustion and cleanup after job failures. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
 
-- RustV now selects the [parent, file name, stem and extension](docs/api/fs.md#fsparent) from native path units. It compares raw spellings and removes matching prefixes by component. This preserves non-UTF-8 names, leading dots and empty extensions without accessing the filesystem.
+- RustV now selects the [parent, file name, stem and extension](docs/api/fs.md#fsparent) from native path units. It compares raw spellings, removes matching prefixes by component, and handles joins, name replacements and literal suffixes. This preserves non-UTF-8 names, leading dots and empty extensions without accessing the filesystem.
 
 - [Git LFS](docs/api/lfs.md) checks the phase, SSH address or HTTPS grant in RustV before inspecting the checkout. It prepares the sandbox settings and reads the engine status in RustV. Only fetch and pull can start the SSH bridge. RustV schedules fast-forwards and hydration, rechecking the HTTPS grant for each step.
 

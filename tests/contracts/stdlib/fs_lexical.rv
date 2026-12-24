@@ -86,3 +86,50 @@ fn test_fs_relative_paths() -> result<unit> {
         ok(())
     })
 }
+
+fn test_fs_join_and_replace() -> result<unit> {
+    _native_equal(some(fs.join(path(""),"file")),some(path("file")));
+    _native_equal(some(fs.with_file_name(path("a"),path("b"))),some(path("b")));
+    _native_equal(some(fs.join_path(path("dir//"),path("leaf"))),some(path("dir//leaf")));
+    _native_equal(some(fs.join(path("old"),"/absolute")),some(path("/absolute")));
+    _native_equal(some(fs.append_os(path("old"),path("/absolute"))),some(path("old/absolute")));
+    trials(|n| {
+        let base = path("tree-" + int_text(n));
+        let leaf = "λ-" + int_text(n);
+        let joined = fs.join(base,leaf);
+        _native_equal(some(fs.join_path(base,path(leaf))),some(joined));
+        _native_equal(fs.file_name(joined),some(path(leaf)));
+        _native_equal(fs.relative_to(joined,base),some(path(leaf)));
+        _native_equal(some(fs.with_file_name(joined,path("next"))),some(fs.join(base,"next")));
+        _native_equal(some(fs.append_os(joined,path(".bak"))),some(fs.join(base,leaf+".bak")));
+        _native_equal(some(fs.append_os(base,path(""))),some(base));
+        _native_equal(some(fs.append_os(path(""),base)),some(base));
+        ok(())
+    })
+}
+
+fn test_fs_windows_join_rules() -> result<unit> {
+    trials(|n| {
+        let name = "leaf-" + int_text(n);
+        let size = text.byte_len(name);
+        let ordinary = _layout(size,0,true,false,false,|i| text_byte_at(name,i));
+        let disk = _layout(2,2,true,false,false,|i| text_byte_at("D:",i));
+        let absolute = _layout(4,0,true,false,true,|i| text_byte_at("\\dir",i));
+        let code = join_path(disk,ordinary,true,|i| text_byte_at("D:",i),|i| text_byte_at(name,i));
+        let _Merge::Append(keep,sep) = code else { return err("bare drive"); };
+        test.equal((keep,sep),(2,false));
+        let rooted = join_path(disk,absolute,true,|i| text_byte_at("D:",i),|i| text_byte_at("\\dir",i));
+        let _Merge::Append(prefix,slash) = rooted else { return err("rooted child"); };
+        test.equal((prefix,slash),(2,false));
+        let raw = "\\\\?\\C:\\root\\work";
+        let literal = _layout(text.byte_len(raw),6,true,true,true,|i| text_byte_at(raw,i));
+        let suffix = "../asset";
+        let child = _layout(8,0,true,false,false,|i| text_byte_at(suffix,i));
+        let edit = join_path(literal,child,false,|i| text_byte_at(raw,i),|i| text_byte_at(suffix,i));
+        let _Merge::Verbatim(end,root,parts) = edit else { return err("literal merge"); };
+        test.equal((end,root,list_len(parts)),(6,true,2));
+        test.equal((parts[0].start,parts[0].end,parts[0].child),(7,11,false));
+        test.equal((parts[1].start,parts[1].end,parts[1].child),(3,8,true));
+        ok(())
+    })
+}
