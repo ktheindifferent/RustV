@@ -63,21 +63,30 @@ pub async fn rv_local_accept(
     .await
 }
 
-pub async fn rv_local_connect(path:PathBuf,ms:u64)->Result<Option<LocalStream>,String> {
-    let name=pipe_name(&path).map_err(|e|e.to_string())?;
-    connect_with(ms, async || {
-        match ClientOptions::new().open(&name) {
+pub async fn rv_local_connect(path: PathBuf, ms: u64) -> Result<Option<LocalStream>, String> {
+    let name = pipe_name(&path).map_err(|e| e.to_string())?;
+    connect_with(Dial { name, timeout_ms: ms }).await
+}
+
+struct Dial {
+    name: String,
+    timeout_ms: u64,
+}
+
+impl Dial {
+    async fn open(&self) -> Result<Peer<LocalStream>, String> {
+        match ClientOptions::new().open(&self.name) {
             Ok(pipe) => {
                 if !super::windows_private::owned_pipe(pipe.as_raw_handle()).map_err(|e| e.to_string())? {
                     return Err("local pipe belongs to another user".into());
                 }
-                Ok(Peer::v_Ready(connection(pipe, ms)))
+                Ok(Peer::v_Ready(connection(pipe, self.timeout_ms)))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Peer::v_Missing),
             Err(e) if e.raw_os_error() == Some(231) => Ok(Peer::v_Busy),
             Err(e) => Err(e.to_string()),
         }
-    }).await
+    }
 }
 
 pub async fn rv_local_forward_stdin(stream:LocalStream)->Result<(),String> {

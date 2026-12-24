@@ -351,7 +351,7 @@ uses a single poll for zero, even when another Windows caller holds
 the listener mutex. Put that lock inside the timed future. A timeout
 returns `none()` from accept and an error from a message operation.
 `local_frames.rs` lends the pinned operation to each policy through
-`RvAction`. Check cancellation with `python3 tests/stages/io_scopes.py`.
+`RvAction`. Pass a concrete `Dial` to the RustV connect loop. Two nested `AsyncFn` borrows prevented `task.submit` from establishing `Send`. Exercise a submitted connection with `python3 tools/contracts.py stdlib.io` and `build/rustv2 check ports/gitbox/*.rv`. Check cancellation with `python3 tests/stages/io_scopes.py`.
 In `io_local.rs` the explicit `rv_local_accept` and `rv_local_connect`
 select the public adapters over the pipeline helpers. The accompanying wildcard exports the remaining API. Check both
 a connected pair and split frames with

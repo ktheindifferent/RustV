@@ -39,15 +39,23 @@ pub async fn rv_local_connect(
     path: PathBuf,
     timeout_ms: u64,
 ) -> Result<Option<LocalStream>, String> {
-    connect_with(timeout_ms, async || {
-        match UnixStream::connect(&path).await {
-            Ok(stream) => Ok(Peer::v_Ready(connection(stream, timeout_ms))),
+    connect_with(Dial { path, timeout_ms }).await
+}
+
+struct Dial {
+    path: PathBuf,
+    timeout_ms: u64,
+}
+
+impl Dial {
+    async fn open(&self) -> Result<Peer<LocalStream>, String> {
+        match UnixStream::connect(&self.path).await {
+            Ok(stream) => Ok(Peer::v_Ready(connection(stream, self.timeout_ms))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Peer::v_Missing),
             Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Ok(Peer::v_Refused),
             Err(e) => Err(e.to_string()),
         }
-    })
-    .await
+    }
 }
 include!("local_frames.rs");
 

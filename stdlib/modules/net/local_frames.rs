@@ -46,17 +46,20 @@ async fn accept_with(
 
 use crate::io::pipelines::rv__Peer as Peer;
 
-async fn connect_with(
-    timeout_ms: u64,
-    open: impl AsyncFn() -> Result<Peer<LocalStream>, String>,
-) -> Result<Option<LocalStream>, String> {
-    let dial = crate::io::pipelines::rv_local_connect(async |delay| {
+// Keep the address and timer in one concrete operation. Nesting two
+// lending AsyncFn callbacks here prevents the backend from proving
+// that a submitted job can move between executor threads.
+impl rustv_std::RvAction<(u64,), Result<Peer<LocalStream>, String>> for Dial {
+    async fn rv_invoke(&mut self, (delay,): (u64,)) -> Result<Peer<LocalStream>, String> {
         if delay != 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
-        open().await
-    });
-    bounded(timeout_ms, dial).await
+        self.open().await
+    }
+}
+
+async fn connect_with(operation: Dial) -> Result<Option<LocalStream>, String> {
+    bounded(operation.timeout_ms, pipelines::rv_local_connect(operation)).await
 }
 
 pub async fn rv_local_timeout(stream: LocalStream, timeout_ms: u64) {

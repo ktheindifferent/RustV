@@ -330,7 +330,10 @@ fn test_io_local_frames() -> result<unit> {
     let some(listener) = io.local_bind(address)? else { return err("address already in use"); };
     test.expect(is_none(io.local_accept(listener,0)?),"polled empty listener");
     test.expect(is_none(io.local_accept(listener,2)?),"timer on empty listener");
-    let some(client) = io.local_connect(address,5000)? else { return err("local connection"); };
+    let connections = task.group();
+    task.submit(connections,address,|endpoint| io.local_connect(endpoint,5000));
+    let some(result) = task.next(connections)? else { return err("missing connection job"); };
+    let some(client) = result? else { return err("local connection"); };
     let some(peer) = io.local_accept(listener,5000)? else { return err("local accept"); };
     io.local_timeout(peer,5000);
     trials(|n| {
