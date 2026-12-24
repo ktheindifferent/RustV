@@ -108,7 +108,7 @@ IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/sha256_stream.rs build/library_arc
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records layout log math matrix mqtt multipart music navigation neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -660,6 +660,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/tween.rs build/tween-stage2.rs
 	build/rustv2 emit-module core/tracing.rv core/json_string.rv -o build/tracing-stage2.rs
 	cmp build/tracing.rs build/tracing-stage2.rs
+	build/rustv2 emit-module core/log.rv -o build/log-stage2.rs
+	cmp build/log.rs build/log-stage2.rs
 	build/rustv2 emit-module core/unicode.rv -o build/unicode-stage2.rs
 	cmp build/unicode.rs build/unicode-stage2.rs
 	build/rustv2 emit-sync --export-runtime $(UNICODE_SOURCES) -o build/unicode_text-stage2.rs

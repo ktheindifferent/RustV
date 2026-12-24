@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/log.rv` formats the four task log levels before calling `stderr`. `stdlib/modules/log.rs` only looks up the calling task. `python3 tests/standard.py` checks the labels for the root and a background task separately.
+
 - `core/tracing.rv` implements filters, events and span snapshots in RustV. The same module runs on native, synchronous and compiled web targets and in the playground. `core/json_string.rv` supplies identical escaping to JSON and tracing. Rust hosts that need the former `tracing` binding can list it in Cargo. Run `python3 tools/contracts.py stdlib.tracing --stage 2 --cases 128`, `python3 tests/synchronous_tracing.py` and `python3 tests/portable_data.py KIT` with the data profile.
 
 - `core/syntax_tree.rv` owns preorder bounds, queries and UTF-8 truncation. Its name keeps the generated module separate from `compiler/syntax.rv`. `stdlib/modules/syntax.rs` dispatches to a worker and adapts spans. `core/syntax_languages.rv` selects embedded data for all nine parsers. `syntax_external.rv` dispatches contextual tokens to the C++, Rust, JavaScript family and Python scanners. Only a shifted token changes the delimiter or indentation stack. Anonymous edges do not count toward the depth. Run `python3 tools/contracts.py stdlib.syntax --stage 2` and `tests/standard.rv`.

@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -69,7 +70,9 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(
                 env={**os.environ, "ALSA_CONFIG_PATH": str(alsa)},
             )
             assert run.returncode == 0 and run.stdout == "ok\n", run
-            assert "[task=" in run.stderr, run
+            assert re.search(r"^DEBUG \[task=\d+\] worker ready$", run.stderr, re.M), run
+            for level, message in (("WARN", "fallback"), ("ERROR", "sample"), ("INFO", "checked")):
+                assert f"{level} [task=main] {message}" in run.stderr.splitlines(), run
             subprocess.run(
                 [ROOT / "build" / stage, "build", ROOT / "tests/regex_time.rv", "-o", binary],
                 check=True,
