@@ -203,13 +203,15 @@ fn test_parquet_catalog() -> result<unit> {
 // Three required values, optional PLAIN dictionary, V1 or V2 page.
 // Use small compact-Thrift fields so every positive i32 fits one byte.
 // The values are independent of the SDK writer and its choice of codec.
-fn encoded_values(path file, int kind, int codec, bytes raw, bytes dictionary, bool second)
+fn encoded_values(path file, int kind, int codec, bytes raw, bytes dictionary, bool second,
+                  int nulls = 0, int rows = 3)
     -> result<list<text>> {
     let tag = e.uint_le(kind*2,1)?;
     let size = e.uint_le(buf.len(raw)*2,1)?;
     let enc = e.uint_le(codec*2,1)?;
     let header = if second {
-        buf.join([hex"150615",size,hex"15",size,hex"5c15061500150615",enc,hex"15001500120000"],b"")
+        buf.join([hex"150615",size,hex"15",size,hex"5c150615",e.uint_le(2*nulls,1)?,
+                  hex"15",e.uint_le(2*rows,1)?,hex"15",enc,hex"15001500120000"],b"")
     } else {
         buf.join([hex"150015",size,hex"15",size,hex"2c150615",enc,hex"150615060000"],b"")
     };
@@ -322,4 +324,188 @@ fn test_parquet_dictionary_window() -> result<unit> {
         test.expect(is_err(p.read_page(file,0,1,[])),"wrong null count or data offset");
     }
     ok(())
+}
+
+// Logical FLOAT16 sits on a two-byte fixed-length byte array. Use the
+// SDK's half conversion as an independent reference for the page reader.
+fn test_parquet_half_columns() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"half.parquet");
+    let logical = hex"6cfc0000";
+    trials(|n| {
+        let edge = [0,1,0x03ff,0x0400,0x3c00,0x7bff,0x7c00,0x7e01,0x8000,0x8001,0xfc00,0xffff];
+        let bits = if n < list_len(edge) { edge[n] } else { n&65535 };
+        let raw = e.uint_le(bits,2)?;
+        let value = parquet_cell(file,parquet_scalar(7,logical,raw)?)?;
+        let expected = math.from_half_bits(bits);
+        if math.finite(expected) {
+            let got = option_ok_or(t.parse_f32(value),"missing FLOAT16 number")?;
+            test.equal(math.bits(got),math.bits(expected));
+            test.expect(t.byte_len(value) <= 16,"wide FLOAT16 spelling");
+        } else { test.equal(value,"null"); }
+        let bad = if n%2 == 0 { raw[..1] } else { buf.concat(raw,b"x") };
+        test.expect(is_err(parquet_cell(file,parquet_scalar(7,logical,bad)?)),"wrong FLOAT16 width");
+        ok(())
+    })
+}
+
+fn test_parquet_packed_values() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"packed.parquet");
+    trials(|n| {
+        let v2 = draw(n,0)%2 == 0;
+        let word = n&0x7fffffff;
+        let a = "{\"v\":"+int_text(word)+"}";
+        let b = "{\"v\":-"+int_text(word+1)+"}";
+        let dictionary = buf.join([hex"1504151015104c150415000000",e.uint_le(word,4)?,
+                                   e.uint_le(4294967295-word,4)?],b"");
+        let indexes = draw(n,1)%256;
+        let wanted = [for i in 0..3 { if (indexes >> i)&1 == 0 { a } else { b } }];
+        let bits = buf.concat(hex"0103",e.uint_le(indexes,1)?);
+        test.equal(encoded_values(file,1,8,bits,dictionary,v2)?,wanted);
+        let invalid = e.uint_le(2 << (2*(n%3)),2)?;
+        test.expect(is_err(encoded_values(file,1,8,buf.concat(hex"0203",invalid),dictionary,v2)),
+                    "dictionary index at size");
+
+        // One padded 32-value mini-block. Store the smaller signed
+        // delta and two unsigned two-bit residuals, one of them zero.
+        let start = draw(n,2)%32;
+        let step = draw(n,3)%32;
+        let negative = draw(n,4)%2 == 0;
+        let zigzag = if negative { step*2+1 } else { step*2 };
+        let low = if negative { -1i64-math.i64_from_bits(step) } else { math.i64_from_bits(step) };
+        let delta = 1+n%3;
+        let first = if n%2 == 0 { delta } else { 0 };
+        let second = delta-first;
+        let base = math.i64_from_bits(start);
+        let middle = base+low+math.i64_from_bits(first);
+        let last = middle+low+math.i64_from_bits(second);
+        let encoded = buf.join([hex"80010403",e.uint_le(2*start,1)?,e.uint_le(zigzag,1)?,
+                                hex"02000000",e.u64_le(first+4*second)],b"");
+        let rows = [for item in [base,middle,last] { "{\"v\":"+f"{item}"+"}" }];
+        test.equal(encoded_values(file,1,5,encoded,b"",v2)?,rows);
+        test.expect(is_err(encoded_values(file,1,5,encoded[..17],b"",v2)),"short padded mini-block");
+        ok(())
+    })
+}
+
+// The required column has exactly three non-null Int32 values. Header
+// counts within the page's capacity must also agree with its levels.
+fn test_parquet_v2_counts() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"counts.parquet");
+    trials(|n| {
+        let v = n & 0x7fffffff;
+        let raw = buf.join([e.uint_le(v,4)?,e.uint_le(v,4)?,e.uint_le(v,4)?],b"");
+        let row = "{\"v\":"+int_text(v)+"}";
+        test.equal(encoded_values(file,1,0,raw,b"",true)?,[row,row,row]);
+        test.expect(is_err(encoded_values(file,1,0,raw,b"",true,1+n%3)),"unexpected nulls");
+        test.expect(is_err(encoded_values(file,1,0,raw,b"",true,0,n%3)),"missing rows");
+        test.expect(is_err(encoded_values(file,1,0,raw,b"",true,4+n%32)),"nulls exceed count");
+        test.expect(is_err(encoded_values(file,1,0,raw,b"",true,0,4+n%32)),"rows exceed count");
+        ok(())
+    })
+}
+
+// Divide base-256 digits by ten. The reader instead accumulates limbs
+// in base 10^9. Never round the coefficient through a floating type.
+fn parquet_decimal_digits(mut bytes data) -> text {
+    let mut digits = "";
+    let mut start = 0;
+    let size = buf.len(data);
+    while start < size {
+        if data[start] == 0 { start += 1; continue; }
+        let mut remainder = 0;
+        for i in start..size {
+            let n = remainder*256+data[i];
+            data[i] = n/10;
+            remainder = n%10;
+        }
+        digits = int_text(remainder)+digits;
+    }
+    if digits == "" { "0" } else { digits }
+}
+
+fn test_parquet_decimal256() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"decimal.parquet");
+    trials(|n| {
+        // Fixed 32-byte DECIMAL(76,0). Magnitudes below 2^252 fit.
+        let mut raw = sample_bytes(n,32);
+        raw[0] &= 15;
+        if n <= 2 {
+            for i in 0..32 { raw[i] = 0; }
+            if n == 1 { raw[31] = 1; }
+            if n == 2 { raw[0] = 1; }
+        }
+        let digits = parquet_decimal_digits(raw);
+        let negative = n%2 == 1 && digits != "0";
+        if negative {
+            let mut carry = 1;
+            for i in 0..32 {
+                let v = 255-raw[31-i]+carry;
+                raw[31-i] = v%256;
+                carry = v/256;
+            }
+        }
+        let expected = if negative { "-"+digits } else { digits };
+        test.expect(t.byte_len(digits) <= 76,"precision limit");
+        let logical = hex"250a1500159801";
+        test.equal(parquet_cell(file,parquet_scalar(7,logical,raw)?)?,expected);
+        let too_wide = buf.concat(hex"00",raw);
+        test.expect(is_err(parquet_cell(file,parquet_scalar(7,logical,too_wide)?)),"33-byte decimal");
+        ok(())
+    })
+}
+
+fn test_parquet_byte_lengths() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"strings.parquet");
+    trials(|n| {
+        let v2 = draw(n,3)%2 == 0;
+        let size = 1+n%6;
+        let width = e.uint_le(2*size,1)?;
+        let a = sample_bytes(draw(n,0),size);
+        let b = sample_bytes(draw(n,1),size);
+        let c = sample_bytes(draw(n,2),size);
+        // Constant suffix lengths, with zero or increasing prefixes.
+        let lengths = buf.join([hex"80010403",width,hex"0000000000"],b"");
+        let prefix = buf.join([hex"8001040300",width,hex"00000000"],b"");
+        let body = buf.join([lengths,a,b,c],b"");
+        let shared = buf.concat(prefix,body);
+        let plain = [for item in [a,b,c] { "{\"v\":\""+e.hex(item)+"\"}" }];
+        let full = [a,buf.concat(a,b),buf.join([a,b,c],b"")];
+        let nested = [for item in full { "{\"v\":\""+e.hex(item)+"\"}" }];
+        test.equal(encoded_values(file,6,6,body,b"",v2)?,plain);
+        test.equal(encoded_values(file,6,7,shared,b"",v2)?,nested);
+        test.expect(is_err(encoded_values(file,6,6,body[..buf.len(body)-1],b"",v2)),"short suffix");
+        test.expect(is_err(encoded_values(file,6,7,buf.concat(lengths,body),b"",v2)),"prefix on first value");
+        ok(())
+    })
+}
+
+// Integer dictionaries have fixed-width values. Use raw byte strings to
+// exercise expansion accounting for empty, repeated and unequal entries.
+fn test_parquet_binary_dictionary() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"bytes.parquet");
+    trials(|n| {
+        let first = sample_bytes(n,n%8);
+        let second = sample_bytes(draw(n,0),draw(n,1)%8);
+        let data = buf.join([e.uint_le(buf.len(first),4)?,first,
+                             e.uint_le(buf.len(second),4)?,second],b"");
+        let size = e.uint_le(2*buf.len(data),1)?;
+        let dictionary = buf.join([hex"150415",size,hex"15",size,hex"4c150415000000",data],b"");
+        let indices = draw(n,2)%8;
+        let bits = buf.concat(hex"0103",e.uint_le(indices,1)?);
+        let entries = [for item in [first,second] { "{\"v\":\""+e.hex(item)+"\"}" }];
+        let expected = [for i in 0..3 { entries[(indices >> i)&1] }];
+        test.equal(encoded_values(file,6,8,bits,dictionary,draw(n,3)%2 == 0)?,expected);
+        let start = draw(n,4)%3;
+        let selected = p.read_page(file,start,1,["v"])?;
+        test.equal(selected.total,3);
+        test.equal(selected.offset,start);
+        test.equal(selected.rows,[expected[start]]);
+        ok(())
+    })
 }

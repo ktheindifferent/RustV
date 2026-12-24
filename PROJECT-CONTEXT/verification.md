@@ -660,6 +660,18 @@ column, check the file with an independent reader before adding the
 expected text. Construct fields inside the input trial so a focused
 run also records the required and nullable schema paths. The page
 and schema lengths here must fit one byte after zigzag encoding.
+Replay `0` in `stdlib.parquet_pages` to exercise contradictory V2 counts.
+For large decimal coefficients, use repeated base-256 division by ten
+so the expected digits are independent of the reader's base-10⁹ limbs.
+Keep a binary dictionary in the trials. Integer indices alone bypass
+`_dictionary_span`, which accounts for the size of projected values.
+
+Run `python3 tools/contracts.py stdlib.parquet_pages stdlib.parquet_nested --stage 2 --sdk-coverage --cases 256 --seed 559061 --timeout 2400`.
+The four-row fixture in `tests/contracts/stdlib/parquet_nested.rv` uses
+PyArrow 26.0.1, uncompressed V2 pages and no statistics. Only `at` uses a
+dictionary. Encode `step` as DELTA_BINARY_PACKED. Check the map value
+offsets (79 and 83) and duration offset (129) against the sentinels in
+`test_parquet_external_windows` before replacing the fixture.
 
 Run `python3 tools/contracts.py stdlib.parquet_metadata --stage 2 --sdk-coverage --seed 719283 --cases 1024`.
 `tests/contracts/stdlib/parquet_metadata.rv` links `parquet_compact`,

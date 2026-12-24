@@ -596,13 +596,24 @@ one-column files in memory. They compare finite float values bit for
 bit, including negative zero and subnormals. Infinities and NaNs must
 read back as JSON null. Other columns exercise unsigned integers,
 fixed binary data, decimal scale and intervals where days and time
-have different signs.
+have different signs. The tests also decode half floats, decimal values
+up to 32 bytes wide and dictionary indices. They compare delta-encoded
+lengths with the actual byte strings, reject a truncated suffix and check
+that a V2 page's row and null counts agree with the decoded values.
 
 Replay `0` to truncate the file, request a page at the largest offset
 and try invalid writes over an existing file. Both the original bytes
 and the saved row must survive. The generated inputs also cover duplicate
 and missing columns, zero page sizes and impossible footer lengths.
 Duplicate names must fail whether the field permits nulls or requires a value.
+
+Run `python3 tools/contracts.py stdlib.parquet_nested --stage 2 --seed 559061 --cases 256`
+to check [nested row windows](../tests/contracts/stdlib/parquet_nested.rv).
+The tests distinguish null lists, empty lists and null elements, then
+compare a selection of rows and columns with the expected JSON. A small
+file made with PyArrow exercises maps, nanosecond durations, two time
+zones and delta-encoded integers. Running the tests needs no PyArrow
+installation.
 
 Run `python3 tools/contracts.py stdlib.parquet_metadata --stage 2 --cases 1024 --seed 719283`
 to check [compact Thrift and Arrow metadata](../tests/contracts/stdlib/parquet_metadata.rv)

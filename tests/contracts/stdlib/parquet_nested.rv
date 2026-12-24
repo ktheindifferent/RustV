@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding as e;
+use std fs;
+use std io;
+use std json;
+use std math;
+use std parquet as p;
+use std test;
+
+// Count rows before forming each window. Null groups, empty lists and
+// null elements contribute different numbers of definition levels.
+fn parquet_entries(int seed, int count) -> result<text> {
+    let mut entries = list<text>();
+    for i in 0..count {
+        let token = draw(seed,i);
+        if token%7 == 0 { push(entries,"null"); continue; }
+        let label = if token%3 == 0 { "null" } else { json.encode_record(sample_text(token))? };
+        let number = math.i64_from_bits(token);
+        let flag = ["true","false","null"][draw(token,0)%3];
+        push(entries,"{\"n\":" + f"{number}" + ",\"label\":" + label + ",\"flag\":" + flag + "}");
+    }
+    ok("[" + text_join(entries,",") + "]")
+}
+
+fn test_parquet_nested_windows() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"nested.parquet");
+    let group = p.record("entry",[p.int64("n",false),p.large_utf8("label",true),
+                                   p.boolean("flag",true)],true);
+    let columns = [p.utf8("id",false),p.large_list("entries",group,true),p.boolean("active",false)];
+    trials(|n| {
+        let mut rows = list<text>();
+        let mut projected = list<text>();
+        let count = 5 + draw(n,1)%8;
+        for i in 0..count {
+            let seed = draw(n,i);
+            let width = if i == 3 { n%10 } else { seed%5 };
+            let entries = match i {
+                0 { "null" }
+                1 { "[]" }
+                2 { "[null]" }
+                _ { parquet_entries(seed,width)? }
+            };
+            let key = "\"id\":\"雪"+int_text(i)+"\"";
+            let active = "\"active\":" + if seed%2 == 0 { "false" } else { "true" };
+            let left = "{"+key+",\"entries\":"+entries;
+            push(rows,left+","+active+"}");
+            push(projected,left+"}");
+        }
+        p.write(file,columns,rows)?;
+        test.equal(p.read_page(file,0,MAX_INT,[])?.rows,rows);
+        let start = if n == MAX_INT { n } else { draw(n,2)%(count+2) };
+        let size = if n%5 == 0 { MAX_INT } else { draw(n,3)%count+1 };
+        let page = p.read_page(file,start,size,["entries","id"])?;
+        let begin = if start > count { count } else { start };
+        let end = if size > count-begin { count } else { begin+size };
+        test.equal(page.total,count);
+        test.equal(page.offset,begin);
+        test.equal(page.rows,projected[begin..end]);
+        test.equal(page.next,if end == count { none() } else { some(end) });
+        let prior = if size > begin { 0 } else { begin-size };
+        test.equal(page.previous,if begin == 0 { none() } else { some(prior) });
+        for names in [["entries","entries"],["entries","label"],["missing"]] {
+            test.expect(is_err(p.read_page(file,start,size,names)),"invalid projection");
+        }
+        test.expect(is_err(p.read_page(file,start,0,[])),"zero page length");
+        ok(())
+    })
+}
+
+// Cross whole-byte and hybrid level run boundaries with no dependence
+// on the writer's choice of an RLE or a packed run.
+fn test_parquet_boolean_lanes() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"flags.parquet");
+    let columns = [p.large_list("flags",p.boolean("v",true),false)];
+    trials(|n| {
+        let widths = [0,1,2,7,8,9,15,16,17,31,32,33,63,64,65,127,128,129,255,256,257];
+        let mut rows = list<text>();
+        for width in [widths[n%list_len(widths)],n%258] {
+            let mut flags = list<text>();
+            for i in 0..width {
+                let base = if i < n%129 { 0 } else { i };
+                push(flags,["true","false","null"][draw(n,base)%3]);
+            }
+            push(rows,"{\"flags\":["+text_join(flags,",")+"]}");
+        }
+        p.write(file,columns,rows)?;
+        test.equal(p.read_page(file,0,2,[])?.rows,rows);
+        test.equal(p.read_page(file,1,MAX_INT,["flags"])?.rows,[rows[1]]);
+        test.expect(is_err(p.required_text_row(file,["flags"])),"multiple rows");
+        ok(())
+    })
+}
+
+// PyArrow 26, V2, no compression or statistics. A map has PLAIN Int32
+// values at 79 and 83. The third Duration(ns) is at 129. Only "at" uses
+// a dictionary. The last column uses DELTA_BINARY_PACKED. Changing
+// fixed-size values preserves all offsets and level streams.
+fn external_columns() -> result<bytes> {
+    e.decode64(text_join([
+        "UEFSMRUGFSwVLFwVChUEFQgVABUGFQQSHAAAAAMIA6QCAQAAAGEBAAAAYgMAAADpm6oVBhUaFRpcFQoV",
+        "BhUIFQAVBhUEEhwAAAADCAPkAxXNWwfrMqT4FQYVRBVEXBUIFQAVCBUAFQQVABIcAAAACAEAAAAAAAAA",
+        "AP//////////6hawTAIAAAAAAAAAAAAAgBUEFUAVQEwVCBUAEgAAAAAAAAAAAAD//////////5jRiC94",
+        "AQAAgNWIL3gBAAAVBhUMFQxcFQgVABUIFRAVBBUAEhwAAAAIAQID5AAVBhVEFURcFQgVABUIFQAVBBUA",
+        "EhwAAAAIAQAAAAAAAAAA//////////8BAAAAAAAAAPoAAAAAAAAAFQYVOBU4XBUIFQAVCBUKFQQVABIc",
+        "AAAACAGAAQQEAgkEAAAAGQAAAAAAAAAAAAAAAAAAABUEGZw1ABgGc2NoZW1hFQoANQIYAW0VAhUCTCwA",
+        "AAA1BBgJa2V5X3ZhbHVlFQQAFQwlABgDa2V5JQBMHAAAABUCJQIYBXZhbHVlABUEJQIYAWQAFQQlAhgC",
+        "YXQlEkyMERwcAAAAAAAVBCUCGAZvZmZzZXQlEkyMERwcAAAAAAAVAiUCGARzdGVwABYIGRwZbCYAHBUM",
+        "GSUGABk4AW0Ja2V5X3ZhbHVlA2tleRUAFgoWXBZcJghJHBUAFQAVAgA8FgoZJggCGTYCAgYAAAAmABwV",
+        "AhklBgAZOAFtCWtleV92YWx1ZQV2YWx1ZRUAFgoWShZKJmRJHBUAFQAVAgA8KSYIAhlGAgICBAAAACYA",
+        "HBUEGSUGABkYAWQVABYIFnQWdCauAUkcFQAVABUCADwpBhkmAAgAAAAmABwVBBk1AAYQGRgCYXQVABYI",
+        "FpgBFpgBJv4CJqICKSwVBBUAFQIAFQAVEBUCADwpBhkmAAgAAAAmABwVBBklBgAZGAZvZmZzZXQVABYI",
+        "FnQWdCa6A0kcFQAVABUCADwpBhkmAAgAAAAmABwVAhklBgoZGARzdGVwFQAWCBZoFmgmrgRJHBUAFQoV",
+        "AgA8KQYZJgAIAAAAFo4FFggmCBaOBQAZHBgMQVJST1c6c2NoZW1hGLgFLy8vLy93QUNBQUFRQUFBQUFB",
+        "QUtBQXdBQmdBRkFBZ0FDZ0FBQUFBQkJBQU1BQUFBQ0FBSUFBQUFCQUFJQUFBQUJBQUFBQVVBQUFENEFB",
+        "QUF5QUFBQUhnQUFBQTRBQUFBQkFBQUFNVCsvLzhBQUFFQ0VBQUFBQmdBQUFBRUFBQUFBQUFBQUFRQUFB",
+        "QnpkR1Z3QUFBQUFMVCsvLzhBQUFBQklBQUFBUFQrLy84QUFBRUtFQUFBQUJnQUFBQUVBQUFBQUFBQUFB",
+        "WUFBQUJ2Wm1aelpYUUFBTWovLy84QUFBRUFCQUFBQUFZQUFBQXJNRFU2TkRVQUFERC8vLzhBQUFFS0VB",
+        "QUFBQndBQUFBRUFBQUFBQUFBQUFJQUFBQmhkQUFBQ0FBTUFBWUFDQUFJQUFBQUFBQUJBQVFBQUFBUUFB",
+        "QUFRVzFsY21sallTOU9aWGRmV1c5eWF3QUFBQUI4Ly8vL0FBQUJFaEFBQUFBWUFBQUFCQUFBQUFBQUFB",
+        "QUJBQUFBWkFBR0FBZ0FCZ0FHQUFBQUFBQURBS2ovLy84QUFBRVJGQUFBQUJnQUFBQUVBQUFBQVFBQUFC",
+        "QUFBQUFCQUFBQWJRQUFBRlQvLy8rSS8vLy9BQUFBRFJnQUFBQWdBQUFBQkFBQUFBSUFBQUJ3QUFBQUpB",
+        "QUFBQWNBQUFCbGJuUnlhV1Z6QUlULy8vOFFBQlFBQ0FBR0FBY0FEQUFBQUJBQUVBQUFBQUFBQVFJUUFB",
+        "QUFJQUFBQUFRQUFBQUFBQUFBQlFBQUFIWmhiSFZsQUFBQUNBQU1BQWdBQndBSUFBQUFBQUFBQVNBQUFB",
+        "QVFBQlFBQ0FBQUFBY0FEQUFBQUJBQUVBQUFBQUFBQUFVUUFBQUFHQUFBQUFRQUFBQUFBQUFBQXdBQUFH",
+        "dGxlUUFFQUFRQUJBQUFBQT09ABggcGFycXVldC1jcHAtYXJyb3cgdmVyc2lvbiAyNi4wLjEZbBwAABwA",
+        "ABwAABwAABwAABwAAADbBAAAUEFSMQ=="
+    ],""))
+}
+
+fn test_parquet_external_windows() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"external.parquet");
+    let fixture = external_columns()?;
+    test.equal(buf.len(fixture),1582);
+    test.equal(fixture[79..87],hex"15cd5b07eb32a4f8");
+    test.equal(fixture[129..137],e.u64_le(9876543210));
+    trials(|n| {
+        let left = n & 0x7fffffff;
+        let right = left+1;
+        let seconds = 1 + draw(n,0)%1000000;
+        let nanos = [0,1,125000000,500000000][n%4];
+        let part = ["",".000000001",".125",".5"][n%4];
+        let tick = seconds*1000000000+nanos;
+        let negative = draw(n,1)%2 == 0;
+        let signed = if negative { (~tick)+1 } else { tick };
+        let duration = (if negative { "-PT" } else { "PT" })+int_text(seconds)+part+"S";
+        let data = buf.join([fixture[..79],e.uint_le(left,4)?,e.uint_le(4294967296-right,4)?,
+                             fixture[87..129],e.u64_le(signed),fixture[137..]],b"");
+        io.with_writer(file,|out| io.write(out,data))?;
+        let maps = ["null","{}","{\"a\":null,\"b\":"+int_text(left)+"}",
+                    "{\"雪\":-"+int_text(right)+"}"];
+        let durations = ["P0D","-PT0.000000001S",duration,"-PT9223372036.854775808S"];
+        let local = ["1969-12-31T19:00:00-05:00","1969-12-31T18:59:59.999-05:00",
+                     "2021-03-14T01:59:59-05:00","2021-03-14T03:00:00-04:00"];
+        let fixed = ["1970-01-01T05:45:00+05:45","1970-01-01T05:44:59.999+05:45",
+                     "1970-01-01T05:45:00.001+05:45","1970-01-01T05:45:00.250+05:45"];
+        let delta = ["1","5","1","-4"];
+        let mut rows = list<text>();
+        for i in 0..4 {
+            push(rows,"{\"m\":"+maps[i]+",\"d\":\""+durations[i]+"\",\"at\":\""+local[i]+
+                      "\",\"offset\":\""+fixed[i]+"\",\"step\":"+delta[i]+"}");
+        }
+        test.equal(p.read_page(file,0,4,[])?.rows,rows);
+        let i = draw(n,2)%4;
+        let single = p.read_page(file,i,1,["step","m"])?;
+        test.equal(single.rows,["{\"m\":"+maps[i]+",\"step\":"+delta[i]+"}"]);
+        ok(())
+    })
+}
