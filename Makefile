@@ -60,7 +60,7 @@ COMPILER_SOURCES += core/devices.rv stdlib/modules/devices_types.rs
 COMPILER_SOURCES += core/encoding.rv core/encoding_sync.rv
 COMPILER_SOURCES += core/html.rv stdlib/modules/html_types.rs
 COMPILER_SOURCES += core/webapp.rv stdlib/modules/webapp_types.rs
-COMPILER_SOURCES += core/ui.rv core/ui_view.rv core/ui_overlay.rv stdlib/modules/ui_types.rs
+COMPILER_SOURCES += core/ui.rv core/ui_view.rv core/ui_overlay.rv core/ui_canvas.rv stdlib/modules/ui_types.rs
 COMPILER_SOURCES += core/layout.rv stdlib/modules/layout_types.rs
 COMPILER_SOURCES += core/forms.rv stdlib/modules/forms_types.rs
 COMPILER_SOURCES += core/navigation.rv stdlib/modules/navigation_types.rs
@@ -277,7 +277,7 @@ build/initrd.rs: core/cpio.rv
 build/disk.rs: core/disk_tables.rv
 build/fat.rs: core/fat_tables.rv
 build/uefi.rs: core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv core/uefi_fault.rv core/uefi_link.rv
-build/ui.rs: core/ui_view.rv core/ui_overlay.rv
+build/ui.rs: core/ui_view.rv core/ui_overlay.rv core/ui_canvas.rv
 build/autodiff.rs: core/autodiff_ops.rv core/autodiff_recurrent.rv
 build/tensor.rs: core/tensor_quantized.rv core/tensor_spatial.rv
 build/random.rs: core/random_host.rv
@@ -795,7 +795,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/html.rs build/html-stage2.rs
 	build/rustv2 emit-module core/webapp.rv -o build/webapp-stage2.rs
 	cmp build/webapp.rs build/webapp-stage2.rs
-	build/rustv2 emit-module core/ui.rv core/ui_view.rv core/ui_overlay.rv -o build/ui-stage2.rs
+	build/rustv2 emit-module core/ui.rv core/ui_view.rv core/ui_overlay.rv core/ui_canvas.rv -o build/ui-stage2.rs
 	cmp build/ui.rs build/ui-stage2.rs
 	build/rustv2 emit-module core/layout.rv -o build/layout-stage2.rs
 	cmp build/layout.rs build/layout-stage2.rs
@@ -1255,7 +1255,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/vision.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/plot.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/dsp.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/datagrid.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/ui_canvas.rv tests/contracts/stdlib/datagrid.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/modbus.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv tests/contracts/stdlib/sensor_trace.rv
 	build/rustv1 check --fast examples/iot/climate_log.rv
 	build/rustv1 test examples/iot/trace_report.rv
@@ -1536,6 +1536,7 @@ check-lantern: compiler-lantern
 	build/lantern-local/rustv1 test examples/lantern/trace_scope.rv
 	build/lantern-local/rustv1 test examples/lantern/reef_roll.rv
 	build/lantern-local/rustv1 test examples/lantern/petal_post.rv
+	build/lantern-local/rustv1 test examples/ai/loupe.rv examples/ai/loupe_view.rv
 	build/lantern-local/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/windpost.rv
 
 sdk-linux-lantern: $(LINUX_SDK_INPUTS) check-lantern

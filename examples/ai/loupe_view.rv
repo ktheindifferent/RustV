@@ -1,0 +1,616 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Loupe Studio. Compare the same drawing with and without learned
+// enlargement, then change the input one whole stroke at a time.
+use local loupe;
+use lantern as art;
+use std grid as g;
+use std history as h;
+use std hash;
+use std layout as l;
+use std math;
+use std raster;
+use std tensor;
+use std ui;
+
+const WIDTH = 48;
+const HEIGHT = 36;
+const BG = 0x111822;
+const RAIL = 0x1e2a39;
+const LINE = 0x37485a;
+const PAPER = 0xfff7e3;
+const FAINT = 0xadc3cb;
+const GOLD = 0xffc152;
+const MINT = 0x73e1c3;
+
+fn inks() -> list<int> {
+    [0x111827,0x253550,0x155784,0x148b9a,0x54c8be,0xbadede,0xfff4d8,0xffcf54,
+     0xff8338,0xd94537,0xffae83,0xf07b75,0x596e93,0x79577e,0x3f8867,0xb7d677]
+}
+
+fn coast(int x, int y) -> int {
+    if y >= 29+x/8 || y >= 34 { return if y < 30+x/8 { 15 } else { 14 }; }
+    if y >= 22 {
+        if (11*x+13*(y/2))%41 <= 5 { return 5; }
+        if (x/3+y*5)%11 == 2 { return 2; }
+        return if y < 26 { 4 } else { 3 };
+    }
+    if y >= 19+x/4 || y >= 16+(47-x)/3 { return 12; }
+    let dx = if x >= 36 { x-36 } else { 36-x };
+    let dy = if y >= 10 { y-10 } else { 10-y };
+    if y == 16 && x >= 38 || y == 19 && x >= 31 || y == 18 && x <= 12 { return 6; }
+    if dx*dx+dy*dy < 66 { return 7; }
+    if y == 12 && x < 14 || y == 11 && x >= 4 && x < 11 ||
+        y == 10 && x >= 6 && x < 9 || y == 6 && x < 6 { return 6; }
+    if y < 6 { return 3; }
+    if y < 14 { return 4; }
+    5
+}
+
+fn puffin() -> result<g.Grid<int>> {
+    let colors = inks();
+    let bird = art.pixel_art([
+        ".............0000000................",
+        "...........00111111100..............",
+        ".........001111111111100............",
+        "........01111111111111110...........",
+        ".......0111166666600666600..........",
+        ".......0111666666000666660..........",
+        "......011166666600000666660.........",
+        "......01116666660060066666000.......",
+        "......011166666600000666660c0880....",
+        "......011166666670006666660cc07880..",
+        "......011166666666666666660cc077880.",
+        "......011116666666666666660cc0779880",
+        "......011116666666666666990cc0779980",
+        "......011111666666666699990c09999900",
+        ".....01111111666666555666600000000..",
+        ".....0111111116555555555550.........",
+        "....011111111111111155555550........",
+        "...0111111111111111666666660........",
+        "...011111cccc1111166666666660.......",
+        "..01111cccc111111666666666660.......",
+        "..0111ccc111111166666666666660......",
+        ".0111cc11111111566666666666660......",
+        ".011cc111111115566666666666660......",
+        ".01cc111111115566666666666660.......",
+        "01cc1111111155566666666666660.......",
+        "0111111111155555666666666660........",
+        "011111111015555556666666660.........",
+        "00000000000155555555555500..........",
+        "...........0000000000000............",
+        ".............08.0..08.0.............",
+        "............0888800888800...........",
+        "...........088888808888880..........",
+    ],colors)?;
+    g.generate(WIDTH,HEIGHT,|x,y| {
+        let ink = if x >= 6 && x < 42 && y >= 2 && y < 34 {
+            image_pixel(bird,x-6,y-2)
+        } else { 0 };
+        if ink == 0 { colors[coast(x,y)]*256+255 } else { ink }
+    })
+}
+
+fn stage() -> l.Rect { l.Rect(24,100,576,432) }
+
+fn initial() -> result<ui.Canvas> {
+    ui.fit_canvas(stage(),l.Size(WIDTH*2,HEIGHT*2))
+}
+
+fn input_image(g.Grid<int> drawing) -> result<image> {
+    image_from_pixels(WIDTH,HEIGHT,drawing.cells)
+}
+
+struct Pair(image nearest, image prediction);
+
+// Predict one tile per frame. Each of the two 3x3 convolutions needs
+// one pixel of context. Keep a finished tile until that region changes.
+struct Job(image source, Pair pair, list<int> todo);
+
+fn context(int i) -> l.Rect {
+    let x = i%4*12;
+    let y = i/4*9;
+    let left = if x == 0 { 0 } else { x-2 };
+    let top = if y == 0 { 0 } else { y-2 };
+    let right = if x+12 == WIDTH { WIDTH } else { x+14 };
+    let bottom = if y+9 == HEIGHT { HEIGHT } else { y+11 };
+    l.Rect(left,top,right-left,bottom-top)
+}
+
+fn prepare(g.Grid<int> drawing, option<Job> previous) -> result<Job> {
+    let src = input_image(drawing)?;
+    let box = l.Rect(0,0,WIDTH*2,HEIGHT*2);
+    let scale = ui.fit_canvas(box,l.Size(WIDTH,HEIGHT))?;
+    let nearest = art.canvas_tile(scale,src,box)?;
+    let mut pixels = image_bytes(nearest);
+    let mut todo = list<int>();
+    let raw = image_bytes(src);
+    for n in 0..16 {
+        let i = 15-n;
+        if let some(old) = previous {
+            if !list_contains(old.todo,i) {
+                let c = context(i);
+                let prior = image_bytes(old.source);
+                let mut same = true;
+                for y in c.y..c.y+c.height {
+                    let p = (y*WIDTH+c.x)*4;
+                    if prior[p..p+c.width*4] != raw[p..p+c.width*4] { same = false; break; }
+                }
+                if same {
+                    let data = image_bytes(old.pair.prediction);
+                    for row in 0..18 {
+                        let to = ((i/4*18+row)*WIDTH*2+i%4*24)*4;
+                        for b in to..to+96 { pixels[b] = data[b]; }
+                    }
+                    continue;
+                }
+            }
+        }
+        push(todo,i);
+    }
+    ok(Job(src,Pair(nearest,image_rgba(WIDTH*2,HEIGHT*2,pixels)?),todo))
+}
+
+fn advance(mut Job job, map<text,tensor.Tensor> weights) -> result<Job> {
+    let n = list_len(job.todo);
+    if n == 0 { return ok(job); }
+    let i = job.todo[n-1];
+    let c = context(i);
+    let patch = raster.crop(job.source,c.x,c.y,c.width,c.height)?;
+    let high = loupe.enlarge(weights,image_bytes(patch),c.width,c.height,24)?;
+    let mut pixels = image_bytes(job.pair.prediction);
+    let x = i%4*24;
+    let y = i/4*18;
+    for row in 0..18 {
+        let from = ((y-2*c.y+row)*c.width*2+(x-2*c.x))*4;
+        let to = ((y+row)*WIDTH*2+x)*4;
+        for b in 0..96 { pixels[to+b] = high[from+b]; }
+    }
+    let pair = Pair(job.pair.nearest,image_rgba(WIDTH*2,HEIGHT*2,pixels)?);
+    ok(Job(job.source,pair,job.todo[0..n-1]))
+}
+
+// Cache both enlarged surfaces. Moving the divider only changes the clip.
+struct Proof(art.Sprite before, art.Sprite after);
+
+fn crop(ui.Canvas view, Pair pair) -> result<Proof> {
+    let area = ui.projection(view).screen;
+    let before = art.canvas_tile(view,pair.nearest,area)?;
+    let after = art.canvas_tile(view,pair.prediction,area)?;
+    ok(Proof(art.sprite(before),art.sprite(after)))
+}
+
+copy enum Tool { Move, Draw, Erase }
+struct Stroke(g.Grid<int> ink, option<g.Cell> last, int rgba);
+struct Editor(h.Timeline<g.Grid<int>> history, ui.Canvas view, ui.Split split,
+    Tool tool, int color, option<Stroke> stroke, bool divider_keys, int saved);
+
+fn start(g.Grid<int> picture) -> result<Editor> {
+    let split = ui.split(stage(),true,15,0,0,270)?;
+    ok(Editor(h.start(picture,32),initial()?,split,Tool::Move,7,none(),false,0))
+}
+
+fn cell(ui.Canvas view, int x, int y) -> option<g.Cell> {
+    let (u,v) = ui.canvas_hit(view,x,y)?;
+    some(g.Cell(u/2,v/2))
+}
+
+fn trace(mut Editor s, ui.Event e) -> result<Editor> {
+    let some(pending) = s.stroke else { return ok(s); };
+    let mut drag = pending;
+    if e.key == ui.Key::Escape {
+        s.stroke = none();
+        return ok(s);
+    }
+    if e.pointer {
+        let here = if e.inside { cell(s.view,e.x,e.y) } else { none() };
+        if let some(end) = here {
+            let from = option_unwrap_or(drag.last,end);
+            let line = g.line(drag.ink,from,end);
+            drag.ink = option_ok_or(g.with_cells(drag.ink,line,drag.rgba),"outside the picture")?;
+        }
+        drag.last = here;
+        if e.released || !e.down {
+            s.history = h.record_if_changed(s.history,drag.ink);
+            s.stroke = none();
+        } else { s.stroke = some(drag); }
+    }
+    ok(s)
+}
+
+
+fn button(int i) -> l.Rect {
+    if i < 3 { return l.Rect(632+i*66,127,60,40); }
+    if i < 19 { return l.Rect(633+(i-3)%4*50,207+(i-3)/4*43,40,33); }
+    if i < 23 { return l.Rect(632+(i-19)%2*100,396+(i-19)/2*46,92,38); }
+    if i == 23 { return l.Rect(632,490,192,42); }
+    if i < 27 { return l.Rect(24+(i-24)*58,550,52,38); }
+    l.Rect(315+(i-27)*97,550,91,38)
+}
+
+fn target(int x, int y) -> int {
+    for i in 0..30 { if l.contains(button(i),x,y) { return i; } }
+    30
+}
+
+fn zoom(ui.Canvas c, int x, int y, bool more) -> result<ui.Canvas> {
+    let p = ui.projection(c);
+    let scale = p.numerator/p.denominator;
+    let levels = [6,8,12,16,24];
+    for i in 0..5 {
+        if scale == levels[i] {
+            if more && i < 4 { return ui.canvas_zoom(c,x,y,levels[i+1],1); }
+            if !more && i > 0 { return ui.canvas_zoom(c,x,y,levels[i-1],1); }
+        }
+    }
+    ok(c)
+}
+
+fn click(mut Editor s, int i) -> result<Editor> {
+    if i < 3 {
+        s.tool = [Tool::Move,Tool::Draw,Tool::Erase][i];
+    } else if i < 19 {
+        s.tool = Tool::Draw;
+        s.color = i-3;
+    } else if i == 19 { s.history = h.undo(s.history); }
+    else if i == 20 { s.history = h.redo(s.history); }
+    else if i == 21 { s.history = h.record_if_changed(s.history,puffin()?); }
+    else if i == 22 {
+        s.history = h.record_if_changed(s.history,g.filled(WIDTH,HEIGHT,0)?);
+        s.tool = Tool::Draw;
+    } else if i == 23 { s.saved += 1; }
+    else if i == 25 { s.view = initial()?; }
+    else if i == 24 || i == 26 { s.view = zoom(s.view,0,0,i == 26)?; }
+    else if i >= 27 && i < 30 {
+        let pos = if i == 27 { 561 } else if i == 28 { 280 } else { 0 };
+        s.split = ui.split_move(s.split,pos);
+    }
+    if i < 30 { s.divider_keys = i >= 27; }
+    ok(s)
+}
+
+fn control(mut Editor s, mut ui.Event e) -> result<Editor> {
+    if is_some(s.stroke) { return trace(s,e); }
+    let panes = ui.split_parts(s.split);
+    if panes.dragging {
+        s.split = ui.split_step(s.split,e);
+        return ok(s);
+    }
+    if ui.projection(s.view).dragging {
+        s.view = ui.canvas_step(s.view,e);
+        return ok(s);
+    }
+    if e.key == ui.Key::Tab { s.divider_keys = !s.divider_keys; }
+    if e.pointer && e.inside && e.pressed {
+        let i = target(e.x,e.y);
+        if i < 30 { return click(s,i); }
+        if l.contains(panes.divider,e.x,e.y) {
+            s.divider_keys = true;
+            s.split = ui.split_step(s.split,e);
+            return ok(s);
+        }
+        if l.contains(stage(),e.x,e.y) {
+            s.divider_keys = false;
+            if s.tool != Tool::Move {
+                let ink = if s.tool == Tool::Erase { 0 } else { inks()[s.color]*256+255 };
+                s.stroke = some(Stroke(s.history.current,none(),ink));
+                return trace(s,e);
+            }
+        }
+    }
+    if s.divider_keys { s.split = ui.split_step(s.split,e); }
+    else { s.view = ui.canvas_step(s.view,e); }
+    ok(s)
+}
+
+fn update(mut Editor s, art.Input e) -> result<Editor> {
+    let event = art.ui_event(e);
+    if is_some(s.stroke) || ui.split_parts(s.split).dragging ||
+        ui.projection(s.view).dragging || e.focus_lost { return control(s,event); }
+    let keys = [("M",0),("B",1),("E",2),("Z",19),("Y",20),("S",23),("F",25),
+        ("Num1",27),("Num2",28),("Num3",29)];
+    for (key,i) in keys {
+        if art.pressed(e,key) { return click(s,i); }
+    }
+    if e.wheel != 0.0 && event.inside && l.contains(stage(),event.x,event.y) {
+        s.view = zoom(s.view,event.x,event.y,e.wheel > 0.0)?;
+    }
+    control(s,event)
+}
+
+
+fn fill(art.Frame p, l.Rect r, int rgb) -> result<unit> {
+    art.rect(p,math.from_int(r.x),math.from_int(r.y),r.width,r.height,rgb)
+}
+
+fn label(art.Frame p, int x, int y, text name, int color) -> result<unit> {
+    art.label(p,math.from_int(x),math.from_int(y),name,color,art.typeface("comfortable",1))
+}
+
+fn center(art.Frame p, l.Rect box, text name, int color) -> result<unit> {
+    let style = art.typeface("comfortable",1);
+    let size = art.measure_label(name,style)?;
+    let x = math.from_int(box.x+box.width/2)-size.x/2.0;
+    let y = math.from_int(box.y+box.height/2)-size.y/2.0;
+    art.label(p,x,y,name,color,style)
+}
+
+fn name(int i) -> text {
+    if i < 3 { return ["Pan","Pen","Rub"][i]; }
+    ["Undo","Redo","Puffin","Clear","Save PNG","-","Fit","+","Pixels","Both","Loupe"][i-19]
+}
+
+fn chosen(Editor s, int i) -> bool {
+    let d = ui.split_parts(s.split);
+    if i < 3 { return s.tool == [Tool::Move,Tool::Draw,Tool::Erase][i]; }
+    if i < 19 { return s.color == i-3 && s.tool == Tool::Draw; }
+    if i == 23 { return true; }
+    if i == 27 { return d.second.width == 0; }
+    if i == 29 { return d.first.width == 0; }
+    i == 28 && d.second.width != 0 && d.first.width != 0
+}
+
+fn tray(art.Frame p, Editor s, int hover) -> result<unit> {
+    art.rounded_rect(p,616.0,74.0,224,474,14,RAIL)?;
+    label(p,632,94,"TOOLS",FAINT)?;
+    label(p,632,181,"INK",FAINT)?;
+    let colors = inks();
+    for i in 0..30 {
+        let box = button(i);
+        let x = math.from_int(box.x);
+        let y = math.from_int(box.y);
+        let selected = chosen(s,i);
+        if i >= 3 && i < 19 {
+            let color = colors[i-3];
+            art.rounded_rect(p,x,y,box.width,box.height,6,color)?;
+            if selected || i == hover {
+                art.rounded_outline(p,x-3.0,y-3.0,box.width+6,box.height+6,8,PAPER)?;
+            }
+            if selected {
+                art.circle(p,x+20.0,y+16.0,6.0,BG)?;
+                art.circle(p,x+20.0,y+16.0,4.0,PAPER)?;
+            }
+        } else {
+            let locked = i == 19 && !h.can_undo(s.history) || i == 20 && !h.can_redo(s.history);
+            let tint = if i == 23 { GOLD } else { MINT };
+            let base = if selected { tint } else if locked { BG } else if i == hover { 0x4e6374 } else { LINE };
+            let ink = if selected { BG } else if locked { 0x7a8a9e } else { PAPER };
+            art.rounded_rect(p,x,y,box.width,box.height,7,base)?;
+            center(p,box,name(i),ink)?;
+        }
+    }
+    ok(())
+}
+
+fn header(art.Frame p, Editor s, int left, bool saving) -> result<unit> {
+    // A two-tone magnifier.
+    art.line_thick(p,49.0,43.0,62.0,56.0,7.0,GOLD)?;
+    art.circle(p,40.0,34.0,17.0,MINT)?;
+    art.circle(p,40.0,34.0,12.0,BG)?;
+    fill(p,l.Rect(34,28,6,6),GOLD)?;
+    fill(p,l.Rect(40,34,6,6),PAPER)?;
+    art.label(p,78.0,21.0,"Loupe Studio",PAPER,art.typeface("comfortable",2))?;
+    label(p,376,29,"48 x 36   /   96 x 72",FAINT)?;
+    art.rounded_rect(p,616.0,17.0,224,36,18,0x183733)?;
+    center(p,l.Rect(616,17,224,36),"2x    288 WEIGHTS",MINT)?;
+    label(p,24,73,"PIXELS",FAINT)?;
+    label(p,530,73,"LOUPE",MINT)?;
+    label(p,212,73,"Drag the divider",GOLD)?;
+    let c = ui.projection(s.view);
+    let ratio = 2*c.numerator/c.denominator;
+    label(p,212,562,f"{ratio}x",PAPER)?;
+    let status = if is_some(s.stroke) { "Release to predict" }
+        else if saving && left == 0 { "Saving PNG" }
+        else if saving { f"Saving    {left} left" }
+        else if left > 0 { f"Predicting   {left}" }
+        else if s.saved > 0 {
+        f"PNG exports   {s.saved}"
+    } else { "Z  Undo     Y  Redo" };
+    label(p,628,562,status,FAINT)?;
+    let active = if s.divider_keys { "divider" } else { "view" };
+    label(p,24,608,f"Arrows move {active}     Tab changes focus     Wheel zooms     Esc cancels",FAINT)
+}
+
+fn boundary(Editor s) -> int {
+    let d = ui.split_parts(s.split);
+    if d.first.width == 0 { return stage().x; }
+    if d.second.width == 0 { return stage().x+stage().width; }
+    d.divider.x+d.divider.width/2
+}
+
+fn divider(art.Frame p, Editor s, bool hover) -> result<unit> {
+    let panes = ui.split_parts(s.split);
+    let x = math.from_int(boundary(s));
+    let handle = math.from_int(panes.divider.x+7);
+    let hot = hover || s.divider_keys || panes.dragging;
+    let tint = if hot { GOLD } else { PAPER };
+    if panes.first.width != 0 && panes.second.width != 0 {
+        art.rect(p,x-2.0,100.0,4,432,BG)?;
+        art.rect(p,x-1.0,100.0,2,432,tint)?;
+    }
+    art.rounded_rect(p,handle-9.0,294.0,19,44,9,BG)?;
+    art.rounded_rect(p,handle-7.0,296.0,15,40,7,tint)?;
+    for n in 0..3 {
+        art.circle(p,handle,309.0+math.from_int(n*7),1.8,BG)?;
+    }
+    ok(())
+}
+
+fn square(ui.Canvas c, g.Cell pos) -> option<l.Rect> {
+    ui.canvas_box(c,l.Rect(pos.x*2,pos.y*2,2,2))
+}
+
+fn preview(art.Frame p, Editor s, Stroke draft) -> result<unit> {
+    let previous = s.history.current.cells;
+    for i, ink in draft.ink.cells {
+        if ink != previous[i] {
+            let point = g.Cell(i%WIDTH,i/WIDTH);
+            if let some(box) = square(s.view,point) {
+                let bg = if (point.x+point.y)%2 == 0 { RAIL } else { LINE };
+                fill(p,box,if ink == 0 { bg } else { ink/256 })?;
+            }
+        }
+    }
+    ok(())
+}
+
+// Freeze the background before drawing controls. During a model step
+// both screen crops and the wipe can stay exactly where they are.
+fn background(art.Frame p, Editor s, Proof pair, art.Sprite checks) -> result<art.Sprite> {
+    art.clear(p,BG);
+    let r = stage();
+    let edge = boundary(s);
+    art.blit(p,checks,24.0,100.0,r.width,r.height)?;
+    art.blit_clip(p,pair.before,r.x,r.y,l.Rect(r.x,r.y,edge-r.x,r.height))?;
+    art.blit_clip(p,pair.after,r.x,r.y,l.Rect(edge,r.y,r.width-(edge-r.x),r.height))?;
+    art.freeze(p)
+}
+
+fn paint(art.Frame p, art.Input e, Editor s, int left, bool saving) -> result<unit> {
+    header(p,s,left,saving)?;
+    let event = art.ui_event(e);
+    let x = event.x;
+    let y = event.y;
+    tray(p,s,target(x,y))?;
+    if let some(draft) = s.stroke { preview(p,s,draft)?; }
+    let over = l.contains(ui.split_parts(s.split).divider,x,y);
+    if !over && s.tool != Tool::Move {
+        if let some(pos) = cell(s.view,x,y) {
+            if let some(box) = square(s.view,pos) {
+                art.outline(p,math.from_int(box.x),math.from_int(box.y),box.width,box.height,GOLD)?;
+            }
+        }
+    }
+    divider(p,s,over)
+}
+
+
+struct Studio(Editor editor, Job job, Proof proof, option<art.Sprite> scene, bool saving);
+
+fn main() -> result<unit> {
+    let model = loupe.load(embed_bytes("loupe.safetensors"))?;
+    let first = start(puffin()?)?;
+    let initial = prepare(first.history.current,none())?;
+    let setup = Studio(first,initial,crop(first.view,initial.pair)?,none(),false);
+    let checks = art.sprite(art.pattern(WIDTH,HEIGHT,|x,y| {
+        if (x+y)%2 == 0 { RAIL*256+255 } else { LINE*256+255 }
+    })?);
+    let mut window = art.window("Loupe Studio",856,640);
+    window.fps = 30;
+    art.run(window,setup,|p,e,old| {
+        let prev = old.editor;
+        if art.pressed(e,"Escape") && is_none(prev.stroke) && !ui.projection(prev.view).dragging &&
+            !ui.split_parts(prev.split).dragging { return ok(none()); }
+        let s = if old.saving { prev } else { update(prev,e)? };
+        let changed = s.history.current != prev.history.current;
+        let active = list_len(old.job.todo) > 0;
+        let moved = ui.projection(s.view) != ui.projection(prev.view);
+        let next = if changed { prepare(s.history.current,some(old.job))? }
+            else if active && !moved { advance(old.job,model)? } else { old.job };
+        let left = list_len(next.todo);
+        let refresh = changed || moved || active && left == 0;
+        let proof = if refresh {
+            crop(s.view,next.pair)?
+        } else { old.proof };
+        let request = old.saving || s.saved != prev.saved;
+        let saving = request && (left > 0 || active);
+        if request && !saving {
+            let file = raster.encode(next.pair.prediction,"png")?;
+            let id = hash.crc32(file);
+            write_bytes(f"loupe-{id}.png",file);
+        }
+        let scene = if refresh || boundary(s) != boundary(prev) || is_none(old.scene) {
+            background(p,s,proof,checks)?
+        } else {
+            let saved = option_ok_or(old.scene,"missing comparison surface")?;
+            art.blit(p,saved,0.0,0.0,856,640)?;
+            saved
+        };
+        paint(p,e,s,left,saving)?;
+        ok(some(Studio(s,next,proof,some(scene),saving)))
+    })
+}
+
+
+fn test_paint_history() -> result<unit> {
+    let first = start(puffin()?)?;
+    let clear = click(first,22)?;
+    let active = control(clear,ui.pointer(30,106,true,true,false))?;
+    let across = control(active,ui.pointer(240,106,false,true,false))?;
+    if across.history.current != clear.history.current || is_none(across.stroke) {
+        return err("draft recorded before release");
+    }
+    let back = control(across,ui.key(ui.Key::Escape))?;
+    if is_some(back.stroke) || back.history != clear.history { return err("cancel stroke"); }
+    let done = control(across,ui.pointer(246,106,false,false,true))?;
+    if list_len(done.history.past) != 2 || list_len(done.history.future) != 0 {
+        return err("undo grouping");
+    }
+    for i in 0..WIDTH*HEIGHT {
+        let want = if i <= 18 { inks()[7]*256+255 } else { 0 };
+        if done.history.current.cells[i] != want { return err(f"gap at {i}"); }
+    }
+    let undo = click(done,19)?;
+    if undo.history.current != clear.history.current || click(undo,20)?.history != done.history {
+        return err("undo and redo");
+    }
+    let erased = control(click(done,2)?,ui.pointer(89,102,true,false,true))?;
+    if erased.history.current.cells[5] != 0 || list_len(erased.history.past) != 3 {
+        return err("single tap");
+    }
+    ok(())
+}
+
+fn test_divider_and_zoom() -> result<unit> {
+    let s = start(puffin()?)?;
+    let down = control(s,ui.pointer(boundary(s),300,true,true,false))?;
+    let far = control(down,ui.pointer(0,500,false,true,false))?;
+    if boundary(far) != 24 || !ui.split_parts(far.split).dragging { return err("divider"); }
+    if control(far,ui.key(ui.Key::Escape))?.split != s.split { return err("divider rollback"); }
+    let focus = click(click(s,26)?,26)?;
+    if cell(focus.view,312,316) != cell(s.view,312,316) { return err("zoom anchor"); }
+    let pan = control(focus,ui.pointer(450,300,true,true,false))?;
+    let moved = control(pan,ui.pointer(400,360,false,false,true))?;
+    let a = ui.projection(focus.view);
+    let b = ui.projection(moved.view);
+    if b.left != a.left+50 || b.top+60 != a.top || b.dragging { return err("pan"); }
+    ok(())
+}
+
+fn test_puffin() -> result<unit> {
+    let picture = puffin()?;
+    let model = loupe.load(embed_bytes("loupe.safetensors"))?;
+    let mut job = prepare(picture,none())?;
+    if list_len(job.todo) != 16 { return err("initial tiles"); }
+    for _ in 0..16 { job = advance(job,model)?; }
+    if list_len(job.todo) != 0 || list_len(prepare(picture,some(job))?.todo) != 0 {
+        return err("unchanged tiles");
+    }
+    let pair = job.pair;
+    let reference = loupe.enlarge(model,image_bytes(job.source),WIDTH,HEIGHT,24)?;
+    if image_bytes(pair.prediction) != reference { return err("tile boundaries"); }
+    // Changing a corner shared by four tiles invalidates all four.
+    let mut cells = picture.cells;
+    cells[9*WIDTH+12] = 0;
+    let edited = g.from_cells(WIDTH,cells)?;
+    let mut partial = prepare(edited,some(job))?;
+    if partial.todo != [5,4,1,0] { return err("tile halo"); }
+    partial = advance(partial,model)?;
+    partial = prepare(edited,some(partial))?;
+    if partial.todo != [5,4,1] { return err("resume"); }
+    for _ in 0..3 { partial = advance(partial,model)?; }
+    if image_bytes(partial.pair.prediction) != loupe.enlarge(model,image_bytes(partial.source),WIDTH,HEIGHT,24)? {
+        return err("tile update");
+    }
+    let file = raster.encode(pair.prediction,"png")?;
+    let large = raster.decode(file)?;
+    if image_width(large) != 96 || image_height(large) != 72 ||
+        image_bytes(large) != image_bytes(pair.prediction) ||
+        image_bytes(large) == image_bytes(pair.nearest) { return err("predicted PNG"); }
+    for y in 0..72 {
+        for x in 0..96 {
+            if image_pixel(pair.nearest,x,y) != picture.cells[(y/2)*48+x/2] ||
+                image_pixel(large,x,y)%256 != 255 { return err("reference pixels"); }
+        }
+    }
+    ok(())
+}

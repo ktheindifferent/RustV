@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use lantern as art;
+use std layout as l;
+use std ui;
+use std sdl;
+
+fn verify(ui.Canvas camera, image src, l.Rect box) -> result<unit> {
+    let tile = art.canvas_tile(camera,src,box)?;
+    if image_width(tile) != box.width || image_height(tile) != box.height {
+        return err("tile dimensions");
+    }
+    for y in 0..box.height {
+        for x in 0..box.width {
+            let (u,v) = option_ok_or(ui.canvas_hit(camera,box.x+x,box.y+y),"lost hit")?;
+            if image_pixel(tile,x,y) != image_pixel(src,u,v) { return err("tile sampling"); }
+        }
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let src = image_from_pixels(7,5,[for i in 0..35 { 0x32578000+i*0x01030300+(19*i)%256 }])?;
+    for scale in [1,2,3,4,7,13,19] {
+        let camera = ui.canvas_move(ui.canvas(l.Rect(11,14,19,17),l.Size(7,5),scale,3)?,6,8);
+        let full = ui.projection(camera).screen;
+        verify(camera,src,full)?;
+        for i in 0..full.width {
+            let top = (i*7)%full.height;
+            verify(camera,src,l.Rect(full.x+i,full.y+top,full.width-i,full.height-top))?;
+        }
+        if is_ok(art.canvas_tile(camera,src,l.Rect(0,0,2,2))) ||
+            is_ok(art.canvas_tile(camera,src,l.Rect(full.x,full.y,0,1))) ||
+            is_ok(art.canvas_tile(camera,image_from_pixels(1,1,[0])?,full)) {
+            return err("invalid source or crop");
+        }
+    }
+    let big = ui.canvas(l.Rect(0,0,1200,1200),l.Size(7,5),300,1)?;
+    if is_ok(art.canvas_tile(big,src,ui.projection(big).screen)) { return err("unbounded crop"); }
+    let page = art.frame(17,13)?;
+    let view = ui.canvas(l.Rect(0,0,24,18),l.Size(7,5),4,1)?;
+    let stamp = art.canvas_tile(view,src,ui.projection(view).screen)?;
+    let tile = art.sprite(stamp);
+    let split = ui.split(l.Rect(1,1,15,11),true,1,0,0,4)?;
+    let original = art.frame(17,13)?;
+    art.clear(original,0x103245);
+    // The clipped draw uses the same blend and channel rounding as draw_region.
+    art.draw_tinted(original,tile,sdl.rect(4.0,2.0,24,18),0xffffffff,"blend")?;
+    let painted = art.snapshot(original)?;
+    for i in 0..15 {
+        let parts = ui.split_parts(ui.split_move(split,i));
+        art.clear(page,0x103245);
+        art.blit_clip(page,tile,4,2,parts.first)?;
+        art.blit_clip(page,tile,4,2,parts.second)?;
+        let out = art.snapshot(page)?;
+        for y in 0..13 {
+            for x in 0..17 {
+                let mask = l.contains(parts.first,x,y) || l.contains(parts.second,x,y);
+                let want = if mask { image_pixel(painted,x,y) } else { 0x103245ff };
+                if image_pixel(out,x,y) != want {
+                    return err(f"masked draw with alpha {i} at {x},{y}");
+                }
+            }
+        }
+    }
+    let before = image_bytes(art.snapshot(page)?);
+    art.blit_clip(page,tile,40,40,l.Rect(20,21,44,42))?;
+    if is_ok(art.blit_clip(page,tile,~0,4,l.Rect(0,0,1,1))) ||
+        is_ok(art.blit_clip(page,tile,0,0,l.Rect(0,~0,3,8))) ||
+        image_bytes(art.snapshot(page)?) != before { return err("invalid draw changed pixels"); }
+    ok(())
+}

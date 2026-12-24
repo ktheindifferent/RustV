@@ -85,6 +85,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.spatial": ("tensor", "autodiff"),
     "stdlib.text_decimal": ("text",),
     "stdlib.time_zones": ("time",),
+    "stdlib.ui_canvas": ("ui",),
     "stdlib.ui_view": ("ui",),
     "stdlib.url_inputs": ("url",),
     "stdlib.vision_inputs": ("vision",),

@@ -4098,3 +4098,45 @@ fn main() -> result<unit> {
 ### `lantern.indexed_sprite`
 
 Load one [packed tile](../sdl.md#pack-a-sprite-into-a-few-bytes) directly into a sprite. Set the dimensions, index depth, bit order and palette to match the source. Each used index needs a color, including transparent pixels. Store the resulting variants in game state to reuse them across frames.
+
+## Compare two images
+
+Drag the divider to reveal more or less of the enlarged tile. Focus the window and try Left, Right, Home and End. The [Loupe Studio editor](../learning.md#edit-a-sprite-in-loupe-studio) uses this technique to compare two different ways to enlarge a drawing.
+
+```rustv playground
+use lantern as art;
+use std layout as l;
+use std ui;
+use std math;
+
+fn main() -> result<unit> {
+    let bounds = l.Rect(12,12,144,96);
+    let camera = ui.fit_canvas(bounds,l.Size(6,4))?;
+    let seed = art.pixel_art(["..00..",".0110.","011110","..22.."],
+        [0x47ba97,0x97faca,0xffb351])?;
+    let stamp = art.sprite(art.canvas_tile(camera,seed,bounds)?);
+    let start = ui.split(bounds,true,8,0,0,68)?;
+    art.run(art.window("Reveal",168,120),start,|p,e,old| {
+        if art.pressed(e,"Escape") && !ui.split_parts(old).dragging { return ok(none()); }
+        let next = ui.split_step(old,art.ui_event(e));
+        let sides = ui.split_parts(next);
+        art.clear(p,0x192d40);
+        art.blit_clip(p,stamp,12,12,sides.first)?;
+        let d = sides.divider;
+        art.rect(p,math.from_int(d.x),12.0,8,96,0xffe3a5)?;
+        ok(some(next))
+    })
+}
+```
+
+### `lantern.ui_event`
+
+Translate the pointer, click position, key repeats, modifiers and committed text from a Lantern input frame into one `ui.Event`. A lost focus produces Escape so an active drag rolls back. Wheel motion stays on the input frame.
+
+### `lantern.canvas_tile`
+
+Sample a rectangular part of a [canvas](ui.md#pan-and-zoom-a-canvas) with nearest neighbors. Use a source image matching the canvas dimensions and a nonempty screen rectangle wholly inside the visible image. A crop can contain up to 1,048,576 pixels with neither side over 16,384. For an interpreted playground example, keep the crop within its 16,384-item collection limit. Keep the sprite until the source or its projection changes.
+
+### `lantern.blit_clip`
+
+Draw a sprite at integer screen coordinates and clip to a screen rectangle and the frame. Transparent colors use the same rounding as `draw_region` with white tint and `blend`. Empty intersections leave the frame unchanged. Rectangles with overflowing edges return an error.

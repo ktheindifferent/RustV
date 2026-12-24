@@ -103,6 +103,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "ui":
             sources.append(ROOT / "core/ui_view.rv")
             sources.append(ROOT / "core/ui_overlay.rv")
+            sources.append(ROOT / "core/ui_canvas.rv")
         if name == "initrd":
             sources.append(ROOT / "core/cpio.rv")
         if name == "sensors":

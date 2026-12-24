@@ -16,3 +16,7 @@ pub type Layer = rv_Layer;
 pub type MenuRow = rv_MenuRow;
 pub type Menu = rv_Menu;
 pub type Desktop = rv_Desktop;
+pub type Canvas = rv_Canvas;
+pub type Projection = rv_Projection;
+pub type Split = rv_Split;
+pub type Panes = rv_Panes;

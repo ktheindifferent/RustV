@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Integer pan and zoom for a pixel editor, picture viewer or tile map.
+// Compute edges once in source order. A half-open destination pixel
+// belongs to exactly one source cell even when the ratio is fractional.
+use std layout;
+use std math;
+
+copy struct _Press(int x, int y, int left, int top);
+copy struct Canvas(private layout.Rect window, private layout.Size source,
+    private int numerator, private int denominator, private int x, private int y,
+    private option<_Press> grab);
+copy struct Projection(layout.Rect window, layout.Size source, layout.Rect screen,
+    layout.Size extent, int left, int top, int numerator, int denominator, bool dragging);
+
+// The three factors in a change of scale each have at most 21 bits.
+// Limit the lengths independently of absolute screen coordinates.
+fn _canvas_size(int n) -> bool { n > 0 && n <= 1048576 }
+
+fn _canvas_bounds(layout.Rect r) -> bool {
+    layout.valid(r) && _canvas_size(r.width) && _canvas_size(r.height)
+}
+
+fn _ceil_ratio(int x, int n, int d) -> int { (x*n+d-1)/d }
+
+fn _canvas_axis(int origin, int length, int span) -> int {
+    if span < length { origin+(length-span)/2 } else { origin }
+}
+
+fn projection(Canvas c) -> Projection {
+    let w = _ceil_ratio(c.source.width,c.numerator,c.denominator);
+    let h = _ceil_ratio(c.source.height,c.numerator,c.denominator);
+    let r = c.window;
+    let screen = layout.Rect(_canvas_axis(r.x,r.width,w),_canvas_axis(r.y,r.height,h),
+        _less(w,r.width),_less(h,r.height));
+    Projection(r,c.source,screen,layout.Size(w,h),c.x,c.y,c.numerator,c.denominator,is_some(c.grab))
+}
+
+fn canvas_move(mut Canvas c, int left, int top) -> Canvas {
+    let p = projection(c);
+    c.x = _less(left,p.extent.width-p.screen.width);
+    c.y = _less(top,p.extent.height-p.screen.height);
+    c.grab = none();
+    c
+}
+
+fn canvas(layout.Rect window, layout.Size source, int numerator, int denominator) -> result<Canvas> {
+    if !_canvas_bounds(window) || !_canvas_size(source.width) || !_canvas_size(source.height) ||
+        !_canvas_size(numerator) || !_canvas_size(denominator) {
+        return err("expected a valid canvas with sizes and scale components in 1..1048576");
+    }
+    ok(Canvas(window,source,numerator,denominator,0,0,none()))
+}
+
+fn fit_canvas(layout.Rect window, layout.Size source) -> result<Canvas> {
+    let _ = canvas(window,source,1,1)?;
+    if window.width*source.height < window.height*source.width {
+        return canvas(window,source,window.width,source.width);
+    }
+    canvas(window,source,window.height,source.height)
+}
+
+fn canvas_hit(Canvas c, int x, int y) -> option<(int,int)> {
+    let s = projection(c).screen;
+    if !layout.contains(s,x,y) { return none(); }
+    some(((x-s.x+c.x)*c.denominator/c.numerator,(y-s.y+c.y)*c.denominator/c.numerator))
+}
+
+fn _project_edge(int at, int n, int d, int skip, int origin, int span) -> int {
+    let edge = _ceil_ratio(at,n,d);
+    if edge <= skip { return origin; }
+    origin+_less(edge-skip,span)
+}
+
+fn canvas_box(Canvas c, layout.Rect source) -> option<layout.Rect> {
+    let cell = layout.intersect(source,layout.Rect(0,0,c.source.width,c.source.height))?;
+    let s = projection(c).screen;
+    let left = _project_edge(cell.x,c.numerator,c.denominator,c.x,s.x,s.width);
+    let right = _project_edge(cell.x+cell.width,c.numerator,c.denominator,c.x,s.x,s.width);
+    let top = _project_edge(cell.y,c.numerator,c.denominator,c.y,s.y,s.height);
+    let bottom = _project_edge(cell.y+cell.height,c.numerator,c.denominator,c.y,s.y,s.height);
+    if left == right || top == bottom { return none(); }
+    some(layout.Rect(left,top,right-left,bottom-top))
+}
+
+fn canvas_center(Canvas c, int column, int row) -> result<Canvas> {
+    if column >= c.source.width || row >= c.source.height { return err("pixel outside the canvas"); }
+    let x = ((2*column+1)*c.numerator)/(2*c.denominator);
+    let y = ((2*row+1)*c.numerator)/(2*c.denominator);
+    ok(canvas_move(c,math.saturating_sub(x,c.window.width/2),math.saturating_sub(y,c.window.height/2)))
+}
+
+// Preserve a chosen position when changing zoom. If the destination
+// represents that source pixel, clamp rounding to its projected edges.
+fn _zoom_point(Canvas old, Canvas next, int point) -> int {
+    let pixel = point*old.denominator/old.numerator;
+    let first = _ceil_ratio(pixel,next.numerator,next.denominator);
+    let end = _ceil_ratio(pixel+1,next.numerator,next.denominator);
+    let scaled = point*old.denominator*next.numerator/(old.numerator*next.denominator);
+    if first == end { return scaled; }
+    if scaled < first { return first; }
+    _less(scaled,end-1)
+}
+
+fn canvas_zoom(Canvas c, int x, int y, int numerator, int denominator) -> result<Canvas> {
+    let next = canvas(c.window,c.source,numerator,denominator)?;
+    let s = projection(c).screen;
+    let over = layout.contains(s,x,y);
+    let cx = if over { x } else { s.x+s.width/2 };
+    let cy = if over { y } else { s.y+s.height/2 };
+    let a = _zoom_point(c,next,cx-s.x+c.x);
+    let b = _zoom_point(c,next,cy-s.y+c.y);
+    ok(canvas_move(next,math.saturating_sub(a,cx-c.window.x),math.saturating_sub(b,cy-c.window.y)))
+}
+
+fn canvas_resize(Canvas c, layout.Rect window) -> result<Canvas> {
+    let next = canvas(window,c.source,c.numerator,c.denominator)?;
+    let old = projection(c).screen;
+    let x = math.saturating_sub(c.x+old.width/2,window.width/2);
+    let y = math.saturating_sub(c.y+old.height/2,window.height/2);
+    ok(canvas_move(next,x,y))
+}
+
+fn canvas_step(mut Canvas c, Event input) -> Canvas {
+    let p = projection(c);
+    let wide = p.extent.width-p.screen.width;
+    let tall = p.extent.height-p.screen.height;
+    if input.key == Key::Escape {
+        if let some(g) = c.grab { return canvas_move(c,g.left,g.top); }
+        return c;
+    }
+    if input.pointer {
+        if is_none(c.grab) && input.pressed && input.inside && (wide > 0 || tall > 0) &&
+            layout.contains(p.screen,input.x,input.y) {
+            c.grab = some(_Press(input.x,input.y,c.x,c.y));
+        }
+        if let some(g) = c.grab {
+            if input.down || input.released {
+                c.x = _shift(g.left,wide,input.x > g.x,_distance(input.x,g.x));
+                c.y = _shift(g.top,tall,input.y > g.y,_distance(input.y,g.y));
+            }
+            if input.released || !input.down { c.grab = none(); }
+            return c;
+        }
+    }
+    if is_some(c.grab) { return c; }
+    let step = if input.shift { 16 } else { 1 };
+    match input.key {
+        Key::Left | Key::Right { c.x = _shift(c.x,wide,input.key == Key::Left,step); }
+        Key::Up | Key::Down { c.y = _shift(c.y,tall,input.key == Key::Up,step); }
+        Key::Home { c.x = 0; c.y = 0; }
+        Key::End { c.x = wide; c.y = tall; }
+        _ {}
+    }
+    c
+}
+
+// A split remembers the last requested ratio, including while a smaller
+// window temporarily forces one side up to its minimum size.
+copy struct _SplitPress(int pointer, int origin, int desired, int total);
+copy struct Split(private layout.Rect bounds, private bool across, private int thickness,
+    private int before, private int after, private int desired, private int total,
+    private option<_SplitPress> grab);
+copy struct Panes(layout.Rect first, layout.Rect divider, layout.Rect second, bool dragging);
+
+fn _run(layout.Rect bounds, bool across) -> int {
+    if across { bounds.width } else { bounds.height }
+}
+
+fn _split_valid(layout.Rect bounds, bool across, int thickness, int before, int after) -> bool {
+    let span = _run(bounds,across);
+    _canvas_bounds(bounds) && thickness > 0 && thickness < span &&
+        before <= span-thickness && after <= span-thickness-before
+}
+
+fn _split_size(Split s) -> int { _run(s.bounds,s.across)-s.thickness }
+
+fn _split_pin(Split s, int pixels) -> int {
+    if pixels < s.before { return s.before; }
+    _less(pixels,_split_size(s)-s.after)
+}
+
+fn _split_at(Split s) -> int {
+    _split_pin(s,(s.desired*_split_size(s)+s.total/2)/s.total)
+}
+
+fn split_move(mut Split s, int position) -> Split {
+    s.desired = _split_pin(s,position);
+    s.total = _split_size(s);
+    s.grab = none();
+    s
+}
+
+fn split(layout.Rect bounds, bool across, int thickness, int first_min, int second_min,
+    int position) -> result<Split> {
+    if !_split_valid(bounds,across,thickness,first_min,second_min) {
+        return err("split needs room for the divider and both panes");
+    }
+    let s = Split(bounds,across,thickness,first_min,second_min,0,1,none());
+    ok(split_move(s,position))
+}
+
+fn split_resize(mut Split s, layout.Rect bounds) -> result<Split> {
+    if !_split_valid(bounds,s.across,s.thickness,s.before,s.after) {
+        return err("new split bounds do not fit both panes");
+    }
+    s.bounds = bounds;
+    s.grab = none();
+    ok(s)
+}
+
+fn split_parts(Split s) -> Panes {
+    let b = s.bounds;
+    let a = _split_at(s);
+    let c = a+s.thickness;
+    if s.across {
+        return Panes(layout.Rect(b.x,b.y,a,b.height),layout.Rect(b.x+a,b.y,s.thickness,b.height),
+            layout.Rect(b.x+c,b.y,b.width-c,b.height),is_some(s.grab));
+    }
+    Panes(layout.Rect(b.x,b.y,b.width,a),layout.Rect(b.x,b.y+a,b.width,s.thickness),
+        layout.Rect(b.x,b.y+c,b.width,b.height-c),is_some(s.grab))
+}
+
+fn split_step(mut Split s, Event input) -> Split {
+    if input.key == Key::Escape {
+        if let some(g) = s.grab {
+            s.desired = g.desired;
+            s.total = g.total;
+            s.grab = none();
+        }
+        return s;
+    }
+    if input.pointer {
+        let point = if s.across { input.x } else { input.y };
+        if is_none(s.grab) && input.pressed && input.inside &&
+            layout.contains(split_parts(s).divider,input.x,input.y) {
+            s.grab = some(_SplitPress(point,_split_at(s),s.desired,s.total));
+        }
+        if let some(g) = s.grab {
+            if input.down || input.released {
+                let pixels = _shift(g.origin,_split_size(s),point < g.pointer,_distance(point,g.pointer));
+                s.desired = _split_pin(s,pixels);
+                s.total = _split_size(s);
+            }
+            if input.released || !input.down { s.grab = none(); }
+            return s;
+        }
+    }
+    if is_some(s.grab) { return s; }
+    let key = input.key;
+    if key == Key::Home { return split_move(s,0); }
+    if key == Key::End { return split_move(s,_split_size(s)); }
+    let back = if s.across { key == Key::Left } else { key == Key::Up };
+    let forward = if s.across { key == Key::Right } else { key == Key::Down };
+    if back || forward {
+        let step = if input.shift { 16 } else { 1 };
+        return split_move(s,_shift(_split_at(s),_split_size(s),back,step));
+    }
+    s
+}

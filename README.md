@@ -258,6 +258,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Causal transformers](docs/api/transformer.md) | [Train a flag predictor](docs/text-models.md#try-a-trained-model), inspect probabilities in Lantern and [compare compressed checkpoints](docs/text-models.md#compare-weight-formats). |
 | [Byte pair tokenizer](docs/api/tokenizer.md) | Train a vocabulary and [convert files](examples/ai/tokens.rv) to 16-bit token IDs and back. |
 | [Sprite sheets](docs/api/atlas.md) | Cut artwork, pack a texture and [draw trimmed animation frames](docs/lantern.md#draw-a-trimmed-frame). |
+| [Loupe Studio](docs/learning.md#edit-a-sprite-in-loupe-studio) | Paint a sprite, compare neural enlargement with repeated pixels and save a transparent PNG. |
 | [Loupe](docs/learning.md#enlarge-a-sprite-with-loupe) | Double a sprite or atlas and train a tiny image model from generated masks. |
 | [Image inference](docs/api/vision.md) | Prepare an image, restore a mask and compare detections with labeled targets. |
 | [Image reconstruction](docs/api/tensor.md#reconstruct-an-image) | Train grouped, depthwise, dilated and transposed convolutions, average pools and subpixel layers. |

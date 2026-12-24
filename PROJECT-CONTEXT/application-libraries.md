@@ -151,6 +151,14 @@ Run `python3 tools/contracts.py stdlib.navigation` to compare both searches to r
 
 Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submissions, dates, whole-number extremes, 400 generated track sets and per-pixel scroll hits. Run `make docs && node tests/docs_api.cjs` to exercise the same guides in the playground. For character scans in interpreted helpers use `text.codepoints`. The worker lacks the core byte-at-offset call.
 
+## Image editors and split panes
+
+`core/ui_canvas.rv` maps half-open edges up and pointer positions down. The 2²⁰ bounds keep products during anchored zoom in range. A divider keeps its last requested fraction through temporary layout constraints. Run `python3 tools/contracts.py --stage 2 --cases 256 stdlib.ui_canvas` to check inverse mappings, edge coordinates and capture rollback.
+
+`native/lantern/canvas.rv` caches no global state. `examples/ai/loupe_view.rv` keeps one predicted image per current edit and two visible sprites per projection. Compare the clipped draw to SDL region blending in `tests/lantern_canvas.rv` because the centered sprite path rounds intermediate color channels differently. Run `build/lantern-local/rustv1 test examples/ai/loupe.rv examples/ai/loupe_view.rv` and use the [recorded edit](../docs/learning.md#edit-a-sprite-in-loupe-studio) for native and browser checks.
+
+The browser player limits each callback. The editor advances one 12 × 9 input tile per frame. Each tile includes two extra pixels of context where available for the two 3 × 3 filters. Preserve the halo in both invalidation and inference. The program test checks every output byte against a full prediction before and after an edit at a tile corner. Replay `examples/ai/loupe_view.json` through frame 60 to include the PNG export.
+
 ## Interactive panels
 
 `core/ui.rv` is a value-based state machine. Store keyboard focus and pointer capture separately. A button requires both edges over the same control. Disabled controls block hits and skip traversal. A change of model or geometry preserves focus by name and cancels capture. Text offsets are scalar indices. Multiplication for stepped sliders uses `math.mul_div` and the low word of the exact remainder to round even at the full unsigned range.

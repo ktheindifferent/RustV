@@ -105,6 +105,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run(ROOT / "tests/textured_mesh.rv") == b""
     assert run(ROOT / "tests/tinted.rv") == b""
     assert run(ROOT / "tests/paths.rv") == b""
+    assert run(ROOT / "tests/lantern_canvas.rv") == b""
     assert run(ROOT / "tests/burst.rv") == b""
     subprocess.run([sys.executable, ROOT / "tools/lantern_fonts.py", sdk, "--check"], check=True)
     postcard(run(ROOT / "examples/lantern/postcard.rv"))

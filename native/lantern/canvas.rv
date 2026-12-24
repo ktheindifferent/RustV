@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Prepare a visible crop once, then move a divider or mask across it
+// without resampling either image.
+use lantern;
+use std layout;
+use std math;
+use std sdl;
+use std ui;
+
+fn canvas_tile(ui.Canvas camera, image picture, layout.Rect area) -> result<image> {
+    let p = ui.projection(camera);
+    if image_width(picture) != p.source.width || image_height(picture) != p.source.height {
+        return err("canvas and source image sizes differ");
+    }
+    if area.width == 0 || area.height == 0 || area.width > 16384 || area.height > 16384 ||
+        area.width*area.height > 1048576 || layout.intersect(p.screen,area) != some(area) {
+        return err("expected a visible crop of up to 1048576 pixels and at most 16384 per side");
+    }
+    let x0 = area.x-p.screen.x+p.left;
+    let y0 = area.y-p.screen.y+p.top;
+    let indices = [for x in 0..area.width { (x0+x)*p.denominator/p.numerator }];
+    let mut pixels = list<int>();
+    let mut previous = image_height(picture);
+    let mut row = list<int>();
+    for y in 0..area.height {
+        let source = (y0+y)*p.denominator/p.numerator;
+        if previous != source {
+            row = [for x in indices { image_pixel(picture,x,source) }];
+            previous = source;
+        }
+        list_extend(pixels,row);
+    }
+    image_from_pixels(area.width,area.height,pixels)
+}
+
+fn blit_clip(lantern.Frame page, lantern.Sprite sprite, int x, int y,
+    layout.Rect clip) -> result<unit> {
+    let size = lantern.sprite_size(sprite);
+    let full = layout.Rect(x,y,math.saturating_int(size.x),math.saturating_int(size.y));
+    if !layout.valid(full) || !layout.valid(clip) { return err("sprite or clip rectangle overflows"); }
+    let some(part) = layout.intersect(full,clip) else { return ok(()); };
+    let screen = layout.Rect(0,0,lantern.width(page),lantern.height(page));
+    let some(box) = layout.intersect(part,screen) else { return ok(()); };
+    let source = sdl.rect(math.from_int(box.x-x),math.from_int(box.y-y),box.width,box.height);
+    let target = sdl.rect(math.from_int(box.x),math.from_int(box.y),box.width,box.height);
+    lantern.draw_region(page,sprite,source,target,0xffffffff,"blend")
+}

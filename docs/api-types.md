@@ -394,6 +394,22 @@ A [panel snapshot](api/ui.md) holds the form, controls, interaction state and on
 
 The visible `text value` begins at `int start` in the original value. Selection extends from `int left` to `int right`, exclusive. The optional `option<int> caret` is relative to the visible text. Positions count Unicode scalars.
 
+### `ui.Canvas`
+
+An opaque [pan and zoom state](api/ui.md#pan-and-zoom-a-canvas) for one window, source size, scale, offset and pointer capture.
+
+### `ui.Projection`
+
+The `layout.Rect window` encloses the visible `layout.Rect screen`. The original `layout.Size source` scales to `layout.Size extent` by `int numerator` over `int denominator`. Read `int left` and `int top` as scaled offsets and `bool dragging` as the capture flag.
+
+### `ui.Split`
+
+An opaque [divider](api/ui.md#resize-two-panes) with bounds, orientation, thickness, minimum pane sizes, desired proportion and pointer capture.
+
+### `ui.Panes`
+
+Three screen rectangles named `layout.Rect first`, `layout.Rect divider` and `layout.Rect second`, plus `bool dragging`.
+
 ### `ui.Pane`
 
 A [scroll container](api/ui.md#scroll-a-form) with a unique `text name`. Its `text parent` names an earlier pane, `layout.Rect bounds` gives the frame, `layout.Size extent` sizes the content and `list<text> controls` assigns panel controls by name.

@@ -38,7 +38,7 @@ PARTS = {
     "tensor": ("tensor_quantized", "tensor_spatial"),
     "text": ("byte_search", "text_case", "text_views", "decimal", "decimal_shortest", "text_decimal"),
     "uefi": ("uefi_serial", "uefi_ata", "uefi_io", "uefi_timer", "uefi_events", "uefi_fault", "uefi_link"),
-    "ui": ("ui_view", "ui_overlay"),
+    "ui": ("ui_view", "ui_overlay", "ui_canvas"),
     "url": ("url_address",),
 }
 LEXER = ("scanner", "integers", "escapes", "names")

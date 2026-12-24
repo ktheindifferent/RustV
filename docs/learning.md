@@ -162,3 +162,23 @@ build/rustv1 test examples/ai/loupe.rv examples/ai/loupe_samples.rv examples/ai/
 | Loupe | 0.015941 |
 
 These measurements cover the generated masks. Evaluate your own artwork separately. The PNG path applies the model to [premultiplied color and alpha](api/vision.md#preserve-transparent-edges) independently. It processes [overlapping tiles](api/vision.md#process-an-image-in-tiles) with two input pixels of context. The final values stay within the local 3 × 3 range so a constant neighborhood stays constant. Clipping, removing premultiplication and rounding to bytes can change the average.
+
+## Edit a sprite in Loupe Studio
+
+Try the [editor](../examples/ai/loupe_view.rv) with the [Lantern SDK](lantern.md#build-the-development-sdk). It begins with a puffin on a 48 × 36 canvas. The two sides show the same drawing enlarged to 96 × 72. The left repeats each input pixel four times. The right uses the [Loupe network](#enlarge-a-sprite-with-loupe). Drag the divider over the bird's eye to compare the results.
+
+```sh
+build/lantern-local/rustv1 run examples/ai/loupe.rv examples/ai/loupe_view.rv
+```
+
+- Choose **Pen** or a swatch to draw. **Rub** erases to transparency. Release the pointer to record one undo step. Loupe predicts one tile per frame and reuses tiles outside the edited region. The counter below the palette shows how many remain. Saving waits for the last tile. Use **Z** and **Y** to undo and redo up to 32 steps. **Clear** starts a blank drawing. **Puffin** restores the example.
+- Use the wheel to zoom around the pointer or the **−**, **Fit** and **+** buttons to zoom at the center. Select **Pan** to drag a magnified view. Tab switches the arrows between the image and the divider. Shift moves sixteen pixels. Escape cancels an active drag or closes the editor.
+- **Pixels**, **Both** and **Loupe** set the divider. **Save PNG** or **S** exports the full prediction with transparency, regardless of zoom and divider position. The desktop writes `loupe-<checksum>.png` in the working directory and replaces any file with that name. In the browser, use the player's Save button to download.
+
+Export the [recorded edit](../examples/ai/loupe_view.json) as a self-contained page. Omit `--replay examples/ai/loupe_view.json` to start in the live editor.
+
+```sh
+build/lantern-local/rustv1 web --replay examples/ai/loupe_view.json examples/ai/loupe.rv examples/ai/loupe_view.rv -o build/loupe-studio.html
+```
+
+The [canvas and divider controls](api/ui.md#pan-and-zoom-a-canvas) only need integer geometry. [Lantern](api/lantern.md#compare-two-images) samples two visible images once per projection. Moving the divider clips these images without running the model again.

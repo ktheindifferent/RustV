@@ -535,3 +535,137 @@ Move a menu by one visible page or send a page movement to the front view. Horiz
 ### `ui.cancel`
 
 Close any menu, release pointer capture and clear transient actions. The current view and its focused field stay in place. Use this when the window loses input focus.
+
+## Pan and zoom a canvas
+
+In a picture editor, the pixel under a pointer and the rectangle highlighted on the screen need to agree. Start with a window in screen pixels and a size in source pixels. Scale by a ratio, then keep the returned canvas for the next input. The same geometry works for tiles or cells on a grid.
+
+```rustv playground
+use std ui;
+use std layout as l;
+
+fn main() -> result<unit> {
+    let frame = l.Rect(4,8,80,60);
+    let picture = l.Size(16,8);
+    let start = ui.fit_canvas(frame,picture)?;
+    let p = ui.projection(start);
+    let expected = ui.Projection(frame,picture,l.Rect(4,18,80,40),l.Size(80,40),0,0,80,16,false);
+    if p != expected { return err("unexpected projection"); }
+    print(f"visible {p.screen.width} x {p.screen.height}");
+    let (u,v) = option_ok_or(ui.canvas_hit(start,44,38),"outside")?;
+    let zoom = ui.canvas_zoom(start,44,38,10,1)?;
+    let cell = option_ok_or(ui.canvas_box(zoom,l.Rect(u,v,1,1)),"hidden")?;
+    print(f"pixel {u},{v} begins at {cell.x},{cell.y}");
+
+    let full = ui.canvas(frame,picture,10,1)?;
+    let shifted = ui.canvas_move(full,40,10);
+    let moved = ui.canvas_step(shifted,ui.key(ui.Key::Right));
+    let small = ui.canvas_resize(moved,l.Rect(0,0,40,30))?;
+    let centered = ui.projection(ui.canvas_center(small,0,0)?);
+    print(f"origin {centered.left},{centered.top}");
+    ok(())
+}
+```
+
+```text
+visible 80 x 40
+pixel 8,4 begins at 44,38
+origin 0,0
+```
+
+### `ui.canvas`
+
+Start at the top left of a scaled image. Pass the screen window, source size, numerator and denominator. Dimensions and scale components must each be between 1 and 1,048,576. The window must have representable right and bottom edges. No image is allocated.
+
+### `ui.fit_canvas`
+
+Choose the largest uniform scale showing the whole source. Extra space is divided between the two sides. An odd pixel goes on the right or bottom.
+
+### `ui.projection`
+
+Read the window, source, scale, full scaled extent, visible screen rectangle, offsets in scaled pixels and drag state. The extent rounds up on each axis.
+
+### `ui.Projection`
+
+Build a description for display or comparison. Use `ui.canvas` to create the state that receives input.
+
+### `ui.canvas_move`
+
+Set horizontal and vertical offsets in scaled pixels. They stop at the last full view on each axis. This ends a drag.
+
+### `ui.canvas_hit`
+
+Map a screen coordinate to a source column and row. Pixels outside the image, including the margins, return `none()`. Each axis rounds down after applying the inverse scale.
+
+### `ui.canvas_box`
+
+Map a source rectangle to its visible screen pixels. Both edges round up before clipping. This can return `none()` for an invalid rectangle, an empty intersection or a source cell that occupies no screen pixel at the current scale.
+
+### `ui.canvas_center`
+
+Bring a source pixel to the center, limited by the edges. Reject positions outside the source.
+
+### `ui.canvas_zoom`
+
+Set a new scale around a screen position. The same source pixel stays under the pointer when visible at the new scale and within the scroll limits. A point outside the displayed image anchors the zoom at its center.
+
+### `ui.canvas_resize`
+
+Change the window while keeping the same scale and centering the previous view as far as the edges allow. Resize and zoom end any drag.
+
+### `ui.canvas_step`
+
+Drag from the visible image, including past the window edge. Escape cancels the drag. Move one screen pixel with an arrow or sixteen with Shift. Home and End go to opposite corners. Use [Lantern input](lantern.md#compare-two-images) or supply your own events.
+
+## Resize two panes
+
+Drag the divider or move it with the keyboard. Give input to the active control only. For a picture comparison, keep both images at the same location and use the pane rectangles as masks.
+
+```rustv playground
+use std ui;
+use std layout as l;
+
+fn main() -> result<unit> {
+    let frame = l.Rect(10,10,206,80);
+    let start = ui.split(frame,true,6,40,40,100)?;
+    let held = ui.split_step(start,ui.pointer(112,30,true,true,false));
+    let moved = ui.split_step(held,ui.pointer(137,30,false,false,true));
+    let pane = ui.split_parts(moved);
+    let expected = ui.Panes(l.Rect(10,10,125,80),l.Rect(135,10,6,80),l.Rect(141,10,75,80),false);
+    if pane != expected { return err("unexpected divider"); }
+    print(f"left {pane.first.width} right {pane.second.width}");
+    let even = ui.split_move(moved,100);
+    let wide = ui.split_resize(even,l.Rect(10,10,306,80))?;
+    print(int_text(ui.split_parts(wide).first.width));
+    ok(())
+}
+```
+
+```text
+left 125 right 75
+150
+```
+
+### `ui.split`
+
+Supply bounds, direction, divider thickness, two minimum pane sizes and the desired first pane size. Use `true` for side by side and `false` for top and bottom. The divider must leave at least one pixel for the panes and enough for both minimums. Bounds have the same limits as a canvas.
+
+### `ui.split_parts`
+
+Read the two panes, divider and drag state. Pane and divider rectangles partition the bounds without overlap. Either pane can collapse to zero if its minimum permits.
+
+### `ui.Panes`
+
+Describe the first pane, divider, second pane and drag state together. Use `ui.split` to create the control.
+
+### `ui.split_move`
+
+Set the first pane size in pixels, respecting both minimums. Record the new proportion and release any drag.
+
+### `ui.split_resize`
+
+Apply the last chosen proportion to the available space after subtracting the divider. Rounding and temporary minimums do not replace this proportion. Reject an impossible size.
+
+### `ui.split_step`
+
+Start a drag on the divider and track the pointer until release. Escape restores the previous proportion. The arrows along the split axis move the divider by one pixel, or sixteen with Shift. Home and End move it to its limits.

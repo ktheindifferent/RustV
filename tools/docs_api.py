@@ -224,6 +224,7 @@ def rustv_sources():
     yield "tensor", ROOT / "core/tensor_spatial.rv"
     yield "ui", ROOT / "core/ui_view.rv"
     yield "ui", ROOT / "core/ui_overlay.rv"
+    yield "ui", ROOT / "core/ui_canvas.rv"
     yield "math", ROOT / "core/math_text.rv"
     yield "text", ROOT / "core/text_case.rv"
     yield "text", ROOT / "core/text_views.rv"
