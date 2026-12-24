@@ -347,6 +347,13 @@ fn elementary_close(label: &str, x: f64, actual: f64, expected: f64, steps: u64)
 }
 
 fn elementary() {
+    for index in -12000..=11400 {
+        let x = f64::from(index) / 16.0;
+        let (growth, delta, odd) = rustv::rv_exponentials(x);
+        elementary_close("exp", x, growth, x.exp(), 3);
+        elementary_close("exp_m1", x, delta, x.exp_m1(), 3);
+        elementary_close("sinh", x, odd, x.sinh(), 3);
+    }
     // Sweep exponent transitions and both ends of the significand.
     for exponent in 0..=2047 {
         for tail in [0, 1, 0x7ffffffffffff, 0xffffffffffffe, 0xfffffffffffff] {

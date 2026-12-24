@@ -172,3 +172,95 @@ fn ln(f32 value) -> f32 { raw.narrow(ln64(raw.widen(value))) }
 fn ln_1p(f32 value) -> f32 { raw.narrow(ln_1p64(raw.widen(value))) }
 fn log2(f32 value) -> f32 { raw.narrow(log2_64(raw.widen(value))) }
 fn log10(f32 value) -> f32 { raw.narrow(log10_64(raw.widen(value))) }
+
+// Evaluate exp(r) - 1 with |r| at most ln(2)/2. Each coefficient is
+// the reciprocal factorial of its degree. Keep the linear part and the
+// rounding correction separate until the final addition.
+fn _exp_tail(f64 r) -> f64 {
+    let mut series = 1f64 / 1307674368000f64;
+    series = 1f64 / 87178291200f64 + r * series;
+    series = 1f64 / 6227020800f64 + r * series;
+    series = 1f64 / 479001600f64 + r * series;
+    series = 1f64 / 39916800f64 + r * series;
+    series = 1f64 / 3628800f64 + r * series;
+    series = 1f64 / 362880f64 + r * series;
+    series = 1f64 / 40320f64 + r * series;
+    series = 1f64 / 5040f64 + r * series;
+    series = 1f64 / 720f64 + r * series;
+    series = 1f64 / 120f64 + r * series;
+    series = 1f64 / 24f64 + r * series;
+    series = 1f64 / 6f64 + r * series;
+    r * r * (0.5f64 + r * series)
+}
+
+// k is an integral binary exponent. Split the scale at either edge
+// so the last product, rather than the factor, can underflow or overflow.
+fn _exp_scale(f64 k, f64 mantissa) -> f64 {
+    if k < -1022f64 {
+        let factor = raw.from_bits64(raw.saturating_int64(k + 2045f64) << 52);
+        return (mantissa * factor) * raw.from_bits64(1 << 52);
+    }
+    if k > 1024f64 { return raw.from_bits64(0x7ff0000000000000); }
+    if k > 1023f64 {
+        return (mantissa * 2f64) * raw.from_bits64(2046 << 52);
+    }
+    mantissa * raw.from_bits64(raw.saturating_int64(k + 1023f64) << 52)
+}
+
+fn _exp(f64 value, bool subtract, bool halve) -> f64 {
+    if raw.is_nan64(value) { return value + value; }
+    if value > 711f64 { return raw.from_bits64(0x7ff0000000000000); }
+    if value < -746f64 { return if subtract { -1f64 } else { 0f64 }; }
+    if subtract && raw.abs64(value) < 1.1102230246251565e-16f64 { return value; }
+    let k = raw.round64(value * 1.4426950408889634f64);
+    let high = value - k * 0.6931471803691238f64;
+    let low = k * 1.9082149292705878e-10f64;
+    let r = high - low;
+    let tail = _exp_tail(r) - low;
+    let fraction = high + tail;
+    if subtract {
+        if k == 0f64 { return fraction; }
+        if k == -1f64 { return 0.5f64 * (fraction - 1f64); }
+        if k == 1f64 { return 2f64 * ((high + 0.5f64) + tail); }
+        if k > 1f64 && k <= 53f64 {
+            let one = raw.from_bits64(raw.saturating_int64(1023f64 - k) << 52);
+            return _exp_scale(k, (1f64 - one) + fraction);
+        }
+    }
+    let power = if halve { k - 1f64 } else { k };
+    let result = _exp_scale(power, 1f64 + fraction);
+    if subtract { result - 1f64 } else { result }
+}
+
+fn exp64(f64 value) -> f64 { _exp(value, false, false) }
+fn exp_m1_64(f64 value) -> f64 { _exp(value, true, false) }
+fn exp(f32 value) -> f32 { raw.narrow(exp64(raw.widen(value))) }
+fn exp_m1(f32 value) -> f32 { raw.narrow(exp_m1_64(raw.widen(value))) }
+
+// Around zero, the odd series avoids subtracting nearby exponentials.
+fn _sinh_small(f64 x) -> f64 {
+    let square = x * x;
+    let mut series = 1f64 / 121645100408832000f64;
+    series = 1f64 / 355687428096000f64 + square * series;
+    series = 1f64 / 1307674368000f64 + square * series;
+    series = 1f64 / 6227020800f64 + square * series;
+    series = 1f64 / 39916800f64 + square * series;
+    series = 1f64 / 362880f64 + square * series;
+    series = 1f64 / 5040f64 + square * series;
+    series = 1f64 / 120f64 + square * series;
+    series = 1f64 / 6f64 + square * series;
+    x + (x * square) * series
+}
+
+fn sinh64(f64 value) -> f64 {
+    let x = raw.abs64(value);
+    if x < 1f64 { return _sinh_small(value); }
+    let magnitude = if x >= 20f64 {
+        // exp(x) can overflow while exp(x)/2 is still representable.
+        _exp(x, false, true)
+    } else {
+        let growth = exp64(x);
+        0.5f64 * (growth - 1f64 / growth)
+    };
+    if value < 0f64 { -magnitude } else { magnitude }
+}

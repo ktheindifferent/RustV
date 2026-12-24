@@ -683,7 +683,9 @@ Keep operations separate in `_square_tail` so its correction survives.
 `hypot64` scales both inputs together before squaring, including subnormals.
 `_log_parts` gives an exact power of two and a mantissa near one.
 Use `ln_1p` for increments near zero. It accounts for the rounding in
-`1 + x` and preserves negative zero.
+`1 + x` and preserves negative zero. The exponential uses the same split
+of `ln(2)` to bound the remainder. Scale at the end to permit subnormal
+results. For large `sinh64` arguments, halve by adjusting the exponent.
 Compare the host reference across every exponent with
 `python3 tests/stages/integer_math.py`. Run `python3 tools/contracts.py stdlib.math --stage 2`
 and the browser precision case in `tests/browser/docs_worker.cjs`.

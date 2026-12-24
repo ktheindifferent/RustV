@@ -43,6 +43,7 @@ def main():
     assert {"math.overflowing_add", "math.overflowing_sub", "math.overflowing_mul"} <= set(functions["math"]["rustv"])
     assert {"math.sqrt64", "math.hypot", "math.hypot64"} <= set(functions["math"]["rustv"])
     assert {"math.ln", "math.ln_1p", "math.log2", "math.log10", "math.ln64", "math.ln_1p64", "math.log2_64", "math.log10_64"} <= set(functions["math"]["rustv"])
+    assert {"math.exp", "math.exp_m1", "math.exp64", "math.exp_m1_64", "math.sinh64"} <= set(functions["math"]["rustv"])
     assert {"math.isqrt", "math.mul_div", "math.hypot_int", "math.total_less",
             "math.integer", "math.fixed64", "math.checked_add", "math.checked_div_euclid", "math.saturating_mul",
             "math.wrapping_sub", "math.abs_diff", "math.rotate_left", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])

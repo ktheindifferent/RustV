@@ -351,6 +351,8 @@ require("./pearlight.cjs")(options => {
             let nan = math.sqrt64(-1f64);
             if math.exp_m1_64(math.ln_1p64(tiny)) == tiny &&
                math.hypot(3.0, -4.0) == 5.0 && math.hypot64(-3f64, 4f64) == 5f64 &&
+               math.exp(0.0) == 1.0 && math.bits64(math.exp64(-745f64)) == 1 &&
+               math.finite64(math.sinh64(710f64)) && math.is_infinite64(math.exp64(710f64)) &&
                math.bits64(math.sqrt64(2f64)) == 0x3ff6a09e667f3bcd &&
                math.log2_64(math.from_bits64(1)) == -1074f64 && math.ln64(1f64) == 0f64 &&
                math.log10_64(1000f64) == 3f64 && math.is_nan64(math.ln_1p64(-2f64)) &&

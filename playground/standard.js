@@ -223,7 +223,9 @@ function standard(vm) {
     def("math.sqrt64", "f64", n => new Double(vm.wasm.math_sqrt64(n.value)));
     def("math.ln64", "f64", n => new Double(vm.wasm.math_ln64(n.value)));
     def("math.ln_1p64", "f64", n => new Double(vm.wasm.math_ln_1p64(n.value)));
-    def("math.exp_m1_64", "f64", n => new Double(Math.expm1(n.value)));
+    def("math.exp64", "f64", n => new Double(vm.wasm.math_exp64(n.value)));
+    def("math.sinh64", "f64", n => new Double(vm.wasm.math_sinh64(n.value)));
+    def("math.exp_m1_64", "f64", n => new Double(vm.wasm.math_exp_m1_64(n.value)));
     def("math.clamp64", "f64 f64 f64", (v, lo, hi, at) => {
         if (!(lo.value <= hi.value)) throw new Diagnostic(at, "invalid clamp bounds");
         return v.value < lo.value ? lo : v.value > hi.value ? hi : v;
@@ -231,7 +233,7 @@ function standard(vm) {
     def("math.log2_64", "f64", n => new Double(vm.wasm.math_log2_64(n.value)));
     def("math.log10_64", "f64", n => new Double(vm.wasm.math_log10_64(n.value)));
     def("math.pow64", "f64 f64", (n, e) => new Double(Math.pow(n.value, e.value)));
-    for (const name of ["sin", "cos", "tan", "asin", "acos", "sinh", "exp"]) {
+    for (const name of ["sin", "cos", "tan", "asin", "acos"]) {
         def("math." + name + "64", "f64", n => new Double(Math[name](n.value)));
     }
     def("math.trunc_i64", "f64", n => new Signed(saturate(n.value, MIN_I64, MAX_I64)));
@@ -295,8 +297,9 @@ function standard(vm) {
     def("math.log10", "f32", n => vm.wasm.math_log10(n));
     def("math.ln", "f32", n => vm.wasm.math_ln(n));
     def("math.ln_1p", "f32", n => vm.wasm.math_ln_1p(n));
-    def("math.exp_m1", "f32", n => Math.fround(Math.expm1(n)));
-    for (const name of ["exp", "tan", "acos", "asin"]) {
+    def("math.exp", "f32", n => vm.wasm.math_exp(n));
+    def("math.exp_m1", "f32", n => vm.wasm.math_exp_m1(n));
+    for (const name of ["tan", "acos", "asin"]) {
         def("math." + name, "f32", n => Math.fround(Math[name](n)));
     }
     for (const name of ["min", "max"]) {
