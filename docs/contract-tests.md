@@ -772,6 +772,18 @@ weights and quoted separators. They insert control characters and
 Unicode whitespace at token boundaries. A malformed tag must never
 match. A malformed byte range requests the whole representation.
 
+Run `python3 tools/contracts.py stdlib.http --stage 0 --seed 897482 --cases 256 --sdk-coverage --timeout 1200`.
+The loopback tests compare the exact bytes and headers of a partial
+response, including cases where a conditional request takes precedence
+over a range. They also check that a client with one connection slot can
+open a new event stream after a decoder error.
+
+Use `--replay 0` for a form body of exactly one MiB, `--replay 1` for
+one byte over the form limit and `--replay 2` for one byte over the
+listener limit. The last case sends only the headers and expects HTTP
+413 before the body. Stream and upload tests distinguish clients that
+leave a connection idle from those that end a request early.
+
 ## Check resumable uploads
 
 ```sh

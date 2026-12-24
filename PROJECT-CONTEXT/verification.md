@@ -1584,6 +1584,13 @@ with split headers, loopback names and wrong ports. Check the exact page
 limit by length in the RustV policy. Use `tests/library/local_http.py` for actual
 socket and SDK package behavior.
 
+Run `python3 tools/contracts.py stdlib.http --stage 0 --cases 256 --seed 897482 --sdk-coverage --timeout 1200`.
+In `test_http_form_limits` keep the transport budget one byte larger
+than the form budget. For replay 2 send just the declared length and
+headers. The server can close before a large write finishes. In
+`test_http_unfinished_requests` check the rejection count as well as
+HTTP 408 for idle sockets and 400 after a partial write and EOF.
+
 Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 256 --seed 468654`
 after changes to `core/http/http_client.rv`. Use one loopback listener for
 the generated trials. Keep retry delays at zero on the error path and

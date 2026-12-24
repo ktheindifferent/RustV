@@ -252,6 +252,123 @@ fn test_http_generated_boundaries() -> result<unit> {
     checks
 }
 
+// The handler bypasses routing so that asset itself must check the method.
+// Use a binary body to catch accidental character offsets and text decoding.
+fn asset_limits(http.Request request) -> result<http.Reply> {
+    if request.path == "/missing" {
+        return http.route_reply(http.dispatch(request,w.router([w.Route("a","GET","/data")])?)?);
+    }
+    if request.path == "/form" {
+        let fields = forms.create([forms.input("x","X","",32)])?;
+        match http.form(request,fields) {
+            err(why) { return http.plain(400,why); }
+            ok(data) {
+                let size = text.byte_len(forms.value(data,"x")?);
+                return http.plain(if forms.valid(data) { 200 } else { 422 },int_text(size));
+            }
+        }
+    }
+    let data = if request.path == "/empty" { b"" } else { hex"ffe99baa00127f80" };
+    http.asset(request,"application/octet-stream",data,"\"current\"")
+}
+
+fn test_http_asset_preconditions() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",0)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,|site| http.serve(site,0,asset_limits));
+    let client = http.client(1,10000)?;
+    let root = "http://"+server.address;
+    let data = hex"ffe99baa00127f80";
+    let checks = trials(|n| {
+        let first = draw(n,0)%8;
+        let last = first+draw(n,1)%(8-first);
+        let mode = n%12;
+        let verb = if mode==0 { "HEAD" } else if mode==1 { "POST" } else { "GET" };
+        let path = if mode==2 { "/missing" } else if mode==3 { "/empty" } else { "/data" };
+        let mut call = http.request(verb,root+path)?;
+        let range = if mode==4 { "bytes=8-" } else if mode==5 { "bytes=-0" }
+            else { f"bytes={first}-{last}" };
+        call = http.set_header(call,"Range",range)?;
+        if mode==6 || mode==7 {
+            // A failed If-Match takes precedence over a matching If-None-Match.
+            let needed = if mode==6 { "W/\"current\"" } else { "\"old\"" };
+            call = http.set_header(call,"If-Match",needed)?;
+            call = http.set_header(call,"If-None-Match","*")?;
+        } else if mode==8 {
+            call = http.set_header(call,"If-Match","*")?;
+            call = http.set_header(call,"If-None-Match","\"old\", W/\"current\"")?;
+        } else if mode>=9 {
+            let tag = ["\"old\"","W/\"current\"","\"current\""][mode-9];
+            call = http.set_header(call,"If-Range",tag)?;
+            call = http.set_header(call,"If-None-Match","\"old\"")?;
+        }
+        let reply = http.open(client,call,64)?;
+        let body = http.read_bytes(reply)?;
+        let status = [200,405,404,200,416,416,412,412,304,200,200,206][mode];
+        test.equal(reply.status,status);
+        if status==405 {
+            test.equal(http.stream_header(reply,"Allow"),some("GET, HEAD"));
+            test.equal(body,b"Method not allowed");
+        } else if status==404 {
+            test.equal(body,b"Not found");
+        } else {
+            test.equal(http.stream_header(reply,"ETag"),some("\"current\""));
+            test.equal(http.stream_header(reply,"Accept-Ranges"),some("bytes"));
+            let bounds = if status==416 { some("bytes */8") }
+                else if status==206 { some(f"bytes {first}-{last}/8") } else { none() };
+            test.equal(http.stream_header(reply,"Content-Range"),bounds);
+            if mode==0 { test.equal(http.stream_header(reply,"Content-Length"),some("8")); }
+            let expected = if status==206 { data[first..last+1] }
+                else if mode==9 || mode==10 { data } else { b"" };
+            test.equal(body,expected);
+        }
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
+}
+
+fn test_http_form_limits() -> result<unit> {
+    // Let the transport accept one extra byte to distinguish its own
+    // limit from the application form budget.
+    let server = http.listen("127.0.0.1:0",1048577)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,|site| http.serve(site,0,asset_limits));
+    let client = http.client(1,15000)?;
+    let post = http.request("POST","http://"+server.address+"/form")?;
+    let checks = trials(|n| {
+        if n==2 {
+            // The listener can reject an oversized declared length before
+            // reading any body. Do not race a large write with that close.
+            let peer = net.tcp_connect(server.address,5000)?;
+            net.tcp_write(peer,b"POST /form HTTP/1.1\r\nHost: local\r\nContent-Length: 1048578\r\n\r\n",5000)?;
+            let raw = encoding.text(stream_receive(peer)?)?;
+            test.expect(text.starts_with(raw,"HTTP/1.1 413 "),"transport body limit");
+            return ok(());
+        }
+        let size = if n<=1 { 1048574+n } else { draw(n,0)%67 };
+        let data = http.text_body(post,"x="+text.repeat("a",size));
+        let kind = "application/x-www-form-urlencoded";
+        let form = http.set_header(data,"Content-Type",kind)?;
+        let result = http.send(client,form,128)?;
+        if n==1 {
+            test.equal((result.status,result.body),(400,"form body exceeds one MiB"));
+        } else {
+            let expected = if size>32 { 422 } else { 200 };
+            test.equal((result.status,result.body),(expected,int_text(size)));
+        }
+        if n>=3 {
+            let bad = if n%2==0 { http.set_header(form,"Content-Encoding","gzip")? } else { data };
+            let reason = if n%2==0 { "unsupported content encoding" } else { "expected "+kind };
+            let rejected = http.send(client,bad,128)?;
+            test.equal((rejected.status,rejected.body),(400,reason));
+        }
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
+}
+
 fn http_files_route(http.Request request) -> result<http.Reply> {
     if request.path == "/upload" {
         let ok(parts) = http.upload(request, 4, 256) else { return http.plain(400, "bad upload"); };
@@ -342,6 +459,50 @@ fn test_http_event_cleanup() -> result<unit> {
     if last.status != 204 || is_some(http.read_events(last,tiny,128)?) { return err("204 event end"); }
     task.cancel_group(jobs);
     ok(())
+}
+
+// Every rejected or exhausted response must return the only client slot.
+fn test_http_event_read_bounds() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",128)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,http_files_serve);
+    let client = http.client(1,10000)?;
+    let root = "http://"+server.address;
+    let events = http.request("GET",root+"/events")?;
+    let end = http.request("GET",root+"/end")?;
+    let plain = http.request("GET",root+"/plain")?;
+    let checks = trials(|n| {
+        let tiny = sse.decoder(1,"")?;
+        let width = [1,2,4194304,1+draw(n,0)%128][n%4];
+        if n%3==0 {
+            test.expect(is_err(http.event_stream(client,plain,tiny,256)),"wrong event media type");
+        } else {
+            let feed = http.event_stream(client,events,tiny,256)?;
+            for invalid in [0,4194305,MAX_INT] {
+                let err(why) = http.read_events(feed,tiny,invalid) else { return err("invalid event size"); };
+                test.equal(why,"expected an SSE read size from 1 byte through 4 MiB");
+            }
+            let mut state = tiny;
+            let mut failed = false;
+            // At most one nonempty batch per byte in the response budget.
+            for step in 0..256 {
+                match http.read_events(feed,state,width) {
+                    err(_) { failed = true; break; }
+                    ok(part) {
+                        let some(batch) = part else { return err("missed event budget"); };
+                        state = batch.next;
+                    }
+                }
+            }
+            test.expect(failed,"event decoder ran past the response budget");
+        }
+        let last = http.event_stream(client,end,tiny,256)?;
+        test.equal(last.status,204);
+        test.expect(is_none(http.read_events(last,tiny,width)?),"events after termination");
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
 }
 
 fn http_chunked_events(net.Listener room) -> result<unit> {
@@ -839,6 +1000,48 @@ fn upload_server(net.Listener room, int connections, protocol.Limits limits, tas
     jobs
 }
 
+// EOF on an incomplete request differs from a live client that sent
+// nothing. Neither case may reach a response producer or upload commit.
+fn test_http_unfinished_requests() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    let content = protocol.Service(|_| err("incomplete request reached handler"),
+        |_,_| err("unexpected producer"));
+    let upload = protocol.UploadHandler(|_| {
+        ok(protocol.UploadSink(|_| ok(()),|_| err("incomplete upload was committed")))
+    });
+    trials(|n| {
+        let idle = n<=1;
+        let wait = if idle { 100 } else { 10000 };
+        let limits = protocol.Limits(1,128,wait,5000,15000);
+        let count = if (n/2)%3==0 { 2 } else { 1 };
+        let jobs = if n%2==0 {
+            stream_server(room,count,limits,task.cancellation(),content)
+        } else {
+            upload_server(room,count,limits,task.cancellation(),upload)
+        };
+        for attempt in 0..count {
+            let peer = net.tcp_connect(room.address,5000)?;
+            if !idle {
+                let length = 1+draw(n,0)%128;
+                let header = encoding.bytes(f"POST /body HTTP/1.1\r\nHost: local\r\nContent-Length: {length}\r\n\r\n");
+                let cut = if (n/2+attempt)%2==0 { draw(n,1+attempt)%wire.len(header) }
+                    else { wire.len(header)+draw(n,1+attempt)%length };
+                let request = wire.concat(header,sample_bytes(n,length));
+                if cut>0 { net.tcp_write(peer,request[..cut],5000)?; }
+                net.tcp_finish(peer,5000)?;
+            }
+            let reply = protocol.response(stream_receive(peer)?,"POST",0)?;
+            test.equal(reply.head.status,if idle { 408 } else { 400 });
+            test.equal(reply.body,b"");
+            test.equal(list_len(reply.interim),0);
+        }
+        let some(done) = task.next_timeout(jobs,12000)? else { return err("unfinished request stalled"); };
+        test.equal(option_ok_or(done,"missing stream summary")??,protocol.Summary(count,0,count,0,0));
+        ok(())
+    })
+}
+
 fn test_upload_flow() -> result<unit> {
     let room = net.tcp_listen("127.0.0.1:0")?;
     let saved: task.Slot<bytes> = task.slot();
@@ -1043,10 +1246,14 @@ fn test_generated_upload_sinks() -> result<unit> {
         let bad = protocol.Limits(workers,MAX_INT,10000,10000,30000);
         test.expect(is_err(http.serve_uploads(room,1,bad,stop,handler)),"upload worker count");
         let refusals: task.Slot<int> = task.slot();
+        let refusal_mode = if mode==6 { (n/16)%4 } else { 0 };
         let denied = protocol.Rejections(|head,code| {
             if head.method!="PUT" || head.path!="/part" || !task.slot_publish(refusals,0,code) {
                 return err("unexpected refusal");
             }
+            if refusal_mode==1 { return protocol.reply(200,"text/plain",b"private reply"); }
+            if refusal_mode==2 { return protocol.stream(code,"text/plain"); }
+            if refusal_mode==3 { return err("private refusal error"); }
             protocol.reply(code,"text/plain",b"denied")
         });
         // Even an unlimited listener must stop before accepting a peer.
@@ -1071,7 +1278,15 @@ fn test_generated_upload_sinks() -> result<unit> {
         let length = if mode == 3 { size+1 } else { size };
         let fixed = encoding.bytes(f"Content-Length: {length}\r\n\r\n");
         let client = net.tcp_connect(room.address,5000)?;
-        if mode == 2 {
+        if mode == 1 {
+            let expect = b"Expect: 100-continue\r\n";
+            net.tcp_write(client,wire.join([prefix,expect,fixed],b""),5000)?;
+            let ack = b"HTTP/1.1 100 Continue\r\n\r\n";
+            test.equal(net.tcp_read_exact(client,wire.len(ack),9000)?,some(ack));
+            test.equal(task.slot_read(accepted).value,some(true));
+            test.equal(task.slot_read(received).value,none());
+            net.tcp_write(client,body,5000)?;
+        } else if mode == 2 {
             let first = 1+draw(n,2)%size;
             net.tcp_write(client,wire.concat(prefix,b"Transfer-Encoding: chunked\r\n\r\n"),5000)?;
             for part in [body[..first],body[first..]] {
@@ -1102,7 +1317,7 @@ fn test_generated_upload_sinks() -> result<unit> {
         else { test.equal(copied,b""); }
         let refused = custom && mode>=4 && mode<=6;
         test.equal(task.slot_read(refusals).value,if refused { some(status) } else { none() });
-        let payload = if mode < 3 { body } else if refused { b"denied" } else { b"" };
+        let payload = if mode < 3 { body } else if refused && refusal_mode==0 { b"denied" } else { b"" };
         test.expect(wire.starts_with(response,encoding.bytes(f"HTTP/1.1 {status} ")) &&
                     wire.ends_with(response,wire.concat(b"\r\n\r\n",payload)) &&
                     wire.len(response) <= wire.len(payload)+512 &&
