@@ -152,6 +152,7 @@ COMPANIONS = {
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
     "stdlib.process": ("process_io",),
+    "stdlib.test": ("test_assertions",),
     "stdlib.service": ("service_policy",),
     "stdlib.service_state": ("service_policy", "service"),
     "stdlib.state_files": ("json_string", "json_scan", "json_raw", "json_typed",

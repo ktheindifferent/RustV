@@ -176,6 +176,8 @@
 
 - [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. [Task trials](docs/contract-tests.md#check-task-limits-and-cleanup) check queue ordering, cache links, revision exhaustion and cleanup after job failures. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
 
+- [Assertions and fixture reads](docs/api/test.md) use RustV on native targets. Equality failures retain scalar values and caller locations. Approximate comparisons accept the tolerance boundary and reject nonfinite tolerances.
+
 - [Process calls](docs/api/process.md) use RustV for shell selection, output bounds, exit status, pipe framing and decoding. A full 64 KiB diagnostic ending in LF stays intact. Longer diagnostics keep their prefix and the next read starts on a new line.
 
 - [TCP and UDP](docs/api/net.md) use RustV for numeric endpoints, resolver order, read and datagram limits, framed messages and write completion. A timed-out or oversized frame leaves its header and partial data available for a subsequent read. [Loopback tests](docs/contract-tests.md#check-tcp-and-udp) cover these operations without external services.

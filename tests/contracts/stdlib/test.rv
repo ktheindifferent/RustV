@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 use std random;
+use std math;
 
 fn test_property_runner_bounds() -> result<unit> {
     test.expect(is_err(test.each::<int>([], |v| ok(()))), "no rows");
@@ -30,4 +31,38 @@ fn test_property_runner_bounds() -> result<unit> {
         test.expect(failure.attempts <= 4096, "reduction stopped late");
         ok(())
     })
+}
+
+fn test_assertion_diagnostics() -> result<unit> {
+    test.expect(is_none(expect(true, "unused")), "passed");
+    test.equal(expect(false, "custom"), some("custom"));
+    test.not_equal(some(2), some(3));
+    test.equal(not_equal("same", "same"), some("expected different values"));
+    test.equal(equal([1], [2], || none()), some("expected equal values"));
+    test.equal(equal(3, 2, || some(("3", "2"))), some("expected 2, received 3"));
+    test.equal(close(2.0, 3.0, 0.5), some("expected 3 within 0.5, received 2"));
+    test.equal(close64(2.0f64, 3.0f64, 0.5f64), some("expected 3 within 0.5, received 2"));
+    test.equal(close(0.1, 0.9, 0.01), some("expected 0.9 within 0.01, received 0.1"));
+    test.expect(is_some(close(0.0, 0.0, -1.0)), "negative tolerance");
+    test.expect(is_some(close64(0.0f64, 0.0f64, math.from_bits64(0x7ff0000000000000))),
+                "infinite tolerance");
+    test.expect(is_some(close(math.from_bits(0x7fc00000), 0.0, 0.0)), "NaN");
+    test.close(2.0, 3.0, 1.0);
+    test.close64(3.0f64, 2.0f64, 1.0f64);
+    return trials(|n| {
+        let a = math.real(n % 1000000);
+        test.expect(is_none(close64(a, a + 1.0f64, 1.0f64)), "inclusive boundary");
+        test.expect(is_some(close64(a, a + 1.0f64, 0.5f64)), "smaller tolerance");
+        test.expect(is_none(equal(n, n, || none())), "same values");
+        test.expect(is_none(not_equal(n, n ^ 1)), "changed bit");
+        ok(())
+    });
+}
+
+fn test_fixture_names() -> result<unit> {
+    for name in ["", ".", "..", "../file", "inside/../file", "/absolute"] {
+        test.equal(test.fixture(name), err("expected a relative path inside tests/fixtures"));
+        test.equal(test.fixture_bytes(name), err("expected a relative path inside tests/fixtures"));
+    }
+    ok(())
 }

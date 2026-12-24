@@ -90,6 +90,7 @@ fn test_z_later() { print("still running"); }
 ''')
     result = run("test", work, error="test suite failed")
     for item in ["expected error", "expected 3, received 2", "returned false", "FAILED  test_a_close",
+                 "expected 0.9 within 0.01, received 0.1",
                  "still running", "6 passed, 5 failed", "fails_test.rv:"]:
         assert item in result, result
     assert "fails_test.rv:5:22: expected 3, received 2" in result, result

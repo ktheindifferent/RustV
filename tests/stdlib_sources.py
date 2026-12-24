@@ -41,6 +41,8 @@ def main():
             "text.view_find", "text.view_trim", "text.view_split", "text.view_join",
             "text.lower", "text.upper", "text.identifier_words", "text.is_alphanumeric",
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
+    assert {"test.expect", "test.close", "test.close64", "test.equal", "test.not_equal",
+            "test.fixture", "test.fixture_bytes"} <= set(functions["test"]["rustv"])
     assert set(functions["process"]["rustv"]) == {
         "process.capture_command", "process.finish", "process.next_line", "process.pipe_read",
         "process.pipe_wait", "process.pipe_write", "process.read_text", "process.run_inherited",

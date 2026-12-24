@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Work with native paths until reading so an ancestor can be non-Unicode.
+host fn normal(path name) -> bool;
+host fn joined(path root, path name) -> path;
+host fn absolute(path name) -> result<path>;
+host fn within(path root, path name) -> bool;
+host fn regular(path name) -> bool;
+host fn read_file(path name) -> result<bytes>;
+host fn as_text(bytes data) -> result<text>;
+
+fn _located<T>(text name, result<T> operation) -> result<T> {
+    match operation {
+        ok(value) { ok(value) }
+        err(message) { err("tests/fixtures/" + name + ": " + message) }
+    }
+}
+
+fn fixture_bytes(text name) -> result<bytes> {
+    let leaf = path(name);
+    if name == "" || !normal(leaf) {
+        return err("expected a relative path inside tests/fixtures");
+    }
+    let root = _located(name, absolute(path("tests/fixtures")))?;
+    let file = _located(name, absolute(joined(root, leaf)))?;
+    if !within(root, file) || !regular(file) {
+        return err(name + " is not a file inside tests/fixtures");
+    }
+    _located(name, read_file(file))
+}
+
+fn fixture(text name) -> result<text> {
+    let data = fixture_bytes(name)?;
+    match as_text(data) {
+        ok(value) { ok(value) }
+        err(message) { err("expected a UTF-8 fixture: " + message) }
+    }
+}

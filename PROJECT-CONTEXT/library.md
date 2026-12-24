@@ -887,7 +887,16 @@ executes it when the target matches the host.
 
 `core/test.rv` implements row checks, property trials and reduction for `std test`. Trial `i` always receives `random.int_at(seed, i)`. The first failing reduction wins and the candidate budget prevents cycles. Use returned errors for reporting or reduction. Panics still end a runner process. Check the generated module in `Makefile` and `tools/build_portable_sdk.py`, and the callback arities in `bootstrap/operations.rs`. Run `python3 tests/test_cases.py` to compare all three stages, failure messages and the native reference programs.
 
+`core/test_assertions.rv` checks equality by reference and only requests
+scalar diagnostics after a mismatch. `stdlib/modules/test.rs` raises the
+panic at the instrumented call. Keep test sites out of ordinary emitted
+modules. Run `python3 tests/test_runner.py` for locations and diagnostics.
+
 ## Test fixtures
+
+`core/test_fixtures.rv` resolves the fixture root and each relative name,
+checks containment after canonicalization and distinguishes UTF-8 errors
+from file errors. Run the whole operation on one worker.
 
 The native test runner starts each test in its project root. Read
 fixtures below `tests/fixtures/` there and in the playground. The browser

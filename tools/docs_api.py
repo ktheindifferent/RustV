@@ -131,6 +131,7 @@ ADAPTER_SIGNATURES = {
     "sdl.write_uint", "sdl.write_int",
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
+    "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
     "net.ws_connect", "net.ws_accept",
     "crypto.verify_hmac_sha256",
     "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
@@ -216,6 +217,8 @@ def rustv_sources():
     yield "json", ROOT / "core/json_snapshot.rv"
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
+    yield "test", ROOT / "core/test_assertions.rv"
+    yield "test", ROOT / "core/test_fixtures.rv"
     yield "process", ROOT / "core/process_io.rv"
     yield "process", ROOT / "core/process.rv"
     yield "service", ROOT / "core/service.rv"

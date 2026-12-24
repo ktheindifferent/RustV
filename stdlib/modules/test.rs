@@ -10,11 +10,49 @@ pub use cases::*;
 pub type Counterexample<T> = rv_Counterexample<T>;
 
 use std::any::Any;
-use std::path::{Component, Path};
+use std::path::{Component, PathBuf};
 use std::sync::Arc;
 
+include!(concat!(env!("RUSTV_CORE_DIR"), "/test_checks.rs"));
+
+mod host {
+    use super::*;
+
+    pub(super) fn rv_normal(name: PathBuf) -> bool {
+        name.components().all(|p| matches!(p, Component::Normal(_)))
+    }
+    pub(super) fn rv_joined(root: PathBuf, name: PathBuf) -> PathBuf {
+        root.join(name)
+    }
+    pub(super) fn rv_absolute(name: PathBuf) -> Result<PathBuf, String> {
+        name.canonicalize().map_err(|e| e.to_string())
+    }
+    pub(super) fn rv_within(root: PathBuf, name: PathBuf) -> bool {
+        name.starts_with(root)
+    }
+    pub(super) fn rv_regular(name: PathBuf) -> bool {
+        name.is_file()
+    }
+    pub(super) fn rv_read_file(name: PathBuf) -> Result<Arc<[u8]>, String> {
+        std::fs::read(name)
+            .map(Arc::from)
+            .map_err(|e| e.to_string())
+    }
+    pub(super) fn rv_as_text(data: Arc<[u8]>) -> Result<String, String> {
+        std::str::from_utf8(&data)
+            .map(str::to_owned)
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn report(failure: Option<String>) {
+    if let Some(message) = failure {
+        panic!("{message}");
+    }
+}
+
 pub async fn rv_expect(condition: bool, message: String) {
-    assert!(condition, "{message}");
+    report(rustv::rv_expect(condition, message))
 }
 
 // RustV collections and equality-enabled records need not implement Debug.
@@ -30,54 +68,30 @@ fn display(value: &dyn Any) -> Option<String> {
 }
 
 pub async fn rv_equal<T: PartialEq + 'static>(actual: T, expected: T) {
-    if actual != expected {
-        if let (Some(a), Some(b)) = (display(&actual), display(&expected)) {
-            panic!("expected {b}, received {a}");
-        }
-        panic!("expected equal values");
-    }
+    // Borrow both operands. A diagnostic must never clone the tested value.
+    report(rustv::rv_equal(&actual, &expected, || {
+        Some((display(&actual)?, display(&expected)?))
+    }))
 }
 
 pub async fn rv_not_equal<T: PartialEq>(actual: T, other: T) {
-    assert!(actual != other, "expected different values");
+    report(rustv::rv_not_equal(&actual, &other))
 }
 
 pub async fn rv_close(actual: f32, expected: f32, tolerance: f32) {
-    assert!(
-        tolerance.is_finite() && (actual - expected).abs() <= tolerance,
-        "expected {expected} within {tolerance}, received {actual}"
-    );
+    report(rustv::rv_close(actual, expected, tolerance))
 }
 
 pub async fn rv_close64(actual: f64, expected: f64, tolerance: f64) {
-    assert!(
-        tolerance.is_finite() && (actual - expected).abs() <= tolerance,
-        "expected {expected} within {tolerance}, received {actual}"
-    );
+    report(rustv::rv_close64(actual, expected, tolerance))
 }
 
 pub async fn rv_fixture_bytes(name: String) -> Result<Arc<[u8]>, String> {
-    rustv_std::worker(move || {
-        let path = Path::new(&name);
-        if name.is_empty() || !path.components().all(|p| matches!(p, Component::Normal(_))) {
-            return Err("expected a relative path inside tests/fixtures".into());
-        }
-        let io = |error| format!("tests/fixtures/{name}: {error}");
-        let root = Path::new("tests/fixtures").canonicalize().map_err(io)?;
-        let file = root.join(path).canonicalize().map_err(io)?;
-        if !file.starts_with(&root) || !file.is_file() {
-            return Err(format!("{name} is not a file inside tests/fixtures"));
-        }
-        std::fs::read(file).map(Arc::from).map_err(io)
-    })
-    .await
+    rustv_std::worker(move || rustv::rv_fixture_bytes(name)).await
 }
 
 pub async fn rv_fixture(name: String) -> Result<String, String> {
-    let bytes = rv_fixture_bytes(name).await?;
-    std::str::from_utf8(&bytes)
-        .map(str::to_owned)
-        .map_err(|e| format!("expected a UTF-8 fixture: {e}"))
+    rustv_std::worker(move || rustv::rv_fixture(name)).await
 }
 
 pub async fn rv_advance(milliseconds: u64) -> Result<(), String> {
