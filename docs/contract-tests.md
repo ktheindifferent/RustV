@@ -331,6 +331,14 @@ index and value expressions. Invalid replacements and a failed `?`
 must leave the destination intact. Run both with
 `python3 tools/contracts.py language.widths language.updates --cases 4096`.
 
+Run `python3 tools/contracts.py language.bits language.guards --stage 2 --seed 748537 --cases 1024`
+to check shifts and bit masks. The [bit tests](../tests/contracts/language/bits.rv)
+use doubling and division to predict the result for all eight integer
+types. They check expression and assignment forms, sign extension and
+the effect on a saved copy of the list. A byte read produces an `int`.
+Shifting it is legal, but storing a result greater than 255 must stop
+the child process with a byte-range diagnostic.
+
 Use `python3 tools/contracts.py stdlib.seq stdlib.iter --cases 1024`
 for unequal inputs, stable ordering of tied keys and callbacks that
 must stop at the first error. The lazy iterator tests count input

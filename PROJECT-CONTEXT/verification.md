@@ -944,6 +944,13 @@ with a flat buffer and checks that propagation skips the write.
 32 bits, including every signed byte pair. Run
 `python3 tools/contracts.py language.updates language.widths --stage 2 --cases 4096`.
 
+Run `python3 tools/contracts.py language.bits language.guards --stage 2 --cases 1024 --seed 748537`
+after changing shift lowering or compound updates. In `bits.rv`, drop
+the high bit before doubling and add back the sign bit after halving
+a negative lane. This reference avoids shifts. An indexed byte uses a
+64-bit count modulus. The `byte-shift` child in `guards.rv` chooses
+8 through 55 after reduction, so the result fits an int but exceeds 255.
+
 The seed pairs parameter names and bounds with `zip` in `bootstrap/parser.rs`.
 Keep the same upper limit in `compiler/records.rv` when a metadata list is
 short. Run `python3 tools/contracts.py compiler.record_metadata compiler.syntax language.records`

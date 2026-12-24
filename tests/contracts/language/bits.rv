@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std test;
+
+// Compare signed and unsigned lanes by their bit patterns. Values
+// above i64::MAX can only take the unsigned conversion path.
+fn lane_bits<T: integer>(T x, int mask) -> result<int> {
+    if let some(v) = to_int(x) { return ok(v); }
+    let v = option_ok_or(to_i64(x),"integer conversion")?;
+    ok(math.i64_bits(v)&mask)
+}
+
+// Drop the high bit before doubling. Division by two plus a copy of
+// the sign bit models a signed right shift, including negative odds.
+fn check_shifts<T: integer>(T value, int bits, int width, int mask, bool negative, int count) -> result<unit> {
+    let top = mask/2+1;
+    let mut left = bits;
+    let mut right = bits;
+    for step in 0..count%width {
+        left = (left%top)*2;
+        right = right/2+(if negative { top } else { 0 });
+    }
+    test.equal(lane_bits(value,mask)?,bits);
+    test.equal(lane_bits(~value,mask)?,mask-bits);
+    test.equal(lane_bits(value<<count,mask)?,left);
+    test.equal(lane_bits(value>>count,mask)?,right);
+
+    let mut words = [value,value];
+    let before = words;
+    words[0] <<= count;
+    words[1] >>= count;
+    test.equal(lane_bits(words[0],mask)?,left);
+    test.equal(lane_bits(words[1],mask)?,right);
+    test.equal(lane_bits(before[0],mask)?,bits);
+    test.equal(lane_bits(before[1],mask)?,bits);
+    ok(())
+}
+
+fn signed_lane(int bits, int half) -> result<i64> {
+    let x = option_ok_or(to_i64(bits),"lane")?;
+    if bits < half { return ok(x); }
+    ok(x-option_ok_or(to_i64(half*2),"lane range")?)
+}
+
+fn test_language_shift_counts() -> result<unit> {
+    trials(|n| {
+        let a = n%256;
+        let b = n%65536;
+        let c = n%4294967296;
+        let x = signed_lane(a,128)?;
+        let y = signed_lane(b,32768)?;
+        let z = signed_lane(c,2147483648)?;
+        let w = math.i64_from_bits(n);
+        for count in [n,draw(n,1),0,1,7,8,15,16,31,32,63,64,MAX_INT] {
+            check_shifts(option_ok_or(to_u8(a),"u8")?,a,8,255,false,count)?;
+            check_shifts(option_ok_or(to_i8(x),"i8")?,a,8,255,x < 0i64,count)?;
+            check_shifts(option_ok_or(to_u16(b),"u16")?,b,16,65535,false,count)?;
+            check_shifts(option_ok_or(to_i16(y),"i16")?,b,16,65535,y < 0i64,count)?;
+            check_shifts(option_ok_or(to_u32(c),"u32")?,c,32,0xffffffff,false,count)?;
+            check_shifts(option_ok_or(to_i32(z),"i32")?,c,32,0xffffffff,z < 0i64,count)?;
+            check_shifts(n,n,64,MAX_INT,false,count)?;
+            check_shifts(w,n,64,MAX_INT,w < 0i64,count)?;
+        }
+        ok(())
+    })
+}
+
+// Build the three expected masks one binary digit at a time. Include
+// high bits without incrementing the place value after the last digit.
+fn check_logic<T: integer>(T a, T b, int x, int y, int mask) -> result<unit> {
+    let mut both = 0;
+    let mut either = 0;
+    let mut changed = 0;
+    let mut place = 1;
+    loop {
+        let i = (x/place)%2;
+        let j = (y/place)%2;
+        if i+j == 2 { both += place; }
+        if i+j != 0 { either += place; }
+        if i+j == 1 { changed += place; }
+        if place > mask/2 { break; }
+        place *= 2;
+    }
+    test.equal(lane_bits(a&b,mask)?,both);
+    test.equal(lane_bits(a|b,mask)?,either);
+    test.equal(lane_bits(a^b,mask)?,changed);
+    let mut result = array[a,a,a];
+    result[0] &= b;
+    result[1] |= b;
+    result[2] ^= b;
+    test.equal(lane_bits(result[0],mask)?,both);
+    test.equal(lane_bits(result[1],mask)?,either);
+    test.equal(lane_bits(result[2],mask)?,changed);
+    ok(())
+}
+
+fn test_language_mask_updates() -> result<unit> {
+    trials(|n| {
+        let m = draw(n,2);
+        let a = n%256;
+        let b = m%256;
+        check_logic(option_ok_or(to_u8(a),"a8")?,option_ok_or(to_u8(b),"b8")?,a,b,255)?;
+        check_logic(option_ok_or(to_i8(signed_lane(a,128)?),"x8")?,
+                    option_ok_or(to_i8(signed_lane(b,128)?),"y8")?,a,b,255)?;
+        let c = n%65536;
+        let d = m%65536;
+        check_logic(option_ok_or(to_u16(c),"c16")?,option_ok_or(to_u16(d),"d16")?,c,d,65535)?;
+        check_logic(option_ok_or(to_i16(signed_lane(c,32768)?),"x16")?,
+                    option_ok_or(to_i16(signed_lane(d,32768)?),"y16")?,c,d,65535)?;
+        let e = n%4294967296;
+        let f = m%4294967296;
+        check_logic(option_ok_or(to_u32(e),"e32")?,option_ok_or(to_u32(f),"f32")?,e,f,0xffffffff)?;
+        check_logic(option_ok_or(to_i32(signed_lane(e,2147483648)?),"x32")?,
+                    option_ok_or(to_i32(signed_lane(f,2147483648)?),"y32")?,e,f,0xffffffff)?;
+        check_logic(n,m,n,m,MAX_INT)?;
+        check_logic(math.i64_from_bits(n),math.i64_from_bits(m),n,m,MAX_INT)?;
+        // An indexed byte yields an int, including when it is updated.
+        // Force every shift count class, preserving the two neighbors.
+        let mut bytes = hex"3cffa5";
+        bytes[1] = a;
+        let previous = bytes;
+        bytes[1] >>= m;
+        let mut expected = a;
+        for i in 0..m%64 { expected /= 2; }
+        test.equal(bytes[1],expected);
+        bytes[1] <<= m;
+        for i in 0..m%64 { expected *= 2; }
+        test.equal((bytes[0],bytes[1],bytes[2]),(60,expected,165));
+        test.equal(previous[1],a);
+        ok(())
+    })
+}
