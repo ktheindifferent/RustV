@@ -288,6 +288,7 @@
 
 ### Fixed
 
+- [Parquet index pages](docs/api/parquet.md#parquetread_page) now enforce the 320 MiB limit. The [level decoder](tests/contracts/stdlib/parquet_levels.rv) rejects out-of-range offsets even for required columns and checks counts before calculating bit and byte ranges.
 - The built-in 5 × 7 console font draws a continuous diagonal on capital `N`, including text on scaled kernel canvases.
 - The [module inventory check](tests/module_targets.py) includes the URL address parser when checking synchronous dependencies.
 - The [playground](docs/playground.md) now draws 14 additional punctuation marks in the Lantern pixel font, including percent signs, braces and angle brackets. The Enter key now works in Reef Roll and Tide Pool. Use `Return` in [replay files](docs/lantern.md#write-an-input-sequence).

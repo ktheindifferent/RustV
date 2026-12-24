@@ -3,8 +3,10 @@
 // the compressed frame. Validate that prefix against both byte counts.
 // Keep the same bounds on both sides of a round trip. Leave room for
 // level streams and length prefixes alongside a 256 MiB repository row.
+const _PAGE_VALUES = 16777216;
+
 fn _page_sizes(int count, int plain, int stored) -> result<unit> {
-    if count>16777216 || plain>335544320 || stored>335544320 {
+    if count>_PAGE_VALUES || plain>335544320 || stored>335544320 {
         return err("Parquet page exceeds size limit");
     }
     ok(())
@@ -23,7 +25,10 @@ fn _page_header(bytes data) -> result<_Head> {
     let tag = _size(record,1,5)?;
     let plain = _size(record,2,5)?;
     let stored = _size(record,3,5)?;
-    if tag==1 { return ok(_Head(tag,after,stored,plain,0,0,0,0,0,0,false,0,0)); }
+    if tag==1 {
+        _page_sizes(0,plain,stored)?;
+        return ok(_Head(tag,after,stored,plain,0,0,0,0,0,0,false,0,0));
+    }
     if tag>3 { return err("unsupported Parquet page"); }
     let entry = _need(record,5+tag,12)?;
     let count = _size(entry,1,5)?;

@@ -14,7 +14,10 @@ fn _bit_width(int n) -> int {
 
 fn _unpack(bytes data, int start, int width, int count, bool legacy, mut list<int> out)
     -> result<list<int>> {
-    if width>64 || start>buf.len(data) || (width*count+7)/8>buf.len(data)-start {
+    // The count bounds both the bit calculation and the appended
+    // output, including zero-width runs which consume no input.
+    if width>64 || count>_PAGE_VALUES || list_len(out)>_PAGE_VALUES-count ||
+        start>buf.len(data) || (width*count+7)/8>buf.len(data)-start {
         return err("truncated Parquet bit stream");
     }
     let mut pos = start*8;
@@ -37,7 +40,9 @@ fn _unpack(bytes data, int start, int width, int count, bool legacy, mut list<in
 
 fn _hybrid(bytes data, int start, int end, int width, int count, int maximum)
     -> result<list<int>> {
-    if width>32 || start>end || end>buf.len(data) { return err("invalid Parquet bit range"); }
+    if width>32 || count>_PAGE_VALUES || start>end || end>buf.len(data) {
+        return err("invalid Parquet bit range");
+    }
     let mut at = start;
     let mut out = list<int>();
     while list_len(out)<count {
@@ -67,6 +72,7 @@ fn _hybrid(bytes data, int start, int end, int width, int count, int maximum)
 
 fn _level_stream(bytes data, int start, int count, int max_level, int codec, bool v2, int length)
     -> result<(list<int>,int)> {
+    if count>_PAGE_VALUES || start>buf.len(data) { return err("invalid Parquet level range"); }
     if max_level==0 {
         if v2 && length!=0 { return err("unexpected Parquet levels"); }
         return ok((list<int>(),start));
@@ -82,12 +88,14 @@ fn _level_stream(bytes data, int start, int count, int max_level, int codec, boo
     if codec!=3 { return err("unsupported Parquet level encoding"); }
     let size = if v2 { length } else { _fixed(data,start,4)? };
     let at = if v2 { start } else { start+4 };
+    if size>buf.len(data)-at { return err("truncated Parquet levels"); }
     ok((_hybrid(data,at,at+size,width,count,max_level)?,at+size))
 }
 
 // Delta blocks store one minimum delta, one bit width per mini-block
 // and a padded final mini-block. Arithmetic wraps in the physical width.
 fn _deltas(bytes data, int start, int count, int bits) -> result<(list<int>,int)> {
+    if count>_PAGE_VALUES || (bits!=32 && bits!=64) { return err("invalid Parquet delta range"); }
     let (block,b) = _uv(data,start)?;
     let (minis,c) = _uv(data,b)?;
     let (total,d) = _uv(data,c)?;

@@ -108,6 +108,7 @@ COMPANIONS = {
     "stdlib.inotify": ("inotify",),
     "stdlib.io_policy": ("io_read",),
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
+    "stdlib.parquet_levels": ("parquet_compact", "parquet_levels", "parquet_pages"),
     "stdlib.parquet_metadata": PARQUET_METADATA,
     "stdlib.parquet_storage": (
         *PARQUET_METADATA, "parquet", "parquet_layout", "parquet_ipc",

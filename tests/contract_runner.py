@@ -80,11 +80,12 @@ assert {"http_stream", "local_page", "utc", "calendar"} == set(contracts.COMPANI
 # calendar only once, with the formatting and parsing tests together.
 digest, = contracts.select(report["suites"], ["stdlib.digest_bytes"])
 upgrade, = contracts.select(report["suites"], ["stdlib.websocket"])
+levels, = contracts.select(report["suites"], ["stdlib.parquet_levels"])
 metadata, = contracts.select(report["suites"], ["stdlib.parquet_metadata"])
 shards, = contracts.select(report["suites"], ["stdlib.parquet_storage"])
 assert {"test_parquet_storage_schema", "test_parquet_storage_cells"} <= set(shards["properties"])
-groups = list(contracts.batches([files] * 7 + [retry, digest, metadata, listener, upgrade, shards], "stdlib"))
-assert [group for group in groups if metadata in group or shards in group] == [[metadata, shards]]
+groups = list(contracts.batches([files] * 7 + [retry, digest, metadata, listener, upgrade, levels, shards], "stdlib"))
+assert [group for group in groups if metadata in group] == [[metadata, levels, shards]]
 assert [group for group in groups if retry in group or listener in group] == [[retry, listener]]
 assert [group for group in groups if digest in group or upgrade in group] == [[digest, upgrade]]
 # No second executable should redeclare a measured source, regardless

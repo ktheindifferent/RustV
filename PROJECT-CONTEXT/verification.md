@@ -661,9 +661,17 @@ Run `python3 tools/contracts.py stdlib.parquet_metadata stdlib.parquet_storage -
 The shard helpers in `core/parquet_storage.rv` normally run behind
 `stdlib/parquet/storage.rs`. Keep the field constructors and value enums
 in `FRAGMENTS` so the shard tests can use them without file handles.
-Group both suites on `parquet_compact` in `tools/contracts.py`.
+Group metadata, storage and level tests on `parquet_compact` in
+`tools/contracts.py`.
 Run `python3 tests/contract_runner.py` to check that each measured
 source has one set of counters across the selected programs.
+
+Run `python3 tools/contracts.py stdlib.parquet_levels --stage 2 --cases 2048 --seed 69038`.
+The level decoder in `core/parquet_levels.rv` uses `_PAGE_VALUES`
+from `core/parquet_pages.rv` before multiplying counts by bit widths.
+Replay `0` to check the index page size limit and an offset past the end
+of a required column. The tests exercise the declared page
+limits with compact headers only.
 
 Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage`.
 The standalone Parquet codec crates cannot call `rustv_std` probes.

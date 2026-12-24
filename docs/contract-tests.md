@@ -610,6 +610,14 @@ compare every leaf path and reject incomplete schemas. A separate test
 changes one typed value in a nested row. Replay `9223372036854775808`
 to compare the smallest signed 64-bit integer with its neighbor.
 
+Run `python3 tools/contracts.py stdlib.parquet_levels --stage 2 --cases 2048 --seed 69038`
+to check [packed levels and page sizes](../tests/contracts/stdlib/parquet_levels.rv).
+The tests read one bit at a time to check both packing orders. They mix
+repeated and packed levels, vary the last group’s padding and cross
+32-value and 128-value delta boundaries. Replay `0` for an index page
+at the size limit, another one byte over and a level offset past the
+end of a required column.
+
 ## Check web request limits
 
 ```sh
