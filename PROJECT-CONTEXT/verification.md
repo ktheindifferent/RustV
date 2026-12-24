@@ -627,6 +627,14 @@ When changing the files embedded by `bootstrap/synchronous.rs`, update
 the shared input list in `tools/contract_coverage.py` for the text module
 inside `build/unicode_text.rs`. The SDK calls those definitions directly.
 
+The two gitlinks in `.gitmodules` contain upstream repositories with their
+own RustV programs. In `tools/contracts.py`, `source_files` prunes only
+`stdlib/lantern` and `stdlib/rustv-sdl` at the top level. Continue to scan
+RustV's `core/lantern*.rv`, `stdlib/sdl/src` and new local subdirectories.
+Otherwise a recursive checkout adds duplicate SDL files and external
+examples with no corresponding SDK probes. Run `python3 tests/contract_runner.py`
+to check both forms of checkout and changes to the compiled sources.
+
 `source_coverage` in `tools/contracts.py` checks that each body in the
 snapshot has both a probe and a recorded hit from an individual test.
 For `--require-all`, every body must also be reached inside `trial_group`

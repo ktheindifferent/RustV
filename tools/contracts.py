@@ -186,8 +186,19 @@ FRAGMENTS = {
 def source_files(root):
     # Independent of the module registry. A new file still needs tests
     # even when it has not yet been added to a build or a probe list.
-    for folder in ("core", "compiler", "stdlib"):
+    for folder in ("core", "compiler"):
         yield from (root / folder).rglob("*.rv")
+    # A recursive checkout adds two entire upstream repositories. Their
+    # examples and source copies are absent from RustV source archives.
+    # Keep core/lantern*.rv and the compiled slices in stdlib/sdl/src.
+    stdlib = root / "stdlib"
+    for directory, children, files in os.walk(stdlib):
+        here = Path(directory)
+        if here == stdlib:
+            children[:] = [name for name in children if name not in ("lantern", "rustv-sdl")]
+        for name in files:
+            if name.endswith(".rv"):
+                yield here / name
 
 
 def snapshot_files(root):

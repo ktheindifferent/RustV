@@ -746,8 +746,17 @@ fn test_fixed() -> bool { "trials(" != "" }
     assert contracts.source_id(first) == identity
     (first / "build.log").write_text("outside the source set", encoding="utf-8")
     assert contracts.source_id(first) == identity
-    # Check content, including a body-only edit and the kernel adapter.
+    # A recursive checkout and a source archive must measure the same
+    # RustV bodies. Submodule examples must not alter the fingerprint.
+    for repo in ("lantern", "rustv-sdl"):
+        example = first / "stdlib" / repo / "examples/demo.rv"
+        example.parent.mkdir(parents=True)
+        example.write_text("fn external_example() -> int { 2 }", encoding="utf-8")
+        assert example not in set(contracts.source_files(first))
+    assert contracts.source_id(first) == identity
+    # Check content, including the local bindings and compiled SDL code.
     for relative in ("core/bytes.rv", "core/unicode_forms.bin", "core/url_idna.bin", "core/url_mappings.bin",
+                     "core/lantern_grid.rv", "stdlib/sdl/src/unicode.rv",
                      "tests/contracts/kernel_host.rs", suite["source"]):
         file = first / relative
         original = file.read_bytes()
