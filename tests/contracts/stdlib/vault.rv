@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
 use std env;
 use std fs;
 use std test;
@@ -47,4 +48,105 @@ fn test_vault_transactions() -> result<unit> {
     test.equal(vault.names(root)?, ["alpha", "beta"]);
     test.equal(vault.get(root, key)?, none::<text>());
     ok(())
+}
+
+fn test_vault_edits() -> result<unit> {
+    let some(work) = env.get("RUSTV_CONTRACT_VAULT") else {
+        return err("use tools/contracts.py stdlib.vault to isolate the vault");
+    };
+    if env.get("XDG_DATA_HOME")!=some(work) || env.get("TMPDIR")!=some(work) {
+        return err("missing temporary vault directory");
+    }
+    let root = fs.join(path(work),"synthetic entries");
+    let file = fs.join(root,"entries");
+    let cap = 9*1024*1024;
+    trials(|n| {
+        // Keep each draw independent of its predecessors, including when
+        // the same input is repeated in a single invocation.
+        test.equal(vault.names(root)?,list<text>());
+        let key = "a"+text.repeat("é",n%512);
+        let other = if n%2==0 { "z雪" } else { "a\u{a0}" };
+        let value = sample_text(n);
+        let replacement = "updated\0"+sample_text(draw(n,0));
+        vault.set(root,key,value)?;
+        test.equal(vault.get(root,key)?,some(value));
+        let mut incoming = map<text,text>();
+        put(incoming,key,replacement);
+        put(incoming,other,value);
+        test.equal(vault.merge(root,incoming)?,1);
+        let names = if key<other { [key,other] } else { [other,key] };
+        test.equal(vault.names(root)?,names);
+        test.equal(vault.get(root,key)?,some(replacement));
+        test.equal(vault.get(root,other)?,some(value));
+        let saved = fs.read_bounded(file,cap)?;
+        test.equal(vault.merge(root,incoming)?,0);
+        test.expect(!vault.delete(root,"absent")?,"deleted missing entry");
+        test.expect(fs.read_bounded(file,cap)?==saved,"a no-op published a replacement");
+
+        // The valid update sorts before the invalid entry. Neither may
+        // survive a failed multi-entry transaction.
+        let code = if n%65<32 { n%65 } else { 127+n%65-32 };
+        let control = option_ok_or(text.from_codepoint(code),"control character")?;
+        let invalid = "z"+control+int_text(n);
+        put(incoming,key,"unpublished");
+        put(incoming,invalid,value);
+        test.expect(is_err(vault.merge(root,incoming)),"partial merge");
+        test.expect(is_err(vault.set(root,invalid,value)),"control in key");
+        if n==0 {
+            let max_name = text.repeat("é",512);
+            let max_value = text.repeat("雪",21845)+"!";
+            test.expect(is_err(vault.set(root,max_name+"!",value)),"1025-byte key");
+            test.expect(is_err(vault.set(root,key,max_value+"!")),"65537-byte value");
+            test.expect(fs.read_bounded(file,cap)?==saved,"oversized write published");
+            vault.set(root,max_name,max_value)?;
+            test.equal(vault.get(root,max_name)?,some(max_value));
+            test.expect(vault.delete(root,max_name)?,"exact size entry");
+        } else {
+            test.expect(fs.read_bounded(file,cap)?==saved,"failed merge published");
+        }
+        test.equal(vault.names(root)?,names);
+        test.equal(vault.get(root,key)?,some(replacement));
+        test.expect(vault.delete(root,key)?,"first deletion");
+        test.equal(vault.get(root,key)?,none::<text>());
+        test.equal(vault.names(root)?,[other]);
+        test.expect(vault.delete(root,other)?,"second deletion");
+        test.equal(vault.names(root)?,list<text>());
+        ok(())
+    })
+}
+
+// The v1 file format and the provider use different field orders.
+// Treat all three fields as opaque test bytes. No key is needed.
+fn test_vault_envelope() -> result<unit> {
+    trials(|n| {
+        let header = b"RustV vault v1\0";
+        let nonce = sample_bytes(n,12);
+        let tag = sample_bytes(draw(n,1),16);
+        let body = sample_bytes(draw(n,2),n%131);
+        let provider = buf.concat(body,tag);
+        let file = buf.join([header,nonce,tag,body],b"");
+        test.equal(_join(nonce,provider)?,file);
+        test.equal(_split(file)?,(nonce,provider));
+        let minimum = buf.len(header)+28;
+        test.equal(buf.len(file),minimum+buf.len(body));
+        test.equal(_split(file[..n%minimum]),err("invalid vault header"));
+        let mut wrong = file;
+        wrong[n%buf.len(header)] ^= 1;
+        test.equal(_split(wrong),err("invalid vault header"));
+        test.equal(_join(nonce[..n%12],provider),err("invalid sealed vault"));
+        test.equal(_join(buf.concat(nonce,b"x"),provider),err("invalid sealed vault"));
+        test.equal(_join(nonce,tag[..n%16]),err("invalid sealed vault"));
+        if n==0 {
+            let mut full = b"x";
+            for i in 0..23 { full = buf.concat(full,full); }
+            let input = buf.concat(full,tag);
+            let envelope = _join(nonce,input)?;
+            test.equal(buf.len(envelope),8*1024*1024+minimum);
+            let (prefix,payload) = _split(envelope)?;
+            test.expect(prefix==nonce && payload==input,"full envelope");
+            test.expect(is_err(_join(nonce,buf.concat(input,b"x"))),"oversized input");
+            test.expect(is_err(_split(buf.concat(envelope,b"x"))),"oversized file");
+        }
+        ok(())
+    })
 }

@@ -35,6 +35,12 @@ fn test_service_clock() -> result<unit> {
     test.equal(first.due, 5000000000);
     return trials(|n| {
         let now = n % 1000000000000;
+        let after = _plan(current,now,changed,now);
+        test.expect(!after.launch && after.job==changed,"deferred reload");
+        test.equal(after.due,now+2000000000);
+        let immediate = _plan(current,MAX_INT,instant,now);
+        test.expect(immediate.launch && immediate.job==instant,"zero delay on reload");
+        test.equal(immediate.due,now+5000000000);
         let late = _plan(current, 0, current, now);
         test.equal(late.due, now + 30000000000);
         test.expect(late.launch, "one launch per overdue update");
@@ -60,4 +66,67 @@ fn test_service_login() -> result<unit> {
     test.expect(text.starts_with(apple, _marker("demo", true)), "plist marker");
     test.expect(text.ends_with(apple, "<array><string>job</string><string>a&amp;b</string></array></dict></plist>\n"), "arguments");
     ok(())
+}
+
+fn test_service_invalid_names() -> result<unit> {
+    trials(|n| {
+        let prefix = text.repeat("a9_Z-",n%19);
+        let bad = ["."," ",":","@","\n","\0","雪","é","\u{7f}","\u{85}"];
+        let name = if n%3==2 { text.repeat("x",101+n%45) }
+            else { prefix+bad[draw(n,0)%list_len(bad)]+"job" };
+        let issue = "invalid SDK timer name";
+        test.equal(service.install(name,"entry",[],0,1),err(issue));
+        test.equal(service.install_on_login(name,"entry",[],0,1,[]),err(issue));
+        test.equal(service.start(name,"entry"),err(issue));
+        test.equal(service.status(name),err(issue));
+        test.equal(service.remove(name),err(issue));
+        test.equal(service.serve(name),err(issue));
+        let seconds = n%31536001;
+        test.expect(is_ok(_validate(seconds,1)),"valid delay");
+        test.equal(_due(MAX_INT-seconds*1000000000,seconds),MAX_INT);
+        let over = if n%2==0 { MAX_INT } else { 31536001+n%1024 };
+        test.equal(service.install(name,"entry",[],over,1),err("invalid timer interval"));
+        test.equal(_validate(over,1),err("invalid timer interval"));
+        test.equal(_validate(0,over),err("invalid timer interval"));
+        ok(())
+    })
+}
+
+fn test_timer_login_arguments() -> result<unit> {
+    trials(|n| {
+        // Columns are input, desktop spelling and plist spelling.
+        let pieces = [("x","x","x"),(" "," "," "),("%","%%","%"),("=","=","="),
+                      ("&","&","&amp;"),("<","<","&lt;"),(">",">","&gt;"),("雪","雪","雪"),
+                      ("\"","\\\\\"","\""),("$","\\\\$","$"),("\\","\\\\\\\\","\\"),
+                      ("`","\\\\`","`")];
+        let mut raw = "";
+        let mut desktop = "\"";
+        let mut apple = "<string>";
+        let mut direct = true;
+        for i in 0..n%40 {
+            let (value,d,a) = pieces[draw(n,i)%list_len(pieces)];
+            raw += value;
+            desktop += d;
+            apple += a;
+            if value=="=" || value=="%" { direct = false; }
+        }
+        desktop += "\"";
+        apple += "</string>";
+        test.equal(_direct(raw),direct);
+        test.equal(_argument(raw,false)?,desktop);
+        test.equal(_argument(raw,true)?,apple);
+        let name = "job_"+int_text(n);
+        let file = _login_file(name,["timer",raw,""],false)?;
+        test.expect(text.starts_with(file,"[Desktop Entry]\nX-RustV-Timer="+name+"\n"),"timer identity");
+        test.expect(text.ends_with(file,"\nExec=\"timer\" "+desktop+" \"\"\n"),"desktop argument boundary");
+        let plist = _login_file(name,["timer",raw,""],true)?;
+        let tail = "<array><string>timer</string>"+apple+"<string></string></array></dict></plist>\n";
+        test.expect(text.ends_with(plist,tail),"plist argument boundary");
+        let code = if n%65<32 { n%65 } else { 127+n%65-32 };
+        let bad = raw+option_ok_or(text.from_codepoint(code),"control character")?;
+        test.expect(!_direct(bad),"control in program name");
+        test.equal(_login_file(name,["timer",bad],true),err("invalid LaunchAgent argument"));
+        test.equal(_login_file(name,["timer",bad],false),err("login command contains a control character"));
+        ok(())
+    })
 }

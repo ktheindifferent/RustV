@@ -79,6 +79,22 @@ assert all(call.startswith("fs.") for call in files["calls"])
 policy, = contracts.select(report["suites"], ["stdlib.fs_policy"])
 assert {"test_stamped_callback_bounds", "test_directory_display_budget", "test_publish_order"} <= set(policy["properties"])
 assert set(contracts.COMPANIONS[policy["name"]]) == {"fs_paths", "fs_read", "fs_write"}
+storage, = contracts.select(report["suites"], ["stdlib.state_files"])
+timers, = contracts.select(report["suites"], ["stdlib.service_state"])
+public, = contracts.select(report["suites"], ["stdlib.service"])
+vault, = contracts.select(report["suites"], ["stdlib.vault"])
+assert {"test_timer_json_roundtrip", "test_timer_json_refusals", "test_vault_json_budget"} <= set(storage["properties"])
+assert {"json_scan", "json_raw", "json_typed", "service_json", "vault_json"} <= set(contracts.COMPANIONS[storage["name"]])
+assert {"test_timer_control", "test_timer_rollback"} <= set(timers["properties"])
+assert set(contracts.COMPANIONS[timers["name"]]) == {"service_policy", "service"}
+assert {"test_service_invalid_names", "test_timer_login_arguments"} <= set(public["properties"])
+assert {"test_vault_edits", "test_vault_envelope"} <= set(vault["properties"])
+# Keep both users of each shared source together even across unrelated suites.
+desktop, = contracts.select(report["suites"], ["stdlib.system"])
+combined = list(contracts.batches([storage, timers, vault, public, desktop], "stdlib"))
+assert [storage, desktop] in combined
+assert [timers, public] in combined
+assert [vault] in combined
 streams, = contracts.select(report["suites"], ["stdlib.io_policy"])
 assert {"test_stream_reply_limits", "test_record_budget_limits", "test_stream_record_recovery",
         "test_stream_seek_fallback", "test_stream_prompt_limits"} <= set(streams["properties"])

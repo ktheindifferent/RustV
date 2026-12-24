@@ -867,6 +867,31 @@ The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.
 
+## Check timer and vault state
+
+```sh
+python3 tools/contracts.py stdlib.service stdlib.service_state stdlib.vault stdlib.state_files --stage 2 --cases 256 --seed 410779 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.service_state --stage 2 --replay 3
+python3 tools/contracts.py stdlib.vault --stage 2 --replay 0
+```
+
+The [timer host](../tests/contracts/stdlib/service_state.rv) records the
+order of operations without starting processes, sleeping or installing
+login items. Replay 3 to see the checks for restoring a prior schedule,
+link and login bytes after launch fails. The [public timer tests](../tests/contracts/stdlib/service.rv)
+exercise invalid names, deadline calculations and argument escaping.
+
+The [vault tests](../tests/contracts/stdlib/vault.rv) use a temporary data
+home. Each generated transaction must either publish all requested
+changes or leave the file untouched. Replay zero for the longest name
+and value, a one-byte excess and an eight-MiB payload in the Unix v1
+file layout. The layout check uses synthetic bytes for every field.
+
+The [JSON tests](../tests/contracts/stdlib/state_files.rv) build expected
+spellings for generated strings, count escaped UTF-8 bytes and check
+missing, duplicate and mistyped schedule fields. When a mutated document
+is accepted, encoding and reading it again must preserve every value.
+
 ## Check task logs and tracing
 
 ```sh

@@ -709,6 +709,18 @@ adapters use one stored DEFLATE block. The SDK reads the same bytes
 with the production codec. Reuse immutable buffers for the catalog limit
 and check the table before hashing or compression.
 
+Run `python3 tools/contracts.py stdlib.service stdlib.service_state stdlib.vault stdlib.state_files stdlib.system stdlib.regex_budget --stage 2 --cases 256 --seed 410779 --sdk-coverage --timeout 1200`.
+In `tools/contracts.py`, batch the two `service_policy` users together and
+the two `json_string` users together. Each source must have only one set
+of direct counters. The regex budget suite measures `utf8_decode`, so
+`state_files.rv` uses the SDK text decoder for a scalar and accounts for
+the JSON scanner, stored formats and typed colon parser separately.
+`service_state.rv` supplies a test host in the runner's temporary directory.
+It records numbered files to verify rollback and supervisor ordering.
+`vault.rv` isolates transactions in the temporary data home and exercises
+v1 envelope bounds separately. Run `python3 tests/contract_runner.py`
+after changing the bindings or grouping.
+
 Run `python3 tools/contracts.py stdlib.parquet_metadata --stage 2 --sdk-coverage --seed 719283 --cases 1024`.
 `tests/contracts/stdlib/parquet_metadata.rv` links `parquet_compact`,
 `parquet_hint` and `parquet_types` directly. The private node budget

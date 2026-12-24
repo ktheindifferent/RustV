@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read the same byte ranges as the native adapter. These fixtures only
+// handle synthetic JSON. They never install a timer or open a vault.
+use std bytes;
+use std encoding;
+use std test;
+use std text;
+
+fn length(bytes data) -> int { bytes.len(data) }
+fn text_data(text input) -> bytes { encoding.bytes(input) }
+fn fragment(bytes data, int start, int end) -> text {
+    test.expect(start<=end && end<=bytes.len(data),"invalid number range");
+    let ok(value) = encoding.text(data[start..end]) else {
+        test.expect(false,"number contains malformed UTF-8");
+        return "";
+    };
+    value
+}
+
+// The regex tests already measure core/utf8_decode.rv. Use the SDK
+// text decoder here so a second program never counts the same body.
+// The JSON reader only consumes the next offset on success.
+fn _utf8_point(bytes data, int at, int end) -> (option<int>,int) {
+    test.expect(at<end && end<=bytes.len(data),"invalid scalar range");
+    for size in 1..=4 {
+        if size>end-at { break; }
+        if let ok(value) = encoding.text(data[at..at+size]) {
+            return (text.codepoint(value),at+size);
+        }
+    }
+    (none(),at+1)
+}
+
+// Build input and expected spelling side by side, independently of
+// _json_string. Count bytes including the quotes around each field.
+fn state_word(int n) -> (text,text) {
+    let pieces = [("a","a"),("\0","\\u0000"),("\u{1f}","\\u001f"),("\u{8}","\\b"),
+                  ("\t","\\t"),("\n","\\n"),("\u{c}","\\f"),("\r","\\r"),
+                  ("\"","\\\""),("\\","\\\\"),("/","/"),("雪","雪"),("🚲","🚲"),
+                  ("e\u{301}","e\u{301}"),("\u{10ffff}","\u{10ffff}")];
+    let mut value = "";
+    let mut spelling = "\"";
+    for i in 0..n%22 {
+        let (raw,quoted) = pieces[draw(n,i)%list_len(pieces)];
+        value += raw;
+        spelling += quoted;
+    }
+    (value,spelling+"\"")
+}
+
+fn test_vault_json_budget() -> result<unit> {
+    trials(|n| {
+        let (value,quoted) = state_word(n);
+        let (key,name) = state_word(draw(n,0));
+        let mut store = map<text,text>();
+        test.expect(is_err(_vault_encode(store,n%2)),"missing braces");
+        test.equal(_vault_encode(store,2)?,"{}");
+        put(store,key,value);
+        let mut expected = "{"+name+":"+quoted+"}";
+        if n%2==1 {
+            put(store,key+"!",key);
+            let stem = option_ok_or(text.strip_suffix(name,"\""),"missing end quote")?;
+            expected = "{"+name+":"+quoted+","+stem+"!\":"+name+"}";
+        }
+        let size = text.byte_len(expected);
+        test.equal(_vault_encode(store,size)?,expected);
+        test.equal(_vault_encode(store,MAX_INT)?,expected);
+        test.equal(_vault_encode(store,size-1),err("vault size limit exceeded"));
+        let data = encoding.bytes(expected);
+        test.equal(_vault_decode(data)?,store);
+        test.expect(is_err(_vault_decode(data[..n%size])),"accepted incomplete map");
+        test.expect(is_err(_vault_decode(bytes.concat(data,b"[]"))),"extra document");
+        let bad = encoding.bytes("{"+name+":[true]}");
+        test.equal(_vault_decode(bad),err("invalid credential value"));
+        let invalid = bytes.join([b"{\"k\":\"",hex"c080",b"\"}"],b"");
+        test.expect(is_err(_vault_decode(invalid)),"invalid string");
+        fuzz_bytes(data,n,|changed| {
+            if let ok(decoded) = _vault_decode(changed) {
+                let saved = _vault_encode(decoded,6*bytes.len(changed)+2)?;
+                test.equal(_vault_decode(encoding.bytes(saved))?,decoded);
+            }
+            ok(())
+        })
+    })
+}
+
+fn same_schedule(_Schedule actual, _Schedule expected) -> result<unit> {
+    test.equal(actual.executable,expected.executable);
+    test.equal(actual.cwd,expected.cwd);
+    test.equal(actual.args,expected.args);
+    test.equal(actual.first,expected.first);
+    test.equal(actual.interval,expected.interval);
+    test.equal(actual.login,expected.login);
+    ok(())
+}
+
+fn test_timer_json_roundtrip() -> result<unit> {
+    trials(|n| {
+        let (file,first) = state_word(n);
+        let (dir,second) = state_word(draw(n,0));
+        let args = if n%3==0 { list<text>() } else { [file,"",dir] };
+        let argv = if n%3==0 { "[]" } else { "["+first+",\"\","+second+"]" };
+        let login = if n%2==0 { none::<text>() } else { some(dir) };
+        let extra = if n%2==0 { "" } else { ",\"login_entry\":"+second };
+        let seconds = draw(n,1);
+        let schedule = _Schedule(file,dir,args,n,seconds,login);
+        let body = "{\"executable\":"+first+",\"cwd\":"+second+",\"args\":"+argv+
+            ",\"first\":"+int_text(n)+",\"interval\":"+int_text(seconds);
+        let expected = body+extra+"}";
+        test.equal(_timer_encode(schedule),expected);
+        let data = encoding.bytes(expected);
+        same_schedule(_timer_decode(data)?,schedule)?;
+        // Legacy files omit login_entry. Newer writers may add fields
+        // which contain both nested containers and escaped delimiters.
+        let optional = if n%2==0 { ",\"login_entry\":null" } else { extra };
+        let future = body+",\"future\":[{\"values\":["+first+",true]}]"+optional+"}";
+        same_schedule(_timer_decode(encoding.bytes(future))?,schedule)?;
+        test.expect(is_err(_timer_decode(data[..n%bytes.len(data)])),"incomplete timer");
+        test.expect(is_err(_timer_decode(bytes.concat(data,b"0"))),"trailing document");
+        let duplicate = encoding.bytes(body+",\"\\u0063wd\":"+first+"}");
+        let err(reason) = _timer_decode(duplicate) else { return err("accepted duplicate cwd"); };
+        test.equal(reason,"duplicate timer field cwd");
+        fuzz_bytes(data,n,|changed| {
+            if let ok(decoded) = _timer_decode(changed) {
+                let saved = _timer_encode(decoded);
+                test.expect(text.byte_len(saved)<=6*bytes.len(changed),"unbounded expansion");
+                same_schedule(_timer_decode(encoding.bytes(saved))?,decoded)?;
+            }
+            ok(())
+        })
+    })
+}
+
+fn test_timer_json_refusals() -> result<unit> {
+    trials(|n| {
+        let (_,quoted) = state_word(n);
+        let keys = ["executable","cwd","args","first","interval"];
+        let values = [quoted,"\"work\"","["+quoted+"]","0",int_text(n)];
+        let mut fields = list<text>();
+        let missing = n%5;
+        for i,key in keys {
+            if i!=missing { push(fields,"\""+key+"\":"+values[i]); }
+        }
+        let body = "{"+text_join(fields,",");
+        let err(issue) = _timer_decode(encoding.bytes(body+"}")) else {
+            return err("accepted missing field");
+        };
+        test.equal(issue,"missing timer field "+keys[missing]);
+        let prefix = body+",\""+keys[missing]+"\":";
+        let invalid = if missing<=1 { ["true","0","null","[]","\"\\ud800\""] }
+            else if missing==2 { ["null","{}","42","[0]","[\"ok\",]"] }
+            else { ["-1","1e1","02","1.0","18446744073709551616"] };
+        for value in invalid {
+            test.expect(is_err(_timer_decode(encoding.bytes(prefix+value+"}"))),"invalid field type or range");
+        }
+        let full = prefix+values[missing];
+        for tail in [",}",",\"login_entry\":0}",",\"login_entry\":null,\"login_entry\":null}",
+                     ",\"extension\":[false,]}",",\"extension\":{\"a\":true"] {
+            test.expect(is_err(_timer_decode(encoding.bytes(full+tail))),"invalid optional field");
+        }
+        let raw = bytes.join([encoding.bytes(full+",\"login_entry\":\""),hex"f4908080",b"\"}"],b"");
+        test.expect(is_err(_timer_decode(raw)),"invalid login path encoding");
+        ok(())
+    })
+}

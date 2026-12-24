@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The service host records operations in an isolated directory. No processes,
+// login items, real schedules or user directories participate.
+use std env;
+use std fs;
+use std test;
+use std text as utf8;
+
+fn journal() -> result<path> {
+    let some(dir) = env.get("RUSTV_CONTRACT_SERVICE") else {
+        return err("use tools/contracts.py stdlib.service_state for the test host");
+    };
+    if env.get("TMPDIR")!=some(dir) { return err("missing isolated test host"); }
+    ok(fs.join(path(dir),"service-events"))
+}
+
+fn begin_events() -> result<unit> {
+    let dir = journal()?;
+    fs.create_dirs(dir)?;
+    test.equal(list_len(fs.entries(dir)?),0);
+    ok(())
+}
+
+// Each event leaves an empty numbered file. There is no need to write
+// and sync the full history at every simulated host boundary.
+fn note(text event) -> result<unit> {
+    let dir = journal()?;
+    let index = list_len(fs.entries(dir)?);
+    if index>=32 { return err("unexpected timer loop"); }
+    let _ = fs.lock(fs.join(dir,int_text(100+index)+"-"+event))?;
+    ok(())
+}
+
+fn check_events(text expected) -> result<unit> {
+    let dir = journal()?;
+    let events = fs.entries(dir)?;
+    let words = text_split(expected," ");
+    test.equal(list_len(events),list_len(words));
+    for i,word in words {
+        let file = fs.join(dir,int_text(100+i)+"-"+word);
+        test.equal(events[i].path,file);
+        fs.remove_file(file)?;
+    }
+    ok(())
+}
+
+fn prior_timer() -> _Job {
+    _Job("prior","old",["original"],2,5,some("first.login"))
+}
+
+fn directory(text name) -> result<path> { ok(path(name)) }
+
+fn exclusive<T>(path root, fn() -> result<T> operation) -> result<T> {
+    note("lock")?;
+    let reply = operation();
+    note("unlock")?;
+    reply
+}
+
+fn current(path root) -> result<option<_Job>> {
+    note("read")?;
+    if root==path("new") { return ok(none()); }
+    if root==path("damaged") { return err("bad schedule"); }
+    ok(some(prior_timer()))
+}
+
+fn prepare(text name, list<path> args, int first, int interval, bool login) -> result<_Job> {
+    test.equal(args,[path(int_text(first)),path(int_text(interval))]);
+    note("prepare")?;
+    let file = if login { some("next.login") } else { none::<text>() };
+    ok(_Job("next","work",["arg"],first,interval,file))
+}
+
+fn save(path root, _Job job) -> result<unit> {
+    if job.executable=="prior" {
+        test.expect(job==prior_timer(),"partial rollback");
+        return note("restore");
+    }
+    note("save")?;
+    if root==path("write") { return err("write failed"); }
+    ok(())
+}
+
+fn erase(path root) -> result<unit> { note("erase") }
+
+fn running(path root) -> result<bool> {
+    note("running")?;
+    ok(root==path("active"))
+}
+
+fn launch(text name, text entry, text executable) -> result<unit> {
+    note("launch-"+executable)?;
+    if entry=="fail" { return err("launch failed"); }
+    ok(())
+}
+
+fn add_login(path root, text name, text executable, text file, list<path> args) -> result<option<bytes>> {
+    test.equal((executable,file,args),("next","next.login",[path("login")]));
+    note("add")?;
+    if root==path("blocked") { return err("occupied"); }
+    if root==path("new") { return ok(none()); }
+    ok(some(b"previous login"))
+}
+
+fn remove_login(text name, text file) -> result<unit> { note("remove-"+file) }
+
+fn restore_login(text file, bytes data) -> result<unit> {
+    test.equal((file,data),("next.login",b"previous login"));
+    note("backup")
+}
+
+fn reset_link(path root, option<text> executable) -> result<unit> {
+    note("link-"+option_unwrap_or(executable,"none"))
+}
+
+fn lease(path root, fn() -> result<unit> operation) -> result<unit> {
+    note("lease")?;
+    let reply = operation();
+    note("release")?;
+    reply
+}
+
+fn ready() -> result<unit> { note("ready") }
+
+fn clock() -> int { 500 }
+
+// A reload defers launch. The next step launches immediately, then
+// removal ends the loop. Repeating a job or deadline fails the test.
+fn step(path root, _Job job, int due) -> result<option<_Step>> {
+    note(job.executable)?;
+    if root==path("failed") { return err("step failed"); }
+    if job.executable=="prior" {
+        test.equal(due,2000000500);
+        let next = _Job("reload","cwd",[],1,4,none());
+        return ok(some(_Step(next,1000000500,false)));
+    }
+    if job.executable=="reload" {
+        test.equal(due,1000000500);
+        let last = _Job("done","cwd",[],0,4,none());
+        return ok(some(_Step(last,500,true)));
+    }
+    test.equal(job.executable,"done");
+    test.equal(due,500);
+    ok(none())
+}
+
+fn pause(int nanos) -> unit {
+    test.equal(nanos,250000000);
+    test.expect(is_ok(note("pause")),"missing pause");
+}
+
+fn test_timer_rollback() -> result<unit> {
+    trials(|n| {
+        let first = n%31536001;
+        let interval = 1+draw(n,0)%31536000;
+        let args = [path(int_text(first)),path(int_text(interval))];
+        // The prior job and the previous login bytes are independent.
+        let (name,login,entry,events,error) = match n%8 {
+            0 { ("new",true,"ok","add save running launch-next","") }
+            1 { ("new",true,"fail","add save running launch-next erase remove-next.login","launch failed") }
+            2 { ("write",true,"ok","add save restore link-prior backup","write failed") }
+            3 { ("stopped",true,"fail","add save running launch-next restore link-prior backup","launch failed") }
+            4 { ("active",true,"ok","add save running remove-first.login","") }
+            5 { ("blocked",true,"ok","add","occupied") }
+            6 { ("stopped",false,"ok","save running launch-next remove-first.login","") }
+            _ { ("stopped",false,"fail","save running launch-next restore link-prior","launch failed") }
+        };
+        begin_events()?;
+        let reply = if login {
+            install_on_login(name,entry,args,first,interval,[path("login")])
+        } else { install(name,entry,args,first,interval) };
+        if error=="" { reply?; } else { test.equal(reply,err(error)); }
+        check_events("prepare lock read "+events+" unlock")?;
+        // Reject invalid intervals before even preparing a job.
+        test.equal(install(name,entry,args,first,0),err("invalid timer interval"));
+        test.equal(install(name,entry,args,31536001,interval),err("invalid timer interval"));
+        ok(())
+    })
+}
+
+fn test_timer_control() -> result<unit> {
+    trials(|n| {
+        begin_events()?;
+        let tag = "9"+utf8.repeat("r",n%100);
+        test.equal(_location(tag),ok(path(tag)));
+        test.equal(_location(utf8.repeat("z",101+n%32)),err("invalid SDK timer name"));
+        test.equal(_location(tag+"."),err("invalid SDK timer name"));
+        let expected = match n%10 {
+            0 {
+                test.equal(status("new")?,"not installed");
+                "lock read unlock"
+            }
+            1 {
+                test.equal(status("active")?,"active (every 5 seconds)");
+                "lock read running unlock"
+            }
+            2 {
+                test.equal(status("stopped")?,"stopped (every 5 seconds)");
+                "lock read running unlock"
+            }
+            3 {
+                test.equal(start("new","entry"),err("SDK timer is not installed"));
+                "lock read unlock"
+            }
+            4 {
+                start("stopped","entry")?;
+                "lock read running launch-prior unlock"
+            }
+            5 {
+                remove("damaged")?;
+                "lock read link-none erase unlock"
+            }
+            6 {
+                remove("stopped")?;
+                "lock read remove-first.login link-none erase unlock"
+            }
+            7 {
+                serve("stopped")?;
+                "lease read ready prior pause reload done release"
+            }
+            8 {
+                test.equal(serve("failed"),err("step failed"));
+                "lease read ready prior release"
+            }
+            _ {
+                test.equal(serve("damaged"),err("bad schedule"));
+                "lease read release"
+            }
+        };
+        check_events(expected)
+    })
+}

@@ -143,6 +143,9 @@ COMPANIONS = {
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
     "stdlib.service": ("service_policy",),
+    "stdlib.service_state": ("service_policy", "service"),
+    "stdlib.state_files": ("json_string", "json_scan", "json_raw", "json_typed",
+                           "service_json", "vault_json"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
     "stdlib.task_policy": ("task", "task_state", "task_schedule"),
     "stdlib.url_policy": (
@@ -153,6 +156,7 @@ COMPANIONS = {
     "stdlib.watch_snapshot": ("watch_snapshot",),
     "stdlib.watch_windows": ("watch_windows",),
     "stdlib.websocket": ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame"),
+    "stdlib.vault": ("vault",),
     "stdlib.windows_arguments": ("windows_arguments",),
     "stdlib.xml_input": ("xml",),
     "stdlib.zip_layout": ("zip_layout",),
@@ -182,6 +186,9 @@ FRAGMENTS = {
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
     # Share the writer's field constructors and the reader's value
     # types with the storage tests. File handles stay in the SDK.
+    "json_scan": (("struct _Source(", None),),
+    "json_raw": (("fn _opening(", "fn raw_array("),),
+    "json_typed": (("fn _typed_colon(", "fn _typed_kind("),),
     "parquet": (("use std json;", "host fn parse_row("), ("enum _Cell ", "enum _Work "),
                 ("enum _Part ", "fn _scaled(")),
     "parquet_rows": (("enum _Datum ", "struct _Mark("),),
@@ -195,12 +202,14 @@ FRAGMENTS = {
     "raster_svg_filter_pixels": (("use std math;", "copy struct _SvGrid("),
                                  ("copy struct _SvPixel(", "fn _sv_lut(")),
     "regex_api": (("use std bytes ", "host fn text_data("), ("struct Pattern(", None)),
+    "service": (("use std text as utf8;", "host fn directory("), ("fn _location(", None)),
     "system": (("use std text;", "host fn write_clipboard("), ("fn copy_text(", None)),
     "task": (("fn _worker_limit(", None),),
     "url_idna": (("use std text as utf8;", "host fn nfc("), ("fn _idna_entry(", None)),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "glob_cursor": (("use std text;", None),),
     "io_write": (("use std error;", "host fn problem("), ("fn _plain<", None)),
+    "vault": (("use std bytes as buf;", "type _Secrets "), ("fn _magic(", None)),
     "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
             ("fn _le(", "fn _invalid("), ("fn _signed(", None)),
     # The loopback tests reach the native-view readers and masking code
@@ -830,6 +839,12 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     with run_directory() as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
+        if any(suite["name"] == "stdlib.service" for suite in suites):
+            # Public tests only submit invalid names. Isolate paths as well
+            # in case name validation regresses.
+            env.update(XDG_DATA_HOME=tmp, XDG_CONFIG_HOME=tmp, APPDATA=tmp, LOCALAPPDATA=tmp)
+        if any(suite["name"] == "stdlib.service_state" for suite in suites):
+            env["RUSTV_CONTRACT_SERVICE"] = tmp
         if any(suite["name"] == "stdlib.vault" for suite in suites):
             env.update(XDG_DATA_HOME=tmp, RUSTV_CONTRACT_VAULT=tmp)
         if any(suite["name"] in STORAGE_SUITES for suite in suites):
@@ -896,7 +911,8 @@ def batches(group, area):
     # Link each shared source once so two programs cannot report
     # separate LCOV counters for the same body.
     # Library archives depend on both the ZIP layout and digest blocks.
-    shared = {("calendar",): [], ("digest_blocks", "zip_layout"): [], ("parquet_compact",): []}
+    shared = {("calendar",): [], ("digest_blocks", "zip_layout"): [], ("parquet_compact",): [],
+              ("json_string",): [], ("service_policy",): []}
     for suite in group:
         name = suite["name"]
         modules = COMPANIONS.get(name, ())
