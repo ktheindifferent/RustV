@@ -190,7 +190,7 @@
 
 - [File watchers](docs/api/fs.md#fswatch_next) share one RustV queue for individual and coalesced reads. A 257th pending change replaces the backlog with one rescan request. Subsequent edits still arrive in order. [Queue tests](tests/contracts/stdlib/watch_queue.rv) compare generated bursts, overflows and mixed readers with a single FIFO.
 
-- RustV now selects the [parent, file name, stem and extension](docs/api/fs.md#fsparent) from native path units. It compares raw spellings, removes matching prefixes by component, and handles joins, name replacements and literal suffixes. This preserves non-UTF-8 names, leading dots and empty extensions without accessing the filesystem.
+- RustV now selects the [parent, file name, stem and extension](docs/api/fs.md#fsparent) from native path units. It compares raw spellings, removes matching prefixes by component, and handles joins, name replacements and literal suffixes. This preserves non-UTF-8 names, leading dots and empty extensions without accessing the filesystem. [Display and exact text conversion](docs/api/fs.md#fsdisplay) now share the same RustV decoding rules.
 
 - [Git LFS](docs/api/lfs.md) checks the phase, SSH address or HTTPS grant in RustV before inspecting the checkout. It prepares the sandbox settings and reads the engine status in RustV. Only fetch and pull can start the SSH bridge. RustV schedules fast-forwards and hydration, rechecking the HTTPS grant for each step. [Checkout tests](tests/contracts/stdlib/lfs.rv) distinguish invalid plans from a checkout with a regular `.git` file across all five entry points.
 

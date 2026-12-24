@@ -195,3 +195,37 @@ fn with_file_name(mut _Layout base, _Layout name, bool drive,
     }
     join_path(base,name,drive,at,next)
 }
+
+// Windows file names can contain isolated surrogate units. Consume a
+// pair only for a high surrogate followed immediately by a low one.
+fn _wide_point(int first, int end, fn(int) -> int at) -> (option<int>,int) {
+    let high = at(first);
+    let next = first+1;
+    if high < 0xd800 || high > 0xdfff { return (some(high),next); }
+    if high >= 0xdc00 || next == end { return (none(),next); }
+    let low = at(next);
+    if low < 0xdc00 || low > 0xdfff { return (none(),next); }
+    (some(0x10000 + ((high-0xd800) << 10) + (low-0xdc00)),next+1)
+}
+
+// Both views use the same scalar boundaries. Display can substitute a
+// replacement character, while exact conversion stops at the first error.
+fn _native_text(int end, bool exact, fn(int) -> (option<int>,int) decode) -> option<text> {
+    let mut out = "";
+    let mut i = 0;
+    while i < end {
+        let (point,next) = decode(i);
+        if exact && is_none(point) { return none(); }
+        text_push_codepoint(out,option_unwrap_or(point,0xfffd));
+        i = next;
+    }
+    some(out)
+}
+
+fn display(int end, fn(int) -> (option<int>,int) decode) -> text {
+    option_unwrap_or(_native_text(end,false,decode),"")
+}
+
+fn to_text(int end, fn(int) -> (option<int>,int) decode) -> option<text> {
+    _native_text(end,true,decode)
+}

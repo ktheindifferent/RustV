@@ -98,3 +98,32 @@ fn repeated_separators_and_dots() {
         check(Path::new(".."), path);
     }
 }
+
+#[test]
+fn native_text_views() {
+    for path in [raw_name(), OsString::from("a\0β/😄"), OsString::new()] {
+        check_text(&path);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        for a in 0..=255 {
+            for b in 0..=255 {
+                check_text(&OsString::from_vec(vec![a, b, 0x80, b'/', 0xf0, 0x90]));
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        for unit in 0..=u16::MAX {
+            check_text(&OsString::from_wide(&[0xd800, unit, 0xdc00, 0xdbff]));
+        }
+    }
+}
+
+fn check_text(value: &OsString) {
+    let path = PathBuf::from(value);
+    assert_eq!(ready(fs::rv_display(path.clone())), path.display().to_string(), "{value:?}");
+    assert_eq!(ready(fs::rv_to_text(path.clone())).as_deref(), value.to_str(), "{value:?}");
+}

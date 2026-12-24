@@ -21,7 +21,7 @@ reports/june.csv
 
 ### `fs.display`
 
-Format a path for display, replacing invalid Unicode where necessary. Retain the original path for file operations.
+Format a path for display. Invalid UTF-8 on Unix and unpaired surrogates on Windows appear as `�`. Retain the original path for file operations.
 
 ## Join names and display paths
 

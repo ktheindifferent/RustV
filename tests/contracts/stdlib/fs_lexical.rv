@@ -133,3 +133,25 @@ fn test_fs_windows_join_rules() -> result<unit> {
         ok(())
     })
 }
+
+fn test_fs_path_views() -> result<unit> {
+    for spelling in ["","a\0b","/α/🌲","a//./b/..","�", "\\\\?\\UNC\\雪"] {
+        test.equal(fs.display(path(spelling)),spelling);
+        test.equal(fs.to_text(path(spelling)),some(spelling));
+    }
+    let pieces = [0x61,0xd800,0xd83c,0xdf32,0xdc00,0x62,0xdbff];
+    test.equal(display(7,|i| _wide_point(i,7,|n| pieces[n])),"a�🌲�b�");
+    test.expect(is_none(to_text(7,|i| _wide_point(i,7,|n| pieces[n]))),"accepted a lone surrogate");
+    trials(|n| {
+        let hi = n & 1023;
+        let lo = (n >> 10) & 1023;
+        let pair = [0xd800+hi,0xdc00+lo];
+        let (point,after) = _wide_point(0,2,|i| pair[i]);
+        test.equal(point,some(0x10000 + hi*1024 + lo));
+        test.equal(after,2);
+        let word = sample_text(n);
+        test.equal(fs.display(path(word)),word);
+        test.equal(fs.to_text(path(word)),some(word));
+        ok(())
+    })
+}

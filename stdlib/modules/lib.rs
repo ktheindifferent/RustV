@@ -289,12 +289,6 @@ pub mod fs {
     pub fn rv_is_directory(path: PathBuf) -> TaskFuture<Result<bool, String>> {
         Box::pin(worker(move || Ok(std::fs::metadata(path).map_err(|e| e.to_string())?.is_dir())))
     }
-    pub async fn rv_display(path: PathBuf) -> String {
-        path.display().to_string()
-    }
-    pub async fn rv_to_text(path: PathBuf) -> Option<String> {
-        path.into_os_string().into_string().ok()
-    }
     pub fn rv_exists(path: PathBuf) -> TaskFuture<Result<bool, String>> {
         Box::pin(worker(move || path.try_exists().map_err(|e| e.to_string())))
     }

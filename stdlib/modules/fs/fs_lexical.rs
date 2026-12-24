@@ -191,3 +191,38 @@ pub async fn rv_append_os(value: PathBuf, suffix: PathBuf) -> PathBuf {
         Merge::v_Verbatim(..) => unreachable!("raw append has no components"),
     }
 }
+
+// Keep the native representation up to the final rendering step. ASCII
+// bytes can be read directly. Share one allocation for multibyte reads.
+#[cfg(not(windows))]
+fn decode(path: &Path) -> (u64, impl Fn(u64) -> (Option<u64>, u64) + '_) {
+    use crate::native_core::rustv::rustv_modules::bytes::rv__utf8_point;
+    let raw = path.as_os_str().as_encoded_bytes();
+    let end = raw.len() as u64;
+    let shared = std::cell::OnceCell::<std::sync::Arc<[u8]>>::new();
+    (end, move |i| {
+        let first = raw[i as usize];
+        if first.is_ascii() {
+            (Some(first.into()), i + 1)
+        } else {
+            rv__utf8_point(shared.get_or_init(|| raw.into()).clone(), i, end)
+        }
+    })
+}
+
+#[cfg(windows)]
+fn decode(path: &Path) -> (u64, impl Fn(u64) -> (Option<u64>, u64) + '_) {
+    let native = Native::new(path);
+    let end = native.len();
+    (end, move |i| rustv::rv__wide_point(i, end, |index| native.at(index)))
+}
+
+pub async fn rv_display(path: PathBuf) -> String {
+    let (end, point) = decode(&path);
+    rustv::rv_display(end, point)
+}
+
+pub async fn rv_to_text(path: PathBuf) -> Option<String> {
+    let (end, point) = decode(&path);
+    rustv::rv_to_text(end, point)
+}
