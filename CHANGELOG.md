@@ -232,6 +232,8 @@
 
 - [Regular expressions](docs/api/regex.md#capture-a-field-and-its-position) now compile, search and expand captures in RustV on native and browser targets. The playground also supports `regex.replace_bytes`. The [standard library example](docs/standard.md#examples) checks a label and prints a UTC timestamp on a native SDK. RustV now expands replacements one record at a time, preserving delimiters and resetting the limit at each boundary. [Regex tests](tests/contracts/stdlib/regex_budget.rv) check each ASCII class against all 256 bytes, Unicode boundaries and capture offsets. They check replacement limits and verify that a failed read or write stops processing immediately. Pattern diagnostics and compiled size estimates have changed. Rust hosts using `regex` directly should declare their own dependency and use the SDK functions for opaque RustV patterns.
 
+- Later compiler stages now resolve [package imports](compiler/package_scope.rv) in RustV. A shared dependency counts once even when reached through multiple keys. Ambiguous imports retain the same ordered suggestions, including quotes around keys containing hyphens.
+
 - Later compiler stages now use [RustV](compiler/record_rules.rv) to check private fields, strict decoding, aliases and constant defaults on record declarations. JSON and CSV readers retain their existing field names and migration rules.
 
 - [Structured diagnostics](docs/toolchain.md#read-source-diagnostics-as-json) use RustV to recover token ranges, calculate Unicode columns and render errors, suggestions and related locations. Later compiler stages reuse a position index across diagnostics in the same file.

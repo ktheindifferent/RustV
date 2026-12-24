@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_package_identity() -> result<unit> {
+    trials(|n| {
+        let name = "item" + int_text(n);
+        let own = "shelf";
+        let first = "shelf.blue";
+        let second = "shelf.red";
+        let qualified = first + "." + name;
+        let hyphen = "red-kit";
+        let quoted = "\"" + hyphen + "\"";
+        let direct = [("blue", first), (hyphen, second)];
+        let help = "ambiguous module " + name + "\n  = use local blue." + name +
+                   " as alias; or use local " + quoted + "." + name + " as alias;";
+        test.equal(package_namespace("", name, 2), name);
+        test.equal(package_namespace(own, name, 1), name);
+        test.equal(package_namespace(first, name, 2), qualified);
+        test.equal(package_ambiguity(name, direct, |key| true, |key| "\"" + key + "\""), help);
+        let missing = package_import(own, some(quoted), name, 0, |p| false,
+                                    |k| none(), |p| direct, |k| k);
+        test.equal(missing, err("unknown dependency " + quoted + ". Add a path for it under [dependencies]"));
+        let absent = package_import(own, some("blue"), name, 2, |p| false,
+                                   |k| some(first), |p| direct, |k| k);
+        test.equal(absent, err("dependency blue has no module " + name));
+        let specific = package_import(own, some("blue"), name, 2, |p| p == first,
+                                     |k| some(first), |p| direct, |k| k)?;
+        test.equal(specific, qualified);
+        let local = package_import(own, none(), name, 2, |p| true, |k| none(), |p| direct, |k| k)?;
+        test.equal(local, own + "." + name);
+        test.equal(package_import(own, none(), name, 0, |p| false, |k| none(), |p| direct, |k| k)?, name);
+        let ambiguous = package_import(own, none(), name, 2, |p| p != own, |k| none(), |p| direct,
+                                      |k| "\"" + k + "\"");
+        test.equal(ambiguous, err(help));
+        ok(())
+    })
+}
+
+fn test_package_walk() -> result<unit> {
+    trials(|n| {
+        // Both direct dependencies see a common transitive package.
+        // Also visit a back edge so a malformed graph cannot loop.
+        let owner = "root";
+        let name = "config";
+        let base = "east.base" + int_text(n);
+        let left = ("first", "east");
+        let right = ("second", "west");
+        let roots = if n % 2 == 0 { [left, right] } else { [right, left] };
+        for count in [1, 2] {
+            let resolved = package_import(owner, none(), name, count, |key| key == base, |k| none(),
+                |p| if p == owner { roots } else { [("shared",base), ("cycle",owner)] }, |k| k)?;
+            test.equal(resolved, if count == 1 { name } else { base + "." + name });
+        }
+        let hidden = package_import(owner, none(), name, 1, |key| key == "outside",
+                                    |k| none(), |p| roots, |k| k);
+        test.equal(hidden, err("module config is outside this package's dependencies"));
+        let duplicate = package_import(owner, none(), name, 2, |p| p == base || p == "other", |k| none(),
+             |p| if p == owner { roots } else { [("base", base), ("other", "other")] }, |k| k);
+        test.equal(duplicate, err("ambiguous module config\n  = declare a direct dependency and qualify the import"));
+        ok(())
+    })
+}

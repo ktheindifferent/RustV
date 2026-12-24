@@ -71,6 +71,11 @@ fn test_both() -> bool { count(east.load(1), west.load(2)) == 14 }
     for name in ["east", "west-kit"]:
         assert f'title="{name}.config.Settings"' in html, html
     assert "parse(" not in html
+    main.write_text("use local config; fn main() {}")
+    choices = 'use local east.config as alias; or use local "west-kit".config as alias;'
+    run("check", "--fast", error=choices)
+    main.write_text("use local seed; fn main() {}")
+    run("check", "--fast", error="declare a direct dependency and qualify the import")
     for source, why in [
         (good.replace("east.config", "config"), "ambiguous module config"),
         (good.replace("east.config", "east.seed"), "dependency east has no module seed"),

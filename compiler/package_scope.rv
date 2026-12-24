@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A dependency's identity is the first path of dependency keys in the
+// manifest graph. Never mix a filesystem path into generated symbols.
+fn package_namespace(text owner, text name, int declarations) -> text {
+    if owner != "" && declarations > 1 { return owner + "." + name; }
+    name
+}
+
+// An alias suggestion must use a direct dependency key, even if several
+// paths through the graph lead to the same package. The host supplies
+// manifest entries in key order and escapes non-identifier spellings.
+fn package_ambiguity(text name, list<(text,text)> direct,
+                     mut fn(text) -> bool declares, mut fn(text) -> text quote) -> text {
+    let mut choices = list<text>();
+    for (key, target) in direct {
+        if declares(target) {
+            let label = if identifier_spelling(key) { key } else { quote(key) };
+            push(choices, "use local " + label + "." + name + " as alias;");
+        }
+    }
+    let help = if list_len(choices) == 0 {
+        "declare a direct dependency and qualify the import"
+    } else { text_join(choices, " or ") };
+    "ambiguous module " + name + "\n  = " + help
+}
+
+// An explicit key always names a direct dependency. For older unqualified
+// imports, prefer this package and then walk only reachable dependencies.
+// Check each package once, even when several keys refer to it.
+fn package_import(text owner, option<text> key, text name, int declarations,
+                  mut fn(text) -> bool declares, mut fn(text) -> option<text> direct,
+                  mut fn(text) -> list<(text,text)> edges, mut fn(text) -> text quote) -> result<text> {
+    if let some(label) = key {
+        let some(target) = direct(label) else {
+            return err("unknown dependency " + label + ". Add a path for it under [dependencies]");
+        };
+        if !declares(target) { return err("dependency " + label + " has no module " + name); }
+        return ok(package_namespace(target, name, declarations));
+    }
+    // Give the binder a chance to suggest a spelling for unknown names.
+    if declarations == 0 { return ok(name); }
+    if declares(owner) { return ok(package_namespace(owner, name, declarations)); }
+    let mut seen = set<text>();
+    set_insert(seen, owner);
+    let mut pending = [owner];
+    let mut found = none();
+    while let some(package) = list_pop(pending) {
+        for (alias, target) in edges(package) {
+            if !set_insert(seen, target) { continue; }
+            if declares(target) {
+                if is_some(found) { return err(package_ambiguity(name, edges(owner), declares, quote)); }
+                if declarations == 1 { return ok(name); }
+                found = some(target);
+            }
+            push(pending, target);
+        }
+    }
+    let some(target) = found else {
+        return err("module " + name + " is outside this package's dependencies");
+    };
+    ok(package_namespace(target, name, declarations))
+}

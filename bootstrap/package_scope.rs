@@ -3,6 +3,8 @@
 //! identity is its first path of dependency keys, independent of disk paths
 //! and the order in which the compiler visits the source files.
 use super::Result;
+#[cfg(rv_scanner)]
+use super::scanner;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -45,6 +47,7 @@ impl Packages {
 
     // Unqualified 0.0.9 imports can also reach transitive dependencies.
     // A sibling is visible only if this package actually depends on it.
+    #[cfg(not(rv_scanner))]
     fn visible<'a>(&'a self, owner: &'a str) -> BTreeSet<&'a str> {
         let mut seen = BTreeSet::new();
         let mut pending = vec![owner];
@@ -65,8 +68,42 @@ pub(super) struct Modules {
 }
 
 impl Modules {
+    #[cfg(rv_scanner)]
+    pub fn namespace(&self, owner: &str, module: &str) -> String {
+        let count = self.declaring.get(module).map_or(0, BTreeSet::len);
+        scanner::rv_package_namespace(owner.into(), module.into(), count as u64)
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn resolve(
+        &self,
+        packages: &Packages,
+        owner: &str,
+        key: Option<&str>,
+        module: &str,
+    ) -> Result<String> {
+        let candidates = self.declaring.get(module);
+        scanner::rv_package_import(
+            owner.into(),
+            key.map(str::to_owned),
+            module.into(),
+            candidates.map_or(0, BTreeSet::len) as u64,
+            |target| candidates.is_some_and(|sources| sources.contains(&target)),
+            |key| packages.edges.get(owner)?.get(key.trim_matches('"')).cloned(),
+            |source| {
+                scanner::RvList::new(
+                    packages.edges.get(&source).into_iter().flatten()
+                        .map(|(name, target)| (name.clone(), target.clone()))
+                        .collect(),
+                )
+            },
+            |name| format!("{name:?}"),
+        )
+    }
+
     // Preserve the spelling of every unambiguous module, including its
     // existing generated names. Only coexisting modules need a qualifier.
+    #[cfg(not(rv_scanner))]
     pub fn namespace(&self, owner: &str, module: &str) -> String {
         if !owner.is_empty()
             && self
@@ -80,6 +117,7 @@ impl Modules {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     pub fn resolve(
         &self,
         packages: &Packages,
