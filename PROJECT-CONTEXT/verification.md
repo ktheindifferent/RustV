@@ -834,6 +834,10 @@ When changing `SDL_SUPPORT` in the Makefile, keep the prerequisites in
 `contracts.snapshot` in sync. The coverage builder runs the SDK recipes
 in a second copy, so the runner test executes the offline SDL verifier
 there to catch missing lock files, licenses or helper scripts.
+Keep the sample-width check in `core/sdl_audio.rv` ahead of allocation
+and the pinned mixer. The slice kernel processes only whole words and
+returns early for zero gain. The public API requires complete samples.
+Run `make check-standard` for the two partial-sample cases in `tests/sdl.rv`.
 
 Run `python3 tools/contracts.py stdlib.log stdlib.tracing --stage 2 --cases 512 --seed 52961 --sdk-coverage --timeout 1200`.
 `test_log_levels` sends batches of up to 128 decimal inputs to a child
