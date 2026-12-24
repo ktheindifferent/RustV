@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std http;
+use std http_stream as wire;
+use std net;
+use std task;
+use std test;
+use std text;
+
+fn store_request(text method, text target, text fields, bytes body) -> result<wire.Request> {
+    let head = f"{method} {target} HTTP/1.1\r\nHost: site\r\nTus-Resumable: 1.0.0\r\n"+fields+
+        f"Content-Length: {buf.len(body)}\r\n\r\n";
+    wire.parse(buf.concat(encoding.bytes(head),body),1048576)
+}
+
+fn store_open(path root, wire.Request request) -> result<wire.UploadSink> {
+    let accepted = http.tus_store(request,root,"/files",1048576);
+    if let err(code) = accepted { return err(f"unexpected refusal {code}"); }
+    let ok(sink) = accepted else { return err("missing sink"); };
+    ok(sink)
+}
+
+fn store_end(wire.UploadSink sink, wire.Request request) -> result<wire.Response> {
+    let complete = sink.finish;
+    let source = complete(request)?;
+    let mut frame = wire.begin(source,request.method == "HEAD",1700000000)?;
+    let mut parts = [frame.data];
+    while let some(more) = wire.next(frame)? {
+        frame = more;
+        push(parts,frame.data);
+    }
+    wire.response(buf.join(parts,b""),request.method,1048576)
+}
+
+fn store_do(path root, wire.Request request) -> result<wire.Response> {
+    let sink = store_open(root,request)?;
+    let write = sink.write;
+    if buf.len(request.body) > 0 && is_err(write(request.body)) { return err("unexpected write error"); }
+    store_end(sink,request)
+}
+
+fn store_create(path root, text fields) -> result<text> {
+    let request = store_request("POST","/files",fields,b"")?;
+    let out = store_do(root,request)?;
+    test.equal(out.head.status,201);
+    option_ok_or(wire.response_header(out.head,"location"),"missing location")
+}
+
+fn store_piece(text id, int offset, text fields, bytes data) -> result<wire.Request> {
+    let media = "Content-Type: application/offset+octet-stream\r\n";
+    store_request("PATCH",id,media+f"Upload-Offset: {offset}\r\n"+fields,data)
+}
+
+fn store_inspect(path root, text id) -> result<wire.Upload> {
+    let request = store_request("HEAD",id,"",b"")?;
+    let head = store_do(root,request)?.head;
+    wire.tus_resume(head.status,1048576,|key| wire.response_headers(head,key))
+}
+
+fn store_get(path root, text id, text fields) -> result<wire.Response> {
+    store_do(root,store_request("GET",id+"/content",fields,b"")?)
+}
+
+fn test_store_fragments() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let root = tmp.path;
+    let metadata = wire.tus_encode([("label",b"../data"),("raw",hex"00ff")])?;
+    let id = store_create(root,"Upload-Defer-Length: 1\r\nUpload-Metadata: "+metadata+"\r\n")?;
+    test.equal(store_inspect(root,id)?,wire.tus_restore(1048576,0,none(),metadata)?);
+    test.equal(store_get(root,id,"")?.head.status,409);
+    let mut data = b"";
+    for i in 0..17 {
+        if i == 3 {
+            let change = store_piece(id,buf.len(data),"Upload-Length: 153\r\n",b"")?;
+            test.equal(store_do(root,change)?.head.status,204);
+        }
+        let part = sample_bytes(i,i+1);
+        let call = store_piece(id,buf.len(data),"",part)?;
+        data = buf.concat(data,part);
+        let head = store_do(root,call)?.head;
+        let accepted = wire.tus_confirm(head.status,buf.len(data),|name| wire.response_headers(head,name));
+        test.expect(accepted,"wrong receipt");
+        test.equal(store_inspect(root,id)?.offset,buf.len(data));
+    }
+    let response = store_get(root,id,"")?;
+    test.equal(response.body,data);
+    test.equal(wire.response_header(response.head,"content-disposition"),some("attachment"));
+    test.equal(wire.response_header(response.head,"x-content-type-options"),some("nosniff"));
+    for (a,b) in [(0,0),(1,2),(4,7),(6,80),(127,152),(152,152)] {
+        let partial = store_get(root,id,f"Range: bytes={a}-{b}\r\n")?;
+        test.equal(partial.head.status,206);
+        test.equal(partial.body,data[a..b+1]);
+    }
+    let tag = option_ok_or(wire.response_header(response.head,"etag"),"missing tag")?;
+    test.equal(store_get(root,id,"If-None-Match: "+tag+"\r\n")?.head.status,304);
+    test.equal(store_get(root,id,"Range: bytes=153-\r\n")?.head.status,416);
+    let partial = store_get(root,id,"Range: bytes=7-9,98-109\r\n")?;
+    test.equal(partial.head.status,206);
+    test.expect(is_some(buf.find(partial.body,data[7..10])) &&
+        is_some(buf.find(partial.body,data[98..110])),"missing multipart range");
+    let head = store_do(root,store_request("HEAD",id+"/content","",b"")?)?;
+    test.equal(wire.response_headers(head.head,"content-length"),["153"]);
+    test.equal(head.body,b"");
+    ok(())
+}
+
+fn store_contender(path root, text id, bytes payload) -> result<(wire.UploadSink,wire.Request)> {
+    let request = store_piece(id,0,"",payload)?;
+    let sink = store_open(root,request)?;
+    let write = sink.write;
+    if is_err(write(payload[..2])) || is_err(write(payload[2..])) { return err("refused body"); }
+    ok((sink,request))
+}
+
+fn test_store_competing_writers() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let root = tmp.path;
+    let id = store_create(root,"Upload-Length: 8\r\n")?;
+    let a = store_contender(root,id,b"beetroot")?;
+    let b = store_contender(root,id,b"mulberry")?;
+    test.equal(store_inspect(root,id)?.offset,0);
+    let jobs: task.Group<result<wire.Response>> = task.group();
+    for pair in [a,b] {
+        task.submit(jobs,pair,|value| {
+            let (sink,request) = value;
+            store_end(sink,request)
+        });
+    }
+    let mut wins = 0;
+    let mut stale = 0;
+    for answer in task.gather(jobs)? {
+        let code = answer?.head.status;
+        if code == 204 { wins += 1; }
+        if code == 409 { stale += 1; }
+    }
+    test.equal((wins,stale),(1,1));
+    let data = store_get(root,id,"")?.body;
+    test.expect(data == b"beetroot" || data == b"mulberry","mixed upload");
+    test.equal(store_inspect(root,id)?.offset,8);
+    let call = store_piece(id,0,"",b"lost")?;
+    let err(status) = http.tus_store(call,root,"/files",1048576) else { return err("stale offset"); };
+    test.equal(status,409);
+    test.equal(store_get(root,id,"")?.body,data);
+    ok(())
+}
+
+fn test_store_refusals() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let root = tmp.path;
+    let id = store_create(root,"Upload-Length: 0\r\n")?;
+    let result = store_get(root,id,"")?;
+    test.equal(result.head.status,200);
+    test.equal(result.body,b"");
+    let empty = store_piece(id,0,"",b"")?;
+    test.equal(store_do(root,empty)?.head.status,204);
+    let folder = fs.join(root,option_ok_or(text.strip_prefix(id,"/files/"),"missing ID")?);
+    test.equal(list_len(fs.entries(folder)?),1);
+    for path in ["/files/..","/files/%2f","/files/x","/files/./"+id,id+"?path=x",id+"/content/"] {
+        let lookup = store_request("HEAD",path,"",b"")?;
+        let err(code) = http.tus_store(lookup,root,"/files",64) else { return err("invalid path"); };
+        test.equal(code,404);
+    }
+    let head = store_request("HEAD",id,"",b"")?;
+    for route in ["files","/","//files","/files/..","/files/","/files?x","/files/x%20"] {
+        let err(code) = http.tus_store(head,root,route,64) else { return err("invalid mount"); };
+        test.equal(code,500);
+    }
+    fs.replace_text(fs.join(folder,"upload.json"),"{}")?;
+    let err(code) = http.tus_store(head,root,"/files",64) else { return err("broken record"); };
+    test.equal(code,500);
+    ok(())
+}
+
+fn test_store_interrupted() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let root = tmp.path;
+    let id = store_create(root,"Upload-Defer-Length: 1\r\n")?;
+    let folder = fs.join(root,option_ok_or(text.strip_prefix(id,"/files/"),"expected upload")?);
+    let part = store_piece(id,0,"Upload-Length: 3\r\n",b"abc")?;
+    let sink = store_open(root,part)?;
+    let write = sink.write;
+    test.expect(is_ok(write(b"a")),"first byte");
+    test.equal(store_end(sink,part)?.head.status,400);
+    test.equal(store_inspect(root,id)?,wire.tus_restore(1048576,0,none(),"")?);
+    test.equal(store_do(root,part)?.head.status,204);
+    test.equal(store_get(root,id,"")?.body,b"abc");
+    fs.replace_text(fs.join(fs.join(folder,"1"),"body"),"xy")?;
+    let head = store_request("HEAD",id,"",b"")?;
+    let err(code) = http.tus_store(head,root,"/files",1048576) else { return err("short extent"); };
+    test.equal(code,500);
+    ok(())
+}
+
+fn store_client(net.Listener room, text id, int offset) -> result<net.Connection> {
+    let prefix = f"PATCH {id} HTTP/1.1\r\nHost: test\r\nTus-Resumable: 1.0.0\r\n";
+    let fields = "Content-Type: application/offset+octet-stream\r\nUpload-Length: 4\r\n"+
+        f"Upload-Offset: {offset}\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let peer = net.tcp_connect(room.address,5000)?;
+    net.tcp_write(peer,encoding.bytes(prefix+fields),5000)?;
+    ok(peer)
+}
+
+fn store_ready(net.Connection peer) -> result<unit> {
+    let ack = b"HTTP/1.1 100 Continue\r\n\r\n";
+    if net.tcp_read_exact(peer,buf.len(ack),9000)? != some(ack) { return err("missing continue"); }
+    ok(())
+}
+
+fn store_result(net.Connection peer, int status) -> result<unit> {
+    let mut blocks = list<bytes>();
+    loop {
+        let some(data) = net.tcp_read(peer,8192,10000)? else { return err("response timeout"); };
+        if buf.len(data) == 0 { break; }
+        push(blocks,data);
+    }
+    net.tcp_close(peer);
+    let response = wire.response(buf.join(blocks,b""),"PATCH",0)?;
+    test.equal(response.head.status,status);
+    test.equal(list_len(response.interim),0);
+    test.equal(wire.response_headers(response.head,"tus-resumable"),["1.0.0"]);
+    if status == 204 {
+        test.expect(wire.tus_confirm(status,4,|name| wire.response_headers(response.head,name)),
+            "wrong offset after committing the last chunk");
+    }
+    ok(())
+}
+
+fn test_store_live_race() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let root = tmp.path;
+    let id = store_create(root,"Upload-Defer-Length: 1\r\n")?;
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let jobs: task.Group<result<wire.Summary>> = task.group();
+    let handler = wire.UploadHandler(|req| http.tus_store(req,root,"/files",1048576));
+    let rejected = wire.Rejections(|_,code| wire.tus_error(code));
+    let limits = wire.Limits(3,32,18000,8000,30000);
+    task.submit(jobs,room,|socket| http.serve_uploads_with(socket,4,limits,task.cancellation(),handler,rejected));
+
+    // The advertised final size and a partially received body must
+    // stay invisible even to a client reconnecting immediately.
+    let lost = store_client(room,id,0)?;
+    store_ready(lost)?;
+    net.tcp_write(lost,b"3\r\nlos\r\n",5000)?;
+    net.tcp_close(lost);
+    let first = store_client(room,id,0)?;
+    let second = store_client(room,id,0)?;
+    store_ready(first)?;
+    store_ready(second)?;
+    net.tcp_write(first,b"2\r\nab\r\n",5000)?;
+    net.tcp_write(second,b"4\r\nmint\r\n",5000)?;
+    test.equal(store_inspect(root,id)?,wire.tus_restore(1048576,0,none(),"")?);
+    net.tcp_write(first,b"2\r\ncd\r\n0\r\n\r\n",5000)?;
+    store_result(first,204)?;
+    net.tcp_write(second,b"0\r\n\r\n",5000)?;
+    store_result(second,409)?;
+    // Now that the offset is stale, the server must refuse before
+    // asking this client to send its body.
+    store_result(store_client(room,id,0)?,409)?;
+    let results = task.gather(jobs)?;
+    net.listener_close(room);
+    test.equal(list_len(results),1);
+    let _ = results[0]?;
+    test.equal(store_inspect(root,id)?,wire.tus_restore(1048576,4,some(4),"")?);
+    test.equal(store_get(root,id,"")?.body,b"abcd");
+    ok(())
+}

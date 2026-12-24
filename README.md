@@ -252,6 +252,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [File server](examples/web/download.rv) | Run `build/rustv1 run examples/web/download.rv -- README.md` for a local download with [resumable byte ranges](docs/api/http_stream.md#resume-a-download). |
 | [Weather relay](docs/web-forms.md#watch-a-recording-arrive) | Watch a temperature chart update as data arrives, download a CSV or resume the same readings in a RustV client. |
 | [Parcel](docs/web-forms.md#receive-a-delivery-in-parcel) | Receive a batch of files over loopback, check the receipt and publish the folder in one step. |
+| [Waypoint and Carry](docs/web-forms.md#resume-with-waypoint-and-carry) | Pause a file transfer, restart the server and resume from its last committed byte. |
 | [Fieldbook](docs/web-forms.md) | Plot sensor readings from several CSV files, validate uploads and resume an event feed in a local RustV server. |
 | [Horizon Press](examples/web/horizon_press.rv) | Run `build/rustv1 run examples/web/horizon_press.rv` with the full SDK, then open the printed address to design a landscape and download its PNG. |
 | [Causal transformers](docs/api/transformer.md) | [Train a flag predictor](docs/text-models.md#try-a-trained-model), inspect probabilities in Lantern and [compare compressed checkpoints](docs/text-models.md#compare-weight-formats). |

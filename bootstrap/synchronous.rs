@@ -454,6 +454,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/http_date.rv"), include_str!("../core/http_date.rv")));
                 inputs.push((Path::new("core/http_content.rv"), include_str!("../core/http_content.rv")));
                 inputs.push((Path::new("core/http_response.rv"), include_str!("../core/http_response.rv")));
+                inputs.push((Path::new("core/http_tus.rv"), include_str!("../core/http_tus.rv")));
             }
             if name == "encoding" {
                 inputs.push((Path::new("core/encoding_sync.rv"), include_str!("../core/encoding_sync.rv")));

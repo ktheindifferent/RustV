@@ -154,7 +154,7 @@ ADAPTER_SIGNATURES = {
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
 READ_ONLY = {"autodiff": ("Carry",),
-             "http_stream": ("ResponseHead", "Received", "Response", "RequestBlock"),
+             "http_stream": ("ResponseHead", "Received", "Response", "RequestBlock", "Upload"),
              "bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
              "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field", "Issue",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar", "Layer", "MenuRow", "Menu",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
              "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
@@ -190,6 +190,7 @@ def rustv_sources():
     yield "regex", ROOT / "core/regex_api.rv"
     yield "regex", ROOT / "core/regex_rewrite.rv"
     yield "http", ROOT / "core/http_client.rv"
+    yield "http", ROOT / "core/http_store.rv"
     yield "json", ROOT / "core/json_path.rv"
     yield "json", ROOT / "core/json_raw.rv"
     yield "json", ROOT / "core/json_stream.rv"
@@ -213,6 +214,7 @@ def rustv_sources():
     yield "toml", ROOT / "core/toml_codec.rv"
     yield "http_stream", ROOT / "core/http_content.rv"
     yield "http_stream", ROOT / "core/http_response.rv"
+    yield "http_stream", ROOT / "core/http_tus.rv"
     yield "sensors", ROOT / "core/sensors_trace.rv"
     yield "autodiff", ROOT / "core/autodiff_recurrent.rv"
     yield "tensor", ROOT / "core/tensor_quantized.rv"

@@ -458,6 +458,18 @@ A callback `fn(http_stream.Request) -> result<http_stream.UploadSink, int> accep
 
 Use `fn(bytes) -> result<unit, int> write` for body blocks and `fn(http_stream.Request) -> result<http_stream.Content> finish` to prepare the final reply. See [accepting a body](api/http_stream.md#accept-a-body).
 
+### `http_stream.Rejections`
+
+A callback `fn(http_stream.Request, int) -> result<http_stream.Reply> respond` that prepares a fixed error response for [serve_uploads_with](api/http.md#store-resumable-uploads).
+
+### `http_stream.Upload`
+
+A [resumable upload](api/http_stream.md#resume-an-upload) snapshot has `int limit`, `int offset`, `option<int> length` and `text metadata`. The offset counts committed bytes. An absent length represents a deferred declaration.
+
+### `http_stream.Patch`
+
+Opaque provisional state for one [upload request](api/http_stream.md#resume-an-upload). Advance with `tus_write` and validate with `tus_finish` before committing.
+
 ### `http_stream.Request`
 
 A decoded `text method`, `text path`, `text query` and `bytes body`. Read fields through `http_stream.header`, `http_stream.headers` and `http_stream.trailers`.

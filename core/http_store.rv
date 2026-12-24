@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A private directory per upload and one immutable directory per PATCH.
+// Publishing a directory that already exists fails. Even across processes
+// only one writer can win the next number. No lock spans a socket read.
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std http_stream;
+use std io;
+use std json;
+use std task;
+use std text;
+use std time;
+use std uuid;
+
+json struct _Creation(int version, option<int> length, text metadata);
+json struct _Extent(int first, int end, option<int> length);
+struct _Snapshot(path folder, int count, http_stream.Upload state);
+struct _Staging(fs.TempDir folder, io.Writer body, task.Slot<http_stream.Patch> cursor);
+struct _Slice(int index, _Extent span, path file, fs.FileStamp stamp);
+
+fn _store_base(text base) -> bool {
+    let some(route) = text.strip_prefix(base,"/") else { return false; };
+    if text.byte_len(base) > 1024 { return false; }
+    for part in text_split(route,"/") {
+        if part == "" || part == "." || part == ".." { return false; }
+        let raw = encoding.bytes(part);
+        for i in 0..buf.len(raw) {
+            let c = raw[i];
+            if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue; }
+            if !buf.contains(b"-._~",c) { return false; }
+        }
+    }
+    route != ""
+}
+
+fn _new_upload(path root, text base, http_stream.Upload item) -> result<http_stream.Content> {
+    let id = uuid.simple(uuid.v4());
+    let location = base+"/"+id;
+    let reply = http_stream.tus_created(location)?;
+    let folder = fs.temporary_in(root)?;
+    let record = _Creation(1,item.length,item.metadata);
+    let file = fs.join(folder.path,"upload.json");
+    if !fs.create_text(file,json.encode_record(record)?)? { return err("upload record exists"); }
+    fs.publish_dir(folder,fs.join(root,id))?;
+    http_stream.fixed(reply)
+}
+
+fn _part_dir(path folder, int index) -> path { fs.join(folder,int_text(index)) }
+
+// Numbered directories are contiguous from 1. A concurrent publication
+// can only move the end forward, and a stale snapshot cannot overwrite it.
+fn _committed(path folder) -> result<int> {
+    let mut low = 0;
+    let mut high = 1;
+    while fs.entry_exists(_part_dir(folder,high))? {
+        if high > (~0)/2 { return err("too many upload parts"); }
+        low = high;
+        high *= 2;
+    }
+    while high-low > 1 {
+        let mid = low+(high-low)/2;
+        if fs.entry_exists(_part_dir(folder,mid))? { low = mid; }
+        else { high = mid; }
+    }
+    ok(low)
+}
+
+fn _extent(path folder, int index) -> result<_Slice> {
+    let dir = _part_dir(folder,index);
+    let file = fs.join(dir,"body");
+    let stamp = fs.file_stamp(file)?;
+    let raw = fs.read_regular_bounded(fs.join(dir,"extent.json"),512)?;
+    let part: _Extent = json.decode(encoding.text(raw)?)?;
+    if part.first > part.end || stamp.size != part.end-part.first ||
+        index == 1 && part.first != 0 || part.end > option_unwrap_or(part.length,~0) {
+        return err("invalid upload extent");
+    }
+    ok(_Slice(index,part,file,stamp))
+}
+
+fn _snapshot(path folder, int limit) -> result<_Snapshot> {
+    let raw = fs.read_regular_bounded(fs.join(folder,"upload.json"),16384)?;
+    let start: _Creation = json.decode(encoding.text(raw)?)?;
+    if start.version != 1 { return err("unknown upload format"); }
+    let count = _committed(folder)?;
+    let mut offset = 0;
+    let mut length = start.length;
+    if count > 0 {
+        let last = _extent(folder,count)?.span;
+        if is_some(length) && last.length != length { return err("changed upload length"); }
+        offset = last.end;
+        length = last.length;
+    }
+    let state = http_stream.tus_restore(limit,offset,length,start.metadata)?;
+    ok(_Snapshot(folder,count,state))
+}
+
+fn _stage_part(_Snapshot old, http_stream.Patch plan) -> result<_Staging> {
+    let folder = fs.temporary_in(old.folder)?;
+    let body = io.stage(fs.join(folder.path,"body"))?;
+    let cursor: task.Slot<http_stream.Patch> = task.slot();
+    if !task.slot_publish(cursor,0,plan) { return err("cannot stage upload"); }
+    ok(_Staging(folder,body,cursor))
+}
+
+fn _supply_part(_Staging pending, bytes block) -> result<unit,int> {
+    let view = task.slot_read(pending.cursor);
+    let some(plan) = view.value else { return err(500); };
+    let next = http_stream.tus_write(plan,buf.len(block))?;
+    if is_err(io.write(pending.body,block)) { return err(500); }
+    if !task.slot_publish(pending.cursor,view.revision,next) { return err(500); }
+    ok(())
+}
+
+fn _store_error(int code) -> result<http_stream.Content> {
+    http_stream.fixed(http_stream.tus_error(code)?)
+}
+
+fn _commit_part(_Snapshot old, _Staging pending, http_stream.Request complete)
+    -> result<http_stream.Content> {
+    let plan = option_ok_or(task.slot_read(pending.cursor).value,"missing patch")?;
+    let outcome = http_stream.tus_finish(plan,complete);
+    if let err(code) = outcome { return _store_error(code); }
+    let ok(next) = outcome else { return err("missing upload state"); };
+    let destination = _part_dir(old.folder,old.count+1);
+    if fs.entry_exists(destination)? { return _store_error(409); }
+    if next != old.state {
+        // Empty writes consume no slot unless the client declares the
+        // previously unknown length. Commit both files or neither.
+        let part = _Extent(old.state.offset,next.offset,next.length);
+        let file = fs.join(pending.folder.path,"extent.json");
+        if !fs.create_text(file,json.encode_record(part)?)? { return err("extent exists"); }
+        io.commit(pending.body)?;
+        let stamp = fs.file_stamp(fs.join(pending.folder.path,"body"))?;
+        if stamp.size != next.offset-old.state.offset { return err("short upload"); }
+        if let err(reason) = fs.publish_dir(pending.folder,destination) {
+            if fs.entry_exists(destination)? { return _store_error(409); }
+            return err(reason);
+        }
+    }
+    http_stream.fixed(http_stream.tus_patched(next)?)
+}
+
+// Seek once for a new range. Sequential reads reuse the stamped file
+// or advance by one directory. Keep no list proportional to file size.
+fn _locate(_Snapshot saved, option<_Slice> prior, int first) -> result<_Slice> {
+    if let some(part) = prior {
+        if first >= part.span.first && first < part.span.end { return ok(part); }
+        if first == part.span.end && part.index < saved.count {
+            let next = _extent(saved.folder,part.index+1)?;
+            if next.span.first != first { return err("noncontiguous upload"); }
+            if next.span.end > first { return ok(next); }
+        }
+    }
+    let mut low = 1;
+    let mut high = saved.count;
+    while low <= high {
+        let mid = low+(high-low)/2;
+        let part = _extent(saved.folder,mid)?;
+        if first < part.span.first { high = mid-1; }
+        else if first >= part.span.end { low = mid+1; }
+        else { return ok(part); }
+    }
+    err("missing upload data")
+}
+
+fn _read_parts(_Snapshot saved, task.Slot<_Slice> recent, int first, int count) -> result<bytes> {
+    if first > saved.state.offset || count > saved.state.offset-first { return err("invalid span"); }
+    let end = first+count;
+    let mut at = first;
+    let mut data = list<bytes>();
+    let before = task.slot_read(recent);
+    let mut current = before.value;
+    while at < end {
+        let part = _locate(saved,current,at)?;
+        if part.span.end > saved.state.offset { return err("invalid upload length"); }
+        let stop = if part.span.end < end { part.span.end } else { end };
+        let block = fs.read_range_stamped(part.file,part.stamp,at-part.span.first,stop-at)?;
+        if buf.len(block) != stop-at { return err("short read"); }
+        push(data,block);
+        at = stop;
+        current = some(part);
+    }
+    if let some(last) = current { let _ = task.slot_publish(recent,before.revision,last); }
+    ok(buf.join(data,b""))
+}
+
+fn _download_parts(_Snapshot saved, text id, http_stream.Request head) -> result<http_stream.Content> {
+    let size = saved.state.offset;
+    if saved.state.length != some(size) { return _store_error(409); }
+    let info = http_stream.Resource("application/octet-stream",size,"\""+id+"\"",none(),false);
+    let recent: task.Slot<_Slice> = task.slot();
+    let reader = http_stream.Reader(|start,n| _read_parts(saved,recent,start,n));
+    let content = http_stream.download(head,info,time.unix_ms()?/1000,reader)?;
+    let safe = http_stream.field(content,"Content-Disposition","attachment")?;
+    http_stream.field(safe,"X-Content-Type-Options","nosniff")
+}
+
+fn _saved(path root, text id, int limit) -> result<_Snapshot,int> {
+    if text.byte_len(id) != 32 { return err(404); }
+    let ok(token) = uuid.parse(id) else { return err(404); };
+    if uuid.simple(token) != id { return err(404); }
+    let folder = fs.join(root,id);
+    let ok(here) = fs.entry_exists(folder) else { return err(500); };
+    if !here { return err(404); }
+    let ok(saved) = _snapshot(folder,limit) else { return err(500); };
+    ok(saved)
+}
+
+fn _bodyless(http_stream.Request head) -> bool {
+    is_none(http_stream.header(head,"transfer-encoding")) &&
+        option_unwrap_or(http_stream.header(head,"content-length"),"0") == "0" && head.body == b""
+}
+
+// The application owns routing, authorization, space quotas and retention.
+// Only generated IDs can select directories. Submitted metadata stays
+// inside the creation record and never supplies a path or a media type.
+fn tus_store(http_stream.Request head, path root, text base, int limit)
+    -> result<http_stream.UploadSink,int> {
+    if !_store_base(base) { return err(500); }
+    if head.query != "" { return err(404); }
+    let rest = text.strip_prefix(head.path,base+"/");
+    if head.path != base && is_none(rest) { return err(404); }
+    if let some(tail) = rest {
+        if let some(id) = text.strip_suffix(tail,"/content") {
+            if head.method != "GET" && head.method != "HEAD" { return err(405); }
+            if !_bodyless(head) { return err(400); }
+            let saved = _saved(root,id,limit)?;
+            return ok(http_stream.UploadSink(|_| err(400),
+                |done| _download_parts(saved,id,done)));
+        }
+    }
+    let method = http_stream.tus_method(head)?;
+    if method == "OPTIONS" {
+        if !_bodyless(head) { return err(400); }
+        return ok(http_stream.UploadSink(|_| err(400),
+            |_| http_stream.fixed(http_stream.tus_options(limit)?)));
+    }
+    if method == "POST" {
+        if head.path != base { return err(404); }
+        let item = http_stream.tus_create(head,limit)?;
+        return ok(http_stream.UploadSink(|_| err(400),|_| _new_upload(root,base,item)));
+    }
+    let some(id) = rest else { return err(404); };
+    let old = _saved(root,id,limit)?;
+    if method == "HEAD" {
+        if !_bodyless(head) { return err(400); }
+        return ok(http_stream.UploadSink(|_| err(400),
+            |_| http_stream.fixed(http_stream.tus_head(old.state)?)));
+    }
+    let plan = http_stream.tus_patch(old.state,head)?;
+    let ok(pending) = _stage_part(old,plan) else { return err(500); };
+    ok(http_stream.UploadSink(|data| _supply_part(pending,data),
+        |done| _commit_part(old,pending,done)))
+}

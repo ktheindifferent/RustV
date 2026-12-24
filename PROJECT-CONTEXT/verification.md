@@ -1356,6 +1356,14 @@ the complete body for a successful write followed by a failed finish.
 `test_incoming_chunk_limits` checks fragment offsets, trailers, the
 continue signal and the exact size limit directly on the decoder.
 
+For resumable uploads, run `python3 tools/contracts.py stdlib.http_tus stdlib.http_store stdlib.http --stage 2 --cases 256`.
+Cover two sinks admitted at one offset, a declaration without new bytes,
+short parts, multipart ranges and a refusal before 100 Continue. In
+`test_store_live_race` hold two chunked requests open after both clients
+see 100 Continue. A disconnected writer must leave no committed length.
+For a live restart use [Waypoint and Carry](../docs/web-forms.md#resume-with-waypoint-and-carry).
+Keep the receipt and compare the final download with the source.
+
 The HTTP server routes in `tests/contracts/stdlib/http.rv` run in the
 listener task while `test_http_generated_boundaries` varies client requests.
 Form lengths apply to decoded scalars. Multipart limits count wire and

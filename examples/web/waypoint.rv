@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Waypoint is a local file drop for carry.rv and tus 1.0 clients.
+use std fs;
+use std http;
+use std http_stream as wire;
+use std io;
+use std net;
+use std task;
+use std uuid;
+
+const MAX_FILE = 268435456;
+
+struct Station(path root, text host, text base);
+
+fn station(path root, text host) -> result<Station> {
+    fs.create_dirs(root)?;
+    let file = fs.join(root,"station.txt");
+    if !fs.entry_exists(file)? {
+        let initial = fs.stage_text(file,uuid.simple(uuid.v4()),none())?;
+        if let err(reason) = fs.publish_staged(initial) {
+            if !fs.entry_exists(file)? { return err(reason); }
+        }
+    }
+    let key = fs.read_text_bounded(file,32)?;
+    if uuid.simple(uuid.parse(key)?) != key { return err("invalid station file"); }
+    ok(Station(root,host,"/"+key+"/files"))
+}
+
+fn admit(Station site, wire.Request head) -> result<wire.UploadSink,int> {
+    if wire.headers(head,"host") != [site.host] { return err(400); }
+    if is_some(wire.header(head,"origin")) { return err(403); }
+    http.tus_store(head,site.root,site.base,MAX_FILE)
+}
+
+fn main() -> result<unit> {
+    let inputs = args();
+    if list_len(inputs) < 1 || list_len(inputs) > 2 { return err("usage: waypoint FOLDER [PORT]"); }
+    let port = if list_len(inputs) == 1 { 0 } else { parse_int(path_text(inputs[1])?)? };
+    if port > 65535 { return err("invalid port"); }
+    let room = net.tcp_listen(f"127.0.0.1:{port}")?;
+    let site = station(inputs[0],room.address)?;
+    let application = wire.UploadHandler(|head| admit(site,head));
+    let rejected = wire.Rejections(|_,code| wire.tus_error(code));
+    io.write_line("http://"+site.host+site.base)?;
+    let limits = wire.Limits(4,MAX_FILE,120000,30000,180000);
+    let served = http.serve_uploads_with(room,0,limits,task.cancellation(),application,rejected);
+    net.listener_close(room);
+    let _ = served?;
+    ok(())
+}
+
+fn test_waypoint_station() -> result<unit> {
+    let folder = fs.temporary()?;
+    let site = station(folder.path,"drop")?;
+    let again = station(folder.path,"next")?;
+    let other = fs.temporary()?;
+    if site.base != again.base || site.base == station(other.path,"drop")?.base {
+        return err("changed station identity");
+    }
+    for (data,status) in [
+        (b"OPTIONS / HTTP/1.1\r\nHost: drop\r\n\r\n",404),
+        (b"POST / HTTP/1.1\r\nHost: outside\r\n\r\n",400),
+        (b"POST / HTTP/1.1\r\nHost: drop\r\nOrigin: null\r\n\r\n",403)
+    ] {
+        let err(code) = admit(site,wire.parse(data,0)?) else { return err("expected refusal"); };
+        if code != status { return err("wrong refusal"); }
+    }
+    fs.replace_text(fs.join(folder.path,"station.txt"),"../external")?;
+    if is_ok(station(folder.path,"drop")) { return err("accepted corrupt station"); }
+    ok(())
+}

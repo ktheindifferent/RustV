@@ -38,7 +38,7 @@ COMPILER_SOURCES += core/sensors.rv core/sensors_trace.rv stdlib/modules/sensors
 COMPILER_SOURCES += core/datagrid.rv stdlib/modules/datagrid_types.rs
 COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/tokenizer_types.rs
 COMPILER_SOURCES += core/transformer.rv stdlib/modules/transformer_types.rs
-COMPILER_SOURCES += core/http_stream.rv core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv stdlib/modules/http_stream_types.rs
+COMPILER_SOURCES += core/http_stream.rv core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv core/http_tus.rv stdlib/modules/http_stream_types.rs
 COMPILER_SOURCES += core/dsp.rv stdlib/modules/dsp_types.rs
 COMPILER_SOURCES += core/plot.rv stdlib/modules/plot_types.rs
 COMPILER_SOURCES += core/strokes.rv stdlib/modules/strokes_types.rs core/syntax_tree.rv
@@ -261,7 +261,8 @@ build/music.rs: core/notes.rv
 build/json.rs: core/record_values.rv core/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
 build/arduino.rs: core/arduino_records.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv
-build/http_stream.rs: core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv
+build/http.rs: core/http_store.rv
+build/http_stream.rs: core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv core/http_tus.rv
 PARQUET_FORMAT := core/parquet_layout.rv core/parquet_ipc.rv core/parquet_plain.rv core/parquet_footer.rv
 PARQUET_FORMAT += core/parquet_compact.rv core/parquet_hint.rv core/parquet_types.rv core/parquet_schema.rv core/parquet_catalog.rv
 PARQUET_FORMAT += core/calendar.rv core/utc.rv core/parquet_temporal.rv core/parquet_decode.rv core/parquet_levels.rv core/parquet_pages.rv core/parquet_values.rv core/parquet_rows.rv core/parquet_project.rv core/parquet_storage.rv
@@ -728,7 +729,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/dsp.rs build/dsp-stage2.rs
 	build/rustv2 emit-module core/transformer.rv -o build/transformer-stage2.rs
 	cmp build/transformer.rs build/transformer-stage2.rs
-	build/rustv2 emit-module core/http_stream.rv core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv -o build/http_stream-stage2.rs
+	build/rustv2 emit-module core/http_stream.rv core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv core/http_tus.rv -o build/http_stream-stage2.rs
 	cmp build/http_stream.rs build/http_stream-stage2.rs
 	build/rustv2 emit-module core/tokenizer.rv -o build/tokenizer-stage2.rs
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs
@@ -983,7 +984,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/windows_arguments.py
 	build/rustv2 emit-sync $(HTTP_POLICY) -o build/http_policy-stage2.rs
 	cmp build/http_policy.rs build/http_policy-stage2.rs
-	build/rustv2 emit-module core/http.rv -o build/http-stage2.rs
+	build/rustv2 emit-module core/http.rv core/http_store.rv -o build/http-stage2.rs
 	cmp build/http.rs build/http-stage2.rs
 	build/rustv2 emit-module core/http_client.rv -o build/http_client-stage2.rs
 	cmp build/http_client.rs build/http_client-stage2.rs
@@ -1310,13 +1311,15 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/encoding_core.py
 	python3 tests/checksums.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/multipart.rv tests/contracts/stdlib/sse.rv tests/contracts/stdlib/http.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/http_stream.rv tests/contracts/stdlib/http_content.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/http_stream.rv tests/contracts/stdlib/http_content.rv tests/contracts/stdlib/http_tus.rv tests/contracts/stdlib/http_store.rv
 	build/rustv1 check examples/web/fieldbook.rv
 	build/rustv1 check examples/web/relay.rv
 	build/rustv1 check examples/web/observe.rv
 	build/rustv1 check examples/web/download.rv
 	build/rustv1 test examples/web/receive.rv
 	build/rustv1 test examples/web/parcel.rv
+	build/rustv1 test examples/web/waypoint.rv
+	build/rustv1 test examples/web/carry.rv
 	build/rustv1 test examples/web/listening_room.rv
 	build/rustv1 test examples/web/cutline.rv
 	python3 tests/http_server.py

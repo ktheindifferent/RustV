@@ -916,6 +916,52 @@ fn test_upload_rejections() -> result<unit> {
     ok(())
 }
 
+fn test_upload_error_responses() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let handler = protocol.UploadHandler(|head| {
+        if head.path == "/old" { return err(409); }
+        if head.path == "/version" { return err(412); }
+        if head.path == "/large" {
+            return ok(protocol.UploadSink(|_| err(413),|_| err("unexpected commit")));
+        }
+        err(403)
+    });
+    let rejected = protocol.Rejections(|head,code| {
+        if head.path == "/wrong" { return protocol.reply(200,"text/plain",b"ok"); }
+        if head.path == "/stream" { return protocol.stream(code,"text/plain"); }
+        if head.path == "/error" { return err("could not render response"); }
+        if head.path == "/detail" { return protocol.reply(code,"text/plain",b"denied"); }
+        protocol.tus_error(code)
+    });
+    let stop = task.cancellation();
+    let jobs: task.Group<result<protocol.Summary>> = task.group();
+    task.submit(jobs,room,|listener| http.serve_uploads_with(listener,7,stream_defaults(),stop,handler,rejected));
+    for (method,path,tail,status) in [
+        ("PATCH","old","Content-Length: 3\r\nExpect: 100-continue\r\n\r\n",409),
+        ("HEAD","version","\r\n",412), ("PATCH","large","Content-Length: 4\r\n\r\nabcd",413),
+        ("HEAD","detail","\r\n",403), ("POST","wrong","\r\n",500),
+        ("POST","stream","\r\n",500), ("POST","error","\r\n",500)
+    ] {
+        let raw = encoding.bytes(f"{method} /{path} HTTP/1.1\r\nHost: peer\r\n{tail}");
+        let response = protocol.response(stream_raw(room,raw)?,method,0)?;
+        let head = response.head;
+        if head.status != status || list_len(response.interim) != 0 || response.body != b"" {
+            return err("bad upload rejection for "+path);
+        }
+        if status == 409 || status == 412 || status == 413 {
+            if protocol.response_headers(head,"tus-resumable") != ["1.0.0"] ||
+                (status == 412 && protocol.response_headers(head,"tus-version") != ["1.0.0"]) {
+                return err("missing upload negotiation");
+            }
+        }
+        if path == "detail" && protocol.response_header(head,"content-length") != some("6") {
+            return err("HEAD lost the representation length");
+        }
+    }
+    if stream_done(room,jobs)? != protocol.Summary(7,0,4,3,0) { return err("rejection counts"); }
+    ok(())
+}
+
 fn test_upload_incomplete() -> result<unit> {
     let dir = fs.temporary()?;
     let path = fs.join(dir.path,"current");

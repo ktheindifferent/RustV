@@ -1214,6 +1214,27 @@ Run `python3 tools/contracts.py stdlib.http_stream stdlib.http stdlib.http_conte
 The loopback tests gate the next block on sink delivery, reject invalid
 trailers and check that cancellation leaves the previous file in place.
 
+[Waypoint and Carry](../docs/web-forms.md#resume-with-waypoint-and-carry)
+use `core/http_tus.rv` on both sides of an upload. Keep protocol and size
+checks in `http_stream` so a browser or a test can exercise the same state
+transitions without files or sockets. List the source after `http_response.rv`
+in the codec builds. `http.serve_uploads_with` admits a sink before
+100 Continue and lets application refusals preserve protocol headers.
+
+The full SDK adds `core/http_store.rv` to `http`. Each upload has an
+immutable creation record. Publish each nonempty PATCH or length
+declaration with its bytes in the next numbered directory. The no-replace
+rename decides the winner across processes. Never infer completion from
+a staged file or skip a committed number. Find the last directory by
+exponential and binary search. Downloads cache one stamped extent and
+seek on a new range. Keep external edits and online cleanup out of the
+store. A killed process may leave an unnumbered workspace.
+
+Run `python3 tools/contracts.py stdlib.http_tus stdlib.http_store stdlib.http --stage 2 --cases 256`.
+Repeat Carry with its receipt after a server restart, then compare
+the downloaded bytes. Keep the initial station route when restarting
+on a different loopback port.
+
 [Parcel](../docs/web-forms.md#receive-a-delivery-in-parcel) receives one
 raw PUT or a browser multipart batch. Keep committed items inside a
 temporary directory until final HTTP and form validation. Only the

@@ -627,6 +627,67 @@ Reject early from `accept` or `write` with an HTTP status from 400 to 599. A 4xx
 
 An interrupted request may leave the sink with only a prefix. Drop provisional output on failure and commit only in `finish`. A peer may disconnect after commit. Use application-specific identifiers if retries must avoid duplicate writes.
 
+## Store resumable uploads
+
+[Waypoint](../web-forms.md#resume-with-waypoint-and-carry) uses this handler to let clients continue after a restart. This loopback server handles one request under a temporary mount. The client omits the protocol version to exercise the error response.
+
+```rustv
+use std fs;
+use std http;
+use std http_stream as wire;
+use std net;
+use std task;
+
+fn main() -> result<unit> {
+    let folder = fs.temporary()?;
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let handler = wire.UploadHandler(|head| {
+        if wire.headers(head,"host") != [room.address] { return err(400); }
+        http.tus_store(head,folder.path,"/files",33554432)
+    });
+    let errors = wire.Rejections(|_,code| wire.tus_error(code));
+    let limits = wire.Limits(1,1048576,10000,5000,20000);
+    let stop = task.cancellation();
+    let jobs: task.Group<result<wire.Summary>> = task.group();
+    task.submit(jobs,room,|listener| {
+        http.serve_uploads_with(listener,1,limits,stop,handler,errors)
+    });
+    let post = http.request("POST","http://"+room.address+"/files")?;
+    let response = http.send(http.client(1,10000)?,post,64)?;
+    if let some(done) = task.next(jobs)? { let _ = done?; }
+    net.listener_close(room);
+    print(int_text(response.status));
+    print(option_ok_or(http.header(response,"Tus-Version"),"missing versions")?);
+    ok(())
+}
+```
+
+```text
+412
+1.0.0
+```
+
+### `http.serve_uploads_with`
+
+Pass the same listener, connection count, limits, stop token and upload handler as `serve_uploads`, followed by [Rejections](http_stream.md#create-a-resumable-upload). Its callback can attach protocol headers or a small reply body to an `accept` or `write` failure. The status must match the failure and the reply must be fixed. A wrong status, streaming reply or callback error yields 500. The server handles malformed HTTP, read deadlines and framing limits before invoking application code.
+
+### `http.tus_store`
+
+Accept a request head, an existing application-owned directory, a mount path and a maximum total file size in bytes. Return a per-request sink or an HTTP error code. Use `http_stream.Rejections(|_,code| http_stream.tus_error(code))` with `serve_uploads_with` to include version headers on early failures. Set a separate per-request budget in `Limits`.
+
+Use one stable root and size limit for a store. The mount path starts with a slash, contains nonempty segments of ASCII letters, digits, dots, underscores, hyphens or tildes, and has no trailing slash. Dot segments, query strings and paths longer than 1024 bytes are invalid. The handler serves [tus 1.0 creation and deferred length](http_stream.md#resume-an-upload).
+
+| Method and path at `/files` | Result |
+| --- | --- |
+| `OPTIONS /files` | Discover extensions and maximum size. |
+| `POST /files` | Create an empty upload and get its location. |
+| `HEAD /files/ID` | Query the committed offset, metadata and length. |
+| `PATCH /files/ID` | Append bytes at the current offset. A stale writer gets 409. |
+| `GET /files/ID/content` | Read a complete file or [byte ranges](http_stream.md#resume-a-download). An unfinished upload returns 409. |
+| `HEAD /files/ID/content` | Inspect the same download without receiving its bytes. |
+
+Each successful change commits an immutable directory using [fs.publish_dir](fs.md#publish-a-complete-directory). No lock spans a network read. The service requires no-replace directory publication, available on supported Linux, macOS and Windows filesystems. A restart ignores abandoned temporary directories. A crash can leave these on disk. Manage space, file count, cleanup, authentication and access control in the application. Protect all routes, including content downloads. Keep the root outside any public file tree and prevent other programs from editing it. Server-assigned IDs and client-supplied metadata have no authority to grant access.
+
 ## Serve a file
 
 A content handler can choose a different reader for every request. This example serves the last four bytes of a fixed sample file over loopback. The path comes from the program. Never turn request paths directly into file names.
