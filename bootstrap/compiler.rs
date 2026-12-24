@@ -130,6 +130,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("datagrid", StandardLibrary::Modules),
     ("desktop", StandardLibrary::Modules),
     ("devices", StandardLibrary::Modules),
+    ("devicetree", StandardLibrary::Modules),
     ("diff", StandardLibrary::Modules),
     ("disk", StandardLibrary::Modules),
     ("docopt", StandardLibrary::Modules),

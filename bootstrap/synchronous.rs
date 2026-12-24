@@ -321,6 +321,7 @@ embedded_modules! {
     "dsp" => include_str!("../stdlib/modules/dsp_types.rs"),
     "plot" => include_str!("../stdlib/modules/plot_types.rs"),
     "strokes" => include_str!("../stdlib/modules/strokes_types.rs"),
+    "devicetree" => include_str!("../stdlib/modules/devicetree_types.rs"),
     "calendar" => include_str!("../stdlib/modules/calendar_types.rs"),
     "cron" => include_str!("../stdlib/modules/cron_types.rs"),
     "case" => "",

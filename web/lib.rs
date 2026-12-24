@@ -82,6 +82,8 @@ pub mod atlas;
 pub mod vision;
 #[path = "../stdlib/modules/strokes.rs"]
 pub mod strokes;
+#[path = "../stdlib/modules/devicetree.rs"]
+pub mod devicetree;
 #[path = "../stdlib/modules/calendar.rs"]
 pub mod calendar;
 #[path = "../stdlib/modules/cron.rs"]

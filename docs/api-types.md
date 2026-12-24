@@ -952,6 +952,34 @@ One normalized archive name and its metadata. Size counts bytes. The final flag 
 
 A validated cpio archive and its name index. Use `initrd.entries`, `initrd.stat` and `initrd.read` to inspect it.
 
+### `devicetree.Tree`
+
+A validated [flattened devicetree](api/devicetree.md) with its header, memory reservations, nodes in document order and their properties. Its fields are private; use `devicetree.find`, `devicetree.property` and the other operations to inspect it.
+
+### `devicetree.Header`
+
+The blob version, the oldest version it remains compatible with, the physical ID of the boot CPU and the total size in bytes.
+
+`int version` · `int last_compatible` · `int boot_cpu` · `int size`
+
+### `devicetree.Entry`
+
+One node for `devicetree.encode`, named by its canonical path, with properties in output order.
+
+`text path` · `list<devicetree.Property> properties`
+
+### `devicetree.Property`
+
+A property name and its raw value. Decode cells and string lists with `devicetree.cells` and `devicetree.strings`.
+
+`text name` · `bytes value`
+
+### `devicetree.Region`
+
+A physical address and a size in bytes, from a memory reservation or a decoded `reg` property.
+
+`int address` · `int size`
+
 ### `fat.Source`
 
 One relative name and its contents for `fat.build`. A directory must have empty data. Missing parent directories are created automatically.

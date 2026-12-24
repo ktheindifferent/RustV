@@ -117,7 +117,7 @@ def module_sources(source, directory):
         yield with_includes(path.read_text(), directory), selected
 
 
-RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "calendar", "case", "cli", "collections", "color", "cron", "csv", "datagrid", "devices", "diff", "disk", "docopt", "dsp", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "fuzzy", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "calendar", "case", "cli", "collections", "color", "cron", "csv", "datagrid", "devices", "devicetree", "diff", "disk", "docopt", "dsp", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "fuzzy", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
 
 
 # These workers and codecs borrow callbacks, record metadata or streams.
@@ -166,6 +166,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "atlas": ("Cut",),
              "vision": ("Plan", "Component", "Segments", "Assignment"),
              "strokes": ("Hit",),
+             "devicetree": ("Header",),
              "dsp": ("Response", "Block", "AudioBlock"),
              "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",), "storage": ("Save",),
              "terminal": ("Colors", "Size"), "text": ("SplitPair",),

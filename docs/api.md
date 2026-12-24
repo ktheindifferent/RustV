@@ -226,6 +226,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`clock_metrics` · Read Linux clock synchronization](api/clock_metrics.md)
 - [`desktop` · Render and control a desktop form](api/desktop.md)
 - [`devices` · Sample switches, timers and sensors](api/devices.md)
+- [`devicetree` · Read and build devicetree blobs](api/devicetree.md)
 - [`directory_reader` · Visit a directory in batches](api/directory_reader.md)
 - [`directory_tree` · Traverse a directory tree](api/directory_tree.md)
 - [`disk` · Read and build partitioned disks](api/disk.md)
