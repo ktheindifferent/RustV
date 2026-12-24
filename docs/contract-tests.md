@@ -1854,6 +1854,15 @@ bytes written. Inputs `0` and `1` check the last three-byte literal
 length and the first four-byte one using about 48 MiB per trial.
 Other inputs check both sides of 64 KiB.
 
+Replay cases 0 through 7 in `kernel.zstandard` to check both symbols of
+a two-symbol distribution for literal lengths, offsets and match lengths.
+`test_kernel_zstd_sequence_tables` builds the codes by hand, then reuses
+all three tables with different literals in the next block. Input 5
+copies from four bytes back. Input 13 copies from eight bytes back.
+`test_kernel_zstd_invalid_tables` checks the first value past each
+alphabet, truncated probability codes, missing tables and invalid
+accuracy logs. Each bad block must return error 5 with intact guards.
+
 The [Zstandard trials](../tests/contracts/kernel/zstandard.rv) decode
 a frame made by the `zstd` command and compare its content with an
 independent byte sequence. They also exercise the streaming and

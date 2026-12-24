@@ -349,3 +349,163 @@ export fn test_kernel_zstd_page_sizes(int n, native.View data, native.Buffer are
     }
     0
 }
+
+// Construct a two-symbol FSE distribution without using the codec's
+// table generator. Log 5 gives 32 states. Skip the first 'base' symbols,
+// then give the two adjacent symbols 16 slots each. The last code uses
+// the upper half of the short-code range.
+fn _zs_pair(native.Buffer packet, int at, int base) -> int {
+    let mut bits = 0;
+    let mut pos = 4;
+    if base > 0 {
+        bits = 1 << pos;
+        pos += 5;
+        let mut skip = base - 1;
+        while skip >= 3 {
+            bits |= 3 << pos;
+            pos += 2;
+            skip -= 3;
+        }
+        bits |= skip << pos;
+        pos += 2;
+    }
+    bits |= (17 | (31 << 5)) << pos;
+    let length = (pos + 10 + 7) / 8;
+    for i in 0..length { native.put_u8(packet, at+i, bits >> (8*i)); }
+    at + length
+}
+
+fn _zs_sequence_header(native.Buffer packet, int at, int end, bool last) {
+    let word = ((end-at-3) << 3) | (if last { 5 } else { 4 });
+    for i in 0..3 { native.put_u8(packet, at+i, word >> (8*i)); }
+}
+
+// Kinds 0, 1 and 2 send a distribution for literal length, offset or
+// match length respectively. The other codes are run-length encoded.
+// Kind 3 uses three run-length codes. A second block repeats all three
+// tables with different literals. State 0 selects the first symbol,
+// state 16 the second (the 17th position in the spread).
+export fn test_kernel_zstd_sequence_tables(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let packet = native.region(arena,1040000,131084);
+    let kind = n % 4;
+    let high = if kind == 3 { 0 } else { (n/4) & 1 };
+    let min_size = if kind == 1 { 8 } else { 1 + high };
+    let size = min_size + _draw(n,0) % (16-min_size);
+    let match_min = if kind == 2 { high } else { 0 };
+    let code = match_min + _draw(n,1) % (32-match_min);
+    let offset = if kind == 1 { high } else { 0 };
+    let extra = (n/8) & 1;
+    let distance = if offset == 0 { 1 } else { 4 << extra };
+    let span = size + code + 3;
+    native.copy(packet,0,hex"28b52ffd0038",0,6);
+    let mut pos = 6;
+    for block in 0..2 {
+        let header = pos;
+        native.put_u8(packet,pos+3,size << 3);
+        pos += 4;
+        let first = _draw(n,2+block) & 255;
+        for i in 0..size {
+            let value = (first + i) & 255;
+            native.put_u8(packet,pos+i,value);
+            native.put_u8(work,block*span+i,value);
+        }
+        // Calculate expected bytes directly from the final distance
+        // bytes of this block, even for an overlapping copy.
+        for i in 0..(code+3) {
+            let src = block*span + size - distance + i % distance;
+            native.put_u8(work,block*span+size+i,native.u8(native.view(work),src));
+        }
+        pos += size;
+        native.put_u8(packet,pos,1);
+        pos += 1;
+        let mut marker = if kind == 3 { 1 } else { 32 + 16*high };
+        if block == 0 {
+            let mode = if kind == 3 { 0x54 } else { 0x54 + (1 << (6-2*kind)) };
+            native.put_u8(packet,pos,mode);
+            pos += 1;
+            for table in 0..3 {
+                let symbol = if table == 0 { size } else if table == 1 { offset } else { code };
+                if table == kind { pos = _zs_pair(packet,pos,symbol-high); }
+                else {
+                    native.put_u8(packet,pos,symbol);
+                    pos += 1;
+                }
+            }
+            if offset == 1 { marker = 2*marker + extra; }
+        } else {
+            native.put_u8(packet,pos,0xfc);
+            pos += 1;
+            // Offset code zero reuses the previous distance.
+            if kind == 1 { marker = 32; }
+        }
+        native.put_u8(packet,pos,marker);
+        pos += 1;
+        _zs_sequence_header(packet,header,pos,block == 1);
+    }
+    let frame = native.slice(native.view(packet),0,pos);
+    let plain = native.slice(native.view(work),0,2*span);
+    if _zs_decode(frame,arena,plain,true) != 0 || !_zs_guards(arena) {
+        return violation(report,b"sequence table or repeat changed bytes");
+    }
+    native.put_u8(packet,pos-1,0);
+    if _zs_decode(frame,arena,plain,true) != 5 || !_zs_guards(arena) {
+        return violation(report,b"accepted missing sequence end marker");
+    }
+    0
+}
+
+// One literal and one sequence. Keep the block size exact so that
+// malformed table descriptions reach the entropy reader.
+export fn test_kernel_zstd_invalid_tables(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let packet = native.region(arena,1040000,131084);
+    native.copy(packet,0,hex"28b52ffd0038000000086101",0,12);
+    let kind = n % 3;
+    let slot = 13 + kind;
+    let limit = if kind == 0 { 36 } else if kind == 1 { 32 } else { 53 };
+    for attempt in 0..9 {
+        native.copy(packet,12,hex"5401000001",0,5);
+        let mut end = 17;
+        if attempt == 0 {
+            // No table exists at the start of a frame.
+            native.put_u8(packet,12,0xfc);
+            end = 14;
+        } else if attempt == 1 {
+            end = slot;
+        } else if attempt == 2 {
+            let invalid = if n < 3 { limit } else { limit + _draw(n,4)%(256-limit) };
+            native.put_u8(packet,slot,invalid);
+        } else {
+            native.put_u8(packet,12,0x54 + (1 << (6-2*kind)));
+            if attempt == 3 { end = slot; }
+            else if attempt == 4 {
+                // A probability cut short inside its first code.
+                native.put_u8(packet,slot,0x10);
+                end = slot + 1;
+            } else if attempt == 5 {
+                // A zero run cut short before its final pair of bits.
+                native.copy(packet,slot,hex"10fe",0,2);
+                end = slot + 2;
+            } else if attempt == 6 {
+                // Skip more symbols than any of the alphabets contain.
+                native.put_u8(packet,slot,0x10);
+                native.fill_u8(packet,slot+1,6,255);
+                end = slot + 7;
+            } else if attempt == 7 {
+                // All 32 states assigned to just one symbol.
+                native.copy(packet,slot,hex"f003",0,2);
+                end = slot + 2;
+            } else {
+                // Accuracy log one above the permitted maximum.
+                native.put_u8(packet,slot,if kind == 1 { 4 } else { 5 });
+            }
+        }
+        _zs_sequence_header(packet,6,end,true);
+        let frame = native.slice(native.view(packet),0,end);
+        if _zs_decode(frame,arena,data,false) != 5 || !_zs_guards(arena) {
+            return violation(report,b"invalid sequence table or guard bytes");
+        }
+    }
+    0
+}

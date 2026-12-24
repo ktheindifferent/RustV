@@ -917,6 +917,12 @@ test compares both file lists and checks that each export has a direct
 test call. Use distinct private names in this combined build, which
 also links `core/random/random_draw.rv`. For independent decoder checks see
 `tests/contracts/kernel/zstandard.rv` and `tests/library/zstandard.py`.
+In `test_kernel_zstd_sequence_tables`, normalized counts of 16 and 16
+give a table of 32 slots. States 0 and 16 select opposite symbols.
+The expected bytes come from the final 1, 4 or 8 literals of the block.
+Keep these hand-built frames independent of the writer, which uses
+predefined tables. Run
+`python3 tools/contracts.py kernel.zstandard --stage 2 --cases 512 --seed 1067123 --sdk-coverage`.
 
 Use `python3 tools/contracts.py compiler.cursors stdlib.ui_view --stage 2 --sdk-coverage --cases 128`
 and `make check-contracts CONTRACT_FLAGS="--require-all --sdk-coverage"`.
