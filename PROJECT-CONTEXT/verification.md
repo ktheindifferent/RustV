@@ -1295,8 +1295,11 @@ on each stage when changing evaluation order.
 `language.updates` compares nested list, tuple, record and byte edits
 with a flat buffer and checks that propagation skips the write.
 `language.widths` uses i64 as a reference for signed operations through
-32 bits, including every signed byte pair. Run
-`python3 tools/contracts.py language.updates language.widths --stage 2 --cases 4096`.
+32 bits, including every signed byte pair. In `language.integers`,
+unsigned products through 32 bits fit an int. Keep the 64-bit
+multiplication reference independent of `math.mul_high` and wrapping
+arithmetic. It accumulates at most four 16-bit products per column.
+Run `python3 tools/contracts.py language.integers language.widths language.updates --stage 2 --cases 4096 --seed 1008001`.
 
 Run `python3 tools/contracts.py language.bits language.guards --stage 2 --cases 1024 --seed 748537`
 after changing shift lowering or compound updates. In `bits.rv`, drop

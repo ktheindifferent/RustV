@@ -58,17 +58,145 @@ fn test_checked_arithmetic() -> result<unit> {
     })
 }
 
-fn test_narrow_ops_exhaustive() {
-    // All byte operands, with a wider oracle and no dependence on random sampling.
+// A pair of unsigned 32-bit operands fits exactly in an int for sums
+// and products. Form differences only after accounting for the borrow.
+fn check_unsigned_result<T: integer>(int low, bool outside, int clamped, option<T> checked,
+                                     T saturated, T wrapped, (T, bool) flagged) {
+    test.equal(is_none(checked), outside);
+    if let some(value) = checked { test.equal(to_int(value), some(low)); }
+    test.equal(to_int(saturated), some(clamped));
+    test.equal(to_int(wrapped), some(low));
+    test.equal(to_int(flagged.0), some(low));
+    test.equal(flagged.1, outside);
+}
+
+fn check_unsigned_pair<T: integer>(T a, T b, int x, int y, int span) -> result<unit> {
+    test.equal(to_int(a), some(x));
+    test.equal(to_int(b), some(y));
+    let sum = x+y;
+    let product = x*y;
+    let difference = if x < y { span - (y-x) } else { x-y };
+    check_unsigned_result(sum%span, sum >= span, if sum >= span { span-1 } else { sum },
+        math.checked_add(a,b), math.saturating_add(a,b), math.wrapping_add(a,b), math.overflowing_add(a,b));
+    check_unsigned_result(difference, x < y, if x < y { 0 } else { difference },
+        math.checked_sub(a,b), math.saturating_sub(a,b), math.wrapping_sub(a,b), math.overflowing_sub(a,b));
+    check_unsigned_result(product%span, product >= span, if product >= span { span-1 } else { product },
+        math.checked_mul(a,b), math.saturating_mul(a,b), math.wrapping_mul(a,b), math.overflowing_mul(a,b));
+    test.equal(math.abs_diff(a,b), if x < y { y-x } else { x-y });
+    let q = math.checked_div(a,b);
+    let r = math.checked_rem(a,b);
+    let eq = math.checked_div_euclid(a,b);
+    let er = math.checked_rem_euclid(a,b);
+    if y == 0 {
+        test.expect(is_none(q) && is_none(r) && is_none(eq) && is_none(er), "division by zero");
+        return ok(());
+    }
+    test.equal(to_int(option_ok_or(q, "quotient")?), some(x/y));
+    test.equal(to_int(option_ok_or(r, "remainder")?), some(x%y));
+    test.equal(to_int(option_ok_or(eq, "Euclidean quotient")?), some(x/y));
+    test.equal(to_int(option_ok_or(er, "Euclidean remainder")?), some(x%y));
+    ok(())
+}
+
+fn test_narrow_ops_exhaustive() -> result<unit> {
     for x in 0..256 {
+        let a = option_ok_or(to_u8(x), "left byte")?;
         for y in 0..256 {
-            let a = option_unwrap_or(to_u8(x), 0u8);
-            let b = option_unwrap_or(to_u8(y), 0u8);
-            test.equal(math.checked_add(a, b), to_u8(x + y));
-            test.equal(math.checked_mul(a, b), to_u8(x * y));
-            test.equal(math.checked_sub(a, b), if x < y { none() } else { to_u8(x - y) });
-            test.equal(math.checked_div(a, b), if y == 0 { none() } else { to_u8(x / y) });
-            test.equal(math.checked_rem(a, b), if y == 0 { none() } else { to_u8(x % y) });
+            let b = option_ok_or(to_u8(y), "right byte")?;
+            check_unsigned_pair(a,b,x,y,256)?;
         }
     }
+    ok(())
+}
+
+fn test_language_unsigned_widths() -> result<unit> {
+    trials(|n| {
+        for span in [256, 65536, 4294967296] {
+            let x = n%span;
+            let second = draw(n,0)%span;
+            for y in [second, x, 0, 1, span/2, span-1-x, span-1] {
+                if span == 256 {
+                    check_unsigned_pair(option_ok_or(to_u8(x),"x8")?,option_ok_or(to_u8(y),"y8")?,x,y,span)?;
+                } else if span == 65536 {
+                    check_unsigned_pair(option_ok_or(to_u16(x),"x16")?,option_ok_or(to_u16(y),"y16")?,x,y,span)?;
+                } else {
+                    check_unsigned_pair(option_ok_or(to_u32(x),"x32")?,option_ok_or(to_u32(y),"y32")?,x,y,span)?;
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+// Multiply in base 65536. Each column has at most four 16-bit
+// products and the incoming carry, so the sum fits in 35 bits.
+fn full_product(int a, int b) -> (int, int) {
+    let mut carry = 0;
+    let mut low = 0;
+    let mut high = 0;
+    for column in 0..8 {
+        let mut total = carry;
+        for i in 0..4 {
+            if i <= column && column-i < 4 {
+                let left = (a >> (16*i)) & 65535;
+                let right = (b >> (16*(column-i))) & 65535;
+                total += left * right;
+            }
+        }
+        let digit = total % 65536;
+        carry = total / 65536;
+        if column < 4 { low += digit << (column*16); }
+        else { high += digit << ((column-4)*16); }
+    }
+    test.equal(carry, 0);
+    (low, high)
+}
+
+fn signed_word(int value) -> result<i64> {
+    let half = 1 << 63;
+    let offset = option_ok_or(to_i64(value%half), "word offset")?;
+    ok(if value < half { offset } else { -9223372036854775808i64 + offset })
+}
+
+fn test_language_wide_words() -> result<unit> {
+    trials(|x| {
+        let half = 1 << 63;
+        let a = signed_word(x)?;
+        test.equal(math.i64_from_bits(x), a);
+        test.equal(math.i64_bits(a), x);
+        for y in [draw(x,1), x, 0, 1, half-1, half, MAX_INT-x, MAX_INT] {
+            let b = signed_word(y)?;
+            let carry = x > MAX_INT-y;
+            let sum = if carry { x - (MAX_INT-y) - 1 } else { x+y };
+            let borrow = x < y;
+            let diff = if borrow { MAX_INT - (y-x) + 1 } else { x-y };
+            let (product, high) = full_product(x,y);
+            test.equal(math.mul_high(x,y), high);
+            check_unsigned_result(sum, carry, if carry { MAX_INT } else { sum },
+                math.checked_add(x,y), math.saturating_add(x,y), math.wrapping_add(x,y), math.overflowing_add(x,y));
+            check_unsigned_result(diff, borrow, if borrow { 0 } else { diff },
+                math.checked_sub(x,y), math.saturating_sub(x,y), math.wrapping_sub(x,y), math.overflowing_sub(x,y));
+            check_unsigned_result(product, high != 0, if high == 0 { product } else { MAX_INT },
+                math.checked_mul(x,y), math.saturating_mul(x,y), math.wrapping_mul(x,y), math.overflowing_mul(x,y));
+
+            // Signed and unsigned arithmetic keep the same low bits.
+            // Determine signed overflow separately, without negating MIN.
+            let sx = x >= half;
+            let sy = y >= half;
+            let ax = if sx { MAX_INT-x+1 } else { x };
+            let ay = if sy { MAX_INT-y+1 } else { y };
+            let limit = if sx != sy { half } else { half-1 };
+            let mul_overflow = ay != 0 && ax > limit/ay;
+            let signed_sum = signed_word(sum)?;
+            let signed_diff = signed_word(diff)?;
+            let signed_product = signed_word(product)?;
+            test.equal(math.overflowing_add(a,b), (signed_sum, sx == sy && sx != (sum >= half)));
+            test.equal(math.overflowing_sub(a,b), (signed_diff, sx != sy && sx != (diff >= half)));
+            test.equal(math.overflowing_mul(a,b), (signed_product, mul_overflow));
+            test.equal(math.wrapping_add(a,b), signed_sum);
+            test.equal(math.wrapping_sub(a,b), signed_diff);
+            test.equal(math.wrapping_mul(a,b), signed_product);
+        }
+        ok(())
+    })
 }

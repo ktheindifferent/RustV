@@ -430,15 +430,19 @@ after an exact midpoint between adjacent floats. Integer powers of ten
 exercise the exact decimal conversion even with `--cases 1`. Run both with
 `python3 tools/contracts.py stdlib.math stdlib.text --seed 738126 --cases 2048`.
 
-The [signed width tests](../tests/contracts/language/widths.rv) check every
-pair of signed bytes. They derive checked, saturating, wrapping and
-overflow results with wider arithmetic. They also check the division
-identity and the bounds of Euclidean remainders on generated 8-, 16-
-and 32-bit values. The [nested write tests](../tests/contracts/language/updates.rv)
+The [signed](../tests/contracts/language/widths.rv) and
+[unsigned](../tests/contracts/language/integers.rv) tests check all
+65,536 byte pairs for each type. Wider arithmetic gives the expected
+checked, saturating, wrapping and overflowing results. Generated 8-,
+16- and 32-bit inputs cover both division conventions and zero divisors.
+For 64-bit inputs, the tests multiply four 16-bit digits per operand
+to check both halves of the product and signed and unsigned overflow.
+
+The [nested write tests](../tests/contracts/language/updates.rv)
 compare each edit with a flat reference buffer and check the order of
 index and value expressions. Invalid replacements and a failed `?`
-must leave the destination intact. Run both with
-`python3 tools/contracts.py language.widths language.updates --cases 4096`.
+must leave the destination intact. Run all three suites with
+`python3 tools/contracts.py language.integers language.widths language.updates --cases 4096 --seed 1008001`.
 
 Run `python3 tools/contracts.py language.bits language.guards --stage 2 --seed 748537 --cases 1024`
 to check shifts and bit masks. The [bit tests](../tests/contracts/language/bits.rv)
