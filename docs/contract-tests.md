@@ -718,6 +718,22 @@ budgets and 65,536 nonempty chunks. Replay `1` uses 1 KiB size lines to
 fill exactly 1 MiB of chunk framing, then adds a single byte. These cases
 use byte buffers and require no server.
 
+## Check time zone boundaries
+
+```sh
+python3 tools/contracts.py stdlib.time stdlib.time_zones --stage 2 --seed 449122 --cases 256
+```
+
+The [time zone tests](../tests/contracts/stdlib/time_zones.rv) subtract
+a generated offset from a known local clock, then check the formatted
+date, fractional seconds and suffix. The first and last seconds of local
+years 0000 and 9999 can fall outside those years in UTC.
+
+The named cases use the bundled 2025b data. They compare offsets one
+second before and at each selected transition. Examples include the
+half-hour change on Lord Howe Island and the date skipped in Apia.
+The tests also check the offset at each signed 64-bit timestamp limit.
+
 ## Check URL normalization and transport fields
 
 ```sh
@@ -731,6 +747,12 @@ and delimiters, compare alternate numeric host spellings and check
 that serialized URLs parse back to the same record. They exercise
 Unicode domains, empty query and fragment fields, file drives and
 path component boundaries in pagination links.
+
+Each IPv6 prefix from 0 through 128 has a fixed example. Generated
+cases check all 128 bits of both endpoints. Changing a single bit
+inside the prefix must move the address outside the block. A changed
+host bit keeps it inside. The tests also compare subnet containment
+in both directions and reject malformed decimal prefixes.
 
 The [policy tests](../tests/contracts/stdlib/url_policy.rv) pass
 the real RustV parser and transport helpers the same NFC normalization

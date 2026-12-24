@@ -339,6 +339,13 @@ These suites target `fs`, `color`, `hash` and `url` under different file
 names. Check both the module mapping and the direct calls. A probe may
 record a hit even if the suite omits the function from its report.
 
+Run `python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.url stdlib.url_inputs stdlib.url_policy --stage 2 --cases 256 --seed 449122 --sdk-coverage --timeout 1200`.
+The time anchors come from the IANA 2025b transitions pinned in
+`tools/zone_offsets.py`. Recheck both signed timestamp limits and the
+local transition dates when updating that data. Link `core/url.rv` in
+the policy suite to construct inconsistent IP records and prefix widths.
+Keep valid IPv6 bit checks on the public SDK path in `url_inputs.rv`.
+
 Run `python3 tools/contracts.py stdlib.spatial --stage 2 --cases 2048 --seed 821771 --sdk-coverage --timeout 1200`.
 The graph and tensor operations need direct calls inside trials.
 The fixed examples in `tests/contracts/stdlib/spatial.rv` alone miss

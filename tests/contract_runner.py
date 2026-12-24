@@ -56,7 +56,9 @@ for stem, targets in {
     "color_input": {"color.parse", "color.packed_rgba", "color.components"},
     "compression": {"hash.adler32_append", "hash.crc32_append"},
     "filesystem": {"fs.create_text", "fs.read_range_stamped", "fs.read_text_bounded"},
-    "url_inputs": {"url.host", "url.ip", "url.parse", "url.resolve"},
+    "time_zones": {"time.zone_offset", "time.format_zoned"},
+    "url_inputs": {"url.host", "url.ip", "url.parse", "url.resolve",
+                   "url.network", "url.contains_ip", "url.contains_network"},
 }.items():
     extra, = contracts.select(report["suites"], ["stdlib." + stem])
     assert targets <= set(extra["calls"]), (stem, targets - set(extra["calls"]))
@@ -111,7 +113,8 @@ assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_cap
 assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule")
 urls, = contracts.select(report["suites"], ["stdlib.url_policy"])
 assert {"test_socket_records", "test_origin_and_user_fields", "test_punycode_scalar_limits"} <= set(urls["properties"])
-assert {"url_transport", "url_idna", "url_punycode"} <= set(contracts.COMPANIONS[urls["name"]])
+assert "test_url_invalid_blocks" in urls["properties"]
+assert {"url", "url_transport", "url_idna", "url_punycode"} <= set(contracts.COMPANIONS[urls["name"]])
 websocket, = contracts.select(report["suites"], ["stdlib.websocket"])
 assert {"test_websocket_upgrade", "test_websocket_upgrade_rejections", "test_websocket_headers",
         "test_websocket_message_bounds", "test_websocket_round_trip", "test_websocket_fragments",

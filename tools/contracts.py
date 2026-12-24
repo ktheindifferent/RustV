@@ -82,6 +82,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.tensor_quantized": ("tensor",),
     "stdlib.spatial": ("tensor", "autodiff"),
     "stdlib.text_decimal": ("text",),
+    "stdlib.time_zones": ("time",),
     "stdlib.ui_view": ("ui",),
     "stdlib.url_inputs": ("url",),
     "stdlib.vision_inputs": ("vision",),
@@ -137,7 +138,7 @@ COMPANIONS = {
     "stdlib.system": ("desktop_messages", "json_path"),
     "stdlib.task_policy": ("task", "task_state", "task_schedule"),
     "stdlib.url_policy": (
-        "unicode_properties", "url_address", "url_parts", "url_number", "url_punycode",
+        "unicode_properties", "url", "url_address", "url_parts", "url_number", "url_punycode",
         "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope",
     ),
     "stdlib.playback": ("audio", "wav"),

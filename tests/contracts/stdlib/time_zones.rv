@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std time;
+use std math;
+use std test;
+
+fn fixed_zone(int n) -> (text, text, text, i64) {
+    let minutes = n%1440;
+    let hours = minutes/60;
+    let part = minutes%60;
+    let negative = draw(n,0)%2 == 1;
+    let sign = if negative { "-" } else { "+" };
+    let zone = f"{sign}{hours:02}:{part:02}";
+    let suffix = if minutes == 0 { "Z" } else { zone };
+    let seconds = math.i64_from_bits(minutes*60);
+    (zone, f"{sign}{hours:02}{part:02}", suffix, if negative { -seconds } else { seconds })
+}
+
+// These midnights are independent calendar anchors. Shift UTC in the
+// opposite direction to hold the expected local day and clock fixed.
+fn test_time_fixed_zones() -> result<unit> {
+    let days = [
+        (-62167219200i64,"0000-01-01"), (-62135596800i64,"0001-01-01"),
+        (-12219292800i64,"1582-10-15"), (-11670998400i64,"1600-02-29"),
+        (-2209075200i64,"1899-12-31"), (-2203891200i64,"1900-03-01"),
+        (-86400i64,"1969-12-31"), (0i64,"1970-01-01"),
+        (951782400i64,"2000-02-29"), (2147472000i64,"2038-01-19"),
+        (4107542400i64,"2100-03-01"), (13574563200i64,"2400-02-29"),
+        (253402214400i64,"9999-12-31")
+    ];
+    trials(|n| {
+        let (zone,compact,suffix,offset) = fixed_zone(n);
+        let (midnight,date) = days[draw(n,1)%list_len(days)];
+        let clock = draw(n,2)%86400;
+        let hour = clock/3600;
+        let minute = clock/60%60;
+        let second = clock%60;
+        let instant = midnight + math.i64_from_bits(clock) - offset;
+        let prefix = f"{date}T{hour:02}:{minute:02}:{second:02}";
+        let digits = 1+draw(n,3)%999;
+        let fractions = [(0,""), (digits*1000000,f".{digits:03}"),
+                         (digits*1000,f".{digits:06}"), (digits,f".{digits:09}")];
+        let (nanos,fraction) = fractions[n%4];
+        for name in [zone,compact] {
+            test.equal(time.zone_offset(name,instant)?,offset);
+            let stamp = time.format_zoned(name,instant,nanos)?;
+            test.equal(stamp,prefix+fraction+suffix);
+        }
+        ok(())
+    })
+}
+
+fn test_time_local_year_limits() -> result<unit> {
+    trials(|n| {
+        let (zone,compact,suffix,offset) = fixed_zone(n);
+        let lo = -62167219200i64 - offset;
+        let hi = 253402300799i64 - offset;
+        test.equal(time.format_zoned(compact,lo,0)?,"0000-01-01T00:00:00"+suffix);
+        test.equal(time.format_zoned(zone,hi,999999999)?,"9999-12-31T23:59:59.999999999"+suffix);
+        for outside in [math.i64_from_bits(1 << 63),lo-1i64,hi+1i64,9223372036854775807i64] {
+            test.equal(time.zone_offset(zone,outside)?,offset);
+            test.expect(is_err(time.format_zoned(zone,outside,0)),"outside local calendar");
+        }
+        for bad in [MAX_INT,1000000000+n%1000000000] {
+            test.expect(is_err(time.format_zoned(zone,lo,bad)),"invalid nanoseconds");
+        }
+        ok(())
+    })
+}
+
+fn test_time_invalid_zones() -> result<unit> {
+    trials(|n| {
+        let instant = math.i64_from_bits(n);
+        let large = 24+draw(n,1)%76;
+        let minutes = 60+draw(n,2)%40;
+        let hours = n%24;
+        let (zone,compact,_,_) = fixed_zone(n);
+        for bad in [zone+" ",compact+"0",f"-{large}:00",f"+{hours:02}{minutes}",
+                    f"+{hours:02}.00",f"-{hours:02}:٠",f"−{hours:02}:00","UTC"+zone,
+                    "Etc/UTC\x00","utc","Asia/Kathmandu/","Pacific/Chatham "] {
+            test.expect(is_err(time.zone_offset(bad,instant)),"invalid zone");
+            test.expect(is_err(time.format_zoned(bad,0i64,0)),"invalid zone in date");
+        }
+        ok(())
+    })
+}
+
+// IANA 2025b anchors include a half-hour fold, a skipped calendar day,
+// sub-minute offsets and the first and last spans of each zone.
+struct ZoneCut(text zone, i64 change, i64 before, i64 after, text first, i64 past, i64 future);
+
+fn test_time_named_offsets() -> result<unit> {
+    let changes = [
+        ZoneCut("Africa/Monrovia",63593070i64,-2670i64,0i64,
+                "1972-01-07T00:44:30Z",-2588i64,0i64),
+        ZoneCut("Antarctica/Casey",1583596800i64,39600i64,28800i64,
+                "2020-03-08T00:00:00+08:00",0i64,28800i64),
+        ZoneCut("Asia/Kathmandu",504901800i64,19800i64,20700i64,
+                "1986-01-01T00:15:00+05:45",20476i64,20700i64),
+        ZoneCut("Australia/Lord_Howe",1617462000i64,39600i64,37800i64,
+                "2021-04-04T01:30:00+10:30",38180i64,39600i64),
+        ZoneCut("Europe/Dublin",-1680471279i64,2079i64,0i64,
+                "1916-10-01T02:25:21Z",-1521i64,0i64),
+        ZoneCut("Pacific/Apia",1325239200i64,-36000i64,50400i64,
+                "2011-12-31T00:00:00+14:00",45184i64,46800i64)
+    ];
+    trials(|n| {
+        let item = changes[n%list_len(changes)];
+        let zone = item.zone;
+        let at = item.change;
+        let distance = math.i64_from_bits(draw(n,0)%86400);
+        test.equal(time.zone_offset(zone,at-1i64-distance)?,item.before);
+        test.equal(time.zone_offset(zone,at-1i64)?,item.before);
+        test.equal(time.zone_offset(zone,at)?,item.after);
+        test.equal(time.zone_offset(zone,at+distance)?,item.after);
+        test.equal(time.format_zoned(zone,at,0)?,item.first);
+        test.equal(is_ok(time.format_zoned(zone,at-1i64,1)),item.before%60i64 == 0i64);
+        test.equal(time.zone_offset(zone,math.i64_from_bits(1 << 63))?,item.past);
+        test.equal(time.zone_offset(zone,9223372036854775807i64)?,item.future);
+        ok(())
+    })
+}
