@@ -1037,6 +1037,12 @@ Run `python3 tests/compiler/compiler_fuzz.py --fields --native --seed 0 --cases 
 to compare all stages. Keep the method in a second file of the defining
 module and the caller outside it. The two files must share private fields.
 
+Run `python3 tools/contracts.py language.diagnostics compiler.record_rules compiler.diagnostic_spans --seed 762010 --cases 96`
+to check field modifiers and diagnostic locations together. In
+`test_language_record_migrations`, compare offsets against the byte length
+of the generated prefix and columns against its last line in scalars.
+Keep the first checkpoint inside the preceding UTF-8 character.
+
 Run `python3 tools/contracts.py compiler.snapshots compiler.declarations compiler.headers compiler.graphs --seed 6914378 --cases 1024`,
 `python3 tests/compiler/edit_sessions.py` and `python3 tests/stages/incremental.py`.
 Return no body spans when an opening brace is stale. An unmatched closing

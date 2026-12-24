@@ -2260,6 +2260,12 @@ and UTF-8 byte span. Replay input `1` creates ten independent errors
 and expects recovery to stop at eight. The generated files stay in a
 temporary directory and are never executed.
 
+Generated JSON and CSV declarations also combine Unicode aliases with
+defaults and strict decoding. Replay input `2` for a duplicate name and
+`10` for a default of the wrong type. The diagnostic must select the
+second alias or the declared type. Each file puts a multibyte character
+across byte 1024 to test position lookup with both LF and CRLF endings.
+
 The same suite tries nested type arguments in fields, callbacks, return
 types, aliases and trait bounds. A generic record can take an argument.
 A type parameter already names a complete type. The checker must flag

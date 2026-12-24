@@ -192,6 +192,60 @@ fn test_language_data_modifiers() -> result<unit> {
     })
 }
 
+// Put a multibyte character across a 1 KiB position checkpoint.
+// The source span counts bytes while the user-facing column counts scalars.
+fn test_language_record_migrations() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path,"fields.rv");
+    trials(|n| {
+        let format = if draw(n,0)%2==0 { "json" } else { "csv" };
+        let suffix = int_text(n);
+        let value = "value"+suffix;
+        let next = "next"+suffix;
+        let old = "\"旧🌱"+suffix+"\"";
+        let record = format+" struct Row(";
+        let aliased = record+"alias("+old+") ";
+        let tail = " int "+value+", int "+next+");";
+        let first = "Row."+value+": ";
+        let (before,token,after,message) = match n%12 {
+            0 { (aliased+"default((2+1))","",tail,"") }
+            1 { (record,"alias","(\""+next+"\")"+tail,first+"duplicate input name \""+next+"\"") }
+            2 { (aliased+"int "+value+", ","alias","("+old+") int "+next+");",
+                 "Row."+next+": duplicate input name "+old) }
+            3 { (aliased+"default(1) ","default","(4)"+tail,first+"duplicate default for field") }
+            4 { (aliased,"default","()"+tail,first+"default needs a constant value") }
+            5 { (aliased,"alias","(\"\")"+tail,first+"alias needs a nonempty string literal") }
+            6 { (aliased,"default","((1+2)) "+value+");",first+"expected a field type after the modifier") }
+            7 { (format+" ","strict"," strict struct Row(int "+value+");","duplicate strict modifier") }
+            8 { ("","strict"," struct Row(int "+value+");","strict requires a json or csv record") }
+            9 { ("struct Row(","default","(1)"+tail,first+"alias and default require a json or csv record") }
+            10 { (aliased+"default(false) ","int"," "+value+");","expected `int`, found `bool`") }
+            _ { (aliased+"default(2) ","bool"," "+value+");","expected `bool`, found `int`") }
+        };
+        let newline = if n%2==0 { "\r\n" } else { "\n" };
+        let imports = "use std json; use std csv; //";
+        let line = imports + text.repeat("x",1023-text.byte_len(imports)) + "雪" + newline;
+        let indent = text.repeat(" ",draw(n,1)%13);
+        let left = line+indent+before;
+        let report = contract_check(driver,file,left+token+after+newline+"fn sample() {}"+newline)?;
+        test.equal(report.ok,message=="");
+        test.equal(list_len(report.diagnostics),if message=="" { 0 } else { 1 });
+        if message!="" {
+            let issue = report.diagnostics[0];
+            test.equal(issue.message,message);
+            test.equal(issue.severity,"error");
+            test.equal(issue.code,if n%12>=10 { some("E0308") } else { none() });
+            let at = issue.location;
+            let start = text.byte_len(left);
+            test.equal(at.path,path_text(file)?);
+            test.equal((at.line,at.column),(2,1+text.char_count(indent+before)));
+            test.equal((at.start,at.end),(start,start+text.byte_len(token)));
+        }
+        ok(())
+    })
+}
+
 // Check that only top-level commas separate explicit type arguments.
 // The callback and its input list use the same concrete types as the
 // call, so all valid arities must work for references and direct calls.
