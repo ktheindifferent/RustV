@@ -283,7 +283,11 @@ after concurrent configuration changes.
 ### Buffered readers
 
 `core/io/io_read.rv` checks read sizes and seek distances, retries interrupted
-chunks, and chooses when to consume a non-seekable stream. A file may seek
+chunks and opens, and chooses when to consume a non-seekable stream.
+`io.open` and `io.open_text_file` return the same plain OS message.
+`io.open_detailed` retains the native cause. Only an interrupted attempt
+returns `none()` to the shared retry loop. Check missing paths with
+`python3 tests/stages/io_scopes.py`. A file may seek
 past EOF. `read_stdin` consumes at most the requested prefix, including
 a full unsigned length. Never probe the next byte as `read_all` does.
 Keep the cursor locked while `read_byte` decides whether to advance.

@@ -6,8 +6,9 @@ pub type TextReader = Arc<Mutex<io::BufReader<std::fs::File>>>;
 
 pub fn rv_open_text_file(path: PathBuf) -> TaskFuture<Result<TextReader, String>> {
     Box::pin(worker(move || {
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        Ok(Arc::new(Mutex::new(io::BufReader::new(file))))
+        read::rustv::rv_open_text_file(|| {
+            stream::open_input(&path, |input| Arc::new(Mutex::new(input)))
+        })
     }))
 }
 

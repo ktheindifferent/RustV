@@ -14,10 +14,27 @@ fn _positive(int size) -> bool {
     size > 0 && size <= MAX_BYTES
 }
 
-fn _retry(mut fn() -> result<option<int>,error.Error> attempt) -> result<int,error.Error> {
+// Only an interruption is retryable. The native attempt returns the
+// completed reader so retries never construct a second buffered cursor.
+fn _retry<T>(mut fn() -> result<option<T>,error.Error> attempt) -> result<T,error.Error> {
     loop {
-        if let some(count) = attempt()? { return ok(count); }
+        if let some(item) = attempt()? { return ok(item); }
     }
+}
+
+fn open_detailed<T>(mut fn() -> result<option<T>,error.Error> attempt) -> result<T,error.Error> {
+    _retry(attempt)
+}
+
+fn open<T>(mut fn() -> result<option<T>,error.Error> attempt) -> result<T> {
+    match open_detailed(attempt) {
+        ok(reader) { ok(reader) }
+        err(issue) { err(plain(issue)) }
+    }
+}
+
+fn open_text_file<T>(mut fn() -> result<option<T>,error.Error> attempt) -> result<T> {
+    open(attempt)
 }
 
 fn read_chunk_detailed(int size, mut fn(int) -> result<bytes,error.Error> read)

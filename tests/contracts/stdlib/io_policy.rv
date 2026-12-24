@@ -343,3 +343,44 @@ fn test_stream_stdin_prefix() -> result<unit> {
         ok(())
     })
 }
+
+fn test_open_retries_only_interruptions() -> result<unit> {
+    trials(|n| {
+        let repeats = n%5;
+        let mut calls = 0;
+        let opened = open_detailed(|| {
+            calls += 1;
+            if calls <= repeats { return ok(none()); }
+            if n%2 == 0 { return err(error.with_code(error.new("absent"),"missing")); }
+            ok(some((n,"reader")))
+        });
+        test.equal(calls,repeats+1);
+        match opened {
+            ok(reader) {
+                test.equal(n%2,1);
+                test.equal(reader,(n,"reader"));
+            }
+            err(issue) {
+                test.equal(n%2,0);
+                test.equal(error.code(issue),some("missing"));
+            }
+        };
+        calls = 0;
+        let bytes: result<int> = open(|| {
+            calls += 1;
+            if calls <= repeats { return ok(none()); }
+            err(error.new("denied"))
+        });
+        test.equal(calls,repeats+1);
+        test.equal(bytes,err("denied"));
+        calls = 0;
+        let lines = open_text_file(|| {
+            calls += 1;
+            if calls <= repeats { return ok(none()); }
+            ok(some("reader"))
+        });
+        test.equal(calls,repeats+1);
+        test.equal(lines,ok("reader"));
+        ok(())
+    })
+}

@@ -477,3 +477,20 @@ fn test_io_fold_recovery() -> result<unit> {
         ok(())
     })
 }
+
+fn test_file_open_errors() -> result<unit> {
+    let temp = fs.temporary()?;
+    let input = fs.join(temp.path,"missing");
+    let err(issue) = io.open_detailed(input) else { return err("missing file opened"); };
+    test.equal(error.message(issue),"open input");
+    test.equal(error.kind(issue),some("not_found"));
+    test.expect(is_some(error.os_code(issue)),"missing OS error");
+    let err(message) = io.open(input) else { return err("unexpected byte reader"); };
+    let err(problem) = io.open_text_file(input) else { return err("unexpected text reader"); };
+    test.equal(message,error.message(error.root(issue)));
+    test.equal(problem,message);
+    io.with_writer(input, |out| io.write(out,b"ok"))?;
+    let ok(reader) = io.open_detailed(input) else { return err("existing file failed"); };
+    test.equal(io.read_all(reader,2)?,b"ok");
+    io.close(reader)
+}

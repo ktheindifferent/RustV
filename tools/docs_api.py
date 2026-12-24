@@ -167,6 +167,7 @@ ADAPTER_SIGNATURES = {
     "io.with_reader", "io.with_writer",
     "io.stage", "io.stage_detailed", "io.commit", "io.commit_detailed", "io.discard",
     "io.commit_until", "io.commit_until_detailed",
+    "io.open", "io.open_detailed", "io.open_text_file",
     "io.tail_lines", "io.prompt_line", "io.secret_line",
     "io.close", "io.tell", "io.peek_byte", "io.read_byte", "io.read_stdin",
     "io.next_line", "io.next_line_bounded", "io.read_until",

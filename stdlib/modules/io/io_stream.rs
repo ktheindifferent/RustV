@@ -44,15 +44,27 @@ pub async fn rv_stdin() -> Reader {
     Reader(None)
 }
 
+pub(super) fn open_input<T>(
+    path: &std::path::Path,
+    wrap: impl FnOnce(BufReader<File>) -> T,
+) -> Result<Option<T>, Error> {
+    match File::open(path) {
+        Ok(file) => Ok(Some(wrap(BufReader::new(file)))),
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
+        Err(e) => Err(Error::native("open input", e)),
+    }
+}
+
+fn buffered(path: &std::path::Path) -> Result<Option<Reader>, Error> {
+    open_input(path, |input| Reader(Some(Handle::new(input))))
+}
+
 pub fn rv_open(path: PathBuf) -> TaskFuture<Result<Reader, String>> {
-    Box::pin(async move { rv_open_detailed(path).await.map_err(Error::plain) })
+    Box::pin(worker(move || rustv::rv_open(|| buffered(&path))))
 }
 
 pub fn rv_open_detailed(path: PathBuf) -> TaskFuture<Result<Reader, Error>> {
-    Box::pin(worker(move || {
-        let file = File::open(path).map_err(|e| Error::native("open input", e))?;
-        Ok(Reader(Some(Handle::new(BufReader::new(file)))))
-    }))
+    Box::pin(worker(move || rustv::rv_open_detailed(|| buffered(&path))))
 }
 
 fn chunk(reader: &Reader, size: u64) -> Result<Arc<[u8]>, Error> {
