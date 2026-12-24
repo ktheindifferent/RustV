@@ -381,3 +381,103 @@ fn test_html_waveform() -> result<unit> {
     }
     ok(())
 }
+
+fn test_html_media_limits() -> result<unit> {
+    trials(|n| {
+        let value = "Note "+sample_text(n);
+        let label = html_escaped(value);
+        let path = f"/take/{n}?view=1&part=2";
+        let address = f"/take/{n}?view=1&amp;part=2";
+        let link = "<a href=\""+address+"\">"+label+"</a>";
+        let prefix = "<audio src=\""+address+"\" controls preload=\"metadata\" aria-label=\""+label+"\">";
+        test.equal(h.render(h.audio(path,value)?),prefix+link+"</audio>");
+        let bad = ["//outside","/?a=%ff","/%2E%2e/a","/a%2Fb","/a\\b","/a#x","/a\r","/a?x=%"][n%8];
+        let track = h.Captions("en",value,bad,true);
+        test.expect(is_err(h.video(path,value,12,12,none(),[track])) &&
+            is_err(h.video(path,value,12,12,some(bad),[])) &&
+            is_err(h.audio(bad,value)) && is_err(h.download(bad,value)),"invalid media address");
+        let blank = [""," ","\t","\u{3000}"][n%4];
+        test.expect(is_err(h.audio(path,blank)) && is_err(h.download(path,blank)),"empty media label");
+        let count = 1+n%6;
+        let mut tracks = list<h.Captions>();
+        let active = draw(n,0)%count;
+        for i in 0..count { push(tracks,h.Captions(f"en-{i}",f"Track {i}",path,i == active)); }
+        let markup = h.render(h.video(path,value,1,MAX_INT,none(),tracks)?);
+        test.equal(list_len(text_split(markup,"<track ")),count+1);
+        test.equal(list_len(text_split(markup," default>")),2);
+        test.expect(text_contains(markup,"label=\"Track "+int_text(active)+"\" default>"),"wrong default");
+        let repeated = h.Captions(f"EN-{active}","  Track "+int_text(active)+"\t",path,false);
+        let second = h.Captions("fr","Other",path,true);
+        let invalid = ["1a","en-","en--xyz","en-\u{ad}","en-abc_def","e","en-123456789"][n%7];
+        for last in [repeated,second,h.Captions(invalid,"Other",path,false)] {
+            let mut changed = tracks;
+            push(changed,last);
+            test.expect(is_err(h.video(path,value,1,1,none(),changed)),"invalid track list");
+        }
+        if n == 0 {
+            let lang = "en"+text.repeat("-abc12345",14);
+            let full = [for i in 0..64 { h.Captions(lang,int_text(i),path,i == 63) }];
+            test.equal(text.byte_len(lang),128);
+            test.expect(is_ok(h.video(path,value,1,1,none(),full)),"valid track limit");
+            let mut extra = full;
+            push(extra,h.Captions("en","last",path,false));
+            test.expect(is_err(h.video(path,value,1,1,none(),extra)),"track count");
+            let long = h.Captions(lang+"-a","long",path,false);
+            test.expect(is_err(h.video(path,value,1,1,none(),[long])),"language length");
+            let exact = "/x?a="+text.repeat("x",8187);
+            test.expect(is_ok(h.audio(exact,value)) && is_err(h.audio(exact+"x",value)),"media path length");
+        }
+        ok(())
+    })
+}
+
+// Samples are (index-20)/16. Work in integer sixteenths for an
+// independent half-up rounding calculation at every vertical position.
+fn html_meter_y(int index) -> int {
+    if index <= 4 { return 2000; }
+    if index >= 36 { return 0; }
+    ((36-index)*1000+8)/16
+}
+
+fn test_html_meter_path() -> result<unit> {
+    trials(|n| {
+        let label = "Level "+sample_text(n);
+        let safe = html_escaped(label);
+        let count = 1+n%31;
+        let mut samples = list<f32>();
+        let mut expected = "";
+        for i in 0..count {
+            let a = draw(n,2*i)%41;
+            let b = if (i&1) == 0 { a } else { draw(n,2*i+1)%41 };
+            push(samples,math.from_int(a)/16.0-1.25);
+            push(samples,math.from_int(b)/16.0-1.25);
+            let mut top = html_meter_y(if a<b { b } else { a });
+            let mut bottom = html_meter_y(if a<b { a } else { b });
+            if top == bottom {
+                if top == 2000 { top = 1999; } else { bottom += 1; }
+            }
+            let x = 4*i+2;
+            expected += f"M{x} {top}V{bottom}";
+        }
+        let levels = pcm.levels(samples,2,count)?;
+        let preview = h.render(h.waveform(label,levels,12,16384)?);
+        let width = 4*count;
+        test.expect(text_contains(preview,"<title>"+safe+"</title>") &&
+            text_contains(preview,"aria-label=\""+safe+"\"") &&
+            text_contains(preview,"viewBox=\"0 0 "+int_text(width)+" 2000\"") &&
+            text_contains(preview,"d=\""+expected+"\""),"waveform columns or escaping");
+        for side in [0,11,16385,MAX_INT] {
+            test.expect(is_err(h.waveform(label,levels,side,500)) &&
+                is_err(h.waveform(label,levels,500,side)),"invalid waveform dimension");
+        }
+        test.expect(is_err(h.waveform(" \t",levels,12,12)) && is_err(h.waveform(label,[],12,12)),
+            "empty waveform");
+        if n == 0 {
+            let limit = pcm.levels([0.0;4097],1,4097)?;
+            let largest = h.render(h.waveform(label,limit[..4096],16384,12)?);
+            test.expect(text_contains(largest,"M16382 1000V1001") &&
+                is_err(h.waveform(label,limit,12,12)),"waveform column limit");
+        }
+        ok(())
+    })
+}

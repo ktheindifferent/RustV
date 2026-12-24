@@ -188,4 +188,4 @@ fn main() -> result<unit> {
 
 Supply interleaved `f32` samples, a positive channel count and a desired column count from 1 to 65,536. The resulting [levels](../api-types.md) cover every input frame exactly once. Empty input yields an empty list. Nonfinite samples and incomplete frames are errors.
 
-The actual count `k` is the smaller of the frame count and column count. Column `i` starts at `floor(i * frames / k)` and ends just before the next column. Minimum and maximum sample values retain the original scale. The RMS calculation squares and accumulates samples in `f64`. Pass up to 4,096 columns to [html.waveform](html.md#draw-a-waveform) for an SVG preview.
+The actual count `k` is the smaller of the frame count and column count. Column `i` starts at `floor(i * frames / k)` and ends just before the next column. Minimum and maximum sample values retain the original scale. The RMS calculation adds squared samples in `f64` with compensation for rounding. The result stays between the smallest and largest absolute sample values in the column. Pass up to 4,096 columns to [html.waveform](html.md#draw-a-waveform) for an SVG preview.

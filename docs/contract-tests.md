@@ -639,6 +639,24 @@ the simplifier reaches its work limit it must preserve the entire tail.
 Other inputs vary pauses, pressure, clipping bounds and invalid
 coordinates, including values one floating-point step beyond a limit.
 
+## Check PCM levels and media previews
+
+```sh
+python3 tools/contracts.py stdlib.pcm stdlib.html --stage 2 --seed 651118 --cases 2048 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.pcm stdlib.html --replay 0
+```
+
+The [level tests](../tests/contracts/stdlib/pcm.rv) place a single peak
+before, among and after quiet values. They also alternate the signs of
+samples of equal magnitude. The resulting RMS must match that magnitude
+exactly. Replay `0` checks three lengths that previously rounded outside
+the bin and verifies the final frame at 65,536 columns.
+
+The [preview tests](../tests/contracts/stdlib/html.rv) compute SVG stroke
+positions in integer sixteenths and check clipping and label escaping.
+Replay `0` also checks the 4,096-column display limit, 64 caption tracks,
+128-byte language tags and 8,192-byte local addresses.
+
 ## Check plot limits
 
 ```sh

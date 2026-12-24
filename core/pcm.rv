@@ -247,16 +247,29 @@ fn levels(list<f32> samples, int channels, int columns) -> result<list<Level>> {
         let mut low = samples[first*channels];
         let mut high = low;
         let mut power = 0f64;
+        let mut tail = 0f64;
+        let mut least = math.widen(low)*math.widen(low);
+        let mut greatest = least;
         for i in first*channels..end*channels {
             let sample = samples[i];
             if !math.finite(sample) { return err("nonfinite level sample"); }
             if sample < low { low = sample; }
             if sample > high { high = sample; }
             let value = math.widen(sample);
-            power += value*value;
+            let square = value*value;
+            if square < least { least = square; }
+            if square > greatest { greatest = square; }
+            // TwoSum retains low bits even when a quiet sample follows
+            // a peak. The division can still round just outside the bin.
+            let next = power+square;
+            let part = next-power;
+            tail += (power-(next-part))+(square-part);
+            power = next;
         }
         let count = (end-first)*channels;
-        push(out,Level(first,end,low,high,math.sqrt64(power/math.real(count))));
+        let mean = (power+tail)/math.real(count);
+        let rms = math.sqrt64(math.min64(greatest,math.max64(least,mean)));
+        push(out,Level(first,end,low,high,rms));
         first = end;
     }
     ok(out)

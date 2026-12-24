@@ -141,3 +141,74 @@ fn test_pcm_level_partitions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_pcm_rms_bounds() -> result<unit> {
+    trials(|n| {
+        if n == 0 {
+            // With naive summation, 70 copies undershot the magnitude,
+            // 590 overshot it and 12001 fell 531 binary64 steps short.
+            let v = math.from_bits(0x3eb33333);
+            for count in [70,590,12001] {
+                let measured = p.levels([v;count],1,1)?[0];
+                test.equal(math.bits64(measured.rms),math.bits64(math.widen(v)));
+            }
+        }
+        let edge = [0,1,0x7fffff,0x800000,0x3f7fffff,0x3f800001,0x7f7fffff][n%7];
+        for bits in [edge,draw(n,0)%0x7f800000] {
+            let value = math.from_bits(bits);
+            let other = math.from_bits(bits|0x80000000);
+            let size = 3+draw(n,1)%297;
+            let data = [for i in 0..size { if i%2 == 0 { value } else { other } }];
+            let measured = p.levels(data,1,1)?[0];
+            test.equal((measured.first,measured.end),(0,size));
+            test.equal((measured.low,measured.high),(other,value));
+            test.equal(math.bits64(measured.rms),math.bits64(math.widen(value)));
+        }
+        // Each small square is below half a unit in the last place
+        // of 1. Their total is representable in a single addition.
+        let small = math.from_bits(0x31800000);
+        let copies = 64<<(n%5);
+        let count = math.real(copies);
+        let term = math.widen(small)*math.widen(small);
+        let expected = math.sqrt64((1f64+count*term)/(count+1f64));
+        let mut data = [small;copies+1];
+        for pos in [0,draw(n,2)%(copies+1),copies] {
+            data[pos] = 1.0;
+            let part = p.levels(data,1,1)?[0];
+            test.equal((part.low,part.high),(small,1.0));
+            test.equal(math.bits64(part.rms),math.bits64(expected));
+            data[pos] = small;
+        }
+        ok(())
+    })
+}
+
+fn test_pcm_level_limits() -> result<unit> {
+    trials(|n| {
+        let channels = 2+draw(n,0)%15;
+        let width = 1+n%20;
+        let mut samples = [0.5;channels*width];
+        let pos = [0,draw(n,1)%list_len(samples),list_len(samples)-1][n%3];
+        let columns = 1+draw(n,2)%65536;
+        test.expect(is_err(p.levels(samples[..(list_len(samples)-1)],channels,columns)),
+            "partial frame");
+        for bits in [0x7f800000,0xff800000,0x7f800001+draw(n,3)%0x7fffff] {
+            samples[pos] = math.from_bits(bits);
+            test.expect(is_err(p.levels(samples,channels,columns)),"nonfinite column sample");
+        }
+        for invalid in [0,65537,MAX_INT] {
+            test.expect(is_err(p.levels([],1,invalid)),"invalid column request");
+        }
+        test.equal(list_len(p.levels([],MAX_INT,columns)?),0);
+        if n == 0 {
+            let mut long = [0.0;65537];
+            long[65536] = 1.0;
+            let parts = p.levels(long,1,65536)?;
+            test.equal(list_len(parts),65536);
+            let last = parts[65535];
+            test.equal((last.first,last.end),(65535,65537));
+            test.equal((last.low,last.high,last.rms),(0.0,1.0,math.sqrt64(0.5f64)));
+        }
+        ok(())
+    })
+}

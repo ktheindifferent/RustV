@@ -1089,8 +1089,13 @@ escapes HTML, so writing the result through `_attr` would double escape
 query separators. Test `stdlib.html` with generated labels, multi-track
 video and a query containing more than one field. `pcm.levels` works on
 whole frames before downmixing so opposite-polarity peaks survive.
-Its proportional bins share no samples. `html.waveform` clips only the
-display. Run `python3 tools/contracts.py stdlib.html stdlib.pcm`.
+Its proportional bins share no samples. Use compensated summation of
+squared samples and bound the mean square by the smallest and largest
+squares before taking the root. With plain addition, 590 copies of the
+`f32` bit pattern `0x3eb33333` exceeded the peak by one `f64` step.
+`html.waveform` clips only the display. Run
+`python3 tools/contracts.py stdlib.pcm stdlib.html --stage 2 --replay 0`
+for the rounding regression and both column limits.
 
 `core/http.rv` runs inside the existing full SDK server. Keep the include in
 `stdlib/modules/http_server.rs` so the standalone HTTP client and portable
