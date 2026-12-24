@@ -188,6 +188,8 @@
 
 - RustV reads regular files in blocks of up to 64 KiB for [file digests](docs/api/fs.md#fsdigest), checks the byte count on stamped reads and preserves the existing per-platform change stamps.
 
+- RustV verifies a new [temporary directory](docs/api/fs.md#fstemporary_in) against its original handle before exposing the path or copying a tree into it. A missing or replaced entry stops the operation.
+
 - [File and directory locks](docs/api/fs.md#fslock) use RustV to check the opened descriptor before waiting for exclusive access. Opening an existing lock file preserves its contents.
 
 - [File watchers](docs/api/fs.md#fswatch_next) share one RustV queue for individual and coalesced reads. A 257th pending change replaces the backlog with one rescan request. Subsequent edits still arrive in order. [Queue tests](tests/contracts/stdlib/watch_queue.rv) compare generated bursts, overflows and mixed readers with a single FIFO.

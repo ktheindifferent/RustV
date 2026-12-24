@@ -192,6 +192,7 @@ ADAPTER_SIGNATURES = {
     "fs.display", "fs.to_text",
     "fs.exists", "fs.is_directory", "fs.canonical", "fs.remove_file",
     "fs.create_dirs",
+    "fs.temporary_in",
     "fs.relative_to", "fs.empty", "fs.os_equal",
     "fs.join", "fs.join_path", "fs.append_os", "fs.with_file_name",
     "fs.parent", "fs.file_name", "fs.file_stem", "fs.extension",

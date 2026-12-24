@@ -159,6 +159,8 @@ def main():
     assert {"fs.display", "fs.to_text"} <= set(functions["fs"]["rustv"])
     assert {"fs.exists", "fs.is_directory", "fs.canonical", "fs.remove_file"} <= set(functions["fs"]["rustv"])
     assert "fs.create_dirs" in functions["fs"]["rustv"]
+    assert "fs.temporary_in" in functions["fs"]["rustv"]
+    assert not functions["fs"]["other"]
     assert {"fs.parent", "fs.file_name", "fs.file_stem", "fs.extension"} <= set(functions["fs"]["rustv"])
     assert {"fs.stage_text", "fs.update_text", "fs.publish_staged"} <= set(functions["fs"]["rustv"])
     assert {"fs.file_stamp", "fs.entry_exists", "fs.entries", "fs.remove_stamped"} <= set(functions["fs"]["rustv"])

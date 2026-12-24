@@ -44,10 +44,25 @@ pub(super) struct Workspace {
 }
 
 impl Workspace {
-    pub(super) fn new(parent: &Path) -> io::Result<Self> {
-        Ok(Self {
-            owned: Some(Entry::directory(parent, ".rustv-")?),
-        })
+    pub(super) fn new(parent: PathBuf) -> Result<Self, String> {
+        let guard = std::cell::OnceCell::new();
+        rustv::rv_temporary_in(
+            parent,
+            |parent, prefix| {
+                let entry = Entry::directory(&parent, &prefix).map_err(|e| e.to_string())?;
+                let name = entry.path().to_owned();
+                guard.set(entry).map_err(|_| "directory already reserved")?;
+                Ok(name)
+            },
+            |name| {
+                guard
+                    .get()
+                    .expect("directory reserved")
+                    .matches(&name)
+                    .map_err(|e| e.to_string())
+            },
+        )?;
+        Ok(Self { owned: guard.into_inner() })
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -79,7 +94,7 @@ pub struct TempDir {
 
 pub fn rv_temporary_in(parent: PathBuf) -> TaskFuture<Result<TempDir, String>> {
     Box::pin(worker(move || {
-        let dir = Workspace::new(&parent).map_err(|e| e.to_string())?;
+        let dir = Workspace::new(parent)?;
         Ok(TempDir {
             p_path: dir.path().to_owned(),
             workspace: Arc::new(Mutex::new(dir)),

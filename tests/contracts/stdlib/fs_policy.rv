@@ -795,3 +795,28 @@ fn test_create_directories_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_workspace_before_use() -> result<unit> {
+    let base = path("root");
+    let staged = path("root/.rustv-fresh");
+    trials(|n| {
+        let fail = n%4;
+        let mut calls = 0;
+        let checked = temporary_in(base,|folder,prefix| {
+            test.equal((folder,prefix),(base,".rustv-"));
+            calls += 1;
+            if fail == 1 { err("reserve failed") } else { ok(staged) }
+        },|name| {
+            test.expect(fail != 1,"inspected a failed reservation");
+            test.equal(name,staged);
+            if fail == 2 { err("verification failed") } else { ok(fail != 3) }
+        });
+        test.equal(calls,1);
+        let expected = if fail == 1 { err("reserve failed") }
+                       else if fail == 2 { err("verification failed") }
+                       else if fail == 3 { err("temporary entry changed") }
+                       else { ok(()) };
+        test.equal(checked,expected);
+        ok(())
+    })
+}

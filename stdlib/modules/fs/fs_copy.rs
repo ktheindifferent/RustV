@@ -140,7 +140,7 @@ fn copy_tree(
             Ok((source, parent, nested))
         },
         |source, parent, entries, bytes, dir_mode, file_mode| {
-            let stage = Workspace::new(&parent).map_err(|e| e.to_string())?;
+            let stage = Workspace::new(parent)?;
             let counts = tree_walk::rustv::rv_copy_tree(
                 source.clone(), entries, bytes,
                 |path| make_folder(&source, &stage, &path, dir_mode).map_err(|e| e.to_string()),
