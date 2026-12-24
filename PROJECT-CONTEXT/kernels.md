@@ -137,6 +137,23 @@ The tests compare triangle coverage with an independent area calculation,
 exercise reversed endpoints, guard row padding and compare glyph output
 to the console. See the [panel example](../docs/api/native.md#draw-a-scaled-panel).
 
+## Freestanding sprites
+
+`core/native_atlas.rv` reads RVAT v1, the same [format](../docs/api/atlas.md#save-and-load-a-sheet)
+used by `core/atlas.rv` and Lantern. Validate a sheet once, keep the
+file and scratch index immutable and use the same pair for each lookup.
+Eight bytes per frame hold two arrays of offsets. One retains directory
+order. An in-place heapsort orders the other by UTF-8 bytes to reject
+duplicates and bound lookup time. Pixel access checks geometry before
+dereferencing offsets. Match both edge rounding and center sampling in
+the host implementation. The native module prelude in
+`bootstrap/synchronous.rs` imports `RvSequence` for fixed-array loops.
+
+Run `python3 tools/contracts.py kernel.atlas kernel.canvas --stage 2 --cases 256 --timeout 720`.
+`make check-os` runs `tests/native_atlas.rv` with [Reef Roll](../docs/lantern.md#play-reef-roll)
+pixels expanded on the host by `tests/uefi_qemu.rv`. It also looks up all
+4,096 names in a full directory and compares the encoded grid byte for byte.
+
 ## Early text output
 
 `core/native_console.rv` stores cursor and UTF-8 state in a copy record.

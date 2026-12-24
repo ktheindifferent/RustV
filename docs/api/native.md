@@ -820,6 +820,87 @@ Draw a single line of printable ASCII in transparent six-by-nine cells using [th
 
 Draw an unsigned number in base 2 through 36, using uppercase digits. Width gives the minimum number of cells from 0 through 64. Leading zeroes pad a shorter number. A longer number must fit in full.
 
+## Draw sprites from an atlas
+
+The same [RVAT v1 file](atlas.md) works in a Lantern game, a freestanding kernel and a program using `emit-sync --slices`. Pixels have four bytes per texel in R, G, B, A order with straight alpha. The top left pixel is first.
+
+Load an archive with [rustv-os --resource](../kernels.md#build-the-boot-report), then pass `native.boot_resource(boot)` as `data`. Reserve eight bytes of index storage per sprite. The [Reef Roll](../lantern.md#play-reef-roll) sprites take 64 bytes. Open the archive once. Keep both the file and the index unchanged while selecting and drawing frames.
+
+```rustv
+use native;
+
+export fn paint_fish(native.Buffer video, native.Canvas panel, native.View data,
+    native.Buffer index) -> bool {
+    let some(needed) = native.atlas_storage(data) else { return false; };
+    if native.capacity(index) < needed { return false; }
+    let some(page) = native.atlas_open(data,index) else { return false; };
+    let some(fish) = native.atlas_find(data,page,native.view(index),b"reef-0")
+        else { return false; };
+    if native.atlas_frame(data,page,native.view(index),0) != some(fish) ||
+        !native.equal(native.sprite_name(data,fish),b"reef-0") { return false; }
+    native.canvas_sprite(video,panel,native.Point(4,4),68,60,data,fish)
+}
+```
+
+### `native.atlas_storage`
+
+Check the header, dimensions and possible file length. Return the required number of scratch bytes, up to 32,768. This check alone does not validate the directory.
+
+### `native.atlas_open`
+
+Validate all frames and build the index in `work`. Require disjoint storage for the index and archive. Frames have distinct names of 1 through 128 UTF-8 bytes. Accept at most 4,096 entries. Dimensions must be 1 through 16,384. The pixel sheet and the combined untrimmed area each have a limit of 16,777,216 pixels. Invalid bounds, duplicate names, trailing data or insufficient space return `none()`. A failed validation can change scratch bytes.
+
+### `native.atlas_frame`
+
+Use a zero-based position in the original frame order. Pass the archive and the index view from the same successful open. Return `none()` for a missing position or short index.
+
+### `native.atlas_find`
+
+Look up an exact name by binary search in the sorted half of the index. Names are case-sensitive and can contain zero bytes. Return `none()` when the name is absent.
+
+### `native.sprite_name`
+
+Borrow the frame name from the archive. A raw sprite has an empty name.
+
+### `native.canvas_sprite`
+
+Draw a frame into a logical rectangle starting at `at`, blending each color over the current opaque framebuffer. Trim margins and transparent pixels leave the background alone. Rounding and nearest-neighbor sampling match [atlas.pick](atlas.md#pack-and-draw). Keep the source and destination disjoint. Return false before drawing for invalid metadata, a short buffer or a rectangle crossing the canvas boundary. A valid zero-size draw is a no-op.
+
+## Sample and export RGBA pixels
+
+Use raw RGBA for an image in memory or export it as an atlas. Keep the input and output buffers separate. This example writes two 1 by 1 tiles, `dot-0` and `dot-1`, to an RVAT file a host program can open with `atlas.decode`.
+
+```rustv
+use native;
+
+export fn dots(native.Buffer out) -> option<int> {
+    let pixels = hex"ff9900ff22445580";
+    let raw = native.sprite(pixels,2,1)?;
+    // Display at twice the source size. Select a point in the right tile.
+    let ink = native.sprite_rgba(pixels,raw,4,2,native.Point(2,1))?;
+    if ink != 0x22445580 { return none(); }
+    let needed = native.atlas_grid_size(b"dot",2,1,2,1)?;
+    if needed > native.capacity(out) { return none(); }
+    native.atlas_grid(out,b"dot",2,1,2,1,pixels)
+}
+```
+
+### `native.sprite`
+
+Describe raw, tightly packed RGBA bytes. Check the same sheet dimensions as `native.atlas_open` and require an exact byte count. A raw image has no trim. Pass the original byte view with the returned descriptor.
+
+### `native.sprite_rgba`
+
+Sample a logical point relative to the top left of a displayed sprite. Width and height are the display dimensions before integer canvas scaling and must fit in 31 bits. Return the packed `0xRRGGBBAA` value. The low byte is the alpha for hit testing. Trimmed margins give `some(0)`. A point outside the rectangle, invalid dimensions or short source gives `none()`.
+
+### `native.atlas_grid_size`
+
+Compute the exact length of an RVAT file before writing. Give the prefix, full pixel width and height, and column and row counts. Require a nonempty UTF-8 prefix, equally sized tiles and enough room for the longest generated name.
+
+### `native.atlas_grid`
+
+Write the file to `out` and return its length. Input is the entire pixel sheet in row order. The tiles use the same row-major names as `atlas.grid`, with the decimal index starting at zero. Invalid arguments, a mismatched source length or insufficient space return `none()` before changing the output.
+
 ## Write to a framebuffer console
 
 A console holds cursor and decoder state. Each operation returns the next state. The program owns the pixels and supplies them with every drawing call. This example prints a hexadecimal value and a line of UTF-8 into a 640 by 480 offscreen image. It requires no allocator.

@@ -2,6 +2,7 @@
 // End-to-end check for x86-64 Linux with OVMF and QEMU. Only files in
 // the temporary directory are writable. The guest has no network device.
 use std bytes as buf;
+use std atlas;
 use std csv;
 use std time;
 use std buffer;
@@ -504,6 +505,30 @@ fn timer_checks(path sdk, path esp, path target, path log) -> result<unit> {
         return err("periodic work compilation failed");
     }
     boot(esp,log,true,0,"EAKT")
+}
+
+// Build the expected RGBA and grid bytes with the public host API.
+// The kernel uses the same resource without linking the hosted library.
+fn atlas_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let archive = fs.read_regular_bounded(path("examples/lantern/reef_roll.rvat"),1048576)?;
+    let reef = atlas.decode(archive)?;
+    let mut parts = [encoding.u64_le(buf.len(archive)),archive];
+    for frame in atlas.frames(reef) { push(parts,atlas.extract(reef,frame.name)?.rgba); }
+    // Maximal 64 by 64 directory with deliberately unsorted name bytes.
+    let mut entries = list<atlas.Frame>();
+    for i in 0..4096 {
+        let region = atlas.Region(i%64,i/64,1,1);
+        push(entries,atlas.Frame("tile-"+int_text(i),region,0,0,1,1));
+    }
+    let rgba = atlas.pixels(reef);
+    if buf.len(rgba) < 16384 { return err("expected sample pixels"); }
+    push(parts,atlas.encode(atlas.sheet(64,64,rgba[..16384],entries)?)?);
+    let file = fs.join(root,"frames.bin");
+    write_fixture(file,buf.join(parts,b""))?;
+    if command(sdk,[path("tests/native_atlas.rv"),path("--emulator"),path("--paging"),
+        path("--workspace"),path("196608"),path("--stack"),path("65536"),
+        path("--resource"),file,path("-o"),target])? != 0 { return err("atlas build"); }
+    boot(esp,log,true,78,"EPK")
 }
 
 fn serial_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
@@ -1140,6 +1165,7 @@ fn main() -> result<unit> {
     mouse_checks(sdk,root.path,esp,target,log)?;
     trailhead_checks(sdk,root.path,esp,target,log)?;
     split_checks(sdk,root.path,esp,target,log)?;
+    atlas_checks(sdk,root.path,esp,target,log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;
     partition_checks(sdk,root.path,esp,target,log)?;

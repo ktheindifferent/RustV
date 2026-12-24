@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare a freestanding render with the host's expanded frame bytes,
+// then write a full 4,096-frame file and compare it byte for byte.
+use native;
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let payload = native.boot_resource(boot);
+    let some(size) = native.read_uint(payload,0,8,true) else { return 1; };
+    let raw = native.slice(payload,8,size);
+    let index = native.region(work,0,32768);
+    let keys = native.view(index);
+    let some(a) = native.atlas_open(raw,index) else { return 2; };
+    if a.count != 8 || native.atlas_storage(raw) != some(64) { return 3; }
+    let some(screen) = native.boot_surface(boot) else { return 4; };
+    let some(canvas) = native.canvas_fit(screen,320,160) else { return 5; };
+    let mut pos = 8+size;
+    for i in 0..a.count {
+        let some(f) = native.atlas_frame(raw,a,keys,i) else { return 6; };
+        let name = native.sprite_name(raw,f);
+        if native.atlas_find(raw,a,keys,name) != some(f) { return 7; }
+        let origin = native.Point(80*(i%4),80*(i/4));
+        if !native.canvas_fill(video,canvas,origin.x,origin.y,80,80,0x204060) ||
+            !native.canvas_sprite(video,canvas,origin,f.width,f.height,raw,f) { return 8; }
+        for y in 0..f.height {
+            for x in 0..f.width {
+                let some(rgba) = native.read_uint(payload,pos,4,false) else { return 9; };
+                if native.sprite_rgba(raw,f,f.width,f.height,native.Point(x,y)) != some(rgba) {
+                    return 10;
+                }
+                let alpha = rgba&255;
+                let mut rgb = 0;
+                for j, channel in array[32,64,96] {
+                    rgb = (rgb<<8) | ((native.u8(payload,pos+j)*alpha+channel*(255-alpha)+127)/255);
+                }
+                let px = canvas.left+(origin.x+x)*canvas.scale;
+                let py = canvas.top+(origin.y+y)*canvas.scale;
+                if native.surface_read(native.view(video),screen,px,py) != some(rgb) { return 11; }
+                pos += 4;
+            }
+        }
+    }
+    let grid = native.slice(payload,pos,native.length(payload)-pos);
+    let some(sheet) = native.atlas_open(grid,index) else { return 12; };
+    if sheet.count != 4096 || native.atlas_storage(grid) != some(32768) { return 13; }
+    let name = native.region(work,32768,32);
+    for i in 0..4096 {
+        let id = (i*937)%4096;
+        let label = native.write_number(name,native.write_bytes(name,native.writer(),b"tile-"),id,10,1);
+        let wanted = native.slice(native.view(name),0,label.size);
+        let some(tile) = native.atlas_find(grid,sheet,keys,wanted) else { return 14; };
+        if native.atlas_frame(grid,sheet,keys,id) != some(tile) { return 15; }
+    }
+    let target = native.region(work,32800,150000);
+    let pixels = native.slice(grid,native.length(grid)-16384,16384);
+    if native.atlas_grid(target,b"tile",64,64,64,64,pixels) != some(native.length(grid)) ||
+        !native.equal(native.slice(native.view(target),0,native.length(grid)),grid) { return 16; }
+    78
+}

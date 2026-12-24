@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Freestanding reader for the same RVAT v1 sheets as std atlas.
+// Pixels stay in the caller's storage. The index holds only offsets.
+use native;
+
+copy struct Atlas(int width, int height, int count, private int end);
+copy struct Sprite(int width, int height, int left, int top, int columns, int rows,
+    private int start, private int stride, private int title, private int length);
+
+fn _sprite_size(int width, int height) -> bool {
+    width > 0 && height > 0 && width <= 16384 && height <= 16384 &&
+        width*height <= 16777216
+}
+
+fn sprite(native.View pixels, int width, int height) -> option<Sprite> {
+    if !_sprite_size(width,height) || native.length(pixels) != width*height*4 { return none(); }
+    some(Sprite(width,height,0,0,width,height,0,width*4,0,0))
+}
+
+fn _sprite_valid(native.View pixels, Sprite s) -> bool {
+    _sprite_size(s.width,s.height) && s.columns > 0 && s.rows > 0 &&
+        contains_range(s.width,s.left,s.columns) && contains_range(s.height,s.top,s.rows) &&
+        record_offset(native.length(pixels),s.start,s.rows-1,s.stride,s.columns*4) != none()
+}
+
+fn _atlas_word(native.View data, int offset) -> int {
+    native.u8(data,offset) | (native.u8(data,offset+1)<<8)
+}
+
+fn _atlas_header(native.View data) -> option<Atlas> {
+    let n = native.length(data);
+    if n < 12 || !native.equal(native.slice(data,0,6),hex"525641540100") { return none(); }
+    let w = _atlas_word(data,6);
+    let h = _atlas_word(data,8);
+    let count = _atlas_word(data,10);
+    if !_sprite_size(w,h) || count == 0 || count > 4096 { return none(); }
+    let size = 4*w*h;
+    if n < size+12+18*count || n > size+12+145*count { return none(); }
+    some(Atlas(w,h,count,n-size))
+}
+
+fn atlas_storage(native.View data) -> option<int> {
+    let a = _atlas_header(data)?;
+    some(8*a.count)
+}
+
+fn _atlas_item(native.View data, Atlas a, int at) -> option<Sprite> {
+    if at < 12 || !contains_range(a.end,at,17) { return none(); }
+    let n = native.u8(data,at);
+    if n == 0 || n > 128 || n > a.end-at-17 ||
+        native.utf8_count(native.slice(data,at+17,n)) == none() { return none(); }
+    let x = _atlas_word(data,at+1);
+    let y = _atlas_word(data,at+3);
+    let w = _atlas_word(data,at+5);
+    let h = _atlas_word(data,at+7);
+    if !contains_range(a.width,x,w) || !contains_range(a.height,y,h) { return none(); }
+    let s = Sprite(_atlas_word(data,at+13),_atlas_word(data,at+15),
+        _atlas_word(data,at+9),_atlas_word(data,at+11),w,h,
+        a.end+(a.width*y+x)*4,a.width*4,at+17,n);
+    if !_sprite_valid(data,s) { return none(); }
+    some(s)
+}
+
+fn sprite_name(native.View data, Sprite s) -> native.View {
+    native.slice(data,s.title,s.length)
+}
+
+// Bytewise UTF-8 order. The index needs no hash function or collision
+// chains and handles names containing zero bytes.
+fn _atlas_order(native.View a, native.View b) -> int {
+    let k = native.length(a);
+    let n = native.length(b);
+    for i in 0..k {
+        if i >= n { return 2; }
+        let x = native.u8(a,i);
+        let y = native.u8(b,i);
+        if x < y { return 0; }
+        if x > y { return 2; }
+    }
+    if k == n { 1 } else { 0 }
+}
+
+fn _atlas_key(native.View data, native.View order, int i) -> native.View {
+    let at = native.u32(order,4*i);
+    native.slice(data,at+17,native.u8(data,at))
+}
+
+fn _atlas_sink(native.View data, native.Buffer order, mut int i, int n) {
+    let index = native.view(order);
+    while i < n/2 {
+        let mut child = 2*i+1;
+        if child+1 < n &&
+            _atlas_order(_atlas_key(data,index,child),_atlas_key(data,index,child+1)) == 0 {
+            child += 1;
+        }
+        if _atlas_order(_atlas_key(data,index,i),_atlas_key(data,index,child)) != 0 { break; }
+        native.swap(order,4*i,4*child,4);
+        i = child;
+    }
+}
+
+// The first half supports constant-time frame selection. The second
+// half is a name index, sorted in place in O(n log n) comparisons.
+fn atlas_open(native.View data, native.Buffer work) -> option<Atlas> {
+    let a = _atlas_header(data)?;
+    if native.capacity(work) < 8*a.count { return none(); }
+    let order = native.region(work,4*a.count,4*a.count);
+    let mut pos = 12;
+    let mut remaining = 16777216;
+    for i in 0..a.count {
+        let s = _atlas_item(data,a,pos)?;
+        if s.width*s.height > remaining { return none(); }
+        remaining -= s.width*s.height;
+        native.put_u32(work,4*i,pos);
+        native.put_u32(order,4*i,pos);
+        pos = s.title+s.length;
+    }
+    if pos != a.end { return none(); }
+    for i in 0..a.count/2 { _atlas_sink(data,order,a.count/2-i-1,a.count); }
+    for i in 1..a.count {
+        native.swap(order,0,4*(a.count-i),4);
+        _atlas_sink(data,order,0,a.count-i);
+    }
+    let sorted = native.view(order);
+    for i in 1..a.count {
+        if native.equal(_atlas_key(data,sorted,i-1),_atlas_key(data,sorted,i)) { return none(); }
+    }
+    some(a)
+}
+
+fn atlas_frame(native.View data, Atlas a, native.View index, int i) -> option<Sprite> {
+    if _atlas_header(data) != some(a) || i >= a.count || native.length(index) < 8*a.count {
+        return none();
+    }
+    _atlas_item(data,a,native.u32(index,4*i))
+}
+
+fn atlas_find(native.View data, Atlas a, native.View index, native.View name) -> option<Sprite> {
+    if _atlas_header(data) != some(a) || native.length(index) < 8*a.count ||
+        native.length(name) == 0 || native.length(name) > 128 { return none(); }
+    let order = native.slice(index,4*a.count,4*a.count);
+    let mut first = 0;
+    let mut end = a.count;
+    while first < end {
+        let mid = first+(end-first)/2;
+        let key = _atlas_key(data,order,mid);
+        let comparison = _atlas_order(key,name);
+        if comparison == 1 { return _atlas_item(data,a,native.u32(order,mid*4)); }
+        if comparison == 0 { first = mid+1; } else { end = mid; }
+    }
+    none()
+}
+
+// Round opposite edges independently as std atlas.destination does.
+// Sampling logical cell centers keeps drawing and hit testing in step.
+copy struct _SpriteBox(int x, int y, int right, int bottom);
+
+fn _sprite_box(Sprite s, int width, int height) -> _SpriteBox {
+    let x = (s.left*width+s.width/2)/s.width;
+    let y = (s.top*height+s.height/2)/s.height;
+    let right = ((s.left+s.columns)*width+s.width/2)/s.width;
+    let bottom = ((s.top+s.rows)*height+s.height/2)/s.height;
+    _SpriteBox(x,y,right,bottom)
+}
+
+fn _sprite_offset(Sprite s, _SpriteBox r, int x, int y) -> int {
+    let u = (2*(x-r.x)+1)*s.columns/(2*(r.right-r.x));
+    let v = (2*(y-r.y)+1)*s.rows/(2*(r.bottom-r.y));
+    s.start+v*s.stride+4*u
+}
+
+fn sprite_rgba(native.View data, Sprite s, int width, int height, Point p) -> option<int> {
+    if p.x >= width || p.y >= height || width > 0x7fffffff || height > 0x7fffffff ||
+        !_sprite_valid(data,s) { return none(); }
+    let rect = _sprite_box(s,width,height);
+    if p.x < rect.x || p.x >= rect.right || p.y < rect.y || p.y >= rect.bottom { return some(0); }
+    read_uint(data,_sprite_offset(s,rect,p.x,p.y),4,false)
+}
+
+fn _sprite_cell(native.Buffer out, Canvas c, int x, int y, int rgb, int a) {
+    let dx = c.left+x*c.scale;
+    let dy = c.top+y*c.scale;
+    let screen = c.screen;
+    if a == 255 {
+        surface_fill(out,screen,dx,dy,c.scale,c.scale,rgb);
+        return;
+    }
+    let old = native.view(out);
+    for row in dy..dy+c.scale {
+        let line = _surface_at(screen,dx,row);
+        for i in 0..c.scale {
+            let p = line+4*i;
+            let r = _surface_over(rgb>>16,native.u8(old,p+screen.red),a);
+            let g = _surface_over((rgb>>8)&255,native.u8(old,p+1),a);
+            let b = _surface_over(rgb&255,native.u8(old,p+2-screen.red),a);
+            native.put_u32(out,p,_surface_word(screen,(r<<16)|(g<<8)|b));
+        }
+    }
+}
+
+fn canvas_sprite(native.Buffer out, Canvas c, Point at, int width, int height,
+    native.View data, Sprite s) -> bool {
+    if !_canvas_valid(c) || !_canvas_bounds(c,at.x,at.y,width,height) ||
+        native.capacity(out) < c.screen.size || !_sprite_valid(data,s) { return false; }
+    let rect = _sprite_box(s,width,height);
+    if rect.x == rect.right || rect.y == rect.bottom { return true; }
+    for y in rect.y..rect.bottom {
+        for x in rect.x..rect.right {
+            let p = _sprite_offset(s,rect,x,y);
+            let a = native.u8(data,p+3);
+            if a != 0 {
+                let rgb = (native.u8(data,p)<<16) | (native.u8(data,p+1)<<8) | native.u8(data,p+2);
+                _sprite_cell(out,c,at.x+x,at.y+y,rgb,a);
+            }
+        }
+    }
+    true
+}
+
+fn _grid_digits(int index) -> int {
+    if index < 10 { return 1; }
+    if index < 100 { return 2; }
+    if index < 1000 { 3 } else { 4 }
+}
+
+// Split one straight RGBA sheet into equally sized tiles in row-major
+// order. Entry names follow std atlas.grid, starting with prefix-0.
+fn atlas_grid_size(native.View prefix, int width, int height, int columns, int rows) -> option<int> {
+    let n = native.length(prefix);
+    if !_sprite_size(width,height) || columns == 0 || rows == 0 ||
+        columns > 4096/rows || width%columns != 0 || height%rows != 0 ||
+        n == 0 || n > 126 || native.utf8_count(prefix) == none() ||
+        n+1+_grid_digits(columns*rows-1) > 128 { return none(); }
+    let mut size = 12+width*height*4;
+    for i in 0..columns*rows { size += 18+n+_grid_digits(i); }
+    some(size)
+}
+
+fn atlas_grid(native.Buffer out, native.View prefix, int width, int height, int columns,
+    int rows, native.View rgba) -> option<int> {
+    let size = atlas_grid_size(prefix,width,height,columns,rows)?;
+    if native.capacity(out) < size || native.length(rgba) != width*height*4 { return none(); }
+    let w = width/columns;
+    let h = height/rows;
+    native.copy(out,0,hex"525641540100",0,6);
+    put_uint(out,6,width,2,true);
+    put_uint(out,8,height,2,true);
+    put_uint(out,10,columns*rows,2,true);
+    let mut cursor = Writer(12,false);
+    for i in 0..columns*rows {
+        cursor = write_byte(out,cursor,native.length(prefix)+1+_grid_digits(i));
+        for field in array[(i%columns)*w,(i/columns)*h,w,h,0,0,w,h] {
+            put_uint(out,cursor.size,field,2,true);
+            cursor.size += 2;
+        }
+        cursor = write_bytes(out,cursor,prefix);
+        cursor = write_number(out,write_byte(out,cursor,45),i,10,1);
+    }
+    cursor = write_bytes(out,cursor,rgba);
+    if cursor.failed || cursor.size != size { return none(); }
+    some(size)
+}

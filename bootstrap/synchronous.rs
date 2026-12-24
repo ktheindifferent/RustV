@@ -158,6 +158,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
         (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
         (Path::new("core/native_canvas.rv"), include_str!("../core/native_canvas.rv")),
+        (Path::new("core/native_atlas.rv"), include_str!("../core/native_atlas.rv")),
         (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
         (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
         (Path::new("core/native_keys.rv"), include_str!("../core/native_keys.rv")),
@@ -191,7 +192,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         ""
     };
     let items = compile_sources(&sources, &mut libraries)?;
-    Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvWriteIndex}};\n{items}
+    Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvSequence, RvWriteIndex}};\n{items}
         pub type Allocation = rv_Allocation;
         pub type HeapStats = rv_HeapStats;
         pub type PageFlags = rv_PageFlags;
@@ -219,6 +220,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type PciLocation = rv_PciLocation;
         pub type Console = rv_Console;
         pub type Canvas = rv_Canvas;
+        pub type Atlas = rv_Atlas;
+        pub type Sprite = rv_Sprite;
         pub type Point = rv_Point;
         pub type WorkId = rv_WorkId;
         pub type Dispatch = rv_Dispatch;

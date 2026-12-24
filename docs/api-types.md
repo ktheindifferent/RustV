@@ -3012,6 +3012,14 @@ The physical PML4 address, width and allocation counts from `native.x64_stats`. 
 
 `int root` · `int physical_bits` · `int capacity` · `int tables` · `int small` · `int large` · `int huge`
 
+### `native.Atlas`
+
+The [atlas descriptor](api/native.md#draw-sprites-from-an-atlas) gives `int width` and `int height` in pixels and `int count` in frames. Keep the matching archive and index alive and unchanged.
+
+### `native.Sprite`
+
+A [sprite](api/native.md#draw-sprites-from-an-atlas) has `int width` and `int height` before trimming. The stored region starts at `int left`, `int top` in that image and spans `int columns` by `int rows`. Pixel bytes belong to the original input.
+
 ### `native.Canvas`
 
 A [scaled window](api/native.md#draw-a-scaled-panel) has logical `int width` and `int height`, a positive `int scale` and physical offsets `int left` and `int top`. The parent surface and pitch are retained. Use `native.canvas_region` to derive a smaller drawing area.
