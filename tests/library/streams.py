@@ -23,6 +23,13 @@ with tempfile.TemporaryDirectory() as tmp:
         redirected = subprocess.run([app], input=data, capture_output=True, check=True, timeout=15)
         assert redirected.stdout == b"name? secret\nemptyexactlargelimit\ninvalideofclosed\ndone\n", redirected
         assert not redirected.stderr, redirected
+        # Split a scalar at the relay block boundary and retain embedded NULs.
+        data = b"x" * 8191 + "雪\0".encode() * 18001 + b"\nsecond\n"
+        (work / "relay").mkdir()
+        relay = subprocess.run([app, "relay/stream"], cwd=work, input=data, capture_output=True,
+                               check=True, timeout=15)
+        assert relay.stdout == data and not relay.stderr, relay
+        (work / "relay").rmdir()
         subprocess.run([app, path, link, other, expanded], check=True, timeout=15)
         assert path.read_bytes() == b"#a.\0\0\xff#\0!"
         assert stat.S_IMODE(path.stat().st_mode) == 0o751

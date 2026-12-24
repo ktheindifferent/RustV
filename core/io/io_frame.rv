@@ -22,3 +22,24 @@ fn local_read_line(int maximum, int size, bool cr, int available,
 fn local_write_line(text line) -> text {
     line + "\n"
 }
+
+// Each input block stays borrowed by the relay until every byte has
+// been sent. An interrupted operation returns none and makes no progress.
+copy struct _Transfer(bool reading, int start, int count);
+
+fn local_forward_stdin(int capacity, mut fn(_Transfer) -> result<option<int>> transfer) -> result<unit> {
+    if capacity == 0 { return err("empty relay buffer"); }
+    loop {
+        let some(size) = transfer(_Transfer(true, 0, capacity))? else { continue; };
+        if size == 0 { return ok(()); }
+        if size > capacity { return err("relay read exceeds buffer"); }
+        let mut offset = 0;
+        while offset < size {
+            let left = size - offset;
+            let some(sent) = transfer(_Transfer(false, offset, left))? else { continue; };
+            if sent == 0 { return err("relay write made no progress"); }
+            if sent > left { return err("relay write exceeds input"); }
+            offset += sent;
+        }
+    }
+}

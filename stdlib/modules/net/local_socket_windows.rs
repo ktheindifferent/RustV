@@ -78,15 +78,18 @@ pub async fn rv_local_connect(path:PathBuf,ms:u64)->Result<Option<LocalStream>,S
 pub async fn rv_local_forward_stdin(stream:LocalStream)->Result<(),String> {
     let runtime=tokio::runtime::Handle::current();
     std::thread::Builder::new().name("rustv-local-stdin".into()).spawn(move || {
-        use io::Read;
-        let mut stdin=io::stdin().lock();
-        let mut buf=[0;8192];
-        loop {
-            let count=match stdin.read(&mut buf) {
-                Ok(0)=>break,Ok(n)=>n,Err(e) if e.kind()==io::ErrorKind::Interrupted=>continue,Err(_)=>break,
-            };
-            if runtime.block_on(async {stream.writer.lock().await.write_all(&buf[..count]).await}).is_err(){break;}
-        }
+        // Keep the writer locked until the complete block has been sent.
+        // Release it before reading stdin again or shutting the pipe down.
+        let mut guard = None;
+        pump_stdin(|bytes| {
+            let pipe = guard.get_or_insert_with(|| runtime.block_on(stream.writer.lock()));
+            let n = runtime.block_on(pipe.write(bytes))?;
+            if n == bytes.len() {
+                guard = None;
+            }
+            Ok(n)
+        });
+        drop(guard);
         // Named pipes have no socket-style half-close. Cancel the pending read on stdin EOF.
         let _=runtime.block_on(async {stream.writer.lock().await.shutdown().await});
     }).map_err(|e|e.to_string())?;

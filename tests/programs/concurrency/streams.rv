@@ -21,8 +21,22 @@ fn redirected() -> result<unit> {
     io.write_line("done")
 }
 
+fn relay(path address) -> result<unit> {
+    let some(listener) = io.local_bind(address)? else { return err("relay address in use"); };
+    let some(client) = io.local_connect(address, 5000)? else { return err("missing relay"); };
+    let some(peer) = io.local_accept(listener, 5000)? else { return err("relay timed out"); };
+    io.local_timeout(peer, 5000);
+    io.local_forward_stdin(client)?;
+    for i in 0..2 {
+        let some(line) = io.local_read_line(peer, 131072)? else { return err("short relay"); };
+        print(line);
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
     if list_len(args()) == 0 { return redirected(); }
+    if list_len(args()) == 1 { return relay(args()[0]); }
     let opt = cli.summary(cli.alias(cli.flag("fixed", "F", "longer"), "literal", "s"), "shorter");
     let spec = cli.help_template(cli.command("swap", "", "", [opt]), "{name}\n{all-args}");
     for option in ["--literal", "-s", "-F", "--fixed"] {

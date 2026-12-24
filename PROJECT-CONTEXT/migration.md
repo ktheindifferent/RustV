@@ -300,6 +300,11 @@ Run
 `core/io/io_frame.rv` advances a local stream by one buffered slice at a time.
 The reader in `stdlib/modules/net/local_frames.rs` lends access to its bytes,
 retains data after LF and holds the lock and timeout for one message.
+The same RustV source drives the stdin relay on Unix and Windows. A
+short write advances only the sent prefix. `none()` retries the current
+window. Hold the pipe writer across a partial block, then release it
+before the next blocking read. Run `python3 tests/library/streams.py`
+to send a multiblock line with embedded NULs through a local connection.
 `core/io.rv` sets the reply budget for `local_exchange_line`. Check both
 a connected pair and split frames with
 `python3 tools/contracts.py stdlib.io stdlib.io_frame`.

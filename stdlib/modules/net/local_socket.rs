@@ -70,39 +70,12 @@ pub async fn rv_local_forward_stdin(stream: LocalStream) -> Result<(), String> {
         .try_clone_to_owned()
         .map_err(|e| e.to_string())?;
     let socket = std::os::unix::net::UnixStream::from(owned);
-    let target = UnixStream::from_std(socket).map_err(|e| e.to_string())?;
+    let mut target = UnixStream::from_std(socket).map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Handle::current();
     std::thread::Builder::new()
         .name("rustv-local-stdin".into())
         .spawn(move || {
-            use std::io::Read;
-            let mut input = io::stdin().lock();
-            let mut buffer = [0; 8192];
-            loop {
-                let read = match input.read(&mut buffer) {
-                    Ok(size) if size != 0 => size,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    _ => break,
-                };
-                if runtime
-                    .block_on(async {
-                        let mut bytes = &buffer[..read];
-                        while !bytes.is_empty() {
-                            target.writable().await?;
-                            match target.try_write(bytes) {
-                                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-                                Ok(n) => bytes = &bytes[n..],
-                                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
-                                Err(e) => return Err(e),
-                            }
-                        }
-                        Ok(())
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
+            pump_stdin(|bytes| runtime.block_on(target.write(bytes)));
             if let Ok(sock) = target.into_std() {
                 let _ = sock.shutdown(std::net::Shutdown::Both);
             }

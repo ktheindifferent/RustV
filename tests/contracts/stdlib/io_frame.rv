@@ -26,3 +26,60 @@ fn test_frame_splits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_relay_offsets() -> result<unit> {
+    trials(|n| {
+        let capacity = 1 + n % 211;
+        let limit = capacity * 2 + n % capacity;
+        let mut received = 0;
+        let mut sent = 0;
+        let mut tries = 0;
+        let mut position = 0;
+        local_forward_stdin(capacity, |step| {
+            tries += 1;
+            if tries % 3 == 1 { return ok(none()); }
+            if step.reading {
+                if sent != received || step.start != 0 || step.count != capacity {
+                    return err("read before pending output");
+                }
+                position = 0;
+                let left = limit - received;
+                let size = if left < capacity { left } else { capacity };
+                received += size;
+                return ok(some(size));
+            }
+            if step.start != position || step.count != received-sent {
+                return err("short write lost the unsent suffix");
+            }
+            let size = 1 + n % step.count;
+            sent += size;
+            position += size;
+            ok(some(size))
+        })?;
+        test.equal(received, limit);
+        test.equal(sent, limit);
+        ok(())
+    })
+}
+
+fn test_relay_stops_on_error() -> result<unit> {
+    test.equal(local_forward_stdin(0, |step| err("unexpected")), err("empty relay buffer"));
+    test.equal(local_forward_stdin(1, |step| err("closed")), err("closed"));
+    test.equal(local_forward_stdin(4, |step| ok(some(5))), err("relay read exceeds buffer"));
+    test.equal(local_forward_stdin(4, |step| {
+        if step.reading { ok(some(4)) } else { ok(some(0)) }
+    }), err("relay write made no progress"));
+    test.equal(local_forward_stdin(4, |step| {
+        if step.reading { ok(some(3)) } else { ok(some(4)) }
+    }), err("relay write exceeds input"));
+    let mut count = 0;
+    let failed = local_forward_stdin(4, |step| {
+        count += 1;
+        if step.reading { ok(some(4)) }
+        else if step.start == 0 { ok(some(2)) }
+        else { err("disconnected") }
+    });
+    test.equal(failed, err("disconnected"));
+    test.equal(count, 3);
+    ok(())
+}

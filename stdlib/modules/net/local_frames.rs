@@ -66,3 +66,21 @@ pub async fn rv_local_read_line(
     })
     .await
 }
+
+// The thread can outlive the socket when standard input is blocked.
+// Its owner closes the transport on EOF or on the first terminal error.
+fn pump_stdin(mut write: impl FnMut(&[u8]) -> io::Result<usize>) {
+    use io::Read;
+    let mut input = io::stdin().lock();
+    let mut block = [0u8; 8192];
+    let _ = frames::rustv::rv_local_forward_stdin(block.len() as u64, |step| {
+        let start = step.p_start as usize;
+        let part = &mut block[start..start + step.p_count as usize];
+        let result = if step.p_reading { input.read(part) } else { write(part) };
+        match result {
+            Ok(n) => Ok(Some(n as u64)),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    });
+}
