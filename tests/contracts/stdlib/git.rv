@@ -331,3 +331,41 @@ fn test_git_component_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_checkout_inspection() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
+    let repo = git.open(root)?;
+    test.equal(git.update_status(repo, "")?, "dirty");
+    test.equal(git.update_status(repo, "../history.git")?, "dirty");
+    test.equal(git.update_status(repo, "different")?, "origin_mismatch");
+    trials(|n| {
+        for pinned in [false, true] {
+            let mut expected = list<_Inspect>();
+            if pinned { push(expected, _Inspect::Origin); }
+            push(expected, _Inspect::Idle);
+            push(expected, _Inspect::Unchanged);
+            push(expected, _Inspect::Detached);
+            let stop = n % (list_len(expected) + 1);
+            for failing in [false, true] {
+                let mut calls = 0;
+                let status = update_status(pinned, |step| {
+                    test.equal(step, expected[calls]);
+                    calls += 1;
+                    if calls == stop && failing { return err("unable to inspect"); }
+                    ok((step == _Inspect::Detached) == (calls == stop))
+                });
+                if stop == 0 {
+                    test.equal(calls, list_len(expected));
+                    test.equal(status, ok("ready"));
+                } else {
+                    test.equal(calls, stop);
+                    if failing { test.equal(status, err("unable to inspect")); }
+                    else if expected[stop - 1] == _Inspect::Origin { test.equal(status, ok("origin_mismatch")); }
+                    else if expected[stop - 1] == _Inspect::Detached { test.equal(status, ok("detached")); }
+                    else { test.equal(status, ok("dirty")); }
+                }
+            }
+        }
+        ok(())
+    })
+}

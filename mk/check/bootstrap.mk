@@ -61,7 +61,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/json.rs build/json-stage2.rs
 	build/rustv2 emit-module core/json/json_records.rv -o build/json_records-stage2.rs
 	cmp build/json_records.rs build/json_records-stage2.rs
-	build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/git/git_tree.rv -o build/git-tree-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(GIT_TREE) -o build/git-tree-stage2.rs
 	cmp build/git_tree.rs build/git-tree-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(GIT_HISTORY) -o build/git-history-stage2.rs
 	cmp build/git_history.rs build/git-history-stage2.rs

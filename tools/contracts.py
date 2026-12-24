@@ -157,7 +157,7 @@ COMPANIONS = {
         "regex_parse", "regex_program", "regex_assert", "regex_search",
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
-    "stdlib.git": ("git_records", "git_tree", "git_history"),
+    "stdlib.git": ("git_records", "git_tree", "git_update", "git_history"),
     "stdlib.process": ("process_io",),
     "stdlib.test": ("test_assertions",),
     "stdlib.service": ("service_policy",),
@@ -888,6 +888,14 @@ def git_fixture(root):
     commit = store("commit", (f"tree {tree.hex()}\nauthor {person}\ncommitter {person}\n\nFixture\n").encode("ascii"))
     (root / "refs/heads/main").write_text(commit.hex() + "\n", encoding="ascii")
 
+    # A separate working tree has no index and one untracked file. Its
+    # local-only remote lets the SDK exercise the preflight checks offline.
+    checkout = root.parent / "dirty-checkout"
+    shutil.copytree(root, checkout / ".git")
+    (checkout / ".git/config").write_text(
+        '[core]\n\tbare = false\n[remote "origin"]\n\turl = ../history.git\n', encoding="ascii")
+    (checkout / "untracked").write_bytes(b"local\n")
+
 
 def run_batch(suites, args, measurement=None, root=ROOT):
     sdk = measurement.sdk if measurement is not None else ROOT / "build"
@@ -929,6 +937,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         if any(suite["name"] == "stdlib.git" for suite in suites):
             git_fixture(work / "history.git")
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
+            env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
         if any(suite["name"] == "stdlib.service" for suite in suites):
             # Public tests only submit invalid names. Isolate paths as well
             # in case name validation regresses.

@@ -333,32 +333,32 @@ fn clone_repository(
 fn update_preflight(
     repo: &git2::Repository,
     expected: Option<&str>,
-) -> Result<Option<&'static str>, git2::Error> {
-    if let Some(address) = expected {
-        if repo.find_remote("origin")?.url()? != address {
-            return Ok(Some("origin_mismatch"));
+) -> Result<String, git2::Error> {
+    use rustv::rv__Inspect as Inspect;
+    let check = |step| -> Result<bool, git2::Error> {
+        match step {
+            Inspect::v_Origin => Ok(Some(repo.find_remote("origin")?.url()?) == expected),
+            Inspect::v_Idle => Ok(repo.state() == git2::RepositoryState::Clean),
+            Inspect::v_Unchanged => {
+                let mut status = git2::StatusOptions::new();
+                status.include_untracked(true).recurse_untracked_dirs(true);
+                Ok(repo.statuses(Some(&mut status))?.is_empty())
+            }
+            Inspect::v_Detached => repo.head_detached(),
         }
-    }
-    let mut status = git2::StatusOptions::new();
-    status.include_untracked(true).recurse_untracked_dirs(true);
-    if repo.state() != git2::RepositoryState::Clean || !repo.statuses(Some(&mut status))?.is_empty()
-    {
-        return Ok(Some("dirty"));
-    }
-    if repo.head_detached()? {
-        return Ok(Some("detached"));
-    }
-    Ok(None)
+    };
+    rustv::rv_update_status(expected.is_some(), |step| check(step).map_err(|e| e.to_string()))
+        .map_err(|issue| git2::Error::from_str(&issue))
 }
 
 pub fn rv_update_status(repo: Repository, expected: String) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
         update_preflight(&repo, (!expected.is_empty()).then_some(expected.as_str()))
-            .map(|status| status.unwrap_or("ready").to_owned())
             .map_err(|e| e.to_string())
     }))
 }
+
 /// The fetched commit and checkout that were inspected before reporting a fast-forward.
 #[derive(Clone)]
 pub struct FetchedUpdate {
@@ -439,8 +439,9 @@ fn inspect_fetch(
     auth: TransportAuth,
     external: Option<ExternalTransport>,
 ) -> Result<FetchedUpdate, git2::Error> {
-    if let Some(status) = update_preflight(repo, expected.as_deref())? {
-        return Ok(FetchedUpdate::unchanged(status));
+    let status = update_preflight(repo, expected.as_deref())?;
+    if status != "ready" {
+        return Ok(FetchedUpdate::unchanged(&status));
     }
     let head = repo.head()?;
     if !head.is_branch() {
@@ -521,8 +522,9 @@ fn apply_fetched(plan: &FastForward, repo: &git2::Repository) -> Result<String, 
     if upstream.get().name()? != plan.tracking || upstream.get().target() != Some(plan.target) {
         return Err(git2::Error::from_str("upstream changed during fetch"));
     }
-    if let Some(status) = update_preflight(repo, plan.expected.as_deref())? {
-        return Ok(status.into());
+    let status = update_preflight(repo, plan.expected.as_deref())?;
+    if status != "ready" {
+        return Ok(status);
     }
     let target = repo.find_commit(plan.target)?;
     let mut options = git2::build::CheckoutBuilder::new();

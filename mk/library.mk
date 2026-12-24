@@ -280,8 +280,9 @@ build/audio.rs: core/audio.rv core/audio/audio_device.rv build/rustv0 $(GENERATO
 NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_paths.rs build/fs_write.rs \
     build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/vault.rs build/wav.rs \
     build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
-build/git_tree.rs: core/git/git_tree.rv build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv core/git/git_tree.rv)
+GIT_TREE := core/git/git_tree.rv core/git/git_update.rv
+build/git_tree.rs: $(GIT_TREE) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_TREE))
 
 GIT_HISTORY := core/git/git_records.rv core/git/git_history.rv
 build/git_history.rs: $(GIT_HISTORY) build/rustv0 $(GENERATOR_RULES)

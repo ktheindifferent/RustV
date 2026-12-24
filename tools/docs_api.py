@@ -139,6 +139,7 @@ ADAPTER_SIGNATURES = {
     "desktop.open", "desktop.virtual", "desktop.resume_virtual", "desktop.next", "desktop.update", "desktop.snapshot",
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
+    "git.update_status",
     "git.head", "git.bounded_head", "git.limits",
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
     "http.client", "http.read_bytes", "http.read_text", "http.read_chunk", "http.close",
@@ -253,6 +254,7 @@ def rustv_sources():
     yield "json", ROOT / "core/json/json_access.rv"
     yield "json", ROOT / "core/json/json_compact.rv"
     yield "git", ROOT / "core/git/git_tree.rv"
+    yield "git", ROOT / "core/git/git_update.rv"
     yield "git", ROOT / "core/git/git_records.rv"
     yield "git", ROOT / "core/git/git_history.rv"
     yield "test", ROOT / "core/test/test_assertions.rv"
