@@ -1390,6 +1390,12 @@ cleanup observable across `defer`, `?`, loop exits and default arguments.
 `language/generics.rv` checks associated types, empty arrays, callback
 captures and early termination. Run `python3 tools/contracts.py language`
 on each stage when changing evaluation order.
+Run `python3 tools/contracts.py language.iteration --stage 2 --cases 4096 --seed 1086239`.
+In `test_language_iterator_lifetime`, compare the slot history with a
+separate indexed loop. Include the final poll at EOF and the cleanup for
+the item that triggers `?`. The generic test resolves a default `iter`
+through an associated type, then compares map and set comprehensions
+with the last write to each key in the input list.
 
 `language.updates` compares nested list, tuple, record and byte edits
 with a flat buffer and checks that propagation skips the write.

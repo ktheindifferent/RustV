@@ -515,6 +515,15 @@ for unequal inputs, stable ordering of tied keys and callbacks that
 must stop at the first error. The lazy iterator tests count input
 requests, including requests that return the end of a stream.
 
+Run `python3 tools/contracts.py language.iteration --stage 2 --cases 4096 --seed 1086239`.
+In `test_language_iterator_lifetime`, replay 0 for an empty source and
+18446744073709551615 for a nonempty source read to the end. The test
+records each source evaluation, iterator call, poll and deferred cleanup.
+A comprehension must stop polling at `break`. The other iterator tests
+remove and insert map entries while visiting the original keys, and check
+that text offsets stay on scalar boundaries while byte offsets advance
+one by one.
+
 The [structured error tests](../tests/contracts/stdlib/error.rv) build
 chains of up to 16 layers with empty and repeated codes, Unicode filenames
 and positions up to the largest unsigned integer. They compare every

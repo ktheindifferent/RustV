@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std iter as it;
+use std task;
+use std test;
+use std text;
+
+// Record the source expression, method call and each poll separately.
+// A second poll after a break is visible even if its value is discarded.
+fn iter_note(task.Slot<list<int>> log, int item) {
+    let old = task.slot_read(log);
+    let mut values = option_unwrap_or(old.value,list<int>());
+    push(values,item);
+    test.expect(task.slot_publish(log,old.revision,values),"single writer lost an update");
+}
+
+struct TrialStream(int count, task.Slot<list<int>> log);
+
+impl TrialStream {
+    fn iter(self) -> it.Iter<int> {
+        let log = self.log;
+        let count = self.count;
+        iter_note(log,1);
+        it.unfold(0,|i| {
+            iter_note(log,10+i);
+            bool_then_some(i<count,(i*3+1,i+1))
+        })
+    }
+}
+
+fn iter_source(task.Slot<list<int>> log, int count) -> TrialStream {
+    iter_note(log,0);
+    TrialStream(count,log)
+}
+
+fn iter_read(task.Slot<list<int>> log, int count, int stop) -> result<int,int> {
+    let mut total = 0;
+    for i, item in iter_source(log,count) {
+        defer iter_note(log,100+i);
+        let check: result<unit,int> = if i == stop { err(item) } else { ok(()) };
+        check?;
+        total += item;
+    }
+    ok(total)
+}
+
+fn test_language_iterator_lifetime() -> result<unit> {
+    trials(|n| {
+        let count = n%19;
+        let stop = if n == MAX_INT { count } else { draw(n,0)%(count+1) };
+        let mut prefix = [0,1];
+        let mut cleanup = [0,1];
+        let mut kept = list<int>();
+        let mut total = 0;
+        for j in 0..stop {
+            push(prefix,10+j);
+            push(cleanup,10+j);
+            push(cleanup,100+j);
+            let item = 3*j+1;
+            total += item;
+            if j%2 == 0 { push(kept,item); }
+        }
+        // The last poll either yields the stopping item or reports EOF.
+        push(prefix,10+stop);
+        push(cleanup,10+stop);
+        if stop < count { push(cleanup,100+stop); }
+
+        let log: task.Slot<list<int>> = task.slot();
+        let found = [for i, item in iter_source(log,count) {
+            if i == stop { break; }
+            if i%2 == 1 { continue; }
+            item
+        }];
+        test.equal(found,kept);
+        test.equal(task.slot_read(log).value,some(prefix));
+        let events: task.Slot<list<int>> = task.slot();
+        let expected = if stop < count { err(3*stop+1) } else { ok(total) };
+        test.equal(iter_read(events,count,stop),expected);
+        test.equal(task.slot_read(events).value,some(cleanup));
+        ok(())
+    })
+}
+
+trait TrialSequence {
+    type Item;
+    fn values(self) -> list<Self::Item>;
+    fn iter(self) -> list<Self::Item> { self.values() }
+}
+
+struct TrialItems<T>(list<T> input);
+impl<T> TrialSequence for TrialItems<T> {
+    type Item = T;
+    fn values(self) -> list<T> { self.input }
+}
+
+fn iter_index<S: TrialSequence>(S source) -> list<(int,S::Item)> {
+    [for i, value in source { (i,value) }]
+}
+
+struct TrialDict<T>(map<int,T> data);
+impl<T> TrialDict<T> {
+    fn iter(self) -> map<int,T> { self.data }
+}
+
+fn test_language_collection_iteration() -> result<unit> {
+    trials(|n| {
+        let count = n%24;
+        let mut values = list<option<int>>();
+        let mut expected = list<(int,option<int>)>();
+        let mut keys = list<int>();
+        let mut unique = list<int>();
+        let mut last = list<int>();
+        for i in 0..count {
+            let key = draw(n,i)%7;
+            let item = bool_then_some(key != 0,key);
+            push(expected,(i,item));
+            push(values,item);
+            if key != 0 { push(keys,key); }
+        }
+        // Derive sorted unique keys and the last write for each key
+        // by scanning the input, without constructing a map or set.
+        for k in 1..7 {
+            let mut seen = none::<int>();
+            for i, key in keys { if key == k { seen = some(i); } }
+            if let some(index) = seen {
+                push(unique,k);
+                push(last,index);
+            }
+        }
+
+        let source = TrialItems(values);
+        push(values,some(MAX_INT));
+        test.equal(iter_index(source),expected);
+        test.equal([for let some(k) in source { k }],keys);
+        let known = set[for k in keys { k }];
+        test.equal([for k in known { k }],unique);
+        let table = map[for i, k in keys { (k,i) }];
+        let mut dict = TrialDict(table);
+        let mut visited = list<int>();
+        let mut writes = list<int>();
+        for key, index in dict {
+            push(visited,key);
+            push(writes,index);
+            test.equal(map_take(dict.data,key),some(index));
+            put(dict.data,key+10,MAX_INT);
+        }
+        test.equal((visited,writes),(unique,last));
+        test.equal(map_keys(dict.data),[for k in unique { k+10 }]);
+        test.equal(map_values(table),last);
+        test.equal(iter_index(TrialItems(list<text>())),list<(int,text)>());
+        ok(())
+    })
+}
+
+struct TrialText(text data);
+impl TrialText { fn iter(self) -> text { self.data } }
+struct TrialBytes(bytes data);
+impl TrialBytes { fn iter(self) -> bytes { self.data } }
+
+fn test_language_iterator_offsets() -> result<unit> {
+    trials(|n| {
+        let alphabet = ["\0","z","é","\u{301}","雪","🦀","\u{10ffff}"];
+        let widths = [1,1,2,2,3,4,4];
+        let mut offsets = list<(int,text)>();
+        let mut data = "";
+        let mut total = 0;
+        for i in 0..n%27 {
+            let j = draw(n,i)%list_len(alphabet);
+            let scalar = alphabet[j];
+            push(offsets,(total,scalar));
+            text_append(data,scalar);
+            total += widths[j];
+        }
+        let mut chars = TrialText(data);
+        let mut observed = list<(int,text)>();
+        for offset, scalar in chars {
+            push(observed,(offset,scalar));
+            chars.data = "";
+            let end = offset+text.byte_len(scalar);
+            test.equal(text.get_range(data,offset,some(end),false),some(scalar));
+            for inside in offset+1..end {
+                test.equal(text.get_range(data,inside,some(end),false),none());
+            }
+        }
+        test.equal(observed,offsets);
+        test.equal(text.byte_len(data),total);
+        let mut octets = TrialBytes(encoding.bytes(data));
+        let mut seen = 0;
+        for i, byte in octets {
+            test.equal((i,byte),(seen,text_byte_at(data,seen)));
+            octets.data = b"";
+            seen += 1;
+        }
+        test.equal(seen,total);
+        test.equal(text.get_range(data,total,some(total),false),some(""));
+        test.equal(text.get_range(data,total,some(MAX_INT),false),none());
+        ok(())
+    })
+}
