@@ -571,6 +571,9 @@ byte column, quote and escape state across refills. The typed visitor in
 walks unrequested containers iteratively. Retain field bytes only for a
 host that requests `RawValue`. Run `python3 tests/json_snapshots.py` to
 exercise split tokens, deep ignored fields, limits and diagnostics.
+`stdlib/modules/json_output.rs` passes record events and bounded UTF-8
+slices to the RustV token writer. The same test compares decoded output
+with the previous host format. Keep field order and f32 precision.
 
 `core/json_scan.rv` walks a raw value with an explicit stack. Only keys
 selected for comparison need to decode UTF-16 escapes. `core/json_raw.rv`

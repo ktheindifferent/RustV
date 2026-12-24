@@ -131,6 +131,54 @@ async fn readers(file: PathBuf) {
     assert!(issue.contains("duplicate field"), "{issue}");
 }
 
+async fn writers(file: PathBuf) {
+    use rustv_modules::json::rv_store_zstd as store;
+    let cap = 2_000_000;
+    let record = Sample {
+        title: "x".repeat(8191) + &"🍵\u{0001}\n\"\\é".repeat(25000),
+        labels: vec![
+            Label::Unit,
+            Label::Number(i64::MIN),
+            Label::Pair(false, "".into()),
+            Label::Named { id: u64::MAX },
+        ],
+        tags: BTreeMap::from([(i64::MIN, None), (17, Some(true))]),
+        small: f32::from_bits(1),
+        large: f64::MAX,
+        raw: RawValue::from_string(r#"{"items": [ 3.00, -0, "\u0099"]}"#.into()).unwrap(),
+    };
+    let expected = serde_json::to_string(&record).unwrap();
+    let count = expected.len() as u64;
+    store(file.clone(), record, cap, count).await.unwrap();
+    let text = read::<Box<RawValue>>(file.clone(), cap, count)
+        .await
+        .unwrap();
+    assert_eq!(text.get().len(), expected.len());
+    assert_eq!(text.get(), expected);
+    let stored = fs::read(&file).unwrap();
+    let copy = read::<Sample>(file.clone(), cap, count).await.unwrap();
+    assert_eq!(serde_json::to_string(&copy).unwrap(), expected);
+    assert!(store(file.clone(), copy, cap, count - 1).await.is_err());
+    assert!(store(file.clone(), [0; 15], 1, 200).await.is_err());
+    let bad = BTreeMap::from([((1, 2), 3)]);
+    assert!(store(file.clone(), bad, cap, cap).await.is_err());
+    assert_eq!(fs::read(&file).unwrap(), stored);
+
+    let values = (
+        f32::INFINITY,
+        -0.0_f64,
+        [1u8, 2, 3],
+        vec![(), ()],
+        '\n',
+        i128::MIN,
+        u128::MAX,
+    );
+    store(file.clone(), values.clone(), cap, cap).await.unwrap();
+    let text = read::<Box<RawValue>>(file, cap, cap).await.unwrap();
+    assert_eq!(text.get(), serde_json::to_string(&values).unwrap());
+}
+
 fn main() {
     rustv_std::block_on(readers("record.zst".into()));
+    rustv_std::block_on(writers("saved.zst".into()));
 }

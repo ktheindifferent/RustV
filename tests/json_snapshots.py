@@ -26,4 +26,4 @@ def probe(sdk, work):
 for folder in sys.argv[1:] or [ROOT / "build"]:
     with tempfile.TemporaryDirectory() as directory:
         probe(Path(folder).resolve(), Path(directory))
-    print("Checked split JSON tokens, ignored fields, raw values and snapshot limits")
+    print("Checked split JSON tokens, ignored fields, raw values, snapshot limits and streamed writes")
