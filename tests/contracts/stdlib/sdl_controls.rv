@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sdl;
+use std bytes;
+use std math;
+use std test;
+use std text;
+
+fn test_sdl_gamepad_bindings() -> result<unit> {
+    trials(|n| {
+        let direction = ["South","East","West","North"][n%4];
+        let face = ["a","B","X","y"][n%4];
+        let ps = ["Cross","Circle","Square","Triangle"][n%4];
+        let xbox = ["A","B","X","Y"][n%4];
+        let handheld = ["B","A","Y","X"][n%4];
+        for (pad,label) in [("PS5",ps),("ps4",ps),("xboxone",xbox),("switchpro",handheld)] {
+            test.equal(sdl.gamepad_label(pad,direction)?,label);
+            test.equal(sdl.gamepad_label(pad,face)?,label);
+        }
+        test.expect(is_err(sdl.gamepad_label("ps4","Start")),"not a face button");
+        for invalid in ["", "PS4 ", "+ps4","-ps5","xboxone\0"] {
+            test.expect(is_err(sdl.gamepad_label(invalid,direction)),"bad controller name");
+        }
+        let index = n%10;
+        let button = math.i64_from_bits(n%2);
+        let hat = draw(n,0)%16;
+        let mask = 1<<(draw(n,1)%4);
+        let pressed = if (mask&hat)==0 { 0i64 } else { 1i64 };
+        test.equal(sdl.gamepad_value(direction,f"b{index}",button)?,button);
+        test.equal(sdl.gamepad_value("dpup",f"h{index}.{mask}",math.i64_from_bits(hat))?,pressed);
+        test.equal(sdl.gamepad_value("-LeftY",f"b{index}",button)?,-32768i64*button);
+        let raw = math.i64_from_bits(n&65535)-32768i64;
+        test.equal(sdl.gamepad_value("LeftX",f"a{index}",raw)?,raw);
+        test.equal(sdl.gamepad_value("LeftX",f"a{index}~",raw)?,-1i64-raw);
+        test.equal(sdl.gamepad_value(direction,"+a0",raw)?,if raw>=16383i64 { 1i64 } else { 0i64 });
+        test.equal(sdl.gamepad_value(direction,"-a0",raw)?,if raw<= -16384i64 { 1i64 } else { 0i64 });
+        for (element,wrong) in [("a0",32768i64),("a1",-32769i64),("b1",2i64),("b0",-1i64),
+                                ("h0.4",16i64),("h1.8",-1i64),("h1.0",0i64),("h3.16",1i64)] {
+            test.expect(is_err(sdl.gamepad_value(direction,element,wrong)),"raw value or mask");
+        }
+        for element in ["","-","a","a~","+b0","b+1","a2~~","a1\0","a１","h","h.2","h0.",
+                        "h00.1","h0.q","b9999999999","a"+text.repeat("0",128)] {
+            test.expect(is_err(sdl.gamepad_value(direction,element,button)),"invalid binding");
+        }
+        test.expect(is_err(sdl.gamepad_value(direction+"!","a1",raw)),"bad target");
+        ok(())
+    })
+}
+
+fn test_sdl_random_limits() -> result<unit> {
+    trials(|n| {
+        let limit = 1+draw(n,0)%0x7fffffff;
+        let mut state = n;
+        for bound in [1,limit,0x7fffffff] {
+            // Two 32-bit limbs give the high and low words without a
+            // wrapping product. The bounded draw scales the high word.
+            let low = (state&0xffffffff)*0xff1cd035+5;
+            let high = ((state>>32)*0xff1cd035+(low>>32))&0xffffffff;
+            let next = (high<<32)|(low&0xffffffff);
+            let draw = sdl.roll(state,bound)?;
+            test.equal(draw.state,next);
+            test.equal(draw.value,high*bound/0x100000000);
+            test.expect(draw.value<bound,"roll limit");
+            state = draw.state;
+        }
+        for invalid in [0,0x80000000,MAX_INT] {
+            test.expect(is_err(sdl.roll(n,invalid)),"invalid roll limit");
+        }
+        ok(())
+    })
+}
+
+fn test_sdl_buffer_checksums() -> result<unit> {
+    trials(|n| {
+        let data = sample_bytes(n,draw(n,0)%59);
+        let at = draw(n,1)%(bytes.len(data)+1);
+        let a = sdl.crc16(n,data[..at]);
+        let b = sdl.crc32(n,data[..at]);
+        test.equal(sdl.crc16(a,data[at..]),sdl.crc16(n,data));
+        test.equal(sdl.crc32(b,data[at..]),sdl.crc32(n,data));
+        test.equal(sdl.crc16(n,b""),n&65535);
+        test.equal(sdl.crc32(n,b""),n&0xffffffff);
+        test.expect(a<=65535 && b<=0xffffffff,"checksum width");
+        test.equal(sdl.crc16(0,b"123456789"),0xbb3d);
+        test.equal(sdl.crc32(0,b"123456789"),0xcbf43926);
+        test.equal(sdl.murmur3(b"123456789",0),0xb4fef382);
+        test.equal(sdl.murmur3(b"foo",0),0xf6a5c420);
+        test.equal(sdl.murmur3(data,n),sdl.murmur3(data,n&0xffffffff));
+        test.expect(sdl.murmur3(data,n)<=0xffffffff,"32-bit result");
+        ok(())
+    })
+}
+
+fn test_sdl_transfer_functions() -> result<unit> {
+    trials(|n| {
+        let channel = math.from_int(n%65536)/65535.0;
+        let linear = sdl.srgb_to_linear(channel);
+        test.expect(linear>=0.0 && linear<=1.0,"normalized channel");
+        test.expect(math.abs(sdl.srgb_from_linear(linear)-channel)<0.000001,"sRGB round trip");
+        test.expect(math.abs(sdl.srgb_to_linear(0.5)-0.21404114)<0.000001,"sRGB midpoint");
+        let nits = math.from_int(draw(n,0)%10001);
+        let pq = sdl.pq_from_nits(nits);
+        test.expect(pq>=0.0 && pq<=1.0,"PQ signal");
+        test.expect(math.abs(sdl.pq_to_nits(pq)-nits)<=0.001+nits*0.00025,"PQ round trip");
+        test.expect(math.abs(sdl.pq_from_nits(100.0)-0.5080784)<0.00001,"PQ reference white");
+        test.equal(sdl.pq_from_nits(-nits),sdl.pq_from_nits(0.0));
+        test.equal(sdl.pq_from_nits(10000.0+nits),1.0);
+        ok(())
+    })
+}

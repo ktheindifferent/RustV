@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sdl;
+use std math;
+use std test;
+
+// Count whole years since January 1 of year 1. Unix day zero is a
+// Thursday, 719162 days later. Keep all generated times inside i64.
+fn test_sdl_calendar() -> result<unit> {
+    trials(|n| {
+        let year = 1700+n%500;
+        let month = 1+draw(n,0)%12;
+        let leap = year%4==0 && (year%100!=0 || year%400==0);
+        let lengths = [31,if leap { 29 } else { 28 },31,30,31,30,31,31,30,31,30,31];
+        let days = lengths[month-1];
+        let day = if n%2==0 { days } else { 1+draw(n,1)%days };
+        let mut ordinal = day-1;
+        for i in 0..month-1 { ordinal+=lengths[i]; }
+        let y = year-1;
+        let absolute = y*365+y/4-y/100+y/400+ordinal;
+        let elapsed = math.i64_from_bits(absolute)-719162i64;
+        let signed = math.i64_from_bits(year);
+        let mut date = sdl.date(signed,month,day)?;
+        let info = sdl.day_info(date)?;
+        test.equal((info.days_since_epoch,info.weekday),(elapsed,(absolute+1)%7));
+        test.equal((info.day_of_year,info.days_in_month),(ordinal,days));
+        test.equal(sdl.timestamp(date)?,elapsed*86400000000000i64);
+        date.hour = draw(n,2)%24;
+        date.minute = draw(n,3)%60;
+        date.second = draw(n,4)%61;
+        date.nanosecond = draw(n,5)%1000000000;
+        date.utc_offset = math.i64_from_bits(draw(n,6)%86401)-43200i64;
+        let clock = math.i64_from_bits(3600*date.hour+60*date.minute+date.second);
+        let sec = elapsed*86400i64+clock-date.utc_offset;
+        test.equal(sdl.timestamp(date)?,sec*1000000000i64+math.i64_from_bits(date.nanosecond));
+        for invalid in [0,days+1,MAX_INT] {
+            test.expect(is_err(sdl.date(signed,month,invalid)),"day outside month");
+        }
+        for invalid in [0,13,MAX_INT] {
+            test.expect(is_err(sdl.date(signed,invalid,day)),"month outside year");
+        }
+        for field in 0..8 {
+            let mut bad = date;
+            match field {
+                0 { bad.hour = 24; }
+                1 { bad.minute = 60; }
+                2 { bad.second = 61; }
+                3 { bad.nanosecond = 1000000000; }
+                4 { bad.utc_offset = 2147483648i64; }
+                5 { bad.year = -2147483649i64; }
+                6 { bad.month = MAX_INT; }
+                _ { bad.day = days+1; }
+            }
+            test.expect(is_err(sdl.timestamp(bad)),"invalid calendar field");
+            if field>=5 { test.expect(is_err(sdl.day_info(bad)),"invalid day info"); }
+        }
+        ok(())
+    })
+}
+
+fn test_sdl_time_limits() -> result<unit> {
+    trials(|n| {
+        let time = math.i64_from_bits(n);
+        let utc = sdl.utc(time);
+        test.equal(utc.utc_offset,0i64);
+        test.equal(sdl.timestamp(utc)?,time);
+        let ticks = sdl.to_filetime(time);
+        test.equal(ticks,math.i64_bits(time/100i64+116444736000000000i64));
+        test.equal(sdl.from_filetime(ticks),time-time%100i64);
+        let limit = 9223372036854775800i64;
+        let low = sdl.to_filetime(-limit);
+        let high = sdl.to_filetime(limit);
+        let excess = n%100000;
+        test.equal(sdl.from_filetime(low-1-excess),-limit);
+        test.equal(sdl.from_filetime(high+1+excess),limit);
+        let mut first = sdl.utc(math.i64_from_bits(1<<63));
+        let mut last = sdl.utc(math.i64_from_bits(MAX_INT>>1));
+        first.nanosecond-=1;
+        last.nanosecond+=1;
+        test.expect(is_err(sdl.timestamp(first)) && is_err(sdl.timestamp(last)),"timestamp overflow");
+        ok(())
+    })
+}
+
+// Scale one counter bit at a time. Only the quotient can wrap, even
+// when the full product needs more than 64 bits.
+fn sdl_counter(int delta, int units, int hz) -> int {
+    let mut whole = 0;
+    let mut rest = 0;
+    for i in 0..64 {
+        let partial = rest*2+((delta>>(63-i))&1)*units;
+        whole = math.wrapping_add(math.wrapping_add(whole,whole),partial/hz);
+        rest = partial%hz;
+    }
+    whole
+}
+
+fn test_sdl_tick_scaling() -> result<unit> {
+    trials(|n| {
+        let start = draw(n,0);
+        let now = math.wrapping_add(start,n);
+        for hz in [1,1000,48000,1000000000,0xffffffff,1+draw(n,1)%0xffffffff] {
+            test.equal(sdl.ticks_ns(start,now,hz)?,sdl_counter(n,1000000000,hz));
+            test.equal(sdl.ticks_ms(start,now,hz)?,sdl_counter(n,1000,hz));
+        }
+        for hz in [0,0x100000000,MAX_INT] {
+            test.expect(is_err(sdl.ticks_ns(start,now,hz)) && is_err(sdl.ticks_ms(start,now,hz)),
+                        "invalid counter frequency");
+        }
+        ok(())
+    })
+}

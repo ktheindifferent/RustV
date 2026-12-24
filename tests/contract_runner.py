@@ -27,6 +27,11 @@ assert set().union(*contract_coverage.standard_functions().values()) == {
 assert report["stdlib"] and report["compiler"] and report["kernels"] and report["lantern_exports"]
 assert not [name for name in report["missing"]
             if name.startswith(("compiler.", "kernel.", "lantern."))], report["missing"]
+# Multiple SDL suites exercise one public module. A missing registration
+# would still execute the tests but leave the calls unattributed.
+sdl_suites = [s for s in report["suites"] if s["name"].startswith("stdlib.sdl_")]
+assert sdl_suites and all(s["calls"] and set(s["properties"]) == set(s["cases"]) for s in sdl_suites)
+assert {fn for s in sdl_suites for fn in s["calls"]} == contract_coverage.standard_functions()["sdl"]
 routes, = contracts.select(report["suites"], ["lantern.routes"])
 assert {"lantern.grid_neighbor", "lantern.routes_for"} <= set(routes["calls"])
 assert "test_lantern_neighbors" in routes["cases"]

@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sdl;
+use std bytes;
+use std math;
+use std test;
+use std text;
+use std encoding;
+
+fn test_sdl_sample_layout() -> result<unit> {
+    trials(|n| {
+        let formats = ["u8","s8","s16le","s16be","s32le","s32be","f32le","f32be"];
+        let id = n%8;
+        let width = [1,1,2,2,4,4,4,4][id];
+        let channels = 1+draw(n,0)%8;
+        let rate = [8000,192000,8000+draw(n,1)%184001][n%3];
+        let spec = sdl.audio_spec(formats[id],channels,rate)?;
+        test.equal((spec.format,spec.channels,spec.rate),(formats[id],channels,rate));
+        let frames = draw(n,2)%12;
+        let size = frames*channels*width;
+        let raw = sample_bytes(n,size);
+        test.equal(sdl.audio_frames(raw,spec)?,frames);
+        test.equal(sdl.convert_audio(raw,spec,spec)?,raw);
+        if width*channels>1 {
+            let partial = bytes.concat(raw,b"x");
+            test.expect(is_err(sdl.audio_frames(partial,spec)),"partial sample frame");
+            test.expect(is_err(sdl.convert_audio(partial,spec,spec)),"partial identity frame");
+            test.expect(is_err(sdl.save_wav(partial,spec)),"incomplete WAVE");
+        }
+        for bad in [0,7999,192001,MAX_INT] {
+            test.expect(is_err(sdl.audio_spec(formats[id],channels,bad)),"rate range");
+        }
+        for bad in [0,9,0x100000001,MAX_INT] {
+            test.expect(is_err(sdl.audio_spec(formats[id],bad,rate)),"channel range");
+        }
+        let mut edited = spec;
+        edited.channels = 0;
+        test.expect(is_err(sdl.audio_stream(edited,spec)),"edited input");
+        test.expect(is_err(sdl.convert_audio(raw,spec,edited)),"edited output");
+        edited = spec;
+        edited.format = "bad"+sample_text(n);
+        test.expect(is_err(sdl.audio_frames(raw,edited)),"edited format");
+        test.expect(is_err(sdl.audio_spec(edited.format,channels,rate)),"bad sample format");
+        ok(())
+    })
+}
+
+fn sdl_little_word(bytes data, int start) -> int {
+    data[start]+256*data[start+1]+65536*data[start+2]+16777216*data[start+3]
+}
+
+fn test_sdl_wave_header() -> result<unit> {
+    trials(|n| {
+        let rate = 8000+draw(n,0)%184001;
+        let spec = sdl.audio_spec("u8",1,rate)?;
+        let frames = n%38;
+        let data = option_ok_or(bytes.from_octets([for i in 0..frames { 128 }]),"silent bytes")?;
+        let wire = sdl.save_wav(data,spec)?;
+        test.equal(bytes.len(wire),44+frames+frames%2);
+        test.equal(wire[..4],b"RIFF");
+        test.equal(sdl_little_word(wire,4),bytes.len(wire)-8);
+        test.equal(wire[8..16],b"WAVEfmt ");
+        test.equal(wire[16..24],hex"1000000001000100");
+        test.equal(sdl_little_word(wire,24),rate);
+        test.equal(sdl_little_word(wire,28),rate);
+        test.equal(wire[32..36],hex"01000800");
+        test.equal(wire[36..40],b"data");
+        test.equal(sdl_little_word(wire,40),frames);
+        test.equal(wire[44..44+frames],data);
+        if frames%2==1 { test.equal(wire[44+frames],0); }
+        let wave = sdl.load_wav(wire)?;
+        test.equal((wave.spec.format,wave.spec.channels,wave.spec.rate),("u8",1,rate));
+        test.equal((wave.frames,wave.samples),(frames,data));
+        test.equal((wave.bits,wave.encoding),(8,"pcm"));
+        test.expect(is_err(sdl.load_wav(wire[..n%36])),"truncated header");
+        test.expect(is_err(sdl.load_wav(bytes.concat(b"BAD!",wire[4..]))),"bad signature");
+        fuzz_bytes(wire,n,|changed| {
+            if let ok(parsed) = sdl.load_wav(changed) {
+                test.equal(sdl.audio_frames(parsed.samples,parsed.spec)?,parsed.frames);
+                test.expect(bytes.len(parsed.samples)<=32*1024*1024,"WAVE expansion limit");
+            }
+            ok(())
+        })
+    })
+}
+
+fn test_sdl_interleaved_bytes() -> result<unit> {
+    trials(|n| {
+        let channels = 1+n%8;
+        let frames = 1+draw(n,0)%10;
+        let spec = sdl.audio_spec("u8",channels,8000)?;
+        let raw = sample_bytes(n,frames*channels);
+        let identity = [for i in 0..channels { math.i64_from_bits(i) }];
+        let lanes = [for i in 0..channels { draw(n,i)%(channels+1) }];
+        let order = [for i in 0..channels { math.i64_from_bits(lanes[i])-1i64 }];
+        let output = sdl.remap_audio(raw,spec,order)?;
+        test.equal(bytes.len(output),bytes.len(raw));
+        for i in 0..frames {
+            for j in 0..channels {
+                let lane = lanes[j];
+                test.equal(output[i*channels+j],if lane==0 { 128 } else { raw[i*channels+lane-1] });
+            }
+        }
+        test.equal(sdl.remap_audio(raw,spec,identity)?,raw);
+        test.expect(is_err(sdl.remap_audio(raw,spec,[..order,0i64])),"extra output lane");
+        for bad in [-2i64,math.i64_from_bits(channels),4294967296i64] {
+            let wrong = [for i in 0..channels { if i==channels-1 { bad } else { identity[i] } }];
+            test.expect(is_err(sdl.remap_audio(raw,spec,wrong)),"invalid source lane");
+        }
+        // Interpret the two octets per signed word in both byte orders.
+        let count = n%17;
+        let words = sample_bytes(n,2*count);
+        let le = sdl.audio_spec("s16le",1,8000)?;
+        let be = sdl.audio_spec("s16be",1,8000)?;
+        let swapped = sdl.convert_audio(words,le,be)?;
+        test.equal(bytes.len(swapped),2*count);
+        for i in 0..2*count { test.equal(swapped[i],words[i^1]); }
+        test.equal(sdl.convert_audio(swapped,be,le)?,words);
+        test.expect(is_err(sdl.remap_audio(b"x",le,[0i64])),"incomplete identity");
+        ok(())
+    })
+}
+
+fn test_sdl_mix_limits() -> result<unit> {
+    trials(|n| {
+        let size = n%19;
+        let raw = sample_bytes(n,size);
+        let other = sample_bytes(draw(n,0),size);
+        test.equal(sdl.mix(raw,other,"u8",0.0)?,raw);
+        let output = sdl.mix(raw,other,"u8",1.0)?;
+        test.equal(bytes.len(output),size);
+        for i in 0..size {
+            let sum = raw[i]+other[i];
+            let clipped = if sum<128 { 0 } else if sum>383 { 255 } else { sum-128 };
+            test.equal(output[i],clipped);
+        }
+        for gain in [-0.1,1.1,math.from_bits(0x7fc00000),math.from_bits(0x7f800000)] {
+            test.expect(is_err(sdl.mix(raw,other,"u8",gain)),"gain outside unit interval");
+        }
+        test.expect(is_err(sdl.mix(raw,bytes.concat(other,b"x"),"u8",1.0)),"uneven buffers");
+        let format = ["s16le","s16be","s32le","s32be","f32le","f32be"][n%6];
+        let width = if n%6<2 { 2 } else { 4 };
+        let aligned = encoding.bytes(text.repeat("\0",size*width));
+        for gain in [0.0,0.5,1.0] {
+            test.equal(sdl.mix(aligned,aligned,format,gain)?,aligned);
+            for extra in 1..width {
+                let partial = bytes.concat(aligned,sample_bytes(n,extra));
+                test.expect(is_err(sdl.mix(partial,partial,format,gain)),"partial sample");
+            }
+        }
+        test.expect(is_err(sdl.mix(raw,other,"u16",0.5)),"unsupported format");
+        test.equal(raw,sample_bytes(n,size));
+        ok(())
+    })
+}
+
+fn test_sdl_audio_window() -> result<unit> {
+    trials(|n| {
+        let frames = n%31;
+        let split = draw(n,1)%(frames+1);
+        let input = sdl.audio_spec("s16le",2,24000)?;
+        let rate = [12000,24000,48000][n%3];
+        let output = sdl.audio_spec("s16be",2,rate)?;
+        let raw = encoding.bytes(text.repeat("\0",4*frames));
+        let expected = (frames*rate+23999)/24000;
+        let whole = sdl.convert_audio(raw,input,output)?;
+        test.equal(bytes.len(whole),4*expected);
+        test.equal(whole,encoding.bytes(text.repeat("\0",4*expected)));
+        let stream = sdl.audio_stream(input,output)?;
+        let alias = stream;
+        let first = sdl.push_audio(stream,raw[..4*split])?;
+        test.expect(is_err(sdl.push_audio(alias,b"x")),"partial frame accepted");
+        let second = sdl.push_audio(alias,raw[4*split..])?;
+        let tail = sdl.finish_audio(stream)?;
+        for part in [first,second,tail] { test.equal(bytes.len(part)%4,0); }
+        test.equal(bytes.join([first,second,tail],b""),whole);
+        test.equal(sdl.finish_audio(alias)?,b"");
+        let ready = sdl.push_audio(alias,raw)?;
+        test.equal(bytes.concat(ready,sdl.finish_audio(stream)?),whole);
+        let direct = sdl.audio_stream(input,input)?;
+        test.equal(sdl.push_audio(direct,raw)?,raw);
+        test.equal(sdl.finish_audio(direct)?,b"");
+        if n==0 {
+            // Expanding 8 kHz mono bytes to 192 kHz, 8 lanes of 4 bytes
+            // each needs 768 output bytes per input byte.
+            let low = sdl.audio_spec("s8",1,8000)?;
+            let high = sdl.audio_spec("s32le",8,192000)?;
+            let large = encoding.bytes(text.repeat("\0",43700));
+            test.expect(is_err(sdl.convert_audio(large,low,high)),"32 MiB output limit");
+            let capped = sdl.audio_stream(low,high)?;
+            test.expect(is_err(sdl.push_audio(capped,large)),"stream output limit");
+            test.equal(sdl.finish_audio(capped)?,b"");
+            test.equal(bytes.len(sdl.convert_audio(b"\0",low,high)?),768);
+        }
+        ok(())
+    })
+}

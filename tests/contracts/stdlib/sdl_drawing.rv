@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sdl;
+use std math;
+use std test;
+
+fn test_sdl_image_transforms() -> result<unit> {
+    trials(|n| {
+        let colors = [for i in 0..9 { draw(n,i)&0xffffffff }];
+        let image = image_from_pixels(3,3,colors)?;
+        let before = image_bytes(image);
+        let width = 2+n%8;
+        let height = 2+draw(n,10)%7;
+        let panel = sdl.nine_slice(image,width,height,1,1,1,1)?;
+        test.equal((image_width(panel),image_height(panel)),(width,height));
+        // A one-pixel center makes the expected sampling independent
+        // of scale. A two-pixel destination omits the center entirely.
+        for y in 0..height {
+            let row = if y==0 { 0 } else if y+1==height { 2 } else { 1 };
+            for x in 0..width {
+                let col = if x==0 { 0 } else if x+1==width { 2 } else { 1 };
+                test.equal(image_pixel(panel,x,y),colors[row*3+col]);
+            }
+        }
+        let filter = if n%2==0 { "linear" } else { "nearest" };
+        let scaled = sdl.resize(image,6,6,"nearest")?;
+        let turn = sdl.rotate(image,90.0,filter)?;
+        let h = (n&1)!=0;
+        let v = (n&2)!=0;
+        let flipped = sdl.flip(image,h,v)?;
+        for y in 0..3 {
+            for x in 0..3 {
+                let color = colors[3*y+x];
+                test.equal(image_pixel(scaled,2*x+1,2*y),color);
+                test.equal(image_pixel(turn,2-y,x),color);
+                test.equal(image_pixel(flipped,if h { 2-x } else { x },if v { 2-y } else { y }),color);
+            }
+        }
+        test.equal(image_bytes(sdl.rotate(turn,-90.0,filter)?),before);
+        test.equal(image_bytes(sdl.flip(flipped,h,v)?),before);
+        let solid = sdl.surface(2,2,0xffffffff)?;
+        let smooth = sdl.resize(solid,width,height,"linear")?;
+        test.equal(image_pixel(smooth,width-1,height-1),0xffffffff);
+        test.expect(is_err(sdl.nine_slice(image,1,3,1,1,1,1)),"overlapping target borders");
+        test.expect(is_err(sdl.nine_slice(image,width,height,MAX_INT,0,1,0)),"invalid source borders");
+        test.expect(is_err(sdl.resize(image,width,height,"box")) && is_err(sdl.rotate(image,0.0,"box")),
+                    "invalid filter");
+        test.expect(is_err(sdl.rotate(image,math.from_bits(0x7f800000),filter)),"nonfinite angle");
+        test.expect(is_err(sdl.surface(0,height,0)) && is_err(sdl.resize(image,MAX_INT,height,filter)),
+                    "image size");
+        test.equal(image_bytes(image),before);
+        ok(())
+    })
+}
+
+fn test_sdl_sprite_regions() -> result<unit> {
+    trials(|n| {
+        let colors = [for i in 0..6 { (draw(n,i)&0xffffffff)|255 }];
+        let source = image_from_pixels(3,2,colors)?;
+        let paper = sdl.surface(6,4,0)?;
+        let target = sdl.rect(0.0,0.0,6,4);
+        let whole = sdl.blit(paper,source,target,0xffffffff,"none")?;
+        let offset = n%3;
+        let pixel = sdl.rect(math.from_int(offset),0.0,1,2);
+        let area = sdl.rect(-1.0,1.0,3,4);
+        let cropped = sdl.blit_region(paper,source,pixel,area,0xffffffff,"none")?;
+        for y in 0..4 {
+            for x in 0..6 {
+                test.equal(image_pixel(whole,x,y),colors[(y/2)*3+x/2]);
+                let expected = if x<2 && y>0 { colors[((y-1)/2)*3+offset] } else { 0 };
+                test.equal(image_pixel(cropped,x,y),expected);
+            }
+        }
+        let away = sdl.rect(6.0,0.0,1,1);
+        test.equal(image_bytes(sdl.blit(paper,source,away,0xffffffff,"blend")?),image_bytes(paper));
+        let overlap = sdl.blit_region(whole,whole,sdl.rect(0.0,0.0,4,4),sdl.rect(2.0,0.0,4,4),
+                                      0xffffffff,"none")?;
+        for x in 0..6 {
+            test.equal(image_pixel(overlap,x,0),colors[if x<2 { 0 } else { (x-2)/2 }]);
+        }
+        for bad in [sdl.rect(0.0,0.0,0,1),sdl.rect(0.0,0.0,16385,1),
+                    sdl.rect(math.from_bits(0x7fc00000),1.0,1,1)] {
+            test.expect(is_err(sdl.blit(paper,source,bad,0,"none")),"invalid target");
+        }
+        test.expect(is_err(sdl.blit_region(paper,source,away,target,0,"none")),"crop past source");
+        test.expect(is_err(sdl.blit(paper,source,target,MAX_INT,"none")),"bad tint");
+        test.expect(is_err(sdl.blit(paper,source,target,0,"unknown")),"bad blend");
+        test.equal(image_pixel(paper,0,0),0);
+        ok(())
+    })
+}
+
+fn test_sdl_draw_batches() -> result<unit> {
+    trials(|n| {
+        let canvas = sdl.surface(5,4,0)?;
+        let ink = (draw(n,0)&0xffffffff)|255;
+        let x = n%5;
+        let y = draw(n,1)%4;
+        let row = math.from_int(y);
+        let p = sdl.point(math.from_int(x),row);
+        let edge = sdl.point(-16384.0,16384.0);
+        let r = sdl.rect(-1.0,row,3,2);
+        let dots = sdl.draw_points(canvas,[edge,p],ink,"none")?;
+        let strip = sdl.draw_lines(canvas,[sdl.point(-1.0,row),sdl.point(5.0,row)],ink,"none")?;
+        let solid = sdl.fill_rects(canvas,[r],ink,"none")?;
+        for j in 0..4 {
+            for i in 0..5 {
+                test.equal(image_pixel(dots,i,j),if i==x && j==y { ink } else { 0 });
+                test.equal(image_pixel(strip,i,j),if j==y { ink } else { 0 });
+                test.equal(image_pixel(solid,i,j),if i<2 && j>=y && j<y+2 { ink } else { 0 });
+            }
+        }
+        for bad in [-16385.0,16385.0,math.from_bits(0x7fc00000),math.from_bits(0xff800000)] {
+            test.expect(is_err(sdl.draw_points(canvas,[p,sdl.point(bad,row)],ink,"none")),"bad x");
+            test.expect(is_err(sdl.draw_lines(canvas,[p,sdl.point(1.0,bad)],ink,"none")),"bad y");
+            test.expect(is_err(sdl.fill_rects(canvas,[r,sdl.rect(0.0,bad,1,1)],ink,"none")),"bad origin");
+        }
+        test.expect(is_err(sdl.draw_lines(canvas,[p],ink,"none")),"short strip");
+        test.expect(is_err(sdl.fill_rects(canvas,[sdl.rect(0.0,row,16385,1)],ink,"none")),"wide rect");
+        test.expect(is_err(sdl.draw_points(canvas,[p],MAX_INT,"blend")),"color truncated");
+        test.expect(is_err(sdl.fill_rects(canvas,[r],ink,"bad")),"bad mode");
+        if n==0 {
+            let points = [for i in 0..4096 { p }];
+            let rects = [for i in 0..4096 { r }];
+            test.equal(image_bytes(sdl.draw_points(canvas,points,ink,"none")?),image_bytes(dots));
+            test.equal(image_bytes(sdl.fill_rects(canvas,rects,ink,"none")?),image_bytes(solid));
+            test.expect(is_err(sdl.draw_points(canvas,[..points,p],ink,"none")),"point limit");
+            test.expect(is_err(sdl.fill_rects(canvas,[..rects,r],ink,"none")),"rect limit");
+        }
+        test.equal(image_bytes(canvas),image_bytes(sdl.surface(5,4,0)?));
+        ok(())
+    })
+}
+
+fn test_sdl_textured_mesh() -> result<unit> {
+    trials(|n| {
+        let colors = [for i in 0..4 { (draw(n,i)&0xffffffff)|255 }];
+        let source = image_from_pixels(2,2,colors)?;
+        let half = 1+n%5;
+        let side = math.from_int(2*half);
+        let canvas = sdl.surface(2*half,2*half,0)?;
+        let before = image_bytes(canvas);
+        let a = sdl.vertex(0.0,0.0,0.0,0.0,0xffffffff);
+        let b = sdl.vertex(side,0.0,1.0,0.0,0xffffffff);
+        let c = sdl.vertex(side,side,1.0,1.0,0xffffffff);
+        let d = sdl.vertex(0.0,side,0.0,1.0,0xffffffff);
+        let quad = sdl.geometry(canvas,source,[a,b,c,d],[0,1,2,2,3,0])?;
+        let fan = sdl.geometry(canvas,source,[a,b,c,a,c,d],list<int>())?;
+        test.equal(image_bytes(quad),image_bytes(fan));
+        for y in 0..2*half {
+            for x in 0..2*half {
+                test.equal(image_pixel(quad,x,y),colors[2*(y/half)+x/half]);
+            }
+        }
+        for bad in [sdl.vertex(0.0,16385.0,0.0,0.0,0),sdl.vertex(0.0,0.0,-0.1,0.0,0),
+                    sdl.vertex(0.0,0.0,1.0,1.1,0),sdl.vertex(0.0,0.0,1.0,math.from_bits(0x7fc00000),0),
+                    sdl.vertex(0.0,0.0,0.0,0.0,MAX_INT)] {
+            test.expect(is_err(sdl.geometry(canvas,source,[a,b,bad],[0,1,2])),"invalid vertex");
+        }
+        for index in [3,0x100000000,MAX_INT] {
+            test.expect(is_err(sdl.geometry(canvas,source,[a,b,c],[0,1,2,0,1,index])),"index truncated");
+        }
+        test.expect(is_err(sdl.geometry(canvas,source,[a,b,c,d],list<int>())),"partial triangle");
+        test.expect(is_err(sdl.geometry(canvas,source,[a,b,c],[0,1,2,0])),"partial index group");
+        if n==0 {
+            let vertices = [for i in 0..4096 { a }];
+            let indices = [for i in 0..12288 { i%4096 }];
+            // Every face has zero area. Even a full batch must leave the page untouched.
+            test.equal(image_bytes(sdl.geometry(canvas,source,vertices,indices)?),before);
+            test.expect(is_err(sdl.geometry(canvas,source,[..vertices,a],[0,1,2])),"vertex limit");
+            test.expect(is_err(sdl.geometry(canvas,source,vertices,[..indices,0,1,2])),"index limit");
+        }
+        test.equal(image_bytes(canvas),before);
+        test.equal(image_bytes(source),image_bytes(image_from_pixels(2,2,colors)?));
+        ok(())
+    })
+}

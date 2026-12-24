@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sdl;
+use std bytes;
+use std test;
+
+fn test_sdl_packed_indices() -> result<unit> {
+    trials(|n| {
+        let depth = [1,2,4,8][n%4];
+        let width = 1+draw(n,0)%19;
+        let height = 1+draw(n,1)%5;
+        let per = 8/depth;
+        let pitch = (width+per-1)/per;
+        let count = 1<<depth;
+        let values = [for i in 0..width*height { draw(n,2+i)%count }];
+        let raw = option_ok_or(bytes.from_octets(values),"palette indices")?;
+        for order in ["msb","lsb"] {
+            let spec = sdl.index_spec(depth,order)?;
+            test.equal((spec.bits,spec.order),(depth,order));
+            test.equal(sdl.index_bytes(width,height,spec)?,pitch*height);
+            // Reset the bit cursor on each row. Fill irrelevant tail
+            // bits with ones in a second copy to check the decoder.
+            let mut octets = list<int>();
+            let mut noisy = list<int>();
+            for y in 0..height {
+                for block in 0..pitch {
+                    let mut byte = 0;
+                    let mut pad = 0;
+                    for j in 0..per {
+                        let x = block*per+j;
+                        let shift = depth*(if order=="msb" { per-1-j } else { j });
+                        if x<width { byte |= values[y*width+x]<<shift; }
+                        else { pad |= (count-1)<<shift; }
+                    }
+                    push(octets,byte);
+                    push(noisy,byte|pad);
+                }
+            }
+            let packed = option_ok_or(bytes.from_octets(octets),"packed row")?;
+            let alias = option_ok_or(bytes.from_octets(noisy),"padded row")?;
+            test.equal(sdl.pack_indices(raw,width,height,spec)?,packed);
+            test.equal(sdl.unpack_indices(alias,width,height,spec)?,raw);
+            let length = bytes.len(packed);
+            for bad in [packed[..length-1],bytes.concat(packed,b"x")] {
+                test.expect(is_err(sdl.unpack_indices(bad,width,height,spec)),"wrong packed byte count");
+            }
+            test.expect(is_err(sdl.pack_indices(raw[..width*height-1],width,height,spec)),"short index row");
+            if depth<8 {
+                let mut invalid = raw;
+                invalid[draw(n,3)%(width*height)] = count;
+                test.expect(is_err(sdl.pack_indices(invalid,width,height,spec)),"out-of-range index");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_sdl_palette_choice() -> result<unit> {
+    trials(|n| {
+        let spec = sdl.index_spec(4,if n%2==0 { "msb" } else { "lsb" })?;
+        let size = 1+draw(n,0)%16;
+        let palette = [for i in 0..size { draw(n,i+1)&0xffffffff }];
+        let pixels = [for i in 0..6 { draw(n,i+21)&0xffffffff }];
+        let mut expected = list<int>();
+        let mut indices = list<int>();
+        for color in pixels {
+            let mut best = MAX_INT;
+            let mut which = 0;
+            for i,item in palette {
+                let mut distance = 0;
+                for j in 0..4 {
+                    let a = (color>>(8*j))&255;
+                    let b = (item>>(8*j))&255;
+                    let gap = if a>=b { a-b } else { b-a };
+                    distance += gap*gap;
+                }
+                if distance<best { best=distance; which=i; }
+            }
+            test.equal(sdl.closest(palette,color)?,which);
+            push(expected,palette[which]);
+            push(indices,which);
+        }
+        let raw = option_ok_or(bytes.from_octets(indices),"chosen colors")?;
+        let input = image_from_pixels(3,2,pixels)?;
+        let packed = sdl.encode_indexed(input,spec,palette)?;
+        test.equal(packed,sdl.pack_indices(raw,3,2,spec)?);
+        let decoded = sdl.indexed_image(packed,3,2,spec,palette)?;
+        let quantized = sdl.quantize(input,palette)?;
+        for i,color in expected {
+            test.equal(image_pixel(decoded,i%3,i/3),color);
+            test.equal(image_pixel(quantized,i%3,i/3),color);
+        }
+        let base = n&0xffffff00;
+        test.equal(sdl.closest([base+2,base],base+1)?,0);
+        test.equal(sdl.closest([base,base+2],base+1)?,0);
+        test.expect(is_err(sdl.indexed_image(hex"ff",1,1,spec,[base])),"missing palette entry");
+        test.expect(is_err(sdl.closest([],base)) && is_err(sdl.closest([base],MAX_INT)),"color range");
+        test.expect(is_err(sdl.quantize(input,[base,MAX_INT])),"invalid palette value");
+        let one = sdl.index_spec(1,"msb")?;
+        test.expect(is_err(sdl.encode_indexed(input,one,[0,1,2])),"palette wider than index");
+        let mut bad = spec;
+        bad.bits = 3;
+        test.expect(is_err(sdl.index_bytes(3,2,bad)),"edited bit depth");
+        bad = spec;
+        bad.order = "middle";
+        test.expect(is_err(sdl.index_bytes(3,2,bad)),"edited order");
+        test.expect(is_err(sdl.index_bytes(MAX_INT,2,spec)),"index extent");
+        if n==0 {
+            let full = [for i in 0..256 { i }];
+            test.equal(sdl.closest(full,255)?,255);
+            test.expect(is_err(sdl.closest([..full,0],0)),"257 colors");
+        }
+        ok(())
+    })
+}

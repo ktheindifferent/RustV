@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sdl;
+use std bytes;
+use std math;
+use std test;
+use std text;
+
+fn test_sdl_stream_positions() -> result<unit> {
+    trials(|n| {
+        let len = n%33;
+        let old = sample_bytes(n,len);
+        let file = sdl.memory(old,"read")?;
+        let alias = file;
+        let pos = draw(n,0)%(len+1);
+        let count = if n%2==0 { n } else { draw(n,1)%36 };
+        test.equal(sdl.seek(alias,math.i64_from_bits(pos),"start")?,pos);
+        test.equal(sdl.tell(file),pos);
+        test.equal(sdl.stream_size(file),len);
+        test.expect(is_err(sdl.seek(file,0i64,"CURRENT")),"seek origin");
+        test.expect(is_err(sdl.read_exact(file,len-pos+1)),"short exact read");
+        test.expect(is_err(sdl.write_bytes(alias,b"x")),"read-only write");
+        test.expect(is_err(sdl.write_uint(file,"u8",0)),"read-only word");
+        test.equal(sdl.tell(alias),pos);
+        let used = if count<=len-pos { count } else { len-pos };
+        test.equal(sdl.read_bytes(file,count),old[pos..pos+used]);
+        test.equal(sdl.tell(alias),pos+used);
+        test.equal(sdl.read_exact(alias,len-pos-used)?,old[pos+used..]);
+        test.equal(sdl.read_bytes(alias,MAX_INT),b"");
+        let high = math.i64_from_bits(MAX_INT>>1);
+        let low = math.i64_from_bits(1<<63);
+        test.equal(sdl.seek(file,high,"current")?,len);
+        test.equal(sdl.seek(alias,low,"end")?,0);
+        test.equal(sdl.seek(file,high,"start")?,len);
+        test.equal(sdl.seek(file,-math.i64_from_bits(len-pos),"end")?,pos);
+        test.equal(sdl.seek(alias,-math.i64_from_bits(pos),"current")?,0);
+        test.equal(sdl.contents(alias),old);
+        test.expect(is_err(sdl.memory(old,"read\0")),"invalid mode");
+        ok(())
+    })
+}
+
+fn test_sdl_stream_overwrite() -> result<unit> {
+    trials(|n| {
+        let len = n%24;
+        let old = sample_bytes(n,len);
+        let count = draw(n,1)%33;
+        let incoming = sample_bytes(draw(n,2),count);
+        let offset = draw(n,0)%(len+1);
+        for mode in ["fixed","grow"] {
+            let stream = sdl.memory(old,mode)?;
+            let alias = stream;
+            let before = sdl.contents(stream);
+            sdl.seek(alias,math.i64_from_bits(offset),"start")?;
+            let space = len-offset;
+            let used = if mode=="fixed" && count>space { space } else { count };
+            let end = offset+used;
+            let tail = if end<len { old[end..] } else { b"" };
+            let expected = bytes.join([old[..offset],incoming[..used],tail],b"");
+            test.equal(sdl.write_bytes(stream,incoming)?,used);
+            test.equal(sdl.contents(alias),expected);
+            test.equal(sdl.stream_size(stream),bytes.len(expected));
+            test.equal(sdl.tell(alias),end);
+            test.equal(before,old);
+            if mode=="grow" {
+                sdl.seek(stream,0i64,"end")?;
+                test.equal(sdl.write_bytes(alias,sdl.contents(stream))?,bytes.len(expected));
+                test.equal(sdl.contents(stream),bytes.concat(expected,expected));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_sdl_stream_integers() -> result<unit> {
+    trials(|n| {
+        let specs = [("8",1,false),("16le",2,false),("16be",2,true),("32le",4,false),
+                     ("32be",4,true),("64le",8,false),("64be",8,true)];
+        let (name,width,big) = specs[draw(n,0)%list_len(specs)];
+        let unsigned = "u"+name;
+        let signed = "i"+name;
+        let mask = MAX_INT>>(64-8*width);
+        let sign = 1<<(8*width-1);
+        let raw = [0,sign-1,sign,mask,n&mask,draw(n,1)&mask][n%6];
+        let value = math.i64_from_bits(if raw<sign { raw } else { raw|(~mask) });
+        let mut octets = list<int>();
+        for i in 0..width {
+            let j = if big { width-1-i } else { i };
+            push(octets,(raw>>(8*j))&255);
+        }
+        let word = option_ok_or(bytes.from_octets(octets),"integer octets")?;
+        let out = sdl.writer();
+        sdl.write_uint(out,unsigned,raw)?;
+        let first = sdl.contents(out);
+        sdl.write_int(out,signed,value)?;
+        test.equal(first,word);
+        test.equal(sdl.contents(out),bytes.concat(word,word));
+        sdl.seek(out,0i64,"start")?;
+        test.equal(sdl.read_uint(out,unsigned)?,raw);
+        test.equal(sdl.read_int(out,signed)?,value);
+        test.equal(sdl.tell(out),width*2);
+
+        // A short byte write can commit a prefix. A short word cannot.
+        let initial = sample_bytes(n,width);
+        let partial = sdl.memory(initial,"fixed")?;
+        sdl.seek(partial,1i64,"start")?;
+        test.expect(is_err(sdl.read_uint(partial,unsigned)) && is_err(sdl.read_int(partial,signed)),
+                    "partial integer read");
+        test.expect(is_err(sdl.write_uint(partial,unsigned,raw)) && is_err(sdl.write_int(partial,signed,value)),
+                    "partial integer write");
+        test.equal(sdl.tell(partial),1);
+        sdl.seek(partial,0i64,"start")?;
+        test.expect(is_err(sdl.write_uint(partial,signed,raw)) && is_err(sdl.read_uint(partial,signed)),
+                    "signed as unsigned");
+        test.expect(is_err(sdl.write_int(partial,unsigned,value)) && is_err(sdl.read_int(partial,unsigned)),
+                    "unsigned as signed");
+        if width<8 {
+            let limit = math.i64_from_bits(sign);
+            test.expect(is_err(sdl.write_uint(partial,unsigned,mask+1)),"unsigned overflow");
+            test.expect(is_err(sdl.write_int(partial,signed,limit)),"signed overflow");
+            test.expect(is_err(sdl.write_int(partial,signed,-limit-1i64)),"signed underflow");
+        }
+        test.equal(sdl.tell(partial),0);
+        test.equal(sdl.contents(partial),initial);
+        sdl.write_int(partial,signed,value)?;
+        test.equal(sdl.contents(partial),word);
+        ok(())
+    })
+}
