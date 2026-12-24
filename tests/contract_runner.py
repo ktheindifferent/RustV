@@ -653,7 +653,13 @@ fn main() {
     for module, fixture in contracts.HOST_MODULES.items():
         original = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8")
         adapted = contracts.companion(module, work).read_text(encoding="utf-8")
-        assert adapted != original and adapted.replace("use local host;", "use host;") == original
+        lines = adapted.replace("use local host;", "use host;").splitlines()
+        assert adapted != original and len(lines) == len(original.splitlines())
+        for expected, actual in zip(original.splitlines(), lines):
+            if expected.startswith("host fn "):
+                assert expected.endswith(";") and not actual
+            else:
+                assert actual == expected
         assert (ROOT / "tests/contracts" / fixture).is_file()
     dest = work / "report.json"
     command = [sys.executable, contracts.__file__, "--list", "--report", dest]

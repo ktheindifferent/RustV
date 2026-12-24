@@ -162,7 +162,7 @@ COMPANIONS = {
         "unicode_properties", "url", "url_address", "url_parts", "url_number", "url_punycode",
         "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope",
     ),
-    "stdlib.playback": ("audio", "wav"),
+    "stdlib.playback": ("audio", "audio_device", "wav"),
     "stdlib.watch_snapshot": ("watch_snapshot",),
     "stdlib.watch_windows": ("watch_windows",),
     "stdlib.websocket": ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame"),
@@ -174,6 +174,7 @@ COMPANIONS = {
 # Qualified host imports can bind to a local RustV module. Include the
 # fixture in the build but never count its lines toward source coverage.
 HOST_MODULES = {
+    "audio_device": "playback_host.rv",
     "file_identity": "identity_host.rv",
     "inotify": "inotify_host.rv",
     "watch_snapshot": "watch_snapshot_host.rv",
@@ -183,7 +184,7 @@ HOST_MODULES = {
 # numbers. The suites provide in-memory file and directory operations.
 FRAGMENTS = {
     "archive": (("use std bytes ", "host fn zeroes("), ("fn _portable(", "fn _short(")),
-    "audio": (("fn _interpolate(", "fn play_wav("),),
+    "audio": (("fn _interpolate(", None),),
     "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
     "dsp": (("fn _frames(", "fn process("),),
     "fat": (("use std buffer as b;", "use std text;"), ("eq struct Geometry(", "eq struct Volume("),
@@ -299,6 +300,9 @@ def companion(name, work, root=ROOT):
         code = source.read_text(encoding="utf-8")
         if code.splitlines().count("use host;") != 1:
             raise ValueError(f"Expected one host import in {source}")
+        # In a standalone program the suite supplies functions normally
+        # declared by the host. Preserve source lines for coverage.
+        code = re.sub(r"^host fn [^\n]+;$", "", code, flags=re.M)
         target = work / source.name
         target.write_text(re.sub(r"^use host;$", "use local host;", code, flags=re.M), encoding="utf-8")
         return target

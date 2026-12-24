@@ -1084,6 +1084,17 @@ output range and overflow in both passes of a zero-phase filter. The
 lengths directly to the RustV helper. This covers the 16,777,216-sample
 limit and checks padding without allocating a large signal.
 
+The [playback tests](../tests/contracts/stdlib/playback.rv) pass silent
+frames through the RustV playback loop into an in-memory device. They
+count samples even when a frame spans reads or a write completes only
+part of a buffer. They check fallback formats and devices, slot order,
+truncated frames, upsampling and downsampling. A simulated clock tests
+the 30-second limit for stalled writes and drains without real delays.
+
+```sh
+python3 tools/contracts.py stdlib.audio stdlib.playback stdlib.wav --stage 2 --cases 512 --seed 293129 --sdk-coverage --timeout 1200
+```
+
 ## Check panel controls and panes
 
 ```sh
@@ -1783,9 +1794,10 @@ A function shared across targets counts once here. For example, both the standar
 library and the boot kernel must run the shared CPIO reader.
 
 Some test programs also link library source files directly. For instance,
-the [playback checks](../tests/contracts/stdlib/playback.rv) use a byte
-buffer in place of a device and the [platform checks](../tests/contracts/stdlib/platform.rv)
-provide a directory in memory. They can exercise Windows path rules on
+the [playback checks](../tests/contracts/stdlib/playback.rv) use an
+[in-memory device](../tests/contracts/playback_host.rv) and the
+[platform checks](../tests/contracts/stdlib/platform.rv) provide a
+directory in memory. They can exercise Windows path rules on
 Linux and check sample conversion without playing sound. The
 [temporary-file checks](../tests/contracts/stdlib/identity.rv) simulate
 collisions, failed opens and replacement between publication attempts

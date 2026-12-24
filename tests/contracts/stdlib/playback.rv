@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use local host;
+use std task;
+use std fs;
 use std bytes;
 use std test;
 
@@ -58,6 +61,200 @@ fn test_playback_interpolation() -> result<unit> {
         test.equal(_interpolate(first,last,rate,rate),last);
         let value = _interpolate(first,last,fraction,rate);
         test.expect((first <= value && value <= last) || (last <= value && value <= first), "overshot sample");
+        ok(())
+    })
+}
+
+// These functions supply the host operations declared in core/audio*.rv.
+// Time advances only when the driver waits. The sink records counts and
+// checks slot ownership, without forwarding bytes to an output device.
+fn sink(text mode, int width, int limit, int delay, int first) -> host.Device {
+    let state: task.Slot<host.State> = task.slot();
+    test.expect(task.slot_publish(state,0,host.State(0,0,first,0,0,0)),"initial sink");
+    host.Device(mode,width,limit,delay,state)
+}
+
+fn progress(host.Device device) -> host.State {
+    option_unwrap_or(task.slot_read(device.state).value,host.State(0,0,0,0,0,0))
+}
+
+fn update(host.Device device, host.State state) {
+    let saved = task.slot_read(device.state);
+    test.expect(task.slot_publish(device.state,saved.revision,state),"sink revision");
+}
+
+fn alternatives() -> list<text> { ["closed","backup"] }
+
+fn connect(text name, int channels, int rate) -> result<option<(host.Device,int,int)>> {
+    test.expect(channels>=1 && channels<=8 && rate>=8000 && rate<=192000,"invalid negotiation");
+    if (name=="backup" || name=="closed") && rate==12345 {
+        return err("backup unavailable");
+    }
+    if name=="" && rate==12345 { return err("default unavailable"); }
+    if name=="closed" || (name=="" && (rate==8000 || rate==192000)) { return err("closed"); }
+    if name=="absent" || (name=="backup" && (channels!=1 || rate!=16000)) ||
+       (name=="limited" && (channels!=4 || rate!=32000)) { return ok(none()); }
+    if name=="" && rate>48000 && rate<=48049 {
+        let expected = (rate-48000)*channels;
+        return ok(some((sink(int_text(expected),channels,3,1,0),channels,rate)));
+    }
+    if name=="" && rate==96000 { return ok(some((sink("drop",1,2,1,0),1,16000))); }
+    if name=="" && rate==32000 { return ok(some((sink("duplicate",2,255,1,0),2,32000))); }
+    if name=="" && rate==48000 && channels==2 { return ok(some((sink("direct",2,511,1,0),2,48000))); }
+    ok(some((sink(name,channels,4096,1,0),channels,rate)))
+}
+
+fn elapsed(host.Device device) -> int { progress(device).clock }
+
+fn pause(host.Device device) {
+    let mut state = progress(device);
+    state.clock += device.delay;
+    update(device,state);
+}
+
+fn submit(host.Device device, int slot, list<i16> samples, int offset) -> result<int> {
+    let mut state = progress(device);
+    test.expect(slot<4 && slot==state.next && offset==state.offset,"slot reused or offset skipped");
+    let remaining = list_len(samples)-offset;
+    test.expect(remaining>0 && remaining%device.width==0,"partial frame submitted");
+    state.calls += 1;
+    if device.mode=="error" { return err("write failed"); }
+    if device.mode=="extra" { return ok(remaining+device.width); }
+    if device.mode=="partial" { return ok(1); }
+    if device.mode=="stall" || (device.mode=="slow" && state.calls%2==1) {
+        update(device,state);
+        return ok(0);
+    }
+    let step = device.width*device.limit;
+    let accepted = if remaining<step { remaining } else { step };
+    state.accepted += accepted;
+    state.next = (state.next+1)%4;
+    state.offset = if remaining==accepted { 0 } else { offset+accepted };
+    update(device,state);
+    ok(accepted)
+}
+
+fn drain(host.Device device) -> result<bool> {
+    let mut state = progress(device);
+    state.drains += 1;
+    update(device,state);
+    if device.mode=="error" { return err("drain failed"); }
+    let total = match device.mode {
+        "drop" { 5 }
+        "duplicate" { 4102 }
+        "direct" { 4100 }
+        "backup" { 5 }
+        _ { state.accepted }
+    };
+    if let ok(count) = parse_int(device.mode) { test.equal(state.accepted,count); }
+    test.equal(state.accepted,total);
+    test.equal(state.offset,0);
+    ok(device.mode!="stall" && state.drains>1)
+}
+
+fn input(path name) -> result<(host.Reader,int,int,int)> {
+    let position: task.Slot<int> = task.slot();
+    if let ok(seed) = parse_int(fs.display(name)) {
+        // Non-power-of-two channel counts can straddle any input block.
+        // Encode the expected frame count in the simulated device rate.
+        let frames = 1+seed%49;
+        let lanes = [1,3,5,6,7][draw(seed,4)%5];
+        let span = 1+draw(seed,5)%23;
+        return ok((host.Reader(frames*lanes,span,position),lanes,48000+frames,frames));
+    }
+    if name==path("empty") { return ok((host.Reader(0,1,position),1,8000,0)); }
+    if name==path("stereo") { return ok((host.Reader(4100,4096,position),2,48000,2050)); }
+    if name==path("mono") { return ok((host.Reader(2051,127,position),1,32000,2051)); }
+    if name==path("up") { return ok((host.Reader(3,1,position),1,8000,3)); }
+    if name==path("split") { return ok((host.Reader(75,5,position),3,96000,25)); }
+    if name==path("late") { return ok((host.Reader(6,6,position),3,96000,5)); }
+    if name==path("short") { return ok((host.Reader(5,2,position),3,48000,2)); }
+    err("missing input")
+}
+
+fn block(host.Reader source) -> result<list<i16>> {
+    let saved = task.slot_read(source.offset);
+    let start = option_unwrap_or(saved.value,0);
+    let left = source.samples-start;
+    let count = if left<source.chunk { left } else { source.chunk };
+    test.expect(task.slot_publish(source.offset,saved.revision,start+count),"source offset");
+    ok([for i in 0..count { 0i16 }])
+}
+
+fn test_playback_negotiation() -> result<unit> {
+    trials(|n| {
+        let channels = n%12;
+        let rate = [7999,8000,44100,192000,192001,n][draw(n,0)%6];
+        let first = if channels>=3 && channels<=8 { channels } else { 2 };
+        let expected = if rate>=8000 && rate<=192000 { rate } else { 48000 };
+        let (opened,width,hz) = _try_output("ready",channels,rate)?;
+        test.equal((opened.mode,width,hz),("ready",first,expected));
+        let (limited,other,slow) = _try_output("limited",channels,rate)?;
+        test.equal((limited.mode,other,slow),("limited",4,32000));
+        let (backup,mono,low) = _output(channels,8000)?;
+        test.equal((backup.mode,mono,low),("backup",1,16000));
+        test.expect(is_err(_try_output("absent",channels,rate)),"unsupported layout");
+        test.expect(is_err(_try_output("closed",channels,rate)),"device error");
+        let err(reason) = _output(channels,12345) else { return err("no device available"); };
+        test.equal(reason,"default unavailable");
+        ok(())
+    })
+}
+
+fn test_playback_device_counts() -> result<unit> {
+    trials(|n| {
+        let width = 2+n%7;
+        let chunk = 1+draw(n,1)%5;
+        let frames = draw(n,2)%25;
+        let slot = draw(n,3)%4;
+        let samples = [for i in 0..width*frames { 0i16 }];
+        let device = sink("slow",width,chunk,29999,slot);
+        let writes = (frames+chunk-1)/chunk;
+        // Each successful write resets the 30 s budget. A busy slot
+        // neither advances the cursor nor gives up ownership.
+        let next = _write(device,width,samples,slot)?;
+        let done = progress(device);
+        test.equal(next,(slot+writes)%4);
+        test.equal((done.calls,done.accepted,done.offset),(2*writes,width*frames,0));
+        test.equal(done.clock,writes*29999);
+        _finish(device)?;
+        test.equal(progress(device).drains,2);
+        for mode in ["error","partial","extra"] {
+            let bad = sink(mode,width,chunk,1,slot);
+            let frame = [for i in 0..width { 0i16 }];
+            test.expect(is_err(_write(bad,width,frame,slot)),"invalid completion count");
+            test.equal(progress(bad).accepted,0);
+        }
+        let unused = sink("ready",width,chunk,1,slot);
+        test.expect(is_err(_write(unused,0,samples,slot)),"zero frame width");
+        test.expect(is_err(_write(unused,width,[..samples,0i16],slot)),"incomplete frame");
+        test.equal(progress(unused).calls,0);
+        let blocked = sink("stall",2,1,15000,slot);
+        test.expect(is_err(_write(blocked,2,[0i16,0i16],slot)),"write timeout");
+        test.equal((elapsed(blocked),progress(blocked).calls),(30000,3));
+        test.expect(is_err(_finish(blocked)),"drain timeout");
+        test.equal((elapsed(blocked),progress(blocked).drains),(60000,3));
+        test.expect(is_err(_finish(sink("error",2,1,1,0))),"drain failure");
+        ok(())
+    })
+}
+
+fn test_playback_frame_delivery() -> result<unit> {
+    trials(|n| {
+        // Only the in-memory reader and counting sink are linked here.
+        // "up" expands 3 input frames at 2x through the last sample.
+        // "split" takes five of 25 frames, stepping by six across reads.
+        play_wav(path(int_text(n)))?;
+        play_wav(path("empty"))?;
+        play_wav(path("up"))?;
+        play_wav(path("split"))?;
+        test.expect(is_err(play_wav(path("short"))),"incomplete adjacent frame");
+        test.expect(is_err(play_wav(path("late"))),"missing skipped frames");
+        test.expect(is_err(play_wav(path(f"unknown-{n}"))),"unavailable reader");
+        if n==0 {
+            play_wav(path("mono"))?;
+            play_wav(path("stereo"))?;
+        }
         ok(())
     })
 }

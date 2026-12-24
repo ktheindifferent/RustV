@@ -1430,8 +1430,15 @@ RustV name appears as a gap until its own module suite calls it. Prefer
 small independent reference models (see `stdlib/graph.rv` for all-pairs
 distances and `stdlib/ranges.rv` for scheduling). In `stdlib/parallel.rv`
 check the first failing batch, since workers can finish in any order.
-Use private temporary files for I/O. The playback contract stops at a
-zero-frame WAV before opening any audio device.
+Use private temporary files for I/O. The SDK tests in `stdlib.audio`
+pass only invalid or empty WAVs to `audio.play_wav`. For nonempty frames
+`stdlib.playback` links the playback loop from `core/audio.rv` and all
+five bodies from `core/audio_device.rv`. Its in-memory reader and sink
+use [local types](../tests/contracts/playback_host.rv) and a simulated
+clock. The runner redirects the host import and blanks host function
+declarations. `tests/contract_runner.py` checks all other lines against
+the originals. Inspect direct source coverage for these calls with
+`python3 tools/contracts.py stdlib.playback --stage 2 --cases 512 --seed 293129 --sdk-coverage --timeout 1200`.
 
 When adding a property, vary inputs to the function under test, including
 cases that already call it during setup. `stdlib.math` determines signed
