@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the public SDK adapters, including aliasing and error paths.
+// The lower-level SDL suites test the kernels directly.
+use std bytes;
+use std math;
+use std sdl;
+use std test;
+
+fn test_sdl_calendar_and_ticks() -> result<unit> {
+    let epoch = sdl.date(1970i64, 1, 1)?;
+    let day = sdl.day_info(epoch)?;
+    test.equal((day.weekday, day.day_of_year, day.days_in_month), (4, 0, 31));
+    test.expect(is_err(sdl.date(1900i64, 2, 29)), "century leap rule");
+    test.expect(is_err(sdl.ticks_ms(0, 1, 0)), "zero frequency");
+    trials(|n| {
+        let stamp = math.i64_from_bits(n);
+        test.equal(sdl.timestamp(sdl.utc(stamp))?, stamp);
+        test.equal(sdl.from_filetime(sdl.to_filetime(stamp)), (stamp / 100i64) * 100i64);
+        let elapsed = draw(n, 0) % 100000000;
+        let stop = math.wrapping_add(n, elapsed);
+        let rate = 1 + draw(n, 1) % 1000000;
+        test.equal(sdl.ticks_ms(n, stop, rate)?, elapsed * 1000 / rate);
+        test.equal(sdl.ticks_ns(n, stop, rate)?, elapsed * 1000000000 / rate);
+        ok(())
+    })
+}
+
+fn test_sdl_inputs_and_checksums() -> result<unit> {
+    test.equal(sdl.gamepad_label("PS5", "South")?, "Cross");
+    test.equal(sdl.gamepad_label("switchpro", "South")?, "B");
+    test.equal(sdl.gamepad_label("unknown", "North")?, "Y");
+    for model in ["", "other", "+ps5", "-standard"] {
+        test.expect(is_err(sdl.gamepad_label(model, "North")), "controller type");
+    }
+    test.equal(sdl.crc16(0, b"123456789"), 0xbb3d);
+    test.equal(sdl.crc32(0, b"123456789"), 0xcbf43926);
+    test.equal(sdl.murmur3(b"123456789", 0), 0xb4fef382);
+    test.equal(sdl.roll(42, 6)?.state, 179763292343);
+    test.expect(is_err(sdl.roll(5, 0)), "empty draw");
+    trials(|n| {
+        let axis = math.i64_from_bits(n & 65535) - 32768i64;
+        test.equal(sdl.gamepad_value("LeftX", "a1~", axis)?, -1i64 - axis);
+        let sides = 1 + draw(n, 1) % 100;
+        let roll = sdl.roll(n, sides)?;
+        test.expect(roll.value < sides, "bounded roll");
+        let left = sample_bytes(n, n % 79);
+        let right = sample_bytes(draw(n, 2), draw(n, 3) % 97);
+        let both = bytes.concat(left, right);
+        test.equal(sdl.crc16(sdl.crc16(0, left), right), sdl.crc16(0, both));
+        test.equal(sdl.crc32(sdl.crc32(0, left), right), sdl.crc32(0, both));
+        let x = math.from_int(n & 255) / 255.0;
+        test.expect(math.abs(sdl.srgb_from_linear(sdl.srgb_to_linear(x)) - x) < 0.00002, "sRGB");
+        let light = x * 1000.0;
+        test.expect(math.abs(sdl.pq_to_nits(sdl.pq_from_nits(light)) - light) < 0.3, "PQ");
+        ok(())
+    })
+}
+
+fn test_sdl_stream_cursor() -> result<unit> {
+    trials(|n| {
+        let stream = sdl.writer();
+        let alias = stream;
+        let payload = sample_bytes(n, n % 64);
+        let length = bytes.len(payload);
+        test.equal(sdl.write_bytes(stream, payload)?, length);
+        let snapshot = sdl.contents(alias);
+        sdl.write_uint(alias, "u64be", n)?;
+        sdl.write_int(stream, "i64le", math.i64_from_bits(n))?;
+        test.equal(sdl.tell(alias), length + 16);
+        test.equal(sdl.stream_size(stream), length + 16);
+        test.equal(snapshot, payload);
+
+        let reader = sdl.memory(sdl.contents(stream), "read")?;
+        test.equal(sdl.read_exact(reader, length)?, payload);
+        test.equal(sdl.read_uint(reader, "u64be")?, n);
+        test.equal(sdl.read_int(reader, "i64le")?, math.i64_from_bits(n));
+        test.equal(sdl.read_bytes(reader, MAX_INT), b"");
+        test.equal(sdl.seek(reader, 0i64, "start")?, 0);
+        test.expect(is_err(sdl.write_bytes(reader, b"x")), "read-only handle");
+        test.equal(sdl.read_bytes(reader, length), payload);
+        let fixed = sdl.memory(b"abc", "fixed")?;
+        test.expect(is_err(sdl.write_uint(fixed, "u32le", 1)), "atomic integer write");
+        test.equal(sdl.tell(fixed), 0);
+        test.equal(sdl.contents(fixed), b"abc");
+        ok(())
+    })
+}
+
+fn test_sdl_wave_and_stream() -> result<unit> {
+    let pair = sdl.audio_spec("u8", 2, 8000)?;
+    let changed = sdl.audio_spec("s16le", 1, 11025)?;
+    test.equal(sdl.remap_audio(b"0123", pair, [1i64, 0i64])?, b"1032");
+    test.equal(sdl.mix(hex"004000c0", hex"004000c0", "s16le", 0.5)?, hex"006000a0");
+    test.expect(is_err(sdl.save_wav(b"x", pair)), "partial sample frame");
+    trials(|n| {
+        let frames = 1 + n % 79;
+        let raw = sample_bytes(n, frames * 2);
+        test.equal(sdl.audio_frames(raw, pair)?, frames);
+        let file = sdl.save_wav(raw, pair)?;
+        let wave = sdl.load_wav(file)?;
+        test.equal(wave.frames, frames);
+        test.equal(wave.samples, raw);
+        let expected = sdl.convert_audio(raw, pair, changed)?;
+        let stream = sdl.audio_stream(pair, changed)?;
+        let alias = stream;
+        let split = 2 * (draw(n, 0) % (frames + 1));
+        let first = sdl.push_audio(stream, raw[0..split])?;
+        let second = sdl.push_audio(alias, raw[split..bytes.len(raw)])?;
+        let last = sdl.finish_audio(stream)?;
+        test.equal(bytes.join([first, second, last], b""), expected);
+        test.equal(sdl.finish_audio(alias)?, b"");
+        ok(())
+    })
+}
+
+fn test_sdl_pixel_rows() -> result<unit> {
+    let rgba = sdl.pixel_spec("rgba32", "srgb")?;
+    let bgra = sdl.pixel_spec("bgra32", "srgb")?;
+    test.equal(sdl.pack("rgb565", 0xff0000ff)?, 0xf800);
+    test.equal(sdl.unpack("rgb565", 0x07e0)?, 0x00ff00ff);
+    trials(|n| {
+        let width = 1 + n % 17;
+        let pitch = 4 * width;
+        test.equal(sdl.pixel_pitch(width, rgba)?, pitch);
+        test.equal(sdl.pixel_bytes(width, 2, rgba)?, 2 * pitch);
+        let line = sample_bytes(n, pitch);
+        let other = sample_bytes(~n, pitch);
+        let padding = sample_bytes(draw(n, 0), n % 13);
+        let padded = bytes.join([line, padding, other], b"");
+        let raw = bytes.concat(line, other);
+        test.equal(sdl.pack_rows(padded, width, 2, pitch + bytes.len(padding), rgba)?, raw);
+        let strip = sdl.decode_pixels(raw, width, 2, rgba)?;
+        test.equal(sdl.encode_pixels(strip, rgba)?, raw);
+        let swapped = sdl.convert_pixels(raw, width, 2, rgba, bgra)?;
+        test.equal(sdl.convert_pixels(swapped, width, 2, bgra, rgba)?, raw);
+        let at = sdl.rect(0.0, 1.0, width, 1);
+        let changed = sdl.update_pixels(raw, width, 2, rgba, at, line, pitch)?;
+        test.equal(changed, bytes.concat(line, line));
+        test.expect(is_err(sdl.pack_rows(padded, width, 2, pitch - 1, rgba)), "short pitch");
+        ok(())
+    })
+}
+
+fn test_sdl_palettes() -> result<unit> {
+    let palette = [0xff0000ff, 0x00ff00ff, 0x0000ffff, 0xffffffff];
+    test.equal(sdl.closest(palette, 0x0000feff)?, 2);
+    trials(|n| {
+        let width = 1 + n % 19;
+        let height = 1 + draw(n, 1) % 4;
+        let order = if (n & 1) == 1 { "msb" } else { "lsb" };
+        let spec = sdl.index_spec(2, order)?;
+        let data = [for i in 0..width * height { draw(n, i) % 4 }];
+        let indices = option_ok_or(bytes.from_octets(data), "indices")?;
+        let packed = sdl.pack_indices(indices, width, height, spec)?;
+        test.equal(sdl.index_bytes(width, height, spec)?, ((width + 3) / 4) * height);
+        test.equal(sdl.unpack_indices(packed, width, height, spec)?, indices);
+        let art = sdl.indexed_image(packed, width, height, spec, palette)?;
+        test.equal(sdl.encode_indexed(art, spec, palette)?, packed);
+        test.equal(image_bytes(sdl.quantize(art, palette)?), image_bytes(art));
+        for i in 0..list_len(data) {
+            test.equal(image_pixel(art, i % width, i / width), palette[data[i]]);
+        }
+        ok(())
+    })
+}
+
+fn test_sdl_drawing() -> result<unit> {
+    let white = 0xffffffff;
+    let ink = 0x123456ff;
+    let sheet = sdl.surface(4, 4, white)?;
+    let start = sdl.point(1.0, 2.0);
+    let stop = sdl.point(3.0, 2.0);
+    let line = sdl.draw_lines(sheet, [start, stop], ink, "none")?;
+    let dots = sdl.draw_points(sheet, [start, sdl.point(2.0, 2.0), stop], ink, "none")?;
+    let span = sdl.rect(1.0, 2.0, 3, 1);
+    let bar = sdl.fill_rects(sheet, [span], ink, "none")?;
+    test.equal(image_bytes(line), image_bytes(dots));
+    test.equal(image_bytes(line), image_bytes(bar));
+    let pixel = sdl.surface(1, 1, ink)?;
+    test.equal(image_bytes(sdl.blit(sheet, pixel, span, white, "none")?), image_bytes(bar));
+    let whole = sdl.rect(0.0, 0.0, 4, 4);
+    test.equal(image_bytes(sdl.blit_region(sheet, line, whole, whole, white, "none")?), image_bytes(line));
+    test.equal(image_pixel(sheet, 1, 2), white);
+    let a = sdl.vertex(0.0, 0.0, 0.0, 0.0, white);
+    let b = sdl.vertex(4.0, 0.0, 1.0, 0.0, white);
+    let c = sdl.vertex(4.0, 4.0, 1.0, 1.0, white);
+    let d = sdl.vertex(0.0, 4.0, 0.0, 1.0, white);
+    let mesh = sdl.geometry(sheet, pixel, [a, b, c, d], [0, 1, 2, 2, 3, 0])?;
+    test.equal(image_bytes(mesh), image_bytes(sdl.surface(4, 4, ink)?));
+    test.expect(is_err(sdl.geometry(sheet, pixel, [a, b, c], [0, 1, 3])), "index past mesh");
+    let half = sdl.rotate(line, 180.0, "nearest")?;
+    test.equal(image_bytes(half), image_bytes(sdl.flip(line, true, true)?));
+    let enlarged = sdl.nine_slice(line, 8, 8, 0, 0, 0, 0)?;
+    test.equal(image_bytes(enlarged), image_bytes(sdl.resize(line, 8, 8, "nearest")?));
+    ok(())
+}

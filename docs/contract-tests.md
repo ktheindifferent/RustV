@@ -823,6 +823,14 @@ used by the native adapter. They check user field escaping and
 WebSocket host, port and TLS selection. Replay `0` to compare labels
 at the scalar and Punycode byte limits with labels one unit too large.
 
+## Check TCP and UDP
+
+Run `python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2`
+for loopback checks. The [socket tests](../tests/contracts/stdlib/net.rv)
+compare complete messages against explicit network-order headers,
+preserve rejected prefixes and cover empty datagrams, orderly EOF and
+closed handles. They require no external service.
+
 ## Check WebSocket handshakes and frames
 
 ```sh
@@ -1438,6 +1446,13 @@ The SDK uses standalone codec libraries. The kernel suites compile
 the same RustV sources with measurement enabled.
 
 ## Check native and SDL kernels
+
+The [SDL module tests](../tests/contracts/stdlib/sdl.rv) exercise all 73
+public calls. They compare streamed and whole-buffer conversions, direct
+and indexed pixels, independent drawing operations, clocks and shared
+stream cursors. They use memory buffers and never open a device.
+
+`python3 tools/contracts.py stdlib.sdl --stage 2 --cases 128`
 
 ```sh
 python3 tools/contracts.py kernel --stage 2 --cases 1024

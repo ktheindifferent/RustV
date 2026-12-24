@@ -88,6 +88,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.ui_canvas": ("ui",),
     "stdlib.ui_view": ("ui",),
     "stdlib.url_inputs": ("url",),
+    "stdlib.websocket": ("net",),
     "stdlib.vision_inputs": ("vision",),
 }
 # On-disk saves and temporary preview sessions exercise the same public

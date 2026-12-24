@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// No public DNS or remote services. Check the shared cursor before
+// consuming each frame and after either side closes.
+use std net;
+use std error;
+use std bytes;
+use std test;
+
+const SOCKET_MS = 10000;
+
+fn test_net_addresses() -> result<unit> {
+    for value in ["127.0.0.1", "127.0.0.1:65536", "[::1%]:0", "[127.0.0.1]:0", "[::1]:-1"] {
+        test.expect(is_err(net.tcp_listen(value)), "expected numeric TCP address");
+        test.expect(is_err(net.udp_bind(value)), "expected numeric UDP address");
+    }
+    test.expect(is_err(net.resolve("127.0.0.1", 65536, SOCKET_MS)), "invalid port");
+    test.equal(net.resolve("127.0.0.1", 0, SOCKET_MS)?, ["127.0.0.1:0"]);
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(room.address, SOCKET_MS)?;
+    let some(server) = net.tcp_accept(room, SOCKET_MS)? else { return err("accept"); };
+    test.equal(client.peer, room.address);
+    test.equal(server.peer, client.address);
+    net.listener_close(room);
+    test.expect(is_err(net.tcp_accept(room, SOCKET_MS)), "closed listener");
+    let err(bad) = net.tcp_read_detailed(server, 0, SOCKET_MS) else { return err("accepted zero"); };
+    test.equal(error.kind(bad), some("invalid_input"));
+    test.expect(is_err(net.tcp_read(server, ~0, SOCKET_MS)), "wrapped read size");
+    net.tcp_close(client);
+    net.tcp_close(server);
+    let err(done) = net.tcp_read_detailed(server, 1, SOCKET_MS) else { return err("closed read"); };
+    test.equal(error.kind(done), some("closed"));
+    ok(())
+}
+
+fn test_net_tcp_frames() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let ok(client) = net.tcp_connect_detailed(room.address, SOCKET_MS) else { return err("connect"); };
+    let some(server) = net.tcp_accept(room, SOCKET_MS)? else { return err("accept"); };
+    net.listener_close(room);
+    let checked = trials(|n| {
+        let length = n % 513;
+        let payload = sample_bytes(n, length);
+        net.tcp_send_frame(client, payload, SOCKET_MS)?;
+        if length > 0 {
+            // A rejected length leaves the four bytes in front of the body.
+            test.expect(is_err(net.tcp_receive_frame(server, length - 1, SOCKET_MS)), "short limit");
+        }
+        test.equal(net.tcp_receive_frame(server, length, SOCKET_MS)?, some(payload));
+        let header = option_ok_or(bytes.from_octets([0, 0, length >> 8, length & 255]), "header")?;
+        net.tcp_write(server, bytes.concat(header, payload), SOCKET_MS)?;
+        test.equal(net.tcp_read_exact(client, 4, SOCKET_MS)?, some(header));
+        test.equal(net.tcp_read_exact(client, length, SOCKET_MS)?, some(payload));
+        ok(())
+    });
+    checked?;
+    net.tcp_finish(client, SOCKET_MS)?;
+    test.equal(net.tcp_read(server, 1, SOCKET_MS)?, some(b""));
+    net.tcp_close(client);
+    net.tcp_close(server);
+    ok(())
+}
+
+fn test_net_datagrams() -> result<unit> {
+    let left = net.udp_bind("127.0.0.1:0")?;
+    let right = net.udp_bind("127.0.0.1:0")?;
+    let checked = trials(|n| {
+        let payload = sample_bytes(n, n % 257);
+        net.udp_send(left, right.address, payload, SOCKET_MS)?;
+        let some(packet) = net.udp_receive(right, SOCKET_MS)? else { return err("lost datagram"); };
+        test.equal(packet.peer, left.address);
+        test.equal(packet.data, payload);
+        ok(())
+    });
+    net.udp_close(left);
+    net.udp_close(right);
+    checked?;
+    test.expect(is_err(net.udp_receive(right, SOCKET_MS)), "closed UDP handle");
+    ok(())
+}

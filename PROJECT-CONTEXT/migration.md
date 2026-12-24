@@ -44,7 +44,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/local_page.rv` validates loopback pages. The client shares the response decoder and URL parser with the portable kit. Run `python3 tests/http_server.py` and `python3 tests/local_http.py build/rustv0 build/rustv1`.
 
-- `core/net.rv` parses IP literals and numeric scopes, deduplicates DNS results and sets TCP and UDP limits. `stdlib/modules/net_host.rs` owns OS calls. Use one deadline and one lock for both parts of a framed read. Decode the length in RustV before committing the prefix. A failed or timed-out write closes the shared handle. Run `python3 tests/net.py` for short reads, mixed raw and framed I/O and loopback peers.
+- `core/net.rv` parses IP literals and numeric scopes, deduplicates DNS results and sets TCP and UDP limits. `stdlib/modules/net_host.rs` owns OS calls. Use one deadline and one lock for both parts of a framed read. Decode the length in RustV before committing the prefix. A failed or timed-out write closes the shared handle. Run `python3 tests/net.py` for short reads, mixed raw and framed I/O and loopback peers. `python3 tools/contracts.py stdlib.net stdlib.websocket` covers the public RustV socket calls.
 
 - `core/net_socket.rv` controls both WebSocket handshakes, outgoing writes and the shared lifetime on error or close. `core/websocket_upgrade.rv` handles headers and `core/websocket_frame.rv` chooses how to assemble fragments, reply to control frames and deliver messages. Keep partial headers and incomplete control replies on the socket when a receive times out. The native adapter handles entropy, buffering, deadlines, socket I/O and TLS with `tokio-rustls`. Keep `python3 tests/net.py` passing for both roles.
 
@@ -132,6 +132,7 @@ Run `make check-standard` for the SDL tests, `tests/mesh.rs` and the
 other standard modules. Compare `tests/sdl.rv`, `tests/sdl_time.rv`,
 `tests/sdl_pixels.rv` and `tests/sdl_streams.rv` with the web targets.
 Keep each program under the 32 KiB playground source limit.
+Run `python3 tools/contracts.py stdlib.sdl` for generated checks across all 73 calls.
 
 ### Colors
 
