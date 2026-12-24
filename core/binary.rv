@@ -310,6 +310,34 @@ fn frame_decoder(int limit) -> Decoder<bytes> {
     Decoder(0, limit, |input: Reader| take(input, remaining(input)), state, list<bytes>())
 }
 
+// A saved decoder can be rebuilt through the public constructors. The
+// absolute position and the in-progress frame must agree before using
+// either for a slice. A partial length can already exceed the limit, but
+// still needs its final byte to distinguish limit, overflow and overlong.
+fn _pending_valid(int width, int limit, Pending state) -> bool {
+    if state.shift > 63 || state.shift % 7 != 0 || state.shift / 7 > state.offset ||
+        state.filled > state.offset || state.filled > state.size ||
+        (state.filled != 0 && state.filled == state.size) ||
+        (state.filled == 0) != (list_len(state.parts) == 0) || list_len(state.parts) > state.filled {
+        return false;
+    }
+    if width != 0 { return state.size == width && state.shift == 0; }
+    if state.shift != 0 { return state.filled == 0 && (state.size >> state.shift) == 0; }
+    state.size <= limit
+}
+
+// Validate the total before joining, once per record. Scanning all
+// fragments on every feed would make one-byte chunks quadratic.
+fn _parts_valid(Pending state) -> bool {
+    let mut left = state.filled;
+    for part in state.parts {
+        let size = buf.len(part);
+        if size == 0 || size > left { return false; }
+        left -= size;
+    }
+    left == 0
+}
+
 fn feed<T: send>(mut Decoder<T> stream, bytes chunk) -> Decoder<T> {
     stream.items = list<T>();
     if let some(_) = stream.pending.error { return stream; }
@@ -318,11 +346,7 @@ fn feed<T: send>(mut Decoder<T> stream, bytes chunk) -> Decoder<T> {
         stream.pending.error = some(Error(stream.pending.offset, "overflow"));
         return stream;
     }
-    if stream.pending.shift > 63 || stream.pending.shift % 7 != 0 ||
-        stream.pending.shift / 7 > stream.pending.offset ||
-        stream.pending.filled > stream.pending.offset ||
-        stream.pending.filled > stream.pending.size ||
-        (stream.width != 0 && (stream.pending.size != stream.width || stream.pending.shift != 0)) {
+    if !_pending_valid(stream.width, stream.limit, stream.pending) {
         stream.pending.error = some(Error(stream.pending.offset, "bounds"));
         return stream;
     }
@@ -367,6 +391,10 @@ fn feed<T: send>(mut Decoder<T> stream, bytes chunk) -> Decoder<T> {
         let end = pos + need;
         let mut data = if pos == 0 && end == n { chunk } else { chunk[pos..end] };
         if stream.pending.filled != 0 {
+            if !_parts_valid(stream.pending) {
+                stream.pending.error = some(Error(stream.pending.offset, "bounds"));
+                break;
+            }
             push(stream.pending.parts, data);
             data = buf.join(stream.pending.parts, b"");
             stream.pending.parts = list<bytes>();
@@ -400,6 +428,9 @@ fn feed<T: send>(mut Decoder<T> stream, bytes chunk) -> Decoder<T> {
 
 fn finish_stream<T: send>(Decoder<T> stream) -> result<unit, Error> {
     if let some(problem) = stream.pending.error { return err(problem); }
+    if !_pending_valid(stream.width, stream.limit, stream.pending) {
+        return err(Error(stream.pending.offset, "bounds"));
+    }
     if stream.pending.shift != 0 || stream.pending.filled != 0 ||
         (stream.width == 0 && stream.pending.size != 0) {
         return err(Error(stream.pending.offset, "short"));

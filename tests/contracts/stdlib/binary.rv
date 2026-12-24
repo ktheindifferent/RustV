@@ -184,3 +184,270 @@ fn test_binary_generated_layouts() -> result<unit> {
         ok(())
     })
 }
+
+// Restore a partial frame after the header, using a smaller budget
+// than the original decoder. No record above the new limit may escape.
+fn test_binary_restored_limit() -> result<unit> {
+    trials(|n| {
+        let size = 1 + n % 255;
+        let payload = sample_bytes(n, size);
+        let header = bin.pack_varint(size);
+        let before = bin.feed(bin.frame_decoder(size), header);
+        let offset = bytes.len(header);
+        test.equal((before.pending.offset, before.pending.size), (offset, size));
+        let restored = bin.Decoder(0, size - 1, before.load, before.pending, before.items);
+        let rejected = bin.feed(restored, payload);
+        test.equal(list_len(rejected.items), 0);
+        test.expect(binary_error(bin.finish_stream(rejected), offset, "bounds"), "inconsistent frame limit");
+        test.equal(bin.feed(before, payload).items, [payload]);
+        ok(())
+    })
+}
+
+// Keep offsets relative to the outer bytes even for empty or forged
+// sections. A request for an empty byte string still checks the reader.
+fn test_binary_reader_limits() -> result<unit> {
+    trials(|n| {
+        let lead = draw(n, 0) % 17;
+        let length = 1 + draw(n, 1) % 24;
+        let end = lead + length;
+        let data = sample_bytes(n, end + 1);
+        let input = bin.Reader(data, lead, end);
+        let cut = lead + draw(n, 2) % length;
+        let different = option_ok_or(bytes.from_octets([data[cut] ^ 1]), "single changed byte")?;
+        let wrong = bytes.join([data[lead..cut], different, data[cut + 1..end]], b"");
+        test.expect(binary_error(bin.expect(input, wrong), cut, "mismatch"), "prefix mismatch offset");
+        test.expect(binary_error(bin.expect(input, data[lead..]), end, "short"), "prefix overlaps guard");
+        let empty = bin.Reader(data, end, end);
+        test.expect(binary_error(bin.byte(empty), end, "short"), "byte at end");
+        test.expect(binary_error(bin.uint(empty, 1, true), end, "short"), "integer at end");
+        for width in [0, 9, MAX_INT] {
+            test.expect(binary_error(bin.uint(input, width, false), lead, "width"), "wrong field width");
+            test.expect(binary_error(bin.pack_uint(n, width, true), 0, "width"), "unsigned output width");
+            test.expect(binary_error(bin.pack_twos(math.i64_from_bits(n), width, false), 0, "width"), "signed output width");
+        }
+        for bad in [bin.Reader(data, end + 1, end), bin.Reader(data, lead, end + 2),
+            bin.Reader(data, MAX_INT, MAX_INT)] {
+            let at = bad.offset;
+            test.equal(bin.remaining(bad), 0);
+            test.expect(binary_error(bin.skip(bad, 0), at, "bounds"), "skip");
+            test.expect(binary_error(bin.finish(bad), at, "bounds"), "finish");
+            test.expect(binary_error(bin.section(bad, 0), at, "bounds"), "section");
+            test.expect(binary_error(bin.take(bad, 0), at, "bounds"), "take");
+            test.expect(binary_error(bin.expect(bad, b""), at, "bounds"), "empty prefix");
+            test.expect(binary_error(bin.byte(bad), at, "bounds"), "byte");
+            test.expect(binary_error(bin.uint(bad, 8, true), at, "bounds"), "integer");
+            test.expect(binary_error(bin.varint(bad), at, "bounds"), "unsigned LEB128");
+            test.expect(binary_error(bin.signed(bad), at, "bounds"), "signed LEB128");
+            test.expect(binary_error(bin.frame(bad, MAX_INT), at, "bounds"), "frame");
+        }
+        ok(())
+    })
+}
+
+fn test_binary_bad_prefixes() -> result<unit> {
+    trials(|n| {
+        let previous = sample_bytes(n, n % 7);
+        let prefix = bytes.concat(bin.pack_frame(previous), hex"00");
+        let start = bytes.len(prefix);
+        let groups = 1 + draw(n, 0) % 9;
+        let mut more = list<int>();
+        for i in 0..9 {
+            push(more, 128 + draw(n, i + 1) % 128);
+        }
+        let raw = option_ok_or(bytes.from_octets(more), "prefix groups")?;
+        let high = option_ok_or(bytes.from_octets([2 + draw(n, 10) % 254]), "last group")?;
+        let overflow = bytes.concat(raw, high);
+        let overlong = bytes.concat(raw[..groups], hex"00");
+        for (bad, code) in [(overflow, "overflow"), (overlong, "overlong")] {
+            let total = start + bytes.len(bad);
+            let wire = bytes.join([prefix, bad, hex"01aa"], b"");
+            let at = total - 1;
+            let input = bin.Reader(wire, start, total);
+            test.expect(binary_error(bin.varint(input), at, code), "noncanonical value");
+            test.expect(binary_error(bin.signed(input), at, code), "noncanonical signed value");
+            test.expect(binary_error(bin.frame(input, MAX_INT), at, code), "noncanonical frame");
+            // Split at every byte of the bad length including just after
+            // the offending byte. Empty feeds must preserve the first error.
+            for split in start..=total {
+                let first = bin.feed(bin.frame_decoder(MAX_INT), wire[..split]);
+                test.equal(first.items, [previous, b""]);
+                let last = bin.feed(first, wire[split..]);
+                test.equal(list_len(last.items), 0);
+                test.expect(binary_error(bin.finish_stream(last), at, code), "split error offset");
+                test.equal(last.pending.offset, at);
+                let stopped = bin.feed(bin.feed(last, b""), hex"01ff");
+                test.equal((stopped.pending.offset, stopped.pending.error), (at, some(bin.Error(at, code))));
+                test.equal(list_len(stopped.items), 0);
+            }
+        }
+        // The first group alone implies more than the frame budget. The
+        // next byte still decides whether the length is canonical.
+        let waiting = bin.feed(bin.frame_decoder(1), hex"00ff");
+        test.expect(binary_error(bin.finish_stream(waiting), 2, "short"), "partial length");
+        test.expect(binary_error(bin.finish_stream(bin.feed(waiting, hex"00")), 2, "overlong"), "zero group");
+        test.expect(binary_error(bin.finish_stream(bin.feed(waiting, hex"01")), 1, "limit"), "prefix position");
+        ok(())
+    })
+}
+
+fn test_binary_saved_fragments() -> result<unit> {
+    trials(|n| {
+        let size = 3 + n % 30;
+        let offset = 3 + draw(n, 0) % 31;
+        let tail = sample_bytes(n, size - 2);
+        let decoder = bin.frame_decoder(size);
+        for state in [bin.Pending(offset, 70, 0, 0, [], none()),
+            bin.Pending(offset, 1, 0, 0, [], none()),
+            bin.Pending(0, 7, 0, 0, [], none()),
+            bin.Pending(offset, 7, 128, 0, [], none()),
+            bin.Pending(offset, 7, 2, 1, [b"x"], none()),
+            bin.Pending(1, 0, size, 2, [b"xy"], none()),
+            bin.Pending(offset, 0, 1, 2, [b"xy"], none()),
+            bin.Pending(offset, 0, 2, 2, [b"xy"], none()),
+            bin.Pending(offset, 0, size, 0, [b"x"], none()),
+            bin.Pending(offset, 0, size, 1, [], none()),
+            bin.Pending(offset, 0, size, 1, [b"x", b"y"], none())] {
+            let bad = bin.Decoder(0, size, decoder.load, state, [b"old"]);
+            test.expect(binary_error(bin.finish_stream(bad), state.offset, "bounds"), "inconsistent snapshot");
+            let next = bin.feed(bad, tail);
+            test.equal(list_len(next.items), 0);
+            test.expect(binary_error(bin.finish_stream(next), state.offset, "bounds"), "inconsistent feed");
+        }
+        for parts in [[b"x"], [b"xyz"], [b"", b"xy"], [b"x", b"yz"], [b"xy"], [b"x", b"y"]] {
+            let state = bin.Pending(offset, 0, size, 2, parts, none());
+            let stream = bin.Decoder(0, size, decoder.load, state, []);
+            let next = bin.feed(stream, tail);
+            if parts == [b"xy"] || parts == [b"x", b"y"] {
+                test.equal(next.items, [bytes.concat(b"xy", tail)]);
+                test.expect(is_ok(bin.finish_stream(next)), "valid saved payload");
+                test.equal(next.pending.offset, offset + size - 2);
+            } else {
+                test.expect(binary_error(bin.finish_stream(next), offset, "bounds"), "invalid fragment sizes");
+                test.equal(list_len(next.items), 0);
+            }
+        }
+        let at = MAX_INT - bytes.len(tail);
+        let ready = bin.Pending(at, 0, bytes.len(tail), 0, [], none());
+        let start = bin.Decoder(0, size, decoder.load, ready, []);
+        let full = bin.feed(start, tail);
+        test.equal(full.items, [tail]);
+        test.equal(full.pending.offset, MAX_INT);
+        test.expect(is_ok(bin.finish_stream(full)), "last valid offset");
+        let exceeded = bin.feed(full, hex"00");
+        test.expect(binary_error(bin.finish_stream(exceeded), MAX_INT, "overflow"), "offset overflow");
+        test.equal(list_len(exceeded.items), 0);
+        ok(())
+    })
+}
+
+// A field loader receives a bounded reader. Fixed-width streams must
+// translate a loader error to an absolute offset, keep earlier output
+// from that call and stop before the following record.
+fn test_binary_layout_failures() -> result<unit> {
+    trials(|n| {
+        let width = 2 + draw(n, 0) % 8;
+        let tail = sample_bytes(n, width - 1);
+        let valid = bytes.concat(b"!", tail);
+        let bad = bytes.concat(b"?", tail);
+        let error_at = n % (width + 1);
+        let tagged = bin.Layout(width, |input: bin.Reader| {
+            let tag = bin.byte(input)?;
+            if tag.value != 33 {
+                return err(bin.Error(input.offset + error_at, "tag"));
+            }
+            bin.take(tag.rest, width - 1)
+        }, |data: bytes| {
+            if bytes.len(data) != width - 1 {
+                return err(bin.Error(0, "length"));
+            }
+            ok(bytes.concat(b"!", data))
+        });
+        test.equal(read_binary(bin.write_layout(tagged, tail))?, valid);
+        test.expect(binary_error(bin.write_layout(tagged, bad), 0, "length"), "field store error");
+        let wire = bytes.join([valid, valid, bad, valid], b"");
+        let start = read_binary(bin.decoder(tagged))?;
+        let split = 1 + draw(n, 1) % (width - 1);
+        let first = bin.feed(start, wire[..split]);
+        test.expect(binary_error(bin.finish_stream(first), split, "short"), "unfinished fixed record");
+        let failed = bin.feed(first, wire[split..]);
+        test.equal(failed.items, [tail, tail]);
+        test.equal(failed.pending.offset, 3 * width);
+        test.expect(binary_error(bin.finish_stream(failed), 2 * width + error_at, "tag"), "translated tag offset");
+        let more = bin.feed(failed, valid);
+        test.equal(list_len(more.items), 0);
+        test.equal(more.pending.error, failed.pending.error);
+        test.equal(first.pending.offset, split);
+        test.equal(bin.feed(first, wire[split..width]).items, [tail]);
+        let old = bin.Pending(0, 0, width + 1, 0, [], none());
+        let malformed = bin.Decoder(width, width, start.load, old, []);
+        test.expect(binary_error(bin.finish_stream(bin.feed(malformed, valid)), 0, "bounds"), "fixed record size");
+
+        let pair = read_binary(bin.pair_layout(tagged, tagged))?;
+        let array = read_binary(bin.list_layout(tagged, 3))?;
+        let window = bin.Reader(wire, width, 3 * width);
+        let absolute = 2 * width + error_at;
+        test.expect(binary_error(bin.read_layout(window, pair), absolute, "tag"), "second field");
+        let reversed = bytes.concat(bad, valid);
+        test.expect(binary_error(bin.read_layout(bin.reader(reversed), pair), error_at, "tag"), "first field");
+        test.expect(binary_error(bin.read_layout(bin.reader(wire), array), absolute, "tag"), "last element");
+        for item in [(bad, tail), (tail, bad)] {
+            test.expect(binary_error(bin.write_layout(pair, item), 0, "length"), "pair store error");
+        }
+        test.expect(binary_error(bin.write_layout(array, [tail, tail]), 0, "count"), "wrong list length");
+        test.expect(binary_error(bin.write_layout(array, [tail, bad, tail]), 0, "length"), "list store error");
+        let identity = bin.Mapping(|x: bytes| x, |x: bytes| x);
+        let mapped = bin.map_layout(tagged, identity);
+        test.expect(binary_error(bin.read_layout(bin.reader(bad), mapped), error_at, "tag"), "mapped load error");
+        test.expect(binary_error(bin.write_layout(mapped, bad), 0, "length"), "mapped store error");
+
+        let wrong = bin.Layout(width, |input: bin.Reader| {
+            let tag = bin.byte(input)?;
+            if tag.value == 33 {
+                return bin.take(tag.rest, width - 1);
+            }
+            if n % 2 == 0 {
+                return bin.take(input, width - 1);
+            }
+            err(bin.Error(MAX_INT, "outside"))
+        }, |data: bytes| ok(data));
+        let stream = bin.feed(read_binary(bin.decoder(wrong))?, wire);
+        test.equal(stream.items, [tail, tail]);
+        test.expect(binary_error(bin.finish_stream(stream), 2 * width, "layout"), "invalid callback result");
+        if n % 2 == 0 {
+            let partial = bin.Reader(wire, 2 * width, 4 * width);
+            test.expect(binary_error(bin.read_layout(partial, wrong), 2 * width, "layout"), "loader under-read");
+        }
+        test.expect(binary_error(bin.write_layout(wrong, tail), 0, "layout"), "short output");
+        test.expect(binary_error(bin.decoder(bin.bytes_layout(0)), 0, "width"), "empty record");
+        ok(())
+    })
+}
+
+// Calling an individual field loader directly still checks its input.
+// The outer read_layout wrapper would reject a short section earlier.
+fn binary_short_field<T: send>(bin.Layout<T> layout, bytes raw, int at) -> bool {
+    let end = at + layout.width - 1;
+    let field = bin.Reader(raw, at, end);
+    let load = layout.load;
+    binary_error(load(field), end, "short")
+}
+
+fn test_binary_short_fields() -> result<unit> {
+    trials(|n| {
+        let at = n % 17;
+        let raw = sample_bytes(n, at + 9);
+        let little = n % 2 == 1;
+        test.expect(binary_short_field(bin.u8_layout(), raw, at), "short u8");
+        test.expect(binary_short_field(bin.i8_layout(), raw, at), "short i8");
+        test.expect(binary_short_field(bin.u16_layout(little), raw, at), "short u16");
+        test.expect(binary_short_field(bin.i16_layout(little), raw, at), "short i16");
+        test.expect(binary_short_field(bin.u32_layout(little), raw, at), "short u32");
+        test.expect(binary_short_field(bin.i32_layout(little), raw, at), "short i32");
+        test.expect(binary_short_field(bin.int_layout(little), raw, at), "short int");
+        test.expect(binary_short_field(bin.i64_layout(little), raw, at), "short i64");
+        test.expect(binary_short_field(bin.f32_layout(little), raw, at), "short f32");
+        test.expect(binary_short_field(bin.f64_layout(little), raw, at), "short f64");
+        ok(())
+    })
+}

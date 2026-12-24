@@ -1708,6 +1708,17 @@ The next row must remain intact. Failed writes through a second handle
 must close the writer for both handles and leave the previous file
 unchanged, even after the writer has flushed a large row to staging.
 
+## Check binary streams
+
+Run `python3 tools/contracts.py stdlib.binary --stage 2 --cases 512 --seed 1051537 --sdk-coverage`.
+The [binary tests](../tests/contracts/stdlib/binary.rv) split malformed
+lengths at every byte and compare the reported offsets in whole and
+incremental reads. They check short fields, inconsistent fragment sizes,
+the last valid stream offset and errors from custom layouts.
+`test_binary_restored_limit` uses a saved header and a limit one byte
+below the payload size. The smaller limit must reject the record.
+Restoring the original decoder must still return the complete payload.
+
 ## Check packed records
 
 ```sh

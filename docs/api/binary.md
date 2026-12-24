@@ -424,6 +424,13 @@ Report the first stream error or `short` at the first missing byte if a record, 
 
 Restore an unchanged pending state. Keep the absolute offset, prefix shift, size, filled count, fragments and first error together. Ordinary code can save the decoder itself.
 
+Keep the original payload limit when restoring a frame. If a completed
+length exceeds the restored limit, `feed` and `finish_stream` report
+`bounds` at the saved offset. A length read from the stream that exceeds
+the limit reports `limit` at the first byte of its prefix. Before joining
+a fragmented record, `feed` checks that all saved fragments are nonempty
+and together contain exactly `filled` bytes.
+
 ### `binary.Decoder`
 
 Restore a complete decoder from a snapshot, keeping its pending state with its original width, limit and loader. Use `decoder` or `frame_decoder` to start a new stream.

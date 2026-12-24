@@ -1108,6 +1108,14 @@ changes. `make check-contracts CONTRACT_FLAGS=--require-all` also fails on
 helpers, compiler lines or branch outcomes missed by input trials. Keep the native
 platform and emulator checks for behavior outside the slice adapter.
 
+Run `python3 tools/contracts.py stdlib.binary --stage 2 --cases 512 --seed 1051537 --sdk-coverage`.
+In `test_binary_restored_limit`, replay 0 for a one-byte frame restored
+with a zero limit. Keep the successful control using the original decoder.
+Exercise both a canonical length above the limit and a redundant last
+group following the same incomplete prefix. See `core/binary.rv` and
+`tests/stages/binary_layouts.py` for the implementation and independent
+field vectors.
+
 Run `python3 tools/contracts.py stdlib.source stdlib.packed language.packed kernel.records --stage 2 --cases 4096`.
 Both programs use `tests/contracts/packed_fixture.rv`. Keep the byte
 calculation in `packed_reference.rv` independent of bit-field helpers.

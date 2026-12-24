@@ -333,6 +333,8 @@
 
 ### Fixed
 
+- [Binary decoders](docs/api/binary.md#binarypending) reject restored frames that exceed the saved decoder's payload limit. They check fragment sizes before joining a record. Keep the original limit and pending state together when restoring a decoder.
+
 - Parallel `make check-contracts` runs keep their job slots when a compiler worker exits or a test times out. Coverage discovery and module generation no longer produce jobserver warnings in Make’s pipe mode.
 
 - Generated async wrappers for small numeric functions no longer warn about unused mutable parameters. The function body still receives its mutable bindings.
