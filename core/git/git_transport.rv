@@ -76,3 +76,95 @@ fn clone(mut fn() -> result<unit> stage, mut fn() -> result<unit> publish) -> re
     stage()?;
     publish()
 }
+
+// libgit2 distinguishes network errors from HTTP status codes. Refuse
+// certificate failures before classifying transient or object format
+// errors. A mixed diagnostic must not switch transports.
+eq enum _Transport { Certificate, Network, Request, Other }
+struct _Failure(_Transport kind, text detail, text report);
+
+fn _certificate(_Transport kind, text reason) -> bool {
+    if kind == _Transport::Certificate { return true; }
+    for word in ["certificate","hostname does not match","peer verification failed",
+                 "self signed","self-signed","unable to get local issuer","unknown ca"] {
+        if text_contains(reason,word) { return true; }
+    }
+    false
+}
+
+fn _retryable(_Transport kind, text reason) -> bool {
+    if kind == _Transport::Network { return true; }
+    if kind != _Transport::Request { return false; }
+    for word in ["status code: 408","status code: 429","status code: 500","status code: 502",
+                 "status code: 503","status code: 504","timed out","timeout","connection reset",
+                 "connection aborted","unexpected eof","early eof","temporarily unavailable"] {
+        if text_contains(reason,word) { return true; }
+    }
+    false
+}
+
+fn _transfer(text operation, text checkout, bool exporting, bool quiet,
+             mut fn() -> option<_Failure> builtin, mut fn(int,text) -> unit wait,
+             mut fn() -> result<unit> fallback) -> result<unit> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let some(failure) = builtin() else { return ok(()); };
+        let reason = utf8.ascii_lower(failure.detail);
+        let refused = _certificate(failure.kind,reason);
+        let temporary = !refused && _retryable(failure.kind,reason);
+        let detail = failure.report;
+        if temporary && attempt < 3 {
+            let next = attempt + 1;
+            let message = if quiet { "" } else {
+                f"retry HTTPS {operation} with built-in transport ({next}/3) after transient error: {detail}"
+            };
+            wait(500*attempt,message);
+            continue;
+        }
+        let format = !refused && (text_contains(reason,"unknown remote object format") ||
+            text_contains(reason,"unsupported object format") ||
+            text_contains(reason,"unsupported extension name extensions.objectformat"));
+        let prefix = f"HTTPS {operation} failed for {checkout}: ";
+        if format && exporting {
+            return err(prefix + "the remote uses Git SHA-256 object IDs, which the current archive/parquet exporter does not support");
+        }
+        let report = prefix + f"built-in HTTPS transport failed after {attempt} attempt(s): {detail}";
+        if !temporary && !format { return err(report); }
+        if let err(issue) = fallback() {
+            return err(report + "; SDK Git fallback failed: " + issue);
+        }
+        return ok(());
+    }
+}
+
+fn clone_external(text checkout, bool exporting, bool quiet,
+                  mut fn() -> option<_Failure> builtin, mut fn(int,text) -> unit wait,
+                  mut fn() -> result<unit> fallback) -> result<unit> {
+    _transfer("clone",checkout,exporting,quiet,builtin,wait,fallback)
+}
+
+fn fetch_external(text checkout, bool exporting, bool quiet,
+                  mut fn() -> option<_Failure> builtin, mut fn(int,text) -> unit wait,
+                  mut fn() -> result<unit> fallback) -> result<unit> {
+    _transfer("fetch",checkout,exporting,quiet,builtin,wait,fallback)
+}
+
+// URL-specific settings outrank generic HTTP settings. Pin the URL and
+// ref destination even when the local remote changes during a fetch.
+// Each string is one argument. The host invokes Git directly.
+fn _public_args(bool cloning, text remote) -> list<text> {
+    let mut argv = ["-c","credential.helper=","-c","credential.interactive=never",
+        "-c","core.askPass=","-c","http.sslVerify=true","-c","http.followRedirects=false",
+        "-c","core.fsmonitor=false","-c","fetch.recurseSubmodules=false",
+        "-c","http." + remote + ".sslVerify=true","-c","http." + remote + ".extraHeader=",
+        "-c","http." + remote + ".followRedirects=false"];
+    if cloning {
+        for word in ["clone","--",remote,"."] { push(argv,word); }
+    } else {
+        for word in ["fetch","--prune","--",remote,"+refs/heads/*:refs/remotes/origin/*"] {
+            push(argv,word);
+        }
+    }
+    argv
+}

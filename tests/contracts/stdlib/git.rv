@@ -820,3 +820,104 @@ fn test_git_clone_local() -> result<unit> {
     test.equal(git.head_commit(dest),git.head_commit(root));
     ok(())
 }
+
+fn test_git_transfer_failures() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing repository"); };
+    let dest = fs.join(root,"blocked/clone");
+    test.expect(failed_with(git.clone_external(root,"file:///absent",dest,false,true),
+        "expected an anonymous HTTP(S) remote"),"external file URL");
+    test.expect(!fs.exists(fs.join(root,"blocked"))?,"external checkout created");
+    let reasons = ["Certificate expired","Hostname does not match","Peer verification failed",
+                   "Self signed","self-signed","unable to get local issuer","unknown CA","TLS"];
+    for i in 0..list_len(reasons) {
+        let kind = if i == 7 { _Transport::Certificate } else { _Transport::Network };
+        let issue = _Failure(kind,reasons[i] + " unsupported object format","refused");
+        let mut tries = 0;
+        let mut delays = 0;
+        let mut fallbacks = 0;
+        let result = clone_external("dir",false,false,
+            || { tries += 1; some(issue) },
+            |ms,msg| { delays += 1; },
+            || { fallbacks += 1; ok(()) });
+        test.equal(result,err("HTTPS clone failed for dir: built-in HTTPS transport failed after 1 attempt(s): refused"));
+        test.equal((tries,delays,fallbacks),(1,0,0));
+    }
+    for reason in ["unknown remote object format","unsupported object format",
+                   "Unsupported extension name extensions.objectformat"] {
+        let issue = _Failure(_Transport::Other,reason,"format");
+        let mut calls = 0;
+        let denied = fetch_external("work",true,true,|| some(issue),
+            |ms,msg| {},|| { calls += 1; ok(()) });
+        let err(message) = denied else { return err("expected export refusal"); };
+        test.expect(text_contains(message,"Git SHA-256 object IDs"),message);
+        test.equal(calls,0);
+        test.equal(fetch_external("work",false,true,|| some(issue),
+            |ms,msg| {},|| { calls += 1; ok(()) }),ok(()));
+        test.equal(calls,1);
+    }
+    for reason in ["HTTP status code: 401","HTTP status code: 403","HTTP status code: 404","bad ref"] {
+        let issue = _Failure(_Transport::Request,reason,"denied");
+        test.expect(is_err(fetch_external("dir",false,true,|| some(issue),
+                    |ms,msg| {},|| ok(()))),reason);
+    }
+    ok(())
+}
+
+fn test_git_transport_retries() -> result<unit> {
+    trials(|n| {
+        let messages = ["status code: 408","status code: 429","status code: 500",
+                        "status code: 502","status code: 503","status code: 504",
+                        "Timed out","TIMEOUT","connection reset","connection aborted",
+                        "unexpected EOF","early EOF","temporarily unavailable","handshake"];
+        let i = n%list_len(messages);
+        let kind = if i == 13 { _Transport::Network } else { _Transport::Request };
+        let issue = _Failure(kind,messages[i],"network");
+        let quiet = n%2 == 0;
+        let count = n%5;
+        let mut attempts = 0;
+        let mut delays = list<int>();
+        let mut calls = 0;
+        let result = fetch_external("work",false,quiet,|| {
+            attempts += 1;
+            if attempts > count { return none(); }
+            some(issue)
+        },|ms,msg| {
+            push(delays,ms);
+            test.equal(msg == "",quiet);
+            if !quiet {
+                let next = list_len(delays) + 1;
+                test.equal(msg,f"retry HTTPS fetch with built-in transport ({next}/3) after transient error: network");
+            }
+        },|| {
+            calls += 1;
+            if count == 4 { return err("exit 5"); }
+            ok(())
+        });
+        test.equal(delays,if count >= 2 { [500,1000] } else if count == 1 { [500] } else { list<int>() });
+        test.equal(attempts,if count >= 2 { 3 } else { count+1 });
+        test.equal(calls,if count >= 3 { 1 } else { 0 });
+        if count == 4 {
+            test.equal(result,err("HTTPS fetch failed for work: built-in HTTPS transport failed after 3 attempt(s): network; SDK Git fallback failed: exit 5"));
+        } else { test.equal(result,ok(())); }
+        ok(())
+    })
+}
+
+fn test_git_sdk_arguments() -> result<unit> {
+    trials(|n| {
+        let remote = "https://example.org/team/a%20b-" + int_text(n) + ".git";
+        let common = ["-c","credential.helper=","-c","credential.interactive=never",
+            "-c","core.askPass=","-c","http.sslVerify=true","-c","http.followRedirects=false",
+            "-c","core.fsmonitor=false","-c","fetch.recurseSubmodules=false",
+            "-c",f"http.{remote}.sslVerify=true","-c",f"http.{remote}.extraHeader=",
+            "-c",f"http.{remote}.followRedirects=false"];
+        let cloning = n%2 == 0;
+        let tail = if cloning { ["clone","--",remote,"."] }
+                   else { ["fetch","--prune","--",remote,"+refs/heads/*:refs/remotes/origin/*"] };
+        let argv = _public_args(cloning,remote);
+        test.equal(list_len(argv),list_len(common) + list_len(tail));
+        for i in 0..list_len(common) { test.equal(argv[i],common[i]); }
+        for i in 0..list_len(tail) { test.equal(argv[list_len(common)+i],tail[i]); }
+        ok(())
+    })
+}

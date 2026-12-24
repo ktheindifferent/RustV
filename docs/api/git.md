@@ -562,7 +562,7 @@ fn main() { print("Choose copy_public or inspect_public for a public remote"); }
 
 ### `git.clone_external`
 
-Clone a public HTTP repository with retries and an SDK Git fallback on eligible failures. Set `exporting` for archive or dataset workflows that cannot process SHA-256 repositories. Set `quiet` to suppress transport diagnostics.
+Clone a public HTTP repository with retries and an SDK Git fallback on eligible failures. Set `exporting` for archive or dataset workflows that cannot process SHA-256 repositories. Set `quiet` to suppress transport diagnostics. The built-in transport retries transient failures twice, waiting 500 ms then one second. Certificate errors always stop the transfer, even when the same error mentions the object format.
 
 ### `git.fetch_external`
 

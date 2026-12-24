@@ -1,6 +1,6 @@
 //! Anonymous HTTP(S) transport for public repositories. Application builds use
 //! the SDK Git engine if libgit2 exhausts transient retries or encounters SHA-256.
-use super::{public_http, worker, TaskFuture};
+use super::{public_http, rustv, worker, TaskFuture};
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
@@ -13,97 +13,48 @@ pub(super) struct ExternalTransport {
     pub quiet: bool,
 }
 
-fn retryable(error: &git2::Error) -> bool {
+fn failure(error: git2::Error) -> rustv::rv__Failure {
     use git2::{ErrorClass, ErrorCode};
-    let message = error.message().to_ascii_lowercase();
-    if error.code() == ErrorCode::Certificate
-        || [
-            "certificate",
-            "hostname does not match",
-            "peer verification failed",
-            "self signed",
-            "self-signed",
-            "unable to get local issuer",
-            "unknown ca",
-        ]
-        .iter()
-        .any(|s| message.contains(s))
-    {
-        return false;
-    }
-    match error.class() {
-        ErrorClass::Ssl | ErrorClass::Net => true,
-        ErrorClass::Http | ErrorClass::Os => [
-            "status code: 408",
-            "status code: 429",
-            "status code: 500",
-            "status code: 502",
-            "status code: 503",
-            "status code: 504",
-            "timed out",
-            "timeout",
-            "connection reset",
-            "connection aborted",
-            "unexpected eof",
-            "early eof",
-            "temporarily unavailable",
-        ]
-        .iter()
-        .any(|s| message.contains(s)),
-        _ => false,
-    }
+    use rustv::rv__Transport as Kind;
+    let kind = if error.code() == ErrorCode::Certificate {
+        Kind::v_Certificate
+    } else {
+        match error.class() {
+            ErrorClass::Ssl | ErrorClass::Net => Kind::v_Network,
+            ErrorClass::Http | ErrorClass::Os => Kind::v_Request,
+            _ => Kind::v_Other,
+        }
+    };
+    rustv::rv__Failure(kind, error.message().into(), error.to_string())
 }
 
 impl ExternalTransport {
     pub(super) fn transfer(
         &self,
-        operation: &str,
+        cloning: bool,
         remote: &str,
         checkout: &Path,
         mut builtin: impl FnMut() -> Result<(), git2::Error>,
     ) -> Result<(), String> {
-        for attempt in 1..=3 {
-            let error = match builtin() {
-                Ok(()) => return Ok(()),
-                Err(error) => error,
-            };
-            let temporary = retryable(&error);
-            let detail = error.message().to_ascii_lowercase();
-            let object_format = detail.contains("unknown remote object format")
-                || detail.contains("unsupported object format")
-                || detail.contains("unsupported extension name extensions.objectformat");
-            if temporary && attempt < 3 {
-                if !self.quiet {
-                    eprintln!("retry HTTPS {operation} with built-in transport ({}/3) after transient error: {error}", attempt + 1);
-                }
-                std::thread::sleep(Duration::from_millis(500 * attempt));
-                continue;
+        let attempt = || builtin().err().map(failure);
+        let wait = |delay, message: String| {
+            if !message.is_empty() {
+                eprintln!("{message}");
             }
-            if object_format && self.exporting {
-                return Err(format!("HTTPS {operation} failed for {}: the remote uses Git SHA-256 object IDs, which the current archive/parquet exporter does not support", checkout.display()));
-            }
-            let report =
-                format!("built-in HTTPS transport failed after {attempt} attempt(s): {error}");
-            if !temporary && !object_format {
-                return Err(format!(
-                    "HTTPS {operation} failed for {}: {report}",
-                    checkout.display()
-                ));
-            }
-            return self.bundled(operation, remote, checkout).map_err(|e| {
-                format!(
-                    "HTTPS {operation} failed for {}: {report}; SDK Git fallback failed: {e}",
-                    checkout.display()
-                )
-            });
+            std::thread::sleep(Duration::from_millis(delay));
+        };
+        let fallback = || self.bundled(cloning, remote, checkout);
+        let label = checkout.display().to_string();
+        if cloning {
+            rustv::rv_clone_external(label, self.exporting, self.quiet, attempt, wait, fallback)
+        } else {
+            rustv::rv_fetch_external(label, self.exporting, self.quiet, attempt, wait, fallback)
         }
-        unreachable!()
     }
 
-    fn bundled(&self, operation: &str, remote: &str, checkout: &Path) -> Result<(), String> {
-        if !public_http(remote) {
-            return Err("expected an anonymous HTTP(S) remote".into());
-        }
+    fn bundled(&self, cloning: bool, remote: &str, checkout: &Path) -> Result<(), String> {
+        rustv::rv__anonymous(public_http(remote))?;
+        let operation = if cloning { "clone" } else { "fetch" };
         #[cfg(target_os = "linux")]
         let mut cmd = {
         let root = self
@@ -174,43 +125,7 @@ impl ExternalTransport {
         };
         #[cfg(target_os="linux")]
         cmd.args(["-c","core.hooksPath=/dev/null","-c","safe.directory=/work"]);
-        cmd.args([
-            "-c",
-            "credential.helper=",
-            "-c",
-            "credential.interactive=never",
-            "-c",
-            "core.askPass=",
-            "-c",
-            "http.sslVerify=true",
-            "-c",
-            "http.followRedirects=false",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "fetch.recurseSubmodules=false",
-        ]);
-        // URL-specific repository settings take precedence over a generic HTTP key.
-        cmd.args([
-            "-c",
-            &format!("http.{remote}.sslVerify=true"),
-            "-c",
-            &format!("http.{remote}.extraHeader="),
-            "-c",
-            &format!("http.{remote}.followRedirects=false"),
-        ]);
-        if operation == "clone" {
-            cmd.args(["clone", "--", remote, "."]);
-        } else {
-            // Pin the URL and ref destination even if the local remote is edited while fetching.
-            cmd.args([
-                "fetch",
-                "--prune",
-                "--",
-                remote,
-                "+refs/heads/*:refs/remotes/origin/*",
-            ]);
-        }
+        cmd.args(rustv::rv__public_args(cloning, remote.into()).as_slice());
         if self.quiet {
             cmd.stderr(Stdio::null());
         }

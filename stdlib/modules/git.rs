@@ -332,7 +332,7 @@ fn clone_repository(
             || {
                 if let Some(transport) = &external {
                     std::fs::create_dir(&checkout).map_err(|e| e.to_string())?;
-                    transport.transfer("clone", &address, &checkout, builtin)
+                    transport.transfer(true, &address, &checkout, builtin)
                 } else {
                     builtin().map_err(|e| e.to_string())
                 }
@@ -487,7 +487,7 @@ fn inspect_fetch(
     };
     if let (Some(transport), Some(address)) = (external, expected.as_deref()) {
         let path = repo.workdir().ok_or_else(|| git2::Error::from_str("expected a working tree"))?;
-        transport.transfer("fetch", address, path, fetch).map_err(|e|git2::Error::from_str(&e))?;
+        transport.transfer(false, address, path, fetch).map_err(|e|git2::Error::from_str(&e))?;
     } else { fetch()?; }
     let upstream = match branch.upstream() {
         Ok(branch) => Some(branch),
