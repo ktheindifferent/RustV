@@ -3,6 +3,8 @@
 //! table for arity, callback positions and generic parameters.
 
 use super::super::{semantic_types, spelling, Result};
+#[cfg(rv_scanner)]
+use super::super::scanner::{rv_core_operation, rv_CoreUse as CoreUse};
 
 // These SDK operations only inspect or construct values. No callback,
 // spawned work or I/O can introduce a recursive future through a leaf.
@@ -41,6 +43,12 @@ pub(super) fn value_call(target: &str) -> bool {
 
 // Stored core functions need a real runtime entry point taking values.
 // Mutating operations and compiler syntax have no such entry point.
+#[cfg(rv_scanner)]
+pub(super) fn core_function(target: &str) -> bool {
+    rv_core_operation(target.into(), CoreUse::v_Stored)
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn core_function(target: &str) -> bool {
     prelude_value(target) || matches!(target,
         "rv_print" | "rv_stderr" | "rv_sleep" | "rv_stdout_terminal" | "rv_args" |
@@ -53,11 +61,23 @@ pub(super) fn core_function(target: &str) -> bool {
 }
 
 // These three prelude functions take an element type and a constant length.
+#[cfg(rv_scanner)]
+pub(super) fn fixed_array(target: &str) -> bool {
+    rv_core_operation(target.into(), CoreUse::v_Array)
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn fixed_array(target: &str) -> bool {
     matches!(target, "rv_array_len" | "rv_array_get" | "rv_array_to_list")
 }
 
 // These entry points can also use direct calls for value arguments.
+#[cfg(rv_scanner)]
+pub(super) fn prelude_value(target: &str) -> bool {
+    rv_core_operation(target.into(), CoreUse::v_Direct)
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn prelude_value(target: &str) -> bool {
     fixed_array(target) || matches!(target,
         "rv_f32_text" | "rv_byte_at" | "rv_text_byte_at" | "rv_whitespace_width" | "rv_int_text" | "rv_i64_text" | "rv_parse_i64" |
