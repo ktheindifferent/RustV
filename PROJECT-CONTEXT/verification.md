@@ -472,6 +472,14 @@ bytes and out-of-range channel indices separately from image decoding.
 Keep the delimiter offset from `_sv_part` when trimming a transform name
 or local URL. A space before the delimiter must not shift the next token.
 
+Run `python3 tools/contracts.py stdlib.arduino stdlib.arduino_math --stage 2 --cases 256 --seed 960833 --sdk-coverage --timeout 1200`.
+In `tests/contracts/stdlib/arduino.rv`, a full token buffer still
+reaches syntax checking. One extra token must hit the size limit
+first. Replay 0, 1 and 2 for the expensive boundary checks.
+The test interpreter in `arduino_math.rv` handles SBRC followed
+by LDI for a status bit and COM for a byte complement. Check the
+data register read count as well as the returned value.
+
 Run `python3 tools/contracts.py stdlib.modbus stdlib.arduino stdlib.arduino_math --stage 2 --cases 512 --seed 239551 --sdk-coverage --timeout 1200`.
 `test_modbus_atomic_writes` compares every table after a masked or combined
 operation. Use the bit-by-bit checksum and split silence intervals in

@@ -99,6 +99,10 @@ fn avr_run(a.Program program, AvrInputs input, bool timed, bool early,
             if flag > 1 { return err("unknown status flag"); }
             let set = if flag == 0 { carry } else { zero };
             if set == (pair == 0xf000) { pc = avr_relative(pc,(code>>3)&127,128)?; }
+        } else if (code&0xfe08) == 0xfc00 {
+            // SBRC in a bit read conditionally skips one LDI.
+            if pc >= end || (avr_word(image,pc)&0xf000) != 0xe000 { return err("invalid bit read"); }
+            if (r[d]&(1<<(code&7))) == 0 { pc += 1; }
         } else if (code&0xfe08) == 0xfe00 {
             // SBRS in the UART poll skips a one-word relative jump.
             if pc >= end || (avr_word(image,pc)&0xf000) != 0xc000 { return err("invalid skip"); }
@@ -200,6 +204,11 @@ fn avr_run(a.Program program, AvrInputs input, bool timed, bool early,
             if pair == 0x1800 || pair == 0x0800 { r[d] = difference; }
         } else if pair == 0x2000 || pair == 0x2400 || pair == 0x2800 {
             r[d] = if pair == 0x2000 { r[d]&r[s] } else if pair == 0x2400 { r[d]^r[s] } else { r[d]|r[s] };
+            zero = r[d] == 0;
+        } else if single == 0x9400 {
+            // COM complements one register and sets carry.
+            r[d] = 255-r[d];
+            carry = true;
             zero = r[d] == 0;
         } else if single == 0x9406 || single == 0x9407 {
             let high = if single == 0x9407 && carry { 128 } else { 0 };
@@ -318,7 +327,8 @@ fn test_avr_masks_and_logic() -> result<unit> {
         let answer = if x == y || (x < y && z != 0) { 1 } else { 0 };
         let start = "fn setup() { let value = ";
         let end = "; } fn cycle() {}";
-        for (expression,expected) in [(mask,(x&y)|z),(logic,answer)] {
+        let inverse = f"~({x}u16 | {y}u16)";
+        for (expression,expected) in [(mask,(x&y)|z),(logic,answer),(inverse,65535-(x|y))] {
             let program = a.compile(board,start+expression+end)?;
             test.equal(avr_result(program,AvrInputs(0,0,0,0,false),false,false)?,(expected,0));
         }
@@ -622,6 +632,32 @@ fn test_avr_modbus_checksum() -> result<unit> {
                    f"{state},{first}u16",f"{state}u16,true",f"false,{second}u16"];
         let args = bad[draw(n,4)%list_len(bad)];
         test.expect(is_err(a.compile(board,head+f"{name}.update_crc({args})"+end)),"invalid checksum call");
+        ok(())
+    })
+}
+
+fn test_avr_uart_ready() -> result<unit> {
+    trials(|n| {
+        let board = avr_board(n);
+        let octet = n & 255;
+        let flags = draw(n, 1) & 127;
+        let prefix = "host fn serial_ready() -> bool; host fn serial_get() -> u16; " +
+                     "host fn serial_writable() -> bool; fn setup() { let value = ";
+        let end = "; } fn cycle() {}";
+        let take = a.compile(board, prefix + "serial_ready() && serial_get() == " +
+                             int_text(octet) + "u16" + end)?;
+        let write = a.compile(board, prefix + "serial_writable()" + end)?;
+        // A false readiness flag must skip the blocking read. With data,
+        // consume exactly one byte, even when comparison returns false.
+        for (status, data, expected) in [(flags, octet, 0), (flags|128, octet, 1),
+                                         (flags|128, octet^1, 0)] {
+            let input = AvrInputs(status, data, 0, 0, false);
+            test.equal(avr_result(take, input, false, false)?, (expected, 0));
+        }
+        for status in [flags, flags^32] {
+            let input = AvrInputs(status, octet, 0, 0, false);
+            test.equal(avr_result(write, input, false, false)?, ((status>>5)&1, 0));
+        }
         ok(())
     })
 }

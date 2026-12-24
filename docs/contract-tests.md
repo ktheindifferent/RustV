@@ -1183,6 +1183,12 @@ idle periods and supply a new one after a bad checksum or excessive gap.
 Replay zero to check the 65,536-entry register limit and the TCP decoder
 limits of 4,096 frames and one MiB per read.
 
+Run `python3 tools/contracts.py stdlib.arduino stdlib.arduino_math --stage 2 --cases 256 --seed 960833 --sdk-coverage --timeout 1200`.
+Replay `0` for a 128 KiB sketch ending in a UTF-8 comment, `1` for
+32,768 tokens and `2` for 128 functions. Each test also adds one
+more byte, token or declaration. The serial tests set the receive and
+transmit flags separately and count the bytes read by the program.
+
 The [Arduino tests](../tests/contracts/stdlib/arduino.rv) check baud
 divisors, double speed and frame format in five register writes. The
 [AVR interpreter](../tests/contracts/stdlib/arduino_math.rv) runs generated

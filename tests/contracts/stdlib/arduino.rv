@@ -737,3 +737,73 @@ fn test_arduino_generated_formats() -> result<unit> {
         ok(())
     })
 }
+
+fn test_arduino_board_declarations() -> result<unit> {
+    trials(|n| {
+        let target = [a.Board::Uno, a.Board::Nano, a.Board::Duemilanove168, a.Board::Mega2560][n%4];
+        let indent = text.repeat(" ", draw(n, 9) % 12);
+        let column = text.byte_len(indent) + 17;
+        let head = "\n" + indent + "use std math as ";
+        let tail = "; fn setup() {} fn cycle() {}";
+        let name = "m" + text.repeat("x", 127);
+        let direct = a.compile(target, "fn setup() {} fn cycle() {}")?;
+        test.equal(a.compile(target, head + name + tail)?, direct);
+        for (bad, why) in [(name+"x", "expected an identifier up to 128 bytes"),
+                           ("123", "expected an identifier up to 128 bytes"),
+                           ("setup", "invalid board module name"), ("cycle", "invalid board module name"),
+                           ("_", "reserved name"), ("let", "reserved name")] {
+            test.equal(a.compile(target, head + bad + tail), err(f"2:{column}: {why}"));
+        }
+        let alias = "math_" + int_text(n);
+        let import = head + alias + ";\n";
+        test.equal(a.compile(target, import + "use std math" + tail),
+                   err("3:9: duplicate board import"));
+        test.equal(a.compile(target, import + "use std modbus as " + alias + tail),
+                   err("3:19: duplicate board module name"));
+        test.equal(a.compile(target, import + "use std other" + tail),
+                   err("3:9: expected math or modbus"));
+        test.equal(a.compile(target, import + "use math" + tail), err("3:5: expected 'std'"));
+        test.equal(a.compile(target, head + alias), err("end of file: expected ';'"));
+        ok(())
+    })
+}
+
+fn test_arduino_source_budgets() -> result<unit> {
+    trials(|n| {
+        let target = [a.Board::Uno, a.Board::Nano, a.Board::Duemilanove168, a.Board::Mega2560][n%4];
+        let id = int_text(n);
+        let body = "fn setup() {} fn cycle() {}";
+        let expected = a.compile(target, body)?;
+        let excess = "extra" + id;
+        let prefix = "const " + excess + " = 1;\n";
+        let shadow = prefix + "fn helper(u16 " + excess + ") {} " + body;
+        let brace = text.byte_len("fn helper(u16 " + excess + ") ") + 1;
+        test.equal(a.compile(target, shadow), err(f"2:{brace}: parameter shadows constant {excess}"));
+        let short = "fn helper() -> u16 { if true { return 1u16; } ";
+        let end = text.byte_len(short) + 1;
+        test.equal(a.compile(target, short + "} " + body),
+                   err(f"1:{end}: function may finish without a value"));
+        if n == 0 {
+            let text_input = body + "//" + text.repeat("é", 65520);
+            let fill = text.repeat(".", 131072 - text.byte_len(text_input));
+            let limit = text_input + fill;
+            test.equal(text.byte_len(limit), 131072);
+            test.equal(a.compile(target, limit)?, expected);
+            test.equal(a.compile(target, limit+"x"), err("board source exceeds 128 KiB"));
+        }
+        if n == 1 {
+            let tokens = text.repeat(";", 32768);
+            // An exactly full token buffer still reaches syntax checking.
+            test.equal(a.compile(target, tokens), err("1:2: expected an identifier up to 128 bytes"));
+            test.equal(a.compile(target, tokens+";"), err("board source exceeds 32768 tokens"));
+        }
+        if n == 2 {
+            let mut source = body + "\n";
+            for i in 0..126 { text_append(source, "fn f"+int_text(i)+"() {}\n"); }
+            let program = a.compile(target, source)?;
+            test.equal(buf.len(program.flash), buf.len(expected.flash) + 2*126);
+            test.equal(a.compile(target, source+"fn last() {}"), err("128:1: more than 128 board functions"));
+        }
+        ok(())
+    })
+}
