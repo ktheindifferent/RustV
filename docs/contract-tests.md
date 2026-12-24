@@ -260,6 +260,16 @@ RustV files, the Unicode tables, the RustV tests and `tests/contracts/kernel_hos
 includes uncommitted edits. It does not identify the compiler binary,
 generated SDK, Rust host code outside the test adapter or build flags.
 
+Run `python3 tools/contracts.py stdlib.git stdlib.test --stage 2 --cases 256 --seed 761399`
+to check Git and the assertion library. The [Git tests](../tests/contracts/stdlib/git.rv)
+read a temporary repository with known file names and tree sizes. A RustV
+stand-in for the history process checks the argument list, timeout and
+byte budget before returning complete or clipped records. The
+[assertion tests](../tests/contracts/stdlib/test.rv) compare each floating-point
+tolerance with the next smaller representable value. The runner supplies
+UTF-8, empty and binary fixtures. On POSIX it also creates a link to a
+file outside the fixture directory, still inside the temporary workspace.
+
 Run `python3 tools/contracts.py stdlib.sensors --stage 2 --seed 18446744073709551615 --cases 4096`
 to check [sensor readings](../tests/contracts/stdlib/sensors.rv) without
 hardware. A linear calibration gives exact reference values across the

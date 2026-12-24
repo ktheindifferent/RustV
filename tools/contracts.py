@@ -152,7 +152,7 @@ COMPANIONS = {
         "regex_parse", "regex_program", "regex_assert", "regex_search",
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
-    "stdlib.git": ("git_records", "git_tree"),
+    "stdlib.git": ("git_records", "git_tree", "git_history"),
     "stdlib.process": ("process_io",),
     "stdlib.test": ("test_assertions",),
     "stdlib.service": ("service_policy",),
@@ -187,6 +187,7 @@ HOST_MODULES = {
 # embedded module. Copy complete declarations unchanged, retaining line
 # numbers. The suites provide in-memory file and directory operations.
 FRAGMENTS = {
+    "git_history": (("use std bytes as buf;", "host fn query("), ("fn _deadline(", None)),
     "archive": (("use std bytes ", "host fn zeroes("), ("fn _portable(", "fn _short(")),
     "audio": (("fn _interpolate(", None),),
     "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
@@ -842,6 +843,20 @@ def record_results(suites, code, results, details, coverage_error=""):
         suite["passed"] = not problems and all(row["passed"] for row in suite["results"].values())
 
 
+def assertion_fixtures(work):
+    """Only the private batch directory supplies test.fixture inputs."""
+    root = work / "tests" / "fixtures"
+    samples = root / "samples"
+    samples.mkdir(parents=True)
+    for index, value in enumerate(("", "λ\0z\n", "line one\r\nlast")):
+        (samples / f"{index}.txt").write_bytes(value.encode("utf-8"))
+    (samples / "binary").write_bytes(bytes(range(256)))
+    if os.name == "posix":
+        target = work / "outside.txt"
+        target.write_bytes(b"outside the fixture directory")
+        (root / "outside").symlink_to(target)
+
+
 def git_fixture(root):
     """Write a minimal bare repository with exact tree byte and entry counts."""
     import zlib
@@ -893,6 +908,9 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     with run_directory() as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
+        if any(suite["name"] == "stdlib.test" for suite in suites):
+            assertion_fixtures(work)
+            env["RUSTV_CONTRACT_FIXTURES"] = os.name
         if any(suite["name"] == "stdlib.git" for suite in suites):
             git_fixture(work / "history.git")
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")

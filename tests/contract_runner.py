@@ -638,6 +638,16 @@ fn main() {
     assert (deps / lib.name).read_bytes() == b"first"
     assert (deps / plugin.name).read_bytes() == b"original"
     assert len(list(deps.iterdir())) == 2
+    # Do not rely on the developer's checkout for test.fixture or Git.
+    sandbox = work / "isolated batch"
+    contracts.assertion_fixtures(sandbox)
+    fixtures = sandbox / "tests/fixtures"
+    assert (fixtures / "samples/1.txt").read_bytes() == "λ\0z\n".encode("utf-8")
+    assert (fixtures / "samples/binary").read_bytes() == bytes(range(256))
+    if os.name == "posix":
+        link = fixtures / "outside"
+        assert link.is_symlink() and link.resolve() == (sandbox / "outside.txt").resolve()
+    assert "git_history" in contracts.COMPANIONS["stdlib.git"]
     for module in contracts.FRAGMENTS:
         src = contracts.core_source(module).read_text(encoding="utf-8").splitlines()
         excerpt = contracts.companion(module, work).read_text(encoding="utf-8").splitlines()

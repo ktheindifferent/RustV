@@ -2,6 +2,9 @@
 use std test;
 use std random;
 use std math;
+use std encoding;
+use std env;
+use std bytes;
 
 fn test_property_runner_bounds() -> result<unit> {
     test.expect(is_err(test.each::<int>([], |v| ok(()))), "no rows");
@@ -51,6 +54,18 @@ fn test_assertion_diagnostics() -> result<unit> {
     test.close64(3.0f64, 2.0f64, 1.0f64);
     return trials(|n| {
         let a = math.real(n % 1000000);
+        let b = math.from_int(n % 1000000);
+        let label = f"trial {n}";
+        test.equal(expect(false,label),some(label));
+        test.expect(is_none(expect(true,label)),label);
+        test.equal(equal(n,n^1,|| some((label,"different"))),
+                   some("expected different, received "+label));
+        test.not_equal(n,n^1);
+        test.close(b,b+1.0,1.0);
+        test.close64(a,a+1.0f64,1.0f64);
+        test.expect(is_none(close(b,b+1.0,1.0)), "inclusive f32 tolerance");
+        test.expect(is_some(close(b,b+1.0,math.from_bits(0x3f7fffff))), "one step below tolerance");
+        test.expect(is_some(close64(a,a+1.0f64,math.from_bits64(0x3fefffffffffffff))), "one step below f64 tolerance");
         test.expect(is_none(close64(a, a + 1.0f64, 1.0f64)), "inclusive boundary");
         test.expect(is_some(close64(a, a + 1.0f64, 0.5f64)), "smaller tolerance");
         test.expect(is_none(equal(n, n, || none())), "same values");
@@ -65,4 +80,29 @@ fn test_fixture_names() -> result<unit> {
         test.equal(test.fixture_bytes(name), err("expected a relative path inside tests/fixtures"));
     }
     ok(())
+}
+
+fn test_fixture_contents() -> result<unit> {
+    let some(platform) = env.get("RUSTV_CONTRACT_FIXTURES") else { return err("missing private fixtures"); };
+    trials(|n| {
+        let index = n%3;
+        let name = f"samples/{index}.txt";
+        let expected = ["","λ\0z\n","line one\r\nlast"][index];
+        test.equal(test.fixture(name)?,expected);
+        test.equal(test.fixture_bytes(name)?,encoding.bytes(expected));
+        let binary = test.fixture_bytes("samples/binary")?;
+        test.equal(bytes.len(binary),256);
+        test.equal(byte_at(binary,n%256),n%256);
+        test.expect(is_err(test.fixture("samples/binary")), "invalid UTF-8 decoded");
+        let illegal = f"samples/../{name}";
+        test.equal(test.fixture(illegal),err("expected a relative path inside tests/fixtures"));
+        test.equal(test.fixture_bytes("samples"),err("samples is not a file inside tests/fixtures"));
+        let missing = f"samples/{n}.missing";
+        let err(reason) = test.fixture(missing) else { return err("missing fixture read"); };
+        test.expect(text_contains(reason,"tests/fixtures/"+missing+": "), "missing fixture location");
+        if platform=="posix" {
+            test.equal(test.fixture("outside"),err("outside is not a file inside tests/fixtures"));
+        }
+        ok(())
+    })
 }

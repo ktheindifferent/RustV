@@ -1346,6 +1346,15 @@ and explain the difference. Keep `full_check` and the per-batch `timeout`
 optional in the reader. Run `python3 tests/contract_runner.py` and
 `python3 tests/test_lab.py --browser` after changing the report format.
 
+Run `python3 tools/contracts.py stdlib.git stdlib.test --cases 256 --seed 761399`
+after editing Git or the assertion library. Keep `git_history` in
+`FRAGMENTS` so its RustV argument construction runs against the suite’s
+local process callbacks. The SDK exercises the real tree reader and
+rejects malformed revisions before invoking an engine. Supply files for
+`test.fixture` only under the private batch directory. The POSIX link
+target there must stay inside the batch. Check setup and companion line
+numbers with `python3 tests/contract_runner.py`.
+
 For measured SDK entries, run `make check-contracts CONTRACT_FLAGS=--measure-stdlib`.
 `tools/contract_coverage.py` maps Make's native module prerequisites to
 RustV functions and instruments copies of the generated code. Check the

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std git;
+use std fs;
+use std bytes;
 use std env;
 use std text;
 use std test;
@@ -57,36 +59,43 @@ fn test_git_selection() -> result<unit> {
     ok(())
 }
 
+fn failed_with<T>(result<T> value, text expected) -> bool {
+    let err(message) = value else { return false; };
+    message == expected
+}
+
 // All failures precede invocation or refer to an absent test directory.
 // There is no dependence on the enclosing repository or an installed Git.
 fn test_git_history_errors() -> result<unit> {
-    let sdk = path("missing-sdk");
-    let root = path("missing-repository");
-    let rev = "-bad";
-    let invalid = "invalid Git revision";
-    test.expect(is_err(git.history_paths(sdk, root, rev, none())), invalid);
-    test.expect(is_err(git.history_commits(sdk, root, "--all", [], none(), 3)), invalid);
-    test.expect(is_err(git.changed_paths(sdk, root, rev)), invalid);
-    test.expect(is_err(git.show_commit(sdk, root, rev, [])), invalid);
-    test.expect(is_err(git.show_file(sdk, root, rev, "path")), invalid);
-    test.expect(is_err(git.blame_file(sdk, root, rev, "path", 1, 1)), invalid);
-    test.expect(is_err(git.pickaxe(sdk, root, rev, "change", 4, [])), invalid);
-    test.expect(is_err(git.diff_paths(sdk, root, "commit", none(), none(), none())), "no base");
-    test.expect(is_err(git.diff_patch(sdk, root, "working", none(), none(), 0, [])), "no paths");
-    test.expect(is_err(git.tree_paths(sdk, root, rev, none())), invalid);
-    test.expect(is_err(git.grep_tree(sdk, root, "HEAD", "x", [])), "no paths");
-    test.expect(is_err(git.numstat_history(sdk, root, "HEAD", [], 2)), "no paths");
-    test.expect(is_err(git.path_commits(sdk, root, rev, "path", 1)), invalid);
-    test.expect(is_err(git.commit_files(sdk, root, rev)), invalid);
-    test.expect(is_err(git.files_between(sdk, root, "HEAD", rev)), invalid);
-    test.expect(is_err(git.engine_version(sdk)), "missing engine");
-    test.expect(is_err(git.status_v2(sdk, root, 1)), "missing tree");
-    test.expect(is_err(git.tracked_paths(sdk, root, 1)), "missing tracked paths");
-    let empty = git.grep_worktree(sdk, root, [], ["name"], 0)?;
-    test.equal(list_len(empty.entries), 0);
-    test.expect(!empty.truncated, "no search");
-    test.equal(git.version_refs(sdk, root).description, none::<text>());
-    ok(())
+    trials(|n| {
+        let sdk = path(f"missing-sdk-{n}");
+        let root = path(f"missing-repository-{n}");
+        let rev = ["",f"-bad-{n}",f"tip\n{n}",f"branch\t{n}",f"ref\0{n}"][n%5];
+        let invalid = "invalid Git revision";
+        test.expect(failed_with(git.history_paths(sdk, root, rev, none()),invalid), invalid);
+        test.expect(failed_with(git.history_commits(sdk, root, rev, [], none(), n),invalid), invalid);
+        test.expect(failed_with(git.changed_paths(sdk, root, rev),invalid), invalid);
+        test.expect(failed_with(git.show_commit(sdk, root, rev, []),invalid), invalid);
+        test.expect(failed_with(git.show_file(sdk, root, rev, "path"),invalid), invalid);
+        test.expect(failed_with(git.blame_file(sdk, root, rev, "path", 1, 1),invalid), invalid);
+        test.expect(failed_with(git.pickaxe(sdk, root, rev, "change", n, []),invalid), invalid);
+        test.expect(failed_with(git.diff_paths(sdk, root, "commit", none(), none(), none()),"commit diff requires a base revision"), "no base");
+        test.expect(failed_with(git.diff_patch(sdk, root, "working", none(), none(), 0, []),"diff requires at least one file"), "no paths");
+        test.expect(failed_with(git.tree_paths(sdk, root, rev, none()),invalid), invalid);
+        test.expect(failed_with(git.grep_tree(sdk, root, "HEAD", "x", []),"grep requires at least one file"), "no paths");
+        test.expect(failed_with(git.numstat_history(sdk, root, "HEAD", [], 2),"numstat requires at least one file"), "no paths");
+        test.expect(failed_with(git.path_commits(sdk, root, rev, "path", 1),invalid), invalid);
+        test.expect(failed_with(git.commit_files(sdk, root, rev),invalid), invalid);
+        test.expect(failed_with(git.files_between(sdk, root, "HEAD", rev),invalid), invalid);
+        test.expect(is_err(git.engine_version(sdk)), "missing engine");
+        test.expect(is_err(git.status_v2(sdk, root, n)), "missing tree");
+        test.expect(is_err(git.tracked_paths(sdk, root, n)), "missing tracked paths");
+        let empty = git.grep_worktree(sdk, root, [], [int_text(n)], n)?;
+        test.equal(list_len(empty.entries), 0);
+        test.expect(!empty.truncated, "no search");
+        test.equal(git.version_refs(sdk, root).description, none::<text>());
+        ok(())
+    })
 }
 
 fn test_git_tree_limits() -> result<unit> {
@@ -138,4 +147,187 @@ fn test_git_tree_names() -> result<unit> {
         test.equal(_path_name(some("d"), some(name)), some("d/" + name));
         ok(())
     });
+}
+
+fn test_git_generated_budgets() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing Git fixture"); };
+    let repo = git.open(root)?;
+    trials(|n| {
+        let plain = git.head(repo)?;
+        let spare = n%256;
+        let limit = git.limits(3+spare,1,3+spare,5,57+spare,86);
+        let checked = git.bounded_head(repo,limit)?;
+        test.equal(checked.commit,plain.commit);
+        test.equal(list_len(checked.entries),2);
+        for i, name in ["d/a","z"] {
+            test.equal(checked.entries[i].path,name);
+            test.equal(checked.entries[i].oid,plain.entries[i].oid);
+        }
+        let cap = 57 + draw(n,0)%29;
+        test.expect(is_err(git.bounded_head(repo,git.limits(3,1,3,5,57,cap))),"combined tree bytes");
+        let name = int_text(n);
+        let file = "d/λ"+name+"*?";
+        test.equal(git.literal_file_pattern(file),":(top,glob)d/\\λ"+name+"\\*\\?");
+        let prefix = b"version https://git-lfs.github.com/spec/v1\n";
+        let id = encoding.bytes("oid sha256:"+name);
+        test.expect(git.is_lfs_pointer(bytes.concat(prefix,id)),"LFS header");
+        test.expect(!git.is_lfs_pointer(bytes.concat(prefix[..n%bytes.len(prefix)],id)),"incomplete header");
+        ok(())
+    })
+}
+
+// No Git process is started here. The suite supplies the three host
+// operations to the actual history functions and checks their limits
+// before returning a byte stream. The SDK argument carries the draw.
+fn version(path sdk) -> result<(bool,bytes,bytes)> {
+    ok((sdk!=path("failed"),b"  Git test\n",b"  unavailable\n"))
+}
+
+fn check_commit(path root, text revision) -> result<unit> {
+    if root==path("missing") { return err("absent commit"); }
+    test.equal(revision,"HEAD");
+    ok(())
+}
+
+fn query(path sdk, path root, list<text> argv, bool literal, int size, int delay) -> result<(bytes,bool)> {
+    if root==path("missing") { return err("unexpected query"); }
+    let n = parse_int(fs.display(sdk))?;
+    let file = "dir/a b*"+int_text(n);
+    let term = "-word "+int_text(n);
+    test.expect(list_len(argv)>0, "missing command");
+    let command = argv[0];
+    if command=="grep" { test.expect(list_len(argv)>5,"truncated grep arguments"); }
+    if command=="log" { test.expect(list_len(argv)>1,"truncated log arguments"); }
+    let last = list_len(argv)-1;
+    let worktree = command=="grep" && argv[5]=="-F";
+    let timed = command=="status" || command=="ls-files" || worktree;
+    test.equal(delay,if timed && n<20000 { n } else { 20000 });
+    let budget = if command=="status" { 67108864 }
+        else if command=="describe" { 4096 }
+        else if command=="tag" || command=="log" && argv[1]=="--format=%H" { 16384 }
+        else if command=="log" && argv[1]=="--no-merges" { 786432 }
+        else { 98304 };
+    test.equal(size,budget);
+    if command=="describe" { return ok((b"  v1\n",false)); }
+    if command=="tag" { return ok((encoding.bytes(text.repeat("tag\n",101)),false)); }
+    if command=="grep" {
+        test.expect(literal && list_contains(argv,term), "literal search term");
+        test.equal(argv[last-1..],["--",file]);
+        let prefix = if worktree { "" } else { "HEAD:" };
+        let line = prefix+file+"\0"+int_text(n)+"\0"+term+"\n";
+        return ok((encoding.bytes(line),false));
+    }
+    if command=="ls-tree" || command=="log" && argv[1]=="--format=" {
+        test.expect(literal,"literal history path");
+        test.equal(argv[last-1..],["--",file]);
+        return ok((encoding.bytes(file+"\0tail"),true));
+    }
+    if command=="log" && argv[1]=="--no-decorate" {
+        test.expect(!literal && list_contains(argv,"--max-count="+int_text(n)), "log limit");
+        test.equal(argv[last-1..],["--",":(top,glob)dir/\\a b\\*"+int_text(n)]);
+        if list_contains(argv,"--fixed-strings") {
+            test.expect(list_contains(argv,"--grep="+term),"search argument");
+            return ok((b"id\tdate\tauthor\ttitle\tcontinued\n",false));
+        }
+        test.expect(list_contains(argv,"-S"+term),"pickaxe argument");
+    }
+    if command=="cat-file" { test.equal(argv,["cat-file","blob","HEAD:"+file]); }
+    if command=="blame" {
+        test.equal(argv[3],"-L1,"+int_text(n));
+        test.equal(argv[last-1..],["--",file]);
+    }
+    if command=="diff" && list_contains(argv,"--name-only") && list_contains(argv,"-z") {
+        test.expect(literal && list_contains(argv,"--cached"),"staged names");
+        return ok((b"diff",false));
+    }
+    if command=="diff" && !literal {
+        test.expect(list_contains(argv,"--unified="+int_text(n)),"context width");
+    }
+    if command=="ls-files" || command=="diff-tree" || command=="log" && argv[1]=="--no-merges" {
+        return ok((encoding.bytes(file+"\0"),false));
+    }
+    ok((encoding.bytes(command+"\n"),false))
+}
+
+fn test_git_history_queries() -> result<unit> {
+    trials(|n| {
+        let sdk = path(int_text(n));
+        let root = path("tree");
+        let file = "dir/a b*"+int_text(n);
+        let term = "-word "+int_text(n);
+        for listing in [history_paths(sdk,root,"--all",some(file))?,
+                        tree_paths(sdk,root,"HEAD",some(file))?] {
+            test.equal(listing.names,[some(file)]);
+            test.expect(listing.truncated,"partial name discarded");
+        }
+        let log = history_commits(sdk,root,"HEAD",[file],some(term),n)?;
+        test.equal(list_len(log.entries),1);
+        test.equal(log.entries[0].subject,"title\tcontinued");
+        test.equal(pickaxe(sdk,root,"--all",term,n,[file])?.content,"log");
+        test.equal(diff_paths(sdk,root,"staged",none(),none(),some(file))?.names,[some("diff")]);
+        test.equal(diff_patch(sdk,root,"commit",some("base"),none(),n,[file])?.content,"diff");
+        test.equal(files_between(sdk,root,"base","HEAD")?.content,"diff");
+        test.equal(show_commit(sdk,root,"HEAD",[])?.content,"show");
+        test.equal(show_file(sdk,root,"HEAD",file)?.content,"cat-file");
+        test.equal(blame_file(sdk,root,"HEAD",file,1,n)?.content,"blame");
+        test.equal(commit_files(sdk,root,"HEAD")?.content,"show");
+        test.equal(path_commits(sdk,root,"HEAD",file,n)?.content,"log");
+        test.equal(changed_paths(sdk,root,"HEAD")?.names,[some(file)]);
+        test.equal(numstat_history(sdk,root,"HEAD",[file],n)?.names,[some(file)]);
+        test.equal(tracked_paths(sdk,root,n)?.names,[some(file)]);
+        test.equal(status_v2(sdk,root,n)?,"status");
+        for matches in [grep_tree(sdk,root,"HEAD",term,[file])?,
+                       grep_worktree(sdk,root,[term],[file],n)?] {
+            test.equal(list_len(matches.entries),1);
+            let item = matches.entries[0];
+            test.equal((item.path,item.line,item.content),(file,n,term));
+        }
+        test.equal(engine_version(sdk)?,"Git test");
+        let refs = version_refs(sdk,root);
+        test.equal(refs.description,some("v1"));
+        test.equal(list_len(refs.tags),100);
+        let err(message) = engine_version(path("failed")) else { return err("missing version failure"); };
+        test.equal(message,"unavailable");
+        let err(missing) = show_commit(sdk,path("missing"),"HEAD",[]) else { return err("missing commit"); };
+        test.equal(missing,"absent commit");
+        ok(())
+    })
+}
+
+fn tree_child(option<text> id, text dir, text leaf) -> result<option<_Child>> {
+    if id==some("root") { return ok(some(_Child(some(dir),"child",16384,true))); }
+    if id==some("child") { return ok(some(_Child(some(leaf),"file",33188,false))); }
+    ok(none())
+}
+
+fn test_git_component_bounds() -> result<unit> {
+    trials(|n| {
+        let dir = "雪"+int_text(n);
+        let leaf = "λ";
+        let expected = dir+"/"+leaf;
+        let length = text.byte_len(expected);
+        let total = text.byte_len(dir)+length;
+        let budget = limits(2,1,length,total,1,2);
+        let read = |oid| tree_child(oid,dir,leaf);
+        let valid = bounded_head("id","root",budget,|oid| ok((1,true)),read)?;
+        test.equal(list_len(valid.entries),1);
+        test.expect(valid.entries[0].valid,"safe path");
+        test.equal(valid.entries[0].path,expected);
+        test.equal(head("id","root",read)?.entries[0].path,expected);
+        let too_small = limits(2,1,length,total-1,1,2);
+        let over = bounded_head("id","root",too_small,|oid| ok((1,true)),read);
+        test.expect(failed_with(over,"Git tree exceeds configured entry or path limits"),"UTF-8 byte limit");
+        let invalid = ["..","/",dir+"\\",dir+"\0","A:"+dir][n%5];
+        let bad = head("id","root",|oid| tree_child(oid,invalid,leaf));
+        test.expect(failed_with(bad,"invalid path component in Git tree root"),"invalid directory");
+        let names = bounded_head("id","root",budget,|oid| ok((1,true)),
+                                 |oid| tree_child(oid,invalid,leaf))?;
+        test.equal(list_len(names.entries),1);
+        test.expect(!names.entries[0].valid,"invalid ancestor");
+        test.equal(names.entries[0].path,"");
+        let stopped = bounded_head("id","root",budget,|oid| err("no header"),
+                                   |oid| err("unexpected read"));
+        test.expect(failed_with(stopped,"no header"),"header checked before opening");
+        ok(())
+    })
 }
