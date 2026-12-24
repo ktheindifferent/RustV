@@ -140,6 +140,7 @@ ADAPTER_SIGNATURES = {
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
     "git.update_status",
+    "git.fetch_update", "git.fetch_update_at", "git.update",
     "git.head", "git.bounded_head", "git.limits",
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
     "http.client", "http.read_bytes", "http.read_text", "http.read_chunk", "http.close",

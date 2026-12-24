@@ -12,3 +12,32 @@ fn update_status(bool pinned, mut fn(_Inspect) -> result<bool> inspect) -> resul
     if inspect(_Inspect::Detached)? { return ok("detached"); }
     ok("ready")
 }
+
+// A branch can be configured to fetch from another remote. A pinned
+// update only fetches from origin, even if the other URL happens to match.
+fn fetch_update_at(text remote, text expected, fn() -> result<text> address) -> result<bool> {
+    if remote != "origin" { return ok(false); }
+    ok(address()? == expected)
+}
+
+// Only behind with no local commits permits a fast-forward. Avoid
+// looking up a short name when the result does not display one.
+fn fetch_update(option<(int,int)> distance, fn() -> result<text> label) -> result<option<text>> {
+    let some(counts) = distance else { return ok(some("no_upstream " + label()?)); };
+    let (ahead, behind) = counts;
+    if ahead != 0 {
+        let state = if behind != 0 { "diverged" } else { "ahead" };
+        return ok(some(state + " " + label()?));
+    }
+    if behind == 0 { return ok(some("up_to_date")); }
+    ok(none())
+}
+
+// The combined update predates branch names in inspection results.
+// A plain status goes through apply_update, including its no-op cases.
+fn update(text status) -> result<option<text>> {
+    let ok(pair) = utf8.split_once(status, " ") else { return ok(none()); };
+    if pair[0] == "ahead" || pair[0] == "diverged" { return ok(some(pair[0])); }
+    if pair[0] == "no_upstream" { return err(pair[1] + " has no upstream"); }
+    err("unexpected fetch status")
+}

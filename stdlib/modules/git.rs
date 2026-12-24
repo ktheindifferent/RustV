@@ -461,7 +461,10 @@ fn inspect_fetch(
     };
     let mut remote = repo.find_remote(remote_name)?;
     if let Some(address) = expected.as_deref() {
-        if remote_name != "origin" || remote.url()? != address {
+        let matches = rustv::rv_fetch_update_at(remote_name.into(), address.into(), || {
+            remote.url().map(str::to_owned).map_err(|e| e.to_string())
+        }).map_err(|issue| git2::Error::from_str(&issue))?;
+        if !matches {
             return Ok(FetchedUpdate::unchanged("origin_mismatch"));
         }
     }
@@ -475,27 +478,25 @@ fn inspect_fetch(
         transport.transfer("fetch", address, path, fetch).map_err(|e|git2::Error::from_str(&e))?;
     } else { fetch()?; }
     let upstream = match branch.upstream() {
-        Ok(branch) => branch,
-        Err(err) if err.code() == git2::ErrorCode::NotFound => {
-            return Ok(FetchedUpdate::unchanged(&format!(
-                "no_upstream {}",
-                branch.get().shorthand()?
-            )));
-        }
+        Ok(branch) => Some(branch),
+        Err(err) if err.code() == git2::ErrorCode::NotFound => None,
         Err(err) => return Err(err),
     };
-    let target = upstream.get().peel_to_commit()?.id();
-    let (ahead, behind) = repo.graph_ahead_behind(local, target)?;
-    if ahead != 0 {
-        let state = if behind != 0 { "diverged" } else { "ahead" };
-        return Ok(FetchedUpdate::unchanged(&format!(
-            "{state} {}",
-            upstream.get().shorthand()?
-        )));
+    let target = upstream.as_ref().map(|reference| {
+        reference.get().peel_to_commit().map(|commit| commit.id())
+    }).transpose()?;
+    let distance = target.map(|id| repo.graph_ahead_behind(local, id)).transpose()?;
+    let unchanged = rustv::rv_fetch_update(
+        distance.map(|(ahead, behind)| (ahead as u64, behind as u64)),
+        || upstream.as_ref().unwrap_or(&branch).get().shorthand()
+            .map(str::to_owned).map_err(|e| e.to_string()),
+    ).map_err(|issue| git2::Error::from_str(&issue))?;
+    if let Some(status) = unchanged {
+        return Ok(FetchedUpdate::unchanged(&status));
     }
-    if behind == 0 {
-        return Ok(FetchedUpdate::unchanged("up_to_date"));
-    }
+    let (Some(upstream), Some(target)) = (upstream, target) else {
+        return Err(git2::Error::from_str("missing fast-forward target"));
+    };
     Ok(FetchedUpdate {
         p_status: "behind".into(),
         plan: Some(FastForward {
@@ -553,13 +554,8 @@ fn finish_update(
 ) -> TaskFuture<Result<String, String>> {
     Box::pin(async move {
         let fetched = fetched.await?;
-        // Combined API predates the detailed branch name in inspection results.
-        if let Some((status, branch)) = fetched.p_status.split_once(' ') {
-            return match status {
-                "ahead" | "diverged" => Ok(status.into()),
-                "no_upstream" => Err(format!("{branch} has no upstream")),
-                _ => Err("unexpected fetch status".into()),
-            };
+        if let Some(status) = rustv::rv_update(fetched.p_status.clone())? {
+            return Ok(status);
         }
         rv_apply_update(fetched).await
     })

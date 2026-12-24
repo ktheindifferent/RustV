@@ -369,3 +369,41 @@ fn test_checkout_inspection() -> result<unit> {
         ok(())
     })
 }
+
+fn test_fetch_decisions() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
+    let repo = git.open(root)?;
+    test.equal(git.fetch_update(repo)?.status, "dirty");
+    test.equal(git.fetch_update_at(repo, "different")?.status, "origin_mismatch");
+    test.equal(git.update(repo)?, "dirty");
+    trials(|n| {
+        let branch = "topic/" + int_text(n) + " 雪";
+        test.equal(fetch_update_at("other", branch, || err("must skip")), ok(false));
+        test.equal(fetch_update_at("origin", branch, || ok(branch)), ok(true));
+        test.equal(fetch_update_at("origin", branch, || ok(branch + "/")), ok(false));
+        test.equal(fetch_update_at("origin", branch, || err("unreadable")), err("unreadable"));
+        test.equal(fetch_update(none(), || ok(branch))?, some("no_upstream " + branch));
+        test.equal(fetch_update(none(), || err("local")), err("local"));
+        test.equal(update("no_upstream " + branch), err(branch + " has no upstream"));
+        test.equal(update("unknown " + branch), err("unexpected fetch status"));
+        test.equal(update("dirty")?, none());
+        test.equal(update("behind")?, none());
+        let count = if n == 0 { 1 } else { n };
+        for ahead in [0, count] {
+            for behind in [0, count] {
+                let distance = some((ahead, behind));
+                if ahead == 0 {
+                    let status = fetch_update(distance, || err("unexpected label"))?;
+                    test.equal(status, if behind == 0 { some("up_to_date") } else { none() });
+                } else {
+                    let prefix = if behind == 0 { "ahead" } else { "diverged" };
+                    let label = prefix + " " + branch;
+                    test.equal(fetch_update(distance, || ok(branch))?, some(label));
+                    test.equal(update(label)?, some(prefix));
+                    test.equal(fetch_update(distance, || err("upstream")), err("upstream"));
+                }
+            }
+        }
+        ok(())
+    })
+}
