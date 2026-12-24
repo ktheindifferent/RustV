@@ -589,7 +589,9 @@ to exercise the page planner, field validation and numeric renderers.
 with a compact Thrift header and footer. Keep this fixture separate
 from `parquet.write` since the reader accepts more types. For a new
 column, check the file with an independent reader before adding the
-expected text. The page and schema lengths here must fit one byte
+expected text. Construct fields inside the input trial so a focused
+run also records the required and nullable schema paths. The page
+and schema lengths here must fit one byte
 after zigzag encoding.
 
 Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage`.

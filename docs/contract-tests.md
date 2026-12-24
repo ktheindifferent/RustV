@@ -537,6 +537,7 @@ Replay `0` to truncate the file, request a page at the largest offset
 and try invalid writes over an existing file. Both the original bytes
 and the saved row must survive. The generated inputs also cover duplicate
 and missing columns, zero page sizes and impossible footer lengths.
+Duplicate names must fail whether the field permits nulls or requires a value.
 
 ## Check web request limits
 

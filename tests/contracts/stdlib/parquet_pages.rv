@@ -153,18 +153,20 @@ fn test_parquet_failed_replacement() -> result<unit> {
     let key = p.utf8("v",false);
     p.write(file,[key],["{\"v\":\"original\"}"])?;
     let original = fs.read_bounded(file,65536)?;
-    let flags = p.large_list("v",p.boolean("item",false),false);
-    let number = p.int64("v",false);
     let raws = ["", "[]", "{}", "{\"v\":null}", "{\"v\":1.5}", "{\"v\":\"1\"}",
                 "{\"v\":9223372036854775808}", "{\"v\":-9223372036854775809}",
                 "{\"v\":0,\"extra\":1}"];
     trials(|n| {
+        let nullable = n%2 == 0;
+        let flags = p.large_list("v",p.boolean("item",false),nullable);
+        let number = p.int64("v",false);
+        let duplicate = p.utf8("v",nullable);
         let invalid = raws[n%list_len(raws)];
         let item = if n%2 == 0 { "null" } else { int_text(n) };
         let nested = "{\"v\":[true,"+item+",false]}";
         test.expect(is_err(p.write(file,[number],["{\"v\":1}",invalid])),"invalid integer row");
         test.expect(is_err(p.write(file,[flags],[nested])),"wrong nested element");
-        test.expect(is_err(p.write(file,[key,number],[])),"duplicate field name");
+        test.expect(is_err(p.write(file,[duplicate,number],[])),"duplicate field name");
         test.expect(is_err(p.write(file,[p.record("v",[],true)],[])),"empty record");
         test.expect(is_err(p.write_with_mode(file,[key],[],n|0o1000)),"invalid file mode");
         test.equal(fs.read_bounded(file,65536)?,original);
