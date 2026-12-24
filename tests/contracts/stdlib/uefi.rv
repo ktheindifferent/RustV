@@ -275,6 +275,24 @@ fn test_uefi_generated_table_entry() -> result<unit> {
         for other in [terminal,storage,combined] {
             test.expect(is_err(uefi.application(uefi.with_timer(other),config,resource)), "timer conflict");
         }
+        test.expect(is_err(uefi.link_events(obj,"main","","",true,true)), "missing event clock");
+        test.expect(is_err(uefi.link_events(obj,"main","collect","",false,false)), "no devices");
+        for mode in 1..4 {
+            let tty = (mode & 1) != 0;
+            let drive = (mode & 2) != 0;
+            let events = uefi.with_pci(uefi.link_events(obj,"main","collect",prepare,tty,drive)?);
+            let program = uefi.application(events,config,resource)?;
+            let loader = program[port..object_at];
+            test.equal(uefi.summary(events).entry,0x3000);
+            test.equal(program[object_at..object_at+4096],ata[code_offset..code_offset+4096]);
+            test.equal(is_some(buf.find(loader,hex"baff030000b05aeeec")),tty);
+            test.equal(is_some(buf.find(loader,hex"bafd030000ec3cff")),tty);
+            test.equal(is_some(buf.find(loader,hex"baf0010000b900010000fc66f36d")),drive);
+            test.expect(is_some(buf.find(loader,hex"8b942488140000ed2384248c140000")),"timed poll");
+            for conflict in [uefi.with_serial(events),uefi.with_ata(events),uefi.with_timer(events)] {
+                test.expect(is_err(uefi.application(conflict,config,resource)), "mixed event ABI");
+            }
+        }
         for conflict in ["main","collect","same","missing"] {
             test.expect(is_err(uefi.link_io(obj,"main","collect",conflict)),"bad paired setup");
         }

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise a timed handoff with one or both I/O devices. An unrelated
+// event must carry the last absolute deadline, even while an ATA
+// transfer or a serial continuation is in progress.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick t,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let mut w = native.writer();
+    let some(info) = native.boot_info(boot) else { return native.io_exit(w,1); };
+    if native.capacity(video) != info.framebuffer_size || native.capacity(work) < 16 ||
+        native.capacity(out) != 4096 || native.u64(native.view(out),0) != 0 ||
+        native.u64(native.view(out),4088) != 0 { return native.io_exit(w,2); }
+    let quiet = native.equal(native.boot_resource(boot),b"quiet");
+    let state = native.view(work);
+    let next = native.u64(state,0);
+    let disk = event.drive != none();
+    if t.first {
+        if !t.ready || t.now != 0 || t.late != 0 || t.deadline != 0 || next != 0 {
+            return native.io_exit(w,3);
+        }
+        if let some(start) = event.disk {
+            if !start.opened || event.serial != none() { return native.io_exit(w,4); }
+            if start.fault != 0 {
+                if disk || native.length(data) != 0 { return native.io_exit(w,5); }
+                // Deliberately request output on a quiet connection.
+                // The adapter must reject this before touching COM1.
+                w = native.write_bytes(out,w,b"offline\r\n");
+                native.put_u64(work,0,7);
+                return native.io_until(native.io_wait(w),10000000);
+            }
+            if native.length(data) != 512 || !disk || native.ata_identify(data) != event.drive {
+                return native.io_exit(w,6);
+            }
+        } else if quiet || disk || native.length(data) != 0 || event.serial != native.serial_event(0) {
+            return native.io_exit(w,7);
+        }
+        if quiet {
+            native.put_u64(work,0,4);
+            return native.io_until(native.io_wait(w),8000000);
+        }
+        native.put_u64(work,0,1);
+        w = native.write_bytes(out,w,b"timed ");
+        return native.io_until(native.io_serial(native.serial_more(w)),12000000000);
+    }
+    if t.ready != (t.now >= t.deadline) || (t.ready && t.late != t.now-t.deadline) ||
+        (!t.ready && t.late != 0) || t.now < native.u64(state,8) {
+        return native.io_exit(w,8);
+    }
+    native.put_u64(work,8,t.now);
+    if let some(s) = event.serial {
+        if quiet || s.opened || s.errors != 0 || event.disk != none() ||
+            native.length(data) != 0 || t.ready || t.deadline != 12000000000 {
+            return native.io_exit(w,9);
+        }
+        if s.more && next == 1 {
+            native.put_u64(work,0,2);
+            return native.io_until(native.io_wait(native.write_bytes(out,w,b"ready\r\n")),t.deadline);
+        }
+        if s.more || next != 2 { return native.io_exit(w,10); }
+        if s.data == some(120) {
+            w = native.write_bytes(out,w,b"forbidden");
+            return native.io_until(native.io_exit(w,0),t.deadline);
+        }
+        if s.data != some(33) { return native.io_exit(w,11); }
+        w = native.write_bytes(out,w,b"early\r\n");
+        native.put_u64(work,0,if disk { 4 } else { 3 });
+        // The driver must resample internally during a long wait.
+        return native.io_until(native.io_wait(w),t.now+570000000);
+    }
+    if !t.ready { return native.io_exit(w,12); }
+    if let some(read) = event.disk {
+        if next != 5 || read.opened || read.lba != 7 || !disk || t.deadline != 0 {
+            return native.io_exit(w,13);
+        }
+        if read.fault != 0 {
+            if native.length(data) != 0 { return native.io_exit(w,14); }
+            return native.io_exit(native.write_bytes(out,w,b"fault\r\n"),63);
+        }
+        if native.length(data) != 512 || !native.equal(native.slice(data,0,6),b"RVTail") {
+            return native.io_exit(w,15);
+        }
+        native.put_u64(work,0,6);
+        if !quiet { w = native.write_bytes(out,w,b"sector\r\n"); }
+        return native.io_until(native.io_wait(w),t.now+5000000);
+    }
+    if native.length(data) != 0 { return native.io_exit(w,16); }
+    if next == 4 && disk {
+        native.put_u64(work,0,5);
+        return native.io_until(native.io_read(w,7),0);
+    }
+    if next == 6 && quiet { return native.io_exit(w,60); }
+    if quiet { return native.io_exit(w,17); }
+    w = native.write_bytes(out,w,b"due\r\n");
+    if next == 3 && !disk { return native.io_exit(w,61); }
+    if next == 6 && disk { return native.io_exit(w,62); }
+    if next == 7 && !disk { return native.io_exit(w,64); }
+    native.io_exit(w,18)
+}

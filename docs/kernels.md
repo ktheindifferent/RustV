@@ -175,11 +175,65 @@ fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick
 
 Time zero is the first sample after firmware exit. All deadlines use that origin and nanoseconds. For periodic work use `native.periodic` with the previous scheduled time. That keeps the original phase after slow turns. In a queue, call `native.work_advance(queue,tick.now)` before dispatch. Use `native.work_stats` to find the next absolute deadline once the ready queue is empty.
 
-`--timer` implies `--acpi`. It accepts source kernels with optional `--pci` and `--paging`. It needs its own entry signature and cannot share `--serial` or `--ata`. The adapter reserves 96 bytes of stack and does not borrow space from the workspace. It reads an aligned System I/O [ACPI PM timer](https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html) identified by the [fixed ACPI description table](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html). No firmware timers, interrupts or register writes are needed.
+`--timer` implies `--acpi`. It accepts source kernels with optional `--pci` and `--paging`. Use a [timed device entry](#combine-input-with-a-deadline) to include `--serial` or `--ata`. The standalone timer adapter reserves 96 bytes of stack and does not borrow space from the workspace. It reads an aligned System I/O [ACPI PM timer](https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html) identified by the [fixed ACPI description table](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html). No firmware timers, interrupts or register writes are needed.
 
 The loop polls with interrupts disabled and consumes a CPU while waiting. It resamples long waits about every half second. Keep callbacks short. A 24-bit counter at 3,579,545 Hz reaches half a cycle in about 2.34 seconds. A delay that long can make the next reading ambiguous. An entire missed wrap is undetectable. This is elapsed time while running, with no calendar, suspend or preemption support.
 
 With `--emulator` the debug trace adds `T` after `K` on successful setup. Missing or unsupported hardware, inconsistent samples, an invalid response or a poll that exhausts 16,777,216 attempts stops with status 120. A setup or polling failure adds `C`. Tests cover QEMU with OVMF. Physical hardware remains unverified.
+
+## Combine input with a deadline
+
+Enable `--timer` and either `--serial`, `--ata` or both. A single callback handles elapsed time, input and completed reads. The loader probes only the requested devices. The ACPI counter and firmware requirements are the same as for [periodic jobs](#run-periodic-jobs). The adapter reserves 5,280 stack bytes.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick,
+    native.IoEvent event, native.View sector, native.Buffer out) -> native.IoReply {
+    let w = native.writer();
+    if tick.first { return native.io_until(native.io_wait(w),2000000000); }
+    if event.serial != none() { return native.io_exit(w,0); }
+    if tick.ready { return native.io_exit(w,1); }
+    native.io_until(native.io_wait(w),tick.deadline)
+}
+```
+
+Build this example with `--timer --serial`. It stops on serial activity or after two seconds. Use [`native.io_until`](api/native.md#wait-for-a-device-or-a-deadline) to schedule another absolute deadline. An ordinary reply cancels the previous one. A long wait can span several hidden samples.
+
+| What woke the kernel | What to inspect |
+| --- | --- |
+| First call | `tick.first` and a serial opening or the result of disk identification. ATA takes precedence when enabled. |
+| Serial activity | `event.serial` contains a byte, line error or continuation. |
+| Disk completion | Check `event.disk` and its fault code before using the sector. |
+| Timer alone | `tick.ready` is true and both device fields are empty. A previously identified drive is still available. |
+
+A device event can coincide with an expired deadline. Check `tick.ready` and `tick.late` on every call. Output drains and disk transfers run to completion before the next call. They can delay a deadline. Without `--serial`, return an empty writer. A rejected device reply stops with status 121 before sending bytes. Timer setup and sampling failures use 120 and UART hardware failures use 123.
+
+### Time laps with Split Clock
+
+[Split Clock](../examples/os/splits.rv) records up to 48 lap marks in memory and exports them through COM1. A display is optional. This build also reads a comparison table from sector zero of a separate ATA disk. The [layout](../examples/os/splits.rvp) generates both the host writer and the kernel reader.
+
+```sh
+make compiler-os
+mkdir -p build/esp/EFI/BOOT
+build/rustv-os --emit-layout hosted examples/os/splits.rvp -o build/goals.rv
+build/rustv1 build build/goals.rv examples/os/split_goals.rv -o build/split-goals
+build/split-goals build/goals.raw
+build/rustv-os --timer --serial --ata --paging --stack 65536 --workspace 4096 \
+  examples/os/splits.rvp examples/os/splits.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+```
+
+Use the [QEMU command](#run-in-qemu) with `-serial stdio` in place of `-serial none`. Add these three options to the command to attach the reference disk under a temporary snapshot.
+
+```sh
+-device isa-ide,id=channel \
+-drive if=none,format=raw,snapshot=on,id=goals,file=build/goals.raw \
+-device ide-hd,drive=goals,bus=channel.0,unit=0
+```
+
+In the serial terminal, press **S** to start or pause and **L** to mark a lap. The six most recent laps appear on the display. A mint marker means you reached the lap at or before its cumulative target. Gold means later. Pausing excludes time until the next start. **R** resets the session. **Q** stops the kernel. Use **C** before quitting or resetting to export the table.
+
+Save just the CSV, starting with `lap,elapsed_ns,lap_ns`, to `build/laps.csv`. Run `build/split-goals build/goals.raw build/laps.csv` while QEMU is closed to use those times on the next boot. The writer checks the numbering, cumulative nanoseconds and each lap duration. The kernel checks the signature, CRC-32 and increasing targets. An absent or invalid table leaves free timing available. For a standalone stopwatch omit `--ata` and the reference disk.
 
 ## Run an interactive serial monitor
 

@@ -5,7 +5,7 @@ use native;
 
 copy struct IoEvent(option<SerialEvent> serial, option<AtaEvent> disk,
     option<AtaDrive> drive, private int task);
-copy struct IoReply(private SerialReply terminal, private option<int> lba);
+copy struct IoReply(private SerialReply terminal, private option<int> lba, private option<int> deadline);
 
 // IDENTIFY (success or failure) is the only opening event. Task zero
 // denotes a serial byte, line error or continuation after output.
@@ -26,21 +26,76 @@ fn io_data(native.View pair, IoEvent event) -> native.View {
     native.slice(pair,0,0)
 }
 
-fn io_serial(SerialReply reply) -> IoReply { IoReply(reply,none()) }
+fn io_serial(SerialReply reply) -> IoReply { IoReply(reply,none(),none()) }
 
-fn io_read(Writer output, int lba) -> IoReply { IoReply(serial_wait(output),some(lba)) }
+fn io_read(Writer output, int lba) -> IoReply { IoReply(serial_wait(output),some(lba),none()) }
 
-// The adapter owns an eight-byte command slot. A failed write or invalid
-// read must not issue a command or transmit a partial message.
-fn io_control(native.Buffer slot, IoEvent event, IoReply reply) -> option<int> {
-    if native.capacity(slot) != 8 { return none(); }
+// Stop or wait with optional output, even when a timed kernel has no
+// console. In that mode only an empty writer is accepted.
+fn io_wait(Writer output) -> IoReply { io_serial(serial_wait(output)) }
+fn io_exit(Writer output, int status) -> IoReply { io_serial(serial_exit(output,status)) }
+
+// The absolute deadline applies through a disk read or serial flush.
+// Only the timer-aware adapter accepts this form of reply.
+fn io_until(mut IoReply reply, int deadline) -> IoReply {
+    reply.deadline = some(deadline);
+    reply
+}
+
+// Complete validation before writing a command or committing the clock.
+fn _io_command(IoEvent event, IoReply reply) -> option<(int,int)> {
     let control = serial_control(reply.terminal)?;
-    let some(lba) = reply.lba else { return some(control); };
+    let some(lba) = reply.lba else { return some((control,0)); };
     if control > 4096 { return none(); }
     if let some(disk) = event.disk {
         if disk.fault != 0 { return none(); }
     }
     let command = _ata_task(event.drive?,lba)?;
-    if !native.put_u64(slot,0,command) { return none(); }
-    some(control | (130 << 16))
+    some((control | (130 << 16),command))
+}
+
+fn io_control(native.Buffer slot, IoEvent event, IoReply reply) -> option<int> {
+    if native.capacity(slot) != 8 || reply.deadline != none() { return none(); }
+    let (control,command) = _io_command(event,reply)?;
+    if command != 0 { native.put_u64(slot,0,command); }
+    some(control)
+}
+
+// Task zero reserves report 2 for a timer observation. A timer-only
+// event has neither a serial nor a disk payload. Always keep any valid
+// drive geometry available so the next request can start on a deadline.
+fn poll_event(native.View pair, int task, int report, bool serial, bool ata) -> option<IoEvent> {
+    if native.length(pair) != 1024 || (!serial && !ata) { return none(); }
+    if task != 0 {
+        if !ata { return none(); }
+        return io_event(pair,task,report);
+    }
+    let drive = if ata { ata_identify(native.slice(pair,0,512)) } else { none() };
+    if report == 2 { return some(IoEvent(none(),none(),drive,0)); }
+    if !serial { return none(); }
+    let signal = serial_event(report)?;
+    if signal.opened && ata { return none(); }
+    some(IoEvent(some(signal),none(),drive,0))
+}
+
+// The loader reserves 4096 output bytes, an eight-byte ATA slot and
+// 64 bytes of private clock state. Pass only the final 72 bytes.
+// Return the validated timer distance
+// in the high word and the existing I/O dispatch code in the low word.
+fn poll_control(native.Buffer tail, Tick tick, IoEvent event, IoReply reply, bool serial)
+    -> option<int> {
+    if native.capacity(tail) != 72 { return none(); }
+    let (control,command) = _io_command(event,reply)?;
+    if !serial && ((control & 65535) != 0 || event.serial != none()) { return none(); }
+    let state = native.region(tail,8,64);
+    let mut delay = 1;
+    if let some(status) = reply.terminal.status {
+        if reply.deadline != none() { return none(); }
+        if timer_control(state,tick,timer_stop(status)) != some(status) { return none(); }
+    } else {
+        let deadline = if let some(at) = reply.deadline { at } else { ~0 };
+        delay = timer_control(state,tick,wake_at(deadline))? & 0xffffffff;
+    }
+    if command != 0 { native.put_u64(tail,0,command); }
+    some((delay << 32) | control)
 }

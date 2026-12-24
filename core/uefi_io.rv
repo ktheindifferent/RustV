@@ -10,6 +10,7 @@ const IO_READ = 0x2200;
 
 fn _io_start() -> int { IO_ENTRY }
 fn _io_read() -> int { IO_READ }
+fn _io_callback() -> int { IO_CALL }
 
 // Reserve six System V stack arguments, padding, a 1024-byte identify
 // and data pair, and an output packet of 4096 bytes plus a command word.
@@ -23,16 +24,23 @@ fn _io_begin(bool emulator, int port) -> _Block {
     _relative(x,hex"e9",port)
 }
 
-fn _io_call(int entry) -> _Block {
-    let mut x = _Block(IO_CALL,hex"4c8da42440040000"); // packet at RSP+1088
+fn _io_invoke(mut _Block x, int entry, bool timed) -> _Block {
+    if timed { x = _emit(x,hex"4889442430"); } // sample in the seventh stack slot
+    x = _emit(x,hex"4c8da42440040000"); // packet at RSP+1088
     x = _emit(x,hex"4c89e731c0b901020000f348ab"); // clear 513 words
     // Restore the full argument list before each callback. The previous
     // call is free to overwrite its own incoming stack slots.
     x = _emit(x,hex"4c893c24488d4424404889442408"); // task, pair address
     x = _emit(x,hex"48c74424100004000048895c2418"); // pair length, report
-    x = _emit(x,hex"4c8964242048c744242808100000"); // output address and length
-    x = _invoke(x,entry);
-    _serial_dispatch(x,true)
+    // Include 64 bytes of private clock state after the command word
+    // for a timed callback. Do not clear these between calls.
+    x = _emit(x,hex"4c89642420");
+    x = _emit(x,if timed { hex"48c744242848100000" } else { hex"48c744242808100000" });
+    _invoke(x,entry)
+}
+
+fn _io_call(int entry) -> _Block {
+    _serial_dispatch(_io_invoke(_Block(IO_CALL,b""),entry,false),true)
 }
 
 fn _io_issue(bool emulator, int port) -> _Block {

@@ -37,7 +37,7 @@ PARTS = {
     "stats": ("stats_series",),
     "tensor": ("tensor_quantized",),
     "text": ("byte_search", "text_case", "text_views", "decimal", "decimal_shortest", "text_decimal"),
-    "uefi": ("uefi_serial", "uefi_ata", "uefi_io", "uefi_timer"),
+    "uefi": ("uefi_serial", "uefi_ata", "uefi_io", "uefi_timer", "uefi_events"),
     "ui": ("ui_view", "ui_overlay"),
 }
 LEXER = ("scanner", "integers", "escapes", "names")

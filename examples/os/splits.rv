@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Split Clock. Build with splits.rvp, --timer and --serial. Add --ata
+// to compare lap marks against an optional, read-only target sector.
+use native;
+
+const MAXIMUM = 359999999999999;
+const PERIOD = 50000000;
+const RECORD = 512;
+const BG = 0x111624;
+const CARD = 0x1c2537;
+const RULE = 0x344157;
+const WHITE = 0xf1f5f8;
+const DIM = 0x9faec3;
+const MINT = 0x76e0bc;
+const GOLD = 0xffc45b;
+const LILAC = 0xc2b4ff;
+
+fn empty_run() -> Session { Session(0,0,0,0,0,array[0;48]) }
+fn no_targets() -> Targets { Targets(0,0,array[0;48],0) }
+
+fn targets(native.View sector) -> option<Targets> {
+    let goals = read_Targets(sector,0)?;
+    if native.length(sector) != RECORD || goals.signature != 0x525653504c495431 ||
+        goals.count == 0 || goals.count > 48 || goals.check != native.crc32(native.slice(sector,0,508)) {
+        return none();
+    }
+    let mut previous = 0;
+    for i in 0..goals.count {
+        if goals.elapsed[i] <= previous || goals.elapsed[i] > MAXIMUM { return none(); }
+        previous = goals.elapsed[i];
+    }
+    some(goals)
+}
+
+fn elapsed(Session run, int now) -> int {
+    if run.active == 0 { return run.total; }
+    let change = now-run.started;
+    if change > MAXIMUM-run.total { MAXIMUM } else { run.total+change }
+}
+
+fn last_lap(Session run) -> int {
+    if run.count == 0 { return 0; }
+    run.elapsed[run.count-1]
+}
+
+// A copyable snapshot for each turn. Pausing stores the elapsed time,
+// not the clock reading. The next start excludes time spent on hold.
+fn toggle(mut Session run, int now) -> Session {
+    if run.active == 1 {
+        run.total = elapsed(run,now);
+        run.active = 0;
+    } else if run.total < MAXIMUM {
+        run.started = now;
+        run.refresh = now;
+        run.active = 1;
+    }
+    run
+}
+
+fn table(native.Buffer out, Session run) -> native.Writer {
+    let mut w = native.write_bytes(out,native.writer(),b"lap,elapsed_ns,lap_ns\r\n");
+    let mut previous = 0;
+    for i in 0..run.count {
+        let total = run.elapsed[i];
+        w = native.write_number(out,w,i+1,10,1);
+        w = native.write_byte(out,w,44);
+        w = native.write_number(out,w,total,10,1);
+        w = native.write_byte(out,w,44);
+        w = native.write_number(out,w,total-previous,10,1);
+        w = native.write_bytes(out,w,b"\r\n");
+        previous = total;
+    }
+    w
+}
+
+fn controls(native.Buffer out, native.Writer prefix) -> native.Writer {
+    native.write_bytes(out,prefix,b"Split Clock   s start/pause   l lap   c CSV   r reset   q stop\r\n")
+}
+
+copy struct Face(native.Surface screen, int x, int y, int scale);
+
+fn face(native.View boot) -> option<Face> {
+    let s = native.boot_surface(boot)?;
+    let h = s.height/456;
+    let w = s.width/768;
+    let k = if h < w { h } else { w };
+    if k == 0 { return none(); }
+    some(Face(s,(s.width-768*k)/2,(s.height-456*k)/2,k))
+}
+
+fn fill(native.Buffer v, Face p, int x, int y, int width, int height, int color) {
+    let s = p.scale;
+    if width != 0 { native.surface_fill(v,p.screen,p.x+x*s,p.y+y*s,width*s,height*s,color); }
+}
+
+fn label(native.Buffer v, Face p, int x, int y, int size, int fg, int bg, native.View word) {
+    let s = p.scale;
+    if let some(c) = native.console(p.screen,p.x+x*s,p.y+y*s,(768-x)*s,9*s*size,s*size) {
+        native.console_write(v,native.console_colors(c,fg,bg),word);
+    }
+}
+
+fn number(native.Buffer v, Face p, int x, int y, int size, int color, int n) {
+    let s = p.scale;
+    if let some(c) = native.console(p.screen,p.x+x*s,p.y+y*s,(768-x)*s,9*s*size,s*size) {
+        native.console_number(v,native.console_colors(c,color,CARD),n,10,2);
+    }
+}
+
+fn digits(native.Buffer v, Face p, int x, int y, int size, int color, int ns) {
+    let s = p.scale;
+    let some(textbox) = native.console(p.screen,p.x+x*s,p.y+y*s,(768-x)*s,9*s*size,s*size)
+        else { return; };
+    let t = ns/10000000;
+    let mut c = native.console_colors(textbox,color,CARD);
+    c = native.console_number(v,c,t/360000,10,2);
+    c = native.console_write(v,c,b":");
+    c = native.console_number(v,c,(t/6000)%60,10,2);
+    c = native.console_write(v,c,b":");
+    c = native.console_number(v,c,(t/100)%60,10,2);
+    c = native.console_write(v,c,b".");
+    native.console_number(v,c,t%100,10,2);
+}
+
+fn key(native.Buffer v, Face p, int x, native.View shortcut, native.View action) {
+    fill(v,p,x,391,32,31,RULE);
+    label(v,p,x+11,399,2,WHITE,RULE,shortcut);
+    label(v,p,x+44,403,1,DIM,BG,action);
+}
+
+fn shell(native.Buffer v, Face p, Targets plan) {
+    native.surface_fill(v,p.screen,0,0,p.screen.width,p.screen.height,BG);
+    for i in 0..4 {
+        fill(v,p,25+8*i,27+6*(3-i),5,10+6*i,if i == 3 { GOLD } else { MINT });
+    }
+    label(v,p,74,29,3,WHITE,BG,b"SPLIT CLOCK");
+    if plan.count != 0 { label(v,p,566,36,1,LILAC,BG,b"COM1  /  REFERENCE LOADED"); }
+    else { label(v,p,566,36,1,DIM,BG,b"COM1  /  FREE TIMING"); }
+    fill(v,p,24,82,405,274,CARD);
+    fill(v,p,445,82,299,274,CARD);
+    label(v,p,51,109,1,DIM,CARD,b"ELAPSED");
+    label(v,p,469,109,2,WHITE,CARD,b"Recent laps");
+    label(v,p,469,149,1,DIM,CARD,b"NO.       LAP TIME        ELAPSED");
+    fill(v,p,469,166,251,1,RULE);
+    key(v,p,24,b"S",b"Start / pause");
+    key(v,p,196,b"L",b"Mark lap");
+    key(v,p,339,b"C",b"Send CSV");
+    key(v,p,481,b"R",b"Reset");
+    key(v,p,616,b"Q",b"Quit");
+}
+
+fn paint(native.Buffer v, Face p, Session run, Targets plan, int now, bool changed) {
+    let total = elapsed(run,now);
+    let ink = if run.active == 1 { MINT } else { GOLD };
+    digits(v,p,56,148,5,WHITE,total);
+    let progress = (total%10000000000)*350/10000000000;
+    fill(v,p,51,217,350,5,RULE);
+    fill(v,p,51,217,progress,5,ink);
+    for i in 0..11 { fill(v,p,51+35*i,225,1,5,DIM); }
+    digits(v,p,51,292,2,ink,total-last_lap(run));
+    if !changed { return; }
+    fill(v,p,268,106,134,14,CARD);
+    if run.active == 1 { label(v,p,350,109,1,MINT,CARD,b"RUNNING"); }
+    else if total == 0 { label(v,p,350,109,1,DIM,CARD,b"READY"); }
+    else { label(v,p,350,109,1,GOLD,CARD,b"PAUSED"); }
+    label(v,p,51,267,1,DIM,CARD,b"CURRENT LAP");
+    fill(v,p,241,258,165,65,CARD);
+    if run.count < plan.count {
+        label(v,p,264,267,1,LILAC,CARD,b"NEXT TARGET");
+        digits(v,p,264,292,2,WHITE,plan.elapsed[run.count]);
+    } else {
+        label(v,p,264,267,1,DIM,CARD,b"LAPS STORED");
+        number(v,p,264,292,2,WHITE,run.count);
+        label(v,p,292,292,2,DIM,CARD,b"/ 48");
+    }
+    fill(v,p,465,174,264,163,CARD);
+    if run.count == 0 {
+        label(v,p,489,231,2,DIM,CARD,b"No marks yet");
+        label(v,p,489,262,1,DIM,CARD,b"Start with S, then press L");
+    }
+    let count = if run.count < 6 { run.count } else { 6 };
+    for i in 0..count {
+        let k = run.count-1-i;
+        let y = 187+i*26;
+        let prior = if k==0 { 0 } else { run.elapsed[k-1] };
+        let mut color = if i==0 { MINT } else { WHITE };
+        if k < plan.count { color = if run.elapsed[k] <= plan.elapsed[k] { MINT } else { GOLD }; }
+        number(v,p,469,y,1,DIM,k+1);
+        digits(v,p,525,y,1,color,run.elapsed[k]-prior);
+        digits(v,p,623,y,1,WHITE,run.elapsed[k]);
+        if k < plan.count { fill(v,p,708,y+1,6,6,color); }
+    }
+}
+
+fn turn(native.Buffer video, native.View boot, native.Buffer work, native.Buffer out,
+    native.Tick tick, Targets plan, mut Session run, int keycode, bool start, mut native.Writer w)
+    -> native.IoReply {
+    let now = tick.now;
+    let mut changed = start;
+    if start {
+        w = native.write_bytes(out,w,b"Targets ");
+        w = native.write_number(out,w,plan.count,10,1);
+        w = native.write_bytes(out,w,b"\r\n");
+        w = controls(out,w);
+    }
+    if run.active == 1 && elapsed(run,now) == MAXIMUM {
+        run = toggle(run,now);
+        changed = true;
+    }
+    if keycode == 113 {
+        return native.io_exit(native.write_bytes(out,w,b"Stopped\r\n"),0);
+    }
+    if keycode == 114 {
+        run = empty_run();
+        changed = true;
+        w = native.write_bytes(out,w,b"Reset\r\n");
+    } else if keycode == 115 || keycode == 32 {
+        run = toggle(run,now);
+        changed = true;
+        if run.active == 1 { w = native.write_bytes(out,w,b"Running\r\n"); }
+        else { w = native.write_bytes(out,w,b"Paused\r\n"); }
+    } else if keycode == 108 {
+        let total = elapsed(run,now);
+        if run.count == 48 { w = native.write_bytes(out,w,b"Table full\r\n"); }
+        else if total <= last_lap(run) { w = native.write_bytes(out,w,b"No elapsed time\r\n"); }
+        else {
+            run.elapsed[run.count] = total;
+            run.count += 1;
+            changed = true;
+            w = native.write_bytes(out,w,b"Lap ");
+            w = native.write_number(out,w,run.count,10,1);
+            w = native.write_bytes(out,w,b" saved\r\n");
+        }
+    } else if keycode == 99 { w = table(out,run); }
+    else if keycode == 63 { w = controls(out,w); }
+    if run.active == 1 {
+        let some(next) = native.periodic(run.refresh,PERIOD,now) else { return native.io_exit(w,3); };
+        run.refresh = next.deadline;
+    }
+    if !write_Session(work,0,run) { return native.io_exit(w,4); }
+    if changed || (tick.ready && run.active == 1) {
+        if let some(p) = face(boot) {
+            if start { shell(video,p,plan); }
+            paint(video,p,run,plan,now,changed);
+        }
+    }
+    let wait = native.io_wait(w);
+    if run.active == 1 { return native.io_until(wait,run.refresh); }
+    wait
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let mut w = native.writer();
+    if native.capacity(work) < RECORD+size_Targets() || size_Session()>RECORD { return native.io_exit(w,1); }
+    if tick.first || event.disk != none() {
+        let mut plan = no_targets();
+        if let some(disk) = event.disk {
+            if disk.opened && disk.fault == 0 {
+                if let some(drive) = disk.drive {
+                    if drive.logical == 512 { return native.io_read(w,0); }
+                }
+            }
+            if let some(valid) = targets(data) { plan = valid; }
+            else { w = native.write_bytes(out,w,b"No valid goal sector\r\n"); }
+        }
+        if !write_Targets(work,RECORD,plan) { return native.io_exit(w,2); }
+        return turn(video,boot,work,out,tick,plan,empty_run(),0,true,w);
+    }
+    let view = native.view(work);
+    let some(run) = read_Session(view,0) else { return native.io_exit(w,5); };
+    let some(plan) = read_Targets(view,RECORD) else { return native.io_exit(w,6); };
+    let mut code = 0;
+    if let some(signal) = event.serial {
+        if signal.errors != 0 { w = native.write_bytes(out,w,b"Serial error\r\n"); }
+        else if let some(byte) = signal.data {
+            code = if byte >= 65 && byte <= 90 { byte+32 } else { byte };
+        }
+    }
+    turn(video,boot,work,out,tick,plan,run,code,false,w)
+}

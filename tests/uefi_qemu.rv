@@ -2,6 +2,8 @@
 // End-to-end check for x86-64 Linux with OVMF and QEMU. Only files in
 // the temporary directory are writable. The guest has no network device.
 use std bytes as buf;
+use std csv;
+use std time;
 use std buffer;
 use std net;
 use std process;
@@ -178,6 +180,115 @@ fn serial_monitor(net.Connection tty) -> result<unit> {
     net.tcp_write(tty,b"quit\r",5000)?;
     let _ = serial_until(tty,b"Stopped\r\n",256)?;
     ok(())
+}
+
+fn event_dialog(net.Connection tty, bytes end) -> result<unit> {
+    serial_ready(tty,b"timed ready\r\n")?;
+    net.tcp_write(tty,b"!",5000)?;
+    let answer = serial_until(tty,end,64)?;
+    if answer != buf.concat(b"early\r\n",end) { return err("unexpected timer or device order"); }
+    ok(())
+}
+
+fn event_reject(net.Connection tty) -> result<unit> {
+    serial_ready(tty,b"timed ready\r\n")?;
+    net.tcp_write(tty,b"x",5000)?;
+    let some(extra) = net.tcp_read(tty,16,20000)? else { return err("timed reply did not stop"); };
+    if buf.len(extra) != 0 { return err("failed timed reply leaked output"); }
+    ok(())
+}
+
+fn event_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let input = path("tests/native_events.rv");
+    let mut flags = [input,path("--emulator"),path("--timer"),path("--serial"),path("-o"),target];
+    if command(sdk,flags)? != 0 { return err("serial timer build"); }
+    talk(esp,log,false,61,"EAKST",|tty| { event_dialog(tty,b"due\r\n") })?;
+    talk(esp,log,false,121,"EAKST",event_reject)?;
+    let raw = fs.join(root,"events.raw");
+    write_fixture(raw,tiny_disk()?)?;
+    let disk = path_text(raw)?;
+    let quiet = fs.join(root,"quiet.txt");
+    fs.replace_text(quiet,"quiet")?;
+    flags = [input,path("--emulator"),path("--timer"),path("--ata"),path("--pci"),path("--paging"),
+        path("--stack"),path("65536")];
+    let mut disk_flags = flags;
+    list_extend(disk_flags,[path("--resource"),quiet,path("-o"),target]);
+    if command(sdk,disk_flags)? != 0 { return err("disk timer build"); }
+    ata_boot(esp,log,false,disk,60,"EAPKTD")?;
+    // A disk-only controller must reject a UART write on disk failure.
+    boot(esp,log,false,121,"EAPKTD")?;
+    list_extend(flags,[path("--serial"),path("-o"),target]);
+    if command(sdk,flags)? != 0 { return err("combined timer build"); }
+    talk_disk(esp,log,true,62,"EAPKSTD",disk,|tty| { event_dialog(tty,b"sector\r\ndue\r\n") })?;
+    let fail = fs.join(root,"events.conf");
+    fs.replace_text(fail,"[inject-error]\nevent = \"read_aio\"\nsector = \"7\"\n"+
+        "errno = \"5\"\nonce = \"off\"\nimmediately = \"off\"\n")?;
+    talk_disk(esp,log,false,63,"EAPKSTD","blkdebug:"+path_text(fail)?+":"+disk,
+        |tty| { event_dialog(tty,b"fault\r\n") })?;
+    talk(esp,log,false,64,"EAPKSTD",|tty| { serial_ready(tty,b"offline\r\ndue\r\n") })?;
+    ok(())
+}
+
+csv struct LapRow(int lap, int elapsed_ns, int lap_ns);
+
+fn split_reply(net.Connection tty, bytes key, bytes expected) -> result<unit> {
+    net.tcp_write(tty,key,5000)?;
+    if serial_until(tty,expected,1024)? != expected { return err("unexpected stopwatch output"); }
+    ok(())
+}
+
+fn split_clock(net.Connection tty, int goals) -> result<unit> {
+    let help = b"Split Clock   s start/pause   l lap   c CSV   r reset   q stop\r\n";
+    let intro = encoding.bytes(f"Targets {goals}\r\n");
+    serial_ready(tty,buf.concat(intro,help))?;
+    split_reply(tty,b"l",b"No elapsed time\r\n")?;
+    split_reply(tty,b"S",b"Running\r\n")?;
+    time.sleep(120);
+    split_reply(tty,b"l",b"Lap 1 saved\r\n")?;
+    split_reply(tty,b"s",b"Paused\r\n")?;
+    split_reply(tty,b" ",b"Running\r\n")?;
+    time.sleep(60);
+    split_reply(tty,b"L",b"Lap 2 saved\r\n")?;
+    split_reply(tty,b"s",b"Paused\r\n")?;
+    net.tcp_write(tty,b"c?",5000)?;
+    let response = serial_until(tty,help,1024)?;
+    let table = response[..buf.len(response)-buf.len(help)];
+    let laps = csv.decode::<LapRow>(encoding.text(table)?)?;
+    if list_len(laps) != 2 || laps[0].lap != 1 || laps[1].lap != 2 || laps[0].lap_ns == 0 ||
+        laps[0].elapsed_ns != laps[0].lap_ns || laps[1].lap_ns == 0 ||
+        laps[1].elapsed_ns != laps[0].elapsed_ns+laps[1].lap_ns {
+        return err("unexpected lap values");
+    }
+    split_reply(tty,b"C",table)?;
+    split_reply(tty,b"r",b"Reset\r\n")?;
+    split_reply(tty,b"c",b"lap,elapsed_ns,lap_ns\r\n")?;
+    split_reply(tty,b"q",b"Stopped\r\n")
+}
+
+fn split_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let writer = path("examples/os/split_goals.rv");
+    let schema = path("examples/os/splits.rvp");
+    let hosted = fs.join(root,"goals.rv");
+    let raw = fs.join(root,"goals.raw");
+    let out = path("-o");
+    let compiler = path("build/rustv1");
+    if command(sdk,[path("--emit-layout"),path("hosted"),schema,out,hosted])? != 0 ||
+        command(compiler,[path("test"),hosted,writer])? != 0 ||
+        command(compiler,[path("run"),hosted,writer,path("--"),raw])? != 0 {
+        return err("stopwatch target writer");
+    }
+    let source = path("examples/os/splits.rv");
+    if command(sdk,[source,schema,path("--timer"),path("--serial"),path("--ata"),path("--emulator"),
+        path("--paging"),path("--workspace"),path("4096"),path("--stack"),path("65536"),out,target])? != 0 {
+        return err("stopwatch kernel compilation");
+    }
+    let disk = path_text(raw)?;
+    let original = fs.read_regular_bounded(raw,4096)?;
+    talk_disk(esp,log,true,0,"EAPKSTD",disk,|tty| { split_clock(tty,8) })?;
+    if original != fs.read_regular_bounded(raw,4096)? { return err("target sector changed"); }
+    let damaged = buf.concat(buf.concat(original[..64],b"X"),original[65..]);
+    write_fixture(raw,damaged)?;
+    talk_disk(esp,log,false,0,"EAPKSTD",disk,|tty| { split_clock(tty,0) })
 }
 
 fn timer_checks(path sdk, path esp, path target, path log) -> result<unit> {
@@ -826,6 +937,8 @@ fn main() -> result<unit> {
     nested_files(sdk, root.path, esp, target, log)?;
     boot_filesystem(sdk, root.path, esp, target, log)?;
     timer_checks(sdk,esp,target,log)?;
+    event_checks(sdk,root.path,esp,target,log)?;
+    split_checks(sdk,root.path,esp,target,log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;
     partition_checks(sdk,root.path,esp,target,log)?;

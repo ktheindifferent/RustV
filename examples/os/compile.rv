@@ -32,7 +32,27 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     let mut adapter_text = "use native;\n" +
         "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work) -> int {\n" +
         "    return kernel(video, boot, work);\n}\n";
-    if timer {
+    if timer && (serial || ata) {
+        let console = if serial { "true" } else { "false" };
+        let disk = if ata { "true" } else { "false" };
+        adapter_text = "use native;\n" +
+            "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
+            "int task, native.View pair, int report, native.Buffer packet, int count) -> int {\n" +
+            "    let state = native.region(packet,4104,64);\n" +
+            "    if task == ~0 {\n" +
+            "        let some(start) = native.timer_open(state,native.boot_table(boot,b\"FACP\",0)) else { return 120; };\n" +
+            "        return start;\n" +
+            "    }\n" +
+            "    let fail = (1 << 32) | ((121+2) << 16);\n" +
+            "    let some(tick) = native.timer_sample(state,count) else { return (1 << 32) | ((120+2) << 16); };\n" +
+            "    let some(event) = native.poll_event(pair,task,report," + console + "," + disk + ") else { return fail; };\n" +
+            "    let out = native.region(packet,0,4096);\n" +
+            "    let reply = if task == 0 && report == 2 && !tick.ready {\n" +
+            "        native.io_until(native.io_wait(native.writer()),tick.deadline)\n" +
+            "    } else { kernel(video,boot,work,tick,event,native.io_data(pair,event),out) };\n" +
+            "    let some(control) = native.poll_control(native.region(packet,4096,72),tick,event,reply," + console + ") else { return fail; };\n" +
+            "    return control;\n}\n";
+    } else if timer {
         adapter_text = "use native;\n" +
             "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
             "int signal, native.Buffer state) -> int {\n" +
@@ -112,6 +132,9 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     let build = process.start_program(compiler, arguments)?;
     while let some(line) = process.next_line(build)? { stderr(line); }
     if process.finish(build)? != 0 {
+        if timer && (serial || ata) {
+            return err("expected kernel(native.Buffer, native.View, native.Buffer, native.Tick, native.IoEvent, native.View, native.Buffer) -> native.IoReply");
+        }
         if timer {
             return err("expected kernel(native.Buffer, native.View, native.Buffer, native.Tick) -> native.Alarm");
         }
@@ -128,6 +151,10 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     }
     let object = fs.read_regular_bounded(archive, 134217728)?;
     fs.discard_dir(dir)?;
+    if timer && (serial || ata) {
+        let setup = if paging { "rv_rustv_prepare" } else { "" };
+        return uefi.link_events(object,"rv_rustv_handoff","rv_rustv_collect",setup,serial,ata);
+    }
     if serial && ata {
         let collect = if acpi { "rv_rustv_collect" } else { "" };
         let setup = if paging { "rv_rustv_prepare" } else { "" };
@@ -143,9 +170,6 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
 
 fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     let timer = cli.has(flags, "timer");
-    if timer && (cli.has(flags,"serial") || cli.has(flags,"ata")) {
-        return err("--timer requires a dedicated callback without --serial or --ata");
-    }
     if list_len(files) == 1 {
         let ext = fs.extension(files[0]);
         if ext == some(path("a")) || ext == some(path("o")) {
@@ -273,9 +297,14 @@ fn run(cli.Matches flags) -> result<unit> {
     let payload = resource(flags, output)?;
     let mut kernel = program(flags, files)?;
     if cli.has(flags, "pci") { kernel = uefi.with_pci(kernel); }
-    if cli.has(flags, "timer") { kernel = uefi.with_timer(kernel); }
-    if cli.has(flags, "serial") && !cli.has(flags, "ata") { kernel = uefi.with_serial(kernel); }
-    if cli.has(flags, "ata") && !cli.has(flags, "serial") { kernel = uefi.with_ata(kernel); }
+    let serial = cli.has(flags, "serial");
+    let ata = cli.has(flags, "ata");
+    if cli.has(flags, "timer") {
+        if !serial && !ata { kernel = uefi.with_timer(kernel); }
+    } else {
+        if serial && !ata { kernel = uefi.with_serial(kernel); }
+        if ata && !serial { kernel = uefi.with_ata(kernel); }
+    }
     let app = uefi.application(kernel, options, payload)?;
     let data = if kind == "img" { image(flags, app)? } else { app };
     save(output, data)?;
@@ -304,7 +333,7 @@ fn main() -> result<int> {
         cli.range(cli.number("workspace", "", "BYTES", "Zeroed work buffer, default 4194304"), 0, 67108864),
         cli.range(cli.number("stack", "", "BYTES", "Kernel stack, default 262144"), 65536, 8388608),
         cli.range(cli.number("map", "", "BYTES", "Memory map capacity, default 262144"), 4096, 4194304),
-        cli.flag("timer", "", "Run a source kernel on ACPI PM timer deadlines after firmware exit"),
+        cli.flag("timer", "", "Schedule ACPI PM timer deadlines, optionally with --serial or --ata"),
         cli.flag("acpi", "", "Capture ACPI hardware tables before entering a source kernel"),
         cli.flag("pci", "", "Read PCI functions from UEFI before leaving boot services"),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),

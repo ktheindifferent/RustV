@@ -196,3 +196,81 @@ export fn test_kernel_clock_handoff(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Exercise timed UART and ATA dispatch without port access. Leave the
+// private command word unwritten until all checks are complete.
+export fn test_kernel_clock_devices(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let table = native.region(work,1024,220);
+    build_fadt(table,220,n%2 == 0);
+    let tail = native.region(out,0,72);
+    let state = native.region(tail,8,64);
+    let slot = native.region(tail,0,8);
+    let lba = n%128;
+    native.fill_u8(work,0,1024,0);
+    native.put_u16(work,0,0x40);
+    native.put_u16(work,98,512);
+    native.put_u16(work,166,0x4000);
+    native.put_u32(work,120,128);
+    let pair = native.slice(native.view(work),0,1024);
+    let w = native.writer();
+    let open = native.ata_start();
+    if native.poll_event(pair,0,2,false,false) != none() ||
+        native.poll_event(pair,0,0,true,true) != none() ||
+        native.poll_event(pair,0,1,false,true) != none() ||
+        native.poll_event(pair,0,259,false,true) != none() ||
+        native.poll_event(pair,open,0,true,false) != none() ||
+        native.poll_event(native.slice(pair,0,1023),0,0,true,false) != none() ||
+        native.poll_event(pair,0,255,true,false) != none() {
+        return violation(report,b"unexpected input source");
+    }
+    let some(port) = native.poll_event(pair,0,0,true,false)
+        else { return violation(report,b"UART start"); };
+    let some(ready) = native.poll_event(pair,open,0,true,true)
+        else { return violation(report,b"disk start"); };
+    let some(idle) = native.poll_event(pair,0,2,false,true)
+        else { return violation(report,b"timed wait"); };
+    let byte = (n%256) | 256;
+    let some(rx) = native.poll_event(pair,0,byte,true,true)
+        else { return violation(report,b"byte"); };
+    if port.drive != none() || port.serial != native.serial_event(0) ||
+        ready.drive == none() || ready.disk != native.ata_event(pair,open,0) ||
+        idle.serial != none() || idle.disk != none() || idle.drive != ready.drive ||
+        native.length(native.io_data(pair,idle)) != 0 || rx.drive != idle.drive ||
+        rx.serial != native.serial_event(byte) || rx.disk != none() {
+        return violation(report,b"signal routing or drive geometry");
+    }
+    if native.timer_open(state,native.view(table)) == none() { return violation(report,b"open timer"); }
+    let some(t) = native.timer_sample(state,1) else { return violation(report,b"initial clock"); };
+    let scheduled = native.io_until(native.io_read(w,lba),1000000000);
+    let wrote = native.write_byte(native.region(work,1800,1),w,42);
+    if native.poll_control(native.region(out,0,n%72),t,ready,scheduled,true) != none() ||
+        native.poll_control(out,t,ready,scheduled,true) != none() ||
+        native.io_control(slot,ready,scheduled) != none() ||
+        native.poll_control(tail,t,ready,native.io_read(w,128),true) != none() ||
+        native.poll_control(tail,t,port,scheduled,true) != none() ||
+        native.poll_control(tail,t,rx,native.io_wait(w),false) != none() ||
+        native.poll_control(tail,t,idle,native.io_read(wrote,1),false) != none() ||
+        native.poll_control(tail,t,idle,native.io_until(native.io_exit(w,0),0),true) != none() ||
+        !guard(slot,0) { return violation(report,b"invalid action wrote a command"); }
+    if native.poll_control(tail,t,ready,scheduled,true) != some((1789772 << 32) | (130 << 16)) ||
+        native.u64(native.view(slot),0) != ((lba << 16) | 0x20e0) {
+        return violation(report,b"scheduled disk read");
+    }
+    native.fill_u8(slot,0,8,0xa5);
+    let some(next) = native.timer_sample(state,3579545)
+        else { return violation(report,b"next clock"); };
+    if next.ready || next.deadline != 1000000000 ||
+        native.poll_control(tail,t,idle,scheduled,true) != none() || !guard(slot,0) ||
+        native.poll_control(tail,next,rx,native.io_until(native.io_wait(wrote),next.deadline),true)
+            != some((1 << 32) | 1) { return violation(report,b"stale or early reply"); }
+    let some(due) = native.timer_sample(state,3579546)
+        else { return violation(report,b"due clock"); };
+    if !due.ready || due.late != 0 ||
+        native.poll_control(tail,due,idle,native.io_exit(w,127),false) != some((1 << 32) | (129 << 16)) ||
+        native.timer_sample(state,3579547) != none() || !guard(slot,0) || !guard(out,72) {
+        return violation(report,b"timed exit or guard");
+    }
+    return 0;
+}

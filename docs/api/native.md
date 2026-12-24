@@ -2209,4 +2209,68 @@ Transmit the writer's bytes, then request one absolute LBA. The next callback re
 
 ### `native.io_control`
 
-Validate a reply using the current event and a separate writable eight-byte command slot. Serial actions return the serial control word. A read stores the encoded task in the slot and returns the output size plus `130 << 16`. No invalid request changes the slot. The source adapter stops with status 121 for a malformed event, invalid action, failed writer or out-of-range read. It sends none of the rejected output.
+Validate an untimed reply using the current event and a separate writable eight-byte command slot. An attached deadline requires `native.poll_control`. Serial actions return the serial control word. A read stores the encoded task in the slot and returns the output size plus `130 << 16`. No invalid request changes the slot. The source adapter stops with status 121 for a malformed event, invalid action, failed writer or out-of-range read. It sends none of the rejected output.
+
+## Wait for a device or a deadline
+
+Combine `rustv-os --timer` with `--serial`, `--ata` or both. An I/O callback can arrive before its deadline or report that the deadline also passed. Check `tick.ready` even when input is available. This [source kernel](../kernels.md#combine-input-with-a-deadline) returns if no key arrives within five seconds.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick tick,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let w = native.writer();
+    if tick.first {
+        let prompt = native.write_bytes(out,w,b"Press a key\r\n");
+        return native.io_until(native.io_wait(prompt),5000000000);
+    }
+    if tick.ready { return native.io_exit(native.write_bytes(out,w,b"Timeout\r\n"),1); }
+    if let some(input) = event.serial {
+        if input.data != none() { return native.io_exit(w,0); }
+    }
+    native.io_until(native.io_wait(w),tick.deadline)
+}
+```
+
+### `native.io_wait`
+
+Drain the writer's output and wait. The combined console and disk callback can also use this shorter spelling of `native.io_serial(native.serial_wait(w))`. Supply an empty writer when the console is disabled.
+
+### `native.io_exit`
+
+Drain the output and stop with status 0 to 127. A failed writer or invalid status rejects the entire response before output.
+
+### `native.io_until`
+
+Attach an absolute nanosecond deadline to a wait, output continuation or disk read. A new deadline replaces an earlier one. Replies without one cancel the previous deadline. Return the previous `tick.deadline` to retain it. A deadline on an exit or on an untimed callback is invalid. The adapter checks elapsed time after every transfer. It cannot interrupt a transfer in progress.
+
+## Test the timed device adapter
+
+A host test can exercise a device deadline without port access. Supply separate spans for a valid FADT, a 1,024-byte sector pair and at least 72 writable bytes. This example requests an observation after one millisecond, then accepts an early byte and shuts down.
+
+```rustv
+use native;
+
+export fn early_byte(native.View table, native.View pair, native.Buffer packet) -> bool {
+    let tail = native.region(packet,0,72);
+    let state = native.region(tail,8,64);
+    if native.timer_open(state,table) == none() { return false; }
+    let some(t) = native.timer_sample(state,5) else { return false; };
+    let some(start) = native.poll_event(pair,0,0,true,false) else { return false; };
+    let reply = native.io_until(native.io_wait(native.writer()),1000000);
+    if native.poll_control(tail,t,start,reply,true) != some(3580 << 32) { return false; }
+    let some(next) = native.timer_sample(state,6) else { return false; };
+    let some(rx) = native.poll_event(pair,0,256+65,true,false) else { return false; };
+    let stop = native.io_exit(native.writer(),0);
+    !next.ready && native.poll_control(tail,next,rx,stop,true) == some(1 << 32)
+}
+```
+
+### `native.poll_event`
+
+Decode a timed [device entry](uefi.md#link-a-timed-device-entry). Pass a 1,024-byte sector pair, task, report and the same serial and ATA flags used at link time. A task of zero and report of two indicate a clock observation. Both event fields are empty and the drive remains available after successful identification. Other zero tasks require serial input. Nonzero tasks require ATA. The source adapter hides clock observations that precede the requested deadline.
+
+### `native.poll_control`
+
+Pass the 72-byte writable tail of the adapter packet, the current tick, decoded device event, reply and serial flag. The first eight bytes are the command slot. The remaining 64 hold the clock state. The result packs a poll distance of 1 to 1,789,772 ticks above the existing [I/O control word](#handle-serial-input-and-disk-reads-together). The distance is unused on exit. A rejected action or stale tick returns `none` without issuing a new command. The adapter calls this helper on behalf of source kernels.

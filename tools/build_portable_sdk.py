@@ -91,6 +91,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/uefi_ata.rv")
             sources.append(ROOT / "core/uefi_io.rv")
             sources.append(ROOT / "core/uefi_timer.rv")
+            sources.append(ROOT / "core/uefi_events.rv")
         if name == "ui":
             sources.append(ROOT / "core/ui_view.rv")
             sources.append(ROOT / "core/ui_overlay.rv")

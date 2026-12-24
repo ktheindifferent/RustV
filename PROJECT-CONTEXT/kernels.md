@@ -164,12 +164,40 @@ R12 holds 64 bytes of private state above the stack arguments. R13 holds
 the port, R14 the boot record, R15 the mask, EBX the starting count and
 EBP the target distance. Preserve these across System V callbacks.
 The wait starts at the previous sample to charge callback time. Polling
-keeps interrupts disabled and is separate from serial and disk entries.
+keeps interrupts disabled. Timed device calls use the second page below.
 
 Run `make check-os` for `tests/native_timer.rv` with paging and PCI
 and [Cadence](../docs/kernels.md#run-periodic-jobs) without paging.
 The test waits across multiple internal samples and compares elapsed
 time against raw counter ticks. Use the linked guide for limits.
+
+### Timed device calls
+
+`uefi.link_events` reserves the same second loader page as `link_io`.
+The source driver selects it when `--timer` accompanies one or both
+device flags. Never combine separate entry selectors. Keep disabled
+port groups out of the image. `core/uefi_events.rv` samples after
+each completion and while waiting. Check the deadline on a device
+callback too. The poll is bounded, with no preemption during output
+or a read. Only the source adapter hides intermediate clock samples.
+Keep the offsets shared with `uefi_io.rv` and `uefi_serial.rv` behind
+private functions. Playground parses each file separately and cannot
+resolve constants from another file. Check with `python3 tools/target_matrix.py`.
+
+The first six stack arguments match `link_io`, except for the larger
+packet. Its last 72 bytes hold an eight-byte command and 64-byte clock
+state. The seventh argument is the count. The task `~0` opens the clock.
+For task zero, report 2 means a timer observation. `native.poll_control`
+checks the action before committing the state. The control word's high
+half holds a distance from the last sample. The loader saves that count,
+distance, port and mask outside the argument area. The total stack
+reservation is 5,280 bytes. See [the entry guide](../docs/api/uefi.md#link-a-timed-device-entry).
+
+Run `python3 tools/contracts.py kernel.clock kernel.ata stdlib.uefi --stage 2 --cases 256 --timeout 720`
+and `make check-os`. `tests/native_events.rv` exercises all device
+choices, intermediate sampling, early input and an injected read error.
+`tests/uefi_qemu.rv` also drives [Split Clock](../docs/kernels.md#time-laps-with-split-clock)
+with and without video and with a damaged comparison table.
 
 ## Serial handoff
 

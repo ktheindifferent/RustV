@@ -18,7 +18,7 @@ const INFO = 160;
 
 copy struct Options(int workspace, int stack, int map_capacity, bool emulator);
 eq struct Kernel(private bytes code, private bytes constants, private bytes globals,
-    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect, private bool pci, private bool serial, private bool ata, private bool devices, private bool timer);
+    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect, private bool pci, private bool serial, private bool ata, private bool devices, private bool timer, private int events);
 copy struct Summary(int entry, int code, int constants, int globals, int relocations);
 
 fn defaults() -> Options { Options(4194304, 262144, 262144, false) }
@@ -220,6 +220,15 @@ fn link_io(bytes object, text entry, text collect, text prepare) -> result<Kerne
     _link(object,entry,prepare,collect,true)
 }
 
+// Timed device callbacks use the second loader page. Remember which
+// ports the caller explicitly enabled. Never probe the other device.
+fn link_events(bytes object, text entry, text collect, text prepare, bool serial, bool ata) -> result<Kernel> {
+    if collect == "" || (!serial && !ata) { return err("expected ACPI capture and at least one device"); }
+    let mut program = link_io(object,entry,collect,prepare)?;
+    program.events = (if serial { 1 } else { 0 }) | (if ata { 2 } else { 0 });
+    ok(program)
+}
+
 // Ask the firmware's existing PCI I/O drivers for an inventory. Leave
 // all address assignment, bus ownership and device control to firmware.
 fn with_pci(mut Kernel program) -> Kernel {
@@ -298,7 +307,7 @@ fn _link(bytes object, text entry, text prepare, text collect, bool devices) -> 
     }
     let file = b.patch(b.build(layout.size, 0, chunks)?, patches)?;
     ok(Kernel(file[base..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
-        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false, devices, false))
+        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false, devices, false, 0))
 }
 
 // Layout of the first code page. Relative instructions are placed from
@@ -518,6 +527,7 @@ fn _enter(Kernel program, Options options, _Addresses addresses) -> _Block {
     }
     if program.prepare != 0 { x = _activate(x, program, addresses, options.emulator); }
     x = _signal(x, options.emulator, 75); // K
+    if program.events == 2 { return _relative(x, hex"e9", _io_start()); }
     if program.serial || program.devices { return _relative(x, hex"e9", _serial_start()); }
     if program.timer { return _relative(x, hex"e9", _timer_start()); }
     if program.ata { return _relative(x, hex"e9", _ata_entry()); }
@@ -651,7 +661,9 @@ fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes>
         push(parts, _part(_pci_done()));
         push(parts, _part(_pci_return()));
     }
-    if program.serial || program.devices {
+    if program.events != 0 {
+        for part in _event_parts(program.entry,options.emulator,PAGE,program.events)? { push(parts,part); }
+    } else if program.serial || program.devices {
         push(parts,_part(_serial_error(options.emulator)));
         push(parts,_part(_serial_init(options.emulator,program.devices)));
         if program.devices {

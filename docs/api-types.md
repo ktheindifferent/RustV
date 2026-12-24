@@ -2996,11 +2996,11 @@ Allocation-free [byte output](api/native.md#format-into-a-fixed-buffer) with `in
 
 ### `native.IoEvent`
 
-A [combined device callback](api/native.md#handle-serial-input-and-disk-reads-together) supplies either `option<native.SerialEvent> serial` or `option<native.AtaEvent> disk`. The first disk event has `opened` set. Check its `fault` before using `option<native.AtaDrive> drive`. Later serial events can carry the identified drive even though there is no current sector.
+A [combined device callback](api/native.md#handle-serial-input-and-disk-reads-together) supplies either `option<native.SerialEvent> serial` or `option<native.AtaEvent> disk`. The first disk event has `opened` set. Check its `fault` before using `option<native.AtaDrive> drive`. Later serial events can carry the identified drive even though there is no current sector. A [timed wake](api/native.md#wait-for-a-device-or-a-deadline) can have both event fields empty.
 
 ### `native.IoReply`
 
-An action for the combined callback. Use `native.io_serial` with a serial action or `native.io_read` with a writer and a sector number. The adapter validates the writer and action together before sending bytes.
+An action for the combined callback. Use `native.io_serial` with a serial action or `native.io_read` with a writer and a sector number. Attach a deadline with `native.io_until` for a timed callback. The adapter validates the writer and action together before sending bytes.
 
 ### `native.SerialEvent`
 

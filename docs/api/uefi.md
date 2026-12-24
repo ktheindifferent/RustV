@@ -185,7 +185,7 @@ timer image
 
 ### `uefi.with_timer`
 
-Select ACPI PM timer polling for an entry compiled with the matching System V convention. This requires ACPI capture and is incompatible with the serial and ATA callbacks. Repeated selection is idempotent. The stack reservation is 96 bytes including the three outgoing arguments and a private 64-byte state span.
+Select ACPI PM timer polling for an entry compiled with the matching System V convention. This requires ACPI capture. Use [uefi.link_events](#link-a-timed-device-entry) for a timed device entry. Repeated selection is idempotent. The stack reservation is 96 bytes including the three outgoing arguments and a private 64-byte state span.
 
 The entry receives the usual framebuffer, boot record and workspace followed by an unsigned signal and a writable state span. On signal `~0`, call [native.timer_open](native.md#test-a-timer-handoff) and return the setup word with the port in bits 0–15, width in bits 16–31 and 1 in the upper 32 bits. Thereafter the signal is the raw counter. Return `native.timer_control` with status 0–127 or a positive tick distance in the low 32 bits and 2 in the high 32 bits. A missing timer, malformed setup or stalled poll stops with status 120.
 
@@ -280,3 +280,35 @@ device image
 Link the object or archive with the named device entry, ACPI collector and page setup callback. Use an empty string for either optional setup function to omit it. All selected entry addresses must be distinct. You may add `uefi.with_pci`. The image builder rejects attempts to override this convention with `uefi.with_ata` or `uefi.with_serial`.
 
 The machine entry receives the three normal spans followed by the task, sector pair address and length, report, packet address and length. The sector pair is read-only and contains two 512-byte sectors. The packet is cleared before each call. Use the first 4,096 bytes for serial output and the last eight for the command slot. See [the device helpers](native.md#handle-serial-input-and-disk-reads-together) to decode events and produce a control word. These six extra stack arguments, both buffers and padding use 5,200 bytes of the configured stack. The linker cannot validate a machine-level signature.
+
+## Link a timed device entry
+
+Select at least one device. This example links two stub symbols and inspects the reserved space without booting the image.
+
+```rustv playground
+use std elf;
+use std pe;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"31c0c3b878000000c3",0);
+    let symbols = [elf.Symbol("tables",1,2,0,1,0,3),elf.Symbol("events",1,2,0,1,3,6)];
+    let object = elf.relocatable64(62,true,[code],symbols,list<elf.Relocation>())?;
+    let app = uefi.link_events(object,"events","tables","",true,false)?;
+    let image = pe.parse(uefi.application(app,uefi.defaults(),b"")?)?;
+    if pe.header(image).image_size > 0 { print(int_text(uefi.summary(app).entry)); }
+    ok(())
+}
+```
+
+```text
+12291
+```
+
+### `uefi.link_events`
+
+Link the device entry, a required ACPI collector and an optional page setup name, then select the serial and ATA ports with two booleans. The extra loader page is reserved before relocation. To add PCI inventory use `uefi.with_pci`. The standalone timer, serial and ATA selectors cannot override this entry.
+
+The machine entry receives the three usual spans, then the task, sector pair address and length, report, packet address and length, and raw count. The 1,024-byte pair survives each callback. In the 4,168-byte packet, the first 4,096 bytes hold output, the next eight hold an optional disk command and the final 64 hold the timer state. The loader clears output and command bytes before each call. Including private words, arguments and padding, it reserves 5,280 stack bytes.
+
+Task `~0` asks the entry to initialize the clock with [native.timer_open](native.md#test-a-timer-handoff). The first sample follows UART setup and any initial disk identification. For subsequent calls use [native.poll_event and native.poll_control](native.md#wait-for-a-device-or-a-deadline). The high 32 bits of the response give the timer distance. The low 32 bits select transmission, an ATA request, waiting or exit. Use [the source driver](../kernels.md#combine-input-with-a-deadline) to generate the adapter and type-check the kernel signature.

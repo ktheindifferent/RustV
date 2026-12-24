@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Turn an exported lap table into read-only targets for the next boot.
+// Generate the hosted readers and writers from splits.rvp first.
+use std buffer;
+use std bytes as buf;
+use std csv;
+use std fs;
+use std hash;
+use std io;
+
+csv struct Lap(int lap, int elapsed_ns, int lap_ns);
+
+fn demonstration() -> list<Lap> {
+    let mut result = list<Lap>();
+    let mut total = 0;
+    for i,ms in [1500,1800,2050,1900,2150,1700,1450,1300] {
+        total += ms*1000000;
+        push(result,Lap(i+1,total,ms*1000000));
+    }
+    result
+}
+
+fn goal_disk(list<Lap> rows) -> result<bytes> {
+    if list_len(rows) == 0 || list_len(rows)>48 { return err("expected 1 to 48 laps"); }
+    let mut goal = Targets(0x525653504c495431,list_len(rows),array[0;48],0);
+    let mut previous = 0;
+    for i,row in rows {
+        if row.lap != i+1 || row.elapsed_ns <= previous || row.elapsed_ns>359999999999999 ||
+            row.lap_ns != row.elapsed_ns-previous { return err(f"invalid timing at lap {i+1}"); }
+        goal.elapsed[i] = row.elapsed_ns;
+        previous = row.elapsed_ns;
+    }
+    let empty = buffer.fill(size_Targets(),0)?;
+    let first = option_ok_or(write_Targets(empty,0,goal),"failed to encode goals")?;
+    goal.check = hash.crc32(first[..508]);
+    let sector = option_ok_or(write_Targets(empty,0,goal),"failed to finish goals")?;
+    if read_Targets(sector,0) != some(goal) { return err("target readback"); }
+    ok(buf.concat(sector,buffer.fill(3584,0)?))
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files)<1 || list_len(files)>2 { return err("split_goals OUTPUT.raw [LAPS.csv]"); }
+    let series = if list_len(files)==1 { demonstration() } else {
+        if fs.exists(files[0])? && fs.os_equal(fs.canonical(files[0])?,fs.canonical(files[1])?) {
+            return err("choose a different output path");
+        }
+        csv.decode::<Lap>(fs.read_text_bounded(files[1],16384)?)?
+    };
+    let disk = goal_disk(series)?;
+    let file = io.stage(files[0])?;
+    io.write(file,disk)?;
+    io.commit(file)?;
+    print(f"{list_len(series)} targets, {buf.len(disk)} bytes");
+    ok(())
+}
+
+fn test_goals() -> result<unit> {
+    let sector = goal_disk(demonstration())?;
+    let some(plan) = read_Targets(sector,0) else { return err("target read"); };
+    if plan.signature != 0x525653504c495431 || plan.count != 8 || plan.elapsed[7] != 13850000000 ||
+        plan.check != hash.crc32(sector[..508]) || buf.len(sector) != 4096 {
+        return err("target fields");
+    }
+    let first = Lap(1,1,1);
+    if is_ok(goal_disk([])) || is_ok(goal_disk([Lap(2,1,1)])) || is_ok(goal_disk([first,Lap(2,0,0)])) ||
+        is_ok(goal_disk([first,Lap(2,2,2)])) || is_ok(goal_disk([Lap(1,360000000000000,360000000000000)])) ||
+        is_ok(goal_disk([for i in 0..49 { Lap(i+1,i+1,1) }])) { return err("invalid lap accepted"); }
+    let full = goal_disk([for i in 0..48 { Lap(i+1,i+1,1) }])?;
+    let last = option_ok_or(read_Targets(full,0),"last target")?;
+    if last.count != 48 || last.elapsed[47] != 48 { return err("capacity"); }
+    ok(())
+}

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ACPI PM timer with an optional UART and read-only primary disk. The
+// second loader page has room for both the dispatcher and ATA routines.
+// RSP+0x40: two sectors. +0x440: output, task word, timer state.
+// +0x1488: port, mask, last count and delay, four 32-bit words private
+// to the loader. Never keep state in a callback's incoming arguments.
+use std buffer as b;
+
+const EVENT_SETUP = 0x2040;
+const EVENT_BEGIN = 0x20a0;
+const EVENT_QUIET = 0x2240;
+const EVENT_SAMPLE = 0x22a0;
+const EVENT_WAIT = 0x2300;
+const EVENT_BYTE = 0x2390;
+const EVENT_WAKE = 0x23c0;
+const EVENT_ERROR = 0x23e0;
+
+fn _event_init() -> _Block {
+    let mut x = _Block(_io_start(),hex"4881eca01400004c8d6424404531ed");
+    x = _emit(x,hex"4c89e731c0b980000000f348ab"); // zero the sector pair
+    // A reserved task number opens the clock. R15 survives the call.
+    _relative(_emit(x,hex"31db49c7c7ffffffff"),hex"e9",_io_callback())
+}
+
+fn _event_setup() -> _Block {
+    let mut x = _Block(EVENT_SETUP,hex"4889c148c1e9204883f901");
+    x = _relative(x,hex"0f85",EVENT_ERROR);
+    x = _relative(_emit(x,hex"0fb7d085d2"),hex"0f84",EVENT_ERROR);
+    x = _relative(_emit(x,hex"f6c203"),hex"0f85",EVENT_ERROR);
+    x = _emit(x,hex"89942488140000c1e810b9ffffff0083f818"); // aligned port, 24-bit mask
+    x = _relative(x,hex"0f84",EVENT_BEGIN);
+    x = _relative(_emit(x,hex"83f820"),hex"0f85",EVENT_ERROR);
+    _relative(_emit(x,hex"b9ffffffff"),hex"e9",EVENT_BEGIN)
+}
+
+fn _event_begin(bool emulator, bool disk, int port) -> _Block {
+    let mut x = _signal(_Block(EVENT_BEGIN,hex"898c248c140000"),emulator,84); // T
+    if disk {
+        x = _signal(x,emulator,68); // D
+        x = _emit(x,hex"4c8d64244041bfa0ec0000"); // IDENTIFY DEVICE
+        return _relative(x,hex"e9",port);
+    }
+    // A serial-only kernel receives an opening event instead of IDENTIFY.
+    _relative(_emit(x,hex"4531ff31db"),hex"e9",EVENT_SAMPLE)
+}
+
+fn _event_call(int entry, bool serial, bool disk) -> _Block {
+    let mut x = _io_invoke(_Block(_io_callback(),b""),entry,true);
+    x = _relative(_emit(x,hex"4983ffff"),hex"0f84",EVENT_SETUP);
+    // The high word is the distance from the sample before the call.
+    x = _emit(x,hex"4889c148c1e920898c2494140000ffc981f94c4f1b00"); // 1..1789772
+    x = _relative(x,hex"0f83",EVENT_ERROR);
+    x = _emit(x,hex"89c0"); // zero-extend the I/O response
+    if serial { return _serial_dispatch(x,disk); }
+    _relative(x,hex"e9",EVENT_QUIET)
+}
+
+// Without COM1, only wait, stop and disk read are valid. Reject output
+// and UART continuation even if the source adapter was bypassed.
+fn _event_quiet(bool emulator) -> _Block {
+    let mut x = _relative(_Block(EVENT_QUIET,hex"6685c0"),hex"0f85",EVENT_ERROR);
+    x = _relative(_emit(x,hex"c1e81085c0"),hex"0f84",EVENT_WAIT);
+    x = _relative(_emit(x,hex"3d82000000"),hex"0f84",_io_read());
+    x = _relative(_emit(x,hex"83e80283f87f"),hex"0f87",EVENT_ERROR);
+    _stop(x,emulator)
+}
+
+// Sample on every input, completed read and output continuation. A
+// continuous stream of bytes cannot hide an expired deadline.
+fn _event_sample() -> _Block {
+    let x = _Block(EVENT_SAMPLE,hex"8b942488140000ed2384248c140000");
+    _relative(_emit(x,hex"89842490140000"),hex"e9",_io_callback())
+}
+
+fn _event_wait(bool serial) -> _Block {
+    let mut x = _Block(EVENT_WAIT,hex"be00000001"); // 2^24 attempts
+    if serial { x = _emit(x,hex"4183e51e"); } // retain line errors
+    let poll = _here(x);
+    if serial {
+        x = _emit(x,hex"bafd030000ec3cff");
+        x = _relative(x,hex"0f84",_serial_fail());
+        x = _relative(_emit(x,hex"4108c54183e51f"),hex"0f85",EVENT_BYTE);
+    }
+    x = _emit(x,hex"8b942488140000ed2384248c14000089c1"); // read PM timer
+    x = _emit(x,hex"2b8c2490140000238c248c1400003b8c2494140000");
+    x = _relative(x,hex"0f83",EVENT_WAKE); // (now - last) & mask >= delay
+    x = _relative(_emit(x,hex"f390ffce"),hex"0f85",poll);
+    _relative(x,hex"e9",EVENT_ERROR)
+}
+
+fn _event_parts(int entry, bool emulator, int shift, int mode) -> result<list<b.Patch>> {
+    let serial = (mode & 1) != 0;
+    let disk = (mode & 2) != 0;
+    let port = _ata_port(shift);
+    let wake = _Block(EVENT_WAKE,hex"4531ffbb0200000089842490140000");
+    let fail = _signal(_Block(EVENT_ERROR,b""),emulator,67); // C
+    let mut parts = [_part(_event_init()),_part(_event_setup()),
+        _part(_event_begin(emulator,disk,port)),_part(_event_call(entry,serial,disk)),
+        _part(_event_sample()),_part(_event_wait(serial)),
+        _part(_relative(wake,hex"e9",_io_callback())),
+        _part(_stop(_emit(fail,hex"b878000000"),emulator))];
+    if serial {
+        push(parts,_part(_serial_error(emulator)));
+        push(parts,_part(_serial_init(emulator,true)));
+        push(parts,_part(_serial_forward(EVENT_SAMPLE)));
+        push(parts,_part(_serial_send(emulator,disk)?));
+        push(parts,_part(_relative(_Block(_serial_rx(),b""),hex"e9",EVENT_WAIT)));
+        push(parts,_part(_serial_payload(_Block(EVENT_BYTE,b""))));
+    } else {
+        push(parts,_part(_event_quiet(emulator)));
+    }
+    if disk {
+        push(parts,_part(_io_issue(emulator,port)));
+        push(parts,_part(_ata_forward(shift,EVENT_SAMPLE)));
+        for p in _ata_transfer()? { push(parts,b.Patch(p.offset+shift,p.data)); }
+    }
+    ok(parts)
+}
