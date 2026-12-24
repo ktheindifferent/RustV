@@ -1680,6 +1680,12 @@ Set `URL` to the printed address. Fetch a prefix with
 `cmp build/part build/rustv-sdk.tar.gz`. Restart the example if you
 replace the archive.
 
+Run `python3 tools/contracts.py stdlib.document --stage 2 --cases 128 --seed 934100 --sdk-coverage`
+to check `core/runtime/document.rv`. Restrict the large buffers to
+the first four edge cases. Reject excess input before calling the
+converter and count the output bytes after conversion. Verify the
+four public calls against a missing converter pack.
+
 Keep `stdlib.system` desktop requests on the rejected side of validation.
 `stdlib.desktop_input` links the checks from `core/system.rv` directly to
 in-memory stand-ins through `COMPANIONS` and `FRAGMENTS` in

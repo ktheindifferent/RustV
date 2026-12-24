@@ -188,7 +188,7 @@
 
 - All six [desktop calls](docs/api/desktop.md) now use RustV for device names, session modes, event framing and screenshot checks. Invalid framebuffer or input paths are rejected before looking up the display engine.
 
-- All four [document calls](docs/api/document.md) use RustV. The module reports available converters and cache profiles, checks format signatures, selects converter arguments and enforces the input, output and timeout limits. Conversion still runs in an isolated worker.
+- All four [document calls](docs/api/document.md) use RustV. The module reports available converters and cache profiles, checks format signatures, selects converter arguments and enforces the input, output and timeout limits. Conversion still runs in an isolated worker. [Document trials](tests/contracts/stdlib/document.rv) check the signature search window, conversion timeout and exact input and output limits.
 
 - [Process calls](docs/api/process.md) use RustV for shell selection, output bounds, exit status, pipe framing and decoding. A full 64 KiB diagnostic ending in LF stays intact. Longer diagnostics keep their prefix and the next read starts on a new line. [Process trials](docs/contract-tests.md#check-child-processes) check capture and pipe limits with short-lived copies of the test program.
 

@@ -128,3 +128,71 @@ fn test_document_missing_inventory() -> result<unit> {
     test.equal(document.profile(tmp.path)?, "none");
     ok(())
 }
+
+fn test_document_capacity() -> result<unit> {
+    trials(|n| {
+        // The input ceiling counts every byte, including the signature.
+        // Use the direct callback so no large file reaches a converter.
+        if n==0 || n==1 {
+            let block = encoding.bytes(text.repeat(".",1<<20));
+            let start = buf.concat(b"%PDF-",block[..(1<<20)-5+n]);
+            let data = buf.concat(start,buf.join([block;63],b""));
+            test.equal(buf.len(data),(64<<20)+n);
+            let mut calls = 0;
+            let outcome = extract("PDF",data,|plan| {
+                calls += 1;
+                ok(plan.file)
+            });
+            test.equal(calls,1-n);
+            if n==0 { test.equal(outcome,ok("/work/document.pdf")); }
+            else { test.equal(outcome,err("document exceeds the 64 MiB input limit")); }
+        }
+        if n==2 || n==7 {
+            let suffix = if n==2 { "" } else { "!" };
+            let value = extract_for("CHM",b"ITSF",1,|plan| {
+                test.equal(plan.timeout,1);
+                ok(text.repeat("é",16<<20)+suffix)
+            });
+            if n==2 { test.equal(text.byte_len(value?),32<<20); }
+            else { test.equal(value,err("document exceeds the output limit")); }
+        }
+        let prefix = encoding.bytes(text.repeat(".",1016+draw(n,0)%8));
+        let pdf = buf.concat(prefix,b"%PDF-");
+        let timeout = [0,1,119999,120000,120001,n,MAX_INT][n%7];
+        let mut seen = 0;
+        let converted = extract_for("PdF",pdf,timeout,|plan| {
+            seen += 1;
+            test.equal(plan.args[0],"/usr/bin/pdftotext");
+            test.equal(plan.timeout,if timeout>120000 { 120000 } else { timeout });
+            ok(int_text(n))
+        });
+        if buf.len(pdf)<=1024 {
+            test.equal(seen,1);
+            test.equal(converted,ok(int_text(n)));
+        } else {
+            test.equal(seen,0);
+            test.equal(converted,err("document signature differs from its extension"));
+        }
+        ok(())
+    })
+}
+
+fn test_document_public_failures() -> result<unit> {
+    let empty = fs.temporary()?;
+    trials(|n| {
+        let suffix = ["PDF","doc","docx","rtf","chm","fb2","mobi","odt","epub","azw3"][n%10];
+        let body = encoding.bytes(text.repeat("?",draw(n,0)%160));
+        let mismatch = "document signature differs from its extension";
+        test.equal(document.extract(empty.path,suffix,body),err(mismatch));
+        test.equal(document.extract_for(empty.path,suffix,body,n),err(mismatch));
+        let pdf = buf.concat(b"%PDF-",body);
+        let err(why) = document.extract_for(empty.path,"PDF",pdf,n) else {
+            return err("missing converter accepted");
+        };
+        test.expect(text.starts_with(why,"cannot find SDK document engines: "),"unexpected conversion");
+        test.equal(document.capabilities(empty.path),"unavailable (requires bwrap and prlimit)");
+        test.equal(document.profile(empty.path)?, "none");
+        test.equal(list_len(fs.entries(empty.path)?),0);
+        ok(())
+    })
+}

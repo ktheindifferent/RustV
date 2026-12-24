@@ -371,6 +371,14 @@ escaped page fragments, exact progress values, finite meter ranges and
 chart coordinates. Run
 `python3 tools/contracts.py stdlib.multipart stdlib.sse stdlib.http stdlib.http_stream stdlib.html --cases 256`.
 
+Run `python3 tools/contracts.py stdlib.document --stage 2 --cases 128 --seed 934100 --sdk-coverage`.
+The [document trials](../tests/contracts/stdlib/document.rv) use a
+callback to check the exact 64 MiB input and 32 MiB output limits.
+Replay 0 and 1 for input size, and 2 and 7 for UTF-8 output size.
+Other trials place a PDF signature across the end of the 1,024-byte
+search window and check the timeout sent to the worker. The public
+entry points run against an empty directory.
+
 The [desktop tests](../tests/contracts/stdlib/desktop_input.rv) use
 in-memory replacements for the clipboard and notification services. They
 check the exact text passed on, host errors, NUL characters, blank titles
