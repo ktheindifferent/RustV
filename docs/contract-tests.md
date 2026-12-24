@@ -836,7 +836,15 @@ Run `python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2`
 for loopback checks. The [socket tests](../tests/contracts/stdlib/net.rv)
 compare complete messages against explicit network-order headers,
 preserve rejected prefixes and cover empty datagrams, orderly EOF and
-closed handles. They require no external service.
+closed handles. They require no external service. The port trials use
+numeric loopback addresses. Rejected read lengths must leave the
+queued first byte intact. After a client finishes writing it must still
+receive the complete reply. Replay `0` to check the 65,507-byte UDP
+limit on a closed handle without sending a large datagram.
+
+```sh
+python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2 --seed 182713 --cases 256 --sdk-coverage --timeout 1200
+```
 
 ## Check WebSocket handshakes and frames
 
@@ -1088,8 +1096,10 @@ The [playback tests](../tests/contracts/stdlib/playback.rv) pass silent
 frames through the RustV playback loop into an in-memory device. They
 count samples even when a frame spans reads or a write completes only
 part of a buffer. They check fallback formats and devices, slot order,
-truncated frames, upsampling and downsampling. A simulated clock tests
-the 30-second limit for stalled writes and drains without real delays.
+truncated frames, upsampling and downsampling. Interrupted reads and
+writes must return the original error even on the final partial buffer.
+A simulated clock tests the 30-second limit for stalled writes and
+drains without real delays.
 
 ```sh
 python3 tools/contracts.py stdlib.audio stdlib.playback stdlib.wav --stage 2 --cases 512 --seed 293129 --sdk-coverage --timeout 1200

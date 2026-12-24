@@ -4,6 +4,7 @@
 use std net;
 use std error;
 use std bytes;
+use std buffer;
 use std test;
 
 const SOCKET_MS = 10000;
@@ -76,4 +77,60 @@ fn test_net_datagrams() -> result<unit> {
     checked?;
     test.expect(is_err(net.udp_receive(right, SOCKET_MS)), "closed UDP handle");
     ok(())
+}
+
+fn test_net_ports_and_half_close() -> result<unit> {
+    trials(|n| {
+        let port = n & 65535;
+        let out = if n==MAX_INT { n } else { 65536 + port };
+        test.equal(net.resolve("127.0.0.1",port,SOCKET_MS)?,[f"127.0.0.1:{port}"]);
+        test.expect(is_err(net.resolve("127.0.0.1",out,SOCKET_MS)), "port truncation");
+        let malformed = [f"127.0.0.1:{out}", f"[::1%{4294967296+port}]:0",
+            f"[::1%{port}%1]:0", f"127.0.0.1:{port}x", f"[::1]:{out}", "127.0.0.1:"];
+        let value = malformed[draw(n,0)%list_len(malformed)];
+        test.expect(is_err(net.tcp_listen(value)), "invalid listener address");
+        test.expect(is_err(net.udp_bind(value)), "invalid datagram address");
+        // A closed socket distinguishes a legal datagram length from
+        // an excessive length without sending a large datagram.
+        if n==0 {
+            let udp = net.udp_bind("127.0.0.1:0")?;
+            net.udp_close(udp);
+            let data = buffer.fill(65508,0)?;
+            let err(fits) = net.udp_send(udp,udp.address,data[..65507],SOCKET_MS) else { return err("closed UDP"); };
+            let err(large) = net.udp_send(udp,udp.address,data,SOCKET_MS) else { return err("excess UDP"); };
+            test.equal(fits,"socket closed");
+            test.equal(large,"UDP payload exceeds 65507 bytes");
+        }
+        // Limit churn on ephemeral ports during a long run.
+        if n%8!=0 { return ok(()); }
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let ok(client) = net.tcp_connect_detailed(room.address,SOCKET_MS) else { return err("connect"); };
+        let some(server) = net.tcp_accept(room,SOCKET_MS)? else { return err("accept"); };
+        net.listener_close(room);
+        let payload = sample_bytes(n,1+draw(n,1)%63);
+        net.tcp_write(client,payload,SOCKET_MS)?;
+        net.tcp_finish(client,SOCKET_MS)?;
+        // Reject invalid lengths without consuming the queued first byte.
+        for bad in [0,16777217,MAX_INT] {
+            let err(reason) = net.tcp_read_detailed(server,bad,SOCKET_MS) else { return err("read bound"); };
+            test.equal(error.kind(reason),some("invalid_input"));
+            test.expect(is_err(net.tcp_read(server,bad,SOCKET_MS)), "plain read bound");
+        }
+        test.expect(is_err(net.tcp_read_exact(server,16777217,SOCKET_MS)), "exact read bound");
+        test.expect(is_err(net.tcp_receive_frame(server,MAX_INT,SOCKET_MS)), "frame bound");
+        let ok(first) = net.tcp_read_detailed(server,1,SOCKET_MS) else { return err("detailed read"); };
+        test.equal(first,some(payload[..1]));
+        test.equal(net.tcp_read_exact(server,bytes.len(payload)-1,SOCKET_MS)?,some(payload[1..]));
+        test.equal(net.tcp_read(server,1,SOCKET_MS)?,some(b""));
+        // Finishing one direction preserves the reply in the other.
+        net.tcp_write(server,payload,SOCKET_MS)?;
+        net.tcp_finish(server,SOCKET_MS)?;
+        test.equal(net.tcp_read_exact(client,bytes.len(payload),SOCKET_MS)?,some(payload));
+        test.equal(net.tcp_read(client,1,SOCKET_MS)?,some(b""));
+        net.tcp_close(server);
+        net.tcp_close(client);
+        let err(closed) = net.tcp_read_detailed(client,16777216,SOCKET_MS) else { return err("closed"); };
+        test.equal(error.kind(closed),some("closed"));
+        ok(())
+    })
 }

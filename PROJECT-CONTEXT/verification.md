@@ -1449,6 +1449,15 @@ clock. The runner redirects the host import and blanks host function
 declarations. `tests/contract_runner.py` checks all other lines against
 the originals. Inspect direct source coverage for these calls with
 `python3 tools/contracts.py stdlib.playback --stage 2 --cases 512 --seed 293129 --sdk-coverage --timeout 1200`.
+Replay `0` for an exact 4,096-sample converted block and an interrupted
+full write. Check reader errors at the first read, at refill and while
+skipping the tail of a downsampled recording.
+
+Run `python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2 --cases 256 --seed 182713 --sdk-coverage --timeout 1200`.
+Keep `tcp_connect_detailed` and both directions of `tcp_finish` inside
+`trials` so the case trace includes these calls. Use loopback only.
+Check the UDP limit against a closed socket to avoid platform-specific
+fragmentation of large datagrams.
 
 When adding a property, vary inputs to the function under test, including
 cases that already call it during setup. `stdlib.math` determines signed
