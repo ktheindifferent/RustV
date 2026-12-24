@@ -296,8 +296,8 @@ build/bytes.rs: $(BYTE_SOURCES) build/rustv0 Makefile
 ZIP_SOURCES := core/zip_layout.rv core/zip_writer.rv
 SYNTAX_SOURCES := core/utf8_decode.rv core/syntax_lexer.rv core/syntax_arena.rv core/syntax_repair.rv \
     core/syntax_machine.rv core/syntax_walk.rv core/syntax_engine.rv core/syntax_languages.rv \
-    core/syntax_external.rv core/syntax_cpp.rv core/syntax_rust.rv
-SYNTAX_TABLES := core/syntax_java.bin core/syntax_go.bin core/syntax_c.bin core/syntax_cpp.bin core/syntax_rust.bin
+    core/syntax_external.rv core/syntax_cpp.rv core/syntax_rust.rv core/syntax_script.rv
+SYNTAX_TABLES := core/syntax_java.bin core/syntax_go.bin core/syntax_c.bin core/syntax_cpp.bin core/syntax_rust.bin core/syntax_javascript.bin
 build/syntax_machine.rs: $(SYNTAX_SOURCES) $(SYNTAX_TABLES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(SYNTAX_SOURCES))
 

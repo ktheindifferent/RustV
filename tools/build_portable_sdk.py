@@ -162,7 +162,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("local_page", [ROOT / "core/local_page.rv"], "emit-sync", "--inline")
     syntax = ("utf8_decode", "syntax_lexer", "syntax_arena", "syntax_repair", "syntax_machine",
               "syntax_walk", "syntax_engine", "syntax_languages",
-              "syntax_external", "syntax_cpp", "syntax_rust")
+              "syntax_external", "syntax_cpp", "syntax_rust", "syntax_script")
     translate("syntax_machine", [ROOT / f"core/{x}.rv" for x in syntax], "emit-sync", "--inline")
     translate("parquet_number", [ROOT / f"core/{part}.rv" for part in
               ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")

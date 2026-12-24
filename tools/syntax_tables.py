@@ -22,6 +22,7 @@ SOURCES = {
     "c": ("tree-sitter-c-0.24.2", "a9b2eb57a55fed6b00812912e730b7a275cf4fe98bfd6a5d76263d4438371728", "src/parser.c"),
     "cpp": ("tree-sitter-cpp-0.23.4", "df2196ea9d47b4ab4a31b9297eaa5a5d19a0b121dceb9f118f6790ad0ab94743", "src/parser.c"),
     "rust": ("tree-sitter-rust-0.24.2", "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45", "src/parser.c"),
+    "javascript": ("tree-sitter-javascript-0.23.1", "bf40bf599e0416c16c125c3cec10ee5ddc7d1bb8b0c60fa5c4de249ad34dc1b1", "src/parser.c"),
 }
 
 # SHA-256 of each packed table as shipped in core/.
@@ -31,6 +32,7 @@ TABLES = {
     "c": "2836744efee562035d9993fdcac557da3a3523f0a0c5f8cbfc0ce1a38d5ba033",
     "cpp": "010dd987a47203fe45f7cafeff77a83442de68f6f409334254ac3f6e47c30f6f",
     "rust": "4930ead92f42ecc322966869c90776904db4bb258dfb7895b55c4f952b345dd6",
+    "javascript": "d4175e33fef58d1682d2262b1892515f82b479dd77532f52c91c1371dab54a7e",
 }
 
 

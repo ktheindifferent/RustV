@@ -92,7 +92,7 @@ fn test_syntax_edits() -> result<unit> {
         for i in 0..15 {
             source += inputs[draw(n, i) % list_len(inputs)];
         }
-        for language in ["java", "go", "c", "cpp", "rust"] {
+        for language in ["java", "go", "c", "cpp", "rust", "javascript"] {
             let tree = syntax.parse(language, source)?;
             let nodes = syntax.nodes(tree, [], ~0);
             test.expect(list_len(nodes) > 0, "root");
@@ -202,5 +202,24 @@ fn test_rust_delimiters() -> result<unit> {
     let deep = "fn f(){ " + text.repeat("g(", 1024) + "0" + text.repeat(")", 1024) + "; }";
     let nested = syntax.parse("rust", deep)?;
     test.equal(list_len(syntax.nodes(nested, ["call_expression"], ~0)), 1024);
+    ok(())
+}
+
+fn test_javascript_semicolons() -> result<unit> {
+    let source = "const f = (x) => `hi ${x}`\nlet t = f(2) // hi\nx ? .4 : .5";
+    let tree = syntax.parse("javascript", source)?;
+    test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+    let declarations = syntax.nodes(tree, ["lexical_declaration"], ~0);
+    test.equal(list_len(declarations), 2);
+    test.equal(syntax.text(declarations[1], ~0), "let t = f(2) // hi");
+    let subs = syntax.nodes(tree, ["template_substitution"], ~0);
+    test.equal(list_len(subs), 1);
+    test.equal(syntax.text(subs[0], ~0), "${x}");
+    let ternary = syntax.nodes(tree, ["ternary_expression"], ~0);
+    test.equal(list_len(ternary), 1);
+    let some(no) = syntax.field(ternary[0], "alternative") else { return err("alternative"); };
+    test.equal(syntax.text(no, ~0), ".5");
+    let chain = syntax.parse("javascript", "x\n .f(value ?? 0)\n .g(y?.z)")?;
+    test.equal(list_len(syntax.nodes(chain, ["call_expression"], ~0)), 2);
     ok(())
 }
