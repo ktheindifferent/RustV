@@ -1027,6 +1027,18 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `raster_svg_scan.rv` accumulates horizontal coverage over eight subrows. Compose premultiplied layers once and convert to straight bytes only at the final image boundary. `raster_svg_filter.rv` resolves earlier named inputs and their color spaces before each [filter primitive](https://www.w3.org/TR/filter-effects-1/). Run `python3 tools/contracts.py stdlib.raster_svg`, `python3 tests/raster_filters.py` and `python3 tests/qr.py`. Keep CSS names in `raster_svg_palette.rv` aligned with `core/color_names.rv`.
 
+## Hash snapshots
+
+The [BLAKE3 vectors](https://github.com/BLAKE3-team/BLAKE3/blob/master/test_vectors/test_vectors.json)
+use a repeating 251-byte pattern. `tests/contracts/stdlib/hash.rv` checks
+all three modes, extended output, snapshot forks and files. A full last
+block remains pending until more data arrives. The stack has one subtree
+per set bit of the committed chunk count. At a 64 KiB boundary,
+`core/blake3_files.rv` assigns aligned subtrees to workers. The host
+always reserves at least one byte after queued work and joins results
+in order. That final byte distinguishes a complete non-root subtree
+from a root, which needs its full compression input for output seeking.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.

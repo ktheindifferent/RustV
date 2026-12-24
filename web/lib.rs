@@ -144,6 +144,8 @@ pub mod neural;
 pub mod tensor;
 #[path = "../stdlib/modules/numeric.rs"]
 pub mod numeric;
+#[path = "../stdlib/modules/hash.rs"]
+pub mod hash;
 #[path = "../stdlib/modules/seeded.rs"]
 pub mod random;
 #[cfg(not(feature = "console-only"))]

@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// All snapshots are immutable. Host calls lend bytes for one synchronous
+// operation, allocate fresh output, or compare using a constant-time primitive.
+use native;
+
+host fn _borrow<T>(bytes data, fn(native.View) -> T read) -> T;
+host fn _utf8(text value) -> bytes;
+host fn _bytes(int size, fn(native.Buffer) -> unit fill) -> bytes;
+host fn _secure_compare(bytes first, bytes second) -> bool;
+
+fn adler32(bytes data) -> int {
+    _borrow(data, |view| native.adler32(view))
+}
+
+fn adler32_append(int previous, bytes data) -> int {
+    _borrow(data, |view| native.adler32_append(previous, view))
+}
+
+fn crc32(bytes data) -> int {
+    _borrow(data, |view| native.crc32(view))
+}
+
+fn crc32_append(int previous, bytes data) -> int {
+    _borrow(data, |view| native.crc32_append(previous, view))
+}
+
+fn blake3() -> Blake3 {
+    _b3_start(_b3_iv(), 0u32)
+}
+
+fn _b3_key(native.View data) -> result<Blake3> {
+    if native.length(data) != 32 { return err("expected 32 BLAKE3 key bytes"); }
+    let mut words = array[0u32; 8];
+    for i in 0..8 { words[i] = _b3_load(data, 4*i); }
+    ok(_b3_start(words, 16u32))
+}
+
+fn keyed(bytes key) -> result<Blake3> {
+    _borrow(key, |view| _b3_key(view))
+}
+
+fn derive_key(text context) -> Blake3 {
+    let state = update(_b3_start(_b3_iv(), 32u32), _utf8(context));
+    let node = _b3_root(state);
+    let key = _b3_low(_b3_compress(node.chain, node.block, 0, node.size, node.flags | 8u32));
+    _b3_start(key, 64u32)
+}
+
+fn update(Blake3 state, bytes bytes) -> Blake3 {
+    _borrow(bytes, |view| _b3_feed(state, view))
+}
+
+fn digest(Blake3 state) -> bytes {
+    _b3_output(_b3_root(state), 0, 32)
+}
+
+fn output(Blake3 state, int offset, int length) -> result<bytes> {
+    if length > 16 * 1024 * 1024 { return err("read at most 16 MiB of hash output per call"); }
+    ok(_b3_output(_b3_root(state), offset, length))
+}
+
+fn equal(bytes first, bytes second) -> bool {
+    _secure_compare(first, second)
+}

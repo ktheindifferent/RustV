@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// File I/O and thread scheduling belong to the host. The tree shape,
+// chunk indexing and ordered joins follow the same rules on every host.
+use native;
+
+struct _B3Job(_B3Cv key, u32 mode, int first);
+struct _B3Branch(_B3Cv cv);
+
+fn _b3_batch() -> int { 64 * 1024 }
+
+fn _b3_prefix(Blake3 state) -> int {
+    let size = _b3_batch();
+    (size - ((state.chunks % (size / 1024)) * 1024 + state.used) % size) % size
+}
+
+// Only start workers if at least one byte will follow all complete
+// batches. The last block must stay available for root output.
+fn _b3_begin(Blake3 state) -> Blake3 {
+    if state.used == 0 { return state; }
+    let leaf = _b3_leaf(state.chain, state.block, state.chunks, state.used, state.mode);
+    let chunks = state.chunks + 1;
+    let stack = _b3_push(state.key, state.mode, state.stack, _b3_cv(leaf), chunks);
+    Blake3(state.key, state.mode, state.key, array[0u32; 16], chunks, 0, stack)
+}
+
+fn _b3_job(Blake3 state, int pending) -> _B3Job {
+    _B3Job(state.key, state.mode, state.chunks + pending * (_b3_batch() / 1024))
+}
+
+fn _b3_worker(_B3Job job, native.View data) -> _B3Branch {
+    _B3Branch(_b3_tree(job.key, job.mode, job.first, data, 0, _b3_batch() / 1024))
+}
+
+fn _b3_join(Blake3 state, _B3Branch branch) -> Blake3 {
+    let width = _b3_batch() / 1024;
+    let chunks = state.chunks + width;
+    let stack = _b3_push(state.key, state.mode, state.stack, branch.cv, chunks / width);
+    Blake3(state.key, state.mode, state.key, array[0u32; 16], chunks, 0, stack)
+}

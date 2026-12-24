@@ -2,6 +2,8 @@
 
 A BLAKE3 state is an immutable snapshot. Bind the returned state after every update. Branch from a shared prefix to hash related inputs, or hash a reader or a stable file. See the [checksum CLI](../cli.md#hash-a-stream). For formats that specify CRC-32 or Adler-32, [check a stream in chunks](#check-a-compressed-stream).
 
+In-memory operations work on native targets, compiled WebAssembly and the playground. Readers, file access and worker pools require a native target.
+
 ## Hash a message in pieces
 
 Feeding `ab` and `c` in sequence produces the same digest as hashing `abc` at once. Read four bytes of extended output for a short display label, then compare the complete digests.
@@ -78,7 +80,7 @@ Start BLAKE3 in key-derivation mode with a context string. Feed the input materi
 
 Start a keyed BLAKE3 state from exactly 32 bytes. Any other key length returns an error.
 
-## Compare a streamed file with a mapped file
+## Compare a reader with a file hashed in parallel
 
 Use an existing `input.dat` file that will stay unchanged during both reads. Reuse a pool across files. Streaming is also suitable for an input whose length is unknown.
 
@@ -106,7 +108,7 @@ Create a reusable parallel hashing pool. Zero requests the runtime default. Unsu
 
 ### `hash.mapped`
 
-Hash a file using the supplied worker pool and return the updated state. The parallel implementation can map the file into memory. Keep the source unchanged while it is being read. File access errors propagate.
+Hash a file using the supplied worker pool and return the updated state. `mapped` now reads bounded blocks. Workers hash independent 64 KiB batches and join them in file order. Keep the source unchanged while it is being read. File access errors propagate.
 
 ## Check a compressed stream
 

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// BLAKE3 compression, draft-aumasson-blake3-00 section 3.
+// Block words, including the counter halves, are little endian.
+use native;
+use std math;
+
+type _B3Cv = array<u32, 8>;
+type _B3Block = array<u32, 16>;
+
+fn _b3_iv() -> _B3Cv {
+    array[
+        0x6a09e667u32, 0xbb67ae85u32, 0x3c6ef372u32, 0xa54ff53au32,
+        0x510e527fu32, 0x9b05688cu32, 0x1f83d9abu32, 0x5be0cd19u32
+    ]
+}
+
+fn _b3_word(int value) -> u32 {
+    option_unwrap_or(to_u32(value & 0xffffffff), 0u32)
+}
+
+fn _b3_load(native.View data, int at) -> u32 {
+    let n = native.u32(data, at);
+    _b3_word(if native.little_endian() { n } else { math.swap_bytes32(n) })
+}
+
+fn _b3_g(_B3Block v, int a, int b, int c, int d, u32 x, u32 y) -> _B3Block {
+    let mut s = v;
+    s[a] = math.wrapping_add(math.wrapping_add(s[a], s[b]), x);
+    s[d] = math.rotate_right(s[d] ^ s[a], 16);
+    s[c] = math.wrapping_add(s[c], s[d]);
+    s[b] = math.rotate_right(s[b] ^ s[c], 12);
+    s[a] = math.wrapping_add(math.wrapping_add(s[a], s[b]), y);
+    s[d] = math.rotate_right(s[d] ^ s[a], 8);
+    s[c] = math.wrapping_add(s[c], s[d]);
+    s[b] = math.rotate_right(s[b] ^ s[c], 7);
+    s
+}
+
+fn _b3_round(_B3Block v, _B3Block m) -> _B3Block {
+    let mut s = _b3_g(v, 0, 4, 8, 12, m[0], m[1]);
+    s = _b3_g(s, 1, 5, 9, 13, m[2], m[3]);
+    s = _b3_g(s, 2, 6, 10, 14, m[4], m[5]);
+    s = _b3_g(s, 3, 7, 11, 15, m[6], m[7]);
+    s = _b3_g(s, 0, 5, 10, 15, m[8], m[9]);
+    s = _b3_g(s, 1, 6, 11, 12, m[10], m[11]);
+    s = _b3_g(s, 2, 7, 8, 13, m[12], m[13]);
+    _b3_g(s, 3, 4, 9, 14, m[14], m[15])
+}
+
+fn _b3_compress(_B3Cv chain, _B3Block block, int count, int size, u32 flags) -> _B3Block {
+    let iv = _b3_iv();
+    let mut s = array[
+        chain[0], chain[1], chain[2], chain[3], chain[4], chain[5], chain[6], chain[7],
+        iv[0], iv[1], iv[2], iv[3], _b3_word(count), _b3_word(count >> 32), _b3_word(size), flags
+    ];
+    let mut m = block;
+    for round in 0..7 {
+        s = _b3_round(s, m);
+        if round != 6 {
+            m = array[
+                m[2], m[6], m[3], m[10], m[7], m[0], m[4], m[13],
+                m[1], m[11], m[12], m[5], m[9], m[14], m[15], m[8]
+            ];
+        }
+    }
+    for i in 0..8 {
+        s[i] = s[i] ^ s[i+8];
+        s[i+8] = s[i+8] ^ chain[i];
+    }
+    s
+}
+
+fn _b3_low(_B3Block block) -> _B3Cv {
+    array[block[0], block[1], block[2], block[3], block[4], block[5], block[6], block[7]]
+}

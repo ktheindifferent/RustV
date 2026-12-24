@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// BLAKE3 leaves consist of up to sixteen 64-byte blocks. Keep the last
+// block pending even when full, since a caller may finish or fork here.
+use native;
+
+struct Blake3(private _B3Cv key, private u32 mode, private _B3Cv chain,
+              private _B3Block block, private int chunks, private int used,
+              private list<_B3Cv> stack);
+
+struct _B3Node(_B3Cv chain, _B3Block block, int count, int size, u32 flags);
+
+fn _b3_start(_B3Cv key, u32 mode) -> Blake3 {
+    Blake3(key, mode, key, array[0u32; 16], 0, 0, list<_B3Cv>())
+}
+
+fn _b3_cv(_B3Node node) -> _B3Cv {
+    _b3_low(_b3_compress(node.chain, node.block, node.count, node.size, node.flags))
+}
+
+fn _b3_parent(_B3Cv key, u32 mode, _B3Cv left, _B3Cv right) -> _B3Node {
+    let block = array[
+        left[0], left[1], left[2], left[3], left[4], left[5], left[6], left[7],
+        right[0], right[1], right[2], right[3], right[4], right[5], right[6], right[7]
+    ];
+    _B3Node(key, block, 0, 64, mode | 4u32)
+}
+
+fn _b3_leaf(_B3Cv chain, _B3Block block, int count, int used, u32 mode) -> _B3Node {
+    let start = if used <= 64 { 1u32 } else { 0u32 };
+    let size = if used == 0 { 0 } else { ((used - 1) & 63) + 1 };
+    _B3Node(chain, block, count, size, mode | start | 2u32)
+}
+
+// One stack entry per set bit in the number of completed chunks. Adding
+// a subtree combines equal-height siblings for every binary carry.
+fn _b3_push(_B3Cv key, u32 mode, list<_B3Cv> stack, _B3Cv cv, int count) -> list<_B3Cv> {
+    let mut peaks = stack;
+    let mut right = cv;
+    let mut n = count;
+    while (n & 1) == 0 {
+        let left = peaks[list_len(peaks) - 1];
+        list_pop(peaks);
+        right = _b3_cv(_b3_parent(key, mode, left, right));
+        n = n >> 1;
+    }
+    push(peaks, right);
+    peaks
+}
+
+fn _b3_root(Blake3 state) -> _B3Node {
+    let mut node = _b3_leaf(state.chain, state.block, state.chunks, state.used, state.mode);
+    let mut peaks = state.stack;
+    while let some(left) = list_pop(peaks) {
+        node = _b3_parent(state.key, state.mode, left, _b3_cv(node));
+    }
+    node
+}
+
+fn _b3_words(native.View data, int at) -> _B3Block {
+    let mut words = array[0u32; 16];
+    for i in 0..16 { words[i] = _b3_load(data, at + 4*i); }
+    words
+}
+
+// A complete non-root subtree with a power-of-two number of chunks.
+// File workers and the serial path share this compression loop.
+fn _b3_tree(_B3Cv key, u32 mode, int first, native.View data, int at, int width) -> _B3Cv {
+    if width == 1 {
+        let mut cv = key;
+        for i in 0..16 {
+            let kind = if i == 0 { 1u32 } else if i == 15 { 2u32 } else { 0u32 };
+            cv = _b3_low(_b3_compress(cv, _b3_words(data, at + 64*i), first, 64, mode | kind));
+        }
+        return cv;
+    }
+    let half = width >> 1;
+    let left = _b3_tree(key, mode, first, data, at, half);
+    let right = _b3_tree(key, mode, first + half, data, at + 1024*half, half);
+    _b3_cv(_b3_parent(key, mode, left, right))
+}
+
+fn _b3_feed(Blake3 state, native.View data) -> Blake3 {
+    let size = native.length(data);
+    let mut stack = state.stack;
+    let mut chain = state.chain;
+    let mut block = state.block;
+    let mut chunks = state.chunks;
+    let mut used = state.used;
+    let mut i = 0;
+    while i < size {
+        if used == 1024 {
+            let cv = _b3_cv(_b3_leaf(chain, block, chunks, used, state.mode));
+            chunks += 1;
+            stack = _b3_push(state.key, state.mode, stack, cv, chunks);
+            chain = state.key;
+            block = array[0u32; 16];
+            used = 0;
+        }
+        if used == 0 && size - i > 1024 {
+            let mut width = 1;
+            while (chunks & width) == 0 && size - i > width * 2048 { width = width << 1; }
+            let cv = _b3_tree(state.key, state.mode, chunks, data, i, width);
+            chunks += width;
+            stack = _b3_push(state.key, state.mode, stack, cv, chunks / width);
+            i += width * 1024;
+            continue;
+        }
+        if used != 0 && (used & 63) == 0 {
+            let flags = if used == 64 { state.mode | 1u32 } else { state.mode };
+            chain = _b3_low(_b3_compress(chain, block, chunks, 64, flags));
+            block = array[0u32; 16];
+        }
+        if (used & 63) == 0 && size - i >= 64 {
+            block = _b3_words(data, i);
+            used += 64;
+            i += 64;
+        } else {
+            let word = (used & 63) >> 2;
+            block[word] = block[word] | (_b3_word(native.u8(data, i)) << ((used & 3) * 8));
+            used += 1;
+            i += 1;
+        }
+    }
+    Blake3(state.key, state.mode, chain, block, chunks, used, stack)
+}
+
+// Each seek starts directly at its root output block. Never add offset
+// and length, so even a slice crossing the largest int remains defined.
+fn _b3_output(_B3Node node, int offset, int length) -> bytes {
+    _bytes(length, |out| {
+        let mut count = offset >> 6;
+        let mut skip = offset & 63;
+        let mut i = 0;
+        while i < length {
+            let words = _b3_compress(node.chain, node.block, count, node.size, node.flags | 8u32);
+            while skip < 64 && i < length {
+                let byte = (words[skip >> 2] >> ((skip & 3) * 8)) & 255u32;
+                native.put_u8(out, i, option_unwrap_or(to_int(byte), 0));
+                skip += 1;
+                i += 1;
+            }
+            skip = 0;
+            count += 1;
+        }
+    })
+}

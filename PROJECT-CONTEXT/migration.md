@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/hash.rv`, `core/blake3.rv`, `core/blake3_compress.rv` and `core/blake3_files.rv` handle BLAKE3, including key derivation, output seeking and parallel subtrees. `stdlib/modules/hash_files.rs` hosts file and thread operations. `hash.equal` retains `constant_time_eq` for equal-length buffers. Run `make build/hash.rs` and `python3 tools/contracts.py stdlib.hash --stage 2` after rebuilding the SDK.
+
 When adapting a flat list to a second generated runtime, use
 `RvList::from_shared(list.into_shared())` for identical element types.
 This keeps reads constant-space even when the caller retains its list.

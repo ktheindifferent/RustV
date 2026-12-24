@@ -305,6 +305,10 @@ build/snappy.rs: core/snappy.rv build/rustv0 Makefile
 build/checksum.rs: core/checksum.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
+HASH_SOURCES := core/hash.rv core/blake3.rv core/blake3_compress.rv core/blake3_files.rv
+build/hash.rs: $(HASH_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(HASH_SOURCES))
+
 COLOR_SOURCES := core/color.rv core/color_spaces.rv core/color_gradient.rv core/color_distance.rv core/color_names.rv core/color_terminal.rv core/color_parse.rv core/color_format.rv core/random_draw.rv core/color_palette.rv
 build/color.rs: $(COLOR_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
@@ -425,7 +429,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
-SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
+SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
@@ -519,7 +523,7 @@ build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lant
 build/lantern_art.rs: core/lantern_art.rv core/lantern_math.rv core/lantern_burst.rv core/lantern_sparks.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
-build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
+build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
 	python3 tools/build_web_frontend.py
 
 docs: build/rustv-frontend.wasm build/rustv0
@@ -907,6 +911,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/test-byte-search
 	build/rustv2 emit-sync --slices core/checksum.rv -o build/checksum-stage2.rs
 	cmp build/checksum.rs build/checksum-stage2.rs
+	build/rustv2 emit-sync --inline $(HASH_SOURCES) -o build/hash-stage2.rs
+	cmp build/hash.rs build/hash-stage2.rs
 	build/rustv2 emit-sync --slices $(COMPRESSION_SOURCES) -o build/compression-stage2.rs
 	cmp build/compression.rs build/compression-stage2.rs
 	python3 tests/compression.py
