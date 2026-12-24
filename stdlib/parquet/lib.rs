@@ -17,6 +17,8 @@ mod numbers {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/parquet_number.rs"));
 }
 mod browser;
+#[doc(hidden)]
+pub mod storage;
 mod writer;
 
 use rustv_std::{prelude::*, worker, RvList};

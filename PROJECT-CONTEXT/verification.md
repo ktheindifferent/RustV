@@ -606,6 +606,14 @@ After changing the Rust or script scanners, replay `254` for a 255-hash
 delimiter and `1` for `instanceof`. Keep these and the TSX expression
 inside trials so the external scanner branches are measured.
 
+For sharding, build `make build/gitbox` and run
+`python3 tests/gitbox_shard_recovery.py build/gitbox` and
+`python3 tests/gitbox_retirement.py build/gitbox`. Use
+`GITBOX_RUSTV_BIN="$PWD/build/gitbox" cargo test --locked --offline --config build/vendor.toml --manifest-path ports/gitbox/compat/Cargo.toml --target-dir build/gitbox-compat`.
+The standalone client shares `ports/gitbox/storage/shard_api.rs` and
+receives file identities from the worker's checksum pass. Exercise both
+replacement and in-place edits before trusting a cached location.
+
 For reader changes, `test_parquet_encodings` builds V1 and V2 files
 independently of the writer. `test_parquet_timestamp_units` covers UTC
 milliseconds with matching and mismatched Arrow units. Use PyArrow to

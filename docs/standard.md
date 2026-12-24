@@ -508,7 +508,7 @@ Try changing the label to `"42_build"` to see the validation error. The pattern 
 
 [Stream a file](api/fs.md#stream-a-file-in-the-background) with `fs.lines` or `fs.chunks`. Both return bounded task queues that you can select alongside other streams of the same type. [Watch for edits](api/fs.md#watch-for-edits) with `fs.watch_next` for individual paths or `fs.watch_change` for a single refresh signal.
 
-Git object access, archive I/O, Parquet operations and document conversion run on blocking workers. The underlying crates compile during SDK construction.
+Git object access, archive I/O, Parquet operations and document conversion run on blocking workers. The SDK builds these modules ahead of time. Gitbox and `std parquet` share the RustV reader and writer. Gitbox preserves one repository per row group and reads just the identity columns when rebuilding its resume index.
 
 `git.fetch_update(repo)` fetches the tracking branch and returns a `git.FetchedUpdate`. `git.fetch_update_at(repo, address)` also verifies the origin before using selected SSH credentials. The public and credential-scoped variants are `fetch_update_public(repo, address)` and `fetch_update_https(repo, address, pair)`. When the result’s `status` is `behind`, call `git.apply_update(fetched)` to fast-forward. The SDK verifies the branch, both commit IDs and worktree state again before applying the update. You can report the fetch and the fast-forward separately.
 

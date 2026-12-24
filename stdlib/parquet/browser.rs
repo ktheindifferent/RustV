@@ -88,7 +88,7 @@ fn header(file: &mut File, pos: u64, remaining: u64) -> Result<Head, Failure> {
 }
 
 #[derive(Default)]
-struct Decoder {
+pub(super) struct Decoder {
     zstd: Option<zstd::bulk::Decompressor<'static>>,
 }
 
@@ -210,7 +210,7 @@ impl Decoder {
         Ok(RvList::from_vec(out))
     }
 
-    fn read_column(
+    pub(super) fn read_column(
         &mut self,
         file: &mut File,
         node: &Branch,

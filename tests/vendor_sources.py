@@ -66,6 +66,10 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"gif", "color_quant"})
     assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
     assert resolved.isdisjoint({"arrow-json", "arrow-cast", "arrow-ord", "lexical-core"})
+    assert not any(name == "parquet" or name.startswith("arrow-") for name in resolved)
+    compat = vendor_sdk.ROOT / "ports/gitbox/compat"
+    assert not any(p["name"] == "parquet" or p["name"].startswith("arrow-")
+                   for p in vendor_sdk.packages(compat))
     assert not any(name == "tree-sitter" or name.startswith("tree-sitter-") for name in resolved)
     assert "streaming-iterator" not in resolved
     for language, digest in syntax_tables.TABLES.items():

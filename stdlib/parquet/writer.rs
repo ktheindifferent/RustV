@@ -37,7 +37,7 @@ impl<W: Write> Writer<W> {
         })
     }
 
-    fn group(&mut self, cells: Vec<Cell>) -> Result<(), Failure> {
+    pub(super) fn group(&mut self, cells: Vec<Cell>) -> Result<(), Failure> {
         if cells.is_empty() {
             return Ok(());
         }
@@ -81,12 +81,16 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<W, Failure> {
+    pub(super) fn finish(self) -> Result<W, Failure> {
+        self.finish_with(RvList::from_vec(Vec::new()))
+    }
+
+    pub(super) fn finish_with(mut self, entries: RvList<(String, String)>) -> Result<W, Failure> {
         let footer = block_on(rv__footer(
             self.layout,
             self.rows,
             RvList::from_vec(self.groups),
-            RvList::new(vec![]),
+            entries,
         ))?;
         self.output.write_all(&footer)?;
         self.output.flush()?;

@@ -8,7 +8,6 @@ pub mod research;
 #[path = "../../storage/research_policy.rs"]
 mod research_policy;
 #[allow(dead_code)]
-#[path = "../../storage/shard.rs"]
 mod shards;
 mod worker;
 

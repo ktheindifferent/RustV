@@ -4,7 +4,7 @@ import json
 import hashlib
 import fcntl
 import base64
-import ssl
+from http_component import tls_peer
 import os
 from pathlib import Path
 import subprocess
@@ -484,12 +484,8 @@ with tempfile.TemporaryDirectory() as tmp:
             missing_objects.clear()
             lfs_phase(["fetching","up_to_date","lfs_pulling","lfs_pulled"],second)
         original_base=base
-        cert,key=root/"tls.pem",root/"tls.key"
-        subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=fixture",
-                        "-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",cert],check=True,capture_output=True)
+        tls,cert=tls_peer(root)
         with ThreadingHTTPServer(("127.0.0.1",0),Handler) as secure:
-            tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            tls.load_cert_chain(cert,key)
             secure.socket=tls.wrap_socket(secure.socket,server_side=True)
             base=f"https://127.0.0.1:{secure.server_port}"
             threading.Thread(target=secure.serve_forever,daemon=True).start()
