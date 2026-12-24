@@ -263,6 +263,7 @@
 
 ### Fixed
 
+- Constructor payload errors point to the enum variant in calls such as `Request::<int>::Clear(1)`. The compiler now checks payloads, positional and named arguments, missing variants and spelling suggestions in RustV.
 - The portable SDK and optional HTTP client build with the same Tokio runtime after the URL parser change.
 - The [SVG reader](docs/api/raster.md#rasterdecode_svg) resolves IDs ending in XML character references and preserves actual trailing whitespace. Wide erosion and dilation filters now reach pixels at the opposite edge of the image.
 - `make docs` now generates the encoding, URL and UUID modules needed by the Playground on a fresh checkout.

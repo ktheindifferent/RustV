@@ -7,6 +7,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[path = "type_aliases.rs"]
 mod type_aliases;
+#[cfg(rv_scanner)]
+#[path = "constructor_checks.rs"]
+mod constructor_checks;
+#[cfg(rv_scanner)]
+pub(super) use constructor_checks::arguments;
+#[cfg(rv_scanner)]
+use constructor_checks::{callback, count, exhaustive, named};
 
 #[derive(Clone)]
 pub(super) enum Fields<F = BTreeSet<String>> {
@@ -695,20 +702,13 @@ impl Declarations {
             }
             Usage::Callback(name, expected) => {
                 if let Some(&actual) = self.functions.get(&name) {
-                    if actual != expected {
-                        return Err(format!(
-                            "callback {name} must take {}, got {actual}",
-                            arguments(expected)
-                        ));
-                    }
+                    callback(&name, expected, actual)?;
                 }
             }
             Usage::Product(cases) => cases.check(self)?,
             Usage::Match(name, covered) => {
                 if let Some(Declaration::Enum(variants)) = self.types.get(&name) {
-                    if let Some(missing) = variants.keys().find(|v| !covered.contains(*v)) {
-                        return Err(format!("match needs an unconditional arm for {name}::{missing} or a final _ arm"));
-                    }
+                    exhaustive(&name, variants, &covered)?;
                 }
             }
         }
@@ -716,6 +716,23 @@ impl Declarations {
     }
 }
 
+#[cfg(not(rv_scanner))]
+fn callback(name: &str, expected: usize, actual: usize) -> Result<()> {
+    if actual != expected {
+        return Err(format!("callback {name} must take {}, got {actual}", arguments(expected)));
+    }
+    Ok(())
+}
+
+#[cfg(not(rv_scanner))]
+fn exhaustive(name: &str, variants: &BTreeMap<String, Fields>, covered: &BTreeSet<String>) -> Result<()> {
+    if let Some(missing) = variants.keys().find(|v| !covered.contains(*v)) {
+        return Err(format!("match needs an unconditional arm for {name}::{missing} or a final _ arm"));
+    }
+    Ok(())
+}
+
+#[cfg(not(rv_scanner))]
 impl Fields {
     fn check(&self, label: &str, supplied: Supplied, rest: bool, at: &mut usize) -> Result<()> {
         match (self, supplied) {
@@ -733,10 +750,12 @@ impl Fields {
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn arguments(n: usize) -> String {
     format!("{n} argument{}", if n == 1 { "" } else { "s" })
 }
 
+#[cfg(not(rv_scanner))]
 fn count(label: &str, expected: usize, actual: usize) -> Result<()> {
     if actual != expected {
         return Err(format!(
@@ -747,6 +766,7 @@ fn count(label: &str, expected: usize, actual: usize) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(rv_scanner))]
 fn named(
     label: &str,
     expected: &BTreeSet<String>,

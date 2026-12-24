@@ -1932,9 +1932,10 @@ impl Parser {
             self.words.pos = pos + 1;
             return Err(error);
         }
-        // The opening parenthesis may follow explicit type arguments.
-        // Attach constructor diagnostics to the name in both forms.
-        self.declarations.value(first, target, Fields::Positional(arguments.values.len()), false);
+        // A variant immediately precedes its payload, even in E::<T>::V(x).
+        // A record name can be separated from the call by type arguments.
+        let constructor = if target.contains("::v_") { pos } else { first };
+        self.declarations.value(constructor, target, Fields::Positional(arguments.values.len()), false);
         Ok(arguments)
     }
 

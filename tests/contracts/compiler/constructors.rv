@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_constructor_shapes() -> result<unit> {
+    trials(|n| {
+        let count = n % 17 + 2;
+        let name = "Entry" + int_text(n);
+        let hint = int_text(count) + " arguments";
+        test.equal(argument_label(1),"1 argument");
+        test.equal(argument_label(count),hint);
+        test.equal(argument_issue(1,1,false,|| name),"");
+        test.equal(argument_issue(1,0,true,|| name),"callback "+name+" must take 1 argument, got 0");
+        test.equal(payload_issue(name,Payload::Unit,Payload::Unit),"");
+        test.equal(payload_issue(name,Payload::Unit,Payload::Named),name+" has no payload");
+        test.equal(payload_issue(name,Payload::Named,Payload::Unit),name+" expects named fields");
+        test.equal(payload_issue(name,Payload::Named,Payload::Named),"");
+        let args = Payload::Positional(count);
+        test.equal(payload_issue(name,args,Payload::Named),name+" expects "+hint+" in parentheses");
+        test.equal(payload_issue(name,args,args),"");
+        test.equal(payload_issue(name,args,Payload::Positional(1)),name+" expects "+hint+", got 1");
+        let stop = n % count;
+        test.equal(uncovered_variant(name,count,|i| {
+            if i == stop { some("End") } else { none() }
+        }),"match needs an unconditional arm for "+name+"::End or a final _ arm");
+        test.equal(uncovered_variant(name,count,|i| none()),"");
+        ok(())
+    })
+}
+
+fn test_compiler_missing_and_extra_fields() -> result<unit> {
+    trials(|n| {
+        let name = "Record" + int_text(n);
+        let offsets = [some(8),some(3),none(),some(4)];
+        test.equal(check_fields(4,5,n%2==0,|i| offsets[i],|i| true),FieldIssue::Extra(1,3));
+        test.equal(check_fields(1,1,false,|i| some(MAX_INT),|i| false),FieldIssue::Extra(0,MAX_INT));
+        test.equal(check_fields(1,1,true,|i| none(),|i| true),FieldIssue::Valid);
+        test.equal(check_fields(1,1,false,|i| none(),|i| false),FieldIssue::Valid);
+        let size = n % 9 + 1;
+        test.equal(check_fields(0,size,false,|i| none(),|i| i+1 == size),FieldIssue::Missing(size-1));
+        test.equal(field_issue(name,"row",true,none()),"missing field row in "+name);
+        test.equal(field_issue(name,"rwo",false,some("row")),
+            "unknown field rwo in "+name+"\n  = did you mean `row`?");
+        ok(())
+    })
+}
+
+fn test_compiler_closest_spelling() -> result<unit> {
+    trials(|n| {
+        let word = "circle";
+        let start = SpellingScore(6,2,false,false);
+        test.equal(spelling_start(0),none());
+        test.equal(spelling_start(1),none());
+        test.equal(spelling_start(65),none());
+        test.equal(spelling_start(6),some(start));
+        test.equal(spelling_start(2),some(SpellingScore(2,1,false,false)));
+        test.equal(spelling_hint(word,none()),word);
+        let first = SpellingScore(6,2,true,false);
+        let tied = SpellingScore(6,2,true,true);
+        let winner = SpellingScore(6,1,true,false);
+        for size in [0,1,3,9,65] {
+            test.equal(spelling_step(start,size,false,|i,j| false),some((start,false)));
+        }
+        test.equal(spelling_step(start,6,false,|i,j| false),some((start,false)));
+        test.equal(spelling_step(start,6,false,|i,j| i==j),none());
+        let order = n%2;
+        let left = if order==0 { "circam" } else { "circum" };
+        let right = if order==0 { "circum" } else { "circam" };
+        test.equal(spelling_step(start,6,false,|i,j| text_byte_at(word,i)==text_byte_at(left,j)),some((first,true)));
+        test.equal(spelling_step(first,6,true,|i,j| text_byte_at(word,i)==text_byte_at(left,j)),some((first,false)));
+        test.equal(spelling_step(first,6,false,|i,j| text_byte_at(word,i)==text_byte_at(right,j)),some((tied,false)));
+        test.equal(spelling_step(tied,6,false,|i,j| text_byte_at(word,i)==text_byte_at("circel",j)),some((winner,true)));
+        ok(())
+    })
+}

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Constructor and callback checks run after collecting all headers,
+// including declarations from later files.
+fn argument_label(int count) -> text {
+    return int_text(count) + if count == 1 { " argument" } else { " arguments" };
+}
+
+fn argument_issue(int expected, int actual, bool callback, fn() -> text label) -> text {
+    if expected == actual { return ""; }
+    let need = argument_label(expected) + ", got " + int_text(actual);
+    if callback { return "callback " + label() + " must take " + need; }
+    return label() + " expects " + need;
+}
+
+enum Payload { Unit, Positional(int), Named }
+
+fn payload_issue(text label, Payload expected, Payload supplied) -> text {
+    match expected {
+        Payload::Unit {
+            if let Payload::Unit = supplied { return ""; }
+            return label + " has no payload";
+        }
+        Payload::Positional(count) {
+            if let Payload::Positional(actual) = supplied {
+                return argument_issue(count, actual, false, || label);
+            }
+            return label + " expects " + argument_label(count) + " in parentheses";
+        }
+        Payload::Named {
+            if let Payload::Named = supplied { return ""; }
+            return label + " expects named fields";
+        }
+    }
+}
+
+// The maps are ordered by field name. Prefer the earliest unknown field
+// in the source, then the first missing field in declaration-key order.
+// Read each entry at most once. A rest pattern permits omitted fields.
+eq enum FieldIssue { Valid, Extra(int,int), Missing(int) }
+
+fn check_fields(int supplied, int expected, bool rest, mut fn(int) -> option<int> unexpected,
+                mut fn(int) -> bool missing) -> FieldIssue {
+    let mut first = supplied;
+    let mut offset = 0;
+    for i in 0..supplied {
+        if let some(site) = unexpected(i) {
+            if first == supplied || site < offset {
+                first = i;
+                offset = site;
+            }
+        }
+    }
+    if first < supplied { return FieldIssue::Extra(first, offset); }
+    if !rest {
+        for i in 0..expected {
+            if missing(i) { return FieldIssue::Missing(i); }
+        }
+    }
+    return FieldIssue::Valid;
+}
+
+fn field_issue(text label, text field, bool missing, option<text> suggestion) -> text {
+    if missing { return "missing field " + field + " in " + label; }
+    return spelling_hint("unknown field " + field + " in " + label, suggestion);
+}
+
+fn uncovered_variant(text owner, int count, mut fn(int) -> option<text> missing) -> text {
+    for i in 0..count {
+        if let some(name) = missing(i) {
+            return "match needs an unconditional arm for " + owner + "::" + name + " or a final _ arm";
+        }
+    }
+    return "";
+}

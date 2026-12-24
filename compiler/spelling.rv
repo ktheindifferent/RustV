@@ -61,3 +61,36 @@ fn spelling_distance(int width, int size, int limit, fn(int, int) -> bool same) 
     }
     best
 }
+
+// Keep one bounded score while streaming over a scope. The caller owns
+// the borrowed spellings. A zero length denotes a non-ASCII identifier.
+eq struct SpellingScore(int width, int limit, bool found, bool tied);
+
+fn spelling_start(int width) -> option<SpellingScore> {
+    if width < 2 || width > 64 { return none(); }
+    return some(SpellingScore(width, if width < 6 { 1 } else { 2 }, false, false));
+}
+
+// An exact match suppresses all suggestions. Seeing the same candidate
+// through two imports is harmless. Distinct candidates tied at the best
+// distance suppress the hint until a strictly better name comes along.
+fn spelling_step(SpellingScore score, int size, bool repeated, fn(int,int) -> bool same)
+    -> option<(SpellingScore,bool)> {
+    if size < 2 || size > 64 || size + score.limit < score.width || score.width + score.limit < size {
+        return some((score, false));
+    }
+    let edits = spelling_distance(score.width, size, score.limit, same);
+    if edits == 0 { return none(); }
+    if edits < score.limit || (edits == score.limit && !score.found) {
+        return some((SpellingScore(score.width, edits, true, false), true));
+    }
+    if edits == score.limit && !repeated {
+        return some((SpellingScore(score.width, score.limit, true, true), false));
+    }
+    return some((score, false));
+}
+
+fn spelling_hint(text message, option<text> suggestion) -> text {
+    if let some(name) = suggestion { return message + "\n  = did you mean `" + name + "`?"; }
+    return message;
+}

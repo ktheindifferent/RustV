@@ -9,6 +9,7 @@ TYPES = """
 struct Row(text label, int count);
 enum Job { Waiting, Send(Row), Print { text title, bool color } }
 enum State { Idle, Ready(Job) }
+enum Request<T> { Clear, Set(T) }
 fn inc(int x) -> int { return x + 1; }
 fn add(int x, int y) -> int { return x + y; }
 fn apply<T, U>(T v, fn(T) -> U op) -> U { return op(v); }
@@ -28,6 +29,8 @@ CASES = [
     ('if let some(Row::{@coun, ..}) = some(row) {}', "unknown field coun in Row\n  = did you mean `count`?"),
     ('let j = @Job::Missing;', "unknown variant Job::Missing"),
     ('let j = Job::@Waiting(row);', "Job::Waiting has no payload"),
+    ('let j = Request::<int>::@Clear(1);', "Request::Clear has no payload"),
+    ('let j = Request::<text>::@Set();', "Request::Set expects 1 argument, got 0"),
     ('let j = @Job::Print;', "Job::Print expects named fields"),
     ('let j = @Job::Print::{color: true};', "missing field title in Job::Print"),
     ('if let @Job::Send(_, _) = job {}', "Job::Send expects 1 argument, got 2"),

@@ -2,6 +2,7 @@
 //! Suggestions shared by the compiler and the offline playground.
 
 // Bound the work even on malformed input. RustV identifiers are ASCII.
+#[cfg(not(rv_scanner))]
 const MAX_NAME: usize = 64;
 
 // Optimal string alignment distance counts adjacent transpositions (for
@@ -29,6 +30,7 @@ fn distance(word: &[u8], name: &[u8]) -> usize {
 }
 
 /// A tie must not depend on the order of a scope's hash table.
+#[cfg(not(rv_scanner))]
 pub(crate) fn closest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     if !(2..=MAX_NAME).contains(&word.len()) || !word.is_ascii() {
         return None;
@@ -43,10 +45,7 @@ pub(crate) fn closest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) 
         {
             continue;
         }
-        #[cfg(not(rv_scanner))]
         let edits = distance(word.as_bytes(), name.as_bytes());
-        #[cfg(rv_scanner)]
-        let edits = super::scanner::spelling_distance(word, name, best);
         if edits == 0 {
             return None;
         }
@@ -61,6 +60,7 @@ pub(crate) fn closest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) 
     found.filter(|_| !tie)
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn unknown<'a>(
     kind: &str,
     word: &str,
@@ -71,4 +71,30 @@ pub(super) fn unknown<'a>(
         message.push_str(&format!("\n  = did you mean `{name}`?"));
     }
     message
+}
+
+#[cfg(rv_scanner)]
+pub(crate) fn closest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    use super::scanner::{rv_spelling_start, rv_spelling_step};
+    let width = |name: &str| if name.is_ascii() { name.len() as u64 } else { 0 };
+    let mut score = rv_spelling_start(width(word))?;
+    let mut found = None;
+    for name in names {
+        let (next, take) = rv_spelling_step(score, width(name), found == Some(name), |i, j| {
+            word.as_bytes()[i as usize] == name.as_bytes()[j as usize]
+        })?;
+        if take { found = Some(name); }
+        score = next;
+    }
+    found.filter(|_| !score.p_tied)
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn unknown<'a>(
+    kind: &str,
+    word: &str,
+    names: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let hint = closest(word, names).map(str::to_owned);
+    super::scanner::rv_spelling_hint(format!("unknown {kind} {word}"), hint)
 }
