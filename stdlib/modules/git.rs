@@ -510,33 +510,35 @@ fn inspect_fetch(
     })
 }
 
-fn apply_fetched(plan: &FastForward, repo: &git2::Repository) -> Result<String, git2::Error> {
-    let mut transaction = repo.transaction()?;
-    transaction.lock_ref("HEAD")?;
-    transaction.lock_ref(&plan.branch)?;
-    transaction.lock_ref(&plan.tracking)?;
-    let current = repo.head()?;
-    if current.name()? != plan.branch || current.target() != Some(plan.local) {
-        return Err(git2::Error::from_str("branch changed during fetch"));
+fn apply_fetched(plan: &FastForward, repo: &git2::Repository) -> Result<String, String> {
+    let message = |e: git2::Error| e.to_string();
+    let mut transaction = repo.transaction().map_err(message)?;
+    for name in ["HEAD", &plan.branch, &plan.tracking] {
+        transaction.lock_ref(name).map_err(message)?;
     }
-    let upstream = git2::Branch::wrap(current).upstream()?;
-    if upstream.get().name()? != plan.tracking || upstream.get().target() != Some(plan.target) {
-        return Err(git2::Error::from_str("upstream changed during fetch"));
-    }
-    let status = update_preflight(repo, plan.expected.as_deref())?;
-    if status != "ready" {
-        return Ok(status);
-    }
-    let target = repo.find_commit(plan.target)?;
-    let mut options = git2::build::CheckoutBuilder::new();
-    options
-        .safe()
-        .file_perm(WORKTREE_CREATE_MODE)
-        .dir_perm(0o777);
-    repo.checkout_tree(target.as_object(), Some(&mut options))?;
-    transaction.set_target(&plan.branch, plan.target, None, "RustV fast-forward")?;
-    transaction.commit()?;
-    Ok("pulled".into())
+    let current = git2::Branch::wrap(repo.head().map_err(message)?);
+    let local = current.get().name().map_err(message)? == plan.branch
+        && current.get().target() == Some(plan.local);
+    let mut pending = Some(transaction);
+    rustv::rv_apply_update(
+        local,
+        || {
+            let upstream = current.upstream().map_err(message)?;
+            Ok(upstream.get().name().map_err(message)? == plan.tracking
+                && upstream.get().target() == Some(plan.target))
+        },
+        || update_preflight(repo, plan.expected.as_deref()).map_err(message),
+        || {
+            let target = repo.find_commit(plan.target).map_err(message)?;
+            let mut options = git2::build::CheckoutBuilder::new();
+            options.safe().file_perm(WORKTREE_CREATE_MODE).dir_perm(0o777);
+            repo.checkout_tree(target.as_object(), Some(&mut options)).map_err(message)?;
+            let mut transaction = pending.take().expect("one fast-forward");
+            transaction.set_target(&plan.branch, plan.target, None, "RustV fast-forward")
+                .map_err(message)?;
+            transaction.commit().map_err(message)
+        },
+    )
 }
 
 pub fn rv_apply_update(update: FetchedUpdate) -> TaskFuture<Result<String, String>> {
@@ -545,7 +547,7 @@ pub fn rv_apply_update(update: FetchedUpdate) -> TaskFuture<Result<String, Strin
             return Ok(update.p_status);
         };
         let repo = plan.repo.lock().map_err(|_| "repository unavailable")?;
-        apply_fetched(&plan, &repo).map_err(|e| e.to_string())
+        apply_fetched(&plan, &repo)
     }))
 }
 

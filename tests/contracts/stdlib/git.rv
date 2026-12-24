@@ -407,3 +407,43 @@ fn test_fetch_decisions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_apply_guards() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
+    let repo = git.open(root)?;
+    test.equal(git.apply_update(git.fetch_update(repo)?)?, "dirty");
+    trials(|n| {
+        let issue = sample_text(n);
+        let mut changes = 0;
+        let stale = apply_update(false, || err("skipped"), || err("skipped"), || {
+            changes += 1;
+            ok(())
+        });
+        test.equal(stale, err("branch changed during fetch"));
+        test.equal(apply_update(true, || ok(false), || err("skipped"), || err("skipped")),
+            err("upstream changed during fetch"));
+        test.equal(apply_update(true, || err(issue), || err("skipped"), || err("skipped")), err(issue));
+        test.equal(apply_update(true, || ok(true), || err(issue), || err("skipped")), err(issue));
+        for status in ["dirty", "origin_mismatch", "detached"] {
+            let unchanged = apply_update(true, || ok(true), || ok(status), || {
+                changes += 1;
+                ok(())
+            });
+            test.equal(unchanged, ok(status));
+        }
+        test.equal(changes, 0);
+        let failed = apply_update(true, || ok(true), || ok("ready"), || {
+            changes += 1;
+            err(issue)
+        });
+        test.equal(failed, err(issue));
+        test.equal(changes, 1);
+        let done = apply_update(true, || ok(true), || ok("ready"), || {
+            changes += 1;
+            ok(())
+        });
+        test.equal(done, ok("pulled"));
+        test.equal(changes, 2);
+        ok(())
+    })
+}

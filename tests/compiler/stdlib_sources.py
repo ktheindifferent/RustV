@@ -62,6 +62,7 @@ def main():
             "test.fixture", "test.fixture_bytes"} <= set(functions["test"]["rustv"])
     assert {"git.update_status"} <= set(functions["git"]["rustv"])
     assert {"git.fetch_update", "git.fetch_update_at", "git.update"} <= set(functions["git"]["rustv"])
+    assert {"git.apply_update"} <= set(functions["git"]["rustv"])
     assert {"git.head", "git.bounded_head", "git.limits"} <= set(functions["git"]["rustv"])
     assert {"git.changed_paths", "git.history_paths", "git.history_commits", "git.literal_file_pattern",
             "git.diff_paths", "git.diff_patch", "git.grep_tree", "git.grep_worktree", "git.status_v2",

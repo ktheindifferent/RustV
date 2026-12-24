@@ -41,3 +41,15 @@ fn update(text status) -> result<option<text>> {
     if pair[0] == "no_upstream" { return err(pair[1] + " has no upstream"); }
     err("unexpected fetch status")
 }
+
+// The caller holds the HEAD, local branch and tracking reference locks
+// throughout. Reject stale plans before checking out any files.
+fn apply_update(bool local, fn() -> result<bool> upstream, fn() -> result<text> inspect,
+                mut fn() -> result<unit> publish) -> result<text> {
+    if !local { return err("branch changed during fetch"); }
+    if !upstream()? { return err("upstream changed during fetch"); }
+    let status = inspect()?;
+    if status != "ready" { return ok(status); }
+    publish()?;
+    ok("pulled")
+}
