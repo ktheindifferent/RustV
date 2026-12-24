@@ -141,6 +141,7 @@ ADAPTER_SIGNATURES = {
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
     "net.ws_connect", "net.ws_accept",
     "crypto.verify_hmac_sha256",
+    "task.send", "task.try_send", "task.send_timeout", "task.try_receive",
     "task.select", "task.select_pair",
     "task.retry", "task.retry_until",
     "task.try_map", "task.map_limit", "task.parallel_map",

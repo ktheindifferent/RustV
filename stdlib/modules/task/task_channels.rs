@@ -189,42 +189,52 @@ pub async fn rv_channel_of<T>(capacity: u64) -> Result<Channel<T>, String> {
     })
 }
 
-pub async fn rv_send<T>(sender: Sender<T>, value: T) -> Result<(), String> {
-    let _wait = rustv_std::trace::waiting("task.send", || {
-        Some((sender.max_capacity() - sender.capacity(), sender.max_capacity()))
-    });
-    sender.send(value).await.map_err(|e| e.to_string())
-}
+use super::task::policy::{self, rv__SendMode as SendMode};
 
-pub async fn rv_try_send<T>(sender: Sender<T>, value: T) -> Result<bool, String> {
-    match sender.try_send(value) {
-        Ok(()) => Ok(true),
-        Err(mpsc::error::TrySendError::Full(_)) => Ok(false),
-        Err(mpsc::error::TrySendError::Closed(_)) => Err("channel closed".into()),
+struct Delivery<T>(Sender<T>, Option<T>);
+
+impl<T> rustv_std::RvAction<(SendMode,), Option<bool>> for Delivery<T> {
+    async fn rv_invoke(&mut self, (mode,): (SendMode,)) -> Option<bool> {
+        let sender = &self.0;
+        let value = self.1.take().expect("single delivery");
+        let size = || Some((sender.max_capacity() - sender.capacity(), sender.max_capacity()));
+        match mode {
+            SendMode::v_Wait => {
+                let _wait = rustv_std::trace::waiting("task.send", size);
+                sender.send(value).await.ok().map(|()| true)
+            }
+            SendMode::v_Immediate => match sender.try_send(value) {
+                Ok(()) => Some(true),
+                Err(mpsc::error::TrySendError::Full(_)) => Some(false),
+                Err(mpsc::error::TrySendError::Closed(_)) => None,
+            },
+            SendMode::v_Timed(ms) => {
+                let _wait = rustv_std::trace::waiting("task.send_timeout", size);
+                match sender.send_timeout(value, Duration::from_millis(ms)).await {
+                    Ok(()) => Some(true),
+                    Err(mpsc::error::SendTimeoutError::Timeout(_)) => Some(false),
+                    Err(mpsc::error::SendTimeoutError::Closed(_)) => None,
+                }
+            }
+        }
     }
 }
 
-/// Time covers queueing for capacity. A timeout drops the waiter without
-/// removing a value already in the queue or enqueuing this one later.
+pub async fn rv_send<T>(sender: Sender<T>, value: T) -> Result<(), String> {
+    policy::rv_send(Delivery(sender, Some(value))).await
+}
+
+pub async fn rv_try_send<T>(sender: Sender<T>, value: T) -> Result<bool, String> {
+    policy::rv_try_send(Delivery(sender, Some(value))).await
+}
+
+/// A timeout drops the waiter without removing or enqueuing a message.
 pub async fn rv_send_timeout<T>(
     sender: Sender<T>,
     value: T,
     milliseconds: u64,
 ) -> Result<bool, String> {
-    if milliseconds == 0 {
-        return rv_try_send(sender, value).await;
-    }
-    let _wait = rustv_std::trace::waiting("task.send_timeout", || {
-        Some((sender.max_capacity() - sender.capacity(), sender.max_capacity()))
-    });
-    match sender
-        .send_timeout(value, Duration::from_millis(milliseconds))
-        .await
-    {
-        Ok(()) => Ok(true),
-        Err(mpsc::error::SendTimeoutError::Timeout(_)) => Ok(false),
-        Err(mpsc::error::SendTimeoutError::Closed(_)) => Err("channel closed".into()),
-    }
+    policy::rv_send_timeout(milliseconds, Delivery(sender, Some(value))).await
 }
 
 pub async fn rv_wait_cancelled_timeout(token: Cancellation, milliseconds: u64) -> bool {
@@ -276,14 +286,20 @@ pub async fn rv_receive<T>(receiver: Receiver<T>) -> Option<T> {
 }
 
 pub async fn rv_try_receive<T>(receiver: Receiver<T>) -> Result<Option<T>, String> {
-    let Ok(mut queue) = receiver.0.queue.try_lock() else {
-        return Ok(None);
-    };
-    match queue.try_recv() {
-        Ok(value) => Ok(Some(value)),
-        Err(mpsc::error::TryRecvError::Empty) => Ok(None),
-        Err(mpsc::error::TryRecvError::Disconnected) => Err("channel closed".into()),
-    }
+    let mut queue = receiver.0.queue.try_lock().ok();
+    let mut output = None;
+    let found = super::task_cache::state::rv_try_receive(queue.is_some(), || {
+        match queue.as_mut().expect("exclusive receiver").try_recv() {
+            Ok(value) => {
+                output = Some(value);
+                Some(true)
+            }
+            Err(mpsc::error::TryRecvError::Empty) => Some(false),
+            Err(mpsc::error::TryRecvError::Disconnected) => None,
+        }
+    })?;
+    debug_assert_eq!(found, output.is_some());
+    Ok(output)
 }
 
 pub async fn rv_receive_timeout<T>(receiver: Receiver<T>, milliseconds: u64) -> Option<T> {

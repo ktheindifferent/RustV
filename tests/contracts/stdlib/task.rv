@@ -259,3 +259,20 @@ fn test_pair_order() -> result<unit> {
     test.expect(done.closed && !done.cancelled && !done.timed_out, "both inputs closed");
     ok(())
 }
+
+fn test_timeout_queue() -> result<unit> {
+    let q = task.channel(1)?;
+    test.expect(task.send_timeout(q.sender, "first", 0)?, "available capacity");
+    test.expect(!task.send_timeout(q.sender, "lost", 0)?, "nonblocking on full queue");
+    test.expect(!task.send_timeout(q.sender, "late", 1)?, "timeout on full queue");
+    test.equal(task.try_receive(q.receiver)?, some("first"));
+    test.equal(task.try_receive(q.receiver)?, none());
+    test.expect(task.send_timeout(q.sender, "last", 1000)?, "timed delivery");
+    task.close(q.receiver);
+    test.equal(task.try_receive(q.receiver)?, some("last"));
+    test.equal(task.try_receive(q.receiver), err("channel closed"));
+    test.equal(task.send(q.sender, "ignored"), err("channel closed"));
+    test.equal(task.send_timeout(q.sender, "ignored", 0), err("channel closed"));
+    test.equal(task.send_timeout(q.sender, "ignored", 1), err("channel closed"));
+    ok(())
+}

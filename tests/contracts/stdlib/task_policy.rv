@@ -383,3 +383,30 @@ fn test_pair_priority() -> result<unit> {
         ok(())
     })
 }
+
+fn test_delivery_policy() -> result<unit> {
+    let mut pulled = false;
+    test.equal(try_receive(false, || { pulled = true; none() })?, false);
+    test.expect(!pulled, "busy queue was polled");
+    for outcome in [none::<bool>(), some(false), some(true)] {
+        let expected = option_ok_or(outcome, "channel closed");
+        test.equal(try_receive(true, || outcome), expected);
+        let sent = send(|mode| { test.equal(mode, _SendMode::Wait); outcome });
+        test.equal(sent, if outcome == some(true) { ok(()) } else { err("channel closed") });
+        let fast = try_send(|mode| { test.equal(mode, _SendMode::Immediate); outcome });
+        test.equal(fast, expected);
+    }
+    trials(|n| {
+        let mut calls = 0;
+        let timeout = if n % 3 == 0 { 0 } else { n };
+        let actual = send_timeout(timeout, |mode| {
+            calls += 1;
+            if timeout == 0 { test.equal(mode, _SendMode::Immediate); }
+            else { test.equal(mode, _SendMode::Timed(timeout)); }
+            if n % 5 == 0 { none() } else { some(n % 2 == 0) }
+        });
+        test.equal(calls, 1);
+        test.equal(actual, if n % 5 == 0 { err("channel closed") } else { ok(n % 2 == 0) });
+        ok(())
+    })
+}

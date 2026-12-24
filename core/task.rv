@@ -83,3 +83,24 @@ fn parallel_map(int count, int workers, mut fn(_MapStep) -> result<unit> jobs) -
     let limit = if workers == 0 { 1 } else { workers };
     map_limit(count, limit, jobs)
 }
+
+// None means the receiver is closed. False means a full queue or an
+// expired timer. The worker owns the payload and consumes it exactly once.
+eq enum _SendMode { Wait, Immediate, Timed(int) }
+
+fn send(mut fn(_SendMode) -> option<bool> deliver) -> result<unit> {
+    if deliver(_SendMode::Wait) != some(true) { return err("channel closed"); }
+    ok(())
+}
+
+fn try_send(mut fn(_SendMode) -> option<bool> deliver) -> result<bool> {
+    let some(sent) = deliver(_SendMode::Immediate) else { return err("channel closed"); };
+    ok(sent)
+}
+
+fn send_timeout(int milliseconds, mut fn(_SendMode) -> option<bool> deliver) -> result<bool> {
+    // A zero timeout must never queue a waiter or consume a timer tick.
+    if milliseconds == 0 { return try_send(deliver); }
+    let some(sent) = deliver(_SendMode::Timed(milliseconds)) else { return err("channel closed"); };
+    ok(sent)
+}
