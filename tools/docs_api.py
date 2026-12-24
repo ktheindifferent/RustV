@@ -155,6 +155,7 @@ ADAPTER_SIGNATURES = {
     "io.read_chunk", "io.read_chunk_detailed", "io.read_up_to", "io.read_exact",
     "io.read_all", "io.seek_tail", "io.skip",
     "glob.open", "glob.next",
+    "fs.copy_file", "fs.copy_tree",
     "fs.walk_regular", "fs.read_scoped_regular",
     "fs.application_dir", "fs.checked_join", "fs.child_directories", "fs.directory", "fs.link_kind",
     "fs.permissions", "fs.sibling",

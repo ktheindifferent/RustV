@@ -409,3 +409,84 @@ fn test_regular_walk() -> result<unit> {
         ok(())
     })
 }
+
+fn test_copy_bytes_policy() -> result<unit> {
+    trials(|n| {
+        let size = if n == MAX_INT { n } else { n % 65537 };
+        let limit = if size == MAX_INT { size } else { size + 1 };
+        let mode = draw(n, 1);
+        let mut written = false;
+        let mut validated = false;
+        let mut final_mode = 0;
+        let copied = _copy_bytes(path("file"), true, size, size, mode, |budget| {
+            test.equal(budget, limit);
+            written = true;
+            ok(size)
+        }, || {
+            validated = true;
+            ok(true)
+        }, |value| {
+            final_mode = value;
+            ok(())
+        })?;
+        test.expect(written && validated, "transfer and identity check");
+        test.equal(copied, size);
+        test.equal(final_mode, 0o600 | (mode & 0o100));
+        let changed = err::<int>("file changed while copying");
+        let file = path("file");
+        test.equal(_copy_bytes(file, false, n, n, mode, |b| err("read"), || ok(true), |m| ok(())),
+                   err("expected a regular file"));
+        test.equal(_copy_bytes(file, true, 1, 0, mode, |b| err("read"), || ok(true), |m| ok(())),
+                   err("copy exceeds byte limit"));
+        test.equal(_copy_bytes(file, true, n, n, mode, |b| ok(n), || ok(false), |m| err("sync")), changed);
+        test.equal(_copy_bytes(file, true, n, n, mode, |b| ok(n ^ 1), || ok(true), |m| err("sync")), changed);
+        test.equal(_copy_bytes(file, true, n, n, mode, |b| err("read"), || err("check"), |m| err("sync")),
+                   err("read"));
+        test.equal(_copy_bytes(file, true, n, n, mode, |b| ok(n), || err("check"), |m| err("sync")),
+                   err("check"));
+        test.equal(_copy_bytes(file, true, n, n, mode, |b| ok(n), || ok(true), |m| err("sync")),
+                   err("sync"));
+        ok(())
+    })
+}
+
+fn test_copy_publication() -> result<unit> {
+    trials(|n| {
+        let mut committed = false;
+        let bytes = copy_file(false, n, |mode, maximum| {
+            test.equal((mode, maximum), (0o600, n));
+            ok(n)
+        }, || { committed = true; ok(()) })?;
+        test.equal(bytes, n);
+        test.expect(committed, "file commit missing");
+        test.equal(copy_file(true, n, |m,b| err("read"), || err("publish")), err("cannot copy a link"));
+        test.equal(copy_file(false, n, |m,b| err("read"), || err("publish")), err("read"));
+        test.equal(copy_file(false, 0, |m,b| ok(1), || err("publish")), err("copy exceeds byte limit"));
+        test.equal(copy_file(false, n, |m,b| ok(n), || err("publish")), err("publish"));
+
+        let root = path("source");
+        let parent = path("parent");
+        let mut saved = false;
+        let report = copy_tree(true, false, n, n, || ok((root, parent, false)), |base, dir, items, limit, d, f| {
+            test.equal((base, dir), (root, parent));
+            test.equal((items, limit), (n, n));
+            test.equal((d, f), (0o700, 0o600));
+            ok((n / 2, n - n / 2, n))
+        }, || { saved = true; ok(()) })?;
+        test.equal(report.2, n);
+        test.expect(saved, "tree commit missing");
+        for (folder, link, nested, files, dirs, size, error) in [
+                (false, false, false, 0, 0, 0, "copy source must be a directory without a link"),
+                (true, true, false, 0, 0, 0, "copy source must be a directory without a link"),
+                (true, false, true, 0, 0, 0, "cannot copy a directory inside itself"),
+                (true, false, false, 2, 0, 0, "copy exceeds entry limit"),
+                (true, false, false, 1, MAX_INT, 0, "copy exceeds entry limit"),
+                (true, false, false, 0, 1, 2, "copy exceeds byte limit"),
+                (true, false, false, 0, 1, 1, "publish")] {
+            let outcome = copy_tree(folder, link, 1, 1, || ok((root, parent, nested)),
+                                    |a,b,c,d,e,f| ok((files, dirs, size)), || err("publish"));
+            test.equal(outcome, err(error));
+        }
+        ok(())
+    })
+}

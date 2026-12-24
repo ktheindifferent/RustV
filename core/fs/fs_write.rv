@@ -73,3 +73,44 @@ fn replace_text_preserving_mode(path name, mut fn() -> result<option<_Prior>> in
                                mut fn() -> result<unit> publish) -> result<unit> {
     replace_text_exact(name,none(),inspect,stage,publish)
 }
+
+// A file copied into a new tree gets the same size, identity and mode
+// checks as a standalone file. Probe one byte beyond its observed length
+// so a growing source cannot turn a bounded copy into an unbounded one.
+fn _copy_bytes(path name, bool regular, int size, int limit, int mode,
+               mut fn(int) -> result<int> transfer, mut fn() -> result<bool> same,
+               mut fn(int) -> result<unit> finish) -> result<int> {
+    if !regular { return err("expected a regular file"); }
+    if size > limit { return err("copy exceeds byte limit"); }
+    let budget = if size == 0xffffffffffffffff { size } else { size + 1 };
+    let count = transfer(budget)?;
+    if !same()? || count != size { return err(show(name) + " changed while copying"); }
+    // The owner can read and write the copy. Preserve only owner execution.
+    finish(0o600 | (mode & 0o100))?;
+    ok(count)
+}
+
+fn copy_file(bool link, int maximum, mut fn(int, int) -> result<int> stage,
+             mut fn() -> result<unit> publish) -> result<int> {
+    if link { return err("cannot copy a link"); }
+    let count = stage(0o600, maximum)?;
+    if count > maximum { return err("copy exceeds byte limit"); }
+    publish()?;
+    ok(count)
+}
+
+// Resolve the directory and the destination parent only after inspecting
+// the final source component. The native walker checks aliases by identity.
+fn copy_tree(bool folder, bool link, int entries, int bytes_limit,
+             mut fn() -> result<(path, path, bool)> resolve,
+             mut fn(path, path, int, int, int, int) -> result<(int,int,int)> stage,
+             mut fn() -> result<unit> publish) -> result<(int,int,int)> {
+    if !folder || link { return err("copy source must be a directory without a link"); }
+    let (source, parent, nested) = resolve()?;
+    if nested { return err("cannot copy a directory inside itself"); }
+    let report = stage(source, parent, entries, bytes_limit, 0o700, 0o600)?;
+    if report.0 > entries || report.1 > entries - report.0 { return err("copy exceeds entry limit"); }
+    if report.2 > bytes_limit { return err("copy exceeds byte limit"); }
+    publish()?;
+    ok(report)
+}

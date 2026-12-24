@@ -47,6 +47,13 @@ fn test_directory_tree_limits() -> result<unit> {
     test.equal(fs.walk_regular(root, ["file"], 1)?, ["file", "nested/file"]);
     test.equal(list_len(fs.walk_regular(root, [], MAX_INT)?), 13);
     test.expect(is_err(fs.walk_regular(fs.join(root, "file"), [], 0)), "root is a file");
+    let single = fs.join(tmp.path, "one");
+    let original = fs.join(root, "file");
+    test.equal(fs.copy_file(original, single, 2), err("copy exceeds byte limit"));
+    test.expect(!fs.entry_exists(single)?, "short budget must not publish a file");
+    test.equal(fs.copy_file(original, single, 3)?, 3);
+    test.expect(is_err(fs.copy_file(original, single, 3)), "replaced an existing copy");
+    test.equal(fs.read_regular_bounded(single, 3)?, b"abc");
     let stamp = fs.scoped_file_info(root, "file")?;
     test.equal(stamp.size, 3);
     let raw = encoding.unhex(stamp.stamp)?;

@@ -4,12 +4,14 @@ use super::{
     file_stamp::metadata_stamp,
     fs::regular_reader,
     fs_directory::{destination, link, Workspace},
+    fs_write::rustv,
     output_file,
     scoped_fs::confined_file,
     tree_walk,
 };
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
+    cell::Cell,
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -24,35 +26,30 @@ pub struct CopyReport {
 
 fn copy_contents(source: &Path, input: File, mut output: &File, limit: u64) -> io::Result<u64> {
     let metadata = input.metadata()?;
-    if !metadata.is_file() || link(&metadata) {
-        return Err(io::Error::other("expected a regular file"));
-    }
     let stamp = metadata_stamp(&metadata).map_err(io::Error::other)?;
-    if stamp.p_size > limit {
-        return Err(io::Error::other("copy exceeds byte limit"));
-    }
-    let mut bounded = (&input).take(stamp.p_size.saturating_add(1));
-    let size = io::copy(&mut bounded, &mut output)?;
-    let current = fs::symlink_metadata(source)?;
-    if size != stamp.p_size
-        || !current.is_file()
-        || link(&current)
-        || metadata_stamp(&input.metadata()?).map_err(io::Error::other)? != stamp
-        || metadata_stamp(&current).map_err(io::Error::other)? != stamp
-    {
-        return Err(io::Error::other(format!(
-            "{} changed while copying",
-            source.display()
-        )));
-    }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = 0o600 | (metadata.permissions().mode() & 0o100);
-        output.set_permissions(fs::Permissions::from_mode(mode))?;
-    }
-    output.sync_all()?;
-    Ok(size)
+    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
+    let mode = u64::from(metadata.permissions().mode());
+    #[cfg(not(unix))]
+    let mode = 0;
+    let handle = output;
+    rustv::rv__copy_bytes(
+        source.to_owned(), metadata.is_file() && !link(&metadata), stamp.p_size, limit, mode,
+        |budget| io::copy(&mut (&input).take(budget), &mut output).map_err(|e| e.to_string()),
+        || {
+            let current = fs::symlink_metadata(source).map_err(|e| e.to_string())?;
+            Ok(current.is_file() && !link(&current)
+                && metadata_stamp(&input.metadata().map_err(|e| e.to_string())?)? == stamp
+                && metadata_stamp(&current)? == stamp)
+        },
+        |_mode| {
+            #[cfg(unix)]
+            handle.set_permissions(fs::Permissions::from_mode(_mode as u32))
+                .map_err(|e| e.to_string())?;
+            handle.sync_all().map_err(|e| e.to_string())
+        },
+    ).map_err(io::Error::other)
 }
 
 pub fn rv_copy_file(
@@ -62,20 +59,25 @@ pub fn rv_copy_file(
 ) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
         let target = destination(target).map_err(|e| e.to_string())?;
-        if link(&fs::symlink_metadata(&source).map_err(|e| e.to_string())?) {
-            return Err("cannot copy a link".into());
-        }
-        let input = regular_reader(&source)?;
-        let file = output_file::temporary(target.parent().ok_or("missing parent")?, 0o600)
-            .map_err(|e| e.to_string())?;
-        let size = copy_contents(&source, input, file.as_file(), maximum_bytes)
-            .map_err(|e| e.to_string())?;
-        file.persist_noclobber(target).map_err(|e| e.to_string())?;
-        Ok(size)
+        let metadata = fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
+        let parent = target.parent().ok_or("missing parent")?;
+        let pending = Cell::new(None);
+        rustv::rv_copy_file(
+            link(&metadata), maximum_bytes,
+            |mode, limit| {
+                let input = regular_reader(&source)?;
+                let file = output_file::temporary(parent, mode).map_err(|e| e.to_string())?;
+                let size = copy_contents(&source, input, file.as_file(), limit).map_err(|e| e.to_string())?;
+                pending.set(Some(file));
+                Ok(size)
+            },
+            || pending.take().expect("staged file")
+                .persist_noclobber(&target).map_err(|e| e.to_string()),
+        )
     }))
 }
 
-fn make_folder(source: &Path, stage: &Workspace, path: &Path) -> io::Result<()> {
+fn make_folder(source: &Path, stage: &Workspace, path: &Path, _mode: u64) -> io::Result<()> {
     let name = path.strip_prefix(source).map_err(io::Error::other)?;
     let meta = fs::symlink_metadata(path)?;
     if link(&meta) || !meta.is_dir() {
@@ -92,12 +94,12 @@ fn make_folder(source: &Path, stage: &Workspace, path: &Path) -> io::Result<()> 
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        dir.mode(0o700);
+        dir.mode(_mode as u32);
     }
     dir.create(stage.path().join(name))
 }
 
-fn transfer(source: &Path, stage: &Workspace, path: &Path, remaining: u64) -> io::Result<u64> {
+fn transfer(source: &Path, stage: &Workspace, path: &Path, remaining: u64, _mode: u64) -> io::Result<u64> {
     let name = path.strip_prefix(source).map_err(io::Error::other)?;
     let meta = fs::symlink_metadata(path)?;
     if link(&meta) || !meta.is_file() {
@@ -112,7 +114,7 @@ fn transfer(source: &Path, stage: &Workspace, path: &Path, remaining: u64) -> io
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(_mode as u32);
     }
     let file = options.open(stage.path().join(name))?;
     copy_contents(path, input, &file, remaining)
@@ -127,29 +129,29 @@ fn copy_tree(
     let target = destination(target)?;
     let source = tree_walk::root_name(source);
     let root = fs::symlink_metadata(&source)?;
-    if !root.is_dir() || link(&root) {
-        return Err(io::Error::other(
-            "copy source must be a directory without a link",
-        ));
-    }
-    let source = source.canonicalize()?;
-    let parent = target
-        .parent()
-        .ok_or_else(|| io::Error::other("missing parent"))?
-        .canonicalize()?;
-    if parent.starts_with(&source) {
-        return Err(io::Error::other("cannot copy a directory inside itself"));
-    }
-    let mut stage = Workspace::new(&parent)?;
-    let (p_files, p_directories, p_bytes) = tree_walk::rustv::rv_copy_tree(
-        source.clone(),
-        maximum_entries,
-        maximum_bytes,
-        |path| make_folder(&source, &stage, &path).map_err(|e| e.to_string()),
-        |path, remaining| transfer(&source, &stage, &path, remaining).map_err(|e| e.to_string()),
-    )
-    .map_err(io::Error::other)?;
-    stage.publish(&target)?;
+    let pending = Cell::new(None);
+    let (p_files, p_directories, p_bytes) = rustv::rv_copy_tree(
+        root.is_dir(), link(&root), maximum_entries, maximum_bytes,
+        || {
+            let source = source.canonicalize().map_err(|e| e.to_string())?;
+            let parent = target.parent().ok_or("missing parent")?
+                .canonicalize().map_err(|e| e.to_string())?;
+            let nested = parent.starts_with(&source);
+            Ok((source, parent, nested))
+        },
+        |source, parent, entries, bytes, dir_mode, file_mode| {
+            let stage = Workspace::new(&parent).map_err(|e| e.to_string())?;
+            let counts = tree_walk::rustv::rv_copy_tree(
+                source.clone(), entries, bytes,
+                |path| make_folder(&source, &stage, &path, dir_mode).map_err(|e| e.to_string()),
+                |path, remaining| transfer(&source, &stage, &path, remaining, file_mode)
+                    .map_err(|e| e.to_string()),
+            )?;
+            pending.set(Some(stage));
+            Ok(counts)
+        },
+        || pending.take().expect("staged tree").publish(&target).map_err(|e| e.to_string()),
+    ).map_err(io::Error::other)?;
     Ok(CopyReport {
         p_files,
         p_directories,
