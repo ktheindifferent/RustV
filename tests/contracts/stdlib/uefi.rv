@@ -594,3 +594,185 @@ fn test_uefi_function_ranges() -> result<unit> {
         ok(())
     })
 }
+
+fn uefi_member(bytes data) -> result<bytes> {
+    let size = buf.len(data);
+    let header = b.build(60, 32, [b.Patch(0, b"unit.o/"),
+        b.Patch(48, encoding.bytes(int_text(size))), b.Patch(58, hex"600a")])?;
+    let pad = if size % 2 == 1 { b"\n" } else { b"" };
+    ok(buf.join([header, data, pad], b""))
+}
+
+fn test_uefi_archive_entry_selection() -> result<unit> {
+    trials(|n| {
+        let width = if n == 0 { 255 } else { 3 + n%253 };
+        let name = "雪" + encoding.text(b.fill(width-3, 97)?)?;
+        test.equal(buf.len(encoding.bytes(name)), width);
+        let offset = n%32;
+        let code = elf.Part(".text", 6, 16, sample_bytes(n, 32), 0);
+        let entry = elf.Symbol(name, 1, 2, 0, 1, offset, 32-offset);
+        let object = elf.relocatable64(62, true, [code], [entry], [])?;
+        let program = uefi.link(object, name)?;
+        let info = uefi.summary(program);
+        test.equal((info.entry, info.code, info.constants, info.globals, info.relocations),
+                   (8192+offset, 4096, 4096, 0, 1));
+
+        // A matching byte sequence, a local function and a different
+        // global are insufficient, even together in a static library.
+        let local = elf.Symbol(name, 0, 2, 0, 1, 0, 32);
+        let other = elf.Symbol("other", 1, 2, 0, 1, 0, 32);
+        let private_object = elf.relocatable64(62, true, [code], [local], [])?;
+        let unrelated = elf.relocatable64(62, true, [code], [other], [])?;
+        let decoy = buf.concat(encoding.bytes(name), hex"00");
+        let prefix = buf.join([b"!<arch>\n", uefi_member(decoy)?, uefi_member(unrelated)?,
+                               uefi_member(private_object)?], b"");
+        test.equal(uefi.link(prefix, name), err(f"missing global function {name}"));
+        let library = buf.concat(prefix, uefi_member(object)?);
+        test.equal(uefi.link(library, name)?, program);
+        let duplicates = elf.relocatable64(62, true, [code], [entry, entry], [])?;
+        test.equal(uefi.link(duplicates, name), err("ambiguous entry symbol"));
+        test.equal(uefi.link(library, name+"\0"), err("invalid entry name"));
+        if width == 255 {
+            test.equal(uefi.link(library, name+"x"), err("invalid entry name"));
+            test.equal(uefi.link(library, ""), err("invalid entry name"));
+        }
+        ok(())
+    })
+}
+
+fn test_uefi_section_and_callback_limits() -> result<unit> {
+    trials(|n| {
+        let size = 2 + n%63;
+        let data = sample_bytes(n, size);
+        let code = elf.Part(".text", 6, 8, data, 0);
+        let entry = elf.Symbol("start", 1, 2, 0, 1, 0, 1);
+        let at = 1 + draw(n, 1) % (size-1);
+        let first = elf.Symbol("tables", 1, 2, 0, 1, at, size-at);
+        let alias = elf.Symbol("pages", 1, 2, 0, 1, at, 1);
+        let object = elf.relocatable64(62, true, [code], [entry, first, alias], [])?;
+        let good = uefi.link_paged(object, "start", "tables")?;
+        test.equal(uefi.summary(good).entry, 8192);
+        test.equal(uefi.link_acpi(object, "start", "tables", "pages"),
+                   err("aliased handoff functions"));
+        let duplicate = elf.relocatable64(62, true, [code], [entry, first, first], [])?;
+        test.equal(uefi.link_paged(duplicate, "start", "tables"),
+                   err("ambiguous setup function tables"));
+
+        // A zero-size label can denote the end of a section in ELF.
+        // It cannot be called as an entry point or a setup routine.
+        let end = elf.Symbol("last", 1, 2, 0, 1, size, 0);
+        let edge = elf.relocatable64(62, true, [code], [entry, end], [])?;
+        test.equal(uefi.link(edge, "last"), err("entry outside executable bytes"));
+        test.equal(uefi.link_paged(edge, "start", "last"), err("invalid setup function last"));
+        let section = [elf.Part(".debug", 0, 8, data, 0), elf.Part(".data", 3, 8, data, 0),
+                       elf.Part(".text", 6, 8, b"", size)][n%3];
+        let bad = elf.relocatable64(62, true, [section], [entry], [])?;
+        let message = ["unmapped symbol start", "entry outside executable bytes",
+                       "unsupported allocatable section .text"][n%3];
+        test.equal(uefi.link(bad, "start"), err(message));
+        ok(())
+    })
+}
+
+fn test_uefi_shared_slots_and_overflow() -> result<unit> {
+    trials(|n| {
+        let names = ["abort", "memset", "memcpy", "memmove", "memcmp", "bcmp"];
+        let addresses = [0x1c00, 0x1c40, 0x1c80, 0x1cc0, 0x1d00, 0x1d00];
+        let name = names[n%6];
+        let at = draw(n, 1)%17;
+        let kind = [9, 41, 42][draw(n, 2)%3];
+        let obj = uefi_object([
+            elf.Relocation(1, at, 3, kind, some(-4i64)),
+            elf.Relocation(1, at+4, 3, 9, some(-4i64)),
+            elf.Relocation(1, at+8, 2, 42, some(-4i64)),
+            elf.Relocation(1, at+12, 0, 0, some(0i64))
+        ], name)?;
+        let kernel = uefi.link(obj, "rv_kernel")?;
+        // Two references to the runtime function share one slot. A
+        // constant needs a different slot. The no-op must write nothing.
+        test.equal(uefi.summary(kernel).relocations, 3);
+        let file = uefi.application(kernel, uefi.defaults(), b"")?;
+        let exe = pe.parse(file)?;
+        let base = pe.header(exe).base;
+        let pc = 0x2000 + at;
+        for i, target in [0x3008, 0x3008, 0x3010] {
+            let place = pc + i*4;
+            test.equal(place + 4 + uefi_word(exe, file, place, 4)?, target);
+        }
+        test.equal(uefi_word(exe, file, pc+12, 4)?, 0);
+        test.equal(pe.relocations(exe)?, [0x3000, 0x3008, 0x3010]);
+        test.equal(uefi_word(exe, file, 0x3008, 8)?, base + addresses[n%6]);
+        test.equal(uefi_word(exe, file, 0x3010, 8)?, base + 0x3020);
+
+        let huge = 9223372036854775807i64;
+        let (bad, reason) = [
+            (elf.Relocation(1, at, 2, 1, some(huge)), "absolute relocation overflow"),
+            (elf.Relocation(1, at, 2, 2, some(huge)), "relative relocation overflow"),
+            (elf.Relocation(1, at, 2, 2, some(2147483647i64)), "signed value does not fit field"),
+            (elf.Relocation(1, at, 1, 1, some(-8193i64)), "absolute relocation points outside image"),
+            (elf.Relocation(1, at, 2, 10, some(0i64)), "unsupported x86-64 relocation 10")
+        ][n%5];
+        test.equal(uefi.link(uefi_object([bad], name)?, "rv_kernel"), err(reason));
+        if n%16 == 0 {
+            let unknown = "missing_" + int_text(n);
+            let call = elf.Relocation(1, at, 3, 4, some(-4i64));
+            test.equal(uefi.link(uefi_object([call], unknown)?, "rv_kernel"),
+                       err(f"unresolved freestanding symbol {unknown}"));
+            // The file contains no bytes for .bss. Validate the image
+            // bound from its declared extent before allocating output.
+            let parts = [elf.Part(".text", 6, 16, b"abcd", 0),
+                         elf.Part(".bss", 3, 8, b"", 33554432 - 0x4000 + 1 + at)];
+            let symbols = [elf.Symbol("entry", 1, 2, 0, 1, 0, 4)];
+            let large = elf.relocatable64(62, true, parts, symbols, [])?;
+            test.expect(buf.len(large) < 4096, "unexpected zero fill in object");
+            test.equal(uefi.link(large, "entry"), err("linked image exceeds 32 MiB"));
+        }
+        ok(())
+    })
+}
+
+fn test_uefi_table_bounds() -> result<unit> {
+    trials(|n| {
+        let offset = n%45;
+        let fix = elf.Relocation(1, offset, 2, 2, some(-4i64));
+        let obj = uefi_object([fix], "unused")?;
+        let headers = option_ok_or(encoding.read_uint_le(obj, 40, 8), "missing section headers")?;
+        let sections = elf.sections(elf.parse(obj)?);
+        test.equal(list_len(sections), 7);
+        test.equal((sections[5].kind, sections[6].kind), (2, 4));
+        let symtab = headers + 5*64;
+        let rela = headers + 6*64;
+        // Change one section field per draw. The first absent section
+        // and much larger, representable indices must give the same error.
+        let bad_index = if n%2 == 0 { 7 } else { 0xffffffff };
+        let (at, value, reason) = [
+            (18, 183, "expected a little-endian x86-64 relocatable ELF object"),
+            (rela+4, 9, "expected RELA with the static symbol table"),
+            (rela+40, 0, "expected RELA with the static symbol table"),
+            (rela+44, bad_index, "relocation target out of range"),
+            (rela+4, 2, "multiple static symbol tables"),
+            (symtab+4, 11, "missing global function rv_kernel"),
+            (symtab+44, bad_index, "invalid symbol string table or local count")
+        ][n%7];
+        let width = if at == 18 { 2 } else { 4 };
+        let changed = b.patch(obj, [b.uint(at, value, width, true)?])?;
+        test.equal(uefi.link(changed, "rv_kernel"), err(reason));
+        // Relocations on a discarded section must not touch the image.
+        let discarded = b.patch(obj, [b.uint(rela+44, 0, 4, true)?])?;
+        let plain = uefi_object([], "unused")?;
+        test.equal(uefi.link(discarded, "rv_kernel")?, uefi.link(plain, "rv_kernel")?);
+
+        let first = 1 + n%14;
+        let code = elf.Part(".text", 6, 1, b.fill(16, 0)?, 0);
+        let alias = if n%2 == 0 { first } else { first+1 };
+        let syms = [elf.Symbol("start", 1, 2, 0, 1, 0, 1),
+                    elf.Symbol("setup", 1, 2, 0, 1, first, 1),
+                    elf.Symbol("report", 1, 2, 0, 1, first+1, 1),
+                    elf.Symbol("pages", 1, 2, 0, 1, alias, 1)];
+        let same = elf.relocatable64(62, true, [code], syms, [])?;
+        let devices = uefi.Devices(false, false, false, false, false);
+        test.equal(uefi.link_faults(same, "start", "", "pages", "setup", "report", devices),
+                   err("aliased exception callbacks"));
+        ok(())
+    })
+}

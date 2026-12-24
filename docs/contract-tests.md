@@ -1847,6 +1847,15 @@ RustV slice function. The runner compiles the selected tests with
 storage and reports the failing input. The tests need no display, audio
 device or firmware.
 
+Run `python3 tools/contracts.py stdlib.uefi --stage 2 --cases 256 --seed 967973 --sdk-coverage --timeout 1200`.
+Compare a linked object with an archive containing unrelated members
+and a local function of the same name. The linker must select the
+global function. Replay `0` to check a 255-byte UTF-8 entry name and
+a zero-fill section that exceeds the image budget. The tests read
+relocations in the resulting PE file without booting the image.
+A second set varies one ELF field at a time, including relocation
+targets at the first absent section and at the largest 32-bit index.
+
 Use `python3 tools/contracts.py stdlib.uefi kernel.fault --stage 2 --cases 512 --seed 120119`
 to check firmware symbol tables. The [linker tests](../tests/contracts/stdlib/uefi.rv)
 compare binary search with a scan of the expected function ranges.

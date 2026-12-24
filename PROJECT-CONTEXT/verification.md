@@ -986,6 +986,15 @@ of the ELF64 writers. The four-byte string table accepts offset 3 for
 an empty name and rejects offset 4. Check symbol and relocation errors
 at decode time. Replay `0` for the BSD inline name limit.
 
+Run `python3 tools/contracts.py stdlib.uefi --stage 2 --cases 256 --seed 967973 --sdk-coverage --timeout 1200`.
+In `tests/contracts/stdlib/uefi.rv`, compare references to a single
+runtime function with a constant in a separate slot. Check the slot
+addresses against the PE base relocation table. The zero-fill input
+for the 32 MiB linker bound needs less than 4 KiB on disk. The setup
+and entry symbols must each identify an executable byte, even if the
+ELF reader accepts a zero-size symbol at the section end. The table
+cases also check that a discarded target cannot change any bytes.
+
 Run `python3 tools/contracts.py stdlib.uefi kernel.fault --stage 2 --cases 512 --seed 120119 --sdk-coverage --timeout 1200`.
 Keep the three public symbol operations in generated trials. Use
 synthetic ELF sections to test the half-open ranges and the packed
