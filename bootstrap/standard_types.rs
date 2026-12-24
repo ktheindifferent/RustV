@@ -148,8 +148,14 @@ pub(super) fn fields(name: &str) -> Option<&'static [(&'static str, Shape)]> {
     // Returning None would leave field resolution to the backend.
     if record.fields.is_empty() { return Some(&[]); }
     Some(record.parsed.get_or_init(|| {
-        let mut variables = vec![];
-        collect_parameters(record.fields, &mut variables);
+        #[cfg(rv_scanner)]
+        let (variables, _) = catalog_parameters(None, record.fields);
+        #[cfg(not(rv_scanner))]
+        let variables = {
+            let mut variables = vec![];
+            collect_parameters(record.fields, &mut variables);
+            variables
+        };
         record
             .fields
             .split('\t')
@@ -192,6 +198,36 @@ pub(crate) fn editor_signatures() -> impl Iterator<Item = (String, &'static str)
     })
 }
 
+#[cfg(rv_scanner)]
+fn catalog_parameters<'a>(
+    declared: Option<&'a str>,
+    fields: &'a str,
+) -> (Vec<&'a str>, Vec<(usize, String)>) {
+    use super::super::scanner::{rv_catalog_signature, rv_CatalogPart as Part};
+    let mut names = Vec::new();
+    let mut bounds = Vec::new();
+    if let Some(declaration) = declared {
+        catalog_slots(declaration, |part, index, word| match part {
+            Part::v_Name => names.push(word),
+            Part::v_Bound => bounds.push((index, word.to_owned())),
+            Part::v_Default => {}
+        });
+    }
+    let explicit = names.len();
+    rv_catalog_signature(
+        fields.len() as u64,
+        |at| u64::from(fields.as_bytes()[at as usize]),
+        |at| {
+            let name = &fields[at as usize..at as usize + 1];
+            if !names[..explicit].contains(&name) {
+                names.push(name);
+            }
+        },
+    );
+    (names, bounds)
+}
+
+#[cfg(not(rv_scanner))]
 fn collect_parameters<'a>(types: &'a str, variables: &mut Vec<&'a str>) {
     for word in types.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
         if word.len() == 1 && word.as_bytes()[0].is_ascii_uppercase() && !variables.contains(&word)
@@ -205,19 +241,25 @@ fn parse(types: &str) -> Header {
     // The public catalog uses single capital letters for generic slots.
     // A source parameter list takes precedence over the order of use.
     let (declared, types) = columns(types);
-    let mut variables = vec![];
-    let mut bounds = vec![];
-    if let Some(declared) = declared {
-        for (slot, parameter) in declared.split(',').enumerate() {
-            if let Some((name, required)) = parameter.split_once(':') {
-                variables.push(name);
-                bounds.extend(required.split('+').map(|bound| (slot, bound.to_owned())));
-            } else {
-                variables.push(parameter);
+    #[cfg(rv_scanner)]
+    let (variables, bounds) = catalog_parameters(declared, types);
+    #[cfg(not(rv_scanner))]
+    let (variables, bounds) = {
+        let mut variables = vec![];
+        let mut bounds = vec![];
+        if let Some(declared) = declared {
+            for (slot, parameter) in declared.split(',').enumerate() {
+                if let Some((name, required)) = parameter.split_once(':') {
+                    variables.push(name);
+                    bounds.extend(required.split('+').map(|bound| (slot, bound.to_owned())));
+                } else {
+                    variables.push(parameter);
+                }
             }
         }
-    }
-    collect_parameters(types, &mut variables);
+        collect_parameters(types, &mut variables);
+        (variables, bounds)
+    };
     let mut fields = types.split('\t').map(|field| {
         // The call site tracks mutability independently of payload types.
         let field = field.strip_prefix("mut ").unwrap_or(field);
