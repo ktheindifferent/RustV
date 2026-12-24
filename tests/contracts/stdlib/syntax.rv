@@ -92,7 +92,7 @@ fn test_syntax_edits() -> result<unit> {
         for i in 0..15 {
             source += inputs[draw(n, i) % list_len(inputs)];
         }
-        for language in ["java", "go", "c", "cpp", "rust", "javascript"] {
+        for language in ["java", "go", "c", "cpp", "rust", "javascript", "typescript", "tsx"] {
             let tree = syntax.parse(language, source)?;
             let nodes = syntax.nodes(tree, [], ~0);
             test.expect(list_len(nodes) > 0, "root");
@@ -221,5 +221,26 @@ fn test_javascript_semicolons() -> result<unit> {
     test.equal(syntax.text(no, ~0), ".5");
     let chain = syntax.parse("javascript", "x\n .f(value ?? 0)\n .g(y?.z)")?;
     test.equal(list_len(syntax.nodes(chain, ["call_expression"], ~0)), 2);
+    ok(())
+}
+
+fn test_typescript_expressions() -> result<unit> {
+    let source = "interface Mapper<T> { run(x?: T): number }\nlet a: number = 1 + 2";
+    let tree = syntax.parse("typescript", source)?;
+    test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+    let types = syntax.nodes(tree, ["interface_declaration"], 1);
+    test.equal(list_len(types), 1);
+    let some(name) = syntax.field(types[0], "name") else { return err("interface name"); };
+    test.equal(syntax.text(name, ~0), "Mapper");
+    let optional = syntax.within(types[0], ["optional_parameter"], ~0);
+    test.equal(list_len(optional), 1);
+    test.equal(syntax.text(optional[0], ~0), "x?: T");
+    let jsx = syntax.parse("tsx", "const App = () => <div id=\"x\">Hi {name}!</div>")?;
+    test.equal(list_len(syntax.nodes(jsx, ["ERROR"], 1)), 0);
+    let parts = syntax.nodes(jsx, ["jsx_text", "jsx_expression"], ~0);
+    test.equal(list_len(parts), 3);
+    test.equal(syntax.text(parts[0], ~0), "Hi ");
+    test.equal(syntax.text(parts[1], ~0), "{name}");
+    test.equal(syntax.text(parts[2], ~0), "!");
     ok(())
 }

@@ -89,8 +89,10 @@ mod host {
                 Language::v_Rust => {
                     return parsed(super::engine::rv__rust_table(), source.as_str())
                 }
-                Language::v_Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                Language::v_Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+                Language::v_Typescript => {
+                    return parsed(super::engine::rv__typescript(), source.as_str())
+                }
+                Language::v_Tsx => return parsed(super::engine::rv__tsx(), source.as_str()),
             };
             let mut parser = tree_sitter::Parser::new();
             parser.set_language(&grammar).map_err(|e| e.to_string())?;

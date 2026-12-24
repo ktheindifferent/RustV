@@ -23,6 +23,8 @@ SOURCES = {
     "cpp": ("tree-sitter-cpp-0.23.4", "df2196ea9d47b4ab4a31b9297eaa5a5d19a0b121dceb9f118f6790ad0ab94743", "src/parser.c"),
     "rust": ("tree-sitter-rust-0.24.2", "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45", "src/parser.c"),
     "javascript": ("tree-sitter-javascript-0.23.1", "bf40bf599e0416c16c125c3cec10ee5ddc7d1bb8b0c60fa5c4de249ad34dc1b1", "src/parser.c"),
+    "typescript": ("tree-sitter-typescript-0.23.2", "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff", "typescript/src/parser.c"),
+    "tsx": ("tree-sitter-typescript-0.23.2", "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff", "tsx/src/parser.c"),
 }
 
 # SHA-256 of each packed table as shipped in core/.
@@ -33,6 +35,8 @@ TABLES = {
     "cpp": "010dd987a47203fe45f7cafeff77a83442de68f6f409334254ac3f6e47c30f6f",
     "rust": "4930ead92f42ecc322966869c90776904db4bb258dfb7895b55c4f952b345dd6",
     "javascript": "d4175e33fef58d1682d2262b1892515f82b479dd77532f52c91c1371dab54a7e",
+    "typescript": "ce8e8b8ff8ccffd43155dcf4a1d4d3a7b6d9232a921e4d65eb4bbd46e987205b",
+    "tsx": "d86f2d807fb2f4297c791915de0bcce2ca9f795c7217b8fabaedb66364ae40c1",
 }
 
 
