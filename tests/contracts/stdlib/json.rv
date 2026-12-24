@@ -20,8 +20,23 @@ fn test_json_pointers() -> result<unit> {
     trials(|n| {
         let keys = [sample_text(n), "~0/~1", "", sample_text(draw(n, 1)), int_text(n)];
         let encoded = json.pointer_text(keys);
-        test.equal(json.pointer_parts(encoded)?, keys);
-        test.expect(is_err(json.pointer_parts(encoded + "~")), "accepted a trailing escape");
+        // Independent replacement order prevents a pair of inverse bugs
+        // from passing the round trip. Never escape a newly inserted tilde.
+        let mut expected = "";
+        for key in keys {
+            expected += "/" + text_replace(text_replace(key, "~", "~0"), "/", "~1");
+        }
+        test.equal(encoded, expected);
+        test.equal(json.pointer_parts(expected)?, keys);
+        test.equal(json.pointer_parts("")?, list<text>());
+        test.equal(json.pointer_parts("x" + expected), err("JSON pointer must be empty or start with /"));
+        for tail in ["", "/", "~0", "2", "\0", "雪", int_text(2 + n % 8)] {
+            test.equal(json.pointer_parts(expected + "~" + tail), err("JSON pointer escape must be ~0 or ~1"));
+        }
+        let mut extended = keys;
+        push(extended, "~1");
+        push(extended, "~0");
+        test.equal(json.pointer_parts(expected + "/~01/~00")?, extended);
         ok(())
     })
 }
@@ -126,6 +141,20 @@ fn test_json_path_bounds() -> result<unit> {
         test.equal(json.decode_at::<int>(value, padded), err("$" + member + ": expected an array index"));
         let too_large = json.pointer_text([key, "18446744073709551616"]);
         test.equal(json.decode_at::<int>(value, too_large), err("$" + member + ": expected an array index"));
+        let wrong = "$" + member + ": expected ";
+        let field = json.pointer_text([key]);
+        // Maps also accept arrays of pairs. A record in the first slot
+        // must fail at that slot, independent of the failing boolean above.
+        test.equal(json.decode_at::<map<text,int>>(value, field),
+                   err("$" + member + "[0]: expected a tuple of size 2, found object"));
+        test.equal(json.decode_at::<unit>(value, field), err(wrong + "null, found list"));
+        let row = json.pointer_text([key, int_text(index)]);
+        let path = "$" + member + "[" + int_text(index) + "]";
+        test.equal(json.decode_at::<list<int>>(value, row), err(path + ": expected list, found object"));
+        test.equal(json.decode_at::<map<text,int>>(value, row + "/code"),
+                   err(path + ".code: expected a map or a sequence of key/value pairs, found integer"));
+        test.equal(json.decode_at::<list<int>>(value, row + "/code"),
+                   err(path + ".code: expected list, found integer"));
         ok(())
     })
 }

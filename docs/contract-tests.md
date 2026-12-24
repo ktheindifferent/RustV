@@ -381,6 +381,13 @@ ones and reject repeated, unknown or out-of-range fields. Run
 `python3 tools/contracts.py compiler.record_metadata compiler.syntax language.records`
 to test both the compiler helpers and their behavior in a compiled program.
 
+The [pointer tests](../tests/contracts/stdlib/json.rv) escape each key
+independently before joining the path. They check an empty path, an empty
+key, invalid escapes and strings such as `~01` that decode only once.
+A failed typed read must report the key and array index where it failed.
+For example, a map can take a list of pairs, so a malformed first pair
+must point to element zero.
+
 The [JSON limit tests](../tests/contracts/stdlib/json_limits.rv) split
 surrogate pairs at different byte offsets and check which bytes remain
 after each read. They also check signed zero, exponent overflow, field

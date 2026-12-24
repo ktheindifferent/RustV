@@ -323,9 +323,13 @@ Run `python3 tools/contracts.py stdlib.json_limits stdlib.json --stage 2 --cases
 Use both locals and freshly parsed arguments in the JSON limit tests.
 `compiler/reads.rv` can replace reads on locals with borrowed access, so
 those calls alone can miss the owned RustV entry. Check 127 open containers,
-the next rejected level and a split between surrogate escapes. List extra
-module suites as tuples of target modules in `EXTRA_MODULE_SUITES` in
-`tools/contracts.py`. For example, `stdlib.quantized` exercises both tensor
+the next rejected level and a split between surrogate escapes. For
+`json.pointer_parts`, keep the root, missing slash and invalid digits in
+trials. Fixed examples alone leave three outcomes outside the trial trace.
+
+List additional suites with their target modules in
+`EXTRA_MODULE_SUITES` in `tools/contracts.py`.
+For example, `stdlib.quantized` exercises both tensor
 and transformer entries. Exclude incidental imports like the math and
 byte helpers from its direct-call count. Check discovery with
 `python3 tests/contract_runner.py`.
