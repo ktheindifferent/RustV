@@ -159,7 +159,7 @@
 
 ### Changed
 
-- The [game SDK](docs/sdl.md#build-from-source) pins LanternEngine and RustV-SDL as submodules. Run `git submodule update --init stdlib/lantern stdlib/rustv-sdl` before building it from source. Linux links the direct RustV implementation and native bindings. The core compiler and browser playground retain their offline source set.
+- The [game SDK](docs/sdl.md#build-from-source) pins LanternEngine and RustV-SDL as submodules. Run `git submodule update --init stdlib/lantern stdlib/rustv-sdl` before building it from source. Linux links the direct RustV implementation and native bindings. The Linux Lantern SDK archive also includes the pinned Cargo and cross-compilation scripts. The core compiler and browser playground retain their offline source set.
 
 - RustV now selects ready queues and cancellation signals, controls task scope admission and preserves the first failure while accepted jobs drain. The SDK no longer depends directly on `futures-util`. Native Rust hosts importing it should declare it in Cargo.
 

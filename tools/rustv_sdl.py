@@ -20,6 +20,7 @@ ROOT = game_sources.ROOT
 PORT = ROOT / "stdlib/sdl"  # Only portable kernels and their notices for offline core builds.
 LOCK = ROOT / "stdlib/sdl.lock"
 DIRECT = Path(os.environ.get("RUSTV_SDL_DIR") or game_sources.SDL).resolve()
+DRIVERS = ("tools/cargo.sh", "tools/cross.sh")
 VERSION = "3.4.14"
 UPSTREAM = "147a8ee32dbf9ac02f3794964490687b6bbda1bc"
 TREE = "727f1804f6c7ca819501f20a402a6e4f821272e9"
@@ -64,15 +65,20 @@ def verify(*, pin=True):
 
 
 def direct_files():
-    """Only the implementation and bindings enter an SDK. Exclude the upstream tree."""
+    """Ship the port, bindings and their build drivers without the upstream tree."""
     lock = verify()
     if not (DIRECT / "port/cmake/CMakeLists.txt").is_file():
         raise ValueError("Initialize RustV-SDL with git submodule update --init stdlib/rustv-sdl "
                          "or set RUSTV_SDL_DIR to the pinned checkout.")
     files = {f"{directory}/{name}": data for directory in ("port", "bindings")
              for name, data in contents(DIRECT / directory).items()}
+    for name in DRIVERS:
+        script = DIRECT / name
+        if script.parent.is_symlink() or script.is_symlink() or not script.is_file():
+            raise ValueError(f"missing or invalid RustV-SDL driver {name}")
+        files[name] = script.read_bytes()
     if digest(files) != lock["direct_sha256"] or kernels(files) != contents(PORT):
-        raise ValueError("RustV-SDL implementation, bindings or portable sources differ from the pin")
+        raise ValueError("RustV-SDL implementation, bindings, drivers or portable sources differ from the pin")
     return files
 
 
@@ -166,16 +172,18 @@ def refresh(repository, revision):
     if (git("cat-file", "-t", revision).strip() != b"commit"
             or git("rev-parse", revision + ":upstream").decode().strip() != TREE):
         raise ValueError("expected a RustV-SDL commit with the original upstream release")
-    archive = git("archive", "--format=tar", revision, "port", "bindings")
+    archive = git("archive", "--format=tar", revision, "port", "bindings", *DRIVERS)
     files = {}
     with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
         for entry in tree:
             if entry.isdir():
                 continue
             if (not entry.isfile() or ".." in Path(entry.name).parts
-                    or not entry.name.startswith(("port/", "bindings/"))):
+                    or not (entry.name.startswith(("port/", "bindings/")) or entry.name in DRIVERS)):
                 raise ValueError(f"unexpected RustV-SDL entry {entry.name}")
             files[entry.name] = tree.extractfile(entry).read()
+    if not all(name in files for name in DRIVERS):
+        raise ValueError("missing RustV-SDL build drivers")
     snapshot = kernels(files)
     if snapshot.get("LICENSE.txt") != git("show", revision + ":upstream/LICENSE.txt"):
         raise ValueError("missing or altered SDL license")

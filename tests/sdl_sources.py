@@ -45,7 +45,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sdl.kernels(direct) == sdl.contents(sdl.PORT)
     sdl.include_sources(root / "direct")
     sdl.DIRECT = root / "direct"
-    for name in ("bindings/native/lib.rv", "port/adapter/abi.rv", "port/cmake/DirectLink.cmake"):
+    for name in ("bindings/native/lib.rv", "port/adapter/abi.rv", "port/cmake/DirectLink.cmake",
+                 "tools/cargo.sh", "tools/cross.sh"):
         path = sdl.DIRECT / name
         path.write_bytes(direct[name] + b"\n")
         with checks.assertRaisesRegex(ValueError, "differ"):

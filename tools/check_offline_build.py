@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import tomllib
 
+from rustv_sdl import DRIVERS
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -62,13 +64,13 @@ def main():
         cmd.extend(["--ro-bind", git / "objects", "/src/build/offline-engine.git/objects",
                     "--setenv", "LANTERN_ENGINE_DIR", "/src/build/offline-engine.git"])
         # git archive does not recurse into gitlinks. Include only the
-        # locked RustV implementation and declarations, before entering bwrap.
+        # locked implementation, declarations and drivers before entering bwrap.
         pin = tomllib.loads((source / "stdlib/sdl.lock").read_text())
         if "direct_sha256" in pin:
             sdl = source / "stdlib/rustv-sdl"
             sdl.mkdir(exist_ok=True)
             with subprocess.Popen(["git", "-C", args.sdl_dir, "archive", pin["revision"],
-                                   "port", "bindings"], stdout=subprocess.PIPE) as archive:
+                                   "port", "bindings", *DRIVERS], stdout=subprocess.PIPE) as archive:
                 subprocess.run(["tar", "-xf", "-", "-C", sdl], stdin=archive.stdout, check=True)
                 if archive.wait():
                     raise RuntimeError("could not export the pinned RustV-SDL sources")

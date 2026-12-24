@@ -755,7 +755,14 @@ build/lantern-local/rustv1 build --sdl-host stdlib/rustv-sdl/bindings/examples/s
 
 Use `use std sdl;` for the portable interface. A [native profile](native-projects.md) entry begins with `use rust native;` and can import `sdl3_sys::everything::*` for direct SDL3 calls. RustV supplies the matching static library. See the [binding examples](https://github.com/ktheindifferent/RustV-SDL/tree/main/bindings/examples) for surfaces, events and windows.
 
-The SDK checks the Git revision, portable functions, native implementation and bindings against [the source lock](../stdlib/sdl.lock). CMake compiles the full device profile on Linux. Cargo uses the client declarations lowered from `bindings/native` and the static link information from `SDL3-cargo`. Packaging checks the exact set and contents of driver objects in the binding. The Linux archive includes the matching sources, lock and notices under `sources/rustv-sdl/`.
+The SDK checks the Git revision, portable functions, native implementation and bindings against [the source lock](../stdlib/sdl.lock). CMake compiles the full device profile on Linux. Cargo uses the client declarations lowered from `bindings/native` and the static link information from `SDL3-cargo`. Packaging checks the exact set and contents of driver objects in the binding. The Linux archive includes the matching sources, lock, notices and build scripts under `sources/rustv-sdl/`. For a Cargo project that depends on the same version of `sdl3-sys`, set `RUSTV_SDK` to the absolute path of the unpacked Linux Lantern SDK. Run this from the project directory to use the packaged implementation and bindings.
+
+```sh
+RUSTV_SDL_DIRECT=1 RUSTV_SDL_BINDINGS=1 \
+  sh "$RUSTV_SDK/sources/rustv-sdl/tools/cargo.sh" build --locked
+```
+
+`tools/cross.sh` is also available for the SDL overlay build. Set `SDL3_SOURCE_DIR` to an SDL 3.4.14 source directory for that path. The direct build needs only the packaged SDL sources.
 
 ## Scope
 
