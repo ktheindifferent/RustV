@@ -195,6 +195,7 @@ def main():
     assert set(functions["time"]["rustv"]) == {
         "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339",
         "time.zone_offset", "time.format_zoned"}
+    assert {"task.pool", "task.close_pool"} <= set(functions["task"]["rustv"])
     assert {"task.send", "task.try_send", "task.send_timeout", "task.try_receive"} <= set(functions["task"]["rustv"])
     assert {"task.select", "task.select_pair"} <= set(functions["task"]["rustv"])
     assert {"task.retry", "task.retry_until"} <= set(functions["task"]["rustv"])

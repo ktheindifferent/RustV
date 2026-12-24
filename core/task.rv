@@ -104,3 +104,17 @@ fn send_timeout(int milliseconds, mut fn(_SendMode) -> option<bool> deliver) -> 
     let some(sent) = deliver(_SendMode::Timed(milliseconds)) else { return err("channel closed"); };
     ok(sent)
 }
+
+// Only the first join request stops admission. Continue draining after
+// a panicked worker so that close never leaves another worker running.
+fn close_pool(bool worker, mut fn(bool) -> option<bool> join) -> result<unit> {
+    if worker { return err("a worker cannot close its own pool"); }
+    let mut stop = true;
+    let mut failed = false;
+    while let some(done) = join(stop) {
+        stop = false;
+        if !done { failed = true; }
+    }
+    if failed { return err("pool worker failed"); }
+    ok(())
+}

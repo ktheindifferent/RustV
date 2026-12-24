@@ -99,20 +99,19 @@ struct Workers {
 pub struct Pool(Arc<Workers>);
 
 pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
-    let workers = super::task_cache::state::rv__pool_workers(workers)?;
-    let queue = Arc::new(Queue {
-        waiting: Mutex::default(),
-        available: Notify::new(),
-        slots: Arc::new(Semaphore::new(workers as usize)),
-    });
+    let mut queue = None;
     let mut tasks = JoinSet::new();
-    for index in 0..workers {
-        let worker = queue.clone();
+    let count = state::rv_pool(workers, |index, capacity| {
+        let worker = queue.get_or_insert_with(|| Arc::new(Queue {
+            waiting: Mutex::default(),
+            available: Notify::new(),
+            slots: Arc::new(Semaphore::new(capacity as usize)),
+        })).clone();
         tasks.spawn(WORKER.scope((worker.clone(), index), async move { worker.serve().await }));
-    }
+    })?;
     Ok(Pool(Arc::new(Workers {
-        queue,
-        count: workers,
+        queue: queue.expect("at least one worker"),
+        count,
         tasks: AsyncMutex::new(tasks),
     })))
 }
@@ -125,24 +124,29 @@ pub async fn rv_worker_index(pool: Pool) -> Option<u64> {
     pool.0.queue.current()
 }
 
+// Hold one join lock through the whole drain. If the caller drops this
+// future, a subsequent close can acquire it and finish draining the set.
+struct Drain<'a> {
+    pool: &'a Workers,
+    tasks: Option<tokio::sync::MutexGuard<'a, JoinSet<()>>>,
+}
+
+impl rustv_std::RvAction<(bool,), Option<bool>> for Drain<'_> {
+    async fn rv_invoke(&mut self, (stop,): (bool,)) -> Option<bool> {
+        if stop {
+            let queue = &self.pool.queue;
+            queue.waiting.lock().unwrap().closed = true;
+            queue.slots.close();
+            queue.available.notify_waiters();
+            self.tasks = Some(self.pool.tasks.lock().await);
+        }
+        self.tasks.as_mut().expect("join lock").join_next().await.map(|job| job.is_ok())
+    }
+}
+
 pub async fn rv_close_pool(pool: Pool) -> Result<(), String> {
-    let queue = &pool.0.queue;
-    if queue.current().is_some() {
-        return Err("a worker cannot close its own pool".into());
-    }
-    queue.waiting.lock().unwrap().closed = true;
-    queue.slots.close();
-    queue.available.notify_waiters();
-    let mut tasks = pool.0.tasks.lock().await;
-    let mut failed = false;
-    while let Some(result) = tasks.join_next().await {
-        failed |= result.is_err();
-    }
-    if failed {
-        Err("pool worker failed".into())
-    } else {
-        Ok(())
-    }
+    let worker = pool.0.queue.current().is_some();
+    super::task::policy::rv_close_pool(worker, Drain { pool: &pool.0, tasks: None }).await
 }
 
 // One body owns a scope. Copies can submit while it is open, but do not
