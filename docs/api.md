@@ -99,6 +99,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`core` · Use built-in values and collections](api/core.md)
 - [`algorithms` · Search, sort and enumerate choices](api/algorithms.md)
 - [`autodiff` · Differentiate a tensor computation](api/autodiff.md)
+- [`calendar` · Gregorian calendar dates](api/calendar.md)
 - [`collections` · Work with maps, stacks and queues](api/collections.md)
 - [`cron` · Cron schedules](api/cron.md)
 - [`error` · Explain failures with error chains](api/error.md)

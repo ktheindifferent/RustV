@@ -224,6 +224,10 @@ The next job and all remaining work after taking it from the queue.
 
 A parsed [cron expression](api/cron.md): the allowed minutes, hours, days, months and weekdays, and whether each day field starts with `*`. Spellings of the same fields, such as names, macros or `7` for Sunday, compare equal.
 
+### `calendar.Date`
+
+A validated [Gregorian calendar date](api/calendar.md) with year, month and day in the supported range 1–9999. Its fields are private; use the calendar operations to inspect and convert it.
+
 ### `numeric.Complex`
 
 A [complex number](api/numeric.md#calculate-with-complex-numbers) in rectangular coordinates. Both components use double precision.
