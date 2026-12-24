@@ -1,5 +1,8 @@
 """Exercise shared handles, atomic replacements and byte regexes."""
+from contextlib import chdir
 from pathlib import Path
+import os
+import socket
 import stat
 import subprocess
 import tempfile
@@ -30,6 +33,29 @@ with tempfile.TemporaryDirectory() as tmp:
                                check=True, timeout=15)
         assert relay.stdout == data and not relay.stderr, relay
         (work / "relay").rmdir()
+        if os.name == "posix":
+            # sun_path can be shorter than the full checkout path.
+            with chdir(work):
+                folder = Path("endpoints")
+                folder.mkdir(exist_ok=True)
+                address = folder / "stream"
+                def status(expected):
+                    result = subprocess.run([app, address, "bind"], capture_output=True,
+                                            check=True, timeout=15)
+                    assert result.stdout == expected + b"\n" and not result.stderr, result
+                address.write_bytes(b"preserve")
+                status(b"existing path is not a Unix socket")
+                assert address.read_bytes() == b"preserve"
+                address.unlink()
+                with socket.socket(socket.AF_UNIX) as active:
+                    active.bind(str(address))
+                    active.listen()
+                    before = address.stat()
+                    status(b"busy")
+                    assert address.stat().st_ino == before.st_ino
+                status(b"bound")
+                assert not address.exists()
+                folder.rmdir()
         subprocess.run([app, path, link, other, expanded], check=True, timeout=15)
         assert path.read_bytes() == b"#a.\0\0\xff#\0!"
         assert stat.S_IMODE(path.stat().st_mode) == 0o751

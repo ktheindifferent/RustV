@@ -91,10 +91,14 @@ pub struct BoundLocalSocket {
     dev: u64,
     ino: u64,
 }
+fn same_socket(stat: &fs::Metadata, dev: u64, ino: u64) -> bool {
+    stat.file_type().is_socket() && stat.dev() == dev && stat.ino() == ino
+}
+
 impl Drop for BoundLocalSocket {
     fn drop(&mut self) {
         if let Ok(stat) = fs::symlink_metadata(&self.file) {
-            if stat.dev() == self.dev && stat.ino() == self.ino {
+            if same_socket(&stat, self.dev, self.ino) {
                 let _ = fs::remove_file(&self.file);
             }
         }
@@ -119,15 +123,30 @@ pub async fn rv_local_bind(file: PathBuf) -> Result<Option<LocalListener>, Strin
         private_directory(parent)?;
         let lock = File::open(parent)?;
         lock.lock()?;
-        if let Ok(metadata) = fs::symlink_metadata(&file) {
-            if !metadata.file_type().is_socket() {
-                return Err(io::Error::other("existing path is not a Unix socket"));
-            }
-            match std::os::unix::net::UnixStream::connect(&file) {
-                Ok(_) => return Ok(None),
-                Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => fs::remove_file(&file)?,
-                Err(e) => return Err(e),
-            }
+        let existing = match fs::symlink_metadata(&file) {
+            Ok(meta) => Some(meta),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let available = frames::rustv::rv_local_bind(
+            existing.as_ref().map(|meta| meta.file_type().is_socket()),
+            || match std::os::unix::net::UnixStream::connect(&file) {
+                Ok(_) => Ok(true),
+                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => Ok(false),
+                Err(error) => Err(error.to_string()),
+            },
+            || {
+                // A non-cooperating process may have replaced the stale
+                // socket while we probed it. Recheck under the directory lock.
+                let current = fs::symlink_metadata(&file).map_err(|error| error.to_string())?;
+                if !existing.as_ref().is_some_and(|old| same_socket(&current, old.dev(), old.ino())) {
+                    return Err("local socket changed during bind".into());
+                }
+                fs::remove_file(&file).map_err(|error| error.to_string())
+            },
+        ).map_err(io::Error::other)?;
+        if !available {
+            return Ok(None);
         }
         let listener = std::os::unix::net::UnixListener::bind(&file)?;
         listener.set_nonblocking(true)?;

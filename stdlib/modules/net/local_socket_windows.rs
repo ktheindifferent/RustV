@@ -41,7 +41,9 @@ pub async fn rv_local_bind(path:PathBuf)->Result<Option<LocalListener>,String> {
         Ok(server)=>Ok(Some(Arc::new(BoundLocalPipe {name,server:Mutex::new(server)}))),
         Err(e) if e.kind()==io::ErrorKind::PermissionDenied => {
             // A namespace collision is reusable only if the kernel object belongs to this user.
-            if rv_local_connect(path,500).await?.is_some() { Ok(None) } else { Err(e.to_string()) }
+            let active = rv_local_connect(path, 500).await?.is_some();
+            frames::rustv::rv_local_bind(Some(true), || Ok(active), || Err(e.to_string()))?;
+            Ok(None)
         }
         Err(e)=>Err(e.to_string()),
     }

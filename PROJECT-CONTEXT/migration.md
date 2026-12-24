@@ -305,6 +305,10 @@ short write advances only the sent prefix. `none()` retries the current
 window. Hold the pipe writer across a partial block, then release it
 before the next blocking read. Run `python3 tests/library/streams.py`
 to send a multiblock line with embedded NULs through a local connection.
+`local_bind` rejects non-socket entries before probing. The Unix
+adapter compares device and inode before unlinking a refused socket.
+On Windows the ownership check precedes reuse and a pipe is never
+unlinked. Check collisions with `python3 tests/library/streams.py`.
 `core/io.rv` sets the reply budget for `local_exchange_line`. Check both
 a connected pair and split frames with
 `python3 tools/contracts.py stdlib.io stdlib.io_frame`.
