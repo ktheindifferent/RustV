@@ -357,3 +357,30 @@ fn test_waiting_for_cancellation_and_sending() -> result<unit> {
         ok(())
     })
 }
+
+fn test_read_timeouts_leave_future_messages_available() -> result<unit> {
+    trials(|n| {
+        let root = task.cancellation();
+        let stop = task.deadline(root,0);
+        let q = task.channel(2)?;
+        let inputs = [q.receiver,q.receiver];
+        let empty: list<task.Receiver<text>> = [];
+        test.equal(task.receive_timeout(q.receiver,0),none());
+        test.expect(is_none(task.select_timeout(inputs,0)),"empty queues");
+        test.expect(is_none(task.select_until(empty,root)),"empty selection");
+        test.expect(is_none(task.select_timeout(empty,MAX_INT)),"empty selection");
+        let value = sample_text(n);
+        task.send(q.sender,value)?;
+        task.send(q.sender,int_text(n))?;
+        test.equal(task.receive_until(q.receiver,stop),none());
+        test.expect(is_none(task.select_until(inputs,stop)),"cancel before select");
+        let some(hit) = task.select_timeout(inputs,0) else { return err("missed message"); };
+        test.expect(hit.index <= 1,"input index");
+        test.equal(hit.value,value);
+        test.equal(task.receive_timeout(q.receiver,0),some(int_text(n)));
+        task.close(q.receiver);
+        test.equal(task.receive_until(q.receiver,root),none());
+        test.expect(is_none(task.select_until(inputs,root)),"both closed");
+        ok(())
+    })
+}

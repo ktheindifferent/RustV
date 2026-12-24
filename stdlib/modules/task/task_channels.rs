@@ -403,12 +403,29 @@ pub async fn rv_try_receive<T>(receiver: Receiver<T>) -> Result<Option<T>, Strin
     Ok(output)
 }
 
+// Keep even non-Clone payloads in the caller. Losing the race drops
+// the pending read here, before returning control to the caller.
+async fn store_message<T>(output: &mut Option<T>, read: impl Future<Output = Option<T>>) -> bool {
+    *output = read.await;
+    output.is_some()
+}
+
 pub async fn rv_receive_timeout<T>(receiver: Receiver<T>, milliseconds: u64) -> Option<T> {
-    timed(milliseconds, rv_receive(receiver)).await.flatten()
+    let mut output = None;
+    let found = {
+        let read = std::pin::pin!(store_message(&mut output, rv_receive(receiver)));
+        policy::rv_receive_timeout(milliseconds, Timed(read)).await
+    };
+    if found { output } else { None }
 }
 
 pub async fn rv_receive_until<T>(receiver: Receiver<T>, token: Cancellation) -> Option<T> {
-    until(&token, rv_receive(receiver)).await.flatten()
+    let mut output = None;
+    let found = {
+        let read = std::pin::pin!(store_message(&mut output, rv_receive(receiver)));
+        policy::rv_receive_until(Until(&token, read)).await
+    };
+    if found { output } else { None }
 }
 
 // Each wait owns its registration. Dropping the selection unregisters
@@ -450,14 +467,26 @@ pub async fn rv_select_timeout<T>(
     receivers: RvList<Receiver<T>>,
     milliseconds: u64,
 ) -> Option<Selected<T>> {
-    timed(milliseconds, rv_select(receivers)).await.flatten()
+    let count = receivers.len() as u64;
+    let mut output = None;
+    let found = {
+        let read = std::pin::pin!(store_message(&mut output, rv_select(receivers)));
+        policy::rv_select_timeout(count, milliseconds, Timed(read)).await
+    };
+    if found { output } else { None }
 }
 
 pub async fn rv_select_until<T>(
     receivers: RvList<Receiver<T>>,
     token: Cancellation,
 ) -> Option<Selected<T>> {
-    until(&token, rv_select(receivers)).await.flatten()
+    let count = receivers.len() as u64;
+    let mut output = None;
+    let found = {
+        let read = std::pin::pin!(store_message(&mut output, rv_select(receivers)));
+        policy::rv_select_until(count, Until(&token, read)).await
+    };
+    if found { output } else { None }
 }
 
 #[derive(Clone)]

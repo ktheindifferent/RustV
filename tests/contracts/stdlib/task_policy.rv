@@ -598,3 +598,29 @@ fn test_wait_budget_and_cancellation() -> result<unit> {
         ok(())
     })
 }
+
+fn test_read_waits_keep_empty_distinct_from_a_message() -> result<unit> {
+    trials(|n| {
+        let ms = [0,1,n,MAX_INT][n%4];
+        let mode = if ms == 0 { _Timer::Poll } else { _Timer::Timed(ms) };
+        let outcome = [none(),some(false),some(true)][n%3];
+        let present = outcome == some(true);
+        let mut polls = 0;
+        test.equal(receive_timeout(ms,|action| {
+            polls += 1;
+            test.equal(action,mode);
+            outcome
+        }),present);
+        test.equal(receive_until(|| { polls += 1; outcome }),present);
+        for count in [0,1,MAX_INT] {
+            test.equal(select_timeout(count,ms,|action| {
+                polls += 1;
+                test.equal(action,mode);
+                outcome
+            }),count > 0 && present);
+            test.equal(select_until(count,|| { polls += 1; outcome }),count > 0 && present);
+        }
+        test.equal(polls,6);
+        ok(())
+    })
+}

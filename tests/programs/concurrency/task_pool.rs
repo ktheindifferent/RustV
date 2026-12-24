@@ -448,3 +448,43 @@ async fn immediate_timeout_and_cancelled_send() {
         Err("channel closed".to_owned())
     );
 }
+
+#[tokio::test]
+async fn zero_polls_and_cancelled_reads_preserve_queue_contents() {
+    use rustv_std::RvList;
+    struct Message(u64);
+    let queue = rv_channel_of::<Message>(2).await.unwrap();
+    let receiver = queue.p_receiver;
+    let inputs = RvList::from_vec(vec![receiver.clone(), receiver.clone()]);
+    assert!(first_poll(rv_receive_timeout(receiver.clone(), 0)).await.is_none());
+    assert!(first_poll(rv_select_timeout(inputs.clone(), 0)).await.is_none());
+
+    let token = rv_cancellation().await;
+    rv_cancel(token.clone()).await;
+    rv_send(queue.p_sender.clone(), Message(17)).await.unwrap();
+    rv_send(queue.p_sender, Message(23)).await.unwrap();
+    assert!(rv_receive_until(receiver.clone(), token.clone()).await.is_none());
+    assert!(rv_select_until(inputs.clone(), token).await.is_none());
+    let selected = first_poll(rv_select_timeout(inputs.clone(), 0)).await.unwrap();
+    assert!(selected.p_index <= 1);
+    assert_eq!(selected.p_value.0, 17);
+    let next = first_poll(rv_receive_timeout(receiver.clone(), 0)).await.unwrap();
+    assert_eq!(next.0, 23);
+    assert!(first_poll(rv_select_timeout(inputs, 0)).await.is_none());
+    assert!(rv_receive_until(receiver, rv_cancellation().await).await.is_none());
+}
+
+#[tokio::test]
+async fn immediate_reads_of_ready_queues_do_not_need_a_timer_tick() {
+    let queue = rv_channel_of(1).await.unwrap();
+    let inputs = rustv_std::RvList::from_vec(vec![queue.p_receiver.clone()]);
+    for index in 0..512 {
+        assert!(rv_try_send(queue.p_sender.clone(), index).await.unwrap());
+        let item = if index % 2 == 0 {
+            first_poll(rv_receive_timeout(queue.p_receiver.clone(), 0)).await
+        } else {
+            first_poll(rv_select_timeout(inputs.clone(), 0)).await.map(|hit| hit.p_value)
+        };
+        assert_eq!(item, Some(index));
+    }
+}

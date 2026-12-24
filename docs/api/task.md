@@ -33,7 +33,7 @@ Wait for the next queued message. After all senders have gone and the queue is e
 
 ### `task.receive_timeout`
 
-Wait for a message for at most the requested milliseconds. Timeout and a closed, drained queue both yield `none()`. A later receive can still read future messages.
+Wait for a message for at most the requested milliseconds. Timeout and a closed, drained queue both yield `none()`. Zero polls once, leaving future messages for the next receive.
 
 ## Listen to several queues
 
@@ -84,7 +84,7 @@ Wait for one message from a list of same-type receivers. A `task.Selected<T>` ho
 
 ### `task.select_timeout`
 
-Wait up to the given number of milliseconds. An expired wait returns `none()` and leaves pending messages available for the next call.
+Wait up to the given number of milliseconds. Zero checks the inputs once. An expired wait returns `none()` and leaves pending messages available for the next call.
 
 ## Stop waiting together
 
