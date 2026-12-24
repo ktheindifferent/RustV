@@ -296,6 +296,13 @@ from the client session so both run on all targets. MQTT protocol errors
 invalidate the stream. Keep outgoing identifiers until the final receipt.
 Incoming QoS 2 publications wait for PUBREL to prevent duplicate delivery.
 
+See [Modbus on boards and desktop](bare-metal.md#modbus-on-boards-and-desktop)
+for the shared protocol code and the smaller AVR subset. The
+[standard module list](../docs/capabilities.md#find-a-library) and
+[embedded table](../docs/embedded.md#scope) cover different targets. Run
+`python3 tests/sdk/sdk_cli.py` and `python3 tests/stages/module_targets.py`
+after changing either list.
+
 `core/sensors.rv` separates I²C command plans from checked reply decoding.
 SHT3x and SHT4x share framing but use different humidity scaling. The
 1-Wire CRC processes the low bit first. The 280-series compensation curves

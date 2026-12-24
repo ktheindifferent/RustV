@@ -325,7 +325,7 @@
 
 - [`sdl.mix`](docs/api/sdl.md#sdlmix) rejects buffers that end partway through a sample, including at zero gain. Pass a whole number of samples in each buffer.
 - Manual search ranks whole words in guide and API descriptions ahead of partial names after a dot. Searching for `tar` selects the archive guide and `archive.create` in the API scope.
-- The [embedded import table](docs/embedded.md) lists Modbus, and [the cross-stage check](tests/stages/module_targets.py) includes the JSON string helper used by tracing. The compiler type catalog now reflects comparison support for RustV records in `git`, `net`, `process` and `sdl`.
+- The [standard module list](docs/capabilities.md#find-a-library) and [embedded import table](docs/embedded.md#scope) list Modbus. [The cross-stage check](tests/stages/module_targets.py) includes the JSON string helper used by tracing. The compiler type catalog now reflects comparison support for RustV records in `git`, `net`, `process` and `sdl`.
 
 - [WAV readers](docs/api/wav.md#wavinfo) now reject frame sizes that cannot be split evenly among channels and extensible headers with more valid bits than the sample container. Use a whole number of bytes per channel and declare the storage width separately from the valid precision.
 

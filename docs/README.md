@@ -12,7 +12,7 @@ Read the [getting started guide](getting-started.md), [design principles](princi
 
 The [kernel guide](kernels.md) builds a freestanding x86-64 UEFI program and boots it in QEMU.
 
-The [Arduino and firmware guide](boards.md) shows how to compile a RustV board program and send a serial capture to a local MQTT broker.
+The [Arduino and firmware guide](boards.md) shows how to compile a board program, [read a Modbus station](boards.md#read-a-register-station) and send a serial capture to a local MQTT broker.
 
 ## Find an example
 
