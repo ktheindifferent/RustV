@@ -62,6 +62,37 @@ year 1900 leap false
 
 `iso_week(calendar.Date value) -> (int, int)` returns `(week_year, week_number)`. The week containing January 4 is week 1; dates near New Year can belong to the previous or next ISO week-year.
 
+## Select a weekday in a month
+
+Use `nth_weekday` for rules such as the third Monday of February. It returns `none()` when that occurrence does not exist, such as a fifth Monday in some months. `last_weekday` always selects the final requested ISO weekday in a valid month.
+
+```rustv
+use std calendar;
+
+fn main() -> result<unit> {
+    let planning = option_ok_or(calendar.nth_weekday(2024, 2, 1, 3), "third Monday")?;
+    let release = option_ok_or(calendar.last_weekday(2024, 4, 5), "last Friday")?;
+    print(f"planning: {calendar.format_date(planning)}");
+    print(f"release: {calendar.format_date(release)}");
+    print(f"fifth Monday of February exists: {!is_none(calendar.nth_weekday(2024, 2, 1, 5))}");
+    ok(())
+}
+```
+
+```text
+planning: 2024-02-19
+release: 2024-04-26
+fifth Monday of February exists: false
+```
+
+### `calendar.nth_weekday`
+
+`nth_weekday(int year, int month, int weekday, int occurrence) -> option<calendar.Date>` finds occurrence 1 through 5 of ISO weekday 1 through 7 in a month. Invalid fields and missing occurrences return `none()`.
+
+### `calendar.last_weekday`
+
+`last_weekday(int year, int month, int weekday) -> option<calendar.Date>` finds the final ISO weekday 1 through 7 in a month. Invalid years, months or weekdays return `none()`.
+
 ## Parse ISO week dates
 
 The ISO week date `YYYY-Www-D` identifies a week-based year, a week from 01 to 53 and a weekday from 1 (Monday) to 7 (Sunday). Some dates in late December belong to week 1 of the following year, and some early January dates belong to week 52 or 53 of the previous year. `parse_iso_week` rejects week 53 when that week does not exist.
