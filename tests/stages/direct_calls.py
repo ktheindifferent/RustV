@@ -5,7 +5,7 @@ import re
 import subprocess
 import tempfile
 
-from module_examples import STAGES, SUFFIX
+from module_examples import ROOT, STAGES, SUFFIX
 
 MAIN = """
 fn main() -> result<unit> {
@@ -110,6 +110,19 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
     app = work / ("calls" + SUFFIX)
     expected = {}
     for stage in STAGES:
+        # Exercise the same helpers as the generated RustV trials. The
+        # eight-field tuple fits the signature limit. The nine-field
+        # tuple needs the asynchronous entry.
+        contracts = ROOT / "tests/contracts"
+        subprocess.run([stage, "emit-module", contracts / "support.rv",
+                        contracts / "language/generics.rv", "-o", result], check=True, timeout=60)
+        code = result.read_text(encoding="utf-8")
+        for name in ("select", "flip", "pick"):
+            assert f"pub fn __scalar_rv_contract_{name}<" in code, (stage, name)
+            assert f"Box::pin(rv_contract_{name}::<" in code, (stage, name)
+        assert "__scalar_rv_contract_eight(" in code, stage
+        assert "__scalar_rv_contract_nine" not in code, stage
+        assert re.search(r"rv_contract_nine\(.*?\)\.await", code), stage
         for sources in [(first, second), (second, first)]:
             subprocess.run([stage, "emit-module", *sources, "-o", result], check=True)
             code = result.read_text(encoding="utf-8")

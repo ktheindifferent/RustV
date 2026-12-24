@@ -2419,6 +2419,23 @@ their exact order, the first propagated error or final value and a single
 deferred cleanup before the result. Replay one input to skip the initial
 sweep. Inputs 0 through 767 reproduce every case in that sweep.
 
+## Check direct calls with scalar arguments
+
+Run `python3 tools/contracts.py compiler.control --stage 2 --cases 256 --seed 1019603`.
+The [signature tests](../tests/contracts/compiler/control.rv) pass a
+callback that describes each argument and the return type. They check
+flat tuples of one to eight fields, replace each field in turn with
+an unsupported type and reject a ninth field. A member function, the
+entry point and incomplete numeric bounds must be rejected before
+the callback reads any types.
+
+Run `python3 tools/contracts.py language.generics --stage 2 --cases 1024 --seed 1022479`
+to compare stored functions with calls by name. The
+[generic tests](../tests/contracts/language/generics.rv) also rotate
+eight- and nine-field tuples and check every returned field. Use
+`python3 tests/stages/direct_calls.py` to verify which calls use a
+synchronous entry across all compiler stages.
+
 ## Check named and default arguments
 
 ```sh

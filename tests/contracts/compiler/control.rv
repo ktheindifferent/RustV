@@ -249,3 +249,63 @@ fn test_compiler_scalar_signatures() -> result<unit> {
         ok(())
     })
 }
+
+// The call planner sees a flat type list including the result. Slot
+// zero names the shape. Only a tuple can expose slots 1 through 8.
+fn test_compiler_scalar_slot_bounds() -> result<unit> {
+    trials(|n| {
+        let fields = 1 + n%8;
+        let result = draw(n,0)%9;
+        let leaves = ["unit","bool","f32","f64","i32","u8","int"];
+        let leaf = leaves[draw(n,1)%list_len(leaves)];
+        let simple = scalar_signature("rv_plain",false,0,[],result+1,|index,slot| {
+            if index < result {
+                test.equal(slot,0);
+                return (leaf,0);
+            }
+            test.equal(index,result);
+            test.expect(slot <= fields,"tuple field beyond arity");
+            if slot == 0 { ("tuple",fields) } else { (leaf,0) }
+        });
+        test.expect(simple,"rejected a scalar tuple");
+
+        // A missing field visit would let an invalid type through.
+        for bad in 1..fields+1 {
+            let valid = scalar_signature("rv_tuple",false,0,[],1,|index,slot| {
+                test.equal(index,0);
+                test.expect(slot <= bad,"read past rejected field");
+                if slot == 0 { return ("tuple",fields); }
+                if slot == bad { ("list",1) } else { (leaf,0) }
+            });
+            test.expect(!valid, "ignored nonscalar tuple field");
+        }
+        // No type lookup for a member, the entry point or an
+        // incompletely bounded generic, even with a huge declared count.
+        for (target, member, vars) in [("rv_main",false,1),("rv_method",true,1),
+                                       ("rv_partial",false,2),("rv_large",false,MAX_INT)] {
+            let valid = scalar_signature(target, member, vars,
+                [(0,"integer"),(0,"signed"),(1,"eq"),(MAX_INT,"float")], MAX_INT, |i,k| {
+                    test.expect(false,"read a rejected signature");
+                    ("text",0)
+                });
+            test.expect(!valid, "invalid signature used a scalar call");
+        }
+        for width in [9+n%256, MAX_INT] {
+            let valid = scalar_signature("rv_wide",false,0,[],1,|i,k| {
+                test.equal((i,k),(0,0));
+                ("tuple",width)
+            });
+            test.expect(!valid, "oversize tuple");
+        }
+        let bad = draw(n,2)%(result+1);
+        let invalid = [("text",0),("parameter",1),("parameter",MAX_INT),("list",n)][n%4];
+        let accepted = scalar_signature("rv_generic",false,1,[(0,"number"),(MAX_INT,"float")],
+            result+1,|i,k| {
+                test.equal(k,0);
+                test.expect(i <= bad, "read past rejected type");
+                if i == bad { invalid } else { ("parameter",0) }
+            });
+        test.expect(!accepted, "accepted a nonscalar or undeclared parameter");
+        ok(())
+    })
+}

@@ -1198,6 +1198,15 @@ Run `python3 tools/contracts.py compiler.callbacks compiler.calls compiler.contr
 for callback classification, single-use forwarding and direct calls. The
 scan in `compiler/calls.rv` includes both braces in its 128 tokens. Keep
 repeated edges and pass absolute name positions to the lookup callback.
+For `scalar_signature` in the same file, run
+`python3 tools/contracts.py compiler.control --stage 2 --cases 256 --seed 1019603`.
+The slot callback is immutable. Reject unexpected indexes from inside
+it and move an invalid field through each tuple to detect skipped
+reads. Cover non-generic functions and early returns inside trials.
+`tests/stages/direct_calls.py` emits `tests/contracts/language/generics.rv`
+with `tests/contracts/support.rv`. Keep the eight-field tuple on the
+scalar path and the nine-field tuple on the asynchronous path. Run the
+program checks with `python3 tools/contracts.py language.generics --cases 1024 --seed 1022479`.
 
 Run `python3 tools/contracts.py compiler.solver compiler.inference compiler.bounds --seed 27824 --cases 1024`
 and `python3 tests/stages/inference_graphs.py`. Check `type_parts_fit` before

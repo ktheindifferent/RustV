@@ -89,3 +89,84 @@ fn test_language_mutable_callback_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+// Compare a direct call with the stored asynchronous entry using the
+// same arguments. Changing a parameter must not change the caller's value.
+fn contract_select<T: integer>(mut T value, T mask, T other) -> T {
+    value = (value & ~mask) | (other & mask);
+    value
+}
+
+fn contract_flip<T: signed>(T x) -> T { -x }
+
+fn contract_pick<T: float>(T left, T right, bool second) -> T {
+    if second { right } else { left }
+}
+
+fn contract_eight<T: number>((T,T,T,T,T,T,T,T) row) -> (T,T,T,T,T,T,T,T) {
+    (row.7,row.0,row.1,row.2,row.3,row.4,row.5,row.6)
+}
+
+fn contract_nine<T: number>((T,T,T,T,T,T,T,T,T) row) -> (T,T,T,T,T,T,T,T,T) {
+    (row.8,row.0,row.1,row.2,row.3,row.4,row.5,row.6,row.7)
+}
+
+fn test_language_scalar_entry_points() -> result<unit> {
+    let select: fn(int,int,int) -> int = contract_select::<int>;
+    let signed: fn(i8,i8,i8) -> i8 = contract_select::<i8>;
+    let flip: fn(i64) -> i64 = contract_flip::<i64>;
+    let choose: fn(f32,f32,bool) -> f32 = contract_pick::<f32>;
+    trials(|n| {
+        let mask = draw(n,0);
+        let other = draw(n,1);
+        let expected = n ^ ((n ^ other) & mask);
+        let original = n;
+        test.equal(contract_select(n,mask,other),expected);
+        test.equal(contract_select(other: other,mask: mask,value: n),expected);
+        test.equal(select(n,mask,other),expected);
+        test.equal(n,original);
+        let x = option_ok_or(to_i8(option_ok_or(to_i64(n%256),"8 bits")?-128i64),"signed byte")?;
+        let z = option_ok_or(to_i8(option_ok_or(to_i64(other%256),"8 bits")?-128i64),"second byte")?;
+        for bits in [0i8,-1i8,-128i8,127i8,85i8] {
+            let wanted = x ^ ((x ^ z) & bits);
+            test.equal(contract_select(x,bits,z),wanted);
+            test.equal(signed(x,bits,z),wanted);
+        }
+        let magnitude = option_ok_or(to_i64(n>>1),"signed magnitude")?;
+        test.equal(contract_flip(magnitude),0i64-magnitude);
+        test.equal(flip(-magnitude),magnitude);
+        let first = if n%2 == 0 { -3.25f32 } else { 99.5f32 };
+        let second = other%2 == 0;
+        let chosen = if second { 2.5f32 } else { first };
+        test.equal(contract_pick(first,2.5f32,second),chosen);
+        test.equal(choose(first,2.5f32,second),chosen);
+        ok(())
+    })
+}
+
+fn test_language_tuple_call_widths() -> result<unit> {
+    trials(|n| {
+        let a = draw(n,0);
+        let b = draw(n,1);
+        let c = draw(n,2);
+        let d = draw(n,3);
+        let e = draw(n,4);
+        let f = draw(n,5);
+        let g = draw(n,6);
+        let h = draw(n,7);
+        let short = (n,a,b,c,d,e,f,g);
+        let long = (n,a,b,c,d,e,f,g,h);
+        test.equal(contract_eight(short), (g,n,a,b,c,d,e,f));
+        test.equal(contract_nine(long), (h,n,a,b,c,d,e,f,g));
+        // A full rotation must recover every field, including the last.
+        let mut x = short;
+        let mut y = long;
+        for i in 0..9 {
+            if i < 8 { x = contract_eight(x); }
+            y = contract_nine(y);
+        }
+        test.equal(x,short);
+        test.equal(y,long);
+        ok(())
+    })
+}
