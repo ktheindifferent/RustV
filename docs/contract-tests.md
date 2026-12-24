@@ -1300,6 +1300,20 @@ host counts bytes. The glob walker counts Unicode scalars. Replay `0`
 supplies a byte position inside a character to both the cursor and the
 command-line matcher. Neither may produce a match.
 
+## Check partition tables
+
+Run `python3 tools/contracts.py stdlib.disk --stage 2 --cases 128 --seed 1084379`.
+The [image tests](../tests/contracts/stdlib/disk.rv) use memory buffers.
+They vary sector sizes from 512 through 4,096 bytes and reverse the
+slot order of adjacent MBR partitions. The last extent ends at the
+image boundary. Moving one start back one sector must fail.
+
+In `test_disk_copy_selection`, replay 0 for a pair of valid, conflicting
+GPTs and 1 for recovery after losing the backup header. Replay 15 to see
+a table dimension error alongside a backup extent error. Replays 0 to 2
+also check labels of exactly 36 UTF-16 units using different mixes of
+one-unit and two-unit characters.
+
 ## Check firmware images
 
 Run `python3 tools/contracts.py stdlib.firmware --stage 2 --cases 256 --seed 1080129`.

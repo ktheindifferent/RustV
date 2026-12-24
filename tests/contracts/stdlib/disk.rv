@@ -5,6 +5,7 @@ use std disk;
 use std encoding;
 use std hash;
 use std text;
+use std test;
 
 const DISK_ID = "1324b1c8-aca1-445f-9039-d63a4c29c28a";
 const DISK_BOOT = "e0778eb8-71cf-4d5b-8cc8-182d1d3a66bf";
@@ -206,6 +207,170 @@ fn test_disk_generated_extents() -> result<unit> {
         if disk.header(restored).primary || !disk.header(restored).backup ||
             disk.partitions(restored) != [part] || disk.content(restored,slot)? != expected {
             return err("lost backup after primary table change");
+        }
+        ok(())
+    })
+}
+
+fn test_disk_mbr_boundaries() -> result<unit> {
+    trials(|n| {
+        let block = 512 << (n%4);
+        let a = 1 + draw(n,0)%8;
+        let bsize = 1 + draw(n,1)%9;
+        let count = 1 + a + bsize;
+        // Put the later extent in an earlier table slot. End exactly
+        // at the image limit and leave slot 2 empty.
+        let raw = b.build(count*block,0,[
+            b.uint(446,128,1,true)?,b.uint(450,12,1,true)?,
+            b.uint(454,a+1,4,true)?,b.uint(458,bsize,4,true)?,
+            b.uint(482,131,1,true)?,b.uint(486,1,4,true)?,
+            b.uint(490,a,4,true)?,b.Patch(510,hex"55aa")
+        ])?;
+        let got = disk.mbr(raw,block)?;
+        test.equal(list_len(got),2);
+        test.equal((got[0].slot,got[0].active,got[0].kind),(1,true,12));
+        test.equal((got[0].start,got[0].sectors),(1+a,bsize));
+        test.equal((got[1].slot,got[1].active,got[1].kind),(3,false,131));
+        test.equal((got[1].start,got[1].sectors),(1,a));
+        test.equal(disk.mbr(b.patch(raw,[b.uint(454,a,4,true)?])?,block),err("overlapping MBR extents"));
+        for item in [b.uint(446,1+n%127,1,true)?,b.uint(450,0,1,true)?,
+                     b.uint(458,bsize+1,4,true)?,b.uint(486,0,4,true)?,
+                     b.uint(490,0,4,true)?,b.uint(490,0xffffffff,4,true)?] {
+            test.equal(disk.mbr(b.patch(raw,[item])?,block),err("invalid MBR extent or status"));
+        }
+        test.equal(disk.mbr(b.patch(raw,[b.uint(510,0,2,true)?])?,block),err("missing MBR signature"));
+        let invalid = "expected whole 512, 1024, 2048 or 4096 byte sectors in a nonempty image up to 128 MiB";
+        test.equal(disk.sectors(raw[1..],block,0,1),err(invalid));
+        test.equal(disk.mbr(raw,block+1),err(invalid));
+        test.equal(disk.parse(raw,0),err(invalid));
+        test.equal(disk.parse(raw[..block],block),err("image is too small for GPT"));
+        ok(())
+    })
+}
+
+fn test_disk_guid_and_label_limits() -> result<unit> {
+    trials(|n| {
+        let raw = sample_bytes(n,16);
+        let id = disk.decode_guid(raw)?;
+        let swapped = [3,2,1,0,5,4,7,6,8,9,10,11,12,13,14,15];
+        let expected = option_ok_or(buf.from_octets([for i in swapped { raw[i] }]),"bad reference")?;
+        test.equal(text_replace(id,"-",""),encoding.hex(expected));
+        test.equal(disk.encode_guid(text.upper(id))?,raw);
+        test.equal(disk.decode_guid(raw[..15]),err("expected a 16-byte GUID"));
+        test.equal(disk.encode_guid(id+"0"),err("expected a 36-byte GUID"));
+        let dash = [8,13,18,23][n%4];
+        let wrong = option_ok_or(text.replace_chars(id,dash,dash+1,"x"),"bad dash index")?;
+        test.equal(disk.encode_guid(wrong),err("expected a GUID with groups of 8, 4, 4, 4 and 12 hex digits"));
+        let short = option_ok_or(text.replace_chars(id,0,2,"--"),"bad replacement")?;
+        test.equal(disk.encode_guid(short),err("expected a 16-byte GUID"));
+        let bad = option_ok_or(text.replace_chars(id,0,1,"z"),"bad replacement")?;
+        test.equal(disk.encode_guid(bad),err("invalid hex digit"));
+
+        let zero = "00000000-0000-0000-0000-000000000000";
+        let dims = "invalid GPT image dimensions";
+        let one = disk.Volume(disk_boot(),b"");
+        test.equal(disk.build(512,67,DISK_ID,[]),err(dims));
+        test.equal(disk.build(512,262145,DISK_ID,[]),err(dims));
+        test.equal(disk.build(512,128,DISK_ID,[for _ in 0..129 { one }]),err(dims));
+        test.equal(disk.build(512,128,zero,[]),err("zero disk identifier"));
+        test.equal(disk.build(512,128,wrong,[]),err("expected a GUID with groups of 8, 4, 4, 4 and 12 hex digits"));
+        let mut other = disk_data();
+        let wide = draw(n,0)%19;
+        let exact = text.repeat("🌐",wide)+text.repeat("界",36-wide*2);
+        for name in [exact+"a",text.repeat("界",37),text.repeat("🌐",19)] {
+            other.name = name;
+            test.equal(disk.build(512,128,DISK_ID,[disk.Volume(other,b"")]),
+                err("partition name exceeds 36 UTF-16 units"));
+        }
+        other.name = "before\0after";
+        test.equal(disk.build(512,128,DISK_ID,[disk.Volume(other,b"")]),err("partition name contains a zero"));
+        other.name = exact;
+        other.start = 55;
+        test.equal(disk.build(512,128,DISK_ID,[one,disk.Volume(other,b"")]),
+            err("overlapping, empty or out-of-range GPT partition"));
+        other.start = 56;
+        for ident in [zero,text.upper(DISK_BOOT)] {
+            other.id = ident;
+            test.equal(disk.build(512,128,DISK_ID,[one,disk.Volume(other,b"")]),
+                err("zero or duplicate GPT identifier"));
+        }
+        other.id = DISK_DATA;
+        other.slot = 1;
+        test.equal(disk.build(512,128,DISK_ID,[one,disk.Volume(other,b"")]),err("duplicate or invalid GPT slot"));
+        ok(())
+    })
+}
+
+fn test_disk_copy_selection() -> result<unit> {
+    let raw = disk_example(512)?;
+    let intact = disk.parse(raw,512)?;
+    let alternate = disk.build(512,128,DISK_ID,[disk.Volume(disk_boot(),b"first")])?;
+    trials(|n| {
+        let mode = n%6;
+        let mut edit = raw;
+        let header = 127*512;
+        if mode == 0 {
+            // Both copies are internally valid. Either possible order
+            // of two different tables must report the disagreement.
+            let a = if draw(n,0)%2 == 0 { raw } else { alternate };
+            let other = if a == raw { alternate } else { raw };
+            let mixed = buf.concat(a[..95*512],other[95*512..]);
+            test.equal(disk.parse(mixed,512),err("both GPTs are valid but they disagree"));
+        } else if mode == 1 {
+            let at = header+16+draw(n,0)%4;
+            edit[at] ^= 1 << (n%8);
+            let got = disk.parse(edit,512)?;
+            let info = disk.header(got);
+            test.expect(info.primary && !info.backup && info.protective,"use only primary");
+            test.equal(disk.partitions(got),disk.partitions(intact));
+            test.equal(disk.content(got,7)?,disk.content(intact,7)?);
+        } else if mode == 2 {
+            edit[510+draw(n,0)%2] ^= 1;
+            let got = disk.parse(edit,512)?;
+            let info = disk.header(got);
+            test.expect(info.primary && info.backup && !info.protective,"missing protective signature");
+            test.equal(disk.partitions(got),disk.partitions(intact));
+        } else if mode == 3 {
+            // Leave both table checksums intact and vary independent
+            // header errors. The diagnostics identify both bad copies.
+            let faults = [(0,"invalid GPT header"),(92,"nonzero reserved GPT header bytes"),
+                (80,"invalid GPT table dimensions or disk identifier"),
+                (40,"invalid usable GPT sector range"),(72,"bad primary GPT extent"),
+                (16,"bad GPT header checksum")];
+            let (at,why) = faults[(n/6)%list_len(faults)];
+            if at == 80 || at == 40 || at == 72 { edit[512+at] = 0; }
+            else { edit[512+at] ^= 1; }
+            edit[header+72] = 94;
+            test.equal(disk.parse(edit,512),err(f"primary GPT: {why}, backup GPT: bad backup GPT extent"));
+        } else if mode == 4 {
+            let second = 1024+6*128;
+            let changes = [(b.uint(second+32,95,8,true)?,"bad GPT partition bounds"),
+                (b.uint(second+56,0xdc00,2,true)?,"invalid UTF-16LE partition name"),
+                (b.uint(second+32,55,8,true)?,"overlapping, empty or out-of-range GPT partition"),
+                (b.Patch(second+16,disk.encode_guid(DISK_BOOT)?),"zero or duplicate GPT identifier")];
+            let (field,why) = changes[(n/6)%list_len(changes)];
+            let changed = disk_changed(raw,field)?;
+            test.equal(disk.parse(changed,512),err(f"primary GPT: {why}, backup GPT: invalid GPT header"));
+        } else {
+            let cut = draw(n,0)%16384;
+            edit[1024+cut] ^= 1;
+            edit[95*512+cut] ^= 1;
+            test.equal(disk.parse(edit,512),
+                err("primary GPT: bad GPT partition checksum, backup GPT: bad GPT partition checksum"));
+        }
+
+        // Use a real 512-byte aligned payload in the boot image. A 36-unit
+        // GPT label also needs to fit without a trailing zero unit.
+        if n == 0 || n == 1 || n == 2 {
+            let payload = sample_bytes(n,512*(n+1));
+            let image = disk.parse(disk.efi_disk(payload,DISK_ID,DISK_BOOT)?,512)?;
+            test.equal(disk.content(image,1)?,payload);
+            let esp = disk.partitions(image)[0];
+            test.equal((esp.start,esp.sectors,esp.kind),(2048,n+1,disk.efi_type()));
+            let mut part = disk_boot();
+            part.name = text.repeat("🌐",n*9)+text.repeat("界",36-n*18);
+            let built = disk.build(512,128,DISK_ID,[disk.Volume(part,payload)])?;
+            test.equal(disk.partitions(disk.parse(built,512)?),[part]);
         }
         ok(())
     })

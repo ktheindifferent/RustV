@@ -746,6 +746,13 @@ with pending values, overrides, required parent arguments and command
 aliases. Compare the full error so a duplicate option or an unexpected
 attachment cannot pass a substring check.
 
+Run `python3 tools/contracts.py stdlib.disk --stage 2 --cases 128 --seed 1084379 --sdk-coverage --timeout 1200`.
+For `test_disk_copy_selection`, the 128-sector image keeps a second
+table at sector 95. Recompute the primary CRCs after changing metadata
+and disable the second header to test bounds and UTF-16 validation
+independently of recovery. Check both diagnostic reasons when neither
+copy is usable.
+
 For FAT directory decoding, compare the [hosted and native readers](kernels.md#freestanding-file-access).
 Run `python3 tools/contracts.py kernel.fat stdlib.fat --stage 2 --sdk-coverage --cases 256 --timeout 720`.
 Check `_fat_oem` in both reports. The same table is compiled in two contexts.
