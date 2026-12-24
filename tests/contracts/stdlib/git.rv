@@ -571,6 +571,8 @@ fn test_git_local_fast_forward() -> result<unit> {
     test.equal(git.head(repo)?.commit, updated.commit);
     test.equal(fs.read_text_bounded(z, 6)?, "hello\n");
     test.equal(fs.read_text_bounded(nested, 6)?, "hello\n");
+    test.equal(git.snapshot_text(root,none(),"d/a",6),some("hello\n"));
+    test.equal(git.snapshot_text(root,none(),"d/a",5),none());
     test.equal(git.fetch_update_at(repo, origin)?.status, "up_to_date");
     ok(())
 }
@@ -637,6 +639,73 @@ fn test_status_layout_and_conflicts() -> result<unit> {
         let counts = [""," [ahead 1]"," [ahead 2]"," [behind 1]"," [ahead 1, behind 1]",
                       " [ahead 2, behind 1]"," [behind 2]"," [ahead 1, behind 2]"," [ahead 2, behind 2]"];
         test.equal(_branch_line("w","refs/remotes/o/m",some((a,b))),"w...o/m" + counts[a+3*b]);
+        ok(())
+    })
+}
+
+fn test_read_object_ids_and_bounds() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
+    let repo = git.open(root)?;
+    let view = git.head(repo)?;
+    let oid = view.entries[0].oid;
+    let bad = fs.join(root,"untracked");
+    test.equal(git.head_commit(bad),none());
+    test.expect(!git.sha256_checkout(bad)?,"missing config");
+    test.equal(git.snapshot_text(root,some("HEAD"),"d",MAX_INT),none());
+    test.equal(git.snapshot_text(root,some("HEAD"),"../z",MAX_INT),none());
+    test.equal(git.snapshot_text(root,some("absent"),"z",MAX_INT),none());
+    test.equal(git.snapshot_text(root,none(),"z",MAX_INT),none());
+    test.expect(is_err(git.blob(repo,view.commit)),"read a commit as a blob");
+    for invalid in ["","xyz",oid+"0","é"] {
+        let err(size) = git.blob_size(repo,invalid) else { return err("invalid id accepted"); };
+        test.equal(git.blob(repo,invalid),err(size));
+    }
+    trials(|n| {
+        let limit = [0,5,6,7,MAX_INT,n][n%6];
+        let name = if n%2 == 0 { "z" } else { "d/a" };
+        let key = if n%3 == 0 { text.upper(oid) } else { oid };
+        test.equal(git.head_commit(root),some(view.commit));
+        test.equal(git.commit(repo)?,view.commit);
+        test.equal(git.blob(repo,key)?,b"hello\n");
+        test.expect(!git.sha256_checkout(root)?,"unexpected format");
+        let expected = if limit >= 6 { some("hello\n") } else { none() };
+        test.equal(git.snapshot_text(root,some("HEAD"),name,limit),expected);
+        ok(())
+    })
+}
+
+fn test_git_object_policy() -> result<unit> {
+    trials(|n| {
+        let length = 1 + n%40;
+        let full = "0123456789ABCDEF0123456789ABCDEF01234567";
+        let prefix = full[0..length];
+        let result = blob(prefix,|key| ok(key),|reason| reason)?;
+        let rendered = commit(result);
+        test.equal(rendered[0..length],text.ascii_lower(prefix));
+        test.equal(text.byte_len(rendered),40);
+        for i in length..40 { test.equal(text_byte_at(rendered,i),48); }
+        test.equal(head_commit(|| some(result)),some(rendered));
+        test.equal(head_commit(|| none()),none());
+        test.equal(blob("0",|key| err("missing"),|reason| reason),err("missing"));
+        let format = if n%2 == 0 { "sHa256" } else { "sha1" };
+        test.equal(sha256_checkout(true,|| ok(some(format))),ok(n%2 == 0));
+        test.equal(sha256_checkout(false,|| err("read")),ok(false));
+        test.equal(sha256_checkout(true,|| err("read")),err("read"));
+        test.equal(sha256_checkout(true,|| ok(none())),ok(false));
+        let selected = n%2 == 0;
+        let revision = if selected { some("HEAD") } else { none() };
+        let size = [0,1,5,6,MAX_INT][n%5];
+        let regular = n%3 != 0;
+        let value = snapshot_text(revision,5,
+            |name| if selected && name == "HEAD" { some(b"tree") } else { none() },
+            || if selected { none() } else { some(b"index") },
+            |key| some((size,regular)),
+            |key| {
+                test.expect(regular && size <= 5,"read past header limit");
+                if key == b"tree" { some("t") } else { some("i") }
+            });
+        let expected = if !regular || size > 5 { none() } else if selected { some("t") } else { some("i") };
+        test.equal(value,expected);
         ok(())
     })
 }

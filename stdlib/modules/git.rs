@@ -60,7 +60,7 @@ fn snapshot(repo: Repository, limits: Option<TreeLimits>) -> TaskFuture<Result<S
             .head()
             .and_then(|r| r.peel_to_commit())
             .map_err(error)?;
-        let commit = head.id().to_string();
+        let commit = rustv::rv_commit(Arc::from(head.id().as_bytes()));
         let root = head.tree_id().to_string();
         let mut tree = None;
         let mut index = 0;
@@ -108,9 +108,22 @@ fn snapshot(repo: Repository, limits: Option<TreeLimits>) -> TaskFuture<Result<S
 pub fn rv_blob(repo: Repository, oid: String) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
-        let id = Oid::from_str(&oid).map_err(|e| e.to_string())?;
-        let blob = repo.find_blob(id).map_err(|e| e.to_string())?;
-        Ok(Arc::from(blob.content()))
+        rustv::rv_blob(
+            oid,
+            |key| {
+                let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
+                let blob = repo.find_blob(id).map_err(|e| e.to_string())?;
+                Ok(Arc::from(blob.content()))
+            },
+            |issue| {
+                git2::Error::new(
+                    git2::ErrorCode::GenericError,
+                    git2::ErrorClass::Invalid,
+                    format!("unable to parse OID - {issue}"),
+                )
+                .to_string()
+            },
+        )
     }))
 }
 
@@ -583,7 +596,7 @@ pub fn rv_commit(repo: Repository) -> TaskFuture<Result<String, String>> {
             .head()
             .and_then(|r| r.peel_to_commit())
             .map_err(|e| e.to_string())?;
-        Ok(commit.id().to_string())
+        Ok(rustv::rv_commit(Arc::from(commit.id().as_bytes())))
     }))
 }
 
@@ -714,9 +727,11 @@ pub use version_query::rv_snapshot_text;
 
 pub fn rv_head_commit(root: PathBuf) -> TaskFuture<Option<String>> {
     Box::pin(worker(move || {
-        let repo = open_repository(&root).ok()?;
-        let head = repo.head().ok()?.peel_to_commit().ok()?.id().to_string();
-        Some(head)
+        rustv::rv_head_commit(|| {
+            let repo = open_repository(&root).ok()?;
+            let id = repo.head().ok()?.peel_to_commit().ok()?.id();
+            Some(Arc::from(id.as_bytes()))
+        })
     }))
 }
 

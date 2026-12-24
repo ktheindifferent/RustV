@@ -241,12 +241,9 @@ impl ExternalTransport {
 pub fn rv_sha256_checkout(path: PathBuf) -> TaskFuture<Result<bool, String>> {
     Box::pin(worker(move || {
         let config = path.join(".git/config");
-        if !config.is_file() {
-            return Ok(false);
-        }
-        let cfg = git2::Config::open(&config).map_err(|e| e.to_string())?;
-        Ok(cfg
-            .get_string("extensions.objectformat")
-            .is_ok_and(|value| value.eq_ignore_ascii_case("sha256")))
+        super::rustv::rv_sha256_checkout(config.is_file(), || {
+            let cfg = git2::Config::open(&config).map_err(|e| e.to_string())?;
+            Ok(cfg.get_string("extensions.objectformat").ok())
+        })
     }))
 }

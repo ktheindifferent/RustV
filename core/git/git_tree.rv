@@ -2,6 +2,7 @@
 // A traversal owns a single repository lock and one open tree. Check
 // the object size before loading it and account for each path as read.
 use std text as utf8;
+use std encoding;
 
 struct Entry(text path, bool valid, text oid, int mode);
 struct Snapshot(text commit, list<Entry> entries);
@@ -124,4 +125,44 @@ fn worktrees(option<text> name, option<text> detached, fn() -> option<text> symb
         }
     }
     (option_unwrap_or(folder, "detached"), none())
+}
+
+// Keep object names lowercase, including every leading zero. The
+// built-in Git engine reads SHA-1 objects. Only the formatter is shared
+// with repositories reporting different identifier widths.
+fn commit(bytes id) -> text { encoding.hex(id) }
+
+fn head_commit(fn() -> option<bytes> resolve) -> option<text> {
+    some(commit(resolve()?))
+}
+
+// The current engine accepts one to forty hex digits. A short ID is
+// zero-padded on the right, including a final half byte. This is a
+// lookup by exact ID, without a potentially ambiguous prefix search.
+fn blob(text oid, fn(bytes) -> result<bytes> load, fn(text) -> text invalid) -> result<bytes> {
+    let length = utf8.byte_len(oid);
+    if length == 0 { return err(invalid("too short")); }
+    if length > 40 { return err(invalid("too long")); }
+    let mut padded = oid;
+    for i in length..40 { padded += "0"; }
+    let ok(id) = encoding.unhex(padded) else { return err(invalid("contains invalid characters")); };
+    load(id)
+}
+
+// Select the index or the revision once. Check the header before the
+// blob is read, then use the same object ID even if the ref moves.
+fn snapshot_text(option<text> revision, int limit,
+                 fn(text) -> option<bytes> tree, fn() -> option<bytes> index,
+                 fn(bytes) -> option<(int,bool)> header, fn(bytes) -> option<text> read)
+    -> option<text> {
+    let id = if let some(name) = revision { tree(name)? } else { index()? };
+    let (size,regular) = header(id)?;
+    if !regular || size > limit { return none(); }
+    read(id)
+}
+
+fn sha256_checkout(bool configured, fn() -> result<option<text>> format) -> result<bool> {
+    if !configured { return ok(false); }
+    let some(value) = format()? else { return ok(false); };
+    ok(utf8.ascii_lower(value) == "sha256")
 }
