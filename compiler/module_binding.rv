@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Resolve imports before collecting members. Every index in an error or
+// replacement refers to the original file, before omitting any keywords.
+use std text as utf8;
+
+struct ModuleHeader(text namespace, map<text,(text,int)> imports, set<text> external,
+                    set<int> omit, int body);
+struct ModuleMembers(map<text,bool> items, set<int> omit, set<int> literals);
+struct ModuleScope(ModuleHeader header, set<int> omit, set<int> literals);
+struct ModuleEdit(int first, int last, list<text> words);
+struct ModulePlan(text imports, list<list<ModuleEdit>> edits);
+
+fn module_header(list<text> words, list<text> interfaces,
+                 mut fn(text) -> text namespace,
+                 mut fn(option<text>,text) -> result<text> resolve) -> result<ModuleHeader,(int,text)> {
+    let mut owner = "";
+    let mut imports = map<text,(text,int)>();
+    let mut names = set<text>();
+    let mut external = set<text>();
+    let mut omit = set<int>();
+    let mut i = 0;
+    if type_token(words, 0) == "module" {
+        let name = type_token(words, 1);
+        if !module_name(name) || utf8.byte_len(name) > 96 {
+            return err((1, "expected a module name of up to 96 characters"));
+        }
+        if type_token(words, 2) != ";" { return err((2, "expected ; after module name")); }
+        owner = namespace(name);
+        for pos in 0..3 { set_insert(omit, pos); }
+        i = 3;
+    }
+    while type_token(words, i) == "use" {
+        let start = i;
+        let kind = type_token(words, i + 1);
+        if kind == "local" {
+            let qualified = type_token(words, i+3) == ".";
+            let key = if qualified { some(words[i+2]) } else { none() };
+            let pos = if qualified { i+4 } else { i+2 };
+            let name = type_token(words, pos);
+            if !module_name(name) { return err((pos, "expected a local module name")); }
+            let target = match resolve(key, name) {
+                ok(value) { value }
+                err(reason) { return err((i+2, reason)); }
+            };
+            i = pos + 1;
+            let mut alias = name;
+            if type_token(words, i) == "as" {
+                i += 2;
+                alias = type_token(words, i - 1);
+            }
+            if !module_name(alias) || alias == "lantern" || !set_insert(names, alias) {
+                return err((i-1, "duplicate or reserved module alias " + alias));
+            }
+            if type_token(words, i) != ";" { return err((i, "expected ; after local import")); }
+            put(imports, alias, (target, pos));
+            i += 1;
+            for token in start..i { set_insert(omit, token); }
+            continue;
+        }
+
+        // Non-local syntax belongs to the normal parser. Record the
+        // name and every alias so they cannot shadow a local import.
+        let pos = if kind == "std" || kind == "sdk" || kind == "rust" { i+2 } else { i+1 };
+        let name = type_token(words, pos);
+        let mut labels = [pos];
+        i += 1;
+        while i < list_len(words) && words[i] != ";" {
+            if words[i] == "as" { push(labels, i+1); }
+            i += 1;
+        }
+        for at in labels {
+            let alias = type_token(words, at);
+            if map_contains(imports, alias) { return err((at, "duplicate or reserved module alias " + alias)); }
+            set_insert(names, alias);
+            set_insert(external, alias);
+            if kind == "std" && list_contains(interfaces, name) {
+                put(imports, alias, (module_standard(name), pos));
+            }
+        }
+        if i < list_len(words) { i += 1; }
+    }
+    ok(ModuleHeader(owner, imports, external, omit, i))
+}
+
+// Data labels can shadow module members. Ignore identifiers in nested
+// generic arguments and callback signatures, including their arrows.
+fn module_labels(list<text> words, int start) -> list<int> {
+    let enumeration = words[start] == "enum";
+    let fields = if enumeration { 2 } else { 1 };
+    let mut depth = 0;
+    let mut angle = 0;
+    let mut labels = list<int>();
+    for i in start+2..list_len(words) {
+        let token = words[i];
+        let prev = words[i-1];
+        match token {
+            "<" { angle += 1; }
+            ">" { if prev != "-" && angle > 0 { angle -= 1; } }
+            "{" | "(" | "[" { depth += 1; }
+            "}" | ")" | "]" {
+                if depth > 0 { depth -= 1; }
+                if depth == 0 { break; }
+            }
+            ";" { break; }
+            _ {
+                if angle != 0 || !identifier_spelling(token) { continue; }
+                let next = type_token(words, i+1);
+                let variant = enumeration && depth == 1 && (prev == "{" || prev == ",");
+                let field = depth == fields && (next == "," || next == ")" || next == "}") &&
+                            (identifier_spelling(prev) || prev == ">" || prev == ")");
+                if variant || field { push(labels, i); }
+            }
+        }
+    }
+    labels
+}
+
+fn module_collect(list<text> words, ModuleHeader header, mut map<text,bool> items)
+        -> result<ModuleMembers,(int,text)> {
+    let mut depth = 0;
+    let mut public = false;
+    let mut omit = header.omit;
+    let mut literals = set<int>();
+    for i in header.body..list_len(words) {
+        let token = words[i];
+        match token {
+            "{" | "(" | "[" { depth += 1; continue; }
+            "}" | ")" | "]" { if depth > 0 { depth -= 1; } continue; }
+            _ {}
+        }
+        if depth != 0 { continue; }
+        if token == "pub" && !public {
+            public = true;
+            set_insert(omit, i);
+            continue;
+        }
+        match token {
+            "copy" | "eq" | "ord" | "hash" | "json" | "csv" | "sparse" { continue; }
+            "fn" | "const" | "struct" | "enum" | "type" | "trait" {
+                let name = type_token(words, i+1);
+                let after = type_token(words, i+2);
+                if token == "type" && after != "=" && after != "<" { continue; }
+                if token == "fn" && name == "(" { continue; }
+                if token == "const" && i > 0 && (words[i-1] == "<" || words[i-1] == ",") { continue; }
+                if !module_name(name) { return err((i+1, "expected a module item name after " + token)); }
+                if map_contains(items, name) {
+                    return err((i+1, "duplicate declaration " + header.namespace + "." + name));
+                }
+                put(items, name, public);
+                public = false;
+                if token == "struct" || token == "enum" {
+                    for at in module_labels(words, i) { set_insert(literals, at); }
+                }
+            }
+            _ {
+                if public { return err((i, "expected fn, const, struct, enum or type after pub")); }
+            }
+        }
+    }
+    if public { return err((list_len(words), "missing declaration after pub")); }
+    ok(ModuleMembers(items, omit, literals))
+}
+
+// Keep the source of each edit alongside it. The last word of a
+// qualified reference is the member that diagnostics should underline.
+fn module_edits(list<text> words, ModuleScope scope, map<text,map<text,bool>> modules)
+        -> result<list<ModuleEdit>,(int,text)> {
+    let h = scope.header;
+    for (name, pos) in map_values(h.imports) {
+        if !map_contains(modules, name) {
+            return err((pos, spelling_unknown("local module", name, map_keys(modules))));
+        }
+    }
+    let mut edits = list<ModuleEdit>();
+    let own = option_unwrap_or(map_get(modules, h.namespace), map<text,bool>());
+    if map_len(own) == 0 && map_len(h.imports) == 0 && set_len(scope.omit) == 0 { return ok(edits); }
+    let mut braces = list<bool>();
+    let mut i = 0;
+    while i < list_len(words) {
+        if set_contains(scope.omit, i) {
+            let start = i;
+            while set_contains(scope.omit, i) { i += 1; }
+            push(edits, ModuleEdit(start, i-1, list<text>()));
+            continue;
+        }
+        let name = words[i];
+        let prev = if i == 0 { "" } else { words[i-1] };
+        let path = prev == "." || (i >= 2 && prev == ":" && words[i-2] == ":");
+        match name {
+            "{" | "(" | "[" { push(braces, name == "{" && path); }
+            "}" | ")" | "]" { list_pop(braces); }
+            _ {}
+        }
+        let method = prev == "fn" && list_len(braces) > 0;
+        if i >= h.body && !path && !method && !set_contains(scope.literals, i) {
+            let next = type_token(words, i+1);
+            if next == "." {
+                if let some((owner, at)) = map_get(h.imports, name) {
+                    let member = type_token(words, i+2);
+                    let exports = option_unwrap_or(map_get(modules, owner), map<text,bool>());
+                    let some(public) = map_get(exports, member) else {
+                        let mut choices = list<text>();
+                        for key, visible in exports {
+                            if visible || owner == h.namespace { push(choices, key); }
+                        }
+                        let standard = module_standard("");
+                        let label = if utf8.starts_with(owner, standard) {
+                            owner[utf8.byte_len(standard)..]
+                        } else { owner };
+                        return err((i+2, spelling_unknown("member of module " + label, member, choices)));
+                    };
+                    if !public && owner != h.namespace {
+                        return err((i+2, owner + "." + member + " is private\n  = add `pub` to its declaration to share it"));
+                    }
+                    push(edits, ModuleEdit(i, i+2, [module_symbol(owner, member)]));
+                    i += 3;
+                    continue;
+                }
+            }
+            if map_contains(own, name) {
+                let named = list_last(braces) == some(true) && (prev == "{" || prev == ",");
+                let label = (named || prev == "(" || prev == ",") && next == ":" && type_token(words,i+2) != ":";
+                let external = next == "." && set_contains(h.external, name);
+                if !label && !external {
+                    let value = module_symbol(h.namespace, name);
+                    let expanded = if named && (next == "," || next == "}") { [name, ":", value] } else { [value] };
+                    push(edits, ModuleEdit(i, i, expanded));
+                }
+            }
+        }
+        i += 1;
+    }
+    ok(edits)
+}
+
+fn module_bind(list<list<text>> files, list<text> interfaces,
+               mut fn(int,text) -> text namespace,
+               mut fn(int,option<text>,text) -> result<text> resolve)
+        -> result<ModulePlan,(int,int,text)> {
+    let application = list_len(files) - list_len(interfaces);
+    let mut imports = "";
+    let mut modules = map<text,map<text,bool>>();
+    let mut scopes = list<ModuleScope>();
+    for file, words in files {
+        for at, token in words {
+            if utf8.starts_with(token, "__rv_local_") {
+                return err((file, at, "names beginning with __rv_local_ are reserved for local modules"));
+            }
+        }
+        let mut header = match module_header(words, interfaces, |name| namespace(file, name),
+                                            |key, name| resolve(file, key, name)) {
+            ok(value) { value }
+            err((where_at, reason)) { return err((file, where_at, reason)); }
+        };
+        if file >= application { header.namespace = module_standard(interfaces[file - application]); }
+        let owner = header.namespace;
+        if owner == "" {
+            push(scopes, ModuleScope(header, header.omit, set<int>()));
+            continue;
+        }
+        let prior = option_unwrap_or(map_get(modules, owner), map<text,bool>());
+        let declarations = match module_collect(words, header, prior) {
+            ok(value) { value }
+            err((where_at, reason)) { return err((file, where_at, reason)); }
+        };
+        let mut members = declarations.items;
+        let standard = module_standard("");
+        if utf8.starts_with(owner, standard) {
+            let name = owner[utf8.byte_len(standard)..];
+            imports += "#[allow(unused_imports)] use rustv_modules::" + name + "::{";
+            for item in map_keys(members) {
+                put(members, item, true);
+                imports += "rv_" + item + " as rv_" + module_symbol(owner, item) + ",";
+            }
+            imports += "};\n";
+        }
+        put(modules, owner, members);
+        push(scopes, ModuleScope(header, declarations.omit, declarations.literals));
+    }
+    let mut edits = list<list<ModuleEdit>>();
+    for file, scope in scopes {
+        match module_edits(files[file], scope, modules) {
+            ok(changes) { push(edits, changes); }
+            err((at, reason)) { return err((file, at, reason)); }
+        }
+    }
+    ok(ModulePlan(imports, edits))
+}

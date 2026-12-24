@@ -2,7 +2,10 @@
 //! Bind local namespaces before constant folding and callback discovery.
 //! All targets, including the interpreter, consume the same bound tokens.
 //! Keep the original byte offset for every surviving source word.
-use super::{constants::Source, spelling};
+use super::constants::Source;
+#[cfg(not(rv_scanner))]
+use super::spelling;
+#[cfg(not(rv_scanner))]
 use std::collections::{BTreeMap, BTreeSet};
 
 type Checked<T> = std::result::Result<T, (usize, usize, String)>;
@@ -45,12 +48,66 @@ pub(super) fn ident(name: &str) -> bool {
 }
 
 #[cfg(rv_scanner)]
-fn valid(name: &str) -> bool {
-    scanner::rv_module_name(name.into())
+pub(super) fn bind(
+    files: &mut [Source],
+    interfaces: &[&str],
+    packages: &super::package_scope::Packages,
+    scope: &super::package_scope::Modules,
+    owners: &[&str],
+) -> Checked<String> {
+    // Most compilations do not need a module pass. Keep this allocation
+    // guard in sync with the seed before transferring the token buffers.
+    if interfaces.is_empty() && !files.iter().any(|f| {
+        word(&f.words, 0) == "module"
+            || f.words.windows(2).any(|w| w[0] == "use" && w[1] == "local")
+    }) {
+        return Ok(String::new());
+    }
+    let inputs = scanner::RvList::new(
+        files.iter_mut().map(|f| scanner::RvList::new(std::mem::take(&mut f.words))).collect(),
+    );
+    let result = scanner::rv_module_bind(
+        inputs.clone(),
+        scanner::RvList::new(interfaces.iter().map(|name| name.to_string()).collect()),
+        |file, name| scope.namespace(owners[file as usize], &name),
+        |file, key, name| scope.resolve(packages, owners[file as usize], key.as_deref(), &name),
+    );
+    for (file, input) in files.iter_mut().zip(inputs.into_vec()) {
+        file.words = input.into_vec();
+    }
+    let plan = result.map_err(|(file, index, message)| (file as usize, index as usize, message))?;
+    for (file, edits) in files.iter_mut().zip(plan.p_edits.into_vec()) {
+        let edits = edits.into_vec();
+        if edits.is_empty() {
+            continue;
+        }
+        let mut words = std::mem::take(&mut file.words).into_iter();
+        let mut starts = std::mem::take(&mut file.starts).into_iter();
+        let mut cursor = 0;
+        for edit in edits {
+            let keep = edit.p_first as usize - cursor;
+            file.words.extend(words.by_ref().take(keep));
+            file.starts.extend(starts.by_ref().take(keep));
+            let skip = (edit.p_last - edit.p_first) as usize;
+            words.nth(skip);
+            let offset = starts.nth(skip).expect("module edit inside source");
+            for word in edit.p_words.into_vec() {
+                file.words.push(word);
+                file.starts.push(offset);
+            }
+            cursor = edit.p_last as usize + 1;
+        }
+        file.words.extend(words);
+        file.starts.extend(starts);
+    }
+    Ok(plan.p_imports)
 }
 
+#[cfg(not(rv_scanner))]
 type Members = BTreeMap<String, bool>;
+#[cfg(not(rv_scanner))]
 const PREFIX: &str = "__rv_local_";
+#[cfg(not(rv_scanner))]
 const STANDARD: &str = "__rv_local_std_";
 #[cfg(not(rv_scanner))]
 const PACKAGE: &str = "__rv_local_pkg_";
@@ -77,6 +134,7 @@ pub(super) fn uses(files: &[Source], module: &str) -> bool {
     })
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 struct Header {
     namespace: String,
@@ -201,6 +259,7 @@ fn valid(name: &str) -> bool {
         )
 }
 
+#[cfg(not(rv_scanner))]
 fn header(words: &[String], file: usize, interfaces: &[&str], packages: &super::package_scope::Packages,
           scope: &super::package_scope::Modules, owner: &str) -> Checked<Header> {
     let at = |n| word(words, n);
@@ -295,6 +354,7 @@ fn header(words: &[String], file: usize, interfaces: &[&str], packages: &super::
 
 // Protect field declarations and enum case tags without interpreting their
 // types. Nested generic arguments and callback signatures are not field names.
+#[cfg(not(rv_scanner))]
 fn data_names(words: &[String], start: usize, names: &mut BTreeSet<usize>) {
     let enumeration = word(words, start) == "enum";
     let mut depth = 0usize;
@@ -328,6 +388,7 @@ fn data_names(words: &[String], start: usize, names: &mut BTreeSet<usize>) {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn collect(words: &[String], file: usize, h: &mut Header, members: &mut Members) -> Checked<()> {
     let mut depth = 0usize;
     let mut public = false;
@@ -382,6 +443,7 @@ fn collect(words: &[String], file: usize, h: &mut Header, members: &mut Members)
     Ok(())
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn bind(files: &mut [Source], interfaces: &[&str], packages: &super::package_scope::Packages,
                    scope: &super::package_scope::Modules, owners: &[&str]) -> Checked<String> {
     let application_files = files.len() - interfaces.len();

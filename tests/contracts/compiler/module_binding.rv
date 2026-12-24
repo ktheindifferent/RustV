@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn bind_example(list<list<text>> files) -> result<ModulePlan,(int,int,text)> {
+    module_bind(files, [], |file, name| name, |file, key, name| {
+        if key == some("absent") { return err("no dependency"); }
+        ok(name)
+    })
+}
+
+fn binding_failure(list<list<text>> files, int which, int offset, text reason) -> result<unit> {
+    let err(issue) = bind_example(files) else { return err("expected a module error"); };
+    test.equal(issue, (which, offset, reason));
+    ok(())
+}
+
+fn test_module_headers() -> result<unit> {
+    trials(|n| {
+        let name = "Reader" + int_text(n);
+        let prefix = ["module", name, ";", "use", "local", "dep", ".", "item", "as", "alias", ";",
+                      "use", "std", "streams", "as", "data", ";", "use", "rust", "native", ";",
+                      "use", "sdk", "system", ";", "use", "lantern", ";", "fn", "run"];
+        let ok(header) = module_header(prefix, ["streams"], |label| "kit." + label,
+                                     |key, label| ok(option_unwrap_or(key, "") + "." + label)) else {
+            return err("valid header");
+        };
+        test.equal(header.namespace, "kit." + name);
+        test.equal(header.body, 28);
+        test.equal(map_get(header.imports, "alias"), some(("dep.item", 7)));
+        test.equal(map_get(header.imports, "data"), some((module_standard("streams"), 13)));
+        test.equal(map_len(header.imports), 3);
+        for label in ["streams", "data", "native", "system", "lantern"] {
+            test.expect(set_contains(header.external, label), label);
+        }
+        for i in 0..list_len(prefix) { test.equal(set_contains(header.omit, i), i < 11); }
+        let ok(plain) = module_header(["use", "std", name], [], |v| v, |k, v| ok(v)) else {
+            return err("defer to normal import parser");
+        };
+        test.equal(plain.body, 3);
+        test.equal(map_len(plain.imports), 0);
+        ok(())
+    })
+}
+
+fn test_module_header_errors() -> result<unit> {
+    let long = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstu";
+    test.equal(utf8.byte_len(long), 99);
+    for name in ["", "fn", long] {
+        binding_failure([["module", name]], 0, 1, "expected a module name of up to 96 characters")?;
+    }
+    binding_failure([["module", long[..96]]], 0, 2, "expected ; after module name")?;
+    binding_failure([["use", "local"]], 0, 2, "expected a local module name")?;
+    binding_failure([["use", "local", "absent", ".", "names", ";"]], 0, 2, "no dependency")?;
+    binding_failure([["use", "local", "kit"]], 0, 3, "expected ; after local import")?;
+    for bad in ["lantern", "let"] {
+        binding_failure([["use", "local", "kit", "as", bad]], 0, 4, "duplicate or reserved module alias " + bad)?;
+    }
+    binding_failure([["use", "std", "kit", ";", "use", "local", "kit", ";"]],
+                    0, 6, "duplicate or reserved module alias kit")?;
+    binding_failure([["use", "local", "kit", ";", "use", "rust", "pkg", "as", "kit", ";"]],
+                    0, 8, "duplicate or reserved module alias kit")?;
+    binding_failure([["module", "kit", ";", "__rv_local_x"]], 0, 3,
+                    "names beginning with __rv_local_ are reserved for local modules")?;
+    ok(())
+}
+
+fn test_module_declarations() -> result<unit> {
+    let data = ["struct", "Pair", "(", "list", "<", "fn", "(", "int", ")", "-", ">", "int", ">", "items",
+                ",", "fn", "(", ")", "point", ",", "int", "value", ")", ";"];
+    test.equal(module_labels(data, 0), [13, 18, 21]);
+    let variants = ["enum", "Mode", "{", "Read", ",", "Write", "(", "int", "value", ")", ",", "End", "}"];
+    test.equal(module_labels(variants, 0), [3, 5, 8, 11]);
+    test.equal(module_labels(["enum", "Empty", ";"], 0), list<int>());
+    test.equal(module_labels(["struct", "Bad", ">", ")", "name"], 0), list<int>());
+    let words = ["pub", "copy", "eq", "ord", "hash", "json", "csv", "sparse", "struct", "Point",
+                 "(", "int", "value", ")", ";", "type", "Name", "=", "int", ";", "type", "Row", "<",
+                 "T", ">", "=", "list", "<", "T", ">", ";", "trait", "Read", "{", "fn", "open", "}",
+                 "fn", "read", "<", "const", "N", ",", "const", "M", ">", "(", ")", "{", "}",
+                 "const", "limit", "=", "1", ";", "enum", "Mode", "{", "Quiet", "}", "fn", "(", ")", "type", "ignored"];
+    let header = ModuleHeader("kit", map<text,(text,int)>(), set<text>(), set<int>(), 0);
+    // Recovery leaves unmatched closing tokens to the normal parser.
+    let ok(extra) = module_collect(["}", "fn", "later"], header, map<text,bool>()) else {
+        return err("resume after closing token");
+    };
+    test.equal(map_get(extra.items, "later"), some(false));
+    let ok(items) = module_collect(words, header, map<text,bool>()) else { return err("valid declarations"); };
+    test.equal(map_keys(items.items), ["Mode", "Name", "Point", "Read", "Row", "limit", "read"]);
+    test.equal(map_get(items.items, "Point"), some(true));
+    test.equal(map_get(items.items, "read"), some(false));
+    test.expect(set_contains(items.omit, 0), "remove pub");
+    test.expect(set_contains(items.literals, 12), "protect field");
+    binding_failure([["module", "kit", ";", "pub"]], 0, 4, "missing declaration after pub")?;
+    binding_failure([["module", "kit", ";", "pub", "pub"]], 0, 4, "expected fn, const, struct, enum or type after pub")?;
+    binding_failure([["module", "kit", ";", "fn", "for"]], 0, 4, "expected a module item name after fn")?;
+    binding_failure([["module", "kit", ";", "fn", "name"], ["module", "kit", ";", "enum", "name"]],
+                    1, 4, "duplicate declaration kit.name")?;
+    ok(())
+}
+
+// Expand the plan like the bridge, asserting that no two ranges overlap.
+fn edit_example(list<text> input, list<ModuleEdit> edits) -> result<list<text>> {
+    let mut out = list<text>();
+    let mut i = 0;
+    for edit in edits {
+        if edit.first < i || edit.last < edit.first || edit.last >= list_len(input) { return err("bad range"); }
+        while i < edit.first { push(out, input[i]); i += 1; }
+        for word in edit.words { push(out, word); }
+        i = edit.last + 1;
+    }
+    while i < list_len(input) { push(out, input[i]); i += 1; }
+    ok(out)
+}
+
+fn test_module_binding() -> result<unit> {
+    trials(|n| {
+        let name = "kit" + int_text(n);
+        let x = "x" + int_text(n);
+        let definition = ["module", name, ";", "pub", "fn", x, "(", ")", "{", "}",
+                          "struct", "Row", "(", "int", x, ")", ";"];
+        let call = ["use", "local", name, "as", "lib", ";", "lib", ".", x, "(", x, ":", x, ")"];
+        let shared = ["module", name, ";", "Row", ".", "{", x, ",", x, ":", x, ",", x, "}",
+                      "obj", ".", x, "(", x, ":", x, ")", "impl", "Row", "{", "fn", x, "}",
+                      x, ":", ":", x, "(", x, ":", ":", "member", ")"];
+        let ok(plan) = bind_example([call, definition, shared, ["fn", "run"]]) else { return err("binding"); };
+        test.equal(plan.imports, "");
+        test.equal(list_len(plan.edits), 4);
+        test.equal(list_len(plan.edits[3]), 0);
+        let member = module_symbol(name, x);
+        let row = module_symbol(name, "Row");
+        test.equal(edit_example(call, plan.edits[0])?, [member, "(", x, ":", x, ")"]);
+        test.equal(plan.edits[0][1].last, 8);
+        test.equal(edit_example(definition, plan.edits[1])?,
+                   ["fn", member, "(", ")", "{", "}", "struct", row, "(", "int", x, ")", ";"]);
+        test.equal(edit_example(shared, plan.edits[2])?,
+                   [row, ".", "{", x, ":", member, ",", x, ":", member, ",", x, ":", member, "}",
+                    "obj", ".", x, "(", x, ":", member, ")", "impl", row, "{", "fn", x, "}",
+                    member, ":", ":", x, "(", member, ":", ":", "member", ")"]);
+        let external = ["module", name, ";", "use", "std", x, ";", "const", x, "=", x, ".", "n", ";"];
+        let ok(result_plan) = bind_example([external]) else { return err("standard import"); };
+        test.equal(edit_example(external, result_plan.edits[0])?,
+                   ["use", "std", x, ";", "const", member, "=", x, ".", "n", ";"]);
+        ok(())
+    })
+}
+
+fn test_module_visibility() -> result<unit> {
+    let kit = ["module", "kit", ";", "fn", "hidden", "pub", "fn", "read"];
+    let reader = ["use", "local", "kit", ";", "kit", "."];
+    binding_failure([kit, ["use", "local", "kti", ";"]], 1, 2, "unknown local module kti\n  = did you mean `kit`?")?;
+    binding_failure([kit, reader], 1, 6, "unknown member of module kit ")?;
+    binding_failure([kit, ["use", "local", "kit", ";", "kit", ".", "hidden"]], 1, 6,
+                    "kit.hidden is private\n  = add `pub` to its declaration to share it")?;
+    binding_failure([kit, ["use", "local", "kit", ";", "kit", ".", "hidde"]], 1, 6, "unknown member of module kit hidde")?;
+    binding_failure([kit, ["module", "kit", ";", "use", "local", "kit", ";", "kit", ".", "hidde"]], 1, 9,
+                    "unknown member of module kit hidde\n  = did you mean `hidden`?")?;
+    let ok(private) = bind_example([kit, ["module", "kit", ";", "use", "local", "kit", ";", "kit", ".", "hidden"]]) else {
+        return err("private member visible inside module");
+    };
+    test.equal(private.edits[1][1].words, [module_symbol("kit", "hidden")]);
+    let h = ModuleHeader("", map<text,(text,int)>(), set<text>(), set<int>(), 0);
+    let ok(empty) = module_edits([], ModuleScope(h, h.omit, set<int>()), map<text,map<text,bool>>()) else {
+        return err("no edits expected");
+    };
+    test.equal(list_len(empty), 0);
+    test.equal(spelling_width("éé"), 0);
+    test.equal(spelling_width("kit"), 3);
+    test.equal(spelling_unknown("name", "ab", ["ab"]), "unknown name ab");
+    test.equal(spelling_unknown("name", "ab", ["aa", "ac"]), "unknown name ab");
+    test.equal(spelling_unknown("name", "aé", ["ab"]), "unknown name aé");
+    ok(())
+}
+
+fn test_module_interfaces() -> result<unit> {
+    let use_it = ["use", "std", "streams", "as", "io", ";", "io", ".", "read"];
+    let api = ["fn", "write", "fn", "read"];
+    let ok(plan) = module_bind([use_it, api], ["streams"], |i, n| n, |i, k, n| ok(n)) else {
+        return err("interface");
+    };
+    let name = module_standard("streams");
+    let read = module_symbol(name, "read");
+    let write = module_symbol(name, "write");
+    test.equal(plan.imports, "#[allow(unused_imports)] use rustv_modules::streams::{rv_read as rv_" +
+               read + ",rv_write as rv_" + write + ",};\n");
+    test.equal(edit_example(use_it, plan.edits[0])?, ["use", "std", "streams", "as", "io", ";", read]);
+    let wrong = ["use", "std", "streams", ";", "streams", ".", "raed"];
+    let err(issue) = module_bind([wrong, api], ["streams"], |i, n| n, |i, k, n| ok(n)) else {
+        return err("unknown interface item");
+    };
+    test.equal(issue, (0, 6, "unknown member of module streams raed\n  = did you mean `read`?"));
+    ok(())
+}

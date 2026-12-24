@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // Optimal string alignment for ASCII identifiers. The caller needs only
 // distances through limit (1 or 2). Report limit + 1 for larger distances.
 fn spelling_distance(int width, int size, int limit, fn(int, int) -> bool same) -> int {
@@ -93,4 +95,29 @@ fn spelling_step(SpellingScore score, int size, bool repeated, fn(int,int) -> bo
 fn spelling_hint(text message, option<text> suggestion) -> text {
     if let some(name) = suggestion { return message + "\n  = did you mean `" + name + "`?"; }
     return message;
+}
+
+// Source names are ASCII. Diagnostic tokens can also contain Unicode,
+// which must never count as an ASCII identifier at edit distance one.
+fn spelling_width(text name) -> int {
+    let size = utf8.byte_len(name);
+    for i in 0..size {
+        if text_byte_at(name, i) >= 128 { return 0; }
+    }
+    size
+}
+
+fn spelling_unknown(text kind, text name, list<text> candidates) -> text {
+    let message = "unknown " + kind + " " + name;
+    let some(initial) = spelling_start(spelling_width(name)) else { return message; };
+    let mut score = initial;
+    let mut best = "";
+    for candidate in candidates {
+        let some((next,take)) = spelling_step(score,spelling_width(candidate),candidate==best,
+            |i,j| text_byte_at(name,i)==text_byte_at(candidate,j)) else { return message; };
+        if take { best = candidate; }
+        score = next;
+    }
+    if best=="" || score.tied { return message; }
+    spelling_hint(message,some(best))
 }
