@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std raster;
+use std test;
+
+fn svg_scene(text body) -> result<image> {
+    let data = encoding.bytes("<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'>" + body + "</svg>");
+    raster.decode_svg(data)
+}
+
+fn test_svg_rectangles_and_views() -> result<unit> {
+    let view = raster.decode_as(b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 0 6 3' width='12' height='6'><rect x='0' y='0' width='2' height='2' fill='red'/></svg>", "SvG")?;
+    test.equal(image_width(view), 12);
+    test.equal(image_height(view), 6);
+    test.equal(image_pixel(view,1,1), 0);
+    test.equal(image_pixel(view,2,1), 0xff0000ff);
+    test.equal(image_pixel(view,6,1), 0);
+    let nested = svg_scene("<svg x='1' y='1' width='3' height='2'><rect width='10' height='10' fill='blue'/></svg>")?;
+    test.equal(image_pixel(nested,3,2), 0x0000ffff);
+    test.equal(image_pixel(nested,4,2), 0);
+    test.equal(image_pixel(nested,3,3), 0);
+    trials(|n| {
+        let x = draw(n,0) % 8;
+        let y = draw(n,1) % 4;
+        let w = 1 + draw(n,2) % 10;
+        let h = 1 + draw(n,3) % 6;
+        let group = "<g transform='translate(" + int_text(x) + "," + int_text(y) + ")' fill='#e54'>";
+        let path = "<path d='m0,0h" + int_text(w) + "v" + int_text(h) + "h-" + int_text(w) + "z'/></g>";
+        let image = svg_scene(group + path)?;
+        for j in 0..4 {
+            for i in 0..8 {
+                let inside = i >= x && i < x + w && j >= y && j < y + h;
+                test.equal(image_pixel(image,i,j), if inside { 0xee5544ff } else { 0 });
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_svg_style_references_and_isolation() -> result<unit> {
+    let css = "<style>g .box { fill: red } #b { fill: blue }</style>";
+    let defs = "<defs><rect id='b' class='box' width='4' height='4' fill='green'/></defs>";
+    let group = "<g opacity='.5'><rect class='box' width='5' height='4'/><use href='#b' x='2'/></g>";
+    let image = svg_scene(css + defs + group)?;
+    test.equal(image_pixel(image,0,1), 0xff000080);
+    test.equal(image_pixel(image,3,1), 0x0000ff80);
+    test.equal(image_pixel(image,5,3), 0x0000ff80);
+    test.equal(image_pixel(image,6,3), 0);
+    let colors = svg_scene("<rect width='&#56;' height='4' style='fill:orange;fill:rebeccapurple'/>")?;
+    test.equal(image_pixel(colors,7,3), 0x663399ff);
+    let images = svg_scene("<image href='data:image/svg+xml,%3Csvg%2F%3E' width='4' height='4'/><image href='a.png' width='5' height='4'/>")?;
+    for x in 0..8 { test.equal(image_pixel(images,x,0),0); }
+    ok(())
+}
+
+fn test_svg_gradient_pattern_and_mask() -> result<unit> {
+    let gradient = "<linearGradient id='p'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient>";
+    let rect = "<rect width='8' height='4' fill='url(#p)'/>";
+    let image = svg_scene(gradient + rect)?;
+    test.equal(image_pixel(image,0,0), 0xef0010ff);
+    test.equal(image_pixel(image,7,3), 0x1000efff);
+    let pattern = "<pattern id='p' patternUnits='userSpaceOnUse' width='2' height='2'><rect width='1' height='2' fill='red'/></pattern>";
+    let tiled = svg_scene(pattern + rect)?;
+    for i in 0..8 { test.equal(image_pixel(tiled,i,3), if i % 2 == 0 { 0xff0000ff } else { 0 }); }
+    let clip = "<clipPath id='c' clipPathUnits='objectBoundingBox'><rect x='.25' width='.5' height='1'/></clipPath>";
+    let mask = "<mask id='m'><rect width='8' height='2' fill='white'/></mask>";
+    let cut = svg_scene(clip + mask + "<g clip-path='url(#c)' mask='url(#m)'><rect width='8' height='4' fill='#ffa'/></g>")?;
+    test.equal(image_pixel(cut,1,1), 0);
+    test.equal(image_pixel(cut,2,1), 0xffffaaff);
+    test.equal(image_pixel(cut,5,1), 0xffffaaff);
+    test.equal(image_pixel(cut,6,1), 0);
+    test.equal(image_pixel(cut,3,2), 0);
+    ok(())
+}
+
+fn test_svg_paths_and_strokes() -> result<unit> {
+    let ring = svg_scene("<path fill-rule='evenodd' d='M0 0H8V4H0zM2 1h4v2h-4z'/>")?;
+    test.equal(image_pixel(ring,0,2), 0x000000ff);
+    test.equal(image_pixel(ring,3,2), 0);
+    let dashed = svg_scene("<path d='M0,2h8' stroke-width='2' stroke='red' stroke-dasharray='2 2'/>")?;
+    for x in 0..8 {
+        test.equal(image_pixel(dashed,x,2), if x % 4 < 2 { 0xff0000ff } else { 0 });
+    }
+    let curves = svg_scene("<path d='M0 2Q1 0 2 2T4 2C4 0 5 0 6 2S7 4 8 2' stroke='navy' fill='none'/>")?;
+    test.expect((image_pixel(curves,1,1) & 255) > 0, "quadratic");
+    test.expect((image_pixel(curves,7,3) & 255) > 0, "reflected cubic");
+    let arc = svg_scene("<path fill='red' d='M2,2 a2,2 0 0 1 4,0a2 2 0 0 1-4 0z'/>")?;
+    test.equal(image_pixel(arc,4,2), 0xff0000ff);
+    test.equal(image_pixel(arc,7,2), 0);
+    let marker = "<marker id='a' refX='1' refY='1' orient='auto' markerWidth='2' markerHeight='2'><rect width='2' height='2' fill='lime'/></marker>";
+    let end = svg_scene(marker + "<path d='M1 2L6 2' marker-end='url(#a)' stroke='black'/>")?;
+    test.equal(image_pixel(end,6,1), 0x00ff00ff);
+    ok(())
+}
+
+fn svg_effect(text effect) -> result<image> {
+    let open = "<filter id='f' color-interpolation-filters='sRGB' filterUnits='userSpaceOnUse' x='0' y='0' width='8' height='4'>";
+    let rect = "</filter><rect x='3' width='2' height='4' filter='url(#f)' fill='red'/>";
+    svg_scene(open + effect + rect)
+}
+
+fn test_svg_filter_inputs() -> result<unit> {
+    let shifted = svg_effect("<feOffset dx='-2' result='shift'/><feMerge><feMergeNode in='shift'/><feMergeNode in='SourceGraphic'/></feMerge>")?;
+    for i in 0..8 {
+        test.equal(image_pixel(shifted,i,2), if i >= 1 && i <= 4 { 0xff0000ff } else { 0 });
+    }
+    let wide = svg_effect("<feMorphology radius='1' operator='dilate'/>")?;
+    for i in 0..8 {
+        test.equal(image_pixel(wide,i,2), if i >= 3 && i <= 5 { 0xff0000ff } else { 0 });
+    }
+    // A constant red map moves the sample point by half the scale in
+    // both axes. An out-of-bounds sample is transparent.
+    let flood = "<feFlood flood-color='red' result='red'/>";
+    let moved = svg_effect(flood + "<feDisplacementMap in='SourceGraphic' in2='red' scale='4' xChannelSelector='R' yChannelSelector='A'/>")?;
+    test.equal(image_pixel(moved,1,0), 0xff0000ff);
+    test.equal(image_pixel(moved,3,0), 0);
+    test.equal(image_pixel(moved,1,2), 0);
+    let faded = svg_effect("<feComponentTransfer><feFuncA type='linear' slope='.5'/></feComponentTransfer>")?;
+    test.equal(image_pixel(faded,4,2), 0xff000080);
+    let noise = svg_effect("<feTurbulence seed='2' baseFrequency='.07 .1' numOctaves='2'/>")?;
+    test.equal(image_pixel(noise,1,0), 0x1e2d0011);
+    let blur = svg_effect("<feGaussianBlur stdDeviation='1'/>")?;
+    let edge = image_pixel(blur,2,2) & 255;
+    test.expect(edge > 0 && edge < (image_pixel(blur,3,2) & 255), "blurred coverage");
+    ok(())
+}
+
+fn test_svg_rejects_invalid_documents() -> result<unit> {
+    for data in [b"<svg>",b"<svg/><svg/>",b"<svg><g></svg>",b"<svg a='1' a='2'/>",
+                 b"<svg x='&#0;'/>",b"<svg x='&missing;'/>",b"<svg width='0'/>",
+                 b"<svg height='16385'/>",b"<svg width='1e40' height='100000'/>",
+                 b"<svg>text & text</svg>",b"<svg><!-- open</svg>",hex"fffe",
+                 b"<!DOCTYPE svg [<!ENTITY e 'x'>]><svg/>",hex"1f8b0800"] {
+        test.expect(is_err(raster.decode_svg(data)), "invalid SVG");
+    }
+    test.expect(is_err(svg_scene("<use id='a' href='#a'/>")), "cyclic instance");
+    test.expect(is_err(svg_scene("<linearGradient id='g' href='#g'/><rect width='1' height='1' fill='url(#g)'/>")), "cyclic gradient");
+    test.expect(is_err(svg_scene("<mask id='m'><circle r='5' mask='url(#m)'/></mask><circle r='4' mask='url(#m)'/>")), "cyclic mask");
+    ok(())
+}

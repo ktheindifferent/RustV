@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Local selectors only. Style declarations cannot import resources.
+use native;
+
+copy struct _SvRule(int weight, _SvSpan body);
+
+fn _sv_css_space(native.View data, mut int at, int end) -> int {
+    at = _sv_skip(data, at, end);
+    while _sv_match(data, at, end, b"/*") {
+        at = at + 2;
+        while at < end && !_sv_match(data, at, end, b"*/") { at = at + 1; }
+        at = _sv_skip(data, _min(at + 2, end), end);
+    }
+    at
+}
+
+fn _sv_class(native.View data, _SvSpan classes, _SvSpan name) -> bool {
+    let mut at = classes.at;
+    while at < classes.end {
+        let word = _sv_word(data, at, classes.end);
+        if _sv_same(data, word, name) { return true; }
+        at = word.end;
+    }
+    false
+}
+
+fn _sv_compound(native.View data, _SvDoc doc, int item, _SvSpan label) -> int {
+    let mut weight = 1;
+    let mut at = label.at;
+    if at == label.end { return 0; }
+    while at < label.end {
+        let c = native.u8(data, at);
+        let first = if c == 46 || c == 35 || c == 58 { at + 1 } else { at };
+        let mut pos = first;
+        while pos < label.end {
+            let byte = native.u8(data, pos);
+            if byte == 46 || byte == 35 || byte == 58 { break; }
+            pos = pos + 1;
+        }
+        if pos == first { return 0; }
+        let token = _SvSpan(first, pos);
+        if c == 35 {
+            if !_sv_same(data, _sv_attr(data, doc, item, b"id"), token) { return 0; }
+            weight = weight + 1048576;
+        } else if c == 46 {
+            if !_sv_class(data, _sv_attr(data, doc, item, b"class"), token) { return 0; }
+            weight = weight + 1024;
+        } else if c == 58 {
+            if !_sv_eq(data, token, b"root") || item != 0 { return 0; }
+            weight = weight + 1024;
+        } else if !_sv_eq(data, token, b"*") {
+            if !_sv_same(data, token, _sv_local(data, doc.nodes[item].name)) { return 0; }
+            weight = weight + 1;
+        }
+        at = pos;
+    }
+    weight
+}
+
+fn _sv_selector(native.View data, _SvDoc doc, mut int item, mut _SvSpan s,
+                native.Buffer work) -> result<int> {
+    let mut weight = 1;
+    let mut immediate = true;
+    while s.at < s.end {
+        let mut pos = s.end;
+        while pos > s.at && !_sv_space(native.u8(data, pos - 1)) && native.u8(data, pos - 1) != 62 {
+            pos = pos - 1;
+        }
+        let label = _SvSpan(pos, s.end);
+        loop {
+            _sv_cost(work, 32 + label.end - label.at)?;
+            let value = _sv_compound(data, doc, item, label);
+            if value > 0 { weight = weight + value - 1; break; }
+            if immediate || item == 0 { return ok(0); }
+            item = doc.nodes[item].parent;
+        }
+        if pos == s.at { return ok(weight); }
+        if item == 0 { return ok(0); }
+        item = doc.nodes[item].parent;
+        s = _sv_trim(data, _SvSpan(s.at, pos));
+        immediate = s.end > s.at && native.u8(data, s.end - 1) == 62;
+        if immediate { s = _sv_trim(data, _SvSpan(s.at, s.end - 1)); }
+    }
+    ok(0)
+}
+
+fn _sv_rules(native.View data, _SvDoc doc, int item, native.Buffer work) -> result<list<_SvRule>> {
+    let mut rules = list<_SvRule>();
+    for i in 0..list_len(doc.sheets) {
+        let s = doc.nodes[doc.sheets[i]].body;
+        _sv_cost(work, s.end - s.at + 32)?;
+        let mut at = _sv_skip(data, s.at, s.end);
+        if _sv_match(data, at, s.end, b"<![CDATA[") { at = at + 9; }
+        while at < s.end {
+            at = _sv_css_space(data, at, s.end);
+            let open = _sv_find(data, at, s.end, 123);
+            if open == s.end { break; }
+            let close = _sv_find(data, open + 1, s.end, 125);
+            if close == s.end { break; }
+            let mut weight = 0;
+            while at < open {
+                let comma = _sv_find(data, at, open, 44);
+                let selector = _sv_trim(data, _SvSpan(at, comma));
+                weight = _max(weight, _sv_selector(data, doc, item, selector, work)?);
+                at = comma + 1;
+            }
+            if weight != 0 {
+                let rule = _SvRule(weight, _SvSpan(open + 1, close));
+                let mut index = list_len(rules);
+                if index >= 4096 { return err("SVG style limit exceeded"); }
+                push(rules, rule);
+                while index != 0 && rules[index - 1].weight > weight {
+                    _sv_cost(work, 1)?;
+                    let previous = rules[index - 1];
+                    rules[index] = previous;
+                    index = index - 1;
+                }
+                rules[index] = rule;
+            }
+            at = close + 1;
+        }
+    }
+    ok(rules)
+}

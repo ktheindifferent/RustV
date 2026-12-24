@@ -36,20 +36,6 @@ mod host {
         super::encode(source, &name)
     }
 
-    pub(super) fn rv_vectors() -> bool {
-        cfg!(not(target_family = "wasm"))
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    pub(super) fn rv_render_svg(data: View, compressed: bool, limit: u64) -> Result<Image, String> {
-        super::svg(input(data)?, compressed, limit)
-    }
-
-    #[cfg(target_family = "wasm")]
-    pub(super) fn rv_render_svg(_: View, _: bool, _: u64) -> Result<Image, String> {
-        Err("unknown image format 'svg'".into())
-    }
-
     pub(super) fn rv_canvas(
         width: u64,
         height: u64,

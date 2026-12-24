@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep a flat preorder index. Subtrees have an exclusive end so that
+// rendering can skip definitions and follow local references directly.
+use native;
+
+copy struct _SvAttr(_SvSpan name, _SvSpan value);
+copy struct _SvNode(_SvSpan name, int parent, int after, int first, int last, _SvSpan body);
+struct _SvDoc(list<_SvNode> nodes, list<_SvAttr> attrs, list<int> ids, list<int> sheets, bool escaped);
+
+fn _sv_attr(native.View data, _SvDoc doc, int item, native.View key) -> _SvSpan {
+    let node = doc.nodes[item];
+    for i in node.first..node.last {
+        let attr = doc.attrs[i];
+        if _sv_eq(data, attr.name, key) { return attr.value; }
+    }
+    _sv_none()
+}
+
+fn _sv_href(native.View data, _SvDoc doc, int item) -> _SvSpan {
+    let value = _sv_attr(data, doc, item, b"href");
+    if _sv_present(value) { return _sv_ref(data, value); }
+    _sv_ref(data, _sv_attr(data, doc, item, b"xlink:href"))
+}
+
+fn _sv_lookup(native.View data, _SvDoc doc, _SvSpan id, native.Buffer work) -> result<int> {
+    if !_sv_present(id) { return ok(0); }
+    _sv_cost(work, list_len(doc.ids))?;
+    for i in 0..list_len(doc.ids) {
+        let item = doc.ids[i];
+        if _sv_same(data, id, _sv_attr(data, doc, item, b"id")) { return ok(item); }
+    }
+    ok(0)
+}
+
+fn _sv_code(int c) -> bool {
+    (c >= 32 && c <= 55295) || (c >= 57344 && c <= 65533) ||
+    (c >= 65536 && c <= 1114111) || _sv_space(c)
+}
+
+fn _sv_entity(native.View data, mut _SvSpan s) -> int {
+    if _sv_eq(data, s, b"amp") { return 38; }
+    if _sv_eq(data, s, b"lt") { return 60; }
+    if _sv_eq(data, s, b"gt") { return 62; }
+    if _sv_eq(data, s, b"apos") { return 39; }
+    if _sv_eq(data, s, b"quot") { return 34; }
+    if _sv_at(data, s) != 35 { return 0; }
+    s.at = s.at + 1;
+    let mut base = 10;
+    if _sv_at(data, s) == 120 { base = 16; s.at = s.at + 1; }
+    let mut value = 0;
+    for i in s.at..s.end {
+        let digit = _sv_hex(native.u8(data, i));
+        if digit >= base { return 0; }
+        value = value * base + digit;
+        if value > 1114111 { return 0; }
+    }
+    if _sv_code(value) { value } else { 0 }
+}
+
+// XML references are never longer after decoding. Compact each attribute
+// in its original slot, without letting an escaped quote end the value.
+fn _sv_expand(native.View data, _SvDoc doc) -> result<bytes> {
+    encoded(native.length(data), |out| {
+        native.copy(out, 0, data, 0, native.length(data));
+        for i in 0..list_len(doc.attrs) {
+            let value = doc.attrs[i].value;
+            let mut pos = _sv_find(data, value.at, value.end, 38);
+            let mut next = pos;
+            while pos < value.end {
+                let c = native.u8(data, pos);
+                if c == 38 {
+                    let last = _sv_find(data, pos + 1, value.end, 59);
+                    let point = _sv_entity(data, _SvSpan(pos + 1, last));
+                    if last == value.end || point == 0 { return err("invalid SVG character reference"); }
+                    next = next + native.put_utf8(out, next, point);
+                    pos = last + 1;
+                } else {
+                    native.put_u8(out, next, c);
+                    next = next + 1;
+                    pos = pos + 1;
+                }
+            }
+            native.fill_u8(out, next, value.end - next, 32);
+        }
+        ok(native.length(data))
+    })
+}
+
+fn _sv_name(native.View data, int start, int end) -> result<_SvSpan> {
+    let mut at = start;
+    while at < end {
+        let c = native.u8(data, at);
+        if !_sv_letter(c) && c != 58 && c != 95 && c < 128 &&
+           (at == start || (!_sv_digit(c) && c != 45 && c != 46)) { break; }
+        at = at + 1;
+    }
+    if at == start { return err("expected XML name in SVG"); }
+    ok(_SvSpan(start, at))
+}
+
+fn _sv_until(native.View data, mut int at, native.View marker) -> result<int> {
+    let end = native.length(data);
+    while at < end {
+        if _sv_match(data, at, end, marker) { return ok(at + native.length(marker)); }
+        at = at + 1;
+    }
+    err("unterminated SVG declaration")
+}
+
+fn _sv_doctype(native.View data, mut int at) -> result<int> {
+    // Accept the common PUBLIC and SYSTEM identifiers. No resource is
+    // fetched and entity declarations cannot introduce substitutions.
+    while at < native.length(data) {
+        let c = native.u8(data, at);
+        if c == 62 { return ok(at + 1); }
+        if c == 91 { return err("SVG document type subsets are disabled"); }
+        if c == 34 || c == 39 { at = _sv_find(data, at + 1, native.length(data), c); }
+        at = at + 1;
+    }
+    err("unterminated SVG document type")
+}
+
+fn _sv_xml(native.View data) -> result<_SvDoc> {
+    let end = native.length(data);
+    if native.utf8_count(data) == none() { return err("SVG must be UTF-8"); }
+    for i in 0..end {
+        let c = native.u8(data, i);
+        if c < 32 && !_sv_space(c) { return err("invalid character in SVG"); }
+    }
+    let mut nodes = list<_SvNode>();
+    let mut attrs = list<_SvAttr>();
+    let mut ids = list<int>();
+    let mut sheets = list<int>();
+    let mut escaped = false;
+    let mut item = 0;
+    let mut depth = 0;
+    let mut at = if _prefix(data, hex"efbbbf") { 3 } else { 0 };
+    let mut declared = false;
+    while at < end {
+        if native.u8(data, at) != 60 {
+            let next = _sv_find(data, at, end, 60);
+            if depth == 0 && _sv_skip(data, at, next) != next { return err("text outside SVG"); }
+            while at < next {
+                at = _sv_find(data, at, next, 38);
+                if at < next {
+                    let last = _sv_find(data, at + 1, next, 59);
+                    if last == next || _sv_entity(data, _SvSpan(at + 1, last)) == 0 {
+                        return err("invalid SVG text reference");
+                    }
+                    at = last + 1;
+                }
+            }
+            continue;
+        }
+        let start = at;
+        at = at + 1;
+        if _sv_match(data, at, end, b"!--") {
+            at = _sv_until(data, at + 3, b"--")?;
+            if at >= end || native.u8(data, at) != 62 { return err("invalid SVG comment"); }
+            at = at + 1;
+            continue;
+        }
+        if _sv_match(data, at, end, b"?") { at = _sv_until(data, at + 1, b"?>")?; continue; }
+        if depth > 0 && _sv_match(data, at, end, b"![CDATA[") {
+            at = _sv_until(data, at + 8, b"]]>")?;
+            continue;
+        }
+        if list_len(nodes) == 0 && !declared && _sv_match(data, at, end, b"!DOCTYPE") {
+            declared = true;
+            at = _sv_doctype(data, at + 8)?;
+            continue;
+        }
+        if _sv_match(data, at, end, b"/") {
+            let name = _sv_name(data, at + 1, end)?;
+            at = _sv_skip(data, name.end, end);
+            if depth == 0 || !_sv_same(data, name, nodes[item].name) ||
+               at >= end || native.u8(data, at) != 62 { return err("mismatched SVG end tag"); }
+            let mut node = nodes[item];
+            node.after = list_len(nodes);
+            node.body = _SvSpan(node.body.at, start);
+            nodes[item] = node;
+            item = node.parent;
+            depth = depth - 1;
+            at = at + 1;
+            continue;
+        }
+        let name = _sv_name(data, at, end)?;
+        let local = _sv_local(data, name);
+        if depth == 0 && (list_len(nodes) != 0 || !_sv_eq(data, local, b"svg")) {
+            return err("expected one SVG root");
+        }
+        if depth >= 128 || list_len(nodes) >= 262144 { return err("SVG element limit exceeded"); }
+        if _sv_eq(data, local, b"style") { push(sheets, list_len(nodes)); }
+        at = name.end;
+        let first = list_len(attrs);
+        let mut closed = false;
+        loop {
+            let pos = _sv_skip(data, at, end);
+            if pos >= end { return err("unterminated SVG element"); }
+            if native.u8(data, pos) == 62 { at = pos + 1; break; }
+            if _sv_match(data, pos, end, b"/>") { at = pos + 2; closed = true; break; }
+            if pos == at { return err("missing space before SVG attribute"); }
+            if list_len(attrs) >= first + 256 || list_len(attrs) >= 1048576 {
+                return err("SVG attribute limit exceeded");
+            }
+            let key = _sv_name(data, pos, end)?;
+            for j in first..list_len(attrs) {
+                if _sv_same(data, attrs[j].name, key) { return err("duplicate SVG attribute"); }
+            }
+            if _sv_eq(data, key, b"id") { push(ids, list_len(nodes)); }
+            at = _sv_skip(data, key.end, end);
+            if at >= end || native.u8(data, at) != 61 { return err("missing SVG attribute value"); }
+            at = _sv_skip(data, at + 1, end);
+            if at >= end { return err("missing SVG attribute quote"); }
+            let quote = native.u8(data, at);
+            if quote != 34 && quote != 39 { return err("unquoted SVG attribute"); }
+            let base = at + 1;
+            at = base;
+            while at < end && native.u8(data, at) != quote {
+                let c = native.u8(data, at);
+                if c == 60 { return err("unescaped markup in SVG attribute"); }
+                if c == 38 { escaped = true; }
+                at = at + 1;
+            }
+            if at == end { return err("unterminated SVG attribute"); }
+            push(attrs, _SvAttr(key, _SvSpan(base, at)));
+            at = at + 1;
+        }
+        let index = list_len(nodes);
+        push(nodes, _SvNode(name, item, index + 1, first, list_len(attrs), _SvSpan(at, at)));
+        if !closed { item = index; depth = depth + 1; }
+    }
+    if depth != 0 || list_len(nodes) == 0 { return err("incomplete SVG document"); }
+    ok(_SvDoc(nodes, attrs, ids, sheets, escaped))
+}

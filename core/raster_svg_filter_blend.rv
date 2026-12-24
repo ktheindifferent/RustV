@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Porter-Duff operations on premultiplied channels and the separable
+// and non-separable blend functions from Compositing and Blending Level 1.
+use native;
+use std math;
+
+copy enum _SvMode { Normal, Multiply, Screen, Overlay, Darken, Lighten, Dodge, Burn,
+                    HardLight, SoftLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity,
+                    In, Out, Atop, Xor, Arithmetic, Lighter }
+
+fn _sv_mode(native.View data, _SvSpan s, bool composite) -> _SvMode {
+    if composite {
+        if _sv_eq(data, s, b"in") { return _SvMode::In; }
+        if _sv_eq(data, s, b"out") { return _SvMode::Out; }
+        if _sv_eq(data, s, b"atop") { return _SvMode::Atop; }
+        if _sv_eq(data, s, b"xor") { return _SvMode::Xor; }
+        if _sv_eq(data, s, b"arithmetic") { return _SvMode::Arithmetic; }
+        if _sv_eq(data, s, b"lighter") { return _SvMode::Lighter; }
+        return _SvMode::Normal;
+    }
+    if _sv_eq(data, s, b"multiply") { return _SvMode::Multiply; }
+    if _sv_eq(data, s, b"screen") { return _SvMode::Screen; }
+    if _sv_eq(data, s, b"overlay") { return _SvMode::Overlay; }
+    if _sv_eq(data, s, b"darken") { return _SvMode::Darken; }
+    if _sv_eq(data, s, b"lighten") { return _SvMode::Lighten; }
+    if _sv_eq(data, s, b"color-dodge") { return _SvMode::Dodge; }
+    if _sv_eq(data, s, b"color-burn") { return _SvMode::Burn; }
+    if _sv_eq(data, s, b"hard-light") { return _SvMode::HardLight; }
+    if _sv_eq(data, s, b"soft-light") { return _SvMode::SoftLight; }
+    if _sv_eq(data, s, b"difference") { return _SvMode::Difference; }
+    if _sv_eq(data, s, b"exclusion") { return _SvMode::Exclusion; }
+    if _sv_eq(data, s, b"hue") { return _SvMode::Hue; }
+    if _sv_eq(data, s, b"saturation") { return _SvMode::Saturation; }
+    if _sv_eq(data, s, b"color") { return _SvMode::Color; }
+    if _sv_eq(data, s, b"luminosity") { return _SvMode::Luminosity; }
+    _SvMode::Normal
+}
+
+fn _sv_blend_channel(_SvMode mode, f64 a, f64 b) -> f64 {
+    if mode == _SvMode::Multiply { return a * b; }
+    if mode == _SvMode::Screen { return a + b - a * b; }
+    if mode == _SvMode::Darken { return math.min64(a, b); }
+    if mode == _SvMode::Lighten { return math.max64(a, b); }
+    if mode == _SvMode::Difference { return math.abs64(a - b); }
+    if mode == _SvMode::Exclusion { return a + b - 2f64 * a * b; }
+    if mode == _SvMode::Overlay || mode == _SvMode::HardLight {
+        let x = if mode == _SvMode::Overlay { b } else { a };
+        if x <= 0.5f64 { return 2f64 * a * b; }
+        return 1f64 - 2f64 * (1f64 - a) * (1f64 - b);
+    }
+    if mode == _SvMode::Dodge {
+        if b == 0f64 { return 0f64; }
+        if a == 1f64 { return 1f64; }
+        return _sv_unit(b / (1f64 - a));
+    }
+    if mode == _SvMode::Burn {
+        if b == 1f64 { return 1f64; }
+        if a == 0f64 { return 0f64; }
+        return 1f64 - _sv_unit((1f64 - b) / a);
+    }
+    if mode == _SvMode::SoftLight {
+        if a <= 0.5f64 { return b - (1f64 - 2f64 * a) * b * (1f64 - b); }
+        let d = if b <= 0.25f64 { ((16f64 * b - 12f64) * b + 4f64) * b } else { math.sqrt64(b) };
+        return b + (2f64 * a - 1f64) * (d - b);
+    }
+    a
+}
+
+fn _sv_luma(_SvPixel p) -> f64 { 0.3f64 * p.r + 0.59f64 * p.g + 0.11f64 * p.b }
+fn _sv_min_rgb(_SvPixel p) -> f64 { math.min64(p.r, math.min64(p.g, p.b)) }
+fn _sv_max_rgb(_SvPixel p) -> f64 { math.max64(p.r, math.max64(p.g, p.b)) }
+fn _sv_sat(_SvPixel p) -> f64 { _sv_max_rgb(p) - _sv_min_rgb(p) }
+
+fn _sv_recolor(_SvPixel p, f64 saturation, f64 luminance) -> _SvPixel {
+    let sat = _sv_sat(p);
+    let mut ratio = if sat > 0f64 { saturation / sat } else { 0f64 };
+    let prior = _sv_luma(p);
+    let lo = luminance + (_sv_min_rgb(p) - prior) * ratio;
+    let hi = luminance + (_sv_max_rgb(p) - prior) * ratio;
+    if lo < 0f64 { ratio = ratio * luminance / (luminance - lo); }
+    if hi > 1f64 { ratio = ratio * (1f64 - luminance) / (hi - luminance); }
+    _SvPixel(luminance + (p.r - prior) * ratio, luminance + (p.g - prior) * ratio,
+             luminance + (p.b - prior) * ratio, p.a)
+}
+
+fn _sv_mode_pixel(_SvMode mode, _SvPixel a, _SvPixel b) -> _SvPixel {
+    if mode == _SvMode::Hue { return _sv_recolor(a, _sv_sat(b), _sv_luma(b)); }
+    if mode == _SvMode::Saturation { return _sv_recolor(b, _sv_sat(a), _sv_luma(b)); }
+    if mode == _SvMode::Color { return _sv_recolor(a, _sv_sat(a), _sv_luma(b)); }
+    if mode == _SvMode::Luminosity { return _sv_recolor(b, _sv_sat(b), _sv_luma(a)); }
+    _SvPixel(_sv_blend_channel(mode, a.r, b.r), _sv_blend_channel(mode, a.g, b.g),
+             _sv_blend_channel(mode, a.b, b.b), 1f64)
+}
+
+fn _sv_combine(_SvMode mode, int left, int right, _SvPixel k) -> int {
+    let a = _sv_pixel(left);
+    let b = _sv_pixel(right);
+    let both = a.a * b.a;
+    let mut x = a.a - both;
+    let mut y = b.a - both;
+    if mode == _SvMode::Arithmetic || mode == _SvMode::Lighter {
+        let mut color = 0;
+        let mut limit = 255;
+        for i in 0..4 {
+            let u = math.real((left >> (i * 8)) & 255) / 255f64;
+            let v = math.real((right >> (i * 8)) & 255) / 255f64;
+            let value = if mode == _SvMode::Lighter { u + v } else { k.r * u * v + k.g * u + k.b * v + k.a };
+            let part = _min(limit, _sv_channel(value));
+            if i == 0 { limit = part; }
+            color = color | (part << (8 * i));
+        }
+        return color;
+    }
+    let mut amount = both;
+    if mode == _SvMode::In { x = 0f64; y = 0f64; }
+    if mode == _SvMode::Out { amount = 0f64; y = 0f64; }
+    if mode == _SvMode::Atop { x = 0f64; }
+    if mode == _SvMode::Xor { amount = 0f64; }
+    let mid = _sv_mode_pixel(mode, a, b);
+    let red = _sv_channel(a.r * x + b.r * y + mid.r * amount);
+    let green = _sv_channel(a.g * x + b.g * y + mid.g * amount);
+    let blue = _sv_channel(a.b * x + b.b * y + mid.b * amount);
+    (red << 24) | (green << 16) | (blue << 8) | _sv_channel(x + y + amount)
+}
+
+fn _sv_composite(native.View data, _SvDoc doc, _SvPass pass, native.View a,
+                 native.View b, native.Buffer out) -> unit {
+    let id = pass.item;
+    let composite = pass.op == _SvOp::Composite;
+    let kind = if composite { _sv_attr(data, doc, id, b"operator") } else { _sv_attr(data, doc, id, b"mode") };
+    let mode = _sv_mode(data, kind, composite);
+    let k = _SvPixel(_sv_filter_number(data, doc, id, b"k1", 0f64),
+                     _sv_filter_number(data, doc, id, b"k2", 0f64),
+                     _sv_filter_number(data, doc, id, b"k3", 0f64),
+                     _sv_filter_number(data, doc, id, b"k4", 0f64));
+    for i in 0..(native.capacity(out) / 4) {
+        let left = _word(native.u32(a, i * 4));
+        let right = _word(native.u32(b, i * 4));
+        native.put_u32(out, i * 4, _word(_sv_combine(mode, left, right, k)));
+    }
+}

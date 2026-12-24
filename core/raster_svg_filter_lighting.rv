@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Diffuse and specular lighting use the alpha channel as height. At
+// image edges the Sobel stencil uses only the available neighbors.
+use native;
+use std math;
+
+copy struct _SvVec(f64 x, f64 y, f64 z);
+copy struct _SvLight(int kind, _SvVec position, _SvVec axis, f64 cone, f64 focus);
+
+fn _sv_vec_sub(_SvVec a, _SvVec b) -> _SvVec { _SvVec(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn _sv_vec_dot(_SvVec a, _SvVec b) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+fn _sv_normalize(_SvVec a) -> _SvVec {
+    let mag = math.sqrt64(_sv_vec_dot(a, a));
+    if mag == 0f64 { return _SvVec(0f64, 0f64, 0f64); }
+    _SvVec(a.x / mag, a.y / mag, a.z / mag)
+}
+
+fn _sv_light(native.View data, _SvDoc doc, int item, _SvGrid grid) -> _SvLight {
+    let tag = _sv_local(data, doc.nodes[item].name);
+    let zero = _SvVec(0f64, 0f64, 0f64);
+    if _sv_eq(data, tag, b"feDistantLight") {
+        let azimuth = math.radians64(_sv_filter_number(data, doc, item, b"azimuth", 0f64));
+        let elevation = math.radians64(_sv_filter_number(data, doc, item, b"elevation", 0f64));
+        let radius = math.cos64(elevation);
+        let dir = _SvVec(math.cos64(azimuth) * radius, math.sin64(azimuth) * radius, math.sin64(elevation));
+        return _SvLight(1, zero, dir, 0f64, 1f64);
+    }
+    let x = _sv_filter_number(data, doc, item, b"x", 0f64);
+    let y = _sv_filter_number(data, doc, item, b"y", 0f64);
+    let z = _sv_filter_number(data, doc, item, b"z", 0f64);
+    let p = _sv_map(grid.axes, _SvPoint(x, y));
+    let scale = _sv_norm(grid.sx, grid.sy) / math.sqrt64(2f64);
+    let pos = _SvVec(p.x, p.y, z * scale);
+    if _sv_eq(data, tag, b"fePointLight") { return _SvLight(2, pos, zero, 0f64, 1f64); }
+    if _sv_eq(data, tag, b"feSpotLight") {
+        let tx = _sv_filter_number(data, doc, item, b"pointsAtX", 0f64);
+        let ty = _sv_filter_number(data, doc, item, b"pointsAtY", 0f64);
+        let tz = _sv_filter_number(data, doc, item, b"pointsAtZ", 0f64);
+        let q = _sv_map(grid.axes, _SvPoint(tx, ty));
+        let axis = _sv_normalize(_sv_vec_sub(_SvVec(q.x, q.y, tz * scale), pos));
+        let cone = _sv_filter_number(data, doc, item, b"limitingConeAngle", 90f64);
+        let focus = _sv_filter_number(data, doc, item, b"specularExponent", 1f64);
+        return _SvLight(3, pos, axis, math.cos64(math.radians64(cone)), math.max64(0f64, focus));
+    }
+    _SvLight(0, zero, zero, 0f64, 1f64)
+}
+
+fn _sv_slope(native.View src, int x, int y, int w, int h, int step, int stride) -> f64 {
+    let left = _max(x, 1) - 1;
+    let right = _min(x + 1, w - 1);
+    if left == right { return 0f64; }
+    let first = _max(y, 1) - 1;
+    let last = _min(y + 2, h);
+    let mut slope = 0f64;
+    let mut weight = 0f64;
+    for row in first..last {
+        let k = if row == y { 2f64 } else { 1f64 };
+        let a = native.u8(src, row * stride + left * step + 3);
+        let b = native.u8(src, row * stride + right * step + 3);
+        slope = slope + k * (math.real(b) - math.real(a));
+        weight = weight + k;
+    }
+    -2f64 * slope / (255f64 * weight * math.real(right - left))
+}
+
+fn _sv_lighting(native.View data, _SvDoc doc, _SvPass pass, _SvGrid grid,
+                native.View src, native.Buffer out) -> unit {
+    let id = pass.item;
+    if id + 1 >= doc.nodes[id].after { return; }
+    let light = _sv_light(data, doc, id + 1, grid);
+    if light.kind == 0 { return; }
+    let specular = pass.op == _SvOp::Specular;
+    let surface = _sv_filter_number(data, doc, id, b"surfaceScale", 1f64);
+    let exponent = math.max64(1f64, _sv_filter_number(data, doc, id, b"specularExponent", 1f64));
+    let strength = if specular { _sv_filter_number(data, doc, id, b"specularConstant", 1f64) }
+                   else { _sv_filter_number(data, doc, id, b"diffuseConstant", 1f64) };
+    let color = _sv_pixel((pass.light & 0xffffff00) | 255);
+    for y in 0..grid.h {
+        for x in 0..grid.w {
+            let at = (y * grid.w + x) * 4;
+            let nx = _sv_slope(src, x, y, grid.w, grid.h, 4, grid.w * 4);
+            let ny = _sv_slope(src, y, x, grid.h, grid.w, grid.w * 4, 4);
+            let normal = _sv_normalize(_SvVec(surface * nx, surface * ny, 1f64));
+            let mut incident = light.axis;
+            let mut gain = strength;
+            if light.kind != 1 {
+                let z = math.real(native.u8(src, at + 3)) * surface / 255f64;
+                let point = _SvVec(math.real(x + grid.x), math.real(y + grid.y), z);
+                incident = _sv_normalize(_sv_vec_sub(light.position, point));
+                if light.kind == 3 {
+                    let cos = -_sv_vec_dot(incident, light.axis);
+                    if cos < light.cone || cos <= 0f64 { gain = 0f64; }
+                    else { gain = gain * math.pow64(cos, light.focus); }
+                }
+            }
+            if specular {
+                let half = _sv_normalize(_SvVec(incident.x, incident.y, incident.z + 1f64));
+                gain = gain * math.pow64(_sv_unit(_sv_vec_dot(normal, half)), exponent);
+            } else { gain = gain * _sv_unit(_sv_vec_dot(normal, incident)); }
+            let r = _sv_channel(gain * color.r);
+            let g = _sv_channel(gain * color.g);
+            let b = _sv_channel(gain * color.b);
+            let alpha = if specular { _max(r, _max(g, b)) } else { 255 };
+            native.put_u32(out, at, _word((r << 24) | (g << 16) | (b << 8) | alpha));
+        }
+    }
+}

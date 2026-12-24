@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Uniform vertical sampling and exact horizontal interval coverage.
+// Sum changes at each crossing, then visit each affected pixel once.
+use native;
+use std math;
+
+fn _sv_crossing(native.Buffer coverage, int x, i64 sign) -> unit {
+    let at = (x >> 8) * 4;
+    let fraction = math.i64_from_bits(x & 255);
+    let data = native.view(coverage);
+    native.put_i32(coverage, at, native.i32(data, at) + sign * (256i64 - fraction));
+    native.put_i32(coverage, at + 4, native.i32(data, at + 4) + sign * fraction);
+}
+
+fn _sv_intervals(list<_SvEdge> edges, native.View active, int count, bool even,
+                 native.Buffer coverage) -> unit {
+    let zero = list_len(edges) * 2;
+    let mut winding = zero;
+    for i in 0..count {
+        let edge = edges[native.u32(active, 8 * i)];
+        let next = if edge.down { winding + 1 } else { winding - 1 };
+        if even || winding == zero || next == zero {
+            let entering = if even { (winding & 1) == 0 } else { winding == zero };
+            _sv_crossing(coverage, native.u32(active, 8 * i + 4), if entering { 1i64 } else { -1i64 });
+        }
+        winding = next;
+    }
+}
+
+fn _sv_scan(list<_SvVertex> vertices, _SvMat m, _SvTarget target, native.Buffer pixels,
+            _SvBrush brush, bool even, bool crisp, native.Buffer work,
+            native.View tile) -> result<unit> {
+    let w = target.width;
+    let h = target.height;
+    let samples = if crisp { 1 } else { 8 };
+    let edges = _sv_edges(vertices, m, samples, h, work)?;
+    let n = list_len(edges);
+    if n < 2 { return ok(()); }
+    let mut first = h;
+    let mut last = 0;
+    for i in 0..n {
+        first = _min(first, edges[i].start / samples);
+        last = _max(last, (edges[i].end + samples - 1) / samples);
+    }
+    let rows = (last - first) * samples;
+    let bytes = (w + 2) * 4;
+    let required = n * 12 + rows * 4 + bytes;
+    _sv_cost(work, required / 4)?;
+    let flat = if brush.kind == 0 { _sv_premultiply(_sv_alpha(brush.rgba, brush.opacity)) } else { 0 };
+    storage(required, |temp| {
+        let active = native.region(temp, 0, n * 8);
+        let links = native.region(temp, n * 8, n * 4);
+        let heads = native.region(temp, n * 12, rows * 4);
+        let coverage = native.region(temp, n * 12 + rows * 4, bytes);
+        for i in 0..n {
+            let at = (edges[i].start - first * samples) * 4;
+            native.put_u32(links, i * 4, native.u32(native.view(heads), at));
+            native.put_u32(heads, at, i + 1);
+        }
+        let mut count = 0;
+        for y in first..last {
+            let mut left = w;
+            let mut right = 0;
+            for sample in 0..samples {
+                let row = y * samples + sample;
+                let head = native.u32(native.view(heads), (row - first * samples) * 4);
+                count = _sv_advance(edges, active, count, native.view(links), head, row, w, crisp, work)?;
+                if count == 0 { continue; }
+                let sorted = native.view(active);
+                left = _min(left, native.u32(sorted, 4) >> 8);
+                right = _max(right, native.u32(sorted, count * 8 - 4) >> 8);
+                _sv_intervals(edges, sorted, count, even, coverage);
+            }
+            if left > right { continue; }
+            _sv_cost(work, right - left + 1)?;
+            let mut area = 0i64;
+            for x in left.._min(w, right + 1) {
+                area = area + native.i32(native.view(coverage), x * 4);
+                if area <= 0i64 { continue; }
+                let alpha = _min(255, (math.i64_bits(area) * 255 + samples * 128) / (samples * 256));
+                let mut color = flat;
+                if brush.kind == 3 { color = _sv_texel(brush, tile, x, y); }
+                else if brush.kind != 0 { color = _sv_shade(brush, x, y); }
+                _sv_blend(pixels, (y * w + x) * 4, color, alpha);
+            }
+            native.fill_u8(coverage, left * 4, (right + 2 - left) * 4, 0);
+        }
+        ok(0)
+    })?;
+    ok(())
+}

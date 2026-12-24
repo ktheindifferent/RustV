@@ -742,6 +742,7 @@ function sdkBindings(vm, def) {
     bind("image_pixel", "image int int", BigInt);
     def("image_bytes", "image", (input, at) => downloadImage(input, at, false));
     fallible("raster.decode", "bytes", image);
+    fallible("raster.decode_svg", "bytes", image);
     fallible("raster.decode_as", "bytes text", image);
     fallible("raster.encode", "image text", byteReply);
     fallible("raster.invert", "image", image);

@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Composite the completed source through the clip, mask and group
+// opacity. Transparent mask pixels contribute no luminance.
+use native;
+use std math;
+
+fn _sv_group_bounds(native.View data, _SvDoc doc, mut _SvFrame first,
+                    _SvMat parent, native.Buffer work) -> result<_SvBox> {
+    first.matrix = _sv_mul(_sv_inverse(parent), first.matrix);
+    let mut stack = list<_SvFrame>();
+    push(stack, first);
+    let mut found = false;
+    let mut bounds = _SvBox(0f64, 0f64, 0f64, 0f64);
+    while let some(cursor) = list_pop(stack) {
+        if cursor.next >= cursor.end { continue; }
+        if cursor.depth > 128 { return err("SVG bounds nesting limit exceeded"); }
+        let item = cursor.next;
+        let node = doc.nodes[item];
+        let mut siblings = cursor;
+        siblings.next = node.after;
+        if siblings.next < siblings.end { push(stack, siblings); }
+        _sv_cost(work, 256 + (node.last - node.first) * 8)?;
+        let tag = _sv_local(data, node.name);
+        let style = _sv_style(data, doc, item, cursor.style, cursor.viewport, work)?;
+        if style.hidden { continue; }
+        let mut frame = cursor;
+        frame.style = style;
+        frame.matrix = _sv_mul(cursor.matrix, style.transform);
+        if !_sv_valid(frame.matrix) { continue; }
+        if _sv_is_group(data, tag, cursor.instance) {
+            let children = _sv_children(data, doc, item, tag, frame, work)?;
+            push(stack, children);
+            continue;
+        }
+        let path = _sv_shape(data, doc, item, frame.viewport, frame.matrix, work)?;
+        if list_len(path) < 2 { continue; }
+        let area = _sv_bounds(path, frame.matrix);
+        if !found { bounds = area; found = true; continue; }
+        let x = math.min64(bounds.x, area.x);
+        let y = math.min64(bounds.y, area.y);
+        bounds = _SvBox(x, y, math.max64(bounds.x + bounds.w, area.x + area.w) - x,
+                        math.max64(bounds.y + bounds.h, area.y + area.h) - y);
+    }
+    ok(bounds)
+}
+
+fn _sv_mask_area(native.View data, _SvDoc doc, int item,
+                 _SvBox viewport, _SvBox bounds) -> _SvBox {
+    let local = !_sv_eq(data, _sv_attr(data, doc, item, b"maskUnits"), b"userSpaceOnUse");
+    let w = if local { 1f64 } else { viewport.w };
+    let h = if local { 1f64 } else { viewport.h };
+    let x = _sv_length(data, doc, item, b"x", w, -0.1f64 * w);
+    let y = _sv_length(data, doc, item, b"y", h, -0.1f64 * h);
+    let width = _sv_length(data, doc, item, b"width", w, 1.2f64 * w);
+    let height = _sv_length(data, doc, item, b"height", h, 1.2f64 * h);
+    if local {
+        return _SvBox(bounds.x + x * bounds.w, bounds.y + y * bounds.h, width * bounds.w, height * bounds.h);
+    }
+    _SvBox(x, y, width, height)
+}
+
+fn _sv_mask(native.View data, _SvDoc doc, int item, bool clip, _SvFrame frame,
+            _SvBox bounds, _SvTarget target, native.Buffer layer, native.Buffer work,
+            int layers) -> result<unit> {
+    let name = _sv_local(data, doc.nodes[item].name);
+    if (clip && !_sv_eq(data, name, b"clipPath")) || (!clip && !_sv_eq(data, name, b"mask")) {
+        return ok(());
+    }
+    let units = if clip { _sv_attr(data, doc, item, b"clipPathUnits") }
+                else { _sv_attr(data, doc, item, b"maskContentUnits") };
+    let mut matrix = frame.matrix;
+    let mut viewport = frame.viewport;
+    if _sv_eq(data, units, b"objectBoundingBox") {
+        matrix = _sv_mul(matrix, _sv_axis(bounds.x, bounds.y, bounds.w, bounds.h));
+        viewport = _SvBox(0f64, 0f64, 1f64, 1f64);
+    }
+    let region = _sv_mask_area(data, doc, item, frame.viewport, bounds);
+    let inverse = _sv_inverse(frame.matrix);
+    let mask = _SvFrame(item, doc.nodes[item].after, viewport, matrix, _sv_initial(), frame.depth + 1, true);
+    let alpha = clip || _sv_style(data, doc, item, _sv_initial(), viewport, work)?.alpha_mask;
+    let count = native.capacity(layer);
+    _sv_cost(work, count)?;
+    storage(count, |out| {
+        let shape = _SvTarget(target.width, target.height, clip);
+        _sv_tree(data, doc, mask, shape, out, work, layers + 2)?;
+        let source = native.view(out);
+        let dest = native.view(layer);
+        for i in 0..(count / 4) {
+            let at = i * 4;
+            if native.u8(dest, at + 3) == 0 { continue; }
+            let mut value = native.u8(source, at + 3);
+            if !alpha && value != 0 {
+                value = (2126 * native.u8(source, at) + 7152 * native.u8(source, at + 1) +
+                         722 * native.u8(source, at + 2) + 5000) / 10000;
+            }
+            if !clip && value != 0 {
+                let point = _SvPoint(math.real(i % target.width) + 0.5f64,
+                                     math.real(i / target.width) + 0.5f64);
+                let p = _sv_map(inverse, point);
+                if p.x < region.x || p.x >= region.x + region.w ||
+                   p.y < region.y || p.y >= region.y + region.h { value = 0; }
+            }
+            if value != 255 {
+                let color = _word(native.u32(dest, at));
+                native.put_u32(layer, at, _word(_sv_scale_color(color, value)));
+            }
+        }
+        ok(0)
+    })?;
+    ok(())
+}
+
+fn _sv_layer(native.View data, _SvDoc doc, _SvFrame frame, bool group,
+             _SvFrame children, list<_SvVertex> path, _SvTarget target,
+             native.Buffer pixels, native.Buffer work, int layers, bool viewport_clip) -> result<unit> {
+    let count = native.capacity(pixels);
+    if layers >= 12 || (layers + 2) * count > 536870912 { return err("SVG surface limit exceeded"); }
+    _sv_cost(work, count)?;
+    let clip = _sv_lookup(data, doc, frame.style.clip, work)?;
+    let mask = if target.clip { 0 } else { _sv_lookup(data, doc, frame.style.mask, work)? };
+    let effect = if target.clip { 0 } else { _sv_lookup(data, doc, frame.style.filter, work)? };
+    let opacity = if target.clip { 255 } else { _sv_channel(frame.style.opacity) };
+    let mut bounds = _sv_bounds(path, _sv_identity());
+    if group && (clip != 0 || mask != 0 || effect != 0) {
+        bounds = _sv_group_bounds(data, doc, children, frame.matrix, work)?;
+    }
+    storage(count, |out| {
+        if group { _sv_tree(data, doc, children, target, out, work, layers + 1)?; }
+        else { _sv_draw_path(data, doc, path, frame, target, out, work, layers + 1)?; }
+        if effect != 0 { _sv_filter(data, doc, effect, frame, bounds, target, out, work, layers)?; }
+        if viewport_clip { _sv_crop(data, doc, frame, target, out, work)?; }
+        if clip != 0 { _sv_mask(data, doc, clip, true, frame, bounds, target, out, work, layers)?; }
+        if mask != 0 { _sv_mask(data, doc, mask, false, frame, bounds, target, out, work, layers)?; }
+        let source = native.view(out);
+        for i in 0..(count / 4) {
+            let rgba = _word(native.u32(source, i * 4));
+            if rgba != 0 { _sv_blend(pixels, i * 4, rgba, opacity); }
+        }
+        ok(0)
+    })?;
+    ok(())
+}
+
+fn _sv_cut(_SvBox area, _SvMat transform, _SvTarget target,
+           native.Buffer pixels, native.Buffer work) -> result<unit> {
+    let count = native.capacity(pixels);
+    _sv_cost(work, count)?;
+    let rect = _sv_rect(area, 0f64, 0f64, 1f64);
+    storage(count, |mask| {
+        _sv_scan(rect, transform, target, mask, _sv_swatch(0xffffffff, 255),
+                 false, false, work, b"")?;
+        let coverage = native.view(mask);
+        let dest = native.view(pixels);
+        for i in 0..(count / 4) {
+            let alpha = native.u8(coverage, i * 4 + 3);
+            if alpha == 255 { continue; }
+            let color = _word(native.u32(dest, i * 4));
+            native.put_u32(pixels, i * 4, _word(_sv_scale_color(color, alpha)));
+        }
+        ok(0)
+    })?;
+    ok(())
+}
+
+fn _sv_crop(native.View data, _SvDoc doc, _SvFrame frame, _SvTarget target,
+            native.Buffer pixels, native.Buffer work) -> result<unit> {
+    let item = frame.next;
+    let w = frame.viewport.w;
+    let h = frame.viewport.h;
+    let area = _SvBox(_sv_length(data, doc, item, b"x", w, 0f64),
+                      _sv_length(data, doc, item, b"y", h, 0f64),
+                      _sv_length(data, doc, item, b"width", w, w),
+                      _sv_length(data, doc, item, b"height", h, h));
+    _sv_cut(area, frame.matrix, target, pixels, work)
+}

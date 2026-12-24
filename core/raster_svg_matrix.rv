@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Column vectors and SVG's six coefficients in matrix(a b c d e f) order.
+use native;
+use std math;
+
+copy struct _SvPoint(f64 x, f64 y);
+copy struct _SvMat(f64 a, f64 b, f64 c, f64 d, f64 e, f64 f);
+
+fn _sv_axis(f64 x, f64 y, f64 sx, f64 sy) -> _SvMat { _SvMat(sx, 0f64, 0f64, sy, x, y) }
+fn _sv_shift(f64 x, f64 y) -> _SvMat { _sv_axis(x, y, 1f64, 1f64) }
+fn _sv_identity() -> _SvMat { _sv_shift(0f64, 0f64) }
+fn _sv_det(_SvMat m) -> f64 { m.a * m.d - m.b * m.c }
+
+fn _sv_map(_SvMat m, _SvPoint p) -> _SvPoint {
+    _SvPoint(m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f)
+}
+
+fn _sv_mul(_SvMat l, _SvMat r) -> _SvMat {
+    _SvMat(l.a * r.a + l.c * r.b, l.b * r.a + l.d * r.b,
+           l.a * r.c + l.c * r.d, l.b * r.c + l.d * r.d,
+           l.a * r.e + l.c * r.f + l.e, l.b * r.e + l.d * r.f + l.f)
+}
+
+fn _sv_inverse(_SvMat m) -> _SvMat {
+    let det = _sv_det(m);
+    if det == 0f64 { return _sv_identity(); }
+    _SvMat(m.d / det, -m.b / det, -m.c / det, m.a / det,
+           (m.c * m.f - m.d * m.e) / det, (m.b * m.e - m.a * m.f) / det)
+}
+
+fn _sv_valid(_SvMat m) -> bool {
+    let magnitude = math.abs64(m.a) + math.abs64(m.b) + math.abs64(m.c) + math.abs64(m.d) +
+                    math.abs64(m.e) + math.abs64(m.f);
+    magnitude <= 1e18f64 && math.abs64(_sv_det(m)) > 1e-30f64
+}
+
+fn _sv_transform(native.View data, _SvSpan s) -> _SvMat {
+    let mut at = _sv_skip(data, s.at, s.end);
+    let mut matrix = _sv_identity();
+    while at < s.end {
+        let open = _sv_find(data, at, s.end, 40);
+        if open == s.end { return _sv_identity(); }
+        let name = _sv_trim(data, _SvSpan(at, open));
+        let close = _sv_find(data, open + 1, s.end, 41);
+        if close == s.end { return _sv_identity(); }
+        let mut values = array[0f64; 6];
+        let mut n = 0;
+        let mut pos = _sv_skip(data, open + 1, close);
+        while pos < close {
+            let value = _sv_number(data, pos, close);
+            if value.next == pos || n == 6 { return _sv_identity(); }
+            values[n] = value.value;
+            n = n + 1;
+            pos = _sv_skip(data, value.next, close);
+        }
+        let x = values[0];
+        let y = values[1];
+        let z = values[2];
+        let mut part = _sv_identity();
+        if n == 6 && _sv_eq(data, name, b"matrix") {
+            part = _SvMat(x, y, z, values[3], values[4], values[5]);
+        } else if (n == 1 || n == 2) && _sv_eq(data, name, b"translate") {
+            part = _sv_shift(x, y);
+        } else if (n == 1 || n == 2) && _sv_eq(data, name, b"scale") {
+            part = _sv_axis(0f64, 0f64, x, if n == 1 { x } else { y });
+        } else {
+            let angle = math.radians64(x);
+            let si = math.sin64(angle);
+            let co = math.cos64(angle);
+            if (n == 1 || n == 3) && _sv_eq(data, name, b"rotate") {
+                part = _SvMat(co, si, -si, co, y - co * y + si * z, z - si * y - co * z);
+            } else if n == 1 && _sv_eq(data, name, b"skewX") { part.c = si / co; }
+            else if n == 1 && _sv_eq(data, name, b"skewY") { part.b = si / co; }
+            else { return _sv_identity(); }
+        }
+        matrix = _sv_mul(matrix, part);
+        at = _sv_comma(data, close + 1, s.end);
+    }
+    matrix
+}
+
+fn _sv_fit(native.View data, _SvSpan aspect, _SvBox v, _SvBox target) -> _SvMat {
+    if v.w <= 0f64 || v.h <= 0f64 { return _sv_shift(target.x, target.y); }
+    let mut label = _sv_word(data, aspect.at, aspect.end);
+    if _sv_eq(data, label, b"defer") { label = _sv_word(data, label.end, aspect.end); }
+    let sx = target.w / v.w;
+    let sy = target.h / v.h;
+    if _sv_eq(data, label, b"none") {
+        return _sv_axis(target.x - v.x * sx, target.y - v.y * sy, sx, sy);
+    }
+    let slice = _sv_eq(data, _sv_word(data, label.end, aspect.end), b"slice");
+    let scale = if slice { math.max64(sx, sy) } else { math.min64(sx, sy) };
+    let mut ax = 0.5f64;
+    let mut ay = 0.5f64;
+    if label.at + 8 == label.end {
+        if _sv_match(data, label.at, label.end, b"xMin") { ax = 0f64; }
+        if _sv_match(data, label.at, label.end, b"xMax") { ax = 1f64; }
+        if _sv_match(data, label.at + 4, label.end, b"YMin") { ay = 0f64; }
+        if _sv_match(data, label.at + 4, label.end, b"YMax") { ay = 1f64; }
+    }
+    _sv_axis(target.x + ax * (target.w - v.w * scale) - v.x * scale,
+             target.y + ay * (target.h - v.h * scale) - v.y * scale, scale, scale)
+}

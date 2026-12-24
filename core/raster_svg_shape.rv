@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+fn _sv_bounds(list<_SvVertex> vertices, _SvMat matrix) -> _SvBox {
+    if list_len(vertices) == 0 { return _SvBox(0f64, 0f64, 0f64, 0f64); }
+    let p = _sv_map(matrix, vertices[0].point);
+    let mut left = p.x;
+    let mut right = p.x;
+    let mut top = p.y;
+    let mut bottom = p.y;
+    for i in 1..list_len(vertices) {
+        let point = _sv_map(matrix, vertices[i].point);
+        left = math.min64(left, point.x);
+        right = math.max64(right, point.x);
+        top = math.min64(top, point.y);
+        bottom = math.max64(bottom, point.y);
+    }
+    _SvBox(left, top, right - left, bottom - top)
+}
+
+fn _sv_rect(_SvBox box, mut f64 rx, mut f64 ry, f64 scale) -> list<_SvVertex> {
+    let mut path = list<_SvVertex>();
+    if box.w <= 0f64 || box.h <= 0f64 { return path; }
+    let right = box.x + box.w;
+    let bottom = box.y + box.h;
+    if rx < 0f64 { rx = ry; }
+    if ry < 0f64 { ry = rx; }
+    rx = math.min64(rx, box.w * 0.5f64);
+    ry = math.min64(ry, box.h * 0.5f64);
+    if rx <= 0f64 || ry <= 0f64 {
+        let start = _SvPoint(box.x, box.y);
+        push(path, _SvVertex(start, 1));
+        push(path, _SvVertex(_SvPoint(right, box.y), 0));
+        push(path, _SvVertex(_SvPoint(right, bottom), 0));
+        push(path, _SvVertex(_SvPoint(box.x, bottom), 0));
+        push(path, _SvVertex(start, 2));
+        return path;
+    }
+    let turn = math.pi64() * 0.5f64;
+    let steps = _sv_arc_steps(turn, scale * math.max64(rx, ry));
+    let first = _SvPoint(right, bottom - ry);
+    push(path, _SvVertex(first, 1));
+    for corner in 0..4 {
+        let x = if corner == 1 || corner == 2 { box.x + rx } else { right - rx };
+        let y = if corner < 2 { bottom - ry } else { box.y + ry };
+        let matrix = _sv_axis(x, y, rx, ry);
+        let start = if corner == 0 { 1 } else { 0 };
+        for i in start..(steps + 1) {
+            let angle = turn * (math.real(corner) + math.real(i) / math.real(steps));
+            let point = _sv_ellipse(matrix, angle);
+            let prev = path[list_len(path) - 1].point;
+            if _sv_distance(_sv_sub(point, prev)) > 1e-12f64 {
+                push(path, _SvVertex(point, 3));
+            }
+        }
+    }
+    push(path, _SvVertex(first, 2));
+    path
+}
+
+fn _sv_shape(native.View data, _SvDoc doc, int item, _SvBox viewport, _SvMat m,
+             native.Buffer work) -> result<list<_SvVertex>> {
+    let name = _sv_local(data, doc.nodes[item].name);
+    let scale = _sv_scale(m);
+    let w = viewport.w;
+    let h = viewport.h;
+    if _sv_eq(data, name, b"path") {
+        return _sv_path(data, _sv_attr(data, doc, item, b"d"), scale, work);
+    }
+    if _sv_eq(data, name, b"polygon") || _sv_eq(data, name, b"polyline") {
+        return _sv_poly(data, _sv_attr(data, doc, item, b"points"), _sv_eq(data, name, b"polygon"));
+    }
+    if _sv_eq(data, name, b"rect") {
+        let area = _SvBox(_sv_length(data, doc, item, b"x", w, 0f64),
+                          _sv_length(data, doc, item, b"y", h, 0f64),
+                          _sv_length(data, doc, item, b"width", w, 0f64),
+                          _sv_length(data, doc, item, b"height", h, 0f64));
+        let rx = _sv_length(data, doc, item, b"rx", w, -1f64);
+        let ry = _sv_length(data, doc, item, b"ry", h, -1f64);
+        return ok(_sv_rect(area, rx, ry, scale));
+    }
+    if _sv_eq(data, name, b"circle") || _sv_eq(data, name, b"ellipse") {
+        let x = _sv_length(data, doc, item, b"cx", w, 0f64);
+        let y = _sv_length(data, doc, item, b"cy", h, 0f64);
+        let circle = _sv_eq(data, name, b"circle");
+        let radius = _sv_length(data, doc, item, b"r", _sv_diag(viewport), 0f64);
+        let rx = if circle { radius } else { _sv_length(data, doc, item, b"rx", w, 0f64) };
+        let ry = if circle { radius } else { _sv_length(data, doc, item, b"ry", h, 0f64) };
+        return ok(_sv_rect(_SvBox(x - rx, y - ry, rx * 2f64, ry * 2f64), rx, ry, scale));
+    }
+    let mut path = list<_SvVertex>();
+    if _sv_eq(data, name, b"line") {
+        let start = _SvPoint(_sv_length(data, doc, item, b"x1", w, 0f64),
+                             _sv_length(data, doc, item, b"y1", h, 0f64));
+        let end = _SvPoint(_sv_length(data, doc, item, b"x2", w, 0f64),
+                           _sv_length(data, doc, item, b"y2", h, 0f64));
+        push(path, _SvVertex(start, 1));
+        push(path, _SvVertex(end, 0));
+    }
+    ok(path)
+}

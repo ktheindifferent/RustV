@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The filter region is intersected with the drawing surface before
+// allocating intermediate images. All input references point backwards.
+use native;
+use std math;
+
+copy enum _SvOp { Offset, Blur, Shadow, Merge, Color, Transfer, Flood, Blend, Composite,
+                  Dilate, Convolve, Displace, Tile, Noise, Diffuse, Specular, Image, Unknown }
+copy struct _SvPass(int item, _SvOp op, _SvSpan label, int source, int other,
+                    bool linear, int flood, int light);
+copy struct _SvArea(int x, int y, int w, int h);
+
+fn _sv_op(native.View data, _SvSpan name) -> _SvOp {
+    if _sv_eq(data, name, b"feOffset") { return _SvOp::Offset; }
+    if _sv_eq(data, name, b"feGaussianBlur") { return _SvOp::Blur; }
+    if _sv_eq(data, name, b"feDropShadow") { return _SvOp::Shadow; }
+    if _sv_eq(data, name, b"feMerge") { return _SvOp::Merge; }
+    if _sv_eq(data, name, b"feColorMatrix") { return _SvOp::Color; }
+    if _sv_eq(data, name, b"feComponentTransfer") { return _SvOp::Transfer; }
+    if _sv_eq(data, name, b"feFlood") { return _SvOp::Flood; }
+    if _sv_eq(data, name, b"feBlend") { return _SvOp::Blend; }
+    if _sv_eq(data, name, b"feComposite") { return _SvOp::Composite; }
+    if _sv_eq(data, name, b"feMorphology") { return _SvOp::Dilate; }
+    if _sv_eq(data, name, b"feConvolveMatrix") { return _SvOp::Convolve; }
+    if _sv_eq(data, name, b"feDisplacementMap") { return _SvOp::Displace; }
+    if _sv_eq(data, name, b"feTile") { return _SvOp::Tile; }
+    if _sv_eq(data, name, b"feTurbulence") { return _SvOp::Noise; }
+    if _sv_eq(data, name, b"feDiffuseLighting") { return _SvOp::Diffuse; }
+    if _sv_eq(data, name, b"feSpecularLighting") { return _SvOp::Specular; }
+    if _sv_eq(data, name, b"feImage") { return _SvOp::Image; }
+    _SvOp::Unknown
+}
+
+fn _sv_input(native.View data, list<_SvPass> passes, int count, _SvSpan label) -> int {
+    if _sv_eq(data, label, b"SourceGraphic") { return 0; }
+    if _sv_eq(data, label, b"SourceAlpha") { return 1; }
+    if label.at < label.end {
+        let mut i = count;
+        while i > 0 {
+            i = i - 1;
+            if _sv_same(data, passes[i].label, label) { return 2 + i; }
+        }
+    }
+    if count == 0 { 0 } else { count + 1 }
+}
+
+fn _sv_passes(native.View data, _SvDoc doc, int item, _SvBox viewport,
+              native.Buffer work) -> result<list<_SvPass>> {
+    let parent = _sv_style(data, doc, item, _sv_initial(), viewport, work)?;
+    let mut passes = list<_SvPass>();
+    let mut i = item + 1;
+    while i < doc.nodes[item].after {
+        let node = doc.nodes[i];
+        let op = _sv_op(data, _sv_local(data, node.name));
+        if op != _SvOp::Unknown {
+            let count = list_len(passes);
+            if count >= 64 { return err("SVG filter primitive limit exceeded"); }
+            let style = _sv_style(data, doc, i, parent, viewport, work)?;
+            let source = _sv_input(data, passes, count, _sv_attr(data, doc, i, b"in"));
+            let other = _sv_input(data, passes, count, _sv_attr(data, doc, i, b"in2"));
+            let label = _sv_attr(data, doc, i, b"result");
+            let linear = style.linear && op != _SvOp::Flood && op != _SvOp::Image &&
+                         op != _SvOp::Tile && op != _SvOp::Offset;
+            let color = _sv_resolve(style.flood, style.color);
+            let flood = _sv_alpha(color, _sv_channel(style.flood_alpha));
+            let light = _sv_resolve(style.light, style.color);
+            push(passes, _SvPass(i, op, label, source, other, linear, flood, light));
+        }
+        i = node.after;
+    }
+    ok(passes)
+}
+
+fn _sv_rect_area(_SvBox region, _SvMat axes, _SvArea limit) -> _SvArea {
+    let extent = _sv_bounds(_sv_rect(region, 0f64, 0f64, 1f64), axes);
+    let left = _max(limit.x, math.saturating_int64(extent.x));
+    let top = _max(limit.y, math.saturating_int64(extent.y));
+    let right = _min(limit.x + limit.w, math.saturating_int64(math.ceil64(extent.x + extent.w)));
+    let bottom = _min(limit.y + limit.h, math.saturating_int64(math.ceil64(extent.y + extent.h)));
+    if right <= left || bottom <= top { return _SvArea(limit.x, limit.y, 0, 0); }
+    _SvArea(left, top, right - left, bottom - top)
+}
+
+fn _sv_filter_region(native.View data, _SvDoc doc, list<int> chain, _SvFrame frame,
+                     _SvBox bounds) -> _SvBox {
+    let local = !_sv_eq(data, _sv_inherited(data, doc, chain, b"filterUnits"), b"userSpaceOnUse");
+    let w = if local { 1f64 } else { frame.viewport.w };
+    let h = if local { 1f64 } else { frame.viewport.h };
+    let x = _sv_coord(data, doc, chain, b"x", w, -0.1f64 * w);
+    let y = _sv_coord(data, doc, chain, b"y", h, -0.1f64 * h);
+    let width = _sv_coord(data, doc, chain, b"width", w, 1.2f64 * w);
+    let height = _sv_coord(data, doc, chain, b"height", h, 1.2f64 * h);
+    if local {
+        return _SvBox(bounds.x + bounds.w * x, bounds.y + bounds.h * y,
+                      bounds.w * width, bounds.h * height);
+    }
+    _SvBox(x, y, width, height)
+}
+
+fn _sv_subregion(native.View data, _SvDoc doc, int item, _SvBox region,
+                 _SvBox viewport, _SvMat axes, _SvArea limit) -> _SvArea {
+    let x = _sv_length(data, doc, item, b"x", viewport.w, region.x);
+    let y = _sv_length(data, doc, item, b"y", viewport.h, region.y);
+    let w = _sv_length(data, doc, item, b"width", viewport.w, region.w);
+    let h = _sv_length(data, doc, item, b"height", viewport.h, region.h);
+    let area = _sv_rect_area(_SvBox(x, y, w, h), axes, limit);
+    _SvArea(area.x - limit.x, area.y - limit.y, area.w, area.h)
+}
+
+fn _sv_filter_clip(native.Buffer out, _SvGrid grid, _SvArea area) -> unit {
+    if area.w == grid.w && area.h == grid.h { return; }
+    for y in 0..grid.h {
+        let row = y * grid.w * 4;
+        if y < area.y || y >= area.y + area.h { native.fill_u8(out, row, grid.w * 4, 0); }
+        else {
+            native.fill_u8(out, row, area.x * 4, 0);
+            let end = area.x + area.w;
+            native.fill_u8(out, row + end * 4, (grid.w - end) * 4, 0);
+        }
+    }
+}
+
+fn _sv_filter(native.View data, _SvDoc doc, int item, _SvFrame frame, _SvBox bounds,
+              _SvTarget target, native.Buffer pixels, native.Buffer work, int layers) -> result<unit> {
+    if !_sv_eq(data, _sv_local(data, doc.nodes[item].name), b"filter") { return ok(()); }
+    let chain = _sv_chain(data, doc, item, work)?;
+    let mut source = item;
+    for i in 0..list_len(chain) {
+        if doc.nodes[chain[i]].after > chain[i] + 1 { source = chain[i]; break; }
+    }
+    let passes = _sv_passes(data, doc, source, frame.viewport, work)?;
+    let count = list_len(passes);
+    let region = _sv_filter_region(data, doc, chain, frame, bounds);
+    let limit = _SvArea(0, 0, target.width, target.height);
+    let area = _sv_rect_area(region, frame.matrix, limit);
+    let size = area.w * area.h * 4;
+    if count == 0 || size == 0 {
+        native.fill_u8(pixels, 0, native.capacity(pixels), 0);
+        return ok(());
+    }
+    let local = _sv_eq(data, _sv_inherited(data, doc, chain, b"primitiveUnits"), b"objectBoundingBox");
+    let mut axes = frame.matrix;
+    let mut viewport = frame.viewport;
+    let mut primary = region;
+    if local {
+        if bounds.w <= 0f64 || bounds.h <= 0f64 { return ok(()); }
+        axes = _sv_mul(axes, _sv_axis(bounds.x, bounds.y, bounds.w, bounds.h));
+        viewport = _SvBox(0f64, 0f64, 1f64, 1f64);
+        primary = _SvBox((region.x - bounds.x) / bounds.w, (region.y - bounds.y) / bounds.h,
+                         region.w / bounds.w, region.h / bounds.h);
+    }
+    let grid = _SvGrid(area.x, area.y, area.w, area.h, _sv_norm(axes.a, axes.b), _sv_norm(axes.c, axes.d), axes);
+    let required = size * (count + 4) + 512;
+    if required > 268435456 { return err("SVG filter surface limit exceeded"); }
+    _sv_cost(work, required)?;
+    storage(required, |pool| {
+        let images = native.view(pool);
+        let dest = native.view(pixels);
+        let gamma = native.region(pool, required - 512, 512);
+        _sv_lut(gamma);
+        for y in 0..area.h {
+            let at = ((area.y + y) * target.width + area.x) * 4;
+            native.copy(pool, y * area.w * 4, dest, at, area.w * 4);
+        }
+        for i in 0..(size / 4) {
+            native.put_u8(pool, size + i * 4 + 3, native.u8(images, i * 4 + 3));
+        }
+        let mut regions = list<_SvArea>();
+        let full = _SvArea(0, 0, area.w, area.h);
+        push(regions, full);
+        push(regions, full);
+        for i in 0..count {
+            let pass = passes[i];
+            let sub = _sv_subregion(data, doc, pass.item, primary, viewport, axes, area);
+            let out = native.region(pool, size * (i + 2), size);
+            let a = native.region(pool, size * (count + 2), size);
+            let b = native.region(pool, size * (count + 3), size);
+            _sv_apply_filter(data, doc, frame, passes, i, regions[pass.source], grid,
+                             images, native.view(gamma), a, b, out, work, layers)?;
+            _sv_filter_clip(out, grid, sub);
+            push(regions, sub);
+        }
+        let last = native.region(pool, size * (count + 1), size);
+        if passes[count - 1].linear {
+            _sv_filter_copy(native.view(last), last, native.view(gamma), true, false);
+        }
+        native.fill_u8(pixels, 0, native.capacity(pixels), 0);
+        for y in 0..area.h {
+            let at = ((area.y + y) * target.width + area.x) * 4;
+            native.copy(pixels, at, native.view(last), y * area.w * 4, area.w * 4);
+        }
+        ok(0)
+    })?;
+    ok(())
+}

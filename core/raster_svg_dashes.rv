@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+fn _sv_dashes(native.View data, _SvSpan s, f64 diagonal) -> list<f64> {
+    let mut values = list<f64>();
+    let mut pos = _sv_skip(data, s.at, s.end);
+    while pos < s.end {
+        let part = _sv_number(data, pos, s.end);
+        if part.next == pos || part.value < 0f64 || list_len(values) >= 1024 { return list<f64>(); }
+        let mut end = part.next;
+        while end < s.end && (_sv_letter(native.u8(data, end)) || native.u8(data, end) == 37) {
+            end = end + 1;
+        }
+        let size = _sv_size(data, _SvSpan(pos, end), diagonal, -1f64);
+        if size < 0f64 { return list<f64>(); }
+        push(values, size);
+        pos = _sv_comma(data, end, s.end);
+    }
+    if (list_len(values) & 1) == 1 {
+        let n = list_len(values);
+        for i in 0..n {
+            let size = values[i];
+            push(values, size);
+        }
+    }
+    values
+}
+
+fn _sv_dashed(native.View data, list<_SvVertex> path, _SvLine line, f64 diagonal,
+              native.Buffer work) -> result<list<_SvVertex>> {
+    let lengths = _sv_dashes(data, line.dash, diagonal);
+    let n = list_len(lengths);
+    let mut total = 0f64;
+    for i in 0..n { total = total + lengths[i]; }
+    if total <= 0f64 { return ok(path); }
+    let mut offset = (line.offset % total + total) % total;
+    let mut initial = 0;
+    while initial + 1 < n && offset > 0f64 && offset >= lengths[initial] {
+        offset = offset - lengths[initial];
+        initial = initial + 1;
+    }
+    let mut result_path = list<_SvVertex>();
+    let mut phase = initial;
+    let mut remaining = lengths[phase] - offset;
+    let mut drawing = false;
+    for i in 0..list_len(path) {
+        let vertex = path[i];
+        if vertex.kind == 1 {
+            drawing = false;
+            phase = initial;
+            remaining = lengths[phase] - offset;
+            continue;
+        }
+        let a = path[i - 1].point;
+        let b = vertex.point;
+        let length = _sv_distance(_sv_sub(b, a));
+        let mut used = 0f64;
+        loop {
+            if list_len(result_path) >= 524288 { return err("SVG dash limit exceeded"); }
+            _sv_cost(work, 4)?;
+            let take = math.min64(length - used, remaining);
+            if (phase & 1) == 0 {
+                if !drawing {
+                    let start = if used == 0f64 { a } else { _sv_mix(a, b, used / length) };
+                    push(result_path, _SvVertex(start, 1));
+                    drawing = true;
+                }
+                let stop = if used + take >= length { b } else { _sv_mix(a, b, (used + take) / length) };
+                push(result_path, _SvVertex(stop, if vertex.kind == 3 { 3 } else { 0 }));
+            }
+            used = used + take;
+            remaining = remaining - take;
+            if remaining <= 0f64 {
+                drawing = false;
+                phase = (phase + 1) % n;
+                remaining = lengths[phase];
+            }
+            if used >= length { break; }
+        }
+    }
+    ok(result_path)
+}

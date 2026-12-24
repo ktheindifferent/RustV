@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build a union of consistently wound segment rectangles, caps and join
+// wedges. The fill pass composites overlaps just once, even at low opacity.
+use native;
+use std math;
+
+fn _sv_direction(_SvPoint a, _SvPoint b) -> _SvPoint {
+    let delta = _sv_sub(b, a);
+    let length = _sv_distance(delta);
+    if length == 0f64 { return _SvPoint(0f64, 0f64); }
+    _sv_times(delta, 1f64 / length)
+}
+
+fn _sv_outline(list<_SvVertex> path, _SvLine line, f64 scale,
+               native.Buffer work) -> result<list<_SvVertex>> {
+    let mut out = list<_SvVertex>();
+    let count = list_len(path);
+    let radius = line.width * 0.5f64;
+    let mut first = 0;
+    while first < count {
+        let mut end = first + 1;
+        while end < count && path[end].kind != 1 { end = end + 1; }
+        let closed = path[end - 1].kind == 2;
+        let origin = path[first].point;
+        let mut last = end - 1;
+        if closed {
+            while last > first && _sv_coincident(path[last].point, origin) { last = last - 1; }
+        }
+        let mut i = first;
+        let mut prev = if closed { _sv_direction(path[last].point, origin) } else { _SvPoint(0f64, 0f64) };
+        let mut seen = false;
+        while i <= last {
+            if list_len(out) >= 1048576 { return err("SVG stroke limit exceeded"); }
+            let p = path[i].point;
+            let mut next = i + 1;
+            while next <= last && _sv_coincident(path[next].point, p) { next = next + 1; }
+            let more = next <= last || (closed && last > first);
+            let prior = seen || (closed && last > first);
+            let q = if next <= last { path[next].point } else { origin };
+            let direction = if more { _sv_direction(p, q) } else { _SvPoint(0f64, 0f64) };
+            let bend = _sv_cross(prev, direction);
+            let joint = prior && more;
+            let mut round = !joint && line.cap == 1 && end > first + 1;
+            if more {
+                let normal = _sv_times(_sv_perp(direction), radius);
+                let mut a = p;
+                let mut b = q;
+                if line.cap == 2 {
+                    if !prior { a = _sv_sub(p, _sv_times(direction, radius)); }
+                    if !closed && next == last { b = _sv_add(q, _sv_times(direction, radius)); }
+                }
+                push(out, _SvVertex(_sv_sub(a, normal), 1));
+                push(out, _SvVertex(_sv_sub(b, normal), 0));
+                push(out, _SvVertex(_sv_add(b, normal), 0));
+                push(out, _SvVertex(_sv_add(a, normal), 0));
+            } else if !prior && line.cap == 2 && end > first + 1 {
+                push(out, _SvVertex(_SvPoint(p.x - radius, p.y - radius), 1));
+                push(out, _SvVertex(_SvPoint(p.x + radius, p.y - radius), 0));
+                push(out, _SvVertex(_SvPoint(p.x + radius, p.y + radius), 0));
+                push(out, _SvVertex(_SvPoint(p.x - radius, p.y + radius), 0));
+            }
+            if joint {
+                let smooth = path[i].kind == 3;
+                if line.join == 1 && !smooth { round = true; }
+                else if math.abs64(bend) > 1e-12f64 {
+                    let sign = if bend > 0f64 { -radius } else { radius };
+                    let normal1 = _sv_times(_sv_perp(prev), sign);
+                    let normal2 = _sv_times(_sv_perp(direction), sign);
+                    let left = if bend > 0f64 { normal1 } else { normal2 };
+                    let right = if bend > 0f64 { normal2 } else { normal1 };
+                    push(out, _SvVertex(p, 1));
+                    push(out, _SvVertex(_sv_add(p, left), 0));
+                    let k = 1f64 + _sv_dot(prev, direction);
+                    if (smooth || line.join == 0) && k > 0f64 && 2f64 <= k * line.miter * line.miter {
+                        let miter = _sv_times(_sv_add(left, right), 1f64 / k);
+                        push(out, _SvVertex(_sv_add(p, miter), 0));
+                    }
+                    push(out, _SvVertex(_sv_add(p, right), 0));
+                }
+            }
+            if round {
+                let full = 2f64 * math.pi64();
+                let steps = _max(8, _sv_arc_steps(full, radius * scale));
+                let matrix = _sv_axis(p.x, p.y, radius, radius);
+                _sv_cost(work, steps * 4)?;
+                for j in 0..steps {
+                    let point = _sv_ellipse(matrix, full * math.real(j) / math.real(steps));
+                    push(out, _SvVertex(point, if j == 0 { 1 } else { 0 }));
+                }
+            }
+            seen = true;
+            prev = direction;
+            i = next;
+        }
+        first = end;
+    }
+    ok(out)
+}

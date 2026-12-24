@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Place markers only at the original vertices. Adjacent samples give
+// the incoming and outgoing tangents at the ends of curves.
+use native;
+use std math;
+
+fn _sv_angle(native.View data, _SvSpan orient, _SvPoint direction, bool first) -> f64 {
+    let reverse = _sv_eq(data, orient, b"auto-start-reverse");
+    if reverse || _sv_eq(data, orient, b"auto") {
+        let angle = math.atan2_64(direction.y, direction.x);
+        if reverse && first { return angle + math.pi64(); }
+        return angle;
+    }
+    let number = _sv_number(data, orient.at, orient.end);
+    let unit = _SvSpan(number.next, orient.end);
+    if _sv_eq(data, unit, b"rad") { return number.value; }
+    if _sv_eq(data, unit, b"grad") { return math.pi64() * number.value / 200f64; }
+    math.radians64(number.value)
+}
+
+fn _sv_marker(native.View data, _SvDoc doc, _SvFrame frame, int item, _SvPoint p,
+              _SvPoint direction, bool first, _SvTarget target, native.Buffer pixels,
+              native.Buffer work, int layers) -> result<unit> {
+    if !_sv_eq(data, _sv_local(data, doc.nodes[item].name), b"marker") { return ok(()); }
+    if layers >= 12 { return err("SVG marker nesting limit exceeded"); }
+    let units = _sv_attr(data, doc, item, b"markerUnits");
+    let scale = if _sv_eq(data, units, b"userSpaceOnUse") { 1f64 } else { frame.style.line.width };
+    let w = _sv_length(data, doc, item, b"markerWidth", frame.viewport.w, 3f64);
+    let h = _sv_length(data, doc, item, b"markerHeight", frame.viewport.h, 3f64);
+    if w <= 0f64 || h <= 0f64 || scale <= 0f64 { return ok(()); }
+    let view = _sv_viewbox(data, doc, item);
+    let area = _SvBox(0f64, 0f64, w, h);
+    let aspect = _sv_attr(data, doc, item, b"preserveAspectRatio");
+    let fit = _sv_fit(data, aspect, view, area);
+    let viewport = if view.w > 0f64 { view } else { area };
+    let x = _sv_length(data, doc, item, b"refX", viewport.w, 0f64);
+    let y = _sv_length(data, doc, item, b"refY", viewport.h, 0f64);
+    let origin = _sv_map(fit, _SvPoint(x, y));
+    let angle = _sv_angle(data, _sv_attr(data, doc, item, b"orient"), direction, first);
+    let co = math.cos64(angle) * scale;
+    let si = math.sin64(angle) * scale;
+    let axes = _sv_mul(frame.matrix, _SvMat(co, si, -si, co, p.x, p.y));
+    let position = _sv_mul(axes, _sv_shift(-origin.x, -origin.y));
+    let matrix = _sv_mul(position, fit);
+    let marker = _SvFrame(item, doc.nodes[item].after, viewport, matrix, _sv_initial(),
+                          frame.depth + 1, true);
+    if _sv_eq(data, _sv_attr(data, doc, item, b"overflow"), b"visible") {
+        return _sv_tree(data, doc, marker, target, pixels, work, layers + 1);
+    }
+    let count = native.capacity(pixels);
+    if (layers + 2) * count > 536870912 { return err("SVG marker surface limit exceeded"); }
+    _sv_cost(work, count)?;
+    storage(count, |out| {
+        _sv_tree(data, doc, marker, target, out, work, layers + 1)?;
+        _sv_cut(area, position, target, out, work)?;
+        let src = native.view(out);
+        for i in 0..(count / 4) {
+            let color = _word(native.u32(src, 4 * i));
+            if color != 0 { _sv_blend(pixels, i * 4, color, 255); }
+        }
+        ok(0)
+    })?;
+    ok(())
+}
+
+fn _sv_markers(native.View data, _SvDoc doc, list<_SvVertex> path, _SvFrame frame,
+               _SvTarget target, native.Buffer pixels, native.Buffer work,
+               int layers) -> result<unit> {
+    let start = _sv_lookup(data, doc, frame.style.start, work)?;
+    let middle = _sv_lookup(data, doc, frame.style.mid, work)?;
+    let end = _sv_lookup(data, doc, frame.style.end, work)?;
+    if start == 0 && middle == 0 && end == 0 { return ok(()); }
+    let n = list_len(path);
+    for i in 0..n {
+        let vertex = path[i];
+        if vertex.kind == 3 { continue; }
+        let first = vertex.kind == 1;
+        let last = i + 1 == n || path[i + 1].kind == 1;
+        let marker = if first { start } else if last { end } else { middle };
+        if marker == 0 { continue; }
+        let point = vertex.point;
+        let mut direction = _SvPoint(0f64, 0f64);
+        if !first { direction = _sv_direction(path[i - 1].point, point); }
+        if !last {
+            let outgoing = _sv_direction(point, path[i + 1].point);
+            let sum = _sv_add(direction, outgoing);
+            direction = if _sv_distance(sum) > 1e-12f64 { sum } else { _sv_perp(direction) };
+        }
+        _sv_marker(data, doc, frame, marker, point, direction, first, target, pixels, work, layers)?;
+    }
+    ok(())
+}

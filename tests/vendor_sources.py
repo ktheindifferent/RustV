@@ -63,6 +63,7 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"gif", "color_quant"})
     assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
     assert "image-webp" not in resolved
+    assert resolved.isdisjoint({"resvg", "usvg", "svgtypes", "tiny-skia", "tiny-skia-path", "png"})
     assert resolved.isdisjoint({"image", "ravif", "rav1e", "avif-serialize", "av1-grain"})
     assert resolved.isdisjoint({"exr", "bit_field", "lebe", "multiversion", "multiversion-macros", "target-features", "zune-inflate"})
     assert resolved.isdisjoint({"tiff", "weezl", "jpeg-decoder"})

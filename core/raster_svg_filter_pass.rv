@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+fn _sv_load_input(list<_SvPass> passes, int index, bool linear, native.View images,
+                  native.View gamma, native.Buffer out) -> unit {
+    let size = native.capacity(out);
+    let prior = index >= 2 && passes[index - 2].linear;
+    let src = native.slice(images, index * size, size);
+    _sv_filter_copy(src, out, gamma, prior != linear, linear);
+}
+
+fn _sv_merge_filter(native.View data, _SvDoc doc, list<_SvPass> passes, int index,
+                    native.View images, native.View gamma, native.Buffer temp,
+                    native.Buffer out, native.Buffer work) -> result<unit> {
+    let pass = passes[index];
+    let mut i = pass.item + 1;
+    while i < doc.nodes[pass.item].after {
+        let node = doc.nodes[i];
+        if _sv_eq(data, _sv_local(data, node.name), b"feMergeNode") {
+            _sv_cost(work, native.capacity(out))?;
+            let id = _sv_input(data, passes, index, _sv_attr(data, doc, i, b"in"));
+            _sv_load_input(passes, id, pass.linear, images, gamma, temp);
+            let src = native.view(temp);
+            for j in 0..(native.capacity(out) / 4) {
+                _sv_blend(out, 4 * j, _word(native.u32(src, 4 * j)), 255);
+            }
+        }
+        i = node.after;
+    }
+    ok(())
+}
+
+fn _sv_image_filter(native.View data, _SvDoc doc, _SvFrame frame, int item, _SvGrid grid,
+                    native.Buffer out, native.Buffer work, int layers) -> result<unit> {
+    // An feImage can name a local SVG subtree. Never open files, network
+    // locations or embedded image payloads.
+    let id = _sv_lookup(data, doc, _sv_href(data, doc, item), work)?;
+    if id == 0 { return ok(()); }
+    let m = _sv_mul(_sv_shift(-math.real(grid.x), -math.real(grid.y)), frame.matrix);
+    let tree = _SvFrame(id, doc.nodes[id].after, frame.viewport, m,
+                        _sv_initial(), frame.depth + 1, true);
+    _sv_tree(data, doc, tree, _SvTarget(grid.w, grid.h, false), out, work, layers + 1)
+}
+
+fn _sv_apply_filter(native.View data, _SvDoc doc, _SvFrame frame, list<_SvPass> passes,
+                    int index, _SvArea prior, _SvGrid grid, native.View images, native.View gamma,
+                    native.Buffer a, native.Buffer b, native.Buffer out,
+                    native.Buffer work, int layers) -> result<unit> {
+    let pass = passes[index];
+    let item = pass.item;
+    let op = pass.op;
+    if op == _SvOp::Noise { return _sv_turbulence(data, doc, item, grid, out, work); }
+    if op == _SvOp::Image { return _sv_image_filter(data, doc, frame, item, grid, out, work, layers); }
+    if op == _SvOp::Flood {
+        let color = _word(_sv_premultiply(pass.flood));
+        for i in 0..(native.capacity(out) / 4) { native.put_u32(out, i * 4, color); }
+        return ok(());
+    }
+    if op == _SvOp::Merge {
+        return _sv_merge_filter(data, doc, passes, index, images, gamma, a, out, work);
+    }
+    _sv_load_input(passes, pass.source, pass.linear, images, gamma, a);
+    let src = native.view(a);
+    if op == _SvOp::Composite || op == _SvOp::Blend || op == _SvOp::Displace {
+        _sv_load_input(passes, pass.other, pass.linear, images, gamma, b);
+        if op == _SvOp::Displace { _sv_displace(data, doc, item, grid, src, native.view(b), out); }
+        else { _sv_composite(data, doc, pass, src, native.view(b), out); }
+    } else if op == _SvOp::Offset { _sv_shift_filter(data, doc, item, grid, false, src, out); }
+    else if op == _SvOp::Blur { _sv_blur(data, doc, pass, grid, a, b, out); }
+    else if op == _SvOp::Shadow { _sv_shadow(data, doc, pass, grid, gamma, a, b, out); }
+    else if op == _SvOp::Color { _sv_color_matrix(data, doc, item, src, out); }
+    else if op == _SvOp::Transfer { _sv_transfer(data, doc, item, src, out, work)?; }
+    else if op == _SvOp::Dilate { _sv_morph(data, doc, item, grid, src, b, out)?; }
+    else if op == _SvOp::Convolve { _sv_convolve(data, doc, item, grid, src, out, work)?; }
+    else if op == _SvOp::Tile { _sv_tile(grid, prior, src, out); }
+    else if op == _SvOp::Diffuse || op == _SvOp::Specular {
+        _sv_lighting(data, doc, pass, grid, src, out);
+    }
+    ok(())
+}

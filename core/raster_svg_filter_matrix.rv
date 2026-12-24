@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Color matrices and per-channel transfer curves act on straight colors.
+use native;
+use std math;
+
+fn _sv_color_matrix(native.View data, _SvDoc doc, int item,
+                    native.View src, native.Buffer out) -> unit {
+    let kind = _sv_attr(data, doc, item, b"type");
+    let values = _sv_attr(data, doc, item, b"values");
+    let mut matrix = array[0f64; 20];
+    for i in 0..4 { matrix[6 * i] = 1f64; }
+    if _sv_eq(data, kind, b"luminanceToAlpha") {
+        for i in 0..20 { matrix[i] = 0f64; }
+        matrix[15] = 0.2125f64;
+        matrix[16] = 0.7154f64;
+        matrix[17] = 0.0721f64;
+    } else if _sv_eq(data, kind, b"saturate") {
+        let s = math.max64(0f64, _sv_size(data, values, 1f64, 1f64));
+        for i in 0..3 {
+            matrix[i * 5] = 0.213f64 * (1f64 - s);
+            matrix[i * 5 + 1] = 0.715f64 * (1f64 - s);
+            matrix[i * 5 + 2] = 0.072f64 * (1f64 - s);
+            matrix[i * 6] = matrix[i * 6] + s;
+        }
+    } else if _sv_eq(data, kind, b"hueRotate") {
+        let angle = math.radians64(_sv_size(data, values, 1f64, 0f64));
+        let c = math.cos64(angle);
+        let s = math.sin64(angle);
+        matrix[0] = 0.213f64 + 0.787f64 * c - 0.213f64 * s;
+        matrix[1] = 0.715f64 - 0.715f64 * c - 0.715f64 * s;
+        matrix[2] = 0.072f64 - 0.072f64 * c + 0.928f64 * s;
+        matrix[5] = 0.213f64 - 0.213f64 * c + 0.143f64 * s;
+        matrix[6] = 0.715f64 + 0.285f64 * c + 0.140f64 * s;
+        matrix[7] = 0.072f64 - 0.072f64 * c - 0.283f64 * s;
+        matrix[10] = 0.213f64 - 0.213f64 * c - 0.787f64 * s;
+        matrix[11] = 0.715f64 - 0.715f64 * c + 0.715f64 * s;
+        matrix[12] = 0.072f64 + 0.928f64 * c + 0.072f64 * s;
+    } else {
+        let entries = _sv_values(data, values, 21);
+        if list_len(entries) == 20 {
+            for i in 0..20 { matrix[i] = entries[i]; }
+        }
+    }
+    for i in 0..(native.capacity(out) / 4) {
+        let pixel = _sv_pixel(_word(native.u32(src, i * 4)));
+        let mut color = 0;
+        for c in 0..4 {
+            let base = c * 5;
+            let v = pixel.r * matrix[base] + pixel.g * matrix[base + 1] +
+                    pixel.b * matrix[base + 2] + pixel.a * matrix[base + 3] + matrix[base + 4];
+            color = (color << 8) | _sv_channel(v);
+        }
+        native.put_u32(out, i * 4, _word(_sv_premultiply(color)));
+    }
+}
+
+fn _sv_transfer_table(native.View data, _SvDoc doc, int item, native.Buffer table) -> unit {
+    let kind = _sv_attr(data, doc, item, b"type");
+    let gamma = _sv_eq(data, kind, b"gamma");
+    let linear = _sv_eq(data, kind, b"linear");
+    let discrete = _sv_eq(data, kind, b"discrete");
+    let lookup = _sv_eq(data, kind, b"table");
+    let values = _sv_values(data, _sv_attr(data, doc, item, b"tableValues"), 4096);
+    let n = list_len(values);
+    let a = if gamma { _sv_filter_number(data, doc, item, b"amplitude", 1f64) }
+            else { _sv_filter_number(data, doc, item, b"slope", 1f64) };
+    let b = if gamma { _sv_filter_number(data, doc, item, b"offset", 0f64) }
+            else { _sv_filter_number(data, doc, item, b"intercept", 0f64) };
+    let exponent = _sv_filter_number(data, doc, item, b"exponent", 1f64);
+    for i in 0..256 {
+        let x = math.real(i) / 255f64;
+        let mut y = x;
+        if linear { y = x * a + b; }
+        else if gamma { y = a * math.pow64(x, exponent) + b; }
+        else if discrete && n > 0 { y = values[_min(n - 1, i * n / 255)]; }
+        else if lookup && n > 0 {
+            let k = (n - 1) * i;
+            let low = k / 255;
+            let high = _min(n - 1, low + 1);
+            y = values[low] + (values[high] - values[low]) * math.real(k % 255) / 255f64;
+        }
+        native.put_u8(table, i, _sv_channel(y));
+    }
+}
+
+fn _sv_transfer(native.View data, _SvDoc doc, int item, native.View src,
+                native.Buffer out, native.Buffer work) -> result<unit> {
+    storage(1024, |mem| {
+        for i in 0..1024 { native.put_u8(mem, i, i & 255); }
+        let mut child = item + 1;
+        while child < doc.nodes[item].after {
+            let node = doc.nodes[child];
+            let name = _sv_local(data, node.name);
+            let mut offset = 1024;
+            if _sv_eq(data, name, b"feFuncR") { offset = 0; }
+            if _sv_eq(data, name, b"feFuncG") { offset = 256; }
+            if _sv_eq(data, name, b"feFuncB") { offset = 512; }
+            if _sv_eq(data, name, b"feFuncA") { offset = 768; }
+            if offset < 1024 {
+                _sv_cost(work, 4096)?;
+                _sv_transfer_table(data, doc, child, native.region(mem, offset, 256));
+            }
+            child = node.after;
+        }
+        let table = native.view(mem);
+        for i in 0..(native.capacity(out) / 4) {
+            let at = 4 * i;
+            let alpha = native.u8(src, at + 3);
+            let next = native.u8(table, 768 + alpha);
+            for c in 0..3 {
+                let x = _min(255, (native.u8(src, at + c) * 255 + alpha / 2) / _max(1, alpha));
+                native.put_u8(out, at + c, _sv_fraction(next, native.u8(table, c * 256 + x)));
+            }
+            native.put_u8(out, at + 3, next);
+        }
+        ok(0)
+    })?;
+    ok(())
+}

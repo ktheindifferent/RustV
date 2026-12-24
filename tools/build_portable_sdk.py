@@ -185,7 +185,15 @@ def generate_graphics(generated, translate):
               "raster_dwa", "raster_dwa_rules", "raster_dwa_groups", "raster_dwa_dct",
               "raster_avif", "raster_avif_boxes", "raster_av1_headers", "raster_av1_stream",
               "raster_av1_tiles", "raster_av1_transform", "raster_av1_coefficients", "raster_av1_range",
-              "raster_av1_tables", "inflate", "deflate")
+              "raster_av1_tables", "inflate", "deflate", "checksum",
+              "gzip_read", "raster_svg", "raster_svg_colors", "raster_svg_css",
+              "raster_svg_curve", "raster_svg_dashes", "raster_svg_draw", "raster_svg_edges",
+              "raster_svg_filter", "raster_svg_filter_blend", "raster_svg_filter_blur", "raster_svg_filter_lighting",
+              "raster_svg_filter_matrix", "raster_svg_filter_noise", "raster_svg_filter_pass", "raster_svg_filter_pixels",
+              "raster_svg_filter_samples", "raster_svg_gradient", "raster_svg_layers", "raster_svg_markers",
+              "raster_svg_matrix", "raster_svg_numbers", "raster_svg_paint", "raster_svg_palette",
+              "raster_svg_path", "raster_svg_pattern", "raster_svg_scan", "raster_svg_shape",
+              "raster_svg_stroke", "raster_svg_styles", "raster_svg_tokens", "raster_svg_xml")
     translate("raster", [ROOT / "core" / (name + ".rv") for name in raster], "emit-sync", "--inline")
     qr = ("qr", "qr_data", "qr_ecc", "qr_grid", "qr_repair", "qr_decode",
           "qr_threshold", "qr_finder", "qr_groups", "qr_project", "qr_scan")

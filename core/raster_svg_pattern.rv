@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A pattern paints one private tile in premultiplied RGBA. Reuse its
+// pixels for every repetition, including transformed and negative origins.
+use native;
+use std math;
+
+// Mitchell-Netravali reconstruction with B = C = 1/3.
+fn _sv_cubic(f64 x) -> f64 {
+    if x < 1f64 { return ((21f64 * x - 36f64) * x * x + 16f64) / 18f64; }
+    let t = 2f64 - x;
+    t * t * (7f64 * t - 6f64) / 18f64
+}
+
+fn _sv_texel(_SvBrush brush, native.View tile, int x, int y) -> int {
+    let p = _sv_map(brush.matrix, _SvPoint(math.real(x) + 0.5f64, math.real(y) + 0.5f64));
+    let width = brush.rgba;
+    let height = native.length(tile) / 4 / width;
+    let w = math.real(width);
+    let h = math.real(height);
+    let px = (p.x % w + w) % w;
+    let py = (p.y % h + h) % h;
+    if brush.spread == 0 {
+        let tx = math.saturating_int64(px);
+        let ty = math.saturating_int64(py);
+        return _sv_scale_color(_word(native.u32(tile, (ty * width + tx) * 4)), brush.opacity);
+    }
+    let x0 = px + w - 0.5f64;
+    let y0 = py + h - 0.5f64;
+    let ix = math.saturating_int64(x0);
+    let iy = math.saturating_int64(y0);
+    let dx = x0 - math.real(ix);
+    let dy = y0 - math.real(iy);
+    let mut acc = array[0f64; 4];
+    for j in 0..4 {
+        let row = (iy + height + j - 1) % height;
+        let wy = _sv_cubic(math.abs64(math.real(j) - 1f64 - dy));
+        for i in 0..4 {
+            let col = (ix + width + i - 1) % width;
+            let weight = wy * _sv_cubic(math.abs64(math.real(i) - 1f64 - dx));
+            let at = (row * width + col) * 4;
+            for c in 0..4 { acc[c] = acc[c] + weight * math.real(native.u8(tile, at + c)); }
+        }
+    }
+    let alpha = _min(255, _sv_round(acc[3]));
+    let red = _min(alpha, _sv_round(acc[0]));
+    let green = _min(alpha, _sv_round(acc[1]));
+    let blue = _min(alpha, _sv_round(acc[2]));
+    _sv_scale_color((red << 24) | (green << 16) | (blue << 8) | alpha, brush.opacity)
+}
+
+fn _sv_pattern(native.View data, _SvDoc doc, int item, _SvFrame frame, _SvBox bounds,
+               list<_SvVertex> geometry, _SvMat transform, _SvTarget target,
+               native.Buffer pixels, int opacity, bool even, native.Buffer work,
+               int layers) -> result<unit> {
+    if layers >= 12 { return err("SVG pattern nesting limit exceeded"); }
+    let chain = _sv_chain(data, doc, item, work)?;
+    let mut source = 0;
+    let mut view = _SvBox(0f64, 0f64, 0f64, 0f64);
+    for i in 0..list_len(chain) {
+        let id = chain[i];
+        if view.w == 0f64 { view = _sv_viewbox(data, doc, id); }
+        if source == 0 && doc.nodes[id].after > id + 1 { source = id; }
+    }
+    if source == 0 { return ok(()); }
+    let units = _sv_inherited(data, doc, chain, b"patternUnits");
+    let local = !_sv_eq(data, units, b"userSpaceOnUse");
+    let w = if local { 1f64 } else { frame.viewport.w };
+    let h = if local { 1f64 } else { frame.viewport.h };
+    let mut x = _sv_coord(data, doc, chain, b"x", w, 0f64);
+    let mut y = _sv_coord(data, doc, chain, b"y", h, 0f64);
+    let mut width = _sv_coord(data, doc, chain, b"width", w, 0f64);
+    let mut height = _sv_coord(data, doc, chain, b"height", h, 0f64);
+    if local {
+        x = bounds.x + x * bounds.w;
+        y = bounds.y + y * bounds.h;
+        width = width * bounds.w;
+        height = height * bounds.h;
+    }
+    if width <= 0f64 || height <= 0f64 { return ok(()); }
+    let extra = _sv_inherited(data, doc, chain, b"patternTransform");
+    let world = _sv_mul(frame.matrix, _sv_transform(data, extra));
+    if !_sv_valid(world) { return ok(()); }
+    let cols = _sv_round(width * _sv_norm(world.a, world.b));
+    let rows = _sv_round(height * _sv_norm(world.c, world.d));
+    if cols == 0 || rows == 0 { return ok(()); }
+    dimensions(cols, rows)?;
+    let count = cols * rows * 4;
+    if count > 268435456 / (layers + 1) { return err("SVG pattern surface limit exceeded"); }
+    _sv_cost(work, count)?;
+    let sx = math.real(cols) / width;
+    let sy = math.real(rows) / height;
+    let mut matrix = _sv_axis(0f64, 0f64, sx, sy);
+    let mut viewport = frame.viewport;
+    if view.w > 0f64 {
+        let aspect = _sv_inherited(data, doc, chain, b"preserveAspectRatio");
+        let area = _SvBox(0f64, 0f64, width, height);
+        matrix = _sv_mul(matrix, _sv_fit(data, aspect, view, area));
+        viewport = view;
+    } else {
+        let content = _sv_inherited(data, doc, chain, b"patternContentUnits");
+        if _sv_eq(data, content, b"objectBoundingBox") {
+            matrix = _sv_mul(matrix, _sv_axis(0f64, 0f64, bounds.w, bounds.h));
+            viewport = _SvBox(0f64, 0f64, 1f64, 1f64);
+        }
+    }
+    let tile = _SvFrame(source, doc.nodes[source].after, viewport, matrix, _sv_initial(),
+                        frame.depth + 1, true);
+    let to_world = _sv_mul(world, _sv_axis(x, y, 1f64 / sx, 1f64 / sy));
+    let direct = to_world.a == 1f64 && to_world.d == 1f64 && to_world.b == 0f64 && to_world.c == 0f64 &&
+                 to_world.e == math.floor64(to_world.e) && to_world.f == math.floor64(to_world.f);
+    let brush = _SvBrush(3, cols, _sv_inverse(to_world), _SvPoint(0f64, 0f64),
+                         0f64, if direct { 0 } else { 1 }, list<_SvStop>(), opacity);
+    storage(count, |out| {
+        _sv_tree(data, doc, tile, _SvTarget(cols, rows, false), out, work, layers + 1)?;
+        _sv_scan(geometry, transform, target, pixels, brush, even, frame.style.crisp, work,
+                 native.view(out))?;
+        ok(0)
+    })?;
+    ok(())
+}

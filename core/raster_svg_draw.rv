@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Traverse ordinary groups with an explicit stack. Only effects that need
+// independent surfaces start another render. Local instances share the
+// document and the work counter, including inside clips and masks.
+use native;
+use std math;
+
+copy struct _SvFrame(int next, int end, _SvBox viewport, _SvMat matrix, _SvStyle style,
+                     int depth, bool instance);
+
+fn _sv_draw_path(native.View data, _SvDoc doc, list<_SvVertex> path, _SvFrame frame,
+                 _SvTarget target, native.Buffer pixels, native.Buffer work, int layers) -> result<unit> {
+    let style = frame.style;
+    if !style.visible || list_len(path) < 2 { return ok(()); }
+    if target.clip {
+        return _sv_scan(path, frame.matrix, target, pixels, _sv_swatch(0xffffffff, 255),
+                        style.clip_even, style.crisp, work, b"");
+    }
+    let bounds = _sv_bounds(path, _sv_identity());
+    for i in 0..2 {
+        let stroke = (i == 1) != style.reverse;
+        let ink = if stroke { style.stroke } else { style.fill };
+        if ink.rgba == _sv_no_paint() && !_sv_present(ink.server) { continue; }
+        let alpha = if stroke { style.stroke_alpha } else { style.fill_alpha };
+        if alpha == 0f64 || (stroke && style.line.width <= 0f64) { continue; }
+        let server = _sv_lookup(data, doc, ink.server, work)?;
+        let pattern = server != 0 && _sv_eq(data, _sv_local(data, doc.nodes[server].name), b"pattern");
+        let brush = _sv_brush(data, doc, ink, style.color, alpha, frame.viewport,
+                              bounds, frame.matrix, work, server)?;
+        if !pattern && brush.rgba == _sv_no_paint() { continue; }
+        let mut geometry = path;
+        let mut transform = frame.matrix;
+        if stroke {
+            let mut points = path;
+            let mut m = frame.matrix;
+            if style.line.fixed {
+                for j in 0..list_len(points) {
+                    let vertex = points[j];
+                    points[j] = _SvVertex(_sv_map(m, vertex.point), vertex.kind);
+                }
+                m = _sv_identity();
+            }
+            let dashed = _sv_dashed(data, points, style.line, _sv_diag(frame.viewport), work)?;
+            let outline = _sv_outline(dashed, style.line, _sv_scale(m), work)?;
+            geometry = outline;
+            transform = m;
+        }
+        let even = style.even && !stroke;
+        if pattern {
+            _sv_pattern(data, doc, server, frame, bounds, geometry, transform, target,
+                        pixels, _sv_channel(alpha), even, work, layers)?;
+        } else {
+            _sv_scan(geometry, transform, target, pixels, brush, even, style.crisp, work, b"")?;
+        }
+    }
+    if _sv_present(style.start) || _sv_present(style.mid) || _sv_present(style.end) {
+        _sv_markers(data, doc, path, frame, target, pixels, work, layers)?;
+    }
+    ok(())
+}
+
+fn _sv_is_group(native.View data, _SvSpan tag, bool instance) -> bool {
+    _sv_eq(data, tag, b"g") || _sv_eq(data, tag, b"svg") || _sv_eq(data, tag, b"use") ||
+    _sv_eq(data, tag, b"a") || _sv_eq(data, tag, b"switch") ||
+    (instance && (_sv_eq(data, tag, b"symbol") || _sv_eq(data, tag, b"clipPath") ||
+                  _sv_eq(data, tag, b"mask") || _sv_eq(data, tag, b"pattern") ||
+                  _sv_eq(data, tag, b"marker")))
+}
+
+fn _sv_children(native.View data, _SvDoc doc, int item, _SvSpan tag, _SvFrame frame,
+                native.Buffer work) -> result<_SvFrame> {
+    let mut child = _SvFrame(item + 1, doc.nodes[item].after, frame.viewport, frame.matrix,
+                             frame.style, frame.depth + 1, false);
+    let w = frame.viewport.w;
+    let h = frame.viewport.h;
+    if _sv_eq(data, tag, b"use") {
+        let lookup = _sv_lookup(data, doc, _sv_href(data, doc, item), work)?;
+        if lookup == 0 { child.end = child.next; return ok(child); }
+        child.next = lookup;
+        child.end = doc.nodes[lookup].after;
+        child.instance = true;
+        let x = _sv_length(data, doc, item, b"x", w, 0f64);
+        let y = _sv_length(data, doc, item, b"y", h, 0f64);
+        child.matrix = _sv_mul(frame.matrix, _sv_shift(x, y));
+        let name = _sv_local(data, doc.nodes[lookup].name);
+        if _sv_eq(data, name, b"symbol") || _sv_eq(data, name, b"svg") {
+            let width = _sv_length(data, doc, item, b"width", w, w);
+            let height = _sv_length(data, doc, item, b"height", h, h);
+            child.viewport = _SvBox(0f64, 0f64, width, height);
+        }
+    } else if item != 0 && (_sv_eq(data, tag, b"svg") || _sv_eq(data, tag, b"symbol")) {
+        let x = _sv_length(data, doc, item, b"x", w, 0f64);
+        let y = _sv_length(data, doc, item, b"y", h, 0f64);
+        let width = _sv_length(data, doc, item, b"width", w, w);
+        let height = _sv_length(data, doc, item, b"height", h, h);
+        if width <= 0f64 || height <= 0f64 { child.end = child.next; return ok(child); }
+        let target = _SvBox(x, y, width, height);
+        let view = _sv_viewbox(data, doc, item);
+        let aspect = _sv_attr(data, doc, item, b"preserveAspectRatio");
+        child.matrix = _sv_mul(frame.matrix, _sv_fit(data, aspect, view, target));
+        child.viewport = if view.w > 0f64 { view } else { _SvBox(0f64, 0f64, width, height) };
+    } else if _sv_eq(data, tag, b"switch") {
+        while child.next < child.end {
+            let current = child.next;
+            child.next = doc.nodes[current].after;
+            if _sv_present(_sv_attr(data, doc, current, b"requiredExtensions")) ||
+               _sv_present(_sv_attr(data, doc, current, b"requiredFeatures")) { continue; }
+            let lang = _sv_attr(data, doc, current, b"systemLanguage");
+            if !_sv_present(lang) || _sv_match(data, lang.at, lang.end, b"en") {
+                child.end = child.next;
+                child.next = current;
+                break;
+            }
+        }
+    }
+    ok(child)
+}
+
+fn _sv_tree(native.View data, _SvDoc doc, _SvFrame initial, _SvTarget target,
+            native.Buffer pixels, native.Buffer work, int layers) -> result<unit> {
+    let mut stack = list<_SvFrame>();
+    push(stack, initial);
+    while let some(cursor) = list_pop(stack) {
+        if cursor.next >= cursor.end { continue; }
+        if cursor.depth > 128 { return err("SVG instance nesting limit exceeded"); }
+        let item = cursor.next;
+        let node = doc.nodes[item];
+        let mut siblings = cursor;
+        siblings.next = node.after;
+        if siblings.next < siblings.end { push(stack, siblings); }
+        _sv_cost(work, 256 + (node.last - node.first) * 8)?;
+        let tag = _sv_local(data, node.name);
+        let style = _sv_style(data, doc, item, cursor.style, cursor.viewport, work)?;
+        if style.hidden || (style.opacity <= 0f64 && !target.clip) { continue; }
+        let mut frame = cursor;
+        frame.matrix = _sv_mul(cursor.matrix, style.transform);
+        if !_sv_valid(frame.matrix) { continue; }
+        frame.style = style;
+        let group = _sv_is_group(data, tag, cursor.instance);
+        let mut children = frame;
+        let mut path = list<_SvVertex>();
+        if group {
+            children = _sv_children(data, doc, item, tag, frame, work)?;
+            if children.next >= children.end { continue; }
+        } else {
+            if !style.visible { continue; }
+            path = _sv_shape(data, doc, item, frame.viewport, frame.matrix, work)?;
+            if list_len(path) < 2 { continue; }
+        }
+        let viewport_clip = item != 0 && !style.overflow &&
+                            (_sv_eq(data, tag, b"svg") || _sv_eq(data, tag, b"symbol"));
+        let isolated = viewport_clip || _sv_present(style.clip) || (!target.clip && (style.opacity < 1f64 ||
+                       _sv_present(style.mask) || _sv_present(style.filter)));
+        if isolated {
+            _sv_layer(data, doc, frame, group, children, path, target, pixels, work, layers, viewport_clip)?;
+        } else if group {
+            push(stack, children);
+        } else {
+            _sv_draw_path(data, doc, path, frame, target, pixels, work, layers)?;
+        }
+    }
+    ok(())
+}

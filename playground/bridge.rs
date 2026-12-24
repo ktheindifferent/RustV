@@ -1137,6 +1137,7 @@ async fn pictures(op: &str, v: &Value) -> Reply {
             Ok(json!(crate::rv_image_pixel(source, x, y).await))
         }
         "raster.decode" => save(Object::Picture(raster::rv_decode(bytes(a)?).await?)),
+        "raster.decode_svg" => save(Object::Picture(raster::rv_decode_svg(bytes(a)?).await?)),
         "raster.decode_as" => save(Object::Picture(
             raster::rv_decode_as(bytes(a)?, text(b)?).await?,
         )),

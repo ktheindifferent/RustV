@@ -204,7 +204,7 @@ Draw `layer` over `base` with its top left at `(x, y)`. Signed coordinates can p
 
 Decode a self-contained SVG with a specified intrinsic size. The example draws a small solid rectangle and prints its width. Keep artwork self-contained because the renderer disables referenced images.
 
-```rustv
+```rustv playground
 use std raster;
 
 fn main() -> result<unit> {
@@ -215,6 +215,18 @@ fn main() -> result<unit> {
 }
 ```
 
+```text
+8
+```
+
 ### `raster.decode_svg`
 
-Render SVG or gzip-compressed SVGZ to RGBA at its intrinsic size. SVGZ decoding reads the first gzip member and checks its length and checksum. The expanded document must fit in 8 MiB. External and embedded image references are disabled. Invalid markup or oversized output yields an error.
+Render SVG or gzip-compressed SVGZ to RGBA at its intrinsic size. SVGZ decoding reads the first gzip member and checks its length and checksum. The expanded document must fit in 8 MiB. External and embedded image references are disabled. Malformed XML or oversized output yields an error.
+
+Native, compiled web and playground programs use the same RustV renderer. `raster.decode_as` also accepts `"svg"` and `"svgz"`. Both names recognize compressed input by its header. The browser image size limits apply to vector drawings too.
+
+Use paths, basic shapes, groups, transforms and local `<use>` instances. The renderer supports solid colors, gradients, patterns, stroke dashes and markers, clipping, masks and filter primitives. Inline styles and local stylesheets can select elements by tag, class, ID, descendant or child. This is a static drawing renderer with a limited CSS parser. Convert text to paths and embed presentation attributes when exporting artwork. Fonts, scripts, imported styles and raster image references are disabled.
+
+When updating artwork from an earlier SDK, check antialiased edges, gradient interpolation and filtered regions. `rebeccapurple` resolves to `#663399`. Displacement maps apply the specified scale once to unassociated color values. Express an intended sampling offset of 4 pixels with `scale="8"` and a channel at full intensity.
+
+The reader accepts UTF-8 and the predefined and numeric XML references. It rejects document type subsets, more than 128 nested elements and more than 262,144 elements. Complex paths, repeated references, nested surfaces and filters also have work and memory limits. Simplify or flatten a drawing that exceeds a limit.

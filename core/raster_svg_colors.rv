@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Straight RGBA, plus two values outside the color range for currentColor
+// and none. A transparent fill still has geometry for clipping.
+use native;
+use std math;
+
+copy struct _SvInk(int rgba, _SvSpan server);
+
+fn _sv_no_paint() -> int { 0x200000000 }
+fn _sv_current() -> int { 0x100000000 }
+fn _sv_solid(int rgba) -> _SvInk { _SvInk(rgba, _sv_none()) }
+fn _sv_resolve(int rgba, int color) -> int { if rgba == _sv_current() { color } else { rgba } }
+fn _sv_channel(f64 value) -> int { _sv_round(255f64 * _sv_unit(value)) }
+
+fn _sv_hsl(f64 h, f64 s, f64 l, f64 n) -> int {
+    let k = (n + h / 30f64) % 12f64;
+    let a = _sv_unit(s) * math.min64(l, 1f64 - l);
+    let tone = math.max64(-1f64, math.min64(1f64, math.min64(k - 3f64, 9f64 - k)));
+    _sv_channel(l - a * tone)
+}
+
+fn _sv_function(native.View data, _SvSpan s, int fallback) -> int {
+    let open = _sv_find(data, s.at, s.end, 40);
+    if open == s.end || native.u8(data, s.end - 1) != 41 { return fallback; }
+    let kind = _SvSpan(s.at, open);
+    let hsl = _sv_is(data, kind, b"hsl") || _sv_is(data, kind, b"hsla");
+    if !hsl && !_sv_is(data, kind, b"rgb") && !_sv_is(data, kind, b"rgba") { return fallback; }
+    let mut values = array[1f64; 4];
+    let mut at = open + 1;
+    let end = s.end - 1;
+    for i in 0..4 {
+        at = _sv_skip(data, at, end);
+        if i == 3 {
+            if at >= end { break; }
+            if native.u8(data, at) == 47 { at = at + 1; }
+        }
+        let part = _sv_number(data, at, end);
+        if part.next == at { return fallback; }
+        at = part.next;
+        let mut value = part.value;
+        if at < end && native.u8(data, at) == 37 {
+            at = at + 1;
+            value = value / 100f64;
+        } else if hsl && i == 0 {
+            if _sv_match(data, at, end, b"deg") { at = at + 3; }
+            else if _sv_match(data, at, end, b"rad") { value = math.degrees64(value); at = at + 3; }
+            else if _sv_match(data, at, end, b"turn") { value = value * 360f64; at = at + 4; }
+        } else if !hsl && i != 3 { value = value / 255f64; }
+        values[i] = value;
+    }
+    if _sv_skip(data, at, end) != end { return fallback; }
+    let alpha = _sv_channel(values[3]);
+    if hsl {
+        let h = (values[0] % 360f64 + 360f64) % 360f64;
+        let sat = values[1];
+        let light = _sv_unit(values[2]);
+        return (_sv_hsl(h, sat, light, 0f64) << 24) | (_sv_hsl(h, sat, light, 8f64) << 16) |
+               (_sv_hsl(h, sat, light, 4f64) << 8) | alpha;
+    }
+    (_sv_channel(values[0]) << 24) | (_sv_channel(values[1]) << 16) |
+    (_sv_channel(values[2]) << 8) | alpha
+}
+
+fn _sv_color(native.View data, _SvSpan s, int fallback) -> int {
+    let n = s.end - s.at;
+    if n == 0 { return fallback; }
+    if _sv_at(data, s) == 35 {
+        if n != 4 && n != 5 && n != 7 && n != 9 { return fallback; }
+        let mut rgb = 0;
+        for i in (s.at + 1)..s.end {
+            let part = _sv_hex(native.u8(data, i));
+            if part >= 16 { return fallback; }
+            if n <= 5 { rgb = (rgb << 8) | (part * 17); }
+            else { rgb = (rgb << 4) | part; }
+        }
+        if n == 4 || n == 7 { rgb = (rgb << 8) | 255; }
+        return rgb;
+    }
+    if _sv_is(data, s, b"transparent") { return 0; }
+    if _sv_is(data, s, b"currentcolor") { return _sv_current(); }
+    if native.u8(data, s.end - 1) == 41 { return _sv_function(data, s, fallback); }
+    _sv_named(data, s, fallback)
+}
+
+fn _sv_ink(native.View data, mut _SvSpan s, _SvInk fallback) -> _SvInk {
+    if _sv_is(data, s, b"none") { return _sv_solid(_sv_no_paint()); }
+    if _sv_match(data, s.at, s.end, b"url(") {
+        let id = _sv_ref(data, s);
+        let close = _sv_find(data, s.at, s.end, 41);
+        let mut rgba = _sv_no_paint();
+        if close < s.end { rgba = _sv_color(data, _sv_trim(data, _SvSpan(close + 1, s.end)), rgba); }
+        return _SvInk(rgba, id);
+    }
+    let color = _sv_color(data, s, 0x300000000);
+    if color > _sv_current() { fallback } else { _sv_solid(color) }
+}

@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SVG 1.1 section 15.24. Each component has its own field of unit
+// vectors, with a shared permutation and one Park-Miller sequence.
+use native;
+use std math;
+
+fn _sv_lattice(native.Buffer table, f64 seed) -> unit {
+    let initial = math.saturating_int64(math.abs64(seed));
+    let mut value = if seed < 1f64 { initial % 2147483646 + 1 } else { _min(initial, 2147483646) };
+    for i in 0..1024 {
+        value = (16807 * value) % 2147483647;
+        let x = math.real(value & 511) - 256f64;
+        value = (16807 * value) % 2147483647;
+        let y = math.real(value & 511) - 256f64;
+        let len = math.max64(1f64, _sv_norm(x, y));
+        let offset = 256 + i * 16;
+        native.put_u64(table, offset, math.bits64(x / len));
+        native.put_u64(table, offset + 8, math.bits64(y / len));
+        if i < 256 { native.put_u8(table, i, i); }
+    }
+    let data = native.view(table);
+    for k in 0..255 {
+        let i = 255 - k;
+        value = (16807 * value) % 2147483647;
+        let j = value & 255;
+        let old = native.u8(data, i);
+        native.put_u8(table, i, native.u8(data, j));
+        native.put_u8(table, j, old);
+    }
+}
+
+fn _sv_gradient_dot(native.View table, int channel, int x, int y, f64 dx, f64 dy) -> f64 {
+    let slot = native.u8(table, (native.u8(table, x & 255) + (y & 255)) & 255);
+    let at = 256 + (channel * 256 + slot) * 16;
+    math.from_bits64(native.u64(table, at)) * dx + math.from_bits64(native.u64(table, at + 8)) * dy
+}
+
+fn _sv_noise(native.View table, int channel, f64 x, f64 y, int w, int h) -> f64 {
+    let xi = math.floor64(x);
+    let yi = math.floor64(y);
+    let left = math.saturating_int64(xi);
+    let top = math.saturating_int64(yi);
+    let right = if w != 0 && left + 1 >= w { 0 } else { (left & 255) + 1 };
+    let bottom = if h != 0 && top + 1 >= h { 0 } else { (top & 255) + 1 };
+    let dx = x - xi;
+    let dy = y - yi;
+    let u = dx * dx * (3f64 - 2f64 * dx);
+    let v = dy * dy * (3f64 - 2f64 * dy);
+    let a = _sv_gradient_dot(table, channel, left, top, dx, dy);
+    let b = _sv_gradient_dot(table, channel, right, top, dx - 1f64, dy);
+    let c = _sv_gradient_dot(table, channel, left, bottom, dx, dy - 1f64);
+    let d = _sv_gradient_dot(table, channel, right, bottom, dx - 1f64, dy - 1f64);
+    (a + u * (b - a)) * (1f64 - v) + (c + u * (d - c)) * v
+}
+
+fn _sv_repeat(f64 cells) -> int {
+    if cells <= 0f64 { return 0; }
+    let lo = math.floor64(cells);
+    let hi = math.ceil64(cells);
+    if lo != 0f64 && cells / lo < hi / cells { return _sv_round(lo); }
+    _sv_round(hi)
+}
+
+fn _sv_turbulence(native.View data, _SvDoc doc, int item, _SvGrid grid,
+                   native.Buffer out, native.Buffer work) -> result<unit> {
+    let seed = _sv_filter_number(data, doc, item, b"seed", 0f64);
+    let octaves = _min(16, _sv_round(_sv_filter_number(data, doc, item, b"numOctaves", 1f64)));
+    let freq = _sv_pair(data, _sv_attr(data, doc, item, b"baseFrequency"), 0f64);
+    let fractal = _sv_eq(data, _sv_attr(data, doc, item, b"type"), b"fractalNoise");
+    let stitch = _sv_eq(data, _sv_attr(data, doc, item, b"stitchTiles"), b"stitch");
+    _sv_cost(work, grid.w * grid.h * octaves * 64)?;
+    let mut fx = math.max64(0f64, math.min64(freq.x / grid.sx, 1e8f64));
+    let mut fy = math.max64(0f64, math.min64(freq.y / grid.sy, 1e8f64));
+    let mut nx = 0;
+    let mut ny = 0;
+    if stitch {
+        nx = _sv_repeat(fx * math.real(grid.w));
+        ny = _sv_repeat(fy * math.real(grid.h));
+        fx = math.real(nx) / math.real(grid.w);
+        fy = math.real(ny) / math.real(grid.h);
+    }
+    storage(256 + 1024 * 16, |mem| {
+        _sv_lattice(mem, seed);
+        let table = native.view(mem);
+        for y in 0..grid.h {
+            for x in 0..grid.w {
+                let px = math.real(if stitch { x } else { x + grid.x }) * fx;
+                let py = math.real(if stitch { y } else { y + grid.y }) * fy;
+                let mut color = 0;
+                for c in 0..4 {
+                    let mut sum = 0f64;
+                    for octave in 0..octaves {
+                        let ratio = math.real(1 << octave);
+                        let sample = _sv_noise(table, c, px * ratio, py * ratio, nx << octave, ny << octave);
+                        let value = if fractal { sample } else { math.abs64(sample) };
+                        sum = sum + value / ratio;
+                    }
+                    if fractal { sum = sum * 0.5f64 + 0.5f64; }
+                    color = (color << 8) | _sv_channel(sum);
+                }
+                native.put_u32(out, (y * grid.w + x) * 4, _word(_sv_premultiply(color)));
+            }
+        }
+        ok(0)
+    })?;
+    ok(())
+}

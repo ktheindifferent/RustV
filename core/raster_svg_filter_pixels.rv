@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Filter primitives choose linear or sRGB components independently.
+// The conversion tables apply to unassociated channels.
+use native;
+use std math;
+
+copy struct _SvGrid(int x, int y, int w, int h, f64 sx, f64 sy, _SvMat axes);
+copy struct _SvPixel(f64 r, f64 g, f64 b, f64 a);
+
+fn _sv_component(int rgba, int slot) -> int { (rgba >> ((3 - slot) * 8)) & 255 }
+
+fn _sv_pixel(int color) -> _SvPixel {
+    let alpha = math.real(color & 255);
+    if alpha == 0f64 { return _SvPixel(0f64, 0f64, 0f64, 0f64); }
+    _SvPixel(math.real(color >> 24) / alpha, math.real((color >> 16) & 255) / alpha,
+             math.real((color >> 8) & 255) / alpha, alpha / 255f64)
+}
+
+fn _sv_pack(_SvPixel p) -> int {
+    _sv_premultiply((_sv_channel(p.r) << 24) | (_sv_channel(p.g) << 16) |
+                    (_sv_channel(p.b) << 8) | _sv_channel(p.a))
+}
+
+fn _sv_lut(native.Buffer gamma) -> unit {
+    for i in 0..256 {
+        let x = math.real(i) / 255f64;
+        let lin = if x <= 0.04045f64 { x / 12.92f64 }
+                  else { math.pow64((x + 0.055f64) / 1.055f64, 2.4f64) };
+        let srgb = if x <= 0.0031308f64 { 12.92f64 * x }
+                   else { 1.055f64 * math.pow64(x, 1f64 / 2.4f64) - 0.055f64 };
+        native.put_u8(gamma, i, _sv_channel(lin));
+        native.put_u8(gamma, 256 + i, _sv_channel(srgb));
+    }
+}
+
+fn _sv_filter_copy(native.View src, native.Buffer dst, native.View gamma,
+                   bool convert, bool linear) -> unit {
+    if !convert { native.copy(dst, 0, src, 0, native.capacity(dst)); return; }
+    let base = if linear { 0 } else { 256 };
+    for i in 0..(native.capacity(dst) / 4) {
+        let at = i * 4;
+        let alpha = native.u8(src, at + 3);
+        native.put_u8(dst, at + 3, alpha);
+        for c in 0..3 {
+            let value = native.u8(src, at + c);
+            let index = _min(255, (value * 255 + alpha / 2) / _max(1, alpha));
+            native.put_u8(dst, at + c, _sv_fraction(native.u8(gamma, base + index), alpha));
+        }
+    }
+}
+
+fn _sv_filter_number(native.View data, _SvDoc doc, int id, native.View name, f64 fallback) -> f64 {
+    _sv_length(data, doc, id, name, 1f64, fallback)
+}
+
+fn _sv_pair(native.View data, _SvSpan s, f64 fallback) -> _SvPoint {
+    let x = _sv_number(data, s.at, s.end);
+    if x.next == s.at { return _SvPoint(fallback, fallback); }
+    let y = _sv_number(data, x.next, s.end);
+    _SvPoint(x.value, if y.next == x.next { x.value } else { y.value })
+}
+
+fn _sv_values(native.View data, _SvSpan s, int limit) -> list<f64> {
+    let mut values = list<f64>();
+    let mut at = s.at;
+    while at < s.end && list_len(values) < limit {
+        let part = _sv_number(data, at, s.end);
+        if part.next == at { break; }
+        push(values, part.value);
+        at = part.next;
+    }
+    values
+}

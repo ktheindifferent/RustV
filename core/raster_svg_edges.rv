@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bucket the edges by their first sample. Count a lower endpoint once
+// and exclude the upper one, including when two paths share a vertex.
+use native;
+use std math;
+
+copy struct _SvTarget(int width, int height, bool clip);
+copy struct _SvEdge(int start, int end, f64 x, f64 step, bool down);
+
+fn _sv_cost(native.Buffer work, int amount) -> result<unit> {
+    let spent = native.u64(native.view(work), 0);
+    if amount > 2147483648 - spent { return err("SVG work limit exceeded"); }
+    native.put_u64(work, 0, spent + amount);
+    ok(())
+}
+
+fn _sv_first(f64 y, int samples, int h) -> int {
+    _min(h * samples, math.saturating_int64(math.ceil64(y * math.real(samples) - 0.5f64)))
+}
+
+fn _sv_edge(_SvPoint p, _SvPoint q, int samples, int h) -> _SvEdge {
+    let down = p.y < q.y;
+    let a = if down { p } else { q };
+    let b = if down { q } else { p };
+    let start = _sv_first(a.y, samples, h);
+    let end = _sv_first(b.y, samples, h);
+    if start >= end { return _SvEdge(0, 0, 0f64, 0f64, false); }
+    let slope = (b.x - a.x) / (b.y - a.y);
+    let first = (math.real(start) + 0.5f64) / math.real(samples);
+    _SvEdge(start, end, a.x + (first - a.y) * slope, slope / math.real(samples), down)
+}
+
+fn _sv_edges(list<_SvVertex> vertices, _SvMat matrix, int samples,
+             int h, native.Buffer work) -> result<list<_SvEdge>> {
+    let mut edges = list<_SvEdge>();
+    let count = list_len(vertices);
+    _sv_cost(work, count * 4)?;
+    let mut i = 0;
+    while i < count {
+        let first = _sv_map(matrix, vertices[i].point);
+        let mut previous = first;
+        i = i + 1;
+        loop {
+            let last = i == count || vertices[i].kind == 1;
+            let point = if last { first } else { _sv_map(matrix, vertices[i].point) };
+            if previous.y != point.y {
+                let edge = _sv_edge(previous, point, samples, h);
+                if edge.start < edge.end { push(edges, edge); }
+            }
+            if last { break; }
+            previous = point;
+            i = i + 1;
+        }
+    }
+    ok(edges)
+}
+
+// Each sorted active entry stores its edge number and x coordinate in
+// 1/256 pixel units. Most neighbors keep their order from the last row.
+fn _sv_active(native.Buffer active, int count, int id, _SvEdge edge, int row,
+              int width, bool crisp, native.Buffer work) -> result<unit> {
+    let data = native.view(active);
+    let position = edge.x + math.real(row - edge.start) * edge.step;
+    let x = if crisp { _min(width, _sv_round(position)) * 256 }
+            else { _min(width * 256, _sv_round(position * 256f64)) };
+    let mut slot = count * 8;
+    while slot > 0 && native.u32(data, slot - 4) > x {
+        native.put_u64(active, slot, native.u64(data, slot - 8));
+        slot = slot - 8;
+    }
+    if slot != count * 8 { _sv_cost(work, count - slot / 8)?; }
+    native.put_u32(active, slot, id);
+    native.put_u32(active, slot + 4, x);
+    ok(())
+}
+
+fn _sv_advance(list<_SvEdge> edges, native.Buffer active, int count, native.View links,
+               int head, int row, int width, bool crisp, native.Buffer work) -> result<int> {
+    let mut total = 0;
+    for i in 0..count {
+        let id = native.u32(native.view(active), i * 8);
+        let edge = edges[id];
+        if edge.end > row {
+            _sv_active(active, total, id, edge, row, width, crisp, work)?;
+            total = total + 1;
+        }
+    }
+    let mut next = head;
+    while next != 0 {
+        let id = next - 1;
+        _sv_active(active, total, id, edges[id], row, width, crisp, work)?;
+        total = total + 1;
+        next = native.u32(links, id * 4);
+    }
+    _sv_cost(work, total)?;
+    ok(total)
+}

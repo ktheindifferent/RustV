@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Resolve local templates once per paint. The inverse takes a pixel
+// center back through the geometry, gradientTransform and paint axes.
+use native;
+use std math;
+
+fn _sv_chain(native.View data, _SvDoc doc, mut int item, native.Buffer work) -> result<list<int>> {
+    let mut chain = list<int>();
+    while item != 0 {
+        if list_len(chain) >= 32 { return err("SVG template limit exceeded"); }
+        for i in 0..list_len(chain) {
+            if chain[i] == item { return err("cyclic SVG template"); }
+        }
+        push(chain, item);
+        item = _sv_lookup(data, doc, _sv_href(data, doc, item), work)?;
+    }
+    ok(chain)
+}
+
+fn _sv_inherited(native.View data, _SvDoc doc, list<int> chain, native.View key) -> _SvSpan {
+    for i in 0..list_len(chain) {
+        let value = _sv_attr(data, doc, chain[i], key);
+        if _sv_present(value) { return _sv_trim(data, value); }
+    }
+    _sv_none()
+}
+
+fn _sv_coord(native.View data, _SvDoc doc, list<int> chain, native.View key, f64 unit, f64 fallback) -> f64 {
+    _sv_size(data, _sv_inherited(data, doc, chain, key), unit, fallback)
+}
+
+fn _sv_stops(native.View data, _SvDoc doc, list<int> chain,
+             _SvBox viewport, native.Buffer work) -> result<list<_SvStop>> {
+    let mut stops = list<_SvStop>();
+    let mut offset = 0f64;
+    for i in 0..list_len(chain) {
+        let source = chain[i];
+        let parent = _sv_style(data, doc, source, _sv_initial(), viewport, work)?;
+        let mut child = source + 1;
+        while child < doc.nodes[source].after {
+            _sv_cost(work, 32)?;
+            let node = doc.nodes[child];
+            if _sv_eq(data, _sv_local(data, node.name), b"stop") {
+                if list_len(stops) >= 16384 { return err("SVG gradient stop limit exceeded"); }
+                let style = _sv_style(data, doc, child, parent, viewport, work)?;
+                let value = _sv_length(data, doc, child, b"offset", 1f64, 0f64);
+                offset = math.max64(offset, _sv_unit(value));
+                let rgba = _sv_resolve(style.stop, style.color);
+                push(stops, _SvStop(offset, _sv_alpha(rgba, _sv_channel(style.stop_alpha))));
+            }
+            child = node.after;
+        }
+        if list_len(stops) > 0 { break; }
+    }
+    ok(stops)
+}
+
+fn _sv_brush(native.View data, _SvDoc doc, _SvInk ink, int color, f64 opacity,
+             _SvBox viewport, _SvBox bounds, _SvMat matrix, native.Buffer work, int item) -> result<_SvBrush> {
+    let alpha = _sv_channel(opacity);
+    let fallback = _sv_swatch(_sv_resolve(ink.rgba, color), alpha);
+    if item == 0 { return ok(fallback); }
+    let name = _sv_local(data, doc.nodes[item].name);
+    let radial = _sv_eq(data, name, b"radialGradient");
+    if !radial && !_sv_eq(data, name, b"linearGradient") { return ok(fallback); }
+    let chain = _sv_chain(data, doc, item, work)?;
+    let stops = _sv_stops(data, doc, chain, viewport, work)?;
+    if list_len(stops) == 0 { return ok(fallback); }
+    let flat = _sv_swatch(stops[list_len(stops) - 1].rgba, alpha);
+    if list_len(stops) == 1 { return ok(flat); }
+    let method = _sv_inherited(data, doc, chain, b"spreadMethod");
+    let spread = if _sv_eq(data, method, b"repeat") { 1 }
+                 else if _sv_eq(data, method, b"reflect") { 2 } else { 0 };
+    let units = _sv_inherited(data, doc, chain, b"gradientUnits");
+    let mut transform = matrix;
+    let mut size = viewport;
+    if !_sv_eq(data, units, b"userSpaceOnUse") {
+        if bounds.w <= 0f64 || bounds.h <= 0f64 { return ok(fallback); }
+        size = _SvBox(0f64, 0f64, 1f64, 1f64);
+        transform = _sv_mul(transform, _sv_axis(bounds.x, bounds.y, bounds.w, bounds.h));
+    }
+    let extra = _sv_inherited(data, doc, chain, b"gradientTransform");
+    transform = _sv_mul(transform, _sv_transform(data, extra));
+    let w = size.w;
+    let h = size.h;
+    let mut focus = _SvPoint(0f64, 0f64);
+    let mut ratio = 0f64;
+    if radial {
+        let cx = _sv_coord(data, doc, chain, b"cx", w, w / 2f64);
+        let cy = _sv_coord(data, doc, chain, b"cy", h, h / 2f64);
+        let unit = _sv_diag(size);
+        let r = _sv_coord(data, doc, chain, b"r", unit, unit / 2f64);
+        if r <= 0f64 { return ok(flat); }
+        let fx = _sv_coord(data, doc, chain, b"fx", w, cx);
+        let fy = _sv_coord(data, doc, chain, b"fy", h, cy);
+        ratio = _sv_unit(_sv_coord(data, doc, chain, b"fr", unit, 0f64) / r);
+        focus = _SvPoint((fx - cx) / r, (fy - cy) / r);
+        let distance = _sv_distance(focus);
+        if distance > 0f64 && distance >= 1f64 - ratio {
+            focus = _sv_times(focus, 0.999999f64 * (1f64 - ratio) / distance);
+        }
+        transform = _sv_mul(transform, _sv_axis(cx, cy, r, r));
+    } else {
+        let x = _sv_coord(data, doc, chain, b"x1", w, 0f64);
+        let y = _sv_coord(data, doc, chain, b"y1", h, 0f64);
+        let dx = _sv_coord(data, doc, chain, b"x2", w, w) - x;
+        let dy = _sv_coord(data, doc, chain, b"y2", h, 0f64) - y;
+        transform = _sv_mul(transform, _SvMat(dx, dy, -dy, dx, x, y));
+    }
+    if !_sv_valid(transform) { return ok(flat); }
+    ok(_SvBrush(if radial { 2 } else { 1 }, 0, _sv_inverse(transform), focus, ratio,
+                spread, stops, alpha))
+}

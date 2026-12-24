@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Follow SVG 1.1 Appendix F for endpoint arcs. Bound the distance
+// between chords and curves in device pixels, including the current scale.
+use std math;
+
+copy struct _SvVertex(_SvPoint point, int kind);
+copy struct _SvArc(_SvMat ellipse, f64 start, f64 delta, int steps);
+
+fn _sv_point(f64 x, f64 y) -> _SvPoint { _SvPoint(x, y) }
+fn _sv_add(_SvPoint p, _SvPoint q) -> _SvPoint { _SvPoint(p.x + q.x, p.y + q.y) }
+fn _sv_sub(_SvPoint p, _SvPoint q) -> _SvPoint { _SvPoint(p.x - q.x, p.y - q.y) }
+fn _sv_times(_SvPoint p, f64 k) -> _SvPoint { _SvPoint(p.x * k, p.y * k) }
+fn _sv_mix(_SvPoint p, _SvPoint q, f64 k) -> _SvPoint { _sv_add(p, _sv_times(_sv_sub(q, p), k)) }
+fn _sv_distance(_SvPoint p) -> f64 { _sv_norm(p.x, p.y) }
+fn _sv_cross(_SvPoint p, _SvPoint q) -> f64 { p.x * q.y - p.y * q.x }
+fn _sv_dot(_SvPoint p, _SvPoint q) -> f64 { p.x * q.x + p.y * q.y }
+fn _sv_perp(_SvPoint p) -> _SvPoint { _SvPoint(-p.y, p.x) }
+fn _sv_coincident(_SvPoint p, _SvPoint q) -> bool { p.x == q.x && p.y == q.y }
+
+fn _sv_scale(_SvMat m) -> f64 {
+    math.sqrt64(m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d)
+}
+
+fn _sv_steps(f64 value) -> int {
+    _max(1, _min(8192, math.saturating_int64(math.ceil64(value))))
+}
+
+fn _sv_beziers(_SvPoint p, _SvPoint c1, _SvPoint c2, _SvPoint q, f64 scale) -> int {
+    let first = _sv_sub(c1, p);
+    let mid = _sv_sub(c2, c1);
+    let last = _sv_sub(q, c2);
+    let bend = math.max64(_sv_distance(_sv_sub(mid, first)), _sv_distance(_sv_sub(last, mid)));
+    _sv_steps(math.sqrt64(24f64 * scale * bend))
+}
+
+fn _sv_bezier(_SvPoint p, _SvPoint c1, _SvPoint c2, _SvPoint q, f64 t) -> _SvPoint {
+    let a = _sv_mix(p, c1, t);
+    let b = _sv_mix(c1, c2, t);
+    let c = _sv_mix(c2, q, t);
+    _sv_mix(_sv_mix(a, b, t), _sv_mix(b, c, t), t)
+}
+
+fn _sv_arc_steps(f64 delta, f64 radius) -> int {
+    _sv_steps(math.abs64(delta) * math.sqrt64(4f64 * radius))
+}
+
+fn _sv_ellipse(_SvMat m, f64 angle) -> _SvPoint {
+    _sv_map(m, _SvPoint(math.cos64(angle), math.sin64(angle)))
+}
+
+fn _sv_arc(_SvPoint p, _SvPoint q, mut f64 rx, mut f64 ry,
+           f64 rotation, bool large, bool sweep, f64 scale) -> _SvArc {
+    let line = _SvArc(_sv_identity(), 0f64, 0f64, 1);
+    rx = math.abs64(rx);
+    ry = math.abs64(ry);
+    if rx == 0f64 || ry == 0f64 || _sv_coincident(p, q) { return line; }
+    let angle = math.radians64(rotation % 360f64);
+    let si = math.sin64(angle);
+    let co = math.cos64(angle);
+    let diff = _sv_times(_sv_sub(p, q), 0.5f64);
+    let x = co * diff.x + si * diff.y;
+    let y = co * diff.y - si * diff.x;
+    let mut lambda = (x / rx) * (x / rx) + (y / ry) * (y / ry);
+    if !math.finite64(lambda) || lambda == 0f64 { return line; }
+    if lambda > 1f64 {
+        let factor = math.sqrt64(lambda);
+        rx = rx * factor;
+        ry = ry * factor;
+        lambda = 1f64;
+    }
+    let sign = if large == sweep { -1f64 } else { 1f64 };
+    let k = sign * math.sqrt64((1f64 - lambda) / lambda);
+    let cx = k * rx * (y / ry);
+    let cy = -k * ry * (x / rx);
+    let u = _SvPoint((x - cx) / rx, (y - cy) / ry);
+    let v = _SvPoint((-x - cx) / rx, (-y - cy) / ry);
+    let start = math.atan2_64(u.y, u.x);
+    let mut delta = math.atan2_64(_sv_cross(u, v), _sv_dot(u, v));
+    if !sweep && delta > 0f64 { delta = delta - 2f64 * math.pi64(); }
+    if sweep && delta < 0f64 { delta = delta + 2f64 * math.pi64(); }
+    let mid = _sv_mix(p, q, 0.5f64);
+    let matrix = _SvMat(co * rx, si * rx, -si * ry, co * ry,
+                        mid.x + co * cx - si * cy, mid.y + si * cx + co * cy);
+    _SvArc(matrix, start, delta, _sv_arc_steps(delta, scale * math.max64(rx, ry)))
+}

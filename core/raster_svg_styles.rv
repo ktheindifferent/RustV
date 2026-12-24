@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Presentation attributes, author stylesheets and local declarations
+// feed the same inherited style. Opacity applies to a completed group.
+use native;
+use std math;
+
+copy struct _SvLine(f64 width, int join, int cap, f64 miter, _SvSpan dash, f64 offset, bool fixed);
+copy struct _SvStyle(_SvInk fill, _SvInk stroke, int color, int stop, f64 fill_alpha,
+                     f64 stroke_alpha, f64 stop_alpha, f64 opacity, _SvLine line,
+                     bool even, bool clip_even, bool visible, bool hidden, bool crisp,
+                     bool reverse, bool overflow, _SvSpan clip, _SvSpan mask, _SvSpan filter,
+                     _SvSpan start, _SvSpan mid, _SvSpan end, _SvMat transform,
+                     bool linear, int flood, f64 flood_alpha, int light, bool alpha_mask);
+
+fn _sv_initial() -> _SvStyle {
+    let empty = _sv_none();
+    let line = _SvLine(1f64, 0, 0, 4f64, empty, 0f64, false);
+    _SvStyle(_sv_solid(255), _sv_solid(_sv_no_paint()), 255, 255,
+             1f64, 1f64, 1f64, 1f64, line, false, false, true, false, false, false, false,
+             empty, empty, empty, empty, empty, empty, _sv_identity(),
+             true, 255, 1f64, 0xffffffff, false)
+}
+
+fn _sv_child(mut _SvStyle style) -> _SvStyle {
+    style.opacity = 1f64;
+    style.clip = _sv_none();
+    style.mask = _sv_none();
+    style.filter = _sv_none();
+    style.transform = _sv_identity();
+    style.hidden = false;
+    style.overflow = false;
+    let mut line = style.line;
+    line.fixed = false;
+    style.line = line;
+    style
+}
+
+fn _sv_property(native.View data, _SvSpan key, _SvSpan input, f64 diagonal,
+                mut _SvStyle style) -> _SvStyle {
+    let v = _sv_trim(data, input);
+    if v.at == v.end || _sv_is(data, v, b"inherit") { return style; }
+    let mut line = style.line;
+    if _sv_is(data, key, b"fill") {
+        style.fill = _sv_ink(data, v, style.fill);
+    } else if _sv_is(data, key, b"stroke") {
+        style.stroke = _sv_ink(data, v, style.stroke);
+    } else if _sv_is(data, key, b"color") {
+        let color = _sv_color(data, v, style.color);
+        style.color = _sv_resolve(color, style.color);
+    } else if _sv_is(data, key, b"opacity") {
+        style.opacity = _sv_unit(_sv_size(data, v, 1f64, style.opacity));
+    } else if _sv_is(data, key, b"fill-opacity") {
+        style.fill_alpha = _sv_unit(_sv_size(data, v, 1f64, style.fill_alpha));
+    } else if _sv_is(data, key, b"stroke-opacity") {
+        style.stroke_alpha = _sv_unit(_sv_size(data, v, 1f64, style.stroke_alpha));
+    } else if _sv_is(data, key, b"stop-opacity") {
+        style.stop_alpha = _sv_unit(_sv_size(data, v, 1f64, style.stop_alpha));
+    } else if _sv_is(data, key, b"stop-color") {
+        style.stop = _sv_color(data, v, style.stop);
+    } else if _sv_is(data, key, b"flood-color") {
+        style.flood = _sv_color(data, v, style.flood);
+    } else if _sv_is(data, key, b"flood-opacity") {
+        style.flood_alpha = _sv_unit(_sv_size(data, v, 1f64, style.flood_alpha));
+    } else if _sv_is(data, key, b"lighting-color") {
+        style.light = _sv_color(data, v, style.light);
+    } else if _sv_is(data, key, b"color-interpolation-filters") {
+        style.linear = !_sv_is(data, v, b"srgb");
+    } else if _sv_is(data, key, b"mask-type") {
+        style.alpha_mask = _sv_is(data, v, b"alpha");
+    } else if _sv_is(data, key, b"stroke-width") {
+        line.width = math.max64(0f64, _sv_size(data, v, diagonal, line.width));
+    } else if _sv_is(data, key, b"stroke-linecap") {
+        line.cap = if _sv_is(data, v, b"round") { 1 } else if _sv_is(data, v, b"square") { 2 } else { 0 };
+    } else if _sv_is(data, key, b"stroke-linejoin") {
+        line.join = if _sv_is(data, v, b"round") { 1 } else if _sv_is(data, v, b"bevel") { 2 } else { 0 };
+    } else if _sv_is(data, key, b"stroke-miterlimit") {
+        line.miter = math.max64(1f64, _sv_size(data, v, 1f64, line.miter));
+    } else if _sv_is(data, key, b"stroke-dasharray") {
+        line.dash = if _sv_is(data, v, b"none") { _sv_none() } else { v };
+    } else if _sv_is(data, key, b"stroke-dashoffset") {
+        line.offset = _sv_size(data, v, diagonal, 0f64);
+    } else if _sv_is(data, key, b"vector-effect") {
+        line.fixed = _sv_is(data, v, b"non-scaling-stroke");
+    } else if _sv_is(data, key, b"fill-rule") {
+        style.even = _sv_is(data, v, b"evenodd");
+    } else if _sv_is(data, key, b"clip-rule") {
+        style.clip_even = _sv_is(data, v, b"evenodd");
+    } else if _sv_is(data, key, b"visibility") {
+        style.visible = _sv_is(data, v, b"visible");
+    } else if _sv_is(data, key, b"display") {
+        style.hidden = _sv_is(data, v, b"none");
+    } else if _sv_is(data, key, b"overflow") {
+        style.overflow = _sv_is(data, v, b"visible") || _sv_is(data, v, b"auto");
+    } else if _sv_is(data, key, b"shape-rendering") {
+        style.crisp = _sv_is(data, v, b"crispedges") || _sv_is(data, v, b"optimizespeed");
+    } else if _sv_is(data, key, b"paint-order") {
+        style.reverse = _sv_is(data, _sv_word(data, v.at, v.end), b"stroke");
+    } else if _sv_is(data, key, b"transform") {
+        style.transform = _sv_transform(data, v);
+    } else if _sv_is(data, key, b"clip-path") { style.clip = _sv_ref(data, v); }
+    else if _sv_is(data, key, b"mask") { style.mask = _sv_ref(data, v); }
+    else if _sv_is(data, key, b"filter") { style.filter = _sv_ref(data, v); }
+    else if _sv_is(data, key, b"marker-start") { style.start = _sv_ref(data, v); }
+    else if _sv_is(data, key, b"marker-mid") { style.mid = _sv_ref(data, v); }
+    else if _sv_is(data, key, b"marker-end") { style.end = _sv_ref(data, v); }
+    else if _sv_is(data, key, b"marker") {
+        let id = _sv_ref(data, v);
+        style.start = id;
+        style.mid = id;
+        style.end = id;
+    }
+    style.line = line;
+    style
+}
+
+fn _sv_declarations(native.View data, _SvSpan block, f64 diagonal,
+                    mut _SvStyle style, bool important) -> _SvStyle {
+    let mut pos = block.at;
+    while pos < block.end {
+        pos = _sv_css_space(data, pos, block.end);
+        let end = _sv_find(data, pos, block.end, 59);
+        let colon = _sv_find(data, pos, end, 58);
+        if colon < end {
+            let key = _sv_trim(data, _SvSpan(pos, colon));
+            let bang = _sv_find(data, colon + 1, end, 33);
+            let priority = bang < end && _sv_is(data, _sv_trim(data, _SvSpan(bang + 1, end)), b"important");
+            if important == priority {
+                style = _sv_property(data, key, _SvSpan(colon + 1, bang), diagonal, style);
+            }
+        }
+        pos = end + 1;
+    }
+    style
+}
+
+fn _sv_style(native.View data, _SvDoc doc, int item, _SvStyle parent,
+             _SvBox viewport, native.Buffer work) -> result<_SvStyle> {
+    let node = doc.nodes[item];
+    let diagonal = _sv_diag(viewport);
+    let mut style = _sv_child(parent);
+    let mut local = _sv_none();
+    for i in node.first..node.last {
+        let attr = doc.attrs[i];
+        if _sv_eq(data, attr.name, b"style") { local = attr.value; }
+        else { style = _sv_property(data, attr.name, attr.value, diagonal, style); }
+    }
+    if list_len(doc.sheets) == 0 && !_sv_present(local) { return ok(style); }
+    let rules = _sv_rules(data, doc, item, work)?;
+    for pass in 0..2 {
+        for i in 0..list_len(rules) {
+            style = _sv_declarations(data, rules[i].body, diagonal, style, pass == 1);
+        }
+        style = _sv_declarations(data, local, diagonal, style, pass == 1);
+    }
+    ok(style)
+}

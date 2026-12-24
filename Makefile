@@ -366,7 +366,15 @@ RASTER_SOURCES := core/raster.rv core/raster_resize.rv core/raster_format.rv cor
 	core/raster_dwa.rv core/raster_dwa_rules.rv core/raster_dwa_groups.rv core/raster_dwa_dct.rv \
 	core/raster_avif.rv core/raster_avif_boxes.rv core/raster_av1_headers.rv core/raster_av1_stream.rv \
 	core/raster_av1_tiles.rv core/raster_av1_transform.rv core/raster_av1_coefficients.rv core/raster_av1_range.rv \
-	core/raster_av1_tables.rv core/inflate.rv core/deflate.rv
+	core/raster_av1_tables.rv core/inflate.rv core/deflate.rv core/checksum.rv \
+	core/gzip_read.rv core/raster_svg.rv core/raster_svg_colors.rv core/raster_svg_css.rv \
+	core/raster_svg_curve.rv core/raster_svg_dashes.rv core/raster_svg_draw.rv core/raster_svg_edges.rv \
+	core/raster_svg_filter.rv core/raster_svg_filter_blend.rv core/raster_svg_filter_blur.rv core/raster_svg_filter_lighting.rv \
+	core/raster_svg_filter_matrix.rv core/raster_svg_filter_noise.rv core/raster_svg_filter_pass.rv core/raster_svg_filter_pixels.rv \
+	core/raster_svg_filter_samples.rv core/raster_svg_gradient.rv core/raster_svg_layers.rv core/raster_svg_markers.rv \
+	core/raster_svg_matrix.rv core/raster_svg_numbers.rv core/raster_svg_paint.rv core/raster_svg_palette.rv \
+	core/raster_svg_path.rv core/raster_svg_pattern.rv core/raster_svg_scan.rv core/raster_svg_shape.rv \
+	core/raster_svg_stroke.rv core/raster_svg_styles.rv core/raster_svg_tokens.rv core/raster_svg_xml.rv
 build/raster.rs: $(RASTER_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))
 

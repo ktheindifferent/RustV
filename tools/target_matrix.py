@@ -96,7 +96,7 @@ def generate(api, worker):
     console = {"read_line", "write_text", "write_line", "stdin_terminal", "stdout_terminal", "stderr_terminal"}
     table = {"table", "accumulate", "merge", "describe", "histograms", "ranked"}
     snapshots = {"json.read_zstd", "json.store_zstd"}
-    native_only = {"encoding.open_aes256_gcm", "color.random", "color.distinct", "raster.decode_svg"}
+    native_only = {"encoding.open_aes256_gcm", "color.random", "color.distinct"}
     core = set().union(*(exports(f"bootstrap/{part}.rs") for part in
                          ("system", "runtime", "glb", "texture", "png")))
     native = {"sleep", "sdk_path", "await_rust", "rust_result", "borrow", "owned"}

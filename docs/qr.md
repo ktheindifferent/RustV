@@ -61,7 +61,7 @@ symbol, try the original image at full resolution before resizing it.
 
 `raster.decode(data)?` guesses a bitmap format from its header. `raster.decode_as(data, "tga")?` supplies a known format. Pass an extension without a leading dot. `raster.encode(picture, "png")?` returns bytes suitable for [staged file writes](cli.md#stream-bytes). The browser supports PNG, [BMP](sdl.md#keep-a-transparent-bitmap) and QOI. On desktop, PNG, JPEG, BMP, GIF, TIFF, TGA, WebP and QOI are among the supported still-image formats. JPEG discards alpha and may change pixel values. The GIF decoder reads a single frame.
 
-`raster.decode_svg(data)?` accepts SVG and gzip-compressed SVGZ. It draws the document to RGBA at its intrinsic size. Vector shapes work without system fonts. External and embedded image references are disabled. The decoder accepts up to 8 MiB of expanded SVG markup. For predictable rendering, use paths for labels or draw them as Lantern text after rasterization.
+`raster.decode_svg(data)?` accepts SVG and gzip-compressed SVGZ. It draws the document to RGBA at its intrinsic size. Vector shapes work without system fonts on native, web and playground targets. See [SVG drawing support and limits](api/raster.md#rasterize-a-vector-drawing). External and embedded image references are disabled. The decoder accepts up to 8 MiB of expanded SVG markup. For predictable rendering, use paths for labels or draw them as Lantern text after rasterization.
 
 | Transformation | Behavior |
 | --- | --- |

@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SVG 1.1, self-contained drawings. Only the first RFC 1952 member
+// belongs to an SVGZ document. Verify it before inspecting the markup.
+use native;
+use std math;
+
+fn _sv_expand_gzip(native.View data, int limit) -> result<bytes> {
+    let size = storage(inflate_workspace(), |work| {
+        let header = gzip_member(data, 0, 0, limit, native.region(work, 0, 0), work);
+        if header.status == 2 { return err("SVG source exceeds 8 MiB"); }
+        if header.status != 0 { return err("invalid SVGZ stream"); }
+        ok(header.written)
+    })?;
+    encoded(size, |out| {
+        storage(inflate_workspace(), |work| {
+            let member = gzip_member(data, 0, 0, limit, out, work);
+            if member.status != 0 || member.written != size { return err("invalid SVGZ stream"); }
+            ok(size)
+        })
+    })
+}
+
+fn _sv_implicit(native.View data, _SvSpan s) -> bool {
+    let trimmed = _sv_trim(data, s);
+    trimmed.at == trimmed.end || native.u8(data, trimmed.end - 1) == 37
+}
+
+fn _sv_render(native.View data, _SvDoc doc) -> result<image> {
+    let view = _sv_viewbox(data, doc, 0);
+    let w = if view.w > 0f64 { view.w } else { 100f64 };
+    let h = if view.h > 0f64 { view.h } else { 100f64 };
+    let horizontal = _sv_attr(data, doc, 0, b"width");
+    let vertical = _sv_attr(data, doc, 0, b"height");
+    let width = _sv_size(data, horizontal, w, w);
+    let height = _sv_size(data, vertical, h, h);
+    if width <= 0f64 || height <= 0f64 { return err("invalid SVG dimensions"); }
+    let area = _SvBox(0f64, 0f64, width, height);
+    let viewport = if view.w > 0f64 { view } else { area };
+    let aspect = _sv_attr(data, doc, 0, b"preserveAspectRatio");
+    let matrix = _sv_fit(data, aspect, view, area);
+    let frame = _SvFrame(0, list_len(doc.nodes), viewport, matrix, _sv_initial(), 0, false);
+    let mut cols = _max(1, _sv_round(width));
+    let mut rows = _max(1, _sv_round(height));
+    if view.w == 0f64 && (_sv_implicit(data, horizontal) || _sv_implicit(data, vertical)) {
+        let inferred = storage(8, |work| {
+            let bounds = _sv_group_bounds(data, doc, frame, _sv_identity(), work)?;
+            let right = bounds.x + bounds.w;
+            let bottom = bounds.y + bounds.h;
+            if right <= 0f64 || bottom <= 0f64 { return ok(0); }
+            let x = _max(1, _sv_round(right));
+            let y = _max(1, _sv_round(bottom));
+            dimensions(x, y)?;
+            ok((x << 32) | y)
+        })?;
+        if inferred != 0 { cols = inferred >> 32; rows = inferred & 0xffffffff; }
+    }
+    let target = _SvTarget(cols, rows, false);
+    canvas(cols, rows, |pixels| {
+        storage(8, |work| {
+            _sv_tree(data, doc, frame, target, pixels, work, 0)?;
+            ok(0)
+        })?;
+        _sv_straight(pixels);
+        ok(())
+    })
+}
+
+fn _sv_document(native.View data) -> result<image> {
+    let doc = _sv_xml(data)?;
+    if doc.escaped {
+        let decoded = _sv_expand(data, doc)?;
+        return payload(decoded, |xml| { _sv_render(xml, doc) });
+    }
+    _sv_render(data, doc)
+}
+
+fn _sv_read(native.View data, bool compressed, int limit) -> result<image> {
+    if compressed {
+        let raw = _sv_expand_gzip(data, limit)?;
+        return payload(raw, |xml| { _sv_document(xml) });
+    }
+    _sv_document(data)
+}

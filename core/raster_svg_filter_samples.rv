@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Sample-coordinate filters. A moving deque keeps morphological
+// operations linear even when the radius is wider than the drawing.
+use native;
+use std math;
+
+fn _sv_morph_axis(native.View src, native.Buffer out, native.Buffer queue,
+                  int lines, int width, int stride, int step, int radius, bool dilate) -> unit {
+    let span = _max(1, _min(width, radius * 2));
+    let left = span / 2;
+    let right = span - 1 - left;
+    let indices = native.view(queue);
+    for line in 0..lines {
+        for c in 0..4 {
+            let base = line * stride + c;
+            let mut head = 0;
+            let mut tail = 0;
+            let mut next = 0;
+            for i in 0..width {
+                while head < tail && native.u32(indices, head * 4) + left < i { head = head + 1; }
+                while next < width && next <= i + right {
+                    let value = native.u8(src, base + next * step);
+                    while head < tail {
+                        let last = native.u32(indices, (tail - 1) * 4);
+                        let prior = native.u8(src, base + last * step);
+                        if (dilate && prior > value) || (!dilate && prior < value) { break; }
+                        tail = tail - 1;
+                    }
+                    native.put_u32(queue, tail * 4, next);
+                    tail = tail + 1;
+                    next = next + 1;
+                }
+                let index = native.u32(indices, head * 4);
+                native.put_u8(out, base + i * step, native.u8(src, base + index * step));
+            }
+        }
+    }
+}
+
+fn _sv_morph(native.View data, _SvDoc doc, int item, _SvGrid grid, native.View src,
+             native.Buffer temp, native.Buffer out) -> result<unit> {
+    let radius = _sv_pair(data, _sv_attr(data, doc, item, b"radius"), 0f64);
+    let rx = _min(grid.w, math.saturating_int64(math.ceil64(radius.x * grid.sx)));
+    let ry = _min(grid.h, math.saturating_int64(math.ceil64(radius.y * grid.sy)));
+    let dilate = _sv_eq(data, _sv_attr(data, doc, item, b"operator"), b"dilate");
+    storage(_max(grid.w, grid.h) * 4, |queue| {
+        _sv_morph_axis(src, temp, queue, grid.h, grid.w, grid.w * 4, 4, rx, dilate);
+        _sv_morph_axis(native.view(temp), out, queue, grid.w, grid.h, 4, grid.w * 4, ry, dilate);
+        ok(0)
+    })?;
+    ok(())
+}
+
+fn _sv_sample_at(int index, int offset, int target, int size, int edge) -> int {
+    let value = index + offset;
+    if value >= target && value < target + size { return value - target; }
+    if edge == 1 { return ((value % size) + size - (target % size)) % size; }
+    if edge == 2 { return size; }
+    if value < target { 0 } else { size - 1 }
+}
+
+fn _sv_convolve(native.View data, _SvDoc doc, int item, _SvGrid grid, native.View src,
+                native.Buffer out, native.Buffer work) -> result<unit> {
+    let order = _sv_pair(data, _sv_attr(data, doc, item, b"order"), 3f64);
+    let w = _sv_round(order.x);
+    let h = _sv_round(order.y);
+    if w == 0 || h == 0 || w > 128 || h > 128 { return err("invalid SVG convolution size"); }
+    let kernel = _sv_values(data, _sv_attr(data, doc, item, b"kernelMatrix"), w * h + 1);
+    if list_len(kernel) != w * h { return err("invalid SVG convolution kernel"); }
+    _sv_cost(work, grid.w * grid.h * w * h * 4)?;
+    let mut sum = 0f64;
+    for k in 0..list_len(kernel) { sum = sum + kernel[k]; }
+    let mut divisor = _sv_filter_number(data, doc, item, b"divisor", sum);
+    if divisor == 0f64 { divisor = 1f64; }
+    let bias = _sv_filter_number(data, doc, item, b"bias", 0f64);
+    let tx = _sv_round(_sv_filter_number(data, doc, item, b"targetX", math.real(w / 2)));
+    let ty = _sv_round(_sv_filter_number(data, doc, item, b"targetY", math.real(h / 2)));
+    if tx >= w || ty >= h { return err("invalid SVG convolution target"); }
+    let edge = _sv_attr(data, doc, item, b"edgeMode");
+    let mode = if _sv_eq(data, edge, b"wrap") { 1 } else if _sv_eq(data, edge, b"none") { 2 } else { 0 };
+    let keep = _sv_eq(data, _sv_attr(data, doc, item, b"preserveAlpha"), b"true");
+    for y in 0..grid.h {
+        for x in 0..grid.w {
+            let at = (y * grid.w + x) * 4;
+            let mut acc = array[0f64; 4];
+            for j in 0..h {
+                let sy = _sv_sample_at(y, j, ty, grid.h, mode);
+                if sy == grid.h { continue; }
+                for i in 0..w {
+                    let sx = _sv_sample_at(x, i, tx, grid.w, mode);
+                    if sx == grid.w { continue; }
+                    let from = (sy * grid.w + sx) * 4;
+                    let weight = kernel[w * h - 1 - (j * w + i)];
+                    let alpha = _max(1, native.u8(src, from + 3));
+                    for c in 0..4 {
+                        let v = math.real(native.u8(src, from + c));
+                        let scale = if keep { math.real(alpha) } else { 255f64 };
+                        acc[c] = acc[c] + weight * v / scale;
+                    }
+                }
+            }
+            let alpha = if keep { native.u8(src, at + 3) } else { _sv_channel(acc[3] / divisor + bias) };
+            native.put_u8(out, at + 3, alpha);
+            for c in 0..3 {
+                let value = _sv_channel(acc[c] / divisor + bias);
+                let limited = if keep { _sv_fraction(value, alpha) } else { _min(value, alpha) };
+                native.put_u8(out, at + c, limited);
+            }
+        }
+    }
+    ok(())
+}
+
+fn _sv_channel_index(native.View data, _SvSpan s) -> int {
+    if _sv_eq(data, s, b"R") { return 0; }
+    if _sv_eq(data, s, b"G") { return 1; }
+    if _sv_eq(data, s, b"B") { return 2; }
+    3
+}
+
+fn _sv_field(native.View map, int at, int channel) -> f64 {
+    let alpha = native.u8(map, at + 3);
+    let divisor = if channel == 3 { 255 } else { _max(1, alpha) };
+    math.real(native.u8(map, at + channel)) / math.real(divisor) - 0.5f64
+}
+
+fn _sv_displace(native.View data, _SvDoc doc, int item, _SvGrid grid,
+                native.View src, native.View map, native.Buffer out) -> unit {
+    let scale = _sv_filter_number(data, doc, item, b"scale", 0f64);
+    let xc = _sv_channel_index(data, _sv_attr(data, doc, item, b"xChannelSelector"));
+    let yc = _sv_channel_index(data, _sv_attr(data, doc, item, b"yChannelSelector"));
+    for y in 0..grid.h {
+        for x in 0..grid.w {
+            let at = (y * grid.w + x) * 4;
+            let px = math.real(x) + _sv_field(map, at, xc) * scale * grid.sx;
+            let py = math.real(y) + _sv_field(map, at, yc) * scale * grid.sy;
+            let sx = _sv_round(px);
+            let sy = _sv_round(py);
+            if px >= -0.5f64 && py >= -0.5f64 && sx < grid.w && sy < grid.h {
+                native.put_u32(out, at, native.u32(src, (sy * grid.w + sx) * 4));
+            }
+        }
+    }
+}
+
+fn _sv_tile(_SvGrid grid, _SvArea region, native.View src, native.Buffer out) -> unit {
+    if region.w == 0 || region.h == 0 { return; }
+    for y in 0..grid.h {
+        let sy = region.y + _sv_sample_at(y, 0, region.y, region.h, 1);
+        for x in 0..grid.w {
+            let sx = region.x + _sv_sample_at(x, 0, region.x, region.w, 1);
+            native.put_u32(out, (y * grid.w + x) * 4, native.u32(src, (sy * grid.w + sx) * 4));
+        }
+    }
+}

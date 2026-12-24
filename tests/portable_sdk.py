@@ -94,10 +94,10 @@ def check_profile(driver, packs, work, env):
         excluded = ["clap", "clap_builder", "clap_lex", "strsim", "terminal_size", "clap_complete",
                     "clap_mangen", "roff", "docopt", "csv", "csv_core",
                     "unicode_segmentation", "unicode_width", "unicode_normalization",
-                    "qrcode", "rqrr", "g2p", "g2gen", "g2poly", "lru"]
+                    "qrcode", "rqrr", "g2p", "g2gen", "g2poly", "lru",
+                    "image", "ravif", "rav1e", "resvg", "usvg", "tiny_skia", "png"]
         if "headless" in lines:
             headless.append(pack)
-            excluded.extend(["image", "resvg", "rav1e"])
         for crate in excluded:
             assert not list((pack / "stdlib-deps").glob(f"lib{crate}-*.rlib")), crate
         for name in ("librustv_lantern.rlib", "librustv_visual_check.rmeta", "librustv_visual_check.rlib"):

@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Direct separable Gaussian for small deviations. Three running box
+// sums keep a wide blur linear in the number of pixels (SVG 1.1, 15.17).
+use native;
+use std math;
+
+fn _sv_box_sum(native.View src, native.Buffer out, int lines, int width, int stride,
+               int step, int left, int right) -> unit {
+    let divisor = left + right + 1;
+    for y in 0..lines {
+        let base = y * stride;
+        for channel in 0..4 {
+            let mut total = 0;
+            for j in 0.._min(width, right + 1) {
+                total = total + native.u8(src, base + j * step + channel);
+            }
+            for i in 0..width {
+                let at = base + i * step + channel;
+                native.put_u8(out, at, (total + divisor / 2) / divisor);
+                if i >= left { total = total - native.u8(src, at - left * step); }
+                if i + right + 1 < width { total = total + native.u8(src, at + (right + 1) * step); }
+            }
+        }
+    }
+}
+
+fn _sv_direct_blur(native.View src, native.Buffer out, int lines, int width,
+                   int stride, int step, f64 sigma) -> unit {
+    let radius = math.saturating_int64(math.ceil64(3f64 * sigma));
+    let mut weights = array[0f64; 7];
+    let mut norm = 0f64;
+    for i in 0..(radius + 1) {
+        let z = math.real(i) / sigma;
+        weights[i] = math.exp64(-0.5f64 * z * z);
+        if i == 0 { norm = weights[i]; } else { norm = norm + 2f64 * weights[i]; }
+    }
+    for y in 0..lines {
+        for i in 0..width {
+            for channel in 0..4 {
+                let at = y * stride + i * step + channel;
+                let mut total = math.real(native.u8(src, at));
+                for j in 1..(radius + 1) {
+                    let mut add = 0;
+                    if i >= j { add = native.u8(src, at - j * step); }
+                    if i + j < width { add = add + native.u8(src, at + j * step); }
+                    total = total + math.real(add) * weights[j];
+                }
+                native.put_u8(out, at, _sv_round(total / norm));
+            }
+        }
+    }
+}
+
+fn _sv_blur_line(native.Buffer input, native.Buffer output, int lines, int width,
+                 int stride, int step, f64 sigma) -> unit {
+    if sigma < 0.05f64 {
+        native.copy(output, 0, native.view(input), 0, native.capacity(output));
+    } else if sigma < 2f64 {
+        _sv_direct_blur(native.view(input), output, lines, width, stride, step, sigma);
+    } else {
+        let d = _min(1048576, _sv_round(sigma * 1.8799712059732503f64));
+        let right = d / 2;
+        let left = (d - 1) / 2;
+        _sv_box_sum(native.view(input), output, lines, width, stride, step, left, right);
+        _sv_box_sum(native.view(output), input, lines, width, stride, step, right, left);
+        _sv_box_sum(native.view(input), output, lines, width, stride, step, right, right);
+    }
+}
+
+fn _sv_blur(native.View data, _SvDoc doc, _SvPass pass, _SvGrid grid,
+            native.Buffer a, native.Buffer b, native.Buffer out) -> unit {
+    let value = _sv_attr(data, doc, pass.item, b"stdDeviation");
+    let sigma = _sv_pair(data, value, if pass.op == _SvOp::Shadow { 2f64 } else { 0f64 });
+    _sv_blur_line(a, b, grid.h, grid.w, grid.w * 4, 4, sigma.x * grid.sx);
+    _sv_blur_line(b, out, grid.w, grid.h, 4, grid.w * 4, sigma.y * grid.sy);
+}
+
+fn _sv_shift_filter(native.View data, _SvDoc doc, int item, _SvGrid grid, bool shadow,
+                    native.View src, native.Buffer out) -> unit {
+    let delta = if shadow { 2f64 } else { 0f64 };
+    let dx = grid.sx * _sv_filter_number(data, doc, item, b"dx", delta);
+    let dy = grid.sy * _sv_filter_number(data, doc, item, b"dy", delta);
+    let x = _min(grid.w, _sv_round(math.abs64(dx)));
+    let y = _min(grid.h, _sv_round(math.abs64(dy)));
+    let offset = if dx < 0f64 { x } else { 0 };
+    let start = if dy < 0f64 { y } else { 0 };
+    native.fill_u8(out, 0, native.capacity(out), 0);
+    for i in 0..(grid.h - y) {
+        let from = ((i + start) * grid.w + offset) * 4;
+        let to = ((i + y - start) * grid.w + (x - offset)) * 4;
+        native.copy(out, to, src, from, (grid.w - x) * 4);
+    }
+}
+
+fn _sv_shadow(native.View data, _SvDoc doc, _SvPass pass, _SvGrid grid, native.View lut,
+              native.Buffer source, native.Buffer temp, native.Buffer out) -> unit {
+    let count = native.capacity(out);
+    let src = native.view(source);
+    let shadow = _sv_premultiply(pass.flood);
+    for i in 0..(count / 4) {
+        let rgba = _sv_scale_color(shadow, native.u8(src, 4 * i + 3));
+        native.put_u32(out, i * 4, _word(rgba));
+    }
+    if pass.linear { _sv_filter_copy(native.view(out), out, lut, true, true); }
+    _sv_blur(data, doc, pass, grid, out, temp, out);
+    _sv_shift_filter(data, doc, pass.item, grid, true, native.view(out), temp);
+    native.copy(out, 0, native.view(temp), 0, count);
+    for i in 0..(count / 4) { _sv_blend(out, i * 4, _word(native.u32(src, i * 4)), 255); }
+}

@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Spans always refer to the private, validated document. A missing
+// attribute is distinct from a present attribute with an empty value.
+use native;
+
+copy struct _SvSpan(int at, int end);
+
+fn _sv_none() -> _SvSpan { _SvSpan(0, 0) }
+fn _sv_present(_SvSpan s) -> bool { s.end != 0 }
+fn _sv_space(int c) -> bool { c == 32 || c == 10 || c == 9 || c == 13 }
+fn _sv_digit(int c) -> bool { c >= 48 && c <= 57 }
+fn _sv_letter(int c) -> bool { (c | 32) >= 97 && (c | 32) <= 122 }
+fn _sv_lower(int c) -> int { if _sv_letter(c) { c | 32 } else { c } }
+
+fn _sv_hex(int c) -> int {
+    if _sv_digit(c) { return c - 48; }
+    if (c | 32) >= 97 && (c | 32) <= 102 { return (c | 32) - 87; }
+    16
+}
+
+fn _sv_at(native.View data, _SvSpan s) -> int {
+    if s.at < s.end { native.u8(data, s.at) } else { 0 }
+}
+
+fn _sv_skip(native.View data, mut int at, int end) -> int {
+    while at < end && _sv_space(native.u8(data, at)) { at = at + 1; }
+    at
+}
+
+fn _sv_trim(native.View data, mut _SvSpan s) -> _SvSpan {
+    s.at = _sv_skip(data, s.at, s.end);
+    while s.at < s.end && _sv_space(native.u8(data, s.end - 1)) { s.end = s.end - 1; }
+    s
+}
+
+fn _sv_find(native.View data, mut int at, int end, int c) -> int {
+    while at < end && native.u8(data, at) != c { at = at + 1; }
+    at
+}
+
+fn _sv_match(native.View data, int at, int end, native.View name) -> bool {
+    let n = native.length(name);
+    at + n <= end && native.equal(native.slice(data, at, n), name)
+}
+
+fn _sv_eq(native.View data, _SvSpan s, native.View name) -> bool {
+    s.at + native.length(name) == s.end && _sv_match(data, s.at, s.end, name)
+}
+
+fn _sv_same(native.View data, _SvSpan a, _SvSpan b) -> bool {
+    a.end - a.at == b.end - b.at && native.equal(native.slice(data, a.at, a.end - a.at),
+                                              native.slice(data, b.at, b.end - b.at))
+}
+
+fn _sv_is(native.View data, _SvSpan s, native.View name) -> bool {
+    let n = native.length(name);
+    if s.at + n != s.end { return false; }
+    for i in 0..n {
+        if _sv_lower(native.u8(data, s.at + i)) != native.u8(name, i) { return false; }
+    }
+    true
+}
+
+fn _sv_local(native.View data, _SvSpan name) -> _SvSpan {
+    let colon = _sv_find(data, name.at, name.end, 58);
+    if colon < name.end { _SvSpan(colon + 1, name.end) } else { name }
+}
+
+fn _sv_part(native.View data, _SvSpan s, int split) -> _SvSpan {
+    _sv_trim(data, _SvSpan(s.at, _sv_find(data, s.at, s.end, split)))
+}
+
+fn _sv_word(native.View data, int at, int end) -> _SvSpan {
+    let first = _sv_skip(data, at, end);
+    let mut last = first;
+    while last < end && !_sv_space(native.u8(data, last)) { last = last + 1; }
+    _SvSpan(first, last)
+}
+
+fn _sv_ref(native.View data, mut _SvSpan s) -> _SvSpan {
+    s = _sv_trim(data, s);
+    if _sv_match(data, s.at, s.end, b"url(") {
+        let end = _sv_find(data, s.at + 4, s.end, 41);
+        if end == s.end { return _sv_none(); }
+        s = _sv_trim(data, _SvSpan(s.at + 4, end));
+        let quote = _sv_at(data, s);
+        if (quote == 39 || quote == 34) && s.at + 1 < s.end && native.u8(data, s.end - 1) == quote {
+            s = _SvSpan(s.at + 1, s.end - 1);
+        }
+    }
+    if s.at + 1 < s.end && native.u8(data, s.at) == 35 { _SvSpan(s.at + 1, s.end) }
+    else { _sv_none() }
+}
