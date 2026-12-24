@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std syntax;
+use std test;
+use std text;
+
+fn test_syntax_spans() -> result<unit> {
+    trials(|n| {
+        let count = draw(n,0) % 9;
+        let body = text.repeat("outer(inner(1));\n", count);
+        let tree = syntax.parse("rust", "\nfn 枝() {\n"+body+"}\n")?;
+        let all = syntax.nodes(tree, [], ~0);
+        let found = syntax.nodes(tree, ["function_item","function_item"], ~0);
+        test.equal(list_len(found),1);
+        let item = found[0];
+        test.equal(item.start_line,2);
+        test.equal(item.end_line,count+3);
+        let some(name) = syntax.field(item,"name") else { return err("missing name"); };
+        let some(block) = syntax.field(item,"body") else { return err("missing body"); };
+        test.equal(syntax.text(name,draw(n,1)%3),"");
+        test.equal(syntax.text(name,3),"枝");
+        test.equal(syntax.text(name,~0),"枝");
+        test.expect(!is_some(syntax.field(block,"name")),"field lookup is shallow");
+        test.equal(list_len(syntax.nodes(tree,[],0)),0);
+        let ids = syntax.within(item,["identifier"],~0);
+        test.equal(list_len(ids),1+2*count);
+        let sub = syntax.within(block,[],~0);
+        test.equal(list_len(sub),block.after-block.index);
+        test.equal(sub[0].index,block.index);
+        let limited = syntax.nodes(tree,["identifier"],draw(n,2)%5);
+        for i in 0..list_len(limited) { test.equal(limited[i].index,ids[i].index); }
+        let mut i = 0;
+        for node in all {
+            test.equal(node.index,i);
+            test.expect(node.after > i && node.after <= list_len(all),"valid interval");
+            let mut cursor = i+1;
+            for child in syntax.children(node) {
+                test.equal(child.index,cursor);
+                cursor = child.after;
+            }
+            test.equal(cursor,node.after);
+            i += 1;
+        }
+        ok(())
+    })
+}
+
+fn test_syntax_grammars() -> result<unit> {
+    for language in ["c","cpp","go","java","javascript","python","rust","typescript","tsx"] {
+        let tree = syntax.parse(language,"f(")?;
+        let root = syntax.nodes(tree,[],1);
+        test.equal(list_len(root),1);
+        test.equal(syntax.text(root[0],~0),"f(");
+    }
+    test.expect(is_err(syntax.parse("Rust","")),"language keys are case-sensitive");
+    ok(())
+}

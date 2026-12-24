@@ -251,6 +251,7 @@ def rustv_sources():
     yield "ids", ROOT / "core/cuid_state.rv"
     yield "stats", ROOT / "core/stats_series.rv"
     yield "stats", ROOT / "core/stats_columns.rv"
+    yield "syntax", ROOT / "core/syntax_tree.rv"
     yield "stats", ROOT / "core/stats_fields.rv"
     yield "stats", ROOT / "core/stats_table.rv"
     yield "task", ROOT / "core/task_state.rv"
