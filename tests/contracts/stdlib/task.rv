@@ -311,3 +311,20 @@ fn test_deadline_inheritance() -> result<unit> {
         ok(())
     })
 }
+
+fn test_immediate_callbacks() -> result<unit> {
+    trials(|n| {
+        let root = task.cancellation();
+        let stopped = task.deadline(root, 0);
+        test.equal(task.timeout(n, 0, |value| MAX_INT - value), some(MAX_INT - n));
+        test.equal(task.run_until(n, root, |value| value), some(n));
+        let marks = task.signals();
+        let skipped = task.run_until(n, stopped, |value| {
+            task.mark(marks, "ran");
+            value
+        });
+        test.equal(skipped, none());
+        test.expect(!task.marked(marks, "ran"), "cancelled before starting callback");
+        ok(())
+    })
+}

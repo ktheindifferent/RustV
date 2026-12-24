@@ -480,3 +480,47 @@ fn test_token_inheritance_and_races() -> result<unit> {
         ok(())
     })
 }
+
+fn test_job_and_limit_order() -> result<unit> {
+    trials(|n| {
+        for done in [false, true] {
+            for stopped in [false, true] {
+                let mut order = list<_WaitFor>();
+                let outcome = run_until(|wait| {
+                    push(order, wait);
+                    if wait == _WaitFor::Limit { stopped } else { done }
+                });
+                if stopped {
+                    test.equal(order, [_WaitFor::Limit]);
+                    test.equal(outcome, _Outcome::Interrupted);
+                } else {
+                    test.equal(order, [_WaitFor::Limit, _WaitFor::Job]);
+                    test.equal(outcome, if done { _Outcome::Finished } else { _Outcome::Pending });
+                }
+                let mut clock = list<_WaitFor>();
+                let timed = timeout(|wait| {
+                    push(clock, wait);
+                    if wait == _WaitFor::Limit { stopped } else { done }
+                });
+                if done {
+                    test.equal(clock, [_WaitFor::Job]);
+                    test.equal(timed, _Outcome::Finished);
+                } else {
+                    test.equal(clock, [_WaitFor::Job, _WaitFor::Limit]);
+                    test.equal(timed, if stopped { _Outcome::Interrupted } else { _Outcome::Pending });
+                }
+            }
+        }
+        let mut checks = 0;
+        for step in 0..(n % 8 + 1) {
+            let status = run_until(|wait| {
+                if wait == _WaitFor::Job { checks += 1; }
+                step == n % 8
+            });
+            if step == n % 8 { test.equal(status, _Outcome::Interrupted); }
+            else { test.equal(status, _Outcome::Pending); }
+        }
+        test.equal(checks, n % 8);
+        ok(())
+    })
+}

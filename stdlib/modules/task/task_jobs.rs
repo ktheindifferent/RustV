@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native task groups, ordered concurrency and cancellable operations.
-use super::task_channels::Cancellation;
+use super::task_channels::{timed, until, Cancellation};
 use rustv_std::RvList;
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::task::JoinSet;
@@ -48,10 +48,7 @@ pub async fn rv_next_timeout<T: 'static>(
     milliseconds: u64,
 ) -> Result<Option<Option<T>>, String> {
     // poll_join_next leaves the pending job in the set on timeout.
-    tokio::time::timeout(Duration::from_millis(milliseconds), rv_next(group))
-        .await
-        .ok()
-        .transpose()
+    timed(milliseconds, rv_next(group)).await.transpose()
 }
 
 pub async fn rv_pending<T: 'static>(group: Group<T>) -> u64 {
@@ -227,9 +224,7 @@ pub async fn rv_timeout<T, U>(
     milliseconds: u64,
     function: impl AsyncFnOnce(T) -> U,
 ) -> Option<U> {
-    tokio::time::timeout(Duration::from_millis(milliseconds), function(value))
-        .await
-        .ok()
+    timed(milliseconds, function(value)).await
 }
 
 pub async fn rv_run_until<T, U>(
@@ -237,11 +232,7 @@ pub async fn rv_run_until<T, U>(
     token: Cancellation,
     function: impl AsyncFnOnce(T) -> U,
 ) -> Option<U> {
-    tokio::select! {
-        biased;
-        _ = token.wait() => None,
-        result = async { function(value).await } => Some(result),
-    }
+    until(&token, async { function(value).await }).await
 }
 
 // Keep mutable callbacks in the caller's future. The same RustV policy
@@ -310,11 +301,7 @@ pub async fn cancellable<T>(
     token: Cancellation,
     job: impl Future<Output = Result<T, String>>,
 ) -> Result<Option<T>, String> {
-    tokio::select! {
-        biased;
-        _ = token.wait() => Ok(None),
-        outcome = job => outcome.map(Some),
-    }
+    until(&token, job).await.transpose()
 }
 
 pub async fn rv_retry<T>(
@@ -340,9 +327,5 @@ pub async fn rv_next_until<T: 'static>(
     group: Group<T>,
     token: Cancellation,
 ) -> Result<Option<Option<T>>, String> {
-    tokio::select! {
-        biased;
-        _ = token.wait() => Ok(None),
-        result = rv_next(group) => result.map(Some),
-    }
+    until(&token, rv_next(group)).await.transpose()
 }

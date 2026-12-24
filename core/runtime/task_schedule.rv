@@ -186,3 +186,22 @@ fn cancel(bool stopped, mut fn() -> bool replace) -> bool {
     // could have published the same signal since the lineage check.
     !replace()
 }
+
+// Probe at most two waits per wakeup. Completing a job can commit a
+// message or run a callback, so the order is part of the API.
+eq enum _WaitFor { Job, Limit }
+eq enum _Outcome { Pending, Finished, Interrupted }
+
+fn run_until(mut fn(_WaitFor) -> bool ready) -> _Outcome {
+    if ready(_WaitFor::Limit) { return _Outcome::Interrupted; }
+    if ready(_WaitFor::Job) { return _Outcome::Finished; }
+    _Outcome::Pending
+}
+
+// A relative timeout always gives the job one poll, even at zero.
+// A cancellation token instead takes priority over an already ready job.
+fn timeout(mut fn(_WaitFor) -> bool ready) -> _Outcome {
+    if ready(_WaitFor::Job) { return _Outcome::Finished; }
+    if ready(_WaitFor::Limit) { return _Outcome::Interrupted; }
+    _Outcome::Pending
+}

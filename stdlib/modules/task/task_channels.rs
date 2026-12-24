@@ -239,10 +239,68 @@ pub async fn rv_send_timeout<T>(
     policy::rv_send_timeout(milliseconds, Delivery(sender, Some(value))).await
 }
 
+// The RustV policy decides which future to poll. Neither future is
+// spawned. Dropping this wait unregisters both inputs, and the winning
+// payload moves straight into the caller with no Clone or Send bound.
+async fn race<T>(
+    job: impl Future<Output = T>,
+    limit: impl Future<Output = ()>,
+    cancellable: bool,
+) -> Option<T> {
+    use state::{rv__Outcome as Outcome, rv__WaitFor as WaitFor};
+    use tokio::task::coop::{has_budget_remaining, unconstrained};
+    let mut job = std::pin::pin!(job);
+    let mut limit = std::pin::pin!(limit);
+    poll_fn(|cx| {
+        let available = has_budget_remaining();
+        if cancellable && !available {
+            // Yield before polling either side of a biased selection.
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        let mut output = None;
+        let probe = |input| match input {
+            WaitFor::v_Job => match job.as_mut().poll(cx) {
+                Poll::Ready(value) => {
+                    output = Some(value);
+                    true
+                }
+                Poll::Pending => false,
+            },
+            // A job exhausting its budget on every poll cannot starve
+            // the timer. Only lift the budget for that one timer poll.
+            WaitFor::v_Limit if available && !has_budget_remaining() => {
+                std::pin::pin!(unconstrained(limit.as_mut())).poll(cx).is_ready()
+            }
+            WaitFor::v_Limit => limit.as_mut().poll(cx).is_ready(),
+        };
+        let decision = if cancellable {
+            state::rv_run_until(probe)
+        } else {
+            state::rv_timeout(probe)
+        };
+        match decision {
+            Outcome::v_Pending => Poll::Pending,
+            Outcome::v_Interrupted => Poll::Ready(None),
+            Outcome::v_Finished => Poll::Ready(output),
+        }
+    }).await
+}
+
+pub(super) async fn until<T>(token: &Cancellation, job: impl Future<Output = T>) -> Option<T> {
+    race(job, token.wait(), true).await
+}
+
+pub(super) async fn timed<T>(ms: u64, job: impl Future<Output = T>) -> Option<T> {
+    // Durations beyond the host's clock range have no reachable timeout.
+    let Some(at) = Instant::now().checked_add(Duration::from_millis(ms)) else {
+        return Some(job.await);
+    };
+    race(job, tokio::time::sleep_until(at), false).await
+}
+
 pub async fn rv_wait_cancelled_timeout(token: Cancellation, milliseconds: u64) -> bool {
-    tokio::time::timeout(Duration::from_millis(milliseconds), token.wait())
-        .await
-        .is_ok()
+    timed(milliseconds, token.wait()).await.is_some()
 }
 
 pub async fn rv_send_until<T>(
@@ -250,11 +308,7 @@ pub async fn rv_send_until<T>(
     value: T,
     token: Cancellation,
 ) -> Result<bool, String> {
-    tokio::select! {
-        biased;
-        _ = token.wait() => Ok(false),
-        sent = rv_send(sender, value) => sent.map(|_| true),
-    }
+    until(&token, rv_send(sender, value)).await.transpose().map(|sent| sent.is_some())
 }
 
 pub async fn rv_close<T>(receiver: Receiver<T>) {
@@ -305,18 +359,11 @@ pub async fn rv_try_receive<T>(receiver: Receiver<T>) -> Result<Option<T>, Strin
 }
 
 pub async fn rv_receive_timeout<T>(receiver: Receiver<T>, milliseconds: u64) -> Option<T> {
-    tokio::time::timeout(Duration::from_millis(milliseconds), rv_receive(receiver))
-        .await
-        .ok()
-        .flatten()
+    timed(milliseconds, rv_receive(receiver)).await.flatten()
 }
 
 pub async fn rv_receive_until<T>(receiver: Receiver<T>, token: Cancellation) -> Option<T> {
-    tokio::select! {
-        biased;
-        _ = token.wait() => None,
-        message = rv_receive(receiver) => message,
-    }
+    until(&token, rv_receive(receiver)).await.flatten()
 }
 
 // Each wait owns its registration. Dropping the selection unregisters
@@ -358,21 +405,14 @@ pub async fn rv_select_timeout<T>(
     receivers: RvList<Receiver<T>>,
     milliseconds: u64,
 ) -> Option<Selected<T>> {
-    tokio::time::timeout(Duration::from_millis(milliseconds), rv_select(receivers))
-        .await
-        .ok()
-        .flatten()
+    timed(milliseconds, rv_select(receivers)).await.flatten()
 }
 
 pub async fn rv_select_until<T>(
     receivers: RvList<Receiver<T>>,
     token: Cancellation,
 ) -> Option<Selected<T>> {
-    tokio::select! {
-        biased;
-        _ = token.wait() => None,
-        message = rv_select(receivers) => message,
-    }
+    until(&token, rv_select(receivers)).await.flatten()
 }
 
 #[derive(Clone)]

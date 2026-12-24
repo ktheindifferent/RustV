@@ -18,7 +18,33 @@ fn first(task.Receiver<int> input) -> option<int> {
     return task.receive(input);
 }
 
+fn check_deadline_order() -> result<unit> {
+    let q: task.Channel<int> = task.channel_of(2)?;
+    task.send(q.sender, 111)?;
+    task.send(q.sender, 222)?;
+    let parent = task.cancellation();
+    let child = task.deadline(parent, 18446744073709551615);
+    let stopped = task.deadline(child, 0);
+    test.equal(task.receive_until(q.receiver, stopped), none());
+    test.equal(task.run_until(q.receiver, stopped, first), none());
+    test.equal(task.receive_timeout(q.receiver, 0), some(111));
+    let some(second) = task.select_timeout([q.receiver], 0) else { return err("zero-timeout tie"); };
+    test.equal(second.value, 222);
+    test.equal(task.receive_timeout(q.receiver, 0), none());
+    test.expect(task.send_until(q.sender, 333, child)?, "unbounded deadline");
+    test.expect(task.cancel(parent), "publish once");
+    test.expect(!task.cancel(child), "inherited stop");
+    test.expect(task.wait_cancelled_timeout(child, 0), "inherited before timeout");
+    test.equal(task.timeout(q.receiver, 0, first), some(some(333)));
+    task.close(q.receiver);
+    test.equal(task.timeout(q.receiver, 0, first), some(none()));
+    test.expect(!task.send_until(q.sender, 1, child)?, "cancellation before closed sender");
+    test.expect(is_err(task.send_until(q.sender, 1, task.cancellation())), "closed sender");
+    ok(())
+}
+
 fn main() -> result<unit> {
+    check_deadline_order()?;
     // The original text types and constructors still work.
     let text_queue: task.Channel = task.channel(1)?;
     let sender: task.Sender = text_queue.sender;
