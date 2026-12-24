@@ -100,7 +100,7 @@ Construct traversal budgets in order for total entries, nesting depth, single pa
 
 ### `git.bounded_head`
 
-List the HEAD snapshot under explicit traversal limits. An exceeded budget fails the operation. An unrepresentable path can appear with `valid` false and an empty path string. Check the flag before using each name.
+List the HEAD snapshot under explicit traversal limits. An exceeded budget fails the operation. An unrepresentable path can appear with `valid` false and an empty path string. Check the flag before using each name. Components containing a Windows drive prefix such as `C:` are invalid even on Unix. Unbounded `git.head` rejects them. The bounded reader returns `valid` false with an empty path.
 
 ## Compare working files and registered worktrees
 

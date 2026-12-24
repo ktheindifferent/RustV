@@ -176,7 +176,7 @@
 
 - [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. [Task trials](docs/contract-tests.md#check-task-limits-and-cleanup) check queue ordering, cache links, revision exhaustion and cleanup after job failures. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
 
-- [Git history and diff queries](docs/api/git.md) build their arguments, apply limits and parse results in RustV. The full SDK keeps its existing read-only Git engine.
+- [Git history and diff queries](docs/api/git.md) build their arguments, apply limits and parse results in RustV. RustV also traverses HEAD and checks entry, depth, path and tree byte limits. The full SDK keeps its existing read-only Git engine.
 
 - [Assertions and fixture reads](docs/api/test.md) use RustV on native targets. Equality failures retain scalar values and caller locations. Approximate comparisons accept the tolerance boundary and reject nonfinite tolerances.
 
@@ -311,7 +311,7 @@
 
 ### Fixed
 
-- [Git searches](docs/api/git.md#gitgrep_tree) now preserve newlines inside file names in both working trees and committed revisions.
+- [Git searches](docs/api/git.md#gitgrep_tree) now preserve newlines inside file names in both working trees and committed revisions. Bounded HEAD snapshots mark drive-prefixed path components invalid on every host. Check `entry.valid` before using `entry.path`.
 
 - [`sdl.mix`](docs/api/sdl.md#sdlmix) rejects buffers that end partway through a sample, including at zero gain. Pass a whole number of samples in each buffer.
 

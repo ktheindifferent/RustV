@@ -131,6 +131,7 @@ ADAPTER_SIGNATURES = {
     "sdl.write_uint", "sdl.write_int",
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
+    "git.head", "git.bounded_head", "git.limits",
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
     "net.ws_connect", "net.ws_accept",
     "crypto.verify_hmac_sha256",
@@ -169,7 +170,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "modbus": ("Query", "Reply", "Change", "Frame", "Batch", "SerialStep"),
              "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
-             "git": ("HistoryPaths", "HistoryEntry", "HistoryCommits", "GitText",
+             "git": ("Entry", "Snapshot", "HistoryPaths", "HistoryEntry", "HistoryCommits", "GitText",
                      "GrepLine", "GrepResult", "VersionRefs"),
              "net": ("Datagram",),
              "process": ("CapturedOutput",),
@@ -219,6 +220,7 @@ def rustv_sources():
     yield "json", ROOT / "core/json_snapshot.rv"
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
+    yield "git", ROOT / "core/git_tree.rv"
     yield "git", ROOT / "core/git_records.rv"
     yield "git", ROOT / "core/git_history.rv"
     yield "test", ROOT / "core/test_assertions.rv"

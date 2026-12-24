@@ -12,19 +12,6 @@ use std::{
 
 pub type Repository = Arc<Mutex<git2::Repository>>;
 
-#[derive(Clone)]
-pub struct Entry {
-    pub p_path: String,
-    pub p_valid: bool,
-    pub p_oid: String,
-    pub p_mode: u64,
-}
-#[derive(Clone)]
-pub struct Snapshot {
-    pub p_commit: String,
-    pub p_entries: RvList<Entry>,
-}
-
 pub fn open_repository(path: &std::path::Path) -> Result<git2::Repository, git2::Error> {
     git2::Repository::open(path)
 }
@@ -36,19 +23,15 @@ pub fn rv_open(path: PathBuf) -> TaskFuture<Result<Repository, String>> {
             .map_err(|e| format!("cannot open repository {}: {e}", path.display()))
     }))
 }
-pub fn rv_head(repo: Repository) -> TaskFuture<Result<Snapshot, String>> {
-    snapshot(repo, None)
+include!(concat!(env!("RUSTV_CORE_DIR"), "/git_tree.rs"));
+pub type TreeLimits = rustv::rv__Limits;
+pub type Entry = rustv::rv_Entry;
+#[derive(Clone)]
+pub struct Snapshot {
+    pub p_commit: String,
+    pub p_entries: RvList<Entry>,
 }
 
-#[derive(Clone)]
-pub struct TreeLimits {
-    entries: u64,
-    depth: usize,
-    path: usize,
-    paths: usize,
-    tree: usize,
-    trees: usize,
-}
 pub async fn rv_limits(
     entries: u64,
     depth: u64,
@@ -57,15 +40,10 @@ pub async fn rv_limits(
     tree: u64,
     trees: u64,
 ) -> TreeLimits {
-    let size = |v| usize::try_from(v).unwrap_or(usize::MAX);
-    TreeLimits {
-        entries,
-        depth: size(depth),
-        path: size(path),
-        paths: size(paths),
-        tree: size(tree),
-        trees: size(trees),
-    }
+    rustv::rv_limits(entries, depth, path, paths, tree, trees)
+}
+pub fn rv_head(repo: Repository) -> TaskFuture<Result<Snapshot, String>> {
+    snapshot(repo, None)
 }
 pub fn rv_bounded_head(
     repo: Repository,
@@ -73,74 +51,60 @@ pub fn rv_bounded_head(
 ) -> TaskFuture<Result<Snapshot, String>> {
     snapshot(repo, Some(limits))
 }
+
 fn snapshot(repo: Repository, limits: Option<TreeLimits>) -> TaskFuture<Result<Snapshot, String>> {
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
-        let commit = repo
+        let error = |e: git2::Error| e.to_string();
+        let head = repo
             .head()
             .and_then(|r| r.peel_to_commit())
-            .map_err(|e| e.to_string())?;
-        let odb = repo.odb().map_err(|e| e.to_string())?;
-        let mut stack = vec![(Some(String::new()), commit.tree_id(), 0)];
-        let mut entries = Vec::new();
-        let (mut count, mut path_bytes, mut tree_bytes) = (0u64, 0usize, 0usize);
-        while let Some((base, oid, depth)) = stack.pop() {
-            if let Some(limit) = &limits {
-                let (size, kind) = odb.read_header(oid).map_err(|e| e.to_string())?;
-                tree_bytes = tree_bytes.saturating_add(size);
-                if kind != ObjectType::Tree
-                    || size > limit.tree
-                    || tree_bytes > limit.trees
-                    || depth > limit.depth
-                {
-                    return Err("Git tree exceeds configured traversal limits".into());
-                }
+            .map_err(error)?;
+        let commit = head.id().to_string();
+        let root = head.tree_id().to_string();
+        let mut tree = None;
+        let mut index = 0;
+        // A borrowed libgit2 tree never escapes the worker. No subtree
+        // is collected in advance of the caller's entry and path limits.
+        let next = |id: Option<String>| -> Result<Option<rustv::rv__Child>, String> {
+            if let Some(id) = id {
+                tree = Some(
+                    repo.find_tree(Oid::from_str(&id).map_err(error)?)
+                        .map_err(error)?,
+                );
+                index = 0;
             }
-            let tree = repo.find_tree(oid).map_err(|e| e.to_string())?;
-            for entry in &tree {
-                count += 1;
-                let name = entry.name().ok().filter(|s| {
-                    !s.is_empty() && !s.contains(['/', '\\', '\0']) && *s != "." && *s != ".."
-                });
-                let path = base.as_ref().zip(name).map(|(base, name)| {
-                    if base.is_empty() {
-                        name.to_string()
-                    } else {
-                        format!("{base}/{name}")
-                    }
-                });
-                if let Some(limit) = &limits {
-                    let bytes = path.as_ref().map_or(0, String::len);
-                    path_bytes = path_bytes.saturating_add(bytes);
-                    if count > limit.entries || bytes > limit.path || path_bytes > limit.paths {
-                        return Err("Git tree exceeds configured entry or path limits".into());
-                    }
-                } else if path.is_none()
-                    || name.is_some_and(|s| {
-                        s.as_bytes().get(1) == Some(&b':') && s.as_bytes()[0].is_ascii_alphabetic()
-                    })
-                {
-                    return Err(format!("invalid path component in Git tree {oid}"));
-                }
-                if entry.kind() == Some(ObjectType::Tree) {
-                    stack.push((path, entry.id(), depth + 1));
-                } else {
-                    entries.push(Entry {
-                        p_valid: path.is_some(),
-                        p_path: path.unwrap_or_default(),
-                        p_oid: entry.id().to_string(),
-                        p_mode: entry.filemode() as u64,
-                    });
-                }
-            }
-        }
-        entries.sort_by(|a, b| a.p_path.cmp(&b.p_path));
+            let current = tree.as_ref().ok_or("missing Git tree cursor")?;
+            let Some(entry) = current.get(index) else {
+                return Ok(None);
+            };
+            index += 1;
+            Ok(Some(rustv::rv__Child {
+                p_name: entry.name().ok().map(str::to_owned),
+                p_oid: entry.id().to_string(),
+                p_mode: entry.filemode() as u64,
+                p_directory: entry.kind() == Some(ObjectType::Tree),
+            }))
+        };
+        let value = if let Some(limit) = limits {
+            let odb = repo.odb().map_err(error)?;
+            let header = |id: String| {
+                let (size, kind) = odb
+                    .read_header(Oid::from_str(&id).map_err(error)?)
+                    .map_err(error)?;
+                Ok((size as u64, kind == ObjectType::Tree))
+            };
+            rustv::rv_bounded_head(commit, root, limit, header, next)?
+        } else {
+            rustv::rv_head(commit, root, next)?
+        };
         Ok(Snapshot {
-            p_commit: commit.id().to_string(),
-            p_entries: RvList::new(entries),
+            p_commit: value.p_commit,
+            p_entries: RvList::from_shared(value.p_entries.into_shared()),
         })
     }))
 }
+
 pub fn rv_blob(repo: Repository, oid: String) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;

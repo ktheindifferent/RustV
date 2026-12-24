@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std git;
+use std env;
+use std text;
 use std test;
 use std encoding;
 
@@ -85,4 +87,55 @@ fn test_git_history_errors() -> result<unit> {
     test.expect(!empty.truncated, "no search");
     test.equal(git.version_refs(sdk, root).description, none::<text>());
     ok(())
+}
+
+fn test_git_tree_limits() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing Git fixture"); };
+    let repo = git.open(root)?;
+    let snapshot = git.head(repo)?;
+    test.equal(list_len(snapshot.entries), 2);
+    test.equal((snapshot.entries[0].path, snapshot.entries[1].path), ("d/a", "z"));
+    test.equal(snapshot.entries[0].mode, 33188);
+    test.equal(snapshot.entries[0].oid, snapshot.entries[1].oid);
+    test.expect(snapshot.entries[0].valid && snapshot.entries[1].valid, "valid names");
+    // Each entry includes its parent path. A directory counts as an entry.
+    // The two tree objects have sizes 57 and 29 bytes.
+    let bounded = git.bounded_head(repo, git.limits(3, 1, 3, 5, 57, 86))?;
+    test.equal(bounded.commit, snapshot.commit);
+    test.equal(bounded.entries[0].path, "d/a");
+    for bound in [git.limits(2, 1, 3, 5, 57, 86), git.limits(3, 0, 3, 5, 57, 86),
+                  git.limits(3, 1, 2, 5, 57, 86), git.limits(3, 1, 3, 4, 57, 86),
+                  git.limits(3, 1, 3, 5, 56, 86), git.limits(3, 1, 3, 5, 57, 85)] {
+        test.expect(is_err(git.bounded_head(repo, bound)), "over traversal limit");
+    }
+    ok(())
+}
+
+fn test_git_tree_names() -> result<unit> {
+    for invalid in ["", ".", "..", "x/y", "x\\y", "C:file", "f:", "a\0b"] {
+        test.equal(_path_name(some(""), some(invalid)), none::<text>());
+    }
+    test.equal(_path_name(none(), some("child")), none::<text>());
+    test.equal(_path_name(some(""), none()), none::<text>());
+    test.equal(_path_name(some("dir"), some("a:b:c")), none::<text>());
+    test.equal(_path_name(some("dir"), some("ab:c")), some("dir/ab:c"));
+    let limit = limits(MAX_INT, MAX_INT, MAX_INT, MAX_INT, MAX_INT, MAX_INT);
+    test.expect(is_err(_tree_size(0, limit, 0, (1, false))), "wrong object type");
+    test.expect(is_err(_tree_size(0, limit, MAX_INT, (1, true))), "sum overflow");
+    test.expect(is_err(_entry_size(limit, 1, MAX_INT, some("a"))), "path overflow");
+    let node = head("id", "tree", |oid| ok(none()))?;
+    test.equal(node.commit, "id");
+    test.equal(list_len(node.entries), 0);
+    let safe = bounded_head("id", "tree", limit, |oid| ok((0, true)), |oid| ok(none()))?;
+    test.equal(list_len(safe.entries), 0);
+    return trials(|n| {
+        let name = int_text(n);
+        let size = text.byte_len(name);
+        let bound = limits(1, 0, size, size, n, n);
+        test.equal(_tree_size(0, bound, 0, (n, true))?, n);
+        test.equal(_entry_size(bound, 1, 0, some(name))?, size);
+        test.expect(is_err(_entry_size(bound, 2, 0, none())), "entry limit");
+        test.equal(_path_name(some("d"), some(name)), some("d/" + name));
+        ok(())
+    });
 }

@@ -151,7 +151,7 @@ COMPANIONS = {
         "regex_parse", "regex_program", "regex_assert", "regex_search",
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
-    "stdlib.git": ("git_records",),
+    "stdlib.git": ("git_records", "git_tree"),
     "stdlib.process": ("process_io",),
     "stdlib.test": ("test_assertions",),
     "stdlib.service": ("service_policy",),
@@ -835,6 +835,30 @@ def record_results(suites, code, results, details, coverage_error=""):
         suite["passed"] = not problems and all(row["passed"] for row in suite["results"].values())
 
 
+def git_fixture(root):
+    """Write a minimal bare repository with exact tree byte and entry counts."""
+    import zlib
+
+    (root / "refs/heads").mkdir(parents=True)
+    (root / "HEAD").write_text("ref: refs/heads/main\n", encoding="ascii")
+    (root / "config").write_text("[core]\n\tbare = true\n", encoding="ascii")
+
+    def store(kind, data):
+        content = f"{kind} {len(data)}\0".encode("ascii") + data
+        oid = hashlib.sha1(content, usedforsecurity=False).hexdigest()
+        folder = root / "objects" / oid[:2]
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / oid[2:]).write_bytes(zlib.compress(content))
+        return bytes.fromhex(oid)
+
+    blob = store("blob", b"hello\n")
+    child = store("tree", b"100644 a\0" + blob)
+    tree = store("tree", b"40000 d\0" + child + b"100644 z\0" + blob)
+    person = "Fixture <person@example.test> 1000000000 +0000"
+    commit = store("commit", (f"tree {tree.hex()}\nauthor {person}\ncommitter {person}\n\nFixture\n").encode("ascii"))
+    (root / "refs/heads/main").write_text(commit.hex() + "\n", encoding="ascii")
+
+
 def run_batch(suites, args, measurement=None, root=ROOT):
     sdk = measurement.sdk if measurement is not None else ROOT / "build"
     driver = sdk / f"rustv{args.stage}"
@@ -862,6 +886,9 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     with run_directory() as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
+        if any(suite["name"] == "stdlib.git" for suite in suites):
+            git_fixture(work / "history.git")
+            env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
         if any(suite["name"] == "stdlib.service" for suite in suites):
             # Public tests only submit invalid names. Isolate paths as well
             # in case name validation regresses.

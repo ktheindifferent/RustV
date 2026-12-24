@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A traversal owns a single repository lock and one open tree. Check
+// the object size before loading it and account for each path as read.
+use std text as utf8;
+
+struct Entry(text path, bool valid, text oid, int mode);
+struct Snapshot(text commit, list<Entry> entries);
+struct _Limits(int entries, int depth, int path, int paths, int tree, int trees);
+struct _Child(option<text> name, text oid, int mode, bool directory);
+struct _Pending(option<text> base, text oid, int depth);
+
+fn limits(int entries, int depth, int path, int paths, int tree, int trees) -> _Limits {
+    _Limits(entries, depth, path, paths, tree, trees)
+}
+
+fn _path_name(option<text> base, option<text> name) -> option<text> {
+    let parent = base?;
+    let leaf = name?;
+    if leaf == "" || leaf == "." || leaf == ".." || text_contains(leaf, "/") ||
+        text_contains(leaf, "\\") || text_contains(leaf, "\0") { return none(); }
+    let first = text_byte_at(leaf, 0);
+    if text_byte_at(leaf, 1) == 58 && ((first >= 65 && first <= 90) ||
+        (first >= 97 && first <= 122)) { return none(); }
+    if parent == "" { return some(leaf); }
+    some(parent + "/" + leaf)
+}
+
+fn _tree_size(int depth, _Limits limit, int used, (int,bool) header) -> result<int> {
+    let (size, tree) = header;
+    if !tree || depth > limit.depth || size > limit.tree ||
+        used > limit.trees || size > limit.trees - used {
+        return err("Git tree exceeds configured traversal limits");
+    }
+    ok(used + size)
+}
+
+fn _entry_size(_Limits limit, int count, int used, option<text> name) -> result<int> {
+    let size = if let some(path) = name { utf8.byte_len(path) } else { 0 };
+    if count > limit.entries || size > limit.path ||
+        used > limit.paths || size > limit.paths - used {
+        return err("Git tree exceeds configured entry or path limits");
+    }
+    ok(used + size)
+}
+
+fn _walk(text commit, text root, option<_Limits> budget,
+         fn(text) -> result<(int,bool)> header,
+         mut fn(option<text>) -> result<option<_Child>> next) -> result<Snapshot> {
+    let mut todo = [_Pending(some(""), root, 0)];
+    let mut entries = list<Entry>();
+    let mut count = 0;
+    let mut paths = 0;
+    let mut trees = 0;
+    while let some(node) = list_pop(todo) {
+        if let some(limit) = budget {
+            trees = _tree_size(node.depth, limit, trees, header(node.oid)?)?;
+        }
+        // Passing an ID selects the tree. Passing none advances its cursor.
+        let mut id = some(node.oid);
+        while let some(child) = next(id)? {
+            id = none();
+            count += 1;
+            let name = _path_name(node.base, child.name);
+            if let some(limit) = budget {
+                paths = _entry_size(limit, count, paths, name)?;
+            } else if is_none(name) {
+                return err("invalid path component in Git tree " + node.oid);
+            }
+            if child.directory {
+                push(todo, _Pending(name, child.oid, node.depth + 1));
+            } else {
+                push(entries, Entry(option_unwrap_or(name, ""), is_some(name), child.oid, child.mode));
+            }
+        }
+    }
+    ok(Snapshot(commit, sorted_by(entries, |entry| entry.path)))
+}
+
+fn head(text commit, text root, mut fn(option<text>) -> result<option<_Child>> next) -> result<Snapshot> {
+    _walk(commit, root, none(), |oid| err("unexpected size request"), next)
+}
+
+fn bounded_head(text commit, text root, _Limits limit, fn(text) -> result<(int,bool)> header,
+                mut fn(option<text>) -> result<option<_Child>> next) -> result<Snapshot> {
+    _walk(commit, root, some(limit), header, next)
+}
