@@ -82,3 +82,93 @@ fn hypot(f32 x, f32 y) -> f32 {
     let b = raw.widen(y);
     raw.narrow(raw.sqrt64(a * a + b * b))
 }
+
+// For 1 + fraction in [sqrt(1/2), sqrt(2)], z has magnitude below
+// 0.172. Evaluate 2 * atanh(z) through z^23. Keep the leading term
+// separate when the answer is near zero or another term will be added.
+fn _log_tail(f64 fraction) -> f64 {
+    let z = fraction / (2f64 + fraction);
+    let square = z * z;
+    let mut series = 2f64 / 23f64;
+    series = 2f64 / 21f64 + square * series;
+    series = 2f64 / 19f64 + square * series;
+    series = 2f64 / 17f64 + square * series;
+    series = 2f64 / 15f64 + square * series;
+    series = 2f64 / 13f64 + square * series;
+    series = 2f64 / 11f64 + square * series;
+    series = 2f64 / 9f64 + square * series;
+    series = 2f64 / 7f64 + square * series;
+    series = 2f64 / 5f64 + square * series;
+    series = 2f64 / 3f64 + square * series;
+    let half = 0.5f64 * fraction * fraction;
+    z * (half + square * series) - half
+}
+
+// Split a finite positive x into 2^k * (1+f). Multiplying a subnormal
+// by 2^54 makes the leading bit explicit without any loss.
+fn _log_parts(f64 value) -> (f64, f64) {
+    let tiny = value < 2.2250738585072014e-308f64;
+    let word = raw.bits64(if tiny { value * 18014398509481984f64 } else { value });
+    let k = raw.real(word >> 52) - if tiny { 1077f64 } else { 1023f64 };
+    let part = raw.from_bits64(0x3ff0000000000000 | (word & 0xfffffffffffff));
+    if part > 1.4142135623730951f64 { return (k + 1f64, 0.5f64 * part - 1f64); }
+    (k, part - 1f64)
+}
+
+// k is small enough that multiplying by the leading part of ln(2)
+// is exact. Keep the correction for rounding 1 + value until this sum.
+fn _natural_log(f64 k, f64 fraction, f64 correction) -> f64 {
+    let tail = _log_tail(fraction) + (k * 1.9082149292705878e-10f64 + correction);
+    k * 0.6931471803691238f64 + (fraction + tail)
+}
+
+// Split the change of base factor and the reduced logarithm. The two
+// leading parts have at most 26 significant bits, so their product
+// is exact. Add the correction before rounding the final sum.
+fn _log_base(f64 integer, f64 correction, f64 fraction, f64 high, f64 low) -> f64 {
+    let tail = _log_tail(fraction);
+    let part = fraction + tail;
+    let lost = (fraction - part) + tail;
+    let expanded = part * 134217729f64;
+    let head = expanded - (expanded - part);
+    let error = ((part - head) + lost) * high + part * low;
+    if integer == 0f64 { return head * high + error; }
+    let leading = head * high;
+    let sum = integer + leading;
+    let residual = (integer - sum) + leading;
+    sum + (residual + (correction + error))
+}
+
+fn _log(f64 value, int base) -> f64 {
+    if value == 0f64 { return raw.from_bits64(0xfff0000000000000); }
+    if value < 0f64 { return raw.from_bits64(0x7ff8000000000000); }
+    if !raw.finite64(value) { return value + value; }
+    let (k, fraction) = _log_parts(value);
+    if base == 2 {
+        return _log_base(k, 0f64, fraction, 1.4426950514316559f64, -1.0542692476429138e-8f64);
+    }
+    if base == 10 {
+        return _log_base(k * 0.30102999566361177f64, k * 3.694239077158931e-13f64,
+            fraction, 0.4342944845557213f64, -2.6524694553078553e-9f64);
+    }
+    _natural_log(k, fraction, 0f64)
+}
+
+fn ln64(f64 value) -> f64 { _log(value, 0) }
+fn log2_64(f64 value) -> f64 { _log(value, 2) }
+fn log10_64(f64 value) -> f64 { _log(value, 10) }
+
+fn ln_1p64(f64 value) -> f64 {
+    if raw.abs64(value) < 5.551115123125783e-17f64 { return value; }
+    if value > -0.25f64 && value < 0.25f64 { return value + _log_tail(value); }
+    let sum = 1f64 + value;
+    if sum <= 0f64 || !raw.finite64(sum) { return ln64(sum); }
+    let error = if sum >= 2f64 { 1f64 - (sum - value) } else { value - (sum - 1f64) };
+    let (k, fraction) = _log_parts(sum);
+    _natural_log(k, fraction, error / sum)
+}
+
+fn ln(f32 value) -> f32 { raw.narrow(ln64(raw.widen(value))) }
+fn ln_1p(f32 value) -> f32 { raw.narrow(ln_1p64(raw.widen(value))) }
+fn log2(f32 value) -> f32 { raw.narrow(log2_64(raw.widen(value))) }
+fn log10(f32 value) -> f32 { raw.narrow(log10_64(raw.widen(value))) }

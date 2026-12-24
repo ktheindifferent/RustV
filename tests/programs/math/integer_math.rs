@@ -354,6 +354,11 @@ fn elementary() {
             let (root, length) = rustv::rv_roots(x, -x);
             elementary_close("sqrt", x, root, x.sqrt(), 0);
             elementary_close("hypot", x, length, x.hypot(-x), 2);
+            let (natural, increment, binary, decimal) = rustv::rv_logarithms(x);
+            elementary_close("ln", x, natural, x.ln(), 3);
+            elementary_close("ln_1p", x, increment, x.ln_1p(), 3);
+            elementary_close("log2", x, binary, x.log2(), 3);
+            elementary_close("log10", x, decimal, x.log10(), 3);
         }
     }
 }

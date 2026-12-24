@@ -221,15 +221,15 @@ function standard(vm) {
     def("math.widen", "f32", n => new Double(n));
     def("math.narrow", "f64", n => Math.fround(n.value));
     def("math.sqrt64", "f64", n => new Double(vm.wasm.math_sqrt64(n.value)));
-    def("math.ln64", "f64", n => new Double(Math.log(n.value)));
-    def("math.ln_1p64", "f64", n => new Double(Math.log1p(n.value)));
+    def("math.ln64", "f64", n => new Double(vm.wasm.math_ln64(n.value)));
+    def("math.ln_1p64", "f64", n => new Double(vm.wasm.math_ln_1p64(n.value)));
     def("math.exp_m1_64", "f64", n => new Double(Math.expm1(n.value)));
     def("math.clamp64", "f64 f64 f64", (v, lo, hi, at) => {
         if (!(lo.value <= hi.value)) throw new Diagnostic(at, "invalid clamp bounds");
         return v.value < lo.value ? lo : v.value > hi.value ? hi : v;
     });
-    def("math.log2_64", "f64", n => new Double(Math.log2(n.value)));
-    def("math.log10_64", "f64", n => new Double(Math.log10(n.value)));
+    def("math.log2_64", "f64", n => new Double(vm.wasm.math_log2_64(n.value)));
+    def("math.log10_64", "f64", n => new Double(vm.wasm.math_log10_64(n.value)));
     def("math.pow64", "f64 f64", (n, e) => new Double(Math.pow(n.value, e.value)));
     for (const name of ["sin", "cos", "tan", "asin", "acos", "sinh", "exp"]) {
         def("math." + name + "64", "f64", n => new Double(Math[name](n.value)));
@@ -291,10 +291,12 @@ function standard(vm) {
     def("math.cos", "f32", a => Math.fround(Math.cos(a)));
     def("math.atan2", "f32 f32", (y, x) => Math.fround(Math.atan2(y, x)));
     def("math.hypot", "f32 f32", (x, y) => vm.wasm.math_hypot(x, y));
-    def("math.ln", "f32", n => Math.fround(Math.log(n)));
-    def("math.ln_1p", "f32", n => Math.fround(Math.log1p(n)));
+    def("math.log2", "f32", n => vm.wasm.math_log2(n));
+    def("math.log10", "f32", n => vm.wasm.math_log10(n));
+    def("math.ln", "f32", n => vm.wasm.math_ln(n));
+    def("math.ln_1p", "f32", n => vm.wasm.math_ln_1p(n));
     def("math.exp_m1", "f32", n => Math.fround(Math.expm1(n)));
-    for (const name of ["exp", "tan", "acos", "asin", "log2", "log10"]) {
+    for (const name of ["exp", "tan", "acos", "asin"]) {
         def("math." + name, "f32", n => Math.fround(Math[name](n)));
     }
     for (const name of ["min", "max"]) {

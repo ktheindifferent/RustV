@@ -8,10 +8,6 @@ pub async fn rv_from_bits64(bits: u64) -> f64 { f64::from_bits(bits) }
 pub async fn rv_clamp64(value: f64, lower: f64, upper: f64) -> f64 { value.clamp(lower, upper) }
 
 // Floating-point operations provided by std or libm.
-pub async fn rv_log2_64(value: f64) -> f64 { value.log2() }
-pub async fn rv_log10_64(value: f64) -> f64 { value.log10() }
-pub async fn rv_ln64(value: f64) -> f64 { value.ln() }
-pub async fn rv_ln_1p64(value: f64) -> f64 { value.ln_1p() }
 pub async fn rv_exp64(value: f64) -> f64 { value.exp() }
 pub async fn rv_exp_m1_64(value: f64) -> f64 { value.exp_m1() }
 pub async fn rv_pow64(value: f64, exponent: f64) -> f64 { value.powf(exponent) }
@@ -27,10 +23,6 @@ pub async fn rv_cos(angle: f32) -> f32 { angle.cos() }
 pub async fn rv_atan2(y: f32, x: f32) -> f32 { y.atan2(x) }
 pub async fn rv_exp(value: f32) -> f32 { value.exp() }
 pub async fn rv_exp_m1(value: f32) -> f32 { value.exp_m1() }
-pub async fn rv_ln(value: f32) -> f32 { value.ln() }
-pub async fn rv_ln_1p(value: f32) -> f32 { value.ln_1p() }
-pub async fn rv_log2(value: f32) -> f32 { value.log2() }
-pub async fn rv_log10(value: f32) -> f32 { value.log10() }
 pub async fn rv_pow(value: f32, exponent: f32) -> f32 { value.powf(exponent) }
 pub async fn rv_tan(angle: f32) -> f32 { angle.tan() }
 pub async fn rv_asin(value: f32) -> f32 { value.asin() }

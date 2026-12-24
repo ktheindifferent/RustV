@@ -92,6 +92,7 @@ fn combine<T: integer>(T a, T b, int n) -> T {
     let r = m.rotate_left(if overflow { a } else { sum }, n);
     option_unwrap_or(m.checked_div(r, b), m.saturating_sub(a, b))
 }
+export fn level(f64 x) -> f64 { m.log2_64(x) + m.ln_1p64(x) }
 export fn norm(f64 a, f64 b) -> f64 { m.sqrt64(m.hypot64(a, b)) }
 export fn signed(i64 a, i64 b, int n) -> i64 { combine(a, b, n) }
 export fn unsigned(int a, int b, int n) -> int { combine(a, b, n) }

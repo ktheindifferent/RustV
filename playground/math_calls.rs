@@ -22,6 +22,14 @@ scalar! {
     math_isqrt(value: u64) -> u64 = rv_isqrt;
     math_abs(x: f32) -> f32 = rv_abs;
     math_abs64(x: f64) -> f64 = rv_abs64;
+    math_ln(value: f32) -> f32 = rv_ln;
+    math_ln_1p(value: f32) -> f32 = rv_ln_1p;
+    math_log2(value: f32) -> f32 = rv_log2;
+    math_log10(value: f32) -> f32 = rv_log10;
+    math_ln64(value: f64) -> f64 = rv_ln64;
+    math_ln_1p64(value: f64) -> f64 = rv_ln_1p64;
+    math_log2_64(value: f64) -> f64 = rv_log2_64;
+    math_log10_64(value: f64) -> f64 = rv_log10_64;
     math_sqrt64(value: f64) -> f64 = rv_sqrt64;
     math_hypot(x: f32, y: f32) -> f32 = rv_hypot;
     math_hypot64(x: f64, y: f64) -> f64 = rv_hypot64;
