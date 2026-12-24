@@ -1160,6 +1160,18 @@ One primitive requirement bound with `text op` of `=`, `>`, `>=`, `<` or `<=` an
 
 A parsed [Cargo or npm requirement](api/semver.md#choose-a-dependency-version). Each alternative holds comparators that must all hold. Read them with `semver.comparators`.
 
+### `sketch.Bloom`
+
+A [Bloom filter](api/sketch.md#skip-values-already-seen) with a fixed number of bits and hash probes. Read its shape with `sketch.bloom_size`.
+
+### `sketch.CountMin`
+
+A [Count-Min sketch](api/sketch.md#find-frequent-values): rows of saturating counters and the total of all added counts.
+
+### `sketch.HyperLogLog`
+
+A [HyperLogLog sketch](api/sketch.md#count-distinct-visitors) with `2^precision` registers for estimating distinct values.
+
 ### `strokes.Point`
 
 A position `f64 x` and `f64 y`, contact force `f64 pressure` and time `int tick` in the caller's units.

@@ -190,6 +190,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("sensors", StandardLibrary::Modules),
     ("seq", StandardLibrary::Modules),
     ("service", StandardLibrary::Modules),
+    ("sketch", StandardLibrary::Modules),
     ("source", StandardLibrary::Modules),
     ("sse", StandardLibrary::Modules),
     ("stats", StandardLibrary::Modules),
