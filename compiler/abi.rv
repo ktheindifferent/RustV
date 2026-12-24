@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only parsed signature types reach this module. An arbitrary spelling
+// must resolve to a declared record before it can enter a C header.
+struct NativeExport(text name, list<(text,text)> params, text output);
+struct NativeHeader(text source, list<text> records);
+
+fn native_name(text name, list<(text,text)> fields, bool taken) -> result<text> {
+    let mut seen = set<text>();
+    for (field, ty) in fields {
+        if !set_insert(seen, field) {
+            return err("duplicate field " + field + " in native record " + name);
+        }
+    }
+    if taken { return err("duplicate native name " + name); }
+    ok("rv_" + name)
+}
+
+fn native_scalar(text ty) -> text {
+    match ty {
+        "u64" { "uint64_t" }
+        "i64" { "int64_t" }
+        "u8" { "uint8_t" }
+        "i8" { "int8_t" }
+        "u16" { "uint16_t" }
+        "i16" { "int16_t" }
+        "u32" { "uint32_t" }
+        "i32" { "int32_t" }
+        "bool" { "bool" }
+        "f32" { "float" }
+        "f64" { "double" }
+        _ { "" }
+    }
+}
+
+// A window can only be a direct input. A byte view can also refer to
+// static storage when the function takes no borrowed arguments.
+fn native_window(text ty) -> text {
+    match ty {
+        "rustv_modules::native::View" { "View" }
+        "rustv_modules::native::Buffer" { "Buffer" }
+        "rustv_modules::native::F32View" { "F32View" }
+        "rustv_modules::native::F32Buffer" { "F32Buffer" }
+        "rustv_modules::native::F64View" { "F64View" }
+        "rustv_modules::native::F64Buffer" { "F64Buffer" }
+        "rustv_modules::native::U32View" { "U32View" }
+        "rustv_modules::native::U32Buffer" { "U32Buffer" }
+        _ { "" }
+    }
+}
+
+fn native_c_type(text ty) -> text {
+    if ty == "()" { return "void"; }
+    let scalar = native_scalar(ty);
+    if scalar != "" { return scalar; }
+    let window = native_window(ty);
+    if window != "" { return "RustV_" + window; }
+    ty
+}
+
+fn native_array_header() -> text {
+    let mut lines = ["/* Array counts measure initialized elements. The caller owns the\n",
+        "* storage and grants exclusive write access to mutable buffers. */\n",
+        "#ifndef RUSTV_ARRAYS_V1\n#define RUSTV_ARRAYS_V1\n"];
+    for (name, scalar) in [("F32", "float"), ("F64", "double"), ("U32", "uint32_t")] {
+        let suffix = " *data; uint64_t count; } RustV_" + name;
+        push(lines, "typedef struct { const " + scalar + suffix + "View;\n");
+        push(lines, "typedef struct { " + scalar + suffix + "Buffer;\n");
+    }
+    push(lines, "#endif\n\n");
+    text_join(lines, "")
+}
+
+fn native_prototype(NativeExport entry) -> text {
+    let mut args = list<text>();
+    for (name, ty) in entry.params { push(args, native_c_type(ty) + " " + name); }
+    let params = if list_len(args) == 0 { "void" } else { text_join(args, ", ") };
+    // A C caller must see a fully specified byte for a boolean result.
+    let output = if entry.output == "bool" { "uint8_t" } else { native_c_type(entry.output) };
+    text_join([output, " ", entry.name, "(", params, ");\n"], "")
+}
+
+fn native_header(list<NativeExport> exports,
+                 mut fn(text) -> option<list<(text,text)>> fields) -> result<NativeHeader> {
+    if list_len(exports) == 0 { return err("a native library needs at least one export fn"); }
+    let mut lines = ["/* Generated from RustV. Include this file from C99 or C++. */\n",
+        "#pragma once\n#include <stdbool.h>\n#include <stdint.h>\n\n",
+        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n"];
+    let mut done = set<text>();
+    let mut active = set<text>();
+    let mut memory = false;
+    let mut arrays = false;
+    for entry in exports {
+        let prefix = entry.name + ": ";
+        let mut borrowed = false;
+        // Check arguments in order and the result last. A record may only
+        // contain other value types, even when passed as a direct argument.
+        let mut types = list<text>();
+        for (param, ty) in entry.params {
+            let window = native_window(ty);
+            if window == "" {
+                push(types, ty);
+            } else {
+                borrowed = true;
+                if window == "View" || window == "Buffer" { memory = true; }
+                else { arrays = true; }
+            }
+        }
+        let view = native_window(entry.output) == "View";
+        if !view && entry.output != "()" { push(types, entry.output); }
+        for root in types {
+            // Enter children in field order, then declare the parent.
+            // A second visit to an already emitted type is a no-op.
+            let mut stack = [(root, false)];
+            while let some((ty, leave)) = list_pop(stack) {
+                if native_scalar(ty) != "" || set_contains(done, ty) { continue; }
+                let some(members) = fields(ty) else {
+                    return err(prefix + "unsupported native type " + ty +
+                        ". Use int, i64, f32, f64, bool, a fixed-width integer or a copy struct of these types");
+                };
+                if leave {
+                    set_remove(active, ty);
+                    push(lines, "typedef struct " + ty + " {\n");
+                    for (field, value) in members {
+                        push(lines, "    " + native_c_type(value) + " " + field + ";\n");
+                    }
+                    push(lines, "} " + ty + ";\n\n");
+                    set_insert(done, ty);
+                    continue;
+                }
+                if list_len(members) == 0 {
+                    return err(prefix + "empty native record " + ty + " has no portable C layout");
+                }
+                if set_len(active) >= 128 { return err(prefix + "native record nesting exceeds 128 at " + ty); }
+                if !set_insert(active, ty) { return err(prefix + "recursive native record " + ty); }
+                push(stack, (ty, true));
+                let mut i = list_len(members);
+                while i > 0 {
+                    i -= 1;
+                    let (name, value) = members[i];
+                    push(stack, (value, false));
+                }
+            }
+        }
+        if view {
+            if borrowed {
+                return err(prefix + "unsupported native type native.View as a result with borrowed inputs");
+            }
+            memory = true;
+        }
+    }
+    if memory {
+        push(lines, "/* Input windows are borrowed for one call. Pass valid initialized storage.\n");
+        push(lines, "* Buffers must be writable. No concurrent mutation during a call.\n");
+        push(lines, "* Returned views are read-only and valid until the library unloads. */\n");
+        push(lines, "#ifndef RUSTV_MEMORY_V1\n#define RUSTV_MEMORY_V1\n");
+        push(lines, "typedef struct { const uint8_t *data; uint64_t size; } RustV_View;\n");
+        push(lines, "typedef struct { uint8_t *data; uint64_t size; } RustV_Buffer;\n#endif\n\n");
+    }
+    if arrays { push(lines, native_array_header()); }
+    for entry in exports { push(lines, native_prototype(entry)); }
+    push(lines, "\n#ifdef __cplusplus\n}\n#endif\n");
+    ok(NativeHeader(text_join(lines, ""), set_values(done)))
+}

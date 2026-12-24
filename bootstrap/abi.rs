@@ -3,7 +3,11 @@
 //! parsed signatures so comments, string literals and function bodies cannot
 //! inject C or Rust code into the interface.
 use super::Result;
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(rv_scanner)]
+use super::scanner;
+use std::collections::BTreeMap;
+#[cfg(not(rv_scanner))]
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 type Fields = Vec<(String, String)>;
@@ -38,8 +42,11 @@ struct Array {
     view: &'static str,
     buffer: &'static str,
     scalar: &'static str,
+    #[cfg(not(rv_scanner))]
     c_scalar: &'static str,
+    #[cfg(not(rv_scanner))]
     c_view: &'static str,
+    #[cfg(not(rv_scanner))]
     c_buffer: &'static str,
 }
 
@@ -49,8 +56,11 @@ macro_rules! array {
             view: concat!("rustv_modules::native::", $name, "View"),
             buffer: concat!("rustv_modules::native::", $name, "Buffer"),
             scalar: $scalar,
+            #[cfg(not(rv_scanner))]
             c_scalar: $c,
+            #[cfg(not(rv_scanner))]
             c_view: concat!("RustV_", $name, "View"),
+            #[cfg(not(rv_scanner))]
             c_buffer: concat!("RustV_", $name, "Buffer"),
         }
     };
@@ -109,6 +119,43 @@ impl Interface {
         generic
     }
 
+    #[cfg(rv_scanner)]
+    fn native_name(&self, name: &str, fields: Fields) -> Result<String> {
+        let key = format!("rv_{name}");
+        let taken = self.records.contains_key(&key) || self.functions.contains_key(&key);
+        scanner::rv_native_name(name.into(), scanner::RvList::new(fields), taken)
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn record(&mut self, name: &str, fields: Fields) -> Result<()> {
+        self.records.insert(self.native_name(name, fields.clone())?, fields);
+        Ok(())
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn export(&mut self, name: &str, args: Fields, output: &str) -> Result<()> {
+        self.functions.insert(self.native_name(name, Vec::new())?, (args, output.into()));
+        Ok(())
+    }
+
+    #[cfg(rv_scanner)]
+    fn exports(&self) -> scanner::RvList<scanner::rv_NativeExport> {
+        scanner::RvList::new(
+            self.functions.iter().map(|(name, (params, output))| {
+                scanner::rv_NativeExport(name.clone(), scanner::RvList::new(params.clone()), output.clone())
+            }).collect(),
+        )
+    }
+
+    #[cfg(rv_scanner)]
+    fn declarations(&self) -> Result<(String, Vec<String>)> {
+        let header = scanner::rv_native_header(self.exports(), |ty| {
+            self.records.get(&ty).cloned().map(scanner::RvList::new)
+        })?;
+        Ok((header.p_source, header.p_records.into_vec()))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn record(&mut self, name: &str, fields: Fields) -> Result<()> {
         let mut names = BTreeSet::new();
         for (field, _) in &fields {
@@ -123,6 +170,7 @@ impl Interface {
         Ok(())
     }
 
+    #[cfg(not(rv_scanner))]
     pub fn export(&mut self, name: &str, args: Fields, output: &str) -> Result<()> {
         let key = format!("rv_{name}");
         if self.records.contains_key(&key)
@@ -133,6 +181,7 @@ impl Interface {
         Ok(())
     }
 
+    #[cfg(not(rv_scanner))]
     fn declare(
         &self,
         ty: &str,
@@ -172,6 +221,7 @@ impl Interface {
         self.declarations().map(|(header, _)| header)
     }
 
+    #[cfg(not(rv_scanner))]
     fn declarations(&self) -> Result<(String, BTreeSet<String>)> {
         if self.functions.is_empty() {
             return Err("a native library needs at least one export fn".into());
@@ -407,6 +457,7 @@ fn scalar(ty: &str) -> Option<&'static str> {
     })
 }
 
+#[cfg(not(rv_scanner))]
 fn c_type(ty: &str) -> &str {
     if let Some(a) = array(ty) {
         return if ty == a.view { a.c_view } else { a.c_buffer };

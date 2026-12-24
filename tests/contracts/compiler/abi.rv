@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_native_types_and_names() -> result<unit> {
+    trials(|n| {
+        let user = "Group" + int_text(n);
+        let ty = "rv_" + user;
+        let name = "v" + int_text(n);
+        let field = (name, "u8");
+        test.equal(native_name(user, [field], false)?, ty);
+        test.equal(native_name(user, [field], true), err("duplicate native name " + user));
+        test.equal(native_name(user, [field, field], true),
+                   err("duplicate field " + name + " in native record " + user));
+        let scalars = [("u64", "uint64_t"), ("i64", "int64_t"), ("bool", "bool"),
+                       ("u8", "uint8_t"), ("i8", "int8_t"), ("u16", "uint16_t"),
+                       ("i16", "int16_t"), ("u32", "uint32_t"), ("i32", "int32_t"),
+                       ("f32", "float"), ("f64", "double")];
+        for (word, c) in scalars {
+            test.equal(native_scalar(word), c);
+            test.equal(native_c_type(word), c);
+        }
+        test.equal(native_c_type("()"), "void");
+        test.equal(native_c_type(ty), ty);
+        test.equal(native_window(ty), "");
+        let arrays = native_array_header();
+        for label in ["View", "Buffer", "F32View", "F32Buffer", "F64View", "F64Buffer", "U32View", "U32Buffer"] {
+            let path = "rustv_modules::native::" + label;
+            test.equal(native_window(path), label);
+            test.equal(native_c_type(path), "RustV_" + label);
+            test.equal(text_contains(arrays, "} RustV_" + label + ";"), label != "View" && label != "Buffer");
+        }
+        test.equal(native_prototype(NativeExport(ty, [field, ("ok", "bool")], "bool")),
+                   "uint8_t " + ty + "(uint8_t " + name + ", bool ok);\n");
+        test.equal(native_prototype(NativeExport(ty, [], "()")), "void " + ty + "(void);\n");
+        ok(())
+    })
+}
+
+fn test_native_layout_order() -> result<unit> {
+    trials(|n| {
+        let name = "rv_run" + int_text(n);
+        let point = "rv_Point";
+        let pair = "rv_Line";
+        let view = "rustv_modules::native::View";
+        let buffer = "rustv_modules::native::Buffer";
+        let data = "rustv_modules::native::U32View";
+        let start = NativeExport(name, [("line", pair), ("p", point)], point);
+        let header = native_header([start], |ty| {
+            if ty == point { return some([("x", "f64")]); }
+            some([("a", point), ("b", point)])
+        })?;
+        test.equal(header.records, [pair, point]);
+        let records = "typedef struct rv_Point {\n    double x;\n} rv_Point;\n\n" +
+            "typedef struct rv_Line {\n    rv_Point a;\n    rv_Point b;\n} rv_Line;\n\n";
+        test.equal(text_contains(header.source, records + "rv_Point " + name + "(rv_Line line, rv_Point p);"), true);
+        test.equal(text_contains(header.source, "RUSTV_ARRAYS_V1"), false);
+        test.equal(text_contains(header.source, "RUSTV_MEMORY_V1"), false);
+        let read = NativeExport(name, [("v", view), ("b", buffer), ("i", data)], "bool");
+        let fixed = NativeExport("rv_data", [], view);
+        let wide = native_header([read, fixed], |ty| none())?;
+        test.equal(list_len(wide.records), 0);
+        test.equal(text_contains(wide.source, "RustV_View rv_data(void);"), true);
+        test.equal(text_contains(wide.source, "RUSTV_MEMORY_V1"), true);
+        test.equal(text_contains(wide.source, native_array_header()), true);
+        ok(())
+    })
+}
+
+fn test_native_layout_rejection() -> result<unit> {
+    trials(|n| {
+        let name = "rv_call" + int_text(n);
+        let prefix = name + ": ";
+        let ty = "rv_Bad";
+        let record = NativeExport(name, [("a", ty)], "()");
+        let view = "rustv_modules::native::View";
+        let err(empty) = native_header([], |key| none()) else { return err("missing exports"); };
+        test.equal(empty, "a native library needs at least one export fn");
+        let err(zero) = native_header([record], |key| some([])) else { return err("empty record"); };
+        test.equal(zero, prefix + "empty native record rv_Bad has no portable C layout");
+        let err(cycle) = native_header([record], |key| some([("x", ty)])) else { return err("cycle"); };
+        test.equal(cycle, prefix + "recursive native record rv_Bad");
+        let window = NativeExport(name, [("a", "rustv_modules::native::F32Buffer")], view);
+        let err(escape) = native_header([window], |key| none()) else { return err("escaped view"); };
+        test.equal(escape, prefix + "unsupported native type native.View as a result with borrowed inputs");
+        let mixed = NativeExport(name, [("x", ty), ("y", view)], view);
+        let err(bad) = native_header([mixed], |key| none()) else { return err("unbound"); };
+        test.equal(bad, prefix + "unsupported native type " + ty +
+                   ". Use int, i64, f32, f64, bool, a fixed-width integer or a copy struct of these types");
+        let hidden = native_header([record], |key| if key == ty { some([("x", view)]) } else { none() });
+        test.equal(is_err(hidden), true);
+        ok(())
+    })
+}
+
+fn test_native_layout_depth() -> result<unit> {
+    let mut types = map<text,list<(text,text)>>();
+    let entry = NativeExport("rv_call", [], "rv_T0");
+    for i in 0..128 {
+        let next = if i == 127 { "u32" } else { "rv_T" + int_text(i + 1) };
+        put(types, "rv_T" + int_text(i), [("value", next)]);
+    }
+    let header = native_header([entry], |key| map_get(types, key))?;
+    test.equal(list_len(header.records), 128);
+    put(types, "rv_T127", [("value", "rv_T128")]);
+    put(types, "rv_T128", [("value", "u32")]);
+    let err(issue) = native_header([entry], |key| map_get(types, key)) else { return err("depth limit"); };
+    test.equal(issue, "rv_call: native record nesting exceeds 128 at rv_T128");
+    ok(())
+}
