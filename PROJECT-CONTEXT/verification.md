@@ -1595,6 +1595,14 @@ Replay `0` for an exact 4,096-sample converted block and an interrupted
 full write. Check reader errors at the first read, at refill and while
 skipping the tail of a downsampled recording.
 
+Run `python3 tools/contracts.py stdlib.net stdlib.net_lifetime --stage 2 --cases 256 --seed 962745 --sdk-coverage --timeout 1200`.
+Keep the peer open in `test_net_pending_close` so a remote EOF cannot
+stand in for cancellation. A group must make no progress before the
+first close. Vary the closing order and require exactly one result
+per task before its operation times out. In `net_lifetime.rv`, close
+from inside the accept callback and check the revision after closing
+through multiple aliases.
+
 Run `python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2 --cases 256 --seed 182713 --sdk-coverage --timeout 1200`.
 Keep `tcp_connect_detailed` and both directions of `tcp_finish` inside
 `trials` so the case trace includes these calls. Use loopback only.

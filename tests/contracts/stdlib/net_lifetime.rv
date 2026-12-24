@@ -24,9 +24,6 @@ fn test_shared_socket_close() -> result<unit> {
 }
 
 fn test_listener_dispatch() -> result<unit> {
-    let state: task.Slot<option<int>> = task.slot();
-    let missing = _Socket(state, task.cancellation());
-    test.equal(_current(missing), none::<int>());
     trials(|n| {
         let listener = _socket("bound");
         let item = tcp_accept(listener, n, |name, stop, delay| {
@@ -38,6 +35,40 @@ fn test_listener_dispatch() -> result<unit> {
         test.equal(tcp_accept(listener, n, |a, stop, ms| err::<option<int>>("failed")), err("failed"));
         listener_close(listener);
         test.equal(tcp_accept(listener, 0, |a, stop, ms| ok(some(1))), err("socket closed"));
+        ok(())
+    })
+}
+
+fn test_socket_cancel_during_accept() -> result<unit> {
+    trials(|n| {
+        let missing: task.Slot<option<int>> = task.slot();
+        test.equal(_current(_Socket(missing, task.cancellation())), none::<int>());
+        let listener = _socket(n);
+        let alias = listener;
+        let pending = tcp_accept(listener, n, |id, token, delay| {
+            test.equal((id, delay), (n, n));
+            test.expect(!task.is_cancelled(token), "unexpected cancellation");
+            listener_close(alias);
+            test.expect(task.is_cancelled(token), "accept kept a separate stop token");
+            test.equal(_current(listener), none::<int>());
+            ok(none::<int>())
+        });
+        test.equal(pending?, none());
+        // Race a second set of aliases from a live socket. Only the
+        // first close can publish the empty state at revision two.
+        let shared = _socket(n);
+        let copies = [for i in 0..1+n%8 { i }];
+        let revisions = task.map_limit(copies, 3, |i| {
+            if i%3 == 0 { listener_close(shared); }
+            else if i%3 == 1 { tcp_close(shared); }
+            else { udp_close(shared); }
+            task.slot_read(shared.state).revision
+        })?;
+        test.equal(revisions, [for i in copies { 2 }]);
+        test.equal(task.slot_read(shared.state).value, some(none::<int>()));
+        test.expect(task.is_cancelled(shared.stop), "lost shared cancellation");
+        test.equal(tcp_accept(alias, MAX_INT, |v, stop, ms| err::<option<int>>("polled")),
+                   err("socket closed"));
         ok(())
     })
 }

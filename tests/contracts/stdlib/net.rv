@@ -6,6 +6,7 @@ use std error;
 use std bytes;
 use std buffer;
 use std test;
+use std task;
 
 const SOCKET_MS = 10000;
 
@@ -154,4 +155,69 @@ fn test_net_last_reference() -> result<unit> {
     test.equal(done, "socket closed");
     net.udp_close(other);
     ok(())
+}
+
+fn test_net_pending_close() -> result<unit> {
+    trials(|n| {
+        // A subset of draws needs real sockets. Use ephemeral loopback
+        // ports, one connection, and multiple readers of the same handles.
+        if n % 32 > 2 { return ok(()); }
+        let count = 1 + n % 3;
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let client = net.tcp_connect(room.address, SOCKET_MS)?;
+        let some(peer) = net.tcp_accept(room, SOCKET_MS)? else { return err("missing peer"); };
+        let socket = net.udp_bind("127.0.0.1:0")?;
+        let ready = task.channel(3 * count)?;
+        let jobs: task.Group<result<text>> = task.group();
+        for i in 0..count {
+            task.submit(jobs, room, |listener| -> result<text> {
+                task.send(ready.sender, "accept")?;
+                let err(reason) = net.tcp_accept(listener, 60000) else { return err("accept ended early"); };
+                if reason != "socket closed" { return err(reason); }
+                ok("accept")
+            });
+            task.submit(jobs, client, |stream| -> result<text> {
+                task.send(ready.sender, "read")?;
+                let err(reason) = net.tcp_read(stream, 1 + n%64, 60000) else { return err("read ended early"); };
+                if reason != "socket closed" { return err(reason); }
+                ok("read")
+            });
+            task.submit(jobs, socket, |udp| -> result<text> {
+                task.send(ready.sender, "receive")?;
+                let err(reason) = net.udp_receive(udp, 60000) else { return err("receive ended early"); };
+                if reason != "socket closed" { return err(reason); }
+                ok("receive")
+            });
+        }
+        let mut accepts = 0;
+        let mut reads = 0;
+        let mut receives = 0;
+        for i in 0..3*count {
+            let some(label) = task.receive_timeout(ready.receiver, SOCKET_MS) else {
+                return err("missing socket waiter");
+            };
+            if label == "accept" { accepts += 1; }
+            else if label == "read" { reads += 1; }
+            else if label == "receive" { receives += 1; }
+        }
+        test.equal((accepts, reads, receives), (count, count, count));
+        test.expect(is_none(task.next_timeout(jobs, 1)?), "socket waiter completed before close");
+        // Change the closing order. Keep the peer alive so a read cannot
+        // complete from a remote EOF instead of the shared cancellation.
+        for i in 0..3 {
+            let which = (i + n%3)%3;
+            if which == 0 { net.listener_close(room); }
+            else if which == 1 { net.tcp_close(client); }
+            else { net.udp_close(socket); }
+            let label = ["accept", "read", "receive"][which];
+            for j in 0..count {
+                let some(next) = task.next_timeout(jobs, SOCKET_MS)? else { return err("waiter not woken"); };
+                let some(done) = next else { return err("missing waiter result"); };
+                test.equal(done?, label);
+            }
+        }
+        test.expect(is_none(task.next(jobs)?), "extra socket completion");
+        net.tcp_close(peer);
+        ok(())
+    })
 }

@@ -938,6 +938,12 @@ at the scalar and Punycode byte limits with labels one unit too large.
 
 ## Check TCP and UDP
 
+Run `python3 tools/contracts.py stdlib.net stdlib.net_lifetime --stage 2 --cases 256 --seed 962745 --sdk-coverage --timeout 1200`.
+Replay `2` to start three tasks for each of TCP accept, TCP read
+and UDP receive on loopback. Each task signals readiness before it
+waits. Closing one handle must release only that group, each with
+the error `socket closed`. The TCP peer stays open throughout.
+
 Run `python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2`
 for loopback checks. The [socket tests](../tests/contracts/stdlib/net.rv)
 compare complete messages against explicit network-order headers,
