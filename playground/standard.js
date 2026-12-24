@@ -228,7 +228,7 @@ function standard(vm) {
     def("math.exp_m1_64", "f64", n => new Double(vm.wasm.math_exp_m1_64(n.value)));
     def("math.clamp64", "f64 f64 f64", (v, lo, hi, at) => {
         if (!(lo.value <= hi.value)) throw new Diagnostic(at, "invalid clamp bounds");
-        return v.value < lo.value ? lo : v.value > hi.value ? hi : v;
+        return new Double(vm.wasm.math_clamp64(v.value, lo.value, hi.value));
     });
     def("math.log2_64", "f64", n => new Double(vm.wasm.math_log2_64(n.value)));
     def("math.log10_64", "f64", n => new Double(vm.wasm.math_log10_64(n.value)));

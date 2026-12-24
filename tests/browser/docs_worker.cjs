@@ -369,6 +369,8 @@ require("./pearlight.cjs")(options => {
                math.saturating_int64(-2f64) == 0 && math.saturating_int64(12.75f64) == 12 &&
                math.min64(5f64, nan) == 5f64 && math.max64(nan, 6f64) == 6f64 &&
                math.bits64(math.clamp64(-0f64, 0f64, 2f64)) == 0x8000000000000000 &&
+               math.clamp64(-2f64, 0f64, 1f64) == 0f64 && math.clamp64(2f64, 0f64, 1f64) == 1f64 &&
+               math.is_nan64(math.clamp64(nan, 0f64, 1f64)) &&
                math.bits(clamp(-0.0, 0.0, 2.0)) == 0x80000000 &&
                math.bits64(math.abs64(-0f64)) == 0 && math.exp64(0f64) == 1f64 &&
                math.ln(1.0) == 0.0 && math.log2(8.0) == 3.0 && math.log10(100.0) == 2.0 {

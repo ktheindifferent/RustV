@@ -21,6 +21,7 @@ scalar! {
     math_mul_high(x: u64, y: u64) -> u64 = rv_mul_high;
     math_isqrt(value: u64) -> u64 = rv_isqrt;
     math_abs(x: f32) -> f32 = rv_abs;
+    math_clamp64(x: f64, lower: f64, upper: f64) -> f64 = rv_clamp64;
     math_abs64(x: f64) -> f64 = rv_abs64;
     math_pow(value: f32, exponent: f32) -> f32 = rv_pow;
     math_pow64(value: f64, exponent: f64) -> f64 = rv_pow64;

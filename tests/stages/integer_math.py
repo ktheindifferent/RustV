@@ -92,6 +92,14 @@ with TemporaryDirectory(prefix="RustV integer math ") as tmp:
     subprocess.run([STAGES[-1], "build", "-O", overflow, "-o", app], check=True, timeout=180)
     result = subprocess.run([app], capture_output=True, timeout=30)
     assert result.returncode and b"overflow" in result.stderr, result
+    limits = work / "limits.rv"
+    for lower, upper in [("2f64", "1f64"), ("math.sqrt64(-1f64)", "0f64"),
+                         ("0f64", "math.sqrt64(-1f64)")]:
+        limits.write_text("use std math;\nfn main() { print(int_text(math.bits64("
+                          f"math.clamp64(0f64, {lower}, {upper})))); }}\n", encoding="utf-8")
+        subprocess.run([STAGES[-1], "build", limits, "-o", app], check=True, timeout=180)
+        failed = subprocess.run([app], capture_output=True, timeout=30)
+        assert failed.returncode and b"invalid clamp bounds" in failed.stderr, failed
     shadow = work / "shadow.rv"
     shadow.write_text("""fn int_text(int n) -> text { if n == 1 { "one" } else { "other" } }
 fn parse_int(text input) -> int { if input == "one" { 1 } else { 0 } }

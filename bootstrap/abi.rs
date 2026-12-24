@@ -343,7 +343,7 @@ impl Interface {
             code.push_str(&super::synchronous::native_algorithms(true)?);
         }
         code.push_str("\n} pub mod math {\n");
-        code.push_str(&SCALAR_MATH.replace("pub async fn ", "pub fn "));
+        code.push_str(&SCALAR_MATH.replace("async fn ", "fn "));
         if math {
             code.push_str(&super::synchronous::math_algorithms(false)?);
         }
@@ -408,7 +408,7 @@ impl Interface {
             code.push_str(&super::synchronous::native_algorithms(false)?);
         }
         code.push_str("\n} pub mod math {\n");
-        code.push_str(&SCALAR_MATH.replace("pub async fn ", "pub fn "));
+        code.push_str(&SCALAR_MATH.replace("async fn ", "fn "));
         if math {
             code.push_str(&super::synchronous::math_algorithms(false)?);
         }

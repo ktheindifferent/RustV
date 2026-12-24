@@ -713,6 +713,11 @@ even without a module import. Reuse `sqrt64` between precisions.
 `python3 tests/interop/native_library.py` links the generated code and
 checks the sign, exponent boundaries and NaN behavior in a `no_std` host.
 
+Use ordered bounds in `clamp64` and return the original value on ties,
+including opposite signs of zero. The native bridge raises a panic only
+on invalid bounds. In the playground reject those bounds before crossing
+the WebAssembly boundary so a program receives a source diagnostic.
+
 `stdlib/modules/math_values.rs` combines these algorithms with host
 primitives from `math.rs`. Standalone, C and borrowed-slice outputs
 compile the scalar source using `math_algorithms` in
