@@ -55,7 +55,16 @@ pub use super::local_socket_unavailable::*;
 pub fn rv_read_stdin(limit: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
         let mut bytes = Vec::new();
-        io::stdin().lock().take(limit).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        let mut input = io::stdin().lock();
+        let mut block = [0u8; 16384];
+        read::rustv::rv_read_stdin(limit, block.len() as u64, |size| match input.read(&mut block[..size as usize]) {
+            Ok(count) => {
+                bytes.extend_from_slice(&block[..count]);
+                Ok(Some(count as u64))
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
+            Err(e) => Err(e.to_string()),
+        })?;
         Ok(Arc::from(bytes))
     }))
 }

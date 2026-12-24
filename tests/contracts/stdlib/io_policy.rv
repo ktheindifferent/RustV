@@ -295,3 +295,51 @@ fn test_stream_tail_completion() -> result<unit> {
         ok(())
     })
 }
+
+fn test_stream_cursor() -> result<unit> {
+    trials(|n| {
+        let mut calls = 0;
+        test.equal(tell(true, || { calls += 1; ok(n) }),
+                   err("standard input does not support absolute positioning"));
+        test.equal(close(true, || { calls += 1; ok(()) }), err("cannot close standard input"));
+        test.equal(calls, 0);
+        test.equal(tell(false, || ok(n))?, n);
+        test.equal(tell(false, || err("unseekable")), err("unseekable"));
+        test.equal(close(false, || err("already closed")), err("already closed"));
+        close(false, || { calls += 1; ok(()) })?;
+        test.equal(calls, 1);
+        let byte = n % 256;
+        test.equal(peek_byte(byte), some(byte));
+        test.equal(read_byte(byte, || { calls += 1; }), some(byte));
+        test.equal(read_byte(256, || { calls += 1; }), none::<int>());
+        test.equal(peek_byte(MAX_INT), none::<int>());
+        test.equal(calls, 2);
+        ok(())
+    })
+}
+
+fn test_stream_stdin_prefix() -> result<unit> {
+    trials(|n| {
+        let limit = n % 100000;
+        let length = draw(n, 1) % 100000;
+        let mut got = 0;
+        let mut calls = 0;
+        read_stdin(limit, 16384, |size| {
+            test.expect(size > 0 && size <= 16384, "positive bounded request");
+            test.expect(size <= limit - got, "must leave the next byte");
+            calls += 1;
+            if calls % 3 == 1 { return ok(none()); }
+            let chunk = if size < 1031 { size } else { 1031 };
+            let count = if chunk < length - got { chunk } else { length - got };
+            got += count;
+            ok(some(count))
+        })?;
+        test.equal(got, if length < limit { length } else { limit });
+        test.equal(calls == 0, limit == 0);
+        test.equal(read_stdin(MAX_INT, 16384, |size| ok(some(size + 1))), err("input exceeds requested size"));
+        test.equal(read_stdin(1, 1, |size| err("failed")), err("failed"));
+        test.equal(read_stdin(1, 0, |size| ok(some(0))), err("empty input buffer"));
+        test.equal(read_stdin(0, 1, |size| err("unexpected read")), ok(()));
+        ok(())
+    })
+}

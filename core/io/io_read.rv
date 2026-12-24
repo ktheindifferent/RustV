@@ -202,3 +202,43 @@ fn tail_lines(int count, mut fn() -> result<option<text>> read) -> result<list<t
     }
     ok(lines)
 }
+
+// A file reports its absolute byte position. Stdin may be a pipe and must
+// never invoke either file operation, even when it is redirected.
+fn tell(bool standard, mut fn() -> result<int> position) -> result<int> {
+    if standard { return err("standard input does not support absolute positioning"); }
+    position()
+}
+
+fn close(bool standard, mut fn() -> result<unit> release) -> result<unit> {
+    if standard { return err("cannot close standard input"); }
+    release()
+}
+
+// Keep the cursor locked between inspection and consumption. An empty
+// buffer represents EOF and a zero byte is an ordinary value.
+fn peek_byte(int first) -> option<int> {
+    if first < 256 { some(first) } else { none() }
+}
+
+fn read_byte(int first, mut fn() -> unit advance) -> option<int> {
+    let byte = peek_byte(first)?;
+    advance();
+    some(byte)
+}
+
+// read_stdin stops at the limit and leaves the next byte untouched.
+// Unlike read_all, it must not reserve an extra byte to detect overflow.
+// The worker appends each chunk to one buffer while holding the stdin lock.
+fn read_stdin(int limit, int capacity, mut fn(int) -> result<option<int>> receive) -> result<unit> {
+    if capacity == 0 { return err("empty input buffer"); }
+    let mut remaining = limit;
+    while remaining > 0 {
+        let size = if remaining < capacity { remaining } else { capacity };
+        let some(count) = receive(size)? else { continue; };
+        if count == 0 { break; }
+        if count > size { return err("input exceeds requested size"); }
+        remaining -= count;
+    }
+    ok(())
+}

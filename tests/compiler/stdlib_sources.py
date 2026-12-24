@@ -106,6 +106,7 @@ def main():
             "fs.find_stamped"} <= set(functions["fs"]["rustv"])
     assert {"fs.create_text", "fs.replace_text", "fs.replace_text_exact", "fs.replace_text_with_mode",
             "fs.replace_text_preserving_mode"} <= set(functions["fs"]["rustv"])
+    assert {"io.close", "io.tell", "io.peek_byte", "io.read_byte", "io.read_stdin"} <= set(functions["io"]["rustv"])
     assert {"io.read_chunk", "io.read_chunk_detailed", "io.read_up_to", "io.read_exact",
             "io.read_all", "io.seek_tail", "io.skip"} <= set(functions["io"]["rustv"])
     assert {"io.next_line", "io.next_line_bounded", "io.read_line", "io.read_until"} <= set(functions["io"]["rustv"])

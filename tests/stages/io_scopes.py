@@ -22,7 +22,7 @@ def exercise(app, work):
     (work / "orders").write_bytes(records.encode())
     before = set(work.iterdir())
     expected = b"1 1\n2 2\n3 3\nrow 1 has 4\nrow 2 has 8\nscopes ok\n"
-    actual = subprocess.check_output([app], input=b"0\n", cwd=work, timeout=45)
+    actual = subprocess.check_output([app], input=packet[:65537] + b"0\n", cwd=work, timeout=45)
     assert actual.replace(b"\r\n", b"\n") == expected, actual
     assert (work / "copy").read_bytes() == packet
     assert (work / "part").read_bytes() == packet[:65537]

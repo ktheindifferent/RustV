@@ -204,9 +204,10 @@ pub async fn rv_stdin_terminal() -> bool {
 
 pub fn rv_close(reader: Reader) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
-        let file = reader.0.ok_or("cannot close standard input")?;
-        file.take()?;
-        Ok(())
+        rustv::rv_close(reader.0.is_none(), || {
+            reader.0.as_ref().expect("file input").take()?;
+            Ok(())
+        })
     }))
 }
 
@@ -227,18 +228,21 @@ pub async fn rv_with_reader<T>(
 
 pub fn rv_tell(reader: Reader) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
-        reader.with_file(|input| input.stream_position())
+        rustv::rv_tell(reader.0.is_none(), || {
+            reader.with_file(|input| input.stream_position())
+        })
     }))
 }
 
 fn single(reader: Reader, consume: bool) -> TaskFuture<Result<Option<u64>, String>> {
     Box::pin(worker(move || {
         reader.with_reader(|input| {
-            let value = input.fill_buf()?.first().copied();
-            if consume && value.is_some() {
-                input.consume(1);
-            }
-            Ok(value.map(u64::from))
+            let first = input.fill_buf()?.first().map_or(256, |&byte| byte as u64);
+            Ok(if consume {
+                rustv::rv_read_byte(first, || input.consume(1))
+            } else {
+                rustv::rv_peek_byte(first)
+            })
         })
     }))
 }
