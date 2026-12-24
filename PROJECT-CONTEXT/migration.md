@@ -291,6 +291,10 @@ returns `none()` to the shared retry loop. Check missing paths with
 past EOF. `read_stdin` consumes at most the requested prefix, including
 a full unsigned length. Never probe the next byte as `read_all` does.
 Keep the cursor locked while `read_byte` decides whether to advance.
+`read_remaining` uses the same short-read loop as `read_stdin` without
+a prefix limit. Keep one byte buffer until EOF, then validate UTF-8
+once. The release of the cursor lock need not wait for decoding.
+`seek` rejects offsets above the signed range before any OS call.
 Check `python3 tools/contracts.py stdlib.io stdlib.io_policy`. The adapter
 in `stdlib/modules/io/io_stream.rs` holds the cursor lock across retries and
 seek fallback and keeps native errors intact. RustV uses the last two

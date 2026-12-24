@@ -172,7 +172,7 @@ ADAPTER_SIGNATURES = {
     "io.close", "io.tell", "io.peek_byte", "io.read_byte", "io.read_stdin",
     "io.next_line", "io.next_line_bounded", "io.read_until",
     "io.read_chunk", "io.read_chunk_detailed", "io.read_up_to", "io.read_exact",
-    "io.read_all", "io.seek_tail", "io.skip",
+    "io.read_all", "io.read_remaining", "io.seek", "io.seek_tail", "io.skip",
     "glob.open", "glob.next",
     "fs.stage_text", "fs.update_text", "fs.publish_staged",
     "fs.file_stamp", "fs.entry_exists", "fs.entries", "fs.remove_stamped",

@@ -149,7 +149,7 @@ def main():
     assert {"io.open", "io.open_detailed", "io.open_text_file"} <= set(functions["io"]["rustv"])
     assert {"io.close", "io.tell", "io.peek_byte", "io.read_byte", "io.read_stdin"} <= set(functions["io"]["rustv"])
     assert {"io.read_chunk", "io.read_chunk_detailed", "io.read_up_to", "io.read_exact",
-            "io.read_all", "io.seek_tail", "io.skip"} <= set(functions["io"]["rustv"])
+            "io.read_all", "io.read_remaining", "io.seek", "io.seek_tail", "io.skip"} <= set(functions["io"]["rustv"])
     assert {"io.next_line", "io.next_line_bounded", "io.read_line", "io.read_until"} <= set(functions["io"]["rustv"])
     assert {"io.tail_lines", "io.prompt_line", "io.secret_line", "io.write_line"} <= set(functions["io"]["rustv"])
     assert {"io.write", "io.write_bytes", "io.write_text", "io.flush"} <= set(functions["io"]["rustv"])

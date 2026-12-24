@@ -15,6 +15,7 @@ def exercise(app, work):
     (work / "lines").write_bytes("🌱\r\n\n".encode() + b"z" * 100_000 + b"\r\n\xff\nok\nhi\r")
     (work / "numbers").write_bytes(b"1\r\n2\n3")
     (work / "packet").write_bytes(packet)
+    (work / "unicode").write_bytes(b"x" * 8191 + "茶".encode() + b"y" * 16381 + "🌱\r\n".encode())
     (work / "protected").write_bytes(b"original")
     (work / "unchanged").write_bytes(b"original")
     orders = ({"name": k, "units": v} for k, v in zip("ABX茶", (3, 1, "wrong", 8)))

@@ -78,6 +78,14 @@ fn read_all(int limit, mut fn(int) -> result<int> receive) -> result<unit> {
     ok(())
 }
 
+// File positions use a signed offset on the supported operating systems.
+// Check the range before touching a buffered cursor, even past EOF.
+fn seek(bool standard, int offset, mut fn(int) -> result<int> move_to) -> result<int> {
+    if standard { return err("standard input does not support absolute positioning"); }
+    if offset > 0x7fffffffffffffff { return err("offset exceeds the signed seek range"); }
+    move_to(offset)
+}
+
 fn seek_tail(int length, mut fn(i64) -> result<int> seek) -> result<int> {
     let some(distance) = to_i64(length) else {
         return err("tail length exceeds the signed seek range");
@@ -244,18 +252,31 @@ fn read_byte(int first, mut fn() -> unit advance) -> option<int> {
     some(byte)
 }
 
-// read_stdin stops at the limit and leaves the next byte untouched.
-// Unlike read_all, it must not reserve an extra byte to detect overflow.
-// The worker appends each chunk to one buffer while holding the stdin lock.
-fn read_stdin(int limit, int capacity, mut fn(int) -> result<option<int>> receive) -> result<unit> {
+// Hold one lock across every short read. A missing count is an
+// interruption. Only zero means EOF. Bounded reads never probe past the
+// caller's prefix. Text is decoded once after all fragments arrive.
+fn _collect_input(option<int> limit, int capacity,
+                  mut fn(int) -> result<option<int>> receive) -> result<unit> {
     if capacity == 0 { return err("empty input buffer"); }
     let mut remaining = limit;
-    while remaining > 0 {
-        let size = if remaining < capacity { remaining } else { capacity };
+    loop {
+        let mut size = capacity;
+        if let some(left) = remaining {
+            if left == 0 { break; }
+            if left < size { size = left; }
+        }
         let some(count) = receive(size)? else { continue; };
         if count == 0 { break; }
         if count > size { return err("input exceeds requested size"); }
-        remaining -= count;
+        if let some(left) = remaining { remaining = some(left - count); }
     }
     ok(())
+}
+
+fn read_stdin(int limit, int capacity, mut fn(int) -> result<option<int>> receive) -> result<unit> {
+    _collect_input(some(limit),capacity,receive)
+}
+
+fn read_remaining(int capacity, mut fn(int) -> result<option<int>> receive) -> result<unit> {
+    _collect_input(none(),capacity,receive)
 }

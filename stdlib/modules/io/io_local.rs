@@ -27,13 +27,21 @@ pub fn rv_tail_lines(
 
 pub fn rv_read_remaining(reader: TextReader) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
-        let mut value = String::new();
-        reader
-            .lock()
-            .map_err(|e| e.to_string())?
-            .read_to_string(&mut value)
-            .map_err(|e| e.to_string())?;
-        Ok(value)
+        let mut input = reader.lock().map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        read::rustv::rv_read_remaining(input.capacity() as u64, |size| {
+            let part = match input.fill_buf() {
+                Ok(part) => part,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(None),
+                Err(e) => return Err(e.to_string()),
+            };
+            let count = part.len().min(size as usize);
+            bytes.extend_from_slice(&part[..count]);
+            input.consume(count);
+            Ok(Some(count as u64))
+        })?;
+        drop(input);
+        String::from_utf8(bytes).map_err(|_| "stream did not contain valid UTF-8".to_owned())
     }))
 }
 

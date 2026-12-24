@@ -384,3 +384,47 @@ fn test_open_retries_only_interruptions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_absolute_seek_limits() -> result<unit> {
+    trials(|n| {
+        let offset = [0,1,0x7fffffffffffffff,0x8000000000000000,MAX_INT,n][n%6];
+        let mut calls = 0;
+        let file = seek(false,offset,|position| {
+            calls += 1;
+            test.equal(position,offset);
+            ok(position)
+        });
+        let valid = is_some(to_i64(offset));
+        test.equal(is_ok(file),valid);
+        if let ok(position) = file { test.equal(position,offset); }
+        test.equal(seek(true,offset,|position| {
+            calls += 1;
+            ok(position)
+        }),err("standard input does not support absolute positioning"));
+        test.equal(calls,if valid { 1 } else { 0 });
+        test.equal(seek(false,offset >> 1,|position| err("closed")),err("closed"));
+        ok(())
+    })
+}
+
+fn test_remaining_text_chunks() -> result<unit> {
+    trials(|n| {
+        let width = 1 + n%2048;
+        let chunks = draw(n,1)%7;
+        let mut calls = 0;
+        let result = read_remaining(width, |size| {
+            test.equal(size,width);
+            calls += 1;
+            if calls%2 == 1 { return ok(none()); }
+            if calls <= chunks*2 { return ok(some(1 + n%width)); }
+            if n%2 == 0 { return err("read error"); }
+            ok(some(0))
+        });
+        test.equal(calls,2*(chunks+1));
+        if n%2 == 0 { test.equal(result,err("read error")); }
+        else { test.equal(result,ok(())); }
+        test.equal(read_remaining(0, |size| ok(some(0))),err("empty input buffer"));
+        test.equal(read_remaining(width, |size| ok(some(size+1))),err("input exceeds requested size"));
+        ok(())
+    })
+}

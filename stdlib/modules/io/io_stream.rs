@@ -124,12 +124,12 @@ pub fn rv_read_exact(reader: Reader, size: u64) -> TaskFuture<Result<Arc<[u8]>, 
     }))
 }
 
-fn position(reader: Reader, target: SeekFrom) -> TaskFuture<Result<u64, String>> {
-    Box::pin(worker(move || reader.with_file(|input| input.seek(target))))
-}
-
 pub fn rv_seek(reader: Reader, offset: u64) -> TaskFuture<Result<u64, String>> {
-    position(reader, SeekFrom::Start(offset))
+    Box::pin(worker(move || {
+        rustv::rv_seek(reader.0.is_none(), offset, |position| {
+            reader.with_file(|input| input.seek(SeekFrom::Start(position)))
+        })
+    }))
 }
 
 pub fn rv_seek_tail(reader: Reader, length: u64) -> TaskFuture<Result<u64, String>> {

@@ -17,6 +17,7 @@ fn inspect() -> result<unit> {
     if io.read_until(input, 0, 2)? != some(b"BC") || io.read_until(input, 0, 2)? != some(b"") ||
        io.tell(alias)? != 5 { return err("delimiter"); }
     if is_ok(io.read_until(input, 256, 3)) || is_ok(io.read_until(input, 1, 0)) ||
+       is_ok(io.seek(input, 0x8000000000000000)) || is_ok(io.seek(alias, 0xffffffffffffffff)) ||
        is_ok(io.read_exact(input, 16777217)) || is_ok(io.next_line_bounded(input, 0)) ||
        is_ok(io.next_line_bounded(input, 16777217)) || io.tell(alias)? != 5 {
         return err("invalid bounds advanced input");
@@ -118,11 +119,29 @@ fn rows() -> result<unit> {
     ok(())
 }
 
+fn text_tail() -> result<unit> {
+    let file = io.open_text_file(path("unicode"))?;
+    let alias = file;
+    let rest = io.read_remaining(file)?;
+    if rest != text.repeat("x", 8191) + "茶" + text.repeat("y", 16381) + "🌱\r\n" ||
+       io.read_remaining(alias)? != "" { return err("shared text cursor"); }
+    let invalid = io.open_text_file(path("lines"))?;
+    if is_ok(io.read_remaining(invalid)) || io.read_remaining(invalid)? != "" {
+        return err("malformed text must consume through EOF");
+    }
+    let last = io.open_text_file(path("numbers"))?;
+    if io.tail_lines(last, 1)? != ["3"] || io.read_remaining(last)? != "" {
+        return err("text cursor after tail");
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
     let missing = path("missing");
     let err(message) = io.open(missing) else { return err("opened absent input"); };
     let err(problem) = io.open_text_file(missing) else { return err("opened absent text file"); };
     if message != problem || is_ok(io.open_detailed(missing)) { return err("open diagnostics"); }
+    text_tail()?;
     inspect()?;
     lines()?;
     binary()?;
@@ -142,7 +161,7 @@ fn main() -> result<unit> {
     let prefix = io.read_stdin(65537)?;
     if prefix != io.read_exact(io.open(path("packet"))?, 65537)? { return err("bounded prefix"); }
     let stdin = io.stdin();
-    if is_ok(io.close(stdin)) || is_ok(io.tell(stdin)) ||
+    if is_ok(io.close(stdin)) || is_ok(io.tell(stdin)) || is_ok(io.seek(stdin, 0)) ||
        io.peek_byte(stdin)? != some(48) || io.next_line_bounded(stdin, 1)? != some("0") ||
        io.read_byte(stdin)? != none() { return err("stdin"); }
     print("scopes ok");

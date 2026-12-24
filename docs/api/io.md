@@ -207,7 +207,7 @@ Move to `length` bytes before the end and return the resulting absolute offset. 
 
 ### `io.seek`
 
-Set the absolute byte offset from the file’s start and return the new position. Standard input does not support this operation.
+Set the absolute byte offset from the file’s start and return the new position. You can seek past the end of the file. Offsets above `0x7fffffffffffffff` fail without moving the cursor. Standard input does not support this operation.
 
 ## Read a log as text
 
