@@ -132,14 +132,18 @@ fn test_link_header_framing() -> result<unit> {
 }
 
 fn test_client_pool_and_body_limits() -> result<unit> {
-    test.equal(client(256, 1, 255, 8, |n| true), err("HTTP capacity too large"));
-    test.equal(client(0, 1, 255, 8, |n| true), err("invalid HTTP client capacity"));
-    test.equal(client(9, 1, 255, 8, |n| true), err("invalid HTTP client capacity"));
-    test.equal(client(8, 0, 255, 8, |n| true), err("invalid HTTP client timeout"));
-    test.equal(client(8, 1, 255, 8, |n| false), err("invalid HTTP client timeout"));
     trials(|n| {
-        let count = n % 8 + 1;
-        test.equal(client(count, count, 255, 8, |ms| ms == count)?, count);
+        let permits = 1 + n%64;
+        let width = permits + 1 + draw(n, 0)%1024;
+        let delay = 1 + draw(n, 1)%1000000;
+        // Check the platform width before the permit budget. A clock
+        // that cannot represent the chosen delay must also refuse it.
+        test.equal(client(width+1, delay, width, permits, |ms| true), err("HTTP capacity too large"));
+        test.equal(client(0, delay, width, permits, |ms| true), err("invalid HTTP client capacity"));
+        test.equal(client(permits+1, delay, width, permits, |ms| true), err("invalid HTTP client capacity"));
+        test.equal(client(permits, 0, width, permits, |ms| true), err("invalid HTTP client timeout"));
+        test.equal(client(permits, delay, width, permits, |ms| ms < delay), err("invalid HTTP client timeout"));
+        test.equal(client(permits, delay, width, permits, |ms| ms == delay)?, permits);
         let max = n % 100000;
         _response_limit(true, none(), max)?;
         _response_limit(true, some(max), max)?;

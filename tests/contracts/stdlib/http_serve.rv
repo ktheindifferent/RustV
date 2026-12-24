@@ -6,7 +6,9 @@ fn test_server_bind_limits() -> result<unit> {
                err("http.listen needs a numeric IP address and port such as 127.0.0.1:8000"));
     test.equal(listen("local", 4, 3, |a| some(1)), err("request byte limit too large"));
     trials(|n| {
+        let width = draw(n, 1) % 65536;
         test.equal(listen("local", n, n, |a| some(a))?, ("local", n));
+        test.equal(listen("local", width+1, width, |a| some(a)), err("request byte limit too large"));
         let parsed = _dispatch(ok(ok(int_text(n))));
         test.equal(parsed, ok(int_text(n)));
         let private = _dispatch(ok(err::<text>("private " + int_text(n))));
@@ -53,6 +55,46 @@ fn test_server_capacity_and_shutdown() -> result<unit> {
         })?;
         test.equal((accepted, joined, running), (count, count, 0));
         test.equal(peak, if count > 32 { 32 } else { count });
+        ok(())
+    })
+}
+
+fn test_server_driver_errors() -> result<unit> {
+    trials(|n| {
+        let message = "driver failure " + int_text(n);
+        let count = 1 + n%31;
+        let poll = _ServeStep::Reap;
+        let accept = _ServeStep::Accept(30000);
+        // Stop while polling, accepting, draining a full worker set,
+        // or joining the last connections of a finite server.
+        for stop in 0..4 {
+            let before = if stop == 2 { 32 } else { count };
+            let limit = [0, 0, 33 + count, count][stop];
+            let mut expected = list<_ServeStep>();
+            for i in 0..before { push(expected, poll); push(expected, accept); }
+            if stop != 3 { push(expected, poll); }
+            if stop == 1 { push(expected, accept); }
+            if stop == 2 { push(expected, _ServeStep::Join); }
+            if stop == 3 {
+                for i in 0..1 + draw(n, 3)%count { push(expected, _ServeStep::Join); }
+            }
+            let mut calls = 0;
+            let mut active = 0;
+            let status = serve(limit, |step| {
+                if calls >= list_len(expected) { return err("poll after failure"); }
+                test.equal(step, expected[calls]);
+                calls += 1;
+                if calls == list_len(expected) { return err(message); }
+                match step {
+                    _ServeStep::Reap {}
+                    _ServeStep::Accept(delay) { active += 1; }
+                    _ServeStep::Join { active -= 1; }
+                }
+                ok(active)
+            });
+            test.equal(status, err(message));
+            test.equal(calls, list_len(expected));
+        }
         ok(())
     })
 }

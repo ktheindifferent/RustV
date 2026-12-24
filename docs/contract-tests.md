@@ -787,6 +787,15 @@ weights and quoted separators. They insert control characters and
 Unicode whitespace at token boundaries. A malformed tag must never
 match. A malformed byte range requests the whole representation.
 
+Run `python3 tools/contracts.py stdlib.http stdlib.http_cursor stdlib.http_request stdlib.http_serve --stage 2 --cases 128 --seed 948181 --sdk-coverage --timeout 1200`
+to test a three-connection server. The first request fills the byte
+limit exactly and must return its original bytes. The next exceeds the
+limit by one byte and must get an empty 413 response. The final handler
+returns a private error. The client must receive an empty 500 response
+and the server must finish without cancellation.
+The direct tests vary how many bytes a reader returns at once and
+check which error survives when a worker fails during shutdown.
+
 Run `python3 tools/contracts.py stdlib.http --stage 0 --seed 897482 --cases 256 --sdk-coverage --timeout 1200`.
 The loopback tests compare the exact bytes and headers of a partial
 response, including cases where a conditional request takes precedence

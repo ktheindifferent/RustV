@@ -1630,6 +1630,15 @@ with split headers, loopback names and wrong ports. Check the exact page
 limit by length in the RustV policy. Use `tests/library/local_http.py` for actual
 socket and SDK package behavior.
 
+Run `python3 tools/contracts.py stdlib.http stdlib.http_cursor stdlib.http_request stdlib.http_serve --stage 2 --cases 128 --seed 948181 --sdk-coverage --timeout 1200`.
+Keep listener and client construction inside `test_http_bounded_serving`
+so the generated trials exercise `core/http/http_serve.rv` and
+`core/http/http_request.rv`. Check the byte limit and one extra byte.
+Use a zero response budget for both error statuses so even one byte
+of handler diagnostics would fail the test.
+The direct companions vary chunk sizes and prior progress, then
+check error propagation through reap, accept, join and drain.
+
 Run `python3 tools/contracts.py stdlib.http --stage 0 --cases 256 --seed 897482 --sdk-coverage --timeout 1200`.
 In `test_http_form_limits` keep the transport budget one byte larger
 than the form budget. For replay 2 send just the declared length and

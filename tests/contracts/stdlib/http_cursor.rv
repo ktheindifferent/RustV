@@ -2,22 +2,28 @@
 use std test;
 
 fn test_chunk_admission_and_eof() -> result<unit> {
-    let mut seen = list<_ChunkStep>();
-    let invalid = read_chunk(0, |step| { push(seen, step); ok(1) });
-    test.equal(invalid, err("chunk size must be positive"));
-    test.equal(list_len(seen), 0);
-    test.equal(read_chunk(1, |step| err("closed")), err("closed"));
-    let empty = read_chunk(1, |step| { push(seen, step); ok(0) })?;
-    test.equal(empty, none::<(int,bool)>());
-    test.equal(seen, [_ChunkStep::Inspect, _ChunkStep::Pull]);
-    let failed = read_chunk(1, |step| {
-        if step == _ChunkStep::Pull { return err("timeout"); }
-        ok(0)
-    });
-    test.equal(failed, err("timeout"));
     trials(|n| {
         let size = n % 47 + 1;
         let max = draw(n, 1) % 47 + 1;
+        let mut seen = list<_ChunkStep>();
+        let invalid = read_chunk(0, |step| { push(seen, step); ok(size) });
+        test.equal(invalid, err("chunk size must be positive"));
+        test.equal(list_len(seen), 0);
+        let empty = read_chunk(max, |step| { push(seen, step); ok(0) })?;
+        test.equal(empty, none::<(int,bool)>());
+        test.equal(seen, [_ChunkStep::Inspect, _ChunkStep::Pull]);
+        for stop in [_ChunkStep::Inspect, _ChunkStep::Pull] {
+            let mut trace = list<_ChunkStep>();
+            let message = "closed at " + int_text(n);
+            let failed = read_chunk(max, |step| {
+                push(trace, step);
+                if step == stop { return err(message); }
+                ok(0)
+            });
+            test.equal(failed, err(message));
+            if stop == _ChunkStep::Inspect { test.equal(trace, [_ChunkStep::Inspect]); }
+            else { test.equal(trace, seen); }
+        }
         let expected = if max < size { (max, false) } else { (size, true) };
         for buffered in [true, false] {
             let mut steps = list<_ChunkStep>();
@@ -53,6 +59,16 @@ fn test_response_whole_and_close() -> result<unit> {
         test.equal(bytes, data);
         test.equal(calls, [for i in 0..frames+1 { i == 0 }]);
         let word = sample_text(n);
+        let mut attempts = 0;
+        let issue = "bad frame " + int_text(frames);
+        let failed = read_text(|first| {
+            test.equal(first, attempts == 0);
+            attempts += 1;
+            if attempts > frames { return err(issue); }
+            ok(none())
+        });
+        test.equal(failed, err(issue));
+        test.equal(attempts, frames + 1);
         let complete = read_text(|first| if first { ok(none()) } else { ok(some(word)) })?;
         test.equal(complete, word);
         ok(())

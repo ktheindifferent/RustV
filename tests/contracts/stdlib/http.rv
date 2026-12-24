@@ -1348,3 +1348,49 @@ fn test_http_numeric_binds() -> result<unit> {
     test.expect(text.starts_with(local.address, "127.0.0.1:"), "bound address");
     ok(())
 }
+
+// Each draw owns its listener and client. A three-connection server must
+// drain all of its handlers, including failures, before the group joins.
+fn bounded_http_reply(http.Request request) -> result<http.Reply> {
+    if request.path == "/fail" { return err("private handler detail " + request.query); }
+    http.reply(200, "application/octet-stream", request.body)
+}
+
+fn test_http_bounded_serving() -> result<unit> {
+    trials(|n| {
+        let size = n % 129;
+        let capacity = 1 + draw(n, 0) % 4;
+        let err(empty) = http.client(0, 1 + size) else { return err("empty pool accepted"); };
+        test.equal(empty, "invalid HTTP client capacity");
+        let err(zero) = http.client(capacity, 0) else { return err("zero timeout accepted"); };
+        test.equal(zero, "invalid HTTP client timeout");
+        let bad = "127.0.0.1:" + int_text(65536 + n % 65536);
+        let err(why) = http.listen(bad, size) else { return err("port overflow accepted"); };
+        test.equal(why, "http.listen needs a numeric IP address and port such as 127.0.0.1:8000");
+
+        let client = http.client(capacity, 10000)?;
+        let listener = http.listen("127.0.0.1:0", size)?;
+        let jobs: task.Group<result<unit>> = task.group();
+        task.submit(jobs, listener, |site| http.serve(site, 3, bounded_http_reply));
+        let url = "http://" + listener.address;
+        let post = http.request("POST", url + "/echo")?;
+        let body = sample_bytes(n, size);
+        let stream = http.open(client, http.bytes_body(post, body), size)?;
+        test.equal(stream.status, 200);
+        test.equal(http.read_bytes(stream)?, body);
+        http.close(stream);
+        test.equal(http.read_bytes(stream), err("HTTP response closed"));
+
+        let long = http.bytes_body(post, wire.concat(body, b"x"));
+        let rejected = http.send(client, long, 0)?;
+        test.equal((rejected.status, rejected.body), (413, ""));
+        let fail = http.request("GET", url + "/fail?" + int_text(n))?;
+        let masked = http.send(client, fail, 0)?;
+        test.equal((masked.status, masked.body), (500, ""));
+        let some(done) = task.next_timeout(jobs, 12000)? else { return err("HTTP drain timeout"); };
+        let some(outcome) = done else { return err("missing server result"); };
+        outcome?;
+        test.equal(task.next(jobs)?, none::<result<unit>>());
+        ok(())
+    })
+}
