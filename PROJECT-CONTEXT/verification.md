@@ -1672,6 +1672,12 @@ Supply files for
 target there must stay inside the batch. Check setup and companion line
 numbers with `python3 tests/contract_runner.py`.
 
+Run `python3 tools/contracts.py stdlib.lfs --stage 2 --cases 256 --seed 1102139 --sdk-coverage --timeout 1200`
+to check the five LFS entry points alongside their RustV plans. In
+`test_lfs_checkout_validation_order`, keep the temporary directory as
+both checkout and SDK root. Its `.git` file stops valid plans in
+`stdlib/modules/lfs.rs` before any engine lookup or network access.
+
 For measured SDK entries, run `make check-contracts CONTRACT_FLAGS=--measure-stdlib`.
 `tools/contract_coverage.py` maps Make's native module prerequisites to
 RustV functions and instruments copies of the generated code. Check the

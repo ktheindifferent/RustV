@@ -344,6 +344,12 @@ tolerance with the next smaller representable value. The runner supplies
 UTF-8, empty and binary fixtures. On POSIX it also creates a link to a
 file outside the fixture directory, still inside the temporary workspace.
 
+`test_lfs_checkout_validation_order` gives the [LFS entry points](../tests/contracts/stdlib/lfs.rv)
+a temporary directory with a regular `.git` file. Invalid phases, SSH
+addresses and HTTPS grants must fail before checkout inspection. Valid
+plans must reach the Git directory check and leave the fixture unchanged.
+Run `python3 tools/contracts.py stdlib.lfs --stage 2 --seed 1102139 --cases 256`.
+
 Run `python3 tools/contracts.py stdlib.sensors --stage 2 --seed 18446744073709551615 --cases 4096`
 to check [sensor readings](../tests/contracts/stdlib/sensors.rv) without
 hardware. A linear calibration gives exact reference values across the

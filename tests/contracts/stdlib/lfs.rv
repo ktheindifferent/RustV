@@ -154,3 +154,44 @@ fn test_lfs_sync_stops_on_error() -> result<unit> {
         ok(())
     })
 }
+
+fn test_lfs_checkout_validation_order() -> result<unit> {
+    // A regular .git file is never accepted as an owned Git directory.
+    // Valid plans must reach that guard. Invalid plans must fail earlier.
+    let temp = fs.temporary()?;
+    let dir = temp.path;
+    let file = fs.join(dir,".git");
+    let contents = "fixture\n";
+    test.expect(fs.create_text(file,contents)?,"create checkout marker");
+    let checkout = "LFS requires a checkout with its own Git directory";
+    let phase_error = "unknown Git LFS checkout step";
+    let denied = "remote differs from the authorized LFS credential origin";
+    let ssh = "expected an SSH clone URL";
+    let origin = "https://example.org";
+    let grant = git.https_credentials(origin,"user","fixture")?;
+    trials(|n| {
+        let name = "project-" + int_text(n);
+        let remote = origin+"/"+name;
+        let other = "https://other.example.org/"+name;
+        let scoped = "git@example.org:"+name;
+        let phase = ["check","fetch","pull","behind branch local origin/main "+name][n%4];
+        let unknown = ["","fetch ","pull-","check\0","behind"][n%5]+int_text(n);
+        let invalid = [remote,"-"+scoped,scoped+"\n","file:///"+name][draw(n,0)%4];
+        let fresh = n%2 == 0;
+        test.equal(lfs.checkout_step(dir,dir,unknown,remote),err(phase_error));
+        test.equal(lfs.checkout_step_https(dir,dir,unknown,other,grant),err(phase_error));
+        test.equal(lfs.checkout_step_ssh(dir,dir,unknown,invalid),err(phase_error));
+        test.equal(lfs.checkout_step_https(dir,dir,phase,other,grant),err(denied));
+        test.equal(lfs.checkout_step_ssh(dir,dir,phase,invalid),err(ssh));
+        test.equal(lfs.sync_https(dir,dir,fresh,other,grant),err(denied));
+
+        test.equal(lfs.checkout_step(dir,dir,phase,remote),err(checkout));
+        test.equal(lfs.checkout_step_https(dir,dir,phase,remote,grant),err(checkout));
+        test.equal(lfs.checkout_step_ssh(dir,dir,phase,scoped),err(checkout));
+        test.equal(lfs.sync(dir,dir,fresh,remote),err(checkout));
+        test.equal(lfs.sync_https(dir,dir,fresh,remote,grant),err(checkout));
+        test.equal(fs.read_text_bounded(file,text.byte_len(contents))?,contents);
+        test.equal(list_len(fs.entries(dir)?),1);
+        ok(())
+    })
+}
