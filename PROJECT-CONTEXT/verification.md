@@ -1571,6 +1571,13 @@ In `http_request.rv` pass lower-case names as the transport does.
 connection per trial. Keep each reader's expected range independent
 of the bytes it returns, including malformed short and long replies.
 
+Run `python3 tools/contracts.py stdlib.forms --stage 2 --cases 512 --seed 913658 --sdk-coverage`.
+Keep large schema and character limits on input 0. Check both the
+retained draft and the output of `forms.pairs` for disabled fields,
+malformed dates and invalid controls. In `core/forms.rv`, a field can
+only enter the private visited set after a successful lookup. A missing
+name in `forms.message` returns before the second lookup.
+
 Run `python3 tools/contracts.py stdlib.http_listener stdlib.http --stage 2 --cases 256 --seed 834150`.
 Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder
 with split headers, loopback names and wrong ports. Check the exact page

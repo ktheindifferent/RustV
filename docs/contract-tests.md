@@ -741,6 +741,19 @@ repeated and packed levels, vary the last group’s padding and cross
 at the size limit, another one byte over and a level offset past the
 end of a required column.
 
+## Check form validation
+
+Run `python3 tools/contracts.py stdlib.forms --stage 2 --cases 512 --seed 913658 --sdk-coverage`.
+Use `--replay 0` for the 4,096-field and 4,096-choice limits. The same
+input checks a 262,144-character string of multibyte text, then adds
+one character. Field names have a separate 128-byte limit.
+
+The draft tests keep invalid values editable. A malformed date, number,
+toggle or choice must produce a field issue, block submission through
+`forms.pairs` and prevent a commit. Disabled fields must stay out of the
+submitted pairs. Changing only how line breaks are encoded in a memo
+must preserve any application error.
+
 ## Check web request limits
 
 ```sh

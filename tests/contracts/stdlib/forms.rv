@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text;
 use std forms as f;
 
 fn forms_sample() -> result<f.Form> {
@@ -191,6 +192,109 @@ fn test_forms_bind_and_revalidate() -> result<unit> {
         test.equal(f.message(rejected, key), some("unavailable"));
         test.expect(!f.valid(f.edit(saved, "a", int_text(amount * 3 + 1))?), "invalid step");
         test.expect(!f.valid(f.edit(saved, "id", int_text(MAX_INT) + int_text(n))?), "integer overflow");
+        ok(())
+    })
+}
+
+fn test_forms_schema_limits() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let key = "_"+text.repeat("x",126-text.byte_len(suffix))+"-"+suffix;
+        test.equal(text.byte_len(key),128);
+        let limit = [0,1,262143,262144,262145,MAX_INT,n][n%7];
+        let good = limit>=1 && limit<=262144;
+        for field in [f.input(key,"Label","",limit),f.memo(key,"Label","",limit)] {
+            test.equal(is_ok(f.create([field])),good);
+        }
+        for bad in ["",key+"z","-"+suffix,"1"+suffix,"a.b","hi\0","猫"] {
+            test.expect(is_err(f.create([f.toggle(bad,"Label",false)])),"invalid field name");
+        }
+        let item = f.input(key,"Name","",8);
+        for field in [f.hint(item,"line\nbreak"),f.input(key,"\t","",8),
+            f.memo(key,"Memo","a\0b",3),f.input(key,"Name","012345678",8),
+            f.integer(key,"Count",1,2,1),f.slider(key,"Level",0,0,9,0),
+            f.slider(key,"Level",0,0,9,2),f.slider(key,"Level",5,5,5,1),
+            f.choice(key,"Pick","",list<(text,text)>()),f.choice(key,"Pick","a",[("b","B")]),
+            f.choice(key,"Pick","",[("a","First"),("a","Second")]),
+            f.choice(key,"Pick","",[(" ","A")]),f.choice(key,"Pick","",[("x"," \t")]),
+            f.choice(key,"Pick","",[("a\n","A")]),f.choice(key,"Pick","",[("x","A\0")])] {
+            test.expect(is_err(f.create([field])),"invalid field metadata");
+        }
+        test.expect(is_err(f.create([item,item])),"duplicate field name");
+        if n==0 {
+            let mut fields = [for i in 0..4096 { f.toggle("x"+int_text(i),"Option",i==4095) }];
+            let full = f.create(fields)?;
+            test.equal(list_len(f.fields(full)),4096);
+            test.equal(f.pairs(full)?,[("x4095","1")]);
+            push(fields,item);
+            test.expect(is_err(f.create(fields)),"extra field");
+            let mut choices = [for i in 0..4096 { (int_text(i),"Choice") }];
+            let picked = f.create([f.choice("x","Pick","4095",choices)])?;
+            test.equal(f.pairs(picked)?,[("x","4095")]);
+            push(choices,("extra","Choice"));
+            test.expect(is_err(f.create([f.choice("x","Pick","",choices)])),"extra choice");
+            let max = text.repeat("雪",262144);
+            let exact = f.create([f.input("x","Text",max,262144)])?;
+            test.equal(f.value(exact,"x")?,max);
+            test.expect(is_err(f.pairs(f.edit(exact,"x",max+"x")?)),"extra character");
+        }
+        ok(())
+    })
+}
+
+fn test_forms_invalid_drafts() -> result<unit> {
+    let schema = f.create([
+        f.required(f.input("title","Title","A",4)),f.memo("memo","Memo","a\r\nb\rc",6),
+        f.required(f.toggle("ok","Agree",true)),f.integer("count","Count",0,0,MAX_INT),
+        f.choice("kind","Kind","x",[("x","X")]),f.date("date","Day","2000-02-29")
+    ])?;
+    trials(|n| {
+        let stamp = int_text(n);
+        let malformed = ["2020-0x-01","2020-01-0x","y020-02-28","2020/01/01",
+            "2020-001-3","2020-02-3","2020-02-00","0000-02-03","2100-02-29",
+            "2020-13-01","2020-00-01","2020-06-31"][n%12];
+        let decimal = ["","+1","18446744073709551616",stamp+".0","-1"," 2","雪"][draw(n,1)%7];
+        let control = ["\0","\t","\r","\n","\u{7f}"][draw(n,0)%5];
+        for (name,bad) in [("count",decimal),("title","  "),("title","A"+control),
+            ("memo","a\0"),("kind","x"+stamp),("date",malformed),("ok","on"),("ok","0")] {
+            let draft = f.edit(schema,name,bad)?;
+            test.equal(f.value(draft,name)?,bad);
+            test.expect(!f.valid(draft) && is_err(f.pairs(draft)) && is_err(f.commit(draft)),
+                "invalid draft escaped");
+            test.equal(list_len(f.issues(draft)),1);
+            test.equal(f.message(draft,name),none());
+            let issue = f.issues(draft)[0];
+            test.equal((issue.name,f.message(f.touch(draft,name)?,name)),(name,some(issue.message)));
+            test.expect(issue.message!="","empty validation issue");
+            if name=="count" { test.expect(is_err(f.number(draft,name)),"invalid number"); }
+            if name=="ok" {
+                if bad=="0" { test.expect(!f.checked(draft,name)?,"unchecked toggle"); }
+                else { test.expect(is_err(f.checked(draft,name)),"invalid checkbox"); }
+            }
+            test.equal(f.reset(draft),schema);
+        }
+        let off = f.enable(schema,"count",false)?;
+        test.equal(f.enable(off,"count",false)?,off);
+        test.equal(f.enable(schema,"count",true)?,schema);
+        test.equal(f.pairs(off)?,[("title","A"),("memo","a\nb\nc"),("ok","1"),("kind","x"),("date","2000-02-29")]);
+        test.expect(is_err(f.edit(off,"count",stamp)) && is_err(f.touch(off,"count")) &&
+            is_err(f.reject(off,"count","invalid")) && is_err(f.bind(off,[("count",stamp)])),
+            "disabled field accepted a change");
+        test.expect(is_err(f.reject(schema,"title","  ")) && is_err(f.checked(schema,"title")) &&
+            is_err(f.number(schema,"title")),"wrong field operation");
+        let missing = "missing"+stamp;
+        test.equal(f.field(schema,missing),none());
+        test.equal(f.message(f.submit(off),"count"),none());
+        test.equal(f.bind(schema,[(missing,stamp)]),err("unknown form field "+missing));
+        test.expect(is_err(f.checked(schema,missing)) && is_err(f.number(schema,missing)) &&
+            is_err(f.value(schema,missing)) && is_err(f.enable(schema,missing,true)) &&
+            is_err(f.edit(schema,missing,"")),"missing field accepted");
+        let marked = f.reject(schema,"title","old")?;
+        test.equal(f.message(f.edit(marked,"memo","a\r\nb\rc")?,"title"),some("old"));
+        let changed = f.edit(marked,"memo","a\r\n\tb")?;
+        test.equal(f.value(changed,"memo")?,"a\n\tb");
+        test.equal(f.message(changed,"title"),none());
+        test.equal(f.pairs(changed)?[1],("memo","a\n\tb"));
         ok(())
     })
 }
