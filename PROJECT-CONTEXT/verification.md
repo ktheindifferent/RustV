@@ -1385,6 +1385,13 @@ implementations of `calls`, `dependencies` and `layout` aligned.
 Run `python3 tools/contracts.py compiler.graphs --cases 4096`, then
 `python3 tests/stages/incremental.py` and `python3 tests/stages/layouts.py`.
 
+Run `python3 tools/contracts.py compiler.catalog compiler.catalog_ranges --stage 2 --cases 512 --seed 1087549`.
+The `compiler.catalog_ranges` tests model the field splits used by the
+seed in `bootstrap/standard_types.rs`. Check both bounds of every range
+before slicing. A comma always starts a fresh slot. A second equals sign
+stays in the default. The signature reference walks whole ASCII words
+and records the first offset independently of the scanner bit mask.
+
 In `tests/contracts/language/control.rv`, slot snapshots make order and
 cleanup observable across `defer`, `?`, loop exits and default arguments.
 `language/generics.rv` checks associated types, empty arrays, callback

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes as buf;
+use std text as utf8;
+
+// The seed reader splits declarations into fields before separating
+// their names, bounds and default. Compare it with byte-range callbacks,
+// including empty fields and additional delimiters inside a default.
+fn catalog_row_check(text data) -> result<unit> {
+    let size = utf8.byte_len(data);
+    let fields = if data == "" || data == "-" { list<text>() } else { text_split(data,",") };
+    let mut expected = list<(CatalogPart,int,int,int,text)>();
+    let mut start = 0;
+    for slot, field in fields {
+        let end = start+utf8.byte_len(field);
+        let value = utf8.split_once(field,"=");
+        let head = if let ok(pair) = value { pair[0] } else { field };
+        let words = utf8.split_once(head,":");
+        let name = if let ok(pair) = words { pair[0] } else { head };
+        let stop = start+utf8.byte_len(name);
+        push(expected,(CatalogPart::Name,slot,start,stop,name));
+        if let ok(parts) = words {
+            let mut at = stop+1;
+            for bound in text_split(parts[1],"+") {
+                let limit = at+utf8.byte_len(bound);
+                push(expected,(CatalogPart::Bound,slot,at,limit,bound));
+                at = limit+1;
+            }
+        }
+        if let ok(pair) = value {
+            push(expected,(CatalogPart::Default,slot,end-utf8.byte_len(pair[1]),end,pair[1]));
+        }
+        start = end+1;
+    }
+    let mut actual = list<(CatalogPart,int,int,int,text)>();
+    let count = catalog_slots(size,|i| {
+        test.expect(i<size,"read past declaration");
+        text_byte_at(data,i)
+    },|kind,slot,a,b| {
+        test.expect(a <= b && b <= size && slot < list_len(fields),"invalid declaration bounds");
+        push(actual,(kind,slot,a,b,data[a..b]));
+    });
+    test.equal(count,list_len(fields));
+    test.equal(actual,expected);
+    ok(())
+}
+
+fn test_catalog_generated_ranges() -> result<unit> {
+    trials(|n| {
+        let parts = ["Key","雪","Δ","T",":","=","+",",","eq","ord","hash","send","\0","-","🌐"];
+        let mut line = "";
+        for i in 0..n%53 {
+            text_append(line,parts[draw(n,i)%list_len(parts)]);
+        }
+        catalog_row_check(line)?;
+        let cases = ["","-",",",":","::","A:=,B:+,","T:ord++hash=V:X+Y=Q",",=é,🌐:X", "T=int,U=text"];
+        catalog_row_check(cases[n%list_len(cases)])?;
+        ok(())
+    })
+}
+
+// Walk whole ASCII words. Only a single uppercase letter stands for
+// an implicit parameter. Its first occurrence fixes its byte offset.
+fn catalog_word_char(int ch) -> bool {
+    let table = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
+    for byte in table { if ch == byte { return true; } }
+    false
+}
+
+fn signature_offsets(bytes data) -> result<unit> {
+    let size = buf.len(data);
+    let mut expected = list<int>();
+    let mut keys = set<int>();
+    let mut pos = 0;
+    while pos < size {
+        if !catalog_word_char(data[pos]) { pos += 1; continue; }
+        let start = pos;
+        while pos < size && catalog_word_char(data[pos]) { pos += 1; }
+        let first = data[start];
+        if pos-start == 1 && first >= 65 && first <= 90 && set_insert(keys,first) {
+            push(expected,start);
+        }
+    }
+    let mut actual = list<int>();
+    catalog_signature(size,|i| {
+        test.expect(i<size,"catalog signature lookahead");
+        data[i]
+    },|i| {
+        test.expect(i<size,"catalog implicit parameter points outside signature");
+        push(actual,i);
+    });
+    test.equal(actual,expected);
+    ok(())
+}
+
+fn test_catalog_signature_offsets() -> result<unit> {
+    trials(|n| {
+        let all = b"Z,Y,X,W,V,U,T,S,R,Q,P,O,N,M,L,K,J,I,H,G,F,E,D,C,B,A";
+        let noisy = sample_bytes(n,n%81);
+        let head = [b"_T\tT2\t",b"YZZ_ X:",b"\0Z",b"A",b""][n%5];
+        let tail = [b"\tA",b"AZ",b"X_",b""][n%4];
+        let line = buf.join([head,noisy,b" ",all,b"\0",noisy,tail],b"");
+        signature_offsets(noisy)?;
+        signature_offsets(line)?;
+        signature_offsets(line[..draw(n,2)%(buf.len(line)+1)])?;
+        ok(())
+    })
+}
+
+fn test_catalog_arity_limits() -> result<unit> {
+    trials(|n| {
+        // A default belongs to a declared slot. Never add to an
+        // already maximal slot count when checking the upper boundary.
+        for slots in [n,draw(n,0)%9] {
+            let defaults = if slots == 0 { 0 } else { n%2 };
+            let min = slots-defaults;
+            let mut counts = [0,min,slots,MAX_INT,draw(n,1)];
+            if min > 0 { push(counts,min-1); }
+            if slots < MAX_INT { push(counts,slots+1); }
+            let name = "p"+int_text(n)+".Cell";
+            let width = if defaults == 0 { int_text(slots) } else { f"{min} or {slots}" };
+            let suffix = if slots == 1 { "" } else { "s" };
+            for count in counts {
+                if count >= min && count <= slots {
+                    test.equal(catalog_arity(slots,defaults,count,|| {
+                        test.expect(false,"valid generic arguments formatted a diagnostic");
+                        ""
+                    }),"");
+                } else {
+                    let message = f"{name} expects {width} type argument{suffix}, got {count}";
+                    test.equal(catalog_arity(slots,defaults,count,|| name),message);
+                }
+            }
+        }
+        ok(())
+    })
+}

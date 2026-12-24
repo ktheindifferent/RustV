@@ -2589,6 +2589,17 @@ their exact order, the first propagated error or final value and a single
 deferred cleanup before the result. Replay one input to skip the initial
 sweep. Inputs 0 through 767 reproduce every case in that sweep.
 
+## Check SDK catalog ranges
+
+Run `python3 tools/contracts.py compiler.catalog compiler.catalog_ranges --stage 2 --cases 512 --seed 1087549`.
+The [range tests](../tests/contracts/compiler/catalog_ranges.rv) split
+each declaration into fields, then compare names, bounds and defaults
+with the byte ranges passed to the compiler callbacks. Inputs include
+empty fields, repeated separators, multibyte names and embedded zeros.
+The signature tests find the first use of each implicit type among all
+26 uppercase letters. They also try truncated inputs and arbitrary bytes.
+Replay 18446744073709551615 for the largest argument count.
+
 ## Check direct calls with scalar arguments
 
 Run `python3 tools/contracts.py compiler.control --stage 2 --cases 256 --seed 1019603`.
