@@ -111,6 +111,17 @@ See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
 - `core/uuid.rv` implements UUID text, bytes, namespaces and timestamps. Compile it with `core/uuid_native.rv` and `core/uuid_clock.rv` for the process-local clock and random generators. Only a shared slot and the call to the synchronous RustV name digest cross the host adapter. The [RFC 9562 layouts](https://www.rfc-editor.org/rfc/rfc9562.html#section-5) use the existing SHA-1 implementation and a private [RFC 1321](https://www.rfc-editor.org/rfc/rfc1321.html#section-3) digest for UUIDv3 in `core/uuid_digest.rv`. Keep the last-group error length including wrappers for compatibility. Check `python3 tests/uuid_values.py` against current stages or pass the 0.0.9 compiler path. Build `core/uuid_clock.rv tests/uuid_clock.rv` together for rollback and rollover. `tests/identifiers.rv` exercises shared generation across eight workers.
 - For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `Makefile` and `tools/build_portable_sdk.py`.
 
+### SDL calls
+
+`core/sdl_time.rv`, `core/sdl_controls.rv` and `core/sdl_stream.rv` share
+the pinned RustV-SDL kernels with the native SDL entry points. Emit the
+public calls with `--inline` for strings, results and records. Keep
+`--slices` for direct Rust slice callers. The stream host locks the shared
+buffer and reserves storage under the web budget before committing the
+cursor returned by RustV. Preserve prefix writes for fixed byte buffers
+and all-or-nothing integer writes. Check `tests/sdl.rv`, `tests/sdl_time.rv`
+and `tests/sdl_streams.rv` on both native and web targets.
+
 ### Colors
 
 `core/color.rv` supplies packed RGB and RGBA, hue and lightness edits,

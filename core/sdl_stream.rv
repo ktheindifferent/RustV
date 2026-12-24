@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A single operation runs under the owning stream's lock. Return a new
+// cursor only on success. A short fixed write commits its prefix, while
+// a typed word must fit in full before any byte is touched.
+use native;
+use std math;
+
+copy struct _Cursor(int length, int position, int limit, bool writable, bool grow);
+
+host fn _copied(native.View input) -> bytes;
+
+fn writer(int limit) -> _Cursor {
+    _Cursor(0, 0, limit, true, true)
+}
+
+fn memory(int size, text mode, int limit) -> result<_Cursor> {
+    if mode != "read" && mode != "fixed" && mode != "grow" {
+        return err("memory stream mode must be read, fixed or grow");
+    }
+    if size > limit { return err(f"memory stream exceeds {limit} bytes"); }
+    ok(_Cursor(size, 0, limit, mode != "read", mode == "grow"))
+}
+
+fn tell(_Cursor file) -> int { file.position }
+fn stream_size(_Cursor file) -> int { file.length }
+
+fn seek(_Cursor file, i64 offset, text origin) -> result<int> {
+    let from = match origin {
+        "start" { 0 }
+        "current" { 1 }
+        "end" { 2 }
+        _ { return err("seek origin must be start, current or end"); }
+    };
+    let next = sdl_io_seek(file.length, file.position, offset, from);
+    if next < 0i64 { return err("invalid stream position"); }
+    ok(math.i64_bits(next))
+}
+
+fn contents(_Cursor file, native.View data) -> bytes {
+    _copied(native.slice(data, 0, file.length))
+}
+
+fn read_bytes(_Cursor file, native.View data, int count) -> (bytes, int) {
+    let remaining = file.length - file.position;
+    let size = if count > remaining { remaining } else { count };
+    (_copied(native.slice(data, file.position, size)), file.position + size)
+}
+
+fn read_exact(_Cursor file, native.View data, int count) -> result<(bytes, int)> {
+    if count > file.length - file.position {
+        return err("not enough bytes remaining in the stream");
+    }
+    ok(read_bytes(file, data, count))
+}
+
+fn _space_for(_Cursor file, int capacity, int size, bool exact) -> result<int> {
+    if !file.writable { return err("cannot write to a read-only memory stream"); }
+    if file.grow && size > capacity - file.position {
+        if size > file.limit - file.position {
+            return err(f"memory stream exceeds {file.limit} bytes");
+        }
+        let next = sdl_io_capacity(capacity, file.position, size, 1024, file.limit);
+        // SDL leaves room for a terminator. A RustV byte string can
+        // occupy the final byte of the allocation as well.
+        return ok(if next == 0 { file.limit } else { next });
+    }
+    if !file.grow && exact && size > file.length - file.position {
+        return err("integer does not fit in the remaining stream space");
+    }
+    ok(capacity)
+}
+
+fn write_bytes(_Cursor file, native.Buffer dst, native.View data, bool exact) -> result<SdlIoResult> {
+    let step = sdl_io_write(dst, file.length, file.position, data, file.grow);
+    if step.status != 0 && (exact || file.grow) { return err("memory stream write failed"); }
+    ok(step)
+}
+
+fn _format(text name, bool signed) -> result<SdlIoWord> {
+    let word = _string_view(name, |view| sdl_io_word(view, signed));
+    if word.width != 0 { return ok(word); }
+    if signed { return err("expected i8, i16le, i16be, i32le, i32be, i64le or i64be"); }
+    err("expected u8, u16le, u16be, u32le, u32be, u64le or u64be")
+}
+
+fn _read_word(_Cursor file, native.View data, text name, bool signed) -> result<(int, int)> {
+    let word = _format(name, signed)?;
+    if file.length - file.position < word.width {
+        return err(f"not enough bytes remaining for {name}");
+    }
+    let value = sdl_io_integer(native.slice(data, file.position, word.width), word.big);
+    ok((sdl_io_extend(value, word.width, signed), file.position + word.width))
+}
+
+fn read_uint(_Cursor file, native.View data, text format) -> result<(int, int)> {
+    _read_word(file, data, format, false)
+}
+
+fn read_int(_Cursor file, native.View data, text format) -> result<(i64, int)> {
+    let (value, next) = _read_word(file, data, format, true)?;
+    ok((math.i64_from_bits(value), next))
+}
+
+fn _write_word(text name, int value, bool signed, native.Buffer word) -> result<int> {
+    let spec = _format(name, signed)?;
+    if sdl_io_extend(value, spec.width, signed) != value {
+        return err(f"value is out of range for {name}");
+    }
+    if !sdl_io_put(native.region(word, 0, spec.width), value, spec.big) {
+        return err("invalid integer width");
+    }
+    ok(spec.width)
+}
+
+fn write_uint(text format, int value, native.Buffer word) -> result<int> {
+    _write_word(format, value, false, word)
+}
+
+fn write_int(text format, i64 value, native.Buffer word) -> result<int> {
+    _write_word(format, math.i64_bits(value), true, word)
+}

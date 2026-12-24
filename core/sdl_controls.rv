@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The public calls validate one binding at a time. The SDL mapping
+// database itself is more permissive about trailing data.
+use native;
+use std math;
+use std text;
+
+host fn _string_view<T>(text value, fn(native.View) -> T read) -> T;
+host fn _byte_view<T>(bytes data, fn(native.View) -> T read) -> T;
+
+fn _face(native.View name) -> i64 {
+    if native.equal_ascii_case(name, b"South") { return 0i64; }
+    if native.equal_ascii_case(name, b"East") { return 1i64; }
+    if native.equal_ascii_case(name, b"West") { return 2i64; }
+    if native.equal_ascii_case(name, b"North") { return 3i64; }
+    sdl_pad_name(name, 2)
+}
+
+fn gamepad_label(text model, text button) -> result<text> {
+    let kind = _string_view(model, |name| sdl_pad_name(name, 0));
+    let first = text_byte_at(model, 0);
+    if kind < 0i64 || first == 43 || first == 45 {
+        return err(f"unknown SDL gamepad type '{model}'");
+    }
+    let label = sdl_pad_label(sdl_pad_style(kind), _string_view(button, |name| _face(name)));
+    if label < 1i64 || label > 8i64 { return err("expected South, East, West or North"); }
+    let labels = ["A", "B", "X", "Y", "Cross", "Circle", "Square", "Triangle"];
+    ok(labels[math.i64_bits(label) - 1])
+}
+
+fn _decimal(text word, int start, int end) -> bool {
+    if start >= end { return false; }
+    for i in start..end {
+        let ch = text_byte_at(word, i);
+        if ch < 48 || ch > 57 { return false; }
+    }
+    true
+}
+
+fn _pad_source(text element) -> bool {
+    let size = text.byte_len(element);
+    if size == 0 || size > 128 { return false; }
+    let first = text_byte_at(element, 0);
+    let start = if first == 43 || first == 45 { 1 } else { 0 };
+    if text_byte_at(element, start) == 97 {
+        let end = if text_byte_at(element, size - 1) == 126 { size - 1 } else { size };
+        return _decimal(element, start + 1, end);
+    }
+    if first == 98 { return _decimal(element, 1, size); }
+    first == 104 && text_byte_at(element, 2) == 46 &&
+        _decimal(element, 1, 2) && _decimal(element, 3, size)
+}
+
+fn gamepad_value(text control, text element, i64 raw) -> result<i64> {
+    let (axis, button) = _string_view(control, |name| (sdl_pad_name(name, 1), _face(name)));
+    if axis < 0i64 && button < 0i64 {
+        return err(f"unknown SDL gamepad control '{control}'");
+    }
+    if !_pad_source(element) {
+        return err(f"expected an axis, button or hat such as a0, b2 or h0.8, got '{element}'");
+    }
+    let prefix = text_byte_at(control, 0);
+    let binding = _string_view(element, |name| sdl_pad_binding(axis, button, prefix, name));
+    if binding.kind == 1i64 {
+        if raw < 0i64 || raw > 1i64 { return err("a button must be 0 or 1"); }
+    } else if binding.kind == 2i64 {
+        if raw < -32768i64 || raw > 32767i64 { return err("an axis must be in -32768..32767"); }
+    } else if binding.kind == 3i64 {
+        if binding.low < 1i64 || binding.low > 15i64 || raw < 0i64 || raw > 15i64 {
+            return err("expected a hat state from 0 to 15 and mask from 1 to 15");
+        }
+    } else { return err("invalid SDL gamepad binding or index"); }
+    ok(sdl_pad_value(binding, raw, false))
+}
+
+copy struct Roll(int state, int value);
+
+fn roll(int state, int limit) -> result<Roll> {
+    if limit == 0 || limit > 0x7fffffff {
+        return err("sdl.roll requires a limit from 1 to 2147483647");
+    }
+    let draw = sdl_rand(state, math.i64_from_bits(limit));
+    ok(Roll(draw.state, draw.word))
+}
+
+fn crc16(int seed, bytes data) -> int {
+    _byte_view(data, |view| sdl_crc16(seed, view))
+}
+
+fn crc32(int seed, bytes data) -> int {
+    _byte_view(data, |view| sdl_crc32(seed, view))
+}
+
+fn murmur3(bytes data, int seed) -> int {
+    _byte_view(data, |view| sdl_murmur3(view, seed))
+}
+
+fn srgb_to_linear(f32 value) -> f32 { sdl_srgb_to_linear(value) }
+fn srgb_from_linear(f32 value) -> f32 { sdl_srgb_from_linear(value) }
+fn pq_to_nits(f32 value) -> f32 { sdl_pq_to_nits(value) }
+fn pq_from_nits(f32 value) -> f32 { sdl_pq_from_nits(value) }

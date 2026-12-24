@@ -240,6 +240,10 @@ def generate_graphics(generated, translate):
     kernels = sorted((rustv_sdl.PORT / "src").glob("*.rv"))
     kernels.extend(ROOT / "core" / name for name in ("mesh.rv", "ink.rv", "stamp.rv"))
     translate("sdl_slices", kernels, "emit-sync", "--slices")
+    api = [ROOT / "core" / f"sdl_{name}.rv" for name in ("time", "controls", "stream")]
+    api.extend(rustv_sdl.PORT / "src" / f"{name}.rv" for name in (
+        "calendar", "casefold", "checksum", "color", "gamepad", "iostream", "random", "string", "timer", "unicode"))
+    translate("sdl_api", api, "emit-sync", "--inline")
     translate("lantern", [*sorted((ROOT / "core").glob("lantern*.rv")), ROOT / "core/texture_pixel.rv"],
               "emit-module")
     items = (generated / "lantern.rs").read_bytes()

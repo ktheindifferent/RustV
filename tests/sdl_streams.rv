@@ -64,6 +64,13 @@ fn main() -> result<unit> {
     }
     if sdl.stream_size(growing) != 6144 || sdl.seek(growing, -6i64, "current")? != 6138 ||
        sdl.read_bytes(growing, 7) != b"ZbcZbc" { return err("growth contents"); }
+    let edge = sdl.memory(hex"ffff", "fixed")?;
+    if let ok(_) = sdl.read_exact(edge, 0xffffffffffffffff) { return err("oversized read"); }
+    if let ok(_) = sdl.read_int(edge, "i64be") { return err("short signed read"); }
+    if let ok(_) = sdl.write_int(edge, "i16be", 32768i64) { return err("large signed word"); }
+    if sdl.tell(edge) != 0 || sdl.contents(edge) != hex"ffff" ||
+       sdl.read_bytes(edge, 0xffffffffffffffff) != hex"ffff" ||
+       sdl.read_exact(edge, 0)? != b"" || sdl.tell(edge) != 2 { return err("failed operations moved cursor"); }
     print("Memory streams matched");
     return ok(());
 }

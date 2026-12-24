@@ -10,6 +10,37 @@ mod generated {
     include!(env!("RUSTV_SDL_SLICES_RS"));
 }
 use generated::rustv as port;
+
+// The same RustV sources implement the optional SDL C bindings. Borrow
+// byte slices only for the duration of one synchronous call.
+#[allow(non_snake_case)]
+mod host {
+    use super::policy::native::View;
+    use std::sync::Arc;
+
+    pub(super) fn rv__string_view<T>(text: String, read: impl Fn(View) -> T) -> T {
+        read(View::Read(text.as_bytes()))
+    }
+
+    pub(super) fn rv__byte_view<T>(data: Arc<[u8]>, read: impl Fn(View) -> T) -> T {
+        read(View::Read(&data))
+    }
+
+    pub(super) fn rv__copied(input: View<'_>) -> Arc<[u8]> {
+        match input {
+            View::Read(data) => data.into(),
+            View::Cells(data) => data.iter().map(std::cell::Cell::get).collect(),
+        }
+    }
+}
+#[allow(unused, nonstandard_style)]
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_api.rs"));
+}
+pub use policy::{rv_DateTime as DateTime, rv_DayInfo as DayInfo, rv_Roll as Roll};
+impl Eq for DateTime {}
+impl Eq for DayInfo {}
+
 #[path = "sdl_audio_stream.rs"]
 mod audio_stream;
 pub use audio_stream::AudioStream;
@@ -26,11 +57,11 @@ use pixels::packed_format as details;
 pub mod mesh;
 #[path = "sdl_stamp.rs"]
 pub mod stamp;
+#[path = "sdl_stream.rs"]
+mod stream;
 #[path = "sdl_wave.rs"]
 #[doc(hidden)]
 pub mod wave;
-#[path = "sdl_stream.rs"]
-mod stream;
 pub use stream::Stream;
 
 /// Open an independent copy of the bytes at position zero.
@@ -52,7 +83,7 @@ pub async fn rv_stream_size(stream: Stream) -> u64 {
 }
 
 pub async fn rv_seek(stream: Stream, offset: i64, origin: String) -> Result<u64, String> {
-    stream.seek(offset, &origin)
+    stream.seek(offset, origin)
 }
 
 /// Return a snapshot without changing the cursor.
@@ -73,19 +104,19 @@ pub async fn rv_write_bytes(stream: Stream, data: Arc<[u8]>) -> Result<u64, Stri
 }
 
 pub async fn rv_read_uint(stream: Stream, format: String) -> Result<u64, String> {
-    stream.read_word(&format, false)
+    stream.read_uint(format)
 }
 
 pub async fn rv_read_int(stream: Stream, format: String) -> Result<i64, String> {
-    stream.read_word(&format, true).map(|word| word as i64)
+    stream.read_int(format)
 }
 
 pub async fn rv_write_uint(stream: Stream, format: String, value: u64) -> Result<(), String> {
-    stream.write_word(&format, value, false)
+    stream.write_uint(format, value)
 }
 
 pub async fn rv_write_int(stream: Stream, format: String, value: i64) -> Result<(), String> {
-    stream.write_word(&format, value as u64, true)
+    stream.write_int(format, value)
 }
 
 const DRAW_LIMIT: u64 = if cfg!(target_family = "wasm") {
@@ -113,7 +144,12 @@ pub async fn rv_point(x: f32, y: f32) -> Point {
 }
 
 pub async fn rv_rect(x: f32, y: f32, width: u64, height: u64) -> Rect {
-    Rect { p_x: x, p_y: y, p_width: width, p_height: height }
+    Rect {
+        p_x: x,
+        p_y: y,
+        p_width: width,
+        p_height: height,
+    }
 }
 
 pub async fn rv_surface(width: u64, height: u64, rgba: u64) -> Result<Image, String> {
@@ -178,7 +214,13 @@ pub struct Vertex {
 }
 
 pub async fn rv_vertex(x: f32, y: f32, u: f32, v: f32, rgba: u64) -> Vertex {
-    Vertex { p_x: x, p_y: y, p_u: u, p_v: v, p_rgba: rgba }
+    Vertex {
+        p_x: x,
+        p_y: y,
+        p_u: u,
+        p_v: v,
+        p_rgba: rgba,
+    }
 }
 
 pub async fn rv_geometry(
@@ -199,104 +241,28 @@ pub async fn rv_geometry(
     .await
 }
 
-// Lantern addresses the face buttons by position. Also accept the letters
-// used in SDL mapping strings, regardless of the legends on the device.
-fn face_position(name: &str) -> i64 {
-    ["South", "East", "West", "North"]
-        .iter()
-        .position(|position| name.eq_ignore_ascii_case(position))
-        .map_or_else(|| port::rv_sdl_pad_name(name.as_bytes(), 2), |id| id as i64)
-}
-
 pub async fn rv_gamepad_label(model: String, button: String) -> Result<String, String> {
-    let kind = port::rv_sdl_pad_name(model.as_bytes(), 0);
-    if kind < 0 || model.starts_with(['+', '-']) {
-        return Err(format!("unknown SDL gamepad type '{model}'"));
-    }
-    let style = port::rv_sdl_pad_style(kind);
-    let label = port::rv_sdl_pad_label(style, face_position(&button));
-    match label {
-        1..=8 => Ok(
-            ["A", "B", "X", "Y", "Cross", "Circle", "Square", "Triangle"][(label - 1) as usize]
-                .into(),
-        ),
-        _ => Err("expected South, East, West or North".into()),
-    }
+    policy::rv_gamepad_label(model, button)
 }
 
-fn decimal(word: &str) -> bool {
-    !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-// SDL tolerates trailing data in its database. A single element passed
-// directly by a game author is easier to debug with a strict spelling.
-fn pad_source(element: &str) -> bool {
-    let word = element.strip_prefix(['+', '-']).unwrap_or(element);
-    if let Some(axis) = word.strip_prefix('a') {
-        return decimal(axis.strip_suffix('~').unwrap_or(axis));
-    }
-    if let Some(button) = word.strip_prefix('b') {
-        return word == element && decimal(button);
-    }
-    if let Some((hat, mask)) = word.strip_prefix('h').and_then(|s| s.split_once('.')) {
-        return word == element && hat.len() == 1 && decimal(hat) && decimal(mask);
-    }
-    false
-}
-
-/// Sample one binding with polling semantics. Does not read a device.
 pub async fn rv_gamepad_value(control: String, element: String, raw: i64) -> Result<i64, String> {
-    let prefix = control.as_bytes().first().copied().unwrap_or_default();
-    let axis = port::rv_sdl_pad_name(control.as_bytes(), 1);
-    let button = face_position(&control);
-    if axis < 0 && button < 0 {
-        return Err(format!("unknown SDL gamepad control '{control}'"));
-    }
-    if element.len() > 128 || !pad_source(&element) {
-        return Err(format!(
-            "expected an axis, button or hat such as a0, b2 or h0.8, got '{element}'"
-        ));
-    }
-    let bind = port::rv_sdl_pad_binding(axis, button, u64::from(prefix), element.as_bytes());
-    match bind.p_kind {
-        1 if !(0..=1).contains(&raw) => return Err("a button must be 0 or 1".into()),
-        2 if i16::try_from(raw).is_err() => return Err("an axis must be in -32768..32767".into()),
-        3 if !(1..=15).contains(&bind.p_low) || !(0..=15).contains(&raw) => {
-            return Err("expected a hat state from 0 to 15 and mask from 1 to 15".into());
-        }
-        1..=3 => Ok(port::rv_sdl_pad_value(bind, raw, false)),
-        _ => Err("invalid SDL gamepad binding or index".into()),
-    }
+    policy::rv_gamepad_value(control, element, raw)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Roll {
-    pub p_state: u64,
-    pub p_value: u64,
-}
-
-/// Use the returned state for the next draw. An explicit zero is a seed.
 pub async fn rv_roll(state: u64, limit: u64) -> Result<Roll, String> {
-    if !(1..=i32::MAX as u64).contains(&limit) {
-        return Err("sdl.roll requires a limit from 1 to 2147483647".into());
-    }
-    let draw = port::rv_sdl_rand(state, limit as i64);
-    Ok(Roll {
-        p_state: draw.p_state,
-        p_value: draw.p_word,
-    })
+    policy::rv_roll(state, limit)
 }
 
 pub async fn rv_crc16(seed: u64, data: Arc<[u8]>) -> u64 {
-    worker(move || port::rv_sdl_crc16(seed, &data)).await
+    worker(move || policy::rv_crc16(seed, data)).await
 }
 
 pub async fn rv_crc32(seed: u64, data: Arc<[u8]>) -> u64 {
-    worker(move || port::rv_sdl_crc32(seed, &data)).await
+    worker(move || policy::rv_crc32(seed, data)).await
 }
 
 pub async fn rv_murmur3(data: Arc<[u8]>, seed: u64) -> u64 {
-    worker(move || port::rv_sdl_murmur3(&data, seed)).await
+    worker(move || policy::rv_murmur3(data, seed)).await
 }
 
 fn plane(w: u64, h: u64) -> port::rv_SdlPlane {
@@ -304,19 +270,35 @@ fn plane(w: u64, h: u64) -> port::rv_SdlPlane {
 }
 
 pub async fn rv_nine_slice(
-    source: Image, width: u64, height: u64,
-    left: u64, top: u64, right: u64, bottom: u64,
+    source: Image,
+    width: u64,
+    height: u64,
+    left: u64,
+    top: u64,
+    right: u64,
+    bottom: u64,
 ) -> Result<Image, String> {
     super::raster::size(width, height)?;
     worker(move || {
         let (w, h, bytes) = source.rgba_pixels();
         let mut out = vec![0; (width * height * 4) as usize];
-        if !port::rv_stamp_panel(&bytes, plane(w as u64, h as u64), &mut out,
-                                 plane(width, height), left, top, right, bottom) {
-            return Err("nine-slice borders must leave a source center and fit the destination".into());
+        if !port::rv_stamp_panel(
+            &bytes,
+            plane(w as u64, h as u64),
+            &mut out,
+            plane(width, height),
+            left,
+            top,
+            right,
+            bottom,
+        ) {
+            return Err(
+                "nine-slice borders must leave a source center and fit the destination".into(),
+            );
         }
         Image::from_rgba(width, height, &out)
-    }).await
+    })
+    .await
 }
 
 pub async fn rv_resize(
@@ -357,7 +339,9 @@ pub fn rotate_pixels(
     degrees: f32,
     filter: &str,
 ) -> Result<(usize, usize, Vec<u8>), String> {
-    rotate_checked(bytes, w, h, degrees, filter, |w, h| super::raster::size(w, h).is_ok())
+    rotate_checked(bytes, w, h, degrees, filter, |w, h| {
+        super::raster::size(w, h).is_ok()
+    })
 }
 
 // A frozen playground frame can be wider than a standard image. Check
@@ -393,7 +377,16 @@ pub(crate) fn rotate_checked(
     }
     let mut out = vec![0; (width * height * 4) as usize];
     if !port::rv_sdl_rotate(
-        bytes, plane(w, h), &mut out, plane(width, height), 4, turn, center, false, false, smooth,
+        bytes,
+        plane(w, h),
+        &mut out,
+        plane(width, height),
+        4,
+        turn,
+        center,
+        false,
+        false,
+        smooth,
     ) {
         return Err("unsupported SDL rotation layout".into());
     }
@@ -539,7 +532,12 @@ pub async fn rv_pack_rows(
     pitch: u64,
     spec: PixelSpec,
 ) -> Result<Arc<[u8]>, String> {
-    let area = Rect { p_x: 0.0, p_y: 0.0, p_width: width, p_height: height };
+    let area = Rect {
+        p_x: 0.0,
+        p_y: 0.0,
+        p_width: width,
+        p_height: height,
+    };
     worker(move || pixels::update(None, width, height, spec, area, data, pitch)).await
 }
 
@@ -744,151 +742,49 @@ pub async fn rv_mix(
 }
 
 pub async fn rv_srgb_to_linear(value: f32) -> f32 {
-    port::rv_sdl_srgb_to_linear(value)
+    policy::rv_srgb_to_linear(value)
 }
 
 pub async fn rv_srgb_from_linear(value: f32) -> f32 {
-    port::rv_sdl_srgb_from_linear(value)
+    policy::rv_srgb_from_linear(value)
 }
 
 pub async fn rv_pq_to_nits(value: f32) -> f32 {
-    port::rv_sdl_pq_to_nits(value)
+    policy::rv_pq_to_nits(value)
 }
 
 pub async fn rv_pq_from_nits(value: f32) -> f32 {
-    port::rv_sdl_pq_from_nits(value)
+    policy::rv_pq_from_nits(value)
 }
 
-/// Gregorian date and wall time. The offset is in seconds east of UTC.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DateTime {
-    pub p_year: i64,
-    pub p_month: u64,
-    pub p_day: u64,
-    pub p_hour: u64,
-    pub p_minute: u64,
-    pub p_second: u64,
-    pub p_nanosecond: u64,
-    pub p_utc_offset: i64,
-}
-
-/// Sunday and the first day of January both have index zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DayInfo {
-    pub p_days_since_epoch: i64,
-    pub p_weekday: u64,
-    pub p_day_of_year: u64,
-    pub p_days_in_month: u64,
-}
-
-fn calendar_index(value: u64) -> i64 {
-    // Negative fields always fail validation, including huge unsigned inputs.
-    i64::try_from(value).unwrap_or(-1)
-}
-
-fn calendar_day(year: i64, month: u64, day: u64) -> Result<DayInfo, String> {
-    if i32::try_from(year).is_err() {
-        return Err("calendar year must fit in a signed 32-bit integer".into());
-    }
-    let value = port::rv_sdl_civil_day(year, calendar_index(month), calendar_index(day));
-    if value.p_length == 0 {
-        return Err("month must be between 1 and 12".into());
-    }
-    if value.p_ordinal < 0 {
-        return Err(format!("day must be between 1 and {}", value.p_length));
-    }
-    Ok(DayInfo {
-        p_days_since_epoch: value.p_days,
-        p_weekday: value.p_weekday as u64,
-        p_day_of_year: value.p_ordinal as u64,
-        p_days_in_month: value.p_length as u64,
-    })
-}
-
-/// Start at midnight UTC. Set the clock fields or offset on a mutable copy.
 pub async fn rv_date(year: i64, month: u64, day: u64) -> Result<DateTime, String> {
-    calendar_day(year, month, day)?;
-    Ok(DateTime {
-        p_year: year,
-        p_month: month,
-        p_day: day,
-        p_hour: 0,
-        p_minute: 0,
-        p_second: 0,
-        p_nanosecond: 0,
-        p_utc_offset: 0,
-    })
+    policy::rv_date(year, month, day)
 }
 
-/// Read the calendar fields as written, before applying a timezone offset.
 pub async fn rv_day_info(date: DateTime) -> Result<DayInfo, String> {
-    calendar_day(date.p_year, date.p_month, date.p_day)
+    policy::rv_day_info(date)
 }
 
-/// Split signed Unix nanoseconds into a UTC date and a nonnegative fraction.
 pub async fn rv_utc(nanos: i64) -> DateTime {
-    let value = port::rv_sdl_utc(nanos);
-    DateTime {
-        p_year: value.p_year,
-        p_month: value.p_month as u64,
-        p_day: value.p_day as u64,
-        p_hour: value.p_hour as u64,
-        p_minute: value.p_minute as u64,
-        p_second: value.p_second as u64,
-        p_nanosecond: value.p_nanosecond as u64,
-        p_utc_offset: 0,
-    }
+    policy::rv_utc(nanos)
 }
 
-/// Convert to signed Unix nanoseconds. Fail if the instant cannot fit.
 pub async fn rv_timestamp(date: DateTime) -> Result<i64, String> {
-    let value = port::rv_sdl_timestamp(port::rv_SdlDateTime {
-        p_year: date.p_year,
-        p_month: calendar_index(date.p_month),
-        p_day: calendar_index(date.p_day),
-        p_hour: calendar_index(date.p_hour),
-        p_minute: calendar_index(date.p_minute),
-        p_second: calendar_index(date.p_second),
-        p_nanosecond: calendar_index(date.p_nanosecond),
-        p_offset: date.p_utc_offset,
-    });
-    match value.p_error {
-        0 => Ok(value.p_nanos),
-        1 => Err("month must be between 1 and 12".into()),
-        2 => Err("day outside the selected month".into()),
-        3 => Err("hour must be between 0 and 23".into()),
-        4 => Err("minute must be between 0 and 59".into()),
-        5 => Err("second must be between 0 and 60".into()),
-        6 => Err("nanosecond must be between 0 and 999999999".into()),
-        7 => Err("calendar year and UTC offset must fit in signed 32-bit integers".into()),
-        _ => Err("date outside the signed Unix nanosecond range".into()),
-    }
+    policy::rv_timestamp(date)
 }
 
-/// Convert Unix nanoseconds to Windows 100 ns units, truncating toward zero.
 pub async fn rv_to_filetime(nanos: i64) -> u64 {
-    port::rv_sdl_to_filetime(nanos)
+    policy::rv_to_filetime(nanos)
 }
 
-/// Convert Windows 100 ns units to Unix nanoseconds, clamping at SDL's limits.
 pub async fn rv_from_filetime(ticks: u64) -> i64 {
-    port::rv_sdl_from_filetime(ticks)
+    policy::rv_from_filetime(ticks)
 }
 
-fn elapsed_ticks(start: u64, now: u64, frequency: u64, ms: bool) -> Result<u64, String> {
-    if frequency == 0 || frequency > u32::MAX as u64 {
-        return Err("counter frequency must be between 1 and 4294967295 Hz".into());
-    }
-    let rate = port::rv_sdl_tick_rate(frequency, ms, false);
-    Ok(port::rv_sdl_ticks(start, now, rate))
-}
-
-/// Scale a wrapping performance counter to elapsed nanoseconds.
 pub async fn rv_ticks_ns(start: u64, now: u64, frequency: u64) -> Result<u64, String> {
-    elapsed_ticks(start, now, frequency, false)
+    policy::rv_ticks_ns(start, now, frequency)
 }
 
-/// Scale a wrapping performance counter to elapsed whole milliseconds.
 pub async fn rv_ticks_ms(start: u64, now: u64, frequency: u64) -> Result<u64, String> {
-    elapsed_ticks(start, now, frequency, true)
+    policy::rv_ticks_ms(start, now, frequency)
 }

@@ -43,6 +43,12 @@ def main():
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert {"service.install", "service.install_on_login", "service.remove", "service.start",
             "service.status", "service.serve"} == set(functions["service"]["rustv"])
+    assert {"sdl.date", "sdl.timestamp", "sdl.day_info", "sdl.ticks_ns", "sdl.ticks_ms", "sdl.to_filetime",
+            "sdl.from_filetime", "sdl.utc", "sdl.gamepad_label", "sdl.gamepad_value", "sdl.roll", "sdl.crc16",
+            "sdl.crc32", "sdl.murmur3", "sdl.pq_to_nits", "sdl.pq_from_nits", "sdl.srgb_to_linear",
+            "sdl.srgb_from_linear", "sdl.memory", "sdl.writer", "sdl.tell", "sdl.stream_size", "sdl.seek",
+            "sdl.contents", "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
+            "sdl.write_uint", "sdl.write_int"} <= set(functions["sdl"]["rustv"])
     assert {"vault.delete", "vault.get", "vault.merge", "vault.names", "vault.set"} == set(functions["vault"]["rustv"])
     assert set(functions["log"]["rustv"]) == {"log.error", "log.debug", "log.info", "log.warn"}
     assert {"tracing.filter", "tracing.enabled", "tracing.event", "tracing.span",

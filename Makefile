@@ -478,6 +478,11 @@ SDL_SUPPORT := stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_s
 build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --slices $(SDL_KERNELS),python3 tools/rustv_sdl.py)
 
+SDL_API := core/sdl_time.rv core/sdl_controls.rv core/sdl_stream.rv \
+           $(addprefix stdlib/sdl/src/,$(addsuffix .rv,calendar casefold checksum color gamepad iostream random string timer unicode))
+build/sdl_api.rs: $(SDL_API) $(SDL_SUPPORT) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(SDL_API),python3 tools/rustv_sdl.py)
+
 SDK_INPUTS += tools/sdk_packages.py
 SDK_PACKAGES := $(patsubst stdlib/packages/%/Cargo.toml,build/packages/lib%.rlib,$(wildcard stdlib/packages/*/Cargo.toml)) \
 	build/packages/gitbox_storage.sha256
@@ -494,7 +499,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/service.rs build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
-SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
+SDK_SUPPORT += build/sdl_api.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
@@ -589,7 +594,7 @@ build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lant
 build/lantern_art.rs: core/lantern_art.rv core/lantern_math.rv core/lantern_burst.rv core/lantern_sparks.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
-build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
+build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_api.rs build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
 	python3 tools/build_web_frontend.py
 
 docs: build/rustv-frontend.wasm build/rustv0
@@ -978,6 +983,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	python3 tests/assets.py build/rustv2
 	build/rustv2 emit-sync --slices $(SDL_KERNELS) -o build/sdl_slices-stage2.rs
 	cmp build/sdl_slices.rs build/sdl_slices-stage2.rs
+	build/rustv2 emit-sync --inline $(SDL_API) -o build/sdl_api-stage2.rs
+	cmp build/sdl_api.rs build/sdl_api-stage2.rs
 	build/rustv2 emit-sync --slices core/sound.rv core/notes.rv -o build/sound-stage2.rs
 	cmp build/sound.rs build/sound-stage2.rs
 	build/rustv2 emit-sync --slices core/light_pass.rv -o build/light_pass-stage2.rs

@@ -124,6 +124,9 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "sdl.memory", "sdl.writer", "sdl.tell", "sdl.stream_size", "sdl.seek", "sdl.contents",
+    "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
+    "sdl.write_uint", "sdl.write_int",
     "crypto.verify_hmac_sha256",
     "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
     "task.cache", "task.cache_get", "task.cache_put", "task.cache_peek", "task.cache_clear",
@@ -161,6 +164,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
              "pcm": ("Level",),
+             "sdl": ("DateTime", "DayInfo", "Roll"),
              "sensors": ("Plan", "Climate", "Probe", "Environment", "Observation", "TraceBatch"),
              "plot": ("Mark", "Summary", "Point", "Crossing"),
              "atlas": ("Cut",),
@@ -204,6 +208,9 @@ def rustv_sources():
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
     yield "service", ROOT / "core/service.rv"
+    yield "sdl", ROOT / "core/sdl_time.rv"
+    yield "sdl", ROOT / "core/sdl_controls.rv"
+    yield "sdl", ROOT / "core/sdl_stream.rv"
     yield "system", ROOT / "core/system.rv"
     yield "vault", ROOT / "core/vault.rv"
     yield "uefi", ROOT / "core/uefi_link.rv"
