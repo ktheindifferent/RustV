@@ -531,3 +531,50 @@ fn test_temp_ownership() -> result<unit> {
     test.equal(checks, 1);
     ok(())
 }
+
+fn test_stamp_removal() -> result<unit> {
+    let name = path("base");
+    test.equal(file_stamp(name, false, || ok(4)), err("base is not a regular file"));
+    test.equal(file_stamp(name, true, || ok(5))?, 5);
+    test.equal(file_stamp(name, true, || err::<int>("stamp")), err("stamp"));
+    for (fail, message, last) in [(0, "", 5), (1, "cannot open .: parent", 1),
+            (2, "metadata", 2), (3, "base changed before removal", 2),
+            (4, "cannot remove base: denied", 4), (5, "cannot sync parent of base: sync", 5)] {
+        let mut opened = false;
+        let mut inspected = false;
+        let mut removed = false;
+        let mut synced = false;
+        let outcome = remove_stamped(name, |folder| {
+            test.equal(folder, path("."));
+            opened = true;
+            if fail == 1 { err("parent") } else { ok(()) }
+        }, || {
+            inspected = true;
+            if fail == 2 { err("metadata") } else { ok(fail != 3) }
+        }, || {
+            removed = true;
+            if fail == 4 { err("denied") } else { ok(()) }
+        }, || {
+            synced = true;
+            if fail == 5 { err("sync") } else { ok(()) }
+        });
+        test.equal(outcome, if fail == 0 { ok(()) } else { err(message) });
+        test.equal((opened, inspected, removed, synced), (true, last >= 2, last >= 4, last >= 5));
+    }
+    ok(())
+}
+
+fn test_entry_order() -> result<unit> {
+    let raw = [(path("d"), false, false, false), (path("b"), false, true, false),
+               (path("c"), false, false, true), (path("a"), true, true, false)];
+    let mut i = 0;
+    let found = entries(|| {
+        if i == list_len(raw) { return ok(none()); }
+        i += 1;
+        ok(some(raw[i - 1]))
+    })?;
+    test.equal(found, [(path("a"), "link"), (path("b"), "directory"),
+                       (path("c"), "file"), (path("d"), "other")]);
+    test.equal(entries(|| err("read")), err("read"));
+    ok(())
+}

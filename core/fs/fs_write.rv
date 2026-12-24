@@ -142,3 +142,25 @@ fn publish_dir(bool live, path destination, mut fn(_DirStep) -> result<option<pa
     _finish_dir(live, _DirStep::Publish(destination), step)?;
     ok(())
 }
+
+fn file_stamp<T>(path name, bool regular, mut fn() -> result<T> capture) -> result<T> {
+    if !regular { return err(show(name) + " is not a regular file"); }
+    capture()
+}
+
+// Open the parent before removing anything. Keep that descriptor through
+// the sync, even if the caller's parent path has changed in the meantime.
+fn remove_stamped(path name, mut fn(path) -> result<unit> open_folder,
+                  mut fn() -> result<bool> same, mut fn() -> result<unit> remove,
+                  mut fn() -> result<unit> flush) -> result<unit> {
+    if unix_modes() {
+        let folder = _directory(name);
+        if let err(issue) = open_folder(folder) { return err("cannot open " + show(folder) + ": " + issue); }
+    }
+    if !same()? { return err(show(name) + " changed before removal"); }
+    if let err(issue) = remove() { return err("cannot remove " + show(name) + ": " + issue); }
+    if unix_modes() {
+        if let err(issue) = flush() { return err("cannot sync parent of " + show(name) + ": " + issue); }
+    }
+    ok(())
+}

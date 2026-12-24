@@ -42,10 +42,14 @@ fn sibling(path original, text prefix, text suffix) -> result<path> {
 
 fn link_kind(path name) -> result<text> {
     let some(status) = inspect(name)? else { return ok("missing"); };
-    if status.link { return ok("link"); }
-    if status.directory { return ok("directory"); }
-    if status.file { return ok("file"); }
-    ok("other")
+    ok(_entry_kind(status.link, status.directory, status.file))
+}
+
+fn entry_exists(path name) -> result<bool> {
+    match inspect(name) {
+        ok(entry) { ok(is_some(entry)) }
+        err(issue) { err("cannot inspect " + shown(name) + ": " + issue) }
+    }
 }
 
 fn permissions(path name) -> result<option<int>> {
@@ -147,4 +151,24 @@ fn walk_regular(path root, list<text> skip, int depth, bool windows,
     }
     list_sort_unstable(files);
     ok(files)
+}
+
+// Inspect each entry without following links. Preserve native paths, even
+// when the operating system cannot represent a filename as UTF-8.
+fn _entry_kind(bool link, bool folder, bool regular) -> text {
+    if link { return "link"; }
+    if folder { return "directory"; }
+    if regular { return "file"; }
+    "other"
+}
+
+fn entries(mut fn() -> result<option<(path, bool, bool, bool)>> next) -> result<list<(path, text)>> {
+    let mut items = list<(path, text)>();
+    loop {
+        let some(item) = next()? else { break; };
+        let (name, link, folder, regular) = item;
+        push(items, (name, _entry_kind(link, folder, regular)));
+    }
+    list_sort_unstable(items);
+    ok(items)
 }

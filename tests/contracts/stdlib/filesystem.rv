@@ -171,3 +171,25 @@ fn test_directory_lifecycle() -> result<unit> {
     test.expect(is_err(fs.discard_dir(root)), "discarded twice");
     ok(())
 }
+
+fn test_file_stamp_removal() -> result<unit> {
+    let root = fs.temporary()?;
+    let name = fs.join(root.path, "z");
+    let folder = fs.join(root.path, "a");
+    fs.create_dirs(folder)?;
+    test.expect(is_err(fs.file_stamp(folder)), "a directory has a file stamp");
+    fs.create_text(name, "old")?;
+    let items = fs.entries(root.path)?;
+    test.equal(list_len(items), 2);
+    test.equal((items[0].path, items[0].kind), (folder, "directory"));
+    test.equal((items[1].path, items[1].kind), (name, "file"));
+    let prior = fs.file_stamp(name)?;
+    fs.replace_text(name, "replacement")?;
+    test.expect(is_err(fs.remove_stamped(name, prior)), "stale stamp removed a newer file");
+    test.equal(fs.read_text_bounded(name, 11)?, "replacement");
+    let updated = fs.file_stamp(name)?;
+    fs.remove_stamped(name, updated)?;
+    test.expect(!fs.entry_exists(name)?, "stamped removal left a file");
+    test.expect(is_err(fs.remove_stamped(name, updated)), "deleted a file twice");
+    ok(())
+}
