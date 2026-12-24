@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Construct inactive x64 descriptor tables and decode an exception
+// captured by the RustV handoff. Addresses are values, never pointers.
+use native;
+
+copy struct Gate(int address, int selector, int stack, int privilege, bool trap);
+
+fn _gate_valid(Gate g) -> bool {
+    g.address != 0 && x64_canonical(g.address) && g.selector != 0 &&
+        g.selector <= 65535 && (g.selector & 7) == 0 && g.stack <= 7 && g.privilege <= 3
+}
+
+fn x64_set_gate(native.Buffer table, int vector, Gate g) -> bool {
+    if vector >= 256 || native.capacity(table) < 4096 || !_gate_valid(g) { return false; }
+    let pos = vector * 16;
+    let kind = if g.trap { 0x8f } else { 0x8e };
+    native.put_u16(table,pos,g.address & 65535);
+    native.put_u16(table,pos+2,g.selector);
+    native.put_u8(table,pos+4,g.stack);
+    native.put_u8(table,pos+5,kind | (g.privilege << 5));
+    native.put_u16(table,pos+6,(g.address >> 16) & 65535);
+    native.put_u32(table,pos+8,g.address >> 32);
+    native.put_u32(table,pos+12,0)
+}
+
+fn x64_gate(native.View table, int vector) -> option<Gate> {
+    if vector >= 256 || native.length(table) < 4096 { return none(); }
+    let pos = vector*16;
+    let kind = native.u8(table,pos+5);
+    if (kind & 0x9e) != 0x8e || native.u32(table,pos+12) != 0 { return none(); }
+    let address = native.u16(table,pos) | (native.u16(table,pos+6) << 16) |
+                  (native.u32(table,pos+8) << 32);
+    let g = Gate(address,native.u16(table,pos+2),native.u8(table,pos+4),
+        (kind >> 5) & 3,(kind & 1) == 1);
+    if !_gate_valid(g) { return none(); }
+    some(g)
+}
+
+fn _fault_range(int base, int length) -> bool {
+    base != 0 && length <= ~base && x64_canonical(base) && x64_canonical(base+length) &&
+        (base >> 47) == ((base+length) >> 47)
+}
+
+// The first page contains a GDT at 0, GDTR at 48, IDTR at 64 and
+// TSS at 128. Page two contains 256 present interrupt gates. Install
+// one set per processor, with four adjacent dedicated stack regions.
+fn x64_fault_tables(native.Buffer data, int address, int first, int stride,
+    int stacks, int size) -> bool {
+    if native.capacity(data) < 8192 || address % 4096 != 0 || !_fault_range(address,8192) ||
+        stride == 0 || stride > 65536 || !_fault_range(first,256*stride) ||
+        stacks % 4096 != 0 || size == 0 || size % 4096 != 0 || size > (~stacks)/4 ||
+        !_fault_range(stacks,4*size) { return false; }
+    let end = first + 256*stride;
+    let top = stacks + 4*size;
+    if (address < top && stacks < address+8192) || (address < end && first < address+8192) ||
+        (stacks < end && first < top) { return false; }
+
+    native.fill_u8(data,0,4096,0);
+    native.put_u64(data,8,0x00af9b000000ffff);  // 08  ring zero, long code
+    native.put_u64(data,16,0x00cf93000000ffff); // 10  writable data
+    let tss = address+128;
+    native.put_u16(data,24,103);
+    native.put_u16(data,26,tss & 65535);
+    native.put_u8(data,28,(tss >> 16) & 255);
+    native.put_u8(data,29,0x89); // available 64-bit TSS
+    native.put_u8(data,31,(tss >> 24) & 255);
+    native.put_u32(data,32,tss >> 32);
+    native.put_u16(data,48,39);
+    native.put_u64(data,50,address);
+    native.put_u16(data,64,4095);
+    native.put_u64(data,66,address+4096);
+    for i in 0..4 { native.put_u64(data,164+i*8,stacks+(i+1)*size); }
+    native.put_u16(data,230,104); // I/O bitmap outside the limit
+
+    let idt = native.region(data,4096,4096);
+    for i in 0..256 {
+        let stack = if i == 2 { 2 } else if i == 8 { 3 } else if i == 18 { 4 } else { 1 };
+        if !x64_set_gate(idt,i,Gate(first+i*stride,8,stack,0,false)) { return false; }
+    }
+    true
+}
+
+// The handoff captures 24 little-endian words. A zero error slot is
+// inserted for vectors whose hardware frame has no error code.
+copy struct Fault(int vector, int error, int rip, int cs, int flags, int rsp, int ss, int cr2, int cr3);
+copy struct PageFault(int address, bool protection, bool write, bool user, bool reserved,
+    bool execute, bool key, bool shadow);
+
+fn x64_fault(native.View frame) -> option<Fault> {
+    if native.length(frame) != 192 || native.u64(frame,136) > 255 ||
+        native.u64(frame,160) > 65535 || native.u64(frame,184) > 65535 ||
+        (native.u64(frame,168) & 2) == 0 { return none(); }
+    some(Fault(native.u64(frame,136),native.u64(frame,144),native.u64(frame,152),
+        native.u64(frame,160),native.u64(frame,168),native.u64(frame,176),
+        native.u64(frame,184),native.u64(frame,0),native.u64(frame,8)))
+}
+
+fn x64_register(native.View frame, int index) -> option<int> {
+    if index >= 16 || x64_fault(frame) == none() { return none(); }
+    if index == 4 { return some(native.u64(frame,176)); }
+    let first = if index < 4 { 16 } else { 8 };
+    some(native.u64(frame,first+8*index))
+}
+
+fn x64_page_fault(Fault event) -> option<PageFault> {
+    if event.vector != 14 { return none(); }
+    let v = event.error;
+    some(PageFault(event.cr2,(v & 1) != 0,(v & 2) != 0,(v & 4) != 0,(v & 8) != 0,
+        (v & 16) != 0,(v & 32) != 0,(v & 64) != 0))
+}
+
+fn _fault_kind(int vector) -> native.View {
+    if vector == 0 { return b"Divide error"; }
+    if vector == 1 { return b"Debug"; }
+    if vector == 2 { return b"Non-maskable interrupt"; }
+    if vector == 3 { return b"Breakpoint"; }
+    if vector == 4 { return b"Overflow"; }
+    if vector == 5 { return b"Bounds check"; }
+    if vector == 6 { return b"Invalid opcode"; }
+    if vector == 7 { return b"Device unavailable"; }
+    if vector == 8 { return b"Double fault"; }
+    if vector == 10 { return b"Invalid TSS"; }
+    if vector == 11 { return b"Segment absent"; }
+    if vector == 12 { return b"Stack segment"; }
+    if vector == 13 { return b"General protection"; }
+    if vector == 14 { return b"Page fault"; }
+    if vector == 16 { return b"Floating point"; }
+    if vector == 17 { return b"Alignment check"; }
+    if vector == 18 { return b"Machine check"; }
+    if vector == 19 { return b"SIMD floating point"; }
+    if vector == 20 { return b"Virtualization"; }
+    if vector == 21 { return b"Control protection"; }
+    if vector == 28 { return b"Hypervisor injection"; }
+    if vector == 29 { return b"VMM communication"; }
+    if vector == 30 { return b"Security exception"; }
+    if vector > 31 { return b"Interrupt"; }
+    b"Reserved vector"
+}
+
+fn _fault_word(native.Buffer out, mut Writer w, native.View key, int value) -> Writer {
+    w = write_bytes(out,w,key);
+    write_number(out,w,value,16,16)
+}
+
+// Keep the crash path allocation-free. Use a separate output buffer
+// so the full saved frame remains available to a second consumer.
+fn x64_report(native.Buffer out, native.View frame, int image, int size) -> option<int> {
+    let some(f) = x64_fault(frame) else { return none(); };
+    if size > ~image || native.capacity(out) < 1024 { return none(); }
+    let mut w = write_bytes(out,writer(),b"RustV  /  Kernel halted\n\n");
+    w = write_bytes(out,w,_fault_kind(f.vector));
+    w = write_bytes(out,w,b"   Vector ");
+    w = write_number(out,w,f.vector,10,1);
+    w = _fault_word(out,w,b"   Error ",f.error);
+    if let some(reason) = x64_page_fault(f) {
+        w = write_bytes(out,w,if reason.user { b"\nUser " } else { b"\nKernel " });
+        if reason.execute { w = write_bytes(out,w,b"fetch"); }
+        else { w = write_bytes(out,w,if reason.write { b"write" } else { b"read" }); }
+        w = _fault_word(out,w,b" at ",reason.address);
+        if reason.reserved { w = write_bytes(out,w,b"   Reserved bits"); }
+        else if reason.protection { w = write_bytes(out,w,b"   Protection"); }
+        else { w = write_bytes(out,w,b"   Not present"); }
+    }
+    w = _fault_word(out,w,b"\n\nRIP    ",f.rip);
+    if f.rip >= image && f.rip-image < size {
+        w = write_bytes(out,w,b"    Image + ");
+        w = write_number(out,w,f.rip-image,16,8);
+    }
+    w = _fault_word(out,w,b"\nRSP    ",f.rsp);
+    w = _fault_word(out,w,b"    Flags  ",f.flags);
+    w = _fault_word(out,w,b"\nCR2    ",f.cr2);
+    w = _fault_word(out,w,b"    CR3    ",f.cr3);
+    w = write_byte(out,w,10);
+    let names = b"RAX    RCX    RDX    RBX    RSP    RBP    RSI    RDI    R8     R9     R10    R11    R12    R13    R14    R15    ";
+    for i in 0..8 {
+        let some(left) = x64_register(frame,i) else { return none(); };
+        let some(right) = x64_register(frame,i+8) else { return none(); };
+        w = write_byte(out,w,10);
+        w = _fault_word(out,w,native.slice(names,7*i,7),left);
+        w = write_bytes(out,w,b"    ");
+        w = _fault_word(out,w,native.slice(names,7*(i+8),7),right);
+    }
+    w = write_byte(out,w,10);
+    if w.failed { return none(); }
+    some(w.size)
+}

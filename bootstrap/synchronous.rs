@@ -155,6 +155,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")),
         (Path::new("core/native_initrd.rv"), include_str!("../core/native_initrd.rv")),
         (Path::new("core/native_paging.rv"), include_str!("../core/native_paging.rv")),
+        (Path::new("core/native_fault.rv"), include_str!("../core/native_fault.rv")),
         (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
         (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
         (Path::new("core/native_canvas.rv"), include_str!("../core/native_canvas.rv")),
@@ -196,6 +197,9 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type Allocation = rv_Allocation;
         pub type HeapStats = rv_HeapStats;
         pub type PageFlags = rv_PageFlags;
+        pub type Gate = rv_Gate;
+        pub type Fault = rv_Fault;
+        pub type PageFault = rv_PageFault;
         pub type Mapping = rv_Mapping;
         pub type PageStats = rv_PageStats;
         pub type BootFile = rv_BootFile;

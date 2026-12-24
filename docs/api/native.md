@@ -1264,6 +1264,92 @@ Return a live allocation to the same heap and merge neighboring free spans. A st
 
 Walk the block chain, check its bounds and sizes, and report current use, peak use and remaining space. Every operation walks this chain, so cost grows with the number of spans. Keep metadata private and serialize access. Scope every handle to one initialization of one buffer.
 
+## Prepare x64 exception tables
+
+These routines write inactive tables into borrowed bytes. A numeric address tells the builder where the target will place those bytes. It grants no memory access. Use one table set per processor. Initialization overwrites the first two pages and leaves all four stacks untouched.
+
+This example describes vector stubs 12 bytes apart, beginning at 1 MiB. The descriptor pages are at 2 MiB. Four 64 KiB stacks follow. The second page is the interrupt descriptor table (IDT).
+
+```rustv
+use native;
+
+export fn inspect(native.Buffer data) -> bool {
+    if !native.x64_fault_tables(data,0x200000,0x100000,12,0x202000,65536) {
+        return false;
+    }
+    let table = native.region(data,4096,4096);
+    let some(df) = native.x64_gate(native.view(table),8) else { return false; };
+    if df.stack != 3 || df.address != 0x100060 { return false; }
+    let debug = native.Gate(0x100024,8,1,0,true);
+    return native.x64_set_gate(table,3,debug) &&
+        native.x64_gate(native.view(table),3) == some(debug);
+}
+```
+
+### `native.Gate`
+
+An x64 interrupt or trap gate gives the handler address, code selector, interrupt stack table (IST) index, descriptor privilege level and gate kind. Keep privilege zero for kernel-only entry. A trap gate leaves the interrupt flag unchanged. See the [64-bit IDT layout](https://wiki.osdev.org/Interrupt_Descriptor_Table#64-bit_Mode).
+
+### `native.x64_set_gate`
+
+Replace one gate at index 0 through 255. The destination must have at least 4,096 bytes. A present gate needs a nonzero [canonical address](#prepare-x86-64-page-tables) and nonzero GDT selector divisible by eight. Pass a stack index from zero through seven and a privilege from zero through three. Zero selects no IST switch. Validate the code segment and backing memory separately. A failed check leaves the bytes unchanged.
+
+### `native.x64_gate`
+
+Read one present gate from a complete table. Return `none` for a bad index, a missing or unsupported gate, reserved bits or an invalid address or selector.
+
+### `native.x64_fault_tables`
+
+Supply an 8 KiB buffer and its page-aligned address. The 256 handler slots start at `first` and each reserves `stride` bytes, between 1 and 65,536. Four stacks start at `stacks` and each occupies `size` bytes. Use page multiples for both, and reserve a positive size. All three ranges must be nonempty, disjoint and in canonical address space with representable ends.
+
+The first page holds a null descriptor, long code at selector 8, writable data at 16 and an available [task state segment](https://wiki.osdev.org/Task_State_Segment#Long_Mode) at 24. The GDTR and IDTR operands are at offsets 48 and 64. The TSS starts at 128. Keep the TSS descriptor writable when loading the task register. The IDT at offset 4,096 uses kernel interrupt gates. The ordinary stack is IST1. Non-maskable interrupts use IST2, double faults use IST3 and machine checks use IST4. This layout supplies neither user-mode transitions nor a hardware interrupt controller.
+
+## Inspect an x64 fault
+
+The input below is a 192-byte snapshot in RustV handoff order. Use a separate buffer of at least 1,024 bytes for the text report. The example recognizes a kernel write to a missing page and checks its exact address.
+
+```rustv
+use native;
+
+export fn missing_page(native.View data, native.Buffer output, int address) -> bool {
+    let some(f) = native.x64_fault(data) else { return false; };
+    let some(p) = native.x64_page_fault(f) else { return false; };
+    return !p.user && p.write && !p.protection && !p.reserved && p.address == address &&
+        native.x64_register(data,4) == some(f.rsp) &&
+        native.x64_report(output,data,0,0) != none();
+}
+
+fn example() -> bool {
+    let trap = native.Fault(14,2,0x101000,8,2,0x200000,16,0x14000,0x1000);
+    let reason = native.PageFault(0x14000,false,true,false,false,false,false,false);
+    return native.x64_page_fault(trap) == some(reason);
+}
+```
+
+### `native.Fault`
+
+The exception vector and error word accompany the interrupted instruction pointer, flags, stack, selectors and control register values. Interpret CR2 as the faulting linear address only for a page fault.
+
+### `native.x64_fault`
+
+Decode 24 little-endian words. They contain CR2, CR3, the 15 integer registers other than RSP in encoding order, vector, error, RIP, CS, RFLAGS, RSP and SS. Vectors without a processor error code have a zero placeholder. This is a software snapshot with an IST switch. The raw stack at the first instruction of an exception handler has a different layout. Reject a wrong length, vector above 255, selectors wider than 16 bits or flags with bit one clear.
+
+### `native.x64_register`
+
+Return a general register by its instruction encoding number. Indices zero through seven correspond to RAX, RCX, RDX, RBX, RSP, RBP, RSI and RDI. Indices eight through fifteen give R8 through R15. An invalid index or frame returns `none`.
+
+### `native.PageFault`
+
+The address and first seven [page-fault code bits](https://cdrdv2-public.intel.com/843836/325384-sdm-vol-3abcd-dec-24.pdf#page=146) describe a protection violation, write access, user access, reserved bits, instruction fetch, protection key and shadow stack. Preserve the full error word for architecture extensions.
+
+### `native.x64_page_fault`
+
+Decode a page fault from vector 14. Other vectors yield `none`.
+
+### `native.x64_report`
+
+Write a plain text report and return its byte count. Include the image-relative offset for a saved instruction inside `[image,image+size)`. Pass zero for both values to omit that offset. A short buffer, invalid frame or overflowing range returns `none`. The report includes kernel addresses. Keep it with local diagnostics.
+
 ## Prepare x86-64 page tables
 
 Use an exclusive, inactive buffer. This example splits one 2 MiB mapping, changes permissions for one 4 KiB page, then restores the original mapping. Give it a 20 KiB buffer. The declared base is a physical address for the table storage. It need not equal the virtual address of the host buffer.

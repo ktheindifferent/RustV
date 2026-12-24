@@ -3000,6 +3000,18 @@ Heap size includes metadata. `blocks` counts live allocations. `used` and `peak`
 
 `int base` · `int size` · `int blocks` · `int used` · `int peak` · `int available` · `int largest`
 
+### `native.Gate`
+
+An [x64 IDT gate](api/native.md#prepare-x64-exception-tables) holds `int address`, `int selector`, `int stack`, `int privilege` and `bool trap`.
+
+### `native.Fault`
+
+An [x64 exception](api/native.md#inspect-an-x64-fault) records `int vector`, `int error`, `int rip`, `int cs`, `int flags`, `int rsp`, `int ss`, `int cr2` and `int cr3`.
+
+### `native.PageFault`
+
+The [page-fault details](api/native.md#inspect-an-x64-fault) contain `int address`, `bool protection`, `bool write`, `bool user`, `bool reserved`, `bool execute`, `bool key` and `bool shadow`.
+
 ### `native.PageFlags`
 
 Translation permissions and page attribute table index for a leaf, created by `native.x64_flags`. The private encoding allows checks before a mapping is changed.

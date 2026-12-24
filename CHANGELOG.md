@@ -17,6 +17,7 @@
 - [Paint and animate pixels in Finch](docs/kernels.md#paint-a-sprite-in-finch). Boot a three-frame editor with mouse tools and undo history, recover the last valid serial save and exchange sprites with PNG and RVAT files.
 - [Draw and export sprite sheets in a kernel](docs/api/native.md#draw-sprites-from-an-atlas). Open the same RVAT files as Lantern, look up frames by name or number, blend scaled sprites and sample their alpha without a heap.
 - [Boot with a PS/2 mouse](docs/kernels.md#read-a-pc-mouse) using `rustv-os --mouse`. Receive keyboard and pointer input together with timer deadlines, COM1 traffic and disk reads.
+- [Build x64 exception tables](docs/api/native.md#prepare-x64-exception-tables), inspect individual gates and decode a saved fault frame into a register report without a heap.
 - [Decode PS/2 mouse packets](docs/api/native.md#decode-a-pc-mouse) with 32 bytes per pointer. Map movement to nested canvases, follow five buttons and a scroll wheel, and cancel a drag on lost input.
 - [Boot Trailhead](docs/kernels.md#boot-trailhead) to edit a packing list, time a hike and inspect PCI devices. Undo or redo 64 changes, export over COM1 and reopen the last complete list on the next boot.
 - [Decode PC keyboard input](docs/api/native.md#decode-a-pc-keyboard) with 40 bytes of state. Track held keys, distinguish repeats, translate US characters and send editing commands to the native line editor. [Boot with `rustv-os --keyboard`](docs/kernels.md#read-a-pc-keyboard) to receive keys alongside deadlines, serial input and disk completions.
