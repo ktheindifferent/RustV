@@ -93,16 +93,13 @@ pub fn rv_read_scoped_regular(
 ) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
         let file = confined_file(&root, Path::new(&relative)).map_err(|e| e.to_string())?;
-        if file.metadata().map_err(|e| e.to_string())?.len() > maximum {
-            return Err("file exceeds size limit".into());
-        }
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
         let mut data = Vec::new();
-        file.take(maximum.saturating_add(1))
-            .read_to_end(&mut data)
-            .map_err(|e| e.to_string())?;
-        if data.len() as u64 > maximum {
-            return Err("file exceeds size limit".into());
-        }
+        super::fs_read::rustv::rv_read_scoped_regular(size, maximum, |limit| {
+            (&file).take(limit).read_to_end(&mut data)
+                .map(|size| size as u64)
+                .map_err(|e| e.to_string())
+        })?;
         Ok(Arc::from(data))
     }))
 }
@@ -113,30 +110,30 @@ pub fn rv_walk_regular(
     depth: u64,
 ) -> TaskFuture<Result<RvList<String>, String>> {
     Box::pin(worker(move || {
-        let mut dirs = vec![(root.clone(), 0)];
-        let mut files = Vec::new();
-        while let Some((dir, level)) = dirs.pop() {
-            for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                let kind = entry.file_type().map_err(|e| e.to_string())?;
-                if kind.is_dir()
-                    && level < depth
-                    && !skip.elements().any(|s| entry.file_name() == s.as_str())
-                {
-                    dirs.push((entry.path(), level + 1));
-                } else if kind.is_file() {
-                    if let Some(relative) = entry
-                        .path()
-                        .strip_prefix(&root)
-                        .ok()
-                        .and_then(|p| p.to_str())
-                    {
-                        files.push(relative.replace(std::path::MAIN_SEPARATOR, "/"));
-                    }
-                }
+        use super::fs_paths::rustv::{self, rv__Listed as Listed};
+        let mut entries = None;
+        let next = |folder: Option<PathBuf>| -> Result<Option<Listed>, String> {
+            if let Some(dir) = folder {
+                entries = Some(fs::read_dir(dir).map_err(|e| e.to_string())?);
             }
-        }
-        files.sort();
-        Ok(RvList::new(files))
+            let Some(entry) = entries.as_mut().expect("open directory").next() else {
+                entries = None;
+                return Ok(None);
+            };
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let item = if kind.is_dir() {
+                Listed::v_Folder(entry.path(), entry.file_name().into_string().ok())
+            } else if kind.is_file() {
+                entry.path().strip_prefix(&root).ok().and_then(Path::to_str)
+                    .map_or(Listed::v_Other, |name| Listed::v_File(name.into()))
+            } else {
+                Listed::v_Other
+            };
+            Ok(Some(item))
+        };
+        let skip = rustv::RvList::from_shared(skip.into_shared());
+        let files = rustv::rv_walk_regular(root.clone(), skip, depth, cfg!(windows), next)?;
+        Ok(RvList::from_shared(files.into_shared()))
     }))
 }

@@ -112,3 +112,39 @@ fn directory(path name) -> result<(text,text,list<text>)> {
     list_sort_unstable(children);
     ok((location,up,children))
 }
+
+// A directory name can be non-Unicode. Visit it even though no text skip
+// key can match it. Only representable regular file names reach the result.
+enum _Listed { Folder(path, option<text>), File(text), Other }
+
+fn walk_regular(path root, list<text> skip, int depth, bool windows,
+                mut fn(option<path>) -> result<option<_Listed>> next) -> result<list<text>> {
+    let mut excluded = set<text>();
+    for name in skip { set_insert(excluded, name); }
+    let mut pending = [(root, 0)];
+    let mut files = list<text>();
+    while let some((folder, level)) = list_pop(pending) {
+        // Select a directory once and finish its cursor before opening
+        // another one. Depth zero includes files in the root directory.
+        let mut select = some(folder);
+        while let some(entry) = next(select)? {
+            select = none();
+            match entry {
+                _Listed::Folder(name, label) {
+                    if level >= depth { continue; }
+                    if let some(key) = label {
+                        if set_contains(excluded, key) { continue; }
+                    }
+                    push(pending, (name, level + 1));
+                }
+                _Listed::File(name) {
+                    if windows { push(files, text_replace(name, "\\", "/")); }
+                    else { push(files, name); }
+                }
+                _Listed::Other {}
+            }
+        }
+    }
+    list_sort_unstable(files);
+    ok(files)
+}

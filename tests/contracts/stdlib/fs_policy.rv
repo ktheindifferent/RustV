@@ -345,3 +345,67 @@ fn test_stamped_callback_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_scoped_prefix() -> result<unit> {
+    trials(|n| {
+        let limit = if n == MAX_INT { n } else { n + 1 };
+        let mut calls = 0;
+        let result = read_scoped_regular(n, n, |budget| {
+            test.equal(budget, limit);
+            calls += 1;
+            ok(n)
+        });
+        test.equal(result, ok(()));
+        test.equal(calls, 1);
+        if n < MAX_INT {
+            test.equal(read_scoped_regular(n+1, n, |budget| err("unexpected read")),
+                       err("file exceeds size limit"));
+            test.equal(read_scoped_regular(n, n, |budget| ok(budget)),
+                       err("file exceeds size limit"));
+        }
+        test.equal(read_scoped_regular(0, n, |budget| err("failed")), err("failed"));
+        ok(())
+    })
+}
+
+fn test_regular_walk() -> result<unit> {
+    trials(|n| {
+        let root = path("root");
+        let sub = path("sub");
+        let odd = path("other");
+        let windows = n % 2 == 0;
+        let depth = draw(n, 1) % 3;
+        let mut pending = list<_Listed>();
+        let mut count = 0;
+        let files = walk_regular(root, ["skip", "skip", "z"], depth, windows, |request| {
+            if let some(folder) = request {
+                test.equal(list_len(pending), 0);
+                count += 1;
+                if folder == root {
+                    push(pending, _Listed::File("z"));
+                    push(pending, _Listed::Other);
+                    push(pending, _Listed::Folder(path("ignore"), some("skip")));
+                    push(pending, _Listed::Folder(sub, some("sub")));
+                    push(pending, _Listed::Folder(odd, none()));
+                    push(pending, _Listed::File("a"));
+                } else if folder == sub {
+                    push(pending, _Listed::File("sub\\leaf"));
+                } else if folder != odd { return err("excluded directory"); }
+            }
+            ok(list_pop(pending))
+        })?;
+        if depth == 0 {
+            test.equal(count, 1);
+            test.equal(files, ["a", "z"]);
+        } else {
+            test.equal(count, 3);
+            test.equal(files, ["a", if windows { "sub/leaf" } else { "sub\\leaf" }, "z"]);
+        }
+        test.equal(walk_regular(root, [], n, windows, |request| err("open")), err("open"));
+        test.equal(walk_regular(root, [], n, windows, |request| {
+            if is_some(request) { return ok(some(_Listed::Other)); }
+            err("entry")
+        }), err("entry"));
+        ok(())
+    })
+}
