@@ -163,63 +163,38 @@ fn convert(
     Ok(result)
 }
 
-fn installed_converters(sdk: &std::path::Path) -> Option<[bool; 3]> {
-    let bin = sdk.join("engines/usr/bin");
-    let present = |name: &str| {
-        let Ok(metadata) = fs::metadata(bin.join(name)) else {
-            return false;
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-        }
-        #[cfg(not(unix))]
-        {
-            metadata.is_file()
-        }
-    };
-    (present("bwrap") && present("prlimit")).then(|| {
-        [
-            present("pdftotext"),
-            present("libreoffice"),
-            present("ebook-convert"),
-        ]
-    })
+fn executable(bin: &std::path::Path, name: String) -> bool {
+    let Ok(metadata) = fs::metadata(bin.join(name)) else { return false; };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        metadata.is_file()
+    }
 }
+
 pub fn rv_capabilities(sdk: PathBuf) -> TaskFuture<String> {
-    Box::pin(worker(move || match installed_converters(&sdk) {
-        None => "unavailable (requires bwrap and prlimit)".into(),
-        Some(tools) => ["pdf", "office", "ebook"]
-            .into_iter()
-            .zip(tools)
-            .map(|(format, present)| {
-                format!(
-                    "{format}={}",
-                    if present { "available" } else { "unavailable" }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", "),
+    Box::pin(worker(move || {
+        let bin = sdk.join("engines/usr/bin");
+        rustv::rv_capabilities(|name| executable(&bin, name))
     }))
 }
+
 pub fn rv_profile(sdk: PathBuf) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
-        use crate::encoding::Sha1;
-        let tools = installed_converters(&sdk).unwrap_or_default();
-        let formats: Vec<_> = ["pdf", "office", "ebook"]
-            .into_iter()
-            .zip(tools)
-            .filter_map(|(format, present)| present.then_some(format))
-            .collect();
-        if formats.is_empty() {
-            return Ok("none".into());
-        }
-        let manifest = fs::read(sdk.join("engines/usr/share/rustv-engine-packages.tsv"))
-            .map_err(|e| format!("cannot read SDK engine inventory: {e}"))?;
-        let mut digest = Sha1::new();
-        digest.update(&manifest);
-        let hash = digest.finish();
-        Ok(format!("{}-{}", formats.join("-"), &hash[..12]))
+        let bin = sdk.join("engines/usr/bin");
+        rustv::rv_profile(
+            |name| executable(&bin, name),
+            || {
+                let manifest = fs::read(sdk.join("engines/usr/share/rustv-engine-packages.tsv"))
+                    .map_err(|e| format!("cannot read SDK engine inventory: {e}"))?;
+                let mut digest = crate::encoding::Sha1::new();
+                digest.update(&manifest);
+                Ok(digest.finish())
+            },
+        )
     }))
 }

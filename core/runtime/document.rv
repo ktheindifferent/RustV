@@ -97,3 +97,36 @@ fn extract_for(text extension, bytes data, int timeout, mut fn(_Conversion) -> r
 fn extract(text extension, bytes data, mut fn(_Conversion) -> result<text> run) -> result<text> {
     extract_for(extension, data, 120000, run)
 }
+
+// The tool names and the inventory prefix order are part of the cache
+// identity. Probe the converters only when both isolation tools exist.
+fn _converters(mut fn(text) -> bool present) -> option<list<(text,bool)>> {
+    if !present("bwrap") || !present("prlimit") { return none(); }
+    some([("pdf", present("pdftotext")), ("office", present("libreoffice")),
+          ("ebook", present("ebook-convert"))])
+}
+
+fn capabilities(mut fn(text) -> bool present) -> text {
+    let some(tools) = _converters(present) else { return "unavailable (requires bwrap and prlimit)"; };
+    let mut status = list<text>();
+    for (label, available) in tools {
+        let state = if available { "available" } else { "unavailable" };
+        push(status, label + "=" + state);
+    }
+    text_join(status, ", ")
+}
+
+fn profile(mut fn(text) -> bool present, mut fn() -> result<text> inventory) -> result<text> {
+    let some(tools) = _converters(present) else { return ok("none"); };
+    let mut fields = list<text>();
+    for (label, available) in tools {
+        if available { push(fields, label); }
+    }
+    if list_len(fields) == 0 { return ok("none"); }
+    let digest = inventory()?;
+    let some(prefix) = text.get_range(digest, 0, some(12), false) else {
+        return err("invalid SDK engine inventory digest");
+    };
+    push(fields, prefix);
+    ok(text_join(fields, "-"))
+}

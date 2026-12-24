@@ -135,7 +135,7 @@ ADAPTER_SIGNATURES = {
     "sdl.memory", "sdl.writer", "sdl.tell", "sdl.stream_size", "sdl.seek", "sdl.contents",
     "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
     "sdl.write_uint", "sdl.write_int",
-    "document.extract", "document.extract_for",
+    "document.extract", "document.extract_for", "document.capabilities", "document.profile",
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
     "git.head", "git.bounded_head", "git.limits",

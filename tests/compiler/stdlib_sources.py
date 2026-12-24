@@ -48,7 +48,7 @@ def main():
             "git.diff_paths", "git.diff_patch", "git.grep_tree", "git.grep_worktree", "git.status_v2",
             "git.version_refs", "git.is_lfs_pointer"} <= set(functions["git"]["rustv"])
     assert set(functions["document"]["rustv"]) == {
-        "document.extract", "document.extract_for",
+        "document.extract", "document.extract_for", "document.capabilities", "document.profile",
     }
     assert set(functions["process"]["rustv"]) == {
         "process.capture_command", "process.finish", "process.next_line", "process.pipe_read",

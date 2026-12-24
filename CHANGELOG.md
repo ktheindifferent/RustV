@@ -186,7 +186,7 @@
 
 - [Assertions and fixture reads](docs/api/test.md) use RustV on native targets. Equality failures retain scalar values and caller locations. Approximate comparisons accept the tolerance boundary and reject nonfinite tolerances.
 
-- [Document extraction](docs/api/document.md) now checks format signatures, selects converter arguments and enforces the input, output and timeout limits in RustV. Conversion still runs in an isolated worker.
+- All four [document calls](docs/api/document.md) use RustV. The module reports available converters and cache profiles, checks format signatures, selects converter arguments and enforces the input, output and timeout limits. Conversion still runs in an isolated worker.
 
 - [Process calls](docs/api/process.md) use RustV for shell selection, output bounds, exit status, pipe framing and decoding. A full 64 KiB diagnostic ending in LF stays intact. Longer diagnostics keep their prefix and the next read starts on a new line. [Process trials](docs/contract-tests.md#check-child-processes) check capture and pipe limits with short-lived copies of the test program.
 

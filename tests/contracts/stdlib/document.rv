@@ -89,3 +89,42 @@ fn test_document_entry_points() -> result<unit> {
     test.expect(text.starts_with(problem, "cannot find SDK document engines: "), "missing pack");
     ok(())
 }
+
+fn test_document_installation() -> result<unit> {
+    let missing = "unavailable (requires bwrap and prlimit)";
+    for required in ["bwrap", "prlimit"] {
+        test.equal(capabilities(|name| name != required), missing);
+        test.equal(profile(|name| name != required, || err("unexpected inventory"))?, "none");
+    }
+    test.equal(profile(|name| name == "prlimit" || name == "bwrap", || err("no converters"))?, "none");
+    test.equal(profile(|name| true, || err("unreadable")), err("unreadable"));
+    test.equal(profile(|name| true, || ok("short")), err("invalid SDK engine inventory digest"));
+    trials(|n| {
+        let names = ["pdftotext", "libreoffice", "ebook-convert"];
+        let labels = ["pdf", "office", "ebook"];
+        let mut installed = ["bwrap", "prlimit"];
+        let mut active = list<text>();
+        let mut status = list<text>();
+        for i, name in names {
+            if (n >> i) & 1 == 1 {
+                push(installed, name);
+                push(active, labels[i]);
+                push(status, labels[i] + "=available");
+            } else {
+                push(status, labels[i] + "=unavailable");
+            }
+        }
+        let expected = if list_len(active) == 0 { "none" } else { text_join(active, "-") + "-1234567890ab" };
+        test.equal(capabilities(|name| list_contains(installed, name)), text_join(status, ", "));
+        let key = profile(|name| list_contains(installed, name), || ok("1234567890abcdef"))?;
+        test.equal(key, expected);
+        ok(())
+    })
+}
+
+fn test_document_missing_inventory() -> result<unit> {
+    let tmp = fs.temporary()?;
+    test.equal(document.capabilities(tmp.path), "unavailable (requires bwrap and prlimit)");
+    test.equal(document.profile(tmp.path)?, "none");
+    ok(())
+}
