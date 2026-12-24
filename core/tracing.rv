@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Structured events and spans. The caller chooses the clock, identifiers
+// and destination. Context can be passed between tasks without a global log.
+use std text as utf8;
+
+eq struct Filter(text level, map<text, text> targets);
+eq struct Span(int id, int parent, text target, text level, text name, int start, map<text, text> fields);
+
+fn _rank(text level) -> int {
+    match utf8.ascii_lower(level) {
+        "off" { 0 }
+        "error" { 1 }
+        "warn" { 2 }
+        "info" { 3 }
+        "debug" { 4 }
+        "trace" { 5 }
+        _ { 6 }
+    }
+}
+
+fn _target(text value) -> bool {
+    if value == "" || text_contains(value, ",") || text_contains(value, "=") { return false; }
+    for segment in text_split(value, "::") {
+        if segment == "" || text_contains(segment, ":") { return false; }
+    }
+    for c in utf8.iter_codepoints(value) {
+        if c <= 32 || (c >= 127 && c <= 159) { return false; }
+    }
+    true
+}
+
+// A bare level selects the default. A target override also applies to
+// descendants delimited by ::. Later identical directives win.
+fn filter(text directives) -> result<Filter> {
+    let mut level = "info";
+    let mut targets = map<text, text>();
+    if utf8.trim(directives) == "" { return ok(Filter(level, targets)); }
+    for raw in text_split(directives, ",") {
+        let parts = text_split(raw, "=");
+        let count = list_len(parts);
+        if count < 1 || count > 2 { return err("expected level or target=level"); }
+        let value = utf8.ascii_lower(utf8.trim(parts[count - 1]));
+        if _rank(value) > 5 { return err("unknown tracing level"); }
+        if count == 1 {
+            level = value;
+        } else {
+            let name = utf8.trim(parts[0]);
+            if !_target(name) { return err("invalid tracing target"); }
+            put(targets, name, value);
+        }
+    }
+    ok(Filter(level, targets))
+}
+
+fn enabled(Filter rules, text target, text level) -> bool {
+    let rank = _rank(level);
+    if rank == 0 || rank > 5 || !_target(target) { return false; }
+    _allows(rules, target, rank)
+}
+
+fn _allows(Filter rules, text target, int rank) -> bool {
+    let mut limit = _rank(rules.level);
+    let mut length = 0;
+    for prefix, value in rules.targets {
+        let size = utf8.byte_len(prefix);
+        if size > length && (target == prefix || utf8.starts_with(target, prefix + "::")) {
+            limit = _rank(value);
+            length = size;
+        }
+    }
+    limit <= 5 && rank <= limit
+}
+
+fn span(int id, option<Span> parent, text target, text level, text name, int start,
+        map<text, text> fields) -> result<Span> {
+    if id == 0 || name == "" { return err("expected a positive span id and a name"); }
+    if !_target(target) { return err("invalid tracing target"); }
+    let rank = _rank(level);
+    if rank == 0 || rank > 5 { return err("invalid span level"); }
+    let mut ancestor = 0;
+    if let some(scope) = parent {
+        if id <= scope.id { return err("span id must follow its parent"); }
+        if start < scope.start { return err("span starts before its parent"); }
+        ancestor = scope.id;
+    }
+    ok(Span(id, ancestor, target, utf8.ascii_lower(level), name, start, fields))
+}
+
+// Span values are snapshots. Recording a field leaves older snapshots intact.
+fn record(mut Span scope, text key, text value) -> Span {
+    put(scope.fields, key, value);
+    scope
+}
+
+
+fn _fields(map<text, text> fields) -> text {
+    let mut pairs = list<text>();
+    for key, value in fields { push(pairs, _json_string(key) + ":" + _json_string(value)); }
+    "{" + text_join(pairs, ",") + "}"
+}
+
+fn _header(text kind, int at, text target, text level, int id) -> text {
+    "{\"kind\":\"" + kind + "\",\"at\":" + int_text(at) +
+        ",\"target\":" + _json_string(target) + ",\"level\":" + _json_string(utf8.ascii_lower(level)) +
+        ",\"span\":" + int_text(id)
+}
+
+fn event(Filter rules, option<Span> scope, text target, text level, text message, int at,
+         map<text, text> fields) -> result<option<text>> {
+    if !_target(target) { return err("invalid tracing target"); }
+    let rank = _rank(level);
+    if rank == 0 || rank > 5 { return err("invalid event level"); }
+    let mut id = 0;
+    if let some(active) = scope {
+        if at < active.start { return err("event precedes its span"); }
+        id = active.id;
+    }
+    if !_allows(rules, target, rank) { return ok(none()); }
+    let head = _header("event", at, target, level, id);
+    ok(some(head + ",\"message\":" + _json_string(message) + ",\"fields\":" + _fields(fields) + "}"))
+}
+
+fn _lifecycle(Filter rules, Span scope, text kind, int at) -> option<text> {
+    if !enabled(rules, scope.target, scope.level) { return none(); }
+    let mut line = _header(kind, at, scope.target, scope.level, scope.id);
+    line += ",\"parent\":" + int_text(scope.parent) + ",\"name\":" + _json_string(scope.name);
+    if kind == "close" { line += ",\"duration\":" + int_text(at - scope.start); }
+    some(line + ",\"fields\":" + _fields(scope.fields) + "}")
+}
+
+fn open(Filter rules, Span scope) -> option<text> {
+    _lifecycle(rules, scope, "open", scope.start)
+}
+
+fn close(Filter rules, Span scope, int at) -> result<option<text>> {
+    if at < scope.start { return err("span ends before it starts"); }
+    ok(_lifecycle(rules, scope, "close", at))
+}

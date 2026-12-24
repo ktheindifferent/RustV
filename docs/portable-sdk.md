@@ -412,7 +412,11 @@ with `--sdk-crate`. The profile can be combined with `--prebuilt-runtime`.
 | --- | --- |
 | rusqlite | Bundled SQLite, statement caching, progress hooks, backup and checked unsigned parameters |
 | tokio | Async file operations and Rust macros |
-| tracing | Events and spans with the standard library |
+
+Use [`std tracing`](api/tracing.md) to emit structured events and time
+nested spans. The data example sends the stored identifier back to RustV
+for logging. Rust hosts using `--sdk-crate tracing` should now declare
+`tracing` in Cargo.
 
 Use [`std time`](api/time.md#show-local-time-for-a-utc-instant) for the clock,
 zone offsets and RFC 3339 timestamps. The [data example](../tests/portable_data.rv)

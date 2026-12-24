@@ -21,6 +21,7 @@ COMPILER_SOURCES += core/lantern_burst.rv core/lantern_sparks.rv
 COMPILER_SOURCES += core/lantern_terrain.rv core/editing.rv stdlib/modules/editing_types.rs
 COMPILER_SOURCES += core/unicode.rv
 COMPILER_SOURCES += core/graph.rv stdlib/modules/graph_types.rs
+COMPILER_SOURCES += core/tracing.rv core/json_string.rv stdlib/modules/tracing_types.rs
 COMPILER_SOURCES += core/algorithms.rv core/parallel.rv core/streams.rv
 COMPILER_SOURCES += core/binary.rv stdlib/modules/binary_types.rs
 COMPILER_SOURCES += core/ranges.rv stdlib/modules/ranges_types.rs
@@ -107,7 +108,7 @@ IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/sha256_stream.rs build/library_arc
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -292,6 +293,7 @@ build/file_identity.rs build/tree_walk.rs: build/%.rs: core/%.rv build/rustv0 Ma
 
 CLI_HELPERS := $(sort $(wildcard core/cli_*.rv))
 build/url.rs: core/url_address.rv
+build/tracing.rs: core/json_string.rv
 build/cli.rs: $(CLI_HELPERS)
 build/cuid.rs: core/cuid_state.rv core/sha3.rv
 build/uuid_native.rs: core/uuid.rv core/uuid_clock.rv
@@ -392,7 +394,7 @@ build/io_frame.rs: core/io_frame.rv build/rustv0 Makefile
 build/error.rs: core/error.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
 
-JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_stream.rv core/storage.rv core/storage_list.rv \
+JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_string.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_stream.rv core/storage.rv core/storage_list.rv \
 	core/json_value.rv core/decimal.rv core/json_numbers.rv core/json_parse.rv core/json_typed.rv core/json_access.rv core/json_compact.rv core/desktop_messages.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
@@ -544,6 +546,7 @@ WEB_SDK_SOURCES += stdlib/modules/stats_types.rs build/stats_series.rs
 WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
+WEB_SDK_SOURCES += stdlib/modules/tracing.rs stdlib/modules/tracing_types.rs build/tracing.rs
 WEB_SDK_SOURCES += stdlib/modules/json_scan.rs stdlib/modules/json_model.rs build/json_scan.rs build/json.rs
 WEB_SDK_SOURCES += stdlib/modules/json_input.rs stdlib/modules/json_tree.rs stdlib/modules/json_typed.rs stdlib/modules/json_stream.rs stdlib/modules/json_events.rs
 WEB_SDK_SOURCES += stdlib/modules/regex_text.rs build/regex.rs build/regex_template.rs
@@ -655,6 +658,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/test-gitbox-training-text
 	build/rustv2 emit-module core/tween.rv -o build/tween-stage2.rs
 	cmp build/tween.rs build/tween-stage2.rs
+	build/rustv2 emit-module core/tracing.rv core/json_string.rv -o build/tracing-stage2.rs
+	cmp build/tracing.rs build/tracing-stage2.rs
 	build/rustv2 emit-module core/unicode.rv -o build/unicode-stage2.rs
 	cmp build/unicode.rs build/unicode-stage2.rs
 	build/rustv2 emit-sync --export-runtime $(UNICODE_SOURCES) -o build/unicode_text-stage2.rs
@@ -1297,6 +1302,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/sdk_cli.py
 	python3 tests/module_targets.py
 	python3 tests/synchronous_ip.py
+	python3 tests/synchronous_tracing.py
 	python3 tests/synchronous_utf16.py
 	python3 tests/encoding_core.py
 	python3 tests/checksums.py

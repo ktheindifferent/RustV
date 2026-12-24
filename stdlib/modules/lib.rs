@@ -58,6 +58,7 @@ pub mod vision;
 pub mod strokes;
 pub mod plot;
 pub mod dsp;
+pub mod tracing;
 pub mod transformer;
 pub mod http_stream;
 // Native loopback servers share the transport. The WebAssembly SDK

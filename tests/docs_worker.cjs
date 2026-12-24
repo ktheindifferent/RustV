@@ -11,6 +11,25 @@ assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args:
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
 {
+    const checked = run(`use std tracing;
+        fn main() -> result<unit> {
+            let rules = tracing.filter("off,api=info")?;
+            let fields = map<text, text>();
+            let root = tracing.span(1, none(), "api", "INFO", "load", 3, fields)?;
+            if let some(opening) = tracing.open(rules, root) { print(opening); }
+            let changed = tracing.record(root, "key", "a\\n雪\\0");
+            if let some(ending) = tracing.close(rules, changed, 7)? { print(ending); }
+            if tracing.enabled(rules, "other", "warn") { return err("filter"); }
+            return ok(());
+        }`);
+    assert.equal(checked.status, 0, checked.error || checked.stderr);
+    const lines = checked.stdout.trim().split("\n").map(s => JSON.parse(s));
+    assert.equal(lines.length, 2);
+    assert.deepEqual(lines[0].fields, {});
+    assert.equal(lines[1].fields.key, "a\n雪\0");
+    assert.equal(lines[1].duration, 4);
+}
+{
     const checked = run(`use std url;
         fn main() -> result<unit> {
             let net = option_ok_or(url.network("2001:db8::3/126"), "network")?;

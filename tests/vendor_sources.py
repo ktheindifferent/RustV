@@ -75,6 +75,7 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"chrono", "chrono-tz", "iana-time-zone"})
     assert "ipnet" not in resolved
     assert resolved.isdisjoint({"zip", "flate2"})
+    assert resolved.isdisjoint({"tracing", "tracing-core"})
     importer = {p["name"] for p in vendor_sdk.packages(ROOT / "tools/rust-import")}
     assert importer.isdisjoint({"zip", "flate2", "sha2"})
     for language, digest in syntax_tables.TABLES.items():

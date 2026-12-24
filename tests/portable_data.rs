@@ -41,6 +41,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         copy.query_row("SELECT sample FROM records WHERE id = 2", [], |r| r.get(0))?;
     let actual: Observation = serde_json::from_str(&row)?;
     assert_eq!(actual, sample);
-    tracing::info!(id = %actual.id, "round trip complete");
+    println!("{}", actual.id);
     Ok(())
 }

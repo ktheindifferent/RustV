@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import zipfile
 from lantern_pixels import rgba
 
@@ -179,7 +180,9 @@ assert api["text.parse_f32"]["returns"] == "option<f32>"
 for name in ("text.parse_f32", "text.escape_html", "math.integer", "math.fixed64",
              "math.truncate_u64", "url.ip", "url.network", "url.contains_ip", "url.contains_network", "url.segment", "url.decode_segment"):
     assert api[name]["browser"], name
-assert not api["url.scoped"]["browser"]
+for name in ("url.scoped", "tracing.Filter", "tracing.Span", "tracing.filter", "tracing.enabled",
+             "tracing.span", "tracing.open", "tracing.close", "tracing.event", "tracing.record"):
+    assert api[name]["browser"], name
 assert manual["apiFields"]["url.Ip"] == {"text": "text", "version": "int", "octets": "bytes"}
 assert manual["apiFields"]["url.Network"] == {
     "text": "text", "address": "url.Ip", "prefix": "int", "first": "url.Ip", "last": "url.Ip",
@@ -403,8 +406,12 @@ with zipfile.ZipFile(BUILD / "rustv-docs.zip") as archive:
     assert manifest["nativeCore"] == sorted(name for name, item in api.items() if "." not in name and not item["browser"])
     assert not api["lantern.line_layout"]["browser"]
     notices = archive.read("compiled/third-party.txt")
-    assert b"blake3 1.8.9" in notices and b"image 0.25.2" in notices
-    for retired in (b"qrcode 0.14.1", b"docopt 1.1.1", b"rqrr 0.11.0", b"g2p 1.1.0", b"lru 0.18.5",
+    packages = tomllib.loads((ROOT / "playground/Cargo.lock").read_text())["package"]
+    for package in packages:
+        if "checksum" in package:
+            title = f"{package['name']} {package['version']}    ".encode()
+            assert title in notices and b"SHA-256 " + package["checksum"].encode() in notices, title
+    for retired in (b"blake3 1.8.9", b"image 0.25.2", b"qrcode 0.14.1", b"docopt 1.1.1", b"rqrr 0.11.0", b"g2p 1.1.0", b"lru 0.18.5",
                     b"unicode-width 0.2.3"):
         assert retired not in notices, retired
     assert (ROOT / "core/LICENSE.color.txt").read_bytes() in notices

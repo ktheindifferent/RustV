@@ -201,10 +201,10 @@ the smaller portable game component. Run `python3 tests/lantern_host.py build`.
 
 ## Data libraries in portable releases
 
-The 0.0.8 release workflow in `.github/workflows/portable-sdk.yml`
-passes `--data-libs` alongside `--release-packages`. A host needs
-features such as timestamp serialization and a precompiled tracing
-library even when its RustV portion imports only ordinary packages.
+The workflow in `.github/workflows/portable-sdk.yml` passes `--data-libs`
+alongside `--release-packages`. The host uses SQLite, Tokio and Serde.
+`tests/portable_data.rv` supplies timestamps and network strings and uses
+`std tracing` to report the result returned by the host.
 The release packager checks the manifest flag. Custom builders can
 still choose packages and the data profile independently.
 

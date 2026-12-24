@@ -135,7 +135,7 @@ COMPANIONS = {
         "regex_parse", "regex_program", "regex_assert", "regex_search",
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
-    "stdlib.system": ("desktop_messages", "json_path"),
+    "stdlib.system": ("desktop_messages", "json_string", "json_path"),
     "stdlib.task_policy": ("task", "task_state", "task_schedule"),
     "stdlib.url_policy": (
         "unicode_properties", "url", "url_address", "url_parts", "url_number", "url_punycode",

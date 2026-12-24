@@ -86,6 +86,8 @@ pub mod strokes;
 pub mod plot;
 #[path = "../stdlib/modules/dsp.rs"]
 pub mod dsp;
+#[path = "../stdlib/modules/tracing.rs"]
+pub mod tracing;
 #[path = "../stdlib/modules/transformer.rs"]
 pub mod transformer;
 #[path = "../stdlib/modules/http_stream.rs"]

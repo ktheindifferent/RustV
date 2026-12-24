@@ -59,7 +59,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     for name in ("file_identity", "tree_walk"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
     for name in ("algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "devices", "disk", "docopt", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "math", "matrix", "mqtt", "multipart", "music", "navigation", "neural", "numeric", "object_id", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "random", "random_native", "ranges",
-                 "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire"):
+                 "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire"):
         sources = [ROOT / "core" / (name + ".rv")]
         if name == "cli":
             sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
@@ -75,6 +75,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/calendar.rv")
             sources.extend(ROOT / f"core/toml_{part}.rv" for part in ("scalars", "input", "document", "edit", "tables"))
             sources.extend(ROOT / f"core/{part}.rv" for part in ("record_values", "toml_value", "toml_codec"))
+        if name == "tracing":
+            sources.append(ROOT / "core/json_string.rv")
         if name == "time":
             sources.extend(calendar)
             sources.append(ROOT / "core/zone_lookup.rv")
@@ -149,7 +151,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("websocket", [ROOT / f"core/{name}.rv" for name in websocket], "emit-sync")
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
-    scanner = ("utf8_decode", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
+    scanner = ("utf8_decode", "json_string", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
                "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages")
     translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")

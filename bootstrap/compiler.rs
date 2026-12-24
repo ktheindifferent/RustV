@@ -204,6 +204,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("time", StandardLibrary::Modules),
     ("tokenizer", StandardLibrary::Modules),
     ("toml", StandardLibrary::Modules),
+    ("tracing", StandardLibrary::Modules),
     ("transformer", StandardLibrary::Modules),
     ("tween", StandardLibrary::Modules),
     ("uefi", StandardLibrary::Modules),

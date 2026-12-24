@@ -354,6 +354,7 @@ embedded_modules! {
     "seq" => include_str!("../stdlib/modules/seq_types.rs"),
     "stats" => include_str!("../stdlib/modules/stats_types.rs"),
     "text" => include_str!("../stdlib/modules/text_types.rs"),
+    "tracing" => include_str!("../stdlib/modules/tracing_types.rs"),
     "tween" => "",
     "unicode" => "",
     "url" => "pub type Ip = rv_Ip;\npub type Network = rv_Network;\n",
@@ -377,6 +378,9 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 ..Default::default()
             };
             let mut inputs = vec![(Path::new(&filename), source)];
+            if name == "tracing" {
+                inputs.push((Path::new("core/json_string.rv"), include_str!("../core/json_string.rv")));
+            }
             if name == "url" {
                 inputs.push((Path::new("core/url_address.rv"), include_str!("../core/url_address.rv")));
             }

@@ -41,6 +41,8 @@ def main():
             "text.view_find", "text.view_trim", "text.view_split", "text.view_join",
             "text.lower", "text.upper", "text.identifier_words", "text.is_alphanumeric",
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
+    assert {"tracing.filter", "tracing.enabled", "tracing.event", "tracing.span",
+            "tracing.record", "tracing.open", "tracing.close"} == set(functions["tracing"]["rustv"])
     assert {"json.pointer_parts", "json.pointer_text", "json.fixed", "json.number_between"} <= set(functions["json"]["rustv"])
     assert {"json.raw_array", "json.raw_field", "json.stream", "json.stream_bytes", "json.buffer",
             "json.feed", "json.finish", "json.offset", "json.buffered"} <= set(functions["json"]["rustv"])

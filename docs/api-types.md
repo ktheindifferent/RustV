@@ -996,6 +996,18 @@ A span returned by `tokenizer.spans`. Read the token number `int id`, inclusive 
 
 The incomplete UTF-8 prefix from `tokenizer.feed`. Keep this state until all IDs arrive, then check `tokenizer.finish`.
 
+### `tracing.Filter`
+
+[Tracing rules](api/tracing.md) store the default verbosity in `text level`.
+The `map<text, text> targets` field maps each target prefix to its maximum verbosity.
+
+### `tracing.Span`
+
+A [timed operation](api/tracing.md#follow-a-request) uses `int id` and
+`int parent` to describe nesting. A root has parent ID zero. The labels
+are `text target`, `text level` and `text name`. Record `int start` using
+a shared clock and put any extra attributes in `map<text, text> fields`.
+
 ### `transformer.Config`
 
 A [decoder configuration](api/transformer.md). The constructor takes `int vocabulary`, `int context`, `int width`, `int heads`, `int layers`, `int hidden` and `f64 dropout` in that order.
