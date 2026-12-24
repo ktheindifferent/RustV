@@ -138,6 +138,7 @@ COMPANIONS = {
         *TARGET_SOURCES["stdlib.library_archive"], "zip_layout", "zip_writer", "zip_reader",
         "digest_blocks", "sha256", "sha256_api",
     ),
+    "stdlib.math_f32": ("elementary",),
     "stdlib.palette": ("color", "color_spaces", "color_distance", "color_palette"),
     "stdlib.parquet_levels": ("parquet_compact", "parquet_levels", "parquet_pages"),
     "stdlib.parquet_metadata": PARQUET_METADATA,
@@ -202,6 +203,9 @@ FRAGMENTS = {
     "audio": (("fn _interpolate(", None),),
     "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
     "dsp": (("fn _frames(", "fn process("),),
+    # Freestanding sqrt calls _sqrt_single. The native prelude uses
+    # its host intrinsic, so link the RustV implementation directly.
+    "elementary": (("use std math as raw;", "fn _norm("),),
     "fat": (("use std buffer as b;", "use std text;"), ("eq struct Geometry(", "eq struct Volume("),
             ("fn _field(", "fn _oem("), ("fn _fsinfo(", "fn build(")),
     "fs": (("use std fs;", "host fn install("), ("fn _watch_roots(", "fn watch_paths(")),

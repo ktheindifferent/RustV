@@ -1868,6 +1868,13 @@ Run `python3 tools/contracts.py stdlib.math --stage 2 --seed 1017553 --cases 102
 Keep `stdlib.math_f32` in `EXTRA_MODULE_SUITES`. These trials name the
 single-precision functions and reach them directly. Testing a double
 implementation alone leaves its single-precision wrapper unmeasured.
+In `test_f32_scalar_root`, link `_sqrt_single` and its dependencies
+from `core/math/elementary.rv` through `COMPANIONS` and `FRAGMENTS`.
+`bootstrap/abi.rs` uses that helper for C and slice exports, while the
+native test's `sqrt` calls the host. A binary32 midpoint needs at most
+25 bits and its square at most 50. Keep the independent bounds as well
+as the host comparison. Run `python3 tests/interop/native_library.py` to
+verify export selection.
 Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1051537 --cases 512 --sdk-coverage --timeout 1200`
 and inspect `trial_calls`. The series comparison allows one representable
 step within the small input interval. Accuracy elsewhere can differ.

@@ -512,6 +512,11 @@ compare the result with a series evaluated in double precision near zero.
 They allow one representable step from the rounded value. Replay `0`
 for all 279 integer exponents from −150 through 128, including exact
 subnormal results, the tie at zero and overflow to infinity.
+Replay `0` in `test_f32_scalar_root` to check both signs and all 256
+exponent fields. The native test calls the freestanding RustV square
+root directly. For a finite positive input, the returned float must
+match the hosted result and the input must lie between the squares of
+the two neighboring midpoints. Each square is exact in binary64.
 
 The [signed](../tests/contracts/language/widths.rv) and
 [unsigned](../tests/contracts/language/integers.rv) tests check all

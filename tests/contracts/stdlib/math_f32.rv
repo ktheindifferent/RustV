@@ -7,7 +7,7 @@ use std test;
 fn f32_near(f32 actual, f64 reference) -> bool {
     let a = m.bits(actual);
     let b = m.bits(m.narrow(reference));
-    m.finite(actual) && (a == b || (a >> 31 == b >> 31 && m.abs_diff(a, b) == 1))
+    m.finite(actual) && a >> 31 == b >> 31 && m.abs_diff(a, b) <= 1
 }
 
 fn test_f32_logarithm_scales() -> result<unit> {
@@ -169,5 +169,52 @@ fn test_f32_power_range() -> result<unit> {
         test.equal(m.bits(m.pow(2.0, -149.0)), 1);
         test.equal(m.bits(m.pow(2.0, -150.0)), 0);
         ok(())
+    })
+}
+
+// The C and borrowed-slice interfaces use _sqrt_single. A binary32
+// midpoint has at most 25 significant bits. Squaring it is exact in
+// binary64, even for the smallest subnormal input or the largest root.
+fn f32_root_interval(int word) -> result<unit> {
+    let input = m.from_bits(word);
+    let value = _sqrt_single(input);
+    let magnitude = word&0x7fffffff;
+    if magnitude == 0 || word == 0x7f800000 {
+        test.equal(m.bits(value),word);
+    } else if word >> 31 == 1 || magnitude > 0x7f800000 {
+        test.expect(m.is_nan(value),"expected NaN for negative or NaN input");
+    } else {
+        let bits = m.bits(value);
+        test.equal(bits,m.bits(sqrt(input)));
+        if bits == 0 || bits >= 0x7f7fffff { return err(f"invalid square root for {word}"); }
+        let x = m.widen(input);
+        let center = m.widen(value);
+        let low = (m.widen(m.from_bits(bits-1))+center)*0.5f64;
+        let high = (m.widen(m.from_bits(bits+1))+center)*0.5f64;
+        let lower = low*low;
+        let upper = high*high;
+        if x < lower || x > upper || (x == lower || x == upper) && bits&1 != 0 {
+            return err(f"root {bits} does not round to nearest for {word}");
+        }
+    }
+    ok(())
+}
+
+fn test_f32_scalar_root() -> result<unit> {
+    trials(|n| {
+        if n == 0 {
+            for exponent in 0..256 {
+                for fraction in [0,1,0x3fffff,0x400000,0x7fffff] {
+                    let word = (exponent<<23)|fraction;
+                    f32_root_interval(word)?;
+                    f32_root_interval(word|0x80000000)?;
+                }
+            }
+        }
+        let word = n&0xffffffff;
+        let pair = draw(n,0);
+        f32_root_interval(word)?;
+        f32_root_interval(pair&0x7fffffff)?;
+        f32_root_interval(pair>>32)
     })
 }
