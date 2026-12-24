@@ -601,6 +601,17 @@ byte in header names and values and check which status codes allow a body.
 To check real connections, run `python3 tests/http_server.py build/rustv2`
 and `python3 tests/local_http.py build/rustv2` with a full SDK.
 
+Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 256 --seed 468654`
+to check the [HTTP client](../tests/contracts/stdlib/http_fetch.rv)
+on a loopback listener. The response ends in a three-byte character.
+Replay `0` for the retrying client, `1` for a relative redirect and
+`2` for invalid UTF-8. Strict decoding must fail, text download must
+replace the broken sequences and byte download must preserve them.
+Replay `7` to check a final 404 with a zero-byte budget and a timeout
+that cannot fit in milliseconds. Replay `0` in the same suite to check
+redirection chains of 10, 11, 50 and 51 hops against the text and
+byte download limits. The listener stays on loopback.
+
 For streaming request bodies, run both sides of a transfer.
 
 ```sh

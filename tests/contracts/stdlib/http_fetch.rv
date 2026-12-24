@@ -1,9 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std http;
+use std bytes;
+use std encoding;
+use std text;
 use std task;
 use std test;
 
 fn fetch_route(http.Request request) -> result<http.Reply> {
+    if request.path=="/hop" {
+        let left = parse_int(request.query)?;
+        if left == 0 { return http.plain(200,"end"); }
+        let status = [301,302,303,307,308][left%5];
+        return http.redirect(status,"?"+int_text(left-1)+"#ignored");
+    }
+    if request.path=="/utf8" {
+        let page = http.plain(200,request.query+"水")?;
+        let link = "<first>; rel=prev, <next?q="+request.query+",b>; title=\"x;y\"; rel=\"last nEXt\"";
+        return http.with_header(page,"Link",link);
+    }
+    if request.path=="/forward" {
+        return http.redirect(308,"utf8?"+request.query+"#private");
+    }
+    if request.path=="/binary" {
+        let data = bytes.concat(encoding.bytes(request.query),hex"ff00c3");
+        return http.reply(200,"application/octet-stream",data);
+    }
     if request.path=="/jump" { return http.redirect(307,"body?ok#hidden"); }
     if request.path=="/missing" { return http.plain(404,"long error"); }
     let page = http.plain(200,request.query)?;
@@ -45,4 +66,84 @@ fn test_fetch_policies() -> result<unit> {
     let verdict = fetch_calls("http://"+server.address);
     task.cancel_group(jobs);
     verdict
+}
+
+// All network calls stay on one private loopback listener. The query
+// is ASCII, so its length is independent of the final three UTF-8 bytes.
+fn test_fetch_input_limits() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",1024)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,|site| http.serve(site,0,fetch_route));
+    let root = "http://"+server.address;
+    let headers = map<text,text>();
+    let checks = trials(|n| {
+        let count = draw(n,0)%80;
+        let field = text.repeat("a",count)+int_text(n%10);
+        let source = root+"/utf8?"+field;
+        let size = count+4;
+        let expected = field+"水";
+        let limit = size-1-draw(n,1)%size;
+        match n%4 {
+            0 {
+                let result = http.get_retry(source,headers,size)?;
+                test.equal((result.status,result.body),(200,expected));
+                test.equal(http.header(result,"CONTENT-length"),some(int_text(size)));
+                test.equal(http.link(result,"next"),some("next?q="+field+",b"));
+                test.equal(http.link(result,"PREV"),some("first"));
+                test.equal(http.link(result,"las"),none::<text>());
+                test.expect(is_err(http.get_retry(source,headers,limit)),"oversized retry body");
+            }
+            1 {
+                let jump = root+"/forward?"+field;
+                let first = http.get(jump,headers,0)?;
+                test.equal((first.status,first.body),(308,""));
+                test.equal(http.header(first,"location"),some("utf8?"+field+"#private"));
+                test.equal(http.get_text(jump)?,expected);
+                test.equal(http.get_public_bytes(jump,"text/plain",size,10000)?,encoding.bytes(expected));
+                test.expect(is_err(http.get_public_bytes(jump,"text/plain",limit,10000)),"redirect limit");
+            }
+            2 {
+                let binary = root+"/binary?"+field;
+                let data = bytes.concat(encoding.bytes(field),hex"ff00c3");
+                test.equal(http.get_public_bytes(binary,"*/*",size,10000)?,data);
+                test.equal(http.get_text(binary)?,field+"\u{fffd}\0\u{fffd}");
+                test.expect(is_err(http.get(binary,headers,size)),"strict decoding");
+            }
+            _ {
+                let url = root+"/missing?"+field;
+                let response = http.get_retry_all(url,headers,0,n%2,0,10)?;
+                test.equal((response.status,response.body),(404,""));
+                test.expect(is_err(http.get_text(url)),"status on text fetch");
+                test.expect(is_err(http.get_public_bytes(url,"*/*",MAX_INT,10000)),"status on byte fetch");
+                let seconds = MAX_INT/1000+1+draw(n,2)%1000;
+                test.expect(is_err(http.get_retry_all(source,headers,size,0,0,seconds)),"timeout overflow");
+            }
+        }
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
+}
+
+// The two convenience APIs use different hop budgets. Spend the entire
+// budget once per standard run, keeping routine generated chains short.
+fn test_fetch_redirect_counts() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",1024)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,|site| http.serve(site,0,fetch_route));
+    let base = "http://"+server.address+"/hop?";
+    let checks = trials(|n| {
+        let hops = if n == 0 { [10,11,50,51] } else { [draw(n,0)%4] };
+        for count in hops {
+            let target = base+int_text(count);
+            if count <= 10 { test.equal(http.get_text(target)?, "end"); }
+            else { test.equal(http.get_text(target),err("GET exceeded 10 redirects")); }
+            let result = http.get_public_bytes(target,"text/plain",3,30000);
+            if count <= 50 { test.equal(result?,b"end"); }
+            else { test.equal(result,err("GET exceeded 50 redirects")); }
+        }
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
 }
