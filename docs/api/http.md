@@ -563,6 +563,61 @@ A request must pass [the codec's checks](http_stream.md#read-a-request) before `
 
 Call `task.cancel(stop)` to interrupt acceptance and active exchanges, including pending RustV network or channel waits. The returned [summary](http_stream.md#set-connection-limits) accounts for each connection. Application callbacks must cooperate with cancellation. Use finite operations in foreign code. This local server speaks cleartext HTTP/1.1. It offers no TLS, keep-alive, protocol upgrade or pipelining. See [Weather relay](../web-forms.md#watch-a-recording-arrive) for a page and a resumable event feed.
 
+## Stream an upload
+
+See [Parcel](../web-forms.md#receive-a-delivery-in-parcel) for a complete multi-file upload application.
+
+Use [a request sink](http_stream.md#accept-a-body) to write each block before asking for more. This loopback example accepts one PUT and publishes a staged file after the request ends. The application chooses the file name.
+
+```rustv
+use std fs;
+use std http;
+use std http_stream as wire;
+use std io;
+use std net;
+use std task;
+
+fn main() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"notes");
+    let app = wire.UploadHandler(|head| {
+        if head.method != "PUT" || head.path != "/notes" { return err(404); }
+        let ok(out) = io.stage(file) else { return err(500); };
+        ok(wire.UploadSink(|block| {
+            if is_err(io.write(out,block)) { return err(500); }
+            ok(())
+        },|req| {
+            io.commit(out)?;
+            wire.fixed(wire.reply(201,"text/plain",b"stored")?)
+        }))
+    });
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let stop = task.cancellation();
+    let limits = wire.Limits(1,67108864,10000,5000,30000);
+    let jobs: task.Group<result<wire.Summary>> = task.group();
+    task.submit(jobs,listener,|room| http.serve_uploads(room,1,limits,stop,app));
+    let put = http.request("PUT","http://"+listener.address+"/notes")?;
+    let reply = http.send(http.client(1,10000)?,http.text_body(put,"lake"),64)?;
+    if let some(done) = task.next(jobs)? { let _ = done?; }
+    net.listener_close(listener);
+    let value = fs.read_text_bounded(file,16)?;
+    print(f"{reply.status} {value}");
+    ok(())
+}
+```
+
+```text
+201 lake
+```
+
+### `http.serve_uploads`
+
+Serve one request per connection under the [streaming server limits](#stream-a-response). `max_body` is a decoded byte budget and can exceed 16 MiB. The server reads at most 16 KiB at a time. It calls `accept` once per valid header set and waits for each `write` before reading more. A supported `Expect: 100-continue` gets an interim response after acceptance if the body is still pending and no payload has arrived.
+
+Reject early from `accept` or `write` with an HTTP status from 400 to 599. A 4xx counts as a rejection and a 5xx as a failure. Other error numbers become 500. `finish` returns a normal [response](http_stream.md#mix-response-types) after framing and trailers have passed validation. The request body field stays empty.
+
+An interrupted request may leave the sink with only a prefix. Drop provisional output on failure and commit only in `finish`. A peer may disconnect after commit. Use application-specific identifiers if retries must avoid duplicate writes.
+
 ## Serve a file
 
 A content handler can choose a different reader for every request. This example serves the last four bytes of a fixed sample file over loopback. The path comes from the program. Never turn request paths directly into file names.

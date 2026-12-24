@@ -85,6 +85,37 @@ With the sample recording the second call returns IDs 8 through 12. Passing 12 s
 3. Return the next fragment for each zero-based index. Use [html.page_parts](api/html.md#show-progress-as-data-arrives) around escaped markup or [sse.block](api/sse.md#send-a-sequence) around JSON. Return `ok(none())` after the last fragment. The server handles chunk boundaries and closes the connection.
 4. Stop the example with Ctrl+C. In a larger application, keep the cancellation token and call `task.cancel` to stop accepting clients and interrupt active work. Wait for the summary before closing the listener.
 
+## Receive a delivery in Parcel
+
+[Parcel](../examples/web/parcel.rv) creates a new folder for each delivery. It listens on a temporary loopback port. Use a destination you control. Leave the server running while you open its printed address in your browser.
+
+```sh
+build/rustv1 run examples/web/parcel.rv -- build/inbox
+```
+
+![Parcel with a multiple-file picker and a Save delivery button](assets/parcel.png)
+
+Choose up to 16 files and press **Save delivery**. The 64 MiB budget includes the multipart headers and boundaries, so leave a little room for them. A receipt shows the original names, assigned filenames, sizes and SHA-256 checksums. You can reload that page without submitting the files again.
+
+Every successful delivery creates a `parcel-` directory under `build/inbox`. It contains `receipt.json`, `file-1.bin`, `file-2.bin` and so on. Parcel uses the submitted filenames only in the receipt. Two files with the same original name stay separate. The server keeps recent receipt pages in memory. The saved folders remain after Ctrl+C.
+
+### Send a file from the terminal
+
+In another terminal, set `INBOX` to the exact URL printed on startup. To send one file without a multipart envelope, append `/put`. A raw PUT can use all 64 MiB.
+
+```sh
+printf 'Lake survey\n' > sample.txt
+curl --fail --upload-file sample.txt "$INBOX/put"
+```
+
+The server returns a JSON receipt. Retrying a completed upload creates another folder. Check the destination first if the connection closed while waiting for the reply.
+
+### How publication works
+
+[http.serve_uploads](api/http.md#stream-an-upload) checks the body budget, passes the headers to the application and waits for each write before reading the next block. For browser uploads, [multipart.feed](api/multipart.md#process-a-body-in-chunks) produces file pieces. Each completed file goes in a [temporary directory](api/fs.md#publish-a-complete-directory) beside the destination.
+
+Only after the HTTP message and multipart form are complete does Parcel check the files, write the receipt and publish the whole directory with `fs.publish_dir`. If an upload ends early, the staged files are discarded. A successful save does not check whether a file is safe to open. Keep untrusted uploads separate from programs and configuration.
+
 ## Receive a file
 
 Serve a file in one terminal. In another terminal, replace the example URL with the one printed by the server.

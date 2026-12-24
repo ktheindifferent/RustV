@@ -786,3 +786,97 @@ fn test_rx_method_and_protocol() -> result<unit> {
         ok(())
     })
 }
+
+fn incoming_read(wire.Incoming state, bytes part) -> result<wire.RequestBlock> {
+    match wire.receive_request(state,part) {
+        ok(block) { ok(block) }
+        err(status) { err(f"unexpected upload error {status}") }
+    }
+}
+
+fn test_incoming_splits() -> result<unit> {
+    let head = b"POST /input?a=1 HTTP/1.1\r\nHost: station\r\nExpect: 100-Continue\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let data = buf.concat(head,b"2;id=1\r\nHi\r\n3\r\n!\r\n\r\n0\r\nX-End: yes\r\n\r\n");
+    let n = buf.len(data);
+    let initial = wire.incoming(5);
+    for i in 0..n+1 {
+        let first = incoming_read(initial,data[..i])?;
+        test.equal(is_some(first.head),i>=buf.len(head));
+        test.equal(first.send_continue,i>=buf.len(head) && i<=buf.len(head)+8);
+        test.equal(first.offset,0);
+        test.equal(first.complete,i==n);
+        test.equal(is_ok(wire.end_request(first.next)),i==n);
+        let again = incoming_read(first.next,b"")?;
+        test.expect(!again.send_continue && again.data==b"","duplicate interim");
+        let next = incoming_read(again.next,data[i..])?;
+        test.expect(!next.send_continue && next.complete,"late interim");
+        test.equal(next.offset,buf.len(first.data));
+        test.equal(buf.concat(first.data,next.data),b"Hi!\r\n");
+        let some(request) = next.head else { return err("missing headers"); };
+        test.expect(request.body == b"" && request.query == "a=1" &&
+            list_len(wire.trailers(request)) == 0,"retained data or premature trailers");
+        let ok(done) = wire.end_request(next.next) else { return err("unfinished"); };
+        test.equal(wire.trailers(done),[("x-end","yes")]);
+        test.equal(wire.receive_request(next.next,b"x"),err(400));
+    }
+    test.equal(wire.feed(wire.decoder(5)?,head),err(417));
+    ok(())
+}
+
+fn test_incoming_limits() -> result<unit> {
+    let head = b"PUT / HTTP/1.1\r\nHost: station\r\n";
+    let input = wire.incoming(~0);
+    let big = incoming_read(input,buf.concat(head,b"Content-Length: 18446744073709551615\r\n\r\nok"))?;
+    test.expect(!big.complete && big.data == b"ok","full integer limit");
+    test.equal(wire.end_request(big.next),err(400));
+    test.equal(wire.receive_request(input,buf.concat(head,b"Content-Length: 18446744073709551616\r\n\r\n")),err(413));
+    let state = wire.incoming(3);
+    for (tail,code) in [
+        (b"Expect: other\r\n\r\n",417),
+        (b"Expect: 100-continue\r\nExpect: 100-continue\r\n\r\n",417),
+        (b"Content-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n",400),
+        (b"Expect: 100-continue\r\nContent-Length: 4\r\n\r\n",413),
+        (b"Content-Length: 0\r\n\r\nx",400),
+        (b"Transfer-Encoding: chunked\r\n\r\n0\r\nContent-Length: 0\r\n\r\n",400)
+    ] { test.equal(wire.receive_request(state,buf.concat(head,tail)),err(code)); }
+    let empty = incoming_read(state,buf.concat(head,b"Expect: 100-continue\r\nContent-Length: 0\r\n\r\n"))?;
+    test.expect(empty.complete && !empty.send_continue,"interim without body");
+    let prefix = buf.concat(head,b"Transfer-Encoding: chunked\r\n\r\n2\r\nab\r\n");
+    let mut first = incoming_read(state,prefix)?;
+    first.offset = 0;
+    first.data = b"";
+    first.complete = true;
+    test.equal(wire.receive_request(first.next,b"2\r\n"),err(413));
+    let last = incoming_read(first.next,b"1\r\nc\r\n0\r\n\r\n")?;
+    test.expect(last.complete && last.offset == 2 && last.data == b"c","lost progress");
+    ok(())
+}
+
+fn test_incoming_generated() -> result<unit> {
+    trials(|seed| {
+        let n = draw(seed,1)%513;
+        let body = sample_bytes(seed,n);
+        let head = encoding.bytes(f"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: {n}\r\n\r\n");
+        let data = buf.concat(head,body);
+        let mut state = wire.incoming(n);
+        let mut at = 0;
+        let mut seen = 0;
+        while at < buf.len(data) {
+            let mut end = at+1+draw(seed,at+2)%47;
+            if end > buf.len(data) { end = buf.len(data); }
+            let block = incoming_read(state,data[at..end])?;
+            let count = buf.len(block.data);
+            test.equal(block.offset,seen);
+            test.equal(block.data,body[seen..seen+count]);
+            test.equal(block.complete,end==buf.len(data));
+            test.equal(is_some(block.head),end>=buf.len(head));
+            test.expect(!block.send_continue,"unexpected interim");
+            seen += count;
+            state = block.next;
+            at = end;
+        }
+        let ok(req) = wire.end_request(state) else { return err("short body"); };
+        test.expect(seen == n && req.body == b"","unconsumed or retained bytes");
+        ok(())
+    })
+}

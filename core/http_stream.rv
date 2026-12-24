@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// One HTTP/1.1 request per connection. Hold the decoded request until the
-// framing is complete. A caller that sees an error must close the connection.
+// One HTTP/1.1 request per connection. Buffer the request or deliver
+// body blocks as they arrive. Close the connection on any framing error.
 use std bytes as buf;
 use std encoding;
 use std text;
@@ -29,7 +29,7 @@ eq struct _Store(int size, list<bytes> blocks);
 eq struct _Peer(bool buffered, int local, bool legacy, bool expect);
 eq struct Decoder(private int limit, private _Phase phase, private Request request,
     private _Store line, private bool cr, private int overhead, private _Store body,
-    private int pending, private int chunks, private _Peer peer);
+    private int pending, private int chunks, private _Peer peer, private bool streaming);
 
 // Coalesce adjacent fragments geometrically. In particular, a one-byte
 // feed never requires copying the entire accumulated body at every step.
@@ -183,8 +183,10 @@ fn _host(text host) -> bool {
 }
 
 fn _complete(mut Decoder state) -> Decoder {
-    state.request.body = _collect(state.body);
-    state.body = _empty();
+    if !state.streaming {
+        state.request.body = _collect(state.body);
+        state.body = _empty();
+    }
     state.phase = _Phase::Done;
     state
 }
@@ -211,7 +213,7 @@ fn _begin(mut Decoder state) -> result<Decoder,int> {
     if list_len(lengths) + list_len(codings) > 1 { return err(400); }
     let expectations = headers(req,"expect");
     if list_len(expectations) != 0 && !state.peer.legacy {
-        if !state.peer.buffered || state.peer.local != 0 || list_len(expectations) != 1 ||
+        if (!state.peer.buffered && !state.streaming) || state.peer.local != 0 || list_len(expectations) != 1 ||
             text.ascii_lower(expectations[0]) != "100-continue" { return err(417); }
         state.peer.expect = true;
     }
@@ -351,7 +353,47 @@ fn decoder(int max_body) -> result<Decoder> {
 
 fn _decoder(int limit, bool buffered, int local) -> Decoder {
     let empty = Request("","","",b"",list<(text,text)>(),list<(text,text)>());
-    Decoder(limit,_Phase::Start,empty,_empty(),false,0,_empty(),0,0,_Peer(buffered,local,false,false))
+    Decoder(limit,_Phase::Start,empty,_empty(),false,0,_empty(),0,0,_Peer(buffered,local,false,false),false)
+}
+
+// A streaming caller owns each delivered block. Fields used to enforce
+// the budget remain private, including the count across chunk boundaries.
+eq struct Incoming(private Decoder cursor);
+eq struct RequestBlock(Incoming next, option<Request> head, int offset, bytes data,
+    bool complete, bool send_continue);
+
+fn incoming(int max_body) -> Incoming {
+    let mut cursor = _decoder(max_body,false,0);
+    cursor.streaming = true;
+    Incoming(cursor)
+}
+
+fn _waiting(Decoder d) -> bool {
+    d.phase == _Phase::Start || d.phase == _Phase::Headers
+}
+
+fn receive_request(Incoming input, bytes data) -> result<RequestBlock,int> {
+    let before = input.cursor;
+    let (next,blocks) = _decode_request(before,data)?;
+    let part = _collect(blocks);
+    let mut head = none::<Request>();
+    let complete = next.phase == _Phase::Done;
+    let mut acknowledge = false;
+    if !_waiting(next) {
+        let mut current = next.request;
+        // Initial metadata is independent of chunking and read size.
+        // Only end_request returns trailers, after the final CRLF.
+        current.tail = list<(text,text)>();
+        head = some(current);
+        acknowledge = _waiting(before) && !complete && next.body.size == 0 &&
+            next.peer.expect;
+    }
+    ok(RequestBlock(Incoming(next),head,before.body.size,part,complete,acknowledge))
+}
+
+fn end_request(Incoming input) -> result<Request,int> {
+    if input.cursor.phase != _Phase::Done { return err(400); }
+    ok(input.cursor.request)
 }
 
 fn _line_limit(bool chunk) -> int { if chunk { 1024 } else { _LINE } }
@@ -382,14 +424,27 @@ fn _scan_line(mut _Store line, mut bool cr, bytes data, int first, bool chunk)
     ok((line,cr,pos,done))
 }
 
-fn feed(mut Decoder state, bytes data) -> result<Decoder,int> {
+fn feed(Decoder state, bytes data) -> result<Decoder,int> {
+    let (next,_) = _decode_request(state,data)?;
+    ok(next)
+}
+
+// The buffered entry point drops the empty store. Only a streaming
+// caller joins the fragments belonging to this particular read.
+fn _decode_request(mut Decoder state, bytes data) -> result<(Decoder,_Store),int> {
+    let mut part = _empty();
     let n = buf.len(data);
     let mut pos = 0;
     while pos < n {
         if state.phase == _Phase::Done { return err(400); }
         if state.phase == _Phase::Fixed || state.phase == _Phase::Data {
             let count = if state.pending < n-pos { state.pending } else { n-pos };
-            state.body = _append(state.body,data[pos..pos+count]);
+            if state.streaming {
+                part = _append(part,data[pos..pos+count]);
+                state.body.size += count;
+            } else {
+                state.body = _append(state.body,data[pos..pos+count]);
+            }
             state.pending -= count;
             pos += count;
             if state.pending == 0 {
@@ -416,7 +471,7 @@ fn feed(mut Decoder state, bytes data) -> result<Decoder,int> {
         if state.overhead>_metadata_limit(chunk) { return err(if chunk { 413 } else { 431 }); }
         if done { state = _consume(state)?; }
     }
-    ok(state)
+    ok((state,part))
 }
 
 fn request(Decoder state) -> option<Request> {

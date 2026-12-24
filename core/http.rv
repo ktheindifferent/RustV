@@ -205,10 +205,9 @@ fn _read_stream_request(net.Connection peer, http_stream.Limits limits)
     ok(http_stream.request(state))
 }
 
-fn _exchange(net.Connection peer, http_stream.Limits limits,
-    http_stream.Handler service) -> result<bool> {
-    let some(req) = _read_stream_request(peer,limits)? else { return ok(false); };
-    let ok(response) = service.respond(req) else {
+fn _send_stream(net.Connection peer, http_stream.Limits limits, http_stream.Request req,
+    result<http_stream.Content> outcome) -> result<bool> {
+    let ok(response) = outcome else {
         _reject_stream(peer,500,limits.write_ms)?;
         return err("stream handler failed");
     };
@@ -221,10 +220,75 @@ fn _exchange(net.Connection peer, http_stream.Limits limits,
     ok(true)
 }
 
+fn _exchange(net.Connection peer, http_stream.Limits limits,
+    http_stream.Handler service) -> result<bool> {
+    let some(req) = _read_stream_request(peer,limits)? else { return ok(false); };
+    _send_stream(peer,limits,req,service.respond(req))
+}
+
+fn _refuse_upload(net.Connection peer, int code, int timeout) -> result<bool> {
+    let status = if code >= 400 && code <= 599 { code } else { 500 };
+    _reject_stream(peer,status,timeout)?;
+    if status >= 500 { return err("upload handler failed"); }
+    ok(false)
+}
+
+fn _upload(net.Connection peer, http_stream.Limits limits,
+    http_stream.UploadHandler service) -> result<bool> {
+    let start = time.monotonic_ms();
+    let mut state = http_stream.incoming(limits.max_body);
+    let mut active = none::<http_stream.UploadSink>();
+    loop {
+        let elapsed = time.monotonic_ms()-start;
+        if elapsed >= limits.read_ms {
+            _reject_stream(peer,408,limits.write_ms)?;
+            return ok(false);
+        }
+        let some(data) = net.tcp_read(peer,16384,limits.read_ms-elapsed)? else {
+            _reject_stream(peer,408,limits.write_ms)?;
+            return ok(false);
+        };
+        if buf.len(data) == 0 {
+            _reject_stream(peer,400,limits.write_ms)?;
+            return ok(false);
+        }
+        let parsed = http_stream.receive_request(state,data);
+        if let err(code) = parsed {
+            _reject_stream(peer,code,limits.write_ms)?;
+            return ok(false);
+        }
+        let ok(block) = parsed else { return err("invalid request state"); };
+        state = block.next;
+        let some(head) = block.head else { continue; };
+        if is_none(active) {
+            match service.accept(head) {
+                err(code) { return _refuse_upload(peer,code,limits.write_ms); }
+                ok(sink) { active = some(sink); }
+            }
+        }
+        let sink = option_ok_or(active,"missing upload sink")?;
+        if block.send_continue {
+            net.tcp_write(peer,b"HTTP/1.1 100 Continue\r\n\r\n",limits.write_ms)?;
+        }
+        // Do not schedule another read until the consumer has returned.
+        if buf.len(block.data) != 0 {
+            if let err(code) = sink.write(block.data) {
+                return _refuse_upload(peer,code,limits.write_ms);
+            }
+        }
+        if block.complete {
+            let ok(req) = http_stream.end_request(state) else { return err("missing request end"); };
+            return _send_stream(peer,limits,req,sink.finish(req));
+        }
+    }
+}
+
+struct _StreamWork(fn(net.Connection,http_stream.Limits) -> result<bool> exchange);
+
 fn _stream_job(net.Connection peer, http_stream.Limits limits, task.Cancellation stop,
-    http_stream.Handler service) -> int {
+    _StreamWork service) -> int {
     let deadline = task.deadline(stop,limits.total_ms);
-    let outcome = task.run_until(peer,deadline,|socket| _exchange(socket,limits,service));
+    let outcome = task.run_until(peer,deadline,|socket| service.exchange(socket,limits));
     net.tcp_close(peer);
     if let some(result) = outcome {
         if let ok(done) = result { return if done { 0 } else { 1 }; }
@@ -240,9 +304,9 @@ fn _count_stream(mut http_stream.Summary count, int outcome) -> http_stream.Summ
     count
 }
 
-fn serve_content(net.Listener listener, int max_connections, http_stream.Limits limits,
-    task.Cancellation stop, http_stream.Handler service) -> result<http_stream.Summary> {
-    if limits.workers == 0 || limits.workers > 128 || limits.max_body > 16777216 ||
+fn _serve(net.Listener listener, int max_connections, http_stream.Limits limits,
+    task.Cancellation stop, _StreamWork service) -> result<http_stream.Summary> {
+    if limits.workers == 0 || limits.workers > 128 ||
         limits.read_ms == 0 || limits.write_ms == 0 || limits.total_ms == 0 ||
         limits.read_ms > 86400000 || limits.write_ms > 86400000 || limits.total_ms > 86400000 {
         return err("invalid stream concurrency, body limit or timeout");
@@ -262,6 +326,19 @@ fn serve_content(net.Listener listener, int max_connections, http_stream.Limits 
     }
     for done in task.gather(jobs)? { count = _count_stream(count,done); }
     ok(count)
+}
+
+fn serve_content(net.Listener listener, int max_connections, http_stream.Limits limits,
+    task.Cancellation stop, http_stream.Handler service) -> result<http_stream.Summary> {
+    if limits.max_body > 16777216 { return err("invalid stream concurrency, body limit or timeout"); }
+    let work = _StreamWork(|peer,cap| _exchange(peer,cap,service));
+    _serve(listener,max_connections,limits,stop,work)
+}
+
+fn serve_uploads(net.Listener listener, int max_connections, http_stream.Limits limits,
+    task.Cancellation stop, http_stream.UploadHandler service) -> result<http_stream.Summary> {
+    let work = _StreamWork(|peer,cap| _upload(peer,cap,service));
+    _serve(listener,max_connections,limits,stop,work)
 }
 
 // Adapt the original callbacks once per request. A producer can use the

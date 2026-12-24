@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Parcel. Drop files into a local inbox or PUT a single byte stream.
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std html as h;
+use std http;
+use std http_stream as wire;
+use std io;
+use std json;
+use std multipart as mp;
+use std net;
+use std task;
+use std text;
+use std uuid;
+
+const LIMIT = 67108864;
+const FILES = 16;
+
+json struct Item(text label, text file, int size, text sha256);
+json struct Manifest(text directory, int total, list<Item> files);
+struct Draft(option<mp.Decoder> parser, option<io.Writer> out, list<Item> files,
+    int offset, int total);
+struct Bundle(fs.TempDir temp, text directory, task.Slot<Draft> state);
+struct Inbox(path root, text host, text base, task.Cache<wire.Content> pages);
+
+fn begin(path root, option<mp.Decoder> parser) -> result<Bundle> {
+    let staging = fs.temporary_in(root)?;
+    let mut out = none::<io.Writer>();
+    if is_none(parser) { out = some(io.stage(fs.join(staging.path,"file-1.bin"))?); }
+    let pending: task.Slot<Draft> = task.slot();
+    let draft = Draft(parser,out,list<Item>(),0,0);
+    if !task.slot_publish(pending,0,draft) { return err("cannot start upload"); }
+    ok(Bundle(staging,"parcel-"+uuid.simple(uuid.v4()),pending))
+}
+
+// Only names generated here are used as file paths. The submitted
+// label is preserved as untrusted metadata in the manifest.
+fn supply(path root, mut Draft current, bytes data, bool final) -> result<Draft,int> {
+    let some(parser) = current.parser else {
+        let some(out) = current.out else { return err(500); };
+        let n = buf.len(data);
+        if n > LIMIT-current.offset { return err(413); }
+        if is_err(io.write(out,data)) { return err(500); }
+        current.offset += n;
+        current.total += n;
+        if final {
+            if is_err(io.commit(out)) { return err(500); }
+            push(current.files,Item("Stream","file-1.bin",current.offset,""));
+            current.out = none();
+            current.offset = 0;
+        }
+        return ok(current);
+    };
+    let ok(batch) = mp.feed(parser,data,final) else { return err(400); };
+    current.parser = some(batch.next);
+    for piece in batch.pieces {
+        let part = piece.part;
+        let some(label) = part.filename else { return err(400); };
+        if part.name != "files" || text.trim(label) == "" || text.byte_len(label) > 512 {
+            return err(400);
+        }
+        if piece.index != list_len(current.files) || piece.offset != current.offset {
+            return err(400);
+        }
+        let file = "file-"+int_text(piece.index+1)+".bin";
+        if is_none(current.out) {
+            let ok(out) = io.stage(fs.join(root,file)) else { return err(500); };
+            current.out = some(out);
+        }
+        let some(out) = current.out else { return err(500); };
+        if is_err(io.write(out,part.data)) { return err(500); }
+        current.offset += buf.len(part.data);
+        current.total += buf.len(part.data);
+        if piece.last {
+            if is_err(io.commit(out)) { return err(500); }
+            push(current.files,Item(label,file,current.offset,""));
+            current.out = none();
+            current.offset = 0;
+        }
+    }
+    ok(current)
+}
+
+fn advance(Bundle pending, bytes data, bool final) -> result<unit,int> {
+    let saved = task.slot_read(pending.state);
+    let some(current) = saved.value else { return err(500); };
+    let next = supply(pending.temp.path,current,data,final)?;
+    if final && (is_some(next.out) || list_len(next.files) == 0) { return err(400); }
+    if !task.slot_publish(pending.state,saved.revision,next) { return err(500); }
+    ok(())
+}
+
+// The temporary directory owns every completed item. Publish it only
+// once the HTTP trailers, form terminator and last file have arrived.
+fn inventory(Bundle pending) -> result<Manifest> {
+    let draft = option_ok_or(task.slot_read(pending.state).value,"missing delivery")?;
+    if is_some(draft.out) || list_len(draft.files) == 0 { return err("incomplete delivery"); }
+    let mut items = list<Item>();
+    for item in draft.files {
+        let file = fs.join(pending.temp.path,item.file);
+        let stamp = fs.file_stamp(file)?;
+        if stamp.size != item.size { return err("size changed"); }
+        let digest = fs.sha256_stamped(file,stamp)?;
+        push(items,Item(item.label,item.file,item.size,digest));
+    }
+    ok(Manifest(pending.directory,draft.total,items))
+}
+
+fn cell(text tag, text style, list<h.Markup> body) -> result<h.Markup> {
+    h.element(tag,[("class",style)],body)
+}
+
+fn wrap(text title, text base, list<h.Markup> body) -> result<bytes> {
+    let brand = cell("header","header",[
+        cell("div","logo",[h.plain("P")])?,h.block("strong","Parcel")?,
+        cell("span","local",[h.plain("Local inbox")])?
+    ])?;
+    let note = h.block("footer","Files stay on this computer. Close the server with Ctrl+C.")?;
+    let page = h.page("en",title,[brand,cell("main","main",body)?,note],some(base+"/paper.css"))?;
+    ok(encoding.bytes(h.render(page)))
+}
+
+fn home(text base) -> result<bytes> {
+    let intro = cell("div","copy",[
+        cell("span","number",[h.plain("01   /   DELIVERY")])?,
+        h.block("h1","Pack a folder.")?,
+        h.block("p","Choose files to save together. Each delivery gets a new folder with a receipt for every file.")?,
+        cell("div","strip",[h.block("strong","16 files")?,h.block("strong","64 MiB per request")?])?
+    ])?;
+    let select = h.file_input("items","files","Choose files",list<text>(),true,true)?;
+    let deck = cell("section","sheet",[
+        cell("div","stamp",[h.plain("POST")])?,
+        h.block("h2","New delivery")?,
+        h.upload_form("files",base,[select],"Save delivery")?,
+        h.block("small","Original names appear on the receipt. The files get numbered names.")?
+    ])?;
+    wrap("Parcel · Local inbox",base,[cell("div","grid",[intro,deck])?])
+}
+
+fn byte_count(int size) -> text {
+    if size == 1 { "1 byte" } else { int_text(size)+" bytes" }
+}
+
+fn receipt_page(text base, text link, Manifest manifest) -> result<bytes> {
+    let mut rows = list<h.Markup>();
+    for item in manifest.files {
+        let caption = cell("div","caption",[
+            h.element("strong",[("dir","auto")],[h.plain(item.label)])?,
+            h.block("span",byte_count(item.size))?
+        ])?;
+        push(rows,cell("li","row",[
+            caption,h.block("code",item.file)?,h.block("small","SHA-256")?,h.block("samp",item.sha256)?
+        ])?);
+    }
+    let plural = if list_len(rows) == 1 { " file" } else { " files" };
+    let head = cell("div","receipt",[
+        cell("span","number",[h.plain("02   /   RECEIPT")])?,
+        h.block("h1","Delivery saved.")?,h.block("code",manifest.directory)?,
+        h.block("p",int_text(list_len(rows))+plural+" · "+byte_count(manifest.total))?,
+        cell("nav","links",[h.link(base,"Send more")?,h.link(link+".json","JSON receipt")?])?
+    ])?;
+    wrap("Delivery saved · Parcel",base,[head,cell("ol","sheet items",rows)?])
+}
+
+fn response(int code, text mime, bytes data) -> result<wire.Content> {
+    let mut page = wire.reply(code,mime,data)?;
+    page = wire.with_header(page,"Content-Security-Policy",
+        "default-src 'self'; script-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")?;
+    page = wire.with_header(page,"Cache-Control","no-store")?;
+    page = wire.with_header(page,"X-Content-Type-Options","nosniff")?;
+    page = wire.with_header(page,"Referrer-Policy","strict-origin")?;
+    wire.fixed(page)
+}
+
+fn finish(Inbox site, Bundle pending, bool browser) -> result<wire.Content> {
+    if let err(code) = advance(pending,b"",true) {
+        return response(code,"text/plain",b"Could not finish the delivery. No files saved.");
+    }
+    let manifest = inventory(pending)?;
+    let data = encoding.bytes(json.encode_record_pretty(manifest)?+"\n");
+    let link = site.base+"/"+manifest.directory;
+    let receipt = response(201,"application/json",data)?;
+    let mut reply = receipt;
+    if browser {
+        reply = wire.fixed(wire.with_header(wire.reply(303,"text/plain",b"Delivery saved")?,"Location",link)?)?;
+    }
+    let card = response(200,"text/html; charset=utf-8",receipt_page(site.base,link,manifest)?)?;
+    let raw = response(200,"application/json",data)?;
+    io.with_writer(fs.join(pending.temp.path,"receipt.json"),|out| io.write(out,data))?;
+    fs.publish_dir(pending.temp,fs.join(site.root,pending.directory))?;
+    task.cache_put(site.pages,link+".json",raw);
+    task.cache_put(site.pages,link,card);
+    ok(reply)
+}
+
+fn read_only(Inbox site, wire.Request req) -> result<wire.Content> {
+    if req.path == site.base {
+        return response(200,"text/html; charset=utf-8",home(site.base)?);
+    }
+    if req.path == site.base+"/paper.css" { return response(200,"text/css; charset=utf-8",styles()); }
+    if let some(page) = task.cache_get(site.pages,req.path) { return ok(page); }
+    response(404,"text/plain",b"Open the current inbox link. Saved receipts are also in their folders.")
+}
+
+fn accept(Inbox site, wire.Request req) -> result<wire.UploadSink,int> {
+    if wire.headers(req,"host") != [site.host] { return err(400); }
+    if req.method == "GET" || req.method == "HEAD" {
+        return ok(wire.UploadSink(|chunk| err(413),|done| read_only(site,done)));
+    }
+    let browser = req.method == "POST";
+    if !browser && req.method != "PUT" { return err(405); }
+    let route = if browser { site.base } else { site.base+"/put" };
+    if req.path != route { return err(404); }
+    let origin = wire.headers(req,"origin");
+    if (browser || list_len(origin) != 0) && origin != ["http://"+site.host] { return err(403); }
+    if list_len(wire.headers(req,"content-encoding")) != 0 { return err(415); }
+    let mut parser = none::<mp.Decoder>();
+    if browser {
+        let types = wire.headers(req,"content-type");
+        if list_len(types) != 1 { return err(415); }
+        let ok(form) = mp.decoder(types[0],LIMIT,FILES,LIMIT) else { return err(415); };
+        parser = some(form);
+    }
+    let ok(pending) = begin(site.root,parser) else { return err(500); };
+    ok(wire.UploadSink(|data| advance(pending,data,false),
+        |done| finish(site,pending,browser)))
+}
+
+fn main() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 1 { return err("usage: parcel INBOX"); }
+    let root = argv[0];
+    fs.create_dirs(root)?;
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let base = "/"+uuid.simple(uuid.v4());
+    let site = Inbox(root,room.address,base,task.cache(64));
+    let app = wire.UploadHandler(|req| accept(site,req));
+    io.write_line("http://"+room.address+base)?;
+    let served = http.serve_uploads(room,0,wire.Limits(4,LIMIT,120000,10000,150000),task.cancellation(),app);
+    net.listener_close(room);
+    let _ = served?;
+    ok(())
+}
+
+fn styles() -> bytes {
+    encoding.bytes(text_join([
+        "*{box-sizing:border-box}",
+        ":root{font-family:ui-sans-serif,system-ui,sans-serif;color:#172743;background:#f2efe7;--ink:#172743;--red:#c53c23;--line:#d5d4c9;--paper:#fffefa}",
+        "body{margin:0;min-height:100vh;background:radial-gradient(#294b6f13 .8px,transparent 1px) 0 0/8px 8px}",
+        "header,main,footer{width:min(1016px,90vw);margin:auto}",
+        "header{display:flex;align-items:center;gap:10px;padding:32px 0 23px;border-bottom:2px solid;letter-spacing:-1px;font-size:25px}",
+        "header strong{font-weight:820}",
+        ".logo{display:grid;place-items:center;color:white;background:var(--red);font:bold 23px Georgia;border-radius:9px;width:37px;height:37px;transform:rotate(-7deg)}",
+        ".local{margin-left:auto;letter-spacing:0;display:flex;align-items:center;font-size:13px;font-weight:600;gap:9px}",
+        ".local::before{content:'';width:8px;height:8px;border-radius:100%;background:#207969;box-shadow:0 0 0 4px #20796916}",
+        "main{padding:clamp(40px,8vw,96px) 0}",
+        ".grid{display:grid;grid-template-columns:1fr 1.1fr;align-items:center;gap:clamp(26px,6vw,88px)}",
+        ".grid>*{min-width:0}",
+        ".number,code,samp,small,.stamp,.strip,.caption span{font:650 13px/1.6 ui-monospace,monospace}",
+        ".number{letter-spacing:1px;color:#a33822}",
+        "h1,h2,p{margin:0}",
+        "h1{font:normal clamp(52px,7.7vw,92px)/.96 Georgia,serif;letter-spacing:-.052em;margin:18px 0 24px;text-wrap:balance}",
+        ".copy h1{max-width:5em}",
+        "h2{letter-spacing:-1px;font-weight:760;font-size:clamp(24px,3vw,32px)}",
+        "p{font-size:18px;color:#49556a;line-height:1.62;max-width:38ch}",
+        ".strip{display:flex;gap:20px;flex-wrap:wrap;margin-top:28px}",
+        ".strip strong{border-top:2px solid;padding-top:6px}",
+        ".sheet{position:relative;padding:clamp(28px,4.4vw,52px);border:1px solid #c7c7c1;background:var(--paper);box-shadow:0 6px 0 -2px #fffcf4,0 7px 0 -2px #bbb,0 15px 35px #28234b0e;border-radius:8px}",
+        ".sheet::before{content:'';background:repeating-linear-gradient(-50deg,#ca4930 0 11px,transparent 11px 21px,#294570 21px 32px,transparent 32px 42px);position:absolute;inset:0 0 auto;border-radius:6px 6px 0 0;height:9px}",
+        ".stamp{color:#bd351b;position:absolute;right:9%;top:36px;border:3px double;padding:5px 10px;transform:rotate(8deg);letter-spacing:2px}",
+        ".stamp::after{content:'';display:block;height:13px;background:repeating-linear-gradient(90deg,currentColor 0 1px,transparent 1px 3px,currentColor 3px 6px,transparent 6px 7px)}",
+        ".field{display:grid;gap:12px;min-width:0}",
+        "form{margin:34px 0 16px}",
+        "label{font-size:14px;font-weight:650}",
+        "input,button{color:inherit;font:inherit;display:block;width:100%;min-width:0;border-radius:6px;cursor:pointer}",
+        "input{padding:19px 15px;background:#f6f5ef;font-size:14px;border:1px dashed #7a8290;text-overflow:ellipsis}",
+        "input::file-selector-button{display:block;cursor:pointer;color:var(--ink);font:700 14px system-ui;padding:9px 16px;margin-bottom:12px;border:1px solid #8e96a7;background:white;border-radius:4px}",
+        "button{background:var(--ink);border:0;color:white;margin-top:24px;font-weight:700;display:flex;justify-content:space-between;padding:17px 21px}",
+        "button::after{content:'→';font-size:21px;line-height:1}",
+        "button:hover{background:#254472}",
+        ":focus-visible{outline:3px solid #db6912;outline-offset:4px}",
+        "small,footer{color:#5b6372;font:14px/1.55 system-ui}",
+        "footer{padding:24px 0 42px;border-top:1px solid #a9a9a6}",
+        ".receipt{margin-bottom:32px}",
+        ".receipt h1{font-size:clamp(46px,7vw,76px)}",
+        ".receipt p{margin:12px 0}",
+        "code,samp,.caption strong{overflow-wrap:anywhere;white-space:pre-wrap}",
+        ".receipt code{font-size:15px}",
+        ".links{display:flex;gap:24px;flex-wrap:wrap}",
+        "a{font-weight:640;color:#184b89;text-underline-offset:4px}",
+        ".items{margin:0;list-style:none;box-shadow:0 8px 30px #28234b09}",
+        ".row+.row{padding-top:25px;margin-top:24px;border-top:1px dashed #acb1bc}",
+        ".caption{display:flex;justify-content:space-between;align-items:baseline;gap:20px}",
+        ".caption strong{font-size:20px}",
+        ".caption span{flex-shrink:0}",
+        ".row code{color:#a33822}",
+        ".row small,.row samp{display:block}",
+        ".row small{font-size:12px;font-weight:700;margin-top:12px}",
+        ".row samp{font-weight:400}",
+        "@media(max-width:760px){.grid{grid-template-columns:1fr}.copy h1{max-width:none}header{padding:20px 0}p{font-size:16px}.strip{margin-top:16px;gap:15px}main{max-width:540px}form{margin-top:24px}.caption{flex-wrap:wrap;gap:4px 20px}}",
+        "@media(max-width:460px){.sheet{padding:30px 20px 20px}.stamp{display:none}.strip{font-size:12px;gap:10px}header{font-size:22px}h1{font-size:47px}}",
+        "@media print{.links,.local,footer{display:none}body{background:white}main{padding:20px 0}.row{break-inside:avoid}.sheet{box-shadow:none}}"
+    ],"\n"))
+}
+
+fn demo_inbox(path root) -> Inbox { Inbox(root,"lab","/drop",task.cache(8)) }
+
+fn verify(wire.Content response, int code) -> result<bytes> {
+    let frame = wire.begin(response,false,0)?;
+    if !buf.starts_with(frame.data,encoding.bytes(f"HTTP/1.1 {code} ")) {
+        return err(f"expected HTTP {code}");
+    }
+    ok(frame.data)
+}
+
+fn sent(Inbox site, wire.Request req, bytes data, int step) -> result<wire.Content> {
+    let ok(sink) = accept(site,req) else { return err("handler did not open"); };
+    let write = sink.write;
+    let end = sink.finish;
+    let mut pos = 0;
+    while pos < buf.len(data) {
+        let last = if step < buf.len(data)-pos { pos+step } else { buf.len(data) };
+        if is_err(write(data[pos..last])) { return err("handler did not accept a block"); }
+        pos = last;
+    }
+    end(req)
+}
+
+fn test_parcel_stream() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let site = demo_inbox(tmp.path);
+    let put = wire.parse(b"PUT /drop/put HTTP/1.1\r\nHost: lab\r\n\r\n",0)?;
+    let raw = b"\r\none\ntwo";
+    let result = verify(sent(site,put,raw,1)?,201)?;
+    let first = fs.child_directories(tmp.path)?;
+    if list_len(first) != 1 { return err("expected a delivery"); }
+    let receipt = fs.read_text_bounded(fs.join(first[0],"receipt.json"),2048)?;
+    if !buf.ends_with(result,encoding.bytes(receipt)) { return err("receipt did not match"); }
+    let book: Manifest = json.decode(receipt)?;
+    let label = book.directory;
+    let file = fs.join(first[0],"file-1.bin");
+    let stamp = fs.file_stamp(file)?;
+    if fs.read_regular_bounded(file,32)? != raw || book.total != buf.len(raw) ||
+        list_len(book.files) != 1 || book.files[0].sha256 != fs.sha256_stamped(file,stamp)? {
+        return err("wrong content");
+    }
+    let read = wire.parse(encoding.bytes(f"GET /drop/{label}.json HTTP/1.1\r\nHost: lab\r\n\r\n"),0)?;
+    let saved = verify(read_only(site,read)?,200)?;
+    if !buf.ends_with(saved,encoding.bytes(receipt)) { return err("bad link"); }
+    let _ = verify(sent(site,put,b"",128)?,201)?;
+    if list_len(fs.child_directories(tmp.path)?) != 2 { return err("replaced another delivery"); }
+    ok(())
+}
+
+fn incoming_form(text kind) -> result<wire.Request> {
+    let head = "POST /drop HTTP/1.1\r\nHost: lab\r\nOrigin: http://lab\r\nContent-Type: ";
+    wire.parse(encoding.bytes(head+kind+"\r\n\r\n"),0)
+}
+
+fn test_parcel_form() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let site = demo_inbox(tmp.path);
+    let label = "../<lake>";
+    let msg = mp.encode("three",[
+        mp.file("files",label,"text/plain",b"first"),
+        mp.file("files",label,"image/png",b""),
+        mp.file("files","岩","application/octet-stream",hex"00ff08")
+    ])?;
+    let req = incoming_form(msg.content_type)?;
+    let _ = verify(sent(site,req,msg.body,7)?,303)?;
+    let dirs = fs.child_directories(tmp.path)?;
+    if list_len(dirs) != 1 { return err("expected one folder"); }
+    let book: Manifest = json.decode(fs.read_text_bounded(fs.join(dirs[0],"receipt.json"),8192)?)?;
+    if list_len(book.files) != 3 || book.total != 8 || book.files[0].label != label ||
+        book.files[1].label != label || book.files[2].label != "岩" {
+        return err("changed metadata");
+    }
+    for i, data in [b"first",b"",hex"00ff08"] {
+        let name = "file-"+int_text(i+1)+".bin";
+        if book.files[i].file != name || book.files[i].size != buf.len(data) ||
+            fs.read_regular_bounded(fs.join(dirs[0],name),8)? != data {
+            return err("file boundaries");
+        }
+    }
+    let card = receipt_page(site.base,site.base+"/"+book.directory,book)?;
+    if is_none(buf.find(card,b"&lt;lake&gt;")) || is_some(buf.find(card,b"<lake>")) {
+        return err("unescaped label");
+    }
+    ok(())
+}
+
+fn test_parcel_rejects() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let site = demo_inbox(tmp.path);
+    let get = wire.parse(b"GET /drop HTTP/1.1\r\nHost: lab\r\n\r\n",0)?;
+    let page = verify(read_only(site,get)?,200)?;
+    if is_none(buf.find(page,b"Referrer-Policy: strict-origin")) ||
+        is_none(buf.find(page,b"action=\"/drop\"")) { return err("form origin"); }
+    for (line,status) in [
+        ("POST /drop HTTP/1.1\r\nHost: lab",403),
+        ("POST /drop HTTP/1.1\r\nHost: lab\r\nOrigin: null",403),
+        ("PUT /drop/put HTTP/1.1\r\nHost: lab\r\nOrigin: http://other",403),
+        ("PUT /drop/put HTTP/1.1\r\nHost: other",400),
+        ("PUT /drop/unknown HTTP/1.1\r\nHost: lab",404),
+        ("PUT /drop/put HTTP/1.1\r\nHost: lab\r\nContent-Encoding: gzip",415),
+        ("POST /drop HTTP/1.1\r\nHost: lab\r\nOrigin: http://lab",415)
+    ] {
+        let req = wire.parse(encoding.bytes(line+"\r\n\r\n"),0)?;
+        let err(code) = accept(site,req) else { return err("opened rejected request"); };
+        if code != status { return err("wrong rejection status"); }
+    }
+    let msg = mp.encode("three",[
+        mp.file("files","first","text/plain",b"one"),mp.file("files","second","text/plain",b"two")
+    ])?;
+    let req = incoming_form(msg.content_type)?;
+    let cut = msg.body[0..buf.len(msg.body)-6];
+    let _ = verify(sent(site,req,cut,16)?,400)?;
+    if list_len(fs.entries(tmp.path)?) != 0 { return err("partial upload left files"); }
+    ok(())
+}
