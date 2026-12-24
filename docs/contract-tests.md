@@ -1331,6 +1331,15 @@ compares the header and each stored BGRA pixel with the original RGBA
 image. Changing the sign of the height must reverse the decoded rows.
 A partial row, missing pixel block or excessive width must fail.
 
+Run `python3 tools/contracts.py stdlib.raster_pnm stdlib.raster_tga --stage 1 --seed 857545 --cases 256 --sdk-coverage --timeout 1200`
+for [Netpbm](../tests/contracts/stdlib/raster_pnm.rv) and
+[TGA](../tests/contracts/stdlib/raster_tga.rv). The Netpbm trials compare
+packed rows and grayscale bytes against known colors, vary sample depth
+and check all six supported PAM tuple types. TGA trials vary the palette
+origin, index width, row and column directions and interleave passes.
+Compare each packet with the expected bytes, including two matching
+pixels on opposite sides of a row boundary.
+
 The [PNG trials](../tests/contracts/stdlib/raster_png.rv) assemble
 scanlines, palettes and chunks without using the encoder under test.
 They check all seven interlace passes, row padding, split image data

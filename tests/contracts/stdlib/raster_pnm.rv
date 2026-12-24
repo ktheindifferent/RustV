@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
+use std encoding;
 use std raster;
 use std test;
 
@@ -41,6 +42,161 @@ fn test_netpbm_writer() -> result<unit> {
         let ppm = raster.decode(raster.encode(source,"ppm")?)?;
         test.equal(image_pixel(ppm,0,0),color | 255);
         test.equal(image_pixel(ppm,1,0),(color ^ 0xffffffff) | 255);
+        ok(())
+    })
+}
+
+fn netpbm_octets(list<int> values) -> result<bytes> {
+    option_ok_or(bytes.from_octets(values),"invalid reference byte")
+}
+
+fn netpbm_pixels(bytes file, int width, int height, list<int> pixels) -> result<unit> {
+    let frame = raster.decode(file)?;
+    test.equal((image_width(frame),image_height(frame)),(width,height));
+    test.equal(bytes.len(image_bytes(frame)),4*width*height);
+    for i, pixel in pixels { test.equal(image_pixel(frame,i%width,i/width),pixel); }
+    ok(())
+}
+
+fn test_netpbm_packed_rows() -> result<unit> {
+    // Use known luminance values so a change to the writer's threshold,
+    // alpha handling or color weights cannot hide in a round trip.
+    let colors = [0,0x7f7f7fff,0x80808000,0xffffffff,0xff000080,0x00ff0040,0x0000ff7f];
+    let levels = [0,127,128,255,54,182,18];
+    let widths = [1,2,7,8,9,15,16,17,31,32,33];
+    trials(|n| {
+        let w = widths[n%list_len(widths)];
+        let h = 2+draw(n,0)%3;
+        let row = (w+7)/8;
+        let mut pixels = list<int>();
+        let mut gray = list<int>();
+        let mut bits = list<int>();
+        let mut mask = list<int>();
+        let mut raw = [0; row*h];
+        for i in 0..(w*h) {
+            let id = draw(n,i+1)%list_len(colors);
+            push(pixels,colors[id]);
+            push(gray,levels[id]);
+            let dark = levels[id]<128;
+            push(mask,if dark { 0x000000ff } else { 0xffffffff });
+            push(bits,if dark { 49 } else { 48 });
+            if dark {
+                let x = i%w;
+                raw[(i/w)*row+x/8] += 1 << (7-x%8);
+            }
+            if i%w == w-1 { list_extend(bits,[35,120,13,10]); }
+        }
+        let source = image_from_pixels(w,h,pixels)?;
+        let pgm = bytes.concat(encoding.bytes(f"P5\n{w} {h}\n255\n"),netpbm_octets(gray)?);
+        test.equal(raster.encode(source,"pgm")?,pgm);
+        let pbm = bytes.concat(encoding.bytes(f"P4\n{w} {h}\n"),netpbm_octets(raw)?);
+        test.equal(raster.encode(source,"pbm")?,pbm);
+        let plain = bytes.concat(encoding.bytes(f"P1 # bitmap\n{w}\t{h}\n"),netpbm_octets(bits)?);
+        netpbm_pixels(plain,w,h,mask)?;
+        netpbm_pixels(pbm,w,h,mask)?;
+        for y in 0..h { raw[(y+1)*row-1] |= (1 << (row*8-w))-1; }
+        let padded = bytes.concat(encoding.bytes(f"P4\r\n{w} {h}\r\n"),netpbm_octets(raw)?);
+        netpbm_pixels(padded,w,h,mask)?;
+        test.expect(is_err(raster.decode(padded[..bytes.len(padded)-1])),"missing last packed byte");
+        let invalid = bytes.concat(encoding.bytes(f"P1\n{w} {h}\n2"),netpbm_octets(bits)?);
+        test.expect(is_err(raster.decode(invalid)),"invalid PBM sample");
+        ok(())
+    })
+}
+
+fn netpbm_sample(int sample, int maxval) -> int {
+    // Choose the nearest byte by comparing the remainder with half
+    // a step. An exact halfway sample rounds up.
+    let q = 255*sample;
+    q/maxval + if 2*(q%maxval) >= maxval { 1 } else { 0 }
+}
+
+fn netpbm_binary(list<int> samples, int maxval) -> result<bytes> {
+    let mut data = list<int>();
+    for sample in samples {
+        if maxval > 255 { push(data,sample/256); }
+        push(data,sample%256);
+    }
+    netpbm_octets(data)
+}
+
+fn test_netpbm_sample_precision() -> result<unit> {
+    let limits = [1,2,3,10,127,254,255,256,257,1023,4095,65534,65535];
+    trials(|n| {
+        let maxval = limits[n%list_len(limits)];
+        let middle = draw(n,0)%(maxval+1);
+        let gray = [0,maxval/2,middle,maxval];
+        let rgb = [0,maxval,middle,maxval/2,middle,maxval];
+        let bw = [for x in gray { netpbm_sample(x,maxval)*0x01010100+255 }];
+        let r = netpbm_sample(maxval/2,maxval);
+        let g = netpbm_sample(middle,maxval);
+        let color = [0x00ff00ff+(g<<8),(r<<24)+(g<<16)+65535];
+        for (mode,channels,values,w,expected) in [(2,1,gray,4,bw),(3,3,rgb,2,color)] {
+            let fields = text_join([for v in values { int_text(v) }]," # sample\r\n");
+            let plain = f"P{mode}\n{w} 1\n{maxval}\n"+fields;
+            netpbm_pixels(encoding.bytes(plain),w,1,expected)?;
+            let binary = mode+3;
+            let head = encoding.bytes(f"P{binary}\n# comment\n{w} 1\n{maxval}# samples\r\n");
+            let packed = netpbm_binary(values,maxval)?;
+            let file = bytes.concat(head,packed);
+            netpbm_pixels(file,w,1,expected)?;
+            let width = if maxval > 255 { 2 } else { 1 };
+            test.equal(bytes.len(packed),width*channels*w);
+            test.expect(is_err(raster.decode(file[..bytes.len(file)-1])),"truncated pixel");
+            let bad = f"P{mode}\n{w} 1\n{maxval}\n"+int_text(maxval+1)+" "+fields;
+            test.expect(is_err(raster.decode(encoding.bytes(bad))),"ASCII sample over maximum");
+            if maxval != 255 && maxval != 65535 {
+                let over = netpbm_binary([maxval+1],maxval)?;
+                let bad_file = bytes.join([head,over,packed[width..]],b"");
+                test.expect(is_err(raster.decode(bad_file)),"binary sample over maximum");
+            }
+        }
+        // The first binary sample is never a comment or header separator.
+        let c = [0,9,10,13,32,35,255][draw(n,1)%7];
+        netpbm_pixels(bytes.concat(b"P5\n1 1\n255\n",netpbm_octets([c])?),1,1,[c*0x01010100+255])
+    })
+}
+
+fn test_netpbm_pam_headers() -> result<unit> {
+    let types = ["BLACKANDWHITE","BLACKANDWHITE_ALPHA","GRAYSCALE","GRAYSCALE_ALPHA","RGB","RGB_ALPHA"];
+    trials(|n| {
+        let index = n%list_len(types);
+        let depth = [1,2,1,2,3,4][index];
+        let name = types[index];
+        let maximum = if index < 2 { 1 } else { [3,255,256,65535][draw(n,0)%4] };
+        let samples = [for i in 0..depth { draw(n,i+1)%(maximum+1) }];
+        let values = [for x in samples { netpbm_sample(x,maximum) }];
+        let red = values[0];
+        let green = if depth<3 { red } else { values[1] };
+        let blue = if depth<3 { red } else { values[2] };
+        let alpha = if depth%2 == 0 { values[depth-1] } else { 255 };
+        let pixel = (red<<24) | (green<<16) | (blue<<8) | alpha;
+        let data = netpbm_binary(samples,maximum)?;
+        let start = f"P7\r\n# one pixel\r\n HEIGHT 1 \t# h\nDEPTH {depth}\nWIDTH 1\nMAXVAL {maximum}\n";
+        let label = f"TUPLTYPE {name}\t# tuple\n";
+        for kind in [label,""] {
+            let head = encoding.bytes(start+kind+"ENDHDR\n");
+            let file = bytes.concat(head,data);
+            netpbm_pixels(file,1,1,[pixel])?;
+            test.expect(is_err(raster.decode(file[..bytes.len(file)-1])),"short PAM component");
+        }
+        let other = if depth==3 { "GRAYSCALE" } else { "RGB" };
+        for bad in ["",label+"ENDHDR extra\n",label+label+"ENDHDR\n",
+            "WIDTH 1\nENDHDR\n","OTHER 1\nENDHDR\n","TUPLTYPE UNKNOWN\nENDHDR\n",
+            f"TUPLTYPE {other}\nENDHDR\n"] {
+            let file = bytes.concat(encoding.bytes(start+bad),data);
+            test.expect(is_err(raster.decode(file)),"invalid PAM fields");
+        }
+        let outside = 16385+draw(n,5)%(65536-16385);
+        for bad in [b"P4\n1",b"P4\n1 1",b"P2\n1 1\n",b"P6\n1 1\n255# no newline",b"P5\n1 1\n65536\n",
+            b"P1\n0 1\n0",encoding.bytes(f"P6\n{outside} 1\n255\n")] {
+            test.expect(is_err(raster.decode_as(bad,"pnm")),"missing fields or invalid dimensions");
+        }
+        for invalid in [b"P7\nENDHDR\n",b"P7\nWIDTH 0\n",b"P7\nWIDTH 1x\n",b"P7\nDEPTH 5\nWIDTH 1\nHEIGHT 1\nMAXVAL 1\nENDHDR\n",
+            b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 1\nMAXVAL 2\nTUPLTYPE BLACKANDWHITE\nENDHDR\n",
+            b"P6# width\n1:1\n255\n",b"P5\n1 1\n0\n",b"P2\n65536 1\n1\n",b"P8\n1 1\n255\n"] {
+            test.expect(is_err(raster.decode_as(bytes.concat(invalid,b"000000"),"pnm")),"broken header");
+        }
         ok(())
     })
 }

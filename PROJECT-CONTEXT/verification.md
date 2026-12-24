@@ -389,6 +389,12 @@ paths to measure `_bmp_decode` and `_bmp_encode` in `core/sdl/sdl_image.rv`.
 Inspect the file bytes before decoding to distinguish errors that
 cancel each other on a round trip.
 
+Run `python3 tools/contracts.py stdlib.raster_pnm stdlib.raster_tga --stage 1 --cases 256 --seed 857545 --sdk-coverage --timeout 1200`.
+Construct black and white samples independently of `_luma`, include
+padding bits set on input and require zero padding on output. For TGA,
+emit rows by pass to check the inverse row mapping. A palette with two
+entries can start at 65534 when indices are 16 bits wide.
+
 Run `python3 tools/contracts.py stdlib.atlas_inputs stdlib.vision_inputs --stage 2 --cases 512 --seed 608441 --sdk-coverage --timeout 1200`.
 The [sprite and vision properties](../docs/contract-tests.md#check-sprite-atlases-and-vision-inputs)
 check reconstructed pixels and prediction matches. Keep these suites in
