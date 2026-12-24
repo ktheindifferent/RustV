@@ -1772,6 +1772,15 @@ python3 tools/contracts.py compiler.parameters language.calls --stage 2 --seed 8
 python3 tools/contracts.py language.calls --stage 2 --replay 18446744073709551615
 ```
 
+Run `python3 tests/compiler_fuzz.py --calls --native --seed 18100000 --cases 190`
+to compare call diagnostics across all three compiler stages. Every 19
+consecutive seeds cover three valid call forms and sixteen invalid ones.
+The fuzzer mixes positional prefixes, reordered labels, omitted defaults
+and nested calls. It checks duplicate, missing and misspelled arguments,
+type errors and labels on records, builtins and closures. Multibyte text
+precedes each error so a character offset cannot pass as a byte offset.
+Use the failing seed with `--cases 1` to replay it.
+
 The [call test](../tests/contracts/language/calls.rv) compiles all 261
 ways to pass one required argument and any subset of four optional
 arguments by name. Each explicit argument records when it runs. The

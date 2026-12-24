@@ -520,6 +520,12 @@ over two minutes and 3 GiB during native compilation. The small functions
 leave only dispatch in that match. Keep fixed sweeps outside the trial
 markers so a single failing input replays independently.
 
+Run `python3 tests/compiler_fuzz.py --calls --native --seed 18100000 --cases 190`
+to compare call acceptance, emitted code and diagnostics across stages.
+`generate_calls` and `generate_constructors` use the same byte marker
+helper. Keep a multibyte prefix and check the diagnostic path, code, help,
+severity, message and both endpoints against the source.
+
 The generated program suites use `RUSTV_CONTRACT_DRIVER` to build a fixed grammar
 with the selected compiler and SDK. Pass only decimal inputs to that child.
 `trial_inputs` supplies the same input sequence as `trials`.
