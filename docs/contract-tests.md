@@ -212,6 +212,20 @@ the source identifier without changing these lists. Use **Add to selection**
 to include the affected suites alongside your other choices or **Copy command**
 to run just those suites with the recorded settings.
 
+When both snapshots include file fingerprints, expand **files changed**
+to see each edited, added or removed file. Even a partial run records
+`file_ids` for the full source snapshot. This catches changes inside
+function bodies that leave the lists of tests and calls unchanged.
+
+Expand a path to see suggested suites. Test Lab uses the current test
+files, declarations of directly named functions, shared fixtures and
+functions reached in the selected run. Use **Add to selection** for
+one path or the whole list, or **Copy command** to repeat the original
+settings. Each suite appears once in the command. Suggestions can miss
+new code and unmeasured dependencies. **No suite identified** means that
+these records did not identify a current suite. Run the full check before
+release. Older reports still show **Sources differ** without the file list.
+
 To keep a named JSON result, choose a new file in an existing directory.
 Exporting it replaces the latest saved report.
 

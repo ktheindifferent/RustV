@@ -493,12 +493,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // An empty selection would run everything. Archived suites can only be reviewed.
     if (!actions || !names.length) return;
     actions.hidden = false;
-    $(select).onclick = () => {
+    actions.querySelector(select).onclick = () => {
       for (const name of names) selected.add(name);
       selection();
       toast('Selection updated');
     };
-    $(copy).onclick = () => {
+    actions.querySelector(copy).onclick = () => {
       try { reproduce(recorded(undefined, false, names)); }
       catch (error) { warn(error.message); }
     };
@@ -508,6 +508,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     const runnable = selector => Array.from(new Set(all(selector)
       .map(item => item.dataset.suite).filter(name => available.has(name)))).sort();
+    const files = $('#file-edits');
+    if (files) {
+      const related = new Set();
+      for (const row of files.querySelectorAll('li')) {
+        const matches = Array.from(row.querySelectorAll('[data-suite]'), chip => chip.dataset.suite)
+          .filter(name => available.has(name)).sort();
+        for (const name of matches) related.add(name);
+        enableGroup(row.querySelector('.review-actions'), '.select-related', '.copy-related', matches);
+      }
+      enableGroup(files.querySelector(':scope > .review-actions'), '.select-related', '.copy-related',
+        Array.from(related).sort());
+    }
     const edits = runnable('#catalog-edits li[data-suite]');
     enableGroup($('#catalog-edits .review-actions'), '#select-edits', '#copy-edits', edits);
     const changed = runnable('.comparison .case-group:not(.unchanged) .visit-case');

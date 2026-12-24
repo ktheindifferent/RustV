@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Suggest suites from measured file ownership and the current test files.
+// This is a review aid. It cannot infer callers of a new function or
+// dependencies of a shared fixture that was never instrumented.
+use std text;
+
+fn changed_paths(map<text,text> before, map<text,text> after) -> map<text,text> {
+    let mut changes = map<text,text>();
+    for file, id in after {
+        let some(prior) = map_get(before,file) else {
+            put(changes,file,"Added");
+            continue;
+        };
+        if prior != id { put(changes,file,"Edited"); }
+    }
+    for file in map_keys(before) {
+        if !map_contains(after,file) { put(changes,file,"Removed"); }
+    }
+    changes
+}
+
+fn changed_owners(Report shown, map<text,text> changes) -> map<text,text> {
+    let mut owners = map<text,text>();
+    for section in [shown.coverage,shown.sdk_coverage,shown.direct_coverage,shown.kernel_coverage] {
+        let some(area) = section else { continue; };
+        let some(items) = area.functions else { continue; };
+        for item in items {
+            if map_contains(changes,item.source) { put(owners,item.name,item.source); }
+        }
+    }
+    owners
+}
+
+fn related_files(Suite suite, option<Suite> prior, map<text,text> changes,
+                 map<text,text> owners) -> set<text> {
+    let mut files = set<text>();
+    if map_contains(changes,suite.source) { set_insert(files,suite.source); }
+    // New files have no recorded hits. Discovery links their current
+    // declarations and fixtures to the tests that name or include them.
+    if let some(inputs) = suite.input_files {
+        for file in inputs {
+            if map_contains(changes,file) { set_insert(files,file); }
+        }
+    }
+    if map_len(owners)==0 { return files; }
+    for name in suite.calls {
+        if let some(file) = map_get(owners,name) { set_insert(files,file); }
+    }
+    let some(saved) = prior else { return files; };
+    let some(checks) = saved.results else { return files; };
+    for _, check in checks {
+        let some(names) = check.hits else { continue; };
+        for name in names {
+            if let some(file) = map_get(owners,name) { set_insert(files,file); }
+        }
+    }
+    files
+}
+
+fn rerun_actions() -> text {
+    "<div class='review-actions' hidden><button class='select-related'>Add to selection</button>" +
+        "<button class='copy-related'>Copy command</button></div>"
+}
+
+fn related_suites(list<text> names) -> text {
+    let count = list_len(names);
+    if count == 0 { return "<span class='no-match'>No suite identified</span>"; }
+    let label = if count==1 { "1 suite" } else { f"{count} suites" };
+    let entries = [for name in names {
+        let safe = escape(name);
+        f"<code data-suite='{safe}'>{safe}</code>"
+    }];
+    f"<details><summary>{label}</summary>" + rerun_actions() +
+        "<div class='file-reruns'>" + text_join(entries,"") + "</div></details>"
+}
+
+fn file_edits(Report catalog, Report shown, map<text,Suite> reports) -> text {
+    let some(before) = shown.file_ids else { return ""; };
+    let some(after) = catalog.file_ids else { return ""; };
+    let changes = changed_paths(before,after);
+    let count = map_len(changes);
+    if count==0 { return ""; }
+    let owners = changed_owners(shown,changes);
+    let mut related = map<text,list<text>>();
+    let mut matches = 0;
+    // A suite can reach the same file through several targets and cases.
+    // Only current suites may become selectable, even for removed files.
+    for suite in catalog.suites {
+        let files = related_files(suite,map_get(reports,suite.name),changes,owners);
+        if set_len(files)>0 { matches += 1; }
+        for file in files {
+            let mut names = option_unwrap_or(map_take(related,file),list<text>());
+            push(names,suite.name);
+            put(related,file,names);
+        }
+    }
+    let mut rows = list<text>();
+    let paths = sorted_by(map_keys(changes),|name| name);
+    for file in paths {
+        let status = option_unwrap_or(map_get(changes,file),"");
+        let names = option_unwrap_or(map_get(related,file),list<text>());
+        push(rows,f"<li><span>{status}</span><code>{escape(file)}</code>" + related_suites(names) + "</li>");
+    }
+    let label = if count==1 { "1 file changed" } else { f"{count} files changed" };
+    let suggestions = if matches==1 { "1 suggested suite" } else { f"{matches} suggested suites" };
+    f"<details id='file-edits'><summary>{label} · {suggestions}</summary>" +
+        "<p>Suggestions use current test files, directly named functions, shared fixtures and hits from this run. " +
+        "New code and unmeasured dependencies may need more tests. Run a full check before release.</p>" +
+        rerun_actions() + "<ul>" + text_join(rows,"") + "</ul></details>"
+}

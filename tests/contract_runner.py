@@ -3,6 +3,7 @@
 from argparse import Namespace
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,22 @@ import stdlib_progress
 
 report = contracts.catalog()
 assert re.fullmatch("[0-9a-f]{64}", report["source_id"])
+# A file new to this checkout has no old coverage sites to match against.
+# Keep current declarations and explicitly linked inputs in the catalog.
+inputs_by_suite = {suite["name"]: set(suite["input_files"]) for suite in report["suites"]}
+for inputs in inputs_by_suite.values():
+    assert "tests/contracts/support.rv" in inputs
+    assert inputs <= report["file_ids"].keys(), inputs - report["file_ids"].keys()
+for suite_name, required in {
+    "stdlib.math_f32": {"core/math/angles.rv", "core/math/elementary.rv"},
+    "compiler.operations": {"compiler/operations.rv"},
+    "stdlib.io_frame": {"core/io/io_frame.rv", "core/io.rv"},
+    "stdlib.playback": {"tests/contracts/playback_host.rv"},
+    "lantern.clock": {"core/lantern/lantern_clock.rv"},
+    "kernel.zstandard": {"core/compression/zstd_frame.rv", "tests/contracts/kernel_host.rs"},
+    "kernel.records": {"tests/contracts/packed_kernel.rv", "tests/contracts/packed_reference.rv"},
+}.items():
+    assert required <= inputs_by_suite[suite_name], required - inputs_by_suite[suite_name]
 assert set().union(*contract_coverage.standard_functions().values()) == {
     name for group in stdlib_progress.functions().values() for name in group["rustv"]}
 assert report["stdlib"] and report["compiler"] and report["kernels"] and report["lantern_exports"]
@@ -904,6 +921,15 @@ fn test_fixed() -> bool { "trials(" != "" }
                    check=True, stdout=subprocess.PIPE, timeout=30)
     baseline = contracts.catalog(frozen)
     identity = baseline["source_id"]
+    # Keep the aggregate identifier stable for comparisons with older reports.
+    expected = hashlib.sha256()
+    fingerprints = {}
+    for path in sorted(contracts.snapshot_files(frozen)):
+        name = path.relative_to(frozen).as_posix()
+        content = hashlib.sha256(path.read_bytes()).digest()
+        expected.update(name.encode("utf-8") + b"\0" + content)
+        fingerprints[name] = content.hex()
+    assert identity == expected.hexdigest() and baseline["file_ids"] == fingerprints
     assert contracts.source_id(first) == identity
     (first / "build.log").write_text("outside the source set", encoding="utf-8")
     assert contracts.source_id(first) == identity
@@ -922,10 +948,15 @@ fn test_fixed() -> bool { "trials(" != "" }
         file = first / relative
         original = file.read_bytes()
         file.write_bytes(original + b"\n")
-        assert contracts.source_id(first) != identity
+        revision = contracts.source_manifest(first)
+        assert revision["source_id"] != identity
+        assert revision["file_ids"].keys() == fingerprints.keys()
+        assert {key for key in fingerprints if fingerprints[key] != revision["file_ids"][key]} == {relative}
         file.write_bytes(original)
     renamed = source.rename(source.with_name("renamed.rv"))
-    assert contracts.source_id(first) != identity
+    moved = contracts.source_manifest(first)
+    assert moved["source_id"] != identity and suite["source"] not in moved["file_ids"]
+    assert moved["file_ids"][renamed.relative_to(first).as_posix()] == fingerprints[suite["source"]]
     renamed.rename(source)
     assert contracts.source_id(first) == identity
     # Discovery and instrumentation must agree about declarations even

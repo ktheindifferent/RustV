@@ -203,6 +203,75 @@ def verify_catalog_edits(work, original):
         path.write_bytes(original)
 
 
+def verify_file_edits(work, original):
+    def suite(name, calls=()):
+        path = f"tests/contracts/{name.replace('.', '/')}.rv"
+        return dict(name=name, source=path, cases=["test_it"], calls=list(calls),
+                    input_files=["tests/contracts/support.rv"])
+
+    called = "compiler.read_token"
+    current = [suite("compiler.direct", [called]), suite("compiler.indirect"),
+               suite("stdlib.bytes"), suite("stdlib.untouched")]
+    old = [dict(s) for s in current] + [suite("compiler.obsolete")]
+    current[0]["input_files"] = [*current[0]["input_files"], "compiler/fresh.rv"]
+    earlier = []
+    for s in old:
+        hits = [called] if s["name"].startswith("compiler.") else []
+        row = dict(passed=True, hits=hits, inputs=7, trial_hits=hits, detail="")
+        earlier.append(dict(s, passed=True, results={"test_it": row}))
+    unit = "compiler/reader.rv"
+    changed_test = current[2]["source"]
+    removed = old[-1]["source"]
+    unusual = "core/" + "a" * 90 + "<new>&.rv"
+    a, b = "a" * 64, "b" * 64
+    before = {unit: a, changed_test: a, removed: a, "core/math.rv": a}
+    after = {unit: b, changed_test: b, unusual: a, "core/math.rv": a, "compiler/fresh.rv": b}
+    now = dict(suites=current, compiler=1, stdlib=1, missing=[], file_ids=after, source_id="c"*64,
+               stage=2, seed="9", trials=7)
+    fn = dict(name=called, source=unit, start=2, lines=1, hit=1, branches=0, taken=0,
+              uncovered=[], unobserved=[])
+    coverage = dict(lines=1, hit=1, branches=0, taken=0, missed=[], functions=[fn])
+    saved = dict(now, source_id="d"*64, file_ids=before, suites=earlier, seconds=1,
+                 timeout=950, coverage=coverage, from_draw="5")
+    source = work / "changed-files.json"
+    catalog = work / "catalog.json"
+    output = work / "build/contracts/index.html"
+
+    def export_report(report, valid=True):
+        source.write_text(json.dumps(report), encoding="utf-8")
+        result = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert (result.returncode == 0) == valid, result.stderr
+        return output.read_text(encoding="utf-8")
+
+    catalog.write_text(json.dumps(now), encoding="utf-8")
+    try:
+        # Same test and call lists. The two compiler tests share a hit,
+        # but only one names the function in its source.
+        html = export_report(saved)
+        assert "<details id='catalog-edits'>" not in html
+        rows = html.split("<details id='file-edits'>", 1)[1].split("</ul>", 1)[0]
+        assert "5 files changed · 3 suggested suites" in rows
+        assert rows.count("data-suite=") == 4 and rows.count("No suite identified") == 2
+        assert "compiler.obsolete" not in rows and "core/math.rv" not in rows
+        assert "&lt;new&gt;&amp;.rv" in rows and "<new>" not in rows
+        for label in ("Added", "Edited", "Removed"):
+            assert f"<span>{label}</span>" in rows
+        if "--browser" in sys.argv:
+            (work / "file-edits.html").write_text(html, encoding="utf-8")
+        for bad in ({}, {unit: "g"*64}, {unit: "a"*63}, {"core/../a.rv": a},
+                    {"/core/a.rv": a}, {"core/a\\b.rv": a}, {"core/a\nb.rv": a}):
+            assert export_report(dict(saved, file_ids=bad), False) == html
+        # An edited test and a new declaration can both be matched without prior measurements.
+        unmeasured = export_report(dict(saved, coverage=None))
+        assert "5 files changed · 2 suggested suites" in unmeasured
+        legacy = export_report(dict(saved, file_ids=None))
+        assert "Sources differ." in legacy and "<details id='file-edits'>" not in legacy
+        support = dict(before, **{"tests/contracts/support.rv": a})
+        assert "6 files changed · 4 suggested suites" in export_report(dict(saved, file_ids=support))
+    finally:
+        catalog.write_bytes(original)
+
+
 def export(work):
     # Freeze the list across imports, then change it during the second
     # server run to exercise refresh and archived results.
@@ -211,6 +280,7 @@ def export(work):
     (work / "catalog.json").write_bytes(catalog)
     verify_comparison(work)
     verify_catalog_edits(work, catalog)
+    verify_file_edits(work, catalog)
     fixture = json.loads(catalog)
     fixture["suites"] = [s for s in fixture["suites"] if s["name"] == "stdlib.bytes"]
     suite, = fixture["suites"]
@@ -581,6 +651,7 @@ def export(work):
     fixture.pop("coverage")
     fixture.pop("kernels")
     fixture.pop("source_id")
+    fixture.pop("file_ids")
     fixture["version"] = "old-version"
     fixture["stdlib"] = 42
     source.write_text(json.dumps(fixture), encoding="utf-8")

@@ -198,7 +198,7 @@ def instrument_text(generated, names, count):
     return prefix + marker + instrument(text[:end], names) + text[end:]
 
 
-def standard_functions(root=ROOT):
+def standard_functions(root=ROOT, *, owners=None):
     """Use the registry's paths but read declarations from this run's copy."""
     functions = {}
     for module, path in docs_api.rustv_sources():
@@ -206,11 +206,14 @@ def standard_functions(root=ROOT):
         names = functions.setdefault(module, set())
         for name, *_ in docs_api.rustv_exports(source, module):
             if name[0].islower():
-                names.add(f"{module}.{name}")
+                entry = f"{module}.{name}"
+                names.add(entry)
+                if owners is not None:
+                    owners[entry] = source.relative_to(root).as_posix()
     return functions
 
 
-def lantern_functions(root=ROOT):
+def lantern_functions(root=ROOT, *, owners=None):
     """The headless core module is separate from the optional window bindings."""
     names = {}
     for source in docs_api.lantern_sources(root):
@@ -218,6 +221,8 @@ def lantern_functions(root=ROOT):
             if name in names:
                 raise ValueError(f"Duplicate Lantern function {source}/{name}")
             names[name] = "lantern." + name
+            if owners is not None:
+                owners[names[name]] = source.relative_to(root).as_posix()
     return names
 
 

@@ -32,6 +32,40 @@ async function test(browser) {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
+    await page.goto(pathToFileURL("file-edits.html").href);
+    const edits = page.locator("#file-edits");
+    await edits.locator(":scope > summary").click();
+    assert.equal(await edits.locator("li").count(), 5);
+    assert.equal(await edits.locator("new").count(), 0);
+    assert.equal(await edits.locator(".no-match").count(), 2);
+    const changed = edits.locator("li").filter({hasText: "compiler/reader.rv"});
+    await changed.locator("summary").click();
+    assert.deepEqual(await changed.locator("[data-suite]").allTextContents(), ["compiler.direct", "compiler.indirect"]);
+    for (const width of [1280, 660, 390, 320]) {
+        await page.setViewportSize({width, height: 720});
+        assert.ok(await edits.evaluate(panel => [panel, ...panel.querySelectorAll("ul,li,details,code,.review-actions")]
+            .every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await page.check('tr[data-name="stdlib.untouched"] input');
+    await page.fill("#search-box", "stdlib.bytes");
+    await changed.locator(".select-related").click();
+    await changed.locator(".select-related").click();
+    assert.equal(await page.textContent("#start span"), "Run selected (3)");
+    assert.ok(!await page.isChecked('tr[data-name="stdlib.bytes"] input'));
+    await changed.locator(".copy-related").click();
+    const directSuites = "python3 tools/contracts.py compiler.direct compiler.indirect";
+    const options = " --stage 2 --seed 9 --timeout 950 --from-draw 5 --cases 7";
+    assert.equal(await page.evaluate(() => window.copied), directSuites + options);
+    await edits.locator(":scope > .review-actions .select-related").click();
+    assert.equal(await page.textContent("#start span"), "Run selected (4)");
+    assert.ok(await page.isChecked('tr[data-name="stdlib.untouched"] input'));
+    await edits.locator(":scope > .review-actions .copy-related").click();
+    assert.equal(await page.evaluate(() => window.copied), directSuites + " stdlib.bytes" + options);
+    assert.deepEqual(errors, []);
+    await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("catalog-edits.html").href);
     await page.click("#catalog-edits > summary");
     assert.equal(await page.locator("#catalog-edits li").count(), 1);

@@ -782,6 +782,14 @@ reads the registered module paths from the copy so public names, probes
 and direct calls agree. `source_id` in `tools/contracts.py` identifies the
 snapshot by sorted relative paths and file contents. Include the Unicode
 and URL tables and the kernel test adapter. Exclude compiled outputs.
+Keep `file_ids` optional in `tools/test_lab/model.rv`. `source_manifest`
+hashes file contents once and preserves the original combined digest.
+`input_files` records declarations and directly linked fixtures.
+`tools/test_lab/changes.rv` combines those paths with recorded hits and
+offers current suites only. Treat report paths as labels. Never open
+a path supplied by the report. Run `python3 tests/contract_runner.py`
+and `make build/contracts/test-lab && python3 tests/test_lab.py --browser`
+to check body edits, renames, older reports and the selection controls.
 Rebuild the SDK before running against a new library revision.
 In `tools/contract_coverage.py`, keep the numbered re-exports of the
 embedded text module separate from those of its siblings. An old

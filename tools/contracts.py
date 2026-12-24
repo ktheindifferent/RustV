@@ -278,14 +278,22 @@ def snapshot_files(root):
     yield root / "tests/contracts/kernel_host.rs"
 
 
+def source_manifest(root):
+    """Record file identities in the same pass as the existing snapshot identifier."""
+    digest = hashlib.sha256()
+    files = {}
+    for path in sorted(snapshot_files(root)):
+        name = path.relative_to(root).as_posix()
+        content = hashlib.sha256(path.read_bytes()).digest()
+        digest.update(name.encode("utf-8") + b"\0")
+        digest.update(content)
+        files[name] = content.hex()
+    return dict(source_id=digest.hexdigest(), file_ids=files)
+
+
 def source_id(root):
     """Identify a set of sources across checkouts, including uncommitted edits."""
-    digest = hashlib.sha256()
-    for path in sorted(snapshot_files(root)):
-        name = path.relative_to(root).as_posix().encode("utf-8")
-        digest.update(name + b"\0")
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
+    return source_manifest(root)["source_id"]
 
 
 def run_directory():
@@ -442,11 +450,33 @@ def case_references(source, cases, patterns):
     return sorted(set().union(*calls.values())), references
 
 
+def suite_sources(root, name, calls, owners):
+    """Direct declarations and linked test inputs, not transitive dependencies."""
+    paths = {owners[call] for call in calls}
+    paths.add("tests/contracts/support.rv")
+    for stem in COMPANIONS.get(name, ()):
+        paths.add(core_source(stem, root).relative_to(root).as_posix())
+        if stem in HOST_MODULES:
+            paths.add("tests/contracts/" + HOST_MODULES[stem])
+    if name.startswith("kernel."):
+        paths.update(("tests/contracts/kernel_support.rv", "tests/contracts/kernel_host.rs",
+                      "core/random/random_draw.rv"))
+    if name in ("kernel.records", "language.packed"):
+        paths.update(("tests/contracts/packed_fixture.rv", "tests/contracts/packed_reference.rv"))
+    if name == "kernel.records":
+        paths.add("tests/contracts/packed_kernel.rv")
+    return sorted(paths)
+
+
 def catalog(root=ROOT):
-    public = contract_coverage.standard_functions(root)
+    owners = {}
+    public = contract_coverage.standard_functions(root, owners=owners)
     compiler = compiler_functions(root)
+    owners.update(("compiler." + name, path.relative_to(root).as_posix())
+                  for name, (path, _, _) in compiler.items())
     kernels = {name for name, public_fn in contract_kernels.functions(root).items() if public_fn}
-    lantern = contract_coverage.lantern_functions(root)
+    owners.update((key, origin.rsplit("/", 1)[0]) for key, origin in contract_kernels.origins(root).items())
+    lantern = contract_coverage.lantern_functions(root, owners=owners)
     frontend = {name: "compiler." + name for name in compiler}
     exports = {name: "kernel." + name for name in kernels}
     suites = []
@@ -482,10 +512,11 @@ def catalog(root=ROOT):
         covered.update(calls)
         suites.append(dict(name=name, source=path.relative_to(root).as_posix(),
                            cases=cases, calls=calls, references=references,
+                           input_files=suite_sources(root, name, calls, owners),
                            properties=cases if area == "kernel" else list(property_cases(source))))
     std = set().union(*public.values())
     return dict(suites=suites, stdlib=len(std), compiler=len(frontend), kernels=len(exports),
-                lantern_exports=len(lantern), source_id=source_id(root),
+                lantern_exports=len(lantern), **source_manifest(root),
                 boundary_inputs=list(trial_sequence(0, 0, None)),
                 missing=sorted((std | set(frontend.values()) | set(exports.values()) | set(lantern.values())) - covered))
 

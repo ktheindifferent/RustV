@@ -11,7 +11,8 @@ json sparse struct Check(bool passed, option<text> trial, text detail, option<li
 json sparse struct CaseSite(text name, int line, option<text> helper);
 json sparse struct Suite(text name, text source, list<text> cases, list<text> calls,
                          option<bool> passed, option<text> error, option<map<text, Check>> results,
-                         option<list<text>> properties, option<map<text, list<CaseSite>>> references);
+                         option<list<text>> properties, option<map<text, list<CaseSite>>> references,
+                         option<list<text>> input_files);
 json sparse struct Outcome(int line, int block, int arm, option<int> column, option<text> label);
 json sparse struct FunctionCoverage(text name, text source, int start, int lines, int hit,
                                     int branches, int taken, list<int> uncovered,
@@ -38,7 +39,7 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls,
                           option<text> source_id, option<text> from_draw, option<Coverage> sdk_coverage,
                           option<Coverage> direct_coverage, option<Coverage> kernel_coverage,
-                          option<list<text>> boundary_inputs);
+                          option<list<text>> boundary_inputs, option<map<text,text>> file_ids);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
                         option<bool> require_all, option<text> from_draw, option<bool> sdk_coverage, option<int> timeout,
                         option<bool> all_stages);
@@ -278,11 +279,35 @@ fn valid_functions(Coverage cov, int count, CoverageArea area) -> bool {
         trial_lines == option_unwrap_or(cov.trial_lines,0) && trial_taken == option_unwrap_or(cov.trial_taken,0)
 }
 
+fn valid_digest(text value) -> bool {
+    text.byte_len(value) == 64 && text.ascii_hex(value) && value == text.lower(value)
+}
+
+// File names in an imported report are labels. Never resolve or read them.
+fn manifest_path(text name) -> bool {
+    let parts = text_split(name,"/");
+    if list_len(parts) < 2 || text.byte_len(name) > 4096 { return false; }
+    for part in parts {
+        if part == "" || part == "." || part == ".." { return false; }
+    }
+    for c in text.codepoints(name) {
+        if c < 32 || c == 92 || c == 127 { return false; }
+    }
+    if name == "tests/contracts/kernel_host.rs" { return true; }
+    if parts[0] == "core" && text.ends_with(name,".bin") { return true; }
+    text.ends_with(name,".rv") && (parts[0] == "core" || parts[0] == "compiler" ||
+        parts[0] == "stdlib" || text.starts_with(name,"tests/contracts/"))
+}
+
 fn read_report(path file) -> result<Report> {
     let report = json.decode::<Report>(fs.read_text_bounded(file, 8388608)?)?;
     if let some(id) = report.source_id {
-        if text.byte_len(id) != 64 || !text.ascii_hex(id) || id != text.lower(id) {
-            return err("Invalid source identifier.");
+        if !valid_digest(id) { return err("Invalid source identifier."); }
+    }
+    if let some(files) = report.file_ids {
+        if is_none(report.source_id) || map_len(files) == 0 { return err("Missing source identity."); }
+        for name, id in files {
+            if !manifest_path(name) || !valid_digest(id) { return err("Invalid source file record."); }
         }
     }
     if report.stdlib > 1000000000 || report.compiler > 1000000000 ||
