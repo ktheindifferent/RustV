@@ -174,6 +174,10 @@ pub mod task {
 
     // The inline retry macro is also expanded in client crates.
     #[doc(hidden)]
+    pub use super::task_cache::state::{
+        rv_retry as retry_plan, rv__Retry as RetryPlan, rv__RetryStep as RetryStep,
+    };
+    #[doc(hidden)]
     pub use super::task_cache::state::{rv__retry_next as retry_next, rv__retry_start as retry_start};
 }
 

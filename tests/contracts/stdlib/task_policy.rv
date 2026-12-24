@@ -304,3 +304,35 @@ fn test_parallel_admission() -> result<unit> {
         ok(())
     })
 }
+
+fn test_attempt_schedule() -> result<unit> {
+    test.equal(retry(0, 0, 1), err("retry needs a positive attempt count"));
+    trials(|n| {
+        let cap = n % 128;
+        let first = draw(n, 1) % 180;
+        let tries = 1 + n % 12;
+        let mut state = retry(tries, first, cap)?;
+        let mut expected = if first > cap { cap } else { first };
+        for i in 0..tries {
+            test.equal(state, _Retry(tries, cap, i + 1, expected));
+            test.equal(retry_until(state, true, false), _RetryStep::Finish);
+            test.equal(retry_until(state, true, true), _RetryStep::Finish);
+            let action = retry_until(state, false, false);
+            if i + 1 == tries {
+                test.equal(action, _RetryStep::Finish);
+                test.equal(retry_until(state, false, true), _RetryStep::Finish);
+            } else {
+                test.equal(retry_until(state, false, true), _RetryStep::Cancelled);
+                let _RetryStep::Wait(delay, later) = action else { return err("missing backoff"); };
+                test.equal(delay, expected);
+                expected = if expected * 2 > cap { cap } else { expected * 2 };
+                state = later;
+            }
+        }
+        let last = _Retry(MAX_INT, MAX_INT, MAX_INT - 1, MAX_INT);
+        let end = _Retry(MAX_INT, MAX_INT, MAX_INT, MAX_INT);
+        test.equal(retry_until(last, false, false), _RetryStep::Wait(MAX_INT, end));
+        test.equal(retry_until(end, false, false), _RetryStep::Finish);
+        ok(())
+    })
+}

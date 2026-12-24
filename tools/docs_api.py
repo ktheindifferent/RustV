@@ -141,6 +141,7 @@ ADAPTER_SIGNATURES = {
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
     "net.ws_connect", "net.ws_accept",
     "crypto.verify_hmac_sha256",
+    "task.retry", "task.retry_until",
     "task.try_map", "task.map_limit", "task.parallel_map",
     "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
     "task.cache", "task.cache_get", "task.cache_put", "task.cache_peek", "task.cache_clear",
@@ -305,6 +306,7 @@ def rustv_sources():
     yield "stats", ROOT / "core/stats/stats_fields.rv"
     yield "stats", ROOT / "core/stats/stats_table.rv"
     yield "task", ROOT / "core/runtime/task_state.rv"
+    yield "task", ROOT / "core/runtime/task_schedule.rv"
 
 
 def lantern_sources(root=ROOT):

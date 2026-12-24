@@ -244,42 +244,56 @@ pub async fn rv_run_until<T, U>(
     }
 }
 
-// Keep a concrete closure in the same future as its caller. Routing a
-// lending AsyncFnMut through another generic async function can prevent
-// the backend from proving that a submitted job is Send. The normal API
-// and inline calls share this loop and evaluate every input just once.
+// Keep mutable callbacks in the caller's future. The same RustV policy
+// drives ordinary and cancellable retries. Evaluate every input once.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __rustv_attempts {
-    ($attempts:expr, $delay:expr, $maximum:expr, $callback:expr) => {{
+    (@run $token:expr, $attempts:expr, $delay:expr, $maximum:expr, $callback:expr) => {{
+        let token: Option<$crate::task::Cancellation> = $token;
         let attempts: u64 = $attempts;
         let first: u64 = $delay;
         let cap: u64 = $maximum;
         #[allow(unused_mut)]
         let mut callback = $callback;
         async move {
-            let mut delay = $crate::task::retry_start(attempts, first, cap)?;
-            let mut attempt = 1;
+            use $crate::task::RetryStep;
+            let mut state = $crate::task::retry_plan(attempts, first, cap)?;
             loop {
-                let outcome: Result<_, String> = callback(attempt).await;
-                if outcome.is_ok() {
-                    return outcome;
+                let outcome: Result<_, String> = callback(state.p_number).await;
+                match $crate::task::retry_step(state, outcome.is_ok(), token.as_ref()) {
+                    RetryStep::v_Finish => return outcome.map(Some),
+                    RetryStep::v_Cancelled => return Ok(None),
+                    RetryStep::v_Wait(delay, next) => {
+                        $crate::task::backoff(delay).await;
+                        state = next;
+                    }
                 }
-                let Some((next, later)) = $crate::task::retry_next(attempts, attempt, delay, cap) else {
-                    return outcome;
-                };
-                $crate::task::backoff(delay).await;
-                attempt = next;
-                delay = later;
             }
         }
     }};
-    ($token:expr, $attempts:expr, $delay:expr, $max:expr, $callback:expr) => {
-        $crate::task::cancellable(
-            $token,
-            $crate::__rustv_attempts!($attempts, $delay, $max, $callback),
-        )
-    };
+    ($attempts:expr, $delay:expr, $maximum:expr, $callback:expr) => {{
+        let job = $crate::__rustv_attempts!(@run None, $attempts, $delay, $maximum, $callback);
+        async move { job.await.map(|value| value.expect("uncancelled retry")) }
+    }};
+    ($token:expr, $attempts:expr, $delay:expr, $maximum:expr, $callback:expr) => {{
+        let token = $token;
+        let job = $crate::__rustv_attempts!(@run Some(token.clone()), $attempts, $delay, $maximum, $callback);
+        async move { $crate::task::cancellable(token, job).await.map(Option::flatten) }
+    }};
+}
+
+#[doc(hidden)]
+pub fn retry_step(
+    state: super::task::RetryPlan,
+    succeeded: bool,
+    token: Option<&Cancellation>,
+) -> super::task::RetryStep {
+    super::task_cache::state::rv_retry_until(
+        state,
+        succeeded,
+        !succeeded && token.is_some_and(Cancellation::stopped),
+    )
 }
 
 #[doc(hidden)]

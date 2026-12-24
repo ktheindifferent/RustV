@@ -95,3 +95,29 @@ fn _scope_panic(bool child) -> text {
     if child { return "task scope child panicked"; }
     return "task scope body panicked";
 }
+
+// The callback can borrow the caller's locals across suspension. Keep
+// the attempt and delay in a plain RustV value so the callback can run
+// inline without an extra lifetime or a Send bound on its return value.
+eq struct _Retry(int attempts, int ceiling, int number, int delay);
+
+// Compute the first invocation, rejecting empty schedules before making
+// any calls. The next invocation is planned only after a failed attempt.
+fn retry(int attempts, int initial, int ceiling) -> result<_Retry> {
+    let delay = _retry_start(attempts, initial, ceiling)?;
+    ok(_Retry(attempts, ceiling, 1, delay))
+}
+
+// Completion takes precedence over a cancellation raised inside the job.
+// Stop before waiting when the limit is reached. Cancellation during a
+// callback or timer is also observed by the host while polling the future.
+eq enum _RetryStep { Finish, Cancelled, Wait(int, _Retry) }
+
+fn retry_until(_Retry state, bool succeeded, bool stopped) -> _RetryStep {
+    if succeeded { return _RetryStep::Finish; }
+    let some(next) = _retry_next(state.attempts, state.number, state.delay, state.ceiling)
+        else { return _RetryStep::Finish; };
+    if stopped { return _RetryStep::Cancelled; }
+    let later = _Retry(state.attempts, state.ceiling, next.0, next.1);
+    _RetryStep::Wait(state.delay, later)
+}
