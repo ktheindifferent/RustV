@@ -32,6 +32,32 @@ async function test(browser) {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
+    await page.goto(pathToFileURL("catalog-edits.html").href);
+    await page.click("#catalog-edits > summary");
+    assert.equal(await page.locator("#catalog-edits li").count(), 1);
+    assert.equal(await page.locator("#catalog-edits old").count(), 0);
+    assert.match(await page.textContent("#catalog-edits"), /test_<old>&"/);
+    for (const width of [1280, 640, 390, 320]) {
+        await page.setViewportSize({width, height: 720});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            "#catalog-edits, #catalog-edits li, #catalog-edits div, #catalog-edits code"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await page.check('tr[data-name="stdlib.color"] input');
+    await page.fill("#search-box", "stdlib.math");
+    await page.click("#select-edits");
+    await page.click("#select-edits");
+    assert.equal(await page.textContent("#start span"), "Run selected (2)");
+    assert.ok(await page.isChecked('tr[data-name="stdlib.bytes"] input'));
+    assert.ok(await page.isChecked('tr[data-name="stdlib.color"] input'));
+    assert.ok(!await page.isChecked('tr[data-name="stdlib.math"] input'));
+    await page.click("#copy-edits");
+    assert.equal(await page.evaluate(() => window.copied), "python3 tools/contracts.py stdlib.bytes " +
+        "--stage 2 --seed 42 --timeout 960 --cases 3");
+    await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("comparison.html").href);
     assert.ok(!await page.isVisible("#refresh"));
     assert.equal(await page.locator("#baseline, #downloads").count(), 0);
@@ -382,6 +408,18 @@ async function test(browser) {
     assert.ok(command.includes("--from-draw " + last + " --cases 1"), command);
     assert.ok(!command.includes("--replay"), command);
     assert.ok(command.includes("--timeout 3600"), command);
+    // This full report contains the old name. Only suites still in the
+    // refreshed catalog belong in the command and the selection.
+    await page.click("#catalog-edits > summary");
+    await page.click("#copy-edits");
+    const additions = await page.evaluate(() => window.copied);
+    assert.ok(additions.includes(" stdlib.replacement "));
+    assert.ok(!additions.includes(" stdlib.bytes ") && !additions.includes("--require-all"));
+    await page.click("#select-edits");
+    assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
+    assert.equal(await page.locator('tr[data-name="stdlib.bytes"] input').count(), 0);
+    await page.click("#deselect");
+    await page.click("#catalog-edits > summary");
     await page.click("#configure");
     assert.equal(await page.inputValue("#timeout"), "420");
     for (const value of ["0", "3601", "1.25", ""]) {

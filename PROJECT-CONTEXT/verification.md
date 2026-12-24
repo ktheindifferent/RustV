@@ -1276,9 +1276,12 @@ advances the catalog revision without changing the history generation,
 so a second tab can reload the open report and keep its comparison.
 A failed refresh clears the source identifier and retains the previous
 suites. Check this path with `python3 tests/test_lab.py --browser`.
-Saved runs use their
-own counts and may have a different or absent `source_id`. Keep removed
-suites reviewable but exclude them from run selection. Its RustV server validates an explicit
+Saved runs use their own counts and may have a different or absent
+`source_id`. The RustV view renders `#catalog-edits` for differing source
+identifiers. Compare test and call names as sets. Only a recorded
+`full_check` establishes that an absent suite was added. Check property
+changes only when both lists are known. Keep removed suites reviewable
+and filter both rerun actions through the current catalog. The server validates an explicit
 suite list, compiler stage and unsigned inputs, then passes arguments
 directly to the Python runner. Keep 64-bit input values as decimal
 strings across the browser boundary. Run `python3 tests/test_lab.py`

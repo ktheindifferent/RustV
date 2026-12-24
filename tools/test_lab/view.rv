@@ -415,7 +415,60 @@ fn source_label(text id) -> text {
     f"<code class='source-id' title='{escape(id)}'>{escape(text.take_chars(id,12))}</code>"
 }
 
-fn source_notice(Report catalog, Report shown) -> text {
+// Historical rows retain their recorded cases and hit counts. Compare
+// membership separately so a refresh cannot turn an old pass into a
+// result for a newly added test. Case order and source line numbers vary.
+fn change_names(text title, list<text> names) -> text {
+    if list_len(names)==0 { return ""; }
+    let chips = [for name in names { "<code>" + escape(name) + "</code>" }];
+    "<div><span>" + escape(title) + "</span>" + text_join(chips,"") + "</div>"
+}
+
+fn names_only(list<text> names, list<text> other) -> list<text> {
+    let known = set[for name in other { name }];
+    [for name in names if !set_contains(known,name) { name }]
+}
+
+fn suite_edits(Suite now, Suite prior) -> text {
+    let mut out = change_names("Added tests",names_only(now.cases,prior.cases)) +
+        change_names("Removed tests",names_only(prior.cases,now.cases)) +
+        change_names("Added calls",names_only(now.calls,prior.calls)) +
+        change_names("Removed calls",names_only(prior.calls,now.calls));
+    if let some(current) = now.properties {
+        if let some(older) = prior.properties {
+            let before = set[for name in prior.cases { name }];
+            let after = set[for name in now.cases { name }];
+            out += change_names("Now properties",
+                [for name in names_only(current,older) if set_contains(before,name) { name }]);
+            out += change_names("Now fixed examples",
+                [for name in names_only(older,current) if set_contains(after,name) { name }]);
+        }
+    }
+    out
+}
+
+fn catalog_edits(Report catalog, map<text,Suite> reports, bool full) -> text {
+    let mut rows = list<text>();
+    for now in catalog.suites {
+        let edits = if let some(prior) = map_get(reports,now.name) { suite_edits(now,prior) }
+            else if full { "<div><span>New suite</span></div>" + change_names("Tests",now.cases) }
+            else { "" };
+        if edits=="" { continue; }
+        let name = escape(now.name);
+        push(rows,f"<li data-suite='{name}'><code>{name}</code><div>{edits}</div></li>");
+    }
+    let count = list_len(rows);
+    if count==0 { return ""; }
+    let label = if count==1 { "1 suite" } else { f"{count} suites" };
+    let scope = if full { "Includes new suites since the recorded full check." }
+        else { "Compares only suites present in both the catalog and this run." };
+    f"<details id='catalog-edits'><summary>Tests or calls changed in {label}</summary>" +
+        f"<p>{scope} Results below still describe the recorded tests.</p>" +
+        "<div class='review-actions' hidden><button id='select-edits'>Add to selection</button>" +
+        "<button id='copy-edits'>Copy command</button></div><ul>" + text_join(rows,"") + "</ul></details>"
+}
+
+fn source_notice(Report catalog, Report shown, map<text,Suite> reports) -> text {
     if is_none(shown.seconds) { return ""; }
     let some(id) = shown.source_id else {
         return "<p class='source-note'>This run predates source tracking. Its sources cannot be compared.</p>";
@@ -425,7 +478,8 @@ fn source_notice(Report catalog, Report shown) -> text {
     };
     if id == current { return ""; }
     "<p class='source-note'><strong>Sources differ.</strong> The loaded catalog uses " + source_label(current) +
-        ". This run covers a different set of RustV sources or tests. Rebuild and rerun to check the current files.</p>"
+        ". This run covers a different set of RustV sources or tests. Rebuild and rerun to check the current files.</p>" +
+        catalog_edits(catalog,reports,is_some(shown.full_check))
 }
 
 // Prepare another range of the same length, shortening only the final
@@ -512,7 +566,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
                 "<button class='small' data-format='json' title='Save this run for later comparison'>Save JSON</button></div>");
         }
     }
-    push(out,"</div>" + source_notice(catalog,shown) + metrics(catalog,shown));
+    push(out,"</div>" + source_notice(catalog,shown,reports) + metrics(catalog,shown));
     if let some(check) = shown.full_check {
         if check.passed && check.require_compiler_trials != some(true) {
             push(out,"<p class='source-note'>This earlier full check allowed fixed examples to cover compiler lines and branch outcomes. Run a new full check to verify coverage during input trials.</p>");

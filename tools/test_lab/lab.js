@@ -357,29 +357,33 @@ document.addEventListener('DOMContentLoaded', () => {
     filter();
   }
 
+  function enableGroup(actions, select, copy, names) {
+    // An empty selection would run everything. Archived suites can only be reviewed.
+    if (!actions || !names.length) return;
+    actions.hidden = false;
+    $(select).onclick = () => {
+      for (const name of names) selected.add(name);
+      selection();
+      toast('Selection updated');
+    };
+    $(copy).onclick = () => {
+      try { reproduce(recorded(undefined, false, names)); }
+      catch (error) { warn(error.message); }
+    };
+  }
+
   function activateChanges() {
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
+    const runnable = selector => Array.from(new Set(all(selector)
+      .map(item => item.dataset.suite).filter(name => available.has(name)))).sort();
+    const edits = runnable('#catalog-edits li[data-suite]');
+    enableGroup($('#catalog-edits .review-actions'), '#select-edits', '#copy-edits', edits);
+    const changed = runnable('.comparison .case-group:not(.unchanged) .visit-case');
     const changes = $('.compare-actions');
-    if (changes) {
-      const changed = new Set(all('.comparison .case-group:not(.unchanged) .visit-case')
-        .map(button => button.dataset.suite).filter(name => available.has(name)));
-      // Archived suites remain visible for review. Never submit an empty
-      // plan here since the launcher would interpret it as every suite.
-      if (changed.size) {
-        const names = Array.from(changed).sort();
-        changes.hidden = false;
-        $('#change-count').textContent = changed.size + (changed.size === 1 ?
-          ' runnable suite changed' : ' runnable suites changed');
-        $('#select-changed').onclick = () => {
-          for (const name of names) selected.add(name);
-          selection();
-          toast('Selection updated');
-        };
-        $('#copy-changed').onclick = () => {
-          try { reproduce(recorded(undefined, false, names)); }
-          catch (error) { warn(error.message); }
-        };
-      }
+    if (changes && changed.length) {
+      $('#change-count').textContent = changed.length + (changed.length === 1 ?
+        ' runnable suite changed' : ' runnable suites changed');
+      enableGroup(changes, '#select-changed', '#copy-changed', changed);
     }
   }
 

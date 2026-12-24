@@ -162,6 +162,47 @@ def verify_comparison(work):
     assert "Trial locations changed · 0/1" in compare(dict(earlier, coverage=coverage(setup)))
 
 
+def verify_catalog_edits(work, original):
+    def suite(name, cases, calls, properties):
+        return dict(name=name, source="sample.rv", cases=cases, calls=calls, properties=properties)
+
+    unsafe = 'test_<old>&"' + "x" * 125
+    now = json.loads(original)
+    now.update(source_id="c" * 64, suites=[
+        suite("stdlib.bytes", ["new", "gains", "loses"], ["bytes.still", "bytes.new"], ["gains", "new"]),
+        suite("stdlib.math", ["second", "first"], ["math.b", "math.a"], ["first"]),
+        suite("stdlib.color", ["unselected"], [], []),
+    ])
+    then = [
+        suite("stdlib.bytes", [unsafe, "gains", "loses"], ["bytes.old", "bytes.still"], ["loses"]),
+        suite("stdlib.math", ["first", "second"], ["math.a", "math.b"], ["first"]),
+        suite("stdlib.removed", ["archived"], [], []),
+    ]
+    for item in then:
+        item.update(passed=True, results={case: dict(passed=True, detail="", inputs=int(case in item["properties"]))
+                                          for case in item["cases"]})
+    report = dict(now, source_id="d" * 64, seconds=1, trials=3, seed="42", stage=2, timeout=960, suites=then)
+    source = work / "before-edits.json"
+    source.write_text(json.dumps(report), encoding="utf-8")
+    path = work / "catalog.json"
+    path.write_text(json.dumps(now), encoding="utf-8")
+    try:
+        subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+        html = (work / "build/contracts/index.html").read_text(encoding="utf-8")
+        changes = html.split("<details id='catalog-edits'>", 1)[1].split("</details>", 1)[0]
+        assert changes.count("data-suite=") == 1 and "stdlib.bytes" in changes
+        assert "stdlib.math" not in changes and "stdlib.removed" not in changes and "stdlib.color" not in changes
+        assert "New suite" not in changes and "bytes.still" not in changes
+        assert "test_&lt;old&gt;" in changes and "<old>" not in changes
+        for label, name in (("Added tests", "new"), ("Added calls", "bytes.new"), ("Removed calls", "bytes.old"),
+                            ("Now properties", "gains"), ("Now fixed examples", "loses")):
+            assert f"<span>{label}</span><code>{name}</code></div>" in changes
+        if "--browser" in sys.argv:
+            (work / "catalog-edits.html").write_text(html, encoding="utf-8")
+    finally:
+        path.write_bytes(original)
+
+
 def export(work):
     # Freeze the list across imports, then change it during the second
     # server run to exercise refresh and archived results.
@@ -169,6 +210,7 @@ def export(work):
         [sys.executable, ROOT / "tools/contracts.py", "--list", "--json"], cwd=work, timeout=45)
     (work / "catalog.json").write_bytes(catalog)
     verify_comparison(work)
+    verify_catalog_edits(work, catalog)
     fixture = json.loads(catalog)
     fixture["suites"] = [s for s in fixture["suites"] if s["name"] == "stdlib.bytes"]
     suite, = fixture["suites"]
@@ -202,6 +244,7 @@ def export(work):
     page = work / "build/contracts/index.html"
     html = page.read_text(encoding="utf-8")
     identity = fixture["source_id"]
+    assert "<details id='catalog-edits'>" not in html
     assert f"title='{identity}'>{identity[:12]}</code>" in html and "Sources differ." not in html
     for invalid in ("", "a" * 63, "A" * 64, "f" * 65, "a" * 63 + "g"):
         source.write_text(json.dumps({**fixture, "source_id": invalid}), encoding="utf-8")
@@ -888,7 +931,11 @@ def exercise(work, server):
     assert "stdlib.replacement" in stale and "source identifier is unavailable" in stale
     (work / "catalog.json").write_bytes(original)
     state = refresh(state, True)
-    assert "Sources differ" in request("GET", "/view?0", 200)
+    view = request("GET", "/view?0", 200)
+    assert "Sources differ" in view
+    changes = view.split("<details id='catalog-edits'>", 1)[1].split("</details>", 1)[0]
+    assert "New suite" in changes and "data-suite='stdlib.replacement'" in changes
+    assert "data-suite='stdlib.bytes'" not in changes
     assert (work / "build/contracts/last.json").read_bytes() == saved_window
     assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     if "--browser" in sys.argv:

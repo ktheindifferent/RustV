@@ -170,6 +170,14 @@ You can still inspect a removed suite and its failing inputs. **Run failed**
 skips these archived suites. Rebuild the SDK and restart Test Lab after
 an SDK change. An offline page retains the comparison made at export.
 
+When the suite lists differ, expand **Tests or calls changed** to see
+added and removed test names, calls and tests reclassified as properties
+or fixed examples. A full check also identifies new suites. A partial run
+only compares suites it recorded. Edits inside an existing test can change
+the source identifier without changing these lists. Use **Add to selection**
+to include the affected suites alongside your other choices or **Copy command**
+to run just those suites with the recorded settings.
+
 To keep a named JSON result, choose a new file in an existing directory.
 Exporting it replaces the latest saved report.
 
