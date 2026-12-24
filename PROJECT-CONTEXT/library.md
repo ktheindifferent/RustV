@@ -339,6 +339,8 @@ Run `python3 tests/unicode.py` for grapheme boundaries, display width, reference
 
 `core/algorithms.rv` implements key-based binary searches, Knuth–Morris–Pratt matches, stable radix passes on positions, three-way selection with a sorting fallback and checked combinatorial counts. Reduce each denominator before multiplying in `choose`. Generators use `iter.unfold` to retain only the current state. Distinguish input positions unless generating unique permutations. Empty selections and a product of zero pools yield one empty list.
 
+`suffix_array` starts from `dense_ranks` and doubles the compared length until every rank is distinct, using zero as the second key past the end so a prefix sorts first. `lcp_array` validates that its positions form a permutation before Kasai's pass. `largest` and `smallest` share `_best`, a size-limited binary heap with the worst kept value at the root, and return a sorted copy. `find_cycle` counts every call of `step` during Brent's search against its limit. `test_algorithm_order_statistics`, `test_algorithm_suffixes` and `test_algorithm_cycles` compare these functions with quadratic references on random inputs; repeat with `RUSTV_CASES=20000`.
+
 Run `python3 tests/algorithms.py` for Python bisect, sorting, rank, count and itertools comparisons, key evaluation order and short prefixes from large inputs. `tests/module_targets.py` checks the embedded dependency on the iterator module.
 
 ## Lazy iterators

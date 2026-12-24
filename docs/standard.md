@@ -35,7 +35,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`graph`](api/graph.md) | Construct directed or undirected graphs. Find shortest paths, [schedule dependencies](api/graph.md#schedule-dependencies) and [explain cycles](api/graph.md#explain-circular-dependencies). |
 | [`ranges`](api/ranges.md) | Combine half-open spans, [find available slots](api/ranges.md#find-time-for-a-task), count overlaps and index sparse selections. |
 | [`grid`](api/grid.md) | Build a [rectangular board](api/grid.md), [route around walls](api/grid.md#find-a-path-around-walls), visit adjacent cells, fill a connected region or [stamp a design](api/grid.md#print-a-border-with-one-stamp). |
-| [`algorithms`](api/algorithms.md) | Search sequences, sort by integer keys, select a rank and generate combinations, permutations, products and subsets on demand. |
+| [`algorithms`](api/algorithms.md) | Search sequences, sort by integer keys, select a rank and generate combinations, permutations, products and subsets on demand. Build [suffix and LCP arrays](api/algorithms.md#index-the-suffixes-of-a-sequence), [rank and pick values](api/algorithms.md#rank-and-pick-values) and [detect cycles](api/algorithms.md#detect-a-cycle). |
 | [`collections`](api/collections.md) | Work with stacks, deques, priority queues, ring buffers, bitsets, ordered maps, multimaps and [hash maps and sets](api/collections.md#keep-keys-in-insertion-order). |
 | [`iter`](api/iter.md) | Pull values on demand. Transform a stream, stop early or collect a finite result. |
 | [`physics`](api/physics.md) | Simulate discs and rotating boxes, connect springs, cast rays and react to collisions or sensor crossings. |
