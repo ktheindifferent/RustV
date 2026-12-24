@@ -28,7 +28,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - `core/parquet.rv` constructs schemas, checks JSON rows and plans projections on the same open file. `core/json_parse.rv` isolates exact integer zero and duplicate-name checks from the default JSON parser. `core/parquet_layout.rv` flattens schema paths and `parquet_plain.rv` emits each leaf with its own repetition and definition levels. `parquet_ipc.rv` retains offset widths for Arrow consumers. `parquet_footer.rv` produces the compact Thrift records. `stdlib/parquet/writer.rs` owns the staging file and feeds each page to the RustV Zstandard codec. `core/parquet_number.rv` shares the exact rounding logic in `core/decimal_shortest.rv` and keeps the old fixed and exponential spellings. Run `python3 tests/parquet_numbers.py` after generating `build/parquet_number.rs`. Nesting is bounded. Compare decoded rows and schema metadata across writer versions. Run `build/rustv2 build tests/parquet_browser.rv -o build/test-parquet-browser && build/test-parquet-browser`, `python3 tests/vendor_sources.py` and the Gitbox storage checks. RustV reads compact Thrift metadata in `core/parquet_compact.rv` and checks column paths, byte ranges and row totals in `parquet_catalog.rv`. `parquet_hint.rv` interprets the optional Arrow IPC schema. Keep physical widths and repetition from the Parquet schema. Gitbox uses `core/parquet_storage.rv` to carry typed cell values across shard rewrites and compare complete rows during checksum recovery. Compare the regenerated Arrow schema identity instead of the physical IPC bytes. `stdlib/parquet/storage.rs` forwards selected columns and keeps the file open.
 
-- `core/parquet_pages.rv` separates V2 levels from the compressed frame. `parquet_levels.rv` and `parquet_values.rv` decode runs, deltas and plain, dictionary and split values. `parquet_rows.rv` assembles repeated siblings across page boundaries using the definition level at their common parent. A row group can contain both dictionary and plain pages. `_page_sizes` applies to reading and writing and leaves space for level streams alongside a 256 MiB Gitbox row. `_dictionary_span` checks the requested non-null range before expanding repeated strings. `tests/contracts/stdlib/parquet_pages.rv` covers a final one-row projection, excessive expansion, a wrong first data page offset and inconsistent V2 null counts. `stdlib/parquet/browser.rs` seeks to the requested physical columns and supplies page buffers to the RustV codecs. `parquet_temporal.rv` and `zone_lookup.rv` retain the SDK's IANA 2025b offsets. Regenerate from the pinned reference with `python3 tools/zone_offsets.py chrono-tz-0.10.4.crate --write`. Omit `--write` for a byte comparison. Builds need only `core/zone_offsets.bin`.
+- `core/parquet_pages.rv` separates V2 levels from the compressed frame. `parquet_levels.rv` and `parquet_values.rv` decode runs, deltas and plain, dictionary and split values. `parquet_rows.rv` assembles repeated siblings across page boundaries using the definition level at their common parent. A row group can contain both dictionary and plain pages. `_page_sizes` applies to reading and writing and leaves space for level streams alongside a 256 MiB Gitbox row. `_dictionary_span` checks the requested non-null range before expanding repeated strings. `tests/contracts/stdlib/parquet_pages.rv` covers a final one-row projection, excessive expansion, a wrong first data page offset and inconsistent V2 null counts. `stdlib/parquet/browser.rs` seeks to the requested physical columns and supplies page buffers to the RustV codecs. `parquet_temporal.rv` calls `time.zone_offset` so both APIs use the same transition data.
 
 - The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/local_page.rv` validates loopback pages. The client shares the response decoder and URL parser with the portable kit. Run `python3 tests/http_server.py` and `python3 tests/local_http.py build/rustv0 build/rustv1`.
 
@@ -364,8 +364,15 @@ Unix epoch lands on the final second of 1969.
 
 Run `python3 tests/calendar_time.py` on the three stages or pass a driver
 path to compare another SDK. The formatter tests in the file metadata
-package also cover year zero. `chrono` stays optional for Rust programs
-using `--data-libs` and is a transitive dependency of Arrow in full kits.
+package also cover year zero. `time.zone_offset` and `time.format_zoned` use the
+IANA 2025b transitions in `core/zone_lookup.rv`. Preserve the precise offset
+in seconds, even for zones where RFC 3339 cannot encode it. The shared
+file metadata helper still needs only `$(UTC_SOURCES)`. Regenerate the
+snapshot from the pinned reference with
+`python3 tools/zone_offsets.py chrono-tz-0.10.4.crate --write`. Omit
+`--write` for a byte comparison. Builds need only `core/zone_offsets.bin`.
+The `--data-libs` integration runs `tests/portable_data.rv` to supply an
+observation to `tests/portable_data.rs` without either Chrono crate.
 
 ### Request retries
 

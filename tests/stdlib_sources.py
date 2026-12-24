@@ -145,7 +145,8 @@ def main():
     for name in ("stats.Table", "stats.Column", "stats.Frequency", "stats.Series", "stats.Summary"):
         assert not any(item["name"] == name for item in api)
     assert set(functions["time"]["rustv"]) == {
-        "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339"}
+        "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339",
+        "time.zone_offset", "time.format_zoned"}
     assert "task.cpu_count" in functions["task"]["rustv"]
     assert len(functions["terminal"]["rustv"]) == 6 and not functions["terminal"]["other"]
     assert not any(item["name"] in {"terminal.Colors", "terminal.Size"} for item in api)

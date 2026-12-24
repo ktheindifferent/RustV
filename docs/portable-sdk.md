@@ -410,11 +410,15 @@ with `--sdk-crate`. The profile can be combined with `--prebuilt-runtime`.
 
 | Library | Available in this profile |
 | --- | --- |
-| chrono and chrono-tz | System clock and Serde for timestamps and named time zones |
 | ipnet | Serde for IP network values |
 | rusqlite | Bundled SQLite, statement caching, progress hooks, backup and checked unsigned parameters |
 | tokio | Async file operations and Rust macros |
 | tracing | Events and spans with the standard library |
+
+Use [`std time`](api/time.md#show-local-time-for-a-utc-instant) for the clock,
+zone offsets and RFC 3339 timestamps. The [data example](../tests/portable_data.rv)
+passes a formatted timestamp and its IANA name to a Rust host as JSON strings.
+Rust hosts importing `chrono` or `chrono-tz` should declare them in Cargo.
 
 Use [`std uuid`](api/uuid.md) for identifiers. A Rust host can exchange
 `uuid.hyphenated` text or `uuid.bytes` with RustV. Hosts using the Rust

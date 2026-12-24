@@ -77,6 +77,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.extend(ROOT / f"core/{part}.rv" for part in ("record_values", "toml_value", "toml_codec"))
         if name == "time":
             sources.extend(calendar)
+            sources.append(ROOT / "core/zone_lookup.rv")
         if name == "random":
             sources.append(ROOT / "core/random_host.rv")
         if name == "tensor":
@@ -116,7 +117,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
                            ("parquet_layout.rv", "parquet_ipc.rv", "parquet_plain.rv", "parquet_footer.rv",
                             "parquet_compact.rv", "parquet_hint.rv", "parquet_types.rv",
                             "parquet_schema.rv", "parquet_catalog.rv",
-                            "calendar.rv", "utc.rv", "zone_lookup.rv", "parquet_temporal.rv",
+                            "calendar.rv", "utc.rv", "parquet_temporal.rv",
                             "parquet_decode.rv", "parquet_levels.rv", "parquet_pages.rv",
                             "parquet_values.rv", "parquet_rows.rv", "parquet_project.rv",
                             "parquet_storage.rv"))

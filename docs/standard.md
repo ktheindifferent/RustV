@@ -485,7 +485,7 @@ fn main() -> result<unit> {
 
 Try changing the label to `"42_build"` to see the validation error. The pattern requires a lowercase ASCII letter at the start.
 
-`time.format_utc(seconds, nanos)` accepts a Unix seconds count and a subsecond remainder below 1,000,000,000. It preserves fractional precision with an explicit `+00:00` offset. `time.format_rfc3339(unix_ms)` returns UTC text with three fractional digits and a trailing `Z`. `time.parse_rfc3339(text)` accepts explicit offsets and discards submillisecond precision. Both return a result. The supported UTC range runs from the Unix epoch through year 9999. Invalid dates, earlier instants and leap seconds return errors. [RustV clock implementation](../core/time.rv)
+`time.format_utc(seconds, nanos)` accepts a Unix seconds count and a subsecond remainder below 1,000,000,000. It preserves fractional precision with an explicit `+00:00` offset. `time.format_rfc3339(unix_ms)` returns UTC text with three fractional digits and a trailing `Z`. `time.parse_rfc3339(text)` accepts explicit offsets and discards submillisecond precision. Both return a result. The supported UTC range runs from the Unix epoch through year 9999. Invalid dates, earlier instants and leap seconds return errors. [Named time zones](api/time.md#show-local-time-for-a-utc-instant) also support signed Unix seconds before the epoch. [RustV clock implementation](../core/time.rv)
 
 [Music catalog](../examples/music_catalog.rv) decodes a typed track, resolves its media URL and writes CSV. [WAV inventory](../examples/wav_inventory.rv) walks a glob and reports channel count, sample rate and frame count. [Standard-library integration](../tests/standard.rv) exercises the modules together against local files and a loopback web server.
 

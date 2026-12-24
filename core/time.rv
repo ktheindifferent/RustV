@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Only the current time comes from the host. Calendar operations use the
 // same unsigned day numbers as HTTP dates and filesystem timestamps.
+use std math;
+
 fn now_rfc3339() -> result<text> {
     format_rfc3339(unix_ms()?)
 }
@@ -98,4 +100,36 @@ fn parse_rfc3339(text text) -> result<int> {
     if utc < epoch { return err("time precedes Unix epoch"); }
     if utc >= _year_start(10000) * 86400 { return err("time outside RFC 3339 year range"); }
     ok((utc - epoch) * 1000 + millis)
+}
+
+// Offsets are signed seconds east of UTC. Look up the instant before
+// adding the offset so both occurrences of a repeated hour stay distinct.
+fn zone_offset(text zone, i64 seconds) -> result<i64> {
+    _zone_offset(zone, seconds)
+}
+
+// RFC 3339 uses integral minutes for numeric offsets. Retain second
+// precision in zone_offset even when this representation is impossible.
+fn format_zoned(text zone, i64 seconds, int nanos) -> result<text> {
+    if nanos >= 1000000000 { return err("expected nanoseconds below one second"); }
+    if seconds < -62167305600i64 || seconds >= 253402387200i64 {
+        return err("time outside RFC 3339 year range");
+    }
+    let offset = zone_offset(zone, seconds)?;
+    if offset % 60i64 != 0i64 { return err("time zone offset is not a whole minute"); }
+    let local = seconds + offset + math.i64_from_bits(_year_start(1970) * 86400);
+    if local < 0i64 || math.i64_bits(local) >= _year_start(10000) * 86400 {
+        return err("time outside RFC 3339 year range");
+    }
+    let value = math.i64_bits(local);
+    let date = _date(value / 86400);
+    let clock = _pad(value / 3600 % 24, 2) + ":" + _pad(value / 60 % 60, 2) +
+                ":" + _pad(value % 60, 2);
+    let mut suffix = "Z";
+    if offset != 0i64 {
+        let sign = if offset < 0i64 { "-" } else { "+" };
+        let minutes = math.i64_bits(if offset < 0i64 { -offset } else { offset }) / 60;
+        suffix = sign + _pad(minutes / 60, 2) + ":" + _pad(minutes % 60, 2);
+    }
+    ok(date + "T" + clock + _fraction(nanos) + suffix)
 }

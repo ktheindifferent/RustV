@@ -72,6 +72,7 @@ with tempfile.TemporaryDirectory() as td:
                    for p in vendor_sdk.packages(compat))
     assert not any(name == "tree-sitter" or name.startswith("tree-sitter-") for name in resolved)
     assert "streaming-iterator" not in resolved
+    assert resolved.isdisjoint({"chrono", "chrono-tz", "iana-time-zone"})
     for language, digest in syntax_tables.TABLES.items():
         assert vendor_sdk.sha256(ROOT / f"core/syntax_{language}.bin") == digest
     assert resolved.isdisjoint({"httpdate", "reqwest", "http", "hyper", "hyper-util", "hyper-rustls",

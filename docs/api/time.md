@@ -78,3 +78,39 @@ Read whole milliseconds since the Unix epoch. A system clock before the epoch or
 ### `time.unix_nanos_le`
 
 Encode the current Unix nanosecond count as 16 little-endian bytes. A clock before the epoch yields sixteen zero bytes.
+
+## Show local time for a UTC instant
+
+During a clock change two instants can have the same local time. The offsets
+in these results distinguish `01:30:00-04:00` from `01:30:00-05:00`.
+
+```rustv
+use std time;
+
+fn main() -> result<unit> {
+    let zone = "America/New_York";
+    let offset = time.zone_offset(zone, 1636263000i64)?;
+    print(f"Offset in seconds is {offset}");
+    print(time.format_zoned(zone, 1636263000i64, 0)?);
+    print(time.format_zoned(zone, 1636266600i64, 0)?);
+    return ok(());
+}
+```
+
+### `time.zone_offset`
+
+`time.zone_offset(zone, seconds)` returns signed seconds east of UTC for
+a signed Unix second. Use a case-sensitive name such as `Europe/Paris`
+or a numeric offset like `+05:30` or `-0330`. Unknown names and invalid
+offsets return an error. RustV uses the bundled IANA 2025b transitions
+even when the host clock uses another zone. Outside the stored
+transitions, the first or last known offset continues to apply.
+
+### `time.format_zoned`
+
+`time.format_zoned(zone, seconds, nanos)` returns an RFC 3339 timestamp.
+Pass the whole second rounded down and a fraction from 0 to 999,999,999.
+For example, `-1i64` and `500000000` denote half a second before the Unix
+epoch. The local year must be between 0000 and 9999. Zero offset prints
+as `Z`. Some historical offsets include seconds. Use `time.zone_offset`
+for those because RFC 3339 can only encode whole minutes.

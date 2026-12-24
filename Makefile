@@ -261,8 +261,8 @@ build/arduino.rs: core/arduino_records.rv core/arduino_blocks.rv core/arduino_co
 build/http_stream.rs: core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv
 PARQUET_FORMAT := core/parquet_layout.rv core/parquet_ipc.rv core/parquet_plain.rv core/parquet_footer.rv
 PARQUET_FORMAT += core/parquet_compact.rv core/parquet_hint.rv core/parquet_types.rv core/parquet_schema.rv core/parquet_catalog.rv
-PARQUET_FORMAT += core/calendar.rv core/utc.rv core/zone_lookup.rv core/parquet_temporal.rv core/parquet_decode.rv core/parquet_levels.rv core/parquet_pages.rv core/parquet_values.rv core/parquet_rows.rv core/parquet_project.rv core/parquet_storage.rv
-build/parquet.rs: $(PARQUET_FORMAT) core/zone_offsets.bin
+PARQUET_FORMAT += core/calendar.rv core/utc.rv core/parquet_temporal.rv core/parquet_decode.rv core/parquet_levels.rv core/parquet_pages.rv core/parquet_values.rv core/parquet_rows.rv core/parquet_project.rv core/parquet_storage.rv
+build/parquet.rs: $(PARQUET_FORMAT)
 build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
 build/disk.rs: core/disk_tables.rv
@@ -278,7 +278,8 @@ build/seeded.rs: $(SEEDED_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(SEEDED_SOURCES))
 
 UTC_SOURCES := core/calendar.rv core/utc.rv
-build/time.rs: $(UTC_SOURCES)
+TIME_SOURCES := $(UTC_SOURCES) core/zone_lookup.rv
+build/time.rs: $(TIME_SOURCES) core/zone_offsets.bin
 TOML_SOURCES := core/calendar.rv core/toml_scalars.rv core/toml_input.rv core/toml_document.rv core/toml_edit.rv core/toml_tables.rv core/record_values.rv core/toml_value.rv core/toml_codec.rv
 build/toml.rs: $(TOML_SOURCES)
 build/file_time.rs: $(UTC_SOURCES) build/rustv0 Makefile
@@ -955,7 +956,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/light_pass.rs build/light_pass-stage2.rs
 	rustc --edition=2021 --test tests/light_pass.rs -o build/test-light-pass
 	build/test-light-pass
-	build/rustv2 emit-module core/time.rv $(UTC_SOURCES) -o build/time-stage2.rs
+	build/rustv2 emit-module core/time.rv $(TIME_SOURCES) -o build/time-stage2.rs
 	cmp build/time.rs build/time-stage2.rs
 	build/rustv2 emit-sync $(UTC_SOURCES) -o build/file_time-stage2.rs
 	cmp build/file_time.rs build/file_time-stage2.rs

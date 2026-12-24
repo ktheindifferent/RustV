@@ -4,10 +4,14 @@ pub use rustv_std::rv_sleep;
 #[allow(unused, non_snake_case, unused_parens, unused_braces)]
 mod clock {
     use super::rv_unix_ms;
+    use crate as rustv_modules;
     use rustv_std::prelude::*;
     include!(env!("RUSTV_TIME_RS"));
 }
-pub use clock::{rv_format_rfc3339, rv_format_utc, rv_now_rfc3339, rv_parse_rfc3339};
+pub use clock::{
+    rv_format_rfc3339, rv_format_utc, rv_format_zoned, rv_now_rfc3339, rv_parse_rfc3339,
+    rv_zone_offset,
+};
 
 pub async fn rv_monotonic_ms() -> u64 {
     static START: std::sync::OnceLock<tokio::time::Instant> = std::sync::OnceLock::new();
