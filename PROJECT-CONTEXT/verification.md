@@ -343,6 +343,9 @@ A caller of `_record` can bypass `next_line_bounded`, so check the limit
 before reserving bytes for CRLF. Keep both the request bounds and the
 returned lengths under test. Invalid replies come from test callbacks.
 Native reads already bound the buffers they supply.
+Keep both calls to `io.open_detailed` in `test_file_open_errors` inside
+`trials`. Delete each file after closing the reader so repeated inputs
+can start at the same missing path. Run `python3 tools/contracts.py stdlib.io --stage 2 --cases 128 --seed 1092371 --sdk-coverage --timeout 1200`.
 For local frames, bind a short relative name in a private directory
 under the test working directory. The full path of a nested checkout
 or temporary directory can exceed the Unix socket address limit.

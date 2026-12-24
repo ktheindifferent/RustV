@@ -501,17 +501,33 @@ fn test_io_fold_recovery() -> result<unit> {
 
 fn test_file_open_errors() -> result<unit> {
     let temp = fs.temporary()?;
-    let input = fs.join(temp.path,"missing");
-    let err(issue) = io.open_detailed(input) else { return err("missing file opened"); };
-    test.equal(error.message(issue),"open input");
-    test.equal(error.kind(issue),some("not_found"));
-    test.expect(is_some(error.os_code(issue)),"missing OS error");
-    let err(message) = io.open(input) else { return err("unexpected byte reader"); };
-    let err(problem) = io.open_text_file(input) else { return err("unexpected text reader"); };
-    test.equal(message,error.message(error.root(issue)));
-    test.equal(problem,message);
-    io.with_writer(input, |out| io.write(out,b"ok"))?;
-    let ok(reader) = io.open_detailed(input) else { return err("existing file failed"); };
-    test.equal(io.read_all(reader,2)?,b"ok");
-    io.close(reader)
+    trials(|n| {
+        let input = fs.join(temp.path,"missing-"+int_text(n));
+        let err(issue) = io.open_detailed(input) else { return err("missing file opened"); };
+        test.equal(error.message(issue),"open input");
+        test.equal(error.kind(issue),some("not_found"));
+        test.expect(is_some(error.os_code(issue)),"missing OS error");
+        let err(message) = io.open(input) else { return err("unexpected byte reader"); };
+        let err(problem) = io.open_text_file(input) else { return err("unexpected text reader"); };
+        test.equal(message,error.message(error.root(issue)));
+        test.equal(problem,message);
+
+        let data = if n == 2 { b"ok" } else { sample_bytes(n,n%129) };
+        let size = bytes.len(data);
+        io.with_writer(input, |out| io.write(out,data))?;
+        let ok(reader) = io.open_detailed(input) else { return err("existing file failed"); };
+        test.equal(io.tell(reader)?,0);
+        if size > 0 {
+            let cap = size-1;
+            test.equal(io.read_all(reader,cap),err(f"input exceeds {cap} bytes"));
+            test.equal(io.tell(reader)?,size);
+            test.equal(io.seek(reader,0)?,0);
+        }
+        test.equal(io.read_all(reader,size)?,data);
+        test.equal(io.tell(reader)?,size);
+        test.equal(io.read_byte(reader)?,none());
+        io.close(reader)?;
+        test.expect(is_err(io.read_byte(reader)),"read through closed input");
+        fs.remove_file(input)
+    })
 }

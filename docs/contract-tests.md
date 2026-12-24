@@ -1460,6 +1460,11 @@ The [scoped file tests](../tests/contracts/stdlib/io.rv) check open failures,
 nested callback errors, recovery on the next write and aliases retained
 after close. The original file must survive a failed write, even when
 the callback flushed new bytes before returning the error.
+In `test_file_open_errors` each trial first opens a missing file. The
+structured error must retain the system code. Then the test creates the
+file with up to 128 bytes, reads a byte beyond its budget and checks the
+cursor. Seeking to the beginning and reading with the exact limit must
+recover all bytes. Replay `0` for an empty file and `128` for the longest.
 
 Run `python3 tools/contracts.py stdlib.io stdlib.io_frame --stage 2 --seed 1065161 --cases 256 --sdk-coverage --timeout 1200`.
 The runner supplies closed standard input. `test_io_relay_eof` binds a
