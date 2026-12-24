@@ -106,6 +106,8 @@ pub mod humanize;
 pub mod fuzzy;
 #[path = "../stdlib/modules/semver.rs"]
 pub mod semver;
+#[path = "../stdlib/modules/cbor.rs"]
+pub mod cbor;
 #[path = "../stdlib/modules/plot.rs"]
 pub mod plot;
 #[path = "../stdlib/modules/dsp.rs"]

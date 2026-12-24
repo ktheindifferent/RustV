@@ -121,6 +121,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("bytes", StandardLibrary::Modules),
     ("calendar", StandardLibrary::Modules),
     ("case", StandardLibrary::Modules),
+    ("cbor", StandardLibrary::Modules),
     ("cli", StandardLibrary::Modules),
     ("collections", StandardLibrary::Modules),
     ("color", StandardLibrary::Modules),

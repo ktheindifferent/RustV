@@ -1704,6 +1704,14 @@ A named piece of a syntax tree. The index identifies this node in preorder and `
 
 `int index` · `int after` · `int start_line` · `int end_line` · `text kind` · `option<text> field`
 
+### `cbor.Value`
+
+One opaque [CBOR item](api/cbor.md#encode-and-decode-a-value). Use `cbor.kind` and the matching accessor to inspect it. Equality compares the kind and contents, including map entry order. As with `f64`, a NaN does not equal itself.
+
+### `cbor.Entry`
+
+One entry in a [CBOR map](api/cbor.md#look-up-fields), with `cbor.Value key` and `cbor.Value value`. Keys need not be text.
+
 ### `json.Stream`
 
 An immutable [cursor over JSON records](api/json.md). Read one value with `json.next` or `json.next_record` and keep the returned cursor to advance. A cursor created with `json.buffer` accepts chunks until you call `json.finish`. Positions count bytes from zero and clones share the input.

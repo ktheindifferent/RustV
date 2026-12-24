@@ -333,6 +333,7 @@ embedded_modules! {
     "humanize" => "",
     "fuzzy" => include_str!("../stdlib/modules/fuzzy_types.rs"),
     "semver" => include_str!("../stdlib/modules/semver_types.rs"),
+    "cbor" => include_str!("../stdlib/modules/cbor_types.rs"),
     "vision" => include_str!("../stdlib/modules/vision_types.rs"),
     "atlas" => include_str!("../stdlib/modules/atlas_types.rs"),
     "fat" => include_str!("../stdlib/modules/fat_types.rs"),

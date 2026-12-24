@@ -68,6 +68,7 @@ pub mod diff;
 pub mod humanize;
 pub mod fuzzy;
 pub mod semver;
+pub mod cbor;
 pub mod plot;
 pub mod dsp;
 pub mod tracing;
