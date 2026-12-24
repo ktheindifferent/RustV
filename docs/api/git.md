@@ -134,7 +134,7 @@ Return sorted, deduplicated UTF-8 paths from the index and nonignored untracked 
 
 ### `git.status_report`
 
-Inspect the index and worktree with a caller-selected byte limit. The report includes `branch`, `changes` and `truncated`. Changes have a status `code`, optional `path` and optional `previous` name.
+Inspect the index and worktree with a caller-selected byte limit. The report includes `branch`, `changes` and `truncated`. Changes have a status `code`, optional `path` and optional `previous` name. The budget counts the bytes of `git status --porcelain=v1 -bz`, including the header, separators and NUL terminators. A rename fits only when both names fit. Invalid UTF-8 names still count toward the limit and appear as `none()`. The branch string is always returned, even if the header alone exceeds the limit.
 
 ## Compare staged and committed text
 

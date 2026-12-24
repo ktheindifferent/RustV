@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Render porcelain v1 status without splitting a path or a rename pair.
+use std text as utf8;
+
+struct StatusPath(text code, option<text> path, option<text> previous);
+struct StatusReport(text branch, list<StatusPath> changes, bool truncated);
+struct _IndexState(bool renamed, bool added, bool deleted, bool typechange, bool modified);
+struct _WorkState(bool deleted, bool typechange, bool modified);
+
+fn _unborn_line(text name) -> text {
+    "No commits yet on " + option_unwrap_or(utf8.strip_prefix(name,"refs/heads/"),name)
+}
+
+fn _branch_line(text branch, text upstream, option<(int,int)> distance) -> text {
+    let name = option_unwrap_or(utf8.strip_prefix(upstream,"refs/remotes/"),
+        option_unwrap_or(utf8.strip_prefix(upstream,"refs/heads/"),upstream));
+    let line = branch + "..." + name;
+    let some(counts) = distance else { return line + " [gone]"; };
+    let (ahead,behind) = counts;
+    if ahead == 0 && behind == 0 { return line; }
+    let mut details = "";
+    if ahead != 0 { details = "ahead " + int_text(ahead); }
+    if behind != 0 {
+        if ahead != 0 { details += ", "; }
+        details += "behind " + int_text(behind);
+    }
+    line + " [" + details + "]"
+}
+
+fn _detect_renames(option<text> configured) -> bool {
+    let some(setting) = configured else { return true; };
+    let value = utf8.ascii_lower(setting);
+    value != "false" && value != "no" && value != "off" && value != "0"
+}
+
+fn _status_code(bool untracked, option<int> stages, _IndexState index, _WorkState work) -> text {
+    if untracked { return "??"; }
+    if let some(bits) = stages {
+        // Stage bits are ancestor, ours and theirs in that order.
+        if bits > 6 { return "UU"; }
+        return ["UU","DD","AU","UD","UA","DU","AA"][bits];
+    }
+    let staged = if index.renamed { "R" } else if index.added { "A" }
+        else if index.deleted { "D" } else if index.typechange { "T" }
+        else if index.modified { "M" } else { " " };
+    let current = if work.deleted { "D" } else if work.typechange { "T" }
+        else if work.modified { "M" } else { " " };
+    staged + current
+}
+
+// The branch header and each destination use two status bytes, a
+// space and a NUL. A prior name adds its own terminator. Measure raw
+// bytes before asking for decoded paths, including non-UTF-8 names.
+fn status_report(text branch, int limit, int count,
+                 fn(int) -> (int,option<int>) sizes, mut fn(int) -> StatusPath read) -> StatusReport {
+    let mut changes = list<StatusPath>();
+    let header = utf8.byte_len(branch) + 4;
+    if header > limit { return StatusReport(branch,changes,true); }
+    let mut left = limit - header;
+    for i in 0..count {
+        let (name,previous) = sizes(i);
+        if left < 4 || name > left - 4 { return StatusReport(branch,changes,true); }
+        left -= 4 + name;
+        if let some(old) = previous {
+            if old >= left { return StatusReport(branch,changes,true); }
+            left -= old + 1;
+        }
+        push(changes,read(i));
+    }
+    StatusReport(branch,changes,false)
+}

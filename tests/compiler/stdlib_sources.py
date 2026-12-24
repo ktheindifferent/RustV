@@ -68,6 +68,7 @@ def main():
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert {"test.expect", "test.close", "test.close64", "test.equal", "test.not_equal",
             "test.fixture", "test.fixture_bytes"} <= set(functions["test"]["rustv"])
+    assert "git.status_report" in functions["git"]["rustv"]
     assert {"git.update_status"} <= set(functions["git"]["rustv"])
     assert {"git.fetch_update", "git.fetch_update_at", "git.update"} <= set(functions["git"]["rustv"])
     assert {"git.apply_update"} <= set(functions["git"]["rustv"])

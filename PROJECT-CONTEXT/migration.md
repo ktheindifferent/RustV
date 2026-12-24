@@ -48,6 +48,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - `core/git/git_tree.rv` walks HEAD iteratively and orders the result by path. Pass the tree ID to select a cursor and `none()` to advance it. Check object size before opening the cursor. Count directory entries as well as leaves. `python3 tools/contracts.py stdlib.git` writes a fresh two-tree repository without running an external Git executable and checks all six limits.
 
+- `core/git/git_status.rv` budgets complete status records in raw bytes, including the old name for a rename. Keep the status entries alive to sort borrowed paths in `stdlib/modules/git/git_status.rs`. Decode only rows that fit. The branch header can exceed the limit by itself. Run `python3 tests/library/git_updates.py` for comparisons with Git and `python3 tools/contracts.py stdlib.git` for invalid and boundary lengths.
+
 - `core/git/git_update.rv` checks the expected origin first, then repository state, changed paths and detached HEAD. Each probe can fail or block later work. Run `python3 tools/contracts.py stdlib.git` with the generated dirty worktree and a local bare origin.
 
 - `fetch_update_at` rechecks both the selected remote name and address. `fetch_update` reads shorthand only when the status needs it. A missing upstream reports the local branch. The combined `git.update` still returns the short legacy status or an error when there is no upstream.

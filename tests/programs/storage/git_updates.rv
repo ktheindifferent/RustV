@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std git;
 use std io;
+use std text;
 
 fn main() -> result<unit> {
     let argv = args();
     let repo = git.open(path("."))?;
     let mode = path_text(argv[0])?;
     let address = path_text(argv[1])?;
+    if mode == "report" {
+        let some(limit) = text.parse_u64(address) else { return err("bad limit"); };
+        let report = git.status_report(path("."),limit)?;
+        io.write_text(if report.truncated { "short\0" } else { "all\0" })?;
+        io.write_text("## " + report.branch + "\0")?;
+        for item in report.changes {
+            io.write_text(item.code + " " + option_unwrap_or(item.path,"<invalid>") + "\0")?;
+            if let some(old) = item.previous { io.write_text(old + "\0")?; }
+        }
+        return ok(());
+    }
     if mode == "status" { return io.write_line(git.update_status(repo, address)?); }
     if mode == "update" {
         match git.update(repo) {

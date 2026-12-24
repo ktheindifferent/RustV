@@ -60,6 +60,38 @@ def exercise(app, work):
         assert git(clone, "rev-parse", "HEAD") == base
         assert not (clone / "next").exists()
 
+    def report():
+        expected = subprocess.check_output(
+            ["git", "status", "--porcelain=v1", "-bz"], cwd=clone, env=env, timeout=30)
+        rows = expected.split(b"\0")
+        assert rows.pop() == b""
+        header = rows.pop(0) + b"\0"
+        records = [header]
+        while rows:
+            entry = rows.pop(0) + b"\0"
+            if entry.startswith(b"R"):
+                entry += rows.pop(0) + b"\0"
+            records.append(records[-1] + entry)
+        for limit in sorted({v for record in records for v in (len(record) - 1, len(record))}):
+            wanted = max((r for r in records if len(r) <= limit), key=len, default=header)
+            marker = b"short\0" if limit < len(expected) else b"all\0"
+            actual = subprocess.check_output([app, "report", str(limit)], cwd=clone,
+                                             env=env, timeout=30)
+            assert actual == marker + wanted.replace(b"\xff", b"<invalid>"), (limit, actual, wanted)
+
+    report()
+    git(clone, "mv", "base", "renamed 雪")
+    (clone / "untracked").write_bytes(b"added")
+    if os.name == "posix" and sys.platform != "darwin":
+        with open(os.path.join(os.fsencode(clone), b"\xff"), "wb") as stream:
+            stream.write(b"bytes")
+    report()
+    git(clone, "config", "status.renames", "false")
+    report()
+    git(clone, "config", "--unset", "status.renames")
+    git(clone, "reset", "--hard", "HEAD")
+    git(clone, "clean", "-fd")
+
     probe("status", "ready")
     probe("status", "origin_mismatch", address + "/different")
     probe("fetch", "up_to_date")
@@ -98,6 +130,7 @@ def exercise(app, work):
     commit(upstream, "theirs")
     probe("fetch", "diverged origin/main")
     probe("update", "diverged")
+    report()
     assert not (clone / "theirs").exists()
 
 
