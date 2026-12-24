@@ -509,3 +509,189 @@ fn test_parquet_binary_dictionary() -> result<unit> {
         ok(())
     })
 }
+
+fn pq_failure(path file, bytes page, text reason) -> result<unit> {
+    let err(message) = parquet_cell(file,page) else { return err("accepted "+reason); };
+    test.expect(t.ends_with(message,reason),message);
+    ok(())
+}
+
+fn pq_two(int v) -> text { t.drop_chars(int_text(100+v),1) }
+
+fn pq_clock_label(int seconds, int nanos) -> text {
+    let clock = pq_two(seconds/3600)+":"+pq_two(seconds/60%60)+":"+pq_two(seconds%60);
+    if nanos == 0 { return clock; }
+    let fraction = t.drop_chars(int_text(1000000000+nanos),1);
+    let digits = if nanos%1000000 == 0 { 3 } else if nanos%1000 == 0 { 6 } else { 9 };
+    clock+"."+t.take_chars(fraction,digits)
+}
+
+fn test_parquet_clock_columns() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"clock.parquet");
+    trials(|n| {
+        let precision = n%2;
+        let rate = if precision == 0 { 1000 } else { 1000000 };
+        let width = if precision == 0 { 4 } else { 8 };
+        let logical = if precision == 0 { hex"250e" } else { hex"2510" };
+        let limit = 86400*rate;
+        let value = if n <= 1 { 0 } else if n == 2 || n == 7 { limit-1 }
+                    else { draw(n,0)%limit };
+        let label = pq_clock_label(value/rate,value%rate*(1000000000/rate));
+        let page = parquet_scalar(1+precision,logical,e.uint_le(value,width)?)?;
+        test.equal(parquet_cell(file,page)?,"\""+label+"\"");
+        let minus_one = if width == 4 { 0xffffffff } else { MAX_INT };
+        let invalid = if n%4 < 2 { minus_one } else { limit };
+        let bad = parquet_scalar(1+precision,logical,e.uint_le(invalid,width)?)?;
+        pq_failure(file,bad,"invalid Parquet time of day")?;
+        test.equal(p.inspect(file)?.rows,1);
+        ok(())
+    })
+}
+
+// The final word of a legacy INT96 value is a Julian day, with the
+// nanoseconds since midnight stored first. Cross UTC midnight without
+// losing a fractional second when the epoch time is negative.
+fn test_parquet_julian_columns() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"julian.parquet");
+    let dates = [(-1i64,"1969-12-31"),(0i64,"1970-01-01"),
+        (-106650i64,"1678-01-01"),(-25509i64,"1900-02-28"),(-25508i64,"1900-03-01"),
+        (789i64,"1972-02-29"),(11016i64,"2000-02-29"),(47541i64,"2100-03-01"),
+        (106650i64,"2261-12-31")];
+    trials(|n| {
+        let (day,label) = dates[n%list_len(dates)];
+        let seconds = if n == 0 { 86399 } else if n == 1 { 0 } else { draw(n,0)%86400 };
+        let samples = [999999999,0,1,2000000,5000,draw(n,1)%1000000000];
+        let nanos = samples[n%list_len(samples)];
+        let clock = pq_clock_label(seconds,nanos);
+        let raw = buf.concat(e.u64_le(seconds*1000000000+nanos),
+                            e.uint_le(math.i64_bits(2440588i64+day),4)?);
+        test.equal(parquet_cell(file,parquet_scalar(3,b"",raw)?)?,"\""+label+"T"+clock+"\"");
+        let word = e.uint_le(math.i64_bits(day)&0xffffffff,4)?;
+        test.equal(parquet_cell(file,parquet_scalar(1,hex"250c",word)?)?,"\""+label+"\"");
+        let short = parquet_scalar(3,b"",raw[..n%12])?;
+        pq_failure(file,short,"invalid Parquet value length")?;
+        ok(())
+    })
+}
+
+fn test_parquet_calendar_bounds() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"dates.parquet");
+    // Signed epoch days at the endpoints of the supported year range
+    // and at both transitions to an extended year spelling.
+    let dates = [(-96465292i64,"-262143-01-01"),(-719529i64,"-0001-12-31"),
+        (-719528i64,"0000-01-01"),(-719162i64,"0001-01-01"),(2932896i64,"9999-12-31"),
+        (2932897i64,"+10000-01-01"),(95026236i64,"+262142-12-31")];
+    trials(|n| {
+        let (day,expected) = dates[n%list_len(dates)];
+        let value = e.uint_le(math.i64_bits(day)&0xffffffff,4)?;
+        test.equal(parquet_cell(file,parquet_scalar(1,hex"250c",value)?)?,"\""+expected+"\"");
+        let invalid = [-96465293i64,95026237i64,-100000001i64,100000001i64,-2147483648i64,2147483647i64];
+        let outside = e.uint_le(math.i64_bits(invalid[n%list_len(invalid)])&0xffffffff,4)?;
+        let error = if n%list_len(invalid) < 2 { "date outside Parquet calendar range" }
+                    else { "invalid Parquet date" };
+        pq_failure(file,parquet_scalar(1,hex"250c",outside)?,error)?;
+        let limit = 8640000000000000i64;
+        let stamp = if n%2 == 0 { limit+1000i64 } else { -limit-1i64 };
+        let payload = e.u64_le(math.i64_bits(stamp));
+        pq_failure(file,parquet_scalar(2,hex"2512",payload)?,"invalid Parquet timestamp")?;
+        ok(())
+    })
+}
+
+fn pq_sized_bytes(bytes raw) -> result<bytes> {
+    ok(buf.concat(e.uint_le(buf.len(raw),4)?,raw))
+}
+
+fn test_parquet_variable_decimals() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"signed.parquet");
+    let decimal = hex"250a1500159801";
+    trials(|n| {
+        // Sign-extend a single signed byte to widths through 256 bits.
+        // The byte-array length is little endian, its coefficient big endian.
+        let width = 1+n%32;
+        let octet = if n == 0 { 128 } else if n == 1 { 127 } else { draw(n,0)&255 };
+        let pad = if octet >= 128 { 255 } else { 0 };
+        let raw = option_ok_or(buf.from_octets([for i in 0..width {
+            if i+1 == width { octet } else { pad }
+        }]),"decimal bytes")?;
+        let expected = if pad == 0 { int_text(octet) } else { "-"+int_text(256-octet) };
+        let page = parquet_scalar(6,decimal,pq_sized_bytes(raw)?)?;
+        test.equal(parquet_cell(file,page)?,expected);
+        let malformed = if n%2 == 0 { b"" } else { sample_bytes(n,33) };
+        let bad = parquet_scalar(6,decimal,pq_sized_bytes(malformed)?)?;
+        pq_failure(file,bad,"invalid Parquet decimal length")?;
+        test.equal(p.inspect(file)?.columns[0].data_type,"Decimal256(76, 0)");
+
+        // The logical UNKNOWN annotation carries no value, even when
+        // the underlying storage has nonzero bits.
+        let nulls = hex"6cbc0000";
+        let empty = if n%2 == 0 { parquet_scalar(1,nulls,sample_bytes(n,4))? }
+                    else { parquet_scalar(7,nulls,raw)? };
+        test.equal(parquet_cell(file,empty)?,"null");
+        ok(())
+    })
+}
+
+// PyArrow 26.0.1, one non-nullable column v. The schema is the
+// base64 encoding of schema.serialize(). Only the metadata changes.
+// Both compact lengths are known here, 12 for the key and 160 for
+// the serialized schema. The prefix includes the key-value list.
+fn pq_hint(bytes page, text schema) -> result<bytes> {
+    let end = buf.len(page)-8;
+    let size = option_ok_or(e.read_uint_le(page,end,4),"footer length")?;
+    let tail = buf.join([hex"191c180c",b"ARROW:schema",hex"18a001",e.bytes(schema),hex"0000"],b"");
+    test.equal(t.byte_len(schema),160);
+    test.equal(page[end-1],0);
+    ok(buf.join([page[..end-1],tail,e.uint_le(size+buf.len(tail)-1,4)?,b"PAR1"],b""))
+}
+
+fn test_parquet_arrow_time_types() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"arrow-time.parquet");
+    let date64 = "/////3AAAAAQAAAAAAAKAAwABgAFAAgACgAAAAABBAAMAAAACAAIAAAABAAIAAAABAAAAAEAAAAUAAAAEAAUAAgAAAAHAAwAAAAQABAAAAAAAAAIEAAAABgAAAAEAAAAAAAAAAEAAAB2AAAABAAEAAQAAAAAAAAA";
+    let duration = "/////3AAAAAQAAAAAAAKAAwABgAFAAgACgAAAAABBAAMAAAACAAIAAAABAAIAAAABAAAAAEAAAAUAAAAEAAUAAgAAAAHAAwAAAAQABAAAAAAAAASEAAAABgAAAAEAAAAAAAAAAEAAAB2AAYACAAGAAYAAAAAAAMA";
+    let interval = "/////3AAAAAQAAAAAAAKAAwABgAFAAgACgAAAAABBAAMAAAACAAIAAAABAAIAAAABAAAAAEAAAAUAAAAEAAUAAgAAAAHAAwAAAAQABAAAAAAAAALEAAAABgAAAAEAAAAAAAAAAEAAAB2AAYACAAGAAYAAAAAAAIA";
+    trials(|n| {
+        let units = [(0,"P0D"),(1,"PT0.000000001S"),(1000,"PT0.000001S"),
+            (1000000000,"PT1S"),(1234000000,"PT1.234S"),
+            (0x7fffffffffffffff,"PT9223372036.854775807S"),
+            (1<<63,"-PT9223372036.854775808S"),(MAX_INT,"-PT0.000000001S")];
+        let (word,span) = units[n%list_len(units)];
+        let page = parquet_scalar(2,b"",e.u64_le(word))?;
+        let stamped = pq_hint(page,duration)?;
+        test.equal(parquet_cell(file,stamped)?,"\""+span+"\"");
+        test.equal(p.inspect(file)?.columns[0].data_type,"Duration(ns)");
+
+        // Date64 is stored either as an epoch day in INT32 or as
+        // milliseconds in INT64. Both must recover the same midnight.
+        let dates = [(-1i64,"1969-12-31"),(0i64,"1970-01-01"),(11016i64,"2000-02-29")];
+        let (days,date) = dates[draw(n,2)%list_len(dates)];
+        let cell = if n%2 == 0 {
+            parquet_scalar(1,hex"250c",e.uint_le(math.i64_bits(days)&0xffffffff,4)?)?
+        } else {
+            parquet_scalar(2,b"",e.u64_le(math.i64_bits(days*86400000i64)))?
+        };
+        test.equal(parquet_cell(file,pq_hint(cell,date64)?)?,"\""+date+"T00:00:00\"");
+        test.equal(p.inspect(file)?.columns[0].data_type,"Date64");
+
+        let months = 1+draw(n,1)%36;
+        let ms = 1+draw(n,3)%999;
+        let values = buf.join([e.uint_le(months,4)?,hex"feffffff",e.uint_le(ms,4)?],b"");
+        let raw = parquet_scalar(7,hex"252a",values)?;
+        let partial = t.drop_chars(int_text(1000+ms),1);
+        let mixed = pq_hint(raw,interval)?;
+        test.equal(parquet_cell(file,mixed)?,"\""+int_text(months)+" mons -2 days 0."+partial+"000000 secs\"");
+        test.equal(p.inspect(file)?.columns[0].data_type,"Interval(MonthDayNano)");
+        // Change the interval unit from MonthDayNano (2) to YearMonth
+        // (0). The day and time components must then be ignored.
+        let years = pq_hint(raw,t.take_chars(interval,156)+"AAAA")?;
+        let expected = int_text(months/12)+" years "+int_text(months%12)+" mons";
+        test.equal(parquet_cell(file,years)?,"\""+expected+"\"");
+        test.equal(p.inspect(file)?.columns[0].data_type,"Interval(YearMonth)");
+        ok(())
+    })
+}

@@ -889,6 +889,14 @@ For large decimal coefficients, use repeated base-256 division by ten
 so the expected digits are independent of the reader's base-10⁹ limbs.
 Keep a binary dictionary in the trials. Integer indices alone bypass
 `_dictionary_span`, which accounts for the size of projected values.
+For `test_parquet_julian_columns`, use Julian day 2,440,588 at the Unix
+epoch. For `test_parquet_arrow_time_types`, base64-encode the bytes of
+`pa.schema([pa.field("v", kind, nullable=False)]).serialize()` with
+PyArrow 26.0.1. Use `pa.date64()`, `pa.duration("ns")` and
+`pa.month_day_nano_interval()`. PyArrow restores the duration but can
+return physical day, integer and fixed binary columns for the other
+fixtures. Check the RustV type and display string separately. Run
+`python3 tools/contracts.py stdlib.parquet_pages --stage 2 --seed 1090457 --cases 96 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py stdlib.parquet_pages stdlib.parquet_nested --stage 2 --sdk-coverage --cases 256 --seed 559061 --timeout 2400`.
 The four-row fixture in `tests/contracts/stdlib/parquet_nested.rv` uses

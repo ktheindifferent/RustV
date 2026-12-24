@@ -881,6 +881,14 @@ up to 32 bytes wide and dictionary indices. They compare delta-encoded
 lengths with the actual byte strings, reject a truncated suffix and check
 that a V2 page's row and null counts agree with the decoded values.
 
+Run `python3 tools/contracts.py stdlib.parquet_pages --stage 2 --seed 1090457 --cases 96 --sdk-coverage --timeout 1200`.
+Replay `0` in `test_parquet_julian_columns` for the last nanosecond
+before the Unix epoch and `1` for midnight. Clock tests reject a negative
+value or a full day. Calendar tests check both endpoints and the first
+day beyond each one. Decimal tests vary the sign and width from 1 to 32
+bytes, then try 0 and 33 bytes. The Arrow metadata tests keep the same
+physical data and check how its interpretation changes with the schema.
+
 Replay `0` to truncate the file, request a page at the largest offset
 and try invalid writes over an existing file. Both the original bytes
 and the saved row must survive. The generated inputs also cover duplicate
