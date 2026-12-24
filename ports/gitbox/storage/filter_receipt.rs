@@ -8,7 +8,7 @@
 
 use crate::Sha1;
 use crate::research::{DANGEROUS_RULESET_VERSION, RETAINED_BYTES_VERSION, ResearchDisposition};
-use serde_json::{Map, Value};
+use crate::receipt_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -289,49 +289,11 @@ impl FilteredReceipt {
     }
 
     fn canonical_payload(&self) -> Vec<u8> {
-        let mut output = String::new();
-        output.push('{');
-        push_string_field(
-            &mut output,
-            "schema_version",
-            FILTERED_RECEIPT_SCHEMA_VERSION,
-            false,
-        );
-        push_string_field(&mut output, "source", &self.identity.source, true);
-        push_string_field(&mut output, "provider", &self.identity.provider, true);
-        push_string_field(&mut output, "source_name", &self.identity.source_name, true);
-        push_string_field(&mut output, "repo_path", &self.identity.repo_path, true);
-        push_string_field(&mut output, "commit_id", &self.identity.commit_id, true);
-        push_string_field(
-            &mut output,
-            "research_profile",
-            &self.identity.research_profile,
-            true,
-        );
-        output.push_str(",\"retained_bytes\":");
-        output.push_str(&self.retained_bytes.to_string());
-        output.push_str(",\"outcome\":");
-        render_outcome(&mut output, &self.outcome);
-        push_string_field(&mut output, "scanner_version", &self.scanner_version, true);
-        push_string_field(
-            &mut output,
-            "retained_bytes_version",
-            &self.retained_bytes_version,
-            true,
-        );
-        output.push('}');
-        output.into_bytes()
+        crate::receipt_json::render(self, false)
     }
 
     fn canonical_file(&self) -> Vec<u8> {
-        let payload = self.canonical_payload();
-        let mut output = String::from_utf8(payload)
-            .expect("canonical filtered receipt contains only valid UTF-8");
-        let closing_brace = output.pop();
-        debug_assert_eq!(closing_brace, Some('}'));
-        push_string_field(&mut output, "canonical_sha1", &self.canonical_sha1, true);
-        output.push_str("}\n");
-        output.into_bytes()
+        crate::receipt_json::render(self, true)
     }
 }
 
@@ -452,7 +414,7 @@ fn write_filtered_receipt(
 }
 
 fn parse_filtered_receipt(path: &Path, contents: &[u8]) -> Result<FilteredReceipt, String> {
-    let value: Value = serde_json::from_slice(contents).map_err(|err| {
+    let value: Value = crate::receipt_json::parse(contents).map_err(|err| {
         format!(
             "cannot parse filtered receipt {} as JSON: {err}",
             path.display()
@@ -663,50 +625,6 @@ fn normalize_outcome(
             Ok(FilteredOutcome::TooSmall { minimum_bytes })
         }
     }
-}
-
-fn render_outcome(output: &mut String, outcome: &FilteredOutcome) {
-    match outcome {
-        FilteredOutcome::Dangerous { findings } => {
-            output.push_str("{\"kind\":\"dangerous\",\"findings\":[");
-            for (finding_index, finding) in findings.iter().enumerate() {
-                if finding_index > 0 {
-                    output.push(',');
-                }
-                output.push('{');
-                push_string_field(output, "path", &finding.path, false);
-                output.push_str(",\"rule_ids\":[");
-                for (rule_index, rule_id) in finding.rule_ids.iter().enumerate() {
-                    if rule_index > 0 {
-                        output.push(',');
-                    }
-                    push_json_string(output, rule_id);
-                }
-                output.push_str("]}");
-            }
-            output.push_str("]}");
-        }
-        FilteredOutcome::TooSmall { minimum_bytes } => {
-            output.push_str("{\"kind\":\"too_small\",\"minimum_bytes\":");
-            output.push_str(&minimum_bytes.to_string());
-            output.push('}');
-        }
-    }
-}
-
-fn push_string_field(output: &mut String, name: &str, value: &str, comma: bool) {
-    if comma {
-        output.push(',');
-    }
-    push_json_string(output, name);
-    output.push(':');
-    push_json_string(output, value);
-}
-
-fn push_json_string(output: &mut String, value: &str) {
-    output.push_str(
-        &serde_json::to_string(value).expect("serializing a valid Rust string cannot fail"),
-    );
 }
 
 fn required_string<'a>(

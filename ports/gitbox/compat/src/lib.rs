@@ -2,6 +2,7 @@
 //! The public Gitbox Rust API, backed by the RustV application and its SDK.
 pub mod archive;
 pub mod parquet_export;
+mod receipt_json;
 #[path = "../../storage/filter_receipt.rs"]
 mod receipts;
 pub mod research;

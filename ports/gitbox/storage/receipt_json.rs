@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Share receipt validation with the independent Rust consumer. The SDK
+//! supplies RustV's JSON scanner and the canonical v1 record definitions.
+use crate::filter_receipt::{FILTERED_RECEIPT_SCHEMA_VERSION, FilteredOutcome, FilteredReceipt};
+use rustv_std::{RvList, block_on};
+
+pub(super) use rustv_modules::json::Value;
+pub(super) use std::collections::BTreeMap as Map;
+
+#[allow(unused, nonstandard_style)]
+pub(super) mod records {
+    use rustv_std::prelude::*;
+    include!(env!("RUSTV_GITBOX_RECEIPTS_RS"));
+}
+
+pub(super) fn parse(contents: &[u8]) -> Result<Value, String> {
+    block_on(rustv_modules::json::rv_parse_bytes(contents.into()))
+}
+
+pub(super) fn render(receipt: &FilteredReceipt, sealed: bool) -> Vec<u8> {
+    let id = receipt.identity();
+    let fields = records::rv_Identity {
+        p_schema: FILTERED_RECEIPT_SCHEMA_VERSION.to_owned(),
+        p_source: id.source().to_owned(),
+        p_provider: id.provider().to_owned(),
+        p_name: id.source_name().to_owned(),
+        p_path: id.repo_path().to_owned(),
+        p_commit: id.commit_id().to_owned(),
+        p_profile: id.research_profile().to_owned(),
+        p_retained: receipt.retained_bytes(),
+        p_scanner: receipt.scanner_version().to_owned(),
+        p_version: receipt.retained_bytes_version().to_owned(),
+    };
+    let (minimum, entries) = match receipt.outcome() {
+        FilteredOutcome::Dangerous { findings } => (
+            None,
+            findings
+                .iter()
+                .map(|finding| records::rv_Finding {
+                    p_path: finding.path().to_owned(),
+                    p_rule_ids: RvList::from_vec(finding.rule_ids().to_vec()),
+                })
+                .collect(),
+        ),
+        FilteredOutcome::TooSmall { minimum_bytes } => (Some(*minimum_bytes), Vec::new()),
+    };
+    block_on(records::rv_receipt(
+        fields,
+        minimum,
+        RvList::from_vec(entries),
+        sealed.then(|| receipt.canonical_sha1().to_owned()),
+    ))
+    .expect("validated filtered receipt fields encode as JSON")
+    .into_bytes()
+}

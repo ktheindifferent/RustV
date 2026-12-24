@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The v1 checksum covers the compact payload in declaration order. The
+// final self-digest and newline belong only to the published receipt.
+use std json;
+use std text;
+
+struct Identity(text schema, text source, text provider, text name, text path, text commit,
+                text profile, int retained, text scanner, text version);
+json struct Finding(text path, list<text> rule_ids);
+json struct Dangerous(text kind, list<Finding> findings);
+json struct Small(text kind, int minimum_bytes);
+json struct Payload<T: json>(text schema_version, text source, text provider, text source_name,
+                            text repo_path, text commit_id, text research_profile,
+                            int retained_bytes, T outcome, text scanner_version,
+                            text retained_bytes_version);
+
+fn _payload<T: json>(Identity id, T outcome) -> result<text> {
+    json.encode_record(Payload(id.schema, id.source, id.provider, id.name, id.path,
+        id.commit, id.profile, id.retained, outcome, id.scanner, id.version))
+}
+
+fn receipt(Identity id, option<int> minimum, list<Finding> findings, option<text> digest) -> result<text> {
+    let mut body = "";
+    if let some(size) = minimum {
+        body = _payload(id, Small("too_small", size))?;
+    } else {
+        body = _payload(id, Dangerous("dangerous", findings))?;
+    }
+    if let some(hash) = digest {
+        let start = option_ok_or(text.strip_suffix(body, "}"), "missing receipt end")?;
+        return ok(start + ",\"canonical_sha1\":" + json.encode_record(hash)? + "}\n");
+    }
+    ok(body)
+}
+
+// Consumer replies preserve encounter order. Only durable findings are
+// coalesced and sorted before they reach the receipt writer.
+json struct Review(list<Finding> findings);
+json struct Minimum(int retained_bytes, int minimum_bytes);
+json struct Filtered(text effective_profile, json.Value reason);
+
+fn reason(option<(int, int)> minimum, option<list<Finding>> matches) -> result<json.Value> {
+    let mut fields = map<text, json.Value>();
+    if let some((retained, limit)) = minimum {
+        put(fields, "TooSmall", json.value(Minimum(retained, limit))?);
+    } else if let some(entries) = matches {
+        put(fields, "Dangerous", json.value(Review(entries))?);
+    } else { return json.value("Retain"); }
+    json.value(fields)
+}
+
+fn filtered(text profile, json.Value why) -> result<json.Value> {
+    json.value(Filtered(profile, why))
+}

@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Keep the consumer usable with an external worker and no local SDK.
+use crate::receipts::{FILTERED_RECEIPT_SCHEMA_VERSION, FilteredOutcome, FilteredReceipt};
+pub(super) use serde_json::{Map, Value};
+
+pub(super) fn parse(contents: &[u8]) -> Result<Value, serde_json::Error> {
+    serde_json::from_slice(contents)
+}
+
+pub(super) fn render(value: &FilteredReceipt, sealed: bool) -> Vec<u8> {
+    let mut output = String::new();
+    output.push('{');
+    push_string_field(
+        &mut output,
+        "schema_version",
+        FILTERED_RECEIPT_SCHEMA_VERSION,
+        false,
+    );
+    push_string_field(&mut output, "source", value.identity().source(), true);
+    push_string_field(&mut output, "provider", value.identity().provider(), true);
+    push_string_field(
+        &mut output,
+        "source_name",
+        value.identity().source_name(),
+        true,
+    );
+    push_string_field(&mut output, "repo_path", value.identity().repo_path(), true);
+    push_string_field(&mut output, "commit_id", value.identity().commit_id(), true);
+    push_string_field(
+        &mut output,
+        "research_profile",
+        value.identity().research_profile(),
+        true,
+    );
+    output.push_str(",\"retained_bytes\":");
+    output.push_str(&value.retained_bytes().to_string());
+    output.push_str(",\"outcome\":");
+    render_outcome(&mut output, value.outcome());
+    push_string_field(
+        &mut output,
+        "scanner_version",
+        value.scanner_version(),
+        true,
+    );
+    push_string_field(
+        &mut output,
+        "retained_bytes_version",
+        value.retained_bytes_version(),
+        true,
+    );
+    if sealed {
+        push_string_field(&mut output, "canonical_sha1", value.canonical_sha1(), true);
+        output.push_str("}\n");
+    } else {
+        output.push('}');
+    }
+    output.into_bytes()
+}
+
+fn render_outcome(output: &mut String, outcome: &FilteredOutcome) {
+    match outcome {
+        FilteredOutcome::Dangerous { findings } => {
+            output.push_str("{\"kind\":\"dangerous\",\"findings\":[");
+            for (finding_index, finding) in findings.iter().enumerate() {
+                if finding_index > 0 {
+                    output.push(',');
+                }
+                output.push('{');
+                push_string_field(output, "path", finding.path(), false);
+                output.push_str(",\"rule_ids\":[");
+                for (rule_index, rule_id) in finding.rule_ids().iter().enumerate() {
+                    if rule_index > 0 {
+                        output.push(',');
+                    }
+                    push_json_string(output, rule_id);
+                }
+                output.push_str("]}");
+            }
+            output.push_str("]}");
+        }
+        FilteredOutcome::TooSmall { minimum_bytes } => {
+            output.push_str("{\"kind\":\"too_small\",\"minimum_bytes\":");
+            output.push_str(&minimum_bytes.to_string());
+            output.push('}');
+        }
+    }
+}
+
+fn push_string_field(output: &mut String, name: &str, value: &str, comma: bool) {
+    if comma {
+        output.push(',');
+    }
+    push_json_string(output, name);
+    output.push(':');
+    push_json_string(output, value);
+}
+
+fn push_json_string(output: &mut String, value: &str) {
+    output.push_str(
+        &serde_json::to_string(value).expect("serializing a valid Rust string cannot fail"),
+    );
+}

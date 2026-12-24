@@ -205,6 +205,7 @@ pub fn summarize(
     }))
 }
 
+mod receipt_json;
 #[allow(dead_code)]
 mod filter_receipt;
 mod research;
@@ -261,26 +262,29 @@ pub fn evaluate(
     }))
 }
 // The public Rust consumer adapter transports this typed result from RustV.
-fn disposition_value(result: ResearchDisposition) -> serde_json::Value {
-    use serde_json::json;
-    match result {
-        ResearchDisposition::Retain => json!("Retain"),
+fn disposition_value(result: ResearchDisposition) -> rustv_modules::json::Value {
+    use receipt_json::records::{rv_Finding, rv_reason};
+    use rustv_std::RvList;
+    let (minimum, matches) = match result {
+        ResearchDisposition::Retain => (None, None),
         ResearchDisposition::TooSmall { retained_bytes, minimum_bytes } => {
-            json!({"TooSmall": {"retained_bytes": retained_bytes, "minimum_bytes": minimum_bytes}})
+            (Some((retained_bytes, minimum_bytes)), None)
         }
         ResearchDisposition::Dangerous(findings) => {
-            let findings: Vec<_> = findings.into_iter().map(|f| {
-                json!({"path": f.path, "rule_ids": f.rule_ids})
-            }).collect();
-            json!({"Dangerous": {"findings": findings}})
+            let entries = findings.into_iter()
+                .map(|f| rv_Finding { p_path: f.path, p_rule_ids: RvList::from_vec(f.rule_ids) })
+                .collect();
+            (None, Some(RvList::from_vec(entries)))
         }
-    }
+    };
+    rustv_std::block_on(rv_reason(minimum, matches))
+        .expect("research disposition fields encode as JSON")
 }
-pub fn filtered_value(receipt: Receipt) -> serde_json::Value {
-    serde_json::json!({
-        "effective_profile": receipt.persisted.identity().research_profile(),
-        "reason": disposition_value(receipt.disposition)
-    })
+pub fn filtered_value(receipt: Receipt) -> rustv_modules::json::Value {
+    let profile = receipt.persisted.identity().research_profile().to_owned();
+    let reason = disposition_value(receipt.disposition);
+    rustv_std::block_on(receipt_json::records::rv_filtered(profile, reason))
+        .expect("research profile encodes as JSON")
 }
 pub fn shard_request(root: PathBuf, op: String, body: String) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || shard::library_request(&root, &op, &body)))
@@ -296,7 +300,7 @@ pub fn scan_value(
         }
         Ok(disposition_value(rustv_std::block_on(research::evaluate_training_text(
             0, 0, true, paths, contents,
-        ))).into())
+        ))))
     }))
 }
 pub fn filtered_reason(receipt: Receipt) -> String {
