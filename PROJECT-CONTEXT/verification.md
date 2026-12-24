@@ -975,6 +975,14 @@ embedding the earlier diagnostics. Test replays by input alone and
 distinguish an explicit first draw of zero from the default boundary
 set. The browser tests cover keyboard navigation from a filtered view.
 
+`compared_trials` compares sets of `trial_hits` for passing pairs with
+positive input counts. A missing phase or incomplete result cannot
+establish a change. A recorded empty set can. Keep changes per test
+separate from whole-run requirements. In `lab.js`, restrict selection
+and command copying to available suites and hide both actions for an
+empty set, since an empty run plan would launch every suite. Exercise
+with `python3 tests/test_lab.py --browser`.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block

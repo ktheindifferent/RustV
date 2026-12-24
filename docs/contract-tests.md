@@ -173,6 +173,21 @@ clears the filters and preserves your suite selections. The latest
 saved HTML keeps the comparison. Restarting the server restores only
 the latest JSON report.
 
+**Trial coverage changed** counts passing tests that reached different
+sets of functions during their input trials. Both runs must have
+recorded trial hits and at least one input for that test. Select
+**Measure standard library and Lantern execution** for both runs to
+compare trial calls in compiler and standard library tests. Expand the
+comparison and check **Baseline only** and **Current only** under
+each test. Select a function to see where the current run reached it.
+A removed call can also reflect a rename, a new seed or a changed test.
+
+Choose **Copy command** to rerun suites with a changed result or a
+different set of functions reached. This uses the displayed run’s
+settings. In the live dashboard, **Add to selection** preserves the
+suites you already selected. Neither control includes archived suites
+or a test whose only change is the order of the recorded calls.
+
 To choose a different baseline, keep both JSON files and run
 
 ```sh

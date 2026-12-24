@@ -244,7 +244,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#copy-related').onclick = () => {
       if (!related.length) return;
       lookup.close();
-      try { reproduce(check({...recorded(), suites: related})); }
+      try { reproduce(recorded(undefined, false, related)); }
       catch (error) { warn(error.message); }
     };
     lookup.showModal();
@@ -327,6 +327,28 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const section of all('.by-function')) prepareCoverage(section);
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     for (const name of selected) if (!available.has(name)) selected.delete(name);
+    const changes = $('.compare-actions');
+    if (changes) {
+      const changed = new Set(all('.comparison .case-group:not(.unchanged) .visit-case')
+        .map(button => button.dataset.suite).filter(name => available.has(name)));
+      // Archived suites remain visible for review. Never submit an empty
+      // plan here since the launcher would interpret it as every suite.
+      if (changed.size) {
+        const names = Array.from(changed).sort();
+        changes.hidden = false;
+        $('#change-count').textContent = changed.size + (changed.size === 1 ?
+          ' runnable suite changed' : ' runnable suites changed');
+        $('#select-changed').onclick = () => {
+          for (const name of names) selected.add(name);
+          selection();
+          toast('Selection updated');
+        };
+        $('#copy-changed').onclick = () => {
+          try { reproduce(recorded(undefined, false, names)); }
+          catch (error) { warn(error.message); }
+        };
+      }
+    }
     if (!live) {
       for (const button of all('.replay')) button.lastChild.textContent = 'Copy replay ' + button.dataset.trial;
     }
@@ -368,9 +390,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     return check(plan);
   }
-  function recorded(trial, full = false) {
+  function recorded(trial, full = false, suites = [active]) {
     const data = $('#snapshot').dataset;
-    return check({suites: full ? [] : [active], require_all: full, seed: data.seed, stage: Number(data.stage),
+    return check({suites: full ? [] : suites, require_all: full, seed: data.seed, stage: Number(data.stage),
       ...(data.sdkCoverage === 'true' ? {sdk_coverage: true} : {}),
       ...(trial === undefined && data.fromDraw ? {from_draw: data.fromDraw} : {}),
       timeout: Number(data.timeout), trials: Number(data.trials), replay: trial ?? (data.replay || null), measure: data.measure === 'true'});

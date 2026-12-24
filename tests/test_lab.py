@@ -75,6 +75,51 @@ def verify_comparison(work):
     assert "0 compared" in html and "Source comparison unavailable." in html
     assert "class='visit-case'" not in html
 
+    # Compare successful property calls by suite and case. A reordering,
+    # setup-only hit or legacy report lacking phase information is not a
+    # change. An explicitly measured empty list can still lose coverage.
+    def sampled(area, names):
+        rows = suite(area, {name: True for name in names})
+        rows.update(passed=True)
+        for name, (count, calls) in names.items():
+            result = rows["results"][name]
+            result.update(inputs=count, hits=calls + ["setup_"+name])
+            if name != "legacy":
+                result.update(trial_hits=calls)
+        return rows
+
+    def trials(before):
+        measured = sampled("stdlib", {
+            "both": (3, ["bytes.len", "bytes.old<mark>'&" if before else "bytes.new"]),
+            "lost": (2, ["core/bytes.rv/" + "long" * 40] if before else []),
+            "added": (2, [] if before else ["bytes.at"]),
+            "same": (1, ["one","two"] if before else ["two","one"]),
+            "legacy": (2, ["unmeasured"] if before else ["legacy"]),
+            "example": (0, []),
+        })
+        measured["name"] = "stdlib.bytes"
+        measured["results"]["both"]["hits"].append("prep_before" if before else "prep_after")
+        removed = sampled("compiler", {"orphan": (1, ["old"] if before else [])})
+        # A failed test does not present a complete set of calls.
+        failed = sampled("language", {"partial": (1, ["omit_me"] if before else [])})
+        failed["passed"] = failed["results"]["partial"]["passed"] = False
+        return [removed, failed, measured] if before else [measured, removed, failed]
+
+    current.update(suites=trials(False), replay=None, from_draw="1", trials=3, seed=LIMIT, timeout=960)
+    html = compare(dict(current, suites=trials(True)))
+    changes = html.split("<details class='gaps comparison'>", 1)[1].split("</details>", 1)[0]
+    assert "Trial coverage changed · 4/5" in changes and changes.count("class='case-diff'") == 4
+    assert "bytes.old&lt;mark&gt;" in changes and "<mark>" not in html
+    assert "missing trial measurements in one or both runs · 1" in changes
+    assert "bytes.new" in changes and "bytes.at" in changes
+    for ignored in ("prep_before", "prep_after", "bytes.len", "legacy", "omit_me", "setup_"):
+        assert ignored not in changes, ignored
+    if "--browser" in sys.argv:
+        (work / "trial-changes.html").write_text(html, encoding="utf-8")
+    stable = compare(current)
+    assert "Trial coverage changed · 0/5" in stable and "class='case-diff'" not in stable
+    assert "id='select-changed'" not in stable
+
 
 def export(work):
     # Freeze the list across imports, then change it during the second

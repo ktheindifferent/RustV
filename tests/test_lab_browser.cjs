@@ -42,6 +42,35 @@ async function test(browser) {
         assert.equal(await page.inputValue("#status"), "all");
         assert.equal(await page.inputValue("#search-box"), "");
     }
+    await page.goto(pathToFileURL("trial-changes.html").href);
+    await page.click(".comparison > summary");
+    assert.equal(await page.locator(".case-diff").count(), 4);
+    assert.equal(await page.locator(".comparison mark").count(), 0);
+    assert.equal(await page.textContent("#change-count"), "1 runnable suite changed");
+    assert.ok(await page.isHidden("#select-changed"));
+    for (const width of [1440, 760, 320]) {
+        await page.setViewportSize({width, height: 720});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            ".comparison, .case-group, .case-diff, .compare-actions, .case-diff .chips, .case-diff code"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await page.click("#copy-changed");
+    assert.equal(await page.evaluate(() => window.copied), "python3 tools/contracts.py stdlib.bytes " +
+        "--stage 2 --seed 18446744073709551615 --timeout 960 --from-draw 1 --cases 3");
+    await page.locator(".case-diff [data-phase=current] .lookup").first().click();
+    assert.equal(await page.textContent("#function-name"), "bytes.new");
+    assert.match(await page.textContent("#function-summary"), /1 during input trials/);
+    await page.keyboard.press("Escape");
+    await page.locator(".case-diff [data-phase=baseline] .lookup").first().click();
+    assert.equal(await page.textContent("#function-name"), "bytes.old<mark>'&");
+    assert.ok(await page.isDisabled("#copy-related"));
+    await page.keyboard.press("Escape");
+    await page.locator(".case-diff .visit-case").first().click();
+    assert.equal(await page.getAttribute("tr.current", "data-name"), "stdlib.bytes");
+    assert.equal(await page.locator(".inspector:visible li:focus").count(), 1);
     await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("legacy.html").href);
     await inspect(page, "bytes.len");

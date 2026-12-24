@@ -27,18 +27,43 @@ fn compared_group(text label, text style, list<text> rows) -> text {
     f"<div class='case-group {style}'><h3>{label} · {list_len(rows)}</h3>" + text_join(rows,"") + "</div>"
 }
 
+// Compare the calls from passing input trials only. A failed or interrupted
+// case may stop before it reaches the rest of its normal calls. An explicit
+// empty list is still a measurement, unlike a missing trial_hits field.
+fn compared_trials(Check before, Check after) -> option<text> {
+    if !before.passed || !after.passed || option_unwrap_or(before.inputs,0) == 0 ||
+       option_unwrap_or(after.inputs,0) == 0 { return none(); }
+    let previous = before.trial_hits?;
+    let current = after.trial_hits?;
+    if previous == current { return some(""); }
+    let old = set_from(previous);
+    let active = set_from(current);
+    let removed = [for name in previous if !set_contains(active,name) { name }];
+    let added = [for name in current if !set_contains(old,name) { name }];
+    some(hit_group("Baseline only","baseline",removed) + hit_group("Current only","current",added))
+}
+
+fn changed_suites() -> text {
+    "<div class='compare-actions' hidden><span id='change-count'></span>" +
+    "<button id='copy-changed'>" + icon("copy") + "Copy command</button>" +
+    "<button class='live-only' id='select-changed'>Add to selection</button></div>"
+}
+
 // Compare actual test outcomes only. A timed-out suite can have no
 // results, or a partial list. Suite and coverage failures stay separate.
 fn comparison(Report current, Report earlier) -> text {
-    let mut prior = map<(text,text),bool>();
+    let mut prior = map<(text,text),Check>();
     for suite in earlier.suites {
         if let some(results) = suite.results {
-            for name, check in results { put(prior,(suite.name,name),check.passed); }
+            for name, check in results { put(prior,(suite.name,name),check); }
         }
     }
     let mut failing = list<text>();
     let mut passing = list<text>();
     let mut repeated = list<text>();
+    let mut differences = list<text>();
+    let mut measured = 0;
+    let mut unmeasured = 0;
     let mut matched = 0;
     let mut counted = 0;
     for suite in current.suites {
@@ -46,11 +71,22 @@ fn comparison(Report current, Report earlier) -> text {
         for index, name in suite.cases {
             let some(check) = map_get(results,name) else { continue; };
             counted += 1;
-            let some(passed) = map_get(prior,(suite.name,name)) else { continue; };
+            let some(before) = map_get(prior,(suite.name,name)) else { continue; };
             matched += 1;
-            if passed && check.passed { continue; }
+            if before.passed && check.passed {
+                if let some(delta) = compared_trials(before,check) {
+                    measured += 1;
+                    if delta != "" {
+                        push(differences,"<article class='case-diff'>" + compared_case(suite.name,name,index) +
+                            delta + "</article>");
+                    }
+                } else if option_unwrap_or(before.inputs,0) > 0 && option_unwrap_or(check.inputs,0) > 0 {
+                    unmeasured += 1;
+                }
+                continue;
+            }
             let row = compared_case(suite.name,name,index);
-            if passed { push(failing,row); }
+            if before.passed { push(failing,row); }
             else if check.passed { push(passing,row); }
             else { push(repeated,row); }
         }
@@ -68,6 +104,21 @@ fn comparison(Report current, Report earlier) -> text {
     if list_len(failing) > 0 { push(counts,f"<span class='worse'>{list_len(failing)} now failing</span>"); }
     if list_len(passing) > 0 { push(counts,f"<span class='better'>{list_len(passing)} now passing</span>"); }
     if list_len(repeated) > 0 { push(counts,f"{list_len(repeated)} still failing"); }
+    let mut trials = "";
+    if measured > 0 {
+        let count = list_len(differences);
+        push(counts,f"Trial coverage changed · {count}/{measured}");
+        trials = "<p>Function lists compare passing tests with measured input trials in both runs. " +
+            "Each change applies to one test. Select a function to check its current coverage.</p>" +
+            compared_group("Tests reaching different functions","trial-changes",differences);
+    }
+    if unmeasured > 0 {
+        trials += f"<p>Passing tests missing trial measurements in one or both runs · {unmeasured}. " +
+            "Enable measurement in both runs to compare compiler and standard library calls during trials.</p>";
+    }
+    let actions = if list_len(failing)+list_len(passing)+list_len(differences) > 0 {
+        changed_suites()
+    } else { "" };
     let missing = case_total(current) - counted;
     let old = map_len(prior);
     let mut context = f"Stage {earlier.stage}";
@@ -82,6 +133,6 @@ fn comparison(Report current, Report earlier) -> text {
     f"<p>Baseline · {context}</p><p class='differences'>" + text_join(notes," ") + "</p>" +
     f"<p>Only results with matching suite and test names are compared. Current only · {counted - matched}" +
     f" · Baseline only · {old - matched} · No current result · {missing}</p>" +
-    compared_group("Now failing","worse",failing) + compared_group("Now passing","better",passing) +
-    compared_group("Still failing","unchanged",repeated) + "</details>"
+    actions + compared_group("Now failing","worse",failing) + compared_group("Now passing","better",passing) +
+    compared_group("Still failing","unchanged",repeated) + trials + "</details>"
 }
