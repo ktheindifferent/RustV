@@ -330,6 +330,11 @@ and transformer entries. Exclude incidental imports like the math and
 byte helpers from its direct-call count. Check discovery with
 `python3 tests/contract_runner.py`.
 
+Run `python3 tools/contracts.py stdlib.filesystem stdlib.color_input stdlib.compression stdlib.url_inputs --sdk-coverage --stage 2 --seed 661243 --cases 384 --timeout 1200`.
+These suites target `fs`, `color`, `hash` and `url` under different file
+names. Check both the module mapping and the direct calls. A probe may
+record a hit even if the suite omits the function from its report.
+
 Run `python3 tools/contracts.py stdlib.spatial --stage 2 --cases 2048 --seed 821771 --sdk-coverage --timeout 1200`.
 The graph and tensor operations need direct calls inside trials.
 The fixed examples in `tests/contracts/stdlib/spatial.rv` alone miss

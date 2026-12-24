@@ -140,6 +140,9 @@ In a measured report, **Direct calls** counts functions reached during
 trials by a test that references them. A dashed outline marks a function
 without a matching trial in this suite. The expanded source summary
 lists functions with no match across all suites.
+For example, `stdlib.filesystem` calls `fs.read_range_stamped` on a copy.
+It checks byte ranges that start inside a UTF-8 character, an extra byte
+past the end and a stale stamp after replacing the copy.
 
 Test Lab runs one job at a time. It keeps the six most recent reports
 in memory and saves the latest one in `build/contracts/last.json` and

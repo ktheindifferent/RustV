@@ -52,6 +52,16 @@ assert {"arduino.compile", "arduino.profile"} <= set(avr["calls"])
 assert {"test_avr_math_results", "test_avr_clock_reads", "test_avr_poll_flags",
         "test_avr_masks_and_logic", "test_avr_interrupt_writes"} <= set(avr["cases"])
 assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 35
+for stem, targets in {
+    "color_input": {"color.parse", "color.packed_rgba", "color.components"},
+    "compression": {"hash.adler32_append", "hash.crc32_append"},
+    "filesystem": {"fs.create_text", "fs.read_range_stamped", "fs.read_text_bounded"},
+    "url_inputs": {"url.host", "url.ip", "url.parse", "url.resolve"},
+}.items():
+    extra, = contracts.select(report["suites"], ["stdlib." + stem])
+    assert targets <= set(extra["calls"]), (stem, targets - set(extra["calls"]))
+    assert all(call.partition(".")[0] in contracts.EXTRA_MODULE_SUITES[extra["name"]]
+               for call in extra["calls"]), stem
 limits, = contracts.select(report["suites"], ["stdlib.json_limits"])
 assert {"json.parse", "json.pointer", "json.replace_at", "json.remove_at"} <= set(limits["calls"])
 assert all(call.startswith("json.") for call in limits["calls"])

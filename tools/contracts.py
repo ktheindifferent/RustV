@@ -35,7 +35,10 @@ DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 EXTRA_MODULE_SUITES = {
     "stdlib.arduino_math": ("arduino",),
     "stdlib.atlas_inputs": ("atlas",),
+    "stdlib.color_input": ("color",),
+    "stdlib.compression": ("hash",),
     "stdlib.csv_records": ("csv",),
+    "stdlib.filesystem": ("fs",),
     "stdlib.fs_bounds": ("fs",),
     "stdlib.fs_stream": ("fs",),
     "stdlib.http_content": ("http", "http_stream"),
@@ -79,6 +82,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.spatial": ("tensor", "autodiff"),
     "stdlib.text_decimal": ("text",),
     "stdlib.ui_view": ("ui",),
+    "stdlib.url_inputs": ("url",),
     "stdlib.vision_inputs": ("vision",),
 }
 # On-disk saves and temporary preview sessions exercise the same public
