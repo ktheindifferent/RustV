@@ -95,3 +95,21 @@ fn test_local_address_ownership() -> result<unit> {
     test.equal(local_bind(some(true), || ok(false), || ok(())), ok(true));
     ok(())
 }
+
+fn test_local_connection_outcomes() -> result<unit> {
+    test.equal(local_connect::<int>(|delay| ok(_Peer::Missing)), ok(none()));
+    test.equal(local_connect::<int>(|delay| ok(_Peer::Refused)), ok(none()));
+    test.equal(local_connect::<int>(|delay| err("denied")), err("denied"));
+    test.equal(local_connect(|delay| ok(_Peer::Ready(delay))), ok(some(0)));
+    trials(|n| {
+        let result = local_connect(|delay| {
+            if delay == 0 { return ok(_Peer::Busy); }
+            if delay != 10 { return err("unexpected retry delay"); }
+            if n % 2 == 0 { return ok(_Peer::Ready(n)); }
+            err("timed out")
+        });
+        let expected = if n % 2 == 0 { ok(some(n)) } else { err("timed out") };
+        test.equal(result, expected);
+        ok(())
+    })
+}

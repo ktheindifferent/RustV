@@ -39,21 +39,15 @@ pub async fn rv_local_connect(
     path: PathBuf,
     timeout_ms: u64,
 ) -> Result<Option<LocalStream>, String> {
-    let result = async {
-        match UnixStream::connect(path).await {
-            Ok(stream) => Ok(Some(connection(stream, timeout_ms))),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e),
+    connect_with(timeout_ms, async || {
+        match UnixStream::connect(&path).await {
+            Ok(stream) => Ok(Peer::v_Ready(connection(stream, timeout_ms))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Peer::v_Missing),
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Ok(Peer::v_Refused),
+            Err(e) => Err(e.to_string()),
         }
-    };
-    bounded(timeout_ms, result).await
+    })
+    .await
 }
 include!("local_frames.rs");
 

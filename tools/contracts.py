@@ -144,7 +144,7 @@ COMPANIONS = {
     ),
     "stdlib.platform": ("archive", "glob_walk", "glob_cursor"),
     "stdlib.output_steps": ("io_write",),
-    "stdlib.io_frame": ("io_frame",),
+    "stdlib.io_frame": ("io_frame", "io"),
     "stdlib.raster_svg_pixels": (
         "raster_svg_numbers", "raster_svg_colors", "raster_svg_paint", "raster_svg_filter_pixels",
         "raster_svg_matrix", "raster_svg_curve",
@@ -204,6 +204,7 @@ FRAGMENTS = {
     "fs_read": (("use std error;", "host fn limit_issue("), ("fn _ceiling(", None)),
     "fs_write": (("copy struct _Prior(", "host fn unix_modes("), ("fn _directory(", None)),
     "fsevents": (("const SCAN =", None),),
+    "io": (("enum _Peer<T>", None),),
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
     # Share the writer's field constructors and the reader's value
     # types with the storage tests. File handles stay in the SDK.

@@ -143,6 +143,7 @@ def main():
     assert {"io.with_reader", "io.with_writer"} <= set(functions["io"]["rustv"])
     assert {"io.stage", "io.stage_detailed", "io.commit", "io.commit_detailed", "io.discard",
             "io.commit_until", "io.commit_until_detailed"} <= set(functions["io"]["rustv"])
+    assert "io.local_connect" in functions["io"]["rustv"]
     assert "io.local_bind" in functions["io"]["rustv"]
     assert "io.local_forward_stdin" in functions["io"]["rustv"]
     assert {"io.local_exchange_line", "io.local_read_line", "io.local_write_line"} <= set(functions["io"]["rustv"])

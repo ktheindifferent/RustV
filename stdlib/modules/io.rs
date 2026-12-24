@@ -120,7 +120,7 @@ pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, Strin
 }
 
 #[allow(unused_parens, unused_braces, unused_variables, non_camel_case_types, non_snake_case)]
-mod pipelines {
+pub(super) mod pipelines {
     use crate as rustv_modules;
     use rustv_std::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/io.rs"));

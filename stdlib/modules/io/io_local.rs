@@ -37,11 +37,11 @@ pub fn rv_read_remaining(reader: TextReader) -> TaskFuture<Result<String, String
 }
 
 #[cfg(unix)]
-pub use super::local_socket::*;
+pub use super::local_socket::{rv_local_connect, *};
 #[cfg(windows)]
-pub use super::local_socket_windows::*;
+pub use super::local_socket_windows::{rv_local_connect, *};
 #[cfg(not(any(unix, windows)))]
-pub use super::local_socket_unavailable::*;
+pub use super::local_socket_unavailable::{rv_local_connect, *};
 
 pub fn rv_read_stdin(limit: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {

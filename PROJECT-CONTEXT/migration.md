@@ -309,7 +309,12 @@ to send a multiblock line with embedded NULs through a local connection.
 adapter compares device and inode before unlinking a refused socket.
 On Windows the ownership check precedes reuse and a pipe is never
 unlinked. Check collisions with `python3 tests/library/streams.py`.
-`core/io.rv` sets the reply budget for `local_exchange_line`. Check both
+`core/io.rv` sets the reply budget for `local_exchange_line` and
+distinguishes absent and refused addresses from a busy pipe. The
+adapter wraps one timer around the entire `local_connect` retry
+loop, including each sleep. Zero disables that timer. In `io_local.rs`
+the explicit `rv_local_connect` selects the public adapter over the
+pipeline helper. The accompanying wildcard exports the remaining API. Check both
 a connected pair and split frames with
 `python3 tools/contracts.py stdlib.io stdlib.io_frame`.
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Framed transport shared by Unix sockets and Windows named pipes.
-async fn bounded<T>(
+async fn bounded<T, E: std::fmt::Display>(
     ms: u64,
-    operation: impl std::future::Future<Output = io::Result<T>>,
+    operation: impl std::future::Future<Output = Result<T, E>>,
 ) -> Result<T, String> {
     if ms == 0 {
         return operation.await.map_err(|error| error.to_string());
@@ -11,6 +11,21 @@ async fn bounded<T>(
         .await
         .map_err(|_| "local socket operation timed out".to_string())?
         .map_err(|error| error.to_string())
+}
+
+use crate::io::pipelines::rv__Peer as Peer;
+
+async fn connect_with(
+    timeout_ms: u64,
+    open: impl AsyncFn() -> Result<Peer<LocalStream>, String>,
+) -> Result<Option<LocalStream>, String> {
+    let dial = crate::io::pipelines::rv_local_connect(async |delay| {
+        if delay != 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+        open().await
+    });
+    bounded(timeout_ms, dial).await
 }
 
 pub async fn rv_local_timeout(stream: LocalStream, timeout_ms: u64) {

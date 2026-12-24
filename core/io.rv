@@ -139,3 +139,18 @@ fn with_writer(path file, mut fn(io.Writer) -> result<unit> invoke) -> result<un
         }
     }
 }
+
+// The transport keeps one deadline around the entire operation. A busy
+// pipe is transient. A missing or refused endpoint completes the attempt.
+enum _Peer<T> { Missing, Refused, Busy, Ready(T) }
+
+fn local_connect<T>(fn(int) -> result<_Peer<T>> attempt) -> result<option<T>> {
+    let mut delay = 0;
+    loop {
+        match attempt(delay)? {
+            _Peer::Missing | _Peer::Refused { return ok(none()); }
+            _Peer::Ready(stream) { return ok(some(stream)); }
+            _Peer::Busy { delay = 10; }
+        }
+    }
+}

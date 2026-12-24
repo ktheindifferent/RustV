@@ -119,7 +119,7 @@ def module_sources(source, directory, parent_paths):
         path = directory / files.get(part, part + ".rs")
         if not path.exists() or part.endswith("_unavailable"):
             continue  # External dependencies, generated RustV and platform stubs.
-        selected = None if names == "*" else set(re.findall(r"\b\w+\b", names))
+        selected = None if "*" in names else set(re.findall(r"\b\w+\b", names))
         yield with_includes(path.read_text(), path.parent), selected
 
 
@@ -154,7 +154,7 @@ ADAPTER_SIGNATURES = {
     "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
     "task.cache", "task.cache_get", "task.cache_put", "task.cache_peek", "task.cache_clear",
     "task.cache_remove", "task.cache_keys", "task.slot_publish",
-    "io.local_read_line", "io.local_write_line", "io.local_forward_stdin", "io.local_bind",
+    "io.local_read_line", "io.local_write_line", "io.local_forward_stdin", "io.local_bind", "io.local_connect",
     "io.write", "io.write_bytes", "io.write_text", "io.flush",
     "io.with_reader", "io.with_writer",
     "io.stage", "io.stage_detailed", "io.commit", "io.commit_detailed", "io.discard",

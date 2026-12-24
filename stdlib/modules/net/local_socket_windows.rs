@@ -61,22 +61,21 @@ pub async fn rv_local_accept(listener:LocalListener,ms:u64)->Result<Option<Local
 }
 pub async fn rv_local_connect(path:PathBuf,ms:u64)->Result<Option<LocalStream>,String> {
     let name=pipe_name(&path).map_err(|e|e.to_string())?;
-    bounded(ms,async {
-        loop {
-            match ClientOptions::new().open(&name) {
-                Ok(pipe)=>{
-                    if !super::windows_private::owned_pipe(pipe.as_raw_handle())? {
-                        return Err(io::Error::new(io::ErrorKind::PermissionDenied,"local pipe belongs to another user"));
-                    }
-                    return Ok(Some(connection(pipe,ms)));
+    connect_with(ms, async || {
+        match ClientOptions::new().open(&name) {
+            Ok(pipe) => {
+                if !super::windows_private::owned_pipe(pipe.as_raw_handle()).map_err(|e| e.to_string())? {
+                    return Err("local pipe belongs to another user".into());
                 }
-                Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(None),
-                Err(e) if e.raw_os_error()==Some(231)=>tokio::time::sleep(Duration::from_millis(10)).await,
-                Err(e)=>return Err(e),
+                Ok(Peer::v_Ready(connection(pipe, ms)))
             }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Peer::v_Missing),
+            Err(e) if e.raw_os_error() == Some(231) => Ok(Peer::v_Busy),
+            Err(e) => Err(e.to_string()),
         }
     }).await
 }
+
 pub async fn rv_local_forward_stdin(stream:LocalStream)->Result<(),String> {
     let runtime=tokio::runtime::Handle::current();
     std::thread::Builder::new().name("rustv-local-stdin".into()).spawn(move || {
