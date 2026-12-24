@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pair with download.rv. Fetch one loopback resource into a staged file.
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std http_stream as wire;
+use std io;
+use std net;
+use std test;
+use std text;
+use std time;
+
+fn endpoint(text url) -> result<text> {
+    let after = option_ok_or(text.strip_prefix(url,"http://127.0.0.1:"),"expected a loopback URL")?;
+    let port = option_ok_or(text.strip_suffix(after,"/download"),"expected /download")?;
+    let number = parse_int(port)?;
+    if number==0 || number>65535 || int_text(number)!=port { return err("invalid port"); }
+    ok(f"127.0.0.1:{number}")
+}
+
+fn accepted(wire.ResponseHead head) -> result<unit> {
+    if head.status!=200 { return err(f"unexpected HTTP {head.status}"); }
+    if is_some(wire.response_header(head,"content-encoding")) { return err("unexpected encoding"); }
+    if is_none(wire.response_header(head,"content-length")) &&
+       is_none(wire.response_header(head,"transfer-encoding")) {
+        return err("download has no explicit message length");
+    }
+    ok(())
+}
+
+fn download(net.Connection peer, text address, io.Writer file) -> result<int> {
+    let request = f"GET /download HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n";
+    net.tcp_write(peer,encoding.bytes(request),5000)?;
+    let mut reader = wire.receiver("GET",256*1024*1024)?;
+    let start = time.monotonic_ms();
+    loop {
+        let elapsed = time.monotonic_ms()-start;
+        if elapsed>=120000 { return err("download deadline expired"); }
+        let timeout = if elapsed>115000 { 120000-elapsed } else { 5000 };
+        let some(block) = net.tcp_read(peer,65536,timeout)? else { return err("read timed out"); };
+        if buf.len(block)==0 {
+            let final = wire.end_response(reader)?;
+            accepted(option_ok_or(final.head,"missing final status")?)?;
+            return ok(final.received);
+        }
+        let part = wire.receive(reader,block)?;
+        if buf.len(part.rest)!=0 { return err("unexpected bytes after download"); }
+        if is_none(reader.head) {
+            if let some(head) = part.state.head { accepted(head)?; }
+        }
+        if buf.len(part.data)!=0 { io.write(file,part.data)?; }
+        reader = part.state;
+    }
+}
+
+fn main() -> result<unit> {
+    let inputs = args();
+    if list_len(inputs)!=2 { return err("usage: receive URL OUTPUT"); }
+    let address = endpoint(path_text(inputs[0])?)?;
+    let peer = net.tcp_connect(address,5000)?;
+    let saved = io.with_writer(inputs[1], |out| download(peer,address,out));
+    net.tcp_close(peer);
+    let count = saved?;
+    io.write_line(f"Saved {count} bytes")
+}
+
+fn test_receive_address() -> result<unit> {
+    let prefix = "http://127.0.0.1:";
+    test.equal(endpoint(prefix+"321/download")?,"127.0.0.1:321");
+    for port in ["0","01","65536","+80"," 80","80@other:80","80\r\nHost:x","80/query"] {
+        test.equal(is_err(endpoint(prefix+port+"/download")),true);
+    }
+    ok(())
+}
+
+fn rx_loopback(path file, bytes raw) -> result<result<int>> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(room.address,5000)?;
+    let server = option_ok_or(net.tcp_accept(room,5000)?,"timed out")?;
+    net.listener_close(room);
+    for i in 0..buf.len(raw) { net.tcp_write(server,raw[i..i+1],5000)?; }
+    net.tcp_finish(server,5000)?;
+    let got = io.with_writer(file,|f| download(client,room.address,f));
+    net.tcp_close(client);
+    net.tcp_close(server);
+    ok(got)
+}
+
+fn test_receive_staged_file() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"result");
+    io.with_writer(file,|w| io.write(w,b"existing"))?;
+    for raw in [
+        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nab",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nab",
+        b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 1\r\n\r\na",
+        b"HTTP/1.1 200 OK\r\n\r\nab",
+        b"HTTP/1.1 404 No\r\nContent-Length: 1\r\n\r\nx",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n"
+    ] {
+        test.equal(is_err(rx_loopback(file,raw)?),true);
+        test.equal(fs.read_bounded(file,64)?,b"existing");
+    }
+    let raw = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\nX-End: yes\r\n\r\n";
+    let saved = rx_loopback(file,raw)?;
+    test.equal(saved?,2);
+    test.equal(fs.read_bounded(file,64)?,b"ok");
+    ok(())
+}

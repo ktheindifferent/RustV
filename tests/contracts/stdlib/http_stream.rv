@@ -3,6 +3,7 @@ use std http_stream as wire;
 use std bytes as buf;
 use std encoding;
 use std text;
+use std test;
 use std webapp;
 
 fn wire_parts(wire.Decoder state, bytes data) -> result<wire.Decoder> {
@@ -318,5 +319,202 @@ fn test_http_stream_reply_budgets() -> result<unit> {
     let max_reply = wire.reply(200,"text/plain",body)?;
     if !buf.ends_with(wire.start(max_reply,true,0)?,b"Content-Length: 16777216\r\n\r\n") ||
         is_ok(wire.reply(200,"text/plain",buf.concat(body,b"!"))) { return err("fixed body cap"); }
+    ok(())
+}
+
+fn rx_sample() -> bytes {
+    buf.join([
+        b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </img>\r\n\r\n",
+        b"HTTP/1.1 200 All good\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n",
+        b"Transfer-Encoding: Chunked\r\nTrailer: X-Time\r\n\r\n",
+        b"3;a=ok\r\nABC\r\n2;note=\"id; 1\"\r\n",hex"00ff",
+        b"\r\n0\r\nX-Time: 16\r\n\r\n"
+    ],b"")
+}
+
+fn test_rx_batch() -> result<unit> {
+    let raw = rx_sample();
+    let answer = wire.response(raw,"GET",5)?;
+    let head = answer.head;
+    test.equal((head.version,head.status,head.reason),("HTTP/1.1",200,"All good"));
+    test.equal(wire.response_headers(head,"SET-cookie"),["a=1","b=2"]);
+    test.equal(wire.response_header(head,"Set-Cookie"),some("a=1"));
+    test.equal(wire.response_header(head,"link"),none());
+    test.equal(wire.response_header(head,"x-time"),none());
+    test.equal(answer.body,hex"41424300ff");
+    test.equal(list_len(answer.interim),2);
+    test.equal(answer.interim[0].status,100);
+    test.equal(wire.response_header(answer.interim[1],"link"),some("</img>"));
+    test.equal(answer.trailers,[("x-time","16")]);
+    test.equal(is_err(wire.response(raw,"GET",4)),true);
+    test.equal(is_err(wire.response(buf.concat(raw,b"next"),"GET",5)),true);
+    test.equal(is_err(wire.receiver("bad verb",1)),true);
+    ok(())
+}
+
+fn test_rx_every_cut() -> result<unit> {
+    let raw = rx_sample();
+    let tail = b"HTTP/1.1 204 No Content\r\n\r\n";
+    let zero = wire.receiver("GET",5)?;
+    for n in 0..buf.len(raw)+1 {
+        let a = wire.receive(zero,raw[..n])?;
+        test.equal(a.state.received,buf.len(a.data));
+        test.equal(a.state.complete,n==buf.len(raw));
+        test.equal(is_err(wire.end_response(a.state)),n!=buf.len(raw));
+        let b = wire.receive(a.state,buf.concat(raw[n..],tail))?;
+        test.equal(b.state.complete && b.state.reusable && !b.state.switched,true);
+        test.equal(buf.concat(a.data,b.data),hex"41424300ff");
+        test.equal(b.rest,tail);
+        test.equal(wire.response(b.rest,"GET",0)?.head.status,204);
+    }
+    let mut state = zero;
+    let mut data = b"";
+    for i in 0..buf.len(raw) {
+        let out = wire.receive(state,raw[i..i+1])?;
+        state = out.state;
+        data = buf.concat(data,out.data);
+        test.equal(state.received,buf.len(data));
+    }
+    test.equal(wire.end_response(state)?.reusable,false);
+    test.equal(data,hex"41424300ff");
+    ok(())
+}
+
+fn test_rx_no_body_and_transitions() -> result<unit> {
+    let header = b"HTTP/1.1 200 OK\r\nContent-Length: 555555555555555555555555555\r\n\r\n";
+    let empty = wire.receive(wire.receiver("HEAD",0)?,buf.concat(header,b"hello"))?;
+    test.equal(empty.state.complete && empty.state.reusable,true);
+    test.equal((empty.data,empty.rest),(b"",b"hello"));
+    test.equal(is_err(wire.response(header,"GET",~0)),true);
+    let next = wire.response(b"HTTP/1.1 304 Not Modified\r\nTransfer-Encoding: chunked\r\n\r\n","GET",0)?;
+    test.equal((next.head.status,next.body),(304,b""));
+    let old = wire.receiver("GET",0)?;
+    let up = wire.receive(old,b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: chat\r\n\r\nhi")?;
+    test.equal(up.state.complete && up.state.switched && !up.state.reusable,true);
+    test.equal(up.rest,b"hi");
+    let tunnel = wire.receive(wire.receiver("CONNECT",0)?,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\nrest")?;
+    test.equal(tunnel.state.complete && tunnel.state.switched && !tunnel.state.reusable,true);
+    test.equal(tunnel.rest,b"rest");
+    let denied = wire.response(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\nno","CONNECT",2)?;
+    test.equal(denied.body,b"no");
+    test.equal(is_err(wire.receive(old,b"HTTP/1.1 101 Switching\r\n\r\n")),true);
+    test.equal(is_err(wire.receive(old,b"HTTP/1.1 204 Empty\r\nContent-Length: 0\r\n\r\n")),true);
+    test.equal(is_err(wire.receive(old,b"HTTP/1.1 100 Wait\r\nTransfer-Encoding: chunked\r\n\r\n")),true);
+    test.equal(is_err(wire.response(b"HTTP/1.1 205 Reset\r\nContent-Length: 1\r\n\r\nx","GET",8)),true);
+    ok(())
+}
+
+fn test_rx_lengths_and_eof() -> result<unit> {
+    let seed = wire.receiver("GET",4)?;
+    let item = wire.receive(seed,b"HTTP/1.0 404 \r\n\r\nabc")?;
+    test.equal(item.state.complete || item.state.reusable,false);
+    test.equal(item.data,b"abc");
+    let end = wire.receive(item.state,b"d")?;
+    test.equal(end.data,b"d");
+    test.equal(is_err(wire.receive(end.state,b"e")),true);
+    test.equal(wire.end_response(end.state)?.received,4);
+    let fixed = wire.receive(seed,b"HTTP/1.1 200 OK\r\nContent-Length: 4, 4\r\nContent-Length: 4\r\n\r\n12")?;
+    test.equal(fixed.state.complete,false);
+    test.equal(is_err(wire.end_response(fixed.state)),true);
+    let all = wire.receive(fixed.state,b"34XY")?;
+    test.equal(all.state.reusable && all.state.complete,true);
+    test.equal((all.data,all.rest),(b"34",b"XY"));
+    let closed = wire.receive(seed,b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: Keep-Alive, CLOSE\r\n\r\n")?;
+    test.equal(closed.state.complete && !closed.state.reusable,true);
+    for value in ["4, 3","-2","4x","5","0,","0 0","","18446744073709551616"] {
+        test.equal(is_err(wire.receive(seed,encoding.bytes(f"HTTP/1.1 200 OK\r\nContent-Length: {value}\r\n\r\n"))),true);
+    }
+    ok(())
+}
+
+fn test_rx_refuse_bad_framing() -> result<unit> {
+    let zero = wire.receiver("POST",~0)?;
+    for bad in [
+        b"HTTP/1.1 200 OK\n\n",
+        b"HTTP/1.1 200 OK\r \r\n",
+        b"HTTP/2.0 200 OK\r\n\r\n",
+        b"HTTP/1.1 999 No\r\n\r\n",
+        b"HTTP/1.1 2000 Other\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\n Bad: header\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nConnection: bad key\r\n\r\n",
+        b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: deflate,chunked\r\n\r\n"
+    ] { test.equal(is_err(wire.receive(zero,bad)),true); }
+    let start = wire.receive(zero,b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")?.state;
+    for bad in [
+        b"-1\r\n",b"10000000000000000\r\n",b"F;=abc\r\n",b"3\r\nabcd\r\n",
+        b"0\r\nContent-Length: 1\r\n\r\n",b"0\r\nSet-Cookie: bad\r\n\r\n"
+    ] { test.equal(is_err(wire.receive(start,bad)),true); }
+    let max = wire.receive(start,b"ffffffffffffffff\r\n")?;
+    test.equal(is_err(wire.end_response(max.state)),true);
+    test.equal(is_err(wire.receive(zero,buf.join([b"HTTP/1.1 102 Processing\r\n\r\n";17],b""))),true);
+    let large = buf.concat(b"HTTP/1.1 200 OK\r\n",buf.join([b"X: value\r\n";101],b""));
+    test.equal(is_err(wire.receive(zero,large)),true);
+    ok(())
+}
+
+fn rx_shorter(int a, int b) -> int { if a<b { a } else { b } }
+
+fn test_rx_fragmented_round_trips() -> result<unit> {
+    trials(|n| {
+        let size = n%513;
+        let body = sample_bytes(n,size);
+        let mut blocks = list<bytes>();
+        if n%2==0 {
+            let fixed = wire.reply(200,"application/octet-stream",body)?;
+            push(blocks,wire.start(fixed,false,0)?);
+        } else {
+            let stream = wire.stream(200,"application/octet-stream")?;
+            push(blocks,wire.start(stream,false,0)?);
+            let mut k = 0;
+            while k<size {
+                let end = rx_shorter(size,k+1+(n>>4)%103);
+                push(blocks,wire.chunk(body[k..end])?);
+                k = end;
+            }
+            push(blocks,wire.finish());
+        }
+        let raw = buf.join(blocks,b"");
+        let mut reader = wire.receiver("GET",size)?;
+        let mut pos = 0;
+        let mut total = 0;
+        while pos<buf.len(raw) {
+            let end = rx_shorter(buf.len(raw),pos+1+(n>>12)%97);
+            let part = wire.receive(reader,raw[pos..end])?;
+            let seen = total+buf.len(part.data);
+            reader = part.state;
+            if seen>size || part.data!=body[total..seen] || seen!=reader.received ||
+                reader.complete!=(end==buf.len(raw)) || part.rest!=b"" {
+                return err("corrupt or incomplete fragment");
+            }
+            total = seen;
+            pos = end;
+        }
+        let head = option_ok_or(reader.head,"missing headers")?;
+        if head.status!=200 || total!=size || reader.reusable { return err("wrong response"); }
+        if size>0 && is_ok(wire.response(raw,"GET",size-1)) { return err("accepted too much data"); }
+        ok(())
+    })
+}
+
+fn test_rx_metadata_limits() -> result<unit> {
+    let r = wire.receiver("GET",8)?;
+    let header = b"HTTP/1.1 200 OK\r\n";
+    let full = buf.concat(b"X: ",buf.join([b"x";8189],b""));
+    let big = wire.receive(r,buf.concat(header,full))?.state;
+    test.equal(is_err(wire.receive(big,b"x")),true);
+    let field = buf.concat(full,b"\r\n");
+    let ok_head = buf.concat(header,buf.join([field;3],b""));
+    let first = wire.receive(r,ok_head)?.state;
+    test.equal(is_err(wire.receive(first,field)),true);
+    let started = wire.receive(r,b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")?.state;
+    let trailing = wire.receive(started,b"0\r\n")?.state;
+    test.equal(is_err(wire.receive(trailing,buf.join([b"X: 1\r\n";33],b""))),true);
+    test.equal(is_err(wire.receive(started,buf.join([b"0";1025],b""))),true);
+    let early = wire.receive(r,b"HTTP/1.1 103 Hints\r\nConnection: close\r\n\r\n")?.state;
+    let reply = wire.receive(early,b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")?;
+    test.equal(reply.state.complete && !reply.state.reusable,true);
     ok(())
 }

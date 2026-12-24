@@ -84,3 +84,22 @@ With the sample recording the second call returns IDs 8 through 12. Passing 12 s
 2. Capture the parsed recording in both callbacks of [http_stream.Service](api/http_stream.md#set-connection-limits). The response callback selects a fixed download, a streamed page or an event feed from the path and headers.
 3. Return the next fragment for each zero-based index. Use [html.page_parts](api/html.md#show-progress-as-data-arrives) around escaped markup or [sse.block](api/sse.md#send-a-sequence) around JSON. Return `ok(none())` after the last fragment. The server handles chunk boundaries and closes the connection.
 4. Stop the example with Ctrl+C. In a larger application, keep the cancellation token and call `task.cancel` to stop accepting clients and interrupt active work. Wait for the summary before closing the listener.
+
+## Receive a file
+
+Serve a file in one terminal. In another terminal, replace the example URL with the one printed by the server.
+
+```sh
+build/rustv1 run examples/web/download.rv -- README.md
+```
+
+```sh
+build/rustv1 run examples/web/receive.rv -- http://127.0.0.1:8000/download copy.md
+cmp README.md copy.md
+```
+
+[Receive](../examples/web/receive.rv) accepts the loopback server's exact URL form. It asks for one response and a closed connection, reads in blocks of up to 64 KiB and passes each block to [http_stream.receive](api/http_stream.md#read-a-response). It allows 256 MiB, five seconds per read and two minutes for the read loop.
+
+A complete download requires HTTP 200, explicit framing and no content encoding. Any unexpected bytes before the connection closes fail the transfer. [io.with_writer](api/io.md) discards the staged copy when parsing or reading fails. Stop the server with Ctrl+C.
+
+For general HTTP clients, including HTTPS, use [std http](api/http.md). This example demonstrates the codec on a local socket.

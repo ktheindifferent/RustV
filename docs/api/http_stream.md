@@ -1,6 +1,6 @@
 # Frame HTTP requests and streamed replies
 
-Use `std http_stream` to process one HTTP/1.1 exchange per connection. The codec works on bytes in the Playground. In an application, [http.serve_streams](http.md#stream-a-response) handles the network, deadlines, HEAD requests and connection cleanup.
+Use `std http_stream` to decode requests and responses and write replies. The codec works on bytes in the Playground. In an application, [http.serve_streams](http.md#stream-a-response) handles the network, deadlines, HEAD requests and connection cleanup.
 
 ## Read a request
 
@@ -68,6 +68,84 @@ Collect every matching header in arrival order. Check the count before using a f
 ### `http_stream.trailers`
 
 Read the separate trailing fields of a chunked body as lowercase names and trimmed values. Up to 32 fields in 32 KiB are allowed. Only `X-` fields, Digest, Content-Digest and Repr-Digest are accepted. Treat these as unverified metadata. They never replace earlier headers.
+
+## Read a response
+
+Use [std http](http.md) for an application request. If you already own a byte stream, start a reader with the method you sent. Here a hint arrives before the final headers. The body, chunk sizes and line endings cross packet boundaries. The last packet also carries the response to a second request.
+
+```rustv playground
+use std http_stream as wire;
+use std bytes as buf;
+use std encoding;
+
+fn main() -> result<unit> {
+    let mut r = wire.receiver("GET",32)?;
+    let mut more = b"";
+    for packet in [
+        b"HTTP/1.1 103 Hints\r\nLink: </logo>\r\n\r\nHTTP/1.1 200 OK\r",
+        b"\nX-Tag: sun\r\nX-Tag: map\r\nTransfer-Encoding: chunked\r\n\r\n4\r\npi",
+        b"ne\r\n0\r\nX-Row: 7\r\n\r\nHTTP/1.1 204 Empty\r\n\r\n"
+    ] {
+        let part = wire.receive(r,packet)?;
+        if buf.len(part.data)>0 { print(encoding.text(part.data)?); }
+        r = part.state;
+        more = part.rest;
+    }
+    let head = option_ok_or(r.head,"missing response")?;
+    print(int_text(r.interim[0].status));
+    print(option_unwrap_or(wire.response_header(head,"X-Tag"),""));
+    print(text_join(wire.response_headers(head,"x-tag"),", "));
+    print(f"{r.received} bytes");
+    let next = wire.response(more,"GET",0)?;
+    print(int_text(next.head.status));
+    let old = wire.receive(wire.receiver("GET",8)?,b"HTTP/1.0 200 OK\r\n\r\nsea")?;
+    let last = wire.end_response(old.state)?;
+    print(int_text(last.received));
+    ok(())
+}
+```
+
+```text
+pi
+ne
+103
+sun
+sun, map
+4 bytes
+204
+3
+```
+
+### `http_stream.receiver`
+
+Use the original case-sensitive method and a total body budget in bytes. The reader handles HTTP/1.0 and HTTP/1.1. The method determines the [message length](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3) for HEAD and successful CONNECT. Up to 16 [interim responses](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2) can precede the final status. A 101 switch needs HTTP/1.1, an Upgrade field and the matching Connection token.
+
+### `http_stream.receive`
+
+Pass any byte fragment and keep the returned `state`. Process `data` before reading again. The state keeps metadata and the unfinished line. Output excludes chunk framing. A fragment can contain half a character, so decode text only across complete character boundaries. Content encodings such as gzip belong to the caller.
+
+- Inspect `head` when it appears. A successful parse includes error statuses such as 404. Publish a download only after validating the status, fields, body and trailers. The [loopback example](../web-forms.md#receive-a-file) stages it on disk.
+- When `complete` becomes true, preserve `rest` for the next expected message. `reusable` signals that the response framing allows reuse. Also check the original request and connection policy. Reject unexplained trailing bytes.
+- For 101 or a successful CONNECT, `switched` is true. Verify the requested upgrade or tunnel and its negotiated protocol before passing `rest` to it. A successful CONNECT ignores length and transfer fields.
+- A body can use Content-Length, chunked transfer coding or connection close. Reject ambiguous framing, different length spellings, data on 205, invalid extensions and unsupported body transfer codings. HEAD and 304 metadata never cause a body read. A 204 or informational response forbids both length and transfer fields.
+- Status and fields allow ASCII and require CRLF. Each line fits 8 KiB. The initial headers and all interim blocks together fit 32 KiB with at most 100 fields per block. Trailer fields have a separate 32 KiB budget and a limit of 32 fields. Only `X-` fields and the digest names accepted by [request trailers](#read-a-request) are supported. The parser does not verify digests.
+- Allow up to 65,536 nonempty chunks, 1 KiB size lines and 1 MiB total chunk framing. Set socket and overall deadlines separately. On a parse error, discard the output and close the connection.
+
+### `http_stream.end_response`
+
+Signal an orderly end of stream. This finishes a close-delimited body, rejects premature EOF in all other unfinished states and clears `reusable`. A timeout or read error must stay a failure. If you must detect truncation, require explicit framing.
+
+### `http_stream.response`
+
+Parse a complete byte buffer including EOF. Return the final head, interim blocks, body and trailers. Extra bytes are an error. Use `receive` if the buffer can include another response or protocol data.
+
+### `http_stream.response_header`
+
+Return the first value by case-insensitive name. Pass a single interim or final head. Trailers remain separate.
+
+### `http_stream.response_headers`
+
+Return all matching values in wire order. Two Set-Cookie fields remain two strings.
 
 ## Write replies
 

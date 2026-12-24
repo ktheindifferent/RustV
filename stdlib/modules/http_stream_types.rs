@@ -11,3 +11,7 @@ pub type Producer = rv_Producer;
 pub type Handler = rv_Handler;
 pub type Content = rv_Content;
 pub type Frame = rv_Frame;
+pub type ResponseHead = rv_ResponseHead;
+pub type Receiver = rv_Receiver;
+pub type Received = rv_Received;
+pub type Response = rv_Response;

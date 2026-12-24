@@ -244,6 +244,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) | Draw island maps with a tile palette, searchable menus, modal settings and 64 undo steps. |
 | [Loop Room](examples/lantern/loop_room.rv) | Paint notes, mix six voices in [nested panes](docs/lantern.md#mix-a-loop-in-nested-panes) and save a loop. |
 | [Signal Desk](examples/lantern/signal_desk.rv) | Filter and sort a [virtual table](docs/api/datagrid.md), pin a detail chart and copy a range as CSV. |
+| [File receiver](docs/web-forms.md#receive-a-file) | Stream a local download into a staged file and discard it if the response is incomplete. |
 | [File server](examples/web/download.rv) | Run `build/rustv1 run examples/web/download.rv -- README.md` for a local download with [resumable byte ranges](docs/api/http_stream.md#resume-a-download). |
 | [Weather relay](docs/web-forms.md#watch-a-recording-arrive) | Watch a temperature chart update as data arrives, download a CSV or resume the same readings in a RustV client. |
 | [Fieldbook](docs/web-forms.md) | Plot sensor readings from several CSV files, validate uploads and resume an event feed in a local RustV server. |

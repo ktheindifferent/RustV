@@ -28,7 +28,7 @@ PARTS = {
     "encoding": ("encoding_sync",),
     "error": ("error_context",),
     "fat": ("fat_tables",),
-    "http_stream": ("calendar", "utc", "http_date", "http_content"),
+    "http_stream": ("calendar", "utc", "http_date", "http_content", "http_response"),
     "initrd": ("cpio",),
     "music": ("notes",),
     "physics": ("physics_contacts", "physics_solver"),

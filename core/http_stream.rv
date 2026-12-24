@@ -267,12 +267,17 @@ fn _chunk_size(text raw, int limit) -> result<int,int> {
     while i < buf.len(line) {
         let value = _hex(line[i]);
         if value == 16 { break; }
+        if value>limit || size>(limit-value)/16 { return err(413); }
         size = size * 16 + value;
-        if size > limit { return err(413); }
         i += 1;
     }
     if i == 0 || !_extensions(line,i) { return err(400); }
     ok(size)
+}
+
+fn _informational(text name) -> bool {
+    text.starts_with(name,"x-") || name=="content-digest" ||
+        name=="repr-digest" || name=="digest"
 }
 
 fn _consume(mut Decoder state) -> result<Decoder,int> {
@@ -304,8 +309,7 @@ fn _consume(mut Decoder state) -> result<Decoder,int> {
         if list_len(state.request.tail) >= 32 { return err(431); }
         let (name,value) = _field(line)?;
         // Only informational trailers. Never mix them with request headers.
-        if !text.starts_with(name,"x-") && name != "content-digest" &&
-            name != "repr-digest" && name != "digest" { return err(400); }
+        if !_informational(name) { return err(400); }
         push(state.request.tail,(name,value));
     } else { return err(400); }
     ok(state)
@@ -315,6 +319,34 @@ fn decoder(int max_body) -> result<Decoder> {
     if max_body > _BODY { return err("request limit exceeds 16 MiB"); }
     let empty = Request("","","",b"",list<(text,text)>(),list<(text,text)>());
     ok(Decoder(max_body,_Phase::Start,empty,_empty(),false,0,_empty(),0,0))
+}
+
+fn _line_limit(bool chunk) -> int { if chunk { 1024 } else { _LINE } }
+fn _metadata_limit(bool chunk) -> int { if chunk { _FRAME } else { _HEAD } }
+
+// A carriage return can arrive in one read and the line feed in the
+// next. Return the first unread position so a body can follow in the
+// same buffer. The caller selects the error for a long start line.
+fn _scan_line(mut _Store line, mut bool cr, bytes data, int first, bool chunk)
+    -> result<(_Store,bool,int,bool),int> {
+    let n = buf.len(data);
+    let cap = _line_limit(chunk);
+    let mut pos = first;
+    if !cr {
+        while pos<n && data[pos]!=13 {
+            if data[pos]==10 { return err(400); }
+            if pos-first>=cap-line.size { return err(431); }
+            pos += 1;
+        }
+        line = _append(line,data[first..pos]);
+        if pos<n { cr = true; pos += 1; }
+    }
+    let done = cr && pos<n;
+    if done {
+        if data[pos]!=10 { return err(400); }
+        pos += 1;
+    }
+    ok((line,cr,pos,done))
 }
 
 fn feed(mut Decoder state, bytes data) -> result<Decoder,int> {
@@ -336,28 +368,18 @@ fn feed(mut Decoder state, bytes data) -> result<Decoder,int> {
 
         let first = pos;
         let chunk = state.phase == _Phase::Size || state.phase == _Phase::Break;
-        let cap = if chunk { 1024 } else { _LINE };
-        if !state.cr {
-            while pos < n && data[pos] != 13 {
-                if data[pos] == 10 { return err(400); }
-                if pos-first >= cap-state.line.size {
-                    if state.phase == _Phase::Start { return err(414); }
-                    if chunk { return err(400); }
-                    return err(431);
-                }
-                pos += 1;
-            }
-            state.line = _append(state.line,data[first..pos]);
-            if pos < n { state.cr = true; pos += 1; }
+        let scanned = _scan_line(state.line,state.cr,data,first,chunk);
+        if let err(code) = scanned {
+            if code==431 && state.phase==_Phase::Start { return err(414); }
+            if chunk { return err(400); }
+            return err(code);
         }
-        let done = state.cr && pos < n;
-        if done {
-            if data[pos] != 10 { return err(400); }
-            pos += 1;
-        }
+        let (line,cr,next,done) = scanned?;
+        state.line = line;
+        state.cr = cr;
+        pos = next;
         state.overhead += pos-first;
-        if chunk && state.overhead > _FRAME { return err(413); }
-        if !chunk && state.overhead > _HEAD { return err(431); }
+        if state.overhead>_metadata_limit(chunk) { return err(if chunk { 413 } else { 431 }); }
         if done { state = _consume(state)?; }
     }
     ok(state)

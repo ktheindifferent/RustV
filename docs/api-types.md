@@ -446,6 +446,22 @@ Opaque state for one [HTTP request](api/http_stream.md#read-a-request). After a 
 
 A decoded `text method`, `text path`, `text query` and `bytes body`. Read fields through `http_stream.header`, `http_stream.headers` and `http_stream.trailers`.
 
+### `http_stream.ResponseHead`
+
+An interim or final [response](api/http_stream.md#read-a-response) has `text version`, `int status`, `text reason` and `list<(text, text)> fields` with lowercase names in arrival order. Use the status code for decisions.
+
+### `http_stream.Receiver`
+
+A response in progress exposes `list<http_stream.ResponseHead> interim`, `option<http_stream.ResponseHead> head`, `int received`, `list<(text, text)> trailers`, `bool complete`, `bool switched` and `bool reusable`. Keep this state between reads.
+
+### `http_stream.Received`
+
+One step returns `http_stream.Receiver state`, `bytes data` from the body and `bytes rest` after the message.
+
+### `http_stream.Response`
+
+A complete buffered response has `http_stream.ResponseHead head`, `list<http_stream.ResponseHead> interim`, `bytes body` and `list<(text, text)> trailers`.
+
 ### `http_stream.Reply`
 
 A checked [fixed or streaming response](api/http_stream.md#write-replies). Add custom fields with `http_stream.with_header`.

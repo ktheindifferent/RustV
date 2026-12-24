@@ -1111,6 +1111,16 @@ reader, deadlines, cancellation and a producer gated by the client's
 first read. Try [Weather relay](../docs/web-forms.md#watch-a-recording-arrive)
 to exercise the same recording as HTML, CSV and events.
 
+`core/http_response.rv` shares the line scanner, chunk extension grammar
+and trailer policy with `core/http_stream.rv`. The request side caps a
+buffered body. The response side returns each fragment directly. Pass
+the original method for HEAD and CONNECT, preserve bytes after the
+boundary and signal EOF only after a clean close. Keep the response
+types in the docs inventory and the source in all HTTP codec lists.
+Run `python3 tools/contracts.py stdlib.http_stream stdlib.http_content`
+and `build/rustv1 test examples/web/receive.rv` for fragmented reads,
+reply round trips and failed local downloads. See [Receive a file](../docs/web-forms.md#receive-a-file).
+
 `core/http_content.rv` gives a request its own bounded reader or chunk
 producer. Stored callbacks live in records because an ordinary borrowed
 callback cannot outlive its call. Send `begin` and then call `next` once
