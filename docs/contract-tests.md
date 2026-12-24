@@ -1742,6 +1742,27 @@ happens when a local has the name of a collection constructor. For example,
 The tests also compare the emitted text of byte literals in native
 and hosted code, including empty literals and incomplete hex pairs.
 
+## Check folded constants
+
+```sh
+python3 tools/contracts.py compiler.constants language.diagnostics --stage 2 --cases 128 --seed 583512 --timeout 1200
+python3 tools/contracts.py language.diagnostics --stage 2 --replay 18446744073709551615
+```
+
+The [RustV source generator](../tests/contracts/language/diagnostics.rv)
+checks forward references, both shift directions and bitwise complements
+for all eight integer types. Each declaration compares the folded value
+with an expected integer computed using division and multiplication.
+If the comparison fails, a division by zero must surface. Separate cases
+require that same diagnostic when evaluation reaches the division.
+
+The last line varies by input. It checks valid expressions, overflow,
+short-circuit evaluation, unknown names, dependency cycles and type
+errors. A multibyte label precedes the expression so the diagnostic must
+use the right byte range and character column. Before generated trials
+the test checks all 160 combinations of eight types and twenty final
+expressions. Replay skips the sweep.
+
 ## Check generated arithmetic programs
 
 ```sh

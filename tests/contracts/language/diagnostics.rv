@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Closed grammars for matches and generic types. Only the type checker sees
-// these programs. Each input generates a complete, replayable file.
+// Closed grammars for patterns, types, constructors and constants.
+// Each input generates a complete, replayable file for the type checker.
 use std env;
 use std fs;
 use std json;
@@ -339,4 +339,104 @@ fn test_language_variant_payloads() -> result<unit> {
         }
         ok(())
     })
+}
+
+// Compare folded shifts to exact division and multiplication, including
+// sign extension. Only bounded decimal literals enter these expressions.
+fn trial_literal(int value, int mask, bool signed, text suffix) -> text {
+    if signed && value > mask/2 { return "-"+int_text(mask-value+1)+suffix; }
+    int_text(value)+suffix
+}
+
+fn constant_trial(int n) -> (text,text,text,text,text) {
+    let types = ["u8","u16","u32","int","i8","i16","i32","i64"];
+    let mut source = f"const STEP = {n};\n";
+    for i, kind in types {
+        let width = 8 << (i%4);
+        let signed = i>=4;
+        let mask = MAX_INT >> (64-width);
+        let suffix = if kind=="int" { "" } else { kind };
+        let word = draw(n,i) & mask;
+        let scale = 1 << (n%width);
+        let right = if signed && word>mask/2 { mask-(mask-word)/scale } else { word/scale };
+        let left = (word & (mask/scale))*scale;
+        let x = trial_literal(word,mask,signed,suffix);
+        let a = trial_literal(left,mask,signed,suffix);
+        let b = trial_literal(right,mask,signed,suffix);
+        let c = trial_literal(mask-word,mask,signed,suffix);
+        // Folding the RHS would divide by zero. An incorrect value
+        // or a failure to short-circuit must fail this declaration.
+        source += f"const CHECK{i} = ((V{i} << STEP) == {a} && (V{i} >> STEP) == {b} && ~V{i} == {c}) || 1 / 0 == 0; ";
+        source += f"const V{i}: {kind} = {x};\n";
+    }
+    let index = n%8;
+    let kind = types[index];
+    let mask = MAX_INT >> (64-(8 << (index%4)));
+    let suffix = if kind=="int" { "" } else { kind };
+    let high = int_text(if index>=4 { mask/2 } else { mask })+suffix;
+    let low = if index>=4 { "-"+int_text(mask/2+1)+suffix } else { "0"+suffix };
+    let value = "V"+int_text(index);
+    let zero = "0"+suffix;
+    let overflow = kind+" overflow in constant expression";
+    let divide = "division by zero in constant expression";
+    let (before,token,after,message) = match (n/8)%20 {
+        0 { (high+" ","+"," 1"+suffix,overflow) }
+        1 { (low+" ","-"," 1"+suffix,overflow) }
+        2 { (high+" ","*"," 2"+suffix,overflow) }
+        3 { (value+" ","/"," "+zero,divide) }
+        4 { (value+" ","%"," "+zero,divide) }
+        5 { ("true || "+value+" ","+"," true","cannot apply + to "+kind+" and bool constants") }
+        6 { ("true || ","NOT_DECLARED","","unknown constant NOT_DECLARED") }
+        7 { ("","OTHER","; const OTHER = PROBE","cyclic definition of constant OTHER") }
+        8 { ("false || 1 ","/"," 0 == 0",divide) }
+        9 { ("true && "+high+" ","+"," 1"+suffix+" == "+zero,overflow) }
+        10 { ("false && "+value+" / "+zero+" == "+zero,"","","") }
+        11 { ("true || "+high+" + 1"+suffix+" == "+zero,"","","") }
+        12 { ("CHECK0 && CHECK1 && CHECK2 && CHECK3 && CHECK4 && CHECK5 && CHECK6 && CHECK7","","","") }
+        13 { ("("+value+" == "+zero+" || "+value+" != "+zero+") || 1/0 == 0","","","") }
+        14 { ("("+low+" <= "+value+" && "+value+" <= "+high+") || 1/0 == 0","","","") }
+        15 { if index>=4 { (low+" ","/"," -1"+suffix,overflow) }
+             else { ("","-",value,"cannot apply - to a "+kind+" constant") } }
+        16 { if index>=4 { (low+" ","%"," -1"+suffix,overflow) }
+             else { (zero+" ","-"," "+high,overflow) } }
+        17 { if index>=4 { ("","-","("+low+")",overflow) }
+             else { ("true || "+zero+" - "+high+" == "+zero,"","","") } }
+        18 { ("("+value+" - "+value+" == "+zero+") || 1/0 == 0","","","") }
+        _ { ("("+value+" != "+value+") || 1 ","/"," 0 == 0",divide) }
+    };
+    (source,"const LABEL = \"雪 🍐\"; const PROBE = "+before,token,after+";\n",message)
+}
+
+fn check_constant_trial(text driver, path file, int n) -> result<unit> {
+    let (source,line,token,after,message) = constant_trial(n);
+    let code = source+line+token+after;
+    let report = contract_check(driver,file,code)?;
+    if report.ok != (message=="") { return err("unexpected constant result for "+code); }
+    test.equal(list_len(report.diagnostics),if message=="" { 0 } else { 1 });
+    if message!="" {
+        let issue = report.diagnostics[0];
+        test.equal((issue.severity,issue.message),("error",message));
+        test.equal(issue.code,none());
+        test.equal(issue.help,list<text>());
+        let at = issue.location;
+        let offset = text.byte_len(source+line);
+        test.equal(at.path,path_text(file)?);
+        test.equal((at.line,at.column),(10,text.char_count(line)+1));
+        test.equal((at.start,at.end),(offset,offset+text.byte_len(token)));
+    }
+    ok(())
+}
+
+fn test_language_folded_constants() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"),"use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path,"constants.rv");
+    if is_none(env.get("RUSTV_REPLAY")) {
+        for n in 0..160 {
+            if let err(message) = check_constant_trial(driver,file,n) {
+                return err(f"language.diagnostics --replay {n} "+message);
+            }
+        }
+    }
+    trials(|n| check_constant_trial(driver,file,n))
 }

@@ -506,6 +506,13 @@ value. For percentages, the largest numerator is 65535 so its product
 with 100 and division by eight stay exact in both float widths. Check
 evaluation order with slot revisions even if the field value repeats.
 
+Run `python3 tools/contracts.py compiler.constants language.diagnostics --stage 2 --seed 583512 --cases 128 --timeout 1200`.
+`constant_trial` emits forward references to typed constants and compares
+the results with runtime arithmetic. Each successful comparison must
+short-circuit a division by zero. Keep a live division in the negative
+cases and check the exact failing token after the multibyte label.
+Reproduce any fixed combination with `--replay` and its index from 0 to 159.
+
 Run `python3 tools/contracts.py compiler.operators compiler.literals language.programs --stage 2 --seed 10021 --cases 1536`
 for the expression and interpolation oracles. Run
 `python3 tools/contracts.py language.conditions --stage 2 --cases 8192 --seed 4194263`
