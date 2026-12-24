@@ -26,7 +26,7 @@ rgb(0,128,128)
 
 ### `color.parse`
 
-Read a named, hexadecimal or functional color spelling. Accepted forms include `teal`, `#abc`, `#11223380`, `rgb(10, 20, 30)` and `hsl(120, 60%, 45%)`. For HSL, HSV and LCh angles, use degrees, `rad`, `grad` or `turn`. For example, `hsla(.5turn 100% 50% 25%)` is translucent cyan. Unrecognized text returns an error.
+Read a named, hexadecimal or functional color spelling. Accepted forms include `teal`, `#abc`, `#11223380`, `rgb(10, 20, 30)` and `hsl(120, 60%, 45%)`. For HSL, HSV and LCh angles, use degrees, `rad`, `grad` or `turn`. For example, `hsla(.5turn 100% 50% 25%)` is translucent cyan. Angles and `ansi_8bit` indices must be finite. A large angle such as `1e307turn` still describes a rotation. An angle such as `1e999turn` exceeds the finite range of `f64` and returns an error. Unrecognized text returns an error.
 
 ### `color.hex`
 
@@ -228,7 +228,7 @@ fn main() -> result<unit> {
 
 ### `color.rotate`
 
-Rotate hue by a number of degrees around the color wheel. Use a negative value for the opposite direction.
+Rotate hue by a number of degrees around the color wheel. Use a negative value for the opposite direction. Complete revolutions preserve the original hue. A nonfinite rotation leaves the color unchanged.
 
 ### `color.complement`
 

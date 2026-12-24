@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std color as c;
+use std math;
+use std test;
+use std text;
+
+fn check_display(c.Value paint) -> result<unit> {
+    let hsl = c.components(paint,"hsl")?;
+    test.expect(hsl.first >= 0f64 && hsl.first <= 360f64,"invalid hue");
+    for value in [hsl.second,hsl.third,hsl.alpha,c.luminance(paint),c.brightness(paint)] {
+        test.expect(value >= 0f64 && value <= 1f64,"unnormalized component");
+    }
+    let word = c.packed_rgba(paint);
+    test.expect(word <= 0xffffffff,"wide RGBA");
+    test.equal(c.packed_rgba(c.parse(c.hex(paint))?),word);
+    ok(())
+}
+
+fn test_angle_units_and_bounds() -> result<unit> {
+    trials(|n| {
+        let index = n%4;
+        let expected = [0xff0000,0x80ff00,0x00ffff,0x8000ff][index];
+        let deg = int_text(90*index);
+        let grad = int_text(100*index);
+        let turns = ["0",".25",".5",".75"][index];
+        for angle in [deg,deg+"deg",deg+"°",grad+"grad",turns+"turn"] {
+            test.equal(c.packed(c.parse(f"hsl({angle} 100% 50%)")?),expected);
+            test.equal(c.packed(c.parse(f"hsv({angle}, 100%, 100%)")?),expected);
+        }
+        for circle in ["1turn","400grad"] {
+            let full = c.parse(f"hsl({circle} 100% 50%)")?;
+            test.equal(c.components(full,"hsl")?.first,360f64);
+            test.equal(c.packed(full),0xff0000);
+        }
+        let exp = 400+draw(n,1)%600;
+        let bad = ["nan","inf",f"1e{exp}",f"-1e{exp}",f"+1.0e+{exp}"][n%5];
+        for suffix in ["","deg","°","grad","turn","rad"] {
+            test.expect(is_err(c.parse(f"hsl({bad}{suffix} 100% 50%)")),"nonfinite hue");
+        }
+        test.expect(is_err(c.parse("hsva(1e500,0%,50%,1)")) &&
+            is_err(c.parse("lch(50 30 NaN)")) && is_err(c.parse("oklch(.5 .2 inf)")),"bad angle");
+        let large = 1+draw(n,2)%17;
+        for suffix in ["turn","grad","rad","deg"] {
+            check_display(c.parse(f"hsl({large}e307{suffix} 100% 50%)")?)?;
+            check_display(c.parse(f"hsv(-{large}e307{suffix} 100% 100%)")?)?;
+        }
+        test.equal(c.packed(c.parse(f"hsl({large}e307turn 100% 50%)")?),0xff0000);
+        test.equal(c.packed(c.parse("hsl(3.141592653589793rad 100% 50%)")?),0x00ffff);
+        let delta = math.from_bits64(n);
+        let paint = c.from_rgba(draw(n,0));
+        let rotated = c.rotate(paint,delta);
+        check_display(rotated)?;
+        test.equal(rotated,if math.finite64(delta) { c.rotate(paint,delta%360f64) } else { paint });
+        ok(())
+    })
+}
+
+fn test_short_hex_and_function_fields() -> result<unit> {
+    trials(|n| {
+        let short = n & 65535;
+        let red = (short>>12)*17;
+        let green = ((short>>8)&15)*17;
+        let blue = ((short>>4)&15)*17;
+        let alpha = (short&15)*17;
+        let word = (red<<24)|(green<<16)|(blue<<8)|alpha;
+        let label = f"{short:04x}";
+        test.equal(c.packed_rgba(c.parse("#"+text.upper(label))?),word);
+        test.equal(c.packed_rgba(c.parse(label)?),word);
+        let opaque = short>>4;
+        test.equal(c.packed(c.parse(f"#{opaque:03x}")?),word>>8);
+        let paint = c.from_rgba(word);
+        for compact in [false,true] {
+            for format in ["rgb","hex"] {
+                let printed = c.format(paint,format,compact)?;
+                test.equal(c.packed_rgba(c.parse(printed)?),word);
+            }
+        }
+        let percent = n%101;
+        let gray = (percent*255+50)/100;
+        test.equal(c.packed(c.parse(f"gray({percent}%)")?),gray*0x010101);
+        test.equal(c.packed(c.parse(f"rgba(\t{red}, {green}\t{blue} 0.5 )")?),word>>8);
+        test.equal(c.packed_rgba(c.parse(f"rgb(100%, 0%, 100%, {percent}%)")?),0xff00ff00|gray);
+        test.equal(c.packed(c.parse("rgb(NaN -1e999 1.0E+600)")?),0xff00ff);
+        test.equal(c.packed(c.parse("rgb(inf 0 0)")?),0xff0000);
+        for model in ["lab","CIELAB","LCH","cielch","oklab","OkLCh"] {
+            let space = if model == "CIELAB" { "lab" } else if model == "cielch" { "lch" } else { model };
+            let actual = c.parse(f"{model}(0.5 0.1 {red} 25%)")?;
+            test.equal(actual,c.make(space,0.5f64,0.1f64,math.real(red),0.25f64)?);
+        }
+        ok(())
+    })
+}
+
+fn test_indexed_swatches() -> result<unit> {
+    trials(|n| {
+        let base = [0,0x800000,0x008000,0x808000,0x000080,0x800080,0x008080,0xc0c0c0,
+                    0x808080,0xff0000,0x00ff00,0xffff00,0x0000ff,0xff00ff,0x00ffff,0xffffff];
+        let levels = [0,95,135,175,215,255];
+        let first = if n == 0 { 0 } else { n%256 };
+        let last = if n == 0 { 256 } else { first+1 };
+        for code in first..last {
+            let mut expected = 0;
+            if code < 16 { expected = base[code]; }
+            else if code < 232 {
+                let cell = code-16;
+                expected = (levels[cell/36]<<16)|(levels[(cell/6)%6]<<8)|levels[cell%6];
+            } else { expected = (8+10*(code-232))*0x010101; }
+            test.equal(c.packed(c.parse(f"ANSI_8bit({code})")?),expected);
+        }
+        let too_many = 256+n%65536;
+        test.expect(is_err(c.parse(f"ansi_8bit({too_many})")) &&
+            is_err(c.parse("ansi_8bit(-1)")) && is_err(c.parse("ansi_8bit(NaN)")),"palette bounds");
+        ok(())
+    })
+}
+
+fn test_color_input_mutations() -> result<unit> {
+    trials(|n| {
+        let seeds = [b"#10f",b"rgb(255,30,1)",b"hsla(120deg 30% 10% 20%)",b"OkLCh(.4 .1 1.5rad)",
+            b"gray(50%)",b"1e-3 2e50 30",b"Teal",b"ansi_8bit(231)"];
+        let mut inputs = [sample_text(n)];
+        for edit in byte_mutations(seeds[n%list_len(seeds)],n)? {
+            push(inputs,bytes.utf8_lossy(edit.data));
+        }
+        for raw in inputs {
+            match c.parse(raw) {
+                ok(paint) { check_display(paint)?; }
+                err(message) { test.equal(message,"invalid color: "+raw); }
+            }
+        }
+        let a = int_text(n%256);
+        for body in ["",",","10,,20","1,2,3,","0 0 0 0 0","1 2","0 1° 0","1.2.3 0 0",
+                     "1% 0 3%","0% 10% 1","0 1 0 _","++1 2 3","1e-.0 0 1","雪 0 1",
+                     a+"e+ 2 3",a+"e-3a 2 3",a+"\0 1 2"] {
+            let raw = f"\t rgb({body})\n";
+            test.equal(c.parse(raw),err("invalid color: "+raw));
+        }
+        for raw in ["gray(-60%)","gray(nan)","gray(%)","rgba(1 2 3 \0%)","hsv(° 10% 20%)",
+                    "hsl(100 0 1%)","hsl(10 0% 20)","hsv(1 2 3%)","hsv(1 2% 3)",
+                    "cielab(a 1 2)","oklab(1 2 #)",
+                    "lch(0 / 0)","red()","rgb(1 2 3","RGB(0 0 0)","unknown(1,2,3)"] {
+            test.expect(is_err(c.parse(raw)),"bad color accepted");
+        }
+        ok(())
+    })
+}

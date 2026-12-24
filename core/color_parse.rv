@@ -100,17 +100,32 @@ fn _alpha(text value) -> option<f64> {
     _scalar(value)
 }
 
+// Channel saturation cannot repair a nonfinite hue. Parse finite
+// coordinates and reduce complete turns before scaling to degrees.
 fn _angle(text value) -> option<f64> {
-    if let some(n) = utf8.strip_suffix(value, "turn") { return some(_scalar(n)? * 360f64); }
-    if let some(n) = utf8.strip_suffix(value, "grad") { return some(_scalar(n)? * 360f64 / 400f64); }
-    if let some(n) = utf8.strip_suffix(value, "rad") { return some(_scalar(n)? * 180f64 / math.pi64()); }
-    if let some(n) = utf8.strip_suffix(value, "deg") { return _scalar(n); }
-    if let some(n) = utf8.strip_suffix(value, "°") { return _scalar(n); }
-    _scalar(value)
+    if let some(n) = utf8.strip_suffix(value, "turn") {
+        let turns = utf8.parse_f64(n)?;
+        return some(if turns == 1f64 { 360f64 } else { (turns % 1f64) * 360f64 });
+    }
+    if let some(n) = utf8.strip_suffix(value, "grad") {
+        let grads = utf8.parse_f64(n)?;
+        return some(if grads == 400f64 { 360f64 } else { (grads % 400f64) * 360f64 / 400f64 });
+    }
+    if let some(n) = utf8.strip_suffix(value, "rad") {
+        let radians = utf8.parse_f64(n)?;
+        // Trigonometric range reduction retains the phase even when
+        // dividing by a rounded 2*pi would lose the fractional turn.
+        let angle = if math.abs64(radians) <= 2f64 * math.pi64() { radians }
+                    else { math.atan2_64(math.sin64(radians), math.cos64(radians)) };
+        return some(angle * 180f64 / math.pi64());
+    }
+    if let some(n) = utf8.strip_suffix(value, "deg") { return utf8.parse_f64(n); }
+    if let some(n) = utf8.strip_suffix(value, "°") { return utf8.parse_f64(n); }
+    utf8.parse_f64(value)
 }
 
 fn _indexed(f64 code) -> option<Value> {
-    if code <= -1f64 || code >= 256f64 { return none(); }
+    if !(code > -1f64 && code < 256f64) { return none(); }
     let index = math.saturating_int64(code);
     if index >= 16 { return some(_swatch(index)); }
     let basic = [0, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xc0c0c0,

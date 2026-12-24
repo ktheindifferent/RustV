@@ -108,6 +108,12 @@ interface. Preserve spacing, hue units, rounding and optional alpha.
 Preserve hue when desaturating. Compare 8-bit RGB and the original alpha for equality.
 Run `python3 tests/color_core.py` for the shared program and opaque
 fields. `tests/docs_worker.cjs` also runs it in the browser worker.
+Keep channel saturation separate from hue parsing. Nonfinite angles
+would let NaNs escape through `components` and `luminance`. Reduce turns
+and gradians before conversion and use sine and cosine for large radian
+phases. The test for `1e307rad` uses the principal angle of the nearest
+binary64 value, wrapped to [0, 360). Run
+`python3 tools/contracts.py stdlib.color_input --cases 512 --seed 453189`.
 
 `core/color_palette.rv` implements both native palette operations.
 The adapter in `stdlib/modules/color.rs` supplies one random seed

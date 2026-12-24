@@ -723,6 +723,21 @@ positions in integer sixteenths and check clipping and label escaping.
 Replay `0` also checks the 4,096-column display limit, 64 caption tracks,
 128-byte language tags and 8,192-byte local addresses.
 
+## Check color parsing and rotations
+
+```sh
+python3 tools/contracts.py stdlib.color stdlib.color_input stdlib.palette --stage 2 --cases 512 --seed 453189
+python3 tools/contracts.py stdlib.color_input --replay 0
+```
+
+The [input tests](../tests/contracts/stdlib/color_input.rv) mutate
+color spellings, check channel and opacity bounds and compare equivalent
+angles. Successful parses must produce a finite hue and luminance and
+survive a round trip through hexadecimal RGBA. Trial `0` visits every
+terminal palette slot. Other trials sample the palette, expand short
+hexadecimal values by hand, try malformed exponent and separator
+sequences and rotate colors by arbitrary floating-point bit patterns.
+
 ## Check plot limits
 
 ```sh
