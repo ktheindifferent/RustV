@@ -39,6 +39,11 @@ def main():
     assert {"math.isqrt", "math.mul_div", "math.hypot_int", "math.total_less",
             "math.integer", "math.fixed64", "math.checked_add", "math.checked_div_euclid", "math.saturating_mul",
             "math.wrapping_sub", "math.abs_diff", "math.rotate_left", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])
+    assert functions["text"]["other"] == ["text.byte_len"]
+    assert "text.Builder" not in {item["name"] for item in api}
+    text_api = {item["name"]: item for item in api if item["module"] == "text"}
+    assert text_api["text.view"]["returns"] == "text.View"
+    assert text_api["text.builder_append_view"]["types"] == ["text.Builder", "text.View"]
     assert {"text.debug_literal", "text.get_range", "text.repeat", "text.starts_with",
             "text.ends_with"} <= set(functions["text"]["rustv"])
     assert {"text.iter_codepoints", "text.iter_lines", "text.iter_trimmed_lines", "text.iter_split",

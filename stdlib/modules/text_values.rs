@@ -4,7 +4,7 @@
 use crate::unicode::shared::{self, text_values as values};
 use rustv_std::RvList;
 pub use values::{
-    Codepoints, Lines, Lowercase, Split, SplitPair, TrimmedLines, Uppercase, View, Words,
+    Builder, Codepoints, Lines, Lowercase, Split, SplitPair, TrimmedLines, Uppercase, View, Words,
 };
 
 include!("text.rs");
@@ -18,6 +18,22 @@ macro_rules! forward {
 }
 
 forward! {
+    rv_view(value: String) -> View;
+    rv_view_text(value: View) -> String;
+    rv_view_len(value: View) -> u64;
+    rv_view_byte(value: View, index: u64) -> Option<u8>;
+    rv_view_scalar(value: View, offset: u64) -> Option<u32>;
+    rv_subview(value: View, start: u64, end: u64) -> Option<View>;
+    rv_builder() -> Builder;
+    rv_builder_len(output: Builder) -> u64;
+    rv_builder_view(output: Builder) -> View;
+    rv_builder_finish(output: Builder) -> String;
+    rv_builder_reserve(output: Builder, additional: u64) -> Result<Builder, String>;
+    rv_builder_append(output: Builder, value: String) -> Builder;
+    rv_builder_append_view(output: Builder, value: View) -> Builder;
+    rv_builder_push(output: Builder, code: u64) -> Option<Builder>;
+    rv_builder_truncate(output: Builder, end: u64) -> Option<Builder>;
+    rv_builder_clear(output: Builder) -> Builder;
     rv_debug_literal(value: String) -> String;
     rv_get_range(value: String, start: u64, end: Option<u64>, inclusive: bool) -> Option<String>;
     rv_repeat(value: String, count: u64) -> String;

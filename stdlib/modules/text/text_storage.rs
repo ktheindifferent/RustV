@@ -1,92 +1,81 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Shared UTF-8 ranges and copy-on-write output storage.
-use super::View;
+//! Native storage for RustV views and builders. All offsets passed to
+//! this adapter have already been checked against a live UTF-8 string.
+use super::{rv__Capacity, Builder, View};
 use std::convert::TryFrom as _;
 use std::sync::Arc;
 
-pub async fn rv_view(value: String) -> View { View::whole(Arc::new(value)) }
-
-pub async fn rv_view_text(value: View) -> String {
-    value.into_text()
+pub(super) fn rv_share_text(source: String, end: u64) -> View {
+    debug_assert_eq!(end, source.len() as u64);
+    View { backing: Arc::new(source), start: 0, end: end as usize }
 }
 
-pub async fn rv_subview(value: View, start: u64, end: u64) -> Option<View> {
-    let start = usize::try_from(start).ok()?;
-    let end = usize::try_from(end).ok()?;
-    value.as_str().get(start..end)?;
-    Some(value.part(start, end))
+pub(super) fn rv_region(mut value: View, first: u64, last: u64) -> View {
+    debug_assert!(value.backing.get(first as usize..last as usize).is_some());
+    value.start = first as usize;
+    value.end = last as usize;
+    value
 }
 
-pub async fn rv_view_len(value: View) -> u64 { value.byte_len() }
-
-pub async fn rv_view_byte(value: View, index: u64) -> Option<u8> {
-    value.read_byte(index)
+pub(super) fn rv_offsets(value: View) -> (u64, u64, u64) {
+    (value.start as u64, value.end as u64, value.backing.len() as u64)
 }
 
-pub async fn rv_view_scalar(value: View, offset: u64) -> Option<u32> {
-    value.read_scalar(offset)
+pub(super) fn rv_load_byte(value: View, position: u64) -> u8 {
+    value.backing.as_bytes()[position as usize]
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct Builder(Arc<String>);
-
-pub async fn rv_builder() -> Builder { Builder(Arc::new(String::new())) }
-
-pub async fn rv_builder_len(output: Builder) -> u64 { output.0.len() as u64 }
-
-pub async fn rv_builder_reserve(mut output: Builder, additional: u64) -> Result<Builder, String> {
-    let extra = usize::try_from(additional).map_err(|_| "text capacity too large".to_owned())?;
-    if extra > output.0.capacity() - output.0.len() || (extra != 0 && Arc::strong_count(&output.0) > 1) {
-        Arc::make_mut(&mut output.0).try_reserve(extra).map_err(|_| "text capacity too large".to_owned())?;
-    }
-    Ok(output)
+pub(super) fn rv_take_text(value: View) -> String {
+    Arc::unwrap_or_clone(value.backing)
 }
 
-pub async fn rv_builder_append(mut output: Builder, value: String) -> Builder {
-    if !value.is_empty() {
-        if output.0.is_empty() && output.0.capacity() < value.len() {
-            output.0 = Arc::new(value);
-        } else {
-            Arc::make_mut(&mut output.0).push_str(&value);
-        }
-    }
+pub(super) fn rv_copy_text(value: View) -> String {
+    value.as_str().to_owned()
+}
+
+pub(super) fn rv_capacity(output: Builder) -> rv__Capacity {
+    let storage = &output.p_value.backing;
+    let used = storage.len() as u64;
+    let allocated = storage.capacity() as u64;
+    let shared = Arc::strong_count(storage) > 1;
+    rv__Capacity { p_output: output, p_used: used, p_allocated: allocated, p_shared: shared }
+}
+
+fn edit(mut output: Builder, update: impl FnOnce(&mut String)) -> Builder {
+    let text = Arc::make_mut(&mut output.p_value.backing);
+    update(text);
+    output.p_value.end = text.len();
     output
 }
 
-pub async fn rv_builder_append_view(mut output: Builder, value: View) -> Builder {
-    let text = value.as_str();
-    if !text.is_empty() { Arc::make_mut(&mut output.0).push_str(text); }
-    output
-}
-
-pub async fn rv_builder_push(mut output: Builder, code: u64) -> Option<Builder> {
-    let ch = char::from_u32(u32::try_from(code).ok()?)?;
-    Arc::make_mut(&mut output.0).push(ch);
+pub(super) fn rv_reserve_text(mut output: Builder, additional: u64) -> Option<Builder> {
+    let count = usize::try_from(additional).ok()?;
+    Arc::make_mut(&mut output.p_value.backing).try_reserve(count).ok()?;
     Some(output)
 }
 
-pub async fn rv_builder_truncate(mut output: Builder, end: u64) -> Option<Builder> {
-    let end = usize::try_from(end).ok()?;
-    if !output.0.is_char_boundary(end) { return None; }
-    if end != output.0.len() {
-        if let Some(data) = Arc::get_mut(&mut output.0) {
-            data.truncate(end);
-        } else {
-            output.0 = Arc::new(output.0[..end].to_owned());
-        }
-    }
-    Some(output)
+pub(super) fn rv_append_text(output: Builder, value: String) -> Builder {
+    edit(output, |text| text.push_str(&value))
 }
 
-pub async fn rv_builder_clear(mut output: Builder) -> Builder {
-    if let Some(text) = Arc::get_mut(&mut output.0) {
-        text.clear();
-    } else {
-        output.0 = Arc::new(String::new());
-    }
-    output
+pub(super) fn rv_append_view(output: Builder, value: View) -> Builder {
+    edit(output, |text| text.push_str(value.as_str()))
 }
 
-pub async fn rv_builder_view(output: Builder) -> View { View::whole(output.0) }
+pub(super) fn rv_append_point(output: Builder, point: u32) -> Builder {
+    edit(output, |text| text.push(char::from_u32(point).expect("validated scalar")))
+}
 
-pub async fn rv_builder_finish(output: Builder) -> String { Arc::unwrap_or_clone(output.0) }
+pub(super) fn rv_shorten(output: Builder, end: u64) -> Builder {
+    edit(output, |text| text.truncate(end as usize))
+}
+
+// Perform the platform-sized allocation once before copying any text.
+pub(super) fn rv_repeated_space(width: u64, count: u64) -> String {
+    let size = width.checked_mul(count).and_then(|n| usize::try_from(n).ok());
+    String::with_capacity(size.expect("repeat count exceeds platform size"))
+}
+
+pub(super) fn rv_printable_scalar(point: u64) -> bool {
+    char::from_u32(point as u32).is_some_and(|ch| ch.escape_debug().count() == 1)
+}

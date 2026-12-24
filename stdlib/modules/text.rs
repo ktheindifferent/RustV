@@ -1,7 +1,3 @@
-#[path = "text/text_storage.rs"]
-mod storage;
-pub use storage::*;
-
 #[path = "text/text_segments.rs"]
 mod segments;
 

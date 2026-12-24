@@ -87,20 +87,16 @@ fn text_module() -> String {
     let segments = include_str!("../stdlib/modules/text/text_segments.rs")
         .replace("super::values::", "super::")
         .replace("use rustv_std::", "use super::super::super::");
-    let storage = include_str!("../stdlib/modules/text/text_storage.rs")
-        .replace("use rustv_std::", "use super::super::super::");
-    include_str!("../stdlib/modules/text.rs")
+    let storage = include_str!("../stdlib/modules/text/text_storage.rs");
+    let api = include_str!("../stdlib/modules/text.rs")
         .replace("\r\n", "\n")
         .replace("use rustv_std::", "use super::super::")
         .replace(
             "#[path = \"text/text_segments.rs\"]\nmod segments;",
             &format!("mod segments {{\n{segments}\n}}"),
         )
-        .replace(
-            "#[path = \"text/text_storage.rs\"]\nmod storage;",
-            &format!("mod storage {{\n{storage}\n}}"),
-        )
-        .replace("pub async fn ", "pub fn ")
+        .replace("pub async fn ", "pub fn ");
+    format!("{api}\nmod host {{\n{storage}\n}}\n")
 }
 
 // Share the SDK byte operations, including lazy iterators. Standalone
@@ -401,6 +397,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/text/text_views.rv"), include_str!("../core/text/text_views.rv")));
                 inputs.push((Path::new("core/text/text_segments.rv"), include_str!("../core/text/text_segments.rv")));
                 inputs.push((Path::new("core/text/text_ranges.rv"), include_str!("../core/text/text_ranges.rv")));
+                inputs.push((Path::new("core/text/text_storage.rv"), include_str!("../core/text/text_storage.rv")));
                 inputs.push((Path::new("core/decimal.rv"), include_str!("../core/decimal.rv")));
                 inputs.push((Path::new("core/text/decimal_shortest.rv"), include_str!("../core/text/decimal_shortest.rv")));
                 inputs.push((Path::new("core/text/text_decimal.rv"), include_str!("../core/text/text_decimal.rv")));

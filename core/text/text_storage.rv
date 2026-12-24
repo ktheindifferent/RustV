@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The host keeps an allocation alive. RustV chooses the visible range,
+// when to reuse storage and when a snapshot needs independent bytes.
+use std text;
+
+host fn share_text(text source, int end) -> text.View;
+host fn region(text.View value, int first, int last) -> text.View;
+host fn offsets(text.View value) -> (int,int,int);
+host fn load_byte(text.View value, int position) -> u8;
+host fn take_text(text.View value) -> text;
+host fn copy_text(text.View value) -> text;
+
+fn view(text value) -> text.View {
+    let end = text.byte_len(value);
+    share_text(value, end)
+}
+
+fn view_text(text.View value) -> text {
+    let (first, last, size) = offsets(value);
+    if first == 0 && last == size { return take_text(value); }
+    copy_text(value)
+}
+
+fn view_len(text.View value) -> int {
+    let (first, last, size) = offsets(value);
+    last-first
+}
+
+fn _view_offset(int first, int last, int index) -> option<int> {
+    if index >= last-first { return none(); }
+    some(first+index)
+}
+
+fn view_byte(text.View value, int index) -> option<u8> {
+    let (first, last, size) = offsets(value);
+    let at = _view_offset(first, last, index)?;
+    some(load_byte(value, at))
+}
+
+fn view_scalar(text.View value, int offset) -> option<u32> {
+    let (first, last, size) = offsets(value);
+    let (point, next) = _read_point(last-first, offset,
+        |i| option_unwrap_or(to_int(load_byte(value, first+i)), 0))?;
+    to_u32(point)
+}
+
+fn subview(text.View value, int start, int end) -> option<text.View> {
+    let (first, last, size) = offsets(value);
+    let stop = _byte_span(last-first, start, some(end), false,
+        |i| option_unwrap_or(to_int(load_byte(value, first+i)), 0))?;
+    if start == 0 && stop == last-first { return some(value); }
+    some(region(value, first+start, first+stop))
+}
+
+// A builder always spans its whole allocation. Pass ownership through
+// the capacity query so a temporary reference cannot force a copy.
+eq struct Builder(private text.View value);
+
+struct _Capacity(Builder output, int used, int allocated, bool shared);
+host fn capacity(Builder output) -> _Capacity;
+host fn reserve_text(Builder output, int additional) -> option<Builder>;
+host fn append_text(Builder output, text value) -> Builder;
+host fn append_view(Builder output, text.View value) -> Builder;
+host fn append_point(Builder output, u32 point) -> Builder;
+host fn shorten(Builder output, int end) -> Builder;
+
+fn builder() -> Builder { Builder(view("")) }
+fn builder_view(Builder output) -> text.View { output.value }
+fn builder_len(Builder output) -> int { view_len(output.value) }
+fn builder_finish(Builder output) -> text { view_text(output.value) }
+
+fn builder_reserve(Builder output, int additional) -> result<Builder> {
+    _reserve(capacity(output), additional)
+}
+
+fn _reserve(_Capacity state, int additional) -> result<Builder> {
+    if additional == 0 || (!state.shared && additional <= state.allocated-state.used) { return ok(state.output); }
+    option_ok_or(reserve_text(state.output, additional), "text capacity too large")
+}
+
+fn builder_append(Builder output, text value) -> Builder {
+    _append(capacity(output), value)
+}
+
+fn _append(_Capacity state, text value) -> Builder {
+    let width = text.byte_len(value);
+    if width == 0 { return state.output; }
+    if state.used == 0 && state.allocated < width { return Builder(view(value)); }
+    append_text(state.output, value)
+}
+
+fn builder_append_view(Builder output, text.View value) -> Builder {
+    if view_len(value) == 0 { return output; }
+    append_view(output, value)
+}
+
+fn builder_push(Builder output, int code) -> option<Builder> {
+    if code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) { return none(); }
+    let point = to_u32(code)?;
+    some(append_point(output, point))
+}
+
+fn builder_truncate(Builder output, int end) -> option<Builder> {
+    _truncate(capacity(output), end)
+}
+
+fn _truncate(_Capacity state, int end) -> option<Builder> {
+    if end == state.used { return some(state.output); }
+    if !_byte_boundary(state.used, end, |i| option_unwrap_or(to_int(load_byte(state.output.value, i)), 0)) {
+        return none();
+    }
+    if state.shared {
+        let prefix = subview(state.output.value, 0, end)?;
+        return some(Builder(view(copy_text(prefix))));
+    }
+    some(shorten(state.output, end))
+}
+
+fn builder_clear(Builder output) -> Builder {
+    _clear(capacity(output))
+}
+
+fn _clear(_Capacity state) -> Builder {
+    if state.shared { return builder(); }
+    shorten(state.output, 0)
+}

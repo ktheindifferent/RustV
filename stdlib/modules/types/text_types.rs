@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+pub type Builder = rv_Builder;
+impl Eq for Builder {}
+
 pub type Codepoints = rv_Codepoints;
 pub type Lines = rv_Lines;
 pub type Lowercase = rv_Lowercase;
@@ -29,22 +32,6 @@ pub struct View {
 }
 
 impl View {
-    pub(crate) fn whole(backing: std::sync::Arc<String>) -> Self {
-        Self {
-            start: 0,
-            end: backing.len(),
-            backing,
-        }
-    }
-
-    pub(crate) fn into_text(self) -> String {
-        if self.start == 0 && self.end == self.backing.len() {
-            std::sync::Arc::unwrap_or_clone(self.backing)
-        } else {
-            self.as_str().to_owned()
-        }
-    }
-
     pub(crate) fn as_str(&self) -> &str {
         &self.backing[self.start..self.end]
     }
@@ -59,30 +46,16 @@ impl View {
     #[doc(hidden)]
     #[inline]
     pub fn read_byte(&self, index: u64) -> Option<u8> {
-        self.as_str()
-            .as_bytes()
-            .get(usize::try_from(index).ok()?)
-            .copied()
+        let offset = rv__view_offset(self.start as u64, self.end as u64, index)?;
+        Some(self.backing.as_bytes()[offset as usize])
     }
 
     #[doc(hidden)]
     #[inline]
     pub fn read_scalar(&self, offset: u64) -> Option<u32> {
-        self.as_str()
-            .get(usize::try_from(offset).ok()?..)?
-            .chars()
-            .next()
-            .map(u32::from)
-    }
-
-    // Internal callers have already checked both UTF-8 boundaries.
-    pub(crate) fn part(&self, start: usize, end: usize) -> Self {
-        debug_assert!(self.as_str().get(start..end).is_some());
-        Self {
-            backing: self.backing.clone(),
-            start: self.start + start,
-            end: self.start + end,
-        }
+        let input = self.as_str().as_bytes();
+        let (point, _) = rv__read_point(input.len() as u64, offset, |i| u64::from(input[i as usize]))?;
+        Some(point as u32)
     }
 }
 
@@ -92,17 +65,3 @@ impl PartialEq for View {
     }
 }
 impl Eq for View {}
-
-mod host {
-    use std::convert::TryFrom as _;
-
-    // Perform the platform-sized allocation once before copying any text.
-    pub(super) fn rv_repeated_space(width: u64, count: u64) -> String {
-        let size = width.checked_mul(count).and_then(|n| usize::try_from(n).ok());
-        String::with_capacity(size.expect("repeat count exceeds platform size"))
-    }
-
-    pub(super) fn rv_printable_scalar(point: u64) -> bool {
-        char::from_u32(point as u32).is_some_and(|ch| ch.escape_debug().count() == 1)
-    }
-}

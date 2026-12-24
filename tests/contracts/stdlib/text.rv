@@ -407,3 +407,70 @@ fn test_text_byte_edges() -> result<unit> {
         ok(())
     })
 }
+
+fn test_text_shared_carets() -> result<unit> {
+    trials(|n| {
+        let pad = t.repeat("z", n % 19);
+        let original = t.view(pad + "abcé雪🌱z");
+        let first = t.byte_len(pad);
+        let some(middle) = t.subview(original, first, first+12) else { return err("middle"); };
+        let some(scalars) = t.subview(middle, 3, 12) else { return err("scalars"); };
+        test.equal(t.view_text(scalars), "é雪🌱");
+        test.equal(t.view_len(scalars), 9);
+        test.equal(t.view_text(original), pad + "abcé雪🌱z");
+        for at in [0, 2, 5, 9] {
+            let some(start) = t.subview(scalars, 0, at) else { return err("boundary"); };
+            let some(end) = t.subview(scalars, at, 9) else { return err("tail"); };
+            test.equal(t.view_text(start) + t.view_text(end), "é雪🌱");
+        }
+        for at in [1, 3, 4, 6, 7, 8, 10, ~0] {
+            test.expect(is_none(t.subview(scalars, at, 9)), "bad start");
+            test.expect(is_none(t.subview(scalars, 0, at)), "bad end");
+            test.equal(t.view_scalar(scalars, at), none::<u32>());
+        }
+        test.equal(t.view_byte(scalars, 0), some(195u8));
+        test.equal(t.view_byte(scalars, 8), some(177u8));
+        test.equal(t.view_scalar(scalars, 0), some(233u32));
+        test.equal(t.view_scalar(scalars, 2), some(38634u32));
+        test.equal(t.view_scalar(scalars, 5), some(127793u32));
+        test.equal(t.view_scalar(scalars, 9), none::<u32>());
+        test.equal(t.view_byte(scalars, 9), none::<u8>());
+        test.equal(t.view_byte(scalars, ~0), none::<u8>());
+        ok(())
+    })
+}
+
+fn test_text_builder_snapshots() -> result<unit> {
+    test.expect(is_err(t.builder_reserve(t.builder(), ~0)), "capacity overflow");
+    for invalid in [0xd800, 0xdfff, 0x110000, ~0] {
+        test.expect(is_none(t.builder_push(t.builder(), invalid)), "invalid Unicode scalar");
+    }
+    trials(|n| {
+        let value = int_text(n) + "é雪";
+        let size = t.byte_len(value);
+        let mut data = t.builder_reserve(t.builder(), n % 64)?;
+        data = t.builder_append(data, value);
+        data = t.builder_append(data, "");
+        data = t.builder_reserve(data, 0)?;
+        let original = t.builder_view(data);
+        let duplicate = data;
+        data = t.builder_reserve(data, 12)?;
+        let some(pushed) = t.builder_push(data, 0x1f331) else { return err("push"); };
+        let mut longer = t.builder_append_view(pushed, t.view(""));
+        longer = t.builder_append_view(longer, original);
+        test.equal(t.builder_len(longer), 2 * size + 4);
+        test.equal(t.builder_finish(longer), value + "🌱" + value);
+        test.equal(t.builder_finish(duplicate), value);
+        test.expect(is_none(t.builder_truncate(duplicate, ~0)), "overlong");
+        test.expect(is_none(t.builder_truncate(duplicate, size-1)), "split scalar");
+        let some(same) = t.builder_truncate(duplicate, size) else { return err("full"); };
+        let some(shorter) = t.builder_truncate(same, size-3) else { return err("shorter"); };
+        test.equal(t.builder_finish(shorter), int_text(n) + "é");
+        test.equal(t.builder_finish(t.builder_clear(duplicate)), "");
+        test.equal(t.view_text(original), value);
+        let some(unique) = t.builder_truncate(t.builder_append(t.builder(), value), 0)
+            else { return err("unique"); };
+        test.equal(t.builder_len(t.builder_clear(unique)), 0);
+        ok(())
+    })
+}

@@ -13,6 +13,12 @@ from module_examples import ROOT, STAGES, program, run
 # forces a new allocation, but subviews reuse the snapshot's exact bytes.
 HOST = """
 fn main() {
+    let mut growing = rustv::rv_reserved().unwrap();
+    let base = rustv::rv_snapshot(growing.clone()).as_str().as_ptr();
+    for _ in 0..120 {
+        growing = rustv::rv_extend(growing);
+        assert_eq!(base, rustv::rv_snapshot(growing.clone()).as_str().as_ptr());
+    }
     let output = rustv::rv_reserved().unwrap();
     let original = rustv::rv_snapshot(output.clone()).as_str().as_ptr();
     let output = rustv::rv_extend(output);

@@ -155,7 +155,7 @@ run `python3 tests/compiler/synchronous.py` to test standalone imports.
 ## Shared text storage
 
 `stdlib/modules/types/text_types.rs` defines the shared `text.View` representation.
-`stdlib/modules/text/text_storage.rs` owns the builder and storage primitives. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.
+`core/text/text_storage.rv` owns builder edits and view offsets. `stdlib/modules/text/text_storage.rs` provides allocation, byte loads and copy-on-write primitives. Forward the capacity query in tail position so a temporary clone does not force a copy. `tests/stages/text_storage.py` checks the allocation through 120 appends. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.
 
 `core/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `core/unicode/unicode_views.rv` returns grapheme and word subviews. The SDK reexports the embedded view type so it can move whole vectors at the boundary.
 In `core/text/text_views.rv`, reuse the prepared byte matcher for every field
