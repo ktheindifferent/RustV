@@ -1296,6 +1296,14 @@ under `trials`. An example alone left the rejecting branch of
 one lookup on entry and one on exit per record. A 129th lookup on
 descent must stop before emitting the declarations.
 
+Run `python3 tests/compiler/compiler_fuzz.py --imports --native --seed 0 --cases 2000`.
+The import corpus in `tests/compiler/compiler_fuzz.py` supplies two
+files in one module, a third file with its own alias and a generated
+client. Mark the offending token with `@` before calculating UTF-8
+offsets. Adjacent marks specify an empty range at EOF. Compare each
+stage against that range, the expected message and the complete help
+list. A misspelling must never suggest a private declaration.
+
 Run `python3 tools/contracts.py compiler.module_names compiler.module_binding --stage 2 --cases 256 --seed 955310`.
 The driver uses a checked token provider and appends one file per
 standard interface. The direct tests also exercise shorter buffers

@@ -315,6 +315,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	python3 tests/compiler/compiler_fuzz.py --native --records
 	python3 tests/compiler/compiler_fuzz.py --native --arguments
 	python3 tests/compiler/compiler_fuzz.py --native --fields
+	python3 tests/compiler/compiler_fuzz.py --native --imports
 	python3 tests/compiler/compiler_fuzz.py --native --shapes
 	python3 tests/compiler/compiler_fuzz.py --native --constructors
 	python3 tests/compiler/compiler_fuzz.py --native --calls

@@ -335,14 +335,18 @@ def generate_constructors(seed):
     return marked_case(head, source, message, hint)
 
 
-def marked_case(head, source, message="", hint="", code=None):
+def marked_program(source, message="", help_lines=(), code=None):
     if not message:
-        return head + source + " }\n", None
+        return source, None
     prefix, token, suffix = source.split("@")
-    offset = len((head + prefix).encode())
+    offset = len(prefix.encode())
+    expected = (code, message, list(help_lines), offset, offset + len(token.encode()))
+    return prefix + token + suffix, expected
+
+
+def marked_case(head, source, message="", hint="", code=None):
     help_lines = [f"did you mean `{hint}`?"] if hint else []
-    expected = (code, message, help_lines, offset, offset + len(token.encode()))
-    return head + prefix + token + suffix + " }\n", expected
+    return marked_program(head + source + " }\n", message, help_lines, code)
 
 
 def generate_calls(seed):
@@ -395,6 +399,76 @@ def generate_calls(seed):
         (f"combine(1, 2, @雪@: {value});", "unexpected character '雪'"),
     ]
     return marked_case(head, *cases[seed % len(cases)])
+
+
+# Two files in one module share private declarations. A third file
+# imports it with its own alias and exports a function of the same name.
+def import_modules(root):
+    exports = root / "pantry.rv"
+    helpers = root / "helpers.rv"
+    client = root / "stall.rv"
+    exports.write_text("""module pantry;
+pub const EXTRA: int = 4;
+pub struct Parcel<T>(T value);
+pub fn price(int value) -> int { discount(value) }
+pub fn fetch<T>(Parcel<T> item) -> T { item.value }
+fn reserve() -> int { 2 }
+""", encoding="utf-8")
+    helpers.write_text("""module pantry;
+fn discount(int value) -> int { value + EXTRA }
+""", encoding="utf-8")
+    client.write_text("""module stall;
+use local pantry as shelf;
+pub fn price(int value) -> int { shelf.price(value) + 7 }
+""", encoding="utf-8")
+    return exports, helpers, client
+
+
+def generate_imports(seed):
+    rng = random.Random(seed)
+    ns = rng.choice(["p", "shelf", "stock", "cart2", "shop_" + str(seed % 13)])
+    value = str(rng.getrandbits(64))
+    ty, literal = rng.choice([("int", value), ("text", '"雪"'), ("bool", "false"),
+                              ("list<int>", f"[0, {value}]")])
+    module = rng.choice(["", "module kitchen;\n"])
+    use = f"use local pantry as {ns};\n"
+    # The column counts scalars. The half-open range counts bytes,
+    # including multibyte comments and strings before the marked token.
+    lead = f"// imports 🌿 seed {seed}\n"
+    text = "雪" + "🙂" * rng.randrange(4)
+    marker = f"// {text}\n"
+    main = module + use + 'fn sample() -> int { let mark = "' + text + '"; '
+    private = ["add `pub` to its declaration to share it"]
+    duplicate = f"duplicate or reserved module alias {ns}"
+    eof = rng.choice(["", "\n", "  \n"])
+    cases = [
+        (main + f"{ns}.price(value: {value}) }}\n",),
+        (module + use + f"fn sample() -> {ty} {{ {ns}.fetch({ns}.Parcel({literal})) }}\n",),
+        (main + f"{ns}.EXTRA }}\n",),
+        (module + use + "use local stall as shop;\n" +
+         f"fn sample() -> int {{ {ns}.price(shop.price({value})) }}\n",),
+        ("module pantry;\n" + f"fn sample() -> int {{ discount({value}) + reserve() }}\n",),
+        (module + use + f"fn sample() -> int {{ let {ns} = {value}; {ns} }}\n",),
+        (main + f"{ns}.@reserve@() }}\n", "pantry.reserve is private", private),
+        (main + f"{ns}.@discount@({value}) }}\n", "pantry.discount is private", private),
+        (main + f"{ns}.@prcie@({value}) }}\n", "unknown member of module pantry prcie",
+         ["did you mean `price`?"]),
+        # A near miss on a private function must not suggest that name.
+        (main + f"{ns}.@reservx@() }}\n", "unknown member of module pantry reservx"),
+        (main + f"{ns}.@price@() }}\n", "pantry.price expects 1 argument, got 0"),
+        (main + f"{ns}.price(@true@) }}\n", "expected `int`, found `bool`", [], "E0308"),
+        (main + f"@pantry@.price({value}) }}\n", "unknown value pantry"),
+        (marker + f"use local @pantrz@ as {ns};\n", "unknown local module pantrz",
+         ["did you mean `pantry`?"]),
+        (use + marker + f"use local stall as @{ns}@;\n", duplicate),
+        (use + marker + f"use std text as @{ns}@;\n", duplicate),
+        (marker + "use" + eof + "@@", "unexpected end of file"),
+        (marker + "use local" + eof + "@@", "expected a local module name"),
+        (marker + "use local pantry" + eof + "@@", "expected ; after local import"),
+        (marker + f"use local pantry as {ns}" + eof + "@@", "expected ; after local import"),
+    ]
+    program, *issue = cases[seed % len(cases)]
+    return marked_program(lead + program, *issue)
 
 
 def generate_fields(seed):
@@ -541,9 +615,14 @@ def generate_shapes(seed):
 
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
-             shapes=False, constructors=False, calls=False):
+             shapes=False, constructors=False, calls=False, imports=False):
     expected = None
-    if constructors or calls:
+    if imports:
+        text, expected = generate_imports(seed)
+        edits = expected is not None
+        if seed % 2:
+            modules = tuple(reversed(modules))
+    elif constructors or calls:
         text, expected = generate_calls(seed) if calls else generate_constructors(seed)
         edits = expected is not None
     elif shapes:
@@ -572,7 +651,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if (constructors or calls) and expected:
+            if (constructors or calls or imports) and expected:
                 assert len(rows) == 1, (driver, expected, response)
                 issue = rows[0]
                 at = issue["location"]
@@ -662,6 +741,7 @@ def main():
     corpus.add_argument("--floats", action="store_true", help="mutate numeric literals and compare emitted code")
     corpus.add_argument("--records", action="store_true", help="check record attributes and emitted schemas")
     corpus.add_argument("--arguments", action="store_true", help="check explicit type counts and aliases")
+    corpus.add_argument("--imports", action="store_true", help="check local imports, aliases and private names")
     corpus.add_argument("--fields", action="store_true", help="check field privacy and diagnostic spans across modules")
     corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
     corpus.add_argument("--constructors", action="store_true", help="check variant payloads, field hints and matches")
@@ -678,10 +758,10 @@ def main():
     with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
         seeds = range(args.seed, args.seed + args.cases)
         root = Path(tmp)
-        modules = field_modules(root) if args.fields else ()
+        modules = import_modules(root) if args.imports else field_modules(root) if args.fields else ()
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
                                                  args.records, args.arguments, modules, args.shapes, args.constructors,
-                                                 args.calls), seeds)
+                                                 args.calls, args.imports), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -692,7 +772,7 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.arguments or args.fields or args.shapes or args.constructors or args.calls:
+        if args.arguments or modules or args.shapes or args.constructors or args.calls:
             check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within

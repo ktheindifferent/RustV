@@ -2482,6 +2482,13 @@ stop at the first unsupported record and name it in the diagnostic.
 
 ## Check package imports
 
+Run `python3 tests/compiler/compiler_fuzz.py --imports --native --seed 0 --cases 2000`.
+Each input exercises four source files. The fuzzer checks the location
+and text of each error, including which names can appear in suggestions.
+For accepted programs it compares emitted Rust between compiler stages.
+The native check type-checks accepted samples without running them.
+Use `--seed 9 --cases 1` for a misspelling of a private function.
+
 Run `python3 tools/contracts.py compiler.module_names compiler.module_binding --stage 2 --cases 256 --seed 955310`.
 The tests supply each prefix of an import through a callback that
 indexes only that prefix. They check where UTF-8 module names end,
