@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Enumerate the written orders of a required argument and any subset
+// of four defaults. Only fixed labels and small indexes enter the source.
+use std env;
+use std fs;
+use std process;
+use std test;
+use std text;
+
+const CALL_ORDERS = 261;
+
+fn call_orders() -> list<list<int>> {
+    let mut orders = list<list<int>>();
+    let mut pending = [list<int>()];
+    while let some(order) = list_pop(pending) {
+        if list_contains(order,0) { push(orders,order); }
+        for slot in 0..5 {
+            if !list_contains(order,slot) { push(pending,[..order,slot]); }
+        }
+    }
+    orders
+}
+
+fn call_program(list<list<int>> orders) -> text {
+    // Each explicit argument emits 0..4. The four defaults emit 5..8.
+    // Fault nine is outside both ranges, so the whole call must finish.
+    let mut code = "fn touch(int i, int n, int v) -> result<int,int> {\n" +
+        "    print(int_text(i));\n" +
+        "    if n / " + int_text(CALL_ORDERS) + " % 10 == i { return err(i); }\n" +
+        "    ok(v)\n}\n" +
+        "fn read(int i, int n) -> result<int,int> { touch(i,n,n>>(8*i)) }\n" +
+        "fn combine(int a, int b = touch(5,a,a^1)?, int c = touch(6,a,b^2)?,\n" +
+        "           int d = touch(7,a,c^4)?, int e = touch(8,a,d^8)?) -> result<int,int> {\n" +
+        "    print(\"body\");\n" +
+        "    ok((a&255) | ((b&255)<<8) | ((c&255)<<16) | ((d&255)<<24) | ((e&255)<<32))\n}\n" +
+        "fn dispatch(int n) -> result<int,int> {\n" +
+        "    defer print(\"exit\");\n" +
+        "    match n % " + int_text(CALL_ORDERS) + " {\n";
+    // Compile each call in a small function so the native compiler
+    // checks the early exits without one very large control-flow graph.
+    let mut functions = list<text>();
+    let names = ["a","b","c","d","e"];
+    for id, order in orders {
+        let mut parts = list<text>();
+        for slot in order { push(parts,names[slot]+f":read({slot},n)?"); }
+        let name = "call_"+int_text(id);
+        push(functions,"fn "+name+"(int n) -> result<int,int> { combine("+text_join(parts,",")+") }\n");
+        code += "        "+int_text(id)+" { "+name+"(n) }\n";
+    }
+    code += "        _ { err(99) }\n    }\n}\n" +
+        "fn main() -> result<unit> {\n" +
+        "    for arg in args() {\n" +
+        "        let n = parse_int(path_text(arg)?)?;\n" +
+        "        match dispatch(n) {\n" +
+        "            ok(value) { print(\"=\"+int_text(value)); }\n" +
+        "            err(issue) { print(\"!\"+int_text(issue)); }\n" +
+        "        }\n    }\n    ok(())\n}\n";
+    code+text_join(functions,"")
+}
+
+fn expected_call(list<int> order, int n) -> list<text> {
+    let mut lines = list<text>();
+    let mut schedule = order;
+    for slot in 1..5 {
+        if !list_contains(order,slot) { push(schedule,slot+4); }
+    }
+    let fault = (n / CALL_ORDERS) % 10;
+    for step in schedule {
+        push(lines,int_text(step));
+        if step == fault { return [..lines,"exit","!"+int_text(step)]; }
+    }
+    // Reconstruct the payload in declaration order, independently of the
+    // trace. Defaults use the previous byte, including an earlier default.
+    let mut value = 0;
+    let mut byte = 0;
+    let mut scale = 1;
+    for slot in 0..5 {
+        if list_contains(order,slot) { byte = n / scale % 256; }
+        else { byte ^= [0,1,2,4,8][slot]; }
+        value += byte*scale;
+        scale *= 256;
+    }
+    [..lines,"body","exit","="+int_text(value)]
+}
+
+fn check_call_trace(list<list<int>> orders, list<text> lines, mut int pos, int n) -> result<int> {
+    let id = n % CALL_ORDERS;
+    for want in expected_call(orders[id],n) {
+        let seen = option_unwrap_or(list_get(lines,pos),"missing");
+        if seen != want { return err(f"call {id} expected {want}, received {seen}"); }
+        pos += 1;
+    }
+    ok(pos)
+}
+
+fn test_language_argument_order() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"),"use tools/contracts.py language.calls")?;
+    let dir = fs.temporary()?;
+    let source = fs.join(dir.path,"calls.rv");
+    let binary = fs.join(dir.path,"calls.exe");
+    let orders = call_orders();
+    test.equal(list_len(orders),CALL_ORDERS);
+    let code = call_program(orders);
+    test.expect(text.byte_len(code)<49152,"generated call program size");
+    fs.replace_text(source,code)?;
+    let build = process.capture_command(path(driver),
+        ["build","--sdk-only",path_text(source)?,"-o",path_text(binary)?])?;
+    if !build.success { return err("compiling calls: "+build.stderr); }
+    let inputs = trial_inputs()?;
+    // A sweep checks every order against every fault, even on a short
+    // run. Its decimal arguments are under 13 KiB including separators.
+    if is_none(env.get("RUSTV_REPLAY")) {
+        let count = 10*CALL_ORDERS;
+        let run = process.capture_command(binary,[for n in 0..count { int_text(n) }])?;
+        let lines = text.lines(run.stdout);
+        let mut pos = 0;
+        for n in 0..count {
+            match check_call_trace(orders,lines,pos,n) {
+                ok(next) { pos = next; }
+                err(message) { return err(f"language.calls --replay {n} "+message); }
+            }
+        }
+        test.equal(pos,list_len(lines));
+        if !run.success { return err("checking argument schedules: "+run.stderr); }
+    }
+    let mut start = 0;
+    while start < list_len(inputs) {
+        let end = if list_len(inputs)-start > 512 { start+512 } else { list_len(inputs) };
+        let batch = inputs[start..end];
+        let run = process.capture_command(binary,[for n in batch { int_text(n) }])?;
+        let lines = text.lines(run.stdout);
+        let mut pos = 0;
+        trial_group(batch, |n| {
+            pos = check_call_trace(orders,lines,pos,n)?;
+            ok(())
+        })?;
+        test.equal(pos,list_len(lines));
+        if !run.success { return err("evaluating calls: "+run.stderr); }
+        start = end;
+    }
+    ok(())
+}

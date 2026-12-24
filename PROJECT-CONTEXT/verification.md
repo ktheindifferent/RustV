@@ -487,7 +487,15 @@ for the expression and interpolation oracles. Run
 for short-circuit evaluation, propagation and deferred cleanup. Its fixed
 sweep covers 48 condition forms and 16 assignments before generated trials.
 Keep the sweep outside `trial_group` and skip it for single-input replay.
-Both program suites use `RUSTV_CONTRACT_DRIVER` to build a fixed grammar
+Run `python3 tools/contracts.py compiler.parameters language.calls --stage 2 --cases 1024 --seed 871702`
+for argument planning and execution. The call sweep crosses 261 orders
+with ten fault choices. Keep each generated call in its own function.
+One large match containing all the fallible argument expressions took
+over two minutes and 3 GiB during native compilation. The small functions
+leave only dispatch in that match. Keep fixed sweeps outside the trial
+markers so a single failing input replays independently.
+
+The generated program suites use `RUSTV_CONTRACT_DRIVER` to build a fixed grammar
 with the selected compiler and SDK. Pass only decimal inputs to that child.
 `trial_inputs` supplies the same input sequence as `trials`.
 Finish each batch with `trial_group` so the runner clears stale replay

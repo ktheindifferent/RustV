@@ -1675,6 +1675,28 @@ their exact order, the first propagated error or final value and a single
 deferred cleanup before the result. Replay one input to skip the initial
 sweep. Inputs 0 through 767 reproduce every case in that sweep.
 
+## Check named and default arguments
+
+```sh
+python3 tools/contracts.py compiler.parameters language.calls --stage 2 --seed 871702 --cases 1024
+python3 tools/contracts.py language.calls --stage 2 --replay 18446744073709551615
+```
+
+The [call test](../tests/contracts/language/calls.rv) compiles all 261
+ways to pass one required argument and any subset of four optional
+arguments by name. Each explicit argument records when it runs. The
+omitted defaults use earlier parameters and record their own calls.
+The test compares the order, the first propagated error, entry into
+the function body, deferred cleanup and the returned bytes.
+
+A normal run checks 2,610 fixed inputs before the boundary and random
+inputs. Replay any input to skip that sweep. For input `n`, `n % 261`
+selects the written order and `(n / 261) % 10` selects an error.
+Positions 0 through 4 affect explicit arguments, 5 through 8 affect
+defaults and 9 leaves the call error free. An error on a skipped
+expression must have no effect. Inputs 0 through 2,609 reproduce the
+entire sweep.
+
 ## Check decimal input and output
 
 ```sh
