@@ -1140,6 +1140,10 @@ A labeled `vision.Bounds region` and `int label` in the same coordinates and cla
 
 A pair of zero-based indices, `int detection` and `int target`, with their intersection over union in `f64 overlap`. [Assignment](api/vision.md#select-detections) uses each index at most once.
 
+### `fuzzy.Match`
+
+A [fuzzy search](api/fuzzy.md#filter-a-list-as-the-user-types) result with the candidate's `int index` in the searched list, its `i64 score` and the ascending scalar `list<int> positions` of the matched pattern.
+
 ### `semver.Version`
 
 A [semantic version](api/semver.md) with `int major`, `int minor` and `int patch` numbers and the identifier lists `list<text> pre` and `list<text> build`.

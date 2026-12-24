@@ -138,6 +138,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("firmware", StandardLibrary::Modules),
     ("forms", StandardLibrary::Modules),
     ("fs", StandardLibrary::Modules),
+    ("fuzzy", StandardLibrary::Modules),
     ("geo", StandardLibrary::Modules),
     ("git", StandardLibrary::Modules),
     ("glob", StandardLibrary::Modules),

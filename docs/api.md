@@ -136,6 +136,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`editing` · Edit a line of text](api/editing.md)
 - [`encoding` · Convert text, bytes and digests](api/encoding.md)
 - [`forms` · Validate and submit a form](api/forms.md)
+- [`fuzzy` · Measure text similarity and rank fuzzy matches](api/fuzzy.md)
 - [`gzip` · Compress and expand gzip data](api/gzip.md)
 - [`hash` · Compute BLAKE3 hashes and file checksums](api/hash.md)
 - [`html` · Compose HTML pages and forms](api/html.md)

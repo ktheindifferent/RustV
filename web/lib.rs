@@ -82,6 +82,8 @@ pub mod atlas;
 pub mod vision;
 #[path = "../stdlib/modules/strokes.rs"]
 pub mod strokes;
+#[path = "../stdlib/modules/fuzzy.rs"]
+pub mod fuzzy;
 #[path = "../stdlib/modules/semver.rs"]
 pub mod semver;
 #[path = "../stdlib/modules/plot.rs"]

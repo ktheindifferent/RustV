@@ -310,6 +310,7 @@ embedded_modules! {
     "dsp" => include_str!("../stdlib/modules/dsp_types.rs"),
     "plot" => include_str!("../stdlib/modules/plot_types.rs"),
     "strokes" => include_str!("../stdlib/modules/strokes_types.rs"),
+    "fuzzy" => include_str!("../stdlib/modules/fuzzy_types.rs"),
     "semver" => include_str!("../stdlib/modules/semver_types.rs"),
     "vision" => include_str!("../stdlib/modules/vision_types.rs"),
     "atlas" => include_str!("../stdlib/modules/atlas_types.rs"),

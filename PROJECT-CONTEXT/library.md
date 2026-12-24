@@ -321,6 +321,10 @@ Run `python3 tests/unicode.py` for grapheme boundaries, display width, reference
 
 `core/semver.rv` lowers every Cargo (`requirement`) and npm (`range`) form to sets of primitive comparators, then applies one prerelease rule: a set admits a prerelease only if one of its comparators names a prerelease of the same `major.minor.patch`. Exclusive upper bounds use `-0`, the lowest prerelease, so they reject every prerelease of the bound without relying on that rule. A bare Cargo wildcard such as `1.2.*` lowers like `=`, not `^`. Numeric prerelease identifiers compare by length first so values beyond `int` still order correctly. Helpers return comparator lists because a `mut` list parameter is a local copy. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/semver.rv` and repeat with `RUSTV_CASES=5000` for the round-trip property.
 
+## Text similarity
+
+`core/fuzzy.rv` works on `text.codepoints`, so distances count Unicode scalars. `levenshtein_within` evaluates only the band within the limit of the diagonal. It writes the cell after the band's right edge on every row because the next row reads it, and it falls back to the full table when the limit covers the longer input. `search` keeps one row of scores, the bonus of each run's first scalar and a full table of predecessor columns for backtracking, which is why patterns are limited to 128 scalars and candidates to 4,096. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/fuzzy.rv` with `RUSTV_CASES=20000` to compare the band with the full table on random inputs.
+
 ## Algorithms
 
 `core/algorithms.rv` implements key-based binary searches, Knuth–Morris–Pratt matches, stable radix passes on positions, three-way selection with a sorting fallback and checked combinatorial counts. Reduce each denominator before multiplying in `choose`. Generators use `iter.unfold` to retain only the current state. Distinguish input positions unless generating unique permutations. Empty selections and a product of zero pools yield one empty list.
