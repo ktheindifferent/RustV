@@ -92,7 +92,7 @@ fn test_syntax_edits() -> result<unit> {
         for i in 0..15 {
             source += inputs[draw(n, i) % list_len(inputs)];
         }
-        for language in ["java", "go", "c"] {
+        for language in ["java", "go", "c", "cpp"] {
             let tree = syntax.parse(language, source)?;
             let nodes = syntax.nodes(tree, [], ~0);
             test.expect(list_len(nodes) > 0, "root");
@@ -161,5 +161,27 @@ fn test_c_declarations() -> result<unit> {
     test.equal(syntax.text(left, 1), "n");
     let incomplete = syntax.parse("c", "int f() { return 0 }")?;
     test.equal(list_len(syntax.nodes(incomplete, ["return_statement"], 1)), 1);
+    ok(())
+}
+
+fn test_cpp_delimiters() -> result<unit> {
+    trials(|n| {
+        let delimiter = text.repeat("x", 1 + draw(n, 0) % 14);
+        let body = "A\")x\nB";
+        let input = "const char *s=R\"" + delimiter + "(" + body + ")" + delimiter + "\";";
+        let tree = syntax.parse("cpp", input)?;
+        let items = syntax.nodes(tree, ["raw_string_literal"], ~0);
+        test.equal(list_len(items), 1);
+        let some(tag) = syntax.field(items[0], "delimiter") else { return err("raw delimiter"); };
+        test.equal(syntax.text(tag, ~0), delimiter);
+        let parts = syntax.within(items[0], ["raw_string_content"], ~0);
+        test.equal(list_len(parts), 1);
+        test.equal(syntax.text(parts[0], ~0), body);
+        test.equal(parts[0].end_line, 2);
+        test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
+        ok(())
+    })?;
+    let empty = syntax.parse("cpp", "auto t = R\"()\";")?;
+    test.equal(list_len(syntax.nodes(empty, ["raw_string_content"], ~0)), 1);
     ok(())
 }

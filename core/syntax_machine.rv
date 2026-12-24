@@ -13,7 +13,7 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
     push(arena, _Item(0, 1, 0, false, 0, 0, 0, 0, origin, origin, 0, 1 << 48));
     let mut children = list<int>();
     let mut paths = list<_Branch>();
-    push(paths, _Branch(0, none()));
+    push(paths, _Branch(0, none(), 0));
     let mut routes = list<_Route>();
     let mut direct = _Route(0, 0, list<int>());
     let mut winner = 0;
@@ -38,7 +38,7 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
                 let missing = _missing(data, modes, actions, arena, stopped.top, unexpected.symbol);
                 if missing != 0 {
                     retries += 1;
-                    push(paths, _Branch(stopped.top, some(_Token(missing, pos, pos, false))));
+                    push(paths, _Branch(stopped.top, some(_Token(missing, pos, pos, false, stopped.context)), stopped.context));
                     continue;
                 }
             }
@@ -82,7 +82,7 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
                 finish = end;
                 break;
             }
-            push(paths, _Branch(error, none()));
+            push(paths, _Branch(error, none(), stopped.context));
             continue;
         }
         steps += 1;
@@ -96,7 +96,7 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
         let implicit = _half(|pos_| byte_at(data, pos_), mode + 4) == 65535;
         let mut next = branch.token;
         if !is_some(next) {
-            next = _lookahead(data, source, length, mode, head.end);
+            next = _lookahead(data, source, length, mode, head.end, branch.context);
         }
         let some(raw) = next else {
             blocked = some(branch);
@@ -151,7 +151,7 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
                 }
             }
             for k in 0..count {
-                let mut path = _Branch(list_len(arena), none());
+                let mut path = _Branch(list_len(arena), none(), branch.context);
                 if op == 4 {
                     let route = if direct.left == 0 { direct } else { routes[k] };
                     let reduced = _reduce(data, modes, arena, route, list_len(children), action, implicit);
@@ -171,6 +171,7 @@ fn _parse_table(bytes data, bytes source, int length) -> option<(list<_Item>, li
                         push(arena, extra);
                     }
                 } else {
+                    path.context = token.context;
                     let state = if op == 2 { head.state } else { _half(|pos_| byte_at(data, pos_), action + 2) };
                     push(arena, _Item(branch.top, state, token.symbol, op == 2, 0, 0, 0, 0,
                                       token.start, token.end, 0, 1 << 48));

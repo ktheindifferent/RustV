@@ -79,7 +79,7 @@ mod host {
         Box::pin(worker(move || {
             let grammar: tree_sitter::Language = match language {
                 Language::v_C => return parsed(super::engine::rv__c(), source.as_str()),
-                Language::v_Cpp => tree_sitter_cpp::LANGUAGE.into(),
+                Language::v_Cpp => return parsed(super::engine::rv__cpp_table(), source.as_str()),
                 Language::v_Go => return parsed(super::engine::rv__go(), source.as_str()),
                 Language::v_Java => return parsed(super::engine::rv__java(), source.as_str()),
                 Language::v_Javascript => tree_sitter_javascript::LANGUAGE.into(),

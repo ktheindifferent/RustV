@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A C++ raw string has an optional delimiter of at most 16 characters.
+// Save its offset plus one. A close must match it byte for byte and end
+// in a quote. Parentheses inside the body are otherwise ordinary data.
+fn _delimiter(bytes source, int length, int start) -> int {
+    let mut at = start;
+    let mut size = 0;
+    while at < length {
+        let c = byte_at(source, at);
+        if c == 40 { return at - start; }
+        if c == 41 || c == 92 || _space(c) || size == 16 { break; }
+        size += 1;
+        at += 1;
+        if c >= 128 {
+            while at < length && (byte_at(source, at) & 192) == 128 { at += 1; }
+        }
+    }
+    0
+}
+
+fn _close(bytes source, int length, int start, int width, int at) -> bool {
+    if at + width >= length || byte_at(source, at + width) != 34 { return false; }
+    for i in 0..width {
+        if byte_at(source, start + i) != byte_at(source, at + i) { return false; }
+    }
+    true
+}
+
+fn _cpp(bytes data, bytes source, int length, int flags, _Point pos, int context) -> option<_Token> {
+    if flags != 1 && flags != 2 { return none(); }
+    let start = if context == 0 { pos.at } else { context - 1 };
+    let width = if context == 0 && flags == 2 { 0 } else { _delimiter(source, length, start) };
+    if flags == 1 {
+        if width == 0 { return none(); }
+        if context != 0 && !_close(source, length, start, width, pos.at) { return none(); }
+        let state = if context == 0 { pos.at + 1 } else { 0 };
+        return _external(data, 0, pos, _Point(pos.at + width, pos.row), state);
+    }
+    let mut end = pos;
+    while end.at < length {
+        let c = byte_at(source, end.at);
+        if c == 41 && _close(source, length, start, width, end.at + 1) { break; }
+        if c == 10 { end.row += 1; }
+        end.at += 1;
+    }
+    _external(data, 1, pos, end, context)
+}
