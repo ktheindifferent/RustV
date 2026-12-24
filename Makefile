@@ -396,7 +396,7 @@ build/error.rs: core/error.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
 
 JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_string.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_stream.rv core/storage.rv core/storage_list.rv \
-	core/json_value.rv core/decimal.rv core/json_numbers.rv core/json_parse.rv core/json_typed.rv core/json_access.rv core/json_compact.rv core/desktop_messages.rv
+	core/json_value.rv core/decimal.rv core/json_numbers.rv core/json_parse.rv core/json_typed.rv core/json_access.rv core/json_compact.rv core/desktop_messages.rv core/vault_json.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
 
@@ -449,7 +449,7 @@ build/audio.rs: core/audio.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 # Export one private runtime for synchronous standard library modules.
-NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_paths.rs build/fs_write.rs build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/wav.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
+NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_paths.rs build/fs_write.rs build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/vault.rs build/wav.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
 build/native_core.rs: core/native_core.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
@@ -1330,6 +1330,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/file_ops.py
 	python3 tests/net.py
 	python3 tests/crypto.py
+	python3 tests/vault_files.py build/rustv2
 	python3 tests/digests.py
 	python3 tests/data.py
 	python3 tests/xml_stream.py

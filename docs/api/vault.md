@@ -2,6 +2,11 @@
 
 Use an owner-only directory for each Linux vault. RustV stores the encrypted entries in that directory and a separate master key in `rustv/vault` under the user’s data home. Keep both available across runs. The examples use disposable values in a dedicated directory and never print their contents.
 
+Names must be 1 to 1,024 UTF-8 bytes and contain no control characters.
+A value can use up to 65,536 bytes. The entire JSON object, including
+escapes, must fit in 8 MiB. Failed writes leave the previous entries
+in place. A merge with no changes keeps the existing encrypted file.
+
 ## Save and look up a value
 
 Run in a scratch directory with a disposable data home. The first write can create both the store and its master key. Check presence separately from access or authentication failure.

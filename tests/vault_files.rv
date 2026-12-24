@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std vault;
+use std fs;
+use std env;
+use std text;
+
+fn main() -> result<unit> {
+    let some(folder) = env.get("RUSTV_TEST_VAULT") else { return err("test path required"); };
+    let some(base) = env.get("XDG_DATA_HOME") else { return err("temporary home required"); };
+    if fs.join(path(base), "db") != path(folder) { return err("invalid test directory"); }
+    let root = path(folder);
+    let mode = path_text(args()[0])?;
+    if mode == "first" {
+        if is_ok(vault.set(root, "demo\tbad", "ignored")) { return err("bad name"); }
+        vault.set(root, "α\\\"", "a\nb\t\u{7}\0")?;
+        let mut entries = map<text, text>();
+        put(entries, "🪺", "hello world");
+        put(entries, "empty", "");
+        print(int_text(vault.merge(root, entries)?));
+    }
+    if mode == "next" {
+        if vault.get(root, "α\\\"")? != some("a\nb\t\u{7}\0") { return err("bad escapes"); }
+        if vault.get(root, "🪺")? != some("hello world") { return err("bad emoji"); }
+        if vault.get(root, "empty")? != some("") { return err("bad empty"); }
+        if !vault.delete(root, "α\\\"")? { return err("expected key"); }
+        vault.set(root, "number", "two")?;
+    }
+    if mode == "full" {
+        let mut entries = map<text, text>();
+        let expanded = text.repeat("\0", 65536);
+        for i in 0..22 { put(entries, int_text(i), expanded); }
+        print(int_text(vault.merge(root, entries)?));
+    }
+    if mode == "read" {
+        if vault.names(root)? != ["empty", "number", "🪺"] { return err("names"); }
+        if vault.get(root, "number")? != some("two") { return err("number"); }
+        print("agreed");
+    }
+    return ok(());
+}

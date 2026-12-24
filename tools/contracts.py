@@ -829,6 +829,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     with run_directory() as tmp:
         work = Path(tmp)
         env["TMPDIR"] = tmp
+        if any(suite["name"] == "stdlib.vault" for suite in suites):
+            env.update(XDG_DATA_HOME=tmp, RUSTV_CONTRACT_VAULT=tmp)
         if any(suite["name"] in STORAGE_SUITES for suite in suites):
             # Keep save transactions in the trial directory, even when
             # running the checks from a game preview or a replay.

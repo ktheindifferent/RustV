@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std env;
+use std fs;
+use std test;
+use std text;
+use std vault;
+
+fn test_vault_transactions() -> result<unit> {
+    let some(work) = env.get("RUSTV_CONTRACT_VAULT") else {
+        return err("use tools/contracts.py stdlib.vault to isolate the vault");
+    };
+    if env.get("XDG_DATA_HOME") != some(work) {
+        return err("missing temporary vault directory");
+    }
+    let root = fs.join(path(work), "entries folder");
+    let contents = fs.join(root, "entries");
+    test.equal(vault.names(root)?, list<text>());
+    test.expect(!vault.delete(root, "missing")?, "delete absent key");
+    test.equal(vault.get(root, "key")?, none::<text>());
+    test.equal(vault.merge(root, map<text, text>())?, 0);
+    for bad in ["", "no\n", "\0", "a\tb", "\u{7f}", "\u{85}", "\u{9f}", text.repeat("é", 513)] {
+        test.expect(is_err(vault.set(root, bad, "x")), "invalid name");
+    }
+    test.expect(is_err(vault.set(root, "key", text.repeat("é", 32769))), "value bytes");
+    test.expect(!fs.exists(contents)?, "reads and failures must not create entries");
+    let key = text.repeat("é", 512);
+    let large = text.repeat("é", 32768);
+    vault.set(root, key, large)?;
+    test.equal(vault.get(root, key)?, some(large));
+    let mut entries = map<text, text>();
+    put(entries, "alpha", "quoted \"\\\n\0雪");
+    put(entries, key, "replacement");
+    put(entries, "beta", "");
+    test.equal(vault.merge(root, entries)?, 2);
+    test.equal(vault.names(root)?, ["alpha", "beta", key]);
+    test.equal(vault.get(root, "alpha")?, some("quoted \"\\\n\0雪"));
+    test.equal(vault.get(root, key)?, some("replacement"));
+    let previous = fs.read_bounded(contents, 9 * 1024 * 1024)?;
+    test.equal(vault.merge(root, entries)?, 0);
+    test.expect(!vault.delete(root, "none")?, "second missing key");
+    test.expect(fs.read_bounded(contents, 9 * 1024 * 1024)? == previous, "unchanged merge must keep ciphertext");
+    put(entries, "alpha", "never published");
+    put(entries, "z\n", "bad key");
+    test.expect(is_err(vault.merge(root, entries)), "all or nothing");
+    test.expect(fs.read_bounded(contents, 9 * 1024 * 1024)? == previous, "failed update kept ciphertext");
+    test.expect(vault.delete(root, key)?, "remove existing key");
+    test.equal(vault.names(root)?, ["alpha", "beta"]);
+    test.equal(vault.get(root, key)?, none::<text>());
+    ok(())
+}

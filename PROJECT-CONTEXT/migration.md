@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- `core/vault.rv` validates names and values, applies each transaction and arranges the Unix v1 header, nonce, tag and ciphertext. `core/vault_json.rv` reads and writes the bounded string map with the synchronous RustV JSON scanner. The worker holds the file lock through authentication and replacement. Keep the master key used for the read until the write completes. Unix shares the AES-GCM provider in `stdlib/modules/crypto.rs` and Windows keeps DPAPI. Use `python3 tests/vault_files.py OLD_DRIVER build/rustv2` for two-way file compatibility between full SDKs, including v0.0.9. Run `python3 tools/contracts.py stdlib.vault --stage 2` in the full SDK and `python3 tests/gitbox_admin.py PATH_TO_GITBOX` on Linux.
+
 - `core/log.rv` formats the four task log levels before calling `stderr`. `stdlib/modules/log.rs` only looks up the calling task. `python3 tests/standard.py` checks the labels for the root and a background task separately.
 
 - `core/tracing.rv` implements filters, events and span snapshots in RustV. The same module runs on native, synchronous and compiled web targets and in the playground. `core/json_string.rv` supplies identical escaping to JSON and tracing. Rust hosts that need the former `tracing` binding can list it in Cargo. Run `python3 tools/contracts.py stdlib.tracing --stage 2 --cases 128`, `python3 tests/synchronous_tracing.py` and `python3 tests/portable_data.py KIT` with the data profile.

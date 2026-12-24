@@ -153,7 +153,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     scanner = ("utf8_decode", "json_string", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
-               "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages")
+               "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages", "vault_json")
     translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")
@@ -194,7 +194,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
               "--use-runtime", "crate::native_core::rustv")
     translate("glob_walk", [ROOT / "core/glob_walk.rv", ROOT / "core/glob_cursor.rv"],
               "emit-sync", "--use-runtime", "crate::native_core::rustv")
-    for name in ("archive", "csv_index", "fsevents", "fs_paths", "fs_write", "inotify", "json_snapshot", "random_stream", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
+    for name in ("archive", "csv_index", "fsevents", "fs_paths", "fs_write", "inotify", "json_snapshot", "random_stream", "vault", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
         translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync", "--use-runtime",
                   "crate::native_core::rustv")
     if not headless:
