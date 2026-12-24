@@ -506,6 +506,7 @@ guide_outputs = {
     "guide-light-stamp": "128\n0\n",
     "guide-scan": "16\n255\n",
     "guide-two-rows": "255\n128\n",
+    "guide-atlas-spark": "",
     "guide-jewels": "",
     "guide-cable": "",
     "guide-pennant": "144\n",

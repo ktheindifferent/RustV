@@ -1151,19 +1151,28 @@ function testLivePrograms() {
     assert.equal(a.effects.length, 1);
     const burst = a.effects[0];
     assert.equal(burst.kind, "stereo");
-    assert.equal(burst.segment, 0);
-    assert.equal(burst.data.length, 22050);
+    assert.equal(burst.segment, 735);
+    assert.equal(burst.data.length, 2 * burst.segment);
     assert.ok(burst.data.every((value, i) => value === burst.data[i ^ 1]));
     // The first tone sample is zero. The noise seed wraps to 3.
     const sample = Math.fround((24675 / 32768 - 1) * 0.25 * Math.fround(0.7));
     assert.equal(burst.data[0], sample);
-    assert.ok(burst.data.slice(14000).some(value => Math.abs(value) > 0.01));
     assert.equal(step({pad, keys: ["A"], left: true}).stdout, a.stdout);
     const b = step({pad, clicked: true, x: 3});
     assert.equal(b.stdout, a.stdout + "released\nup\nclick\nright\n");
     assert.equal(step({}).stdout, b.stdout + "disconnect\n");
     const tap = step({pressed: ["A"], released: ["A"], leftPressed: true, leftReleased: true});
     assert.equal(tap.stdout, b.stdout + "disconnect\npressed\nreleased\ndown\nup\n");
+    // Two updates have elapsed since the last button event. The
+    // quarter-second burst spans fifteen 60 Hz updates, including its start.
+    for (let update = 3; update < 15; update++) {
+        const tail = step({}).effects;
+        assert.equal(tail.length, 1);
+        assert.equal(tail[0].segment, 735);
+        assert.equal(tail[0].data.length, 1470);
+        assert.ok(tail[0].data.some(value => value !== 0), `unexpected silence on update ${update}`);
+    }
+    assert.deepEqual(step({}).effects, []);
     const exit = step({keys: ["Escape"]});
     assert.equal(exit.game, undefined);
     assert.equal(exit.status, 0);
@@ -1396,7 +1405,9 @@ function jumpCourse(session, item, previews) {
     }
     // After the first jump the fish swims back across the same hoop.
     // No second point or note should be awarded on the way forward.
-    assert.deepEqual(sounds, [78, 107, 302, 331, 526, 555, 753, 782, 977, 1006]);
+    const starts = [78, 107, 302, 331, 526, 555, 753, 782, 977, 1006];
+    assert.deepEqual(sounds, starts.flatMap((start, i) =>
+        Array.from({length: Math.min(i % 2 ? 22 : 6, 1026 - start)}, (_, n) => start + n)));
     assert.equal(reply.stdout, item.goal);
     assert.equal(reply.game, undefined);
 }
@@ -1416,7 +1427,9 @@ function playExample(session, item, previews) {
         }
     }
     // The three final notes share one stereo output.
-    assert.deepEqual(cues, [[8, 1], [42, 1], [83, 1], [118, 1], [171, 1], [214, 1]]);
+    const starts = [8, 42, 83, 118, 171, 214];
+    assert.deepEqual(cues, starts.flatMap(start =>
+        Array.from({length: start === 214 ? 268 - start : 20}, (_, n) => [start + n, 1])));
     assert.equal(reply.game, undefined);
     assert.equal(reply.stdout, item.goal);
     // Play to the end again, then start over with Return.
