@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"gif", "color_quant"})
     assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
     assert resolved.isdisjoint({"arrow-json", "arrow-cast", "arrow-ord", "lexical-core"})
-    assert resolved.isdisjoint({"tree-sitter-java", "tree-sitter-go"})
+    assert resolved.isdisjoint({"tree-sitter-java", "tree-sitter-go", "tree-sitter-c"})
     for language, digest in syntax_tables.TABLES.items():
         assert vendor_sdk.sha256(ROOT / f"core/syntax_{language}.bin") == digest
     assert "httpdate" not in resolved

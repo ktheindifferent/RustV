@@ -78,7 +78,7 @@ mod host {
     pub(super) fn rv_scan(language: Language, source: View) -> TaskFuture<Result<Events, String>> {
         Box::pin(worker(move || {
             let grammar: tree_sitter::Language = match language {
-                Language::v_C => tree_sitter_c::LANGUAGE.into(),
+                Language::v_C => return parsed(super::engine::rv__c(), source.as_str()),
                 Language::v_Cpp => tree_sitter_cpp::LANGUAGE.into(),
                 Language::v_Go => return parsed(super::engine::rv__go(), source.as_str()),
                 Language::v_Java => return parsed(super::engine::rv__java(), source.as_str()),
