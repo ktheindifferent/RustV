@@ -286,6 +286,25 @@ release followed by a timer wake. Exercise serial and ATA independently
 and together. The [guide](../docs/kernels.md#read-a-pc-mouse) records the
 hardware assumptions. Physical controllers remain unverified.
 
+### Finch
+
+The [bootable editor](../docs/kernels.md#paint-a-sprite-in-finch) keeps
+mutable data in 100 KiB of workspace. `examples/os/finch.rvp` holds
+indices and modes. `finch_model.rv` reserves rows for input state, the
+48 × 16 sheet, a before-image, a temporary tile, a flood queue, 64
+one-frame undo records and a saved pointer patch. Each history entry
+swaps with its target, so redo needs no second copy. `finch.rv` updates
+only the panels touched by a state change. Restore the cursor patch
+before repainting and capture it again before drawing the pointer.
+
+The 3,169-byte COM1 record starts with `\nFINCH 1\n`, then little-endian
+CRC32 of a 3,156-byte RVAT archive. Both boot and `finch_sheet.rv` check
+the directory and recover an older complete record if the tail is bad.
+Run `build/rustv1 test examples/os/finch_sheet.rv` and `make check-os`.
+`tests/native_finch.rv` covers record recovery, history rollover and
+cancelled gestures. `tests/uefi_qemu.rv` draws across a row, checks two
+saves, then boots an interrupted log and compares the recovered bytes.
+
 ## Pointer decoding
 
 `core/native_mouse.rv` owns no storage. Reserve 32 bytes per stream.

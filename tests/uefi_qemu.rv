@@ -351,6 +351,80 @@ fn keyboard_checks(path sdk, path root, path esp, path target, path log) -> resu
     ok(())
 }
 
+// A fixed display selects the 1x canvas. All relative displacements
+// below are shorter than a single PS/2 packet's axis range.
+fn finch_machine(path esp, path log, path uart) -> result<list<text>> {
+    let serial = "file:"+text_replace(path_text(uart)?,",",",,");
+    let mut options = machine(esp,log,true,"max",2,false,serial)?;
+    for i in 0..list_len(options)-1 {
+        if options[i] == "-vga" {
+            options[i] = "-device";
+            options[i+1] = "VGA,xres=800,yres=600";
+            return ok(options);
+        }
+    }
+    err("missing display")
+}
+
+fn finch_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let base = [path("examples/os/finch.rvp"),path("examples/os/finch_model.rv"),
+        path("--stack"),path("65536"),path("--workspace"),path("102400"),path("--paging"),
+        path("--emulator"),path("-o"),target];
+    let mut model = base;
+    push(model,path("tests/native_finch.rv"));
+    if command(sdk,model)? != 0 { return err("Finch model did not build"); }
+    boot(esp,log,true,79,"EPK")?;
+
+    let mut program = base;
+    list_extend(program,[path("examples/os/finch.rv"),path("--mouse"),path("--serial")]);
+    if command(sdk,program)? != 0 { return err("Finch did not build"); }
+    let uart = fs.join(root,"finch.out");
+    // From (292,184), move to the first cell on the last row.
+    // Paint across the entire row in two jumps. Replay the stroke
+    // from history, copy to the next frame and export again.
+    let mut packets = taps_for(["spc","g","s"]);
+    list_extend(packets,[motion("-130","136"),motion("-130","0"),
+        [mouse_button("left",true)],motion("120","0"),motion("120","0"),
+        [mouse_button("left",false)]]);
+    list_extend(packets,taps_for(["u","y","c","s","q","esc","q","ret"]));
+    input_boot(finch_machine(esp,log,uart)?,log,packets,180,0,"EAPKSTBM")?;
+    let output = fs.read_regular_bounded(uart,65536)?;
+    let n = buf.len(output);
+    if n < 6338 { return err("missing Finch records"); }
+    for at in [n-6338,n-3169] {
+        let raw = output[at+13..at+3169];
+        if output[at..at+9] != b"\nFINCH 1\n" ||
+            encoding.read_uint_le(output,at+9,4) != some(hash.crc32(raw)) {
+            return err("Finch checksum");
+        }
+        let page = atlas.decode(raw)?;
+        let a = atlas.extract(page,"finch-0")?;
+        let b = atlas.extract(page,"finch-1")?;
+        let z = atlas.extract(page,"finch-2")?;
+        if a.width != 16 || a.height != 16 || (a.rgba == b.rgba) != (at == n-3169) {
+            return err("Finch frame copy");
+        }
+        for i in 240..256 {
+            let ink = if at == n-3169 { hex"ffcf5aff" } else { hex"00000000" };
+            if a.rgba[i*4..i*4+4] != ink || z.rgba[i*4..i*4+4] != hex"00000000" {
+                return err("Finch stroke");
+            }
+        }
+    }
+
+    // Append the first part of a third snapshot. A second boot must
+    // find the most recent intact record and export it unmodified.
+    let saved = fs.join(root,"finch-session.log");
+    write_fixture(saved,buf.concat(output,output[n-3169..n-2048]))?;
+    list_extend(program,[path("--resource"),saved]);
+    if command(sdk,program)? != 0 { return err("Finch restore did not build"); }
+    let again = fs.join(root,"finch-second.out");
+    input_boot(finch_machine(esp,log,again)?,log,taps_for(["s","q","ret"]),180,0,"EAPKSTBM")?;
+    let exported = fs.read_regular_bounded(again,65536)?;
+    if !buf.ends_with(exported,output[n-3169..]) { return err("Finch restore mismatch"); }
+    ok(())
+}
+
 fn trailhead_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
     let base = [path("examples/os/trailhead.rvp"),path("examples/os/trail_model.rv"),
         path("--stack"),path("65536"),path("--workspace"),path("4096"),path("--paging"),
@@ -1164,6 +1238,7 @@ fn main() -> result<unit> {
     keyboard_checks(sdk,root.path,esp,target,log)?;
     mouse_checks(sdk,root.path,esp,target,log)?;
     trailhead_checks(sdk,root.path,esp,target,log)?;
+    finch_checks(sdk,root.path,esp,target,log)?;
     split_checks(sdk,root.path,esp,target,log)?;
     atlas_checks(sdk,root.path,esp,target,log)?;
     serial_checks(sdk,root.path,esp,target,log)?;

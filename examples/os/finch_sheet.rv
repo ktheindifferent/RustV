@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Convert a Finch serial capture, three-frame atlas or 48 by 16 PNG to
+// a regular grid. Logical sizes survive trimming and directory order
+// determines animation order. Files are written only after validation.
+use std atlas;
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std hash;
+use std io;
+
+fn page(bytes pixels) -> result<atlas.Sheet> {
+    let frames = [for i in 0..3 {
+        atlas.Frame(f"finch-{i}",atlas.Region(16*i,0,16,16),0,0,16,16)
+    }];
+    atlas.sheet(48,16,pixels,frames)
+}
+
+fn expand(atlas.Sheet input) -> result<bytes> {
+    let entries = atlas.frames(input);
+    if list_len(entries) != 3 { return err("expected three frames"); }
+    let mut sprites = list<atlas.Sprite>();
+    for f in entries {
+        if f.width != 16 || f.height != 16 { return err("expected 16 by 16 frames"); }
+        push(sprites,atlas.extract(input,f.name)?);
+    }
+    let mut rows = list<bytes>();
+    for y in 0..16 {
+        for s in sprites { push(rows,s.rgba[y*64..y*64+64]); }
+    }
+    ok(buf.join(rows,b""))
+}
+
+// Scan backwards without copying the prefix at each rejected marker.
+// Check the short header before computing a checksum over 3,156 bytes.
+fn latest(bytes data) -> result<bytes> {
+    let mut end = buf.len(data);
+    while end >= 3169 {
+        let at = end-3169;
+        if data[at] == 10 && data[at..at+9] == b"\nFINCH 1\n" &&
+            data[at+13..at+19] == hex"525641540100" {
+            let sheet = data[at+13..end];
+            if encoding.read_uint_le(data,at+9,4) == some(hash.crc32(sheet)) {
+                if let ok(a) = atlas.decode(sheet) {
+                    if let ok(rgba) = expand(a) { return ok(rgba); }
+                }
+            }
+        }
+        end -= 1;
+    }
+    err("no complete Finch snapshot")
+}
+
+fn pixels(bytes data) -> result<bytes> {
+    let n = buf.len(data);
+    if n >= 12 && data[..6] == hex"525641540100" {
+        if let ok(a) = atlas.decode(data) { return expand(a); }
+    }
+    if n >= 33 && data[..16] == hex"89504e470d0a1a0a0000000d49484452" {
+        if data[16..24] != hex"0000003000000010" { return err("expected a 48 by 16 PNG"); }
+        return ok(image_bytes(decode_png(data)?));
+    }
+    latest(data)
+}
+
+fn convert(bytes data, bool png) -> result<bytes> {
+    let rgba = pixels(data)?;
+    if png { return ok(encode_png(image_rgba(48,16,rgba)?)); }
+    atlas.encode(page(rgba)?)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 2 { return err("finch_sheet INPUT OUTPUT.rvat|OUTPUT.png"); }
+    let ext = fs.extension(files[1]);
+    if ext != some(path("png")) && ext != some(path("rvat")) {
+        return err("use a .png or .rvat output");
+    }
+    if fs.exists(files[1])? && fs.os_equal(fs.canonical(files[0])?,fs.canonical(files[1])?) {
+        return err("choose a different output file");
+    }
+    let encoded = convert(fs.read_regular_bounded(files[0],16777216)?,ext == some(path("png")))?;
+    let output = io.stage(files[1])?;
+    io.write(output,encoded)?;
+    io.commit(output)?;
+    print(f"3 frames, 48 x 16, {buf.len(encoded)} bytes");
+    ok(())
+}
+
+fn record(bytes sheet) -> result<bytes> {
+    ok(buf.join([b"\nFINCH 1\n",encoding.uint_le(hash.crc32(sheet),4)?,sheet],b""))
+}
+
+fn test_serial_snapshots() -> result<unit> {
+    let bytes1 = option_ok_or(buf.from_octets([for i in 0..3072 { (37*i)%256 }]),"pixels")?;
+    let bytes2 = buf.concat(bytes1[4..],bytes1[..4]);
+    let raw = atlas.encode(page(bytes1)?)?;
+    let one = record(raw)?;
+    let two = record(atlas.encode(page(bytes2)?)?)?;
+    let bad = buf.concat(one[..13],two[13..]);
+    let capture = buf.join([b"firmware\n",one,b"\n",bad,two[..3168]],b"");
+    if buf.len(one) != 3169 || convert(capture,false)? != raw ||
+        latest(buf.concat(capture,two))? != bytes2 || is_ok(latest(bad)) ||
+        is_ok(latest(two[..3168])) || is_ok(pixels(raw[..3155])) {
+        return err("snapshot framing");
+    }
+    let png = convert(capture,true)?;
+    if convert(png,false)? != raw || pixels(png)? != bytes1 || pixels(raw)? != bytes1 {
+        return err("sheet round trip");
+    }
+    ok(())
+}
+
+fn test_trimmed_input() -> result<unit> {
+    let frames = [for i in 0..3 {
+        atlas.Frame(f"tile-{i}",atlas.Region(2-i,0,1,1),i,15-i,16,16)
+    }];
+    let sheet = atlas.sheet(3,1,hex"112233ff5566778099aabbff",frames)?;
+    let rgba = pixels(atlas.encode(sheet)?)?;
+    if rgba[2880..2884] != hex"99aabbff" || rgba[2756..2760] != hex"55667780" ||
+        rgba[2632..2636] != hex"112233ff" || rgba[..4] != hex"00000000" {
+        return err("frame order and offsets");
+    }
+    let small = encode_png(image_rgba(1,1,hex"102030ff")?);
+    if is_ok(pixels(small)) || is_ok(pixels(b"")) ||
+        is_ok(expand(atlas.sheet(3,1,atlas.pixels(sheet),[frames[0]])?)) {
+        return err("unexpected sheet dimensions");
+    }
+    ok(())
+}

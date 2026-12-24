@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Finch, a three-frame pixel editor. See docs/kernels.md for keys and
+// a round trip from the boot screen through COM1 to a desktop atlas.
+use native;
+
+const DEEP = 0x10162d;
+const NIGHT = 0x1c2344;
+const MID = 0x303b63;
+const CLOUD = 0xe2ebf7;
+const PAPER = 0xfffaf0;
+const SUB = 0xb0c1e0;
+const LOW = 0x52608a;
+const SUN = 0xffcf5a;
+const ICE = 0x9cf2cd;
+const MINT = 0x47d8bd;
+const ROSE = 0xff988b;
+
+fn smaller(int a, int b) -> int { if a < b { a } else { b } }
+
+fn box(native.Buffer v, native.Canvas c, int x, int y, int w, int h, int ink) {
+    native.canvas_fill(v,c,x,y,w,h,ink);
+}
+
+fn tile(native.Buffer v, native.Canvas c, int x, int y, int w, int h, int r, int ink) {
+    native.canvas_round(v,c,x,y,w,h,r,ink);
+}
+
+fn label(native.Buffer v, native.Canvas c, int x, int y, int size, int ink, native.View msg) {
+    native.canvas_text(v,c,x,y,size,ink,msg);
+}
+
+fn center(native.Buffer v, native.Canvas c, int x, int y, int w, int h,
+    int size, int ink, native.View msg) {
+    let left = x+(w+size-6*size*native.length(msg))/2;
+    label(v,c,left,y+(h-7*size)/2,size,ink,msg);
+}
+
+fn button(native.Buffer v, native.Canvas c, Studio s, int id, int x, int y,
+    int w, int h, int color, int ink, int size, native.View msg) {
+    let n = if s.capture == id { 2 } else { 0 };
+    tile(v,c,x,y+2,w,h,5,DEEP);
+    tile(v,c,x,y+n,w,h-1,5,color);
+    center(v,c,x,y+n,w,h,size,ink,msg);
+}
+
+fn badge(native.Buffer v, native.Canvas c, Studio s) {
+    // An eight-pixel mark above the drawing surface.
+    tile(v,c,17,8,32,32,7,MINT);
+    box(v,c,23,13,4,14,NIGHT);
+    box(v,c,27,17,3,13,NIGHT);
+    box(v,c,30,21,8,9,NIGHT);
+    box(v,c,34,17,8,10,NIGHT);
+    box(v,c,36,19,2,2,PAPER);
+    box(v,c,42,21,4,3,SUN);
+    box(v,c,23,30,6,3,NIGHT);
+    label(v,c,58,14,3,PAPER,b"FINCH");
+    box(v,c,163,13,2,22,MID);
+    let warning = s.confirm != 0 || s.notice == 2 || s.notice == 3;
+    let color = if warning { ROSE } else { ICE };
+    let msg = if s.confirm == QUIT { b"QUIT STUDIO?" }
+        else if s.confirm == CLEAR { b"CLEAR THIS FRAME?" }
+        else if s.notice == 1 { b"EXPORTED TO COM1" }
+        else if s.notice == 2 { b"NO SERIAL PORT" }
+        else if s.notice == 3 { b"INVALID SHEET" }
+        else if s.notice == 4 { b"SHEET RESTORED" }
+        else if s.notice == 5 { b"COPIED TO NEXT" }
+        else { b"SPRITE STUDIO" };
+    label(v,c,182,11,2,color,msg);
+    if s.confirm != 0 { label(v,c,182,31,1,PAPER,b"ENTER OR CLICK AGAIN   ESC CANCELS"); }
+    else { label(v,c,182,31,1,SUB,b"16 X 16 PX   /   3 FRAMES   /   RGBA"); }
+    button(v,c,s,SAVE,444,10,96,28,MINT,NIGHT,2,b"EXPORT");
+    button(v,c,s,QUIT,550,10,58,28,MID,CLOUD,2,b"QUIT");
+}
+
+fn checker(native.Buffer v, native.Canvas c, int x, int y, int size) {
+    let unit = size/8;
+    box(v,c,x,y,size,size,0xf4f6fb);
+    for i in 0..32 {
+        let row = i/4;
+        box(v,c,x+unit*(2*(i%4)+row%2),y+row*unit,unit,unit,0xdde4f1);
+    }
+}
+
+fn stamp(native.Buffer v, native.Canvas c, native.Buffer work, int frame, int x, int y,
+    int size) {
+    take_frame(work,frame,TILE);
+    let raw = native.slice(native.view(work),TILE,1024);
+    if let some(sprite) = native.sprite(raw,16,16) {
+        native.canvas_sprite(v,c,native.Point(x,y),size,size,raw,sprite);
+    }
+}
+
+fn board(native.Buffer v, native.Canvas c, native.Buffer work, Studio s) {
+    checker(v,c,24,72,256);
+    stamp(v,c,work,s.frame,24,72,256);
+    if s.grid == 1 {
+        for i in 1..16 {
+            let x = 16*i;
+            box(v,c,24+x,72,1,256,0x9ba8c0);
+            box(v,c,24,72+x,256,1,0x9ba8c0);
+        }
+    }
+}
+
+fn canvas_panel(native.Buffer v, native.Canvas c, native.Buffer work, Studio s) {
+    tile(v,c,14,48,276,286,8,MID);
+    label(v,c,24,56,1,PAPER,b"DRAWING BOARD");
+    tile(v,c,125,51,52,17,4,if s.grid == 1 { ICE } else { LOW });
+    let ink = if s.grid == 1 { NIGHT } else { PAPER };
+    for i in 0..3 {
+        box(v,c,132+4*i,55,1,9,ink);
+        box(v,c,132,55+4*i,9,1,ink);
+    }
+    label(v,c,146,56,1,ink,b"GRID");
+    label(v,c,224,56,1,SUB,b"FRAME 0");
+    native.canvas_number(v,c,266,56,1,PAPER,1+s.frame,10,1);
+    box(v,c,23,71,258,258,DEEP);
+    board(v,c,work,s);
+}
+
+fn controls(native.Buffer v, native.Canvas c, Studio s) {
+    box(v,c,18,340,266,34,NIGHT);
+    button(v,c,s,UNDO,20,340,82,30,MID,if s.past > 0 { PAPER } else { 0x909fc1 },2,b"UNDO");
+    button(v,c,s,REDO,110,340,82,30,MID,if s.changes > s.past { PAPER } else { 0x909fc1 },2,b"REDO");
+    button(v,c,s,CLEAR,200,340,82,30,0x523956,ROSE,2,b"CLEAR");
+}
+
+fn preview(native.Buffer v, native.Canvas c, native.Buffer work, int frame) {
+    box(v,c,310,76,96,96,0x7cd5ef);
+    box(v,c,310,131,96,41,0xa8e5f9);
+    box(v,c,310,151,96,21,0xd4f8f8);
+    box(v,c,316,87,23,4,PAPER);
+    box(v,c,322,84,11,4,PAPER);
+    box(v,c,382,138,19,3,PAPER);
+    box(v,c,389,134,8,4,PAPER);
+    box(v,c,314,122,12,3,0xc2edf9);
+    box(v,c,364,165,30,3,PAPER);
+    stamp(v,c,work,frame,310,76,96);
+}
+
+fn thumb(native.Buffer v, native.Canvas c, native.Buffer work, Studio s, int i) {
+    let x = 424+63*i;
+    tile(v,c,x,70,56,56,5,if s.frame == i { SUN } else { MID });
+    checker(v,c,x+4,74,48);
+    stamp(v,c,work,i,x+4,74,48);
+}
+
+fn timeline(native.Buffer v, native.Canvas c, native.Buffer work, Studio s, int frame) {
+    label(v,c,305,56,1,ICE,b"PREVIEW");
+    label(v,c,425,56,1,PAPER,b"FRAMES");
+    label(v,c,508,56,1,SUB,b"SELECT WITH 1 2 3");
+    tile(v,c,304,70,108,108,6,MID);
+    preview(v,c,work,frame);
+    for i in 0..3 { thumb(v,c,work,s,i); }
+    playback(v,c,s);
+}
+
+fn playback(native.Buffer v, native.Canvas c, Studio s) {
+    box(v,c,422,139,188,36,NIGHT);
+    button(v,c,s,PLAY,424,139,66,33,ICE,NIGHT,2,if s.playing == 1 { b"PAUSE" } else { b"PLAY" });
+    button(v,c,s,COPY,496,139,112,33,MID,PAPER,2,b"COPY NEXT");
+}
+
+fn equipment(native.Buffer v, native.Canvas c, Studio s) {
+    label(v,c,305,190,1,PAPER,b"TOOLS");
+    label(v,c,519,190,1,SUB,b"D   L   F   E");
+    for i in 0..4 {
+        let name = if i == 0 { b"PEN" } else if i == 1 { b"LINE" }
+            else if i == 2 { b"FILL" } else { b"ERASE" };
+        let active = s.tool == i;
+        let back = if active { SUN } else { MID };
+        let ink = if active { NIGHT } else { CLOUD };
+        button(v,c,s,20+i,304+78*i,204,70,34,back,ink,2,name);
+    }
+    label(v,c,305,248,1,PAPER,b"PALETTE");
+    label(v,c,490,248,1,SUB,b"WHEEL TO CHANGE INK");
+    for i in 0..16 {
+        let x = 305+38*(i%8);
+        let y = 261+34*(i/8);
+        let color = swatch(i);
+        if s.ink == color {
+            tile(v,c,x,y,34,30,5,PAPER);
+            tile(v,c,x+2,y+2,30,26,4,NIGHT);
+            tile(v,c,x+4,y+4,26,22,2,color >> 8);
+        } else {
+            tile(v,c,x,y,34,30,5,if i == 0 { LOW } else { DEEP });
+            tile(v,c,x+1,y+1,32,28,4,color >> 8);
+        }
+    }
+    box(v,c,306,333,299,1,MID);
+    tile(v,c,305,342,26,26,4,LOW);
+    if (s.ink&255) == 0 {
+        checker(v,c,310,347,16);
+        label(v,c,339,348,2,CLOUD,b"ALPHA");
+    } else {
+        tile(v,c,307,344,22,22,3,s.ink >> 8);
+        label(v,c,337,348,2,SUB,b"#");
+        native.canvas_number(v,c,349,348,2,PAPER,s.ink >> 8,16,6);
+    }
+    label(v,c,438,345,1,CLOUD,b"RIGHT ERASE    MIDDLE SAMPLE");
+    label(v,c,438,360,1,SUB,b"U / Y HISTORY  SPACE PREVIEW");
+}
+
+fn captured(Studio before, Studio after, int first, int last) -> bool {
+    before.capture != after.capture &&
+        ((before.capture >= first && before.capture <= last) ||
+         (after.capture >= first && after.capture <= last))
+}
+
+// Each area has its own invalidation conditions. Moving the pointer does
+// no drawing outside its patch. Animation alone refreshes the preview.
+fn display(native.Buffer v, native.Canvas c, native.Buffer work,
+    Studio old, Studio s, native.Tick t) {
+    let frame = phase(s,t.now);
+    if t.first { box(v,c,0,0,624,384,NIGHT); }
+    if t.first || old.confirm != s.confirm || old.notice != s.notice || captured(old,s,SAVE,QUIT) {
+        box(v,c,0,0,624,46,NIGHT);
+        badge(v,c,s);
+    }
+    let edit = old.past != s.past || old.oldest != s.oldest;
+    let painting = (old.drag != 0 || s.drag != 0) && old != s;
+    let changed = edit || painting;
+    let selected = old.frame != s.frame;
+    if t.first || selected || old.grid != s.grid { canvas_panel(v,c,work,s); }
+    else if changed { board(v,c,work,s); }
+    if t.first || edit || captured(old,s,UNDO,CLEAR) { controls(v,c,s); }
+    if t.first { timeline(v,c,work,s,frame); }
+    else {
+        if t.ready || old.playing != s.playing || selected || (changed && frame == s.frame) {
+            preview(v,c,work,frame);
+        }
+        if selected { thumb(v,c,work,s,old.frame); }
+        if selected || changed { thumb(v,c,work,s,s.frame); }
+        if old.playing != s.playing || captured(old,s,PLAY,COPY) { playback(v,c,s); }
+    }
+    if t.first || s.ink != old.ink || s.tool != old.tool || captured(old,s,20,23) {
+        box(v,c,302,186,310,188,NIGHT);
+        equipment(v,c,s);
+    }
+}
+
+fn layout(native.Surface screen) -> option<native.Canvas> {
+    let c = native.canvas_fit(screen,624,384)?;
+    if c.scale <= 6 { return some(c); }
+    native.canvas_at(screen,(screen.width-3744)/2,(screen.height-2304)/2,624,384,6)
+}
+
+// Save only the rows under the cursor. The 11 by 15 sprite at 6x
+// requires at most 23,760 bytes, including the four bytes per pixel.
+// The pointer can move through the matte and right up to each edge.
+fn patch(native.Buffer v, native.Surface screen, native.Buffer work,
+    native.Pointer p, int scale, bool save) {
+    let bytes = 4*smaller(11*scale,screen.width-p.x);
+    let rows = smaller(15*scale,screen.height-p.y);
+    for i in 0..rows {
+        let a = 4*((p.y+i)*screen.pitch+p.x);
+        let b = SAVED+i*bytes;
+        if save { native.copy(work,b,native.view(v),a,bytes); }
+        else { native.copy(v,a,native.view(work),b,bytes); }
+    }
+}
+
+fn cursor(native.Buffer v, native.Surface screen, native.Pointer p, int scale) {
+    let edge = array[1,2,3,4,5,6,7,8,9,10,11,8,9,9,8];
+    let left = array[0,0,0,0,0,0,0,0,0,0,0,4,5,5,6];
+    let tip = if p.buttons == 0 { 0xffffff } else { SUN };
+    for i in 0..15 {
+        let y = i*scale;
+        if y >= screen.height-p.y { break; }
+        let h = smaller(scale,screen.height-p.y-y);
+        for j in left[i]..edge[i] {
+            let x = j*scale;
+            if x >= screen.width-p.x { break; }
+            let w = smaller(scale,screen.width-p.x-x);
+            let outline = j == left[i] || j+1 == edge[i] || i == 14 || (i == 10 && (j < 4 || j > 6));
+            native.surface_fill(v,screen,p.x+x,p.y+y,w,h,if outline { DEEP } else { tip });
+        }
+    }
+}
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick t,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let mut w = native.writer();
+    if native.capacity(work) < WORKSPACE || size_Studio() > 128 { return native.io_exit(w,1); }
+    let some(screen) = native.boot_surface(boot) else { return native.io_exit(w,2); };
+    let some(c) = layout(screen) else { return native.io_exit(w,3); };
+    let keys = native.region(work,128,40);
+    let mouse = native.region(work,168,32);
+    let mut s = new_studio();
+    if t.first {
+        if !native.keyboard_init(keys) || !native.mouse_init(mouse,0,screen.width,screen.height) ||
+            !native.mouse_place(mouse,native.Point(c.left+292*c.scale,c.top+184*c.scale)) ||
+            !native.surface_fill(video,screen,0,0,screen.width,screen.height,DEEP) {
+            return native.io_exit(w,4);
+        }
+        s = begin_studio(work,native.boot_resource(boot),event.serial != none());
+    } else {
+        let some(prev) = read_Studio(native.view(work),0) else { return native.io_exit(w,5); };
+        s = prev;
+    }
+    let old = s;
+    let some(before) = native.mouse_pointer(native.view(mouse)) else { return native.io_exit(w,6); };
+    if let some(e) = native.read_mouse(mouse,event) {
+        let at = native.Point(e.after.x,e.after.y);
+        let hit = if let some(p) = native.canvas_pick(c,at) { target(p) } else { 0 };
+        s = gesture(work,s,e,hit);
+    }
+    if let some(key) = native.read_key(keys,event) { s = shortcut(work,s,key); }
+    if s.request == 2 { return native.io_exit(w,0); }
+    let changed = s != old;
+    if s.request == 1 {
+        w = save_sheet(out,native.view(work));
+        s.request = 0;
+    }
+    let some(after) = native.mouse_pointer(native.view(mouse)) else { return native.io_exit(w,7); };
+    if t.first || changed || t.ready || before != after {
+        if !t.first { patch(video,screen,work,before,c.scale,false); }
+        display(video,c,work,old,s,t);
+        patch(video,screen,work,after,c.scale,true);
+        cursor(video,screen,after,c.scale);
+    }
+    if !write_Studio(work,0,s) { return native.io_exit(w,8); }
+    let next = if s.playing == 1 { t.now+(PERIOD-t.now%PERIOD) } else { ~0 };
+    native.io_until(native.io_wait(w),next)
+}

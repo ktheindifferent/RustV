@@ -373,6 +373,53 @@ The loader checks the same ACPI flag as `--keyboard`, inhibits both ports and di
 
 See [the adapter](api/native.md#read-a-pc-mouse) and [the four QEMU configurations](../tests/native_mouse.rv). The loader requires an auxiliary source flag in the controller status byte. Direct USB input, interrupts and hot-plug recovery need separate drivers. This path has been tested under emulation.
 
+### Paint a sprite in Finch
+
+[Finch](../examples/os/finch.rv) is a three-frame pixel editor. It runs on a 624 × 384 logical canvas, scaled to the screen by a whole number from one through six. Try it with an 800 × 600 or larger framebuffer. The preview plays frames 1, 2, 3, 2 in a loop. You can edit one frame while the others play.
+
+![Finch showing a teal bird, three poses, four drawing tools and a sixteen-color palette](assets/finch.png)
+
+Build the [state record](../examples/os/finch.rvp), [editor model](../examples/os/finch_model.rv) and display together. In the extracted SDK replace `build/rustv-os` with `./rustv-os` and `build/rustv1` with `./rustv`. The serial capture is a binary file. Choose a new filename each time you run QEMU so you keep your earlier exports.
+
+```sh
+mkdir -p build
+build/rustv-os --mouse --serial --paging --emulator \
+  --stack 65536 --workspace 102400 \
+  examples/os/finch.rvp examples/os/finch_model.rv examples/os/finch.rv \
+  -o build/finch.img
+qemu-system-x86_64 -nodefaults -machine q35,accel=tcg -cpu max -m 256M \
+  -nic none -no-reboot -device VGA,xres=1280,yres=800 -display gtk \
+  -monitor none -serial file:build/finch.log \
+  -device isa-debug-exit,iobase=0xf4,iosize=4 \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/OVMF/OVMF_VARS_4M.fd \
+  -drive if=virtio,format=raw,readonly=on,file=build/finch.img
+```
+
+Click inside the emulator to capture the pointer. Choose a swatch and **Fill**, then click the bird’s orange breast. Choose **Line**, drag across the bottom row and release. **Copy Next** replaces the next frame and selects it. Use **Undo** to restore it. Click **Export** to write all three frames.
+
+| Action | Mouse and keys |
+| --- | --- |
+| Draw | Drag with the left button. Press **D** for pen, **L** for line, **F** for a four-neighbor fill or **E** for eraser. Esc or releasing outside the drawing board cancels the stroke. |
+| Color | Roll the wheel to change ink. The middle button samples RGBA, including transparency. Hold the right button to erase with any tool. |
+| Animate | Select a thumbnail with **1**, **2**, **3** or the left and right arrows. **C** copies to the next frame. Space pauses or resumes. **G** toggles the grid. |
+| History | **U** and **Y**, Ctrl+Z and Ctrl+Y, or the two side buttons undo and redo up to 64 edits across frames. A new change discards the redo path. |
+| Export | **S** or Ctrl+S sends a snapshot to COM1. Allow the transfer to finish before closing QEMU. |
+| Clear or quit | Delete clears the current frame. **Q** quits. Confirm with a second click or Enter. Esc cancels. Quitting does not export. |
+
+Use [finch_sheet](../examples/os/finch_sheet.rv) to take the last complete, checksum-valid snapshot from the capture. Its input can also be a 48 × 16 PNG or a three-frame [RVAT](api/atlas.md#save-and-load-a-sheet) atlas. The tool reads regular files up to 16 MiB and replaces its output on success.
+
+```sh
+build/rustv1 build examples/os/finch_sheet.rv -o build/finch_sheet
+build/finch_sheet build/finch.log build/bird.rvat
+build/finch_sheet build/bird.rvat build/bird.png
+build/finch_sheet build/bird.png build/recolored.rvat
+```
+
+To continue editing, add `--resource build/bird.rvat` or `--resource build/finch.log` to the boot build. Convert PNGs to RVAT first. The editor accepts three frames in directory order, each with an original size of 16 × 16, including trimmed frames. Saving writes a single horizontal strip named `finch-0` through `finch-2`. The history and selected tools stay in memory only.
+
+In a game, use `atlas.decode` with the RVAT bytes and [draw each frame](lantern.md#draw-a-trimmed-frame). For a web workflow open the PNG in [Cutline](web-forms.md#pack-sprites-in-cutline), choose **Regular grid** with three columns and one row, and save the repacked sheet.
+
 ## Run an interactive serial monitor
 
 Use `--serial` when a kernel should accept commands after leaving firmware services. The [monitor](../examples/os/monitor.rv) can inspect memory totals, list the PCI snapshot and read an in-memory FAT volume. It runs without a display or a heap.
