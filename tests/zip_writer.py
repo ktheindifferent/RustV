@@ -42,6 +42,19 @@ def replace(data, offset, value):
     return data[:offset] + value + data[offset + len(value):]
 
 
+def unsafe_name(name):
+    # ZipInfo converts backslashes to slashes on Windows. Insert identical
+    # bytes in both headers after the writer has finished normalizing paths.
+    raw = name.encode("ascii")
+    placeholder = "x" * len(raw)
+    data = fixture([(placeholder, b"")])
+    directory = data.index(b"PK\x01\x02")
+    for offset in (30, directory + 46):
+        assert data[offset:offset + len(raw)] == placeholder.encode()
+        data = replace(data, offset, raw)
+    return data
+
+
 def check_reader(program):
     entries = [("data/雪.bin", b"\0\xff\xfe"), ("empty", b""),
                ("note", b"an example" * 18000)]
@@ -82,7 +95,7 @@ def check_reader(program):
     ]:
         verify_reader(program, replace(data, at, value), None)
     for name in ("a/", "../a", "a//b", "/name", "x:y", "a\\b", "./c", "x\x7f"):
-        verify_reader(program, fixture([(name, b"")]), None)
+        verify_reader(program, unsafe_name(name), None)
     wide = fixture(one, wide=True)
     for at, value in [(31, b"\x02"), (33, b"\xff"), (35, b"\xff" * 8)]:
         verify_reader(program, replace(wide, at, value), None)
