@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std dsp;
+use std encoding;
+use std fs;
+use std html as h;
+use std http;
+use std http_stream as wire;
+use std io;
+use std math;
+use std multipart;
+use std net;
+use std pcm;
+use std task;
+use std time;
+use std uuid;
+use std wav;
+
+struct Session(bytes home, list<Take> takes);
+struct Clip(int rate, int channels, list<f32> samples, text title);
+struct Take(text name, text caption, text route, text tag, bytes body, f32 peak, list<pcm.Level> plot);
+
+fn recording(path file) -> result<Clip> {
+    let stamp = fs.file_stamp(file)?;
+    if stamp.size > 8388608 { return err("choose a WAV file up to 8 MiB"); }
+    let header = wav.info(file)?;
+    if header.rate < 8000 || header.rate > 96000 || header.channels == 0 || header.channels > 2 ||
+        header.bits != 16 || header.frames == 0 || header.frames > 2097152/header.channels {
+        return err("expected 8 to 96 kHz mono or stereo PCM16, 1 to 2097152 samples");
+    }
+    let samples = wav.read_pcm16(file)?;
+    let _ = fs.read_range_stamped(file,stamp,0,0)?;
+    if pcm.frames(samples,header.channels)? != header.frames { return err("incomplete recording"); }
+    ok(Clip(header.rate,header.channels,samples,"Imported take"))
+}
+
+fn take(Clip clip, text name, text caption, text route, text version, list<f32> data, f32 gain) -> result<Take> {
+    let samples = if gain == 1.0 { data } else { [for x in data { x*gain }] };
+    let wav_data = wav.encode_pcm16(clip.rate,clip.channels,samples)?;
+    let location = "/take/"+version+route;
+    let tag = "\"" + location + "\"";
+    ok(Take(name,caption,location,tag,wav_data,pcm.peak(samples),pcm.levels(samples,clip.channels,216)?))
+}
+
+fn render(Clip clip) -> result<list<Take>> {
+    let rate = math.real(clip.rate);
+    let low = dsp.butterworth_low_pass(rate,350f64,4)?;
+    let high = dsp.butterworth_high_pass(rate,1300f64,4)?;
+    let warm = dsp.process_pcm(dsp.cascade(low,clip.channels)?,clip.samples)?;
+    let bright = dsp.process_pcm(dsp.cascade(high,clip.channels)?,clip.samples)?;
+    // Use one gain across all three versions. Limit only if filtering
+    // would exceed the representable positive PCM16 peak.
+    let mut peak = pcm.peak(clip.samples);
+    for x in [pcm.peak(warm.samples),pcm.peak(bright.samples)] { if x > peak { peak = x; } }
+    let gain = if peak > 0.99996 { 0.99996/peak } else { 1.0 };
+    // Every published version is immutable. Reuse its path as the
+    // validator to avoid an extra pass over each large byte buffer.
+    let version = uuid.simple(uuid.v4());
+    ok([
+        take(clip,"Full spectrum","Source","/full.wav",version,clip.samples,gain)?,
+        take(clip,"Low pass","350 Hz","/low.wav",version,warm.samples,gain)?,
+        take(clip,"High pass","1.3 kHz","/high.wav",version,bright.samples,gain)?
+    ])
+}
+
+fn section(text tag, text style, list<h.Markup> children) -> result<h.Markup> {
+    h.element(tag,[("class",style)],children)
+}
+
+fn player(Take track, int index) -> result<h.Markup> {
+    let peak = if track.peak == 0.0 { "Silent" }
+        else { f"{20.0*math.log10(track.peak):.1} dBFS" };
+    let heading = section("header","track",[
+        section("span","number",[h.plain(f"{index:02}")])?,
+        h.block("h3",track.name)?,h.block("small",track.caption)?,
+        section("span","peak",[h.plain("Peak  "+peak)])?
+    ])?;
+    let plot = h.waveform(track.name+" waveform",track.plot,864,100)?;
+    let controls = section("div","controls",[
+        h.audio(track.route,track.name)?,h.download(track.route,"Save WAV")?
+    ])?;
+    section("article","player",[heading,plot,controls])
+}
+
+fn chooser(text problem) -> result<h.Markup> {
+    let mut tools = [
+        h.block("h2","Open a recording")?,
+        h.block("p","Choose one 16-bit PCM WAV, mono or stereo. Use 8–96 kHz and up to 2,097,152 samples across both channels. The file must fit in 8 MiB.")?
+    ];
+    if problem != "" {
+        push(tools,h.element("p",[("role","alert")],[h.plain(problem)])?);
+        push(tools,h.link("/","Return to the studio")?);
+    }
+    let pick = h.file_input("pick","track","Recording",[".wav","audio/wav"],false,true)?;
+    push(tools,h.upload_form("upload","/compare",[pick],"Compare filters")?);
+    push(tools,h.block("small","The local server keeps the latest comparison until you replace it or stop the app.")?);
+    section("section","import",tools)
+}
+
+fn sleeve(text name, text message, list<h.Markup> details) -> result<h.Markup> {
+    let cover = h.element("div",[("class","cover"),("aria-hidden","true")],[
+        h.block("strong","01")?,h.block("small","RV   /   Sound series")?,
+        section("span","disc",[])?,section("span","dot",[])?
+    ])?;
+    let mut labels = [
+        h.block("small","Listening notes")?,h.block("h1",name)?,h.block("p",message)?
+    ];
+    if list_len(details)>0 { push(labels,section("div","details",details)?); }
+    let notes = section("section","notes",labels)?;
+    section("aside","sleeve",[cover,notes])
+}
+
+fn page(h.Markup summary, list<h.Markup> tools) -> result<bytes> {
+    let brand = section("header","mast",[
+        section("strong","wordmark",[h.plain("Listening Room")])?,
+        h.block("span","Audio studies")?
+    ])?;
+    let mixer = section("main","studio",[summary,section("section","takes",tools)?])?;
+    let foot = section("footer","credits",[h.block("span","RustV  /  DSP + PCM")?,h.block("span","Rendered locally")?])?;
+    let document = h.page("en","Listening Room",[brand,mixer,foot],some("/room.css"))?;
+    ok(encoding.bytes(h.render(document)))
+}
+
+fn empty_room(text problem) -> result<bytes> {
+    let summary = sleeve("Listening Room",
+        "Listen for the bass below 350 Hz and the fine detail above 1.3 kHz. Compare both with your original recording.",list<h.Markup>())?;
+    page(summary,[chooser(problem)?])
+}
+
+fn session(Clip clip) -> result<Session> {
+    let seconds = math.real(pcm.frames(clip.samples,clip.channels)?)/math.real(clip.rate);
+    let channels = if clip.channels == 2 { "Stereo" } else { "Mono" };
+    let rate = f"{math.real(clip.rate)/1000f64:.1} kHz";
+    let summary = sleeve(clip.title,
+        "Compare the full recording with two fourth-order Butterworth filters. All three versions share the same gain.",
+        [h.block("strong",f"{seconds:.2} s")?,h.block("strong",rate)?,h.block("strong",channels)?])?;
+    let mut players = [
+        section("div","section",[h.block("h2","Three takes")?,h.block("span","16-bit PCM")?])?
+    ];
+    let mut takes = list<Take>();
+    for i, part in render(clip)? {
+        push(players,player(part,i+1)?);
+        push(takes,part);
+    }
+    push(players,chooser("")?);
+    ok(Session(page(summary,players)?,takes))
+}
+
+fn upload(wire.Request req) -> result<Session> {
+    let kinds = wire.headers(req,"Content-Type");
+    if list_len(kinds) != 1 { return err("expected one form"); }
+    let kind = kinds[0];
+    let parts = multipart.parse(kind,req.body,1,8388608)?;
+    let files = multipart.files(parts,"track");
+    if list_len(files)!=1 { return err("choose one file"); }
+    // The WAV reader needs a path. Ignore the name sent by the browser.
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"take.wav");
+    io.with_writer(file,|out| io.write(out,files[0].data))?;
+    session(recording(file)?)
+}
+
+fn document(int status, bytes data) -> result<wire.Content> {
+    let base = wire.reply(status,"text/html; charset=utf-8",data)?;
+    let response = wire.with_header(base,"Content-Security-Policy",
+        "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")?;
+    wire.fixed(wire.with_header(response,"Cache-Control","no-store")?)
+}
+
+fn answer(wire.Request req, text host, task.Cache<Session> current, bytes css) -> result<wire.Content> {
+    if wire.headers(req,"host") != [host] {
+        return wire.fixed(wire.reply(400,"text/plain",b"Use the printed address")?);
+    }
+    if req.path == "/compare" && req.method != "POST" {
+        return wire.fixed(wire.with_header(wire.reply(405,"text/plain",b"")?,"Allow","POST")?);
+    }
+    if req.path == "/compare" {
+        if wire.headers(req,"origin")!=["http://"+host] {
+            return wire.fixed(wire.reply(403,"text/plain",b"Use the local upload form")?);
+        }
+        let ok(next) = upload(req) else {
+            return document(400,empty_room("Could not read the WAV. Check the format and limits, then try again.")?);
+        };
+        task.cache_put(current,"session",next);
+        let response = wire.with_header(wire.reply(303,"text/plain",b"See comparison")?,"Location","/")?;
+        return wire.fixed(response);
+    }
+    if req.method != "GET" && req.method != "HEAD" {
+        return wire.fixed(wire.with_header(wire.reply(405,"text/plain",b"")?,"Allow","GET, HEAD")?);
+    }
+    if req.path=="/room.css" { return wire.fixed(wire.reply(200,"text/css; charset=utf-8",css)?); }
+    if let some(room) = task.cache_get(current,"session") {
+        if req.path=="/" { return document(200,room.home); }
+        for track in room.takes {
+            if req.path!=track.route { continue; }
+            let info = wire.Resource("audio/wav",buf.len(track.body),track.tag,none(),false);
+            let source = wire.Reader(|at,n| ok(track.body[at..at+n]));
+            let choice = wire.download(req,info,time.unix_ms()?/1000,source)?;
+            let guarded = wire.field(choice,"Cross-Origin-Resource-Policy","same-origin")?;
+            return wire.field(guarded,"Cache-Control","private, no-store");
+        }
+    }
+    if req.path=="/" { return document(200,empty_room("")?); }
+    wire.fixed(wire.reply(404,"text/plain",b"Not found")?)
+}
+
+fn main() -> result<unit> {
+    let options = args();
+    if list_len(options)>1 { return err("usage: listening_room [recording.wav]"); }
+    let current: task.Cache<Session> = task.cache(1);
+    if let some(file) = list_first(options) {
+        task.cache_put(current,"session",session(recording(file)?)?);
+    }
+    let css = styles();
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let address = room.address;
+    let app = wire.Handler(|req| answer(req,address,current,css));
+    io.write_line("http://"+address+"/")?;
+    let limits = wire.Limits(3,8421376,5000,10000,90000);
+    let served = http.serve_content(room,0,limits,task.cancellation(),app);
+    net.listener_close(room);
+    let _ = served?;
+    ok(())
+}
+
+// A silent, four-frame file keeps these transport tests independent
+// of an audio device and any local recordings.
+fn room_fixture() -> bytes {
+    hex"524946462c00000057415645666d74201000000001000100401f0000803e00000200100064617461080000000000000000000000"
+}
+
+fn room_post(text headers, list<multipart.Part> parts) -> result<wire.Request> {
+    let data = multipart.encode("room",parts)?;
+    let size = buf.len(data.body);
+    let head = "POST /compare HTTP/1.1\r\nHost: station\r\n"+headers+
+        "Content-Type: "+data.content_type+f"\r\nContent-Length: {size}\r\n\r\n";
+    wire.parse(buf.concat(encoding.bytes(head),data.body),8192)
+}
+
+fn room_status(wire.Request req, task.Cache<Session> current, int code) -> result<unit> {
+    let response = answer(req,"station",current,b"")?;
+    let head = wire.begin(response,false,0)?.data;
+    if is_none(buf.find(head,encoding.bytes(f"HTTP/1.1 {code} "))) {
+        return err(f"expected status {code}");
+    }
+    ok(())
+}
+
+fn test_room_upload() -> result<unit> {
+    let current: task.Cache<Session> = task.cache(1);
+    let origin = "Origin: http://station\r\n";
+    let good = multipart.file("track","private-name.wav","audio/wav",room_fixture());
+    let wrong = multipart.file("track","broken.wav","audio/wav",b"RIFF");
+    room_status(room_post("",[good])?,current,403)?;
+    room_status(room_post(origin+origin,[good])?,current,403)?;
+    room_status(room_post("Origin: http://elsewhere\r\n",[good])?,current,403)?;
+    if is_some(task.cache_get(current,"session")) { return err("unexpected upload"); }
+    room_status(room_post(origin,[good])?,current,303)?;
+    let some(before) = task.cache_get(current,"session") else { return err("missing session"); };
+    if list_len(before.takes) != 3 || is_some(buf.find(before.home,b"private-name")) {
+        return err("invalid comparison");
+    }
+    for part in before.takes {
+        if part.body != room_fixture() || list_len(part.plot) != 4 || part.peak != 0.0 ||
+            part.tag != "\""+part.route+"\"" ||
+            is_none(buf.find(before.home,encoding.bytes(part.route))) { return err("unexpected take"); }
+    }
+    room_status(room_post(origin,[good,good])?,current,400)?;
+    room_status(room_post(origin,[wrong])?,current,400)?;
+    room_status(room_post(origin+"Content-Type: text/plain\r\n",[good])?,current,400)?;
+    let some(after) = task.cache_get(current,"session") else { return err("lost previous session"); };
+    if before.home != after.home { return err("invalid request replaced recording"); }
+    room_status(room_post(origin,[good])?,current,303)?;
+    let previous = before.takes[0];
+    let get = wire.parse(encoding.bytes("GET "+previous.route+" HTTP/1.1\r\nHost: station\r\n\r\n"),0)?;
+    room_status(get,current,404)?;
+    ok(())
+}
+
+fn test_room_download() -> result<unit> {
+    let current: task.Cache<Session> = task.cache(1);
+    let file = multipart.file("track","sample.wav","audio/wav",room_fixture());
+    let result = upload(room_post("Origin: http://station\r\n",[file])?)?;
+    task.cache_put(current,"session",result);
+    for take in result.takes {
+        let url = take.route+" HTTP/1.1\r\nHost: station\r\n";
+        let req = wire.parse(encoding.bytes("GET "+url+"Range: bytes=8-15\r\n\r\n"),0)?;
+        let head = wire.begin(answer(req,"station",current,b"")?,false,0)?;
+        if is_none(buf.find(head.data,b"206 Partial Content")) ||
+            is_none(buf.find(head.data,b"Content-Range: bytes 8-15/52")) { return err("bad range"); }
+        let some(data) = wire.next(head)? else { return err("missing range"); };
+        if data.data != b"WAVEfmt " || is_some(wire.next(data)?) { return err("wrong frame data"); }
+        let check = wire.parse(encoding.bytes("GET "+url+"If-None-Match: "+take.tag+"\r\n\r\n"),0)?;
+        room_status(check,current,304)?;
+        let only = wire.parse(encoding.bytes("HEAD "+url+"\r\n"),0)?;
+        let header = wire.begin(answer(only,"station",current,b"")?,true,0)?;
+        if is_some(wire.next(header)?) { return err("HEAD response contained audio"); }
+    }
+    room_status(wire.parse(b"GET /compare HTTP/1.1\r\nHost: station\r\n\r\n",0)?,current,405)?;
+    room_status(wire.parse(b"GET / HTTP/1.1\r\nHost: remote\r\n\r\n",0)?,current,400)?;
+    ok(())
+}
+
+fn styles() -> bytes {
+    encoding.bytes(text_join([
+        "*{box-sizing:border-box}",
+        ":root{--paper:#f6f4ec;--ink:#152f30;--sea:#106d64;--line:#d8d9cd;--muted:#606f69}",
+        "body{margin:0 auto;max-width:1216px;padding:0 clamp(18px,4vw,60px);font:16px/1.45 system-ui,sans-serif;background:var(--paper);color:var(--ink)}",
+        "h1,h2,h3,p{margin:0}",
+        ".mast,.credits,.section,.controls,.track,.details,.wordmark{display:flex;align-items:center}",
+        ".mast,.credits,.section,.details{justify-content:space-between;gap:12px}",
+        ".mast{padding:24px 0;border-bottom:1px solid var(--line)}",
+        ".wordmark{font-size:22px;letter-spacing:-1.1px;gap:12px}",
+        ".wordmark:before{content:'';width:34px;height:34px;border-radius:50%;background:repeating-radial-gradient(circle,var(--ink) 0 2px,transparent 2px 4px)}",
+        ".mast span,.credits,.notes small,.section span,.cover small,.number{font:600 12px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1.4px}",
+        ".mast span,.section span,.credits{color:var(--muted)}",
+        ".studio{display:grid;grid-template-columns:minmax(240px,1fr) minmax(406px,1.82fr);gap:clamp(32px,6vw,90px);padding:40px 0 50px}",
+        ".sleeve,.takes{min-width:0}",
+        ".cover{position:relative;aspect-ratio:1;isolation:isolate;background:#ecc261;overflow:hidden;border-radius:5px;box-shadow:0 16px 26px -15px #58351562}",
+        ".cover strong,.cover small{position:absolute;z-index:4}",
+        ".cover strong{left:7%;top:6%;font:italic clamp(36px,5vw,70px)/1 Georgia,serif;letter-spacing:-4px}",
+        ".cover small{bottom:7%;left:7%;color:#fdf1d4;font-size:11px}",
+        ".disc,.dot,.cover:before,.cover:after{display:block;content:'';position:absolute;border-radius:50%;aspect-ratio:1}",
+        ".disc{width:84%;left:27%;top:6%;background:repeating-radial-gradient(circle,#123d3d 0 3px,#2b5750 3.4px 4px)}",
+        ".dot{width:31%;background:#f37c54;left:53.5%;top:32.5%;border:2px solid #f7c580;box-shadow:inset 0 0 0 5px #f37c54,inset 0 0 0 6px #f8ac6b}",
+        ".dot:after{content:'';position:absolute;left:45%;top:45%;width:10%;height:10%;border-radius:50%;background:var(--paper)}",
+        ".cover:before{width:110%;background:#f67e54;left:-49%;top:32%}",
+        ".cover:after{width:122%;background:#136d66;left:-50%;top:59%;z-index:2}",
+        ".notes{margin-top:35px}.notes small{color:var(--sea)}",
+        "h1,h2{font-family:Georgia,serif;font-weight:400;letter-spacing:-1.9px}",
+        "h1{font-size:clamp(35px,4vw,56px);line-height:1.02;margin:10px 0 16px}",
+        ".notes p{font-size:15px;line-height:1.6;color:#4b605d}",
+        ".details{margin-top:23px;padding-top:15px;border-top:1px solid var(--line);font-size:14px;font-variant-numeric:tabular-nums}",
+        ".takes{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-content:start}",
+        "h2{font-size:34px;line-height:1.1;letter-spacing:-1.2px}",
+        ".section{padding-bottom:5px}",
+        ".player{min-width:0;--accent:#166659;--tint:#d6ede4;background:#fffefa;border:1px solid #dcded0;border-radius:15px;padding:20px 23px 18px;box-shadow:0 2px 1px #1a2c1a05}",
+        ".player:nth-of-type(2){--accent:#a14329;--tint:#fce4d4}",
+        ".player:nth-of-type(3){--accent:#4f528f;--tint:#e7e6f5}",
+        ".track{gap:11px;flex-wrap:wrap}",
+        ".number{border-radius:7px;letter-spacing:0;font-size:13px;padding:6px 8px;color:var(--accent);background:var(--tint)}",
+        "h3{font-size:19px;letter-spacing:-.55px}",
+        ".track small{color:var(--accent);font-size:13px;font-weight:600}",
+        ".peak{margin-left:auto;color:var(--muted);font:12px ui-monospace,monospace}",
+        "svg{display:block;width:100%;height:78px;color:var(--accent);margin:9px 0 12px}",
+        ".controls{gap:16px}audio{height:40px;min-width:0;width:0;flex:1 1 0}",
+        "audio::-webkit-media-controls-panel{background:#f0f2ed}",
+        "a{font-size:13px;text-decoration:none;font-weight:650;color:var(--ink);white-space:nowrap;background:transparent;border:1px solid #cdd4c9;border-radius:30px;padding:9px 16px}",
+        "a:before{content:'↓';font-size:15px;margin-right:7px}",
+        "a:hover{background:var(--ink);color:var(--paper)}",
+        ":focus-visible{outline:3px solid var(--sea);outline-offset:3px}",
+        ".credits{border-top:1px solid var(--line);padding:20px 0 26px;font-size:11px}",
+        "@media(max-width:800px){.studio{grid-template-columns:1fr;padding-top:27px;gap:32px}.sleeve{display:grid;grid-template-columns:minmax(163px,.72fr) 1.2fr;gap:24px;align-items:center}.notes{margin:0}.cover small{font-size:9px;letter-spacing:1px}.notes p{font-size:14px}.details{margin-top:16px;font-size:13px}}",
+        "@media(max-width:560px){.mast{padding:18px 0}.wordmark{font-size:19px;gap:8px}.mast span{font-size:10px;letter-spacing:.6px}.wordmark:before{width:26px;height:26px}.sleeve{grid-template-columns:102px 1fr;gap:16px}.cover{align-self:start}.cover small{display:none}.cover strong{font-size:21px;letter-spacing:-1px}.notes{display:contents}.notes small{display:none}.notes p,.details{grid-column:1/-1}.notes p{line-height:1.45}.details{margin:0;padding-top:11px}.studio{gap:26px;padding-bottom:28px}h1{font-size:36px;margin:0}h2{font-size:28px}.section span{font-size:11px}.player{padding:15px}.track{gap:9px}h3{font-size:17px}.number{padding:5px 6px}.track small{font-size:12px}.peak{font-size:11px}.controls{gap:10px}svg{height:59px}a{padding:8px 10px;font-size:12px}a:before{margin-right:5px}.credits{font-size:9px;letter-spacing:.9px}}",
+        "@media(max-width:490px){.mast span{white-space:nowrap;font-size:9px;text-align:right}.sleeve{grid-template-columns:89px 1fr}h1{font-size:31px}.controls{flex-wrap:wrap}audio{flex:1 0 100%;width:100%}.controls a{width:100%;text-align:center}.track{gap:8px}.track small{margin-left:auto}.peak{flex-basis:100%;text-align:left;margin:0}.credits{letter-spacing:.3px}}",
+        ".import{background:white;border:1px solid var(--line);padding:clamp(18px,3vw,36px);border-radius:8px;display:grid;gap:20px;min-width:0;align-self:start}",
+        ".import small,.import p{color:var(--muted);line-height:1.6;max-width:54ch}",
+        ".import p[role=alert]{color:#913619}",
+        "#upload,.field{display:grid;min-width:0;gap:12px}",
+        "#upload label{font-weight:600}",
+        "input{width:100%;min-width:0;padding:14px;background:var(--paper);border:1px dashed #6e837a;border-radius:6px;cursor:pointer}",
+        "input::file-selector-button{margin-right:12px;padding:8px 10px;background:white;color:var(--ink);border:1px solid var(--line);border-radius:4px;cursor:pointer}",
+        "button{background:var(--sea);font:600 16px system-ui;border-radius:6px;color:white;min-height:48px;cursor:pointer;border:0}",
+        "button:hover{background:var(--ink)}",
+        "@media(max-width:490px){.import{gap:14px}.import p{font-size:15px}input{padding:9px}}"
+    ],"\n"))
+}

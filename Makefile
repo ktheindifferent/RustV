@@ -1218,6 +1218,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 check examples/web/observe.rv
 	build/rustv1 check examples/web/download.rv
 	build/rustv1 test examples/web/receive.rv
+	build/rustv1 test examples/web/listening_room.rv
 	python3 tests/http_server.py
 	python3 tests/http_client.py
 	python3 tests/streams.py

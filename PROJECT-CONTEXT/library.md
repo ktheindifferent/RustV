@@ -1097,6 +1097,18 @@ squares before taking the root. With plain addition, 590 copies of the
 `python3 tools/contracts.py stdlib.pcm stdlib.html --stage 2 --replay 0`
 for the rounding regression and both column limits.
 
+The [Listening Room example](../examples/web/listening_room.rv) combines
+`multipart.parse`, `wav.read_pcm16`, two `dsp` cascades and
+`http_stream.download`. Keep the upload bound in sync with the form and
+leave space for multipart headers. One immutable comparison is shared on
+loopback. Use a fresh UUID per published comparison and the complete take path
+as its ETag. This keeps stale players from mixing versions and avoids a
+second full scan of three WAVs. Keep a request's reader bound to that
+immutable take, even if another upload replaces the current session. Never open the supplied filename.
+Run `build/rustv1 test examples/web/listening_room.rv` for host and origin
+checks, failed replacement, byte ranges, HEAD and validators. Verify
+seeking and saving in both browsers using the [recording guide](../docs/web-forms.md#compare-a-recording-in-listening-room).
+
 `core/http.rv` runs inside the existing full SDK server. Keep the include in
 `stdlib/modules/http_server.rs` so the standalone HTTP client and portable
 kit have no server dependency. The transport owns connection framing,

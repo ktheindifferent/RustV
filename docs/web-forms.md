@@ -103,3 +103,21 @@ cmp README.md copy.md
 A complete download requires HTTP 200, explicit framing and no content encoding. Any unexpected bytes before the connection closes fail the transfer. [io.with_writer](api/io.md) discards the staged copy when parsing or reading fails. Stop the server with Ctrl+C.
 
 For general HTTP clients, including HTTPS, use [std http](api/http.md). This example demonstrates the codec on a local socket.
+
+## Compare a recording in Listening Room
+
+Run [Listening Room](../examples/web/listening_room.rv) with the full SDK and open the printed loopback address. The app serves ordinary HTML, CSS, inline SVG and browser audio controls. It starts with a file picker. You can also supply your own WAV on the command line.
+
+```sh
+build/rustv1 run examples/web/listening_room.rv
+# Or start with a local file
+build/rustv1 run examples/web/listening_room.rv -- recording.wav
+```
+
+![Listening Room with a local recording picker and an empty studio](assets/listening-room.png)
+
+Choose a mono or stereo **16-bit PCM WAV** at 8–96 kHz. The source file can be up to 8 MiB and contain at most 2,097,152 samples across all channels. At 48 kHz in stereo that's about 21.8 seconds. Choose **Compare filters** to see the original spectrum, a 350 Hz low-pass version and a 1.3 kHz high-pass version. Each filter runs separately per channel. All three players share one gain, reduced if a peak would clip. Choose **Save WAV** on any version to keep it.
+
+The RustV handler checks the printed host and the form's origin. It ignores the uploaded filename and reads the file through a temporary path. A bad upload leaves the previous session available. Only the latest successful comparison stays in memory. It is shared by everyone who can reach this local process. A new comparison can make a previous page's player links expire. Stop the server with Ctrl+C.
+
+The [media helpers](api/html.md#play-a-recording) supply controls and [waveforms](api/html.md#draw-a-waveform). Each comparison gets a new version ID. Each WAV uses its versioned path as its ETag. The [download handler](api/http_stream.md#resume-a-download) responds to range and conditional requests, so the players can seek without a browser script.
