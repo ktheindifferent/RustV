@@ -736,6 +736,12 @@ and direct calls agree. `source_id` in `tools/contracts.py` identifies the
 snapshot by sorted relative paths and file contents. Include the Unicode
 and URL tables and the kernel test adapter. Exclude compiled outputs.
 Rebuild the SDK before running against a new library revision.
+In `tools/contract_coverage.py`, keep the numbered re-exports of the
+embedded text module separate from those of its siblings. An old
+bootstrap can embed fewer files than the current registry expects.
+Run `make compiler build/rustv2` after an embedded source changes.
+The stale `unicode_text.rs` fixtures in `tests/contract_runner.py`
+must fail before probes can attach to a namesake in the next module.
 `run_directory` resolves the build directory before creating snapshots
 and batches. With a symlinked build, driver paths must still match LCOV
 and the branch summary. `python3 tests/contract_runner.py` checks these

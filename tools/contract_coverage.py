@@ -180,6 +180,24 @@ def instrument(generated, names):
     return generated[:start] + body
 
 
+def instrument_text(generated, names, count):
+    """Check the text sources embedded by rustv0 before attributing their probes."""
+    prefix, marker, text = generated.partition("pub mod text {")
+    exports = []
+    # Each embedded module starts numbering its files at zero. A later
+    # module can export the very source number missing from an old build.
+    for item in re.finditer(r"^pub mod |^pub use self::source_(\d+)::", text, re.M):
+        if item[1] is None or (exports and item[1] == "0"):
+            break
+        exports.append(item)
+    if not exports or [int(row[1]) for row in exports] != list(range(count)):
+        raise ValueError("Embedded text module in unicode_text.rs does not match the source snapshot "
+                         f"(expected {count} ordered source exports, found {len(exports)}). "
+                         "Run make compiler build/rustv2 to rebuild the embedded sources, then retry.")
+    end = exports[-1].start()
+    return prefix + marker + instrument(text[:end], names) + text[end:]
+
+
 def standard_functions(root=ROOT):
     """Use the registry's paths but read declarations from this run's copy."""
     functions = {}
@@ -286,10 +304,7 @@ class Measurement:
                 code = instrument(output.read_text(encoding="utf-8"), names)
                 if output.name == "unicode_text.rs":
                     # wrap and _word have namesakes in the outer Unicode module.
-                    start = code.index("pub mod text {")
-                    end = code.index(f"pub use self::source_{len(inputs_text)-1}::", start)
-                    embedded = symbols(inputs_text)
-                    code = code[:start] + instrument(code[start:end], embedded) + code[end:]
+                    code = instrument_text(code, symbols(inputs_text), len(inputs_text))
                 if self.sites is not None:
                     self.sites.register(code)
                 dest.write_text(code, encoding="utf-8")

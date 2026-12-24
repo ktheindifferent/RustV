@@ -389,6 +389,35 @@ except ValueError as error:
     assert "example.absent" in str(error)
 else:
     raise AssertionError("accepted a missing generated function")
+# A stale bootstrap can embed fewer text sources than the registry
+# lists. A namesake in a later module must never satisfy this probe.
+text_block = """pub mod text {
+mod source_0 {
+pub fn rv_wrap() -> usize { 1 }
+}
+pub use self::source_0::{rv_wrap};
+}
+"""
+sibling = """pub mod other {
+mod source_0 {
+pub fn rv_wrap() -> usize { 2 }
+}
+pub use self::source_0::{rv_wrap};
+mod source_1 {}
+pub use self::source_1::{rv_other};
+}
+"""
+text_names = {"wrap": "text.wrap"}
+probed = contract_coverage.instrument_text(text_block + sibling, text_names, 1)
+assert probed.endswith(sibling) and probed.count("RustV measured text.wrap") == 1
+for stale in (sibling, text_block + sibling, text_block + sibling.removeprefix("pub mod other {\n"),
+              text_block.replace("source_0", "source_1") + sibling):
+    try:
+        contract_coverage.instrument_text(stale, text_names, 2)
+        raise AssertionError("accepted stale embedded text")
+    except ValueError as exc:
+        assert "unicode_text.rs" in str(exc) and "make compiler build/rustv2" in str(exc)
+
 measured = contract_coverage.Measurement(None)
 measured.public = {"example.size", "example.identity"}
 measured.helpers = {"core/example.rv/defer"}

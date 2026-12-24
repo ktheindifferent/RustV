@@ -3,6 +3,9 @@
 Use a source checkout with the [compiler build prerequisites](toolchain.md#bootstrap).
 Run these commands at the repository root. The runner uses the native SDK
 beside the selected compiler. Rebuild after changing a standard library body.
+The compiler embeds the text sources used by the Unicode module.
+If coverage reports a mismatch in `unicode_text.rs`, rebuild the
+compiler stages and SDK together before retrying.
 
 ```sh
 make compiler build/rustv2
