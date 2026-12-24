@@ -144,7 +144,7 @@ def type_metadata(api, records):
     # Generic RustV declarations also supply the parameter names and bounds.
     declared, comparisons = {}, {}
     sources = list(rustv_sources())
-    sources.extend(("native", path) for path in sorted((ROOT / "core").glob("native_*.rv")))
+    sources.extend(("native", path) for path in sorted((ROOT / "core/native").glob("native_*.rv")))
     sources.extend(("lantern", path) for path in lantern_sources())
     sources.extend(("lantern", path) for path in sorted((ROOT / "native/lantern").glob("*.rv")))
     for module, source in sources:
@@ -157,7 +157,7 @@ def type_metadata(api, records):
             comparisons[key] = ("ord" if "ord" in modifiers else
                                 "eq" if "eq" in modifiers or "copy" in modifiers else "none")
     # The channel and its two endpoints default to strings in the SDK.
-    source = (ROOT / "stdlib/modules/task_channels.rs").read_text(encoding="utf-8")
+    source = (ROOT / "stdlib/modules/task/task_channels.rs").read_text(encoding="utf-8")
     for name in re.findall(r"pub (?:type|struct) (\w+)<T = String>", source):
         declared["task", name] = "T=text"
     arities = {}

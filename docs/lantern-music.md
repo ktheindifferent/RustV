@@ -253,4 +253,4 @@ All three sounds start together. The short noise fades first and the lower note 
 * In the [web player](lantern-web.md), select **Enable sound** after opening the page. Browser mute controls playback. `input.audio` still follows the program’s setting. Pausing the player stops scheduled audio. The next update continues the voices from their saved positions.
 * The editor limits a byte buffer to 128 KiB and stores up to 24 MiB of decoded sound per run. A compiled game can open up to 32 MiB of WAV data with up to 128 MiB of decoded stereo samples per clip. The native and web players mix stereo at 44,100 Hz.
 
-The [RustV synthesizer](../core/sound.rv) generates each instrument and applies short attack and release ramps. The [music test](../tests/lantern_music.rv) exercises looping, pan, pitch, playback rate and stopping a voice.
+The [RustV synthesizer](../core/sound.rv) generates each instrument and applies short attack and release ramps. The [music test](../tests/programs/lantern/lantern_music.rv) exercises looping, pan, pitch, playback rate and stopping a voice.

@@ -92,29 +92,35 @@ def rust_exports(text, prefix="rv_", selected=None, *, top_level=False):
 
 
 def with_includes(source, directory):
-    """Expand local Rust includes once, even when a transport shares its framing code."""
-    parts = [source]
+    """Follow Rust include! paths from the file containing each invocation."""
+    parts = [(source, directory)]
     seen = set()
-    for part in parts:
-        for filename in re.findall(r'include!\("(\w+\.rs)"\)', part):
-            if filename not in seen:
-                seen.add(filename)
-                parts.append((directory / filename).read_text())
-    return "\n".join(parts)
+    for part, parent in parts:
+        for filename in re.findall(r'include!\("((?:\.\./)?(?:\w+/)*\w+\.rs)"\)', part):
+            path = (parent / filename).resolve()
+            if path not in seen:
+                seen.add(path)
+                parts.append((path.read_text(), path.parent))
+    return "\n".join(text for text, _ in parts)
 
 
-def module_sources(source, directory):
-    """Follow local includes and public re-exports, including renamed source files."""
+def module_paths(source):
+    return {name: filename for filename, name in re.findall(
+        r'#\[path\s*=\s*"((?:\w+/)*\w+\.rs)"\]\s*(?:pub )?mod (\w+);', source)}
+
+
+def module_sources(source, directory, parent_paths):
+    """Resolve local re-exports here and super:: re-exports in the crate root."""
     source = with_includes(source, directory)
     yield source, None
-    paths = {name: filename for filename, name in re.findall(
-        r'#\[path\s*=\s*"(\w+\.rs)"\]\s*mod (\w+);', source)}
-    for part, names in re.findall(r"pub use (?:super::)?(\w+)::([^;]+);", source):
-        path = directory / paths.get(part, part + ".rs")
+    paths = module_paths(source)
+    for parent, part, names in re.findall(r"pub use (super::)?(\w+)::([^;]+);", source):
+        files = parent_paths if parent else paths
+        path = directory / files.get(part, part + ".rs")
         if not path.exists() or part.endswith("_unavailable"):
             continue  # External dependencies, generated RustV and platform stubs.
         selected = None if names == "*" else set(re.findall(r"\b\w+\b", names))
-        yield with_includes(path.read_text(), directory), selected
+        yield with_includes(path.read_text(), path.parent), selected
 
 
 RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "csv", "datagrid", "devices", "disk", "docopt", "dsp", "editing", "elf", "encoding", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "navigation", "net", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
@@ -192,110 +198,108 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
-    yield "fs", ROOT / "core/fs_paths.rv"
-    yield "fs", ROOT / "core/fs_read.rv"
-    yield "fs", ROOT / "core/fs_write.rv"
-    yield "fs", ROOT / "core/fs_stream.rv"
-    yield "io", ROOT / "core/io_read.rv"
-    yield "io", ROOT / "core/io_write.rv"
-    yield "io", ROOT / "core/io_frame.rv"
-    yield "glob", ROOT / "core/glob_cursor.rv"
-    yield "raster", ROOT / "core/raster_resize.rv"
-    yield "raster", ROOT / "core/raster_format.rv"
+    yield "fs", ROOT / "core/fs/fs_paths.rv"
+    yield "fs", ROOT / "core/fs/fs_read.rv"
+    yield "fs", ROOT / "core/fs/fs_write.rv"
+    yield "fs", ROOT / "core/fs/fs_stream.rv"
+    yield "io", ROOT / "core/io/io_read.rv"
+    yield "io", ROOT / "core/io/io_write.rv"
+    yield "io", ROOT / "core/io/io_frame.rv"
+    yield "glob", ROOT / "core/fs/glob_cursor.rv"
+    yield "raster", ROOT / "core/raster/raster_resize.rv"
+    yield "raster", ROOT / "core/raster/raster_format.rv"
     yield "error", ROOT / "core/error.rv"
-    yield "error", ROOT / "core/error_context.rv"
-    yield "regex", ROOT / "core/regex_api.rv"
-    yield "regex", ROOT / "core/regex_rewrite.rv"
-    yield "net", ROOT / "core/net_socket.rv"
-    yield "http", ROOT / "core/http_client.rv"
-    yield "http", ROOT / "core/http_store.rv"
-    yield "json", ROOT / "core/json_path.rv"
-    yield "json", ROOT / "core/json_raw.rv"
-    yield "json", ROOT / "core/json_stream.rv"
-    yield "json", ROOT / "core/json_records.rv"
-    yield "json", ROOT / "core/json_encode.rv"
-    yield "json", ROOT / "core/json_value.rv"
-    yield "json", ROOT / "core/json_parse.rv"
-    yield "json", ROOT / "core/json_typed.rv"
-    yield "json", ROOT / "core/json_snapshot.rv"
-    yield "json", ROOT / "core/json_access.rv"
-    yield "json", ROOT / "core/json_compact.rv"
-    yield "git", ROOT / "core/git_tree.rv"
-    yield "git", ROOT / "core/git_records.rv"
-    yield "git", ROOT / "core/git_history.rv"
-    yield "test", ROOT / "core/test_assertions.rv"
-    yield "test", ROOT / "core/test_fixtures.rv"
-    yield "process", ROOT / "core/process_io.rv"
+    yield "error", ROOT / "core/runtime/error_context.rv"
+    yield "regex", ROOT / "core/regex/regex_api.rv"
+    yield "regex", ROOT / "core/regex/regex_rewrite.rv"
+    yield "net", ROOT / "core/net/net_socket.rv"
+    yield "http", ROOT / "core/http/http_client.rv"
+    yield "http", ROOT / "core/http/http_store.rv"
+    yield "json", ROOT / "core/json/json_path.rv"
+    yield "json", ROOT / "core/json/json_raw.rv"
+    yield "json", ROOT / "core/json/json_stream.rv"
+    yield "json", ROOT / "core/json/json_records.rv"
+    yield "json", ROOT / "core/json/json_encode.rv"
+    yield "json", ROOT / "core/json/json_value.rv"
+    yield "json", ROOT / "core/json/json_parse.rv"
+    yield "json", ROOT / "core/json/json_typed.rv"
+    yield "json", ROOT / "core/json/json_snapshot.rv"
+    yield "json", ROOT / "core/json/json_access.rv"
+    yield "json", ROOT / "core/json/json_compact.rv"
+    yield "git", ROOT / "core/git/git_tree.rv"
+    yield "git", ROOT / "core/git/git_records.rv"
+    yield "git", ROOT / "core/git/git_history.rv"
+    yield "test", ROOT / "core/test/test_assertions.rv"
+    yield "test", ROOT / "core/test/test_fixtures.rv"
+    yield "process", ROOT / "core/runtime/process_io.rv"
     yield "process", ROOT / "core/process.rv"
     yield "service", ROOT / "core/service.rv"
     for name in ("time", "controls", "stream", "audio", "audio_stream", "audio_frames",
                  "draw", "index", "pixels", "image", "blit"):
-        yield "sdl", ROOT / "core" / f"sdl_{name}.rv"
+        yield "sdl", ROOT / "core/sdl" / f"sdl_{name}.rv"
     yield "system", ROOT / "core/system.rv"
     yield "vault", ROOT / "core/vault.rv"
-    yield "uefi", ROOT / "core/uefi_link.rv"
+    yield "uefi", ROOT / "core/uefi/uefi_link.rv"
     yield "storage", ROOT / "core/storage.rv"
-    yield "storage", ROOT / "core/storage_list.rv"
-    yield "toml", ROOT / "core/toml_document.rv"
-    yield "toml", ROOT / "core/toml_edit.rv"
-    yield "toml", ROOT / "core/toml_tables.rv"
-    yield "toml", ROOT / "core/record_values.rv"
-    yield "toml", ROOT / "core/toml_value.rv"
-    yield "toml", ROOT / "core/toml_codec.rv"
-    yield "http_stream", ROOT / "core/http_content.rv"
-    yield "http_stream", ROOT / "core/http_response.rv"
-    yield "http_stream", ROOT / "core/http_tus.rv"
-    yield "sensors", ROOT / "core/sensors_trace.rv"
-    yield "autodiff", ROOT / "core/autodiff_recurrent.rv"
-    yield "tensor", ROOT / "core/tensor_quantized.rv"
-    yield "tensor", ROOT / "core/tensor_spatial.rv"
-    yield "ui", ROOT / "core/ui_view.rv"
-    yield "ui", ROOT / "core/ui_overlay.rv"
-    yield "ui", ROOT / "core/ui_canvas.rv"
-    yield "math", ROOT / "core/math_text.rv"
-    yield "text", ROOT / "core/text_case.rv"
-    yield "text", ROOT / "core/text_views.rv"
-    yield "text", ROOT / "core/text_decimal.rv"
-    yield "bytes", ROOT / "core/byte_runs.rv"
-    yield "bytes", ROOT / "core/byte_segments.rv"
-    yield "csv", ROOT / "core/csv_file.rv"
-    yield "csv", ROOT / "core/csv_columns.rv"
-    yield "csv", ROOT / "core/csv_output.rv"
-    yield "csv", ROOT / "core/csv_cursor.rv"
-    yield "csv", ROOT / "core/csv_index.rv"
+    yield "storage", ROOT / "core/runtime/storage_list.rv"
+    yield "toml", ROOT / "core/toml/toml_document.rv"
+    yield "toml", ROOT / "core/toml/toml_edit.rv"
+    yield "toml", ROOT / "core/toml/toml_tables.rv"
+    yield "toml", ROOT / "core/runtime/record_values.rv"
+    yield "toml", ROOT / "core/toml/toml_value.rv"
+    yield "toml", ROOT / "core/toml/toml_codec.rv"
+    yield "http_stream", ROOT / "core/http/http_content.rv"
+    yield "http_stream", ROOT / "core/http/http_response.rv"
+    yield "http_stream", ROOT / "core/http/http_tus.rv"
+    yield "sensors", ROOT / "core/arduino/sensors_trace.rv"
+    yield "autodiff", ROOT / "core/tensor/autodiff_recurrent.rv"
+    yield "tensor", ROOT / "core/tensor/tensor_quantized.rv"
+    yield "tensor", ROOT / "core/tensor/tensor_spatial.rv"
+    yield "ui", ROOT / "core/ui/ui_view.rv"
+    yield "ui", ROOT / "core/ui/ui_overlay.rv"
+    yield "ui", ROOT / "core/ui/ui_canvas.rv"
+    yield "math", ROOT / "core/text/math_text.rv"
+    yield "text", ROOT / "core/text/text_case.rv"
+    yield "text", ROOT / "core/text/text_views.rv"
+    yield "text", ROOT / "core/text/text_decimal.rv"
+    yield "bytes", ROOT / "core/bytes/byte_runs.rv"
+    yield "bytes", ROOT / "core/bytes/byte_segments.rv"
+    yield "csv", ROOT / "core/csv/csv_file.rv"
+    yield "csv", ROOT / "core/csv/csv_columns.rv"
+    yield "csv", ROOT / "core/csv/csv_output.rv"
+    yield "csv", ROOT / "core/csv/csv_cursor.rv"
+    yield "csv", ROOT / "core/csv/csv_index.rv"
     for part in ("grapheme", "words", "sentences", "views", "width", "columns", "normalize"):
-        yield "unicode", ROOT / f"core/unicode_{part}.rv"
-    yield "color", ROOT / "core/color_spaces.rv"
-    yield "color", ROOT / "core/color_gradient.rv"
-    yield "color", ROOT / "core/color_distance.rv"
-    yield "color", ROOT / "core/color_names.rv"
-    yield "color", ROOT / "core/color_terminal.rv"
-    yield "color", ROOT / "core/color_parse.rv"
-    yield "color", ROOT / "core/color_format.rv"
-    yield "color", ROOT / "core/color_palette.rv"
+        yield "unicode", ROOT / f"core/unicode/unicode_{part}.rv"
+    yield "color", ROOT / "core/color/color_spaces.rv"
+    yield "color", ROOT / "core/color/color_gradient.rv"
+    yield "color", ROOT / "core/color/color_distance.rv"
+    yield "color", ROOT / "core/color/color_names.rv"
+    yield "color", ROOT / "core/color/color_terminal.rv"
+    yield "color", ROOT / "core/color/color_parse.rv"
+    yield "color", ROOT / "core/color/color_format.rv"
+    yield "color", ROOT / "core/color/color_palette.rv"
     yield "random", ROOT / "core/seeded.rv"
-    yield "random", ROOT / "core/random_native.rv"
-    yield "url", ROOT / "core/url_value.rv"
-    yield "url", ROOT / "core/url_scope.rv"
-    yield "uuid", ROOT / "core/uuid_native.rv"
-    yield "encoding", ROOT / "core/sha1_api.rv"
-    yield "encoding", ROOT / "core/sha256_api.rv"
+    yield "random", ROOT / "core/random/random_native.rv"
+    yield "url", ROOT / "core/url/url_value.rv"
+    yield "url", ROOT / "core/url/url_scope.rv"
+    yield "uuid", ROOT / "core/ids/uuid_native.rv"
+    yield "encoding", ROOT / "core/hash/sha1_api.rv"
+    yield "encoding", ROOT / "core/hash/sha256_api.rv"
     yield "crypto", ROOT / "core/auth.rv"
-    yield "ids", ROOT / "core/object_id.rv"
+    yield "ids", ROOT / "core/ids/object_id.rv"
     yield "ids", ROOT / "core/cuid.rv"
-    yield "ids", ROOT / "core/cuid_state.rv"
-    yield "stats", ROOT / "core/stats_series.rv"
-    yield "stats", ROOT / "core/stats_columns.rv"
-    yield "syntax", ROOT / "core/syntax_tree.rv"
-    yield "stats", ROOT / "core/stats_fields.rv"
-    yield "stats", ROOT / "core/stats_table.rv"
-    yield "task", ROOT / "core/task_state.rv"
+    yield "ids", ROOT / "core/ids/cuid_state.rv"
+    yield "stats", ROOT / "core/stats/stats_series.rv"
+    yield "stats", ROOT / "core/stats/stats_columns.rv"
+    yield "syntax", ROOT / "core/syntax/syntax_tree.rv"
+    yield "stats", ROOT / "core/stats/stats_fields.rv"
+    yield "stats", ROOT / "core/stats/stats_table.rv"
+    yield "task", ROOT / "core/runtime/task_state.rv"
 
 
 def lantern_sources(root=ROOT):
-    core = root / "core"
-    yield from sorted(core.glob("lantern*.rv"))
-    yield core / "texture_pixel.rv"
+    return sdk_packages.lantern_sources(root)
 
 
 def source_module(code):
@@ -449,6 +453,7 @@ def collect(*, records=None, rustv_functions=None):
     """Collect signatures, optionally recording fields and std functions defined in RustV."""
     index = {}
     lib = (STDLIB / "lib.rs").read_text()
+    parent_paths = module_paths(lib)
     inline = dict(re.findall(r"^pub mod (\w+) \{(.*?)^\}", lib, re.MULTILINE | re.DOTALL))
 
     def add(group, entries, platform="standard"):
@@ -468,7 +473,8 @@ def collect(*, records=None, rustv_functions=None):
             index[full] = item
 
     def add_rust(group, source, platform, directory=None, prefix="rv_"):
-        parts = module_sources(source, directory) if directory else [(source, None)]
+        paths = parent_paths if directory == STDLIB else {}
+        parts = module_sources(source, directory, paths) if directory else [(source, None)]
         for text, selected in parts:
             add(group, rust_exports(text, prefix, selected, top_level=group == "core"), platform)
             if records is not None:
@@ -576,7 +582,7 @@ def collect(*, records=None, rustv_functions=None):
     memory = "\n".join((ROOT / "bootstrap" / part).read_text() for part in sources
                        if part not in {"abi_runtime.rs", "abi_slices.rs"})
     add_rust("native", memory, "native")
-    for path in sorted((ROOT / "core").glob("native_*.rv")):
+    for path in sorted((ROOT / "core/native").glob("native_*.rv")):
         add("native", rustv_exports(path, "native", records), "native")
     for read, write, value in re.findall(r"access!\(rv_(\w+), rv_(\w+), \w+, (\w+)\);", memory):
         add("native", [(read, ["view", "offset"], ["View", "int"], value),

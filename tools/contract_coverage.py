@@ -102,7 +102,7 @@ def inputs(root=ROOT):
                    if name.startswith("core/") and name.endswith(".rv")]
         # The pinned SDL kernels have their own test build.
         if target == "build/sdl_api.rs":
-            sources = [name for name in sources if name.startswith("core/sdl_")]
+            sources = [name for name in sources if name.startswith("core/sdl/")]
         yield root / target, sources
 
 
@@ -265,7 +265,7 @@ class Measurement:
         # stdlib/modules/text_values.rs calls the text module embedded in
         # unicode_text.rs. It also includes the shared decimal helpers.
         inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
-        inputs_text.extend(["core/byte_search.rv", "core/decimal.rv", "core/decimal_shortest.rv"])
+        inputs_text.extend(["core/bytes/byte_search.rv", "core/decimal.rv", "core/text/decimal_shortest.rv"])
         if self.detailed:
             files = {path for output, sources in modules if output.name not in CODEC_MODULES
                      for path in sources}
@@ -300,7 +300,7 @@ class Measurement:
             names = self.origins.copy()
             for file in docs_api.lantern_sources(self.root):
                 for name in definitions(file):
-                    names["lantern." + name] = f"core/{file.name}/{name}"
+                    names["lantern." + name] = f"{file.relative_to(self.root).as_posix()}/{name}"
             self.sites.index(self.root, declaration_lines, names)
         (self.sdk / "lantern.rs").write_text(instrument(code, self.lantern), encoding="utf-8")
 

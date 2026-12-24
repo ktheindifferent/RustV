@@ -21,10 +21,10 @@ fixture checks source locations after the path length changes, rejects
 invalid path components and compares the root shorthand byte for byte.
 
 The `check-bootstrap` target runs both synchronous module suites.
-Run `make build/rustv2 && python3 tests/shared_sync.py` for collection
+Run `make build/rustv2 && python3 tests/sdk/shared_sync.py` for collection
 interchange, local callbacks, missing owner imports, source locations
 and identical output across the three stages. Also run
-`python3 tests/synchronous.py` for the self-contained modules.
+`python3 tests/compiler/synchronous.py` for the self-contained modules.
 
 ## Portable Rust hosts
 
@@ -40,7 +40,7 @@ native runtime. Hosts can move a `BTreeMap` in via `RvMap::from`, borrow
 it through `as_map` and recover it through `into_map`. Keep the borrow
 free of `Clone` bounds and use the same unique-owner fast path as
 `RvList::into_vec`. After `make build/rustv2`, run
-`python3 tests/synchronous.py` to check pointer stability and shared
+`python3 tests/compiler/synchronous.py` to check pointer stability and shared
 snapshot isolation at all three compiler stages.
 
 The driver reuses target selection, backend flags, link staging and alias
@@ -54,7 +54,7 @@ the slot and remove it when rustc returns, including error paths. If the
 name is busy or left over, use the private job directory and leave the
 other file untouched. Without incremental mode, always use that private
 directory. The driver still runs rustc so it sees live host modules,
-embedded files and environment values. See `tests/portable_host.py` for
+embedded files and environment values. See `tests/sdk/portable_host.py` for
 these inputs, busy paths, link failures and target isolation.
 
 [Rust host selection](../docs/portable-sdk.md#compile-a-rust-host) uses
@@ -70,14 +70,14 @@ guessed versions are needed.
 or `--variants` for target-specific `name#hash` entries. Repeat builds
 of one version can have different features, so never choose by directory
 order. The linker still binds a single bare Rust name. The detached
-pack check in `tests/target_export.py` compares both inventories.
-Run `python3 tests/portable_programs.py PATH_TO_KIT` for manifest
+pack check in `tests/sdk/target_export.py` compares both inventories.
+Run `python3 tests/sdk/portable_programs.py PATH_TO_KIT` for manifest
 selection and failure handling.
 
 An early pipe close
 ends the listing successfully. Other write errors still fail. Crate names do not
 guarantee available versions or features. Run
-`python3 tests/portable_host.py PATH_TO_KIT` on the two installed stages.
+`python3 tests/sdk/portable_host.py PATH_TO_KIT` on the two installed stages.
 The suite covers plain, mixed and test hosts, relative modules, reloaded
 assets, ambiguous or missing dependencies, output preservation and all
 available target headers. Only the exact native binary runs.
@@ -88,11 +88,11 @@ available target headers. Only the exact native binary runs.
 
 `tools/rust-import/src/manifest.rs` accepts a virtual `[workspace]` with explicit `members` for native RustV commands. Cargo migration retains its separate `siblings` and `mounts` protocol. `bootstrap/workspace/group.rs` checks member paths and names before invoking isolated project commands. `--package` selects by name. Keep `workspace::Project` responsible for dependencies and source order. `bootstrap/workspace/tree.rs` reads its edges directly and uses the lockfile path format for relocatable JSON.
 
-Each member owns its lock. `bootstrap/lockfile.rs` stages all selected updates before publishing per-file replacements. Locked suites verify the group first, then resolve and verify each package again in case earlier tests changed an input. Run `python3 tests/workspaces.py` for three-stage checks, retained source ownership, repeated dependencies, independent fixtures, failed publications, relocation and Git boundaries. See [the command reference](../docs/toolchain.md#work-with-several-packages).
+Each member owns its lock. `bootstrap/lockfile.rs` stages all selected updates before publishing per-file replacements. Locked suites verify the group first, then resolve and verify each package again in case earlier tests changed an input. Run `python3 tests/compiler/workspaces.py` for three-stage checks, retained source ownership, repeated dependencies, independent fixtures, failed publications, relocation and Git boundaries. See [the command reference](../docs/toolchain.md#work-with-several-packages).
 
 ### Standalone checks
 
-`bootstrap/frontend.rs` runs the same project selection, declaration, body and inference passes as a build. Enter it after resolving sources and before allocating a temporary directory or importing native code. Keep `Libraries::frontend_only` independent of raw backend error settings. The standard catalog is complete for applications. An emitted module can still call host functions. `rustv-import` supplies TOML parsing and lock hashes when present. Run `python3 tests/fast_check.py`, `python3 tests/locks.py` and `python3 tests/docs_api.py --from-source --fast`. Run the last command with `--check` in place of `--fast` to include the host-specific examples.
+`bootstrap/frontend.rs` runs the same project selection, declaration, body and inference passes as a build. Enter it after resolving sources and before allocating a temporary directory or importing native code. Keep `Libraries::frontend_only` independent of raw backend error settings. The standard catalog is complete for applications. An emitted module can still call host functions. `rustv-import` supplies TOML parsing and lock hashes when present. Run `python3 tests/stages/fast_check.py`, `python3 tests/compiler/locks.py` and `python3 tests/sdk/docs_api.py --from-source --fast`. Run the last command with `--check` in place of `--fast` to include the host-specific examples.
 
 ### Incremental builds
 
@@ -105,7 +105,7 @@ names stable across source-list edits, including sibling dependencies.
 An explicit `--incremental-dir` takes precedence over `RUSTV_INCREMENTAL_DIR`.
 Checks require the flag and use a separate directory from executable builds.
 
-Run `python3 tests/incremental.py` for the three stages or pass one
+Run `python3 tests/stages/incremental.py` for the three stages or pass one
 portable driver. The Linux case compares objects in successive backend
 sessions after same-timestamp source and asset edits and a new first file.
 The portable case also checks whole-link validity and replacement.
@@ -131,26 +131,26 @@ on each requested target. Retain manifest order. For existing destinations,
 same literal asset lookup as watch mode. This avoids compiling skipped
 programs or requiring their packages. A Rust host can reuse backend
 intermediates but never a complete output from a source link cache.
-Run `python3 tests/portable_programs.py KIT` on one or several packs. It
+Run `python3 tests/sdk/portable_programs.py KIT` on one or several packs. It
 checks partial and complete builds with both drivers, missing libraries,
 alias handling and failures before publication.
 
 ### Discovery
 
 - `bootstrap/workspace.rs` resolves directories, defaults and local dependencies. Explicit file lists keep their historical meaning. Tools that edit a package should use its owned files and leave dependency files alone.
-- `workspace::root` looks up the enclosing manifest through the nearest Git boundary. Without a manifest, pair `tests/` and the selected `src/` entry with their parent so relative fixtures work in the terminal and editor. Ordinary standalone projects still work from their own directory. Test with `tests/projects.py` and `tests/lsp.py`, including a worktree-style `.git` file.
+- `workspace::root` looks up the enclosing manifest through the nearest Git boundary. Without a manifest, pair `tests/` and the selected `src/` entry with their parent so relative fixtures work in the terminal and editor. Ordinary standalone projects still work from their own directory. Test with `tests/compiler/projects.py` and `tests/compiler/lsp.py`, including a worktree-style `.git` file.
 - Application manifests reuse the TOML parser already built into the SDK's `rustv-import` executable. The driver reads NUL-delimited pairs from `--manifest`. This keeps the seed build independent of Cargo. The importer is needed beside a compiler that opens a manifest. A plain directory with `main.rv` still works without it.
 - `bootstrap/launch.rs` launches builds without a shell. `bootstrap/starters.rs` writes new projects with exclusive file creation and cleans up only files created in the failed attempt.
 - The checkout wrapper and the SDK command `rustv` select stage one. Keep `rustv1` working for old scripts. The separate Python prototype uses its original geometry subset.
-- Run `python3 tests/projects.py build/rustv1`, `python3 tests/launch.py build` and `python3 tests/native_project.py build/rustv1` for application projects, starter creation and Cargo workspace compatibility.
-- `tests/sdk_only.py` checks both compiler drivers with no explicit sources. Discovery must reject a Cargo import in a selected sibling without replacing the existing executable. A separate test file cannot introduce an application dependency.
-- `bootstrap/format.rs` formats raw source spans and compares the expanded token streams before writing. Check idempotence and the boundary between owned sources, tests and dependencies with `python3 tests/format.py build/rustv1`. `Project::tests` supplements the owned files only for development commands.
-- `bootstrap/testing.rs` discovers functions through the shared token scanner. The compiler accepts a generated entry point only through the internal `run_args` call. The harness runs one child per case at the package root. Keep ordinary build caches separate from test executables. Run `python3 tests/test_runner.py build/rustv1` for examples, process isolation, dependency selection and benchmarks. The installed SDK check also exercises the library starter.
-- Only test executables receive assertion locations. `bootstrap/parser.rs` records the original token before resolving an alias. `bootstrap/source_sites.rs` converts token offsets to Unicode columns per file for test assertions and explicit error sites. The installed panic hook in `bootstrap/test_assertions.rs` looks up the current assertion only while its future is polled. Keep the default panic report for other failures and `RUSTV_RAW_ERRORS=1`. Check `tests/test_runner.py` and `tests/lesson_checks.py` for cross-file assertions and downloaded exercises.
+- Run `python3 tests/compiler/projects.py build/rustv1`, `python3 tests/sdk/launch.py build` and `python3 tests/sdk/native_project.py build/rustv1` for application projects, starter creation and Cargo workspace compatibility.
+- `tests/sdk/sdk_only.py` checks both compiler drivers with no explicit sources. Discovery must reject a Cargo import in a selected sibling without replacing the existing executable. A separate test file cannot introduce an application dependency.
+- `bootstrap/format.rs` formats raw source spans and compares the expanded token streams before writing. Check idempotence and the boundary between owned sources, tests and dependencies with `python3 tests/compiler/format.py build/rustv1`. `Project::tests` supplements the owned files only for development commands.
+- `bootstrap/testing.rs` discovers functions through the shared token scanner. The compiler accepts a generated entry point only through the internal `run_args` call. The harness runs one child per case at the package root. Keep ordinary build caches separate from test executables. Run `python3 tests/compiler/test_runner.py build/rustv1` for examples, process isolation, dependency selection and benchmarks. The installed SDK check also exercises the library starter.
+- Only test executables receive assertion locations. `bootstrap/parser.rs` records the original token before resolving an alias. `bootstrap/source_sites.rs` converts token offsets to Unicode columns per file for test assertions and explicit error sites. The installed panic hook in `bootstrap/test_assertions.rs` looks up the current assertion only while its future is polled. Keep the default panic report for other failures and `RUSTV_RAW_ERRORS=1`. Check `tests/compiler/test_runner.py` and `tests/compiler/lesson_checks.py` for cross-file assertions and downloaded exercises.
 
 ### Cargo dependency locks
 
-The explicit `project generate-lockfile` command in `tools/rust-import/src/project.rs` resolves dependencies with the workspace staging guard held. It publishes only the generated root Cargo.lock into the source tree, including for projects without a RustV.toml. Pending files use the reserved `.rustv-Cargo.lock-` prefix in the project root so publication stays on the destination filesystem; Cargo staging excludes them. An initially absent lock is published without replacement using exclusive rename on Linux, macOS and Windows, with hard-link fallback on Unix; an existing lock is rechecked immediately before replacement (external writers are not locked). Temporary builds and reusable staging share manifest path rebasing and workspace boundaries, and all Cargo actions use the source working directory for Cargo configuration. Non-UTF-8 root names use synthetic staging names and relative Cargo paths; a temporary build needs a UTF-8 target directory. Keep the Cargo argument list narrow so callers cannot redirect the resolver to a different manifest. Run `python3 tests/native_project.py build/rustv1` for successful generation, resolution errors, native siblings and locked rebuilds. Include the lockfile tests in strict lint checks with `cargo clippy --locked --manifest-path tools/rust-import/Cargo.toml --target-dir build/rust-import-target --all-targets -- -D warnings`.
+The explicit `project generate-lockfile` command in `tools/rust-import/src/project.rs` resolves dependencies with the workspace staging guard held. It publishes only the generated root Cargo.lock into the source tree, including for projects without a RustV.toml. Pending files use the reserved `.rustv-Cargo.lock-` prefix in the project root so publication stays on the destination filesystem; Cargo staging excludes them. An initially absent lock is published without replacement using exclusive rename on Linux, macOS and Windows, with hard-link fallback on Unix; an existing lock is rechecked immediately before replacement (external writers are not locked). Temporary builds and reusable staging share manifest path rebasing and workspace boundaries, and all Cargo actions use the source working directory for Cargo configuration. Non-UTF-8 root names use synthetic staging names and relative Cargo paths; a temporary build needs a UTF-8 target directory. Keep the Cargo argument list narrow so callers cannot redirect the resolver to a different manifest. Run `python3 tests/sdk/native_project.py build/rustv1` for successful generation, resolution errors, native siblings and locked rebuilds. Include the lockfile tests in strict lint checks with `cargo clippy --locked --manifest-path tools/rust-import/Cargo.toml --target-dir build/rust-import-target --all-targets -- -D warnings`.
 
 On x86-64 and ARM64 Linux musl, exclusive publication invokes the kernel's
 `renameat2` syscall because musl may not export the libc wrapper. Other musl
@@ -163,7 +163,7 @@ For standalone packages without `RustV.toml` or a Cargo `[workspace]`, the
 generated boundary excludes local path dependencies. This preserves Cargo's
 implicit single-package membership, including duplicate package names and
 dependency dev-dependency resolution. Explicit Cargo and RustV workspaces
-retain their existing membership. `tests/native_project.py` compares a
+retain their existing membership. `tests/sdk/native_project.py` compares a
 native-generated lockfile with standalone generation and locked builds.
 
 ### Mixed Cargo diagnostics
@@ -175,7 +175,7 @@ and convert files. Each worker owns its syntax trees and each synchronous
 translation uses a separate temporary directory. Results are joined in
 source order before any files are written. The default limit is four
 workers. `RUSTV_PROJECT_JOBS` selects 1–32 independently of Cargo.
-The serial and parallel comparisons in `tests/native_project.py` cover
+The serial and parallel comparisons in `tests/sdk/native_project.py` cover
 mixed-module output bytes, error order and preservation of earlier stages.
 
 For reusable projects, [the stage index](../tools/rust-import/src/project_cache.rs)
@@ -186,7 +186,7 @@ it with the same directory swap as the generated files under the workspace
 lock. A hit still uses the normal file comparison and timestamp preservation.
 Only native lowering is a pure function of one file. Keep running
 `emit-sync` for ordinary modules and always run explicit `verify` or
-`emit` commands in full. `tests/native_project.py` covers matching
+`emit` commands in full. `tests/sdk/native_project.py` covers matching
 timestamps after content changes, missing outputs, stale importer hashes,
 failed conversions and a truncated cache.
 
@@ -204,28 +204,28 @@ errors after a different declaration. Run `make build/library_archive.rs build/c
 Canonicalize the temporary root before conversion and before matching a
 generated file to its workspace. This keeps a relative `TMPDIR` valid across
 Cargo's working-directory change. On macOS the system may alias `/var` to `/private/var`.
-`tests/native_project.py` covers relative and aliased temporary directories.
+`tests/sdk/native_project.py` covers relative and aliased temporary directories.
 
 `project import SOURCE -o PORT --keep-lowered` retains the checked
 `rebuilt` string returned by `project_syntax::import_pair`. After the
 whole batch succeeds, `project.rs` writes only those modules under
 `PORT/.rustv/lowered`. Do not consult the snapshot on subsequent builds
-or use it as a stage index. `tests/native_project.py` compares the two
+or use it as a stage index. `tests/sdk/native_project.py` compares the two
 representations, checks that editing a snapshot cannot change emission
 and verifies that a syntax error leaves no output directory.
 
 
-The importer sends `emit-sync --for-cargo` only when staging ordinary RustV files for Cargo and rebuilding their source maps. Cargo checks all staged modules together so a type error in one file cannot mask errors in native siblings. Syntax and declaration failures still block staging. Record right operands in `bootstrap/parser.rs` even when skipping the binary operator loop. `tests/synchronous.py` checks the exact byte spans and verifies that maps leave generated modules unchanged. `project lower`, `verify`, `emit` and direct `emit-sync` keep the RustV inference checks. Run `python3 tests/native_project.py build/rustv1` for temporary and reusable workspaces, short diagnostics at original UTF-8 columns and raw Cargo output.
+The importer sends `emit-sync --for-cargo` only when staging ordinary RustV files for Cargo and rebuilding their source maps. Cargo checks all staged modules together so a type error in one file cannot mask errors in native siblings. Syntax and declaration failures still block staging. Record right operands in `bootstrap/parser.rs` even when skipping the binary operator loop. `tests/compiler/synchronous.py` checks the exact byte spans and verifies that maps leave generated modules unchanged. `project lower`, `verify`, `emit` and direct `emit-sync` keep the RustV inference checks. Run `python3 tests/sdk/native_project.py build/rustv1` for temporary and reusable workspaces, short diagnostics at original UTF-8 columns and raw Cargo output.
 
 ### Benchmark measurements
 
-`rustv bench` shares discovery and isolation with `rustv test --bench`. The latter retains its one-batch output. `bootstrap/testing.rs` sends elapsed nanoseconds through a separate file per case so printed output cannot impersonate timings. `bootstrap/benchmark.rs` saves a named JSON report only after all checks pass. Compare twice the median using integer arithmetic to avoid rounding threshold results. `python3 tests/benchmark.py` exercises selection, saved settings, an outlier, mismatched hosts and failed runs.
+`rustv bench` shares discovery and isolation with `rustv test --bench`. The latter retains its one-batch output. `bootstrap/testing.rs` sends elapsed nanoseconds through a separate file per case so printed output cannot impersonate timings. `bootstrap/benchmark.rs` saves a named JSON report only after all checks pass. Compare twice the median using integer arithmetic to avoid rounding threshold results. `python3 tests/stages/benchmark.py` exercises selection, saved settings, an outlier, mismatched hosts and failed runs.
 
 ### Test coverage
 
-`rustv test --coverage` instruments statement starts and expression callbacks only in application sources. `bootstrap/parser.rs` registers token positions. `bootstrap/test_coverage.rs` converts these to source lines, groups repeated hits per test, checks the exact threshold and writes LCOV via a staged file. Test processes report atomic flags through `bootstrap/test_hits.rs` even on an unwinding panic. Missing data makes the run incomplete. Run `python3 tests/test_coverage.py` for project scope, filtering, CRLF, failed assertions, methods, concurrent jobs and report protection.
+`rustv test --coverage` instruments statement starts and expression callbacks only in application sources. `bootstrap/parser.rs` registers token positions. `bootstrap/test_coverage.rs` converts these to source lines, groups repeated hits per test, checks the exact threshold and writes LCOV via a staged file. Test processes report atomic flags through `bootstrap/test_hits.rs` even on an unwinding panic. Missing data makes the run incomplete. Run `python3 tests/stages/test_coverage.py` for project scope, filtering, CRLF, failed assertions, methods, concurrent jobs and report protection.
 
-`tests/test_coverage.py` checks the LCOV hits of a callback submitted to 32 jobs. Groups yield [completion order](../docs/api/task.md#choose-input-order-or-completion-order). Check the count and sorted values in the test body so completion order can vary without changing the covered application lines.
+`tests/stages/test_coverage.py` checks the LCOV hits of a callback submitted to 32 jobs. Groups yield [completion order](../docs/api/task.md#choose-input-order-or-completion-order). Check the count and sorted values in the test body so completion order can vary without changing the covered application lines.
 
 ### Package imports
 
@@ -238,17 +238,17 @@ are one package. Files without module headers retain global visibility
 for 0.0.9 clients. Keep ownership when passing a project to a child,
 test harness or editor snapshot. A new graph invalidates reused bodies.
 
-`python3 tests/package_namespaces.py` exercises imports, duplicate names,
+`python3 tests/sdk/package_namespaces.py` exercises imports, duplicate names,
 privacy, shared transitive types and locks after relocation.
-`python3 tests/lsp.py build/rustv1 --catalog` verifies navigation, search
-and checked alias edits. `node tests/web_console.cjs build/rustv1` checks
+`python3 tests/compiler/lsp.py build/rustv1 --catalog` verifies navigation, search
+and checked alias edits. `node tests/browser/web_console.cjs build/rustv1` checks
 standalone HTML, where validated package imports become ordinary local
 imports before attaching the sources. No manifest or host path travels
 with the project.
 
 ### Local dependency locks
 
-`rustv lock` records resolved dependency paths, manifests, sources and literal asset bytes in `RustV.lock`. `bootstrap/workspace.rs` retains canonical dependency paths during discovery. `bootstrap/lockfile.rs` makes them relative and sorted, then sends a NUL-delimited request to `rustv-import --hash-files` so the seed remains dependency-free. `--locked` verifies on project resolution. Explicit source lists and unlocked builds retain their behavior. Run `python3 tests/locks.py build/rustv1` for relocation, edits and protected outputs.
+`rustv lock` records resolved dependency paths, manifests, sources and literal asset bytes in `RustV.lock`. `bootstrap/workspace.rs` retains canonical dependency paths during discovery. `bootstrap/lockfile.rs` makes them relative and sorted, then sends a NUL-delimited request to `rustv-import --hash-files` so the seed remains dependency-free. `--locked` verifies on project resolution. Explicit source lists and unlocked builds retain their behavior. Run `python3 tests/compiler/locks.py build/rustv1` for relocation, edits and protected outputs.
 
 ### Offline library ZIPs
 
@@ -257,7 +257,7 @@ canonical dependency, ordered by dependency route. Each manifest lists
 its sources, resources and sibling edges explicitly. The lock is generated
 in the staged layout. The `rustv-import` helper in
 `tools/rust-import/src/archive.rs` handles file access, manifest parsing
-and TOML edits. `core/library_archive.rv` validates paths, enforces limits
+and TOML edits. `core/compression/library_archive.rv` validates paths, enforces limits
 and builds the checksum list. It compiles with the SDK ZIP reader, writer
 and SHA-256 code in `build/library_archive.rs`. The shared `stdlib/zip.rs`
 adapter calls RustV DEFLATE and CRC kernels. The same generated digest
@@ -273,7 +273,7 @@ check sources without running the library. Stage the receiver's manifest
 and lock together. Restore its manifest on a lock publication error.
 The previous version remains untouched on upgrade. For relocation,
 edited inputs, damaged archives and rollback run
-`make build/rustv-import` then `python3 tests/library_archive.py`. [User guide](../docs/toolchain.md#share-a-library-offline).
+`make build/rustv-import` then `python3 tests/library/library_archive.py`. [User guide](../docs/toolchain.md#share-a-library-offline).
 
 ### Native project console
 
@@ -290,7 +290,7 @@ Recreate only the referenced values and never replay their original
 expressions. Reject known ambiguous nested options and test decoding
 before committing a snapshot. An evaluation can change outside files
 even on failure. Saved tests deliberately rerun the last expression.
-`python3 tests/console.py` covers all compiler stages, the locked library,
+`python3 tests/stages/console.py` covers all compiler stages, the locked library,
 a changed validator, file writes, reset and a standalone test. Pass an
 installed driver to exercise one portable kit.
 
@@ -303,10 +303,10 @@ file, checks architecture and path rules and reports host requirements.
 Do not inspect applications with a command that can execute them. The
 input plan may contain local paths. Only the resulting report belongs
 in the distribution. Unrecognised loader paths and missing libraries
-must fail before publication. Run `python3 tests/application_images.py`
+must fail before publication. Run `python3 tests/stages/application_images.py`
 for a native image and all three fixture formats on each stage.
 
-`core/zip_layout.rv` writes the ZIP32 fields and fixed timestamp. The SDK shares this code and uses its ZIP64 extensions for larger archives. The
+`core/compression/zip_layout.rv` writes the ZIP32 fields and fixed timestamp. The SDK shares this code and uses its ZIP64 extensions for larger archives. The
 application writer in `tools/application_archive.rv` stores UTF-8 names
 and Unix file modes. It hashes one staged file at a time and writes the
 same `SHA256SUMS` for the folder and archive. This format is separate
@@ -325,7 +325,7 @@ rejects `sdk_path()`. Imported prebuilt code can still require an SDK.
 can finish before all handles close. Hold a directory handle without
 delete sharing while clearing its contents so a second build cannot
 reuse the path during retries. Unlink directory links without descending.
-Report permanent failures to stderr. `python3 tests/application_bundle.py`
+Report permanent failures to stderr. `python3 tests/stages/application_bundle.py`
 runs the cleanup tests and checks for leftovers after each command.
 
 In `bootstrap/compiler.rs`, the distribution flag disables link reuse
@@ -343,7 +343,7 @@ compiler version before creating an exercise. `bootstrap/exercises.rs`
 uses fixed filenames and the existing starter rollback path. It never
 runs the generated program. The tests and prompts come from
 `tools/lesson_checks.py` and `docs/tutorials/lessons.json`. After
-`make compiler docs`, run `python3 tests/exercises.py build/rustv1` to
+`make compiler docs`, run `python3 tests/compiler/exercises.py build/rustv1` to
 compare every project with its offline ZIP. Test collisions and a missing
 or mismatched manual there. See [editor context](editor.md#function-exercises)
 for the browser checks.
@@ -369,7 +369,7 @@ target tables. The cache identity includes the original unit path,
 kind and test adapter digest. Running a test leaves the prepared
 pack and ordinary build output intact.
 
-Run `python3 tests/native_test.py build` on a built SDK. With an
+Run `python3 tests/sdk/native_test.py build` on a built SDK. With an
 installed target triple as a second argument the fixture inspects both
 executables and checks the foreign execution guard. The host test
 changes a RustV function after moving the pack and removing the
@@ -394,9 +394,9 @@ manifest writer cannot round-trip. Python 3.11+ uses `tomllib`. Neither
 path installs Python packages. Sort generated table keys at every level
 and retain array order. Switching readers used to change the embedded
 bytes of `include_str!("../Cargo.toml")` and force an unnecessary rebuild.
-Run `python3 tests/native_pack_python.py build`
+Run `python3 tests/sdk/native_pack_python.py build`
 to compare typed values, hashing and record validation, then run
-`python3 tests/native_pack.py build` with each interpreter on PATH.
+`python3 tests/sdk/native_pack.py build` with each interpreter on PATH.
 
 `tools/native_pack.py` prepares external libraries for a staged workspace.
 It uses Cargo's target descriptions to create inert local packages. The
@@ -417,7 +417,7 @@ and build dependencies including aliases and inherited workspace entries
 before checking platform paths. This conservatively includes conditional
 dependencies. A headless selection can omit a graphical SDK when none of
 its reachable units use that SDK. Keep output directories separate when
-changing system roots. Run `python3 tests/native_pack_subset.py KIT`
+changing system roots. Run `python3 tests/sdk/native_pack_subset.py KIT`
 with and without `RUSTV_TEST_BUNDLED=1` to check the feature guards,
 system paths and repeat compilation. When a kit offers
 `--test-from-build`, the same fixture verifies a filtered host test
@@ -442,7 +442,7 @@ identity byte-compatible. Cargo applies the dev wildcard to non-workspace
 dependencies in preparation. Packed builds strip symbols and can
 optimize explicit workspace exports without changing the edited package
 profile. The separate `--strip-symbols` flag changes only the final build.
-Run `python3 tests/native_compact.py build` to exercise both profiles
+Run `python3 tests/sdk/native_compact.py build` to exercise both profiles
 using one preparation cache, check build-script optimization levels,
 reject mismatches and rebuild after a source edit without a registry.
 
@@ -474,7 +474,7 @@ versions in memory. Require one changed direct member version and one
 matching local lock entry per name, and check the parsed documents as
 well as the original SHA-256 values. An unrelated input change prevents
 reuse. Keep workspace archives out of the new external pack. The
-[pack fixture](../tests/native_pack.py) exercises two simultaneous bumps,
+[pack fixture](../tests/sdk/native_pack.py) exercises two simultaneous bumps,
 a damaged input and a rebuild without a registry or another external
 build script invocation.
 
@@ -482,7 +482,7 @@ A pack with `toolchain.target_sdk` may include `target-sdk.version`.
 Carry this regular file unchanged during a version refresh, including
 from a combined export. Keep legacy exact-target packs without it valid.
 Only a later build can check the saved manifest against the active target
-libraries. Run `python3 tests/native_pack.py build` to verify preservation,
+libraries. Run `python3 tests/sdk/native_pack.py build` to verify preservation,
 rejection of invalid files and operation without a mounted target.
 With a kit that supports `--sdk-root`, set `RUSTV_TEST_SDK_ROOT` to
 the installed targets directory, set `RUSTV_TEST_BUNDLED=1` and pass a
@@ -512,11 +512,11 @@ apply to a single staged root and one backend target at a time.
 For parallel checks, [the helper](../tools/native_pack.py) splits the
 remaining archives into at most four batches. Hash each file separately
 and retain the original inventory order. Check the complete set of names
-before trusting a match. Use `python3 tests/native_pack_verification.py tools`
+before trusting a match. Use `python3 tests/sdk/native_pack_verification.py tools`
 to cover first use, cached entries, ambiguous signatures, extra files,
 corruption and intentional exclusions without a compiler.
 
-Run `python3 tests/native_pack.py build` with the compiler and importer.
+Run `python3 tests/sdk/native_pack.py build` with the compiler and importer.
 An optional second argument selects a cross target. Set
 `RUSTV_TEST_BUNDLED=1` for a kit containing both Rust and Cargo. The fixture
 relocates a pack, exercises an external proc macro and a build dependency,
@@ -543,9 +543,9 @@ For dependencies and fresh or retained workspace archives, use
 installed command advertises reflink support. These modes allow a
 regular copy when the filesystem cannot share blocks. Use Python's
 copy functions without a compatible tool. Never hard-link a pack to
-producer outputs. The [copy checks](../tests/native_library_copies.py)
+producer outputs. The [copy checks](../tests/interop/native_library_copies.py)
 cover tool selection, the fallback, duplicate names and independent
-writes. The [application fixture](../tests/native_libraries.py) also
+writes. The [application fixture](../tests/interop/native_libraries.py) also
 edits Cargo outputs and an earlier export after a new pack is created.
 
 Use `--libraries-only` with `--export-pack` to skip application linking.
@@ -553,14 +553,14 @@ Keep recipe validation, the closed dependency check and archive
 verification identical to an ordinary export. The exporter selects
 featureless library packages only in the final Cargo command. The
 application feature flags still identify the pack. The
-[fixture](../tests/native_libraries.py) fails the application build
+[fixture](../tests/interop/native_libraries.py) fails the application build
 script if it runs in this mode, then links the consumer independently.
 Check the emitted files without assuming a `debug/deps` directory.
 On Intel macOS, Cargo 1.94 used that layout and 1.99 nightly placed
 the primary archives directly in `debug` without that directory.
 The fixture also passed for a bundled test pack and in cross builds
 for Windows GNU x86-64, Linux GNU x86-64 and ARM64, and ARM64 macOS.
-Run `python3 tests/native_libraries.py KIT [TRIPLE]` with
+Run `python3 tests/interop/native_libraries.py KIT [TRIPLE]` with
 `RUSTV_TEST_BUNDLED=1` for a kit with an embedded toolchain.
 
 With `--library-group`, changing a dependent library can preserve the
@@ -588,7 +588,7 @@ dependency with no direct binding, the entire workspace inventory must
 match the primary `lib<crate>.rlib` names from the original manifests,
 including custom library names. Never scan for a likely filename. Rebuild every exported set of bindings
 from the original external units and verify the copied archives before
-publishing. `tests/native_libraries.py` exercises a clean producer, an
+publishing. `tests/interop/native_libraries.py` exercises a clean producer, an
 independent consumer, an older pack, modified sources and damaged files.
 
 Keeping a separate format 2 pack for library edits duplicates the external
@@ -605,7 +605,7 @@ The fixture removes the original pack, tests a changed library, rejects
 a damaged recipe and dependency, rebuilds the local graph and exports it
 again. See the
 [command limits](../docs/native-projects.md#precompile-workspace-libraries)
-and `python3 tests/native_libraries.py build`.
+and `python3 tests/interop/native_libraries.py build`.
 
 With the native unit test adapter installed, the same fixture exports a
 test pack and checks the development-only edge to a local library.
@@ -657,26 +657,26 @@ The ZIP includes them but omits them from the generated source list.
 `docs/files.js` verifies both the current ZIP and the previous all-sources
 format byte for byte. A standalone player can receive an explicit source
 list from the CLI. Preserve it when saving the project from that player.
-Check `tests/targets.cjs`, `tests/source_tabs.cjs` and `tests/challenges_browser.cjs`.
+Check `tests/browser/targets.cjs`, `tests/browser/source_tabs.cjs` and `tests/browser/challenges_browser.cjs`.
 
-After `make docs`, use `python3 tests/playground_export.py` for CLI export parity and `node tests/source_tabs.cjs build` with Playwright's Chromium and Firefox to exercise the actual offline player, editor and native compiler. Run `node tests/project_browser.cjs build/lantern-local` for desktop preview with a local engine.
+After `make docs`, use `python3 tests/sdk/playground_export.py` for CLI export parity and `node tests/browser/source_tabs.cjs build` with Playwright's Chromium and Firefox to exercise the actual offline player, editor and native compiler. Run `node tests/browser/project_browser.cjs build/lantern-local` for desktop preview with a local engine.
 
 ## SDK maintenance
 
-The Unix installer accepts `--lantern` and PowerShell accepts `-Lantern`. Both run the new kit’s own `sdk add lantern` before activating the installation. A local `--from` directory must contain the component too. `rustv update --lantern` forwards the request on upgrades. Keep the version-pinned default installation usable without the extra archive. `tests/installers.py` checks both paths.
+The Unix installer accepts `--lantern` and PowerShell accepts `-Lantern`. Both run the new kit’s own `sdk add lantern` before activating the installation. A local `--from` directory must contain the component too. `rustv update --lantern` forwards the request on upgrades. Keep the version-pinned default installation usable without the extra archive. `tests/sdk/installers.py` checks both paths.
 
 For multi-target builds and the installed packs checked by `doctor`, see [portable linking](portable-linking.md).
 
 `bootstrap/sdk.rs` locates the offline manual for both `docs` and playground export. `doctor` uses a temporary RustV source to verify the compiler, library and linker work together. `bootstrap/update.rs` reads the official release tag, compares numeric versions and runs the platform installer embedded at build time. Keep the two installers and the updater's version selection consistent. A bare update never downgrades a development SDK.
 
-Run `python3 tests/sdk_commands.py build/rustv1`. To check actual installation and recovery after a bad checksum in a temporary prefix, pass the distribution directory as the second argument and set `RUSTV_TEST_RELEASE` if its version differs from the checkout.
+Run `python3 tests/sdk/sdk_commands.py build/rustv1`. To check actual installation and recovery after a bad checksum in a temporary prefix, pass the distribution directory as the second argument and set `RUSTV_TEST_RELEASE` if its version differs from the checkout.
 
 ## Watching and playing
 
-`bootstrap/watch.rs` watches the resolved project graph and literal embedded asset paths. Recompute the graph on changes, retaining the last watch list if a manifest is invalid. Use file contents for RustV sources, manifests, locks and small assets. Larger assets use metadata to limit polling cost. Keep `--locked` on the child command so an invalidated project can still observe repairs. `watch test --filter` passes a test name through. `watch --incremental-dir` forwards a flag to `check` and sets `RUSTV_INCREMENTAL_DIR` for builds, tests and runs. Metadata checks use only an explicitly selected cache. Avoid creating directories in a project during editor checks. `tests/launch.py` verifies the contents of the project before and after both kinds of check. `tests/watch.py` swaps a large source atomically with the timestamp preserved, then checks lock recovery. `tests/installers.py` runs an incremental library check on each portable host.
+`bootstrap/watch.rs` watches the resolved project graph and literal embedded asset paths. Recompute the graph on changes, retaining the last watch list if a manifest is invalid. Use file contents for RustV sources, manifests, locks and small assets. Larger assets use metadata to limit polling cost. Keep `--locked` on the child command so an invalidated project can still observe repairs. `watch test --filter` passes a test name through. `watch --incremental-dir` forwards a flag to `check` and sets `RUSTV_INCREMENTAL_DIR` for builds, tests and runs. Metadata checks use only an explicitly selected cache. Avoid creating directories in a project during editor checks. `tests/sdk/launch.py` verifies the contents of the project before and after both kinds of check. `tests/library/watch.py` swaps a large source atomically with the timestamp preserved, then checks lock recovery. `tests/sdk/installers.py` runs an incremental library check on each portable host.
 
 `bootstrap/play.rs` serves a loopback preview with fixed routes. The preview shell in `web/preview.html` reloads the last successful player on a new build and samples frame presentation intervals. Keep networking out of exported HTML. Preview failures must leave the last good page intact.
 
-With `play --tests`, `bootstrap/preview_tests.rs` reuses CLI discovery and sends only owned case names, separate sources and referenced files on `/tests`. Keep fixture names literal, relative and free of symlinks. The `X-RustV-Tests` header advances independently of the player generation. Publish a new game and suite together. Test-only changes must leave the iframe intact. `web/player.js` creates the second worker inside the player's offline policy. The shell cancels stale runs and applies the playground's duration limit. Exercise the installed driver with `python3 tests/play_server.py build/rustv1`. The installer tests also run this check.
+With `play --tests`, `bootstrap/preview_tests.rs` reuses CLI discovery and sends only owned case names, separate sources and referenced files on `/tests`. Keep fixture names literal, relative and free of symlinks. The `X-RustV-Tests` header advances independently of the player generation. Publish a new game and suite together. Test-only changes must leave the iframe intact. `web/player.js` creates the second worker inside the player's offline policy. The shell cancels stale runs and applies the playground's duration limit. Exercise the installed driver with `python3 tests/sdk/play_server.py build/rustv1`. The installer tests also run this check.
 
-Run `python3 tests/watch.py build/rustv1` and `node tests/play_browser.cjs build/rustv1`. The latter starts and stops its own server and checks desktop Chromium and narrow-screen Firefox. The native window and compiled web options use the corresponding installed engines.
+Run `python3 tests/library/watch.py build/rustv1` and `node tests/browser/play_browser.cjs build/rustv1`. The latter starts and stops its own server and checks desktop Chromium and narrow-screen Firefox. The native window and compiled web options use the corresponding installed engines.

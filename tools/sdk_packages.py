@@ -6,11 +6,39 @@ import re
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPRESSION_SOURCES = [ROOT / f"core/{name}.rv"
+
+
+def _core_paths():
+    # The build names modules and private fragments by stem. Keep the
+    # index relative so isolated source and coverage builds can reuse it.
+    files = {}
+    for path in sorted((ROOT / "core").rglob("*.rv")):
+        relative = path.relative_to(ROOT).as_posix()
+        if path.stem in files:
+            raise ValueError(f"Ambiguous core sources {files[path.stem]} and {relative}")
+        files[path.stem] = relative
+    return files
+
+
+CORE_PATHS = _core_paths()
+
+
+def core_source(stem, root=ROOT):
+    return root / CORE_PATHS[stem]
+
+
+def lantern_sources(root=ROOT):
+    core = root / "core"
+    yield core / "lantern.rv"
+    yield from sorted((core / "lantern").glob("lantern_*.rv"))
+    yield core / "lantern/texture_pixel.rv"
+
+
+COMPRESSION_SOURCES = [core_source(name)
                        for name in ("checksum", "deflate", "inflate", "gzip_write", "gzip_read")]
-ZIP_SOURCES = [ROOT / f"core/zip_{part}.rv" for part in ("layout", "writer", "reader")]
+ZIP_SOURCES = [core_source("zip_" + part) for part in ("layout", "writer", "reader")]
 LIBRARY_ARCHIVE_SOURCES = ZIP_SOURCES + [
-    ROOT / f"core/{name}.rv" for name in ("digest_blocks", "sha256", "sha256_api", "library_archive")]
+    core_source(name) for name in ("digest_blocks", "sha256", "sha256_api", "library_archive")]
 
 
 def declarations(directory):

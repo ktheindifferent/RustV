@@ -43,14 +43,14 @@ assert {"kernel.adler32", "kernel.adler32_append", "kernel.crc32", "kernel.crc32
 # Distinguish identically named wrapper, native and SDK probes.
 partial = [dict(results=dict(case=dict(hits=["kernel.native.adler32", "kernel.crc32_append", "hash.crc32"])))]
 assert contract_kernels.source_hits(contracts.ROOT, partial) == {
-    "core/native_checksum.rv/adler32", "core/checksum.rv/crc32_append",
+    "core/native/native_checksum.rv/adler32", "core/checksum.rv/crc32_append",
 }
 outputs = {output.name: sources for output, sources in contract_coverage.inputs()}
 for target, group in contract_coverage.CODEC_MODULES.items():
-    assert outputs[target] == [f"core/{stem}.rv" for stem in group]
+    assert outputs[target] == [contracts.CORE_PATHS[stem] for stem in group]
     suite, = contracts.select(report["suites"], ["kernel." + Path(target).stem])
     public = {"kernel." + name for stem in group for exported, name in
-              contract_kernels.DECLARATION.findall((ROOT / f"core/{stem}.rv").read_text()) if exported}
+              contract_kernels.DECLARATION.findall(contracts.core_source(stem).read_text()) if exported}
     assert public and public <= set(suite["calls"]), public - set(suite["calls"])
 avr, = contracts.select(report["suites"], ["stdlib.arduino_math"])
 assert {"arduino.compile", "arduino.profile"} <= set(avr["calls"])
@@ -639,7 +639,7 @@ fn main() {
     assert (deps / plugin.name).read_bytes() == b"original"
     assert len(list(deps.iterdir())) == 2
     for module in contracts.FRAGMENTS:
-        src = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8").splitlines()
+        src = contracts.core_source(module).read_text(encoding="utf-8").splitlines()
         excerpt = contracts.companion(module, work).read_text(encoding="utf-8").splitlines()
         assert len(src) == len(excerpt) and any(excerpt)
         assert all(not line or line == src[i] for i, line in enumerate(excerpt))
@@ -649,9 +649,9 @@ fn main() {
             target = "fn header(" if module == "websocket_frame" else "fn request("
             assert any(line.startswith(target) for line in excerpt)
     for table in ("url_idna.bin", "url_mappings.bin"):
-        assert (work / table).read_bytes() == (ROOT / "core" / table).read_bytes()
+        assert (work / table).read_bytes() == (ROOT / "core/url" / table).read_bytes()
     for module, fixture in contracts.HOST_MODULES.items():
-        original = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8")
+        original = contracts.core_source(module).read_text(encoding="utf-8")
         adapted = contracts.companion(module, work).read_text(encoding="utf-8")
         lines = adapted.replace("use local host;", "use host;").splitlines()
         assert adapted != original and len(lines) == len(original.splitlines())
@@ -800,6 +800,10 @@ fn test_fixed() -> bool { "trials(" != "" }
     source = first / suite["source"]
     source.write_text("fn test_original() -> bool { true }", encoding="utf-8")
     contracts.snapshot(frozen, first)
+    rules = sorted(path.relative_to(ROOT) for path in (ROOT / "mk").rglob("*.mk"))
+    assert Path("mk/library.mk") in rules
+    for path in rules:
+        assert (frozen / path).read_bytes() == (ROOT / path).read_bytes()
     # Run the SDL generation prerequisite from the second copy. Neither
     # the working tree nor the optional RustV-SDL submodule is available.
     assert not (frozen / "stdlib/rustv-sdl").exists()
@@ -819,8 +823,8 @@ fn test_fixed() -> bool { "trials(" != "" }
         assert example not in set(contracts.source_files(first))
     assert contracts.source_id(first) == identity
     # Check content, including the local bindings and compiled SDL code.
-    for relative in ("core/bytes.rv", "core/unicode_forms.bin", "core/url_idna.bin", "core/url_mappings.bin",
-                     "core/lantern_grid.rv", "stdlib/sdl/src/unicode.rv",
+    for relative in ("core/bytes.rv", "core/unicode/unicode_forms.bin", "core/url/url_idna.bin", "core/url/url_mappings.bin",
+                     "core/lantern/lantern_grid.rv", "stdlib/sdl/src/unicode.rv",
                      "tests/contracts/kernel_host.rs", suite["source"]):
         file = first / relative
         original = file.read_bytes()
@@ -855,18 +859,18 @@ fn test_fixed() -> bool { "trials(" != "" }
     body = output.read_text(encoding="utf-8").split("pub fn rv_len(", 1)[1].split("\n}", 1)[0]
     assert "424242" in body
     assert "424242" not in (frozen / "core/bytes.rv").read_text(encoding="utf-8")
-    for entry in ("tests/contracts/kernel_host.rs", "core/native_fields.rv", "core/random_draw.rv",
-                  "tests/contracts/kernel/boot.rv", "core/light_pass.rv", "core/lantern_grid.rv",
-                  "core/texture_pixel.rv", "tests/contracts/lantern/routes.rv"):
+    for entry in ("tests/contracts/kernel_host.rs", "core/native/native_fields.rv", "core/random/random_draw.rv",
+                  "tests/contracts/kernel/boot.rv", "core/lantern/light_pass.rv", "core/lantern/lantern_grid.rv",
+                  "core/lantern/texture_pixel.rv", "tests/contracts/lantern/routes.rv"):
         assert (frozen / entry).read_bytes() == (ROOT / entry).read_bytes()
     assert contract_kernels.functions(frozen) == contract_kernels.functions(ROOT)
-    runtime = frozen / "core/native_core.rv"
+    runtime = frozen / "core/native/native_core.rv"
     assert runtime.is_file() and runtime not in contract_kernels.native_sources(frozen)
     assert runtime in set(contracts.source_files(frozen))
     native = (ROOT / "bootstrap/synchronous.rs").read_text(encoding="utf-8")
     native = native.split("fn native_algorithms(", 1)[1].split("let items =", 1)[0]
     assert set(contract_kernels.native_sources(frozen)) == {
-        frozen / p for p in re.findall(r'Path::new\("(core/\w+\.rv)"\)', native)}
+        frozen / p for p in re.findall(r'Path::new\("(core/(?:\w+/)*\w+\.rv)"\)', native)}
     assert contract_coverage.lantern_functions(frozen) == contract_coverage.lantern_functions(ROOT)
     # Detect new files outside the build lists. A shared definition has
     # two independent entry probes but contributes just one source body.
@@ -906,7 +910,7 @@ impl<T: Writer> Writer for Buffer<T> {
         assert "removed.rv/body" in str(error)
     else:
         raise AssertionError("accepted a probe with no source body")
-    (first / "core/lantern_probe.rv").write_text("fn unreached() {}", encoding="utf-8")
+    (first / "core/lantern/lantern_probe.rv").write_text("fn unreached() {}", encoding="utf-8")
     assert "lantern.unreached" in contracts.catalog(first)["missing"]
     assert "unreached" not in contract_coverage.lantern_functions(frozen)
     # A target-only function has no generated native SDK body. Credit its
@@ -919,12 +923,12 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["timeout"] == native.timeout
     assert adapters["library"]["executed"] == 0
     assert adapters["library"]["source_only"] == [
-        "core/disk_playground.rv/_crc", "core/encoding_sync.rv/bytes",
-        "core/encoding_sync.rv/text", "core/source_playground.rv/text_byte_at"]
+        "core/bytes/encoding_sync.rv/bytes", "core/bytes/encoding_sync.rv/text",
+        "core/runtime/source_playground.rv/text_byte_at", "core/uefi/disk_playground.rv/_crc"]
     # The archive lives in the compiler. Its helpers are registered in
     # partial runs too, but this adapter-only batch cannot execute them.
-    expected = {"core/library_archive.rv/" + name
-                for name in contract_coverage.definitions(frozen / "core/library_archive.rv")}
+    expected = {"core/compression/library_archive.rv/" + name
+                for name in contract_coverage.definitions(frozen / "core/compression/library_archive.rv")}
     assert expected and set(adapters["library"]["untouched"]) == expected
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     assert actual == set(adapters["library"]["source_only"])
@@ -995,10 +999,10 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
     # Keep the same declarations while changing the embedded source.
     # Even an ordinary run must not label a stale binary with this tree.
     options.sdk_coverage = False
-    native = frozen / "core/native_fields.rv"
+    native = frozen / "core/native/native_fields.rv"
     native.write_text(native.read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
     stale = contract_kernels.run([suite], options, contracts.invoke, frozen)
-    assert "embedded kernel differs from core/native_fields.rv" in suite["error"], suite
+    assert "embedded kernel differs from core/native/native_fields.rv" in suite["error"], suite
     assert not suite["passed"] and not suite["results"] and not stale["executed"]
     failed = contract_kernels.run([suite], options, lambda *a: (1, ({}, "emission failed")), frozen)
     assert "coverage" not in failed

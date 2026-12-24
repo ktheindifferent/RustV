@@ -2,16 +2,16 @@
 use rustv_std::{prelude::TaskFuture, worker};
 use std::io::{self, BufRead, Read, Write};
 
-#[path = "io_handle.rs"]
+#[path = "io/io_handle.rs"]
 mod handle;
-#[path = "io_read.rs"]
+#[path = "io/io_read.rs"]
 mod read;
-#[path = "io_write.rs"]
+#[path = "io/io_write.rs"]
 mod publish;
-#[path = "io_stream.rs"]
+#[path = "io/io_stream.rs"]
 mod stream;
 pub use stream::*;
-#[path = "io_writer.rs"]
+#[path = "io/io_writer.rs"]
 mod writer;
 pub use writer::*;
 
@@ -79,7 +79,7 @@ pub fn rv_secret_line(_: String) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(async { Err("private terminal input currently requires Linux".into()) })
 }
 
-include!("io_local.rs");
+include!("io/io_local.rs");
 
 #[cfg(windows)]
 pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, String>> {

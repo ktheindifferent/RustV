@@ -13,29 +13,29 @@ after SDK changes. Publication remains a separate decision.
 
 | Goal | Implementation or remaining work | Verification |
 | --- | --- | --- |
-| 0 | Development baseline and stable installer pins | `tests/release_consistency.py --published` |
-| 1 | Method calls, bounds and task captures in the source checker | `tests/method_checks.py` |
-| 2 | Detailed system errors and discarded results | `tests/detailed_errors.py` |
-| 3 | Shared deadlines and cancellation | `tests/task_deadlines.py`, `tests/io_scopes.py` |
-| 4 | Native failure locations, callers and spawn sites | `tests/runtime_sites.py` |
-| 5 | Shared CLI, LSP and manual target checks | `tests/capabilities.py`, `tests/portable_sdk.py`, `tests/targets.cjs` |
-| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/51291587025) passed through `3c7a7c60`, including the RustV regular expression engine and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/language_sdk.py`, `tests/installers.py` |
-| 7 | Versioned offline library ZIPs | `tests/library_archive.py` |
-| 8 | Incremental record and trait checks | `tests/edit_sessions.py` and benchmarks below |
-| 9 | Branch and workspace coverage | `tests/test_coverage.py` |
-| 10 | Modern playground language support | `tests/language_programs.py --playground`, `tests/docs.py` |
-| 11 | Optional portable HTTP client | `tests/http_component.py`, `tests/http_client.py` and six-host installer verification |
-| 12 | Typed two-channel waits with cancellation and timers | `tests/task_channels.py`, `tests/task_deadlines.py` |
-| 13 | Controlled time and event replay | `tests/task_deadlines.py` |
-| 14 | Live task inspection | `tests/runtime_sites.py`, `tools/bench_tasks.py` |
-| 15 | Generic array lengths | `tests/const_lengths.py` |
-| 16 | Package namespaces, navigation and alias renames | `tests/package_namespaces.py`, `tests/lsp.py` |
-| 17 | Private record fields | `tests/private_fields.py` |
-| 18 | Typed JSON and CSV migration | `tests/schema_migration.py` |
-| 19 | RustV API compatibility checker | `tests/api_diff.py` checks real clients and standard libraries |
-| 20 | Standalone console WebAssembly component | `tests/console_component.py`, `tests/web_console.cjs` and `tests/lantern_component.py` |
-| 21 | [Native application folders and ZIPs](../docs/application-bundles.md) | `tests/application_images.py`, `tests/application_bundle.py`, installer relocation checks |
-| 22 | [Native project console](../docs/toolchain.md#explore-a-library-in-the-native-console) | `tests/console.py` checks one-time effects, recovery and saved assertions |
+| 0 | Development baseline and stable installer pins | `tests/sdk/release_consistency.py --published` |
+| 1 | Method calls, bounds and task captures in the source checker | `tests/stages/method_checks.py` |
+| 2 | Detailed system errors and discarded results | `tests/stages/detailed_errors.py` |
+| 3 | Shared deadlines and cancellation | `tests/stages/task_deadlines.py`, `tests/stages/io_scopes.py` |
+| 4 | Native failure locations, callers and spawn sites | `tests/stages/runtime_sites.py` |
+| 5 | Shared CLI, LSP and manual target checks | `tests/stages/capabilities.py`, `tests/sdk/portable_sdk.py`, `tests/browser/targets.cjs` |
+| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/51291587025) passed through `3c7a7c60`, including the RustV regular expression engine and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/sdk/language_sdk.py`, `tests/sdk/installers.py` |
+| 7 | Versioned offline library ZIPs | `tests/library/library_archive.py` |
+| 8 | Incremental record and trait checks | `tests/compiler/edit_sessions.py` and benchmarks below |
+| 9 | Branch and workspace coverage | `tests/stages/test_coverage.py` |
+| 10 | Modern playground language support | `tests/sdk/language_programs.py --playground`, `tests/sdk/docs.py` |
+| 11 | Optional portable HTTP client | `tests/sdk/http_component.py`, `tests/stages/http_client.py` and six-host installer verification |
+| 12 | Typed two-channel waits with cancellation and timers | `tests/stages/task_channels.py`, `tests/stages/task_deadlines.py` |
+| 13 | Controlled time and event replay | `tests/stages/task_deadlines.py` |
+| 14 | Live task inspection | `tests/stages/runtime_sites.py`, `tools/bench_tasks.py` |
+| 15 | Generic array lengths | `tests/stages/const_lengths.py` |
+| 16 | Package namespaces, navigation and alias renames | `tests/sdk/package_namespaces.py`, `tests/compiler/lsp.py` |
+| 17 | Private record fields | `tests/stages/private_fields.py` |
+| 18 | Typed JSON and CSV migration | `tests/stages/schema_migration.py` |
+| 19 | RustV API compatibility checker | `tests/stages/api_diff.py` checks real clients and standard libraries |
+| 20 | Standalone console WebAssembly component | `tests/sdk/console_component.py`, `tests/browser/web_console.cjs` and `tests/sdk/lantern_component.py` |
+| 21 | [Native application folders and ZIPs](../docs/application-bundles.md) | `tests/stages/application_images.py`, `tests/stages/application_bundle.py`, installer relocation checks |
+| 22 | [Native project console](../docs/toolchain.md#explore-a-library-in-the-native-console) | `tests/stages/console.py` checks one-time effects, recovery and saved assertions |
 
 The console and HTTP component checks passed on both Linux and both
 Windows hosts in [the component run](https://github.com/ktheindifferent/RustV/actions/runs/50953802112).
@@ -47,12 +47,12 @@ the standard library dependencies individually and move the compiler
 to RustV while retaining the Rust bootstrap. Both are in progress.
 
 The [station project](../docs/station-project.md) combines all three
-demonstrations. `python3 tests/station_project.py` checks a live blocked
+demonstrations. `python3 tests/stages/station_project.py` checks a live blocked
 producer, the expired writer and retry, an old client before and after
-migration, and a relocated bundle. `tests/installers.py` repeats it with
+migration, and a relocated bundle. `tests/sdk/installers.py` repeats it with
 the command installed by the offline 0.0.9 update. Keep clock replay
 separate from real-time process inspection. With the console component,
-run `node tests/station_console.cjs PATH_TO_RUSTV --browser` for offline
+run `node tests/browser/station_console.cjs PATH_TO_RUSTV --browser` for offline
 Chromium and Firefox. The installer checks raw WebAssembly without
 requiring either browser.
 
@@ -62,7 +62,7 @@ The full Linux SDK packager excludes `usr/bin/pdfdetach` and its `bin` alias
 because the 0.0.9 Debian bundle includes a version affected by
 [CVE-2026-131842](https://security-tracker.debian.org/tracker/CVE-2026-131842).
 `stdlib/modules/document.rs` uses `pdftotext`. The bundled Poppler
-libraries and previous archives are unchanged. Run `python3 tests/package_engines.py` for the archive filter and
+libraries and previous archives are unchanged. Run `python3 tests/sdk/package_engines.py` for the archive filter and
 `make check-sdk-linux-full` for the distributed archive and PDF conversion.
 
 ### Editor and native build comparisons
@@ -81,25 +81,25 @@ The following measurements used both source trees with rustc 1.99.0-nightly and 
 | Unchanged | 1,505 | 1,350 | 330,644 | 357,496 |
 | Changed method default | 1,521 | 1,605 | 359,000 | 337,040 |
 
-The executables measured 5,749,296 bytes on 0.0.9 and 6,267,960 bytes on development. The initial version of source tracing produced 6,944,736 bytes. For functions with no suspension point, keep the frame on the stack. When the generated body can suspend, pin the future at the call site and install a fresh frame for each poll. Recheck panic locations and task migration with `python3 tests/runtime_sites.py`.
+The executables measured 5,749,296 bytes on 0.0.9 and 6,267,960 bytes on development. The initial version of source tracing produced 6,944,736 bytes. For functions with no suspension point, keep the frame on the stack. When the generated body can suspend, pin the future at the call site and install a fresh frame for each poll. Recheck panic locations and task migration with `python3 tests/stages/runtime_sites.py`.
 
-The development driver adds [Cargo dependency locks](projects.md#cargo-dependency-locks) for Cargo-backed projects. Check the importer tests and `python3 tests/native_project.py build/rustv1` when changing workspace staging or lockfile publication.
+The development driver adds [Cargo dependency locks](projects.md#cargo-dependency-locks) for Cargo-backed projects. Check the importer tests and `python3 tests/sdk/native_project.py build/rustv1` when changing workspace staging or lockfile publication.
 
 ## 0.0.9 release
 
-The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/installer_download.py` checks both without network access.
+The Unix installer and documented download command put `curl -q` first to ignore user curl configuration that could weaken transport verification. The installer also removes `TAR_OPTIONS` in its extraction subprocess. `python3 tests/sdk/installer_download.py` checks both without network access.
 
 RustSec checks cover `stdlib/Cargo.lock`, the importer, portable driver, playground, web and Gitbox compatibility lockfiles, plus `stdlib/vendor/graphics.lock`. The standard library retired `quick-xml`. The Arrow, Parquet, Zstandard and Gitbox locks were updated for the 2026 advisories. LanternEngine owns the current `serde_json` and `pin-project-lite` versions. Its lockfile must match the reviewable graphics pins. Only historical engine overrides use `build_lantern.update_legacy_lock`. PNG and EXR updates remove the unmaintained Adler crate. Run `python3 tools/check_advisories.py` with cargo-audit installed to check all graphs against one database revision. Remaining unmaintained crate warnings do not have upstream fixes.
 
-Gitbox's Parquet writer records its library version, so `tests/gitbox_dataset.py` and `tests/gitbox_binary.py` compare decoded data and metadata across different writer versions, retaining byte comparisons when the recorded writer matches. Supply `GITBOX_REFERENCE_DATASET` to compare against an upstream dataset exporter.
+Gitbox's Parquet writer records its library version, so `tests/gitbox/gitbox_dataset.py` and `tests/gitbox/gitbox_binary.py` compare decoded data and metadata across different writer versions, retaining byte comparisons when the recorded writer matches. Supply `GITBOX_REFERENCE_DATASET` to compare against an upstream dataset exporter.
 
-`tests/gitbox_sync.py` identifies its bare backup explicitly with `git --git-dir`; `git -C` is rejected when Git's `safe.bareRepository` is set to `explicit`.
+`tests/gitbox/gitbox_sync.py` identifies its bare backup explicitly with `git --git-dir`; `git -C` is rejected when Git's `safe.bareRepository` is set to `explicit`.
 
 The full Linux SDK's document-engine image pulls a fresh Debian base, bypasses cached layers and upgrades installed packages before adding its tools. This prevents a cached base from shipping known available security updates. Build with `make sdk-linux-full` and check the package inventory under `engines/usr/share/`.
 
 ## 0.0.8 release
 
-This patch release combines the four native tooling changes from [#41](https://github.com/ktheindifferent/RustV/pull/41), [#42](https://github.com/ktheindifferent/RustV/pull/42), [#43](https://github.com/ktheindifferent/RustV/pull/43) and [#44](https://github.com/ktheindifferent/RustV/pull/44) with the [identifier and QR dependency updates](library.md#identifier-and-qr-dependencies). See [native projects](projects.md) for pack preparation and worker limits. Run `python3 tests/runtime_inputs.py` and `python3 tests/zig_archives.py x86_64-unknown-linux-gnu` with Zig installed to exercise the archive adapters.
+This patch release combines the four native tooling changes from [#41](https://github.com/ktheindifferent/RustV/pull/41), [#42](https://github.com/ktheindifferent/RustV/pull/42), [#43](https://github.com/ktheindifferent/RustV/pull/43) and [#44](https://github.com/ktheindifferent/RustV/pull/44) with the [identifier and QR dependency updates](library.md#identifier-and-qr-dependencies). See [native projects](projects.md) for pack preparation and worker limits. Run `python3 tests/sdk/runtime_inputs.py` and `python3 tests/sdk/zig_archives.py x86_64-unknown-linux-gnu` with Zig installed to exercise the archive adapters.
 
 ## 0.0.7 release
 
@@ -113,7 +113,7 @@ The [published examples](../README.md#try-another-example) use the native compil
 2. [Typed instructions](architecture.md#typed-instructions) drive checks, folding and emission for operators, calls and exits. The [incremental frontend](architecture.md#incremental-source-checks) rechecks affected functions after edits to function interfaces, constants and type aliases. The Rust seed is independent. Rust still provides the driver, parts of the checker and the native backend.
 3. The [library](library.md) adds rings, bitsets, hash collections, complex numbers, polynomial operations, integration, binary layouts and streaming decoders, text storage and Unicode operations, search, sorting and combinatorics. Native programs also have reader and writer traits, buffered pipelines, parallel iterators, pools and scopes. The [manual](../docs/api.md) grew from 2,258 to 2,442 calls, adding 174 standard library calls and ten core calls. `rustv --modules --json` lists 70 native modules, 25 synchronous and 35 compiled web modules.
 4. See the measured results below. The [bootstrap report](../tools/bootstrap_report.py) counted 36 RustV components and 103 functions across the three stages, up from 23 and 75. The target was at least 35 components.
-5. Multi-error reports include suggestions and verified fixes. The [verification guide](verification.md) covers randomized programs, typed diagnostics, cross-target behavior and profiling. [One cross-target test](../tests/target_pipeline.rv) decodes records from two byte chunks, counts typed keys and checks deferred cleanup on success and failure.
+5. Multi-error reports include suggestions and verified fixes. The [verification guide](verification.md) covers randomized programs, typed diagnostics, cross-target behavior and profiling. [One cross-target test](../tests/programs/runtime/target_pipeline.rv) decodes records from two byte chunks, counts typed keys and checks deferred cleanup on success and failure.
 
 ### Measurements against 0.0.6
 
@@ -246,7 +246,7 @@ The generic header case exercises 256 functions with bounds, aliases and callbac
 
 Compare `7151f97` to `334a053` with `python3 tools/bench_native.py --updates --rounds 12 --count 16000 --seed 314159 --reference previous/build/rustv1`. Two runs on a shared x86-64 Linux host produced matching checksums. Both queues used less process CPU in all 24 pairs. Deque appends saved 98.8% and 98.9% at the median, priority queues saved 82.4% and 80.3%. The six list, text and callback cases ranged from 5.5% slower to 3.1% faster.
 
-Times varied with machine load. The reference priority queue took 169 ms in one run and 36 ms in the other. For a second measure build [updates.rv](../tools/kernels/updates.rv) with each compiler using `build -O`. Run `perf stat -r 3 -e instructions:u -- ./updates deque 16000 314159` on one CPU and repeat for `priority`. User instructions fell from 24.25 to 1.52 million for deque appends and from 115.62 to 18.76 million for the priority queue. The six other cases changed by less than 0.1%. [Storage tests](../tests/queue_storage.rs) count element copies independently.
+Times varied with machine load. The reference priority queue took 169 ms in one run and 36 ms in the other. For a second measure build [updates.rv](../tools/kernels/updates.rv) with each compiler using `build -O`. Run `perf stat -r 3 -e instructions:u -- ./updates deque 16000 314159` on one CPU and repeat for `priority`. User instructions fell from 24.25 to 1.52 million for deque appends and from 115.62 to 18.76 million for the priority queue. The six other cases changed by less than 0.1%. [Storage tests](../tests/programs/concurrency/queue_storage.rs) count element copies independently.
 
 ### Indexed reads on 2026-12-15
 
@@ -283,13 +283,13 @@ A later run compared direct scalar calls against the compiler at `88214b5` with 
 
 For list and text updates, compare against `7d08a66` with `python3 tools/bench_native.py --updates --count 24000 --seed 73 --rounds 12 --reference previous/build/rustv1`. In all 12 rounds the transfer pass reduced CPU time for the helper, callback and text workloads. Median process CPU time for 24,000 list insertions through a helper fell from 2,211 to 14 ms, callback insertions from 1,938 to 13 ms and text appends from 332 to 18 ms. Direct `push` stayed near 12 ms. All outputs matched the independent formulas. Transferring the sole list reference avoids copying a growing vector on every iteration. These measurements include startup on a shared Linux host.
 
-To measure an extra layer of forwarding, use the same command with `cbfea6d` as the reference. For 24,000 updates, median process CPU time fell from 2,183 to 17 ms for `forward` and from 213 to 19 ms for `forward_text`. The forwarding cases were faster in all 12 pairs. The four controls had mixed results. Test the two forms with `python3 tests/value_transfers.py`, which also checks snapshots for duplicate arguments, early exits and repeated callbacks.
+To measure an extra layer of forwarding, use the same command with `cbfea6d` as the reference. For 24,000 updates, median process CPU time fell from 2,183 to 17 ms for `forward` and from 213 to 19 ms for `forward_text`. The forwarding cases were faster in all 12 pairs. The four controls had mixed results. Test the two forms with `python3 tests/stages/value_transfers.py`, which also checks snapshots for duplicate arguments, early exits and repeated callbacks.
 
 ### Verification on 2026-12-16
 
-- Both the [supertrait run at `0f4035f`](https://github.com/ktheindifferent/RustV/actions/runs/49702421149) and the [project reference run at `2a3fe8b`](https://github.com/ktheindifferent/RustV/actions/runs/49706218555) passed on x86-64 and ARM64 Linux, macOS and Windows. Each installed SDK passed the offline upgrade from 0.0.4, supertrait and project reference checks, and all [51 programs](../tests/language_programs.py) on native and compiled WebAssembly. These [development runs](verification.md#language-and-offline-upgrade-checks) used `language_only=true` and `macos_26=true` for macOS 26 on Apple Silicon. They skipped the shared manual and SDK uploads.
+- Both the [supertrait run at `0f4035f`](https://github.com/ktheindifferent/RustV/actions/runs/49702421149) and the [project reference run at `2a3fe8b`](https://github.com/ktheindifferent/RustV/actions/runs/49706218555) passed on x86-64 and ARM64 Linux, macOS and Windows. Each installed SDK passed the offline upgrade from 0.0.4, supertrait and project reference checks, and all [51 programs](../tests/sdk/language_programs.py) on native and compiled WebAssembly. These [development runs](verification.md#language-and-offline-upgrade-checks) used `language_only=true` and `macos_26=true` for macOS 26 on Apple Silicon. They skipped the shared manual and SDK uploads.
 - At `2a3fe8b`, all Linux `make check` targets passed. The three stages emitted identical code for every RustV compiler component. The Gitbox integration tests reused the document engines from an existing archive. With those engines available, repeat with `make -o build/rustv-linux-full-sdk.tar.gz check`. Use plain `make check` to include the archive build when needed.
-- With the pinned engine available, `python3 tests/docs_api.py --from-source -j 2` compiled 547 programs, type-checked 21 host callbacks and checked 16 native libraries and their slice modules. This test does not execute the native examples. After `make docs`, `python3 tests/docs_read.py` checked 25,248 links on 369 offline pages. The [manual](../tests/docs_read_browser.cjs) and [project reference](../tests/project_docs.cjs) passed in Chromium and Firefox.
+- With the pinned engine available, `python3 tests/sdk/docs_api.py --from-source -j 2` compiled 547 programs, type-checked 21 host callbacks and checked 16 native libraries and their slice modules. This test does not execute the native examples. After `make docs`, `python3 tests/sdk/docs_read.py` checked 25,248 links on 369 offline pages. The [manual](../tests/browser/docs_read_browser.cjs) and [project reference](../tests/browser/project_docs.cjs) passed in Chromium and Firefox.
 
 ## 0.0.5 development
 
@@ -307,7 +307,7 @@ To measure an extra layer of forwarding, use the same command with `cbfea6d` as 
 
 - [v0.0.4](https://github.com/ktheindifferent/RustV/tree/v0.0.4) points to `3131df7`. The [six-host build](https://github.com/ktheindifferent/RustV/actions/runs/49411740116) tested the portable SDKs and their matching Lantern components. The [Pages deployment](https://github.com/ktheindifferent/RustV/actions/runs/49442934705) used the same 1,118 files as the release manual.
 - The language work covers tuples, generic aliases, partial type inference, explicit and named arguments, collection literals, value-producing loops, local `try` blocks and interpolation. Keep the language and standard library at the center of further work. New games and tutorials are on hold.
-- [The inventory fixture](../tests/portable_language.rv) combines these features with typed JSON, ordered maps and callback patterns. [The installer tests](../tests/installers.py) run it natively and export HTML. [The component tests](../tests/lantern_component.py) compile it to WebAssembly. All targets should print `milk 00->04, tea 02->05`.
+- [The inventory fixture](../tests/programs/language/portable_language.rv) combines these features with typed JSON, ordered maps and callback patterns. [The installer tests](../tests/sdk/installers.py) run it natively and export HTML. [The component tests](../tests/sdk/lantern_component.py) compile it to WebAssembly. All targets should print `milk 00->04, tea 02->05`.
 - [The verification guide](verification.md) covers cross-stage, browser and SDK checks. The release used six RustV compiler components. Native code generation still uses Rust.
 
 ## What works on main
@@ -328,12 +328,12 @@ Run the following from a source checkout for the compiler, editor and guide exam
 ```sh
 make compiler build/rustv2
 build/rustv1 doctor --quick
-python3 tests/language_programs.py build/rustv1
-python3 tests/lsp.py --catalog
-python3 tests/docs_api.py --from-source --check
+python3 tests/sdk/language_programs.py build/rustv1
+python3 tests/compiler/lsp.py --catalog
+python3 tests/sdk/docs_api.py --from-source --check
 ```
 
-For the compiled target, [initialize the standard library submodules](../docs/lantern.md#build-the-development-sdk) and run `make compiler-lantern-web`. Compare the same programs with `python3 tests/language_programs.py --web build/lantern-local/rustv1`. Use `node tests/web_console.cjs build/lantern-local/rustv1 --compiled --browser` for offline console checks with Playwright, Chromium and Firefox installed.
+For the compiled target, [initialize the standard library submodules](../docs/lantern.md#build-the-development-sdk) and run `make compiler-lantern-web`. Compare the same programs with `python3 tests/sdk/language_programs.py --web build/lantern-local/rustv1`. Use `node tests/browser/web_console.cjs build/lantern-local/rustv1 --compiled --browser` for offline console checks with Playwright, Chromium and Firefox installed.
 
 ## Release boundaries
 

@@ -1,0 +1,25 @@
+# Standard library and SDK
+
+Most RustV library code lives in [core/](../core/README.md). This directory connects it to the native runtime, precompiled libraries, devices and the SDK package system.
+
+## Follow an import
+
+1. Look up the name in [the API reference](../docs/api/). For example, [`std http`](../docs/api/http.md) starts in [http.rv](../core/http.rv) with [protocol helpers](../core/http/).
+2. [modules/lib.rs](modules/lib.rs) declares the native adapters. For HTTP, follow [http.rs](modules/http.rs) into the [client and server transports](modules/http/). [modules/types/](modules/types/) contains shared type declarations for adapters and compiler targets.
+3. Find [the RustV contracts](../tests/contracts/stdlib/) and the appropriate [integration suite](../tests/README.md). See the [development notes](../PROJECT-CONTEXT/library.md) for the signature and target checks.
+
+## Where to work
+
+| Location | Contents |
+| --- | --- |
+| [lib.rs](lib.rs), [prelude.rs](prelude.rs), [executor.rs](executor.rs) | Runtime entry point, prelude and asynchronous execution |
+| [modules/](modules/) | Standard module entry files and [portable checks](modules/tests/) |
+| [fs](modules/fs/), [io](modules/io/), [net](modules/net/), [http](modules/http/) | Filesystem operations, watchers, streams, sockets and HTTP transports |
+| [bytes](modules/bytes/), [text](modules/text/), [regex](modules/regex/), [csv](modules/csv/), [json](modules/json/) | Byte and text storage, matching, record adapters and streaming data |
+| [hash](modules/hash/), [random](modules/random/), [stats](modules/stats/) | Digest streams, entropy and table adapters |
+| [git](modules/git/), [platform](modules/platform/), [task](modules/task/) | Repository integration, desktop and service hooks, worker and task state |
+| [SDL adapters](modules/sdl/), [SDL sources](sdl/), [Lantern pin](lantern.lock) | Graphics and device integration. See the [engine notes](../PROJECT-CONTEXT/lantern.md) for the pinned repositories. |
+| [packages/](packages/) | Individually selectable SDK packages, each with its own manifest |
+| [Cargo.toml](Cargo.toml), [vendor/](vendor/) | Workspace membership and inputs for offline builds |
+
+Build from the repository root with `make compiler`. Generated RustV translations and SDK artifacts go in `build/`. See [repository layout](../PROJECT-CONTEXT/structure.md) for path conventions and [verification](../PROJECT-CONTEXT/verification.md) for target-specific checks.

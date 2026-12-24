@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[path = "http_client.rs"]
+#[path = "http/http_client.rs"]
 mod outbound;
 pub use outbound::*;
 #[cfg(feature = "full")]
-#[path = "http_server.rs"]
+#[path = "http/http_server.rs"]
 mod server;
 #[cfg(feature = "full")]
 pub use server::*;

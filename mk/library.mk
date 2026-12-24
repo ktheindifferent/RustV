@@ -1,0 +1,380 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Translate RustV sources and assemble the native SDK.
+
+# Preserve a generated file's timestamp when a compiler change leaves its
+# contents unchanged. The sidecar records when its inputs were last checked.
+# Timestamp at the start so a concurrent source edit remains newer.
+define emit_source
+@set -eu; checked="$@.checked"; \
+if test -f "$@" && test -f "$$checked"; then \
+    stale=; \
+    for input in $^; do if test "$$input" -nt "$$checked"; then stale=yes; break; fi; done; \
+    if test -z "$$stale"; then exit 0; fi; \
+fi; \
+work=$$(mktemp -d "$(@D)/.$(@F).XXXXXXXX"); \
+trap 'rm -rf "$$work"' EXIT; \
+trap 'exit 1' HUP INT TERM; \
+: > "$$work/started"; \
+$(if $(2),$(2); )\
+$(1) -o "$$work/$(@F)"; \
+$(if $(3),$(3); )\
+if ! cmp -s "$$work/$(@F)" "$@"; then \
+    touch -r "$$work/started" "$$work/$(@F)"; \
+    mv -f "$$work/$(@F)" "$@"; \
+fi; \
+mv -f "$$work/started" "$$checked"
+endef
+
+# A generated module keeps its short name when its source moves into a
+# family directory. Resolve just the primary file here. Extra inputs below
+# are listed in translation order.
+CORE_FILES := $(wildcard core/*.rv core/*/*.rv core/*/*/*.rv)
+ifneq ($(words $(CORE_FILES)),$(words $(sort $(notdir $(CORE_FILES)))))
+duplicate_core_files := $(foreach name,$(sort $(notdir $(CORE_FILES))),\
+    $(if $(word 2,$(filter %/$(name),$(CORE_FILES))),$(filter %/$(name),$(CORE_FILES))))
+$(error Duplicate RustV source name in $(strip $(duplicate_core_files)))
+endif
+# A partial source tree can still use unrelated rules. A missing primary
+# becomes a missing prerequisite only if its target is actually requested.
+core_file = $(basename $(notdir $(1))).rv
+core_source = $(or $(filter %/$(call core_file,$(1)),$(CORE_FILES)),core/$(call core_file,$(1)))
+
+$(foreach target,$(CORE_MODULES),$(eval $(target): $(call core_source,$(target))))
+$(CORE_MODULES): build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
+
+build/math.rs: core/text/math_text.rv
+build/sensors.rs: core/arduino/sensors_trace.rv
+build/music.rs: core/notes.rv
+build/json.rs: core/runtime/record_values.rv core/json/json_encode.rv
+build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
+build/arduino.rs: core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv \
+    core/arduino/arduino_avr.rv
+build/net.rs: core/net/net_socket.rv
+build/http.rs: core/http/http_store.rv
+build/http_stream.rs: core/calendar.rv core/utc.rv core/http/http_date.rv core/http/http_content.rv \
+    core/http/http_response.rv core/http/http_tus.rv
+PARQUET_FORMAT := core/parquet/parquet_layout.rv core/parquet/parquet_ipc.rv core/parquet/parquet_plain.rv \
+    core/parquet/parquet_footer.rv
+PARQUET_FORMAT += core/parquet/parquet_compact.rv core/parquet/parquet_hint.rv core/parquet/parquet_types.rv \
+    core/parquet/parquet_schema.rv core/parquet/parquet_catalog.rv
+PARQUET_FORMAT += core/calendar.rv core/utc.rv core/parquet/parquet_temporal.rv core/parquet/parquet_decode.rv \
+    core/parquet/parquet_levels.rv core/parquet/parquet_pages.rv core/parquet/parquet_values.rv \
+    core/parquet/parquet_rows.rv core/parquet/parquet_project.rv core/parquet/parquet_storage.rv
+build/parquet.rs: $(PARQUET_FORMAT)
+build/physics.rs: core/physics/physics_contacts.rv core/physics/physics_solver.rv
+build/initrd.rs: core/cpio.rv
+build/disk.rs: core/uefi/disk_tables.rv
+build/fat.rs: core/uefi/fat_tables.rv
+build/uefi.rs: core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_io.rv core/uefi/uefi_timer.rv \
+    core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv
+build/ui.rs: core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv
+build/autodiff.rs: core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv
+build/tensor.rs: core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv
+build/random.rs: core/random/random_host.rv
+
+# Translations that need an explicit source order, mode or runtime.
+SEEDED_SOURCES := core/random/random_draw.rv core/seeded.rv
+build/seeded.rs: $(SEEDED_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(SEEDED_SOURCES))
+
+UTC_SOURCES := core/calendar.rv core/utc.rv
+TIME_SOURCES := $(UTC_SOURCES) core/time/zone_lookup.rv
+build/time.rs: $(TIME_SOURCES) core/time/zone_offsets.bin
+TOML_SOURCES := core/calendar.rv core/toml/toml_scalars.rv core/toml/toml_input.rv core/toml/toml_document.rv \
+    core/toml/toml_edit.rv core/toml/toml_tables.rv core/runtime/record_values.rv core/toml/toml_value.rv \
+    core/toml/toml_codec.rv
+build/toml.rs: $(TOML_SOURCES)
+build/file_time.rs: $(UTC_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(UTC_SOURCES))
+
+build/file_identity.rs build/tree_walk.rs: build/%.rs: core/fs/%.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $<)
+
+CLI_HELPERS := $(sort $(wildcard core/cli/cli_*.rv))
+build/url.rs: core/url/url_address.rv
+build/tracing.rs: core/json/json_string.rv
+build/cli.rs: $(CLI_HELPERS)
+build/cuid.rs: core/ids/cuid_state.rv core/sha3.rv
+build/uuid_native.rs: core/uuid.rv core/ids/uuid_clock.rv
+
+DIGEST_SOURCES := core/hash/digest_blocks.rv core/sha1.rv core/hash/sha1_api.rv core/ids/uuid_digest.rv \
+    core/sha256.rv core/hash/sha256_api.rv core/auth.rv
+build/digests.rs: $(DIGEST_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
+
+HTTP_POLICY := core/calendar.rv core/http/http_link.rv core/http/http_request.rv core/http/http_date.rv \
+    core/http/http_retry.rv
+build/http_policy.rs: $(HTTP_POLICY) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(HTTP_POLICY))
+
+build/bytes.rs: $(BYTE_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(BYTE_SOURCES))
+
+ZIP_SOURCES := core/compression/zip_layout.rv core/compression/zip_writer.rv core/compression/zip_reader.rv
+SYNTAX_SOURCES := core/bytes/utf8_decode.rv core/syntax/syntax_lexer.rv core/syntax/syntax_arena.rv \
+    core/syntax/syntax_repair.rv core/syntax/syntax_machine.rv core/syntax/syntax_walk.rv \
+    core/syntax/syntax_engine.rv core/syntax/syntax_languages.rv core/syntax/syntax_external.rv \
+    core/syntax/syntax_cpp.rv core/syntax/syntax_rust.rv core/syntax/syntax_script.rv core/syntax/syntax_python.rv \
+    core/syntax/syntax_strings.rv
+SYNTAX_TABLES := core/syntax/syntax_java.bin core/syntax/syntax_go.bin core/syntax/syntax_c.bin \
+    core/syntax/syntax_cpp.bin core/syntax/syntax_rust.bin core/syntax/syntax_javascript.bin \
+    core/syntax/syntax_typescript.bin core/syntax/syntax_tsx.bin core/syntax/syntax_python.bin
+build/syntax_machine.rs: $(SYNTAX_SOURCES) $(SYNTAX_TABLES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(SYNTAX_SOURCES))
+
+PARQUET_NUMBER_SOURCES := core/decimal.rv core/text/decimal_shortest.rv core/parquet/parquet_number.rv
+build/parquet_number.rs: $(PARQUET_NUMBER_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(PARQUET_NUMBER_SOURCES))
+
+build/local_page.rs: core/http/local_page.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline core/http/local_page.rv)
+
+build/zip_writer.rs: $(ZIP_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(ZIP_SOURCES))
+
+LIBRARY_ARCHIVE_SOURCES := $(ZIP_SOURCES) core/hash/digest_blocks.rv core/sha256.rv core/hash/sha256_api.rv \
+    core/compression/library_archive.rv
+build/library_archive.rs: $(LIBRARY_ARCHIVE_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(LIBRARY_ARCHIVE_SOURCES))
+
+COMPRESSION_SOURCES := core/checksum.rv core/deflate.rv core/inflate.rv core/compression/gzip_write.rv \
+    core/compression/gzip_read.rv
+build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
+
+ZSTD_SOURCES := core/compression/zstd_tables.rv core/compression/zstd_write.rv core/compression/zstd_bits.rv \
+    core/compression/zstd_literals.rv core/compression/zstd_read.rv core/compression/zstd_checksum.rv \
+    core/compression/zstd_frame.rv core/compression/zstd_pages.rv
+build/zstandard.rs: $(ZSTD_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --slices $(ZSTD_SOURCES))
+
+build/snappy.rs: core/snappy.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --slices $<)
+
+build/checksum.rs: core/checksum.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --slices $<)
+
+HASH_SOURCES := core/hash.rv core/blake3.rv core/hash/blake3_compress.rv core/hash/blake3_files.rv
+build/hash.rs: $(HASH_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(HASH_SOURCES))
+
+COLOR_SOURCES := core/color.rv core/color/color_spaces.rv core/color/color_gradient.rv core/color/color_distance.rv \
+    core/color/color_names.rv core/color/color_terminal.rv core/color/color_parse.rv core/color/color_format.rv \
+    core/random/random_draw.rv core/color/color_palette.rv
+build/color.rs: $(COLOR_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(COLOR_SOURCES))
+
+UNICODE_SOURCES := core/bytes/utf8_decode.rv core/unicode/unicode_properties.rv core/unicode/unicode_grapheme.rv \
+    core/unicode/unicode_words.rv core/unicode/unicode_sentences.rv core/unicode/unicode_views.rv \
+    core/unicode/unicode_width.rv core/unicode/unicode_columns.rv core/unicode/unicode_normalize.rv
+UNICODE_TABLES := core/unicode/unicode_graphemes.bin core/unicode/unicode_words.bin core/unicode/unicode_widths.bin \
+    core/unicode/unicode_forms.bin core/unicode/unicode_mappings.bin
+build/unicode_text.rs: $(UNICODE_SOURCES) $(UNICODE_TABLES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --export-runtime $(UNICODE_SOURCES))
+
+URL_SOURCES := core/unicode/unicode_properties.rv core/url/url_address.rv core/url/url_parts.rv \
+    core/url/url_number.rv core/url/url_punycode.rv core/url/url_idna.rv core/url/url_host.rv core/url/url_path.rv \
+    core/url/url_value.rv core/url/url_transport.rv core/url/url_scope.rv
+build/url_scope.rs: $(URL_SOURCES) core/url/url_idna.bin core/url/url_mappings.bin build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES))
+
+WEBSOCKET_SOURCES := core/hash/digest_blocks.rv core/sha1.rv core/net/websocket_upgrade.rv \
+    core/net/websocket_frame.rv
+build/websocket.rs: $(WEBSOCKET_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(WEBSOCKET_SOURCES))
+
+TASK_STATE := core/runtime/task_state.rv core/runtime/task_schedule.rv
+build/task_state.rs: $(TASK_STATE) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(TASK_STATE))
+
+build/stats_series.rs: core/stats/stats_series.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $<)
+
+build/fs_read.rs: core/fs/fs_read.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::fs_read $<)
+
+build/io_read.rs: core/io/io_read.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::read $<)
+
+build/io_write.rs: core/io/io_write.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::io::publish $<)
+
+build/io_frame.rs: core/io/io_frame.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $<)
+
+build/error.rs: core/error.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
+
+JSON_SCAN_SOURCES := core/bytes/utf8_decode.rv core/json/json_string.rv core/json/json_path.rv \
+    core/json/json_scan.rv core/json/json_raw.rv core/json/json_pages.rv core/json/json_stream.rv core/storage.rv \
+    core/runtime/storage_list.rv core/json/json_value.rv core/decimal.rv core/json/json_numbers.rv \
+    core/json/json_parse.rv core/json/json_typed.rv core/json/json_access.rv core/json/json_compact.rv \
+    core/ui/desktop_messages.rv core/runtime/vault_json.rv core/runtime/service_json.rv
+build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
+
+REGEX_TEMPLATE_SOURCES := core/bytes/byte_search.rv core/bytes/utf8_decode.rv core/regex/regex_template.rv \
+    core/regex/regex_unicode.rv core/regex/regex_ranges.rv core/regex/regex_escape.rv core/regex/regex_class.rv \
+    core/regex/regex_groups.rv core/regex/regex_parse.rv core/regex/regex_program.rv core/regex/regex_assert.rv \
+    core/regex/regex_search.rv core/regex/regex_filter.rv core/regex/regex_runs.rv core/regex/regex_api.rv \
+    core/regex/regex_rewrite.rv
+build/regex_template.rs: $(REGEX_TEMPLATE_SOURCES) core/regex/unicode_regex.bin build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(REGEX_TEMPLATE_SOURCES))
+
+CSV_SOURCES := core/csv.rv core/csv/csv_columns.rv core/bytes/byte_integer.rv core/csv/csv_cursor.rv core/decimal.rv \
+    core/text/decimal_shortest.rv core/csv/csv_float.rv core/csv/csv_input.rv core/csv/csv_output.rv
+build/csv.rs: $(CSV_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
+
+RASTER_SOURCES := core/raster.rv core/raster/raster_resize.rv core/raster/raster_format.rv core/raster/raster_qoi.rv \
+    core/raster/raster_png.rv core/raster/raster_png_write.rv core/raster/raster_farbfeld.rv \
+    core/raster/raster_tga.rv core/raster/raster_pnm.rv core/raster/raster_dds.rv core/raster/raster_hdr.rv \
+    core/raster/raster_ico.rv core/raster/raster_gif.rv core/raster/raster_palette.rv \
+    core/raster/raster_gif_write.rv core/raster/jpeg/raster_jpeg.rv core/raster/jpeg/raster_jpeg_layout.rv \
+    core/raster/jpeg/raster_jpeg_tables.rv core/raster/jpeg/raster_jpeg_dct.rv core/raster/jpeg/raster_jpeg_scan.rv \
+    core/raster/jpeg/raster_jpeg_pixels.rv core/raster/jpeg/raster_jpeg_write.rv core/raster/tiff/raster_tiff.rv \
+    core/raster/tiff/raster_tiff_layout.rv core/raster/raster_lzw.rv core/raster/tiff/raster_tiff_write.rv \
+    core/raster/webp/raster_webp.rv core/raster/webp/raster_webp_prefix.rv core/raster/webp/raster_webp_lossless.rv \
+    core/raster/webp/raster_webp_transform.rv core/raster/webp/raster_webp_codes.rv \
+    core/raster/webp/raster_webp_write.rv core/raster/webp/raster_vp8.rv core/raster/webp/raster_vp8_modes.rv \
+    core/raster/webp/raster_vp8_tables.rv core/raster/webp/raster_vp8_frame.rv \
+    core/raster/webp/raster_vp8_predict.rv core/raster/webp/raster_vp8_transform.rv \
+    core/raster/webp/raster_vp8_filter.rv core/raster/webp/raster_vp8_pixels.rv core/raster/exr/raster_exr.rv \
+    core/raster/exr/raster_exr_header.rv core/raster/exr/raster_exr_layout.rv core/raster/exr/raster_exr_zip.rv \
+    core/raster/exr/raster_exr_write.rv core/raster/exr/raster_piz.rv core/raster/exr/raster_exr_huffman.rv \
+    core/raster/exr/raster_exr_b44.rv core/raster/exr/raster_dwa.rv core/raster/exr/raster_dwa_rules.rv \
+    core/raster/exr/raster_dwa_groups.rv core/raster/exr/raster_dwa_dct.rv core/raster/avif/raster_avif.rv \
+    core/raster/avif/raster_avif_boxes.rv core/raster/avif/raster_av1_headers.rv \
+    core/raster/avif/raster_av1_stream.rv core/raster/avif/raster_av1_tiles.rv \
+    core/raster/avif/raster_av1_transform.rv core/raster/avif/raster_av1_coefficients.rv \
+    core/raster/avif/raster_av1_range.rv core/raster/avif/raster_av1_tables.rv core/inflate.rv core/deflate.rv \
+    core/checksum.rv core/compression/gzip_read.rv core/raster/svg/raster_svg.rv \
+    core/raster/svg/raster_svg_colors.rv core/raster/svg/raster_svg_css.rv core/raster/svg/raster_svg_curve.rv \
+    core/raster/svg/raster_svg_dashes.rv core/raster/svg/raster_svg_draw.rv core/raster/svg/raster_svg_edges.rv \
+    core/raster/svg/raster_svg_filter.rv core/raster/svg/raster_svg_filter_blend.rv \
+    core/raster/svg/raster_svg_filter_blur.rv core/raster/svg/raster_svg_filter_lighting.rv \
+    core/raster/svg/raster_svg_filter_matrix.rv core/raster/svg/raster_svg_filter_noise.rv \
+    core/raster/svg/raster_svg_filter_pass.rv core/raster/svg/raster_svg_filter_pixels.rv \
+    core/raster/svg/raster_svg_filter_samples.rv core/raster/svg/raster_svg_gradient.rv \
+    core/raster/svg/raster_svg_layers.rv core/raster/svg/raster_svg_markers.rv core/raster/svg/raster_svg_matrix.rv \
+    core/raster/svg/raster_svg_numbers.rv core/raster/svg/raster_svg_paint.rv core/raster/svg/raster_svg_palette.rv \
+    core/raster/svg/raster_svg_path.rv core/raster/svg/raster_svg_pattern.rv core/raster/svg/raster_svg_scan.rv \
+    core/raster/svg/raster_svg_shape.rv core/raster/svg/raster_svg_stroke.rv core/raster/svg/raster_svg_styles.rv \
+    core/raster/svg/raster_svg_tokens.rv core/raster/svg/raster_svg_xml.rv
+build/raster.rs: $(RASTER_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))
+
+QR_SOURCES := core/qr.rv core/qr/qr_data.rv core/qr/qr_ecc.rv core/qr/qr_grid.rv core/qr/qr_repair.rv \
+    core/qr/qr_decode.rv core/qr/qr_threshold.rv core/qr/qr_finder.rv core/qr/qr_groups.rv core/qr/qr_project.rv \
+    core/qr/qr_scan.rv
+build/qr.rs: $(QR_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(QR_SOURCES))
+
+# The full SDK builds audio in a separate crate.
+build/audio.rs: core/audio.rv core/audio/audio_device.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(filter %.rv,$^))
+
+# Export one private runtime for synchronous standard library modules.
+NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_paths.rs build/fs_write.rs \
+    build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/vault.rs build/wav.rs \
+    build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
+build/git_tree.rs: core/git/git_tree.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv core/git/git_tree.rv)
+
+GIT_HISTORY := core/git/git_records.rv core/git/git_history.rv
+build/git_history.rs: $(GIT_HISTORY) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_HISTORY))
+
+TEST_CHECKS := core/test/test_assertions.rv core/test/test_fixtures.rv
+build/test_checks.rs: $(TEST_CHECKS) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(TEST_CHECKS))
+
+PROCESS_SOURCES := core/runtime/process_io.rv core/process.rv
+build/process.rs: $(PROCESS_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(PROCESS_SOURCES))
+
+SERVICE_SOURCES := core/runtime/service_policy.rv core/service.rv
+build/service.rs: $(SERVICE_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(SERVICE_SOURCES))
+
+build/native_core.rs: core/native/native_core.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
+
+STATS_COLUMNS := core/stats/stats_columns.rv core/stats/table_summary.rv core/decimal.rv core/bytes/byte_integer.rv \
+    core/stats/stats_fields.rv
+build/stats_columns.rs: $(STATS_COLUMNS) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(STATS_COLUMNS))
+
+GLOB_WALK_SOURCES := core/fs/glob_walk.rv core/fs/glob_cursor.rv
+build/glob_walk.rs: $(GLOB_WALK_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GLOB_WALK_SOURCES))
+
+$(foreach target,$(NATIVE_CORE),$(eval $(target): $(call core_source,$(target))))
+$(NATIVE_CORE): build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(filter %.rv,$^))
+
+# Shared SDL kernels and public API.
+SDL_KERNELS := $(sort $(wildcard stdlib/sdl/src/*.rv)) core/mesh.rv core/ink.rv core/stamp.rv
+SDL_SUPPORT := stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) tools/rustv_sdl.py tools/game_sources.py
+build/sdl_slices.rs: $(SDL_KERNELS) $(SDL_SUPPORT) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --slices $(SDL_KERNELS),python3 tools/rustv_sdl.py)
+
+SDL_API := core/sdl/sdl_time.rv core/sdl/sdl_controls.rv core/sdl/sdl_stream.rv core/sdl/sdl_audio.rv \
+    core/sdl/sdl_audio_stream.rv core/sdl/sdl_audio_frames.rv core/sdl/sdl_draw.rv core/sdl/sdl_index.rv \
+    core/sdl/sdl_pixels.rv core/sdl/sdl_image.rv core/sdl/sdl_blit.rv $(SDL_KERNELS)
+build/sdl_api.rs: $(SDL_API) $(SDL_SUPPORT) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(SDL_API),python3 tools/rustv_sdl.py)
+
+# Package inventory, generated helpers and native libraries.
+SDK_INPUTS += tools/sdk_packages.py
+SDK_PACKAGES := $(patsubst stdlib/packages/%/Cargo.toml,build/packages/lib%.rlib,$(wildcard \
+    stdlib/packages/*/Cargo.toml)) build/packages/gitbox_storage.sha256
+HOST_MANIFEST := build/packages/host-libraries.txt
+HOST_RLIBS = $(addprefix build/stdlib-deps/,$(filter %.rlib,$(file <$(HOST_MANIFEST))))
+GITBOX_STORAGE_MODULES := research binary checkouts metadata receipts
+GITBOX_STORAGE_RS := $(addprefix build/gitbox_,$(addsuffix .rs,$(GITBOX_STORAGE_MODULES)))
+
+$(GITBOX_STORAGE_RS): build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-module $<)
+
+build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-module $<)
+
+SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
+SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/test_checks.rs build/process.rs \
+    build/service.rs build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs \
+    build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs \
+    build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs \
+    build/file_identity.rs build/tree_walk.rs build/http_policy.rs
+SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
+    build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
+SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs \
+    build/url_scope.rs build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
+    $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+$(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
+	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
+	trap 'rm -f "$$started"' EXIT; \
+	python3 tools/build_std.py; \
+	for output in $(SDK_ARTIFACTS); do test -f "$$output"; done; \
+	touch -c -r "$$started" $(SDK_ARTIFACTS)
+
+# Compiler support for Lantern and the SDK build identity.
+build/lantern.rs: core/lantern.rv $(sort $(wildcard core/lantern/lantern_*.rv)) core/lantern/texture_pixel.rv \
+    build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^),,\
+	    (echo 'use rustv_std::prelude::*;'; cat "$$work/$(@F)") > "$$work/header"; mv "$$work/header" "$$work/$(@F)")
+
+build/librustv_lantern.rlib: build/lantern.rs build/librustv_std.rlib build/librustv_modules.rlib
+	$(call compile_staged,rustc --edition=2021 -A unused -A nonstandard_style --crate-type=rlib --crate-name rustv_lantern $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib $<)
+
+$(SDK_HELPERS): build/%: tools/%
+	mkdir -p build
+	cp $< $@
+
+build/sdk.version: $(GENERATOR_RULES) $(SDK_PACKAGES) $(HOST_MANIFEST) $(addprefix build/,$(SDK_LIBS)) \
+    build/toolchain.id
+	@set -eu; version=$$(mktemp "$(@D)/.sdk.version.XXXXXXXX"); \
+	trap 'rm -f "$$version"' EXIT; \
+	(cat build/toolchain.id; if rustc -Zthreads=2 --print cfg >/dev/null 2>&1; then echo parallel-frontend; fi; sha256sum $(SDK_PACKAGES) $(HOST_MANIFEST) $(HOST_RLIBS) $(addprefix build/,$(SDK_LIBS))) > "$$version"; \
+	chmod 644 "$$version"; mv -f "$$version" "$@"

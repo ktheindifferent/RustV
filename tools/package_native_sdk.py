@@ -20,7 +20,7 @@ To assemble on another host supply --toolchain, --prebuilt and the same profile.
 The prebuilt directory must contain driver, SDK rlibs, stdlib-deps, toolchain.id,
 and, for Gitbox, rustv-import, sources and packages. Cross builds must provide
 target-host proc macros that match the target rlibs' compiler metadata. Execute
-tests/native_sdk.py on the resulting package to check this and run the actual CLI.
+tests/sdk/native_sdk.py on the resulting package to check this and run the actual CLI.
 """
 
 import argparse
@@ -166,8 +166,7 @@ def native_build(stage, work, target, profile, compiler, version):
         modules.update({name: ROOT / "core" / (name + ".rv") for name in ("csv", "glob", "time")})
         modules["gitbox_research"] = ROOT / "ports/gitbox/storage/research.rv"
         lantern = work / "lantern.rv"
-        lantern.write_bytes(b"\n".join(f.read_bytes() for f in [
-            *sorted((ROOT / "core").glob("lantern*.rv")), ROOT / "core/texture_pixel.rv"]))
+        lantern.write_bytes(b"\n".join(f.read_bytes() for f in sdk_packages.lantern_sources()))
         modules["lantern"] = lantern
     env = {**os.environ, "RUSTC": str(compiler), "RUSTV_LIBGIT2_WORKTREE_MODES": "1"}
     env.pop("LIBGIT2_NO_VENDOR", None)

@@ -46,11 +46,11 @@ can have less parallelism than the machine has processors.
 ## Verify a native build
 
 From the source tree with a matching portable SDK at `$SDK`, run
-the [sample](../tests/host_metrics.rv). It checks ranges without
+the [sample](../tests/programs/packages/host_metrics.rv). It checks ranges without
 printing machine data.
 
 ```sh
 cargo test --manifest-path stdlib/Cargo.toml --locked -p host_metrics
-"$SDK/rustv1" build tests/host_metrics.rv -o build/host-metrics
+"$SDK/rustv1" build tests/programs/packages/host_metrics.rv -o build/host-metrics
 build/host-metrics
 ```

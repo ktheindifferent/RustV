@@ -9,7 +9,7 @@ mod syntax {
     use rustv_std::prelude::*;
 
     mod host {
-        include!("record_values.rs");
+        include!("json/record_values.rs");
         pub(super) async fn rv_index_limit() -> u64 {
             usize::MAX as u64
         }

@@ -54,7 +54,7 @@ def legacy_temporary(pack, flags, driver, target, work, manifest):
     """Build the RustV staging helper missing from a 0.0.2 SQLite kit."""
     generated = work / "file_identity.rs"
     if not generated.exists():
-        subprocess.run([driver, "emit-sync", ROOT / "core/file_identity.rv", "-o", generated],
+        subprocess.run([driver, "emit-sync", ROOT / "core/fs/file_identity.rv", "-o", generated],
                        check=True)
     env = dict(os.environ, RUSTV_CORE_DIR=str(work))
     args = list(flags)

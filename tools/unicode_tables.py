@@ -304,7 +304,8 @@ def main():
         parser.error(f"expected Unicode {VERSION} UCD.zip (SHA-256 {SHA256})")
     with zipfile.ZipFile(args.ucd) as ucd:
         for name, table in tables(ucd):
-            output = CORE / f"unicode_{name}.bin"
+            folder = "text" if name == "case" else "unicode"
+            output = CORE / folder / f"unicode_{name}.bin"
             if args.write:
                 output.write_bytes(table)
             elif not output.is_file() or output.read_bytes() != table:

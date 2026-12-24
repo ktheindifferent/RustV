@@ -2,7 +2,7 @@
 """Regenerate host-name data from Unicode 18 UCD.zip and IdnaMappingTable.txt.
 
 The inputs are under https://www.unicode.org/Public/18.0.0/ucd/ and
-https://www.unicode.org/Public/18.0.0/idna/. See core/LICENSE.unicode.txt.
+https://www.unicode.org/Public/18.0.0/idna/. See core/unicode/LICENSE.unicode.txt.
 Normal builds embed the two tables and require no downloads.
 """
 import argparse
@@ -79,7 +79,7 @@ def main():
             parser.error(f"expected Unicode 18 {source.name} (SHA-256 {digest})")
     with zipfile.ZipFile(args.ucd) as ucd:
         for name, data in tables(ucd, args.mapping.read_text(encoding="utf-8")):
-            output = CORE / f"url_{name}.bin"
+            output = CORE / "url" / f"url_{name}.bin"
             if args.write:
                 output.write_bytes(data)
             elif not output.is_file() or output.read_bytes() != data:

@@ -3,4 +3,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/tokenizer.rs"));
-include!("tokenizer_types.rs");
+include!("types/tokenizer_types.rs");

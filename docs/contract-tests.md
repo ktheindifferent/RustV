@@ -84,7 +84,7 @@ tried across all cases.
 
 Expand the **reached** count beside a case to see the measured functions
 it entered. Search for a name such as `compiler.direct_calls` or
-`core/json_path.rv/_diagnostic` to highlight matching cases. Compiler
+`core/json/json_path.rv/_diagnostic` to highlight matching cases. Compiler
 and kernel runs include these details automatically. For the standard
 library and Lantern, enable measurement. Direct calls show which names
 appear in the suite source. A measured hit can also come from a call
@@ -492,7 +492,7 @@ mean and complete moving window, including the sign of underflow.
 
 ```sh
 python3 tools/contracts.py stdlib.stats stdlib.stats_inputs stdlib.stats_series stdlib.stats_columns --stage 2 --seed 171114 --cases 1024
-python3 tests/stats_numeric.py
+python3 tests/stages/stats_numeric.py
 ```
 
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
@@ -629,8 +629,8 @@ the bits of halfway values, subnormals and negative zero, and reject
 overflow. A direct `f32` read rounds the input digits once. A real
 already in a `json.Value` rounds from the stored `f64`. We test both
 paths because they can give different answers. The same [short
-program](../tests/json_numbers.rv) runs on the native compiler, compiled
-WebAssembly and playground targets in `tests/language_programs.py`.
+program](../tests/programs/formats/json_numbers.rv) runs on the native compiler, compiled
+WebAssembly and playground targets in `tests/sdk/language_programs.py`.
 
 ## Check Parquet pages
 
@@ -745,8 +745,8 @@ request bytes in fragments, test the loopback host and port and check
 the 16 KiB request header, 64-field and 16 MiB page limits. The
 [response tests](../tests/contracts/stdlib/http.rv) try every ASCII
 byte in header names and values and check which status codes allow a body.
-To check real connections, run `python3 tests/http_server.py build/rustv2`
-and `python3 tests/local_http.py build/rustv2` with a full SDK.
+To check real connections, run `python3 tests/library/http_server.py build/rustv2`
+and `python3 tests/library/local_http.py build/rustv2` with a full SDK.
 
 Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 256 --seed 468654`
 to check the [HTTP client](../tests/contracts/stdlib/http_fetch.rv)
@@ -1129,8 +1129,8 @@ python3 tools/contracts.py stdlib.audio stdlib.playback stdlib.wav --stage 2 --c
 
 ```sh
 python3 tools/contracts.py stdlib.wav --stage 2 --cases 256 --seed 711013 --sdk-coverage --timeout 1200
-python3 tests/wav_read.py
-python3 tests/wav_codec.py
+python3 tests/stages/wav_read.py
+python3 tests/stages/wav_codec.py
 ```
 
 The [WAV trials](../tests/contracts/stdlib/wav.rv) construct format and
@@ -1732,7 +1732,7 @@ pointer. They also check the last legal screen column and reject a
 window that would wrap past it.
 
 Run the `lantern` area to check the RustV module built from
-`core/lantern*.rv` and `core/texture_pixel.rv`. The
+`core/lantern.rv`, `core/lantern/lantern_*.rv` and `core/lantern/texture_pixel.rv`. The
 [movement tests](../tests/contracts/lantern/movement.rv) compare a
 reflected path with the distance traveled across a row of rooms.
 The [terrain tests](../tests/contracts/lantern/terrain.rv) check both
@@ -1800,7 +1800,7 @@ still appear untouched in the SDK. Kernel tests also run separately.
 
 Try `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`.
 Expand **Direct source coverage by function** and search for
-`core/regex_rewrite.rv/_rewrite`. Selecting that function shows the
+`core/regex/regex_rewrite.rv/_rewrite`. Selecting that function shows the
 results for both builds. The separate test program can pass a byte
 budget directly to the replacement engine. It can reach outcomes
 that the public native API cannot request.
@@ -1993,7 +1993,7 @@ arguments. A comma inside a tuple, callback or array belongs to that
 argument. Each stage must reject the same invalid call, print the
 expected count and highlight the closing bracket. An empty list points
 to the opening bracket. Valid programs must emit identical code.
-Run `python3 tests/compiler_fuzz.py --arguments --native --seed 0 --cases 1024`
+Run `python3 tests/compiler/compiler_fuzz.py --arguments --native --seed 0 --cases 1024`
 or replay a single generated file with `--seed 24 --cases 1`.
 
 The fuzzer also constructs valid bindings for `some`, `none`, `ok` and
@@ -2013,7 +2013,7 @@ lets the test check both byte offsets and character columns.
 ```sh
 python3 tools/contracts.py compiler.constructors compiler.constructor_inputs --stage 2 --seed 83401 --cases 1024
 python3 tools/contracts.py language.diagnostics --stage 2 --replay 7
-python3 tests/compiler_fuzz.py --constructors --native --seed 0 --cases 340
+python3 tests/compiler/compiler_fuzz.py --constructors --native --seed 0 --cases 340
 ```
 
 The [RustV tests](../tests/contracts/compiler/constructor_inputs.rv) give
@@ -2041,7 +2041,7 @@ all constructor, pattern and match cases with different payloads.
 ```sh
 python3 tools/contracts.py compiler.shapes compiler.shape_inputs --stage 2 --seed 937154 --cases 1024
 python3 tools/contracts.py compiler.shape_inputs --replay 0
-python3 tests/compiler_fuzz.py --shapes --native --seed 0 --cases 288
+python3 tests/compiler/compiler_fuzz.py --shapes --native --seed 0 --cases 288
 ```
 
 The [RustV generator](../tests/contracts/compiler/shape_inputs.rv)
@@ -2153,7 +2153,7 @@ python3 tools/contracts.py compiler.parameters language.calls --stage 2 --seed 8
 python3 tools/contracts.py language.calls --stage 2 --replay 18446744073709551615
 ```
 
-Run `python3 tests/compiler_fuzz.py --calls --native --seed 18100000 --cases 190`
+Run `python3 tests/compiler/compiler_fuzz.py --calls --native --seed 18100000 --cases 190`
 to compare call diagnostics across all three compiler stages. Every 19
 consecutive seeds cover three valid call forms and sixteen invalid ones.
 The fuzzer mixes positional prefixes, reordered labels, omitted defaults
@@ -2249,13 +2249,13 @@ types, aliases and trait bounds. A generic record can take an argument.
 A type parameter already names a complete type. The checker must flag
 `T<int>` with `E0109` on `T`, even in a `where` clause. Replay the original
 generated declaration on all three stages with
-`python3 tests/compiler_fuzz.py --declarations --native --seed 20572935 --cases 1`.
+`python3 tests/compiler/compiler_fuzz.py --declarations --native --seed 20572935 --cases 1`.
 
 ## Compare numeric literals across compiler stages
 
 ```sh
 python3 tools/contracts.py compiler.floats compiler.literals compiler.tables --stage 2 --cases 1024
-python3 tests/compiler_fuzz.py --floats --native --seed 0 --cases 10000
+python3 tests/compiler/compiler_fuzz.py --floats --native --seed 0 --cases 10000
 ```
 
 The [RustV tests](../tests/contracts/compiler/floats.rv) check that
@@ -2279,7 +2279,7 @@ the reported source comment with `--cases 1`.
 ```sh
 python3 tools/contracts.py language.diagnostics --stage 2 --seed 819973 --cases 256
 python3 tools/contracts.py language.diagnostics --replay 0
-python3 tests/compiler_fuzz.py --fields --native --seed 0 --cases 270
+python3 tests/compiler/compiler_fuzz.py --fields --native --seed 0 --cases 270
 ```
 
 The [RustV generator](../tests/contracts/language/diagnostics.rv)
@@ -2300,7 +2300,7 @@ batches. Use the failing seed with `--cases 1` to repeat one case.
 
 ```sh
 python3 tools/contracts.py compiler.record_metadata language.records --stage 2 --cases 1024
-python3 tests/compiler_fuzz.py --records --native --seed 0 --cases 10000
+python3 tests/compiler/compiler_fuzz.py --records --native --seed 0 --cases 10000
 ```
 
 The [record contracts](../tests/contracts/language/records.rv) read
@@ -2323,4 +2323,4 @@ records. To replay a declaration, use its seed with `--cases 1`.
 - The source inventory includes RustV's Lantern bindings and the SDL slices in `stdlib/sdl/src`. Initializing the separate `stdlib/lantern` and `stdlib/rustv-sdl` repositories leaves the inventory and run fingerprint unchanged.
 - `make check-contracts CONTRACT_FLAGS=--require-all` enables both checks and requires at least one input trial to reach every RustV body in the source inventory. Input trials must cover every measured helper, compiler line and reported branch outcome. Each named entry must run during a trial in a test that references it. A hit alone does not establish correctness or safety on other inputs.
 - Reports from `--require-all` include `full_check.passed` for the combined outcome and `full_check.gaps` for unmet coverage requirements. The `full_check.require_compiler_trials` flag identifies runs that require compiler line and branch coverage during trials. The `full_check.require_case_references` flag identifies checks that match references and hits in the same test. Earlier saved checks retain their original result. Check individual suite results for failed cases. The `timeout` field records the per-batch budget in seconds.
-- Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler_fuzz.py) with `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.
+- Also run the [stage comparisons](toolchain.md#bootstrap) and the [randomized frontend checks](../tests/compiler/compiler_fuzz.py) with `python3 tests/compiler/compiler_fuzz.py --native --seed 0 --cases 5500`. Review contracts when a port changes. Passing tests cover the inputs exercised by the suite.

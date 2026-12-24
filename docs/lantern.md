@@ -1002,7 +1002,7 @@ and `image_height` to visit each point once.
 Native `lantern.texture_load_png` reads single-image PNGs at every legal bit depth in
 all five color formats, including Adam7 interlacing, palette and color-key transparency. It expands packed samples and retains the high byte of 16-bit samples. Its
 bounded zlib/DEFLATE decoder is part of the Rust bootstrap runtime. Run
-`python3 tests/png.py` for the native format and error-path checks.
+`python3 tests/library/png.py` for the native format and error-path checks.
 
 Native Lantern programs can call `lantern.texture_encode_png(image)` for
 encoded bytes or `lantern.texture_save_png(image, path)` to export a file.
@@ -1013,7 +1013,7 @@ the destination directory and renames it after the write succeeds.
 Native Lantern can read dense FLOAT VEC3 position accessors from embedded
 glTF 2.0 binary buffers. The decoder checks
 buffer-view limits, offsets and stride before exposing a model. Run
-`python3 tests/glb.py` with optional GLB paths to compare all position bytes
+`python3 tests/library/glb.py` with optional GLB paths to compare all position bytes
 of the first primitive against an independent reader.
 
 `lantern.model_triangle(asset, mesh, primitive, triangle)` resolves three

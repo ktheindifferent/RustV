@@ -120,7 +120,7 @@ sample,raw,mean,low,high,led
 3,128,64,0,128,0
 ```
 
-On Linux, `make check-arduino` compares this output byte for byte to the desktop program. The [desktop test](../tests/arduino_meter.rv) also checks the window, skipped deadlines and timer and sample counter rollover.
+On Linux, `make check-arduino` compares this output byte for byte to the desktop program. The [desktop test](../tests/programs/arduino/arduino_meter.rv) also checks the window, skipped deadlines and timer and sample counter rollover.
 
 ## Branch on a reading
 

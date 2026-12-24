@@ -424,7 +424,7 @@ def main():
     with tarfile.open(args.archive) as archive:
         source = archive.extractfile(version + "/" + path).read().decode("utf-8")
     result = generate(source)
-    output = args.output or ROOT / f"core/syntax_{args.language}.bin"
+    output = args.output or ROOT / f"core/syntax/syntax_{args.language}.bin"
     if hashlib.sha256(result).hexdigest() != TABLES[args.language]:
         raise SystemExit(f"unexpected table digest for {version}")
     if args.check:

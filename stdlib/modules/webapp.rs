@@ -3,4 +3,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/webapp.rs"));
-include!("webapp_types.rs");
+include!("types/webapp_types.rs");

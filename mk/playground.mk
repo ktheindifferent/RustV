@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# WebAssembly frontend, shared graphics helpers and Lantern checks.
+
+WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard \
+    playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
+    color.rs csv/csv_format.rs docopt.rs hash.rs json/json_value.rs json/record_values.rs qr.rs raster.rs \
+    raster_filters.rs sdl.rs sdl/sdl_bitmap.rs sdl/sdl_stream.rs sdl/sdl_audio_stream.rs sdl/sdl_wave.rs \
+    sdl/sdl_mesh.rs sdl/sdl_index.rs sdl/sdl_stamp.rs stats.rs stats/stats_series.rs storage.rs toml.rs uuid.rs) \
+    bootstrap/texture.rs
+WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs url.rs seq.rs \
+    types/seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
+WEB_SDK_SOURCES += build/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
+WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs \
+    build/color.rs build/qr.rs build/raster.rs
+WEB_SDK_SOURCES += stdlib/modules/types/stats_types.rs build/stats_series.rs
+WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
+WEB_SDK_SOURCES += stdlib/modules/text_values.rs
+WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
+WEB_SDK_SOURCES += stdlib/modules/tracing.rs stdlib/modules/types/tracing_types.rs build/tracing.rs
+WEB_SDK_SOURCES += stdlib/modules/json/json_scan.rs stdlib/modules/json/json_model.rs build/json_scan.rs build/json.rs
+WEB_SDK_SOURCES += stdlib/modules/json/json_input.rs stdlib/modules/json/json_pages.rs \
+    stdlib/modules/json/json_tree.rs stdlib/modules/json/json_typed.rs stdlib/modules/json/json_stream.rs \
+    stdlib/modules/json/json_events.rs
+WEB_SDK_SOURCES += stdlib/modules/regex/regex_text.rs build/regex.rs build/regex_template.rs
+WEB_SDK_SOURCES += stdlib/modules/random/seeded.rs build/random.rs build/seeded.rs
+build/light_pass.rs: core/lantern/light_pass.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk
+	$(call emit_source,build/rustv0 emit-sync --slices $<)
+
+build/sound.rs: core/sound.rv core/notes.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk
+	$(call emit_source,build/rustv0 emit-sync --slices $(filter %.rv,$^))
+
+LANTERN_API := $(sort $(wildcard native/lantern/*.rv))
+build/lantern_api.rs: $(LANTERN_API) build/rustv0 $(GENERATOR_RULES) mk/playground.mk
+	$(call emit_source,build/rustv0 emit-module $(LANTERN_API))
+
+# Public types for checks and a fail-on-use interface for isolated tests.
+# Keep the private generation directory out of the SDK's library checksums.
+build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard \
+    native/*.rs) build/lantern_api.rs build/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
+	@set -eu; \
+	work=$$(mktemp -d "$(@D)/.rustv-interface.XXXXXXXX"); \
+	trap 'rm -rf "$$work"' EXIT; \
+	python3 tools/lantern_interface.py > "$$work/interface.rs"; \
+	cp build/lantern_api.rs "$$work/"; \
+	rustc --edition=2021 --crate-type=lib --crate-name rustv_visual_check --emit=metadata,link $(STD_FLAGS) \
+	    --remap-path-prefix "$$work=build/rustv-interface" \
+	    --extern rustv_modules=build/librustv_modules.rlib --extern rustv_lantern=build/librustv_lantern.rlib \
+	    "$$work/interface.rs" --out-dir "$$work"; \
+	mv -f "$$work/librustv_visual_check.rmeta" "$(@D)/"; \
+	mv -f "$$work/librustv_visual_check.rlib" "$(@D)/"
+
+build/lantern_art.rs: core/lantern/lantern_art.rv core/lantern/lantern_math.rv core/lantern/lantern_burst.rv \
+    core/lantern/lantern_sparks.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk
+	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
+
+build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_api.rs \
+    build/bytes.rs build/checksum.rs build/hash.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
+	python3 tools/build_web_frontend.py

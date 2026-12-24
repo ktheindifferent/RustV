@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as directory:
             flush=True,
         )
     subprocess.run(
-        [compiler, "build", root / "tests/task_stress.rv", "-o", binary], check=True
+        [compiler, "build", root / "tests/programs/concurrency/task_stress.rv", "-o", binary], check=True
     )
     start = time.perf_counter()
     with subprocess.Popen([binary], stdout=subprocess.PIPE, text=True) as child:

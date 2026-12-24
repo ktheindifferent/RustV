@@ -265,7 +265,7 @@ def check_package(package, all_lessons=False):
         if (sdk / "site").is_dir() or (sdk / "lantern-web").is_dir():
             check_playground(sdk, root)
         if (sdk / "lantern-engine").is_dir():
-            probe = Path(__file__).resolve().parents[1] / "tests/lantern.py"
+            probe = Path(__file__).resolve().parents[1] / "tests/sdk/lantern.py"
             subprocess.run([sys.executable, probe, sdk], check=True)
         if (sdk / "lantern-web").is_dir():
             game = root / "pond.html"

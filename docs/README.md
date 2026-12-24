@@ -98,14 +98,14 @@ and open `index.html`, or open a game's HTML file on its own. Choose **Save
 RustV source** or **Save RustV project** in the game to keep a copy to edit.
 The `source` folder also holds the original programs, assets and example
 recordings. With Playwright installed, run
-`node tests/lantern_gallery.cjs --playground` to test the extracted archive in
+`node tests/browser/lantern_gallery.cjs --playground` to test the extracted archive in
 Chromium and Firefox.
 
 To compile each game to WebAssembly, build the site with `make docs` and run the following in the source checkout with the Lantern Web SDK.
 
 ```sh
 python3 tools/build_lantern_gallery.py --sdk /path/to/sdk
-node tests/lantern_gallery.cjs
+node tests/browser/lantern_gallery.cjs
 ```
 
 Open `build/lantern-gallery/index.html` to play or extract `build/RustV-Lantern-games.zip` on another machine. The archive includes game sources, assets and example recordings. This pack uses the compiled LanternEngine. Check the [engine notice](lantern.md#engine-source-and-licensing) in the pack’s `README.txt`. The manual uses the teaching interpreter and remains separate.
@@ -113,16 +113,16 @@ Open `build/lantern-gallery/index.html` to play or extract `build/RustV-Lantern-
 ## Check standalone games
 
 Use `rustv1 web --playground` to [export a game from the terminal](lantern-web.md#export-from-the-terminal).
-After building the manual and compiler, run `python3 tests/playground_export.py`
+After building the manual and compiler, run `python3 tests/sdk/playground_export.py`
 to compare every exported gallery game byte for byte with the editor's output.
 
-Run `node tests/project_browser.cjs /path/to/sdk` with Playwright, Chromium and Firefox to check [Star Ferry](index.html#play/ferry) through attachment editing, ZIP downloads, HTML export, reimport and a desktop preview.
+Run `node tests/browser/project_browser.cjs /path/to/sdk` with Playwright, Chromium and Firefox to check [Star Ferry](index.html#play/ferry) through attachment editing, ZIP downloads, HTML export, reimport and a desktop preview.
 
-Run `node tests/source_tabs.cjs /path/to/sdk` to check a multi-file project's source tabs, diagnostics, ZIP download, native execution and offline player. This test also works with the portable SDK.
+Run `node tests/browser/source_tabs.cjs /path/to/sdk` to check a multi-file project's source tabs, diagnostics, ZIP download, native execution and offline player. This test also works with the portable SDK.
 
-Run `node tests/completion_browser.cjs` for keyboard and touch interaction with [call suggestions](playground.md#find-a-call-while-editing). The test opens the built manual offline in both browsers. `node tests/completion.cjs` checks name resolution and edits without a browser.
+Run `node tests/browser/completion_browser.cjs` for keyboard and touch interaction with [call suggestions](playground.md#find-a-call-while-editing). The test opens the built manual offline in both browsers. `node tests/browser/completion.cjs` checks name resolution and edits without a browser.
 
-The [Lantern web guide](lantern-web.md) covers the two export paths. With a matching Web SDK, run `python3 tests/web_target.py /path/to/sdk --browser` to compare the application modules against native frames and play the generated HTML offline in Chromium and Firefox. `node tests/docs_browser.cjs` separately checks exporting and reopening the playground interpreter.
+The [Lantern web guide](lantern-web.md) covers the two export paths. With a matching Web SDK, run `python3 tests/sdk/web_target.py /path/to/sdk --browser` to compare the application modules against native frames and play the generated HTML offline in Chromium and Firefox. `node tests/browser/docs_browser.cjs` separately checks exporting and reopening the playground interpreter.
 
 ## Maintain the guides
 
@@ -145,7 +145,7 @@ the setup in the paragraph immediately before the program and a suggested
 edit or explanation in the first paragraph after it. The editor displays
 these paragraphs under **About this example** and the examples index
 includes them in searches.
-Add the expected output to `guide_outputs` in `tests/docs.py` to check it
+Add the expected output to `guide_outputs` in `tests/sdk/docs.py` to check it
 against both the compiler and the browser.
 If a chapter repeats an existing lesson verbatim, use a plain `rustv`
 fence. Both editions link to that lesson and reuse its project files.
@@ -165,13 +165,13 @@ The build checks coverage against the compiler and SDK exports, runs the browser
 Give each new public type a third-level heading in [API types and fields](api-types.md). Explain how to obtain a value and list each public field as inline code, such as `int width`. The generator checks the field names and types against the source and checks that every type in a call signature has a destination.
 
 To check changes to the compiler or API guides, run `make compiler` and
-`python3 tests/docs_api.py --from-source --check`. This reads the current
+`python3 tests/sdk/docs_api.py --from-source --check`. This reads the current
 Markdown and attached files using the manual generator. It works with
 the documentation Python dependencies and leaves the website untouched.
 Add `-j 1` on machines with limited memory.
 
 To compare the seed compiler and the two generated stages, run
-`make compiler build/rustv2` and `python3 tests/docs_api.py --from-source --stages`.
+`make compiler build/rustv2` and `python3 tests/sdk/docs_api.py --from-source --stages`.
 This compares the generated modules, callbacks, C headers and slice bindings
 byte for byte. Each stage type-checks examples that import SDK packages
 or Rust crates, since these imports require a complete project.
@@ -189,37 +189,37 @@ host callbacks. The host callbacks themselves need the engine’s Rust types.
 
 The [playground guide](playground.md) links every lesson. Update the starter sources and `tutorials/lessons.json` together. The browser gets its syntax and token positions from the compiler in `playground/frontend.rs`. Runtime operations live in `playground/*.js`. The [WebAssembly bridge](../playground/bridge.rs) calls SDK functions compiled from RustV's [playground manifest](../playground/Cargo.toml). Run `make check-docs` to compare the lessons with native builds and test the worker limits. Run `make check-lantern` after [initializing the engine and SDL submodules](lantern.md#build-the-development-sdk) for the native drawing and window checks.
 
-The comparison harness uses Node.js 20 or later. With Playwright, Chromium and Firefox installed, run `node tests/docs_browser.cjs` to exercise keyboard navigation, diagnostics, saved files, overlays, drawing and phone layouts. The browser test opens the same build from disk and under a temporary loopback `/RustV/` path.
+The comparison harness uses Node.js 20 or later. With Playwright, Chromium and Firefox installed, run `node tests/browser/docs_browser.cjs` to exercise keyboard navigation, diagnostics, saved files, overlays, drawing and phone layouts. The browser test opens the same build from disk and under a temporary loopback `/RustV/` path.
 
-Run `node tests/sprites_browser.cjs` to check painting, undo, source edits, PNG downloads and touch layouts with Chromium and Firefox.
-Run `node tests/tiles_browser.cjs` to paint and flood fill a map, check transparent PNGs and run the edited program offline.
+Run `node tests/browser/sprites_browser.cjs` to check painting, undo, source edits, PNG downloads and touch layouts with Chromium and Firefox.
+Run `node tests/browser/tiles_browser.cjs` to paint and flood fill a map, check transparent PNGs and run the edited program offline.
 
-Run `node tests/targets.cjs` to check project guidance across the playable
-examples. Run `node tests/targets_browser.cjs` to check source selections,
+Run `node tests/browser/targets.cjs` to check project guidance across the playable
+examples. Run `node tests/browser/targets_browser.cjs` to check source selections,
 local commands and narrow screens.
 
 For [function exercises](playground.md#practice-with-function-checks),
-run `node tests/lesson_checks.cjs` in the worker and
-`python3 tests/lesson_checks.py` on extracted projects. Run
-`node tests/challenges_browser.cjs` to test hints, tracing, saved progress
+run `node tests/browser/lesson_checks.cjs` in the worker and
+`python3 tests/compiler/lesson_checks.py` on extracted projects. Run
+`node tests/browser/challenges_browser.cjs` to test hints, tracing, saved progress
 and project downloads in Chromium and Firefox.
 
-Run `node tests/trace.cjs` to verify the history and profile. With Playwright, run `node tests/trace_browser.cjs` to exercise source navigation, live frame stepping, errors and phone layouts.
+Run `node tests/browser/trace.cjs` to verify the history and profile. With Playwright, run `node tests/browser/trace_browser.cjs` to exercise source navigation, live frame stepping, errors and phone layouts.
 
-Run `node tests/creative_browser.cjs` to open each gallery tool, repaint the
+Run `node tests/browser/creative_browser.cjs` to open each gallery tool, repaint the
 koi, stamp both sides of the pond, save a print and revisit a draft.
 
-Run `node tests/melody_browser.cjs` to play a score, check the stereo
+Run `node tests/browser/melody_browser.cjs` to play a score, check the stereo
 WAV, edit a chord on a phone and undo changes across tracks.
 
-Run `node tests/lens_browser.cjs` to play Moon Lens with two simulated
-fingers. Run `node tests/typing_browser.cjs` to type a name, save and
+Run `node tests/browser/lens_browser.cjs` to play Moon Lens with two simulated
+fingers. Run `node tests/browser/typing_browser.cjs` to type a name, save and
 watch the recording, and edit the name again in the downloaded game.
 
-Run `node tests/tune_browser.cjs` to edit a sketch, download its changed
+Run `node tests/browser/tune_browser.cjs` to edit a sketch, download its changed
 source, cancel and undo changes, then adjust a 64-bit value on a narrow
-touch screen. Run `node tests/completion_browser.cjs` to check local
+touch screen. Run `node tests/browser/completion_browser.cjs` to check local
 definitions, import suggestions, signature help and spelling fixes.
 
-Run `node tests/docs_read_browser.cjs` for the script-free pages, print
+Run `node tests/browser/docs_read_browser.cjs` for the script-free pages, print
 layout, section navigation, downloads and search keyboard controls in both browsers.

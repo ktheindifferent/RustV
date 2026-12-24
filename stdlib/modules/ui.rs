@@ -3,4 +3,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/ui.rs"));
-include!("ui_types.rs");
+include!("types/ui_types.rs");

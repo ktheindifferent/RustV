@@ -62,10 +62,13 @@ pub(super) fn begin(coverage: Option<&Coverage>, file: &Path) -> Option<(usize, 
         return c.files.contains_key(file).then(|| (c.count, Vec::new()));
     }
     let path = file.to_str()?;
-    let stem = path.strip_prefix("core/")
-        .or_else(|| path.strip_prefix("stdlib/sdl/src/"))?
-        .strip_suffix(".rv")?;
-    if stem.is_empty() || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+    let file = path.strip_suffix(".rv")?;
+    let stem = file.strip_prefix("core/").or_else(|| {
+        file.strip_prefix("stdlib/sdl/src/").filter(|name| !name.contains('/'))
+    })?;
+    if !stem.split('/').all(|part| {
+        !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }) {
         return None;
     }
     let inputs = std::env::var("RUSTV_CONTRACT_SDK").ok()?;

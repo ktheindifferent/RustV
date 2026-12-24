@@ -2,9 +2,9 @@
 
 ## PNG fixtures
 
-Run `python3 tests/lantern.py build/lantern-local` with a Lantern SDK. For the source
+Run `python3 tests/sdk/lantern.py build/lantern-local` with a Lantern SDK. For the source
 card and color study, keep checking chunk metadata, size and CRCs, then
-compare all decoded RGBA bytes using `tests/lantern_rgba.rv`. The PNG
+compare all decoded RGBA bytes using `tests/programs/lantern/lantern_rgba.rv`. The PNG
 writer can change row filters without changing a single pixel. Keep the
 independent scanline hash for the unfiltered postcard.
 
@@ -25,29 +25,29 @@ check the revision links in [the development build](../docs/lantern.md#build-the
 
 The authoritative repositories are [LanternEngine](https://github.com/ktheindifferent/LanternEngine) and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL). Use `git submodule update --init stdlib/lantern stdlib/rustv-sdl`. The engine compiles `src/native` with the importer and `src/rustv` with the synchronous compiler. Its web worker feature exposes the mixer queue and excludes the window storage provider. The legacy SDK bridge applies only to older overrides.
 
-For an update, review the upstream commits, check out those commits inside the submodules and stage both paths. Run `python3 tools/game_sources.py` and stage `stdlib/lantern.lock`, `stdlib/sdl.lock` and `stdlib/sdl` together. The script reads the staged gitlinks and checks the engine commit’s `Cargo.lock` against `stdlib/vendor/graphics.lock` before changing either lock. New pins use the engine’s lock unchanged. `tools/build_lantern.py` adjusts dependency versions only for the two explicitly listed historical overrides. See `tests/lantern_lock.py`. The locks keep plain Git archives usable. The only repeated code is a read-only copy of the portable SDL functions and their notices for offline core builds. Make changes in RustV-SDL. The packaging tools reject a different snapshot, adapter or binding. `python3 tools/rustv_sdl.py --direct` checks the SDL inputs without compiling.
+For an update, review the upstream commits, check out those commits inside the submodules and stage both paths. Run `python3 tools/game_sources.py` and stage `stdlib/lantern.lock`, `stdlib/sdl.lock` and `stdlib/sdl` together. The script reads the staged gitlinks and checks the engine commit’s `Cargo.lock` against `stdlib/vendor/graphics.lock` before changing either lock. New pins use the engine’s lock unchanged. `tools/build_lantern.py` adjusts dependency versions only for the two explicitly listed historical overrides. See `tests/sdk/lantern_lock.py`. The locks keep plain Git archives usable. The only repeated code is a read-only copy of the portable SDL functions and their notices for offline core builds. Make changes in RustV-SDL. The packaging tools reject a different snapshot, adapter or binding. `python3 tools/rustv_sdl.py --direct` checks the SDL inputs without compiling.
 
-The Linux SDK uses the full glibc profile, the generated Cargo links override and the path override for the RustV client declarations. `tools/rustv_sdl.py` compares each static object against the archive member list supplied by the selected profile. macOS and Windows still use the static upstream fallback. The direct source digest covers `port`, `bindings` and the two shell drivers named by `DRIVERS`. The Linux development SDK and archive share `sources/rustv-sdl/`. `tools/package_backend.py` reads the staged copy so a later checkout change cannot replace the source used by the SDK. Keep both drivers executable. See `tests/sdl_sources.py` and `tests/lantern.py`. The 8a415ac4 engine pin, d34a6246 SDL pin and packaging changes await runtime verification.
+The Linux SDK uses the full glibc profile, the generated Cargo links override and the path override for the RustV client declarations. `tools/rustv_sdl.py` compares each static object against the archive member list supplied by the selected profile. macOS and Windows still use the static upstream fallback. The direct source digest covers `port`, `bindings` and the two shell drivers named by `DRIVERS`. The Linux development SDK and archive share `sources/rustv-sdl/`. `tools/package_backend.py` reads the staged copy so a later checkout change cannot replace the source used by the SDK. Keep both drivers executable. See `tests/sdk/sdl_sources.py` and `tests/sdk/lantern.py`. The 8a415ac4 engine pin, d34a6246 SDL pin and packaging changes await runtime verification.
 
-The native SDK requests the engine's `gltf-import` feature alongside `rustv`. The importer dependencies already belong to `stdlib/vendor/graphics.lock`. The worker has a separate `web/Cargo.lock` and stays on `rustv-worker`. `tools/build_lantern.py` checks the actual Cargo feature sets. See `tests/lantern_build.py` for the selection cases.
+The native SDK requests the engine's `gltf-import` feature alongside `rustv`. The importer dependencies already belong to `stdlib/vendor/graphics.lock`. The worker has a separate `web/Cargo.lock` and stays on `rustv-worker`. `tools/build_lantern.py` checks the actual Cargo feature sets. See `tests/sdk/lantern_build.py` for the selection cases.
 
-The native game entry points in `bootstrap/game_host.rs` select `main.rv` for a standalone tree or `lib.rv` when combined with portable logic. `bootstrap/synchronous.rs` supplies the engine and SDL externs. `tests/lantern.py` covers both standalone forms and output protection. `tests/sdl_sources.py` covers changed declarations and stale archive members. `core/stamp.rv` uses the shared grid split for `sdl.nine_slice`. See `tests/sdl.rv` and `tests/web_target.py`.
+The native game entry points in `bootstrap/game_host.rs` select `main.rv` for a standalone tree or `lib.rv` when combined with portable logic. `bootstrap/synchronous.rs` supplies the engine and SDL externs. `tests/sdk/lantern.py` covers both standalone forms and output protection. `tests/sdk/sdl_sources.py` covers changed declarations and stale archive members. `core/stamp.rv` uses the shared grid split for `sdl.nine_slice`. See `tests/programs/media/sdl.rv` and `tests/sdk/web_target.py`.
 
-Keep the helpers copied by `tools/build_lantern.py` in sync with `SDK_HELPERS` in the Makefile. `tests/lantern_build.py` compares them with the originals. For an offline build from a submodule use `python3 tools/check_offline_build.py build/offline --lantern-dir stdlib/lantern`. This mounts the engine object store in a bare repository so the submodule's relative worktree path stays outside the sandbox.
+Keep the helpers copied by `tools/build_lantern.py` in sync with `SDK_HELPERS` in the Makefile. `tests/sdk/lantern_build.py` compares them with the originals. For an offline build from a submodule use `python3 tools/check_offline_build.py build/offline --lantern-dir stdlib/lantern`. This mounts the engine object store in a bare repository so the submodule's relative worktree path stays outside the sandbox.
 
-The previous 8bc93fbc engine and ded1ef49 SDL pins passed the native checks, including the game startup paths, SDL declarations, sample tests and glyph comparison. Use `make check-lantern`. A test recording for each of Reef Roll and Tide Pool exercises the key named `Return`. Its host frame must match a Space press and differ from an idle tick. See `tests/lantern.py`, `examples/lantern/reef_roll.json` and `examples/lantern/tide_pool.json`.
+The previous 8bc93fbc engine and ded1ef49 SDL pins passed the native checks, including the game startup paths, SDL declarations, sample tests and glyph comparison. Use `make check-lantern`. A test recording for each of Reef Roll and Tide Pool exercises the key named `Return`. Its host frame must match a Space press and differ from an idle tick. See `tests/sdk/lantern.py`, `examples/lantern/reef_roll.json` and `examples/lantern/tide_pool.json`.
 
 ## Playback across updates
 
 `core/sound.rv` tracks the unconsumed tail of a worker buffer, fractional output frames at 44,100 Hz and an integer source frame with a separate phase per voice. Advance the window through silent updates too. Clamp only the prefix delivered now, since later events can still overlap the tail. The per-program WebAssembly instance owns the buffer and cursors. The compiled worker uses the engine's returned length. `tools/build_lantern_web.py` keeps the earlier ABI for archived engines.
 
-Run `python3 tests/docs.py` to check the worker across consecutive frames. In `tests/docs_worker.cjs` count each scheduled block of a burst through the end of its tail or the replay. Run `make check-lantern-web`. `tests/web_target.cjs` checks the segment length against the actual stereo block before comparing workers. Garden update 151 and Ferry update 37 exposed one-frame rounding differences. `tests/music.cjs` also checks per-update delivery and final voice state. `tests/contracts/kernel/playback.rv` covers silent ticks, partial consumption, sample rounding and split vs continuous playback.
+Run `python3 tests/sdk/docs.py` to check the worker across consecutive frames. In `tests/browser/docs_worker.cjs` count each scheduled block of a burst through the end of its tail or the replay. Run `make check-lantern-web`. `tests/browser/web_target.cjs` checks the segment length against the actual stereo block before comparing workers. Garden update 151 and Ferry update 37 exposed one-frame rounding differences. `tests/browser/music.cjs` also checks per-update delivery and final voice state. `tests/contracts/kernel/playback.rv` covers silent ticks, partial consumption, sample rounding and split vs continuous playback.
 
 ## Shared helpers
 
-Small pure algorithms live in `core/lantern*.rv`. The native SDK builds
+Small pure algorithms live in `core/lantern.rv` and `core/lantern/lantern_*.rv`. The native SDK builds
 these files as one module. Register new files in `bootstrap/synchronous.rs`
-for `emit-sync` and `--rust-host`, the Makefile compiler dependencies,
+for `emit-sync` and `--rust-host`, the compiler dependencies in `mk/inputs.mk`,
 `tools/build_lantern_web.py` and `tools/build_docs.py`. In `worker_source`
 place helpers using `Vec2` or `Vec3` with the files whose vector names are
 qualified for the browser. Input and drawing helpers that need an engine
@@ -68,37 +68,37 @@ the invalid index five.
 
 ## Scenes and movement
 
-- `core/lantern_scene.rv` advances from caller-provided seconds so a replay
+- `core/lantern/lantern_scene.rv` advances from caller-provided seconds so a replay
   and a live game follow the same clock. The switch happens at peak opacity.
   Preserve the time beyond the midpoint, including on frames longer than the
   transition. `entered` lasts until the next advance.
-- `core/lantern_motion.rv` uses `sweep_rect` and resolves up to eight contacts.
+- `core/lantern/lantern_motion.rv` uses `sweep_rect` and resolves up to eight contacts.
   Preserve the time left at the cap. Use `rect_against` for both collision
   placement and floor support so a rounded fractional edge stays stable.
   Equal rounded fractions on the same axis select the nearer surface.
-- `core/lantern_animation.rv` keeps sheet indices separate from textures. Carry time past one queued clip and handle long loops in constant time.
-- `SceneStack` suspends clocks, including transition progress. Resuming clears the entry flag. `step_platformer` uses screen coordinates, a jump press and up to eight sweeps per tick. `tests/animation.rv` and `tests/platformer.rv` exercise these helpers in all three stages and the playground.
-- Run `python3 tests/scene_motion.py` after `make compiler build/rustv2`.
+- `core/lantern/lantern_animation.rv` keeps sheet indices separate from textures. Carry time past one queued clip and handle long loops in constant time.
+- `SceneStack` suspends clocks, including transition progress. Resuming clears the entry flag. `step_platformer` uses screen coordinates, a jump press and up to eight sweeps per tick. `tests/programs/lantern/animation.rv` and `tests/programs/lantern/platformer.rv` exercise these helpers in all three stages and the playground.
+- Run `python3 tests/stages/scene_motion.py` after `make compiler build/rustv2`.
   It compares three native stages and synchronous emission, then checks
   256 trajectories against an independent model of a reflecting box.
-  `tests/docs.py` runs the same RustV cases in the offline playground and
-  `tests/installers.py` exercises the installed SDK on each host.
+  `tests/sdk/docs.py` runs the same RustV cases in the offline playground and
+  `tests/sdk/installers.py` exercises the installed SDK on each host.
 
 ## Rigid bodies and scene queries
 
-`core/physics.rv` holds the public `std physics` API. Keep exports there for signature discovery. The two private files are compiled into the same module. `core/physics_contacts.rv` clips the incident box edge to a reference face. In `core/physics_solver.rv` solve both endpoint impulses together so symmetric resting stacks do not accumulate artificial spin. Angular and linear travel both limit each adaptive subdivision. A sorted merge of contacts retains sensor crossings within one display frame.
+`core/physics.rv` holds the public `std physics` API. Keep exports there for signature discovery. The two private files are compiled into the same module. `core/physics/physics_contacts.rv` clips the incident box edge to a reference face. In `core/physics/physics_solver.rv` solve both endpoint impulses together so symmetric resting stacks do not accumulate artificial spin. Angular and linear travel both limit each adaptive subdivision. A sorted merge of contacts retains sensor crossings within one display frame.
 
 Run `python3 tools/contracts.py stdlib.physics` for the 360-tick stack, impacts, randomized separation tests, rays and joints. [Tide Pool](../docs/lantern.md#bank-a-pearl-through-the-reefs) uses the same shape dimensions for rendering and collisions. Run the example test and preview the final frame of `examples/lantern/tide_pool.json`. Expect all nine stars in five shots. A replay click needs `clicked`, even if the same tick also has both mouse button edges.
 
 ## Menus and tile maps
 
-`native/lantern/menu.rv` uses a one-column `TileGrid` so a menu and its tap targets share rounded origins and half-open edges. `menu_step` accepts explicit actions to support custom bindings and headless tests. `tile_walls` in `native/lantern/board.rv` joins solid IDs on the same row. Recompute on edits, outside the frame loop. Run `build/rustv1 test tests/lantern_menu.rv` for logic. The same file has a rendering entry point for `tests/docs.py`.
+`native/lantern/menu.rv` uses a one-column `TileGrid` so a menu and its tap targets share rounded origins and half-open edges. `menu_step` accepts explicit actions to support custom bindings and headless tests. `tile_walls` in `native/lantern/board.rv` joins solid IDs on the same row. Recompute on edits, outside the frame loop. Run `build/rustv1 test tests/programs/lantern/lantern_menu.rv` for logic. The same file has a rendering entry point for `tests/sdk/docs.py`.
 
 The [Linux Lantern SDK](../docs/lantern.md#build-the-development-sdk) needs the derive libraries built for the engine as well as its Rust libraries. Include the shared objects under `lantern-engine/` in `tools/package_backend.py` and cover the compiler inputs in the `sdk.version` written by `tools/build_lantern.py`. An installed compiler could build ordinary programs but failed to load the engine for `docs/tutorials/swatches.rv` without the glTF and Serde derives. Use `make sdk-linux-lantern-web` for the installed lesson check. Running just the local SDK misses packaging errors.
 
 ## Route samples and Petal Post
 
-`native/lantern/path.rv` builds a centripetal Catmull–Rom line with exact waypoint endpoints. Search the cumulative stops by binary search on every ride. Picking scans all segments and verifies the stored distances. Keep the projected point and vertex index separately. Short segments after a long run can share one `f32` distance. `tests/paths.rv` checks the seam, repeated points, an interior crossing, round trips and that precision case. `python3 tests/docs.py` compares all 256 spline trials in eight independent browser runs. The native Lantern suite runs the same file without arguments for the full range.
+`native/lantern/path.rv` builds a centripetal Catmull–Rom line with exact waypoint endpoints. Search the cumulative stops by binary search on every ride. Picking scans all segments and verifies the stored distances. Keep the projected point and vertex index separately. Short segments after a long run can share one `f32` distance. `tests/programs/lantern/paths.rv` checks the seam, repeated points, an interior crossing, round trips and that precision case. `python3 tests/sdk/docs.py` compares all 256 spline trials in eight independent browser runs. The native Lantern suite runs the same file without arguments for the full range.
 
 `examples/lantern/petal_post.rv` uses a three-frame atlas from Finch. Keep `petal_post.rvat` and `petal_post.json` beside the source. The [game guide](../docs/lantern.md#deliver-mail-in-petal-post) has build and replay commands. Frame 521 opens Moon Orchard. Frame 781 shows all 19 letters home and three gold medals. Run `make check-lantern` to exercise the course at 10, 20 and 60 updates per second and compare split crossings.
 
@@ -116,19 +116,19 @@ list in `tools/package_backend.py`. `make check-lantern` runs the game tests.
 
 ## Image callbacks
 
-`core/lantern_pattern.rv` implements `pattern` and `shade` in RustV. Keep
+`core/lantern/lantern_pattern.rv` implements `pattern` and `shade` in RustV. Keep
 fragment callbacks in row order, read from the original image and check
 the full integer before narrowing to RGBA. `bootstrap/parser.rs` records
 the argument count and callback arity for each Lantern call that accepts
 a named function or closure. Image callbacks require the asynchronous
 runtime. Grid routing is also available to synchronous hosts.
-Run `build/rustv1 run tests/lantern_pattern.rv` and `tests/docs.py` for
+Run `build/rustv1 run tests/programs/lantern/lantern_pattern.rv` and `tests/sdk/docs.py` for
 ordering, alpha, captured images and the browser comparison.
 
 ## Particle effects
 
-`core/lantern_burst.rv` defines both the one-shot burst and the steady
-emitter. The shared RustV samplers in `core/lantern_sparks.rv` use the
+`core/lantern/lantern_burst.rv` defines both the one-shot burst and the steady
+emitter. The shared RustV samplers in `core/lantern/lantern_sparks.rv` use the
 seed and elapsed seconds. A stream staggers the slots over one lifetime
 and selects a fresh path on each wrap. Keep this calculation independent
 of frame rate, previous calls and rendering. The worker uses the compiled
@@ -136,14 +136,14 @@ samplers in `build/lantern_art.rs` and packs each trajectory into 20 bytes.
 A continuous particle adds an RGB word and an f32 phase. See
 `playground/bridge.rs` and `playground/sdk.js` for both ends of the format.
 
-After rebuilding all three compilers, run `python3 tests/scene_motion.py`
-for `tests/sparks.rv` on native and synchronous hosts. The browser checks
-also run it. `tests/lighting.rv` checks that invalid later particles leave
+After rebuilding all three compilers, run `python3 tests/stages/scene_motion.py`
+for `tests/programs/lantern/sparks.rv` on native and synchronous hosts. The browser checks
+also run it. `tests/programs/lantern/lighting.rv` checks that invalid later particles leave
 the whole frame alone and compares a lit scene across all three players.
 
 ## Lighting
 
-`core/light_pass.rv` compiles with `emit-sync --slices` to `build/light_pass.rs`.
+`core/lantern/light_pass.rv` compiles with `emit-sync --slices` to `build/light_pass.rs`.
 Both web players and the native window use the same RustV code. The
 `native/light_pass.rs` adapter operates on physical ARGB pixels. Keep logical
 dimensions separate so a light stays centered on high-density windows.
@@ -153,8 +153,8 @@ where worker RGBA bytes convert to and from ARGB. Validate all inputs before
 drawing or selecting the target frame.
 
 Run `make check-bootstrap` for the three-stage comparison and the independent
-tests in `tests/light_pass.rs`. `tests/lighting.rv` checks full API behavior.
-`tests/docs.py` and `tests/web_target.py` compare the resulting frame with
+tests in `tests/programs/media/light_pass.rs`. `tests/programs/lantern/lighting.rv` checks full API behavior.
+`tests/sdk/docs.py` and `tests/sdk/web_target.py` compare the resulting frame with
 a native preview. See [verification](verification.md) for commands.
 
 ## Input
@@ -165,9 +165,9 @@ trigger thresholds in RustV. Keep `move_bindings` in step with `movement` in
 even when opposite inputs cancel. `rebind` replaces one control family.
 Use `trigger` with last frame's `down` value to avoid repeated presses.
 
-Run `tests/controls.rv` with `tests/controls.json` via `tests/launch.py`.
-`tests/controls.cjs` shares the same tape across `tests/docs_worker.cjs`
-and `tests/web_target.cjs`. Sunskip's longer replay also switches controller
+Run `tests/programs/lantern/controls.rv` with `tests/programs/lantern/controls.json` via `tests/sdk/launch.py`.
+`tests/browser/controls.cjs` shares the same tape across `tests/browser/docs_worker.cjs`
+and `tests/browser/web_target.cjs`. Sunskip's longer replay also switches controller
 labels and rebinds the jump key before completing all five jumps.
 
 ## Pearlight
@@ -180,9 +180,9 @@ worker's execution budget before a player could edit the game.
 
 The recording in `examples/lantern/pearlight.json` spans 610 frames. Use
 `rustv preview examples/lantern/pearlight.rv --replay examples/lantern/pearlight.json --frame 50 -o build/pear.png`
-with the native engine for the manual image. `tests/music.cjs` compares
+with the native engine for the manual image. `tests/browser/music.cjs` compares
 every frame and stereo sample. Both browser workers run
-`tests/pearlight.cjs` with temporary input snapshots to check a lost
+`tests/browser/pearlight.cjs` with temporary input snapshots to check a lost
 game, score publication, quick controller taps, restart and damaged data.
 Recordings use the game's separate temporary score.
 
@@ -193,10 +193,10 @@ Each game beyond the default also includes one test of its own rules or
 assets. Keep the RustV samples under `bootstrap/starter_tests/` and register
 them beside the corresponding starter in `bootstrap/starters.rs`. The
 live preview offers the same flight test when no cases exist. Run
-`node tests/lantern_starters.cjs` after `make docs compiler` to compare
+`node tests/browser/lantern_starters.cjs` after `make docs compiler` to compare
 native discovery with the browser worker across all starters. The shared
 manual job uses the seed driver. Run `make -j3 docs build/rustv-import`
-then `node tests/lantern_starters.cjs build/rustv0` on a fresh checkout.
+then `node tests/browser/lantern_starters.cjs build/rustv0` on a fresh checkout.
 Listing tests reads each project's `RustV.toml` through the importer.
 
 The [harvest test](../docs/lantern-web.md#check-the-harvest-in-pearlight)
@@ -206,11 +206,11 @@ uses the starter's own `quota` function. To reproduce the preview in
 and run `rustv play orchard --tests`.
 Editing only the expected total should rerun both tests without replacing
 the game frame. Run `rustv test orchard` to check the same two cases
-from the terminal. `tests/lantern_tests.py` exercises the preview sample,
+from the terminal. `tests/sdk/lantern_tests.py` exercises the preview sample,
 the guide example and engine failures in core and portable SDKs.
 
 A tap can return focus from the test panel and start Pearlight in the same
-tick. Keep the pause on focus loss during play. `tests/pearlight.cjs`
+tick. Keep the pause on focus loss during play. `tests/browser/pearlight.cjs`
 compares the first grove after a returning tap with a keyboard start in
 the playground and the compiled web player.
 
@@ -241,6 +241,6 @@ that cell still returns a tile. Keep the layout and the underlying
 palette. Check the dimensions before delegating to `draw_tiles`, since
 a transposed board can have the expected number of cells.
 
-Run `build/lantern-local/rustv1 run tests/tiles.rv` with a Lantern SDK.
+Run `build/lantern-local/rustv1 run tests/programs/lantern/tiles.rv` with a Lantern SDK.
 The manual and web checks exercise the same fixture. [Pocket Cove](../docs/api/lantern.md#paint-a-tile-map)
 uses a second sprite palette to conceal treasure without changing its ID.

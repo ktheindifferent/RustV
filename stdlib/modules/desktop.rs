@@ -207,9 +207,9 @@ fn command(
         "-I",
         "-c",
         concat!(
-            include_str!("desktop_tray.py"),
+            include_str!("platform/desktop_tray.py"),
             "\n",
-            include_str!("desktop.py")
+            include_str!("platform/desktop.py")
         ),
         &layout,
     ]);

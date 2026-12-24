@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json as codec;
+use std fs;
+json struct Config(text name, int count);
+fn restore<T: json + send>(path file) -> result<T> { codec.read_zstd::<T>(file,4096,4096) }
+fn main() -> result<unit> {
+    let record = codec.decode::<Config>("{\"name\":\"requests\",\"count\":7}")?;
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path, "typed.json.zst");
+    codec.store_zstd::<Config>(file, record, 4096, 4096)?;
+    let saved = restore::<Config>(file)?;
+    fs.discard_dir(temp)?;
+    if saved.name != record.name || saved.count != record.count { return err("snapshot mismatch"); }
+    ok(())
+}

@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Unicode 18 default casing. The property trie and the mapping pool
+// come from tools/unicode_tables.py and share core/unicode/LICENSE.unicode.txt.
+use std text as raw;
+
+fn _case_word(int at, fn(int) -> int read) -> int {
+    read(at) | (read(at + 1) << 8)
+}
+
+// Bits 0..4 give alphanumeric, lowercase, uppercase, cased and
+// case-ignorable. The upper bits index the translation pool.
+fn _case_flags(int code, fn(int) -> int read) -> int {
+    if code < 128 {
+        if code >= 65 && code <= 90 { return 13; }
+        if code >= 97 && code <= 122 { return 11; }
+        if code >= 48 && code <= 57 { return 1; }
+        // Case_Ignorable includes apostrophe, period, colon, caret and grave accent.
+        if code == 39 || code == 46 || code == 58 || code == 94 || code == 96 { return 16; }
+        return 0;
+    }
+    if code > 0x10ffff { return 0; }
+    let branch = _case_word((code >> 12) * 2, |i| read(i));
+    let page = _case_word(branch * 64 + ((code >> 6) & 63) * 2, |i| read(i));
+    _case_word(page * 64 + (code & 63) * 2, |i| read(i))
+}
+
+fn is_alphanumeric(int value) -> bool {
+    let data = embed_bytes("unicode_case.bin");
+    (_case_flags(value, |i| byte_at(data, i)) & 1) != 0
+}
+
+// U+110000 marks an absent second or third scalar. A zero byte is
+// ordinary input and must never be mistaken for the end of a mapping.
+fn _translate(int at, int code, fn(int) -> int read) -> int {
+    let high = read(at + 2);
+    if high == 255 { return 0x110000; }
+    (code + (_case_word(at, |i| read(i)) | (high << 16))) & 0x1fffff
+}
+
+fn _mapping(int code, int flags, bool upper, fn(int) -> int read) -> (int, int, int) {
+    if code < 128 {
+        if upper && (flags & 2) != 0 { return (code - 32, 0x110000, 0x110000); }
+        if !upper && (flags & 4) != 0 { return (code + 32, 0x110000, 0x110000); }
+    }
+    let slot = flags >> 5;
+    if slot == 0 { return (code, 0x110000, 0x110000); }
+    let pool = _case_word(544, |i| read(i)) | (_case_word(546, |i| read(i)) << 16);
+    let at = pool + (slot - 1) * 18 + if upper { 9 } else { 0 };
+    (_translate(at, code, |i| read(i)),
+     _translate(at + 3, code, |i| read(i)),
+     _translate(at + 6, code, |i| read(i)))
+}
+
+fn _case_one(int code, bool upper) -> (int, int, int) {
+    let data = embed_bytes("unicode_case.bin");
+    let flags = _case_flags(code, |i| byte_at(data, i));
+    _mapping(code, flags, upper, |i| byte_at(data, i))
+}
+
+fn upper(text value) -> text {
+    let mut out = "";
+    let data = embed_bytes("unicode_case.bin");
+    for c in raw.iter_codepoints(value) {
+        let flags = _case_flags(c, |i| byte_at(data, i));
+        let letters = _mapping(c, flags, true, |i| byte_at(data, i));
+        text_push_codepoint(out, letters.0);
+        if letters.1 < 0x110000 { text_push_codepoint(out, letters.1); }
+        if letters.2 < 0x110000 { text_push_codepoint(out, letters.2); }
+    }
+    out
+}
+
+// Only whole-string lowercasing has a context-dependent rule.
+// After a cased letter and capital sigma, hold intervening ignorable
+// marks until the next significant scalar decides between σ and ς.
+fn lower(text value) -> text {
+    let mut out = "";
+    let mut marks = "";
+    let mut cased = false;
+    let mut sigma = false;
+    let data = embed_bytes("unicode_case.bin");
+    for c in raw.iter_codepoints(value) {
+        let flags = _case_flags(c, |i| byte_at(data, i));
+        let skip = (flags & 16) != 0;
+        if sigma && !skip {
+            text_push_codepoint(out, if (flags & 8) != 0 { 0x3c3 } else { 0x3c2 });
+            text_append(out, marks);
+            text_clear(marks);
+            sigma = false;
+        }
+        if c == 0x3a3 && cased {
+            sigma = true;
+        } else {
+            let letters = _mapping(c, flags, false, |i| byte_at(data, i));
+            if sigma {
+                text_push_codepoint(marks, letters.0);
+                if letters.1 < 0x110000 { text_push_codepoint(marks, letters.1); }
+            } else {
+                text_push_codepoint(out, letters.0);
+                if letters.1 < 0x110000 { text_push_codepoint(out, letters.1); }
+            }
+        }
+        if !skip { cased = (flags & 8) != 0; }
+    }
+    if sigma {
+        text_push_codepoint(out, 0x3c2);
+        text_append(out, marks);
+    }
+    out
+}
+
+// Split at a lowercase-to-uppercase transition. In a run of capitals,
+// delay the last one until we see whether it starts the following word.
+fn identifier_words(text value) -> list<text> {
+    let mut words = list<text>();
+    let mut word = "";
+    let mut previous = 0;
+    let mut pending = (0x110000, 0x110000, 0x110000);
+    let data = embed_bytes("unicode_case.bin");
+    for c in raw.iter_codepoints(value) {
+        let flags = _case_flags(c, |i| byte_at(data, i));
+        if pending.0 < 0x110000 {
+            if (flags & 2) != 0 && word != "" {
+                push(words, word);
+                text_clear(word);
+            }
+            text_push_codepoint(word, pending.0);
+            if pending.1 < 0x110000 { text_push_codepoint(word, pending.1); }
+            pending = (0x110000, 0x110000, 0x110000);
+        }
+        let capital = (flags & 4) != 0;
+        if ((flags & 1) == 0 || (capital && (previous & 2) != 0)) && word != "" {
+            push(words, word);
+            text_clear(word);
+        }
+        if (flags & 1) != 0 {
+            let letters = _mapping(c, flags, false, |i| byte_at(data, i));
+            if capital && (previous & 4) != 0 {
+                pending = letters;
+            } else {
+                text_push_codepoint(word, letters.0);
+                if letters.1 < 0x110000 { text_push_codepoint(word, letters.1); }
+            }
+        }
+        previous = flags;
+    }
+    if pending.0 < 0x110000 {
+        text_push_codepoint(word, pending.0);
+        if pending.1 < 0x110000 { text_push_codepoint(word, pending.1); }
+    }
+    if word != "" { push(words, word); }
+    words
+}

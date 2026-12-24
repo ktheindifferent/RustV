@@ -41,12 +41,12 @@ pub(crate) mod digests {
 }
 use digests::rustv as hashes;
 #[cfg(not(target_family = "wasm"))]
-#[path = "digest_stream.rs"]
+#[path = "hash/digest_stream.rs"]
 mod stream;
 #[cfg(not(target_family = "wasm"))]
 pub use stream::Sha1;
 #[cfg(not(target_family = "wasm"))]
-#[path = "sha256_stream.rs"]
+#[path = "hash/sha256_stream.rs"]
 mod stream256;
 #[cfg(not(target_family = "wasm"))]
 pub use stream256::Sha256;

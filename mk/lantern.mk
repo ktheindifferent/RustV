@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Native and WebAssembly Lantern engine targets.
+
+# The ordinary compiler stays offline and needs neither native submodule.
+# Restrict the default to Lantern targets so docs-only builds stay independent.
+LANTERN_SOURCE = $(or $(strip $(LANTERN_ENGINE_DIR)),$(CURDIR)/stdlib/lantern)
+.PHONY: compiler-lantern sdk-linux-lantern check-lantern
+compiler-lantern: compiler build/sound.rs build/light_pass.rs build/lantern_api.rs native/lighting.rs \
+    native/light_pass.rs native/clips.rs native/lantern.rs native/contact_stream.rs native/gamepad.rs \
+    native/effects.rs native/sprites.rs native/typeface.rs native/widgets.rs native/polygons.rs native/replay.rs \
+    native/replay_format.rs tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py stdlib/lantern.lock \
+    stdlib/sdl.lock
+	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" $(LANTERN_BINDING_TESTS)
+
+check-lantern: LANTERN_BINDING_TESTS := --test
+check-lantern: compiler-lantern
+	python3 tests/sdk/lantern_build.py "$(LANTERN_SOURCE)"
+	python3 tests/sdk/sdl_sources.py
+	python3 tests/sdk/launch.py build/lantern-local
+	python3 tests/sdk/lantern.py build/lantern-local
+	build/lantern-local/rustv1 test examples/lantern/tern_atlas.rv
+	build/lantern-local/rustv1 test examples/ai/flags.rv examples/ai/flag_lab.rv
+	build/lantern-local/rustv1 test examples/lantern/trace_scope.rv
+	build/lantern-local/rustv1 test examples/lantern/reef_roll.rv
+	build/lantern-local/rustv1 test examples/lantern/petal_post.rv
+	build/lantern-local/rustv1 test examples/ai/loupe.rv examples/ai/loupe_view.rv
+	build/lantern-local/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/windpost.rv
+
+sdk-linux-lantern: $(LINUX_SDK_INPUTS) check-lantern
+	python3 tools/package_backend.py --lantern
+
+# Opt-in cross compiler. Desktop-only builds need no WebAssembly sysroot.
+.PHONY: compiler-lantern-web check-lantern-web sdk-linux-lantern-web
+compiler-lantern-web: compiler-lantern
+	python3 tools/build_lantern_web.py "$(LANTERN_SOURCE)"
+
+check-lantern-web: check-lantern compiler-lantern-web docs
+	node tests/browser/typed_json.cjs build/lantern-local
+	node tests/browser/web_console.cjs build/lantern-local/rustv1 --compiled
+	node tests/browser/station_console.cjs build/lantern-local/rustv1
+	node tests/browser/voice_parity.cjs
+	python3 tests/compiler/diagnostics.py build/lantern-local
+	python3 tests/sdk/web_target.py build/lantern-local --compare-playground
+
+sdk-linux-lantern-web: $(LINUX_SDK_INPUTS) check-lantern-web
+	python3 tools/package_backend.py --lantern --web

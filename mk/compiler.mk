@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Offline dependency preparation and staged compiler builds.
+
+# Verify the shared source tree once for both Cargo builds. Repeated builds
+# which only compile .rv applications do not walk the source tree.
+build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) \
+    build/gitbox_research.rs build/gitbox_training_text.rs
+	python3 tools/vendor_sdk.py --prepare
+	touch $@
+
+SDK_INPUTS += $(VENDOR_INPUTS) build/vendor.toml
+build/rustv-import: $(IMPORT_INPUTS) build/toolchain.id build/vendor.toml
+	RUSTV_CORE_DIR="$(abspath build)" \
+	CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-Ctarget-feature=+crt-static" cargo build --locked --offline --config build/vendor.toml \
+	    --manifest-path tools/rust-import/Cargo.toml --release --target $(RUST_HOST) --target-dir build/rust-import-target
+	@set -eu; \
+	staged=$$(mktemp "$(@D)/.rustv-import.XXXXXXXX"); \
+	trap 'rm -f "$$staged"' EXIT; \
+	install -m 755 build/rust-import-target/$(RUST_HOST)/release/rustv-import "$$staged"; \
+	mv -f "$$staged" "$@"
+
+build/rustv: build/rustv1
+	ln -sfn rustv1 "$@"
+
+build/toolchain.id: FORCE
+	@mkdir -p build
+	@set -eu; id=$$(mktemp "$(@D)/.toolchain.XXXXXXXX"); \
+	trap 'rm -f "$$id"' EXIT; \
+	rustc -vV > "$$id"; chmod 644 "$$id"; \
+	cmp -s "$$id" "$@" || mv -f "$$id" "$@"
+
+# Running the docs and native builds together can start two identical
+# rustc invocations. Give each linker its own object files, then install
+# only a completed file. A failed build leaves the last one usable.
+# Date the output at the start of the job. An edit made during codegen
+# or linking must still be newer than the result on the next invocation.
+define compile_staged
+@set -eu; staged=$$(mktemp -d "$(@D)/.$(@F).XXXXXXXX"); \
+trap 'rm -rf "$$staged"' EXIT; \
+trap 'exit 1' HUP INT TERM; \
+: > "$$staged/started"; \
+$(1) -o "$$staged/$(@F)"; \
+touch -r "$$staged/started" "$$staged/$(@F)"; \
+mv -f "$$staged/$(@F)" "$@"
+endef
+
+build/rustv0: $(COMPILER_SOURCES) build/toolchain.id
+	$(call compile_staged,rustc --edition=2021 bootstrap/compiler.rs)
+
+$(STAGE1): $(COMPONENTS) build/rustv0
+	$(call compile_staged,build/rustv0 emit-sync --inline $(COMPONENTS))
+
+$(STAGE2): $(COMPONENTS) build/rustv1
+	$(call compile_staged,build/rustv1 emit-sync --inline $(COMPONENTS))
+
+build/rustv1: $(COMPILER_SOURCES) $(STAGE1)
+	$(call compile_stage,)
+
+DRIVER_LIBS = $(foreach name,rustix,--extern $(name)=build/$(filter stdlib-deps/lib$(name)-%.rlib,$(file <build/sdk-deps.list)))
+build/rustv-linux-driver: export RUSTV_CORE_DIR := $(abspath build)
+build/rustv-linux-driver: $(COMPILER_SOURCES) bootstrap/build_reuse.rs bootstrap/sdk_digest.rs \
+    stdlib/modules/hash/sha256_stream.rs $(STAGE1) build/digests.rs build/sdk-deps.list
+	$(call compile_stage,, -C opt-level=2 -C target-feature=+crt-static --cfg bundled_driver -L dependency=build/stdlib-deps $(DRIVER_LIBS))
+
+build/rustv-linker: bootstrap/linux_linker.rs build/toolchain.id
+	$(call compile_staged,rustc --edition=2021 -C target-feature=+crt-static $<)
+
+build/rustv2: $(COMPILER_SOURCES) $(STAGE2)
+	$(call compile_stage,-stage2)
+
+define compile_stage
+$(call compile_staged,RUSTV_SCANNER_RS="$(abspath build/scanner$(1).rs)" \
+rustc --edition=2021 $(2) --cfg rv_scanner bootstrap/compiler.rs)
+endef

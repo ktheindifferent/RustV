@@ -134,7 +134,7 @@ To draw your own particles, take a sample at any time. This example
 measures how far a spark falls when gravity is the only force. After the
 effect ends, use a stationary point instead.
 
-The [sampler](../../core/lantern_sparks.rv) runs in the core SDK, the
+The [sampler](../../core/lantern/lantern_sparks.rv) runs in the core SDK, the
 playground and [synchronous hosts](../embedded.md). It needs no window.
 [Sky Parade](../index.html#play/parade) uses the positions to draw
 longer trails and add a white highlight to every fourth spark.

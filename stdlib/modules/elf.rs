@@ -3,4 +3,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/elf.rs"));
-include!("elf_types.rs");
+include!("types/elf_types.rs");

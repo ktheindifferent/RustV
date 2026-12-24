@@ -48,6 +48,6 @@ sidecars together when preparing a consistent copy.
 - Writes, multiple statements, attachment of another database and
   schema changes fail. This package exposes no write or migration API.
 
-Run `python3 tests/sqlite_snapshot.py build/rustv0 build/rustv1` on a
+Run `python3 tests/library/sqlite_snapshot.py build/rustv0 build/rustv1` on a
 native development SDK. The test creates its own database and checks both
 successful and rejected reads, including an uncommitted WAL update.

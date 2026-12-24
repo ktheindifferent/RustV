@@ -64,6 +64,7 @@ pub mod http_stream;
 // Native loopback servers share the transport. The WebAssembly SDK
 // imports the HTTP codec directly and has no socket runtime.
 #[doc(hidden)]
+#[path = "http/http_listener.rs"]
 pub mod http_listener;
 pub mod tokenizer;
 pub mod packed;
@@ -99,7 +100,9 @@ pub mod numeric;
 pub mod parallel;
 #[cfg(feature = "full")]
 pub mod syntax;
+#[path = "regex/regex_text.rs"]
 mod regex_text;
+#[path = "regex/replace.rs"]
 mod replace;
 pub mod regex {
     pub use super::regex_text::rv_escape;
@@ -107,16 +110,21 @@ pub mod regex {
 }
 
 #[cfg(feature = "full")]
+#[path = "json/json_snapshot.rs"]
 mod json_snapshot;
 #[cfg(feature = "full")]
 use rustv_zstd as zstandard;
 pub mod json;
+#[path = "json/json_scan.rs"]
 mod json_scan;
 pub mod url;
 #[cfg(feature = "full")]
 pub mod http;
+#[path = "csv/csv_format.rs"]
 mod csv_format;
+#[path = "csv/csv_stream.rs"]
 mod csv_stream;
+#[path = "csv/csv_typed.rs"]
 mod csv_typed;
 pub mod csv {
     pub use super::csv_typed::*;
@@ -127,15 +135,22 @@ pub mod xml;
 pub mod wav;
 pub mod encoding;
 pub mod log;
+#[path = "random/entropy.rs"]
 mod entropy;
+#[path = "random/random_stream.rs"]
 mod random_stream;
+#[path = "random/seeded.rs"]
 mod seeded;
 pub mod random;
 pub mod ranges;
 pub mod time;
+#[path = "task/task_cache.rs"]
 mod task_cache;
+#[path = "task/task_channels.rs"]
 mod task_channels;
+#[path = "task/task_jobs.rs"]
 mod task_jobs;
+#[path = "task/task_pool.rs"]
 mod task_pool;
 pub mod task {
     pub use super::task_cache::*;
@@ -177,10 +192,13 @@ pub mod git;
 pub mod lfs;
 pub mod io;
 #[cfg(unix)]
+#[path = "net/local_socket.rs"]
 mod local_socket;
 #[cfg(windows)]
+#[path = "net/local_socket_windows.rs"]
 mod local_socket_windows;
 #[cfg(not(any(unix, windows)))]
+#[path = "net/local_socket_unavailable.rs"]
 mod local_socket_unavailable;
 pub mod process;
 
@@ -188,16 +206,27 @@ pub mod bytes;
 
 #[path = "../tree_walk.rs"]
 mod tree_walk;
+#[path = "fs/fs_copy.rs"]
 mod fs_copy;
+#[path = "fs/fs_directory.rs"]
 mod fs_directory;
+#[path = "fs/fs_paths.rs"]
 mod fs_paths;
+#[path = "fs/fs_read.rs"]
 mod fs_read;
+#[path = "fs/fs_write.rs"]
 mod fs_write;
+#[path = "fs/scoped_fs.rs"]
 mod scoped_fs;
+#[path = "fs/file_stream.rs"]
 mod file_stream;
+#[path = "fs/watch.rs"]
 mod watch;
+#[path = "fs/file_stamp.rs"]
 mod file_stamp;
+#[path = "fs/stamped_read.rs"]
 mod stamped_read;
+#[path = "fs/staged_text.rs"]
 mod staged_text;
 pub mod fs {
     pub use super::fs_write::{
@@ -366,9 +395,10 @@ pub mod env {
 }
 
 #[cfg(unix)]
+#[path = "platform/private_state.rs"]
 mod private_state;
 #[cfg(windows)]
-#[path = "private_state_windows.rs"]
+#[path = "platform/private_state_windows.rs"]
 mod private_state;
 #[cfg(all(feature = "full", any(unix, windows)))]
 pub mod service;
@@ -379,9 +409,11 @@ pub mod vault;
 pub mod desktop;
 
 #[cfg(all(feature = "full", not(any(unix, windows))))]
+#[path = "platform/admin_unavailable.rs"]
 mod admin_unavailable;
 #[cfg(all(feature = "full", not(any(unix, windows))))]
 pub use admin_unavailable::{service,vault};
 
 #[cfg(windows)]
+#[path = "platform/windows_private.rs"]
 mod windows_private;

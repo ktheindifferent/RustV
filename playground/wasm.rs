@@ -16,12 +16,12 @@ mod light_pass;
 mod frontend;
 #[path = "../native/polygons.rs"]
 mod polygons;
-#[path = "../stdlib/modules/seeded.rs"]
+#[path = "../stdlib/modules/random/seeded.rs"]
 mod seeded;
 use seeded as random;
 #[path = "../stdlib/modules/url.rs"]
 mod url;
-#[path = "../stdlib/modules/regex_text.rs"]
+#[path = "../stdlib/modules/regex/regex_text.rs"]
 mod regex_text;
 #[path = "../stdlib/modules/math_values.rs"]
 mod math;
@@ -97,12 +97,12 @@ mod encoding {
     use crate as rustv_modules;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/encoding.rs"));
 }
-#[path = "../stdlib/modules/auth.rs"]
+#[path = "../stdlib/modules/hash/auth.rs"]
 mod crypto;
 #[path = "../stdlib/modules/color.rs"]
 mod color;
 #[allow(unused_imports)]
-#[path = "../stdlib/modules/csv_format.rs"]
+#[path = "../stdlib/modules/csv/csv_format.rs"]
 mod csv_format;
 #[path = "../stdlib/modules/docopt.rs"]
 mod docopt;
@@ -122,11 +122,11 @@ mod qr;
 mod raster;
 #[path = "../stdlib/modules/sdl.rs"]
 mod sdl;
-#[path = "../stdlib/modules/json_scan.rs"]
+#[path = "../stdlib/modules/json/json_scan.rs"]
 mod json_scan;
 // The playground uses only the dynamic and direct JSON writers.
 #[allow(unused_imports)]
-#[path = "../stdlib/modules/json_value.rs"]
+#[path = "../stdlib/modules/json/json_value.rs"]
 mod json;
 #[path = "../stdlib/modules/toml.rs"]
 mod settings;

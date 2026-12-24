@@ -3,4 +3,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/plot.rs"));
-include!("plot_types.rs");
+include!("types/plot_types.rs");

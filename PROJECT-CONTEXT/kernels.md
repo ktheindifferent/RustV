@@ -1,36 +1,36 @@
 # Kernel development
 
-Run `python3 tests/docs_api.py --from-source --stages` after building all three stages to compare emitted headers and slice modules. For examples in [the native API](../docs/api/native.md) keep records and options inside RustV functions. Export a wrapper with ABI-supported fields or buffers when a callback accepts a canvas, event or tick.
+Run `python3 tests/sdk/docs_api.py --from-source --stages` after building all three stages to compare emitted headers and slice modules. For examples in [the native API](../docs/api/native.md) keep records and options inside RustV functions. Export a wrapper with ABI-supported fields or buffers when a callback accepts a canvas, event or tick.
 
 [Build and boot a kernel](../docs/kernels.md) documents the x64 handoff. The RustV host command in `examples/os/compile.rv` injects a small typed entry adapter before `build-lib`. It runs the compiler directly with path arguments, keeps the archive in an owned temporary directory and stages the output after linking. A raw archive or object skips type checking. The application assumes a trusted x86-64 System V kernel object from a Linux compiler.
 
 - `core/buffer.rv` checks disjoint fixed-offset patches before applying them. `core/elf.rv` reads archives and ELF32/64 and emits ELF64. Segment permissions and section flags have different bit assignments. Keep declared zero-filled memory separate from stored bytes.
 - `core/uefi.rv` selects the first defining archive member, assigns page-separated code, constants and writable data, and emits an EFIAPI adapter. Symbol references use image-relative virtual addresses. Absolute pointers, including GOT slots and the image-base anchor, become DIR64 entries in `core/pe.rv`. The adapter uses the firmware stack with Microsoft x64 shadow space until [ExitBootServices](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) succeeds. It then masks interrupts, switches stacks and passes three pairs of words to the program. Do not insert more firmware calls between GetMemoryMap and ExitBootServices.
-- `core/pe.rv` writes 512-byte file blocks and 4 KiB sections. The boot record, resource, map reservation, workspace and stack all live inside the image. PE zero-fill keeps the large reservations out of the file. Header offsets are shared with `core/native_boot.rv` and the independent raw decoder in `tests/uefi_kernel.rv`. The example uses typed records.
-- `core/native_*.rv` provides allocation-free byte fields, the boot record, two-bit physical frame pools and RGBX/BGRX surfaces. `bootstrap/synchronous.rs` registers these sources for both the static and slice ABIs. Public record aliases belong here too. The signature tools scan the same source prefix. Use `python3 tools/standard_signatures.py --write` and `python3 tools/target_matrix.py --write` after changes.
-- A physical address is an unsigned integer. Only borrowed windows grant access to memory. The frame importer scans descriptors in firmware order, temporarily marks reservations to catch overlap, then removes those marks before publishing the pool header. Changes to the boot protocol need both typed and raw coverage. `make check-os` boots `tests/native_fields.rv`, `tests/native_memory.rv` and `tests/native_surface.rv` for packed field, allocator and rectangle checks. Run `python3 tests/native_library.py` after building all three compiler stages.
+- `core/pe.rv` writes 512-byte file blocks and 4 KiB sections. The boot record, resource, map reservation, workspace and stack all live inside the image. PE zero-fill keeps the large reservations out of the file. Header offsets are shared with `core/native/native_boot.rv` and the independent raw decoder in `tests/programs/kernel/uefi_kernel.rv`. The example uses typed records.
+- `core/native/native_*.rv` provides allocation-free byte fields, the boot record, two-bit physical frame pools and RGBX/BGRX surfaces. `bootstrap/synchronous.rs` registers these sources for both the static and slice ABIs. Public record aliases belong here too. The signature tools scan the same source prefix. Use `python3 tools/standard_signatures.py --write` and `python3 tools/target_matrix.py --write` after changes.
+- A physical address is an unsigned integer. Only borrowed windows grant access to memory. The frame importer scans descriptors in firmware order, temporarily marks reservations to catch overlap, then removes those marks before publishing the pool header. Changes to the boot protocol need both typed and raw coverage. `make check-os` boots `tests/programs/kernel/native_fields.rv`, `tests/programs/kernel/native_memory.rv` and `tests/programs/kernel/native_surface.rv` for packed field, allocator and rectangle checks. Run `python3 tests/interop/native_library.py` after building all three compiler stages.
 
-- `core/native_heap.rv` is a best-fit allocator over caller-owned bytes with a 48-byte header and 40-byte span records. It validates the complete span chain before copying or publishing a generation. Never infer a live allocation from header-shaped bytes inside user data. Run `make check-os` to exercise `tests/native_heap.rv` with fragmented storage and `tests/native_arrays.rv` with generic and nested arrays.
+- `core/native/native_heap.rv` is a best-fit allocator over caller-owned bytes with a 48-byte header and 40-byte span records. It validates the complete span chain before copying or publishing a generation. Never infer a live allocation from header-shaped bytes inside user data. Run `make check-os` to exercise `tests/programs/kernel/native_heap.rv` with fragmented storage and `tests/programs/kernel/native_arrays.rv` with generic and nested arrays.
 
-Run `make compiler-os`, then `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{buffer,elf,pe,uefi}.rv`. For repeated inputs use `python3 tools/contracts.py stdlib.buffer stdlib.elf stdlib.pe stdlib.uefi --stage 2 --cases 256 --seed 20261223`. Generated objects stay in memory. The tests compare byte extents, symbolic zero-fill, relocation widths and boot record offsets without executing the generated bytes. On x86-64 Linux with GNU timeout, QEMU and OVMF, `make check-os` also runs `tests/uefi_qemu.rv`. For independent inspection use `build/rustv-os examples/os/boot_card.rv -o build/report.efi` and `objdump -x build/report.efi`. The screenshot in `docs/assets/boot-card.png` comes from the QEMU monitor’s `screendump` command with the default settings in the guide.
+Run `make compiler-os`, then `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{buffer,elf,pe,uefi}.rv`. For repeated inputs use `python3 tools/contracts.py stdlib.buffer stdlib.elf stdlib.pe stdlib.uefi --stage 2 --cases 256 --seed 20261223`. Generated objects stay in memory. The tests compare byte extents, symbolic zero-fill, relocation widths and boot record offsets without executing the generated bytes. On x86-64 Linux with GNU timeout, QEMU and OVMF, `make check-os` also runs `tests/programs/kernel/uefi_qemu.rv`. For independent inspection use `build/rustv-os examples/os/boot_card.rv -o build/report.efi` and `objdump -x build/report.efi`. The screenshot in `docs/assets/boot-card.png` comes from the QEMU monitor’s `screendump` command with the default settings in the guide.
 
 ## Exception frames
 
-`core/native_fault.rv` builds inactive GDT, TSS and IDT pages. Check nonoverlap and canonical ranges before writing. The IST entries select four dedicated stacks. The saved frame has 24 little-endian words including CR2, CR3 and uniform vector and error slots. See [the native guide](../docs/api/native.md#inspect-an-x64-fault) for the order. The software prefix makes a raw hardware stack unsuitable for this decoder. The frame preserves all error bits even when only some have named fields.
+`core/native/native_fault.rv` builds inactive GDT, TSS and IDT pages. Check nonoverlap and canonical ranges before writing. The IST entries select four dedicated stacks. The saved frame has 24 little-endian words including CR2, CR3 and uniform vector and error slots. See [the native guide](../docs/api/native.md#inspect-an-x64-fault) for the order. The software prefix makes a raw hardware stack unsuitable for this decoder. The frame preserves all error bits even when only some have named fields.
 
 Run `python3 tools/contracts.py kernel.fault kernel.pages --stage 2 --cases 256`. The cases in `tests/contracts/kernel/fault.rv` use the existing page-table workspace and check addresses in both halves, all 256 vectors, reserved bits, frame indexes, failed-write boundaries and text reports.
 
-`--faults` and `--fault-handler` in `examples/os/compile.rv` opt a source kernel into this layout. `core/uefi_link.rv` selects entry modes before relocation. `core/uefi_fault.rv` emits one page of setup, terminal exception code and 256 fixed-stride stubs. The loader reserves 71 zero-fill pages after the memory map budget, before optional page storage. Keeping the space outside the serialized data saves 284 KiB per image. The two descriptor pages remain writable through LTR, then read-only after CR3 changes. `native.x64_fault_map` leaves four separate guards and the ordinary stack guard unmapped. Vector 255 handles abort only after LIDT. A second entry stops without calling RustV again.
+`--faults` and `--fault-handler` in `examples/os/compile.rv` opt a source kernel into this layout. `core/uefi/uefi_link.rv` selects entry modes before relocation. `core/uefi/uefi_fault.rv` emits one page of setup, terminal exception code and 256 fixed-stride stubs. The loader reserves 71 zero-fill pages after the memory map budget, before optional page storage. Keeping the space outside the serialized data saves 284 KiB per image. The two descriptor pages remain writable through LTR, then read-only after CR3 changes. `native.x64_fault_map` leaves four separate guards and the ordinary stack guard unmapped. Vector 255 handles abort only after LIDT. A second entry stops without calling RustV again.
 
-Run `make check-os`. `tests/uefi_qemu.rv` and `tests/uefi_faults.rv` share setup. Hold the QMP connection until the NMI arrival marker. Closing immediately can drop the command. `tests/native_fault.rv` deliberately hits a guard page or a bounds check in a disposable guest. The handler checks saved registers, the fault address and root. `tests/contracts/stdlib/uefi.rv` checks linker aliases, vector encodings, device combinations and file size. See [the kernel guide](../docs/kernels.md#stop-on-a-kernel-fault) for the terminal callback contract.
+Run `make check-os`. `tests/programs/kernel/uefi_qemu.rv` and `tests/programs/kernel/uefi_faults.rv` share setup. Hold the QMP connection until the NMI arrival marker. Closing immediately can drop the command. `tests/programs/kernel/native_fault.rv` deliberately hits a guard page or a bounds check in a disposable guest. The handler checks saved registers, the fault address and root. `tests/contracts/stdlib/uefi.rv` checks linker aliases, vector encodings, device combinations and file size. See [the kernel guide](../docs/kernels.md#stop-on-a-kernel-fault) for the terminal callback contract.
 
-`--symbols` is independent of the handoff mode. `core/uefi_link.rv` retains nonempty linked ELF function spans and recognizes the SDK's `rv_` names, including private `source_N` partitions. Compiler inlining can remove an entry. `examples/os/compile.rv` scans top-level function names with `std source` and records final path components and declaration lines only. `uefi.with_symbols` opts an image into the `RVSYMS01` extension. The fixed header stays 160 bytes. Resource offset 136 skips the aligned table, so existing resource and ACPI readers need no adjustment.
+`--symbols` is independent of the handoff mode. `core/uefi/uefi_link.rv` retains nonempty linked ELF function spans and recognizes the SDK's `rv_` names, including private `source_N` partitions. Compiler inlining can remove an entry. `examples/os/compile.rv` scans top-level function names with `std source` and records final path components and declaration lines only. `uefi.with_symbols` opts an image into the `RVSYMS01` extension. The fixed header stays 160 bytes. Resource offset 136 skips the aligned table, so existing resource and ACPI readers need no adjustment.
 
-The extension contains an eight-byte signature, count and unpadded length as little-endian u32, then sorted 20-byte entries (RVA, size, declaration line, table-relative string offset as u32, name and file lengths as u16). `core/native_fault.rv` resolves an absolute address without dereferencing it, checks only the search path and selected record, then appends to the saved report. Use `python3 tools/contracts.py kernel.fault stdlib.uefi --stage 2 --cases 256`. The QEMU guard test checks the name and declaration line independently of the optimizer's byte displacement. Keep the expected line in `tests/uefi_faults.rv` synchronized with `tests/native_fault.rv`.
+The extension contains an eight-byte signature, count and unpadded length as little-endian u32, then sorted 20-byte entries (RVA, size, declaration line, table-relative string offset as u32, name and file lengths as u16). `core/native/native_fault.rv` resolves an absolute address without dereferencing it, checks only the search path and selected record, then appends to the saved report. Use `python3 tools/contracts.py kernel.fault stdlib.uefi --stage 2 --cases 256`. The QEMU guard test checks the name and declaration line independently of the optimizer's byte displacement. Keep the expected line in `tests/programs/kernel/uefi_faults.rv` synchronized with `tests/programs/kernel/native_fault.rv`.
 
 ## Four-level paging
 
-`core/native_paging.rv` owns inactive table storage. The first 4 KiB hold a header and three-byte parent offsets. Page one is the PML4. Table indices start at one and the hardware root is a physical byte address. Check the whole tree and range before edits. The count of missing prefixes must include each new PDPT, PD and PT once even when a range crosses several boundaries. `tests/native_paging.rv` checks actual entry bits, allocation failure, duplicate links, canonical boundaries and transitions between all three leaf sizes. Run `python3 tools/contracts.py kernel.paging kernel.pages --stage 2 --cases 256` to check address limits, flag combinations and failed edits in memory. The `test_kernel_pages_` cases get a fixed 1 MiB output from `tests/contracts/kernel_host.rs` to match the EFI private tables. They share `boot_fixture` with the frame allocator tests. Verify that failed range edits preserve every byte, that merging needs uniform permissions and that neither end of the stack guard translates.
+`core/native/native_paging.rv` owns inactive table storage. The first 4 KiB hold a header and three-byte parent offsets. Page one is the PML4. Table indices start at one and the hardware root is a physical byte address. Check the whole tree and range before edits. The count of missing prefixes must include each new PDPT, PD and PT once even when a range crosses several boundaries. `tests/programs/kernel/native_paging.rv` checks actual entry bits, allocation failure, duplicate links, canonical boundaries and transitions between all three leaf sizes. Run `python3 tools/contracts.py kernel.paging kernel.pages --stage 2 --cases 256` to check address limits, flag combinations and failed edits in memory. The `test_kernel_pages_` cases get a fixed 1 MiB output from `tests/contracts/kernel_host.rs` to match the EFI private tables. They share `boot_fixture` with the frame allocator tests. Verify that failed range edits preserve every byte, that merging needs uniform permissions and that neither end of the stack guard translates.
 
 `examples/os/compile.rv` generates two typed entry points for `--paging`. `core/uefi.rv` passes the record and private 1 MiB table storage, three 16-bit section page indices and the physical width to the setup function. Keep its spacing in sync with `x64_boot_map` and `tests/contracts/stdlib/uefi.rv`. After a successful handoff only mapped windows are accessible. On setup failure halt without returning to firmware. Use `make check-os` for graphic and headless boots and the no-NX case. To inspect active mappings, follow [the paging guide](../docs/kernels.md#use-four-level-paging). Live table editing, five-level paging and interrupt handlers remain outside this adapter.
 
@@ -38,7 +38,7 @@ The extension contains an eight-byte signature, count and unpadded length as lit
 
 The [boot disk guide](../docs/kernels.md#build-a-boot-disk) covers `.img` output. `examples/os/compile.rv` verifies the partition tables and reads back the exact EFI file before staging the result. The 512-byte LBA 2048 start is shared with the FAT hidden sector field. `examples/os/inspect.rv` reads regular files only. A fixed disk ID and partition ID make the image layout repeatable for identical input bytes.
 
-- `core/disk.rv` handles the protective MBR, GPT and mixed-endian GUIDs. Validate each copy independently. A valid backup suffices for inspection. Two good copies that disagree are ambiguous. The image writer uses 128 entries per table. `tests/contracts/stdlib/disk.rv` recomputes CRCs independently through `hash.crc32` before checking invalid metadata. The playground uses that existing RustV checksum through `core/disk_playground.rv`. Keep the compiled-only boundary before `efi_disk` since even an empty partition wrapper exceeds the browser buffer budget.
+- `core/disk.rv` handles the protective MBR, GPT and mixed-endian GUIDs. Validate each copy independently. A valid backup suffices for inspection. Two good copies that disagree are ambiguous. The image writer uses 128 entries per table. `tests/contracts/stdlib/disk.rv` recomputes CRCs independently through `hash.crc32` before checking invalid metadata. The playground uses that existing RustV checksum through `core/uefi/disk_playground.rv`. Keep the compiled-only boundary before `efi_disk` since even an empty partition wrapper exceeds the browser buffer budget.
 - `core/fat.rv` uses the shared geometry decoder and rejects cyclic chains. `fat.check` also accounts for cross-links and lost clusters. The writer reserves explicit names before assigning short aliases, uses a fixed creation date and emits both FAT32 boot records and free-space hints. `tests/contracts/stdlib/fat.rv` covers malformed tables, split UTF-16 pairs, fragmented files and directory growth. The playground shares `core/unicode.rv` with the synchronous target for conversions.
 
 Run `make check-os` for the contracts and an OVMF boot from a raw disk. To check interoperability, build `build/boot.img` as in the guide. Run `sgdisk -v build/boot.img` and `mdir -i build/boot.img@@1048576 ::/EFI/BOOT`. For the default size, use `dd if=build/boot.img of=build/esp.fat bs=1M skip=1 count=64 status=none` followed by `fsck.fat -n build/esp.fat`. These checks require no mounted filesystems.
@@ -47,11 +47,11 @@ The reference targets are QEMU q35 with standard VGA and no video. The linker ha
 
 ### Sector-by-sector partition discovery
 
-`core/disk_tables.rv` holds the header geometry and slot checks used in
-both `core/disk.rv` and `core/native_partitions.rv`. Keep the companion
+`core/uefi/disk_tables.rv` holds the header geometry and slot checks used in
+both `core/disk.rv` and `core/native/native_partitions.rv`. Keep the companion
 source in the module recipe, compiler, Playground, contract inventory
 and portable SDK. The host still limits whole images to 128 MiB.
-`core/native_gpt.rv` stores a cursor, both header sectors, both exact
+`core/native/native_gpt.rv` stores a cursor, both header sectors, both exact
 entry arrays and a reusable two-byte index per slot. Reusing that index
 for two heap sorts bounds the work for duplicate identifiers and overlaps.
 Preserve empty slots and ignore final-sector padding outside the CRC.
@@ -60,7 +60,7 @@ can survive invalid bytes in the other. Never choose between two valid
 but different tables or assume an I/O error is a blank sector.
 
 Run `python3 tools/contracts.py kernel.partitions stdlib.disk --stage 2 --cases 320`.
-`make check-os` exercises `tests/native_partitions.rv` at four sector sizes,
+`make check-os` exercises `tests/programs/kernel/native_partitions.rv` at four sector sizes,
 then `examples/os/volumes.rv` over ATA with damaged and conflicting copies.
 See [the launch instructions](../docs/kernels.md#find-partitions-on-a-disk).
 Use `sgdisk -v build/volumes.raw` and `mdir -i build/volumes.raw@@262144 ::/Current`
@@ -68,13 +68,13 @@ to check the sample layout and long filenames independently.
 
 ### Freestanding file access
 
-`core/fat_tables.rv` is compiled twice. The hosted `fat` module and the `native` readers supply different byte readers to the same geometry, link and short-name helpers. Keep the extra source in the module emitter, packaged source inventories and stage comparisons when changing these helpers. The native variant in `core/native_fat.rv` borrows the entire volume. Directory traversal uses an opaque byte cursor and one reusable scratch window. Reopen a file after changing a volume. There is no whole-volume ownership scan on this path, so use hosted `fat.check` to diagnose cross-links and orphaned chains.
+`core/uefi/fat_tables.rv` is compiled twice. The hosted `fat` module and the `native` readers supply different byte readers to the same geometry, link and short-name helpers. Keep the extra source in the module emitter, packaged source inventories and stage comparisons when changing these helpers. The native variant in `core/native/native_fat.rv` borrows the entire volume. Directory traversal uses an opaque byte cursor and one reusable scratch window. Reopen a file after changing a volume. There is no whole-volume ownership scan on this path, so use hosted `fat.check` to diagnose cross-links and orphaned chains.
 
 Keep the hosted `_oem` and native `_fat_alias` padding rules aligned. Trim only trailing byte `0x20` before decoding. Trimming Unicode whitespace merged distinct names ending in `0xff` and hid control bytes. Both suites cover the entire extended code page. The native suite also checks the initial `0x05` escape for `0xe5`, the deletion marker. `mtools` reads both short names separately. Some disk checkers reject nonbreaking spaces in a volume label, so the hosted test checks decoding without changing label creation.
 
 Run `python3 tools/contracts.py kernel.fat stdlib.fat --stage 2 --sdk-coverage --cases 256 --timeout 720` for short aliases, split UTF-16 pairs, fragmentation, mirroring, invalid cursors and failed copies. `make check-os` boots [Cabinet](../docs/kernels.md#read-a-fat-volume-after-boot) against a standalone volume and archived paths. To check the example writer independently, run `fsck.fat -n build/survey.fat` and `mdir -i build/survey.fat ::` after generating it with the guide.
 
-`core/native_fat_stream.rv` reads a stable disk one sector at a time.
+`core/native/native_fat_stream.rv` reads a stable disk one sector at a time.
 Keep state independent of the borrowed ATA sector across callbacks. The
 path can overlap the workspace on entry. Record its component boundary
 and copy it before initialization. The 2,496-byte fixed part stores the
@@ -94,7 +94,7 @@ overwrites each input sector to detect retained borrows.
 Run `python3 tools/contracts.py kernel.fat --stage 2 --cases 512` for
 wrong-sector retries, partial ranges, FAT12 links crossing pages, split
 surrogates, active FAT32 tables and corruption. `make check-os` runs
-`stream_checks` in `tests/uefi_qemu.rv` against raw and partitioned
+`stream_checks` in `tests/programs/kernel/uefi_qemu.rv` against raw and partitioned
 volumes with a separate host CRC. See [File Reader](../docs/kernels.md#open-a-file-on-a-second-disk).
 For independent coverage, format a file with `mkfs.fat`, copy files
 with `mcopy` and check the runs with `mshowfat`. The viewer can read
@@ -103,23 +103,23 @@ paths. Physical hardware remains unverified.
 
 ## Boot archives
 
-`core/cpio.rv` supplies one bounded header, path and archive validator to `core/initrd.rv` and `core/native_initrd.rv`. Register the same source in the synchronous module, native generation, SDK source lists and playground. Keep the fixed array types in the native algorithm imports in `bootstrap/synchronous.rs`. The native reader indexes at most 1,024 paths with 2,048 stack words, compares exact names on collision and checks ancestor conflicts in a second pass. A single entry read cannot validate the rest of the archive. See [the CLI guide](../docs/kernels.md#pack-named-boot-files).
+`core/cpio.rv` supplies one bounded header, path and archive validator to `core/initrd.rv` and `core/native/native_initrd.rv`. Register the same source in the synchronous module, native generation, SDK source lists and playground. Keep the fixed array types in the native algorithm imports in `bootstrap/synchronous.rs`. The native reader indexes at most 1,024 paths with 2,048 stack words, compares exact names on collision and checks ancestor conflicts in a second pass. A single entry read cannot validate the rest of the archive. See [the CLI guide](../docs/kernels.md#pack-named-boot-files).
 
-Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/initrd.rv` and `python3 tools/contracts.py kernel.initrd --stage 2 --cases 256`. `make check-os` boots `tests/native_initrd.rv` with a standalone archive and again with checksums, paging and the minimum stack. For interoperability run `cpio -it < build/files.cpio` after the guide commands. To check the other direction, create an uncompressed GNU cpio archive with `-o -H newc` or `-o -H crc` and run `build/inspect --initrd FILE`.
+Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/initrd.rv` and `python3 tools/contracts.py kernel.initrd --stage 2 --cases 256`. `make check-os` boots `tests/programs/kernel/native_initrd.rv` with a standalone archive and again with checksums, paging and the minimum stack. For interoperability run `cpio -it < build/files.cpio` after the guide commands. To check the other direction, create an uncompressed GNU cpio archive with `-o -H newc` or `-o -H crc` and run `build/inspect --initrd FILE`.
 
 ## Firmware snapshots
 
-`core/native_acpi.rv` reads borrowed ACPI tables. `core/native_tables.rv` uses `native.acpi_request` to validate one source and destination at a time. The collector in `examples/os/compile.rv` and the bounded copy loop in `core/uefi.rv` run after boot services exit and before page setup. The handoff uses the zero-filled 512 KiB reservation immediately before the memory map so that the existing boot header, named archive and page permissions stay compatible. The adapter permits at most 520 calls for two passes over up to 256 entries plus the root reads. A failed root or skipped child is recoverable. Only firmware ranges validated against the final map can be copied. Keep raw addresses out of the RustV pointer API.
+`core/native/native_acpi.rv` reads borrowed ACPI tables. `core/native/native_tables.rv` uses `native.acpi_request` to validate one source and destination at a time. The collector in `examples/os/compile.rv` and the bounded copy loop in `core/uefi.rv` run after boot services exit and before page setup. The handoff uses the zero-filled 512 KiB reservation immediately before the memory map so that the existing boot header, named archive and page permissions stay compatible. The adapter permits at most 520 calls for two passes over up to 256 entries plus the root reads. A failed root or skipped child is recoverable. Only firmware ranges validated against the final map can be copied. Keep raw addresses out of the RustV pointer API.
 
-Run `python3 tools/contracts.py kernel.acpi stdlib.uefi --stage 2 --cases 256`. `make check-os` boots `tests/native_tables.rv` with a named archive under q35 and OVMF on one and four vCPUs. In the debug trace `A` means collection returned, even if no valid snapshot resulted. See [Capture firmware tables](../docs/kernels.md#capture-firmware-tables). The [timer adapter](#timed-callbacks) also uses the captured FADT. Hardware beyond OVMF and processor startup remain unverified.
+Run `python3 tools/contracts.py kernel.acpi stdlib.uefi --stage 2 --cases 256`. `make check-os` boots `tests/programs/kernel/native_tables.rv` with a named archive under q35 and OVMF on one and four vCPUs. In the debug trace `A` means collection returned, even if no valid snapshot resulted. See [Capture firmware tables](../docs/kernels.md#capture-firmware-tables). The [timer adapter](#timed-callbacks) also uses the captured FADT. Hardware beyond OVMF and processor startup remain unverified.
 
 ## PCI configuration
 
-`core/native_pci.rv` inspects borrowed snapshots. Validate complete capability chains before returning a match. Bound a record's body by the nearest higher offset in configuration space because a linked list can run backwards. BAR sizes must come from a separate resource description.
+`core/native/native_pci.rv` inspects borrowed snapshots. Validate complete capability chains before returning a match. Bound a record's body by the nearest higher offset in configuration space because a linked list can run backwards. BAR sizes must come from a separate resource description.
 
 `core/uefi.rv` emits the optional `--pci` adapter before the final memory map. It uses UEFI LocateHandle, HandleProtocol, GetLocation and Pci.Read with the x64 firmware calling convention. Keep the 77,824-byte reservation immediately before the ACPI area or map so existing ACPI offsets remain valid. The first page holds `RVPCI001`, two 64-bit counts and cleared scratch space. Up to 256 records follow with four 64-bit coordinates and 256 configuration bytes each. A missed read never advances the write pointer. Check `handles` against `count`. This is a boot snapshot without a live access mechanism.
 
-Run `python3 tools/contracts.py kernel.pci stdlib.uefi --stage 2 --cases 256` and `make check-os`. The boot checks in `tests/native_pci.rv` and `tests/uefi_qemu.rv` cover q35 without display, with VGA and with a PCIe root port, xHCI and a downstream virtio function. The [kernel guide](../docs/kernels.md#collect-pci-devices) reproduces the expanded configuration.
+Run `python3 tools/contracts.py kernel.pci stdlib.uefi --stage 2 --cases 256` and `make check-os`. The boot checks in `tests/programs/kernel/native_pci.rv` and `tests/programs/kernel/uefi_qemu.rv` cover q35 without display, with VGA and with a PCIe root port, xHCI and a downstream virtio function. The [kernel guide](../docs/kernels.md#collect-pci-devices) reproduces the expanded configuration.
 
 ## Packed record generation
 
@@ -132,21 +132,21 @@ width of any embedded record including gaps. The eight-level and
 128-element bounds apply after expansion. `packed.emit_all` merges
 shared definitions and checks for conflicts before emitting code. The
 grouped writer calls `valid_Name` for every child before making changes.
-`tests/native_records.rv` checks failure on the last slot of the
+`tests/programs/kernel/native_records.rv` checks failure on the last slot of the
 [partition table](../docs/kernels.md#describe-a-partition-table) and
 compares the generated reader with the native decoder in QEMU.
 
-The [shared record example](../docs/kernels.md#share-a-binary-record) uses `examples/os/samples.rvp` with `scope_data.rv` on the host and `scope.rv` in a freestanding kernel. Keep `.rvp` examples in `SDK_GUIDES`, `tools/package_backend.py` and `tools/build_portable_sdk.py`. Run `python3 tools/contracts.py stdlib.source stdlib.packed --stage 2 --cases 256` for parser and byte checks. `make check-os` exercises generation through `examples/os/compile.rv` and boots the graph and a malformed final frame in `tests/uefi_qemu.rv`.
+The [shared record example](../docs/kernels.md#share-a-binary-record) uses `examples/os/samples.rvp` with `scope_data.rv` on the host and `scope.rv` in a freestanding kernel. Keep `.rvp` examples in `SDK_GUIDES`, `tools/package_backend.py` and `tools/build_portable_sdk.py`. Run `python3 tools/contracts.py stdlib.source stdlib.packed --stage 2 --cases 256` for parser and byte checks. `make check-os` exercises generation through `examples/os/compile.rv` and boots the graph and a malformed final frame in `tests/programs/kernel/uefi_qemu.rv`.
 
 ## Scaled drawing
 
-`core/native_canvas.rv` maps integer coordinates onto a borrowed
+`core/native/native_canvas.rv` maps integer coordinates onto a borrowed
 `native.Surface`. Scaled child views preserve pitch. The 31-bit
 logical limit keeps edge products and doubled radii in 64 bits.
 Reject invalid geometry before the first span. Public fields are mutable,
 so recheck the surface and canvas, including the backing byte count.
 Keep `_surface_glyph` and `_number_extent` shared with the console
-in `core/native_console.rv`.
+in `core/native/native_console.rv`.
 
 Run `python3 tools/contracts.py kernel.canvas kernel.console kernel.screen --stage 2 --cases 256`.
 The tests compare triangle coverage with an independent area calculation,
@@ -155,7 +155,7 @@ to the console. See the [panel example](../docs/api/native.md#draw-a-scaled-pane
 
 ## Freestanding sprites
 
-`core/native_atlas.rv` reads RVAT v1, the same [format](../docs/api/atlas.md#save-and-load-a-sheet)
+`core/native/native_atlas.rv` reads RVAT v1, the same [format](../docs/api/atlas.md#save-and-load-a-sheet)
 used by `core/atlas.rv` and Lantern. Validate a sheet once, keep the
 file and scratch index immutable and use the same pair for each lookup.
 Eight bytes per frame hold two arrays of offsets. One retains directory
@@ -166,13 +166,13 @@ the host implementation. The native module prelude in
 `bootstrap/synchronous.rs` imports `RvSequence` for fixed-array loops.
 
 Run `python3 tools/contracts.py kernel.atlas kernel.canvas --stage 2 --cases 256 --timeout 720`.
-`make check-os` runs `tests/native_atlas.rv` with [Reef Roll](../docs/lantern.md#play-reef-roll)
-pixels expanded on the host by `tests/uefi_qemu.rv`. It also looks up all
+`make check-os` runs `tests/programs/kernel/native_atlas.rv` with [Reef Roll](../docs/lantern.md#play-reef-roll)
+pixels expanded on the host by `tests/programs/kernel/uefi_qemu.rv`. It also looks up all
 4,096 names in a full directory and compares the encoded grid byte for byte.
 
 ## Early text output
 
-`core/native_console.rv` stores cursor and UTF-8 state in a copy record.
+`core/native/native_console.rv` stores cursor and UTF-8 state in a copy record.
 It borrows the caller's framebuffer only while drawing. Keep the last
 column pending until the next printable scalar so a following newline
 advances once. The embedded native prelude in `bootstrap/synchronous.rs`
@@ -181,7 +181,7 @@ uses the same `native.glyph5x7` table as `examples/os/inventory.rv`.
 
 Run `python3 tools/contracts.py kernel.console kernel.screen --stage 2 --cases 256`
 for split UTF-8, scaled glyphs, numeric conversion and padding guards.
-`make check-os` boots `tests/native_console.rv` and the paged device report.
+`make check-os` boots `tests/programs/kernel/native_console.rv` and the paged device report.
 With VGA the report returns 32. Headless it returns 33. Compare the
 segment, bus, slot, function, vendor, product and class with QMP
 `query-pci` on q35. The display caps the list at eight or nine functions.
@@ -190,15 +190,15 @@ remain unverified.
 
 ## Cooperative jobs and messages
 
-`core/native_work.rv` stores a single-owner queue in a 40-byte header and at most 64 fixed slots. Absolute deadlines use a caller-provided clock. Compare ready time before ticket for equal priorities. Expiration keeps the wait ticket, so one advance over several deadlines produces a stable order. Wakes latch matching bits once and leave other bits pending. Releasing a dispatch verifies both the job generation and the turn ticket. A broadcast reserves its full ticket range before mutation.
+`core/native/native_work.rv` stores a single-owner queue in a 40-byte header and at most 64 fixed slots. Absolute deadlines use a caller-provided clock. Compare ready time before ticket for equal priorities. Expiration keeps the wait ticket, so one advance over several deadlines produces a stable order. Wakes latch matching bits once and leave other bits pending. Releasing a dispatch verifies both the job generation and the turn ticket. A broadcast reserves its full ticket range before mutation.
 
-`core/native_mailbox.rv` uses 48 header bytes and fixed slots. Peek validates the selected message. Release clears one head slot. Keep epochs distinct on reset. These helpers provide no synchronization. [The kernel guide](../docs/kernels.md#run-cooperative-jobs) explains `examples/os/logbook.rv`.
+`core/native/native_mailbox.rv` uses 48 header bytes and fixed slots. Peek validates the selected message. Release clears one head slot. Keep epochs distinct on reset. These helpers provide no synchronization. [The kernel guide](../docs/kernels.md#run-cooperative-jobs) explains `examples/os/logbook.rv`.
 
-Run `python3 tools/contracts.py kernel.work kernel.mailbox --stage 2 --cases 384` for generated ordering, signals, truncation, counter bounds and FIFO checks. `make check-os` runs `tests/native_work.rv` and the graphical and headless boot log cases in `tests/uefi_qemu.rv`.
+Run `python3 tools/contracts.py kernel.work kernel.mailbox --stage 2 --cases 384` for generated ordering, signals, truncation, counter bounds and FIFO checks. `make check-os` runs `tests/programs/kernel/native_work.rv` and the graphical and headless boot log cases in `tests/programs/kernel/uefi_qemu.rv`.
 
 ## Timed callbacks
 
-`core/native_time.rv` carries the division remainder across samples.
+`core/native/native_time.rv` carries the division remainder across samples.
 `clock_wait` rounds up after subtracting that remainder. A half-cycle
 guard rejects ambiguous observed deltas but cannot identify lost whole
 wraps. `periodic` consumes at most one turn per call, preserving phase.
@@ -207,14 +207,14 @@ Run `python3 tools/contracts.py kernel.clock kernel.work stdlib.uefi --stage 2 -
 `rustv-os --timer` generates the checked adapter in
 `examples/os/compile.rv`. It pairs each successful timer observation
 with one response, including intermediate samples hidden from the kernel.
-`core/uefi_timer.rv` emits the polling loop in the existing loader page.
+`core/uefi/uefi_timer.rv` emits the polling loop in the existing loader page.
 R12 holds 64 bytes of private state above the stack arguments. R13 holds
 the port, R14 the boot record, R15 the mask, EBX the starting count and
 EBP the target distance. Preserve these across System V callbacks.
 The wait starts at the previous sample to charge callback time. Polling
 keeps interrupts disabled. Timed device calls use the second page below.
 
-Run `make check-os` for `tests/native_timer.rv` with paging and PCI
+Run `make check-os` for `tests/programs/kernel/native_timer.rv` with paging and PCI
 and [Cadence](../docs/kernels.md#run-periodic-jobs) without paging.
 The test waits across multiple internal samples and compares elapsed
 time against raw counter ticks. Use the linked guide for limits.
@@ -224,7 +224,7 @@ time against raw counter ticks. Use the linked guide for limits.
 `uefi.link_events` reserves the same second loader page as `link_io`.
 The source driver selects it when `--timer` accompanies one or both
 device flags. Never combine separate entry selectors. Keep disabled
-port groups out of the image. `core/uefi_events.rv` samples after
+port groups out of the image. `core/uefi/uefi_events.rv` samples after
 each completion and while waiting. Check the deadline on a device
 callback too. The poll is bounded, with no preemption during output
 or a read. Only the source adapter hides intermediate clock samples.
@@ -242,24 +242,24 @@ distance, port and mask outside the argument area. The total stack
 reservation is 5,280 bytes. See [the entry guide](../docs/api/uefi.md#link-a-timed-device-entry).
 
 Run `python3 tools/contracts.py kernel.clock kernel.ata stdlib.uefi --stage 2 --cases 256 --timeout 720`
-and `make check-os`. `tests/native_events.rv` exercises all device
+and `make check-os`. `tests/programs/kernel/native_events.rv` exercises all device
 choices, intermediate sampling, early input and an injected read error.
-`tests/uefi_qemu.rv` also drives [Split Clock](../docs/kernels.md#time-laps-with-split-clock)
+`tests/programs/kernel/uefi_qemu.rv` also drives [Split Clock](../docs/kernels.md#time-laps-with-split-clock)
 with and without video and with a damaged comparison table.
 
 ## Keyboard handoff
 
 `rustv-os --keyboard` uses the timed device ABI even without COM1 or
 ATA. The source adapter checks the firmware before returning a timer
-port. `core/uefi_events.rv` uses bit 2 of the device mask and one byte
+port. `core/uefi/uefi_events.rv` uses bit 2 of the device mask and one byte
 of stack padding at offset 0x1498 to alternate keyboard and UART
 priority. With neither option enabled it never probes either port.
 The driver leaves controller configuration to firmware and assumes
 translated set 1. USB and LEDs remain outside the adapter.
 
 At task zero only, report bit 16 selects keyboard input. Keep the
-ATA error register for nonzero tasks. See `core/native_io.rv`,
-`tests/contracts/kernel/clock.rv` and `tests/native_keyboard.rv`.
+ATA error register for nonzero tasks. See `core/native/native_io.rv`,
+`tests/contracts/kernel/clock.rv` and `tests/programs/kernel/native_keyboard.rv`.
 `make check-os` sends [QMP key events](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-input-send-event)
 after marker B in all four modes. Skip asynchronous QMP notifications
 while waiting for replies. See the [boot guide](../docs/kernels.md#read-a-pc-keyboard).
@@ -277,25 +277,25 @@ panel without repainting the landscape. The parser in
 export, so a partial save leaves its predecessor usable. Only COM1
 transmits data. The image and resource stay read-only.
 
-`make check-os` runs `tests/native_trailhead.rv` in a guest, verifying
+`make check-os` runs `tests/programs/kernel/native_trailhead.rv` in a guest, verifying
 history wrap, full lists, export framing, clock limits and a 512-byte
-untouched tail. Two more boots in `tests/uefi_qemu.rv` inject edits,
+untouched tail. Two more boots in `tests/programs/kernel/uefi_qemu.rv` inject edits,
 compare the serial suffix and rebuild from the unmodified capture.
 
 ### Second PS/2 port
 
 The `--mouse` path in `examples/os/compile.rv` opts into the keyboard and
 timer entry. It keeps the FADT check before any controller access. Only
-`uefi.link_mouse` adds bit 3 to the event mask. In `core/uefi_events.rv`
+`uefi.link_mouse` adds bit 3 to the event mask. In `core/uefi/uefi_events.rv`
 the second page has room between the auxiliary branch and ATA issue.
 Require bit 5 of the configuration to change with the second clock before
 sending D4. Bound all waits, retry RESEND at most twice and check every
 acknowledgement. Keep the report prefix at stack offset 0x149c, above the
 callback packet. Port one, serial and disk reports retain their original
-meanings. Task zero and bit 17 select auxiliary bytes in `core/native_io.rv`.
+meanings. Task zero and bit 17 select auxiliary bytes in `core/native/native_io.rv`.
 
 Run `python3 tools/contracts.py kernel.mouse stdlib.uefi --stage 2 --cases 256 --timeout 720`
-and `make check-os`. `tests/native_mouse.rv` and `tests/uefi_qemu.rv` use
+and `make check-os`. `tests/programs/kernel/native_mouse.rv` and `tests/programs/kernel/uefi_qemu.rv` use
 [QMP input events](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-input-send-event)
 to check motion, a drag, all five buttons, both wheel directions and a key
 release followed by a timer wake. Exercise serial and ATA independently
@@ -317,13 +317,13 @@ The 3,169-byte COM1 record starts with `\nFINCH 1\n`, then little-endian
 CRC32 of a 3,156-byte RVAT archive. Both boot and `finch_sheet.rv` check
 the directory and recover an older complete record if the tail is bad.
 Run `build/rustv1 test examples/os/finch_sheet.rv` and `make check-os`.
-`tests/native_finch.rv` covers record recovery, history rollover and
-cancelled gestures. `tests/uefi_qemu.rv` draws across a row, checks two
+`tests/programs/kernel/native_finch.rv` covers record recovery, history rollover and
+cancelled gestures. `tests/programs/kernel/uefi_qemu.rv` draws across a row, checks two
 saves, then boots an interrupted log and compares the recovered bytes.
 
 ## Pointer decoding
 
-`core/native_mouse.rv` owns no storage. Reserve 32 bytes per stream.
+`core/native/native_mouse.rv` owns no storage. Reserve 32 bytes per stream.
 A complete packet advances the pointer. Discard incomplete input on
 loss and cancel the gesture to avoid a stale button activating a target.
 Device IDs 0, 3 and 4 use different packet lengths or wheel formats.
@@ -337,7 +337,7 @@ and a stream against a separate model.
 
 ## Keyboard decoding
 
-`core/native_keys.rv` processes translated scan set 1 in a caller-owned
+`core/native/native_keys.rv` processes translated scan set 1 in a caller-owned
 40-byte region. Keep physical key numbers independent of ASCII. The high
 bit distinguishes an extended key and Pause has no release. Release keys
 on input loss without toggling locks. `native.key_for_line` maps editing
@@ -351,22 +351,22 @@ per key, checks split sequences and exercises [line editing](../docs/api/native.
 
 `rustv-os --serial` replaces the entry with a checked callback. The CLI
 in `examples/os/compile.rv` builds the typed adapter. The COM1 code lives
-in `core/uefi_serial.rv` to keep each Playground source below 32 KiB. It
+in `core/uefi/uefi_serial.rv` to keep each Playground source below 32 KiB. It
 keeps the same six argument registers, rewrites three stack arguments
 on every call and reserves 4 KiB of output plus 32 stack bytes. R14 holds
 the header, R12 the output pointer, R13 accumulated UART status and R15
 the return word. Keep the first page disjoint from the optional ACPI and
 PCI blocks. The ordinary path must still emit the same bytes.
 
-`core/native_serial.rv` owns event decoding and bounded writes.
-`core/native_input.rv` keeps partial scalars and escape sequences in the
+`core/native/native_serial.rv` owns event decoding and bounded writes.
+`core/native/native_input.rv` keeps partial scalars and escape sequences in the
 caller's workspace. On invalid input discard through the next delimiter.
 This prevents a truncated command from being submitted. No interrupts,
 flow control or physical-board validation yet.
 
 Run `python3 tools/contracts.py kernel.serial stdlib.uefi --stage 2 --cases 256`
-and `make check-os`. `tests/uefi_qemu.rv` uses loopback for a virtual serial
-cable. `tests/native_serial.rv` checks delivery of all 256 values with
+and `make check-os`. `tests/programs/kernel/uefi_qemu.rv` uses loopback for a virtual serial
+cable. `tests/programs/kernel/native_serial.rv` checks delivery of all 256 values with
 and without a display. A missing port adds `U` to the trace and stops with
 123. [The monitor](../docs/kernels.md#run-an-interactive-serial-monitor)
 covers command editing, file reads across callbacks and an unpaged boot.
@@ -374,47 +374,47 @@ covers command editing, file reads across callbacks and an unpaged boot.
 ## ATA and block access
 
 `rustv-os --ata` uses the source adapter in `examples/os/compile.rv`.
-`core/uefi_ata.rv` shares space in the first page with the serial adapter.
+`core/uefi/uefi_ata.rv` shares space in the first page with the serial adapter.
 Use `link_io` for a combined entry. The System V register arguments stay the
 same. R14 holds the boot header, R12 the sector pair, R15 the task and
 EBX the report. Rebuild the four stack arguments before every call.
-`core/native_ata.rv` checks device geometry and actions outside the port
+`core/native/native_ata.rv` checks device geometry and actions outside the port
 code. The first sector is reserved for identification. Never expose stale
 data on a fault. The tested device is the primary QEMU ISA IDE master
 with 512-byte logical sectors. See [Disk Survey](../docs/kernels.md#read-a-second-disk).
 
-`core/native_blocks.rv` projects byte ranges without forming the capacity
-or end offset in bytes. `core/native_checksum.rv` holds the algorithms
+`core/native/native_blocks.rv` projects byte ranges without forming the capacity
+or end offset in bytes. `core/native/native_checksum.rv` holds the algorithms
 shared with the `core/checksum.rv` slice exports. Run
-`python3 tests/checksums.py build/rustv0 build/rustv1 build/rustv2`,
+`python3 tests/library/checksums.py build/rustv0 build/rustv1 build/rustv2`,
 `python3 tools/contracts.py kernel.ata kernel.blocks stdlib.uefi --stage 2 --cases 256`
 and `make check-os`. The QEMU suite uses `dd` for a sparse image with a
 marker at LBA `0x10012345`, plus `blkdebug` for a read error. Keep the
-generated image sparse. `tests/native_ata.rv` exercises range assembly
+generated image sparse. `tests/programs/kernel/native_ata.rv` exercises range assembly
 and `examples/os/disk_survey.rv` verifies checksums against hosted results.
 
 ## Combined device callbacks
 
 `rustv-os --serial --ata` uses `uefi.link_io` and the typed callback
 in `examples/os/compile.rv`. Reserve an additional loader page in
-`_layout` before resolving symbols. `core/uefi_io.rv` shifts the whole
+`_layout` before resolving symbols. `core/uefi/uefi_io.rv` shifts the whole
 group from `_ata_transfer` by one page, including its destination at
 `ATA_CALL`. Keep the transfer branches relative within this group.
 Separate serial-only and ATA-only programs retain their layouts.
-Keep `core/uefi_io.rv` in the module emitter, compiler, Playground
+Keep `core/uefi/uefi_io.rv` in the module emitter, compiler, Playground
 and portable SDK lists.
 
 The first event is disk identification, even on failure. Task zero
 then marks UART input or continuation. R12 alternates between the
 sector pair and the output packet. Restore all six stack arguments on
 every call. Control 130 drains the serial bytes then reads the separate
-task slot. `core/native_io.rv` checks outputs and disk bounds before
+task slot. `core/native/native_io.rv` checks outputs and disk bounds before
 the loader accepts a read. Never forward a sector on a failed read.
 The compiler checks the user callback by compiling a RustV adapter.
 
 Run `python3 tools/contracts.py kernel.ata kernel.serial stdlib.uefi --stage 2 --cases 256`
-and `make check-os`. `tests/native_io.rv` covers full output, chained
-reads, device faults and an absent drive. `tests/uefi_qemu.rv` exercises
+and `make check-os`. `tests/programs/kernel/native_io.rv` covers full output, chained
+reads, device faults and an absent drive. `tests/programs/kernel/uefi_qemu.rv` exercises
 the [disk browser](../docs/kernels.md#browse-a-disk-over-serial) with
 a multi-packet map and a file larger than the output buffer. For `mbr`
 and `use mbr N`, byte 23 of `browser.rvp` marks an MBR selection. Validate

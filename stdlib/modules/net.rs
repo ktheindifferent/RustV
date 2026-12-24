@@ -11,7 +11,7 @@ use tokio::{
     time::timeout,
 };
 
-#[path = "net_websocket.rs"]
+#[path = "net/net_websocket.rs"]
 mod websocket;
 pub use websocket::*;
 
@@ -19,7 +19,7 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-#[path = "net_host.rs"]
+#[path = "net/net_host.rs"]
 mod host;
 
 #[allow(unused, nonstandard_style)]

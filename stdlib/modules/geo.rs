@@ -4,4 +4,4 @@
 use crate as rustv_modules;
 use rustv_std::{RvAdd, RvInteger, RvPropagate};
 include!(concat!(env!("RUSTV_CORE_DIR"), "/geo.rs"));
-include!("geo_types.rs");
+include!("types/geo_types.rs");

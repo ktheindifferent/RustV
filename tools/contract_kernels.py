@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import contract_coverage
 import contract_sites
+from sdk_packages import core_source
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path("tests/contracts")
@@ -21,15 +22,15 @@ def sources(root):
     codecs = (name for group in contract_coverage.CODEC_MODULES.values() for name in group)
     extra = ("mesh", "ink", "stamp", "sound", "notes", "light_pass", "checksum", *codecs)
     return [*sorted((root / "stdlib/sdl/src").glob("*.rv")),
-            *(root / "core" / f"{name}.rv" for name in extra)]
+            *(core_source(name, root) for name in extra)]
 
 
 def native_sources(root):
     # native_core.rv imports the synchronous runtime for --export-runtime.
     # It is built separately from the native ABI's allocation-free kernels.
-    kernels = (p for p in (root / "core").glob("native_*.rv") if p.name != "native_core.rv")
-    return [*sorted(kernels), root / "core/cpio.rv", root / "core/disk_tables.rv",
-            root / "core/fat_tables.rv"]
+    kernels = (p for p in (root / "core/native").glob("native_*.rv") if p.name != "native_core.rv")
+    return [*sorted(kernels), root / "core/cpio.rv", root / "core/uefi/disk_tables.rv",
+            root / "core/uefi/fat_tables.rv"]
 
 
 def source_prefixes(root):
@@ -105,7 +106,7 @@ def build(work, suites, stage, invoke, timeout, root, names, sdk, sites):
     if sites is not None:
         env["RUSTV_CONTRACT_SDK"] = " ".join(sorted(sites.files))
     relative = [source.relative_to(root).as_posix() for source in sources(root)]
-    command = [driver, "emit-sync", "--slices", *relative, "core/random_draw.rv",
+    command = [driver, "emit-sync", "--slices", *relative, "core/random/random_draw.rv",
                *fixtures, *(root / s["source"] for s in suites), "-o", module]
     code, (_, details) = invoke(command, root, env, timeout)
     env.pop("RUSTV_CONTRACT_SDK", None)

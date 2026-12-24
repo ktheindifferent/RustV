@@ -1,6 +1,6 @@
 # Build and verification
 
-Run commands from the repository root. See [toolchain prerequisites](../docs/toolchain.md) and the [Makefile](../Makefile). The current native SDK workflow pins Rust and Cargo 1.100.1 in [portable-sdk.yml](../.github/workflows/portable-sdk.yml).
+Run commands from the repository root. See [toolchain prerequisites](../docs/toolchain.md) and the [build rule index](../mk/README.md). The current native SDK workflow pins Rust and Cargo 1.100.1 in [portable-sdk.yml](../.github/workflows/portable-sdk.yml).
 
 | Area | Start with |
 | --- | --- |
@@ -8,57 +8,57 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Edit latency | `python3 tools/bench_edits.py --rounds 12 old/build/rustv1 build/rustv1` sends edits over stdio and validates the returned diagnostic version and error. Use the same optimization level for both binaries. Add `--definitions` to edit a constant and an array alias. Repeat with `--frontend` on a current build to exclude editor indexing and delay, and check how many functions were reused. For instruction or heap measurements, [replay identical input](../docs/toolchain.md#replay-editor-changes) with `--emit-stream`. |
 | Translation benchmarks | `make bench-frontend` checks equal output across all stages and saves `build/bench-frontend.json`. The medians include process startup and warm output-file checks. Compare on the same host and build profile. Clone and pin counts describe the generated source. For a prior release use `python3 tools/bench_frontend.py --reference previous/build/rustv1 --compiler-sources previous/compiler --repetitions 15 build/rustv1`. Compare the recorded input hashes before comparing runs. |
 | Compiler startup | `python3 tools/bench_frontend.py --startup --repetitions 50 --reference previous/build/rustv1 build/rustv1` rotates short checks in new processes. Both compilers need `check --fast`. |
-| Randomized frontend checks | `python3 tests/compiler_fuzz.py --native --seed 0 --cases 5500` checks acceptance, messages and UTF-8 spans on all three stages. Repeat with `--declarations` for headers, `--floats` for emitted numeric constants, `--arguments` for explicit type counts and `--records` for JSON and CSV declarations. Each record has an expected diagnostic or must emit identical code on every stage. The native check batches up to 16 records per file. Stage 0 uses native decimal conversions. Later stages use `compiler/floats.rv`. The literal corpus batches up to 64 independent functions per native check. The optional native check sends each distinct accepted program to the last driver's `check --lib` without executing it. This catches mistakes shared by every frontend, such as calling a trait method on a boolean at declaration seed 3451. Replay a failure with the same flags, its `--seed` and `--cases 1`. Add minimal regressions to focused tests. |
-| Compiler heap and instruction counts | [Profile translation](../docs/toolchain.md#profile-translation) with `tools/profile_frontend.py`. Keep the four input hashes and optimization levels identical. Use the total number of DHAT blocks across all four workloads for the allocation goal and median instructions on generic headers for the generic goal. [Compare repeated runs](development.md#reproduce-the-measurements) with `tools/compare_frontend.py`. Run `python3 tests/frontend_profile.py` and `python3 tests/frontend_benchmark.py` for peak accounting, hash mismatches and editor distributions. |
+| Randomized frontend checks | `python3 tests/compiler/compiler_fuzz.py --native --seed 0 --cases 5500` checks acceptance, messages and UTF-8 spans on all three stages. Repeat with `--declarations` for headers, `--floats` for emitted numeric constants, `--arguments` for explicit type counts and `--records` for JSON and CSV declarations. Each record has an expected diagnostic or must emit identical code on every stage. The native check batches up to 16 records per file. Stage 0 uses native decimal conversions. Later stages use `compiler/floats.rv`. The literal corpus batches up to 64 independent functions per native check. The optional native check sends each distinct accepted program to the last driver's `check --lib` without executing it. This catches mistakes shared by every frontend, such as calling a trait method on a boolean at declaration seed 3451. Replay a failure with the same flags, its `--seed` and `--cases 1`. Add minimal regressions to focused tests. |
+| Compiler heap and instruction counts | [Profile translation](../docs/toolchain.md#profile-translation) with `tools/profile_frontend.py`. Keep the four input hashes and optimization levels identical. Use the total number of DHAT blocks across all four workloads for the allocation goal and median instructions on generic headers for the generic goal. [Compare repeated runs](development.md#reproduce-the-measurements) with `tools/compare_frontend.py`. Run `python3 tests/compiler/frontend_profile.py` and `python3 tests/compiler/frontend_benchmark.py` for peak accounting, hash mismatches and editor distributions. |
 | Seed and regenerated compiler | `make check-bootstrap` and `make check-language` |
 | [RustV contract tests](../docs/contract-tests.md) | `python3 tools/contracts.py --list` for the live inventory, `python3 tools/contracts.py compiler language --stage 2` for direct frontend and core-language cases, `python3 tests/contract_runner.py` for failure and replay behavior. Keep the offline guide in `tools/build_docs.py` and link to individual test sources so the manual can include them. |
-| Function values | `python3 tests/library_functions.py` checks native programs, synchronous hosts, explicit callbacks in `no_std` exports and diagnostics. `tests/language_programs.py --web` includes the same program. |
-| Library signatures | `python3 tests/library_catalog.py` checks function values across native modules and translates the synchronous engine references. `tests/catalog_types.py` supplies concrete lengths, stream implementations and the shared `csv struct SampleRow` for generated examples. Use that record for `T:csv` and `T:csv+send` in both named calls and function references. Run `tests/standard_labels.py`, `tests/standard_records.py` and `tests/library_types.py` with Python to exercise reordered calls, fields and type parameters. Add `--engine build/lantern-local/lantern-engine` to compile the engine checks with the pinned library. |
-| Synchronous modules | `python3 tests/module_targets.py` checks imports and emitted modules on all stages. Keep `PARTS` and `LEXER` in sync with the files in `compile_imports` in `bootstrap/synchronous.rs`. For example, `tensor_quantized.rv` brings `bytes` into both tensor and autodiff programs. `python3 tests/synchronous.py` compiles the full callback fixture and uses a short module to test the missing Lantern SDK diagnostic without timing a second translation of the fixture. |
+| Function values | `python3 tests/stages/library_functions.py` checks native programs, synchronous hosts, explicit callbacks in `no_std` exports and diagnostics. `tests/sdk/language_programs.py --web` includes the same program. |
+| Library signatures | `python3 tests/stages/library_catalog.py` checks function values across native modules and translates the synchronous engine references. `tests/stages/catalog_types.py` supplies concrete lengths, stream implementations and the shared `csv struct SampleRow` for generated examples. Use that record for `T:csv` and `T:csv+send` in both named calls and function references. Run `tests/stages/standard_labels.py`, `tests/stages/standard_records.py` and `tests/stages/library_types.py` with Python to exercise reordered calls, fields and type parameters. Add `--engine build/lantern-local/lantern-engine` to compile the engine checks with the pinned library. |
+| Synchronous modules | `python3 tests/stages/module_targets.py` checks imports and emitted modules on all stages. Keep `PARTS` and `LEXER` in sync with the files in `compile_imports` in `bootstrap/synchronous.rs`. For example, `tensor_quantized.rv` brings `bytes` into both tensor and autodiff programs. `python3 tests/compiler/synchronous.py` compiles the full callback fixture and uses a short module to test the missing Lantern SDK diagnostic without timing a second translation of the fixture. |
 | Library and interop | `make check-standard` and `make check-interop` |
-| CLI and Lantern starters | `python3 tests/launch.py build` checks project creation and argument handling. `python3 tests/capabilities.py` closes the only pipe reader before starting each driver. Keep the listing commands on `write_info` in `bootstrap/compiler.rs` so a closed reader is harmless and other output errors reach the caller. Run `make docs` before `node tests/targets.cjs` to verify URL support against the current manual. |
-| SDK diagnostics | `python3 tests/sdk_commands.py build/rustv1` |
+| CLI and Lantern starters | `python3 tests/sdk/launch.py build` checks project creation and argument handling. `python3 tests/stages/capabilities.py` closes the only pipe reader before starting each driver. Keep the listing commands on `write_info` in `bootstrap/compiler.rs` so a closed reader is harmless and other output errors reach the caller. Run `make docs` before `node tests/browser/targets.cjs` to verify URL support against the current manual. |
+| SDK diagnostics | `python3 tests/sdk/sdk_commands.py build/rustv1` |
 | Offline Linux kit | `make sdk-linux-playground` runs the staged Sky Parade tests and exports the game with an empty PATH. |
-| API guides from source | After `make compiler` and installing the Python documentation dependencies, run `python3 tests/docs_api.py --from-source --check`. This reads the working tree even with a missing or older `build/site`. Add `-j 1` to run one compiler at a time. |
+| API guides from source | After `make compiler` and installing the Python documentation dependencies, run `python3 tests/sdk/docs_api.py --from-source --check`. This reads the working tree even with a missing or older `build/site`. Add `-j 1` to run one compiler at a time. |
 | Manual and browser | `make docs-toolchain` for setup, then `make docs`, `make check-docs` and `make check-docs-api` |
-| Native engine and compiled web | `make check-lantern` and `make check-lantern-web` after `git submodule update --init stdlib/lantern stdlib/rustv-sdl`. Linux uses CMake, Ninja and the full direct SDL profile. Check the unmodified engine lock with `python3 tests/lantern_lock.py stdlib/lantern` and the source snapshot with `python3 tests/sdl_sources.py`. |
-| Optional native and web component | After building the single-host release kit with `--release-packages --data-libs --embed-tools --embed-cargo`, run `python3 tools/build_lantern_component.py build/kit HOST` before packaging the kit. Run `python3 tests/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
+| Native engine and compiled web | `make check-lantern` and `make check-lantern-web` after `git submodule update --init stdlib/lantern stdlib/rustv-sdl`. Linux uses CMake, Ninja and the full direct SDL profile. Check the unmodified engine lock with `python3 tests/sdk/lantern_lock.py stdlib/lantern` and the source snapshot with `python3 tests/sdk/sdl_sources.py`. |
+| Optional native and web component | After building the single-host release kit with `--release-packages --data-libs --embed-tools --embed-cargo`, run `python3 tools/build_lantern_component.py build/kit HOST` before packaging the kit. Run `python3 tests/sdk/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
 | Full Linux acceptance | `make check-sdk-linux-full` |
 
-To compare [API examples](../docs/README.md#maintain-the-guides) across the three stages, build `make compiler build/rustv2` and run `python3 tests/docs_api.py --from-source --stages`. With the `0cef5dd` compiler, 562 programs, 21 host callbacks and 16 sets of C headers and slice bindings matched byte for byte. Standalone emission excludes SDK and Cargo imports, so all three stages ran full type checks on the other 17 programs.
+To compare [API examples](../docs/README.md#maintain-the-guides) across the three stages, build `make compiler build/rustv2` and run `python3 tests/sdk/docs_api.py --from-source --stages`. With the `0cef5dd` compiler, 562 programs, 21 host callbacks and 16 sets of C headers and slice bindings matched byte for byte. Standalone emission excludes SDK and Cargo imports, so all three stages ran full type checks on the other 17 programs.
 
-To verify linking too, build `make compiler-lantern` with a matching engine checkout, then run `python3 tests/docs_api.py --from-source -j 2`. The same 616 examples yielded 579 compiled programs, 16 native libraries with slice bindings and 21 type-checked host callbacks. The checks leave programs unexecuted because examples can modify files.
+To verify linking too, build `make compiler-lantern` with a matching engine checkout, then run `python3 tests/sdk/docs_api.py --from-source -j 2`. The same 616 examples yielded 579 compiled programs, 16 native libraries with slice bindings and 21 type-checked host callbacks. The checks leave programs unexecuted because examples can modify files.
 
 Linux archives ship package sources with their unit tests. Keep the package file patterns in `tools/package_backend.py` and `LINUX_SDK_INPUTS` aligned when adding modules. `tools/check_staged_sdk.py` checks the extracted archive for nested metrics tests.
 
-Run `python3 tools/check_staged_sdk.py build/rustv-linux-lantern-web-sdk.tar.gz --all-lessons` to exercise every bundled program. The checker copies the assets declared in `docs/tutorials/lessons.json` into an isolated working directory per program. The native `test.fixture` reads relative to that directory. Keep `test-a-sign` in the default smoke test and run `python3 tests/sdk_package_list.py` for file isolation and path checks.
+Run `python3 tools/check_staged_sdk.py build/rustv-linux-lantern-web-sdk.tar.gz --all-lessons` to exercise every bundled program. The checker copies the assets declared in `docs/tutorials/lessons.json` into an isolated working directory per program. The native `test.fixture` reads relative to that directory. Keep `test-a-sign` in the default smoke test and run `python3 tests/sdk/sdk_package_list.py` for file isolation and path checks.
 
-Run `make compiler-lantern-web docs` before `python3 tests/web_target.py build/lantern-local --browser --compare-playground` to check exports, native preview frames, audio samples and offline players. The local SDK links `site` to `../site` so the browser export uses the checkout manual even when it was built later. `tests/lantern_build.py` checks the link. Distributable SDKs package the actual files. A new visual project has both `main.rv` and `RustV.toml`. Compare their bytes before and after export. During replay the compiled player sets an exit status only on its last frame. Check `game.number` on earlier frames.
+Run `make compiler-lantern-web docs` before `python3 tests/sdk/web_target.py build/lantern-local --browser --compare-playground` to check exports, native preview frames, audio samples and offline players. The local SDK links `site` to `../site` so the browser export uses the checkout manual even when it was built later. `tests/sdk/lantern_build.py` checks the link. Distributable SDKs package the actual files. A new visual project has both `main.rv` and `RustV.toml`. Compare their bytes before and after export. During replay the compiled player sets an exit status only on its last frame. Check `game.number` on earlier frames.
 
-For a long manual comparison during SDK development, set `RUSTV_DOCS_SDK` to a complete, matched native SDK directory and `RUSTV_LANTERN_SDK` to its engine-enabled counterpart. `python3 tests/docs.py` uses those drivers while comparing each example. Replacing libraries in the active build directory during a comparison can mix versions.
+For a long manual comparison during SDK development, set `RUSTV_DOCS_SDK` to a complete, matched native SDK directory and `RUSTV_LANTERN_SDK` to its engine-enabled counterpart. `python3 tests/sdk/docs.py` uses those drivers while comparing each example. Replacing libraries in the active build directory during a comparison can mix versions.
 
-Use `rustv` for RustV code fences and `rust` for host code. Only RustV snippets get links to lessons and API entries. The [ordered map example](../docs/embedded.md#share-an-ordered-map-with-rust) contains both languages. After `make docs`, run `python3 tests/docs_read.py` and, with Playwright installed, `node tests/docs_read_browser.cjs` to check the interactive and script-free editions in Chromium and Firefox.
+Use `rustv` for RustV code fences and `rust` for host code. Only RustV snippets get links to lessons and API entries. The [ordered map example](../docs/embedded.md#share-an-ordered-map-with-rust) contains both languages. After `make docs`, run `python3 tests/sdk/docs_read.py` and, with Playwright installed, `node tests/browser/docs_read_browser.cjs` to check the interactive and script-free editions in Chromium and Firefox.
 
-When checking search in `tests/docs_read_browser.cjs`, match a module prefix against the result title. A type description can omit the symbol. Check the destinations for both `seq.Partition` and `seq.partition` to catch a type and a function swapping links.
+When checking search in `tests/browser/docs_read_browser.cjs`, match a module prefix against the result title. A type description can omit the symbol. Check the destinations for both `seq.Partition` and `seq.partition` to catch a type and a function swapping links. The `tar` case checks that a whole word in the archive guide or call description outranks a partial match in `vision.Target`. Keep full names and qualified prefixes ahead of description matches.
 
-Run `node tests/web_console.cjs build/lantern-local/rustv1 --compiled --browser` to compare native, playground and compiled web output. The web console counts empty arguments toward its 256-argument limit. Its 32 KiB budget includes UTF-8 argument bytes, separators between arguments and standard input. Test the exact limit and the first rejected byte. Keep CRLF, a final lone carriage return and embedded NUL coverage in standard input.
+Run `node tests/browser/web_console.cjs build/lantern-local/rustv1 --compiled --browser` to compare native, playground and compiled web output. The web console counts empty arguments toward its 256-argument limit. Its 32 KiB budget includes UTF-8 argument bytes, separators between arguments and standard input. Test the exact limit and the first rejected byte. Keep CRLF, a final lone carriage return and embedded NUL coverage in standard input.
 
-Run `python3 tests/language_guide.py` for [language guide](../docs/language.md) programs with a `main` function. The test checks each program on every stage. It compares translations for explicit source lists and checks the last stage against any `text` output. Pass the previous module block with the private field and delivery examples. A qualified dependency requires a project, so the runner uses both preceding library blocks and the manifest, then compares native output on all three stages. Keep the example arguments and assets in the test inputs. This check is part of `make check-language`.
+Run `python3 tests/stages/language_guide.py` for [language guide](../docs/language.md) programs with a `main` function. The test checks each program on every stage. It compares translations for explicit source lists and checks the last stage against any `text` output. Pass the previous module block with the private field and delivery examples. A qualified dependency requires a project, so the runner uses both preceding library blocks and the manifest, then compares native output on all three stages. Keep the example arguments and assets in the test inputs. This check is part of `make check-language`.
 
-When adding a [runnable example to a chapter](../docs/README.md#maintain-the-guides), include its `guide-` ID and exact output in `guide_outputs` in `tests/docs.py`. A successful site build and link check alone leave this comparison untested.
+When adding a [runnable example to a chapter](../docs/README.md#maintain-the-guides), include its `guide-` ID and exact output in `guide_outputs` in `tests/sdk/docs.py`. A successful site build and link check alone leave this comparison untested.
 
-In `tests/docs_api.py`, select the SDK from the example's resolved `uses`. The `calls` list only identifies the entries the topic documents. The `lantern.shade` example exercises this distinction by rendering its result with `lantern.frame`. Without a Lantern SDK, the core driver can still type-check the program.
+In `tests/sdk/docs_api.py`, select the SDK from the example's resolved `uses`. The `calls` list only identifies the entries the topic documents. The `lantern.shade` example exercises this distinction by rendering its result with `lantern.frame`. Without a Lantern SDK, the core driver can still type-check the program.
 
 `make check` covers bootstrap, language, standard library, examples, ports and interop. Some full Linux integration tests need the packaged engines. Set `RUSTV_SDK` to an extracted full SDK or provide the Docker build prerequisites described in the README.
 
-For portable releases, build the manual once after changing `VERSION`. Use that archive for Pages and the kits tested on all six native runners. Keep source paths sorted in `tools/docs_api.py` so filesystem order cannot change the record index in `compiled/manual.js`. When comparing independent builds, different zlib versions can produce different PNG bytes for identical pixels. Compare decoded RGBA with `tests/lantern_pixels.py`.
+For portable releases, build the manual once after changing `VERSION`. Use that archive for Pages and the kits tested on all six native runners. Keep source paths sorted in `tools/docs_api.py` so filesystem order cannot change the record index in `compiled/manual.js`. When comparing independent builds, different zlib versions can produce different PNG bytes for identical pixels. Compare decoded RGBA with `tests/sdk/lantern_pixels.py`.
 
-The interpreter loads `core/option.rv` and `core/result.rv` through `tools/build_docs.py`. After changing the browser operation set, rebuild the manual, run `python3 tools/target_matrix.py --write --playground build/site/compiled/playground.json`, review `bootstrap/capabilities.api` and rebuild the drivers and manual. Run `node tests/docs_api.cjs` for the runnable API examples, `node tests/generic_bounds.cjs` for empty and typed values and `python3 tests/validation.py` for ordering and resource release.
+The interpreter loads `core/option.rv` and `core/result.rv` through `tools/build_docs.py`. After changing the browser operation set, rebuild the manual, run `python3 tools/target_matrix.py --write --playground build/site/compiled/playground.json`, review `bootstrap/capabilities.api` and rebuild the drivers and manual. Run `node tests/browser/docs_api.cjs` for the runnable API examples, `node tests/browser/generic_bounds.cjs` for empty and typed values and `python3 tests/stages/validation.py` for ordering and resource release.
 
-The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk_package_list.py` for the packaging checks. `tests/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
+The packager checks `compiled/playground.json` against the kit so a stale development manual cannot break offline exports. Run `python3 tests/sdk/sdk_package_list.py` for the packaging checks. `tests/sdk/installers.py` exercises the scripts against a local distribution. Test installed commands from a fresh directory and include paths containing spaces. Check live download links separately after publication.
 
 Windows can report execute bits for `.exe` files even though `chmod` only
-controls the read-only attribute. In `tests/release_archives.py` compare
+controls the read-only attribute. In `tests/sdk/release_archives.py` compare
 the SDK tar mode to the source mode on Windows. ZIP execute bits depend
 on the name and the Lantern archive always uses regular data files.
 
@@ -67,12 +67,12 @@ on the name and the Lantern archive always uses regular data files.
 On 2026-12-16 the three stages built from [`0cef5dd`](https://github.com/ktheindifferent/RustV/commit/0cef5dd) agreed on acceptance, diagnostics and UTF-8 locations for 200,000 generated cases. Of those, 21,391 passed the frontend and 178,609 were rejected. After removing duplicate accepted inputs, the native checker verified 107 declarations and 319 programs without executing them.
 
 ```sh
-python3 tests/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2 --declarations
-python3 tests/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2
-python3 tests/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2 --floats
-python3 tests/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2 --records
-python3 tests/edit_sessions.py --seed 0 --cases 1600 --mutations 5000
-python3 tests/edit_sessions.py --seed 4000 --cases 48 --mutations 5000
+python3 tests/compiler/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2 --declarations
+python3 tests/compiler/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2
+python3 tests/compiler/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2 --floats
+python3 tests/compiler/compiler_fuzz.py --native --seed 0 --cases 100000 --jobs 2 --records
+python3 tests/compiler/edit_sessions.py --seed 0 --cases 1600 --mutations 5000
+python3 tests/compiler/edit_sessions.py --seed 4000 --cases 48 --mutations 5000
 ```
 
 Across these two editor runs each stage matched fresh text and JSON diagnostics on 1,648 three-file project edits and 10,000 generated edits. The editor kept its state through failures and repairs. See [incremental checks](architecture.md#incremental-source-checks) for the invalidation rules and [measurements](development.md#measurements-against-006) for diagnostic latency.
@@ -81,16 +81,16 @@ All three stages agreed on 51 complete language guide programs. All 39 documente
 
 All nine Linux targets in `make check` passed in groups at [`2fa9d8b`](https://github.com/ktheindifferent/RustV/commit/2fa9d8b). The 191 Python test invocations matched the list from `make -n check`. All three compiler checksums stayed unchanged. For the Gitbox tests, `make -o build/rustv-linux-full-sdk.tar.gz check-gitbox check-gitbox-mcp` reused only the document engines from an existing Linux archive.
 
-Keep `tests/type_arguments.rv` usable by `node tests/type_arguments.cjs`. The interpreter supports explicit generic calls such as `combine::<int, int>(4, 6)`. Exercise stored specializations such as `let pair = combine::<int, int>;` in `tests/function_values.rv` with `python3 tests/function_values.py` and `python3 tests/language_programs.py --playground`.
+Keep `tests/programs/types/type_arguments.rv` usable by `node tests/browser/type_arguments.cjs`. The interpreter supports explicit generic calls such as `combine::<int, int>(4, 6)`. Exercise stored specializations such as `let pair = combine::<int, int>;` in `tests/programs/language/function_values.rv` with `python3 tests/stages/function_values.py` and `python3 tests/sdk/language_programs.py --playground`.
 
 ## Check changes against a tagged release
 
-Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /path/to/0.0.4/rustv1 --lint` from a checkout with the `v0.0.4` tag. Use `--revision` to compare a different local revision with its matching compiler. The [source comparison](../docs/toolchain.md#check-source-compatibility) records the resolved commit, accepted inputs, skips, lint rejections and differences in `build/source-compatibility.json`. `python3 tests/source_compatibility.py` checks that mismatched versions, emission failures, changed output and changed diagnostics are caught. Check `translated_changes` and `lint_changes` separately from differences between the three current stages. Add `--strict-reference` to reject changes even when all current stages agree. The first 0.1.0 development comparison against 0.0.9 accepted 552 inputs, skipped 101 and reproduced 74 standalone lint rejections, with no changes to generated Rust or lint results.
+Run `make build/rustv2` and `python3 tools/check_compatibility.py --reference /path/to/0.0.4/rustv1 --lint` from a checkout with the `v0.0.4` tag. Use `--revision` to compare a different local revision with its matching compiler. The [source comparison](../docs/toolchain.md#check-source-compatibility) records the resolved commit, accepted inputs, skips, lint rejections and differences in `build/source-compatibility.json`. `python3 tests/stages/source_compatibility.py` checks that mismatched versions, emission failures, changed output and changed diagnostics are caught. Check `translated_changes` and `lint_changes` separately from differences between the three current stages. Add `--strict-reference` to reject changes even when all current stages agree. The first 0.1.0 development comparison against 0.0.9 accepted 552 inputs, skipped 101 and reproduced 74 standalone lint rejections, with no changes to generated Rust or lint results.
 
 Against `v0.0.4`, all stages at `edb1c6f` emitted the 413 standalone modules accepted by the reference. They agreed on code and diagnostics. The reference rejected 99 other files. A separate standalone lint pass needs complete declarations. Of 59 lint rejections, 57 passed with their siblings.
 
-- Recheck `core/lantern*.rv`, `native/lantern/*.rv` and `examples/modules/*.rv` as three groups using `rustv lint --json`. Use the reference Makefile's CLI and GUI source lists under `ports/` for the other two groups.
-- The two remaining modules use `Checkout` and `SharedText` supplied by the Rust host. Compare all stages' output with `build/gitbox_checkouts.rs` and `build/gitbox_research.rs`. Exercise the host with `python3 tests/gitbox_prune.py build/gitbox` and `python3 tests/gitbox_export_api.py build/gitbox-research-export` after building both applications.
+- Recheck `core/lantern.rv core/lantern/*.rv`, `native/lantern/*.rv` and `examples/modules/*.rv` as three groups using `rustv lint --json`. Use the reference Makefile's CLI and GUI source lists under `ports/` for the other two groups.
+- The two remaining modules use `Checkout` and `SharedText` supplied by the Rust host. Compare all stages' output with `build/gitbox_checkouts.rs` and `build/gitbox_research.rs`. Exercise the host with `python3 tests/gitbox/gitbox_prune.py build/gitbox` and `python3 tests/gitbox/gitbox_export_api.py build/gitbox-research-export` after building both applications.
 
 ## Language and offline upgrade checks
 
@@ -99,7 +99,7 @@ and `language_only=true` for development. This skips the shared manual,
 the interpreted player and artifact uploads. The default release path
 still requires the complete version-matched manual. Both paths use
 the same native kit builder, archive writer, checksum handling and
-installed compiler checks. `tests/installers.py` runs source diagnostics,
+installed compiler checks. `tests/sdk/installers.py` runs source diagnostics,
 inference, transfers, indexed reads, file streams and nested watches, JSON
 streams, interpolation, stream traits, parallel iterators, integer math, library functions,
 supertraits, runtime selection, storage, desktop and scene tests from a temporary
@@ -108,13 +108,13 @@ usable with a single compiler argument on Windows, Linux and macOS.
 
 If a hosted Apple Silicon job ends before obtaining a runner, check the job annotations. For a separate development run on macOS 26, use `targets=aarch64-apple-darwin`, `language_only=true` and `macos_26=true`. The default and release runs keep macOS 15. Check the selected target's installation and test output because jobs for unselected targets skip their build steps.
 
-The 0.0.8 release suite includes 72 native and compiled WebAssembly programs in `tests/language_programs.py`. The [sensor program](../examples/sensor_peaks.rv) also runs as a synchronous module in `python3 tests/arrays.py`, which checks the guide output and the diagnostic for a short batch. `make check-examples` and `make check-standard` cover the README samples and byte viewer boundaries.
+The 0.0.8 release suite includes 72 native and compiled WebAssembly programs in `tests/sdk/language_programs.py`. The [sensor program](../examples/sensor_peaks.rv) also runs as a synchronous module in `python3 tests/stages/arrays.py`, which checks the guide output and the diagnostic for a short batch. `make check-examples` and `make check-standard` cover the README samples and byte viewer boundaries.
 
-For the [server example](../examples/server.rv), use `python3 tests/local_http.py build/rustv0 build/rustv1 build/rustv2` and repeat with the installed portable driver. `tests/portable_release.py` checks GET, HEAD, a missing route and shutdown on both drivers in every kit. It also links every top-level `examples/*.rv` with `--sdk-only`. The fast checker knows signatures for `std http` even in a portable kit without that module. `tests/http_server.py` covers the separate full SDK API.
+For the [server example](../examples/server.rv), use `python3 tests/library/local_http.py build/rustv0 build/rustv1 build/rustv2` and repeat with the installed portable driver. `tests/sdk/portable_release.py` checks GET, HEAD, a missing route and shutdown on both drivers in every kit. It also links every top-level `examples/*.rv` with `--sdk-only`. The fast checker knows signatures for `std http` even in a portable kit without that module. `tests/library/http_server.py` covers the separate full SDK API.
 
-The [six-host run at `0cef5dd`](https://github.com/ktheindifferent/RustV/actions/runs/49796226891) passed on 2026-12-16 on x86-64 and ARM64 Linux, Windows and macOS. It used `targets=all`, `language_only=true` and `macos_26=true` for [Apple Silicon](https://github.com/ktheindifferent/RustV/actions/runs/49796226891/job/153416291322). Each installed SDK passed the offline upgrade from 0.0.4, checksum rejection, reinstall and editor checks. All 71 language and library fixtures matched their expected output on both native and compiled WebAssembly targets. Each host also passed the [Lantern component](../tests/lantern_component.py) replay and 2,048-pixel comparison.
+The [six-host run at `0cef5dd`](https://github.com/ktheindifferent/RustV/actions/runs/49796226891) passed on 2026-12-16 on x86-64 and ARM64 Linux, Windows and macOS. It used `targets=all`, `language_only=true` and `macos_26=true` for [Apple Silicon](https://github.com/ktheindifferent/RustV/actions/runs/49796226891/job/153416291322). Each installed SDK passed the offline upgrade from 0.0.4, checksum rejection, reinstall and editor checks. All 71 language and library fixtures matched their expected output on both native and compiled WebAssembly targets. Each host also passed the [Lantern component](../tests/sdk/lantern_component.py) replay and 2,048-pixel comparison.
 
-On Windows, `tests/installers.py` clears the inherited `PSModulePath`
+On Windows, `tests/sdk/installers.py` clears the inherited `PSModulePath`
 for the 0.0.4 update process. Its embedded script needs the Windows
 PowerShell `Get-FileHash` cmdlet. The current updater clears the variable
 for its own child and the installer streams the ZIP through .NET SHA-256.
@@ -125,21 +125,21 @@ For one host, build a fresh native kit with `--embed-tools --embed-cargo
 component, run the following command with the appropriate target.
 
 ```sh
-python3 tests/language_sdk.py build/kit x86_64-unknown-linux-gnu \
+python3 tests/sdk/language_sdk.py build/kit x86_64-unknown-linux-gnu \
   --components build/dist --from-stable /path/to/0.0.4
 ```
 
-Repeat `--from-stable` with the 0.0.9 directory, or use `--fetch-stable` to download both pinned host archives. Omit `--components` for a core kit. `tests/language_sdk.py` builds a disposable reference and `tests/installers.py` installs each baseline separately. A corrupt update must leave the running version selected. Compare the inventory program across both upgrades and the multi-file scoreboard, its documented signatures and sensor results across 0.0.9. Run `python3 tests/release_consistency.py --published` to verify all six pins per version against the published checksums. Omit `--published` for the offline metadata check.
+Repeat `--from-stable` with the 0.0.9 directory, or use `--fetch-stable` to download both pinned host archives. Omit `--components` for a core kit. `tests/sdk/language_sdk.py` builds a disposable reference and `tests/sdk/installers.py` installs each baseline separately. A corrupt update must leave the running version selected. Compare the inventory program across both upgrades and the multi-file scoreboard, its documented signatures and sensor results across 0.0.9. Run `python3 tests/sdk/release_consistency.py --published` to verify all six pins per version against the published checksums. Omit `--published` for the offline metadata check.
 
-`tests/language_programs.py DRIVER` exercises the native fixtures.
+`tests/sdk/language_programs.py DRIVER` exercises the native fixtures.
 Use `--web DRIVER` with an installed Lantern component to compare the
 same exact outputs using the compiled WebAssembly target. Run
-`python3 tests/target_parity.py` with all three drivers to include synchronous
-hosts. [The streaming fixture](../tests/target_pipeline.rv) uses an associated
+`python3 tests/sdk/target_parity.py` with all three drivers to include synchronous
+hosts. [The streaming fixture](../tests/programs/runtime/target_pipeline.rv) uses an associated
 type as a hash key and checks inferred closures, array lengths, ordered
 iteration and deferred snapshots across both success and failure.
 Pass a single driver to check a native installation without external
-Rust tools. `tests/installers.py` does this during the offline upgrade check.
+Rust tools. `tests/sdk/installers.py` does this during the offline upgrade check.
 The Python model covers 384 combined integer, collection and binary
 transitions. A separate failing program checks nested cleanup and the
 returned error. Native and WebAssembly runs also check stderr and exit
@@ -148,9 +148,9 @@ test also compares 2,048 pixels and checks an existing recording.
 
 ## Bootstrap freshness
 
-`compile_staged` in `Makefile` writes executables and generated compiler stages to unique staging directories and stamps them with the time the build started. This lets a later `make` see inputs changed while a job was running. Run `python3 tests/staged_build.py` to simulate a late edit, an unchanged repeat and a failed link. Run `make bootstrap-report` after changing compiler inputs.
+`compile_staged` in `mk/compiler.mk` writes executables and generated compiler stages to unique staging directories and stamps them with the time the build started. This lets a later `make` see inputs changed while a job was running. Run `python3 tests/compiler/staged_build.py` to simulate a late edit, an unchanged repeat and a failed link. Run `make bootstrap-report` after changing compiler inputs.
 
-`emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `stdlib/lib.rs`. List generated SDK inputs outside `CORE_MODULES` in `SDK_SUPPORT`. The isolated Make fixture clears that variable to exercise the graph module without unrelated sources. Run `python3 tests/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
+`emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `stdlib/lib.rs`. List generated SDK inputs outside `CORE_MODULES` in `SDK_SUPPORT`. The isolated Make fixture clears that variable to exercise the graph module without unrelated sources. Run `python3 tests/compiler/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
 
 The WebAssembly frontend includes generated encoding, URL and UUID
 modules through `playground/wasm.rs`, `stdlib/modules/url.rs` and
@@ -182,22 +182,22 @@ manual generation, platform packaging and builds of user programs.
 
 ## Repeated optimized builds
 
-The generated Lantern check library uses a temporary directory so parallel or failed builds cannot replace the published interface prematurely. The Make rule remaps that source path before invoking Rust's code generator. Without remapping, two builds of identical inputs differed in `librustv_visual_check.rmeta`, `librustv_visual_check.rlib` and their entries in `sdk.version`. Run `python3 tests/generated_sources.py` to rebuild the pair with a fresh directory and compare both outputs byte for byte.
+The generated Lantern check library uses a temporary directory so parallel or failed builds cannot replace the published interface prematurely. The Make rule remaps that source path before invoking Rust's code generator. Without remapping, two builds of identical inputs differed in `librustv_visual_check.rmeta`, `librustv_visual_check.rlib` and their entries in `sdk.version`. Run `python3 tests/compiler/generated_sources.py` to rebuild the pair with a fresh directory and compare both outputs byte for byte.
 
-`python3 tests/reproducible.py build/rustv1` compares optimized SDK applications from independent source roots using the same compiler and libraries. The fixture includes a local dependency and a text asset. `bootstrap/compiler.rs` retains function names and requests a reproducible timestamp on MSVC. Compare binaries within the same target and SDK installation. A packaged Linux SDK can have installation-specific loader paths.
+`python3 tests/sdk/reproducible.py build/rustv1` compares optimized SDK applications from independent source roots using the same compiler and libraries. The fixture includes a local dependency and a text asset. `bootstrap/compiler.rs` retains function names and requests a reproducible timestamp on MSVC. Compare binaries within the same target and SDK installation. A packaged Linux SDK can have installation-specific loader paths.
 
-At `edb1c6f` on x86-64 Linux both the source build and the bundled Linux SDK reproduced the fixture byte for byte across directories. The optimized application built from the checkout measured 1,051,432 bytes, compared with 5,175,528 bytes in development mode. Run `python3 tests/incremental.py` for the separate edit test. Each compiler stage and the bundled driver reused 71, 70 and 53 object files after an asset change, a function edit and an addition to the source list, respectively.
+At `edb1c6f` on x86-64 Linux both the source build and the bundled Linux SDK reproduced the fixture byte for byte across directories. The optimized application built from the checkout measured 1,051,432 bytes, compared with 5,175,528 bytes in development mode. Run `python3 tests/stages/incremental.py` for the separate edit test. Each compiler stage and the bundled driver reused 71, 70 and 53 object files after an asset change, a function edit and an addition to the source list, respectively.
 
-For the standalone Linux SDK, run `make sdk-linux` and unpack `build/rustv-linux-sdk.tar.gz` into an empty directory. Pass that directory to `python3 tests/build_reuse.py` and `python3 tests/linux_sdk.py`. These checks use Bubblewrap to verify concurrent builds and separate build and runtime locations with an empty PATH.
+For the standalone Linux SDK, run `make sdk-linux` and unpack `build/rustv-linux-sdk.tar.gz` into an empty directory. Pass that directory to `python3 tests/compiler/build_reuse.py` and `python3 tests/sdk/linux_sdk.py`. These checks use Bubblewrap to verify concurrent builds and separate build and runtime locations with an empty PATH.
 
 The Linux packager verifies the expanded archive beside the output by
 default. Set `TMPDIR` to a writable directory on an executable filesystem
-for a separate test volume. Run `python3 tests/sdk_package_list.py` to
+for a separate test volume. Run `python3 tests/sdk/sdk_package_list.py` to
 check the default and override, including cleanup of the test copy.
 
 ## Comparing the 0.0.5 frontend
 
-Use `v0.0.4`'s `compiler/` as the shared input for the benchmark above. `tools/bench_frontend.py` waits for process exit on a worker with a two-minute deadline. Python's timed process wait added a polling delay to short Unix runs. Compare both drivers with the current harness. `python3 tests/frontend_benchmark.py` verifies exit status, timeout and recovery.
+Use `v0.0.4`'s `compiler/` as the shared input for the benchmark above. `tools/bench_frontend.py` waits for process exit on a worker with a two-minute deadline. Python's timed process wait added a polling delay to short Unix runs. Compare both drivers with the current harness. `python3 tests/compiler/frontend_benchmark.py` verifies exit status, timeout and recovery.
 
 At `edb1c6f`, four x86-64 Linux comparisons used optimized stage-one drivers (`-Copt-level=2`). Each comparison pinned both drivers to the same logical CPU and alternated them for 101 samples per workload. The three inputs had 43,611, 41,204 and 51,280 bytes with identical hashes across runs. Sum each driver's three median times before comparing it with the baseline.
 
@@ -210,11 +210,11 @@ The elapsed median exceeded the 25% goal. One run fell below it. Machine load af
 
 ## Native runtime measurements
 
-Run `python3 tests/runtime_selection.py` after changing the native entry point. Source-built POSIX drivers expose the selected prelude to a temporary backend. Real programs verify timers, file writes, console streams, exit status and child joins on each stage. `make bench-startup` times fresh processes with fixed inputs. Use `python3 tools/bench_native.py --startup --reference previous/build/rustv1` for paired measurements, including the exact output of each process.
+Run `python3 tests/stages/runtime_selection.py` after changing the native entry point. Source-built POSIX drivers expose the selected prelude to a temporary backend. Real programs verify timers, file writes, console streams, exit status and child joins on each stage. `make bench-startup` times fresh processes with fixed inputs. Use `python3 tools/bench_native.py --startup --reference previous/build/rustv1` for paired measurements, including the exact output of each process.
 
-Use `python3 tools/bench_native.py --updates --reference PREVIOUS --rounds 12 --count 16000 --seed 314159` to measure queue insertion alongside list and text updates. PREVIOUS needs its original adjacent libraries. The priority case cycles through 31 keys. Both new cases read every resulting item into a sum. The clone counter in `tests/queue_storage.rs` uses a uniquely owned synchronous input and checks item copies separately from timing.
+Use `python3 tools/bench_native.py --updates --reference PREVIOUS --rounds 12 --count 16000 --seed 314159` to measure queue insertion alongside list and text updates. PREVIOUS needs its original adjacent libraries. The priority case cycles through 31 keys. Both new cases read every resulting item into a sum. The clone counter in `tests/programs/concurrency/queue_storage.rs` uses a uniquely owned synchronous input and checks item copies separately from timing.
 
-[Program heap measurements](../docs/toolchain.md#measure-heap-use-in-native-programs) share the DHAT v2 reader and Linux `perf` counter in `tools/profile_counters.py` with compiler profiling. A counted process needs one unscaled user instruction count with full coverage. `tools/bench_frontend.py` and `tools/profile_frontend.py` remove any previous output before each translation. For comparable results, use the same harness for both revisions. Run `python3 tools/bench_native.py --heap --updates --rounds 2 --count 1024 --seed 73 --keep build/updates-heap` to check compiler output against an unprofiled warmup. Also try `--heap --startup` and `--heap --count 1000` for short commands and the RustV, Rust and C kernels. The global peak sums live bytes at the same instant across all sites. `python3 tests/frontend_profile.py` and `python3 tests/native_measurements.py` exercise malformed profiles, zero counts and program output without Valgrind.
+[Program heap measurements](../docs/toolchain.md#measure-heap-use-in-native-programs) share the DHAT v2 reader and Linux `perf` counter in `tools/profile_counters.py` with compiler profiling. A counted process needs one unscaled user instruction count with full coverage. `tools/bench_frontend.py` and `tools/profile_frontend.py` remove any previous output before each translation. For comparable results, use the same harness for both revisions. Run `python3 tools/bench_native.py --heap --updates --rounds 2 --count 1024 --seed 73 --keep build/updates-heap` to check compiler output against an unprofiled warmup. Also try `--heap --startup` and `--heap --count 1000` for short commands and the RustV, Rust and C kernels. The global peak sums live bytes at the same instant across all sites. `python3 tests/compiler/frontend_profile.py` and `python3 tests/sdk/native_measurements.py` exercise malformed profiles, zero counts and program output without Valgrind.
 
 Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-execution-speed). The `records` case uses a local binding and the `fields` case uses two direct accesses. Keep `tools/kernels/native.rv`, `.rs` and `.c` aligned with the Python oracle in `tools/bench_native.py`. Use `--reference` to rotate the earlier and current RustV drivers alongside the other languages in the same run. Choose rounds divisible by the number of compilers for balanced ordering. Report the host, iteration count and metric. Avoid timing gates on shared runners.
 
@@ -245,7 +245,7 @@ encoding after restoring the weights.
 Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --seed 578733 --cases 1024`
 for learned byte pairs, embedding rows, class probabilities and gradients.
 The vocabulary check fills 16 MiB of pieces and changes one by one byte.
-Run `build/rustv1 test tests/tokenizer_budget.rv` separately. It takes
+Run `build/rustv1 test tests/programs/text/tokenizer_budget.rv` separately. It takes
 several minutes to check 67,108,864 token visits and one extra input
 byte. Distinct bytes within each sample keep the reduction per pass
 predictable without reproducing the trainer.
@@ -256,19 +256,19 @@ alphabet. Keep its class tables independent of the engine. The offset
 tests distinguish one Unicode scalar from one byte on empty matches.
 Run `python3 tools/contracts.py stdlib.regex_budget --stage 2 --cases 1024 --seed 678124 --sdk-coverage`
 for the browser byte cap and streaming failures. Keep the companion list
-in `tools/contracts.py` aligned with `REGEX_TEMPLATE_SOURCES` in the
-Makefile. Only `text_data` needs a local implementation. Direct RustV
+in `tools/contracts.py` aligned with `REGEX_TEMPLATE_SOURCES` in
+`mk/library.mk`. Only `text_data` needs a local implementation. Direct RustV
 calls can supply a byte limit and failing callbacks that the public
 native wrapper cannot express. They count separately from SDK probes.
 
 Run `python3 tools/contracts.py stdlib.buffer compiler.reads --seed 401702 --cases 4096`
-and `python3 tests/value_transfers.py`. Buffer tests reach 262,144 chunks
+and `python3 tests/stages/value_transfers.py`. Buffer tests reach 262,144 chunks
 and 128 MiB, then check the next write. Generated sequences compare each
 writer snapshot with a flat list. Preserve the emitted call checks for
 byte literals, repeated reads and local error propagation.
 
 Run `python3 tools/contracts.py stdlib.matrix --seed 123456 --cases 4096`
-and `python3 tests/matrix.py`. Replay input `0` uses the smallest subnormal.
+and `python3 tests/stages/matrix.py`. Replay input `0` uses the smallest subnormal.
 Two equal entries previously produced a direction of length √2 and a fit
 of 2 for a unit slope. Keep the vector length in scaled units for division
 in `core/matrix.rv`. A mixed target can also include the largest finite
@@ -282,13 +282,13 @@ Lantern settings. Both require a private directory even during replay.
 The session tests cover the shared 16-namespace budget and avoid a disk
 flush per generated edit. Check `storage.persistent()` again after a write
 inside each trial so a session-only run measures all eight entry points.
-Check real files with `python3 tests/storage.py`.
+Check real files with `python3 tests/stages/storage.py`.
 
 Run `python3 tools/contracts.py stdlib.structured_text --stage 2 --replay 17212244852232635858 --sdk-coverage`.
 Duplicating part of a numeric ID produced `1721227212244852232635858`.
 Previously, reading its own JSON output shifted the last bit of the
 binary64 value. Keep the independent bit patterns in `stdlib.json_roundtrip`
-as well as the byte edits and cursor checks. Run `tests/language_programs.py`
+as well as the byte edits and cursor checks. Run `tests/sdk/language_programs.py`
 with a native driver, with `--web` and a web driver, and with `--playground`
 after rebuilding the respective runtimes. The JSON fixture checks both
 precision and the original spelling of integer and boolean keys.
@@ -304,7 +304,7 @@ registration fails with ENOSPC, check the per-user quota separately from
 disk usage and repeat the checks in an isolated guest when needed.
 
 Run `python3 tools/contracts.py stdlib.io_policy stdlib.io --stage 2 --cases 1024 --seed 87622 --sdk-coverage`.
-The direct tests substitute callbacks for `core/io_read.rv` host functions.
+The direct tests substitute callbacks for `core/io/io_read.rv` host functions.
 A caller of `_record` can bypass `next_line_bounded`, so check the limit
 before reserving bytes for CRLF. Keep both the request bounds and the
 returned lengths under test. Invalid replies come from test callbacks.
@@ -314,8 +314,8 @@ under the test working directory. The full path of a nested checkout
 or temporary directory can exceed the Unix socket address limit.
 
 Run `python3 tools/contracts.py stdlib.state_files stdlib.json_roundtrip stdlib.system stdlib.regex_budget --stage 2 --cases 128 --seed 153791 --sdk-coverage --timeout 1200`.
-`state_files.rv` exercises `core/json_pages.rv` with labeled tokens and
-`core/json_snapshot.rv` with failing callbacks. Its `float_digits` adapter
+`state_files.rv` exercises `core/json/json_pages.rv` with labeled tokens and
+`core/json/json_snapshot.rv` with failing callbacks. Its `float_digits` adapter
 calls the same RustV CSV formatter as the SDK. Keep the corresponding
 decimal fragments in `tools/contracts.py` with the writer tests.
 `json_roundtrip.rv` supplies raw Zstandard frames independently of the
@@ -371,13 +371,13 @@ Run `python3 tools/contracts.py stdlib.quantized stdlib.tensor_quantized stdlib.
 The quantized trials cover row selection, code padding, projection order,
 archive ranges and cache limits. The PNG writer always emits 8-bit RGBA.
 Build the indexed, interlaced and 16-bit inputs independently to reach
-`_channel`, `_octet` and `_png_pixel` in `core/raster_png.rv`.
+`_channel`, `_octet` and `_png_pixel` in `core/raster/raster_png.rv`.
 Keep dimensions fixed during QOI payload mutation so the oracle can
 require exactly four output bytes for each declared pixel.
 
 Run `python3 tools/contracts.py stdlib.raster stdlib.raster_ico --stage 2 --cases 256 --seed 209036 --sdk-coverage --timeout 1200`.
 BMP input and output go through the public raster API. Include both
-paths to measure `_bmp_decode` and `_bmp_encode` in `core/sdl_image.rv`.
+paths to measure `_bmp_decode` and `_bmp_encode` in `core/sdl/sdl_image.rv`.
 Inspect the file bytes before decoding to distinguish errors that
 cancel each other on a round trip.
 
@@ -461,7 +461,7 @@ The second suite checks integer widths, alias and default handling,
 invalid UTF-8 and exact field diagnostics. Compare generated escape
 sequences byte for byte in memory and on disk. Replays 0, 1 and 2 put
 the record end one byte below, at and above a 16 KiB block boundary.
-Keep the two-row case in `tests/csv_bytes.rv` for browser coverage.
+Keep the two-row case in `tests/programs/formats/csv_bytes.rv` for browser coverage.
 Replay 0 also writes past the staging buffer before a width error.
 Every alias must close without publishing the incomplete file.
 
@@ -529,7 +529,7 @@ in `tools/contracts.py` so direct references count. Compute variance from
 integer offsets before adding a large origin, which can round the mean.
 Double equal-key histograms to test the last two row counts in constant
 space per snapshot. Keep median tracking off for these large counts.
-For small `core/stats_fields.rv` examples, store half units with a bias of
+For small `core/stats/stats_fields.rv` examples, store half units with a bias of
 20 and derive population variance from unordered pair distances. Check
 both direct updates and merges. A numeric overflow must stop a numerical
 summary but must leave the raw byte extrema available for later text.
@@ -562,7 +562,7 @@ over two minutes and 3 GiB during native compilation. The small functions
 leave only dispatch in that match. Keep fixed sweeps outside the trial
 markers so a single failing input replays independently.
 
-Run `python3 tests/compiler_fuzz.py --calls --native --seed 18100000 --cases 190`
+Run `python3 tests/compiler/compiler_fuzz.py --calls --native --seed 18100000 --cases 190`
 to compare call acceptance, emitted code and diagnostics across stages.
 `generate_calls` and `generate_constructors` use the same byte marker
 helper. Keep a multibyte prefix and check the diagnostic path, code, help,
@@ -575,7 +575,7 @@ Finish each batch with `trial_group` so the runner clears stale replay
 markers. Keep the literal `let edges = [...]`
 declaration in `tests/contracts/support.rv`. The kernel adapter extracts
 those values too. `trial_sequence` in `tools/contracts.py` independently
-checks all 22 values and the indexed draws from `core/random_draw.rv`.
+checks all 22 values and the indexed draws from `core/random/random_draw.rv`.
 A change to the input contract needs both implementations updated.
 `RustV trials done` closes a batch. The CSV reader test repeats a full
 sequence per reader. The kernel host also closes its final batch.
@@ -620,9 +620,9 @@ known widths. Keep the selector, overlay, Khmer and Kirat Rai examples
 in `test_unicode_presentations` independent of the tables under test.
 CSV tab stops count printable scalars and fall back to bytes for one
 malformed field. Include the CSV suite to measure `_tab_width` and
-`_print_width` in `core/unicode_width.rv`.
+`_print_width` in `core/unicode/unicode_width.rv`.
 
-For changes to `_take_value` or `_switches` in `core/cli_parse.rv`,
+For changes to `_take_value` or `_switches` in `core/cli/cli_parse.rv`,
 run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 408618`.
 Check both `--key --quiet=value` and `--name --quiet` in the detached
 argument test. Only the second option permits a leading dash as data.
@@ -640,7 +640,7 @@ those hits. In measured builds, `sampled` ranges must be a subset of the
 preceding `covered` row for the same test and source. Keep `hits`,
 `trial_hits` and `trial_executed` optional in `tools/test_lab/model.rv`
 for unmeasured cases and older reports. Rebuild the three drivers and run
-`python3 tests/test_coverage.py` and `python3 tests/contract_runner.py`
+`python3 tests/stages/test_coverage.py` and `python3 tests/contract_runner.py`
 when changing either output format.
 
 With `RUSTV_CONTRACT_PROBES=1`, the driver also summarizes trial
@@ -670,7 +670,7 @@ and the branch summary. `python3 tests/contract_runner.py` checks these
 paths, edits and renames and compares the set of exports with
 `tools/stdlib_progress.py`.
 
-For measured runs, `emit_modules` invokes the copied Makefile with a
+For measured runs, `emit_modules` invokes the copied Makefile and its `mk/` rules with a
 private `build/rustv0`. An old generated file can have exactly the right
 probe names even after a body changes. Generate the measured modules and
 Lantern from the snapshot before inserting probes. Only uninstrumented
@@ -681,15 +681,15 @@ Run `python3 tools/contracts.py stdlib.syntax stdlib.syntax_inputs --stage 2 --c
 In `tests/contracts/stdlib/syntax_inputs.rv`, keep the public metadata
 edits separate from the saved node. An SDK built before the private
 slot can index outside the tree on replay `0`. Rebuild the native SDK
-after changing `core/syntax_tree.rv`. All nine grammars should expose
+after changing `core/syntax/syntax_tree.rv`. All nine grammars should expose
 the same nested call structure with different kind and field names.
 After changing the Rust or script scanners, replay `254` for a 255-hash
 delimiter and `1` for `instanceof`. Keep these and the TSX expression
 inside trials so the external scanner branches are measured.
 
 For sharding, build `make build/gitbox` and run
-`python3 tests/gitbox_shard_recovery.py build/gitbox` and
-`python3 tests/gitbox_retirement.py build/gitbox`. Use
+`python3 tests/gitbox/gitbox_shard_recovery.py build/gitbox` and
+`python3 tests/gitbox/gitbox_retirement.py build/gitbox`. Use
 `GITBOX_RUSTV_BIN="$PWD/build/gitbox" cargo test --locked --offline --config build/vendor.toml --manifest-path ports/gitbox/compat/Cargo.toml --target-dir build/gitbox-compat`.
 The standalone client shares `ports/gitbox/storage/shard_api.rs` and
 receives file identities from the worker's checksum pass. Exercise both
@@ -744,7 +744,7 @@ in `stdlib/compression.rs` so a missing footer cannot mask acceptance
 of an invalid tree. Replay input zero for the maximum header fields.
 
 Run `python3 tools/contracts.py stdlib.library_archive stdlib.compression stdlib.zip_layout stdlib.digest_bytes stdlib.websocket --stage 2 --sdk-coverage --cases 128 --seed 404143 --timeout 1200`.
-The compiler builds `core/library_archive.rv` with the ZIP and digest
+The compiler builds `core/compression/library_archive.rv` with the ZIP and digest
 sources. Register it in `TARGET_SOURCES` even for partial runs so an
 unselected archive remains visible. Keep `zip_layout` and `digest_blocks`
 users in one batch to avoid counting shared bodies twice. The test
@@ -773,7 +773,7 @@ of the object offset. Keep the compact number reference based on
 division to check the decoder’s shifts independently.
 
 Run `python3 tools/contracts.py stdlib.parquet_metadata stdlib.parquet_storage --stage 2 --cases 256 --seed 329538 --sdk-coverage --timeout 1200`.
-The shard helpers in `core/parquet_storage.rv` normally run behind
+The shard helpers in `core/parquet/parquet_storage.rv` normally run behind
 `stdlib/parquet/storage.rs`. Keep the field constructors and value enums
 in `FRAGMENTS` so the shard tests can use them without file handles.
 Group metadata, storage and level tests on `parquet_compact` in
@@ -782,8 +782,8 @@ Run `python3 tests/contract_runner.py` to check that each measured
 source has one set of counters across the selected programs.
 
 Run `python3 tools/contracts.py stdlib.parquet_levels --stage 2 --cases 2048 --seed 69038`.
-The level decoder in `core/parquet_levels.rv` uses `_PAGE_VALUES`
-from `core/parquet_pages.rv` before multiplying counts by bit widths.
+The level decoder in `core/parquet/parquet_levels.rv` uses `_PAGE_VALUES`
+from `core/parquet/parquet_pages.rv` before multiplying counts by bit widths.
 Replay `0` to check the index page size limit and an offset past the end
 of a required column. The tests exercise the declared page
 limits with compact headers only.
@@ -792,11 +792,11 @@ Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases
 The standalone Parquet codec crates cannot call `rustv_std` probes.
 `tools/contract_coverage.py` emits their normal SDK files from the
 snapshot. `tools/contract_kernels.py` measures these sources in the
-slice build. Keep `CODEC_MODULES` in Makefile order. The discovery
+slice build. Keep `CODEC_MODULES` in `mk/library.mk` order. The discovery
 test compares both file lists and checks that each export has a direct
 test call. Use distinct private names in this combined build, which
-also links `core/random_draw.rv`. For independent decoder checks see
-`tests/contracts/kernel/zstandard.rv` and `tests/zstandard.py`.
+also links `core/random/random_draw.rv`. For independent decoder checks see
+`tests/contracts/kernel/zstandard.rv` and `tests/library/zstandard.py`.
 
 Use `python3 tools/contracts.py compiler.cursors stdlib.ui_view --stage 2 --sdk-coverage --cases 128`
 and `make check-contracts CONTRACT_FLAGS="--require-all --sdk-coverage"`.
@@ -815,14 +815,14 @@ program so repeated builds cannot duplicate counts. In `tools/contracts.py`,
 Run `python3 tests/contract_runner.py` and
 `python3 tools/contracts.py stdlib.digest_bytes stdlib.websocket stdlib.http_listener stdlib.http_retry --stage 2 --sdk-coverage --cases 256 --timeout 1200`.
 The full run used to report repeated coverage for
-`core/digest_blocks.rv/_digest_word` after both programs had passed.
+`core/hash/digest_blocks.rv/_digest_word` after both programs had passed.
 
 Run `python3 tools/contracts.py stdlib.regex_budget --stage 2 --sdk-coverage --seed 678124`.
 Keep the independent byte classifier in the test and compare the public
 API with the same engine linked directly. Replay `0` for the full byte
-table. Test the shared function dialog by searching for `core/regex_rewrite.rv/_rewrite` in the exported report.
+table. Test the shared function dialog by searching for `core/regex/regex_rewrite.rv/_rewrite` in the exported report.
 Rebuild stage 0 after changing the emitter. Check ordinary LCOV with
-`python3 tests/test_coverage.py` and live, saved and older results with
+`python3 tests/stages/test_coverage.py` and live, saved and older results with
 `python3 tests/test_lab.py --browser`.
 
 When changing the files embedded by `bootstrap/synchronous.rs`, update
@@ -832,18 +832,18 @@ inside `build/unicode_text.rs`. The SDK calls those definitions directly.
 The two gitlinks in `.gitmodules` contain upstream repositories with their
 own RustV programs. In `tools/contracts.py`, `source_files` prunes only
 `stdlib/lantern` and `stdlib/rustv-sdl` at the top level. Continue to scan
-RustV's `core/lantern*.rv`, `stdlib/sdl/src` and new local subdirectories.
+RustV's `core/lantern.rv`, `core/lantern/`, `stdlib/sdl/src` and new local subdirectories.
 Otherwise a recursive checkout adds duplicate SDL files and external
 examples with no corresponding SDK probes. Run `python3 tests/contract_runner.py`
 to check both forms of checkout and changes to the compiled sources.
-When changing `SDL_SUPPORT` in the Makefile, keep the prerequisites in
+When changing `SDL_SUPPORT` in `mk/library.mk`, keep the prerequisites in
 `contracts.snapshot` in sync. The coverage builder runs the SDK recipes
 in a second copy, so the runner test executes the offline SDL verifier
 there to catch missing lock files, licenses or helper scripts.
-Keep the sample-width check in `core/sdl_audio.rv` ahead of allocation
+Keep the sample-width check in `core/sdl/sdl_audio.rv` ahead of allocation
 and the pinned mixer. The slice kernel processes only whole words and
 returns early for zero gain. The public API requires complete samples.
-Run `make check-standard` for the two partial-sample cases in `tests/sdl.rv`.
+Run `make check-standard` for the two partial-sample cases in `tests/programs/media/sdl.rv`.
 
 Run the seven `stdlib.sdl_*` suites listed in
 [SDL input and output limits](../docs/contract-tests.md#check-sdl-input-and-output-limits)
@@ -918,12 +918,12 @@ at decode time. Replay `0` for the BSD inline name limit.
 Run `python3 tools/contracts.py stdlib.uefi kernel.fault --stage 2 --cases 512 --seed 120119 --sdk-coverage --timeout 1200`.
 Keep the three public symbol operations in generated trials. Use
 synthetic ELF sections to test the half-open ranges and the packed
-`RVSYMS01` records from `core/uefi_link.rv`. Check overlap removal,
+`RVSYMS01` records from `core/uefi/uefi_link.rv`. Check overlap removal,
 zero-size symbols, record offsets and the payload after alignment.
 
 The `kernel` area uses [checked slice tests](../tests/contracts/kernel/fields.rv).
 Keep `tools/contract_kernels.py` aligned with `SDL_KERNELS`, the rendering
-and audio sources and the `native_algorithms` prelude. `core/native_core.rv`
+and audio sources and the `native_algorithms` prelude. `core/native/native_core.rv`
 imports the shared runtime for `emit-sync --export-runtime`. Retain it
 in snapshots but omit it from the native algorithm list. Run
 `python3 tests/contract_runner.py` to compare the two inventories.
@@ -951,7 +951,7 @@ a hidden SDK match from a direct-source lookup, and mobile widths.
 `tests/contracts/kernel_host.rs` gives each input fresh storage. Export
 `test_kernel_*` for byte slices or `test_kernel_typed_*` for typed arrays.
 Return zero on success or the byte count from `violation` on failure.
-`kernel.serial_editor` compares `core/native_input.rv` with two stacks of
+`kernel.serial_editor` compares `core/native/native_input.rv` with two stacks of
 scalar IDs. Keep the 4,120-byte capacity test on the larger slice in
 `tests/contracts/kernel_host.rs` so the over-limit region is representable.
 Run `python3 tools/contracts.py kernel.serial kernel.serial_editor --stage 2 --seed 91288 --cases 1024`.
@@ -994,7 +994,7 @@ token positions across shifted prefixes and truncated lists. In
 `tests/contracts/compiler/type_inputs.rv`, keep valid array sizes within
 the 32-bit limit in `decimal_length`. A shift in parentheses inside the
 dimension must not close the array type.
-Run `python3 tests/compiler_fuzz.py --arguments --native --seed 0 --cases 1024`.
+Run `python3 tests/compiler/compiler_fuzz.py --arguments --native --seed 0 --cases 1024`.
 Keep the expected public counts independent of `bootstrap/standard.api`.
 The UTF-8 prefix before a call distinguishes byte offsets from columns.
 Only extend the valid seeds after selecting the original sample and alias,
@@ -1010,12 +1010,12 @@ Use `python3 tools/contracts.py compiler.shapes compiler.shape_inputs --stage 2 
 to check `compiler/shapes.rv`, `trait_arguments.rv` and `type_uses.rv`.
 The expected trees come from the construction order of the tokens.
 Replay `0` for depth 96 and 97. The bootstrap check runs
-`python3 tests/compiler_fuzz.py --shapes --native`. Use `--seed 9 --cases 1`
+`python3 tests/compiler/compiler_fuzz.py --shapes --native`. Use `--seed 9 --cases 1`
 to check separate UTF-8 spans for two identical type arguments. Keep
 the expected spans independent of the compiler's own tokenization.
 
 Run `python3 tools/contracts.py compiler.constructor_inputs language.diagnostics --stage 2 --replay 7`
-and `python3 tests/compiler_fuzz.py --constructors --native --seed 0 --cases 340`.
+and `python3 tests/compiler/compiler_fuzz.py --constructors --native --seed 0 --cases 340`.
 The former checks field and variant lookup bounds, spelling ties and
 the JSON `help` array. The latter uses 34 source templates. Payload
 calls highlight the variant, while omitted payloads and missing fields
@@ -1028,12 +1028,12 @@ for the restricted generic constructor. In `bootstrap/parser.rs`,
 `read_arguments` receives the first token of the call before consuming
 its arguments. Pass that token to `Declarations::value` so the privacy
 diagnostic marks the constructor name even after a type argument list.
-Run `python3 tests/compiler_fuzz.py --fields --native --seed 0 --cases 270`
+Run `python3 tests/compiler/compiler_fuzz.py --fields --native --seed 0 --cases 270`
 to compare all stages. Keep the method in a second file of the defining
 module and the caller outside it. The two files must share private fields.
 
 Run `python3 tools/contracts.py compiler.snapshots compiler.declarations compiler.headers compiler.graphs --seed 6914378 --cases 1024`,
-`python3 tests/edit_sessions.py` and `python3 tests/incremental.py`.
+`python3 tests/compiler/edit_sessions.py` and `python3 tests/stages/incremental.py`.
 Return no body spans when an opening brace is stale. An unmatched closing
 brace cannot finish a block declaration in `compiler/dependencies.rv`.
 Keep `bootstrap/frontend.rs` and `bootstrap/dependencies.rs` aligned.
@@ -1041,14 +1041,14 @@ The spelling matcher supports at most two edits and reports three for
 larger distances at that threshold.
 
 Run `python3 tools/contracts.py compiler.dispatch compiler.calls compiler.callbacks compiler.parameters compiler.types --seed 524122 --cases 1024`
-plus `python3 tests/method_checks.py`, `python3 tests/invocations.py` and
-`python3 tests/capabilities.py`. Match the saved receiver in
+plus `python3 tests/stages/method_checks.py`, `python3 tests/stages/invocations.py` and
+`python3 tests/stages/capabilities.py`. Match the saved receiver in
 `bootstrap/ir.rs` even if setup is empty. Keep `call_width` aligned with
 `Integer::named` and the five columns in `compiler/targets.rv` aligned
 with `TARGETS` in `bootstrap/capabilities.rs`.
 
 Run `python3 tools/contracts.py compiler.expressions compiler.operators compiler.syntax --seed 582010 --cases 1024`
-and `python3 tests/binary_expressions.py`. `binary_expression` returns
+and `python3 tests/stages/binary_expressions.py`. `binary_expression` returns
 empty text for invalid postorder plans. Reject forward references and
 repeated operands before rendering. Folding can leave unused leaves,
 but every remaining operation except the root must have one parent.
@@ -1070,8 +1070,8 @@ for digit separators, suffix boundaries and decimal overflow. The table
 reader derives the integer width from its destination. The RustV readers
 share `float_separators` and the seed has the same rule. Exercise these
 helpers directly because normal scanning can reject malformed tokens
-first. Rebuild the three stages and run `python3 tests/literals.py`,
-`python3 tests/integer_math.py` and `python3 tests/native_library.py`.
+first. Rebuild the three stages and run `python3 tests/stages/literals.py`,
+`python3 tests/stages/integer_math.py` and `python3 tests/interop/native_library.py`.
 
 Run `python3 tools/contracts.py compiler.parameters compiler.callbacks compiler.calls --seed 6136177 --cases 1024`
 and the `named_arguments`, `default_arguments`, `closure_types` and
@@ -1086,32 +1086,32 @@ scan in `compiler/calls.rv` includes both braces in its 128 tokens. Keep
 repeated edges and pass absolute name positions to the lookup callback.
 
 Run `python3 tools/contracts.py compiler.solver compiler.inference compiler.bounds --seed 27824 --cases 1024`
-and `python3 tests/inference_graphs.py`. Check `type_parts_fit` before
+and `python3 tests/stages/inference_graphs.py`. Check `type_parts_fit` before
 indexing a term or expanding its descendants in `compiler/inference.rv`.
 Test a missing root, a short child table and a valid last argument. The
 solver must skip incomplete constraints and preserve independent links.
 
 Run `python3 tools/contracts.py compiler.matrices compiler.control compiler.patterns --seed 621705 --cases 1024`
-and `python3 tests/pattern_coverage.py`. Keep the 512 rows and 48 axes in
+and `python3 tests/stages/pattern_coverage.py`. Keep the 512 rows and 48 axes in
 `compiler/coverage.rv` and `bootstrap/coverage.rs` aligned with the
 projection in `bootstrap/pattern_matrix.rs`. Reject bad intervals before
 pruning wildcard rows. State 2 means an unknown result. The rectangle
 oracle can fill in zero for the unvisited suffix of the first gap.
 
 Run `python3 tools/contracts.py compiler.diagnostics compiler.control compiler.headers --seed 481099 --cases 1024`,
-`python3 tests/recovery.py` and `python3 tests/source_diagnostics.py`.
+`python3 tests/stages/recovery.py` and `python3 tests/stages/source_diagnostics.py`.
 Nested returns and guards must preserve the outer token positions. A
 broken binding used later forces body recovery. A safe removal ends
 after the semicolon and keeps any preceding completed block.
 
 Run `python3 tools/contracts.py compiler.patterns compiler.control compiler.syntax --seed 4828125 --cases 1024`
-and `python3 tests/pattern_coverage.py`. The pattern parser leaves a
+and `python3 tests/stages/pattern_coverage.py`. The pattern parser leaves a
 single colon for a type annotation. A second colon introduces named
 fields. Check that an incomplete payload stops at the original end
 position, including after a shifted prefix.
 
 Run `python3 tools/contracts.py compiler.interpolation compiler.literals compiler.scanner --seed 531343 --cases 1024`,
-`python3 tests/interpolation.py` and `python3 tests/format_fields.py`.
+`python3 tests/compiler/interpolation.py` and `python3 tests/stages/format_fields.py`.
 Only the outermost nested quotes need masking in
 `compiler/nested_strings.rv`. Check byte offsets after non-ASCII
 prefixes, especially when the last field is incomplete. The percent sign
@@ -1124,14 +1124,14 @@ a complete constructor suffix. Keep incomplete expressions and truncated
 assignment operators in the generated cases.
 
 Run `python3 tools/contracts.py compiler.transfers compiler.reads --seed 961711 --cases 1024`
-and `python3 tests/value_transfers.py`. The return and last-input scans
+and `python3 tests/stages/value_transfers.py`. The return and last-input scans
 in `compiler/transfers.rv` include a token at distance 64. The local-list
 scan starts at the first token after the declaration and stops before
 distance 384. Keep closing delimiters on both sides of those limits.
 
 Run `python3 tools/contracts.py compiler.borrowed compiler.reads compiler.view_reads --seed 88311 --cases 512`
-and `python3 tests/borrowed_reads.py`, `python3 tests/indexed_reads.py`
-and `python3 tests/buffer_reads.py` for borrowed reads. Generated inputs
+and `python3 tests/stages/borrowed_reads.py`, `python3 tests/stages/indexed_reads.py`
+and `python3 tests/stages/buffer_reads.py` for borrowed reads. Generated inputs
 in `tests/contracts/compiler/borrowed.rv` distinguish a token, its
 resolved local and a checked integer. Keep calls in the second argument
 on the snapshot path when they could change the receiver.
@@ -1143,11 +1143,11 @@ rules. A numeric bound permits comparison even when it cannot establish
 total ordering.
 
 The declaration fuzzer found a stage disagreement with
-`python3 tests/compiler_fuzz.py --declarations --seed 20344765 --cases 1`.
+`python3 tests/compiler/compiler_fuzz.py --declarations --seed 20344765 --cases 1`.
 When a closing angle is missing, the type parser can see an interpolation
 token before constant evaluation. In `compiler/types.rv` only the full
 `@#` prefix identifies a resolved const length. Keep the malformed
-example in `tests/const_lengths.py` and the token checks in
+example in `tests/stages/const_lengths.py` and the token checks in
 `tests/contracts/compiler/types.rv`. The pattern and inference suites
 also call the internal parsers and solvers with stale cursors, missing
 fields and invalid links. Those states need not be reachable from source.
@@ -1176,7 +1176,7 @@ A missing callee or a cost outside 1 to 256 keeps a call indirect. Missing
 layout slots cannot satisfy a condition. Keep the Rust seed and RustV
 implementations of `calls`, `dependencies` and `layout` aligned.
 Run `python3 tools/contracts.py compiler.graphs --cases 4096`, then
-`python3 tests/incremental.py` and `python3 tests/layouts.py`.
+`python3 tests/stages/incremental.py` and `python3 tests/stages/layouts.py`.
 
 In `tests/contracts/language/control.rv`, slot snapshots make order and
 cleanup observable across `defer`, `?`, loop exits and default arguments.
@@ -1200,7 +1200,7 @@ a negative lane. This reference avoids shifts. An indexed byte uses a
 The seed pairs parameter names and bounds with `zip` in `bootstrap/parser.rs`.
 Keep the same upper limit in `compiler/records.rv` when a metadata list is
 short. Run `python3 tools/contracts.py compiler.record_metadata compiler.syntax language.records`
-and `python3 tests/schema_migration.py`. The language tests also check that
+and `python3 tests/stages/schema_migration.py`. The language tests also check that
 JSON, CSV and TOML agree on aliases, defaults and unsigned integer bounds.
 
 For changes to lazy iterators and ordered list transforms, run
@@ -1213,11 +1213,11 @@ of `result.using` when changing cleanup. Acquisition failure skips both
 callbacks. If both the body and cleanup fail, the body error comes first.
 
 Run `python3 tools/contracts.py stdlib.error --cases 4096` for changes to
-`core/error*.rv` and `stdlib/modules/error_host.rs`. The generated chains
+`core/error.rv`, `core/runtime/error_context.rv` and `stdlib/modules/error_host.rs`. The generated chains
 use the last assigned code at each layer and search from the outermost
 layer. Check the preserved OS number against the original failure in a
 temporary directory. Keep the 20,001-layer walk in
-`tests/structured_errors.rv` separate from the per-input formatting cases.
+`tests/programs/runtime/structured_errors.rv` separate from the per-input formatting cases.
 
 `language.patterns` checks guard retries, signed domains and snapshots
 of nested rest captures. `language.diagnostics` uses the runner's selected
@@ -1235,7 +1235,7 @@ modifier or a modifier that cannot precede `eq`.
 Declaration seed `20572935` put `U<U>` in a `where` bound. All stages
 accepted it until native checking. In `bootstrap/declarations.rs`, check
 the argument list before skipping a reference to a bound parameter.
-`python3 tests/generic_bodies.py` covers the original and
+`python3 tests/stages/generic_bodies.py` covers the original and
 `python3 tools/contracts.py language.diagnostics --stage 2 --seed 20572935`
 checks `E0109` at the original token, including rewritten clauses.
 
@@ -1247,7 +1247,7 @@ Run `python3 tools/contracts.py stdlib.text_decimal --stage 2 --seed 8735112 --c
 For a quick check of the exact decimal path run
 `python3 tools/contracts.py stdlib.text --measure-stdlib --cases 1 --seed 18446744073709551615`.
 Powers through 10^22 are exact in binary64 and exercise
-`core/decimal_shortest.rv/_prefix` even with that small sample.
+`core/text/decimal_shortest.rv/_prefix` even with that small sample.
 
 Use `make check-contracts` for the stage 2 gate and offline report, or
 `make test-lab` for interactive selection. [Test Lab](../tools/test_lab/main.rv)
@@ -1374,7 +1374,7 @@ and source line numbers intact. Test adapters live in
 `tests/contracts/stdlib/{platform,playback,xml_input}.rv`. They provide
 directory entries and a bounded byte reader without opening a device.
 For a qualified host API, prefer `HOST_MODULES`. In
-`core/file_identity.rv`, change only the import to `use local host;` in the
+`core/fs/file_identity.rv`, change only the import to `use local host;` in the
 temporary copy. The [fixture](../tests/contracts/identity_host.rv)
 reports simulated observations and sentinel removal errors. The
 [identity suite](../tests/contracts/stdlib/identity.rv) changes an
@@ -1421,7 +1421,7 @@ The hash module calls `native.adler32` and `native.crc32` directly.
 Keep the four `core/checksum.rv` exports in `contract_kernels.sources`
 to test the slice entry points. The runner maps actual kernel probes
 by full name and source file into `library.source_only` for shared
-helpers. A hit in `core/native_checksum.rv` cannot cover the wrapper.
+helpers. A hit in `core/native/native_checksum.rv` cannot cover the wrapper.
 
 `TARGET_SOURCES` in `tools/contracts.py` identifies helpers specific to
 other targets. Include them in the helper denominator even on a partial
@@ -1450,13 +1450,13 @@ Run `python3 tools/contracts.py stdlib.process --stage 2 --cases 256 --seed 7110
 The child in `test_process_generated_child` inherits its test name.
 Handle its arguments before starting a trial to prevent recursive
 launches. Use the public calls for live capture and pipes. Link
-`core/process_io.rv` directly to test discard errors and observe
+`core/runtime/process_io.rv` directly to test discard errors and observe
 close-before-wait ordering without a race.
 
 Use private temporary files for I/O. The SDK tests in `stdlib.audio`
 pass only invalid or empty WAVs to `audio.play_wav`. For nonempty frames
 `stdlib.playback` links the playback loop from `core/audio.rv` and all
-five bodies from `core/audio_device.rv`. Its in-memory reader and sink
+five bodies from `core/audio/audio_device.rv`. Its in-memory reader and sink
 use [local types](../tests/contracts/playback_host.rv) and a simulated
 clock. The runner redirects the host import and blanks host function
 declarations. `tests/contract_runner.py` checks all other lines against
@@ -1491,11 +1491,11 @@ of the bytes it returns, including malformed short and long replies.
 Run `python3 tools/contracts.py stdlib.http_listener stdlib.http --stage 2 --cases 256 --seed 834150`.
 Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder
 with split headers, loopback names and wrong ports. Check the exact page
-limit by length in the RustV policy. Use `tests/local_http.py` for actual
+limit by length in the RustV policy. Use `tests/library/local_http.py` for actual
 socket and SDK package behavior.
 
 Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 256 --seed 468654`
-after changes to `core/http_client.rv`. Use one loopback listener for
+after changes to `core/http/http_client.rv`. Use one loopback listener for
 the generated trials. Keep retry delays at zero on the error path and
 check the exact byte count after a redirect. The invalid UTF-8 fixture
 uses separate failures on either side of a NUL. The redirect test counts
@@ -1568,13 +1568,13 @@ Check the arity before subtracting one. Incrementing an unchecked index
 overflowed on the largest integer, unlike the seed's checked slice access.
 Reproduce with `python3 tools/contracts.py compiler.inference --replay 18446744073709551615`.
 
-`bootstrap/parser.rs`, `bootstrap/patterns.rs` and `bootstrap/cleanup.rs` allocate distinct arm probes for conditional blocks, selected match bodies and both propagation exits. The hit array in `bootstrap/test_hits.rs` counts each path at most once per case. `bootstrap/test_coverage.rs` groups decisions by source token, so multiple decisions on one line retain separate LCOV block numbers. Merge only resolved counters across workspace members. Preserve earlier reports if collection is incomplete. Run `python3 tests/test_coverage.py` and `python3 tests/workspaces.py` for exact fractions, missed branches, line counts, package filters and output protection.
+`bootstrap/parser.rs`, `bootstrap/patterns.rs` and `bootstrap/cleanup.rs` allocate distinct arm probes for conditional blocks, selected match bodies and both propagation exits. The hit array in `bootstrap/test_hits.rs` counts each path at most once per case. `bootstrap/test_coverage.rs` groups decisions by source token, so multiple decisions on one line retain separate LCOV block numbers. Merge only resolved counters across workspace members. Preserve earlier reports if collection is incomplete. Run `python3 tests/stages/test_coverage.py` and `python3 tests/compiler/workspaces.py` for exact fractions, missed branches, line counts, package filters and output protection.
 
 
 ### Native application bundles
 
-Run `python3 tests/application_images.py` and
-`python3 tests/application_bundle.py` after `make build/rustv2`. The
+Run `python3 tests/stages/application_images.py` and
+`python3 tests/stages/application_bundle.py` after `make build/rustv2`. The
 second check moves a folder and an extracted ZIP, removes build inputs
 and runs a program with an external asset and a real shared library
 on an empty PATH. The installer suite passes an installed driver as an

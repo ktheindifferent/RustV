@@ -36,7 +36,7 @@ const SOURCES: &[(&str, &str)] = &[
         "archive.rv",
         include_str!("../tools/application_archive.rv"),
     ),
-    ("zip.rv", include_str!("../core/zip_layout.rv")),
+    ("zip.rv", include_str!("../core/compression/zip_layout.rv")),
 ];
 const LOADER: &str = "ld-linux-x86-64.so.2";
 
@@ -231,22 +231,22 @@ impl Stage {
         self.write("notices/sdk/LICENSE", include_bytes!("../LICENSE"), false)?;
         self.write(
             "notices/sdk/LICENSE.color.txt",
-            include_bytes!("../core/LICENSE.color.txt"),
+            include_bytes!("../core/color/LICENSE.color.txt"),
             false,
         )?;
         self.write(
             "notices/sdk/LICENSE.syntax.txt",
-            include_bytes!("../core/LICENSE.syntax.txt"),
+            include_bytes!("../core/syntax/LICENSE.syntax.txt"),
             false,
         )?;
         self.write(
             "notices/sdk/LICENSE.unicode.txt",
-            include_bytes!("../core/LICENSE.unicode.txt"),
+            include_bytes!("../core/unicode/LICENSE.unicode.txt"),
             false,
         )?;
         self.write(
             "notices/sdk/LICENSE.zones.txt",
-            include_bytes!("../core/LICENSE.zones.txt"),
+            include_bytes!("../core/time/LICENSE.zones.txt"),
             false,
         )?;
         for (source, dest) in [

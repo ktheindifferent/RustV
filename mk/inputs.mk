@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Source inventories shared by the compiler, runtime and SDK.
+
+COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs \
+    bootstrap/assets.rs bootstrap/launch.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs web/entry.rs \
+    docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs \
+    bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs \
+    bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern/lantern_math.rv stdlib/modules/math.rs \
+    stdlib/modules/text.rs stdlib/modules/text/text_segments.rs stdlib/modules/text/text_storage.rs \
+    bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs \
+    bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs \
+    bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
+COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api
+COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
+COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv \
+    tools/application_archive.rv core/compression/zip_layout.rv LICENSE core/color/LICENSE.color.txt \
+    core/syntax/LICENSE.syntax.txt core/unicode/LICENSE.unicode.txt core/time/LICENSE.zones.txt
+COMPILER_SOURCES += bootstrap/api.rs tools/api_diff.rv compiler/scanner.rv compiler/integers.rv compiler/parameters.rv
+COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/constructor_checks.rs bootstrap/flow.rs bootstrap/calls.rs \
+    bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/pattern_types.rs \
+    bootstrap/list_patterns.rs bootstrap/pattern_matrix.rs bootstrap/coverage.rs bootstrap/inference.rs \
+    bootstrap/semantic_types.rs bootstrap/shape_adapter.rs bootstrap/collection_literals.rs bootstrap/sets.rs \
+    core/seq.rv stdlib/modules/types/seq_types.rs
+COMPILER_SOURCES += core/lantern/lantern_collision.rv core/lantern/lantern_rect.rv core/lantern/lantern_grid.rv \
+    core/lantern/lantern_mesh.rv core/lantern/lantern_movement.rv core/tween.rv
+COMPILER_SOURCES += core/lantern/lantern_camera.rv
+COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs $(wildcard bootstrap/workspace/*.rs) \
+    bootstrap/frontend.rs bootstrap/type_report.rs bootstrap/incremental.rs bootstrap/lockfile.rs \
+    bootstrap/format.rs
+COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_time.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs \
+    bootstrap/source_sites.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
+COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
+COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard \
+    bootstrap/starter_tests/*.rv)
+COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs \
+    bootstrap/function_values.rs bootstrap/constraints.rs bootstrap/supertraits.rs bootstrap/obligations.rs
+COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/layout.rs bootstrap/standard_types.rs \
+    bootstrap/type_requirements.rs bootstrap/catalog_index.rs bootstrap/standard.api bootstrap/records.api \
+    bootstrap/library_types.api
+COMPILER_SOURCES += bootstrap/syntax_seed.rs
+COMPILER_SOURCES += bootstrap/dependencies.rs bootstrap/ir.rs bootstrap/expression_ir.rs bootstrap/locals.rs \
+    bootstrap/integers.rs bootstrap/clauses.rs bootstrap/cleanup.rs bootstrap/closure_types.rs bootstrap/generics.rs \
+    bootstrap/trait_types.rs bootstrap/associated_types.rs bootstrap/recovery.rs
+COMPILER_SOURCES += $(wildcard bootstrap/lsp/*.rs) bootstrap/lsp/catalog.api bootstrap/lsp/reference.css \
+    bootstrap/lsp/reference.js
+
+# RustV implementations and type declarations embedded in the compiler.
+COMPILER_SOURCES += core/lantern/lantern_clock.rv core/lantern/lantern_rhythm.rv
+COMPILER_SOURCES += core/lantern/lantern_scene.rv core/lantern/lantern_motion.rv core/lantern/lantern_animation.rv
+COMPILER_SOURCES += core/lantern/lantern_burst.rv core/lantern/lantern_sparks.rv
+COMPILER_SOURCES += core/lantern/lantern_terrain.rv core/editing.rv stdlib/modules/types/editing_types.rs
+COMPILER_SOURCES += core/unicode.rv
+COMPILER_SOURCES += core/graph.rv stdlib/modules/types/graph_types.rs
+COMPILER_SOURCES += core/tracing.rv core/json/json_string.rv stdlib/modules/types/tracing_types.rs
+COMPILER_SOURCES += core/algorithms.rv core/parallel.rv core/streams.rv
+COMPILER_SOURCES += core/binary.rv stdlib/modules/types/binary_types.rs
+COMPILER_SOURCES += core/ranges.rv stdlib/modules/types/ranges_types.rs
+COMPILER_SOURCES += core/iter.rv stdlib/modules/types/iter_types.rs
+COMPILER_SOURCES += core/matrix.rv stdlib/modules/types/matrix_types.rs
+COMPILER_SOURCES += core/initrd.rv core/cpio.rv stdlib/modules/types/initrd_types.rs
+COMPILER_SOURCES += core/physics.rv core/physics/physics_contacts.rv core/physics/physics_solver.rv \
+    stdlib/modules/types/physics_types.rs
+COMPILER_SOURCES += core/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv \
+    stdlib/modules/types/autodiff_types.rs
+COMPILER_SOURCES += core/safetensors.rv stdlib/modules/types/safetensors_types.rs
+COMPILER_SOURCES += core/multipart.rv stdlib/modules/types/multipart_types.rs
+COMPILER_SOURCES += core/sse.rv stdlib/modules/types/sse_types.rs
+COMPILER_SOURCES += core/parquet.rv core/packed.rv stdlib/modules/types/packed_types.rs
+COMPILER_SOURCES += core/sensors.rv core/arduino/sensors_trace.rv stdlib/modules/types/sensors_types.rs
+COMPILER_SOURCES += core/datagrid.rv stdlib/modules/types/datagrid_types.rs
+COMPILER_SOURCES += core/tokenizer.rv stdlib/modules/types/tokenizer_types.rs
+COMPILER_SOURCES += core/transformer.rv stdlib/modules/types/transformer_types.rs
+COMPILER_SOURCES += core/http_stream.rv core/calendar.rv core/utc.rv core/http/http_date.rv \
+    core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv \
+    stdlib/modules/types/http_stream_types.rs
+COMPILER_SOURCES += core/dsp.rv stdlib/modules/types/dsp_types.rs
+COMPILER_SOURCES += core/plot.rv stdlib/modules/types/plot_types.rs
+COMPILER_SOURCES += core/strokes.rv stdlib/modules/types/strokes_types.rs core/syntax/syntax_tree.rv
+COMPILER_SOURCES += core/vision.rv stdlib/modules/types/vision_types.rs
+COMPILER_SOURCES += core/atlas.rv stdlib/modules/types/atlas_types.rs
+COMPILER_SOURCES += core/fat.rv core/uefi/fat_tables.rv stdlib/modules/types/fat_types.rs
+COMPILER_SOURCES += core/disk.rv core/uefi/disk_tables.rv stdlib/modules/types/disk_types.rs
+COMPILER_SOURCES += core/buffer.rv stdlib/modules/types/buffer_types.rs
+COMPILER_SOURCES += core/elf.rv stdlib/modules/types/elf_types.rs
+COMPILER_SOURCES += core/pe.rv stdlib/modules/types/pe_types.rs
+COMPILER_SOURCES += core/uefi.rv core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_io.rv \
+    core/uefi/uefi_timer.rv core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv \
+    stdlib/modules/types/uefi_types.rs
+COMPILER_SOURCES += core/arduino.rv core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv \
+    core/arduino/arduino_control.rv core/arduino/arduino_avr.rv stdlib/modules/types/arduino_types.rs
+COMPILER_SOURCES += core/firmware.rv stdlib/modules/types/firmware_types.rs
+COMPILER_SOURCES += core/source.rv stdlib/modules/types/source_types.rs
+COMPILER_SOURCES += core/modbus.rv stdlib/modules/types/modbus_types.rs
+COMPILER_SOURCES += core/mqtt.rv stdlib/modules/types/mqtt_types.rs
+COMPILER_SOURCES += core/wire.rv stdlib/modules/types/wire_types.rs
+COMPILER_SOURCES += core/devices.rv stdlib/modules/types/devices_types.rs
+COMPILER_SOURCES += core/encoding.rv core/bytes/encoding_sync.rv
+COMPILER_SOURCES += core/html.rv stdlib/modules/types/html_types.rs
+COMPILER_SOURCES += core/webapp.rv stdlib/modules/types/webapp_types.rs
+COMPILER_SOURCES += core/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv \
+    stdlib/modules/types/ui_types.rs
+COMPILER_SOURCES += core/layout.rv stdlib/modules/types/layout_types.rs
+COMPILER_SOURCES += core/forms.rv stdlib/modules/types/forms_types.rs
+COMPILER_SOURCES += core/navigation.rv stdlib/modules/types/navigation_types.rs
+COMPILER_SOURCES += core/neural.rv stdlib/modules/types/neural_types.rs
+COMPILER_SOURCES += core/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv \
+    stdlib/modules/types/tensor_types.rs
+COMPILER_SOURCES += core/numeric.rv stdlib/modules/types/numeric_types.rs
+COMPILER_SOURCES += core/stats.rv core/stats/stats_series.rv stdlib/modules/types/stats_types.rs
+COMPILER_SOURCES += core/grid.rv stdlib/modules/types/grid_types.rs
+COMPILER_SOURCES += core/collections.rv stdlib/modules/types/collections_types.rs
+COMPILER_SOURCES += core/history.rv stdlib/modules/types/history_types.rs
+COMPILER_SOURCES += core/music.rv core/notes.rv stdlib/modules/types/music_types.rs
+COMPILER_SOURCES += core/geo.rv core/pcm.rv stdlib/modules/types/geo_types.rs stdlib/modules/types/pcm_types.rs
+COMPILER_SOURCES += core/resample.rv stdlib/modules/types/resample_types.rs
+COMPILER_SOURCES += core/random.rv core/random/random_draw.rv core/seeded.rv
+COMPILER_SOURCES += core/math.rv core/text/math_text.rv core/url.rv core/url/url_address.rv
+COMPILER_SOURCES += $(wildcard core/native/native_*.rv)
+COMPILER_SOURCES += core/text.rv core/text/text_case.rv core/text/text_views.rv core/decimal.rv \
+    core/text/decimal_shortest.rv core/text/text_decimal.rv core/text/unicode_case.bin \
+    core/unicode/LICENSE.unicode.txt stdlib/modules/types/text_types.rs
+BYTE_SOURCES := core/bytes.rv core/bytes/byte_search.rv core/bytes/byte_runs.rv core/bytes/byte_segments.rv \
+    core/bytes/utf8_decode.rv
+COMPILER_SOURCES += $(BYTE_SOURCES) stdlib/modules/bytes.rs stdlib/modules/bytes/byte_storage.rs \
+    stdlib/modules/bytes/byte_segments.rs
+COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/constant_bridge.rs bootstrap/lengths.rs \
+    bootstrap/record_rules.rs
+COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error_host.rs core/runtime/error_context.rv core/error.rv \
+    core/option.rv core/result.rv
+COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv \
+    examples/lantern/*.json)
+COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
+
+# RustV components translated during bootstrap.
+COMPONENTS := $(sort $(wildcard compiler/*.rv))
+STAGE1 := build/scanner.rs
+STAGE2 := build/scanner-stage2.rs
+
+# Files shipped in the development SDK.
+LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
+SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
+SDK_GUIDES := core/color/LICENSE.color.txt core/syntax/LICENSE.syntax.txt core/unicode/LICENSE.unicode.txt \
+    core/time/LICENSE.zones.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md \
+    docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv \
+    examples/ai/*.rv examples/ai/*.safetensors examples/ai/*.json examples/arduino/*.rv examples/os/*.rv \
+    examples/os/*.rvp examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs \
+    examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
+SDK_GUIDES += $(wildcard examples/lantern/*.rvat)
+STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
+GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv \
+    ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs \
+    ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) \
+    ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock \
+    ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
+
+# Track only the bootstrap files included by stdlib/lib.rs and runtime.rs.
+# A frontend edit still regenerates the RustV modules below.
+RUNTIME_SOURCES := $(addprefix bootstrap/,runtime.rs system.rs texture.rs inflate.rs png.rs json.rs glb.rs \
+    seed_executor.rs scalar.rs pure.rs value_types.rs map_serde.rs collections.rs sets.rs maps.rs slices.rs \
+    sorting.rs exit_status.rs)
+SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/packages/*/Cargo.toml \
+    stdlib/packages/*/*.rs) $(wildcard stdlib/*.rs stdlib/*/*.rs stdlib/*/Cargo.toml native/*.rs native/*.c) \
+    native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock stdlib/modules/git/lfs_sync.sh \
+    stdlib/modules/git/lfs_ssh.py stdlib/modules/platform/desktop.py stdlib/modules/platform/desktop_tray.py \
+    tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)
+SDK_INPUTS += $(filter-out stdlib/modules/tests/%,$(wildcard stdlib/modules/*/*.rs))
+
+# Offline dependencies for the host and the importer.
+RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')
+VENDOR_INPUTS := tools/vendor_sdk.py web/Cargo.lock web/console/Cargo.lock stdlib/Cargo.lock \
+    tools/rust-import/Cargo.lock playground/Cargo.lock tools/portable-driver/Cargo.lock \
+    ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt stdlib/vendor/retired.sha256 \
+    $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
+IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock \
+    bootstrap/json.rs
+IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/hash/sha256_stream.rs build/library_archive.rs build/compression.rs
+
+# Modules built by the shared emit-module rule in mk/library.mk.
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections \
+    csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs \
+    fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records \
+    layout log math matrix modbus mqtt multipart music navigation net neural numeric object_id option packed \
+    parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq \
+    source sse stats stats_table streams strokes syntax_tree system task tensor terminal test time tokenizer toml \
+    tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))

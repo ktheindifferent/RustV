@@ -14,114 +14,114 @@ module. A RustV body can use host operations, and Rust entry points can
 delegate internal work to RustV. These counts describe where public
 functions are defined. Measure remaining dependencies separately. The
 baseline at `4552597f` had 545 RustV function bodies among 1,751 functions
-in 70 modules. Check catalog coverage with `python3 tests/stdlib_sources.py`.
+in 70 modules. Check catalog coverage with `python3 tests/compiler/stdlib_sources.py`.
 
-For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. The report checks generated code across stages. Compiler logic in `bootstrap/*.rs` still runs in later stages, so identical output alone does not establish self-hosting. Keep the seed independent of generated code. Place replacements in `compiler/*.rv`, invoke them under `cfg(rv_scanner)` and check failure diagnostics and successful output against the seed. The shared runtime path validator in `compiler/embedded.rv` has a seed in `bootstrap/synchronous.rs` and coverage in `tests/shared_sync.py`.
+For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. The report checks generated code across stages. Compiler logic in `bootstrap/*.rs` still runs in later stages, so identical output alone does not establish self-hosting. Keep the seed independent of generated code. Place replacements in `compiler/*.rv`, invoke them under `cfg(rv_scanner)` and check failure diagnostics and successful output against the seed. The shared runtime path validator in `compiler/embedded.rv` has a seed in `bootstrap/synchronous.rs` and coverage in `tests/sdk/shared_sync.py`.
 
-The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. The host reads installed pack metadata and builds diagnostic text. `python3 tests/capabilities.py` compares all three stages without an SDK.
+The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. The host reads installed pack metadata and builds diagnostic text. `python3 tests/stages/capabilities.py` compares all three stages without an SDK.
 
 ## Standard library ports
 
-- `core/service_policy.rv` quotes Windows timer arguments as UTF-16, including unpaired surrogates. Keep trailing backslashes and embedded quotes round-trippable through `core/windows_arguments.rv`. Run `python3 tools/contracts.py stdlib.windows_arguments`. `stdlib/modules/service_shell.rs` uses the Windows SDK layout of [IShellLinkW](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ishelllinkw) and [IPersistFile](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-ipersistfile). Release both interfaces before [balancing COM initialization](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex). On Windows run `python tests/service_shell.py` after `python tools/vendor_sdk.py`. It reads and writes a temporary file without installing a shortcut.
+- `core/runtime/service_policy.rv` quotes Windows timer arguments as UTF-16, including unpaired surrogates. Keep trailing backslashes and embedded quotes round-trippable through `core/cli/windows_arguments.rv`. Run `python3 tools/contracts.py stdlib.windows_arguments`. `stdlib/modules/platform/service_shell.rs` uses the Windows SDK layout of [IShellLinkW](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ishelllinkw) and [IPersistFile](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-ipersistfile). Release both interfaces before [balancing COM initialization](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex). On Windows run `python tests/library/service_shell.py` after `python tools/vendor_sdk.py`. It reads and writes a temporary file without installing a shortcut.
 
-- `core/service.rv` owns timer management and rollback. `core/service_policy.rv` compares jobs, computes monotonic deadlines and escapes desktop and LaunchAgent arguments. `core/service_json.rv` reads and writes the existing UTF-8 schedule format. The worker in `stdlib/modules/service.rs` acknowledges startup before taking the control lock. Keep the check and spawn together under that lock, then release it before waiting. Run `python3 tools/contracts.py stdlib.service --stage 2` and `python3 tests/service_schedule.py`.
+- `core/service.rv` owns timer management and rollback. `core/runtime/service_policy.rv` compares jobs, computes monotonic deadlines and escapes desktop and LaunchAgent arguments. `core/runtime/service_json.rv` reads and writes the existing UTF-8 schedule format. The worker in `stdlib/modules/service.rs` acknowledges startup before taking the control lock. Keep the check and spawn together under that lock, then release it before waiting. Run `python3 tools/contracts.py stdlib.service --stage 2` and `python3 tests/library/service_schedule.py`.
 
-- `core/vault.rv` validates names and values, applies each transaction and arranges the Unix v1 header, nonce, tag and ciphertext. `core/vault_json.rv` reads and writes the bounded string map with the synchronous RustV JSON scanner. The worker holds the file lock through authentication and replacement. Keep the master key used for the read until the write completes. Unix shares the AES-GCM provider in `stdlib/modules/crypto.rs` and Windows keeps DPAPI. Use `python3 tests/vault_files.py OLD_DRIVER build/rustv2` for two-way file compatibility between full SDKs, including v0.0.9. Run `python3 tools/contracts.py stdlib.vault --stage 2` in the full SDK and `python3 tests/gitbox_admin.py PATH_TO_GITBOX` on Linux.
+- `core/vault.rv` validates names and values, applies each transaction and arranges the Unix v1 header, nonce, tag and ciphertext. `core/runtime/vault_json.rv` reads and writes the bounded string map with the synchronous RustV JSON scanner. The worker holds the file lock through authentication and replacement. Keep the master key used for the read until the write completes. Unix shares the AES-GCM provider in `stdlib/modules/crypto.rs` and Windows keeps DPAPI. Use `python3 tests/library/vault_files.py OLD_DRIVER build/rustv2` for two-way file compatibility between full SDKs, including v0.0.9. Run `python3 tools/contracts.py stdlib.vault --stage 2` in the full SDK and `python3 tests/gitbox/gitbox_admin.py PATH_TO_GITBOX` on Linux.
 
-- `core/log.rv` formats the four task log levels before calling `stderr`. `stdlib/modules/log.rs` only looks up the calling task. `python3 tests/standard.py` checks the labels for the root and a background task separately.
+- `core/log.rv` formats the four task log levels before calling `stderr`. `stdlib/modules/log.rs` only looks up the calling task. `python3 tests/library/standard.py` checks the labels for the root and a background task separately.
 
-- `core/tracing.rv` implements filters, events and span snapshots in RustV. The same module runs on native, synchronous and compiled web targets and in the playground. `core/json_string.rv` supplies identical escaping to JSON and tracing. Rust hosts that need the former `tracing` binding can list it in Cargo. Run `python3 tools/contracts.py stdlib.tracing --stage 2 --cases 128`, `python3 tests/synchronous_tracing.py` and `python3 tests/portable_data.py KIT` with the data profile.
+- `core/tracing.rv` implements filters, events and span snapshots in RustV. The same module runs on native, synchronous and compiled web targets and in the playground. `core/json/json_string.rv` supplies identical escaping to JSON and tracing. Rust hosts that need the former `tracing` binding can list it in Cargo. Run `python3 tools/contracts.py stdlib.tracing --stage 2 --cases 128`, `python3 tests/stages/synchronous_tracing.py` and `python3 tests/sdk/portable_data.py KIT` with the data profile.
 
-- `core/syntax_tree.rv` owns preorder bounds, queries and UTF-8 truncation. Its name keeps the generated module separate from `compiler/syntax.rv`. `stdlib/modules/syntax.rs` dispatches to a worker and adapts spans. `core/syntax_languages.rv` selects embedded data for all nine parsers. `syntax_external.rv` dispatches contextual tokens to the C++, Rust, JavaScript family and Python scanners. Only a shifted token changes the delimiter or indentation stack. Anonymous edges do not count toward the depth. Run `python3 tools/contracts.py stdlib.syntax --stage 2` and `tests/standard.rv`.
+- `core/syntax/syntax_tree.rv` owns preorder bounds, queries and UTF-8 truncation. Its name keeps the generated module separate from `compiler/syntax.rv`. `stdlib/modules/syntax.rs` dispatches to a worker and adapts spans. `core/syntax/syntax_languages.rv` selects embedded data for all nine parsers. `syntax_external.rv` dispatches contextual tokens to the C++, Rust, JavaScript family and Python scanners. Only a shifted token changes the delimiter or indentation stack. Anonymous edges do not count toward the depth. Run `python3 tools/contracts.py stdlib.syntax --stage 2` and `tests/programs/runtime/standard.rv`.
 
-  `core/syntax_machine.rv` runs a generalized LR parser. `syntax_arena.rv` shares stack prefixes and follows alternative links on a reduction. `syntax_lexer.rv` reads Unicode scalars, `syntax_repair.rv` tests local insertions and groups rejected spans, and `syntax_walk.rv` applies aliases and hidden fields iteratively. Recovery and ambiguity resolution are independent of Tree-sitter's runtime. The SDK uses precomputed tables with the original grammar licenses in `core/LICENSE.syntax.txt`. To reproduce a table from the exact archive listed in `tools/syntax_tables.py`, run `python3 tools/syntax_tables.py java build/tree-sitter-java-0.23.5.crate --check`. The generator reads only pinned data. Run `python3 tests/vendor_sources.py` to check the shipped files offline.
+  `core/syntax/syntax_machine.rv` runs a generalized LR parser. `syntax_arena.rv` shares stack prefixes and follows alternative links on a reduction. `syntax_lexer.rv` reads Unicode scalars, `syntax_repair.rv` tests local insertions and groups rejected spans, and `syntax_walk.rv` applies aliases and hidden fields iteratively. Recovery and ambiguity resolution are independent of Tree-sitter's runtime. The SDK uses precomputed tables with the original grammar licenses in `core/syntax/LICENSE.syntax.txt`. To reproduce a table from the exact archive listed in `tools/syntax_tables.py`, run `python3 tools/syntax_tables.py java build/tree-sitter-java-0.23.5.crate --check`. The generator reads only pinned data. Run `python3 tests/sdk/vendor_sources.py` to check the shipped files offline.
 
-- `ports/gitbox/storage/metadata.rv` encodes Parquet journals and manifests. Declare fields in sorted order. The checksum covers compact embedded JSON, while journals and sidecars use two-space indentation without a newline. `metadata.rs` uses the SDK scanner and record visitors for worker messages. Run `python3 tests/gitbox_shard_recovery.py build/gitbox` to compare exact bytes and both transaction phases.
+- `ports/gitbox/storage/metadata.rv` encodes Parquet journals and manifests. Declare fields in sorted order. The checksum covers compact embedded JSON, while journals and sidecars use two-space indentation without a newline. `metadata.rs` uses the SDK scanner and record visitors for worker messages. Run `python3 tests/gitbox/gitbox_shard_recovery.py build/gitbox` to compare exact bytes and both transaction phases.
 
-- `ports/gitbox/storage/receipts.rv` renders the normalized v1 receipt in declared order. The self-digest covers the payload without `canonical_sha1` or the final newline. Keep the original finding order for scanner replies. The shared validator in `filter_receipt.rs` uses `storage/receipt_json.rs` in the SDK and `compat/src/receipt_json.rs` in the standalone Rust client. Run `python3 tests/gitbox_receipts.py build/gitbox` and the [consumer tests](verification.md).
+- `ports/gitbox/storage/receipts.rv` renders the normalized v1 receipt in declared order. The self-digest covers the payload without `canonical_sha1` or the final newline. Keep the original finding order for scanner replies. The shared validator in `filter_receipt.rs` uses `storage/receipt_json.rs` in the SDK and `compat/src/receipt_json.rs` in the standalone Rust client. Run `python3 tests/gitbox/gitbox_receipts.py build/gitbox` and the [consumer tests](verification.md).
 
-- `core/parquet.rv` constructs schemas, checks JSON rows and plans projections on the same open file. `core/json_parse.rv` isolates exact integer zero and duplicate-name checks from the default JSON parser. `core/parquet_layout.rv` flattens schema paths and `parquet_plain.rv` emits each leaf with its own repetition and definition levels. `parquet_ipc.rv` retains offset widths for Arrow consumers. `parquet_footer.rv` produces the compact Thrift records. `stdlib/parquet/writer.rs` owns the staging file and feeds each page to the RustV Zstandard codec. `core/parquet_number.rv` shares the exact rounding logic in `core/decimal_shortest.rv` and keeps the old fixed and exponential spellings. Run `python3 tests/parquet_numbers.py` after generating `build/parquet_number.rs`. Nesting is bounded. Compare decoded rows and schema metadata across writer versions. Run `build/rustv2 build tests/parquet_browser.rv -o build/test-parquet-browser && build/test-parquet-browser`, `python3 tests/vendor_sources.py` and the Gitbox storage checks. RustV reads compact Thrift metadata in `core/parquet_compact.rv` and checks column paths, byte ranges and row totals in `parquet_catalog.rv`. `parquet_hint.rv` interprets the optional Arrow IPC schema. Keep physical widths and repetition from the Parquet schema. Gitbox uses `core/parquet_storage.rv` to carry typed cell values across shard rewrites and compare complete rows during checksum recovery. Compare the regenerated Arrow schema identity instead of the physical IPC bytes. `stdlib/parquet/storage.rs` forwards selected columns and keeps the file open.
+- `core/parquet.rv` constructs schemas, checks JSON rows and plans projections on the same open file. `core/json/json_parse.rv` isolates exact integer zero and duplicate-name checks from the default JSON parser. `core/parquet/parquet_layout.rv` flattens schema paths and `parquet_plain.rv` emits each leaf with its own repetition and definition levels. `parquet_ipc.rv` retains offset widths for Arrow consumers. `parquet_footer.rv` produces the compact Thrift records. `stdlib/parquet/writer.rs` owns the staging file and feeds each page to the RustV Zstandard codec. `core/parquet/parquet_number.rv` shares the exact rounding logic in `core/text/decimal_shortest.rv` and keeps the old fixed and exponential spellings. Run `python3 tests/library/parquet_numbers.py` after generating `build/parquet_number.rs`. Nesting is bounded. Compare decoded rows and schema metadata across writer versions. Run `build/rustv2 build tests/programs/formats/parquet_browser.rv -o build/test-parquet-browser && build/test-parquet-browser`, `python3 tests/sdk/vendor_sources.py` and the Gitbox storage checks. RustV reads compact Thrift metadata in `core/parquet/parquet_compact.rv` and checks column paths, byte ranges and row totals in `parquet_catalog.rv`. `parquet_hint.rv` interprets the optional Arrow IPC schema. Keep physical widths and repetition from the Parquet schema. Gitbox uses `core/parquet/parquet_storage.rv` to carry typed cell values across shard rewrites and compare complete rows during checksum recovery. Compare the regenerated Arrow schema identity instead of the physical IPC bytes. `stdlib/parquet/storage.rs` forwards selected columns and keeps the file open.
 
-- `core/parquet_pages.rv` separates V2 levels from the compressed frame. `parquet_levels.rv` and `parquet_values.rv` decode runs, deltas and plain, dictionary and split values. `parquet_rows.rv` assembles repeated siblings across page boundaries using the definition level at their common parent. A row group can contain both dictionary and plain pages. `_page_sizes` applies to reading and writing and leaves space for level streams alongside a 256 MiB Gitbox row. `_dictionary_span` checks the requested non-null range before expanding repeated strings. `tests/contracts/stdlib/parquet_pages.rv` covers a final one-row projection, excessive expansion, a wrong first data page offset and inconsistent V2 null counts. `stdlib/parquet/browser.rs` seeks to the requested physical columns and supplies page buffers to the RustV codecs. `parquet_temporal.rv` calls `time.zone_offset` so both APIs use the same transition data.
+- `core/parquet/parquet_pages.rv` separates V2 levels from the compressed frame. `parquet_levels.rv` and `parquet_values.rv` decode runs, deltas and plain, dictionary and split values. `parquet_rows.rv` assembles repeated siblings across page boundaries using the definition level at their common parent. A row group can contain both dictionary and plain pages. `_page_sizes` applies to reading and writing and leaves space for level streams alongside a 256 MiB Gitbox row. `_dictionary_span` checks the requested non-null range before expanding repeated strings. `tests/contracts/stdlib/parquet_pages.rv` covers a final one-row projection, excessive expansion, a wrong first data page offset and inconsistent V2 null counts. `stdlib/parquet/browser.rs` seeks to the requested physical columns and supplies page buffers to the RustV codecs. `parquet_temporal.rv` calls `time.zone_offset` so both APIs use the same transition data.
 
-- The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/local_page.rv` validates loopback pages. The client shares the response decoder and URL parser with the portable kit. Run `python3 tests/http_server.py` and `python3 tests/local_http.py build/rustv0 build/rustv1`.
+- The native HTTP server and `local_http` package share `core/http_stream.rv` and `stdlib/modules/http/http_listener.rs`. `core/http.rv` prepares fixed replies and `core/http/local_page.rv` validates loopback pages. The client shares the response decoder and URL parser with the portable kit. Run `python3 tests/library/http_server.py` and `python3 tests/library/local_http.py build/rustv0 build/rustv1`.
 
-- `core/git_tree.rv` walks HEAD iteratively and orders the result by path. Pass the tree ID to select a cursor and `none()` to advance it. Check object size before opening the cursor. Count directory entries as well as leaves. `python3 tools/contracts.py stdlib.git` writes a fresh two-tree repository without running an external Git executable and checks all six limits.
+- `core/git/git_tree.rv` walks HEAD iteratively and orders the result by path. Pass the tree ID to select a cursor and `none()` to advance it. Check object size before opening the cursor. Count directory entries as well as leaves. `python3 tools/contracts.py stdlib.git` writes a fresh two-tree repository without running an external Git executable and checks all six limits.
 
-- `core/git_history.rv` builds the full SDK's read-only Git commands and sets their limits. `core/git_records.rv` decodes history, NUL-delimited paths and grep records. Parse both NUL separators before looking for a newline. `stdlib/modules/git_history.rs` keeps the filtered engine mount and shared timeout on the worker. Run `python3 tools/contracts.py stdlib.git --stage 2` for command validation and record tests. `python3 tests/git_history.py build/rustv2 FULL_SDK` runs the engine on a two-commit fixture.
+- `core/git/git_history.rv` builds the full SDK's read-only Git commands and sets their limits. `core/git/git_records.rv` decodes history, NUL-delimited paths and grep records. Parse both NUL separators before looking for a newline. `stdlib/modules/git/git_history.rs` keeps the filtered engine mount and shared timeout on the worker. Run `python3 tools/contracts.py stdlib.git --stage 2` for command validation and record tests. `python3 tests/gitbox/git_history.py build/rustv2 FULL_SDK` runs the engine on a two-commit fixture.
 
-- `core/net.rv` parses IP literals and numeric scopes, deduplicates DNS results and sets TCP and UDP limits. `stdlib/modules/net_host.rs` owns OS calls. Use one deadline and one lock for both parts of a framed read. Decode the length in RustV before committing the prefix. A failed or timed-out write closes the shared handle. Run `python3 tests/net.py` for short reads, mixed raw and framed I/O and loopback peers. `python3 tools/contracts.py stdlib.net stdlib.websocket` covers the public RustV socket calls.
+- `core/net.rv` parses IP literals and numeric scopes, deduplicates DNS results and sets TCP and UDP limits. `stdlib/modules/net/net_host.rs` owns OS calls. Use one deadline and one lock for both parts of a framed read. Decode the length in RustV before committing the prefix. A failed or timed-out write closes the shared handle. Run `python3 tests/library/net.py` for short reads, mixed raw and framed I/O and loopback peers. `python3 tools/contracts.py stdlib.net stdlib.websocket` covers the public RustV socket calls.
 
-- `core/net_socket.rv` controls both WebSocket handshakes, outgoing writes and the shared lifetime on error or close. `core/websocket_upgrade.rv` handles headers and `core/websocket_frame.rv` chooses how to assemble fragments, reply to control frames and deliver messages. Keep partial headers and incomplete control replies on the socket when a receive times out. The native adapter handles entropy, buffering, deadlines, socket I/O and TLS with `tokio-rustls`. Keep `python3 tests/net.py` passing for both roles.
+- `core/net/net_socket.rv` controls both WebSocket handshakes, outgoing writes and the shared lifetime on error or close. `core/net/websocket_upgrade.rv` handles headers and `core/net/websocket_frame.rv` chooses how to assemble fragments, reply to control frames and deliver messages. Keep partial headers and incomplete control replies on the socket when a receive times out. The native adapter handles entropy, buffering, deadlines, socket I/O and TLS with `tokio-rustls`. Keep `python3 tests/library/net.py` passing for both roles.
 
 - HMAC-SHA256 and HKDF-SHA256 share the RustV SHA-256 implementation on native and web targets. The SDK retains `constant_time_eq` for verification and AWS-LC for native cryptographic operations and TLS. See [the library notes](library.md).
 
-- `core/hash.rv`, `core/blake3.rv`, `core/blake3_compress.rv` and `core/blake3_files.rv` handle BLAKE3, including key derivation, output seeking and parallel subtrees. `stdlib/modules/hash_files.rs` hosts file and thread operations. `hash.equal` retains `constant_time_eq` for equal-length buffers. Run `make build/hash.rs` and `python3 tools/contracts.py stdlib.hash --stage 2` after rebuilding the SDK.
+- `core/hash.rv`, `core/blake3.rv`, `core/hash/blake3_compress.rv` and `core/hash/blake3_files.rv` handle BLAKE3, including key derivation, output seeking and parallel subtrees. `stdlib/modules/hash/hash_files.rs` hosts file and thread operations. `hash.equal` retains `constant_time_eq` for equal-length buffers. Run `make build/hash.rs` and `python3 tools/contracts.py stdlib.hash --stage 2` after rebuilding the SDK.
 
 When adapting a flat list to a second generated runtime, use
 `RvList::from_shared(list.into_shared())` for identical element types.
 This keeps reads constant-space even when the caller retains its list.
-See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
+See `stdlib/modules/bytes/byte_search.rs` and `tests/sdk/shared_sync.py`.
 
-- `core/system.rv` checks clipboard writes and notifications. `core/desktop_messages.rv` encodes display updates, checks readiness and prepares notification text. The host owns process I/O, timeouts and the bounded clipboard read. Run `python3 tests/desktop_actions.py` with the built SDK.
+- `core/system.rv` checks clipboard writes and notifications. `core/ui/desktop_messages.rv` encodes display updates, checks readiness and prepares notification text. The host owns process I/O, timeouts and the bounded clipboard read. Run `python3 tests/stages/desktop_actions.py` with the built SDK.
 
-- `core/error.rv` owns the portable details of a structured error and 20 public functions, including result conversion and chain formatting. `core/error_context.rv` adds lazy `with_context` for both callback modes. The compiler provides `here` and `trace` locations. The host retains the original system failure and shared handles. Run `python3 tools/contracts.py stdlib.error --measure-stdlib` and `python3 tests/structured_errors.py`.
+- `core/error.rv` owns the portable details of a structured error and 20 public functions, including result conversion and chain formatting. `core/runtime/error_context.rv` adds lazy `with_context` for both callback modes. The compiler provides `here` and `trace` locations. The host retains the original system failure and shared handles. Run `python3 tools/contracts.py stdlib.error --measure-stdlib` and `python3 tests/stages/structured_errors.py`.
 
-- `core/text.rv` handles scalar edits, windows, text cleanup, number conversion and searches. `core/text_case.rv` handles Unicode 18 classification, default case mappings and identifier words. `core/text_views.rv` searches, trims, splits and joins shared ranges. `core/text_decimal.rv` shares the parser in `core/decimal.rv` and shortest digits in `core/decimal_shortest.rv` with typed CSV. The parser keeps up to 19 significant digits in a single word. Short inputs and output digits use normalized powers of ten with exact fallback at uncertain rounding boundaries. Fixed and scientific fields use exact integer arithmetic. Run `python3 tests/decimal_text.py` to compare both precisions against native conversions. Host iterators still own their traversal state. Check whole-string and per-scalar behavior with `tests/text_segments.rv` and `tests/unicode_conformance.py`.
+- `core/text.rv` handles scalar edits, windows, text cleanup, number conversion and searches. `core/text/text_case.rv` handles Unicode 18 classification, default case mappings and identifier words. `core/text/text_views.rv` searches, trims, splits and joins shared ranges. `core/text/text_decimal.rv` shares the parser in `core/decimal.rv` and shortest digits in `core/text/decimal_shortest.rv` with typed CSV. The parser keeps up to 19 significant digits in a single word. Short inputs and output digits use normalized powers of ten with exact fallback at uncertain rounding boundaries. Fixed and scientific fields use exact integer arithmetic. Run `python3 tests/stages/decimal_text.py` to compare both precisions against native conversions. Host iterators still own their traversal state. Check whole-string and per-scalar behavior with `tests/programs/text/text_segments.rv` and `tests/library/unicode_conformance.py`.
 
-- `core/math.rv` defines 68 public scalar functions including integer overflow policies, Euclidean division, shifts, rotations, rounding and extrema. `core/math_text.rv` defines `fixed64` through the shared decimal formatter. The native SDK, embedded and web builds share the same arithmetic, including full-width multiply and divide. The host supplies machine operations, casts and transcendental functions. See [scalar math](library.md#scalar-math).
+- `core/math.rv` defines 68 public scalar functions including integer overflow policies, Euclidean division, shifts, rotations, rounding and extrema. `core/text/math_text.rv` defines `fixed64` through the shared decimal formatter. The native SDK, embedded and web builds share the same arithmetic, including full-width multiply and divide. The host supplies machine operations, casts and transcendental functions. See [scalar math](library.md#scalar-math).
 
-- `core/storage.rv` and `core/storage_list.rv` implement all eight named storage functions. Use the same RustV rules on native and web targets. The Rust adapter holds the lock across the operation and publishes only validated replacements. Storage no longer needs the `serde_json` feature `raw_value`. The full SDK keeps that feature for native Rust hosts. `tools/build_std.py` uses it to select the target library from Cargo artifacts. Exercise it with `python3 tests/lantern_host.py build/lantern-local`. See [save transactions](library.md#saves-and-desktop-integration).
-- `core/json.rv` implements numeric range checks and decimal formatting. `core/json_path.rv` shares the strict pointer parser and builds typed diagnostics. Raw fragments and incremental cursor state live in `core/json_scan.rv`, `core/json_raw.rv` and `core/json_stream.rv`. `core/json_typed.rv` shares this scanner with generated Serde visitors through `stdlib/modules/json_input.rs`. `json_tree.rs` binds selected subtrees without creating an intermediate Serde JSON tree. `core/json_snapshot.rv` covers the last two of 45 public calls. Snapshot compression, streaming Serde conversions and file handles still use native libraries. The SDK no longer depends on `serde_path_to_error`. `core/json_encode.rv` converts ordered records to dynamic values and writes direct records, sorted indented records and JSON lines. The RustV value model in `core/json_value.rv` supports scalar reads and persistent lists and maps. `core/json_parse.rv`, `core/json_numbers.rv` and `core/json_access.rv` parse complete and streamed values, navigate, edit and redact them. `core/json_compact.rv` formats dynamic values directly and measures SQLite snapshot rows without allocating their full output. Neither SQLite package needs `serde_json` directly. `core/json_records.rv` handles typed stream retries and JSON Lines. Rust still borrows places for optimized calls, captures record fields and drives Serde decoding for typed records. See [typed JSON](library.md#typed-json-and-streaming).
+- `core/storage.rv` and `core/runtime/storage_list.rv` implement all eight named storage functions. Use the same RustV rules on native and web targets. The Rust adapter holds the lock across the operation and publishes only validated replacements. Storage no longer needs the `serde_json` feature `raw_value`. The full SDK keeps that feature for native Rust hosts. `tools/build_std.py` uses it to select the target library from Cargo artifacts. Exercise it with `python3 tests/sdk/lantern_host.py build/lantern-local`. See [save transactions](library.md#saves-and-desktop-integration).
+- `core/json.rv` implements numeric range checks and decimal formatting. `core/json/json_path.rv` shares the strict pointer parser and builds typed diagnostics. Raw fragments and incremental cursor state live in `core/json/json_scan.rv`, `core/json/json_raw.rv` and `core/json/json_stream.rv`. `core/json/json_typed.rv` shares this scanner with generated Serde visitors through `stdlib/modules/json/json_input.rs`. `json_tree.rs` binds selected subtrees without creating an intermediate Serde JSON tree. `core/json/json_snapshot.rv` covers the last two of 45 public calls. Snapshot compression, streaming Serde conversions and file handles still use native libraries. The SDK no longer depends on `serde_path_to_error`. `core/json/json_encode.rv` converts ordered records to dynamic values and writes direct records, sorted indented records and JSON lines. The RustV value model in `core/json/json_value.rv` supports scalar reads and persistent lists and maps. `core/json/json_parse.rv`, `core/json/json_numbers.rv` and `core/json/json_access.rv` parse complete and streamed values, navigate, edit and redact them. `core/json/json_compact.rv` formats dynamic values directly and measures SQLite snapshot rows without allocating their full output. Neither SQLite package needs `serde_json` directly. `core/json/json_records.rv` handles typed stream retries and JSON Lines. Rust still borrows places for optimized calls, captures record fields and drives Serde decoding for typed records. See [typed JSON](library.md#typed-json-and-streaming).
 
-- `core/fs_paths.rv` checks relative paths, builds sibling names, classifies entries, masks Unix modes and sorts both directory views. `core/fs_read.rv` checks bounded and stamped reads and advances the block search. Native workers open handles, check identities and retain OS errors. `core/fs_write.rv` orders staging, mode selection, publication and directory sync. `core/fs.rv` selects watch roots. On Linux and Android, `core/inotify.rv` tracks recursive directories and classifies kernel events. `stdlib/modules/watch_linux.rs` owns descriptors, directory reads and thread lifetime. On Windows, `core/watch_windows.rv` decodes names and pairs renames. `stdlib/modules/watch_windows.rs` manages the completion port and directory handles. On macOS, `core/fsevents.rv` filters event paths and maps combined changes. `stdlib/modules/watch_apple.rs` owns the FSEvents stream. On other targets, `core/watch_snapshot.rv` walks and compares metadata. `watch_bsd.rs` wakes it on vnode changes. The SDK retired `notify` and 30 other archives. `python3 tests/vendor_sources.py` checks target-specific resolution before `make compiler` checks the actual artifacts. See [file notifications](library.md#file-notifications).
+- `core/fs/fs_paths.rv` checks relative paths, builds sibling names, classifies entries, masks Unix modes and sorts both directory views. `core/fs/fs_read.rv` checks bounded and stamped reads and advances the block search. Native workers open handles, check identities and retain OS errors. `core/fs/fs_write.rv` orders staging, mode selection, publication and directory sync. `core/fs.rv` selects watch roots. On Linux and Android, `core/inotify.rv` tracks recursive directories and classifies kernel events. `stdlib/modules/fs/watch_linux.rs` owns descriptors, directory reads and thread lifetime. On Windows, `core/fs/watch_windows.rv` decodes names and pairs renames. `stdlib/modules/fs/watch_windows.rs` manages the completion port and directory handles. On macOS, `core/fsevents.rv` filters event paths and maps combined changes. `stdlib/modules/fs/watch_apple.rs` owns the FSEvents stream. On other targets, `core/fs/watch_snapshot.rv` walks and compares metadata. `watch_bsd.rs` wakes it on vnode changes. The SDK retired `notify` and 30 other archives. `python3 tests/sdk/vendor_sources.py` checks target-specific resolution before `make compiler` checks the actual artifacts. See [file notifications](library.md#file-notifications).
 
-- `core/regex_*.rv` implements all 11 regex calls. `stdlib/modules/replace.rs` lends the RustV record loop two callbacks under the native stream locks. The SDK and playground no longer resolve `regex`. Removing the audio build dependencies retired `bindgen` and the remaining regex archives. See [regular expressions](library.md#regular-expressions).
+- `core/regex/regex_*.rv` implements all 11 regex calls. `stdlib/modules/regex/replace.rs` lends the RustV record loop two callbacks under the native stream locks. The SDK and playground no longer resolve `regex`. Removing the audio build dependencies retired `bindgen` and the remaining regex archives. See [regular expressions](library.md#regular-expressions).
 
-- `core/zip_writer.rv` and `core/zip_reader.rv` share `core/zip_layout.rv`, RustV CRC and DEFLATE kernels and the `stdlib/zip.rs` buffer adapter. The SDK and importer no longer select `zip` or `flate2`. In `tests/zip_writer.py` patch both filename fields after creating malformed paths. Windows Python normalizes backslashes during ZIP creation. The [library importer](projects.md#offline-library-zips) shares the SHA-256 kernel with the SDK for archives, lockfiles and native translations. The independent portable Rust seed retains `sha2`. See [ZIP records](library.md#zip-output).
+- `core/compression/zip_writer.rv` and `core/compression/zip_reader.rv` share `core/compression/zip_layout.rv`, RustV CRC and DEFLATE kernels and the `stdlib/zip.rs` buffer adapter. The SDK and importer no longer select `zip` or `flate2`. In `tests/sdk/zip_writer.py` patch both filename fields after creating malformed paths. Windows Python normalizes backslashes during ZIP creation. The [library importer](projects.md#offline-library-zips) shares the SHA-256 kernel with the SDK for archives, lockfiles and native translations. The independent portable Rust seed retains `sha2`. See [ZIP records](library.md#zip-output).
 
 - `stdlib/packages/gzip` uses RustV DEFLATE, gzip framing and CRC through `stdlib/compression.rs`. Its only Cargo dependency is the SDK runtime. The raster module reads SVGZ through the same RustV decoder on every target. Invalid distances fail at the first invalid reference, which can precede the old checksum error. The graphics engine lock still selects `flate2`. See [gzip](library.md#gzip) for the reader bounds and compatibility checks.
 
-- `core/archive.rv` replaces `tar` and defines all five archive operations. `stdlib/modules/archive.rs` owns the file and commits the finished stream. Compare decompressed records and failed writes with `python3 tests/archive_writer.py` and repository snapshots with `python3 tests/gitbox.py build/gitbox`.
+- `core/archive.rv` replaces `tar` and defines all five archive operations. `stdlib/modules/archive.rs` owns the file and commits the finished stream. Compare decompressed records and failed writes with `python3 tests/stages/archive_writer.py` and repository snapshots with `python3 tests/gitbox/gitbox.py build/gitbox`.
 
-- `core/zstd_frame.rv` drives the bounded [Zstandard](https://www.rfc-editor.org/rfc/rfc8878.html) reader for JSON snapshots. The `core/zstd_*.rv` kernels own history, sequence tables, compressed literals, checksums and the archive and snapshot writer. `stdlib/zstandard.rs` supplies I/O and storage. `core/zstd_pages.rv` adds sized frames for Parquet and lends the output buffer as history. `stdlib/zstd/` supplies a private buffer adapter to Parquet and the full SDK. Both use direct local dependencies. The Rust consumer in `ports/gitbox/compat/` delegates storage to the same worker. Verify the SDK graph with `python3 tests/vendor_sources.py`. Run `make build/zstandard.rs` and `python3 tests/zstandard.py` with the `zstd` command installed for independent exchange tests.
+- `core/compression/zstd_frame.rv` drives the bounded [Zstandard](https://www.rfc-editor.org/rfc/rfc8878.html) reader for JSON snapshots. The `core/compression/zstd_*.rv` kernels own history, sequence tables, compressed literals, checksums and the archive and snapshot writer. `stdlib/zstandard.rs` supplies I/O and storage. `core/compression/zstd_pages.rv` adds sized frames for Parquet and lends the output buffer as history. `stdlib/zstd/` supplies a private buffer adapter to Parquet and the full SDK. Both use direct local dependencies. The Rust consumer in `ports/gitbox/compat/` delegates storage to the same worker. Verify the SDK graph with `python3 tests/sdk/vendor_sources.py`. Run `make build/zstandard.rs` and `python3 tests/library/zstandard.py` with the `zstd` command installed for independent exchange tests.
 
-- `core/snappy.rv` handles raw [Snappy blocks](https://github.com/google/snappy/blob/main/format_description.txt) for Parquet. `stdlib/snap/` lends slices to the generated encoder and decoder. Accept four-byte offsets and overlapping copies even though the writer limits its search to 65535 bytes. The encoder falls back to a literal if a match would expand the page. Run `make build/snappy.rs`, then `RUSTV_CORE_DIR="$PWD/build" rustc --test --edition=2021 tests/snappy.rs -o build/test-snappy && build/test-snappy`.
+- `core/snappy.rv` handles raw [Snappy blocks](https://github.com/google/snappy/blob/main/format_description.txt) for Parquet. `stdlib/snap/` lends slices to the generated encoder and decoder. Accept four-byte offsets and overlapping copies even though the writer limits its search to 65535 bytes. The encoder falls back to a literal if a match would expand the page. Run `make build/snappy.rs`, then `RUSTV_CORE_DIR="$PWD/build" rustc --test --edition=2021 tests/programs/formats/snappy.rs -o build/test-snappy && build/test-snappy`.
 
-- `core/xml.rv` replaces `quick-xml` for text and file inputs. The private native runtime in `core/native_core.rv` exports byte operations to the cursor. Keep the named fill callback in `_step` and the direct reader assignment in `elements` so the compiler transfers the open-tag stack. See [XML events](library.md#xml-events) and run `python3 tests/xml_stream.py`.
+- `core/xml.rv` replaces `quick-xml` for text and file inputs. The private native runtime in `core/native/native_core.rv` exports byte operations to the cursor. Keep the named fill callback in `_step` and the direct reader assignment in `elements` so the compiler transfers the open-tag stack. See [XML events](library.md#xml-events) and run `python3 tests/stages/xml_stream.py`.
 
-- All 30 Unicode functions have RustV bodies in `core/unicode.rv` and `core/unicode_*.rv`. The stdlib no longer imports `unicode-normalization`, `unicode-segmentation` or `unicode-width`. The CLI uses the same width code in the browser. CSV counts individual scalars via `core/utf8_decode.rv` and `core/unicode_width.rv`. `stdlib/modules/unicode.rs` passes shared storage to the generated module and adapts the RustV cluster reader to `RvSequence`. See [Unicode boundaries](library.md#unicode-boundaries) for table regeneration and conformance checks.
+- All 30 Unicode functions have RustV bodies in `core/unicode.rv` and `core/unicode/unicode_*.rv`. The stdlib no longer imports `unicode-normalization`, `unicode-segmentation` or `unicode-width`. The CLI uses the same width code in the browser. CSV counts individual scalars via `core/bytes/utf8_decode.rv` and `core/unicode/unicode_width.rv`. `stdlib/modules/unicode.rs` passes shared storage to the generated module and adapts the RustV cluster reader to `RvSequence`. See [Unicode boundaries](library.md#unicode-boundaries) for table regeneration and conformance checks.
 
-- `core/cli.rv` and its `core/cli_*.rv` helpers build and validate commands, generate completions and manual pages and read parsed values. The [argument parser](library.md#command-definitions) is also RustV. Native calls handle terminal dimensions, process I/O and non-Unicode arguments.
-- `core/raster.rv` implements grayscale, threshold, inversion, tint, clipped source-over compositing, pixelation, sliding box blur, cropping, flips and rotations. `core/raster_resize.rv` implements all five resize filters and thumbnails. `core/raster_format.rv` selects decoders and encoders and bounds SVG input. All 16 raster operations have RustV source. `stdlib/modules/raster_filters.rs` supplies borrowed pixels on the worker. `core/raster_qoi.rv` replaces the QOI crate across all three builds. `core/raster_png*.rv` shares the SDK DEFLATE sources. The web and playground manifests no longer depend on `image`. The shared RustV codecs also handle farbfeld, TGA, Netpbm, DDS, Radiance HDR, Windows icons, GIF, JPEG, TIFF and WebP. OpenEXR is shared across targets. AVIF encoding uses RustV. All supported bitmap formats share their codec across targets. `core/raster_svg*.rv` renders SVG and SVGZ across targets. The SDK no longer needs `resvg`, `usvg`, `tiny-skia` or the remaining `png` decoder. The graphics lock keeps `byteorder-lite` and `quick-error`. Run `python3 tests/raster_filters.py`.
-- RustV creates, renders, detects and decodes normal QR symbols at all 40 versions and four correction levels in `core/qr*.rv`. The host supplies access to the SDK image planes and UTF-8 text. See [the QR notes](library.md#identifier-and-qr-dependencies).
+- `core/cli.rv` and its `core/cli/cli_*.rv` helpers build and validate commands, generate completions and manual pages and read parsed values. The [argument parser](library.md#command-definitions) is also RustV. Native calls handle terminal dimensions, process I/O and non-Unicode arguments.
+- `core/raster.rv` implements grayscale, threshold, inversion, tint, clipped source-over compositing, pixelation, sliding box blur, cropping, flips and rotations. `core/raster/raster_resize.rv` implements all five resize filters and thumbnails. `core/raster/raster_format.rv` selects decoders and encoders and bounds SVG input. All 16 raster operations have RustV source. `stdlib/modules/raster_filters.rs` supplies borrowed pixels on the worker. `core/raster/raster_qoi.rv` replaces the QOI crate across all three builds. `core/raster/raster_png*.rv` shares the SDK DEFLATE sources. The web and playground manifests no longer depend on `image`. The shared RustV codecs also handle farbfeld, TGA, Netpbm, DDS, Radiance HDR, Windows icons, GIF, JPEG, TIFF and WebP. OpenEXR is shared across targets. AVIF encoding uses RustV. All supported bitmap formats share their codec across targets. `core/raster/svg/raster_svg*.rv` renders SVG and SVGZ across targets. The SDK no longer needs `resvg`, `usvg`, `tiny-skia` or the remaining `png` decoder. The graphics lock keeps `byteorder-lite` and `quick-error`. Run `python3 tests/stages/raster_filters.py`.
+- RustV creates, renders, detects and decodes normal QR symbols at all 40 versions and four correction levels in `core/qr.rv` and `core/qr/qr_*.rv`. The host supplies access to the SDK image planes and UTF-8 text. See [the QR notes](library.md#identifier-and-qr-dependencies).
 - `core/docopt.rv` reads usage text, matches arguments and implements all six lookups and parsing calls. The [parser notes](library.md#usage-patterns) cover alias resolution, ordering and capture storage. The Rust adapter only constructs a read-only `cli.Diagnostic`.
 - `core/seq.rv` supplies all 56 list operations for native and synchronous programs, compiled WebAssembly and the playground. The [sequence notes](library.md#ordered-sequence-callbacks) cover the allocation boundary, key order, snapshots and tests.
 - Native, synchronous and web targets share all 60 `option` and `result` operations with the browser interpreter. The 29 former host calls gained explicit type parameters. Check [optional and fallible values](library.md#optional-and-fallible-values) for error ordering and tests.
 
-- `core/encoding.rv` implements hexadecimal text, strict padded Base64, fixed-width unsigned fields and bounded UTF-16 decoding. Validate the offset before subtracting it from the buffer length. Check the UTF-8 byte limit before appending each scalar. The tests cover both byte orders and every Unicode scalar. Preserve invalid symbol offsets, padding priority and the final unused bits check. The native SDK, compiled WebAssembly and playground use that source. The standalone harness in `tests/encoding_core.py` uses a host oracle and a public RustV client. Removing BSON also retired the `hex` binding. Base64 remains a dependency of Arrow and HTTP libraries.
-- `core/url.rv` parses and formats numeric IPv4 and IPv6 addresses, including IPv4-mapped addresses. `stdlib/modules/url.rs` exports the generated type and parser. `core/url_address.rv` also supplies the IP algorithms to full URLs. Keep `url.Ip` and `url.Network` read-only in the signature tables. The playground passes nested records through `playground/sdk.js` and `playground/bridge.rs`. Run `make docs` and `python3 tests/docs.py` to check record access and membership. CIDR membership compares the prefix of the original address and preserves the distinction between IPv4 and IPv4-mapped IPv6. `python3 tests/synchronous_ip.py` checks every prefix against native 32-bit and 128-bit arithmetic. `tests/portable_data.rv` passes CIDR text to the Rust host without `ipnet`.
-- All eight `url` calls use RustV. `core/url_value.rv` and `core/url_scope.rv` run on native, web and browser targets. The synchronous subset includes the segment and literal operations. Git and WebSockets consume the new records. The `url` dependency stays explicit in full builds for the independent Git credential origin check and native Lantern hosts. See [Networking](library.md#networking).
-- `core/table_summary.rv` replaces `streaming-stats` in native table summaries. The Rust host retains file and worker handles. Keep the floating-point operation order for row updates and batch merges. The two SDK builders generate a synchronous module. The first removal of an entire vendored archive reduced the mirror to 603 versions and the standard library to 93 direct names and 541 external versions. Test old checkout upgrades and clean offline builds with `python3 tests/vendor_sources.py`.
-- `core/csv.rv` owns dialect defaults, text rows and elastic tab stops. `core/csv_output.rv` implements quoting and width checks for memory and file writers. Typed records pass numeric fields to RustV, including the decimal formatter in `core/csv_float.rv`. `core/csv_input.rv` parses binary fields and text for all three targets. The SDK and browser builds no longer link `csv` or `csv-core`. `core/csv_columns.rv` resolves headers and builds typed lists. `core/decimal.rv` parses numbers. `core/csv_output.rv` writes raw and typed rows directly into shared output blocks. Run `python3 tools/contracts.py stdlib.csv --stage 2` to exercise block boundaries. The host lends the codec the generated schema, fields and constructor. See [CSV](library.md#typed-csv) for target coverage. Run `python3 tests/csv_tabs.py` for variable row widths, arbitrary bytes and the 64 MiB boundary. A row missing a tab ends that column's run. A trailing tab without a newline has no following cell. The shared `csv_format.rs` adapter supplies space-filled storage and Unicode scalar widths, with byte counts for invalid UTF-8. The playground supplies its smaller output bound to `_align_tabs` before allocation. Check with `tests/docs_worker.cjs`.
-- `core/csv_index.rv` validates timestamps, lengths and offsets. File indexes use the csv-index disk format. Memory indexes use shared lists of scanner offsets. `core/csv_cursor.rv` manages buffered reads, schema selection, header replay, batch errors, skipping and lookup sizes. `csv_stream.rs` holds the stream lock and supplies blocks and record type identity. `core/csv_file.rv` selects file or standard input, implements the text reader and stages writers and indexes. All 31 CSV operations have RustV sources. The host still adapts files, streams and record types. `core/csv_output.rv` chooses when to emit headers and applies the schema and width rules under the native output lock. `csv_stream.rs` transfers shared field storage and compares native record types. `csv_stream.rs` supplies the sign and duration of modification times from the Unix epoch. RustV compares them at filesystem precision. Check stale, equal and pre-epoch times with `python3 tests/csv_index.py`. The native SDK embeds one shared synchronous runtime in `crate::native_core::rustv` with `--export-runtime` on the table summaries. New native-only modules use `--use-runtime` in both builders and the stage comparison in `make check-bootstrap`.
-- `core/random_draw.rv` and `core/seeded.rv` implement indexed SplitMix64, bounded draws, partial shuffles and lattice noise. Keep full-width products, retry counters and the 24-bit conversion to preserve 0.0.9 replay. `core/random.rv` copies only the selected values from the original generic list. Native and browser builds use `core/random_host.rv` for the index list. Embedded programs compile all three implementation files together through `bootstrap/synchronous.rs`. Check the native and standalone programs with `python3 tests/seeded.py`, typed calls with `python3 tests/standard_calls.py` and the browser with `python3 tests/docs.py`.
-- `core/random_native.rv` checks native bounds and byte counts, decodes words, rejects incomplete ranges and prepares HC-128 keys. `core/random_stream.rv` implements generator tables and bounded sampling. Preserve little-endian seed encoding in `core/binary.rv`, the two-word order and the exact rejection rule. `stdlib/modules/random_stream.rs` keeps a single lock through retries. `stdlib/modules/entropy.rs` supplies OS bytes for these calls and palette seeds. Run `python3 tests/seeded.py` for 0.0.9 vectors, table transitions and the 16 MiB boundary. Installed SDK tests run it too. The `rand_hc` archive is retired. `byteorder` remains pinned in `stdlib/vendor/graphics.lock` and `rand` 0.8 remains a transitive dependency of `rav1e`.
-- `core/task_state.rv` owns the LRU index, coalescing signals and slot publication check. `core/task_schedule.rv` defines pool and queue bounds, map limits, selection, scope admission, failure handling and retry steps. The native SDK no longer resolves `futures-util`. `core/task.rv` collects completed jobs and drains failed groups through callbacks. The host synchronizes access, stores values and polls futures. Run `python3 tools/contracts.py stdlib.task --stage 2` after rebuilding the SDK.
-- `core/task.rv` defines the one-worker fallback for `task.cpu_count` and bounds the worker count for column summaries. The process affinity and quota come from the Rust host's `std::thread::available_parallelism` primitive. The removed `threadpool` crate was the last consumer of `num_cpus` and `hermit-abi`. Exercise missing counts, oversized requests and the real OS result with `tests/task_pool.rs` in `make check-bootstrap`.
-- `core/stats_series.rv` computes population moments and rolling windows. Check the completed variance after joining private partials. Median selection uses up to 32 local keys for small inputs. Larger lists need one scan for ordered inputs and up to eight further passes over bytes of the ordered binary64 keys using fixed storage. `tests/contracts/stdlib/stats.rv` compares it to sorted samples and checks signed zeros, overflow and shared snapshots.
-- `core/stats_columns.rv` and `core/stats_table.rv` complete the public RustV bodies for `stats`. `core/stats_fields.rv` classifies fields, merges column state and computes the reported values. `core/stats_columns.rv` adds and prints exact two-word sums and rounds them when a real value enters a column. `stdlib/modules/stats_table.rs` supplies locked slots, worker scheduling, native row access and transfers between runtimes. Check field promotion and snapshot isolation with `python3 tools/contracts.py stdlib.stats stdlib.stats_columns --stage 2`.
-- `core/stats_table.rv` schedules `stats.describe` batches and checks outcomes in selection order via `task.map_limit`. The host consumes a private snapshot on the existing blocking executor, leaving the live table reusable. A shared permit held inside the blocking closure limits work across concurrent calls even on cancellation. A bounded batch keeps medians from queuing work for 65,536 columns at once. `tests/csv_stream.rv` covers concurrent snapshots at the 1,024-row threshold and a partial final batch. The SDK has retired `crossbeam-channel`.
-- `core/ids.rv` generates NanoIDs with bytes from `random.bytes`. Discard the incomplete final cycle before taking a remainder. Preserve length checks before alphabet checks and reject non-ASCII input before duplicates. Compile `core/ids.rv tests/nanoid.rv` together to test every alphabet size with a deterministic callback. `tests/identifiers.rv` checks the installed API including the maximum output length.
-- `core/ids.rv` also implements the two-word ULID and an increasing sequence backed by `task.Slot`. Advance only the low 80 bits when the clock stalls or moves backwards. Retry after a competing publication. Run `python3 tests/ulid.py` for the byte, text and error oracle. Compile `core/ids.rv tests/ulid_step.rv` together for carry and overflow. `tests/identifiers.rv` shares a sequence across eight tasks. These two private records have rows with zero public fields in `bootstrap/records.api` so the source checker can reject invalid field reads.
-- `core/object_id.rv` stores BSON ObjectIds as unsigned seconds and a big-endian suffix. Only the process-wide slot lives in `stdlib/modules/ids.rs`. RustV seeds it on first use and process change, and advances just the low 24 bits. Check malformed byte offsets and odd-length error precedence with `python3 tests/object_id.py`. The same client runs against 0.0.9. The eight workers in `tests/identifiers.rv` must issue contiguous counters even across wraparound.
-- `core/cuid.rv` formats both CUID generations. `core/cuid_state.rv` uses a process-wide counter for CUID1 and a per-thread counter for CUID2. Initialize the state in RustV once per process or worker, then publish through `task.Slot`. `core/sha3.rv` implements SHA3-512 as specified in [FIPS 202](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf). `python3 tests/cuid.py` checks saved text, generated IDs and fixed inputs against Python integers and hashlib, including the single-byte padding case.
-- `core/uuid.rv` implements UUID text, bytes, namespaces and timestamps. Compile it with `core/uuid_native.rv` and `core/uuid_clock.rv` for the process-local clock and random generators. Only a shared slot and the call to the synchronous RustV name digest cross the host adapter. The [RFC 9562 layouts](https://www.rfc-editor.org/rfc/rfc9562.html#section-5) use the existing SHA-1 implementation and a private [RFC 1321](https://www.rfc-editor.org/rfc/rfc1321.html#section-3) digest for UUIDv3 in `core/uuid_digest.rv`. Keep the last-group error length including wrappers for compatibility. Check `python3 tests/uuid_values.py` against current stages or pass the 0.0.9 compiler path. Build `core/uuid_clock.rv tests/uuid_clock.rv` together for rollback and rollover. `tests/identifiers.rv` exercises shared generation across eight workers.
-- For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `Makefile` and `tools/build_portable_sdk.py`.
+- `core/encoding.rv` implements hexadecimal text, strict padded Base64, fixed-width unsigned fields and bounded UTF-16 decoding. Validate the offset before subtracting it from the buffer length. Check the UTF-8 byte limit before appending each scalar. The tests cover both byte orders and every Unicode scalar. Preserve invalid symbol offsets, padding priority and the final unused bits check. The native SDK, compiled WebAssembly and playground use that source. The standalone harness in `tests/stages/encoding_core.py` uses a host oracle and a public RustV client. Removing BSON also retired the `hex` binding. Base64 remains a dependency of Arrow and HTTP libraries.
+- `core/url.rv` parses and formats numeric IPv4 and IPv6 addresses, including IPv4-mapped addresses. `stdlib/modules/url.rs` exports the generated type and parser. `core/url/url_address.rv` also supplies the IP algorithms to full URLs. Keep `url.Ip` and `url.Network` read-only in the signature tables. The playground passes nested records through `playground/sdk.js` and `playground/bridge.rs`. Run `make docs` and `python3 tests/sdk/docs.py` to check record access and membership. CIDR membership compares the prefix of the original address and preserves the distinction between IPv4 and IPv4-mapped IPv6. `python3 tests/stages/synchronous_ip.py` checks every prefix against native 32-bit and 128-bit arithmetic. `tests/programs/runtime/portable_data.rv` passes CIDR text to the Rust host without `ipnet`.
+- All eight `url` calls use RustV. `core/url/url_value.rv` and `core/url/url_scope.rv` run on native, web and browser targets. The synchronous subset includes the segment and literal operations. Git and WebSockets consume the new records. The `url` dependency stays explicit in full builds for the independent Git credential origin check and native Lantern hosts. See [Networking](library.md#networking).
+- `core/stats/table_summary.rv` replaces `streaming-stats` in native table summaries. The Rust host retains file and worker handles. Keep the floating-point operation order for row updates and batch merges. The two SDK builders generate a synchronous module. The first removal of an entire vendored archive reduced the mirror to 603 versions and the standard library to 93 direct names and 541 external versions. Test old checkout upgrades and clean offline builds with `python3 tests/sdk/vendor_sources.py`.
+- `core/csv.rv` owns dialect defaults, text rows and elastic tab stops. `core/csv/csv_output.rv` implements quoting and width checks for memory and file writers. Typed records pass numeric fields to RustV, including the decimal formatter in `core/csv/csv_float.rv`. `core/csv/csv_input.rv` parses binary fields and text for all three targets. The SDK and browser builds no longer link `csv` or `csv-core`. `core/csv/csv_columns.rv` resolves headers and builds typed lists. `core/decimal.rv` parses numbers. `core/csv/csv_output.rv` writes raw and typed rows directly into shared output blocks. Run `python3 tools/contracts.py stdlib.csv --stage 2` to exercise block boundaries. The host lends the codec the generated schema, fields and constructor. See [CSV](library.md#typed-csv) for target coverage. Run `python3 tests/stages/csv_tabs.py` for variable row widths, arbitrary bytes and the 64 MiB boundary. A row missing a tab ends that column's run. A trailing tab without a newline has no following cell. The shared `csv_format.rs` adapter supplies space-filled storage and Unicode scalar widths, with byte counts for invalid UTF-8. The playground supplies its smaller output bound to `_align_tabs` before allocation. Check with `tests/browser/docs_worker.cjs`.
+- `core/csv/csv_index.rv` validates timestamps, lengths and offsets. File indexes use the csv-index disk format. Memory indexes use shared lists of scanner offsets. `core/csv/csv_cursor.rv` manages buffered reads, schema selection, header replay, batch errors, skipping and lookup sizes. `csv_stream.rs` holds the stream lock and supplies blocks and record type identity. `core/csv/csv_file.rv` selects file or standard input, implements the text reader and stages writers and indexes. All 31 CSV operations have RustV sources. The host still adapts files, streams and record types. `core/csv/csv_output.rv` chooses when to emit headers and applies the schema and width rules under the native output lock. `csv_stream.rs` transfers shared field storage and compares native record types. `csv_stream.rs` supplies the sign and duration of modification times from the Unix epoch. RustV compares them at filesystem precision. Check stale, equal and pre-epoch times with `python3 tests/stages/csv_index.py`. The native SDK embeds one shared synchronous runtime in `crate::native_core::rustv` with `--export-runtime` on the table summaries. New native-only modules use `--use-runtime` in both builders and the stage comparison in `make check-bootstrap`.
+- `core/random/random_draw.rv` and `core/seeded.rv` implement indexed SplitMix64, bounded draws, partial shuffles and lattice noise. Keep full-width products, retry counters and the 24-bit conversion to preserve 0.0.9 replay. `core/random.rv` copies only the selected values from the original generic list. Native and browser builds use `core/random/random_host.rv` for the index list. Embedded programs compile all three implementation files together through `bootstrap/synchronous.rs`. Check the native and standalone programs with `python3 tests/stages/seeded.py`, typed calls with `python3 tests/stages/standard_calls.py` and the browser with `python3 tests/sdk/docs.py`.
+- `core/random/random_native.rv` checks native bounds and byte counts, decodes words, rejects incomplete ranges and prepares HC-128 keys. `core/random/random_stream.rv` implements generator tables and bounded sampling. Preserve little-endian seed encoding in `core/binary.rv`, the two-word order and the exact rejection rule. `stdlib/modules/random/random_stream.rs` keeps a single lock through retries. `stdlib/modules/random/entropy.rs` supplies OS bytes for these calls and palette seeds. Run `python3 tests/stages/seeded.py` for 0.0.9 vectors, table transitions and the 16 MiB boundary. Installed SDK tests run it too. The `rand_hc` archive is retired. `byteorder` remains pinned in `stdlib/vendor/graphics.lock` and `rand` 0.8 remains a transitive dependency of `rav1e`.
+- `core/runtime/task_state.rv` owns the LRU index, coalescing signals and slot publication check. `core/runtime/task_schedule.rv` defines pool and queue bounds, map limits, selection, scope admission, failure handling and retry steps. The native SDK no longer resolves `futures-util`. `core/task.rv` collects completed jobs and drains failed groups through callbacks. The host synchronizes access, stores values and polls futures. Run `python3 tools/contracts.py stdlib.task --stage 2` after rebuilding the SDK.
+- `core/task.rv` defines the one-worker fallback for `task.cpu_count` and bounds the worker count for column summaries. The process affinity and quota come from the Rust host's `std::thread::available_parallelism` primitive. The removed `threadpool` crate was the last consumer of `num_cpus` and `hermit-abi`. Exercise missing counts, oversized requests and the real OS result with `tests/programs/concurrency/task_pool.rs` in `make check-bootstrap`.
+- `core/stats/stats_series.rv` computes population moments and rolling windows. Check the completed variance after joining private partials. Median selection uses up to 32 local keys for small inputs. Larger lists need one scan for ordered inputs and up to eight further passes over bytes of the ordered binary64 keys using fixed storage. `tests/contracts/stdlib/stats.rv` compares it to sorted samples and checks signed zeros, overflow and shared snapshots.
+- `core/stats/stats_columns.rv` and `core/stats/stats_table.rv` complete the public RustV bodies for `stats`. `core/stats/stats_fields.rv` classifies fields, merges column state and computes the reported values. `core/stats/stats_columns.rv` adds and prints exact two-word sums and rounds them when a real value enters a column. `stdlib/modules/stats/stats_table.rs` supplies locked slots, worker scheduling, native row access and transfers between runtimes. Check field promotion and snapshot isolation with `python3 tools/contracts.py stdlib.stats stdlib.stats_columns --stage 2`.
+- `core/stats/stats_table.rv` schedules `stats.describe` batches and checks outcomes in selection order via `task.map_limit`. The host consumes a private snapshot on the existing blocking executor, leaving the live table reusable. A shared permit held inside the blocking closure limits work across concurrent calls even on cancellation. A bounded batch keeps medians from queuing work for 65,536 columns at once. `tests/programs/formats/csv_stream.rv` covers concurrent snapshots at the 1,024-row threshold and a partial final batch. The SDK has retired `crossbeam-channel`.
+- `core/ids.rv` generates NanoIDs with bytes from `random.bytes`. Discard the incomplete final cycle before taking a remainder. Preserve length checks before alphabet checks and reject non-ASCII input before duplicates. Compile `core/ids.rv tests/programs/text/nanoid.rv` together to test every alphabet size with a deterministic callback. `tests/programs/text/identifiers.rv` checks the installed API including the maximum output length.
+- `core/ids.rv` also implements the two-word ULID and an increasing sequence backed by `task.Slot`. Advance only the low 80 bits when the clock stalls or moves backwards. Retry after a competing publication. Run `python3 tests/stages/ulid.py` for the byte, text and error oracle. Compile `core/ids.rv tests/programs/text/ulid_step.rv` together for carry and overflow. `tests/programs/text/identifiers.rv` shares a sequence across eight tasks. These two private records have rows with zero public fields in `bootstrap/records.api` so the source checker can reject invalid field reads.
+- `core/ids/object_id.rv` stores BSON ObjectIds as unsigned seconds and a big-endian suffix. Only the process-wide slot lives in `stdlib/modules/ids.rs`. RustV seeds it on first use and process change, and advances just the low 24 bits. Check malformed byte offsets and odd-length error precedence with `python3 tests/stages/object_id.py`. The same client runs against 0.0.9. The eight workers in `tests/programs/text/identifiers.rv` must issue contiguous counters even across wraparound.
+- `core/cuid.rv` formats both CUID generations. `core/ids/cuid_state.rv` uses a process-wide counter for CUID1 and a per-thread counter for CUID2. Initialize the state in RustV once per process or worker, then publish through `task.Slot`. `core/sha3.rv` implements SHA3-512 as specified in [FIPS 202](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf). `python3 tests/stages/cuid.py` checks saved text, generated IDs and fixed inputs against Python integers and hashlib, including the single-byte padding case.
+- `core/uuid.rv` implements UUID text, bytes, namespaces and timestamps. Compile it with `core/ids/uuid_native.rv` and `core/ids/uuid_clock.rv` for the process-local clock and random generators. Only a shared slot and the call to the synchronous RustV name digest cross the host adapter. The [RFC 9562 layouts](https://www.rfc-editor.org/rfc/rfc9562.html#section-5) use the existing SHA-1 implementation and a private [RFC 1321](https://www.rfc-editor.org/rfc/rfc1321.html#section-3) digest for UUIDv3 in `core/ids/uuid_digest.rv`. Keep the last-group error length including wrappers for compatibility. Check `python3 tests/stages/uuid_values.py` against current stages or pass the 0.0.9 compiler path. Build `core/ids/uuid_clock.rv tests/programs/text/uuid_clock.rv` together for rollback and rollover. `tests/programs/text/identifiers.rv` exercises shared generation across eight workers.
+- For generated standard modules keep non-API helpers prefixed with `_` and re-export the public functions explicitly from the enclosing Rust module. The API extractor in `tools/docs_api.py` skips these helpers. Verify the complete signature tables with `python3 tools/standard_signatures.py`. Update the generation lists in both `mk/library.mk` and `tools/build_portable_sdk.py`.
 
 ### SDL calls
 
-All 73 public functions in `sdl` have bodies in `core/sdl_*.rv`.
+All 73 public functions in `sdl` have bodies in `core/sdl/sdl_*.rv`.
 `build/sdl_api.rs` includes them and the pinned RustV-SDL kernels once.
 Keep `SDL_API` in sync with `tools/build_portable_sdk.py`. The separate
 `build/sdl_slices.rs` only serves slice and bootstrap tests. Keep the
@@ -129,14 +129,14 @@ Keep `SDL_API` in sync with `tools/build_portable_sdk.py`. The separate
 private helper of the same name.
 
 The host owns image buffers, stream locks and the shared filter.
-`core/sdl_stream.rv` checks capacity before fixed writes. Byte writes
+`core/sdl/sdl_stream.rv` checks capacity before fixed writes. Byte writes
 commit a prefix and integer writes require the full width. A failed
-audio push preserves the phase and tail in `core/sdl_audio_stream.rv`.
+audio push preserves the phase and tail in `core/sdl/sdl_audio_stream.rv`.
 Sprite copies request only the visible rectangles. The same mesh and
 palette checks apply to Lantern's ARGB tiles and browser RGBA buffers.
-Run `make check-standard` for the SDL tests, `tests/mesh.rs` and the
-other standard modules. Compare `tests/sdl.rv`, `tests/sdl_time.rv`,
-`tests/sdl_pixels.rv` and `tests/sdl_streams.rv` with the web targets.
+Run `make check-standard` for the SDL tests, `tests/programs/lantern/mesh.rs` and the
+other standard modules. Compare `tests/programs/media/sdl.rv`, `tests/programs/media/sdl_time.rv`,
+`tests/programs/media/sdl_pixels.rv` and `tests/programs/media/sdl_streams.rv` with the web targets.
 Keep each program under the 32 KiB playground source limit.
 Run `python3 tools/contracts.py stdlib.sdl` for generated checks across all 73 calls.
 
@@ -144,21 +144,21 @@ Run `python3 tools/contracts.py stdlib.sdl` for generated checks across all 73 c
 
 `core/color.rv` supplies packed RGB and RGBA, hue and lightness edits,
 compositing, brightness and contrast. Compile it together with
-`core/color_spaces.rv` and `core/color_gradient.rv` on native, portable
+`core/color/color_spaces.rv` and `core/color/color_gradient.rv` on native, portable
 and web targets. Interpolate RGB before rounding and borrow the other
 endpoint's hue for neutral colors. Keep the numeric precision of the
 D65 matrices to preserve the byte results of earlier SDKs.
-For distance and naming, compile `core/color_distance.rv`,
-`core/color_names.rv` and `core/color_terminal.rv` in the same module.
+For distance and naming, compile `core/color/color_distance.rv`,
+`core/color/color_names.rv` and `core/color/color_terminal.rv` in the same module.
 Keep CSS names ordered by thousandths of a CIEDE2000 unit and fixed
-terminal entries by whole units. Ship `core/LICENSE.color.txt` with
+terminal entries by whole units. Ship `core/color/LICENSE.color.txt` with
 the SDK, exported toolchains, application bundles and web notices.
 
-Use `core/color_parse.rv` and `core/color_format.rv` for the text
+Use `core/color/color_parse.rv` and `core/color/color_format.rv` for the text
 interface. Preserve spacing, hue units, rounding and optional alpha.
 Preserve hue when desaturating. Compare 8-bit RGB and the original alpha for equality.
-Run `python3 tests/color_core.py` for the shared program and opaque
-fields. `tests/docs_worker.cjs` also runs it in the browser worker.
+Run `python3 tests/stages/color_core.py` for the shared program and opaque
+fields. `tests/browser/docs_worker.cjs` also runs it in the browser worker.
 Keep channel saturation separate from hue parsing. Nonfinite angles
 would let NaNs escape through `components` and `luminance`. Reduce turns
 and gradians before conversion and use sine and cosine for large radian
@@ -166,13 +166,13 @@ phases. The test for `1e307rad` uses the principal angle of the nearest
 binary64 value, wrapped to [0, 360). Run
 `python3 tools/contracts.py stdlib.color_input --cases 512 --seed 453189`.
 
-`core/color_palette.rv` implements both native palette operations.
+`core/color/color_palette.rv` implements both native palette operations.
 The adapter in `stdlib/modules/color.rs` supplies one random seed
 and schedules optimization on a worker. All-fixed palettes skip
 both random generation and search. Use the indexed draws in
-`core/random_draw.rv` for trials. Keep the fixed prefix during both
+`core/random/random_draw.rv` for trials. Keep the fixed prefix during both
 phases, skip fixed pairs when scoring and reorder only the final
-result. Run `build/rustv1 run tests/color.rv` to exercise the two
+result. Run `build/rustv1 run tests/programs/media/color.rv` to exercise the two
 phases, snapshot scores and fixed duplicates. Retiring `pastel` also
 removed `output_vt100` and the three `winapi` archives.
 
@@ -192,16 +192,16 @@ count before using the integer width. Check the extensible valid bits
 against the declared container before replacing its precision. Zero
 selects the container width. A 24-bit value in 32 bits remains valid.
 Run `python3 tools/contracts.py stdlib.wav --stage 2 --cases 256 --seed 711013 --sdk-coverage --timeout 1200`,
-`python3 tests/wav_codec.py` and `python3 tests/wav_read.py`. The last two
+`python3 tests/stages/wav_codec.py` and `python3 tests/stages/wav_read.py`. The last two
 also accept installed driver paths.
 
-The full SDK combines `core/audio.rv` and `core/audio_device.rv` for
+The full SDK combines `core/audio.rv` and `core/audio/audio_device.rv` for
 `rustv_audio`. The portable SDK supports `wav` without a device.
 `audio.play_wav` reads `wav::Playback` in blocks of 4,096 interleaved
 samples. Keep the unsigned offset for 8-bit PCM and truncation for float
 playback. Carry the fractional position between blocks and across input
 frames wider than a block. Compute differences and products in 64 bits.
-`core/audio_device.rv` tries the default output first, prefers a matching
+`core/audio/audio_device.rv` tries the default output first, prefers a matching
 rate and multichannel layout and tries stereo or mono if needed. Reuse a
 slot only when its pending block has returned. A busy write or drain
 gets 30 seconds without progress. The synchronous host in `stdlib/audio`
@@ -211,8 +211,8 @@ keeps OS calls outside the safe playback crate. The interfaces are
 [WinMM](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutunprepareheader)
 and [Audio Queue Services](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/AudioQueueProgrammingGuide/AQPlayback/PlayingAudio.html).
 
-Run `python3 tests/audio_device.py` to link the platform driver and
-simulate the other asynchronous APIs. `python3 tests/audio.py` compares
+Run `python3 tests/library/audio_device.py` to link the platform driver and
+simulate the other asynchronous APIs. `python3 tests/stages/audio.py` compares
 the RustV loop against an independent resampler and simulates partial
 writes, timeouts, fallback and delayed completion. Linux also checks
 the PCM bytes captured by the ALSA file plugin and uses a null device
@@ -222,7 +222,7 @@ The old native audio graph also supplied web-only archives to the source
 mirror. `web/Cargo.lock` now shares the graphics pins for `wasm-bindgen`,
 `web-sys` and their dependencies. Include the web lock in
 `tools/vendor_sdk.py` even without the staged engine. Verify all locks
-with `python3 tests/vendor_sources.py` before retiring archives.
+with `python3 tests/sdk/vendor_sources.py` before retiring archives.
 
 ### TOML documents
 
@@ -233,37 +233,37 @@ headers and an iterative JSON walk. `toml_edit.rv` cuts spans in original
 Unicode scalar coordinates, then parses each new document. A dotted name
 can span several nonadjacent members. The SDK and browser share
 `core/calendar.rv`, CSV's RustV binary64 printer and the target index
-limit. Keep the source lists in Makefile and `tools/build_portable_sdk.py`
+limit. Keep the source lists in `mk/library.mk` and `tools/build_portable_sdk.py`
 in sync. `toml_tables.rv` applies field changes together in the original
 coordinates. Restoration copies a child's assignments and absolute
 headers, adjusting dotted prefixes when the parent changed form. The
 Rust import tool still needs `toml_edit` in the mirror. Keep it out of the SDK binding list and the playground.
 `toml_value.rv` and `toml_codec.rv` read and write ordered records via
-`core/record_values.rv`. The reader accepts positive unsigned integers
+`core/runtime/record_values.rv`. The reader accepts positive unsigned integers
 for dynamic and typed values. It keeps dates tagged and non-finite
 floats intact until the destination type is known. Arrays use their own
 numeric index to avoid constructing and comparing text keys. The host
-in `stdlib/modules/record_values.rs` adapts the compiler's Serde derives
+in `stdlib/modules/json/record_values.rs` adapts the compiler's Serde derives
 and reuses field paths from `json_events.rs`. The browser exposes
 dynamic values, documents and edits. Rust import still needs `toml` 1.x.
 The SDK lock no longer includes `toml_edit`, `nom` or `cexpr`.
 
-Run `python3 tests/toml_queries.py` or pass an SDK driver. Use
+Run `python3 tests/stages/toml_queries.py` or pass an SDK driver. Use
 `python3 tools/contracts.py stdlib.toml --seed 8024101 --cases 1024`
 for signed integer endpoints, 80-level collection and dotted key limits,
 128-step queries, calendar boundaries and edits that preserve surrounding
 comments, line endings and earlier document snapshots.
-`tests/docs_worker.cjs` checks the query client and both sides of
+`tests/browser/docs_worker.cjs` checks the query client and both sides of
 the 32-bit subscript limit in the playground. Run
-`python3 tests/gitbox_mcp_registration.py PATH_TO_GITBOX` for rollback
+`python3 tests/gitbox/mcp/gitbox_mcp_registration.py PATH_TO_GITBOX` for rollback
 after concurrent configuration changes.
 
 ### Buffered readers
 
-`core/io_read.rv` checks read sizes and seek distances, retries interrupted
+`core/io/io_read.rv` checks read sizes and seek distances, retries interrupted
 chunks, and chooses when to consume a non-seekable stream. A file may seek
 past EOF. Standard input can consume a full unsigned length. The adapter
-in `stdlib/modules/io_stream.rs` holds the cursor lock across retries and
+in `stdlib/modules/io/io_stream.rs` holds the cursor lock across retries and
 seek fallback and keeps native errors intact. RustV uses the last two
 bytes to remove LF or CRLF without a second allocation. Passing `none()`
 to the record callback discards through the next delimiter. A background
@@ -272,37 +272,37 @@ line endings in their 64 KiB budget and trim all trailing CR and LF. The
 native adapter retains terminal echo guards across the prompt and read.
 `tail_lines` rotates a growing circular list with `list_swap`.
 
-`core/io_write.rv` checks staged destinations, masks modes and orders each
-operation through directory sync. `stdlib/modules/io_writer.rs` takes the
+`core/io/io_write.rv` checks staged destinations, masks modes and orders each
+operation through directory sync. `stdlib/modules/io/io_writer.rs` takes the
 owner once and holds the temporary handle until the rename. Take it before
 the first cancellation check to invalidate every copy. Check again after
 file sync. Never report cancellation after publication. Native errors
 retain their causes. `stdlib.output_steps` injects each operation failure.
 Run
-`python3 tools/contracts.py stdlib.io stdlib.output_steps` and `python3 tests/streams.py`.
+`python3 tools/contracts.py stdlib.io stdlib.output_steps` and `python3 tests/library/streams.py`.
 
-`core/io_frame.rv` advances a local stream by one buffered slice at a time.
-The reader in `stdlib/modules/local_frames.rs` lends access to its bytes,
+`core/io/io_frame.rv` advances a local stream by one buffered slice at a time.
+The reader in `stdlib/modules/net/local_frames.rs` lends access to its bytes,
 retains data after LF and holds the lock and timeout for one message.
 `core/io.rv` sets the reply budget for `local_exchange_line`. Check both
 a connected pair and split frames with
 `python3 tools/contracts.py stdlib.io stdlib.io_frame`.
 
-`core/fs_stream.rv` runs the producer loop for `fs.lines` and `fs.chunks`.
+`core/fs/fs_stream.rv` runs the producer loop for `fs.lines` and `fs.chunks`.
 Validate size, allocate the channel and open the input before launch so
 setup errors reach the caller. Check closure before each read, release
 the worker before each send and stop after one terminal error. The host
-in `stdlib/modules/file_stream.rs` spawns the task and supplies a line
+in `stdlib/modules/fs/file_stream.rs` spawns the task and supplies a line
 reader that stops on overflow. Run `python3 tools/contracts.py stdlib.fs_stream`
-and `python3 tests/file_streams.py`.
+and `python3 tests/library/file_streams.py`.
 
 ### Terminal
 
 `core/terminal.rv` formats ANSI foreground escapes. Keep unpadded channels
 for `foreground("#RRGGBB")`, three decimal positions per channel for `rgb`
-and the foreground-only reset. Check `python3 tests/terminal_colors.py`
+and the foreground-only reset. Check `python3 tests/stages/terminal_colors.py`
 against the stages or give it a 0.0.9 SDK driver. The separate client in
-`tests/terminal.rv` includes malformed Unicode input. The `owo-colors`
+`tests/programs/runtime/terminal.rv` includes malformed Unicode input. The `owo-colors`
 archive is retired.
 
 Read the stream and environment afresh for `stdout_colors` and
@@ -313,7 +313,7 @@ Read the stream and environment afresh for `stdout_colors` and
 `terminal.size` tries stdout, stderr and stdin in order and skips zero
 dimensions. CLI help reuses that query and the SDK has retired
 `terminal_size`. Run
-`python3 tests/terminal_detection.py` for isolated environment hints and
+`python3 tests/stages/terminal_detection.py` for isolated environment hints and
 independent pseudo-terminals on Unix. The installer also runs this suite.
 
 ### Path patterns
@@ -321,14 +321,14 @@ independent pseudo-terminals on Unix. The installer also runs this suite.
 `core/glob.rv` implements `matches_segments` for slash-separated names.
 Keep empty components and byte wildcards, including in GitBox workspace
 filters. The last star in each loop is the only one that needs to retry.
-Run `python3 tests/glob_paths.py` for comparison against a set of every
+Run `python3 tests/stages/glob_paths.py` for comparison against a set of every
 reachable end position and pass a compiler path to check a previous SDK.
 
-`core/glob_walk.rv` runs synchronously on the file worker. It validates
+`core/fs/glob_walk.rv` runs synchronously on the file worker. It validates
 Unicode patterns before splitting components, then sorts each directory
 and advances an explicit stack. Preserve the separate directory-only
 meaning of a final `**` and resume the cursor after a read failure.
-`core/glob_cursor.rv` maps native byte prefixes to Unicode scalar positions,
+`core/fs/glob_cursor.rv` maps native byte prefixes to Unicode scalar positions,
 opens a walk and returns both its next outcome and remaining work. Drop the
 pattern when the stack empties. `stdlib/modules/glob.rs` obtains the platform
 prefix and moves the walk under the cursor lock, avoiding copies of pending
@@ -343,17 +343,17 @@ cursor and command-line matcher against an invalid byte boundary.
 The installer runs the same fixtures, including an absolute path and
 concurrent reads. On Linux include a directory with a non-UTF-8 name.
 
-`core/windows_arguments.rv` replaces `wild` for `cli.parse_args`. Preserve
+`core/cli/windows_arguments.rv` replaces `wild` for `cli.parse_args`. Preserve
 the raw UTF-16 units until expansion succeeds. Only the search pattern
 uses a question mark in place of an unpaired surrogate. The host copies
 the original command line and converts native paths. RustV folds ASCII
-case only for this use of `core/glob_walk.rv`. Run `python3 tests/windows_arguments.py`
+case only for this use of `core/fs/glob_walk.rv`. Run `python3 tests/stages/windows_arguments.py`
 for three-stage quoting tests on any host and installed command-line
 behavior on Windows. Keep explicit `cli.parse` paths literal.
 
 ### Temporary entry ownership
 
-`core/file_identity.rv` replaces direct uses of `same-file` in `temp_space`,
+`core/fs/file_identity.rv` replaces direct uses of `same-file` in `temp_space`,
 `fs_directory.rs` and `fs_copy.rs`. Keep open handles for the full guard
 lifetime to prevent identifier reuse. `stdlib/file_identity.rs` opens the
 final component without following links and queries its metadata.
@@ -372,8 +372,8 @@ The same guard covers the Git clone, LFS, document and service scratch
 directories. Keep the `.gitbox-clone-` prefix and `.partial` suffix so
 discovery skips incomplete clones. The prune path keeps its quarantine
 before moving an existing checkout. Never enable recursive cleanup there.
-Test with `make build/gitbox` and `python3 tests/gitbox_prune.py build/gitbox`.
-`publish` in `core/file_identity.rv` selects replacement or exclusive
+Test with `make build/gitbox` and `python3 tests/gitbox/gitbox_prune.py build/gitbox`.
+`publish` in `core/fs/file_identity.rv` selects replacement or exclusive
 rename for staged outputs. Use a hard link only when the exclusive
 rename operation is unavailable. A collision or an unrelated failure
 ends publication. Leave the source guard active after linking.
@@ -389,14 +389,14 @@ tests. Keep its archive while that lockfile requires it. Check
 `git grep -l '^name = "tempfile"' -- '*Cargo.lock'` and
 `python3 tools/stdlib_progress.py`.
 
-Run `python3 tests/file_ops.py` after building all three stages and
+Run `python3 tests/stages/file_ops.py` after building all three stages and
 [check the package guards](library.md#temporary-files-and-directories).
 The portable workflow sets `RUSTV_CORE_DIR` to the host's generated
 sources for the package tests.
 
 ### Walking directory trees
 
-`core/tree_walk.rv` replaces direct uses of `walkdir` in `directory_tree`
+`core/fs/tree_walk.rv` replaces direct uses of `walkdir` in `directory_tree`
 and `fs.copy_tree`. Traverse in native order, parent first. Rebind with
 `cursor = _advance(cursor)` so the stack can move intact. At ten open
 streams, buffer the oldest ancestor's remaining entries and errors before
@@ -408,7 +408,7 @@ the file data. Both locked versions of `jni` still require
 `walkdir`, which uses `same-file`.
 
 Run [the package tests](library.md#recursive-directory-traversal) for
-deep traversal, links and exact batch boundaries. `python3 tests/file_ops.py`
+deep traversal, links and exact batch boundaries. `python3 tests/stages/file_ops.py`
 also checks rejection of a Unix source link with trailing separators.
 
 ### Timestamps
@@ -421,49 +421,49 @@ with 0.0.2 `emit-sync` for [file metadata](library.md#file-metadata).
 The helper takes a sign and a duration so that a nanosecond before the
 Unix epoch lands on the final second of 1969.
 
-Run `python3 tests/calendar_time.py` on the three stages or pass a driver
+Run `python3 tests/stages/calendar_time.py` on the three stages or pass a driver
 path to compare another SDK. The formatter tests in the file metadata
 package also cover year zero. `time.zone_offset` and `time.format_zoned` use the
-IANA 2025b transitions in `core/zone_lookup.rv`. Preserve the precise offset
+IANA 2025b transitions in `core/time/zone_lookup.rv`. Preserve the precise offset
 in seconds, even for zones where RFC 3339 cannot encode it. The shared
 file metadata helper still needs only `$(UTC_SOURCES)`. Regenerate the
 snapshot from the pinned reference with
 `python3 tools/zone_offsets.py chrono-tz-0.10.4.crate --write`. Omit
-`--write` for a byte comparison. Builds need only `core/zone_offsets.bin`.
-The `--data-libs` integration runs `tests/portable_data.rv` to supply an
-observation to `tests/portable_data.rs` without either Chrono crate.
+`--write` for a byte comparison. Builds need only `core/time/zone_offsets.bin`.
+The `--data-libs` integration runs `tests/programs/runtime/portable_data.rv` to supply an
+observation to `tests/programs/runtime/portable_data.rs` without either Chrono crate.
 
 ### Request retries
 
-`core/http_client.rv` prepares complete HTTP/1 requests, follows anonymous redirects and runs retries on both native clients. `core/http_response.rv` stops at the final headers before reading the body. A retry may discard an error page regardless of its size. Socket ownership, cancellation and OS trust stay in the native adapter. Run `python3 tools/contracts.py stdlib.http stdlib.http_fetch --stage 2` for local round trips.
+`core/http/http_client.rv` prepares complete HTTP/1 requests, follows anonymous redirects and runs retries on both native clients. `core/http/http_response.rv` stops at the final headers before reading the body. A retry may discard an error page regardless of its size. Socket ownership, cancellation and OS trust stay in the native adapter. Run `python3 tools/contracts.py stdlib.http stdlib.http_fetch --stage 2` for local round trips.
 
-The full and optional clients compile `core/http_request.rv`, `core/http_link.rv`
+The full and optional clients compile `core/http/http_request.rv`, `core/http/http_link.rv`
 and the retry sources together into `http_policy.rs`. The HTTP adapter lends
 UTF-8 bytes to the form encoder and visible header bytes to the Link parser.
 Both readers return 256 at end of input. Preserve existing escapes when
 appending a query. The client can send more fields than the bounded server
-decoder accepts. `core/url_transport.rv` derives the request target and socket
+decoder accepts. `core/url/url_transport.rv` derives the request target and socket
 address from the same parsed record. Keep fields private in the optional
 client. Recheck the scheme and credentials on each public redirect.
 
 Run `python3 tools/contracts.py stdlib.http_request --stage 2` for policy and
-form parity with `webapp`. Run `python3 tests/http_client.py` for wire bytes,
+form parity with `webapp`. Run `python3 tests/stages/http_client.py` for wire bytes,
 multiple Link headers and quoted delimiters.
 
 `core/calendar.rv` counts Gregorian days starting at year zero.
-`core/http_date.rv` checks the three [HTTP date forms](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7),
+`core/http/http_date.rv` checks the three [HTTP date forms](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7),
 including weekdays. Preserve the 1970–2069 two-digit year window and the
-old single-byte separator tolerance in `core/http_retry.rv`. Conditional
+old single-byte separator tolerance in `core/http/http_retry.rv`. Conditional
 requests share the calendar but use a rolling window and strict separators.
 The bounded
 client takes the first numeric header. The all-errors policy takes the last
 header and accepts dates or signed-64-bit-range decimal prefixes. Only a
-server hint is capped at six hours. `core/http_client.rv` selects the header
+server hint is capped at six hours. `core/http/http_client.rv` selects the header
 values and reads the clock. The server date formatter also runs in RustV. The `httpdate` archive has been retired.
 
-Run `python3 tests/http_retry.py` for all compiler stages and the fixed-clock
+Run `python3 tests/stages/http_retry.py` for all compiler stages and the fixed-clock
 calendar and policy cases. For real waits against a local peer use
-`make build/gitbox && python3 tests/gitbox_discovery.py build/gitbox`.
+`make build/gitbox && python3 tests/gitbox/gitbox_discovery.py build/gitbox`.
 Also exercise the [optional HTTP client](portable-linking.md#optional-http-client)
 after changing portable dependencies. Cargo feature unification can change
 which Tokio runtime the transport uses even when its source is unchanged.
@@ -473,30 +473,30 @@ which Tokio runtime the transport uses even when its source is unchanged.
 All 35 byte functions have RustV definitions. The assembly code in
 `core/bytes.rv` calculates the output size before copying spans. Keep
 `out = copy_bytes(out, pos, part)` a direct assignment so the compiler
-can move the allocation. `core/byte_runs.rv` counts matches past the
-preview limit and checks both UTF-16 alignments. `core/byte_segments.rv`
+can move the allocation. `core/bytes/byte_runs.rv` counts matches past the
+preview limit and checks both UTF-16 alignments. `core/bytes/byte_segments.rv`
 provides lazy chunk, window and line steps. Keep each traversal independent.
-Use `tests/byte_search.rs` to compare slices against Rust iterators and
-`tests/byte_segments.rv` for early exit, repeated reads and wide limits.
+Use `tests/programs/text/byte_search.rs` to compare slices against Rust iterators and
+`tests/programs/text/byte_segments.rv` for early exit, repeated reads and wide limits.
 
 `core/bytes.rv` uses the same scalar decoder as CSV for validation and
 lossy conversion. Invalid sequences consume just their valid prefix so
 a following ASCII character is still read. Check inclusive bounds before
-adding one to an end index. `tests/byte_search.rs` compares the generated
+adding one to an end index. `tests/programs/text/byte_search.rs` compares the generated
 functions with the host across all scalars and malformed inputs.
 
-`core/byte_search.rv` supplies two-way substring search to
+`core/bytes/byte_search.rv` supplies two-way substring search to
 `core/bytes.rv` and `core/text.rv` with constant extra space.
 It checks eight possible end bytes per word and falls back to the linear
 matcher for frequent candidates. Keep the high-bit tests independent
-across lanes and never load an incomplete word. `stdlib/modules/stamped_read.rs`
+across lanes and never load an incomplete word. `stdlib/modules/fs/stamped_read.rs`
 prepares a pattern once per file and carries enough bytes across reads.
 The reversed readers handle the last match without reversing either buffer.
 Transitive dependencies still use the mirrored `memchr` package.
 
 `make check-bootstrap` checks the generated module with
-`tests/byte_search.rs`, including the read bound for repetitive data.
-`python3 tests/standard.py` covers native programs and stamped searches.
+`tests/programs/text/byte_search.rs`, including the read bound for repetitive data.
+`python3 tests/library/standard.py` covers native programs and stamped searches.
 Compare warm files with
 `python3 tools/bench_byte_search.py /path/to/0.0.9/rustv build/rustv1 --rounds 7`.
 On Linux x86-64 the median times for 32 MiB were 11, 10, 10 and 12 ms
@@ -506,19 +506,19 @@ for one byte, two bytes, a split text delimiter and a miss. The matching
 ### File digests
 
 `core/sha1.rv` and `core/sha256.rv` share the block and length code in
-`core/digest_blocks.rv`. See [FIPS 180-4, sections 5 and 6](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf).
+`core/hash/digest_blocks.rv`. See [FIPS 180-4, sections 5 and 6](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf).
 Run `make build/digests.rs` to compile `DIGEST_SOURCES` together with
-`emit-sync`. The `io::Write` adapters in `stdlib/modules/digest_stream.rs`
+`emit-sync`. The `io::Write` adapters in `stdlib/modules/hash/digest_stream.rs`
 and `sha256_stream.rs` borrow file chunks without a future per byte.
 Keep the little-endian stamp prefix and big-endian bucket prefix.
 Check padding, split input, file metadata and UTF-8 with
-`python3 tests/digests.py`. Run `python3 tests/gitbox_receipts.py build/gitbox`
+`python3 tests/stages/digests.py`. Run `python3 tests/gitbox/gitbox_receipts.py build/gitbox`
 after rebuilding the CLI.
 
 `bootstrap/sdk_digest.rs` uses the same RustV SHA-256 implementation for
 SDK components, runtime checks and cache receipts in later stages.
 `make check-bootstrap` compares generated code and tests cloned state,
-raw bytes and streaming with `tests/digest_driver.rs`. Only the independent
+raw bytes and streaming with `tests/programs/formats/digest_driver.rs`. Only the independent
 portable seed enables the driver's `seed` feature. It and the Rust import
 tool still need `sha2`. The standalone GitBox adapter under
 `ports/gitbox/compat` uses both hash crates. WebSocket upgrades now use the same RustV SHA-1 code.
@@ -531,38 +531,38 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
-- `compiler/operators.rv` decodes the same fixed-size lookahead for expressions, constant evaluation, statements, formatting and the playground. `bootstrap/ir.rs` passes at most three bytes per token without allocating strings. Reject longer tokens as a whole and preserve the `&& let` boundary. Stage zero retains independent decoding. Check `python3 tools/contracts.py compiler.operators --stage 2` and `python3 tests/bit_updates.py`.
+- `compiler/operators.rv` decodes the same fixed-size lookahead for expressions, constant evaluation, statements, formatting and the playground. `bootstrap/ir.rs` passes at most three bytes per token without allocating strings. Reject longer tokens as a whole and preserve the `&& let` boundary. Stage zero retains independent decoding. Check `python3 tools/contracts.py compiler.operators --stage 2` and `python3 tests/stages/bit_updates.py`.
 
-- `compiler/constants.rv` collects constant declarations and resolves forward references on an explicit stack. `compiler/constant_values.rv` stores integers as low bits and tests signed magnitudes before arithmetic. A skipped Boolean branch still checks names and types. The Rust bridge restores the original token vectors before reporting failures or compressing declarations. Keep the independent stage-zero evaluator in `bootstrap/constants.rs`. Compare with `python3 tests/constants.py` and `python3 tools/contracts.py compiler.constants --stage 2`.
+- `compiler/constants.rv` collects constant declarations and resolves forward references on an explicit stack. `compiler/constant_values.rv` stores integers as low bits and tests signed magnitudes before arithmetic. A skipped Boolean branch still checks names and types. The Rust bridge restores the original token vectors before reporting failures or compressing declarations. Keep the independent stage-zero evaluator in `bootstrap/constants.rs`. Compare with `python3 tests/compiler/constants.py` and `python3 tools/contracts.py compiler.constants --stage 2`.
 
-- `compiler/constructors.rv` checks payloads, field names, arities and uncovered variants after collecting declarations. `bootstrap/constructor_checks.rs` lends the sorted field maps one entry at a time. Unknown fields are reported in source order. `compiler/spelling.rv` ranks candidates and suppresses tied suggestions. Run `python3 tests/declarations.py`, `python3 tests/spelling.py` and `python3 tools/contracts.py compiler.constructors`.
+- `compiler/constructors.rv` checks payloads, field names, arities and uncovered variants after collecting declarations. `bootstrap/constructor_checks.rs` lends the sorted field maps one entry at a time. Unknown fields are reported in source order. `compiler/spelling.rv` ranks candidates and suppresses tied suggestions. Run `python3 tests/compiler/declarations.py`, `python3 tests/stages/spelling.py` and `python3 tools/contracts.py compiler.constructors`.
 
 - `compiler/shapes.rv` reads declaration types for inference, including aliases, type parameters, projections, const lengths, defaults and function signatures. `compiler/trait_arguments.rv` reuses it for trait arguments and bindings. `compiler/type_uses.rv` counts arguments, classifies references and keeps the position of each constrained slot. The independent Rust parser remains in `bootstrap/semantic_types.rs` and `bootstrap/trait_types.rs`. Run `python3 tools/contracts.py compiler.shapes` and `python3 tools/bootstrap_report.py`.
 
-- `compiler/types.rv` checks explicit type counts for constructors and standard calls. `bootstrap/syntax_seed.rs` supplies the independent seed. `tools/standard_signatures.py` declares JSON adapter parameters and their bounds in `bootstrap/standard.api` so calls and function values share the same order. Keep `json+send` on both snapshot operations because they transfer the value to or from a worker. Run `python3 tests/type_arguments.py build/rustv0 build/rustv1 build/rustv2`.
-- `compiler/constraints.rv` and `compiler/types.rv` lower the `csv` bound for typed record adapters. `compiler/obligations.rv` checks the record schema independently of `json`. The Rust seed checks the same declarations. Run `python3 tests/csv_typed.py` and `python3 tools/standard_signatures.py` when moving an adapter into RustV.
+- `compiler/types.rv` checks explicit type counts for constructors and standard calls. `bootstrap/syntax_seed.rs` supplies the independent seed. `tools/standard_signatures.py` declares JSON adapter parameters and their bounds in `bootstrap/standard.api` so calls and function values share the same order. Keep `json+send` on both snapshot operations because they transfer the value to or from a worker. Run `python3 tests/stages/type_arguments.py build/rustv0 build/rustv1 build/rustv2`.
+- `compiler/constraints.rv` and `compiler/types.rv` lower the `csv` bound for typed record adapters. `compiler/obligations.rv` checks the record schema independently of `json`. The Rust seed checks the same declarations. Run `python3 tests/stages/csv_typed.py` and `python3 tools/standard_signatures.py` when moving an adapter into RustV.
 
-- `compiler/calls.rv` scans bounded function bodies and plans [native calls](architecture.md#native-call-planning). `bootstrap/declarations.rs` shares each file's token vector across its functions and supplies the name lookup. Run `python3 tests/direct_calls.py` and `python3 tools/contracts.py compiler.control --stage 2` to check both the generated calls and the scan limit.
+- `compiler/calls.rv` scans bounded function bodies and plans [native calls](architecture.md#native-call-planning). `bootstrap/declarations.rs` shares each file's token vector across its functions and supplies the name lookup. Run `python3 tests/stages/direct_calls.py` and `python3 tools/contracts.py compiler.control --stage 2` to check both the generated calls and the scan limit.
 
 - `compiler/integers.rv` reads suffixes, selects sign-aware bounds and checks the magnitude for stages one and two. Return the unsigned magnitude so the driver can widen the signed minimum without overflowing. Native tables share the suffix and bound checks, with a separate rule for unsuffixed signed elements. Keep the seed path in `bootstrap/integers.rs`. Exercise both eight-bit suffixes and uppercase hexadecimal digits inside generated trials. Run `python3 tools/contracts.py compiler.literals compiler.tables --stage 2 --measure-stdlib` to check their branch counts.
 
-- `compiler/floats.rv` recognizes decimal tokens, checks separators and exponents, and emits the rounded spelling. It reads candidate bytes through a callback to keep integer tokens allocation-free. The Rust seed in `bootstrap/literals.rs` still uses native parsing and formatting. Run `python3 tests/literals.py` and `python3 tools/contracts.py compiler.literals`.
+- `compiler/floats.rv` recognizes decimal tokens, checks separators and exponents, and emits the rounded spelling. It reads candidate bytes through a callback to keep integer tokens allocation-free. The Rust seed in `bootstrap/literals.rs` still uses native parsing and formatting. Run `python3 tests/stages/literals.py` and `python3 tools/contracts.py compiler.literals`.
 
-- `compiler/nested_strings.rv` finds the ranges of nested strings for both the parser and formatter. It keeps one opening offset and brace depth per level up to the shared limit. Only complete direct children get masked. Compare the recursive Rust seed with `python3 tests/interpolation.py`.
+- `compiler/nested_strings.rv` finds the ranges of nested strings for both the parser and formatter. It keeps one opening offset and brace depth per level up to the shared limit. Only complete direct children get masked. Compare the recursive Rust seed with `python3 tests/compiler/interpolation.py`.
 
-- `compiler/escapes.rv` decodes escapes as a sequence of source scalars. The iterator in `bootstrap/literals.rs` feeds ordinary strings and interpolation through that decoder in later stages. End of input uses the scalar sentinel `0x110000`. Keep the seed independent. Run `python3 tests/literals.py` to compare diagnostics, all scalar escapes and input consumption against the seed in `tests/escape_steps.rs`.
+- `compiler/escapes.rv` decodes escapes as a sequence of source scalars. The iterator in `bootstrap/literals.rs` feeds ordinary strings and interpolation through that decoder in later stages. End of input uses the scalar sentinel `0x110000`. Keep the seed independent. Run `python3 tests/stages/literals.py` to compare diagnostics, all scalar escapes and input consumption against the seed in `tests/programs/text/escape_steps.rs`.
 
-- `reference_arguments` in `compiler/closure_types.rv` builds callback parameters, invocation arguments and stored input types for named functions. The Rust seed stays in `bootstrap/function_values.rs`. Exercise local, generic, writable and standard callbacks with `python3 tests/function_values.py`.
+- `reference_arguments` in `compiler/closure_types.rv` builds callback parameters, invocation arguments and stored input types for named functions. The Rust seed stays in `bootstrap/function_values.rs`. Exercise local, generic, writable and standard callbacks with `python3 tests/stages/function_values.py`.
 
-- `compiler/transfers.rv` recognizes simple returns and selects the last inputs to positional calls, including nested standard module calls. Reassignments can move a single input alongside independent arithmetic and comparisons. `tests/contracts/compiler/reads.rv` checks every truncated argument list and repeated uses. The parser supplies the import and binding test. Keep `bootstrap/syntax_seed.rs` in sync and compare emitted calls with `python3 tests/value_transfers.py`. See [native call planning](architecture.md#native-call-planning).
+- `compiler/transfers.rv` recognizes simple returns and selects the last inputs to positional calls, including nested standard module calls. Reassignments can move a single input alongside independent arithmetic and comparisons. `tests/contracts/compiler/reads.rv` checks every truncated argument list and repeated uses. The parser supplies the import and binding test. Keep `bootstrap/syntax_seed.rs` in sync and compare emitted calls with `python3 tests/stages/value_transfers.py`. See [native call planning](architecture.md#native-call-planning).
 
-- `compiler/syntax.rv` validates and emits hex and UTF-8 byte literals for later stages. `bootstrap/syntax_seed.rs` keeps an independent implementation. Native modules need static views, standard ones use shared bytes. Compare `python3 tests/syntax.py`, `python3 tests/literals.py` and `python3 tests/native_library.py`.
+- `compiler/syntax.rv` validates and emits hex and UTF-8 byte literals for later stages. `bootstrap/syntax_seed.rs` keeps an independent implementation. Native modules need static views, standard ones use shared bytes. Compare `python3 tests/stages/syntax.py`, `python3 tests/stages/literals.py` and `python3 tests/interop/native_library.py`.
 
-- `compiler/tables.rv` checks and emits native numeric table literals for the later stages. Check a suffix before the destination width and keep negative zero on floats. The parser advances by the returned count even on errors. Compare the independent `bootstrap/tables.rs` path with `python3 tests/native_library.py` and run `python3 tools/contracts.py compiler.tables` for numeric limits and cursor checks.
+- `compiler/tables.rv` checks and emits native numeric table literals for the later stages. Check a suffix before the destination width and keep negative zero on floats. The parser advances by the returned count even on errors. Compare the independent `bootstrap/tables.rs` path with `python3 tests/interop/native_library.py` and run `python3 tools/contracts.py compiler.tables` for numeric limits and cursor checks.
 
-- `compiler/records.rv` reads data modifiers and emits enum variants, derived traits, record attributes, aliases, defaults and typed CSV adapters. Preserve the consumed token count on invalid modifiers and the shape of empty payloads. The parser supplies validated literal tokens, field types, generic bounds and the resolved optional flag. Avoid inferring a second deserialization bound on `T: json`. The Rust seed in `bootstrap/parser.rs` stays independent. Compare with `python3 tests/schema_migration.py` and `python3 tools/contracts.py compiler.syntax`.
+- `compiler/records.rv` reads data modifiers and emits enum variants, derived traits, record attributes, aliases, defaults and typed CSV adapters. Preserve the consumed token count on invalid modifiers and the shape of empty payloads. The parser supplies validated literal tokens, field types, generic bounds and the resolved optional flag. Avoid inferring a second deserialization bound on `T: json`. The Rust seed in `bootstrap/parser.rs` stays independent. Compare with `python3 tests/stages/schema_migration.py` and `python3 tools/contracts.py compiler.syntax`.
 
 - `compiler/lengths.rv` indexes declarations and generic arguments using the spans in `compiler/parameter_spans.rv`. Keep the token vector shared during the walk through `scanner::with_words`. The host evaluates scalar lengths and supplies the slot lookup across files. See [the compiler notes](architecture.md#compiler) for the independent seed and tests.
 
-- `compiler/places.rv` and `compiler/reads.rv` decide when to borrow fields, comparisons, list entries, buffers, JSON, joins, text views, text ranges and text loops. Later stages use `bootstrap/reads.rs` to provide binding and type facts. Keep comparison token access lazy since both sides can span the rest of a file. The seed implements the same rules in Rust. Check snapshots and the 64-piece join boundary with `python3 tests/borrowed_reads.py` and run `python3 tests/comparisons.py` for expression boundaries.
-- `compiler/names.rv` selects reserved names for aliases, patterns, renames and console bindings. `compiler/fields.rv` locates expression and format boundaries in interpolations. `compiler/formats.rv` recognizes fill, alignment and the numeric suffix. It also emits literal pieces and formatted fields into the enclosing buffer. The driver supplies translated expressions and quotes each final format literal. Run `python3 tools/contracts.py compiler.literals --stage 2` for the generated code and widths. Check rendering with `python3 tests/language_programs.py --playground`. The Rust seed lives in `bootstrap/parser.rs` and `bootstrap/interpolation.rs`. Check the parser and editor with `python3 tests/interpolation.py`, `python3 tests/aliases.py` and `python3 tests/lsp.py`.
+- `compiler/places.rv` and `compiler/reads.rv` decide when to borrow fields, comparisons, list entries, buffers, JSON, joins, text views, text ranges and text loops. Later stages use `bootstrap/reads.rs` to provide binding and type facts. Keep comparison token access lazy since both sides can span the rest of a file. The seed implements the same rules in Rust. Check snapshots and the 64-piece join boundary with `python3 tests/stages/borrowed_reads.py` and run `python3 tests/stages/comparisons.py` for expression boundaries.
+- `compiler/names.rv` selects reserved names for aliases, patterns, renames and console bindings. `compiler/fields.rv` locates expression and format boundaries in interpolations. `compiler/formats.rv` recognizes fill, alignment and the numeric suffix. It also emits literal pieces and formatted fields into the enclosing buffer. The driver supplies translated expressions and quotes each final format literal. Run `python3 tools/contracts.py compiler.literals --stage 2` for the generated code and widths. Check rendering with `python3 tests/sdk/language_programs.py --playground`. The Rust seed lives in `bootstrap/parser.rs` and `bootstrap/interpolation.rs`. Check the parser and editor with `python3 tests/compiler/interpolation.py`, `python3 tests/compiler/aliases.py` and `python3 tests/compiler/lsp.py`.

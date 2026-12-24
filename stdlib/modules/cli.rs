@@ -34,7 +34,7 @@ pub type Matches = definitions::rv_Matches;
 pub type Diagnostic = definitions::rv_Diagnostic;
 
 #[cfg(windows)]
-#[path = "windows_arguments.rs"]
+#[path = "platform/windows_arguments.rs"]
 mod windows_arguments;
 
 mod host {

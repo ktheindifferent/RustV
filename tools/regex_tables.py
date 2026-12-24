@@ -3,7 +3,7 @@
 
 Use https://www.unicode.org/Public/zipped/16.0.0/UCD.zip with --write
 to update the index. Omit --write to verify the checked-in copy. Normal
-SDK builds only need the table. See core/LICENSE.unicode.txt.
+SDK builds only need the table. See core/unicode/LICENSE.unicode.txt.
 """
 
 import argparse
@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 VERSION = "16.0.0"
 SHA256 = "c86dd81f2b14a43b0cc064aa5f89aa7241386801e35c59c7984e579832634eb2"
-DEST = Path(__file__).resolve().parents[1] / "core/unicode_regex.bin"
+DEST = Path(__file__).resolve().parents[1] / "core/regex/unicode_regex.bin"
 LIMIT = 0x110000
 
 

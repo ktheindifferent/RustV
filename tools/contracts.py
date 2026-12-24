@@ -21,6 +21,7 @@ import contract_coverage
 import contract_sites
 import contract_kernels
 import docs_api
+from sdk_packages import CORE_PATHS, core_source
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build/contracts"
@@ -248,7 +249,7 @@ def source_files(root):
         yield from (root / folder).rglob("*.rv")
     # A recursive checkout adds two entire upstream repositories. Their
     # examples and source copies are absent from RustV source archives.
-    # Keep core/lantern*.rv and the compiled slices in stdlib/sdl/src.
+    # Keep the Lantern modules in core/ and the compiled slices in stdlib/sdl/src.
     stdlib = root / "stdlib"
     for directory, children, files in os.walk(stdlib):
         here = Path(directory)
@@ -263,7 +264,7 @@ def snapshot_files(root):
     yield from source_files(root)
     # The SDK builds inside this snapshot. Include every embedded table
     # in the source fingerprint as well as the isolated build directory.
-    yield from (root / "core").glob("*.bin")
+    yield from (root / "core").rglob("*.bin")
     yield from (root / "tests/contracts").rglob("*.rv")
     yield root / "tests/contracts/kernel_host.rs"
 
@@ -288,7 +289,8 @@ def snapshot(destination, source=ROOT):
     """Use the same RustV sources for discovery, attribution and execution."""
     # The measured SDK uses the production recipes. The SDL rule verifies
     # the source and license digest offline, without the direct checkout.
-    support = [source / "Makefile", source / "stdlib/sdl.lock",
+    support = [source / "Makefile", *sorted((source / "mk").rglob("*.mk")),
+               source / "stdlib/sdl.lock",
                source / "tools/rustv_sdl.py", source / "tools/game_sources.py",
                *(source / "stdlib/sdl").glob("LICENSE*.txt")]
     for path in (*snapshot_files(source), *support):
@@ -298,7 +300,7 @@ def snapshot(destination, source=ROOT):
 
 
 def companion(name, work, root=ROOT):
-    source = root / "core" / f"{name}.rv"
+    source = core_source(name, root)
     if name in HOST_MODULES:
         code = source.read_text(encoding="utf-8")
         if code.splitlines().count("use host;") != 1:
@@ -531,8 +533,13 @@ class CoverageTrace(list):
         return examples
 
 
+def core_label(path):
+    # Direct tests may be built from a temporary copy of a fragment.
+    return CORE_PATHS.get(path.stem, f"core/{path.name}")
+
+
 def coverage_name(path, name, compiler):
-    return "compiler." + name if compiler else f"core/{path.name}/{name}"
+    return "compiler." + name if compiler else f"{core_label(path)}/{name}"
 
 
 def function_coverage(functions, owners, sampled, traces, contents, compiler):
@@ -540,7 +547,7 @@ def function_coverage(functions, owners, sampled, traces, contents, compiler):
     rows = {}
     for name, (path, start, _) in functions.items():
         key = coverage_name(path, name, compiler)
-        source = ("compiler/" if compiler else "core/") + path.name
+        source = "compiler/" + path.name if compiler else core_label(path)
         rows[key] = dict(name=key, source=source, start=start, lines=0, hit=0,
                          branches=0, taken=0, uncovered=[], unobserved=[])
         if sampled is not None:
@@ -934,7 +941,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
                     coverage = hits
                 else:
                     for name in functions.keys() - set(hits["missed"]):
-                        measurement.source_hits.add(f"core/{functions[name][0].name}/{name}")
+                        measurement.source_hits.add(f"{core_label(functions[name][0])}/{name}")
     record_results(suites, code, results, details, coverage_error)
     return coverage
 
@@ -988,7 +995,7 @@ def source_coverage(root, suites, measurement):
     prefix = contract_kernels.source_prefixes(root)
     prefix.update(dict.fromkeys(docs_api.lantern_sources(root), "lantern."))
     prefix.update(dict.fromkeys((root / "compiler").glob("*.rv"), "compiler."))
-    direct = {root / "core" / f"{stem}.rv" for group in TARGET_SOURCES.values() for stem in group}
+    direct = {core_source(stem, root) for group in TARGET_SOURCES.values() for stem in group}
     for path in source_files(root):
         file = path.relative_to(root).as_posix()
         for name in contract_coverage.definitions(path):
@@ -1112,8 +1119,8 @@ def execute(report, args, measurement, root=ROOT):
 
     if measurement is not None:
         for sources in TARGET_SOURCES.values():
-            functions = function_spans(root / "core" / f"{name}.rv" for name in sources)
-            measurement.helpers.update(f"core/{path.name}/{name}" for name, (path, _, _) in functions.items())
+            functions = function_spans(core_source(name, root) for name in sources)
+            measurement.helpers.update(f"{core_label(path)}/{name}" for name, (path, _, _) in functions.items())
     for area in ("compiler", "language", "kernel", "lantern", "stdlib"):
         group = [s for s in suites if s["name"].startswith(area + ".")]
         for batch in batches(group, area):

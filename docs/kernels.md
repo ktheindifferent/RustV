@@ -266,7 +266,7 @@ mkdir -p build/esp/EFI/BOOT
 build/rustv-os --keyboard build/key.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
 ```
 
-Use the [QEMU command](#run-in-qemu) and focus its window. `--emulator` enables the test exit and trace ports. The keyboard marker is `B`, immediately after timer setup (`T`). See [the QEMU test](../tests/native_keyboard.rv) for an editing session using `native.key_for_line` and `native.line_step`. See [the decoder](api/native.md#decode-a-pc-keyboard) for physical codes and US character mapping.
+Use the [QEMU command](#run-in-qemu) and focus its window. `--emulator` enables the test exit and trace ports. The keyboard marker is `B`, immediately after timer setup (`T`). See [the QEMU test](../tests/programs/kernel/native_keyboard.rv) for an editing session using `native.key_for_line` and `native.line_step`. See [the decoder](api/native.md#decode-a-pc-keyboard) for physical codes and US character mapping.
 
 The target is an x86 PC with a firmware-configured [8042 controller](https://wiki.osdev.org/I8042_PS/2_Controller) and translated [scan set 1](https://wiki.osdev.org/PS2_Keyboard#Scan_Code_Set_1). The adapter checks the [ACPI FADT boot architecture flags](https://uefi.org/specs/ACPI/6.5_A/05_ACPI_Software_Programming_Model.html) before enabling port access. Missing support stops the handoff with status 120. Passing the check does not guarantee a connected keyboard. The loader polls ports `0x64` and `0x60`, consumes auxiliary bytes without forwarding them, and leaves controller settings and LEDs alone. USB keyboards need firmware emulation or a separate USB driver. Test on QEMU first.
 
@@ -371,7 +371,7 @@ Run the image in [QEMU](#run-in-qemu) with its standard PS/2 mouse. Avoid adding
 
 The loader checks the same ACPI flag as `--keyboard`, inhibits both ports and discards queued firmware input. It checks the second clock before sending any mouse commands, recognizes IDs 0, 3 and 4 and tries the wheel and extra-button sample rates. Setup restores the keyboard and leaves translation and interrupt settings alone. The emulator writes `M` after successful setup. Missing hardware, an unexpected response or an exhausted wait stops startup with status 120. Use `--keyboard` alone when a second port is unavailable.
 
-See [the adapter](api/native.md#read-a-pc-mouse) and [the four QEMU configurations](../tests/native_mouse.rv). The loader requires an auxiliary source flag in the controller status byte. Direct USB input, interrupts and hot-plug recovery need separate drivers. This path has been tested under emulation.
+See [the adapter](api/native.md#read-a-pc-mouse) and [the four QEMU configurations](../tests/programs/kernel/native_mouse.rv). The loader requires an auxiliary source flag in the controller status byte. Direct USB input, interrupts and hot-plug recovery need separate drivers. This path has been tested under emulation.
 
 ### Paint a sprite in Finch
 
@@ -808,7 +808,7 @@ fn kernel(native.Buffer screen, native.View boot, native.Buffer work) -> int {
 }
 ```
 
-A successful allocation marks pages as owned and returns a physical byte address. This does not create a mapping or allow pointer dereferences. Use `native.region` for writable subranges of existing buffers. The [memory tests](../tests/native_memory.rv) exercise the allocator against an independent model and then use the map from the running machine.
+A successful allocation marks pages as owned and returns a physical byte address. This does not create a mapping or allow pointer dereferences. Use `native.region` for writable subranges of existing buffers. The [memory tests](../tests/programs/kernel/native_memory.rv) exercise the allocator against an independent model and then use the map from the running machine.
 
 ## Divide the workspace
 
@@ -896,7 +896,7 @@ Define `fn fault(native.Buffer video, native.View boot, native.View frame, nativ
 
 The extra loader code takes one 4 KiB page. Another 284 KiB of memory holds the [descriptor tables](api/native.md#prepare-x64-exception-tables), a latch and four stacks. With paging each stack has an unmapped page below it. The tables become read-only when the new page map takes effect. The handler covers the boot processor. It leaves maskable interrupts disabled and does not schedule tasks or acknowledge devices.
 
-With `--emulator` the debug console prints `F` after installation, `!` on a fault and the report text after the callback. The debug exit value is `96 + (vector & 31)`. Read the report for the full vector. A second fault prints another `!` and exits with 127. Setup rejection prints `X` and exits with 124. Keep the register dump local since it contains addresses. See [the QEMU checks](../tests/uefi_faults.rv) for an abort, a stack overflow, a recursive fault and a non-maskable interrupt.
+With `--emulator` the debug console prints `F` after installation, `!` on a fault and the report text after the callback. The debug exit value is `96 + (vector & 31)`. Read the report for the full vector. A second fault prints another `!` and exits with 127. Setup rejection prints `X` and exits with 124. Keep the register dump local since it contains addresses. See [the QEMU checks](../tests/programs/kernel/uefi_faults.rv) for an abort, a stack overflow, a recursive fault and a non-maskable interrupt.
 
 ## Locate a fault in source
 
@@ -906,7 +906,7 @@ Add `--symbols` when you want the crash screen and the emulator log to identify 
 build/rustv-os --faults --symbols --paging examples/os/boot_card.rv -o build/boot.img
 ```
 
-The page-guard check in `make check-os` uses a recursive helper in [the guest fixture](../tests/native_fault.rv). An example report ends with these lines.
+The page-guard check in `make check-os` uses a recursive helper in [the guest fixture](../tests/programs/kernel/native_fault.rv). An example report ends with these lines.
 
 ```text
 In     dive + 0x55

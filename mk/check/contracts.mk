@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# RustV contract runner and Test Lab.
+
+.PHONY: check-contracts test-lab
+build/contracts/test-lab: $(wildcard tools/test_lab/*.rv) build/rustv1 build/sdk.version
+	mkdir -p build/contracts
+	build/rustv1 build tools/test_lab/*.rv -o $@
+
+test-lab: compiler build/rustv2 build/contracts/test-lab
+	build/contracts/test-lab
+
+check-contracts: compiler build/rustv2 build/contracts/test-lab
+	rustc --edition=2021 --test bootstrap/compiler.rs -o build/contracts/compiler-seed
+	build/contracts/compiler-seed
+	python3 tests/contract_runner.py
+	python3 tests/test_lab.py
+	@set -eu; work=$$(mktemp -d build/contracts/.check-XXXXXXXX); \
+	trap 'rm -f "$$work/result.json"; rmdir "$$work"' EXIT; \
+	status=0; python3 tools/contracts.py --stage 2 --strict --timeout 420 $(CONTRACT_FLAGS) --report "$$work/result.json" || status=$$?; \
+	if test -s "$$work/result.json"; then build/contracts/test-lab --export "$$work/result.json"; fi; \
+	exit "$$status"

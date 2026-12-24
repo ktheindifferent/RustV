@@ -68,7 +68,7 @@ Records pass by value. Nested records appear in the header before their first us
 
 You can use arithmetic, loops, branching, private functions, records and `use std math;`. Use `math.integer` for exact conversion or `math.truncate_u64` to drop fractional units after checking the range. Format numbers in the host application because `math.fixed64` allocates text. Range-check untrusted numbers before arithmetic. A panic such as integer division by zero aborts the host process. Use `math.checked_div` and handle `none()` for a zero divisor or signed overflow. The [integer overflow operations](api/math.md#choose-an-overflow-policy) and [bit operations](api/math.md#shift-and-rotate-a-word) also work in freestanding code.
 
-The [native interface tests](../tests/native_library.py) build and run C99 and C++17 callers with all three compiler stages. Run `make check-bootstrap` from the source tree. Use `emit-sync` for a [Rust host with callbacks](embedded.md). In that mode exported functions are ordinary synchronous module functions. The browser playground runs application code and cannot link native archives.
+The [native interface tests](../tests/interop/native_library.py) build and run C99 and C++17 callers with all three compiler stages. Run `make check-bootstrap` from the source tree. Use `emit-sync` for a [Rust host with callbacks](embedded.md). In that mode exported functions are ordinary synchronous module functions. The browser playground runs application code and cannot link native archives.
 
 ## Keep fixed arrays local
 

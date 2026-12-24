@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! AWS-LC supplies entropy, AES-GCM and Ed25519. Message authentication
 //! and key derivation share the RustV SHA-256 core with web builds.
-#[path = "auth.rs"]
+#[path = "hash/auth.rs"]
 mod auth;
 pub use auth::{rv_hkdf_sha256, rv_hmac_sha256, rv_verify_hmac_sha256};
 

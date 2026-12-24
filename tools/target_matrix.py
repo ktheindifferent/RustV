@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from docs_api import ROOT, collect, modules, rustv_exports
+from sdk_packages import core_source
 
 FILE = ROOT / "bootstrap/capabilities.api"
 TARGETS = ("full", "portable", "sync", "web", "playground")
@@ -85,14 +86,14 @@ def generate(api, worker):
     add("module", "host", "--S--", "host")
 
     # These modules expose a strict subset of their native exports.
-    client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http_client.rs")
-    client.update(name for name, *_ in rustv_exports(ROOT / "core/http_client.rv"))
+    client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http/http_client.rs")
+    client.update(name for name, *_ in rustv_exports(ROOT / "core/http/http_client.rv"))
     seeded = {name for source in ("random", "seeded")
-              for name, *_ in rustv_exports(ROOT / f"core/{source}.rv")}
-    auth = exports("stdlib/modules/auth.rs")
+              for name, *_ in rustv_exports(core_source(source))}
+    auth = exports("stdlib/modules/hash/auth.rs")
     encodings = {name for source in ("encoding", "encoding_sync")
-                 for name, *_ in rustv_exports(ROOT / f"core/{source}.rv")}
-    csv = exports("stdlib/modules/csv_format.rs") | exports("stdlib/modules/csv_typed.rs")
+                 for name, *_ in rustv_exports(core_source(source))}
+    csv = exports("stdlib/modules/csv/csv_format.rs") | exports("stdlib/modules/csv/csv_typed.rs")
     csv.update(name for name, *_ in rustv_exports(ROOT / "core/csv.rv"))
     console = {"read_line", "write_text", "write_line", "stdin_terminal", "stdout_terminal", "stderr_terminal"}
     table = {"table", "accumulate", "merge", "describe", "histograms", "ranked"}

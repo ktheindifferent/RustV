@@ -431,7 +431,7 @@ fn login_contents(
     Ok(file.into_bytes())
 }
 #[cfg(windows)]
-#[path = "service_windows_login.rs"]
+#[path = "platform/service_windows_login.rs"]
 mod windows_login;
 #[cfg(windows)]
 use windows_login::{login_contents, login_file, login_path, prepare_login};

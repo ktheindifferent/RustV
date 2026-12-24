@@ -92,4 +92,4 @@ fn main() -> result<unit> {
 
 `ids.cuid1()?` and `ids.cuid2()` generate text. `ids.is_cuid1` and `ids.is_cuid2` recognize shapes. Several identifier formats can match the same text. If a data source tells you the type, parse that type directly.
 
-See the [identifier API](api/uuid.md) and [executable SDK tests](../tests/identifiers.rv) for conversions, size checks and failure behavior.
+See the [identifier API](api/uuid.md) and [executable SDK tests](../tests/programs/text/identifiers.rv) for conversions, size checks and failure behavior.

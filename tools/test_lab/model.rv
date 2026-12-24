@@ -169,9 +169,27 @@ fn entry_count(Report report) -> int {
 
 copy enum CoverageArea { Compiler, Library, Kernel }
 
+// Reports can come from a checkout with a different directory layout.
+// Validate the relative source path without opening any files.
+fn core_file(text source) -> bool {
+    let file = text_split(source,".");
+    if list_len(file) != 2 || file[1] != "rv" { return false; }
+    let parts = text_split(file[0],"/");
+    if list_len(parts) < 2 || parts[0] != "core" { return false; }
+    for part in parts {
+        if part == "" { return false; }
+        for c in text.codepoints(part) {
+            if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) ||
+               (c >= 48 && c <= 57) || c == 95 { continue; }
+            return false;
+        }
+    }
+    true
+}
+
 fn kernel_function(FunctionCoverage item) -> bool {
     let parts = text_split(item.source,"/");
-    let core = list_len(parts) == 2 && parts[0] == "core";
+    let core = core_file(item.source);
     let sdl = list_len(parts) == 4 && text.starts_with(item.source,"stdlib/sdl/src/");
     if (!core && !sdl) || item.lines == 0 || list_len(text_split(item.name,"/")) != 1 ||
        parts[list_len(parts)-1] == ".rv" { return false; }
@@ -200,7 +218,7 @@ fn valid_functions(Coverage cov, int count, CoverageArea area) -> bool {
         if area == CoverageArea::Kernel {
             if !kernel_function(item) { return false; }
         } else if area == CoverageArea::Library {
-            if !text.starts_with(item.source,"core/") || list_len(text_split(item.source,"/")) != 2 ||
+            if !core_file(item.source) ||
                item.name == "" || text.starts_with(item.name,"compiler.") ||
                text.starts_with(item.name,"kernel.") || item.lines == 0 { return false; }
         } else if !text.starts_with(item.name,"compiler.") || !text.starts_with(item.source,"compiler/") {
@@ -322,7 +340,8 @@ fn read_report(path file) -> result<Report> {
         }
         for item in items {
             let parts = text_split(item.name,"/");
-            if list_len(parts) != 3 || parts[2] == "" || !text.starts_with(item.name,item.source+"/") {
+            if list_len(parts) != list_len(text_split(item.source,"/"))+1 ||
+               parts[list_len(parts)-1] == "" || !text.starts_with(item.name,item.source+"/") {
                 return err("Invalid direct source name.");
             }
         }

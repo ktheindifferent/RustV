@@ -15,6 +15,7 @@ import lantern_interface
 import platform_runtime
 import rustv_sdl
 import sdk_packages
+from sdk_packages import core_source
 import vendor_sdk
 
 
@@ -57,154 +58,154 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     calendar = [ROOT / "core/calendar.rv", ROOT / "core/utc.rv"]
     translate("file_time", calendar, "emit-sync")
     for name in ("file_identity", "tree_walk"):
-        translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync")
+        translate(name, [core_source(name)], "emit-sync")
     for name in ("algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "csv_file", "cuid", "datagrid", "devices", "disk", "docopt", "dsp", "editing", "elf", "encoding", "error_context", "fat", "firmware", "forms", "fs", "fs_stream", "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "log", "math", "matrix", "modbus", "mqtt", "multipart", "music", "navigation", "net", "neural", "numeric", "object_id", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "random", "random_native", "ranges",
                  "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "system", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire"):
-        sources = [ROOT / "core" / (name + ".rv")]
+        sources = [core_source(name)]
         if name == "cli":
-            sources.extend(sorted((ROOT / "core").glob("cli_*.rv")))
+            sources.extend(sorted((ROOT / "core/cli").glob("cli_*.rv")))
         if name == "cuid":
-            sources.extend([ROOT / "core/cuid_state.rv", ROOT / "core/sha3.rv"])
+            sources.extend([ROOT / "core/ids/cuid_state.rv", ROOT / "core/sha3.rv"])
         if name == "url":
-            sources.append(ROOT / "core/url_address.rv")
+            sources.append(ROOT / "core/url/url_address.rv")
         if name == "uuid_native":
-            sources.extend([ROOT / "core/uuid.rv", ROOT / "core/uuid_clock.rv"])
+            sources.extend([ROOT / "core/uuid.rv", ROOT / "core/ids/uuid_clock.rv"])
         if name == "json":
-            sources.extend(ROOT / f"core/{part}.rv" for part in ("record_values", "json_encode"))
+            sources.extend(core_source(part) for part in ("record_values", "json_encode"))
         if name == "toml":
             sources.append(ROOT / "core/calendar.rv")
-            sources.extend(ROOT / f"core/toml_{part}.rv" for part in ("scalars", "input", "document", "edit", "tables"))
-            sources.extend(ROOT / f"core/{part}.rv" for part in ("record_values", "toml_value", "toml_codec"))
+            sources.extend(ROOT / f"core/toml/toml_{part}.rv" for part in ("scalars", "input", "document", "edit", "tables"))
+            sources.extend(core_source(part) for part in ("record_values", "toml_value", "toml_codec"))
         if name == "tracing":
-            sources.append(ROOT / "core/json_string.rv")
+            sources.append(ROOT / "core/json/json_string.rv")
         if name == "time":
             sources.extend(calendar)
-            sources.append(ROOT / "core/zone_lookup.rv")
+            sources.append(ROOT / "core/time/zone_lookup.rv")
         if name == "random":
-            sources.append(ROOT / "core/random_host.rv")
+            sources.append(ROOT / "core/random/random_host.rv")
         if name == "net":
-            sources.append(ROOT / "core/net_socket.rv")
+            sources.append(ROOT / "core/net/net_socket.rv")
         if name == "tensor":
-            sources.append(ROOT / "core/tensor_quantized.rv")
-            sources.append(ROOT / "core/tensor_spatial.rv")
+            sources.append(ROOT / "core/tensor/tensor_quantized.rv")
+            sources.append(ROOT / "core/tensor/tensor_spatial.rv")
         if name == "autodiff":
-            sources.append(ROOT / "core/autodiff_ops.rv")
-            sources.append(ROOT / "core/autodiff_recurrent.rv")
+            sources.append(ROOT / "core/tensor/autodiff_ops.rv")
+            sources.append(ROOT / "core/tensor/autodiff_recurrent.rv")
         if name == "disk":
-            sources.append(ROOT / "core/disk_tables.rv")
+            sources.append(ROOT / "core/uefi/disk_tables.rv")
         if name == "fat":
-            sources.append(ROOT / "core/fat_tables.rv")
+            sources.append(ROOT / "core/uefi/fat_tables.rv")
         if name == "uefi":
-            sources.append(ROOT / "core/uefi_serial.rv")
-            sources.append(ROOT / "core/uefi_ata.rv")
-            sources.append(ROOT / "core/uefi_io.rv")
-            sources.append(ROOT / "core/uefi_timer.rv")
-            sources.append(ROOT / "core/uefi_events.rv")
-            sources.append(ROOT / "core/uefi_fault.rv")
-            sources.append(ROOT / "core/uefi_link.rv")
+            sources.append(ROOT / "core/uefi/uefi_serial.rv")
+            sources.append(ROOT / "core/uefi/uefi_ata.rv")
+            sources.append(ROOT / "core/uefi/uefi_io.rv")
+            sources.append(ROOT / "core/uefi/uefi_timer.rv")
+            sources.append(ROOT / "core/uefi/uefi_events.rv")
+            sources.append(ROOT / "core/uefi/uefi_fault.rv")
+            sources.append(ROOT / "core/uefi/uefi_link.rv")
         if name == "ui":
-            sources.append(ROOT / "core/ui_view.rv")
-            sources.append(ROOT / "core/ui_overlay.rv")
-            sources.append(ROOT / "core/ui_canvas.rv")
+            sources.append(ROOT / "core/ui/ui_view.rv")
+            sources.append(ROOT / "core/ui/ui_overlay.rv")
+            sources.append(ROOT / "core/ui/ui_canvas.rv")
         if name == "initrd":
             sources.append(ROOT / "core/cpio.rv")
         if name == "sensors":
-            sources.append(ROOT / "core/sensors_trace.rv")
+            sources.append(ROOT / "core/arduino/sensors_trace.rv")
         if name == "physics":
-            sources.append(ROOT / "core/physics_contacts.rv")
-            sources.append(ROOT / "core/physics_solver.rv")
+            sources.append(ROOT / "core/physics/physics_contacts.rv")
+            sources.append(ROOT / "core/physics/physics_solver.rv")
         if name == "http_stream":
             sources.append(ROOT / "core/calendar.rv")
             sources.append(ROOT / "core/utc.rv")
-            sources.append(ROOT / "core/http_date.rv")
-            sources.append(ROOT / "core/http_content.rv")
-            sources.append(ROOT / "core/http_response.rv")
-            sources.append(ROOT / "core/http_tus.rv")
+            sources.append(ROOT / "core/http/http_date.rv")
+            sources.append(ROOT / "core/http/http_content.rv")
+            sources.append(ROOT / "core/http/http_response.rv")
+            sources.append(ROOT / "core/http/http_tus.rv")
         if name == "parquet":
-            sources.extend(ROOT / "core" / part for part in
-                           ("parquet_layout.rv", "parquet_ipc.rv", "parquet_plain.rv", "parquet_footer.rv",
-                            "parquet_compact.rv", "parquet_hint.rv", "parquet_types.rv",
-                            "parquet_schema.rv", "parquet_catalog.rv",
-                            "calendar.rv", "utc.rv", "parquet_temporal.rv",
-                            "parquet_decode.rv", "parquet_levels.rv", "parquet_pages.rv",
-                            "parquet_values.rv", "parquet_rows.rv", "parquet_project.rv",
-                            "parquet_storage.rv"))
+            sources.extend(core_source(part) for part in
+                           ("parquet_layout", "parquet_ipc", "parquet_plain", "parquet_footer",
+                            "parquet_compact", "parquet_hint", "parquet_types",
+                            "parquet_schema", "parquet_catalog",
+                            "calendar", "utc", "parquet_temporal",
+                            "parquet_decode", "parquet_levels", "parquet_pages",
+                            "parquet_values", "parquet_rows", "parquet_project",
+                            "parquet_storage"))
         if name == "arduino":
-            sources.extend([ROOT / "core/arduino_records.rv", ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_control.rv", ROOT / "core/arduino_avr.rv"])
+            sources.extend([ROOT / "core/arduino/arduino_records.rv", ROOT / "core/arduino/arduino_blocks.rv", ROOT / "core/arduino/arduino_control.rv", ROOT / "core/arduino/arduino_avr.rv"])
         if name == "source":
             sources.extend(ROOT / "compiler" / part for part in ("scanner.rv", "integers.rv", "escapes.rv", "names.rv"))
         if name == "math":
-            sources.append(ROOT / "core/math_text.rv")
+            sources.append(ROOT / "core/text/math_text.rv")
         if name == "music":
             sources.append(ROOT / "core/notes.rv")
         translate(name, sources, "emit-module")
-    unicode_sources = [ROOT / "core/utf8_decode.rv"]
-    unicode_sources += [ROOT / f"core/unicode_{part}.rv" for part in
+    unicode_sources = [ROOT / "core/bytes/utf8_decode.rv"]
+    unicode_sources += [ROOT / f"core/unicode/unicode_{part}.rv" for part in
                         ("properties", "grapheme", "words", "sentences", "views", "width", "columns", "normalize")]
     translate("unicode_text", unicode_sources, "emit-sync", "--export-runtime")
-    translate("fs_read", [ROOT / "core/fs_read.rv"], "emit-sync", "--use-runtime", "crate::fs_read")
-    translate("io_read", [ROOT / "core/io_read.rv"], "emit-sync", "--use-runtime", "crate::io::read")
-    translate("io_write", [ROOT / "core/io_write.rv"], "emit-sync", "--use-runtime", "crate::io::publish")
-    translate("io_frame", [ROOT / "core/io_frame.rv"], "emit-sync", "--use-runtime", "crate::native_core::rustv")
+    translate("fs_read", [ROOT / "core/fs/fs_read.rv"], "emit-sync", "--use-runtime", "crate::fs_read")
+    translate("io_read", [ROOT / "core/io/io_read.rv"], "emit-sync", "--use-runtime", "crate::io::read")
+    translate("io_write", [ROOT / "core/io/io_write.rv"], "emit-sync", "--use-runtime", "crate::io::publish")
+    translate("io_frame", [ROOT / "core/io/io_frame.rv"], "emit-sync", "--use-runtime", "crate::native_core::rustv")
     translate("error", [ROOT / "core/error.rv"], "emit-sync", "--use-runtime", "crate::error")
     urls = ("unicode_properties", "url_address", "url_parts", "url_number", "url_punycode",
             "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope")
-    translate("url_scope", [ROOT / f"core/{name}.rv" for name in urls], "emit-sync", "--use-runtime",
+    translate("url_scope", [core_source(name) for name in urls], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     websocket = ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame")
-    translate("websocket", [ROOT / f"core/{name}.rv" for name in websocket], "emit-sync")
-    translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
+    translate("websocket", [core_source(name) for name in websocket], "emit-sync")
+    translate("stats_series", [ROOT / "core/stats/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     scanner = ("utf8_decode", "json_string", "json_path", "json_scan", "json_raw", "json_pages", "json_stream", "storage", "storage_list",
                "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages", "vault_json", "service_json")
-    translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
+    translate("json_scan", [core_source(name) for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")
     regex = ["byte_search", "utf8_decode", "regex_template", "regex_unicode", "regex_ranges", "regex_escape",
              "regex_class", "regex_groups", "regex_parse", "regex_program", "regex_assert", "regex_search",
              "regex_filter", "regex_runs", "regex_api", "regex_rewrite"]
-    translate("regex_template", [ROOT / "core" / (name + ".rv") for name in regex], "emit-sync", "--inline")
-    translate("csv", [ROOT / f"core/{name}.rv" for name in csv_sources], "emit-sync", "--inline")
+    translate("regex_template", [core_source(name) for name in regex], "emit-sync", "--inline")
+    translate("csv", [core_source(name) for name in csv_sources], "emit-sync", "--inline")
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api", "auth")
-    translate("digests", [ROOT / "core" / (name + ".rv") for name in digests], "emit-sync")
-    translate("http_policy", [ROOT / f"core/{name}.rv" for name in
+    translate("digests", [core_source(name) for name in digests], "emit-sync")
+    translate("http_policy", [core_source(name) for name in
                               ("calendar", "http_link", "http_request", "http_date", "http_retry")], "emit-sync")
     colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal", "color_parse", "color_format", "random_draw", "color_palette")
-    translate("color", [ROOT / "core" / (name + ".rv") for name in colors], "emit-sync")
-    translate("seeded", [ROOT / "core/random_draw.rv", ROOT / "core/seeded.rv"], "emit-sync")
-    translate("bytes", [ROOT / "core" / (name + ".rv")
+    translate("color", [core_source(name) for name in colors], "emit-sync")
+    translate("seeded", [ROOT / "core/random/random_draw.rv", ROOT / "core/seeded.rv"], "emit-sync")
+    translate("bytes", [core_source(name)
                         for name in ("bytes", "byte_search", "byte_runs", "byte_segments", "utf8_decode")], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
-    translate("task_state", [ROOT / "core/task_state.rv", ROOT / "core/task_schedule.rv"], "emit-sync", "--inline")
-    translate("hash", [ROOT / f"core/{name}.rv" for name in ("hash", "blake3", "blake3_compress", "blake3_files")],
+    translate("task_state", [ROOT / "core/runtime/task_state.rv", ROOT / "core/runtime/task_schedule.rv"], "emit-sync", "--inline")
+    translate("hash", [core_source(name) for name in ("hash", "blake3", "blake3_compress", "blake3_files")],
               "emit-sync", "--inline")
-    translate("local_page", [ROOT / "core/local_page.rv"], "emit-sync", "--inline")
+    translate("local_page", [ROOT / "core/http/local_page.rv"], "emit-sync", "--inline")
     syntax = ("utf8_decode", "syntax_lexer", "syntax_arena", "syntax_repair", "syntax_machine",
               "syntax_walk", "syntax_engine", "syntax_languages",
               "syntax_external", "syntax_cpp", "syntax_rust", "syntax_script", "syntax_python", "syntax_strings")
-    translate("syntax_machine", [ROOT / f"core/{x}.rv" for x in syntax], "emit-sync", "--inline")
-    translate("parquet_number", [ROOT / f"core/{part}.rv" for part in
+    translate("syntax_machine", [core_source(x) for x in syntax], "emit-sync", "--inline")
+    translate("parquet_number", [core_source(part) for part in
               ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
     translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
-    translate("zstandard", [ROOT / f"core/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
+    translate("zstandard", [ROOT / f"core/compression/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
     translate("snappy", [ROOT / "core/snappy.rv"], "emit-sync", "--slices")
-    translate("native_core", [ROOT / "core/native_core.rv"], "emit-sync", "--export-runtime")
-    translate("test_checks", [ROOT / "core/test_assertions.rv", ROOT / "core/test_fixtures.rv"], "emit-sync",
+    translate("native_core", [ROOT / "core/native/native_core.rv"], "emit-sync", "--export-runtime")
+    translate("test_checks", [ROOT / "core/test/test_assertions.rv", ROOT / "core/test/test_fixtures.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
-    translate("process", [ROOT / "core/process_io.rv", ROOT / "core/process.rv"], "emit-sync",
+    translate("process", [ROOT / "core/runtime/process_io.rv", ROOT / "core/process.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
-    translate("service", [ROOT / "core/service_policy.rv", ROOT / "core/service.rv"], "emit-sync",
+    translate("service", [ROOT / "core/runtime/service_policy.rv", ROOT / "core/service.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
     stats = ("stats_columns", "table_summary", "decimal", "byte_integer", "stats_fields")
-    translate("stats_columns", [ROOT / f"core/{name}.rv" for name in stats], "emit-sync",
+    translate("stats_columns", [core_source(name) for name in stats], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
-    translate("glob_walk", [ROOT / "core/glob_walk.rv", ROOT / "core/glob_cursor.rv"],
+    translate("glob_walk", [ROOT / "core/fs/glob_walk.rv", ROOT / "core/fs/glob_cursor.rv"],
               "emit-sync", "--use-runtime", "crate::native_core::rustv")
     for name in ("archive", "csv_index", "fsevents", "fs_paths", "fs_write", "inotify", "json_snapshot", "random_stream", "vault", "wav", "watch_snapshot", "watch_windows", "windows_arguments", "xml"):
-        translate(name, [ROOT / "core" / (name + ".rv")], "emit-sync", "--use-runtime",
+        translate(name, [core_source(name)], "emit-sync", "--use-runtime",
                   "crate::native_core::rustv")
     if not headless:
         generate_graphics(generated, translate)
@@ -238,19 +239,18 @@ def generate_graphics(generated, translate):
               "raster_svg_matrix", "raster_svg_numbers", "raster_svg_paint", "raster_svg_palette",
               "raster_svg_path", "raster_svg_pattern", "raster_svg_scan", "raster_svg_shape",
               "raster_svg_stroke", "raster_svg_styles", "raster_svg_tokens", "raster_svg_xml")
-    translate("raster", [ROOT / "core" / (name + ".rv") for name in raster], "emit-sync", "--inline")
+    translate("raster", [core_source(name) for name in raster], "emit-sync", "--inline")
     qr = ("qr", "qr_data", "qr_ecc", "qr_grid", "qr_repair", "qr_decode",
           "qr_threshold", "qr_finder", "qr_groups", "qr_project", "qr_scan")
-    translate("qr", [ROOT / "core" / (name + ".rv") for name in qr], "emit-sync", "--inline")
+    translate("qr", [core_source(name) for name in qr], "emit-sync", "--inline")
     rustv_sdl.verify()
     kernels = sorted((rustv_sdl.PORT / "src").glob("*.rv"))
     kernels.extend(ROOT / "core" / name for name in ("mesh.rv", "ink.rv", "stamp.rv"))
-    api = [ROOT / "core" / f"sdl_{name}.rv" for name in (
+    api = [ROOT / "core/sdl" / f"sdl_{name}.rv" for name in (
         "time", "controls", "stream", "audio", "audio_stream", "audio_frames",
         "draw", "index", "pixels", "image", "blit")]
     translate("sdl_api", [*api, *kernels], "emit-sync", "--inline")
-    translate("lantern", [*sorted((ROOT / "core").glob("lantern*.rv")), ROOT / "core/texture_pixel.rv"],
-              "emit-module")
+    translate("lantern", list(sdk_packages.lantern_sources()), "emit-module")
     items = (generated / "lantern.rs").read_bytes()
     (generated / "lantern.rs").write_bytes(b"use rustv_std::prelude::*;\n" + items)
     translate("lantern_api", sorted((ROOT / "native/lantern").glob("*.rv")), "emit-module")
@@ -546,10 +546,10 @@ def main():
             shutil.copy2(ROOT / "examples/ai" / asset, sdk / "examples/ai")
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
         shutil.copy2(ROOT / "LICENSE", sdk)
-        shutil.copy2(ROOT / "core/LICENSE.color.txt", sdk)
-        shutil.copy2(ROOT / "core/LICENSE.syntax.txt", sdk)
-        shutil.copy2(ROOT / "core/LICENSE.unicode.txt", sdk)
-        shutil.copy2(ROOT / "core/LICENSE.zones.txt", sdk)
+        shutil.copy2(ROOT / "core/color/LICENSE.color.txt", sdk)
+        shutil.copy2(ROOT / "core/syntax/LICENSE.syntax.txt", sdk)
+        shutil.copy2(ROOT / "core/unicode/LICENSE.unicode.txt", sdk)
+        shutil.copy2(ROOT / "core/time/LICENSE.zones.txt", sdk)
         if many:
             shutil.copy2(ROOT / "VERSION", sdk)
         if use_zig:

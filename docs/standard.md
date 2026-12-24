@@ -419,9 +419,9 @@ searches. They do not lock out writers.
 | `fs.find_stamped(path, stamp, needle)` | `result<option<int>>` with the first byte offset, including matches across blocks. An empty needle matches at zero. An absent needle returns `ok(none())`. Memory use scales with the needle plus a fixed block. |
 | `fs.sha256_stamped(path, stamp)` | `result<text>` containing the lowercase SHA-256 digest, computed incrementally on a blocking worker. |
 
-[Binary file example](../tests/stamped_read.rv)
+[Binary file example](../tests/programs/storage/stamped_read.rv)
 
-`fs.stage_text(path, content, expected)` writes UTF-8 text to a private temporary file in the destination directory, syncs it and returns an `fs.StagedText` handle. Pass `none()` to create a file or `some(stamp)` to replace a regular file you have already checked. The destination stays unchanged until `fs.publish_staged(handle)`. Publication refuses to overwrite a new file in create mode. Replacement checks the expected stamp again just before the rename. On Unix both modes use 0600 subject to the umask and sync the parent directory after publication. Copies share one publication attempt. Dropping the last unused handle removes the temporary file. Use a lock if writers can race on the same existing file. [Checked publication examples](../tests/file_stamp.rv)
+`fs.stage_text(path, content, expected)` writes UTF-8 text to a private temporary file in the destination directory, syncs it and returns an `fs.StagedText` handle. Pass `none()` to create a file or `some(stamp)` to replace a regular file you have already checked. The destination stays unchanged until `fs.publish_staged(handle)`. Publication refuses to overwrite a new file in create mode. Replacement checks the expected stamp again just before the rename. On Unix both modes use 0600 subject to the umask and sync the parent directory after publication. Copies share one publication attempt. Dropping the last unused handle removes the temporary file. Use a lock if writers can race on the same existing file. [Checked publication examples](../tests/programs/storage/file_stamp.rv)
 
 Construct bytes with `b"message\n"`, `hex"00ff"` or `encoding.bytes(text)`. A byte returned as `int` has a value from 0 through 255.
 
@@ -449,7 +449,7 @@ A mutable buffer also supports `data[index] = value` and compound updates such a
 | `bytes.contains_any(data, set)`, `bytes.all_in_set(data, set)` | Tests whether any or every input byte belongs to the supplied byte set. For empty input, `contains_any` returns false and `all_in_set` returns true. |
 | `bytes.option_in_set(value, set)` | Tests an `option<int>` for membership in a byte set. A missing or out-of-byte-range value returns false. |
 
-`bytes.ascii_runs` scans maximal runs of printable ASCII and tabs. Use `"ascii"`, `"utf-16le"` or `"utf-16be"`. Wide encodings visit even byte offsets first, then odd offsets. The two minimums apply to the full character and alphanumeric counts. A preview includes at most `preview` characters. Set `require_nonblank_preview` to exclude runs with empty or whitespace-only previews before either counting or retaining them. Use `limit` zero to count without storing entries. [Byte examples](../tests/byte_runs.rv)
+`bytes.ascii_runs` scans maximal runs of printable ASCII and tabs. Use `"ascii"`, `"utf-16le"` or `"utf-16be"`. Wide encodings visit even byte offsets first, then odd offsets. The two minimums apply to the full character and alphanumeric counts. A preview includes at most `preview` characters. Set `require_nonblank_preview` to exclude runs with empty or whitespace-only previews before either counting or retaining them. Use `limit` zero to count without storing entries. [Byte examples](../tests/programs/text/byte_runs.rv)
 
 Use `fs` to append a suffix without converting a native Unix filename to UTF-8. These operations work in memory.
 
@@ -491,7 +491,7 @@ Try changing the label to `"42_build"` to see the validation error. The pattern 
 
 `time.format_utc(seconds, nanos)` accepts a Unix seconds count and a subsecond remainder below 1,000,000,000. It preserves fractional precision with an explicit `+00:00` offset. `time.format_rfc3339(unix_ms)` returns UTC text with three fractional digits and a trailing `Z`. `time.parse_rfc3339(text)` accepts explicit offsets and discards submillisecond precision. Both return a result. The supported UTC range runs from the Unix epoch through year 9999. Invalid dates, earlier instants and leap seconds return errors. [Named time zones](api/time.md#show-local-time-for-a-utc-instant) also support signed Unix seconds before the epoch. [RustV clock implementation](../core/time.rv)
 
-[Music catalog](../examples/music_catalog.rv) decodes a typed track, resolves its media URL and writes CSV. [WAV inventory](../examples/wav_inventory.rv) walks a glob and reports channel count, sample rate and frame count. [Standard-library integration](../tests/standard.rv) exercises the modules together against local files and a loopback web server.
+[Music catalog](../examples/music_catalog.rv) decodes a typed track, resolves its media URL and writes CSV. [WAV inventory](../examples/wav_inventory.rv) walks a glob and reports channel count, sample rate and frame count. [Standard-library integration](../tests/programs/runtime/standard.rv) exercises the modules together against local files and a loopback web server.
 
 ## Git, archives and repository datasets
 

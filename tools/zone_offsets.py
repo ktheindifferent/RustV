@@ -72,7 +72,7 @@ def pack(zones):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--output", type=Path, default=ROOT / "core/zone_offsets.bin")
+    parser.add_argument("--output", type=Path, default=ROOT / "core/time/zone_offsets.bin")
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
     zones = read_zones(args.archive)

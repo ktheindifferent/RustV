@@ -165,20 +165,20 @@ pub use policy::{rv_DateTime as DateTime, rv_DayInfo as DayInfo, rv_Roll as Roll
 impl Eq for DateTime {}
 impl Eq for DayInfo {}
 
-#[path = "sdl_audio_stream.rs"]
+#[path = "sdl/sdl_audio_stream.rs"]
 mod audio_stream;
 pub use audio_stream::AudioStream;
-#[path = "sdl_bitmap.rs"]
+#[path = "sdl/sdl_bitmap.rs"]
 pub(super) mod bitmap;
-#[path = "sdl_index.rs"]
+#[path = "sdl/sdl_index.rs"]
 pub mod index;
-#[path = "sdl_mesh.rs"]
+#[path = "sdl/sdl_mesh.rs"]
 pub mod mesh;
-#[path = "sdl_stamp.rs"]
+#[path = "sdl/sdl_stamp.rs"]
 pub mod stamp;
-#[path = "sdl_stream.rs"]
+#[path = "sdl/sdl_stream.rs"]
 mod stream;
-#[path = "sdl_wave.rs"]
+#[path = "sdl/sdl_wave.rs"]
 #[doc(hidden)]
 pub mod wave;
 pub use stream::Stream;

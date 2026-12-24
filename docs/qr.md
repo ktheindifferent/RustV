@@ -85,4 +85,4 @@ list containing `"Welcome to RustV"`.
 Try a second check with `raster.rotate(picture, 90)?`. A quarter turn
 preserves square modules, so the rotated code should carry the same text.
 
-The [native checks](../tests/qr.rv) include multi-byte text, binary payloads, rejected input, exact SVG and raster comparisons, rotations, straight alpha and checked command-line ranges.
+The [native checks](../tests/programs/formats/qr.rv) include multi-byte text, binary payloads, rejected input, exact SVG and raster comparisons, rotations, straight alpha and checked command-line ranges.

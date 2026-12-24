@@ -8,7 +8,7 @@ or interpret a URL as a filesystem path.
 
 All six [portable release kits](portable-sdk.md) and the development SDK include `local_http`. When building a custom kit, select `--package local_http` or `--release-packages`. Application builds link precompiled Hyper and Tokio.
 
-From a source checkout with RustV installed, run `rustv run examples/server.rv`. Copy the printed URL to a second terminal and pass it to `curl`. The [server](../examples/server.rv) answers one GET or HEAD request and exits. The [test fixture](../tests/local_http.rv) shows how to answer several requests with the same listener.
+From a source checkout with RustV installed, run `rustv run examples/server.rv`. Copy the printed URL to a second terminal and pass it to `curl`. The [server](../examples/server.rv) answers one GET or HEAD request and exits. The [test fixture](../tests/programs/packages/local_http.rv) shows how to answer several requests with the same listener.
 
 ```rustv
 use sdk local_http;
@@ -54,7 +54,7 @@ Run the package tests and then the end-to-end fixture with a native kit.
 
 ```sh
 cargo test --locked --manifest-path stdlib/Cargo.toml -p local_http
-python3 tests/local_http.py build/kit/rustv0 build/kit/rustv1
+python3 tests/library/local_http.py build/kit/rustv0 build/kit/rustv1
 ```
 
 The fixture makes temporary loopback requests from the same machine.

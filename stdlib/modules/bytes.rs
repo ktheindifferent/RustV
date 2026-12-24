@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#[path = "byte_storage.rs"]
+#[path = "bytes/byte_storage.rs"]
 mod host;
-#[path = "byte_segments.rs"]
+#[path = "bytes/byte_segments.rs"]
 mod segments;
 pub use segments::{Chunks, Lines, Windows};
 
-#[path = "byte_search.rs"]
+#[path = "bytes/byte_search.rs"]
 mod search;
 pub use search::*;
 

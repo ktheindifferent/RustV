@@ -3,4 +3,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/vision.rs"));
-include!("vision_types.rs");
+include!("types/vision_types.rs");

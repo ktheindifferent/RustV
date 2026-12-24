@@ -352,7 +352,7 @@ From the RustV source directory, choose a new directory for each SDK.
 
 ```sh
 python3 tools/build_portable_sdk.py --output build/host
-python3 tests/portable_sdk.py build/host
+python3 tests/sdk/portable_sdk.py build/host
 build/host/rustv1 build examples/word_count.rv -o build/word_count
 build/word_count "pear apple pear"
 ```
@@ -378,12 +378,12 @@ for command-line programs and services. Standard kits retain graphics.
 python3 tools/build_portable_sdk.py --headless --release-packages --data-libs --output build/headless
 build/headless/rustv1 --modules
 build/headless/rustv1 doctor
-python3 tests/portable_sdk.py build/headless
+python3 tests/sdk/portable_sdk.py build/headless
 ```
 
 The flag also works with repeated `--target` options and
 [`--prebuilt-runtime`](#prepare-native-linker-inputs-once). Verify those
-kits with `python3 tests/prebuilt_runtime.py KIT`. Each `sdk.version`
+kits with `python3 tests/sdk/prebuilt_runtime.py KIT`. Each `sdk.version`
 records the choice. The driver checks the selected pack before linking a
 graphics import. Use a regular kit for graphics applications and release
 archives.
@@ -400,7 +400,7 @@ with one or more targets. Custom builds can still select
 
 ```sh
 python3 tools/build_portable_sdk.py --data-libs --output build/data
-python3 tests/portable_data.py build/data
+python3 tests/sdk/portable_data.py build/data
 ```
 
 The kit records `data-libs` in each target's `sdk.version`. A
@@ -419,7 +419,7 @@ for logging. Rust hosts using `--sdk-crate tracing` should now declare
 `tracing` in Cargo.
 
 Use [`std time`](api/time.md#show-local-time-for-a-utc-instant) for the clock,
-zone offsets and RFC 3339 timestamps. The [data example](../tests/portable_data.rv)
+zone offsets and RFC 3339 timestamps. The [data example](../tests/programs/runtime/portable_data.rv)
 passes a formatted timestamp and its IANA name to a Rust host as JSON strings.
 Use [`url.network`](api/url.md#check-a-cidr-block) for CIDR strings.
 Rust hosts importing `chrono`, `chrono-tz` or `ipnet` should declare them
@@ -461,7 +461,7 @@ Add `--package zip_writer` for [in-memory ZIP files](api/zip_writer.md).
 Use `zip_writer.create` to write ZIP and ZIP64 records and
 `zip_writer.read` to check and decompress files on a worker. Native
 Rust hosts using `--sdk-crate zip` or `--sdk-crate flate2` now need to
-declare those dependencies in Cargo. Run `python3 tests/zip_writer.py KIT`
+declare those dependencies in Cargo. Run `python3 tests/sdk/zip_writer.py KIT`
 to link both compiler stages and check interoperability with Python.
 
 ## Extend an installed SDK offline
@@ -477,7 +477,7 @@ that includes the binding, use a fresh output directory.
 
 ```sh
 python3 tools/extend_portable_sdk.py --sdk build/host --package gzip --output build/compressed
-build/compressed/rustv1 build --sdk-only tests/gzip.rv -o build/roundtrip
+build/compressed/rustv1 build --sdk-only tests/programs/packages/gzip.rv -o build/roundtrip
 build/roundtrip
 ```
 
@@ -502,8 +502,8 @@ On 0.0.2, keep the host C linker on PATH when building the programs.
 
 ```sh
 python3 tools/extend_portable_sdk.py --sdk build/host --package clock_metrics --package pressure_metrics --output build/metrics-kit
-build/metrics-kit/rustv1 build --sdk-only tests/clock_metrics.rv -o build/clock-sample
-build/metrics-kit/rustv1 build --sdk-only tests/pressure_metrics.rv -o build/pressure-sample
+build/metrics-kit/rustv1 build --sdk-only tests/programs/packages/clock_metrics.rv -o build/clock-sample
+build/metrics-kit/rustv1 build --sdk-only tests/programs/packages/pressure_metrics.rv -o build/pressure-sample
 ```
 
 For [bounded directory visits](api/directory_reader.md), select
@@ -517,7 +517,7 @@ to translate the RustV timestamp formatter. Each pack needs its matching
 
 ```sh
 python3 tools/extend_portable_sdk.py --sdk build/host --package file_metadata --output build/files-kit
-build/files-kit/rustv1 build --sdk-only tests/file_metadata.rv -o build/file-sample
+build/files-kit/rustv1 build --sdk-only tests/programs/packages/file_metadata.rv -o build/file-sample
 ```
 
 The extension tool copies the trusted SDK, compiles only the new binding
@@ -573,7 +573,7 @@ python3 tools/build_portable_sdk.py --output build/kit --zig \
 build/kit/rustv1 targets
 build/kit/rustv1 build --all-targets --out-dir build/apps examples/word_count.rv -o words
 build/kit/rustv1 build --target x86_64-pc-windows-gnu examples/word_count.rv -o build/words.exe
-python3 tests/multi_target.py build/kit
+python3 tests/sdk/multi_target.py build/kit
 ```
 
 On Linux or Windows, select targets with installed platform SDKs and Rust
@@ -648,7 +648,7 @@ python3 tools/build_portable_sdk.py --output build/native-kit --prebuilt-runtime
     --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
     --target x86_64-pc-windows-gnu
 build/native-kit/rustv1 build --sdk-only --all-targets --out-dir build/out examples/word_count.rv -o words
-python3 tests/prebuilt_runtime.py build/native-kit
+python3 tests/sdk/prebuilt_runtime.py build/native-kit
 ```
 
 Prepare a separate kit for each build host. Install the chosen rustup
@@ -684,7 +684,7 @@ runtime input stops preparation. Runtime file digests appear in each
 `sdk.version`. The builder records the Zig version and available component
 notices in `runtime-notices` for kits with Zig runtime files. Review
 component notices before redistributing an SDK. See
-[the compiler tests](../tests/prebuilt_runtime.py) for a clean environment
+[the compiler tests](../tests/sdk/prebuilt_runtime.py) for a clean environment
 check using both stages with an empty PATH.
 
 In RustV 0.0.8, `rustv doctor --quick` checks each installed
@@ -758,7 +758,7 @@ Choose a new output directory outside both inputs.
 python3 tools/extend_portable_sdk.py --sdk build/host \
     --sdk-root build/extra-packs --package directory_reader --output build/readers
 build/host/rustv build --sdk-only --sdk-root build/readers --all-targets \
-    --out-dir build/out tests/directory_reader.rv -o visit-test
+    --out-dir build/out tests/programs/packages/directory_reader.rv -o visit-test
 ```
 
 The tool checks that the packs match the host SDK. It uses the host
@@ -777,7 +777,7 @@ one target or many and can restore missing output files.
 ```sh
 build/kit/rustv1 build --cache-dir build/links --all-targets \
     --out-dir build/apps examples/word_count.rv -o words
-python3 tests/portable_reuse.py build/kit
+python3 tests/sdk/portable_reuse.py build/kit
 ```
 
 With `--cache-dir`, an existing executable with the same bytes and
@@ -877,8 +877,8 @@ any separately selected linker remain external. No Apple SDK is copied.
 Review component notices before redistributing any kit.
 
 The builder links a sample for every target before publishing the SDK.
-`python3 tests/portable_sdk.py SINGLE_SDK` exercises a single target.
-`python3 tests/multi_target.py MULTI_SDK` tests both native compiler
+`python3 tests/sdk/portable_sdk.py SINGLE_SDK` exercises a single target.
+`python3 tests/sdk/multi_target.py MULTI_SDK` tests both native compiler
 stages with mixed inputs, changed sources and a forced link failure.
 The tests execute only binaries matching the host triple.
 

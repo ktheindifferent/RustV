@@ -11,18 +11,18 @@ Some C dependencies create archives with `AR` and run `RANLIB`
 separately. Use the Zig adapter for both, scoped to the target.
 On macOS a host indexer can add a BSD symbol table to a GNU archive,
 which rustc then rejects while bundling native objects. Run
-`python3 tests/zig_archives.py x86_64-unknown-linux-gnu` with Zig 0.14.1
+`python3 tests/sdk/zig_archives.py x86_64-unknown-linux-gnu` with Zig 0.14.1
 and the Rust target installed. This builds two C objects, indexes them
 and asks rustc to bundle them into an rlib. Move the kit and remove
 the temporary adapter directory first. Non-prebuilt Zig packs need all
 three native executables for C inputs after relocation. Runtime-only
 packs still discard the setup tools. Check both layouts with
-`tests/runtime_inputs.py`. These checks run no target code.
+`tests/sdk/runtime_inputs.py`. These checks run no target code.
 
 ## Native child processes
 
 `core/process.rv` selects the shell, keeps native paths intact and
-handles bounded and separate output. `core/process_io.rv` decides line
+handles bounded and separate output. `core/runtime/process_io.rv` decides line
 framing, truncation, log rotation and exit handling. Run both synchronously
 on the worker with one lock per child. The read limit includes one probe
 byte, saturating at the largest integer. Rejected children must be killed
@@ -35,7 +35,7 @@ including headless packs. The compiler checks `bootstrap/targets.rs`
 and the generated `bootstrap/capabilities.api` for support. An application
 can run itself or locate another executable on the host. A portable SDK
 does not supply a shell. Test command capture, exit codes, bounded reads
-and two-way pipes with `tests/process.rv` in `python3 tests/portable_sdk.py KIT`.
+and two-way pipes with `tests/programs/runtime/process.rv` in `python3 tests/sdk/portable_sdk.py KIT`.
 
 ## Graphics selection
 
@@ -49,11 +49,11 @@ choice. `bootstrap/targets.rs` checks the selected packs, including
 external roots, before starting a link. The installed module list is the
 intersection of the packs beside the driver.
 
-Run `python3 tests/portable_sdk.py KIT` for each profile. Both driver
+Run `python3 tests/sdk/portable_sdk.py KIT` for each profile. Both driver
 stages must link each installed target. Execute host binaries and check
 foreign headers. Test every headless pack through `--sdk-root` and make
 sure a rejected graphics import leaves the previous output untouched.
-Also run `tests/prebuilt_runtime.py` for embedded linker inputs. Ordinary
+Also run `tests/sdk/prebuilt_runtime.py` for embedded linker inputs. Ordinary
 release archives still require the graphics libraries.
 
 ## ARM64 Linux setup
@@ -92,7 +92,7 @@ to link `examples/word_count.rv` on the old pack. Reproduce with
   On Windows x86-64, `bootstrap/windows_time.c` checks the two time
   layouts at setup and emits an LLD fallback directive. A real definition
   still takes priority. Verify the exported runtime with
-  `python3 tests/native_pack_export.py KIT x86_64-pc-windows-gnu`.
+  `python3 tests/sdk/native_pack_export.py KIT x86_64-pc-windows-gnu`.
 - Windows resource build scripts could still fail on a host without
   `windres` despite having a prebuilt linker. For embedded Cargo builds,
   `tools/platform_runtime.py` compiles the host's resinator from Zig's
@@ -113,7 +113,7 @@ to link `examples/word_count.rv` on the old pack. Reproduce with
   this adapter only when the verified inventory records it and no
   explicit DLL tool was selected. The final linker override is independent.
   Run `rustc --edition=2021 --test bootstrap/windows_dlltool.rs -o build/dll-tests`,
-  `build/dll-tests` and `python3 tests/runtime_inputs.py`. The Windows
+  `build/dll-tests` and `python3 tests/sdk/runtime_inputs.py`. The Windows
   export test checks imports from an external library and the project
   binary and rejects changes to either host tool on warm builds.
 - `bootstrap/portable_reuse.rs` includes runtime files and LLD in the
@@ -122,10 +122,10 @@ to link `examples/word_count.rv` on the old pack. Reproduce with
   `doctor --quick` skips the sample links. Neither needs Cargo for
   a prebuilt runtime kit.
 
-Run `python3 tests/runtime_inputs.py`, then use
-`python3 tests/prebuilt_runtime.py KIT` on a relocated kit. For two
-or more targets, also run `python3 tests/multi_target.py KIT` and
-`python3 tests/portable_reuse.py KIT`. File headers and successful links
+Run `python3 tests/sdk/runtime_inputs.py`, then use
+`python3 tests/sdk/prebuilt_runtime.py KIT` on a relocated kit. For two
+or more targets, also run `python3 tests/sdk/multi_target.py KIT` and
+`python3 tests/sdk/portable_reuse.py KIT`. File headers and successful links
 do not prove that an executable runs on another system. Cross-check on
 the destination platform before shipping.
 
@@ -144,9 +144,9 @@ dependencies. The compiler selects the component after resolving imports
 in every file. A Lantern, color, raster or SDL import selects the full web
 target. Standalone HTML and raw Wasm use the same module.
 
-`python3 tests/console_component.py build/kit build/dist` installs the
+`python3 tests/sdk/console_component.py build/kit build/dist` installs the
 console on a clean disposable kit and compares the word counter against
-native execution. Run `node tests/web_console.cjs build/kit/rustv1
+native execution. Run `node tests/browser/web_console.cjs build/kit/rustv1
 --compiled --browser` with the offline manual built to exercise both
 browsers. On Linux x86-64 with Rust 1.100.1 the component download was
 45,857,432 bytes and the word counter yielded 156,924 bytes of Wasm,
@@ -163,7 +163,7 @@ separate client build independent of the full server.
 
 
 Use `python3 tools/build_http_component.py build/kit HOST --output build/dist`
-after the native portable release build. Run `python3 tests/http_component.py
+after the native portable release build. Run `python3 tests/sdk/http_component.py
 build/kit build/dist` on a disposable copy. The test installs the component.
 Package a clean kit before installing anything. Each kit pins its optional
 archives and each file within them. See `tools/sdk_component.py` and
@@ -179,8 +179,8 @@ for [request checks, encoding, Link parsing and retry policy](migration.md#reque
 in `http_policy.rs` and the request and response operations in `http_client.rs`.
 These use the kit's public URL, JSON and HTTP stream modules. The full
 and optional clients share Tokio, Rustls and the platform verifier.
-Test the two builds with `python3 tests/http_client.py` and
-`python3 tests/http_component.py build/kit build/dist`, including the local
+Test the two builds with `python3 tests/stages/http_client.py` and
+`python3 tests/sdk/http_component.py build/kit build/dist`, including the local
 HTTPS fixture on Linux. `tools/build_http_component.py`
 collects Cargo's additional target artifacts by exact filename. Never
 replace a base library to install a component. The driver adds the extra
@@ -190,35 +190,35 @@ and extension must select the same runtime features. An earlier mismatch
 changed the macOS `libc` feature set and linked a second Tokio whose reactor
 was never entered. The RustV ZIP package needs no extra host feature. Check the
 target Tokio filename against the kit before packaging. Run
-`python3 tests/sdk_package_list.py` for a mismatched runtime fixture.
-Run `python3 tests/vendor_sources.py` to compare both Tokio dependency trees offline.
+`python3 tests/sdk/sdk_package_list.py` for a mismatched runtime fixture.
+Run `python3 tests/sdk/vendor_sources.py` to compare both Tokio dependency trees offline.
 The optional client no longer pulls in ICU. The base kit needs no extra
 `syn` build features to match the transport.
 `tools/target_matrix.py` extracts the client subset. The server remains
-full-only. Check `tests/capabilities.py` for target behavior and
-`tests/http_client.py` for streaming, cancellation, deadlines and limits.
+full-only. Check `tests/stages/capabilities.py` for target behavior and
+`tests/stages/http_client.py` for streaming, cancellation, deadlines and limits.
 
 The separate full-SDK Lantern host manifest lists `serde`, `serde_json`
 and `url`. `bootstrap/synchronous.rs` also links `rustv_std` and
 `rustv_modules` from the same SDK. Never inject those libraries into
-the smaller portable game component. Run `python3 tests/lantern_host.py build`.
+the smaller portable game component. Run `python3 tests/sdk/lantern_host.py build`.
 
 ## Portable archives
 
-`tools/sdk_archive.py` streams sorted regular files into ZIP and gzip-compressed tar archives. Keep executable modes on Unix, include full payloads for hard-linked inputs and normalize timestamps in both the container and members. Each optional component inventory pins the final compressed bytes. Test the full distribution step, including its private staging directory and pin installation. Run `python3 tests/release_archives.py` to compare different source roots and file times with the same compressor. Two independently compiled SDKs can have different inputs.
+`tools/sdk_archive.py` streams sorted regular files into ZIP and gzip-compressed tar archives. Keep executable modes on Unix, include full payloads for hard-linked inputs and normalize timestamps in both the container and members. Each optional component inventory pins the final compressed bytes. Test the full distribution step, including its private staging directory and pin installation. Run `python3 tests/sdk/release_archives.py` to compare different source roots and file times with the same compressor. Two independently compiled SDKs can have different inputs.
 
 ## Data libraries in portable releases
 
 The workflow in `.github/workflows/portable-sdk.yml` passes `--data-libs`
 alongside `--release-packages`. The host uses SQLite, Tokio and Serde.
-`tests/portable_data.rv` supplies timestamps and network strings and uses
+`tests/programs/runtime/portable_data.rv` supplies timestamps and network strings and uses
 `std tracing` to report the result returned by the host.
 The release packager checks the manifest flag. Custom builders can
 still choose packages and the data profile independently.
 
-Run `python3 tests/portable_data.py KIT` to check that the driver
+Run `python3 tests/sdk/portable_data.py KIT` to check that the driver
 exposes `rustv_data`, resolves the selected libraries and runs a typed
-in-memory SQLite round trip on the host. `tests/portable_release.py`
+in-memory SQLite round trip on the host. `tests/sdk/portable_release.py`
 includes this check after installation. The 0.0.3 release archives
 predate this change. Rebuild their packs with the profile when needed.
 
@@ -239,14 +239,14 @@ path for library stamps in `bootstrap/portable_reuse.rs`. Continue to
 resolve the linker and compiler from the host toolchain. Existing packs
 without the marker keep the host sysroot.
 
-Run `python3 tests/target_export.py KIT` on a multi-target prebuilt kit.
+Run `python3 tests/sdk/target_export.py KIT` on a multi-target prebuilt kit.
 The test excludes foreign standard libraries from a separate host copy.
 Both stages build mixed programs against the export with PATH empty.
 It checks destination collisions, missing libraries, cache invalidation
 and re-export with an incomplete neighbor. Selection must happen before
-opening unrelated packs. `tests/portable_release.py` checks the setup hint
-on ordinary host kits. Also run `tests/prebuilt_runtime.py` and
-`tests/portable_programs.py` on the original prebuilt kit.
+opening unrelated packs. `tests/sdk/portable_release.py` checks the setup hint
+on ordinary host kits. Also run `tests/sdk/prebuilt_runtime.py` and
+`tests/sdk/portable_programs.py` on the original prebuilt kit.
 
 The native pack helper uses the portable driver's private
 `project --pack-target ROOT TRIPLE` interface. It checks the selected pack
@@ -274,7 +274,7 @@ kits marked `host-toolchain` and ordinary backend installations on
 the normal Cargo path. The target linker override still applies.
 This selection does not supply a C compiler for dependency build scripts.
 
-Run `python3 tests/native_pack_export.py KIT x86_64-unknown-linux-gnu` on
+Run `python3 tests/sdk/native_pack_export.py KIT x86_64-unknown-linux-gnu` on
 a different host with a prebuilt kit that embeds Cargo. Pass additional
 foreign target names to exercise the other backends. The test removes
 the selected standard libraries from a separate copy and checks a host
@@ -300,7 +300,7 @@ and `packages/libNAME.rlib`. Unknown entries and runtime tools stay pinned.
 The driver still verifies the active runtime and target version. Output
 directories use the active stamp and runtime path.
 
-The [export fixture](../tests/native_pack_export.py) checks installed
+The [export fixture](../tests/sdk/native_pack_export.py) checks installed
 and detached proofs, reordered entries, an isolated output, stale inputs,
 and rejection of changed compiler, target, flags, library lists, sysroot
 and runtime. Keep the captured reference separate from the active target.
@@ -313,7 +313,7 @@ export. Validate the packs with the host driver and preserve the notices
 next to them. Use the new pack root with the same driver. Keeping the
 toolchain separate avoids copying a compiler for each extension.
 
-Run `python3 tests/extend_portable_sdk.py HOST --sdk-root PACKS --package directory_reader`
+Run `python3 tests/sdk/extend_portable_sdk.py HOST --sdk-root PACKS --package directory_reader`
 with an export that lacks that package. Include a target absent from
 the host's rustlib directory. Without the pack sysroot, rustc fails with
 E0463 even though the original application links. Keep the existing
@@ -350,7 +350,7 @@ correct failure locations. If a new source-derived setting influences
 `link` in `bootstrap/compiler.rs`, include it here or exclude that mode
 from translation reuse. Other modes, including Lantern and ordinary
 non-incremental builds, keep the source contents in the key.
-Run `tests/portable_reuse.py` with two graphics-enabled packs to exercise
+Run `tests/sdk/portable_reuse.py` with two graphics-enabled packs to exercise
 the Lantern exception. Both profiles check reordered imports, failed
 translations and recovery of the previous link.
 
@@ -367,22 +367,22 @@ invalidated every object on the portable SDK even when the translation
 was identical. `launch::Work::stage` exclusively creates a repeatable
 staging directory for incremental jobs, including the enclosing program
 set. If occupied, use a fresh private path. Keep the final rename after
-all links succeed. Run `python3 tests/incremental.py KIT/rustv1` to check
+all links succeed. Run `python3 tests/stages/incremental.py KIT/rustv1` to check
 object reuse as well as executable correctness.
 
-Run `python3 tests/portable_reuse.py KIT` with at least two targets for
+Run `python3 tests/sdk/portable_reuse.py KIT` with at least two targets for
 cache mode changes, asset edits, output restoration, file collisions,
-diagnostics and cleanup. `tests/portable_programs.py KIT` covers selection
+diagnostics and cleanup. `tests/sdk/portable_programs.py KIT` covers selection
 within a mixed manifest and adding, reordering, renaming and removing
 files across two manifests. It also switches off `--incremental`, rejects
 a broken new source and restores the previous link after the list reverts.
 
-Use `cache_environment(*targets)` from `tests/portable_sdk.py` for child
+Use `cache_environment(*targets)` from `tests/sdk/portable_sdk.py` for child
 processes that must produce a cache hit. Hosted Python can set
 `LD_LIBRARY_PATH`, which deliberately disables link reuse. To reproduce
-this case, run `LD_LIBRARY_PATH=/nonexistent python3 tests/portable_programs.py KIT`
+this case, run `LD_LIBRARY_PATH=/nonexistent python3 tests/sdk/portable_programs.py KIT`
 on Linux. Both drivers should pass. Keep explicit bypass checks in
-`tests/portable_reuse.py` after filtering the inherited environment.
+`tests/sdk/portable_reuse.py` after filtering the inherited environment.
 Compare an initial build, a repeat and multiple single-source edits with
 a separate private cache for each mode.
 
@@ -391,12 +391,12 @@ entry contains the 32-byte input key, 32-byte SHA-256 digest, little-endian
 four-byte mode and executable bytes. The digest covers the mode and bytes.
 Non-Unix hosts write an explicit `0_u32`. A Windows target linked by
 a Unix host still uses the Unix branch, so check the driver itself on
-Windows. `tests/portable_release.py` verifies the header and restores
+Windows. `tests/sdk/portable_release.py` verifies the header and restores
 an executable with both drivers on each native host.
 Only the private temporary file gets a placeholder digest. Seek back and
 finish the header before renaming. A missing or empty payload, failed
 read or mismatched digest causes a relink. Run
-`python3 tests/portable_reuse.py KIT` with two or more targets to check
+`python3 tests/sdk/portable_reuse.py KIT` with two or more targets to check
 both stages, the byte layout, corrupted entries and failed-link staging.
 
 Both `bootstrap/targets.rs` and the outer `--programs` stage publish
@@ -406,13 +406,13 @@ the contents in chunks even if size and mtime agree. Skip replacement
 only for matching regular files with matching permissions. Unix hosts
 also check ownership and reject multiple hard links to the destination.
 An error comparing files falls through to the usual rename. Force builds
-always publish. Run `python3 tests/portable_reuse.py KIT` for repairs,
+always publish. Run `python3 tests/sdk/portable_reuse.py KIT` for repairs,
 mode changes, forced replacement and time preservation.
 
 The Windows GNU prebuilt adapter in `bootstrap/platform_runtime.rs`
 passes `--no-insert-timestamp` to MinGW LLD. A mixed Rust host still
 relinks to pick up include changes, but the clock alone no longer makes
-the PE image differ. Run `python3 tests/portable_programs.py KIT` with
+the PE image differ. Run `python3 tests/sdk/portable_programs.py KIT` with
 a prebuilt Windows GNU target to check both PE headers and final output
 times for a multi-program build.
 
@@ -422,8 +422,8 @@ In `bootstrap/web.rs` the WebAssembly target supplies `--sysroot` while
 the host toolchain provides `rustc` and `rust-lld`. The macOS linker needs
 `libLLVM.dylib` under the host `lib`. Set `DYLD_LIBRARY_PATH` for that
 compiler process. Avoid depending on a path inherited from rustup.
-`tests/lantern_component.py` clears loader paths and PATH for the
+`tests/sdk/lantern_component.py` clears loader paths and PATH for the
 installed export checks on both Apple architectures.
 `bootstrap/targets.rs` similarly prepends the embedded host `lib` for native
 compiler processes: rustc's `rust-objcopy` needs it when stripping optimized
-builds. `tests/reproducible.py` checks this with loader paths cleared.
+builds. `tests/sdk/reproducible.py` checks this with loader paths cleared.

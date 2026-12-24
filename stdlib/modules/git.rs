@@ -1,5 +1,5 @@
 //! Read committed objects directly, including objects in packed and bare repositories.
-#[path = "git_public.rs"]
+#[path = "git/git_public.rs"]
 mod public_transport;
 use public_transport::ExternalTransport;
 pub use public_transport::rv_sha256_checkout;
@@ -697,15 +697,15 @@ pub fn rv_working_files(root: PathBuf) -> TaskFuture<Result<RvList<String>, Stri
     }))
 }
 
-#[path = "git_status.rs"]
+#[path = "git/git_status.rs"]
 mod worktree_status;
 pub use worktree_status::{rv_status_report, StatusPath, StatusReport};
 
-#[path = "git_history.rs"]
+#[path = "git/git_history.rs"]
 mod history_query;
 pub use history_query::{rv_history_paths, rv_history_commits, rv_literal_file_pattern, rv_changed_paths, rv_show_commit, rv_show_file, rv_blame_file, rv_pickaxe, rv_diff_paths, rv_diff_patch, GitText, HistoryPaths, HistoryCommits, HistoryEntry};
 
-#[path = "git_versions.rs"]
+#[path = "git/git_versions.rs"]
 mod version_query;
 pub use history_query::{rv_is_lfs_pointer, rv_version_refs, VersionRefs};
 pub use version_query::rv_snapshot_text;

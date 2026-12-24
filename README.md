@@ -323,6 +323,8 @@ To try the [HTTP server](examples/server.rv), run `rustv run examples/server.rv`
 
 ## Compiler and tests
 
+To follow a standard import, start in [the RustV library](core/README.md) and check [the native adapters](stdlib/README.md). See [the test suites](tests/README.md) for examples and [the Make recipes](mk/README.md) for build targets. [Repository layout](PROJECT-CONTEXT/structure.md) explains how to move or add files.
+
 RustV owns its standard API. Implementations can start in Rust and move into RustV while callers keep the same source. The CSV encoder, glob collector, RFC 3339 clock helper and Lantern library compile from RustV during the SDK build. The SDK also precompiles the matching and date libraries behind `use std regex;` and `use std time;`. [Standard API](docs/standard.md)
 
 `make bootstrap` builds the Rust seed. `make compiler` builds stage one with RustV components for scanning, records, type and function signatures, binary expressions, [primary expressions and statement forms](compiler/syntax.rv) and [patterns](compiler/patterns.rv). `make bootstrap-report` counts the RustV compiler functions and compares regenerated code across three stages. `make check-bootstrap` also checks diagnostics and runs applications. Rust still handles scope and name resolution, nested control flow, backend code generation and the driver. [Bootstrap details](docs/toolchain.md#bootstrap)

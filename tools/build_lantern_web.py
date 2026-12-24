@@ -75,7 +75,7 @@ def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, 
               "lantern_burst.rv", "lantern_sparks.rv",
               "lantern_collision.rv", "lantern_terrain.rv", "lantern_grid.rv", "lantern_mesh.rv",
               "lantern_movement.rv", "lantern_rect.rv", "lantern_camera.rv", "lantern_art.rv", "lantern_pattern.rv", "texture_pixel.rv"]
-    sources = [ROOT / "core" / name for name in inputs]
+    sources = [ROOT / "core/lantern" / name for name in inputs]
     module = BUILD / "web_lantern.rs"
     subprocess.run([drivers / ("rustv0" + suffix), "emit-module", *sources, "-o", module], check=True)
     flags = ["--sysroot=" + str(target_root), "--remap-path-prefix=" + str(ROOT) + "=rustv",

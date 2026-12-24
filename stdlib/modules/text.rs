@@ -1,10 +1,10 @@
 use rustv_std::RvSlice;
 
-#[path = "text_storage.rs"]
+#[path = "text/text_storage.rs"]
 mod storage;
 pub use storage::*;
 
-#[path = "text_segments.rs"]
+#[path = "text/text_segments.rs"]
 mod segments;
 pub use segments::{
     rv_iter_codepoints, rv_iter_lines, rv_iter_lowercase, rv_iter_split, rv_iter_trimmed_lines,

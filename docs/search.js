@@ -126,7 +126,7 @@ function search() {
             if (item.call && (title.endsWith("." + phrase) || phrase.startsWith(title + "("))) return 1;
             if (item.call && namesOperation(title, terms)) return 2;
             if (word?.test(title) || terms.length > 1 && terms.every(term => title.includes(term))) return 2;
-            if (title.startsWith(phrase) || item.call && title.includes("." + phrase)) return 3;
+            if (title.startsWith(phrase)) return 3;
             if (words.every(pattern => pattern?.test(item.search))) {
                 if (item.category === "Module guide") return 4;
                 return item.call ? 5 : 6;

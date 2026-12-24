@@ -3,4 +3,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/firmware.rs"));
-include!("firmware_types.rs");
+include!("types/firmware_types.rs");

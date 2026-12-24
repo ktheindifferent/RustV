@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Drive faults only after the guest leaves firmware and installs its
+// own tables. The emulator exit and the printed report are independent.
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std net;
+use std process;
+use std time;
+
+fn compare_fault(path log, int status, int vector, text trace, text why) -> result<unit> {
+    let data = fs.read_text_bounded(log,1100)?;
+    let prefix = trace+"!RustV  /  Kernel halted\n\n"+why+f"   Vector {vector}   Error ";
+    if status != 2*(96+(vector&31))+1 || !buf.starts_with(encoding.bytes(data),encoding.bytes(prefix)) ||
+        !text_contains(data,"\nRIP    ") || !text_contains(data,"Image + ") ||
+        !text_contains(data,"\nRSP    ") || !text_contains(data,"\nCR2    ") ||
+        !text_contains(data,"CR3    ") || !text_contains(data,"R15    ") ||
+        !buf.ends_with(encoding.bytes(data),b"\n") {
+        return err(f"QEMU fault status {status}, trace {data}");
+    }
+    if vector == 14 {
+        if !text_contains(data,"Error 0000000000000002\nKernel write at ") ||
+            !text_contains(data,"   Not present\n") || !text_contains(data,"\nIn     dive + ") ||
+            !text_contains(data,"\nFrom   native_fault.rv   line 6\n") {
+            return err(f"guard fault {data}");
+        }
+    } else if !text_contains(data,"Error 0000000000000000\n") {
+        return err(f"expected synthetic zero error word {data}");
+    }
+    print(f"QEMU {why}   vector {vector}   trace {trace}!");
+    ok(())
+}
+
+fn inject(net.Connection monitor, path log) -> result<unit> {
+    let greeting = serial_until(monitor,b"\r\n",16384)?;
+    if is_none(buf.find(greeting,b"\"QMP\"")) { return err("expected QMP greeting"); }
+    net.tcp_write(monitor,b"{\"execute\":\"qmp_capabilities\"}\r\n",5000)?;
+    qmp_return(monitor)?;
+    for i in 0..900 {
+        if fs.read_text_bounded(log,1024)? == "EAFPKS" {
+            net.tcp_write(monitor,b"{\"execute\":\"inject-nmi\"}\r\n",5000)?;
+            // Keep the monitor connected until QEMU delivers the command.
+            // The guest can exit before QMP sends the final reply.
+            for attempt in 0..300 {
+                if text_contains(fs.read_text_bounded(log,1100)?,"EAFPKS!") { return ok(()); }
+                time.sleep(10);
+            }
+            qmp_return(monitor)?;
+            return err("NMI did not reach the guest");
+        }
+        time.sleep(50);
+    }
+    err("NMI target did not open COM1")
+}
+
+fn fault_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let data = fs.join(root,"cause");
+    for mode in ["ok","bounds","stack","again"] {
+        fs.replace_text(data,mode)?;
+        let flag = if mode == "stack" || mode == "again" { "--fault-handler" } else { "--faults" };
+        let mut flags = [path("tests/programs/kernel/native_fault.rv"),path("--emulator"),path(flag),
+            path("--stack"),path("65536"),path("--resource"),data,path("-o"),target];
+        if mode != "bounds" { push(flags,path("--paging")); }
+        if mode == "stack" { push(flags,path("--symbols")); }
+        if command(sdk,flags)? != 0 { return err(f"failed to compile fault case {mode}"); }
+        if mode == "ok" { boot(esp,log,true,67,"EFPK")?; continue; }
+        if mode == "again" { boot(esp,log,false,127,"EFPK!!")?; continue; }
+        for display in [false,true] {
+            let args = machine(esp,log,display,"max",1,false,"none")?;
+            let status = command(path("timeout"),[for arg in args { path(arg) }])?;
+            if mode == "bounds" {
+                compare_fault(log,status,255,"EFK","RustV abort")?;
+            } else {
+                compare_fault(log,status,14,"EFPK","Page fault")?;
+            }
+        }
+    }
+    let flags = [path("tests/programs/kernel/native_serial.rv"),path("--emulator"),path("--faults"),
+        path("--serial"),path("--acpi"),path("--pci"),path("--paging"),path("-o"),target];
+    if command(sdk,flags)? != 0 { return err("NMI guest compilation failed"); }
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let mut options = machine(esp,log,false,"max",1,false,"null")?;
+    list_extend(options,["-qmp","tcp:"+room.address+",nodelay=on"]);
+    let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
+    let outcome = serial_dialog(room,|monitor| { inject(monitor,log) });
+    net.listener_close(room);
+    while let some(line) = process.next_line(child)? { stderr(line); }
+    let status = process.finish(child)?;
+    if let err(why) = outcome { return err(f"NMI guest status {status}, {why}"); }
+    compare_fault(log,status,2,"EAFPKS","Non-maskable interrupt")
+}

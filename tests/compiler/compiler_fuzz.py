@@ -1,0 +1,724 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Replayable frontend differential tests on small generated RustV programs."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DRIVERS = [ROOT / "build" / f"rustv{i}" for i in range(3)]
+SAMPLES = [
+    'let f = | x : int | | y | x + y ; let add = f ( 3 ) ; let y = add ( 2 ) ;',
+    'let x = "later" ; defer print ( x ) ; defer { let y = 1 ; }',
+    "let mut x = 5 ; let y = 2 ; x += y * 3 ; print ( int_text ( x ) ) ;",
+    'let mut values = [ 1 , 2 , 3 ] ; values [ 1 ] <<= 2 ; let a = values [ 0 ] ;',
+    'let m = map [ "x" => 2 ] ; let v = map_get ( m , "x" ) ;',
+    'let f : fn ( int ) -> int = | x | x + 1 ; let y = f ( 2 ) ;',
+    'let x = some ( 3 ) ; let y = match x { some ( v ) { v } none ( ) { 0 } } ;',
+    'let x : list < list < int > > = [ [ ] ] ; let a = x [ 0 ] ;',
+    'let mut n = 0 ; for i in 0 .. 4 { n += i ; } print ( f"🙂{n}" ) ;',
+    'let x = if true { "雪" } else { "🍵" } ; print ( x ) ;',
+    'let a = try option { let x = some ( 3 ) ? ; x } ;',
+    'let pair = ( 3 , "a" ) ; let ( n , name ) = pair ; print ( name ) ;',
+    'let n = loop { if true { break 3 ; } } ;',
+    'let x = id ( id ( some ( "🫖" ) ) ) ;',
+]
+POOL = sorted(set(" ".join(SAMPLES).split()) | set("match return ? / , _ => <= > : - + = let ..= 0xff | ||".split()))
+
+
+DECLARATIONS = [
+    "trait Read { type Item ; fn read ( self ) -> Self :: Item ; } "
+    "fn read < S : Read > ( S x ) -> S :: Item { x . read ( ) }",
+    "trait Source { type A : eq ; } struct Row ( ) ; impl Source for Row { type A = int ; } "
+    "fn foo < T : Source < A = int > > ( T item ) { }",
+    "trait To < A , B > { fn to ( self , A x ) -> B ; } "
+    "struct Row ( ) ; impl To < int , int > for Row { fn to ( self , int x ) -> int { x } }",
+    "trait Measure < T : integer > { fn size ( self ) -> T ; } "
+    "fn count < R , U : integer > ( R row ) -> U where R : Measure < U > { row . size ( ) }",
+    "struct Wrap < T > ( T value ) where T : eq ; "
+    "fn same < T > ( T a , T b ) -> bool where T : eq { a == b }",
+    "const N = 1 + 1 ; type Row < T > = array < T , N > ; "
+    "fn first < T > ( Row < T > a ) -> T { a [ 0 ] }",
+    "const N = 4 ; fn count ( ) -> int { array_len :: < _ , ( N >> 1 ) > ( array [ 3 , 5 ] ) }",
+    "fn repeat ( ) -> array < array < u16 , 2 > , 3 > { array [ array [ 0u16 ; 2 ] ; 3 ] }",
+]
+HEADER_POOL = sorted(set(POOL) | set(" ".join(DECLARATIONS).split()))
+
+
+RECORD_IMPORTS = "use std csv;\nuse std json;\n"
+# Each replacement leaves the other fields well formed. Check that all
+# drivers reject this input for the intended reason, even if they agree.
+BAD_FIELDS = [
+    ('alias("label") int value', "duplicate input name"),
+    ('alias("value") int value', "duplicate input name"),
+    ('alias("雪") alias("雪") int value', "duplicate input name"),
+    ('alias("") int value', "nonempty string literal"),
+    ("alias(true) int value", "nonempty string literal"),
+    ("default() int value", "needs a constant"),
+    ("default(3) default(4) int value", "duplicate default"),
+    ("default(f()) int value", "needs a constant default"),
+    ("default(3) bool value", "expected `bool`"),
+    ("default(false) option<text> value", "expected `text`"),
+]
+
+
+def generate_record(seed):
+    rng = random.Random(seed)
+    kind = rng.choice(["csv", "json", "json sparse"])
+    strict = rng.choice(["", " strict"])
+    generic, extra = rng.choice([("", []), ("<T>", ["T data"]),
+                                 ("<T: json, U>", ["T data", "U tag"])])
+    names = rng.sample(["raw", "雪", "π,old", 'a\\"b', "🫖", "x" * 128], rng.randrange(4))
+    aliases = "".join(f'alias("{name}") ' for name in names)
+    number = rng.choice(["0", "0xff", "1 << 3", "1_024", "18446744073709551615"])
+    label = rng.choice(['""', '"🌿"', r'"A\nB"', r'"a\"b"'])
+    flag = rng.choice(["false", "true", "1 < 2"])
+    value = f"{aliases}default({number}) int value"
+    error = None
+    if seed % 11:
+        value, error = rng.choice(BAD_FIELDS)
+    fields = [value, f"default({label}) option<text> label", f"default({flag}) bool ready", *extra]
+    rng.shuffle(fields)
+    body = f"{kind}{strict} struct Entry{generic}(\n    " + ",\n    ".join(fields) + "\n);\n"
+    return f"// 🫖 seed {seed}\n{RECORD_IMPORTS}{body}", error
+
+
+# The expected counts describe the public signatures independently of
+# the compiler's generated signature table. Each type below is one slot,
+# including commas inside callbacks, arrays, tuples and nested applications.
+ARGUMENT_TYPES = [
+    "int", "text", "list<list<bool>>", "(text, int)", "map<int, list<(int, text)>>",
+    "fn(int, int) -> bool", "array<u8, 4>", "option<result<int, text>>",
+]
+ARGUMENT_CALLS = [
+    ("", "some", 1), ("", "none", 1), ("", "ok", 1), ("", "err", 1),
+    ("csv", "encode", 1), ("csv", "decode_with", 1),
+    ("json", "decode", 1), ("json", "decode_at", 1), ("json", "decode_bytes", 1),
+    ("json", "decode_lines", 1), ("json", "from_value", 1), ("json", "next_record", 1),
+    ("json", "read_zstd", 1), ("json", "store_zstd", 1), ("json", "encode_record", 1),
+    ("http", "read_json", 1), ("seq", "map", 2), ("seq", "try_map", 3),
+]
+ARGUMENT_CONTROLS = [
+    ("", "some::<list<int>>([1, 2])"), ("", "none::<(text, int)>()"),
+    ("", "err::<list<int>>(\"bad\")"), ("", "ok::<int, text>(1)"),
+    ("json", 'decode::<list<(text, int)>>("[]")'), ("json", "decode::<map<int, text>>"),
+    ("json", 'decode_bytes::<list<list<int>>>(b"[]")'),
+    ("seq", "map::<int, int>([1, 2], |x| x + 1)"),
+]
+
+
+def typed_arguments(rng):
+    """A well-typed constructor with nested commas and closing brackets."""
+    # Direct fn parameters are borrowed callbacks. Contain a function
+    # value in a tuple so both parameters are ordinary storable values.
+    types = [f"({kind}, bool)" if kind.startswith("fn(") else kind for kind in ARGUMENT_TYPES]
+    first, second = rng.choices(types, k=2)
+    for _ in range(rng.randrange(3)):
+        first = rng.choice([f"option<{first}>", f"list<{first}>", f"({first}, {second})",
+                            f"array<{first}, {rng.choice([1, 2, 4, 16])}>"])
+    constructor = rng.choice(["some", "none", "ok", "err"])
+    if constructor in ("some", "none"):
+        args = first
+        value = "primary" if constructor == "some" else ""
+        out = f"option<{first}>"
+    else:
+        args = f"{first}, {second}"
+        value = "primary" if constructor == "ok" else "secondary"
+        out = f"result<{args}>"
+    comma = rng.choice(["", ","])
+    params = f"{first} primary, {second} secondary"
+    return params, f"let typed: {out} = {constructor}::<{args}{comma}>({value});"
+
+
+def generate_arguments(seed):
+    rng = random.Random(seed)
+    error = None
+    if seed % 11 == 0:
+        module, expression = rng.choice(ARGUMENT_CONTROLS)
+    else:
+        module, name, count = rng.choice(ARGUMENT_CALLS)
+        result = name in {"ok", "err"}
+        sizes = [0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 65, 128]
+        actual = rng.choice([n for n in sizes if n != count and not (result and n == 2)])
+        arguments = ", ".join(rng.choices(ARGUMENT_TYPES, k=actual))
+        if actual and rng.choice([True, False]):
+            arguments += ","
+        expression = f"{name}::<{arguments}>"
+        if not module or rng.choice([True, False]):
+            expression += "()"
+        if not actual:
+            error = "expected at least one type argument"
+        elif result:
+            error = f"{name} expects 1 or 2 type arguments, got {actual}"
+        else:
+            if not module:
+                label = name
+            elif module == "csv":
+                label = "typed CSV"
+            elif module == "http" or name in {"decode", "decode_at", "decode_bytes",
+                                               "decode_lines", "from_value", "next_record"}:
+                label = "JSON decoding"
+            else:
+                label = f"{module}.{name}"
+            suffix = "" if count == 1 else "s"
+            error = f"{label} expects {count} type argument{suffix}, got {actual}"
+    header = ""
+    if module:
+        alias = rng.choice([module, "api"])
+        rename = "" if alias == module else " as api"
+        header = f"use std {module}{rename};\n"
+        expression = f"{alias}.{expression}"
+    # Preserve every original arity error and the valid control preceding
+    # the generated binding. Vary the argument shapes only on valid inputs.
+    if error is None:
+        params, binding = typed_arguments(rng)
+        return (f'// 🫖 seed {seed}\n{header}fn sample({params}) {{ let word = "雪"; '
+                f'let item = {expression}; {binding} }}\n'), error
+    return f'// 🫖 seed {seed}\n{header}fn sample() {{ let word = "雪"; let item = {expression}; }}\n', error
+
+
+def generate_float(seed):
+    """Keep a valid control every eleven seeds, including rounding ties."""
+    rng = random.Random(seed)
+    wide = rng.choice([False, True])
+    kind = "f64" if wide else "f32"
+    suffix = kind if wide else rng.choice(["", "f32"])
+    sign = rng.choice(["", "-"])
+    edits = 0 if seed % 11 == 0 else rng.randrange(5)
+    samples = ["0.0", "0e-999", "1e-4", "1e-5", "1e15", "1e16", "1_2.5_0E-1",
+               "1.000000059604644775390625", "1.000000059604644775390626"]
+    if wide:
+        samples.extend(["5e-324", "2.4703282292062327e-324", "1.7976931348623157e308",
+                        "1.00000000000000011102230246251565404236316680908203125"])
+    else:
+        samples.extend(["1e-45", "1.17549435e-38", "3.4028234663852886e38"])
+    if not edits and rng.choice([False, True]):
+        number = rng.choice(samples)
+    else:
+        # Fewer than ten integral digits and a bounded exponent guarantee
+        # a finite value before mutation. Keep long tails for sticky bits.
+        exponent = rng.randint(-330, 298) if wide else rng.randint(-50, 28)
+        places = rng.choice([1, 2, 4, 7, 9, 17, 25, 50, 100, 800])
+        fraction = "".join(rng.choices("0123456789", k=places))
+        number = f"{rng.randrange(1_000_000_000)}.{fraction}{rng.choice('eE')}{exponent:+d}"
+    token = number + suffix
+    for _ in range(edits):
+        at = rng.randrange(len(token) + 1)
+        fragment = rng.choice(["", "_", "__", ".", "e", "E-", "e+9999999", "f64", "f32",
+                               "0", "9", "00", "1", "f", "0x", "0b", "i64", "π", "９"])
+        token = token[:at] + fragment + token[at + rng.randrange(3):]
+    return f"// 🫖 seed {seed}\nfn sample() -> {kind} {{ {sign}{token} }}\n", edits
+
+
+def generate(seed, declarations=False):
+    rng = random.Random(seed)
+    if declarations:
+        prefix = []
+        tokens = rng.choice(DECLARATIONS).split()
+        words = HEADER_POOL
+    else:
+        body = rng.choice(SAMPLES).split()
+        prefix = "fn id < T > ( T x ) -> T { x } fn main ( ) {".split()
+        tokens = [*prefix, *body, "}"]
+        words = POOL
+    edits = 0 if seed % 11 == 0 else rng.randint(1, 5)
+    for _ in range(edits):
+        i = rng.randrange(0 if seed % 3 == 0 else len(prefix), len(tokens))
+        j = min(len(tokens), i + rng.randrange(1, 4))
+        choice = rng.randrange(6)
+        if choice == 0:
+            del tokens[i:j]
+        elif choice == 1:
+            tokens[i:j] = tokens[i:j] * 2
+        elif choice == 2:
+            tokens[i:j] = reversed(tokens[i:j])
+        elif choice == 3:
+            tokens.insert(i, rng.choice(words))
+        elif choice == 4:
+            tokens[i] = rng.choice(words)
+        else:
+            tokens[i] += rng.choice(["_", "?", "0", "=", '"', ">"])
+        if len(tokens) <= len(prefix):
+            break
+    return "// 🫖 seed " + str(seed) + "\n" + " ".join(tokens) + "\n", edits
+
+
+# Check ordinary client code alongside two source units of the same module.
+# Its constructor and method can use the field that is hidden from clients.
+def field_modules(root):
+    types = root / "records.rv"
+    methods = root / "methods.rv"
+    types.write_text("""module market;
+pub struct Quote<T>(private T price, int units);
+pub struct Open<T>(T price, int units);
+pub fn quote<T>(T value, int units) -> Quote<T> { Quote(value, units) }
+""", encoding="utf-8")
+    methods.write_text("""module market;
+impl<T> Quote<T> {
+    pub fn read(self) -> T { self.price }
+    pub fn change(self, T p) -> Quote<T> { Quote::{ price: p, ..self } }
+}
+""", encoding="utf-8")
+    return (types, methods)
+
+
+def generate_constructors(seed):
+    rng = random.Random(seed)
+    ty, item = rng.choice([
+        ("int", str(rng.getrandbits(64))), ("bool", "false"), ("text", '"月 🐛"'),
+        ("list<int>", "[1,2,3]"), ("option<list<int>>", "some([1,2])"),
+        ("(text,int)", '("🌊",42)'),
+    ])
+    explicit = f"::<{ty}>" if rng.getrandbits(1) else ""
+    count = rng.choice([0, 1, 65536, 2**64 - 1])
+    head = (f"// constructor seed {seed}\n"
+            "enum Entry<T> { One(T), Pair(T,T), Clear, Named { T value, int count }, "
+            "Names { int title, int table } }\n"
+            f"fn sample(Entry<{ty}> x) {{ let mark = \"雪 🌱\"; ")
+    start = f"let y: Entry<{ty}> = "
+    ctor = f"Entry{explicit}::"
+    owner = f"@Entry@{explicit}::"
+    # The marker indicates the whole erroneous token, including the owner
+    # of a constructor that is missing its payload. Keep two similarly
+    # spelled fields to distinguish a tie from an already supplied name.
+    cases = [
+        (start + ctor + "Clear;", "", ""),
+        (start + ctor + f"One({item});", "", ""),
+        (start + ctor + f"Pair({item},{item},);", "", ""),
+        (start + ctor + f"Named::{{count:{count},value:{item}}};", "", ""),
+        (start + ctor + "Names::{title:2,table:1};", "", ""),
+        ("if let Entry::Named::{value: v,..} = x {}", "", ""),
+        ("if let Entry::Names::{title, table} = x {}", "", ""),
+        ("if let Entry::Pair(_,_) = x {}", "", ""),
+        ("if let Entry::One(_) | Entry::Clear = x {}", "", ""),
+        (start + ctor + "@Clear@();", "Entry::Clear has no payload", ""),
+        (start + owner + "Clear::{};", "Entry::Clear has no payload", ""),
+        (start + ctor + "@One@();", "Entry::One expects 1 argument, got 0", ""),
+        (start + ctor + f"@One@({item},{item});", "Entry::One expects 1 argument, got 2", ""),
+        (start + ctor + f"@Pair@({item});", "Entry::Pair expects 2 arguments, got 1", ""),
+        (start + owner + "Pair;", "Entry::Pair expects 2 arguments in parentheses", ""),
+        (start + ctor + "@Named@(1,2);", "Entry::Named expects named fields", ""),
+        (start + owner + "Named::{};", "missing field count in Entry::Named", ""),
+        (start + owner + f"Named::{{count:{count}}};", "missing field value in Entry::Named", ""),
+        (start + ctor + "Named::{@zebra@:1,apple:2};", "unknown field zebra in Entry::Named", ""),
+        (start + ctor + f"Named::{{@vaule@:{item},count:{count}}};",
+         "unknown field vaule in Entry::Named", "value"),
+        (start + ctor + "Names::{@tible@:1};", "unknown field tible in Entry::Names", ""),
+        (start + ctor + "Names::{@tible@:1,title:3};", "unknown field tible in Entry::Names", "table"),
+        (start + ctor + "Names::{title:1,@title@:2};", "duplicate field title", ""),
+        ("if let @Entry@::Clear(_) = x {}", "Entry::Clear has no payload", ""),
+        ("if let @Entry@::One::{value} = x {}", "Entry::One expects 1 argument in parentheses", ""),
+        ("if let @Entry@::Pair(_,_,_) = x {}", "Entry::Pair expects 2 arguments, got 3", ""),
+        ("if let @Entry@::Named::{value} = x {}", "missing field count in Entry::Named", ""),
+        ("if let Entry::Named::{@coun@,..} = x {}", "unknown field coun in Entry::Named", "count"),
+        ("if let Entry::Names::{table,@tible@,..} = x {}", "unknown field tible in Entry::Names", "title"),
+        ("if let Entry::Names::{table,title,@tible@} = x {}", "unknown field tible in Entry::Names", ""),
+    ]
+    # A guarded arm can fail, even if the guard happens to be literal true.
+    variants = ["One(_)", "Pair(_,_)", "Clear", "Named::{..}", "Names::{..}"]
+    rng.shuffle(variants)
+    name = variants[0].split("(")[0].split(":")[0]
+    arms = " ".join(f"Entry::{v} {{}}" for v in variants[1:])
+    guard = f"Entry::{variants[0]} if true {{}}"
+    message = f"match needs an unconditional arm for Entry::{name} or a final _ arm"
+    cases.extend([
+        (f"match x {{ {arms} Entry::{variants[0]} {{}} }}", "", ""),
+        (f"match x {{ {arms} {guard} _ {{}} }}", "", ""),
+        (f"@match@ x {{ {arms} }}", message, ""),
+        (f"@match@ x {{ {guard} {arms} }}", message, ""),
+    ])
+    source, message, hint = cases[seed % len(cases)]
+    return marked_case(head, source, message, hint)
+
+
+def marked_case(head, source, message="", hint="", code=None):
+    if not message:
+        return head + source + " }\n", None
+    prefix, token, suffix = source.split("@")
+    offset = len((head + prefix).encode())
+    help_lines = [f"did you mean `{hint}`?"] if hint else []
+    expected = (code, message, help_lines, offset, offset + len(token.encode()))
+    return head + prefix + token + suffix + " }\n", expected
+
+
+def generate_calls(seed):
+    rng = random.Random(seed)
+    head = (f"// call seed {seed}\n"
+            "struct Tag(int first, int second);\n"
+            "fn combine(int first, int second, int third = first, int fourth = second) -> int {\n"
+            "    first ^ second ^ third ^ fourth\n"
+            "}\n"
+            'fn sample() { let mark = "雪 🐦"; ')
+    names = ["first", "second", "third", "fourth"]
+    values = [str(rng.getrandbits(64)) for _ in names]
+    labels = [f"{k}: {v}" for k, v in zip(names, values)]
+    # Required slots are present in the control call. Optional arguments
+    # can be omitted independently. Only shuffle the labeled suffix.
+    count = rng.randrange(3)
+    suffix = [labels[i] for i in range(count, 4) if i < 2 or rng.getrandbits(1)]
+    rng.shuffle(suffix)
+    control = ", ".join(values[:count] + suffix)
+    i = rng.randrange(4)
+    name, value = names[i], values[i]
+    typo = ["frist", "secod", "thrid", "foruth"][i]
+    duplicate = f"argument {name} was supplied more than once"
+    last = ", ".join(values[:i+1])
+    order = "positional arguments must come before named arguments"
+    target = "named arguments need a function declared in RustV source or a standard module operation"
+    missing = f"expected a value for argument {name}"
+    wrong, kind = rng.choice([("mark", "text"), ('"☂"', "text"), ("true", "bool")])
+    typed = labels.copy()
+    typed[i] = f"{name}: @{wrong}@"
+    cases = [
+        (f"combine({control},);",),
+        (f"combine(second: {value}, first: combine({control}));",),
+        (f"combine({', '.join(reversed(labels))});",),
+        (f"combine({labels[i]}, @{name}@: 0);", duplicate),
+        (f"combine({last}, @{name}@: 1);", duplicate),
+        (f"combine(@{typo}@: {value});", f"unknown parameter {typo}", name),
+        (f"combine({control}, @xylophone@: 2);", "unknown parameter xylophone"),
+        (f"combine({labels[i]}, @{value}@);", order),
+        (f"combine({labels[i]}, @combine@(1,2));", order),
+        (f"combine({name}:@)@;", missing),
+        (f"combine({name}: @,@ first: {value});", missing),
+        (f"combine({labels[1]}, {labels[3]}@)@;", "missing argument first"),
+        (f"combine({values[0]}, {labels[2]},@)@;", "missing argument second"),
+        (f"combine({', '.join(typed)});", f"expected `int`, found `{kind}`", "", "E0308"),
+        (f"@combine@({', '.join(values)}, 0);", "combine expects 4 arguments, got 5"),
+        (f"Tag(@first@: {value}, second: 0);", "use Record::{ field: value } for named record fields"),
+        ('print(@message@: mark);', target),
+        (f"let f: fn(int)->int = |x| {{ x }}; f(@{name}@: {value});", target),
+        (f"combine(1, 2, @雪@: {value});", "unexpected character '雪'"),
+    ]
+    return marked_case(head, *cases[seed % len(cases)])
+
+
+def generate_fields(seed):
+    rng = random.Random(seed)
+    ns = rng.choice(["m", "catalog", "offers"])
+    ty, value = rng.choice([
+        ("int", str(rng.getrandbits(64))), ("bool", rng.choice(["true", "false"])),
+        ("text", '"月 🐛"'), ("list<int>", "[0,1,2]"), ("option<int>", "some(42)"),
+        ("(int,bool)", "(0,false)"),
+    ])
+    record = f"{ns}.Quote"
+    ctor = f"{ns}.@Quote@"
+    good = f"{ns}.Open"
+    explicit = f"::<{ty}>" if rng.choice([False, True]) else ""
+    units = rng.choice([0, 1, 255, 65536, 2**64-1])
+    # Each cycle exercises the same operations with different payloads.
+    # Mark the offending identifier before computing its UTF-8 offset.
+    cases = [
+        ("E0451", f"let bad = {ctor}::<{ty}>({value},0);"),
+        ("E0451", f"let bad = {ctor}({value},0);"),
+        ("E0451", f"let bad = {ctor}::{{units:0,price:{value}}};"),
+        ("E0451", f"let bad = {ctor}::{{units:0,..q}};"),
+        ("E0451", f"let bad = {ctor}::{{price:{value},..q}};"),
+        ("E0451", f"let make: fn({ty},int) -> Row<{ty}> = {ctor};"),
+        ("E0616", "let v = q.@price@;"),
+        ("E0616", f"q.@price@ = {value};"),
+        ("E0616", f"let mut a = [q]; a[0].@price@ = {value};"),
+        ("E0616", f"let x = {good}(q,0).price.@price@;"),
+        ("E0616", "let v = [q][0].@price@;"),
+        ("E0616", f"let v = {ns}.quote({value},0).@price@;"),
+        ("E0616", f"let f: fn(Row<{ty}>) -> {ty} = |x| x.@price@;"),
+        ("E0616", f"let {record}::{{ @price@, .. }} = q;"),
+        ("E0616", f"if let {record}::{{ @price@: p, .. }} = q {{ let x = p; }}"),
+        ("E0616", f"for {record}::{{ @price@: p, .. }} in [q] {{ let x = p; }}"),
+        ("E0616", f"let x = match q {{ {record}::{{ @price@: p, .. }} {{ p }} }};"),
+        ("E0609", "let v = q.@missing@;"),
+        (None, f"let v: {ty} = q.read();"),
+        (None, f"let v = q.change({value}).read();"),
+        (None, f"let {record}::{{ units, .. }} = q;"),
+        (None, f"let mut a = [q]; a[0].units = {units};"),
+        (None, f"let v = {good}{explicit}({value},0); let x: {ty} = v.price;"),
+        (None, f"let mut v = {good}({value},0); v.price = {value};"),
+        (None, f"let v = {good}({value},0); let x = {good}::{{units:{units},..v}};"),
+        (None, f"let x = {good}(q,0).price.read();"),
+        (None, f"let x = match q {{ {record}::{{ units, .. }} {{ units }} }};"),
+    ]
+    code, statement = cases[seed % len(cases)]
+    source = (f"// 🫖 seed {seed}\nuse local market as {ns};\ntype Row<T> = {record}<T>;\n"
+              f"fn sample() -> result<unit> {{\n"
+              f"    let mut q: Row<{ty}> = {ns}.quote{explicit}({value},{units});\n"
+              f'    let label = "値 📐"; {statement}\n    ok(())\n}}\n')
+    if code is None:
+        return source, None
+    before, token, after = source.split("@")
+    start = len(before.encode())
+    return before + token + after, (code, start, start + len(token.encode()))
+
+
+SHAPE_HEADER = """use std json as api;
+use std graph as g;
+struct Pair<A, B>(A first, B second);
+struct Holder<T>(T value);
+struct Numeric<X: integer, Y: integer>(X x, Y y);
+type Wrap<T> = Holder<T>;
+type Digits<A, B> = Numeric<A, B>;
+"""
+INTEGERS = ["int", "i64", "i8", "u8", "i16", "u16", "i32", "u32"]
+# Pair each source type with its diagnostic spelling, including resolved
+# module aliases. An invalid constrained argument must identify its own
+# first token, even if the other argument has the very same spelling.
+NONINTEGERS = ["text", "bytes", "bool", "f32", "f64", "array<u8, 2>", "list<int>",
+               "(text, int)", "option<text>", "fn(text, bool) -> int", "Pair<int, text>", "api.Value"]
+
+
+def shape_wrapper(rng, item):
+    for _ in range(rng.randrange(5)):
+        item = rng.choice([f"option<{item}>", f"({item}, text)", f"Pair<bool, {item}>",
+                           f"array<{item}, {rng.choice([1, 2, 8])}>", f"list<{item}>", f"Wrap<{item}>",
+                           f"result<{item}>", f"(fn(int, {item}) -> text, u8)"])
+    return item
+
+
+def generate_shapes(seed):
+    """Declare a type, recording expected diagnostics before any driver runs."""
+    rng = random.Random(seed)
+    errors = []
+
+    def marked(token, code, message):
+        errors.append((code, message))
+        return "\0" + token + "\0"
+
+    def argument(word, message):
+        first = "(" if word.startswith("(") else word.split("<")[0].split("(")[0].split(".")[0]
+        return marked(first, "E0277", message) + word[len(first):]
+
+    mode = seed % 12
+    if mode < 4:
+        number = rng.choice(INTEGERS)
+        leaf = rng.choice(INTEGERS + NONINTEGERS)
+        item = [f"Pair<{leaf}, api.Value>", f"Digits<{number}, {rng.choice(INTEGERS)}>",
+                f"g.Graph<({number}, text)>", f"Holder<({leaf}, {leaf})>"][mode]
+    elif mode < 7:
+        if mode == 4:
+            name, expected, code = rng.choice([("Holder", 1, None), ("Wrap", 1, None), ("Pair", 2, None)])
+            prefix, label = "", name
+        else:
+            prefix, name, label, expected = (("g.", "Graph", "graph.Graph", 1) if mode == 5 else
+                                             ("api.", "Value", "json.Value", 0))
+            code = "E0107"
+        actual = rng.choice([i for i in [0, 1, 2, 3, 4, 8, 16] if i != expected])
+        args = [shape_wrapper(rng, rng.choice(NONINTEGERS)) for _ in range(actual)]
+        suffix = "" if expected == 1 else "s"
+        item = prefix + marked(name, code, f"{label} expects {expected} type argument{suffix}, got {actual}")
+        if actual:
+            item += "<" + ", ".join(args) + rng.choice([">", ",>"])
+    elif mode < 10:
+        bad = rng.choice(NONINTEGERS)
+        pair = [bad, bad]
+        if mode != 9:
+            pair[mode - 7] = rng.choice(INTEGERS)
+        display = bad.replace("api.Value", "json.Value")
+        issue = f"the `integer` bound requires an integer type, found `{display}`"
+        args = [argument(word, issue) if word == bad else word for word in pair]
+        item = rng.choice(["Numeric", "Digits"]) + "<" + ", ".join(args) + ">"
+    elif mode == 10:
+        word, display = rng.choice([("f32", "f32"), ("f64", "f64"), ("api.Value", "json.Value"),
+                                    ("(int, f64)", "f64"), ("fn(int) -> text", "fn(int) -> text")])
+        key = argument(word, f"expected a totally ordered type, found `{display}`")
+        item = rng.choice([f"set<{key}>", f"map<{key}, int>", f"g.Graph<{key}>"])
+    else:
+        name = "Absent" + str(rng.randrange(10000))
+        item = "api." + marked(name, "E0412", f"unknown type `json.{name}`")
+    item = shape_wrapper(rng, item)
+    output = "{}" if errors else f"-> {item} {{ value }}"
+    source = f"// 🌿 seed {seed}\n{SHAPE_HEADER}fn sample({item} value) {output}\n"
+    pieces = source.split("\0")
+    text = pieces[0]
+    expected = []
+    for (code, message), token, tail in zip(errors, pieces[1::2], pieces[2::2], strict=True):
+        start = len(text.encode())
+        expected.append((code, message, start, start + len(token.encode())))
+        text += token + tail
+    return text, expected or None
+
+
+def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
+             shapes=False, constructors=False, calls=False):
+    expected = None
+    if constructors or calls:
+        text, expected = generate_calls(seed) if calls else generate_constructors(seed)
+        edits = expected is not None
+    elif shapes:
+        text, expected = generate_shapes(seed)
+        edits = expected is not None
+    elif modules:
+        text, expected = generate_fields(seed)
+        edits = expected is not None
+    elif records or arguments:
+        text, expected = generate_record(seed) if records else generate_arguments(seed)
+        edits = expected is not None
+    else:
+        text, edits = generate_float(seed) if floats else generate(seed, declarations)
+    raw = text.encode()
+    path = root / f"case-{seed}.rv"
+    path.write_bytes(raw)
+    baseline = None
+    emitted = None
+    output = path.with_suffix(".rs")
+    try:
+        for driver in drivers:
+            proc = subprocess.run([driver, "check", "--fast", "--lib", "--json", path, *modules],
+                                  capture_output=True, timeout=10, env=dict(os.environ, PATH=""))
+            assert proc.returncode in (0, 1) and not proc.stderr, (driver, proc)
+            response = json.loads(proc.stdout)
+            rows = response["diagnostics"]
+            assert response["ok"] == (not rows) == (proc.returncode == 0), response
+            assert len(rows) <= 64 and (edits or not rows), rows
+            if (constructors or calls) and expected:
+                assert len(rows) == 1, (driver, expected, response)
+                issue = rows[0]
+                at = issue["location"]
+                assert issue["severity"] == "error" and Path(at["path"]) == path, issue
+                actual = (issue["code"], issue["message"], issue["help"], at["start"], at["end"])
+                assert actual == expected, (driver, expected, response)
+            elif shapes and expected:
+                actual = [(row["code"], row["message"], row["location"]["start"], row["location"]["end"])
+                          for row in rows]
+                assert actual == expected, (driver, expected, response)
+            elif modules and expected:
+                assert len(rows) == 1, (driver, expected, response)
+                location = rows[0]["location"]
+                assert Path(location["path"]) == path, (driver, path, response)
+                actual = (rows[0]["code"], location["start"], location["end"])
+                assert actual == expected, (driver, expected, response)
+            elif arguments and expected:
+                # Empty brackets fail at the opening '<'. An arity mismatch
+                # is known only after the last complete argument was read.
+                pos = raw.index(b"::<") + 2 if b"::<>" in raw else raw.rindex(b">")
+                assert len(rows) == 1 and rows[0]["message"] == expected, (driver, expected, response)
+                location = rows[0]["location"]
+                assert (location["start"], location["end"]) == (pos, pos + 1), (driver, pos, response)
+            elif expected:
+                assert any(expected in row["message"] for row in rows), (driver, expected, response)
+            for row in rows:
+                at = row["location"]
+                assert at and 0 <= at["start"] <= at["end"] <= len(raw), row
+                prefix = raw[:at["start"]].decode()
+                raw[at["start"]:at["end"]].decode()
+                assert at["line"] == prefix.count("\n") + 1, row
+                assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
+            assert baseline is None or baseline == response, (driver, baseline, response)
+            baseline = response
+            if (floats or records or arguments or modules or shapes or constructors or calls) and response["ok"]:
+                # Compare lowering in addition to the frontend diagnostics.
+                emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
+                subprocess.run([driver, *emit, path, *modules, "-o", output],
+                               check=True, capture_output=True, timeout=10)
+                code = output.read_bytes()
+                output.unlink()
+                assert emitted is None or emitted == code, (driver, emitted[-160:], code[-160:])
+                emitted = code
+    except Exception as exc:
+        raise AssertionError(f"{text}{exc}") from exc
+    finally:
+        path.unlink()
+        output.unlink(missing_ok=True)
+    return text if response["ok"] else None
+
+
+def check_native(root, driver, seed, text, modules=()):
+    # Never execute a generated program. The native type checker is an
+    # independent check on programs accepted by every frontend stage.
+    path = root / f"accepted-{seed}.rv"
+    path.write_bytes(text.encode())
+    try:
+        result = subprocess.run([driver, "check", "--lib", path, *modules],
+                                encoding="utf-8", errors="replace", capture_output=True, timeout=60)
+        if result.returncode:
+            raise AssertionError(f"{text}{driver} rejected an accepted case\n{result.stderr}")
+    finally:
+        path.unlink()
+
+
+def check_sample_groups(root, driver, programs, modules=()):
+    # Only identical imports can be shared. In particular, "api" can
+    # stand for different libraries in different generated programs.
+    groups = {}
+    for seed, source in programs:
+        comment, _, rest = source.partition("\n")
+        imports, marker, sample = rest.partition("fn sample(")
+        assert marker, source
+        groups.setdefault(imports, []).append((seed, comment, sample))
+    for imports, group in groups.items():
+        for index in range(0, len(group), 16):
+            batch = group[index:index + 16]
+            body = imports + "".join(f"{comment}\nfn sample_{i}({sample}"
+                                     for i, (_, comment, sample) in enumerate(batch))
+            check_native(root, driver, batch[0][0], body, modules)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    corpus = cli.add_mutually_exclusive_group()
+    corpus.add_argument("--declarations", action="store_true", help="mutate headers, constraints and array sizes")
+    corpus.add_argument("--floats", action="store_true", help="mutate numeric literals and compare emitted code")
+    corpus.add_argument("--records", action="store_true", help="check record attributes and emitted schemas")
+    corpus.add_argument("--arguments", action="store_true", help="check explicit type counts and aliases")
+    corpus.add_argument("--fields", action="store_true", help="check field privacy and diagnostic spans across modules")
+    corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
+    corpus.add_argument("--constructors", action="store_true", help="check variant payloads, field hints and matches")
+    corpus.add_argument("--calls", action="store_true", help="check labels, default arguments and call diagnostics")
+    cli.add_argument("--native", action="store_true",
+                     help="also type-check each distinct accepted case with the last native driver")
+    cli.add_argument("--seed", type=int, default=1000)
+    cli.add_argument("--cases", type=int, default=192)
+    cli.add_argument("--jobs", type=int, default=3)
+    cli.add_argument("drivers", type=Path, nargs="*", default=DEFAULT_DRIVERS)
+    args = cli.parse_args()
+    if min(args.cases, args.jobs) < 1:
+        cli.error("cases and jobs must be positive")
+    with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
+        seeds = range(args.seed, args.seed + args.cases)
+        root = Path(tmp)
+        modules = field_modules(root) if args.fields else ()
+        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
+                                                 args.records, args.arguments, modules, args.shapes, args.constructors,
+                                                 args.calls), seeds)
+        total = 0
+        distinct = {}
+        for seed, text in zip(seeds, results):
+            if text is None:
+                continue
+            total += 1
+            if args.native:
+                # The seed comment is the only difference between many
+                # pristine samples. Keep the first seed for reproduction.
+                distinct.setdefault(text.partition("\n")[2], (seed, text))
+        if args.arguments or args.fields or args.shapes or args.constructors or args.calls:
+            check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
+        elif args.floats or args.records:
+            # Each case declares a single item. Use unique names within
+            # a batch and retain all seed comments for replay.
+            unique = list(distinct.values())
+            size = 16 if args.records else 64
+            for i in range(0, len(unique), size):
+                group = unique[i:i + size]
+                if args.records:
+                    body = RECORD_IMPORTS + "".join(
+                        text.replace(RECORD_IMPORTS, "", 1).replace("struct Entry", f"struct Entry_{j}", 1)
+                        for j, (_, text) in enumerate(group))
+                else:
+                    body = "".join(text.replace("fn sample(", f"fn sample_{j}(", 1)
+                                   for j, (_, text) in enumerate(group))
+                check_native(root, args.drivers[-1], group[0][0], body)
+        else:
+            for seed, text in distinct.values():
+                check_native(root, args.drivers[-1], seed, text)
+    cases = "case" if args.cases == 1 else "cases"
+    stages = "stage" if len(args.drivers) == 1 else "stages"
+    print(f"{args.cases} {cases} from seed {args.seed} across {len(args.drivers)} {stages}, "
+          f"{total} accepted and {args.cases - total} rejected")
+    if args.native:
+        print(f"Native checks passed for {len(distinct)} distinct accepted inputs")
+
+
+if __name__ == "__main__":
+    main()

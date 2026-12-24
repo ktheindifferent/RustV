@@ -181,7 +181,7 @@ fn ssh_bridge(root: &Path, expected: &str) -> Result<SshBridge, String> {
 
     let directory = rustv_temp::Entry::scratch().map_err(|e| e.to_string())?;
     let helper = directory.path().join("ssh");
-    std::fs::write(&helper, include_str!("lfs_ssh.py")).map_err(|e| e.to_string())?;
+    std::fs::write(&helper, include_str!("git/lfs_ssh.py")).map_err(|e| e.to_string())?;
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o555))
         .map_err(|e| e.to_string())?;
     let listener =
@@ -388,7 +388,7 @@ fn run(
             "900",
             "/bin/sh",
             "-ec",
-            include_str!("lfs_sync.sh"),
+            include_str!("git/lfs_sync.sh"),
             "rustv-lfs",
             phase,
             expected,

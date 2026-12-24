@@ -13,7 +13,7 @@ mod host;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/library_archive.rs"));
 
 use self::rustv as hashes;
-#[path = "../../../stdlib/modules/sha256_stream.rs"]
+#[path = "../../../stdlib/modules/hash/sha256_stream.rs"]
 mod stream;
 pub(crate) use stream::Sha256;
 

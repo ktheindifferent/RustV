@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Exercise lifecycle races without sleep-based assertions.
+use rustv_modules::task::*;
+use std::{
+    collections::BTreeMap,
+    future::{pending, Future},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+use tokio::sync::{Barrier, Notify};
+
+#[tokio::test]
+async fn process_capacity() {
+    assert_eq!(
+        rv_cpu_count().await,
+        std::thread::available_parallelism().map_or(1, |count| count.get() as u64),
+    );
+}
+
+mod policy {
+    #![allow(unused_braces, unused_parens, non_snake_case)]
+    mod host {
+        pub(super) async fn rv_available_cpus() -> Option<u64> {
+            None
+        }
+    }
+    use rustv_std::RvAction;
+    include!("../../../build/task.rs");
+
+    #[tokio::test]
+    async fn unavailable_and_oversized_requests() {
+        assert_eq!(rv_cpu_count().await, 1);
+        for available in [0, 1, 2, 12, 16, 17, u64::MAX] {
+            for requested in [0, 1, 7, 16, 17, u64::MAX] {
+                let capacity = available.clamp(1, 16);
+                let expected = if requested == 0 {
+                    capacity
+                } else {
+                    capacity.min(requested)
+                };
+                assert_eq!(rv__worker_limit(requested, available, 16).await, expected);
+            }
+        }
+        assert_eq!(rv__worker_limit(2, 8, 0).await, 1);
+    }
+}
+
+async fn bounded(test: impl Future<Output = ()>) {
+    tokio::time::timeout(Duration::from_secs(15), test)
+        .await
+        .expect("pool stalled");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn persistent_workers_and_order() {
+    bounded(async {
+        let pool = rv_pool(4).await.unwrap();
+        let mut identities = BTreeMap::new();
+        for iteration in 0..100 {
+            let barrier = Arc::new(Barrier::new(4));
+            let results = rv_scope(pool.clone(), async |scope| {
+                for n in 0..4 {
+                    let gate = barrier.clone();
+                    let pool = pool.clone();
+                    rv_fork(scope.clone(), n, move |n| async move {
+                        gate.wait().await;
+                        Ok((n, rv_worker_index(pool).await.unwrap(), tokio::task::id()))
+                    })
+                    .await?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let mut current = BTreeMap::new();
+            for (i, &(n, worker, id)) in results.as_slice().iter().enumerate() {
+                assert_eq!(n, i);
+                assert!(current.insert(worker, id).is_none());
+            }
+            assert_eq!(current.len(), 4);
+            if iteration == 0 {
+                identities = current;
+            } else {
+                assert_eq!(identities, current);
+            }
+        }
+        rv_close_pool(pool).await.unwrap();
+    })
+    .await;
+}
+
+struct CountDrop(Arc<AtomicUsize>);
+impl Drop for CountDrop {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn drain_on_failure_and_panic() {
+    bounded(async {
+        let pool = rv_pool(2).await.unwrap();
+        for panic in [false, true] {
+            let gate = Arc::new(Barrier::new(2));
+            let drops = Arc::new(AtomicUsize::new(0));
+            let failed = rv_scope(pool.clone(), async |scope| {
+                let a = gate.clone();
+                rv_fork(
+                    scope.clone(),
+                    CountDrop(drops.clone()),
+                    move |guard| async move {
+                        a.wait().await;
+                        pending::<()>().await;
+                        drop(guard);
+                        Ok(1)
+                    },
+                )
+                .await?;
+                let b = gate.clone();
+                rv_fork(scope, (), move |_| async move {
+                    b.wait().await;
+                    if panic {
+                        panic!("failed job");
+                    }
+                    Err("child error".into())
+                })
+                .await?;
+                // A failing child interrupts even an indefinitely blocked body.
+                pending().await
+            })
+            .await;
+            assert_eq!(
+                failed.err().as_deref(),
+                Some(if panic {
+                    "task scope child panicked"
+                } else {
+                    "child error"
+                })
+            );
+            assert_eq!(drops.load(Ordering::SeqCst), 1);
+        }
+        let okay = rv_scope(pool.clone(), async |scope| {
+            rv_fork(scope, 5, |n| async move { Ok(n + 1) }).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(okay.as_slice(), &[6]);
+        rv_close_pool(pool).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dropping_caller_cancels_queued_and_running_work() {
+    bounded(async {
+        let pool = rv_pool(1).await.unwrap();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let entered = Arc::new(Notify::new());
+        let full = Notify::new();
+        let mut caller = Box::pin(rv_scope(pool.clone(), async |scope| {
+            let started = entered.clone();
+            rv_fork(
+                scope.clone(),
+                CountDrop(drops.clone()),
+                move |guard| async move {
+                    started.notify_one();
+                    pending::<()>().await;
+                    drop(guard);
+                    Ok(())
+                },
+            )
+            .await?;
+            entered.notified().await;
+            rv_fork(
+                scope.clone(),
+                CountDrop(drops.clone()),
+                |guard| async move {
+                    drop(guard);
+                    panic!("cancelled job was executed");
+                },
+            )
+            .await?;
+            full.notify_one();
+            rv_fork(scope, (), |_| async { Ok(()) }).await?;
+            panic!("unbounded submission");
+        }));
+        tokio::select! {
+            biased;
+            _ = &mut caller => panic!("caller finished early"),
+            _ = full.notified() => (),
+        }
+        drop(caller);
+        rv_close_pool(pool).await.unwrap();
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn closing_drains_accepted_jobs_and_rejects_waiters() {
+    bounded(async {
+        let pool = rv_pool(1).await.unwrap();
+        let block = Arc::new(Notify::new());
+        let full = Notify::new();
+        let mut caller = Box::pin(rv_scope(pool.clone(), async |scope| {
+            let start = block.clone();
+            rv_fork(scope.clone(), 1, move |n| async move {
+                start.notified().await;
+                Ok(n)
+            })
+            .await?;
+            rv_fork(scope.clone(), 2, |n| async move { Ok(n) }).await?;
+            full.notify_one();
+            let failed = rv_fork(scope, 3, |n| async move { Ok(n) }).await;
+            assert_eq!(failed.err().as_deref(), Some("worker pool is closed"));
+            block.notify_one();
+            Ok(())
+        }));
+        tokio::select! {
+            _ = &mut caller => panic!("submitted past capacity"),
+            _ = full.notified() => (),
+        }
+        let (values, first, second) =
+            tokio::join!(caller, rv_close_pool(pool.clone()), rv_close_pool(pool));
+        assert_eq!(values.unwrap().as_slice(), &[1, 2]);
+        first.unwrap();
+        second.unwrap();
+    })
+    .await;
+}
+
+// A native payload can call back into the cache during Drop. Allow a
+// helper to observe the cache before each destructor returns. A timeout
+// bounds the failure if a regression drops the old value under the lock.
+#[tokio::test]
+async fn cache_payload_cleanup_can_reenter() {
+    struct Probe(Cache<Probe>, Arc<AtomicUsize>);
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            let cache = self.0.clone();
+            let runtime = tokio::runtime::Handle::current();
+            let (finished, done) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let keys = runtime.block_on(rv_cache_keys(cache));
+                let _ = finished.send(keys);
+            });
+            if done.recv_timeout(Duration::from_secs(5)).is_ok() {
+                self.1.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let ready = Arc::new(AtomicUsize::new(0));
+    let cache = rv_cache(1).await;
+    for key in ["a", "a", "b"] {
+        rv_cache_put(
+            cache.clone(),
+            key.into(),
+            Probe(cache.clone(), ready.clone()),
+        )
+        .await;
+    }
+    rv_cache_remove(cache.clone(), "b".into()).await;
+    rv_cache_put(
+        cache.clone(),
+        "c".into(),
+        Probe(cache.clone(), ready.clone()),
+    )
+    .await;
+    rv_cache_clear(cache).await;
+    assert_eq!(ready.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn saturating_retry_steps() {
+    assert!(retry_start(0, 1, 1).is_err());
+    assert_eq!(retry_start(4, u64::MAX, 10), Ok(10));
+    assert_eq!(retry_next(4, 1, 0, 10), Some((2, 0)));
+    assert_eq!(retry_next(4, 2, 4, 10), Some((3, 8)));
+    assert_eq!(retry_next(4, 3, 8, 10), Some((4, 10)));
+    let max = u64::MAX;
+    assert_eq!(retry_next(max, max - 1, max / 2 + 1, max), Some((max, max)));
+    assert_eq!(retry_next(max, max, max, max), None);
+}
+
+#[tokio::test]
+async fn gather_moves_non_clone_results_and_drains_errors() {
+    struct Ticket(u64);
+    let first = rv_group().await;
+    rv_submit(first.clone(), 7, |n| async move { Ticket(n) }).await;
+    let ready = tokio::spawn(rv_gather(first)).await.unwrap().unwrap();
+    assert_eq!(ready.as_slice()[0].0, 7);
+
+    let second = rv_group::<Result<Ticket, String>>().await;
+    rv_submit(second.clone(), (), |()| pending()).await;
+    rv_submit(second.clone(), (), |()| async {
+        Err("first failure".into())
+    })
+    .await;
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::spawn(rv_try_gather(second.clone())),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(matches!(outcome, Err(e) if e == "first failure"));
+    assert_eq!(rv_pending(second.clone()).await, 0);
+    rv_submit(second.clone(), 9, |n| async move { Ok(Ticket(n)) }).await;
+    assert_eq!(rv_try_gather(second).await.unwrap().as_slice()[0].0, 9);
+}
+
+#[tokio::test]
+async fn deep_cancellation_registers_and_drops_direct_waits() {
+    bounded(async {
+        let root = rv_cancellation().await;
+        let middle = rv_child(root.clone()).await;
+        let sibling = rv_child(root.clone()).await;
+        let mut leaf = middle.clone();
+        for _ in 0..4096 {
+            leaf = rv_child(leaf).await;
+        }
+        for _ in 0..4 {
+            let mut pending = std::pin::pin!(rv_wait_cancelled(leaf.clone()));
+            std::future::poll_fn(|cx| {
+                assert!(pending.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+        }
+        let mut registered = std::pin::pin!(rv_wait_cancelled(leaf.clone()));
+        std::future::poll_fn(|cx| {
+            assert!(registered.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        assert!(rv_cancel(middle).await);
+        registered.await;
+        assert!(rv_is_cancelled(leaf.clone()).await);
+        rv_wait_cancelled(leaf).await;
+        assert!(!rv_is_cancelled(sibling.clone()).await);
+        assert!(rv_cancel(root).await);
+        rv_wait_cancelled(sibling).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_panicking_body_releases_the_pool_after_suspending() {
+    bounded(async {
+        let pool = rv_pool(1).await.unwrap();
+        let failed: Result<rustv_std::RvList<u64>, _> = rv_scope(pool.clone(), async |scope| {
+            rv_fork(scope, 1, |_| async { pending().await }).await?;
+            tokio::task::yield_now().await;
+            panic!("failed body")
+        })
+        .await;
+        assert_eq!(failed.err().as_deref(), Some("task scope body panicked"));
+        let mut observed = 0;
+        let result = rv_scope(pool.clone(), async |scope| {
+            observed += 1;
+            rv_fork(scope, observed, |n| async move { Ok(n) }).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.as_slice(), &[1]);
+        assert_eq!(observed, 1);
+        rv_close_pool(pool).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn selecting_closed_and_duplicate_queues_preserves_other_values() {
+    use rustv_std::RvList;
+    bounded(async {
+        let closed = rv_channel_of::<u64>(1).await.unwrap();
+        drop(closed.p_sender);
+        let a = rv_channel_of(2).await.unwrap();
+        let b = rv_channel_of(2).await.unwrap();
+        let inputs = RvList::from_vec(vec![
+            closed.p_receiver,
+            a.p_receiver.clone(),
+            b.p_receiver.clone(),
+            a.p_receiver.clone(),
+        ]);
+        assert!(rv_select(RvList::<Receiver<u64>>::from_vec(vec![]))
+            .await
+            .is_none());
+        for _ in 0..4 {
+            let mut selection = std::pin::pin!(rv_select(inputs.clone()));
+            std::future::poll_fn(|cx| {
+                assert!(selection.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+        }
+        rv_send(a.p_sender, 11).await.unwrap();
+        rv_send(b.p_sender, 42).await.unwrap();
+        let one = rv_select(inputs.clone()).await.unwrap();
+        let two = rv_select(inputs.clone()).await.unwrap();
+        assert_ne!(one.p_value, two.p_value);
+        for hit in [one, two] {
+            assert!(matches!((hit.p_index, hit.p_value), (1 | 3, 11) | (2, 42)));
+        }
+        assert!(rv_select(inputs).await.is_none());
+    })
+    .await;
+}

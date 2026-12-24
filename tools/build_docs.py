@@ -18,6 +18,7 @@ import lesson_checks
 from docs_guides import GROUPS, check_fields, guides, index_examples, type_links
 from docs_licenses import write_notices
 from docs_read import api_routes, example_output, write_reading_view
+from sdk_packages import core_source
 from web_player import template as player_template
 
 DOCS = ROOT / "docs"
@@ -403,14 +404,14 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
         raise ValueError("missing Lantern helper library")
     for helper in ("lantern_pattern.rv", "lantern_grid.rv", "lantern_clock.rv", "lantern_rhythm.rv",
                    "lantern_scene.rv", "lantern_animation.rv"):
-        api.append((ROOT / "core" / helper).read_text())
+        api.append((ROOT / "core/lantern" / helper).read_text())
     # Native builds put the vector and collision helpers in one module.
     # The browser supplies the vector primitives as qualified SDK calls.
-    collision = (ROOT / "core/lantern_collision.rv").read_text()
+    collision = (ROOT / "core/lantern/lantern_collision.rv").read_text()
     api.append("use lantern;\n" + re.sub(r"(?<![.\w])(Vec3|add3)\b", r"lantern.\1", collision))
     for helper in ("lantern_rect.rv", "lantern_camera.rv", "lantern_mesh.rv", "lantern_movement.rv", "lantern_terrain.rv",
                    "lantern_burst.rv", "lantern_motion.rv"):
-        source = (ROOT / "core" / helper).read_text()
+        source = (ROOT / "core/lantern" / helper).read_text()
         api.append("use lantern;\n" + re.sub(r"(?<![.\w])(Vec2|Vec3)\b", r"lantern.\1", source))
     data = {
         "FONTS": json.loads((ROOT / "playground/fonts.json").read_text()),
@@ -436,27 +437,27 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
         raise ValueError("missing collections target boundary")
     libraries = {"lantern": api, "editing": [(ROOT / "core/editing.rv").read_text()],
                  "geo": [(ROOT / "core/geo.rv").read_text()],
-                 "fat": [(ROOT / "core/fat.rv").read_text(), (ROOT / "core/fat_tables.rv").read_text()],
+                 "fat": [(ROOT / "core/fat.rv").read_text(), (ROOT / "core/uefi/fat_tables.rv").read_text()],
                  "initrd": [(ROOT / "core/initrd.rv").read_text(), (ROOT / "core/cpio.rv").read_text()],
-                 "disk": [disk, (ROOT / "core/disk_tables.rv").read_text(), (ROOT / "core/disk_playground.rv").read_text()],
+                 "disk": [disk, (ROOT / "core/uefi/disk_tables.rv").read_text(), (ROOT / "core/uefi/disk_playground.rv").read_text()],
                  "unicode": [(ROOT / "core/unicode.rv").read_text()],
                  "buffer": [(ROOT / "core/buffer.rv").read_text()],
                  "packed": [(ROOT / "core/packed.rv").read_text()],
                  "elf": [(ROOT / "core/elf.rv").read_text()],
                  "pe": [(ROOT / "core/pe.rv").read_text()],
-                 "uefi": [(ROOT / "core/uefi.rv").read_text(), (ROOT / "core/uefi_serial.rv").read_text(),
-                          (ROOT / "core/uefi_ata.rv").read_text(),
-                          (ROOT / "core/uefi_io.rv").read_text(),
-                          (ROOT / "core/uefi_timer.rv").read_text(),
-                          (ROOT / "core/uefi_events.rv").read_text(),
-                          (ROOT / "core/uefi_fault.rv").read_text(),
-                          (ROOT / "core/uefi_link.rv").read_text()],
-                 "arduino": [(ROOT / f"core/{name}.rv").read_text()
+                 "uefi": [(ROOT / "core/uefi.rv").read_text(), (ROOT / "core/uefi/uefi_serial.rv").read_text(),
+                          (ROOT / "core/uefi/uefi_ata.rv").read_text(),
+                          (ROOT / "core/uefi/uefi_io.rv").read_text(),
+                          (ROOT / "core/uefi/uefi_timer.rv").read_text(),
+                          (ROOT / "core/uefi/uefi_events.rv").read_text(),
+                          (ROOT / "core/uefi/uefi_fault.rv").read_text(),
+                          (ROOT / "core/uefi/uefi_link.rv").read_text()],
+                 "arduino": [core_source(name).read_text()
                              for name in ("arduino", "arduino_records", "arduino_blocks", "arduino_control", "arduino_avr")],
                  "firmware": [(ROOT / "core/firmware.rv").read_text()],
                  "source": [(ROOT / path).read_text() for path in (
                      "core/source.rv", "compiler/scanner.rv", "compiler/integers.rv",
-                     "compiler/escapes.rv", "compiler/names.rv", "core/source_playground.rv")],
+                     "compiler/escapes.rv", "compiler/names.rv", "core/runtime/source_playground.rv")],
                  "modbus": [(ROOT / "core/modbus.rv").read_text()],
                  "mqtt": [(ROOT / "core/mqtt.rv").read_text()],
                  "wire": [(ROOT / "core/wire.rv").read_text()],
@@ -468,25 +469,25 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "dsp": [(ROOT / "core/dsp.rv").read_text()],
                  "html": [(ROOT / "core/html.rv").read_text()],
                  "webapp": [(ROOT / "core/webapp.rv").read_text()],
-                 "ui": [(ROOT / "core/ui.rv").read_text(), (ROOT / "core/ui_view.rv").read_text(), (ROOT / "core/ui_overlay.rv").read_text(), (ROOT / "core/ui_canvas.rv").read_text()],
+                 "ui": [(ROOT / "core/ui.rv").read_text(), (ROOT / "core/ui/ui_view.rv").read_text(), (ROOT / "core/ui/ui_overlay.rv").read_text(), (ROOT / "core/ui/ui_canvas.rv").read_text()],
                  "datagrid": [(ROOT / "core/datagrid.rv").read_text()],
                  "layout": [(ROOT / "core/layout.rv").read_text()],
                  "forms": [(ROOT / "core/forms.rv").read_text()],
                  "navigation": [(ROOT / "core/navigation.rv").read_text()],
-                 "autodiff": [(ROOT / ("core/" + part + ".rv")).read_text()
+                 "autodiff": [core_source(part).read_text()
                               for part in ("autodiff", "autodiff_ops", "autodiff_recurrent")],
                  "safetensors": [(ROOT / "core/safetensors.rv").read_text()],
-                 "sensors": [(ROOT / ("core/" + part + ".rv")).read_text()
+                 "sensors": [core_source(part).read_text()
                              for part in ("sensors", "sensors_trace")],
-                 "http_stream": [(ROOT / ("core/" + part + ".rv")).read_text()
+                 "http_stream": [core_source(part).read_text()
                                  for part in ("http_stream", "calendar", "utc", "http_date", "http_content", "http_response", "http_tus")],
                  "multipart": [(ROOT / "core/multipart.rv").read_text()],
                  "sse": [(ROOT / "core/sse.rv").read_text()],
                  "neural": [(ROOT / "core/neural.rv").read_text()],
-                 "tensor": [(ROOT / ("core/" + part + ".rv")).read_text()
+                 "tensor": [core_source(part).read_text()
                             for part in ("tensor", "tensor_quantized", "tensor_spatial")],
                  "tokenizer": [(ROOT / "core/tokenizer.rv").read_text()],
-                 "tracing": [(ROOT / "core/tracing.rv").read_text(), (ROOT / "core/json_string.rv").read_text()],
+                 "tracing": [(ROOT / "core/tracing.rv").read_text(), (ROOT / "core/json/json_string.rv").read_text()],
                  "transformer": [(ROOT / "core/transformer.rv").read_text()],
                  "grid": [(ROOT / "core/grid.rv").read_text()],
                  "collections": [collections],
@@ -494,8 +495,8 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "music": [(ROOT / "core/music.rv").read_text(), (ROOT / "core/notes.rv").read_text()],
                  "option": [(ROOT / "core/option.rv").read_text()],
                  "pcm": [(ROOT / "core/pcm.rv").read_text()],
-                 "physics": [(ROOT / "core" / name).read_text() for name in
-                             ("physics.rv", "physics_contacts.rv", "physics_solver.rv")],
+                 "physics": [core_source(name).read_text() for name in
+                             ("physics", "physics_contacts", "physics_solver")],
                  "resample": [(ROOT / "core/resample.rv").read_text()],
                  "result": [(ROOT / "core/result.rv").read_text()],
                  "seq": [(ROOT / "core/seq.rv").read_text()],

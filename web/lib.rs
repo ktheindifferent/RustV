@@ -41,9 +41,9 @@ pub mod algorithms;
 pub mod binary;
 #[path = "../stdlib/modules/bytes.rs"]
 pub mod bytes;
-#[path = "../stdlib/modules/csv_format.rs"]
+#[path = "../stdlib/modules/csv/csv_format.rs"]
 mod csv_format;
-#[path = "../stdlib/modules/csv_typed.rs"]
+#[path = "../stdlib/modules/csv/csv_typed.rs"]
 mod csv_typed;
 pub mod csv {
     pub use super::csv_format::*;
@@ -53,7 +53,7 @@ pub mod csv {
 pub mod encoding;
 #[path = "../stdlib/modules/collections.rs"]
 pub mod collections;
-#[path = "../stdlib/modules/auth.rs"]
+#[path = "../stdlib/modules/hash/auth.rs"]
 pub mod crypto;
 #[cfg(not(feature = "console-only"))]
 #[path = "../stdlib/modules/color.rs"]
@@ -68,7 +68,7 @@ pub mod geo;
 pub mod url;
 #[path = "../stdlib/modules/json.rs"]
 pub mod json;
-#[path = "../stdlib/modules/json_scan.rs"]
+#[path = "../stdlib/modules/json/json_scan.rs"]
 mod json_scan;
 #[path = "../stdlib/modules/math_values.rs"]
 pub mod math;
@@ -156,7 +156,7 @@ pub mod tensor;
 pub mod numeric;
 #[path = "../stdlib/modules/hash.rs"]
 pub mod hash;
-#[path = "../stdlib/modules/seeded.rs"]
+#[path = "../stdlib/modules/random/seeded.rs"]
 pub mod random;
 #[cfg(not(feature = "console-only"))]
 #[path = "../stdlib/modules/raster.rs"]

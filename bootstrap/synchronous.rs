@@ -84,19 +84,19 @@ fn support(export: bool) -> String {
 // library. Generated modules also build outside an SDK tree, where relative
 // #[path] imports and the runtime crate would be unavailable.
 fn text_module() -> String {
-    let segments = include_str!("../stdlib/modules/text_segments.rs")
+    let segments = include_str!("../stdlib/modules/text/text_segments.rs")
         .replace("use rustv_std::", "use super::super::super::");
-    let storage = include_str!("../stdlib/modules/text_storage.rs")
+    let storage = include_str!("../stdlib/modules/text/text_storage.rs")
         .replace("use rustv_std::", "use super::super::super::");
     include_str!("../stdlib/modules/text.rs")
         .replace("\r\n", "\n")
         .replace("use rustv_std::", "use super::super::")
         .replace(
-            "#[path = \"text_segments.rs\"]\nmod segments;",
+            "#[path = \"text/text_segments.rs\"]\nmod segments;",
             &format!("mod segments {{\n{segments}\n}}"),
         )
         .replace(
-            "#[path = \"text_storage.rs\"]\nmod storage;",
+            "#[path = \"text/text_storage.rs\"]\nmod storage;",
             &format!("mod storage {{\n{storage}\n}}"),
         )
         .replace("pub async fn ", "pub fn ")
@@ -105,16 +105,16 @@ fn text_module() -> String {
 // Share the SDK byte operations, including lazy iterators. Standalone
 // callers have no package dependencies or relative source files.
 fn bytes_module() -> String {
-    let storage = include_str!("../stdlib/modules/byte_storage.rs");
-    let segments = include_str!("../stdlib/modules/byte_segments.rs")
+    let storage = include_str!("../stdlib/modules/bytes/byte_storage.rs");
+    let segments = include_str!("../stdlib/modules/bytes/byte_segments.rs")
         .replace("rustv_std::", "super::super::super::")
         .replace("super::search::rustv::", "super::");
     include_str!("../stdlib/modules/bytes.rs")
         .replace("\r\n", "\n")
-        .replace("#[path = \"byte_storage.rs\"]\nmod host;", &format!("mod host {{\n{storage}\n}}"))
-        .replace("#[path = \"byte_segments.rs\"]\nmod segments;", &format!("mod segments {{\n{segments}\n}}"))
+        .replace("#[path = \"bytes/byte_storage.rs\"]\nmod host;", &format!("mod host {{\n{storage}\n}}"))
+        .replace("#[path = \"bytes/byte_segments.rs\"]\nmod segments;", &format!("mod segments {{\n{segments}\n}}"))
         .replace(
-            "#[path = \"byte_search.rs\"]\nmod search;\npub use search::*;",
+            "#[path = \"bytes/byte_search.rs\"]\nmod search;\npub use search::*;",
             "pub type SplitPair = rv_SplitPair;\npub type AsciiRun = rv_AsciiRun;\npub type AsciiRuns = rv_AsciiRuns;",
         )
 }
@@ -129,7 +129,7 @@ pub(super) fn math_algorithms(with_text: bool) -> Result<String> {
     };
     let mut inputs = vec![(Path::new("core/math.rv"), include_str!("../core/math.rv"))];
     if with_text {
-        inputs.push((Path::new("core/math_text.rv"), include_str!("../core/math_text.rv")));
+        inputs.push((Path::new("core/text/math_text.rv"), include_str!("../core/text/math_text.rv")));
     }
     let items = compile_sources(&inputs, &mut libraries)?;
     Ok(format!("\nuse super::super::{{rustv_modules, rv_option_unwrap_or, rv_to_int, RvAdd}};\n{items}\n"))
@@ -144,38 +144,38 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         ..Default::default()
     };
     let sources = [
-        (Path::new("core/native_fields.rv"), include_str!("../core/native_fields.rv")),
-        (Path::new("core/native_checksum.rv"), include_str!("../core/native_checksum.rv")),
-        (Path::new("core/native_boot.rv"), include_str!("../core/native_boot.rv")),
-        (Path::new("core/native_acpi.rv"), include_str!("../core/native_acpi.rv")),
-        (Path::new("core/native_tables.rv"), include_str!("../core/native_tables.rv")),
-        (Path::new("core/native_pci.rv"), include_str!("../core/native_pci.rv")),
-        (Path::new("core/native_frames.rv"), include_str!("../core/native_frames.rv")),
-        (Path::new("core/native_heap.rv"), include_str!("../core/native_heap.rv")),
+        (Path::new("core/native/native_fields.rv"), include_str!("../core/native/native_fields.rv")),
+        (Path::new("core/native/native_checksum.rv"), include_str!("../core/native/native_checksum.rv")),
+        (Path::new("core/native/native_boot.rv"), include_str!("../core/native/native_boot.rv")),
+        (Path::new("core/native/native_acpi.rv"), include_str!("../core/native/native_acpi.rv")),
+        (Path::new("core/native/native_tables.rv"), include_str!("../core/native/native_tables.rv")),
+        (Path::new("core/native/native_pci.rv"), include_str!("../core/native/native_pci.rv")),
+        (Path::new("core/native/native_frames.rv"), include_str!("../core/native/native_frames.rv")),
+        (Path::new("core/native/native_heap.rv"), include_str!("../core/native/native_heap.rv")),
         (Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")),
-        (Path::new("core/native_initrd.rv"), include_str!("../core/native_initrd.rv")),
-        (Path::new("core/native_paging.rv"), include_str!("../core/native_paging.rv")),
-        (Path::new("core/native_fault.rv"), include_str!("../core/native_fault.rv")),
-        (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
-        (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
-        (Path::new("core/native_canvas.rv"), include_str!("../core/native_canvas.rv")),
-        (Path::new("core/native_atlas.rv"), include_str!("../core/native_atlas.rv")),
-        (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
-        (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
-        (Path::new("core/native_keys.rv"), include_str!("../core/native_keys.rv")),
-        (Path::new("core/native_mouse.rv"), include_str!("../core/native_mouse.rv")),
-        (Path::new("core/native_ata.rv"), include_str!("../core/native_ata.rv")),
-        (Path::new("core/native_io.rv"), include_str!("../core/native_io.rv")),
-        (Path::new("core/native_blocks.rv"), include_str!("../core/native_blocks.rv")),
-        (Path::new("core/disk_tables.rv"), include_str!("../core/disk_tables.rv")),
-        (Path::new("core/native_partitions.rv"), include_str!("../core/native_partitions.rv")),
-        (Path::new("core/native_gpt.rv"), include_str!("../core/native_gpt.rv")),
-        (Path::new("core/native_work.rv"), include_str!("../core/native_work.rv")),
-        (Path::new("core/native_time.rv"), include_str!("../core/native_time.rv")),
-        (Path::new("core/native_mailbox.rv"), include_str!("../core/native_mailbox.rv")),
-        (Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")),
-        (Path::new("core/native_fat.rv"), include_str!("../core/native_fat.rv")),
-        (Path::new("core/native_fat_stream.rv"), include_str!("../core/native_fat_stream.rv")),
+        (Path::new("core/native/native_initrd.rv"), include_str!("../core/native/native_initrd.rv")),
+        (Path::new("core/native/native_paging.rv"), include_str!("../core/native/native_paging.rv")),
+        (Path::new("core/native/native_fault.rv"), include_str!("../core/native/native_fault.rv")),
+        (Path::new("core/native/native_surface.rv"), include_str!("../core/native/native_surface.rv")),
+        (Path::new("core/native/native_console.rv"), include_str!("../core/native/native_console.rv")),
+        (Path::new("core/native/native_canvas.rv"), include_str!("../core/native/native_canvas.rv")),
+        (Path::new("core/native/native_atlas.rv"), include_str!("../core/native/native_atlas.rv")),
+        (Path::new("core/native/native_serial.rv"), include_str!("../core/native/native_serial.rv")),
+        (Path::new("core/native/native_input.rv"), include_str!("../core/native/native_input.rv")),
+        (Path::new("core/native/native_keys.rv"), include_str!("../core/native/native_keys.rv")),
+        (Path::new("core/native/native_mouse.rv"), include_str!("../core/native/native_mouse.rv")),
+        (Path::new("core/native/native_ata.rv"), include_str!("../core/native/native_ata.rv")),
+        (Path::new("core/native/native_io.rv"), include_str!("../core/native/native_io.rv")),
+        (Path::new("core/native/native_blocks.rv"), include_str!("../core/native/native_blocks.rv")),
+        (Path::new("core/uefi/disk_tables.rv"), include_str!("../core/uefi/disk_tables.rv")),
+        (Path::new("core/native/native_partitions.rv"), include_str!("../core/native/native_partitions.rv")),
+        (Path::new("core/native/native_gpt.rv"), include_str!("../core/native/native_gpt.rv")),
+        (Path::new("core/native/native_work.rv"), include_str!("../core/native/native_work.rv")),
+        (Path::new("core/native/native_time.rv"), include_str!("../core/native/native_time.rv")),
+        (Path::new("core/native/native_mailbox.rv"), include_str!("../core/native/native_mailbox.rv")),
+        (Path::new("core/uefi/fat_tables.rv"), include_str!("../core/uefi/fat_tables.rv")),
+        (Path::new("core/native/native_fat.rv"), include_str!("../core/native/native_fat.rv")),
+        (Path::new("core/native/native_fat_stream.rv"), include_str!("../core/native/native_fat_stream.rv")),
     ];
     // The slice contract harness compiles from a frozen tree. Do not
     // attribute code embedded by an older compiler to an edited file.
@@ -294,68 +294,68 @@ macro_rules! embedded_modules {
 
 embedded_modules! {
     "algorithms" => "",
-    "editing" => include_str!("../stdlib/modules/editing_types.rs"),
+    "editing" => include_str!("../stdlib/modules/types/editing_types.rs"),
     "encoding" => "",
     "error" => include_str!("../stdlib/modules/error_host.rs"),
-    "geo" => include_str!("../stdlib/modules/geo_types.rs"),
-    "graph" => include_str!("../stdlib/modules/graph_types.rs"),
-    "grid" => include_str!("../stdlib/modules/grid_types.rs"),
+    "geo" => include_str!("../stdlib/modules/types/geo_types.rs"),
+    "graph" => include_str!("../stdlib/modules/types/graph_types.rs"),
+    "grid" => include_str!("../stdlib/modules/types/grid_types.rs"),
     "bytes" => "",
-    "binary" => include_str!("../stdlib/modules/binary_types.rs"),
-    "collections" => include_str!("../stdlib/modules/collections_types.rs"),
-    "history" => include_str!("../stdlib/modules/history_types.rs"),
-    "iter" => include_str!("../stdlib/modules/iter_types.rs"),
-    "matrix" => include_str!("../stdlib/modules/matrix_types.rs"),
-    "initrd" => include_str!("../stdlib/modules/initrd_types.rs"),
-    "physics" => include_str!("../stdlib/modules/physics_types.rs"),
-    "autodiff" => include_str!("../stdlib/modules/autodiff_types.rs"),
-    "safetensors" => include_str!("../stdlib/modules/safetensors_types.rs"),
-    "multipart" => include_str!("../stdlib/modules/multipart_types.rs"),
-    "sse" => include_str!("../stdlib/modules/sse_types.rs"),
-    "packed" => include_str!("../stdlib/modules/packed_types.rs"),
-    "sensors" => include_str!("../stdlib/modules/sensors_types.rs"),
-    "datagrid" => include_str!("../stdlib/modules/datagrid_types.rs"),
-    "tokenizer" => include_str!("../stdlib/modules/tokenizer_types.rs"),
-    "transformer" => include_str!("../stdlib/modules/transformer_types.rs"),
-    "http_stream" => include_str!("../stdlib/modules/http_stream_types.rs"),
-    "dsp" => include_str!("../stdlib/modules/dsp_types.rs"),
-    "plot" => include_str!("../stdlib/modules/plot_types.rs"),
-    "strokes" => include_str!("../stdlib/modules/strokes_types.rs"),
-    "vision" => include_str!("../stdlib/modules/vision_types.rs"),
-    "atlas" => include_str!("../stdlib/modules/atlas_types.rs"),
-    "fat" => include_str!("../stdlib/modules/fat_types.rs"),
-    "disk" => include_str!("../stdlib/modules/disk_types.rs"),
-    "buffer" => include_str!("../stdlib/modules/buffer_types.rs"),
-    "elf" => include_str!("../stdlib/modules/elf_types.rs"),
-    "pe" => include_str!("../stdlib/modules/pe_types.rs"),
-    "uefi" => include_str!("../stdlib/modules/uefi_types.rs"),
-    "arduino" => include_str!("../stdlib/modules/arduino_types.rs"),
-    "firmware" => include_str!("../stdlib/modules/firmware_types.rs"),
-    "source" => include_str!("../stdlib/modules/source_types.rs"),
-    "modbus" => include_str!("../stdlib/modules/modbus_types.rs"),
-    "mqtt" => include_str!("../stdlib/modules/mqtt_types.rs"),
-    "wire" => include_str!("../stdlib/modules/wire_types.rs"),
-    "devices" => include_str!("../stdlib/modules/devices_types.rs"),
-    "html" => include_str!("../stdlib/modules/html_types.rs"),
-    "webapp" => include_str!("../stdlib/modules/webapp_types.rs"),
-    "ui" => include_str!("../stdlib/modules/ui_types.rs"),
-    "layout" => include_str!("../stdlib/modules/layout_types.rs"),
-    "forms" => include_str!("../stdlib/modules/forms_types.rs"),
-    "navigation" => include_str!("../stdlib/modules/navigation_types.rs"),
-    "neural" => include_str!("../stdlib/modules/neural_types.rs"),
-    "tensor" => include_str!("../stdlib/modules/tensor_types.rs"),
-    "music" => include_str!("../stdlib/modules/music_types.rs"),
-    "numeric" => include_str!("../stdlib/modules/numeric_types.rs"),
+    "binary" => include_str!("../stdlib/modules/types/binary_types.rs"),
+    "collections" => include_str!("../stdlib/modules/types/collections_types.rs"),
+    "history" => include_str!("../stdlib/modules/types/history_types.rs"),
+    "iter" => include_str!("../stdlib/modules/types/iter_types.rs"),
+    "matrix" => include_str!("../stdlib/modules/types/matrix_types.rs"),
+    "initrd" => include_str!("../stdlib/modules/types/initrd_types.rs"),
+    "physics" => include_str!("../stdlib/modules/types/physics_types.rs"),
+    "autodiff" => include_str!("../stdlib/modules/types/autodiff_types.rs"),
+    "safetensors" => include_str!("../stdlib/modules/types/safetensors_types.rs"),
+    "multipart" => include_str!("../stdlib/modules/types/multipart_types.rs"),
+    "sse" => include_str!("../stdlib/modules/types/sse_types.rs"),
+    "packed" => include_str!("../stdlib/modules/types/packed_types.rs"),
+    "sensors" => include_str!("../stdlib/modules/types/sensors_types.rs"),
+    "datagrid" => include_str!("../stdlib/modules/types/datagrid_types.rs"),
+    "tokenizer" => include_str!("../stdlib/modules/types/tokenizer_types.rs"),
+    "transformer" => include_str!("../stdlib/modules/types/transformer_types.rs"),
+    "http_stream" => include_str!("../stdlib/modules/types/http_stream_types.rs"),
+    "dsp" => include_str!("../stdlib/modules/types/dsp_types.rs"),
+    "plot" => include_str!("../stdlib/modules/types/plot_types.rs"),
+    "strokes" => include_str!("../stdlib/modules/types/strokes_types.rs"),
+    "vision" => include_str!("../stdlib/modules/types/vision_types.rs"),
+    "atlas" => include_str!("../stdlib/modules/types/atlas_types.rs"),
+    "fat" => include_str!("../stdlib/modules/types/fat_types.rs"),
+    "disk" => include_str!("../stdlib/modules/types/disk_types.rs"),
+    "buffer" => include_str!("../stdlib/modules/types/buffer_types.rs"),
+    "elf" => include_str!("../stdlib/modules/types/elf_types.rs"),
+    "pe" => include_str!("../stdlib/modules/types/pe_types.rs"),
+    "uefi" => include_str!("../stdlib/modules/types/uefi_types.rs"),
+    "arduino" => include_str!("../stdlib/modules/types/arduino_types.rs"),
+    "firmware" => include_str!("../stdlib/modules/types/firmware_types.rs"),
+    "source" => include_str!("../stdlib/modules/types/source_types.rs"),
+    "modbus" => include_str!("../stdlib/modules/types/modbus_types.rs"),
+    "mqtt" => include_str!("../stdlib/modules/types/mqtt_types.rs"),
+    "wire" => include_str!("../stdlib/modules/types/wire_types.rs"),
+    "devices" => include_str!("../stdlib/modules/types/devices_types.rs"),
+    "html" => include_str!("../stdlib/modules/types/html_types.rs"),
+    "webapp" => include_str!("../stdlib/modules/types/webapp_types.rs"),
+    "ui" => include_str!("../stdlib/modules/types/ui_types.rs"),
+    "layout" => include_str!("../stdlib/modules/types/layout_types.rs"),
+    "forms" => include_str!("../stdlib/modules/types/forms_types.rs"),
+    "navigation" => include_str!("../stdlib/modules/types/navigation_types.rs"),
+    "neural" => include_str!("../stdlib/modules/types/neural_types.rs"),
+    "tensor" => include_str!("../stdlib/modules/types/tensor_types.rs"),
+    "music" => include_str!("../stdlib/modules/types/music_types.rs"),
+    "numeric" => include_str!("../stdlib/modules/types/numeric_types.rs"),
     "option" => "",
-    "pcm" => include_str!("../stdlib/modules/pcm_types.rs"),
+    "pcm" => include_str!("../stdlib/modules/types/pcm_types.rs"),
     "random" => "",
-    "ranges" => include_str!("../stdlib/modules/ranges_types.rs"),
-    "resample" => include_str!("../stdlib/modules/resample_types.rs"),
+    "ranges" => include_str!("../stdlib/modules/types/ranges_types.rs"),
+    "resample" => include_str!("../stdlib/modules/types/resample_types.rs"),
     "result" => "",
-    "seq" => include_str!("../stdlib/modules/seq_types.rs"),
-    "stats" => include_str!("../stdlib/modules/stats_types.rs"),
-    "text" => include_str!("../stdlib/modules/text_types.rs"),
-    "tracing" => include_str!("../stdlib/modules/tracing_types.rs"),
+    "seq" => include_str!("../stdlib/modules/types/seq_types.rs"),
+    "stats" => include_str!("../stdlib/modules/types/stats_types.rs"),
+    "text" => include_str!("../stdlib/modules/types/text_types.rs"),
+    "tracing" => include_str!("../stdlib/modules/types/tracing_types.rs"),
     "tween" => "",
     "unicode" => "",
     "url" => "pub type Ip = rv_Ip;\npub type Network = rv_Network;\n",
@@ -380,96 +380,96 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             };
             let mut inputs = vec![(Path::new(&filename), source)];
             if name == "tracing" {
-                inputs.push((Path::new("core/json_string.rv"), include_str!("../core/json_string.rv")));
+                inputs.push((Path::new("core/json/json_string.rv"), include_str!("../core/json/json_string.rv")));
             }
             if name == "url" {
-                inputs.push((Path::new("core/url_address.rv"), include_str!("../core/url_address.rv")));
+                inputs.push((Path::new("core/url/url_address.rv"), include_str!("../core/url/url_address.rv")));
             }
             if name == "stats" {
-                inputs.push((Path::new("core/stats_series.rv"), include_str!("../core/stats_series.rv")));
+                inputs.push((Path::new("core/stats/stats_series.rv"), include_str!("../core/stats/stats_series.rv")));
             }
             if name == "error" {
-                inputs.push((Path::new("core/error_context.rv"), include_str!("../core/error_context.rv")));
+                inputs.push((Path::new("core/runtime/error_context.rv"), include_str!("../core/runtime/error_context.rv")));
             }
             if matches!(name, "bytes" | "text") {
-                inputs.push((Path::new("core/byte_search.rv"), include_str!("../core/byte_search.rv")));
+                inputs.push((Path::new("core/bytes/byte_search.rv"), include_str!("../core/bytes/byte_search.rv")));
             }
             if name == "text" {
-                let source = Path::new("core/text_case.rv");
-                inputs.push((source, include_str!("../core/text_case.rv")));
-                inputs.push((Path::new("core/text_views.rv"), include_str!("../core/text_views.rv")));
+                let source = Path::new("core/text/text_case.rv");
+                inputs.push((source, include_str!("../core/text/text_case.rv")));
+                inputs.push((Path::new("core/text/text_views.rv"), include_str!("../core/text/text_views.rv")));
                 inputs.push((Path::new("core/decimal.rv"), include_str!("../core/decimal.rv")));
-                inputs.push((Path::new("core/decimal_shortest.rv"), include_str!("../core/decimal_shortest.rv")));
-                inputs.push((Path::new("core/text_decimal.rv"), include_str!("../core/text_decimal.rv")));
+                inputs.push((Path::new("core/text/decimal_shortest.rv"), include_str!("../core/text/decimal_shortest.rv")));
+                inputs.push((Path::new("core/text/text_decimal.rv"), include_str!("../core/text/text_decimal.rv")));
                 dependencies.assets = super::assets::Assets::bundled(
                     source,
                     "unicode_case.bin",
-                    include_bytes!("../core/unicode_case.bin"),
+                    include_bytes!("../core/text/unicode_case.bin"),
                 );
             }
             if name == "bytes" {
-                inputs.push((Path::new("core/byte_runs.rv"), include_str!("../core/byte_runs.rv")));
-                inputs.push((Path::new("core/byte_segments.rv"), include_str!("../core/byte_segments.rv")));
-                inputs.push((Path::new("core/utf8_decode.rv"), include_str!("../core/utf8_decode.rv")));
+                inputs.push((Path::new("core/bytes/byte_runs.rv"), include_str!("../core/bytes/byte_runs.rv")));
+                inputs.push((Path::new("core/bytes/byte_segments.rv"), include_str!("../core/bytes/byte_segments.rv")));
+                inputs.push((Path::new("core/bytes/utf8_decode.rv"), include_str!("../core/bytes/utf8_decode.rv")));
             }
             if name == "tensor" {
-                inputs.push((Path::new("core/tensor_quantized.rv"), include_str!("../core/tensor_quantized.rv")));
-                inputs.push((Path::new("core/tensor_spatial.rv"), include_str!("../core/tensor_spatial.rv")));
+                inputs.push((Path::new("core/tensor/tensor_quantized.rv"), include_str!("../core/tensor/tensor_quantized.rv")));
+                inputs.push((Path::new("core/tensor/tensor_spatial.rv"), include_str!("../core/tensor/tensor_spatial.rv")));
             }
             if name == "autodiff" {
-                inputs.push((Path::new("core/autodiff_ops.rv"), include_str!("../core/autodiff_ops.rv")));
-                inputs.push((Path::new("core/autodiff_recurrent.rv"), include_str!("../core/autodiff_recurrent.rv")));
+                inputs.push((Path::new("core/tensor/autodiff_ops.rv"), include_str!("../core/tensor/autodiff_ops.rv")));
+                inputs.push((Path::new("core/tensor/autodiff_recurrent.rv"), include_str!("../core/tensor/autodiff_recurrent.rv")));
             }
             if name == "disk" {
-                inputs.push((Path::new("core/disk_tables.rv"), include_str!("../core/disk_tables.rv")));
+                inputs.push((Path::new("core/uefi/disk_tables.rv"), include_str!("../core/uefi/disk_tables.rv")));
             }
             if name == "fat" {
-                inputs.push((Path::new("core/fat_tables.rv"), include_str!("../core/fat_tables.rv")));
+                inputs.push((Path::new("core/uefi/fat_tables.rv"), include_str!("../core/uefi/fat_tables.rv")));
             }
             if name == "uefi" {
-                inputs.push((Path::new("core/uefi_serial.rv"), include_str!("../core/uefi_serial.rv")));
-                inputs.push((Path::new("core/uefi_ata.rv"), include_str!("../core/uefi_ata.rv")));
-                inputs.push((Path::new("core/uefi_io.rv"), include_str!("../core/uefi_io.rv")));
-                inputs.push((Path::new("core/uefi_timer.rv"), include_str!("../core/uefi_timer.rv")));
-                inputs.push((Path::new("core/uefi_events.rv"), include_str!("../core/uefi_events.rv")));
-                inputs.push((Path::new("core/uefi_fault.rv"), include_str!("../core/uefi_fault.rv")));
-                inputs.push((Path::new("core/uefi_link.rv"), include_str!("../core/uefi_link.rv")));
+                inputs.push((Path::new("core/uefi/uefi_serial.rv"), include_str!("../core/uefi/uefi_serial.rv")));
+                inputs.push((Path::new("core/uefi/uefi_ata.rv"), include_str!("../core/uefi/uefi_ata.rv")));
+                inputs.push((Path::new("core/uefi/uefi_io.rv"), include_str!("../core/uefi/uefi_io.rv")));
+                inputs.push((Path::new("core/uefi/uefi_timer.rv"), include_str!("../core/uefi/uefi_timer.rv")));
+                inputs.push((Path::new("core/uefi/uefi_events.rv"), include_str!("../core/uefi/uefi_events.rv")));
+                inputs.push((Path::new("core/uefi/uefi_fault.rv"), include_str!("../core/uefi/uefi_fault.rv")));
+                inputs.push((Path::new("core/uefi/uefi_link.rv"), include_str!("../core/uefi/uefi_link.rv")));
             }
             if name == "ui" {
-                inputs.push((Path::new("core/ui_view.rv"), include_str!("../core/ui_view.rv")));
-                inputs.push((Path::new("core/ui_overlay.rv"), include_str!("../core/ui_overlay.rv")));
-                inputs.push((Path::new("core/ui_canvas.rv"), include_str!("../core/ui_canvas.rv")));
+                inputs.push((Path::new("core/ui/ui_view.rv"), include_str!("../core/ui/ui_view.rv")));
+                inputs.push((Path::new("core/ui/ui_overlay.rv"), include_str!("../core/ui/ui_overlay.rv")));
+                inputs.push((Path::new("core/ui/ui_canvas.rv"), include_str!("../core/ui/ui_canvas.rv")));
             }
             if name == "initrd" {
                 inputs.push((Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")));
             }
             if name == "sensors" {
-                inputs.push((Path::new("core/sensors_trace.rv"), include_str!("../core/sensors_trace.rv")));
+                inputs.push((Path::new("core/arduino/sensors_trace.rv"), include_str!("../core/arduino/sensors_trace.rv")));
             }
             if name == "physics" {
-                inputs.push((Path::new("core/physics_contacts.rv"), include_str!("../core/physics_contacts.rv")));
-                inputs.push((Path::new("core/physics_solver.rv"), include_str!("../core/physics_solver.rv")));
+                inputs.push((Path::new("core/physics/physics_contacts.rv"), include_str!("../core/physics/physics_contacts.rv")));
+                inputs.push((Path::new("core/physics/physics_solver.rv"), include_str!("../core/physics/physics_solver.rv")));
             }
             if name == "http_stream" {
                 inputs.push((Path::new("core/calendar.rv"), include_str!("../core/calendar.rv")));
                 inputs.push((Path::new("core/utc.rv"), include_str!("../core/utc.rv")));
-                inputs.push((Path::new("core/http_date.rv"), include_str!("../core/http_date.rv")));
-                inputs.push((Path::new("core/http_content.rv"), include_str!("../core/http_content.rv")));
-                inputs.push((Path::new("core/http_response.rv"), include_str!("../core/http_response.rv")));
-                inputs.push((Path::new("core/http_tus.rv"), include_str!("../core/http_tus.rv")));
+                inputs.push((Path::new("core/http/http_date.rv"), include_str!("../core/http/http_date.rv")));
+                inputs.push((Path::new("core/http/http_content.rv"), include_str!("../core/http/http_content.rv")));
+                inputs.push((Path::new("core/http/http_response.rv"), include_str!("../core/http/http_response.rv")));
+                inputs.push((Path::new("core/http/http_tus.rv"), include_str!("../core/http/http_tus.rv")));
             }
             if name == "encoding" {
-                inputs.push((Path::new("core/encoding_sync.rv"), include_str!("../core/encoding_sync.rv")));
+                inputs.push((Path::new("core/bytes/encoding_sync.rv"), include_str!("../core/bytes/encoding_sync.rv")));
             }
             if name == "random" {
-                inputs.push((Path::new("core/random_draw.rv"), include_str!("../core/random_draw.rv")));
+                inputs.push((Path::new("core/random/random_draw.rv"), include_str!("../core/random/random_draw.rv")));
                 inputs.push((Path::new("core/seeded.rv"), include_str!("../core/seeded.rv")));
             }
             if name == "arduino" {
-                inputs.push((Path::new("core/arduino_records.rv"), include_str!("../core/arduino_records.rv")));
-                inputs.push((Path::new("core/arduino_blocks.rv"), include_str!("../core/arduino_blocks.rv")));
-                inputs.push((Path::new("core/arduino_control.rv"), include_str!("../core/arduino_control.rv")));
-                inputs.push((Path::new("core/arduino_avr.rv"), include_str!("../core/arduino_avr.rv")));
+                inputs.push((Path::new("core/arduino/arduino_records.rv"), include_str!("../core/arduino/arduino_records.rv")));
+                inputs.push((Path::new("core/arduino/arduino_blocks.rv"), include_str!("../core/arduino/arduino_blocks.rv")));
+                inputs.push((Path::new("core/arduino/arduino_control.rv"), include_str!("../core/arduino/arduino_control.rv")));
+                inputs.push((Path::new("core/arduino/arduino_avr.rv"), include_str!("../core/arduino/arduino_avr.rv")));
             }
             if name == "source" {
                 inputs.push((Path::new("compiler/scanner.rv"), include_str!("../compiler/scanner.rv")));
@@ -483,7 +483,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             let mut items = compile_sources(&inputs, &mut dependencies)?;
             dependencies.assets.append(&mut items, true);
             if name == "text" {
-                items.push_str(concat!("\n/*\n", include_str!("../core/LICENSE.unicode.txt"), "*/\n"));
+                items.push_str(concat!("\n/*\n", include_str!("../core/unicode/LICENSE.unicode.txt"), "*/\n"));
             }
             modules.insert(name, items);
             imports.extend(dependencies.standard);
@@ -555,21 +555,21 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         };
         let code = compile_sources(
             &[
-                (Path::new("core/lantern_math.rv"), include_str!("../core/lantern_math.rv")),
-                (Path::new("core/lantern_collision.rv"), include_str!("../core/lantern_collision.rv")),
-                (Path::new("core/lantern_rect.rv"), include_str!("../core/lantern_rect.rv")),
-                (Path::new("core/lantern_camera.rv"), include_str!("../core/lantern_camera.rv")),
-                (Path::new("core/lantern_grid.rv"), include_str!("../core/lantern_grid.rv")),
-                (Path::new("core/lantern_mesh.rv"), include_str!("../core/lantern_mesh.rv")),
-                (Path::new("core/lantern_movement.rv"), include_str!("../core/lantern_movement.rv")),
-                (Path::new("core/lantern_clock.rv"), include_str!("../core/lantern_clock.rv")),
-                (Path::new("core/lantern_animation.rv"), include_str!("../core/lantern_animation.rv")),
-                (Path::new("core/lantern_scene.rv"), include_str!("../core/lantern_scene.rv")),
-                (Path::new("core/lantern_motion.rv"), include_str!("../core/lantern_motion.rv")),
-                (Path::new("core/lantern_terrain.rv"), include_str!("../core/lantern_terrain.rv")),
-                (Path::new("core/lantern_rhythm.rv"), include_str!("../core/lantern_rhythm.rv")),
-                (Path::new("core/lantern_burst.rv"), include_str!("../core/lantern_burst.rv")),
-                (Path::new("core/lantern_sparks.rv"), include_str!("../core/lantern_sparks.rv")),
+                (Path::new("core/lantern/lantern_math.rv"), include_str!("../core/lantern/lantern_math.rv")),
+                (Path::new("core/lantern/lantern_collision.rv"), include_str!("../core/lantern/lantern_collision.rv")),
+                (Path::new("core/lantern/lantern_rect.rv"), include_str!("../core/lantern/lantern_rect.rv")),
+                (Path::new("core/lantern/lantern_camera.rv"), include_str!("../core/lantern/lantern_camera.rv")),
+                (Path::new("core/lantern/lantern_grid.rv"), include_str!("../core/lantern/lantern_grid.rv")),
+                (Path::new("core/lantern/lantern_mesh.rv"), include_str!("../core/lantern/lantern_mesh.rv")),
+                (Path::new("core/lantern/lantern_movement.rv"), include_str!("../core/lantern/lantern_movement.rv")),
+                (Path::new("core/lantern/lantern_clock.rv"), include_str!("../core/lantern/lantern_clock.rv")),
+                (Path::new("core/lantern/lantern_animation.rv"), include_str!("../core/lantern/lantern_animation.rv")),
+                (Path::new("core/lantern/lantern_scene.rv"), include_str!("../core/lantern/lantern_scene.rv")),
+                (Path::new("core/lantern/lantern_motion.rv"), include_str!("../core/lantern/lantern_motion.rv")),
+                (Path::new("core/lantern/lantern_terrain.rv"), include_str!("../core/lantern/lantern_terrain.rv")),
+                (Path::new("core/lantern/lantern_rhythm.rv"), include_str!("../core/lantern/lantern_rhythm.rv")),
+                (Path::new("core/lantern/lantern_burst.rv"), include_str!("../core/lantern/lantern_burst.rv")),
+                (Path::new("core/lantern/lantern_sparks.rv"), include_str!("../core/lantern/lantern_sparks.rv")),
             ],
             &mut core,
         )?;

@@ -1336,7 +1336,7 @@ fn main() {
 row 12
 ```
 
-The call infers `A` as `int` and `B` as `text`. A generic implementation such as `impl<T> Convert<list<T>, T> for Last<T>` can supply both arguments from the same `T`. Declare one implementation of a trait per receiver type. The [generic trait tests](../tests/generic_traits.rv) also cover a default method that returns a pair of converted values.
+The call infers `A` as `int` and `B` as `text`. A generic implementation such as `impl<T> Convert<list<T>, T> for Last<T>` can supply both arguments from the same `T`. Declare one implementation of a trait per receiver type. The [generic trait tests](../tests/programs/types/generic_traits.rv) also cover a default method that returns a pair of converted values.
 
 #### Associated types
 
@@ -1373,7 +1373,7 @@ fn main() {
 12
 ```
 
-A declaration such as `type Item: ord + show;` promises ordering and interpolation for every implementation. An equality binding such as `Source<Item = text>` restricts a particular caller. If the trait also takes positional arguments, write them first, as in `Transform<int, Output = text>`. The [associated type tests](../tests/associated_types.rv) include nested projections, record fields and default methods.
+A declaration such as `type Item: ord + show;` promises ordering and interpolation for every implementation. An equality binding such as `Source<Item = text>` restricts a particular caller. If the trait also takes positional arguments, write them first, as in `Transform<int, Output = text>`. The [associated type tests](../tests/programs/types/associated_types.rv) include nested projections, record fields and default methods.
 
 #### Default trait methods
 
@@ -1425,7 +1425,7 @@ Requirements carry through several levels. If two parents both require
 `Priced`, the shared `price` method is available once. If they each
 declare their own method named `price`, a call through the combined
 bound is ambiguous. A cycle in the trait declarations is an error.
-The [supertrait tests](../tests/supertraits.rv)
+The [supertrait tests](../tests/programs/types/supertraits.rv)
 show how a generic type can implement two traits that share a parent.
 
 ## Generic records and enums

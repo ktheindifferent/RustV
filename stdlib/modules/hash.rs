@@ -83,7 +83,7 @@ pub async fn rv_equal(first: Arc<[u8]>, second: Arc<[u8]>) -> bool {
 }
 
 #[cfg(not(target_family = "wasm"))]
-#[path = "hash_files.rs"]
+#[path = "hash/hash_files.rs"]
 mod files;
 #[cfg(not(target_family = "wasm"))]
 pub use files::{rv_mapped, rv_pool, rv_read, Pool};

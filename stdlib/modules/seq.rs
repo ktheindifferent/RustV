@@ -5,4 +5,4 @@ use crate as rustv_modules;
 use rustv_std::prelude::*;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/seq.rs"));
-include!("seq_types.rs");
+include!("types/seq_types.rs");

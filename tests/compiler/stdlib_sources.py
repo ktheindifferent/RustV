@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Keep source counts consistent with the standard-library call catalog."""
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import contract_coverage
+import docs_api
+import stdlib_progress
+
+
+def main():
+    functions = stdlib_progress.functions()
+    api = docs_api.collect()
+    catalog = {item["name"] for item in api
+               if item["platform"] == "standard" and item["name"].split(".")[-1][0].islower()}
+    found = []
+    for module, kinds in functions.items():
+        for names in kinds.values():
+            assert all(name.startswith(module + ".") for name in names)
+            assert names == sorted(names)
+            found.extend(names)
+    assert len(found) == len(catalog) and set(found) == catalog
+    # Constructors, private helpers and host-only entry points do not
+    # inflate the count of functions defined in RustV.
+    assert "binary.Decoder" not in found and "encoding._hex" not in found
+    assert len(functions["error"]["rustv"]) == 21
+    assert set(functions["error"]["other"]) == {"error.here", "error.trace"}
+    assert {"http.request", "http.query", "http.set_header", "http.send", "http.json_body",
+            "http.read_json", "http.get", "http.get_retry", "http.get_retry_all", "http.link",
+            "http.get_text", "http.get_public_bytes"} <= set(functions["http"]["rustv"])
+    assert {"encoding.base64", "encoding.hex", "encoding.sha1",
+            "encoding.sha1_parts", "encoding.sha1_bucket", "encoding.sha256",
+            "encoding.sha256_parts", "encoding.u64_le", "encoding.uint_le", "encoding.uint_be",
+            "encoding.read_uint_le", "encoding.read_uint_be", "encoding.decode_utf16"} <= set(functions["encoding"]["rustv"])
+    assert {"math.isqrt", "math.mul_div", "math.hypot_int", "math.total_less",
+            "math.integer", "math.fixed64", "math.checked_add", "math.checked_div_euclid", "math.saturating_mul",
+            "math.wrapping_sub", "math.abs_diff", "math.rotate_left", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])
+    assert {"text.char_windows", "text.char_offset", "text.ellipsize", "text.escape_html",
+            "text.wrap", "text.dedent", "text.rsplit_once", "text.find", "text.split_once",
+            "text.view_find", "text.view_trim", "text.view_split", "text.view_join",
+            "text.lower", "text.upper", "text.identifier_words", "text.is_alphanumeric",
+            "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
+    assert {"test.expect", "test.close", "test.close64", "test.equal", "test.not_equal",
+            "test.fixture", "test.fixture_bytes"} <= set(functions["test"]["rustv"])
+    assert {"git.head", "git.bounded_head", "git.limits"} <= set(functions["git"]["rustv"])
+    assert {"git.changed_paths", "git.history_paths", "git.history_commits", "git.literal_file_pattern",
+            "git.diff_paths", "git.diff_patch", "git.grep_tree", "git.grep_worktree", "git.status_v2",
+            "git.version_refs", "git.is_lfs_pointer"} <= set(functions["git"]["rustv"])
+    assert set(functions["process"]["rustv"]) == {
+        "process.capture_command", "process.finish", "process.next_line", "process.pipe_read",
+        "process.pipe_wait", "process.pipe_write", "process.read_text", "process.run_inherited",
+        "process.shell_text",
+    }
+    assert "process.CapturedOutput" not in {item["name"] for item in api}
+    assert {"service.install", "service.install_on_login", "service.remove", "service.start",
+            "service.status", "service.serve"} == set(functions["service"]["rustv"])
+    assert {"sdl.date", "sdl.timestamp", "sdl.day_info", "sdl.ticks_ns", "sdl.ticks_ms", "sdl.to_filetime",
+            "sdl.from_filetime", "sdl.utc", "sdl.gamepad_label", "sdl.gamepad_value", "sdl.roll", "sdl.crc16",
+            "sdl.crc32", "sdl.murmur3", "sdl.pq_to_nits", "sdl.pq_from_nits", "sdl.srgb_to_linear",
+            "sdl.srgb_from_linear", "sdl.memory", "sdl.writer", "sdl.tell", "sdl.stream_size", "sdl.seek",
+            "sdl.contents", "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
+            "sdl.write_uint", "sdl.write_int", "sdl.audio_spec", "sdl.audio_frames", "sdl.audio_stream",
+            "sdl.push_audio", "sdl.finish_audio", "sdl.remap_audio", "sdl.load_wav", "sdl.save_wav",
+            "sdl.convert_audio", "sdl.mix", "sdl.surface", "sdl.point", "sdl.rect", "sdl.vertex", "sdl.geometry",
+            "sdl.blit", "sdl.blit_region", "sdl.draw_points", "sdl.draw_lines", "sdl.fill_rects", "sdl.nine_slice",
+            "sdl.resize", "sdl.rotate", "sdl.flip", "sdl.closest", "sdl.quantize", "sdl.index_spec",
+            "sdl.index_bytes", "sdl.pack_indices", "sdl.unpack_indices", "sdl.encode_indexed", "sdl.indexed_image",
+            "sdl.pixel_spec", "sdl.pixel_bytes", "sdl.pixel_pitch", "sdl.pack_rows", "sdl.update_pixels",
+            "sdl.encode_pixels", "sdl.decode_pixels", "sdl.convert_pixels", "sdl.pack", "sdl.unpack"
+            } == set(functions["sdl"]["rustv"])
+    assert {"vault.delete", "vault.get", "vault.merge", "vault.names", "vault.set"} == set(functions["vault"]["rustv"])
+    assert set(functions["log"]["rustv"]) == {"log.error", "log.debug", "log.info", "log.warn"}
+    assert {"tracing.filter", "tracing.enabled", "tracing.event", "tracing.span",
+            "tracing.record", "tracing.open", "tracing.close"} == set(functions["tracing"]["rustv"])
+    assert {"json.pointer_parts", "json.pointer_text", "json.fixed", "json.number_between"} <= set(functions["json"]["rustv"])
+    assert {"json.raw_array", "json.raw_field", "json.stream", "json.stream_bytes", "json.buffer",
+            "json.feed", "json.finish", "json.offset", "json.buffered"} <= set(functions["json"]["rustv"])
+    assert {"json.value", "json.encode", "json.encode_lines", "json.encode_record", "json.encode_record_pretty",
+            "json.encode_pretty"} <= set(functions["json"]["rustv"])
+    assert {"json.decode", "json.decode_bytes"} <= set(functions["json"]["rustv"])
+    assert {"json.decode_at", "json.from_value"} <= set(functions["json"]["rustv"])
+    assert len(functions["json"]["rustv"]) == 45 and not functions["json"]["other"]
+    assert {"json.decode_lines", "json.next_record"} <= set(functions["json"]["rustv"])
+    assert {"json.parse", "json.parse_bytes", "json.next", "json.array", "json.at",
+            "json.int", "json.real", "json.text", "json.bool", "json.is_null", "json.is_i64",
+            "json.get", "json.keys", "json.with_field", "json.pointer", "json.remove_at", "json.replace_at",
+            "json.redact_keys"} <= set(functions["json"]["rustv"])
+    assert not any(item["name"] in {"json.Stream", "json.Value"} for item in api)
+    assert functions["system"]["rustv"] == ["system.copy_text", "system.notify"]
+    assert functions["system"]["other"] == ["system.clipboard_text"]
+    assert not functions["storage"]["other"]
+    assert "storage.keys" in functions["storage"]["rustv"]
+    root = docs_api.ROOT / "core"
+    assert dict(contract_coverage.sdk_symbols(root / "json/json_value.rv"))["keys"] == "keys"
+    assert dict(contract_coverage.sdk_symbols(root / "runtime/storage_list.rv"))["keys"] == "__rv_local_9_slot_list_keys"
+    names = [match[2] for match, _ in docs_api.rustv_headers(
+        "// Example\nmodule local_ops;\nfn hidden() {}\npub fn visible() {}")]
+    assert names == ["visible"]
+    assert len(functions["storage"]["rustv"]) == 8
+    assert not any(item["name"] == "storage.Save" for item in api)
+    assert {"fs.watch_paths", "fs.application_dir", "fs.checked_join", "fs.child_directories",
+            "fs.directory", "fs.link_kind", "fs.permissions", "fs.sibling"} <= set(functions["fs"]["rustv"])
+    assert {"fs.read_bounded_detailed", "fs.read_bounded", "fs.read_regular_bounded",
+            "fs.read_text_bounded", "fs.read_stamped", "fs.read_range_stamped",
+            "fs.find_stamped"} <= set(functions["fs"]["rustv"])
+    assert {"fs.create_text", "fs.replace_text", "fs.replace_text_exact", "fs.replace_text_with_mode",
+            "fs.replace_text_preserving_mode"} <= set(functions["fs"]["rustv"])
+    assert {"io.read_chunk", "io.read_chunk_detailed", "io.read_up_to", "io.read_exact",
+            "io.read_all", "io.seek_tail", "io.skip"} <= set(functions["io"]["rustv"])
+    assert {"io.next_line", "io.next_line_bounded", "io.read_line", "io.read_until"} <= set(functions["io"]["rustv"])
+    assert {"io.tail_lines", "io.prompt_line", "io.secret_line", "io.write_line"} <= set(functions["io"]["rustv"])
+    assert {"io.stage", "io.stage_detailed", "io.commit", "io.commit_detailed", "io.discard",
+            "io.commit_until", "io.commit_until_detailed"} <= set(functions["io"]["rustv"])
+    assert {"io.local_exchange_line", "io.local_read_line", "io.local_write_line"} <= set(functions["io"]["rustv"])
+    assert {"fs.chunks", "fs.lines"} <= set(functions["fs"]["rustv"])
+    assert len(functions["regex"]["rustv"]) == 11 and not functions["regex"]["other"]
+    replace = next(item for item in api if item["name"] == "regex.replace_records")
+    assert replace["types"][1:3] == ["io.Reader", "io.Writer"]
+    assert not {"regex.Pattern", "regex.BytePattern", "regex.Match"} & {item["name"] for item in api}
+    assert not functions["archive"]["other"]
+    assert len(functions["archive"]["rustv"]) == 5
+    assert not any(item["name"] == "archive.Writer" for item in api)
+    assert not functions["bytes"]["other"]
+    assert len(functions["bytes"]["rustv"]) == 35
+    assert not {"bytes.SplitPair", "bytes.AsciiRun", "bytes.AsciiRuns", "bytes.Chunks",
+                "bytes.Windows", "bytes.Lines"} & {item["name"] for item in api}
+    assert {"csv.row", "csv.dialect", "csv.parse", "csv.decode_rows",
+            "csv.encode_rows", "csv.align_tabs"} <= set(functions["csv"]["rustv"])
+    assert not any(item["name"] == "csv.Dialect" for item in api)
+    assert {"csv.open", "csv.open_flexible", "csv.next"} <= set(functions["csv"]["rustv"])
+    assert not any(item["name"] == "csv.Reader" for item in api)
+    assert {"csv.columns", "csv.encode", "csv.encode_with", "csv.decode", "csv.decode_with"} <= set(
+        functions["csv"]["rustv"])
+    typed = {item["name"]: item for item in api if item["name"].startswith("csv.")}
+    assert typed["csv.columns"]["args"] == []
+    assert typed["csv.columns"]["returns"] == "list<text>"
+    assert typed["csv.decode"]["args"] == ["text"]
+    assert typed["csv.decode_with"]["types"] == ["bytes", "csv.Dialect"]
+    assert typed["csv.encode_with"]["types"] == ["list<T>", "csv.Dialect"]
+    assert typed["csv.encode"]["returns"] == "result<text>"
+    assert {"csv.writer", "csv.write", "csv.write_many", "csv.write_record", "csv.finish",
+            "csv.create_index"} <= set(functions["csv"]["rustv"])
+    assert typed["csv.write"]["types"] == ["csv.Output", "list<bytes>"]
+    assert typed["csv.write_many"]["types"] == ["csv.Output", "list<list<bytes>>"]
+    assert typed["csv.write_record"]["types"] == ["csv.Output", "T"]
+    assert typed["csv.write_record"]["returns"] == "result<unit>"
+    assert {"csv.headers", "csv.read", "csv.read_many", "csv.skip", "csv.read_record",
+            "csv.lookup"} <= set(functions["csv"]["rustv"])
+    assert typed["csv.read_record"]["returns"] == "result<option<T>>"
+    assert typed["csv.read_many"]["types"] == ["csv.Input", "int"]
+    assert typed["csv.lookup"]["types"] == ["csv.Input", "list<int>"]
+    assert len(functions["csv"]["rustv"]) == 31 and not functions["csv"]["other"]
+    assert typed["csv.reader"]["types"] == ["option<path>", "csv.Dialect"]
+    assert typed["csv.index_count"]["returns"] == "result<option<int>>"
+    assert typed["csv.seek"]["types"] == ["csv.Input", "int"]
+    assert functions["xml"]["rustv"] == ["xml.elements", "xml.next", "xml.open"]
+    assert not {"xml.Item", "xml.Stream"} & {item["name"] for item in api}
+    assert not functions["unicode"]["other"]
+    assert len(functions["unicode"]["rustv"]) == 30
+    assert not any(item["name"] == "unicode.Graphemes" for item in api)
+    assert not functions["color"]["other"]
+    assert len(functions["color"]["rustv"]) == 35
+    assert not {"color.Named", "color.Value", "color.Gradient", "color.Components", "color.Iteration", "color.Palette"} & {item["name"] for item in api}
+    assert not functions["random"]["other"]
+    assert len(functions["random"]["rustv"]) == 15
+    assert set(functions["net"]["rustv"]) == {
+        "net.ws_accept", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",
+        "net.resolve", "net.tcp_connect", "net.tcp_connect_detailed", "net.tcp_finish",
+        "net.tcp_listen", "net.tcp_read", "net.tcp_read_detailed", "net.tcp_read_exact",
+        "net.tcp_receive_frame", "net.tcp_send_frame", "net.tcp_write", "net.udp_bind",
+        "net.udp_receive", "net.udp_send",
+    }
+    assert "net.Datagram" not in {item["name"] for item in api}
+    assert functions["audio"]["rustv"] == ["audio.play_wav"]
+    assert functions["wav"]["rustv"] == ["wav.encode_pcm16", "wav.info", "wav.read_pcm16"]
+    assert "wav.Info" not in {item["name"] for item in api}
+    assert functions["glob"]["rustv"] == ["glob.matches_segments", "glob.next", "glob.open", "glob.paths"]
+    assert not functions["glob"]["other"]
+    assert len(functions["ids"]["rustv"]) == 21 and not functions["ids"]["other"]
+    assert len(functions["uuid"]["rustv"]) == 25 and not functions["uuid"]["other"]
+    for record in ("ids.Ulid", "ids.Sequence", "ids.ObjectId", "uuid.Value", "uuid.Timestamp"):
+        assert not any(item["name"] == record for item in api)
+    assert len(functions["stats"]["rustv"]) == 44 and not functions["stats"]["other"]
+    for name in ("stats.Table", "stats.Column", "stats.Frequency", "stats.Series", "stats.Summary"):
+        assert not any(item["name"] == name for item in api)
+    assert set(functions["time"]["rustv"]) == {
+        "time.now_rfc3339", "time.format_utc", "time.format_rfc3339", "time.parse_rfc3339",
+        "time.zone_offset", "time.format_zoned"}
+    assert "task.cpu_count" in functions["task"]["rustv"]
+    assert len(functions["terminal"]["rustv"]) == 6 and not functions["terminal"]["other"]
+    assert not any(item["name"] in {"terminal.Colors", "terminal.Size"} for item in api)
+    assert len(functions["qr"]["rustv"]) == 10 and not functions["qr"]["other"]
+    assert not any(item["name"] == "qr.Code" for item in api)
+    assert {"raster.grayscale", "raster.threshold", "raster.invert", "raster.tint",
+            "raster.overlay", "raster.blur", "raster.pixelate",
+            "raster.crop", "raster.flip", "raster.rotate", "raster.resize",
+            "raster.thumbnail"} <= set(functions["raster"]["rustv"])
+    assert len(functions["raster"]["rustv"]) == 16 and not functions["raster"]["other"]
+    assert len(functions["cli"]["rustv"]) == 57 and not functions["cli"]["other"]
+    assert {"cli.parse", "cli.parse_args", "cli.report"} <= set(functions["cli"]["rustv"])
+    assert {"cli.command", "cli.subcommand", "cli.flag", "cli.visible_alias", "cli.manpage", "cli.completion"} <= set(functions["cli"]["rustv"])
+    assert {"cli.child", "cli.get_path", "cli.numbers", "cli.has", "cli.selected"} <= set(functions["cli"]["rustv"])
+    assert not {"cli.Argument", "cli.Command", "cli.Matches", "cli.Diagnostic"} & {item["name"] for item in api}
+    assert len(functions["docopt"]["rustv"]) == 6 and not functions["docopt"]["other"]
+    assert not any(item["name"] == "docopt.Matches" for item in api)
+    assert {"toml.index", "toml.key", "toml.query", "toml.document", "toml.get_json",
+            "toml.get_text", "toml.fragment", "toml.render", "toml.is_table_at",
+            "toml.remove", "toml.set_json", "toml.set_text",
+            "toml.edit_table", "toml.restore_entry", "toml.parse", "toml.decode",
+            "toml.encode", "toml.encode_pretty"} <= set(functions["toml"]["rustv"])
+    assert not any(item["name"] in ("toml.Query", "toml.Document") for item in api)
+    assert not functions["binary"]["other"]
+    print(f"Checked source attribution for {len(catalog)} functions in {len(functions)} std modules")
+
+
+if __name__ == "__main__":
+    main()

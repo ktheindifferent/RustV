@@ -3,4 +3,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/tensor.rs"));
-include!("tensor_types.rs");
+include!("types/tensor_types.rs");

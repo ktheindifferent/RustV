@@ -3,4 +3,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/multipart.rs"));
-include!("multipart_types.rs");
+include!("types/multipart_types.rs");

@@ -8,7 +8,7 @@ Keep public implementations and tests in RustV. The [library guide](library.md#a
 
 `core/neural.rv` uses the same matrix products for prediction and derivatives. A hidden layer applies its activation after bias. Leave the last layer linear so cross entropy can use log-softmax directly. The parameter order is input by output followed by biases, in layer order. `RVN1` and `RVA1` use distinct headers so an inference-only save cannot silently reset Adam. See the [wire format](../docs/api/neural.md#resume-a-shuffled-epoch) before changing either. The scaler and data order belong to the application.
 
-Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdlib.neural` and `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn`. The contracts include numerical derivatives, a resumed short batch, truncated files, index extremes and an independent batched product. The classifier uses held-out noise on the same set of stroke positions. Use `python3 tests/module_targets.py` and `make docs && node tests/docs_api.cjs` for embedded and playground coverage.
+Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdlib.neural` and `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn`. The contracts include numerical derivatives, a resumed short batch, truncated files, index extremes and an independent batched product. The classifier uses held-out noise on the same set of stroke positions. Use `python3 tests/stages/module_targets.py` and `make docs && node tests/browser/docs_api.cjs` for embedded and playground coverage.
 
 ## Sprite editor
 
@@ -32,7 +32,7 @@ Run `python3 tools/contracts.py stdlib.vision stdlib.tensor --stage 2 --cases 25
 
 [Loupe](../docs/learning.md#enlarge-a-sprite-with-loupe) uses two stride-one 3 × 3 layers, so `examples/ai/loupe.rv` asks `vision.tiled` for a two-pixel margin. Keep the per-plane range limiter inside the tile callback and restore each atlas frame before inference. The area constraint holds for the unbounded prediction. The F32 model was generated entirely by `learn_loupe.rv`. Training seeds are 184–4023, validation begins at 40241 and the test batch at 71761.
 
-Run the training command in the guide followed by `cmp build/learned.safetensors examples/ai/loupe.safetensors` on the Linux SDK. Use the tests in `examples/ai/loupe_test.rv` for the held-out error, area round trip, tile independence and a sheet containing two touching sprites and an empty frame. Keep the portable asset list in `tools/build_portable_sdk.py` aligned with the Makefile glob.
+Run the training command in the guide followed by `cmp build/learned.safetensors examples/ai/loupe.safetensors` on the Linux SDK. Use the tests in `examples/ai/loupe_test.rv` for the held-out error, area round trip, tile independence and a sheet containing two touching sprites and an empty frame. Keep the portable asset list in `tools/build_portable_sdk.py` aligned with the glob in `mk/library.mk`.
 
 ## Sprite sheets
 
@@ -42,7 +42,7 @@ Run `python3 tools/contracts.py stdlib.atlas stdlib.vision --stage 2 --cases 256
 
 ## Differentiable graphs and weight exchange
 
-`core/autodiff.rv` records only a requested target’s dependencies. `core/autodiff_ops.rv` implements the reverse rules and is included in the same module. Keep the parts below the browser source size limit. A shared input gets contributions from every path. Inverted dropout replays its mask, and attention recomputes each score row. Adam compares parameter values with the trace and clips the joint gradient before updating either moment.
+`core/autodiff.rv` records only a requested target’s dependencies. `core/tensor/autodiff_ops.rv` implements the reverse rules and is included in the same module. Keep the parts below the browser source size limit. A shared input gets contributions from every path. Inverted dropout replays its mask, and attention recomputes each score row. Adam compares parameter values with the trace and clips the joint gradient before updating either moment.
 
 `core/safetensors.rv` parses the restricted JSON directory directly to detect duplicate names before any map can overwrite one. Validate byte ranges independently of member order. Raw inspection permits empty entries and nonfinite bit patterns. Converting to a tensor enforces dense, finite values. Round binary64 directly to the two 16-bit formats to preserve ties around a binary32 rounding boundary.
 
@@ -50,10 +50,10 @@ Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central 
 
 ## Spatial layers
 
-`core/tensor_spatial.rv` uses the same HWIO weights for both directions.
+`core/tensor/tensor_spatial.rv` uses the same HWIO weights for both directions.
 The input-channel axis is local to one group. The output axis spans all
 groups. The forward and transposed maps share the loop over valid taps.
-Keep `_tap_range` in `core/autodiff_ops.rv` in sync with `_taps`. Clipping
+Keep `_tap_range` in `core/tensor/autodiff_ops.rv` in sync with `_taps`. Clipping
 before iteration bounds work even with a large virtual border. Each
 extent check precedes multiplication. A stride or dilation of `~0` can
 be valid when the corresponding step count is zero.
@@ -70,14 +70,14 @@ the forward operation and crop after its transpose. The output adjustment
 uses the [per-axis equation](https://onnx.ai/onnx/operators/onnx__ConvTranspose.html).
 These checks need no external packages in the RustV suite.
 
-Run `python3 tests/module_targets.py` to check synchronous imports. Its
+Run `python3 tests/stages/module_targets.py` to check synchronous imports. Its
 independent `PARTS` table includes `tensor_spatial` for tensor and
 `url_address` for URL parsing. A missing companion stops the test before
 it reaches tensor emission.
 
 ## Recurrent layers
 
-`core/autodiff_recurrent.rv` uses one scan, then separate views of
+`core/tensor/autodiff_recurrent.rv` uses one scan, then separate views of
 the sequence and final states. Preserve the gate order and reset placement
 documented in `docs/api/autodiff.md` so weights can be loaded without a
 transpose. The last slot stores the carry, even for a row of length zero.
@@ -114,15 +114,15 @@ training, the held-out check and compiled web export.
 
 `core/tokenizer.rv` orders candidate pairs by rule ID and byte offset. Existing entries in the heap can become stale after another merge. Check both current neighbors before applying a candidate. Raw ID files from [the converter](../examples/ai/tokens.rv) carry no vocabulary ID, so keep them with the exact vocabulary. The stream decoder validates incomplete UTF-8 prefixes before saving them.
 
-`core/tensor.rv` stores exact indices in ordinary dense tensors. The top-k heap keeps the weakest selected class at its root and resolves equal scores by lower index. In `core/autodiff.rv` and `core/autodiff_ops.rv`, embedding and sparse loss skip their discrete input edge during backpropagation. Passing a zero into a singular derivative would still allow a spurious failure. Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --stage 2 --cases 256` to compare with sequential rule application, independent rankings, a dense loss and numerical derivatives.
+`core/tensor.rv` stores exact indices in ordinary dense tensors. The top-k heap keeps the weakest selected class at its root and resolves equal scores by lower index. In `core/autodiff.rv` and `core/tensor/autodiff_ops.rv`, embedding and sparse loss skip their discrete input edge during backpropagation. Passing a zero into a singular derivative would still allow a spurious failure. Run `python3 tools/contracts.py stdlib.tokenizer stdlib.tensor stdlib.autodiff --stage 2 --cases 256` to compare with sequential rule application, independent rankings, a dense loss and numerical derivatives.
 
-Run `python3 tests/docs.py` after `make compiler-lantern docs` to compare the `token-batch` example in `docs/text-models.md` with the playground and the native driver. Its two rows of three token IDs each produce four features per input position.
+Run `python3 tests/sdk/docs.py` after `make compiler-lantern docs` to compare the `token-batch` example in `docs/text-models.md` with the playground and the native driver. Its two rows of three token IDs each produce four features per input position.
 
 ## Causal decoder
 
 `core/transformer.rv` has two paths. The graph scores selected positions for prediction and backpropagation. A cache computes only the new query, appending immutable key and value tensors along the time axis. Appending copies prior rows. Keep attention scaling, normalization epsilon and head ordering identical. `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 256` compares prefixes, derivatives, chunked sampling and archive validation.
 
-`core/tensor_quantized.rv` stores signed levels in row order with
+`core/tensor/tensor_quantized.rv` stores signed levels in row order with
 symmetric limits, F32 scales and low nibbles first. Start each row at
 a new byte even for odd widths. The compact path in `core/transformer.rv`
 transposes projections so each dot product reads one contiguous row.
@@ -149,13 +149,13 @@ Run `python3 tools/contracts.py stdlib.navigation` to compare both searches to r
 
 `core/layout.rv` uses half-open rectangles and checked extents. Track allocation removes saturated tracks before rounding cumulative proportional shares. This gives the last flexible track any remaining pixel without exceeding its cap. Virtual scrolling clips first and last rows without allocating the full list.
 
-Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submissions, dates, whole-number extremes, 400 generated track sets and per-pixel scroll hits. Run `make docs && node tests/docs_api.cjs` to exercise the same guides in the playground. For character scans in interpreted helpers use `text.codepoints`. The worker lacks the core byte-at-offset call.
+Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submissions, dates, whole-number extremes, 400 generated track sets and per-pixel scroll hits. Run `make docs && node tests/browser/docs_api.cjs` to exercise the same guides in the playground. For character scans in interpreted helpers use `text.codepoints`. The worker lacks the core byte-at-offset call.
 
 ## Image editors and split panes
 
-`core/ui_canvas.rv` maps half-open edges up and pointer positions down. The 2²⁰ bounds keep products during anchored zoom in range. A divider keeps its last requested fraction through temporary layout constraints. Run `python3 tools/contracts.py --stage 2 --cases 256 stdlib.ui_canvas` to check inverse mappings, edge coordinates and capture rollback.
+`core/ui/ui_canvas.rv` maps half-open edges up and pointer positions down. The 2²⁰ bounds keep products during anchored zoom in range. A divider keeps its last requested fraction through temporary layout constraints. Run `python3 tools/contracts.py --stage 2 --cases 256 stdlib.ui_canvas` to check inverse mappings, edge coordinates and capture rollback.
 
-`native/lantern/canvas.rv` caches no global state. `examples/ai/loupe_view.rv` keeps one predicted image per current edit and two visible sprites per projection. Compare the clipped draw to SDL region blending in `tests/lantern_canvas.rv` because the centered sprite path rounds intermediate color channels differently. Run `build/lantern-local/rustv1 test examples/ai/loupe.rv examples/ai/loupe_view.rv` and use the [recorded edit](../docs/learning.md#edit-a-sprite-in-loupe-studio) for native and browser checks.
+`native/lantern/canvas.rv` caches no global state. `examples/ai/loupe_view.rv` keeps one predicted image per current edit and two visible sprites per projection. Compare the clipped draw to SDL region blending in `tests/programs/lantern/lantern_canvas.rv` because the centered sprite path rounds intermediate color channels differently. Run `build/lantern-local/rustv1 test examples/ai/loupe.rv examples/ai/loupe_view.rv` and use the [recorded edit](../docs/learning.md#edit-a-sprite-in-loupe-studio) for native and browser checks.
 
 The browser player limits each callback. The editor advances one 12 × 9 input tile per frame. Each tile includes two extra pixels of context where available for the two 3 × 3 filters. Preserve the halo in both invalidation and inference. The program test checks every output byte against a full prediction before and after an edit at a tile corner. Replay `examples/ai/loupe_view.json` through frame 60 to include the PNG export.
 
@@ -173,23 +173,23 @@ The nested pane tests check how wheel movement passes to a parent and
 whether a scrollbar thumb returns to the original offset after rounding.
 Desktop input trials cover focus restoration and typed menu selection
 at 699, 700 and 701 ms, near the largest tick and after a clock rewind.
-Replay `0` to check the dialog and command limits in `core/ui_overlay.rv`.
+Replay `0` to check the dialog and command limits in `core/ui/ui_overlay.rv`.
 
 Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, then run it with `RUSTV_LANTERN_REPLAY=examples/lantern/print_studio.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. Expect `Saved Morning ferry / 12 prints` in isolated storage. Use the [web export](../docs/lantern.md#build-a-form-with-a-live-preview) to check the same recording. Rebuild the frontend before regenerating capabilities when a new helper imports a new standard module.
 
 ## Nested scroll panes
 
-`core/ui_view.rv` shares the panel's pointer and keyboard transitions in `core/ui.rv`. Intersect in the parent’s content coordinates before translating into screen pixels. Keep the offset into the original control as well as the visible rectangle. This avoids signed coordinates and supports a full-width `int` extent. Parent-first order and disjoint siblings let one forward pass refresh descendants. Wheel movement consumes distance inside out. Drag deltas use the initial thumb position to avoid rounding drift.
+`core/ui/ui_view.rv` shares the panel's pointer and keyboard transitions in `core/ui.rv`. Intersect in the parent’s content coordinates before translating into screen pixels. Keep the offset into the original control as well as the visible rectangle. This avoids signed coordinates and supports a full-width `int` extent. Parent-first order and disjoint siblings let one forward pass refresh descendants. Wheel movement consumes distance inside out. Drag deltas use the initial thumb position to avoid rounding drift.
 
-`native/lantern/view.rv` draws full controls directly. For a partial control it draws at a negative local origin into a transparent frame and freezes just the visible region. This keeps the text grid, slider inset and pointer coordinates aligned. `tests/lantern.rv` compares five crops against an unscrolled panel.
+`native/lantern/view.rv` draws full controls directly. For a partial control it draws at a negative local origin into a transparent frame and freezes just the visible region. This keeps the text grid, slider inset and pointer coordinates aligned. `tests/programs/lantern/lantern.rv` compares five crops against an unscrolled panel.
 
 Run `python3 tools/contracts.py stdlib.ui stdlib.layout stdlib.forms stdlib.datagrid --stage 2 --cases 256`. With the [Lantern SDK](lantern.md) run `build/lantern-local/rustv1 test examples/lantern/loop_room.rv` and replay `examples/lantern/loop_room.json`. Frame 22 supplies `docs/assets/loop-room.png`. The recording exercises both axes, validation, typing, notes, save and revert. The two pane sources must stay under 32 KiB each for the Playground.
 
 ## Desktop menus and modal forms
 
-`core/ui_overlay.rv` keeps one immutable view per layer. Closing a dialog restores the underlying view's focus, selection and scroll position. Opening a menu releases captures, including held scrollbar thumbs. Route an event only once. A choice opens before the panel's default cycle action, so Escape cannot commit a different value. `chosen`, `closed` and panel actions last for one update. The paint code in `native/lantern/view.rv` suppresses underlying clipboard shortcuts while the menu owns input.
+`core/ui/ui_overlay.rv` keeps one immutable view per layer. Closing a dialog restores the underlying view's focus, selection and scroll position. Opening a menu releases captures, including held scrollbar thumbs. Route an event only once. A choice opens before the panel's default cycle action, so Escape cannot commit a different value. `chosen`, `closed` and panel actions last for one update. The paint code in `native/lantern/view.rv` suppresses underlying clipboard shortcuts while the menu owns input.
 
-Keep the source after `ui_view.rv` in compiler, portable, Playground and module test lists. Run `python3 tools/contracts.py stdlib.ui stdlib.ui_view --stage 2 --cases 256`. The window checks in `tests/lantern.rv` cover one-pixel rows and dialog paint order. Run `build/lantern-local/rustv1 test examples/lantern/tern_atlas.rv` and use its [replay](../docs/lantern.md#edit-a-chart-in-tern-atlas) to check the browser. The editor processes every event and reuses the previous frame when the visible state is unchanged.
+Keep the source after `ui_view.rv` in compiler, portable, Playground and module test lists. Run `python3 tools/contracts.py stdlib.ui stdlib.ui_view --stage 2 --cases 256`. The window checks in `tests/programs/lantern/lantern.rv` cover one-pixel rows and dialog paint order. Run `build/lantern-local/rustv1 test examples/lantern/tern_atlas.rv` and use its [replay](../docs/lantern.md#edit-a-chart-in-tern-atlas) to check the browser. The editor processes every event and reuses the previous frame when the visible state is unchanged.
 
 ## Virtual tables
 
@@ -282,7 +282,7 @@ distribution across rows can differ.
 ## Sensor and protocol state
 
 Embedded MQTT imports `encoding`. `core/encoding.rv` supplies conversions
-and `core/encoding_sync.rv` supplies the UTF-8 adapters without SDK calls.
+and `core/bytes/encoding_sync.rv` supplies the UTF-8 adapters without SDK calls.
 Keep the parser's exclusions and `tools/target_matrix.py` aligned. Embedded
 code excludes digest and decryption APIs. Include `encoding` in the partial
 import list in `Libraries::serial_entry` because native callers can still
@@ -305,9 +305,9 @@ tests. `examples/iot/climate_log.rv` validates an entire capture before
 opening its CSV destination, so a damaged reading cannot replace a report.
 The example uses SLIP with no added packet CRC because each word has its own.
 
-`core/sensors_trace.rv` reads the packets from `examples/arduino/trace.rv`.
+`core/arduino/sensors_trace.rv` reads the packets from `examples/arduino/trace.rv`.
 Keep both the independent six-word checks and the round trip in
-`tests/arduino_qemu.rv`. The streaming reader reports damaged packets,
+`tests/programs/arduino/arduino_qemu.rv`. The streaming reader reports damaged packets,
 while the file reader rejects them. Counter deltas at least half a cycle
 cannot establish forward order. Split runs there and on changes to the
 sampling mode or period. RVADC1 checks the Base64 body because repeating

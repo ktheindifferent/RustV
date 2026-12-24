@@ -4,4 +4,4 @@
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/music.rs"));
-include!("music_types.rs");
+include!("types/music_types.rs");

@@ -445,6 +445,9 @@ def export(work):
         assert html.count(f"id='{prefix}-search'") == 1
     for bad in (dict(lines=4), dict(trial_taken=2), dict(trial_lines=0), dict(functions=[sample]),
                 dict(functions=[entry, entry]), dict(functions=[dict(entry, source="compiler/bytes.rv")]),
+                *(dict(functions=[dict(entry, source=path)]) for path in (
+                    "core/../bytes.rv", "core/bytes//value.rv", "core/./bytes.rv",
+                    "core/bytes/.rv", "core/bytes\\value.rv", "core/bytes/value.txt.rv")),
                 dict(functions=[dict(entry, example_lines=[11])])):
         source.write_text(json.dumps(dict(detailed, sdk_coverage={**sdk, **bad})), encoding="utf-8")
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
@@ -454,7 +457,8 @@ def export(work):
         (work / "sdk.html").write_text(html, encoding="utf-8")
     # One body can appear in the SDK and in direct source tests with
     # different sets of trial hits. Preserve both in the function dialog.
-    helper = dict(entry, name="core/bytes.rv/length")
+    nested = "core/raster/png/lengths.rv"
+    helper = dict(entry, name=nested + "/length", source=nested)
     direct = dict(sdk, functions=[helper])
     other = dict(helper, trial_lines=2, example_lines=[])
     point = dict(detailed, direct_coverage=direct,
@@ -464,12 +468,13 @@ def export(work):
     html = page.read_text(encoding="utf-8")
     assert "Direct source coverage by function" in html
     assert html.count("id='direct-path-search'") == 1
-    assert html.count("data-key='core/bytes.rv/length'") == 2
+    assert html.count(f"data-key='{nested}/length'") == 2
     if "--browser" in sys.argv:
         (work / "direct.html").write_text(html, encoding="utf-8")
     for bad in (dict(lines=4), dict(trial_taken=2), dict(trial_lines=0), dict(functions=[entry]),
                 dict(functions=[dict(helper, name="core/x.rv/length")]), dict(functions=[helper, helper]),
-                dict(functions=[dict(helper, name="core/bytes.rv/")]), dict(functions=[sample])):
+                dict(functions=[dict(helper, name=nested + "/")]), dict(functions=[sample]),
+                dict(functions=[dict(helper, name=nested + "/x/y")])):
         source.write_text(json.dumps(dict(point, direct_coverage={**direct, **bad})), encoding="utf-8")
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
         assert failed.returncode and b"Invalid direct source" in failed.stderr, failed
@@ -478,7 +483,7 @@ def export(work):
     # call runs in a trial, and an older export may omit this section.
     mix = dict(entry, name="kernel.mix", source="stdlib/sdl/src/audio.rv",
                trial_lines=2, trial_taken=1, example_lines=[], example_outcomes=[])
-    bounds = dict(mix, name="kernel.native.fits", source="core/native_bounds.rv")
+    bounds = dict(mix, name="kernel.native.fits", source="core/native/native_bounds.rv")
     paths = dict(lines=6, hit=4, trial_lines=4, branches=4, taken=2, trial_taken=2,
                  functions=[mix, bounds], missed=[])
     adapter = dict(public=1, executed=1, helpers=1, observed=1, missing=[], untouched=[])
@@ -487,7 +492,7 @@ def export(work):
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     html = page.read_text(encoding="utf-8")
     assert "Kernel coverage by function" in html and html.count("id='kernel-path-search'") == 1
-    assert "stdlib/sdl/src/audio.rv:8" in html and "core/native_bounds.rv:8" in html
+    assert "stdlib/sdl/src/audio.rv:8" in html and "core/native/native_bounds.rv:8" in html
     if "--browser" in sys.argv:
         (work / "kernel.html").write_text(html, encoding="utf-8")
     for bad in (dict(lines=7), dict(trial_taken=1), dict(trial_lines=5), dict(functions=[mix]),
@@ -887,7 +892,7 @@ def exercise(work, server):
     assert (work / "build/contracts/last.json").read_bytes() == saved_window
     assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     if "--browser" in sys.argv:
-        subprocess.run(["node", ROOT / "tests/test_lab_browser.cjs"], cwd=work,
+        subprocess.run(["node", ROOT / "tests/browser/test_lab_browser.cjs"], cwd=work,
                        input=origin + "/#" + key, text=True, check=True, timeout=420)
 
 
