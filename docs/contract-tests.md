@@ -584,6 +584,15 @@ and the saved row must survive. The generated inputs also cover duplicate
 and missing columns, zero page sizes and impossible footer lengths.
 Duplicate names must fail whether the field permits nulls or requires a value.
 
+Run `python3 tools/contracts.py stdlib.parquet_metadata --stage 2 --cases 1024 --seed 719283`
+to check [compact Thrift and Arrow metadata](../tests/contracts/stdlib/parquet_metadata.rv)
+in memory. The tests read signed and unsigned limits, shrink the node
+budget by one and compare 32 levels of nesting with 33. They mutate the
+record bytes and reparse each accepted record without its suffix.
+Arrow tests cover offset direction, dictionary widths and time units.
+Replay `0` and `1` for lists of 14 and 15 items, where the count
+moves from the header into a separate integer.
+
 ## Check web request limits
 
 ```sh

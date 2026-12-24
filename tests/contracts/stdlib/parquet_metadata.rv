@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes as buf;
+use std encoding as enc;
+use std text as txt;
+
+// Encode by division to check the parser's shifts, including the last
+// bit of a ten-byte varint. Suffixes must remain available to the caller.
+fn compact_number(mut int value) -> result<bytes> {
+    let mut parts = list<int>();
+    while value >= 128 {
+        push(parts,value%128+128);
+        value /= 128;
+    }
+    push(parts,value);
+    option_ok_or(buf.from_octets(parts),"varint octets")
+}
+
+fn test_parquet_compact_numbers() -> result<unit> {
+    trials(|n| {
+        let pad = sample_bytes(n,draw(n,0)%15);
+        let start = buf.len(pad);
+        let encoded = compact_number(n)?;
+        let stop = start+buf.len(encoded);
+        let data = buf.join([pad,encoded,hex"ff0001"],b"");
+        test.equal(_uv(data,start)?,(n,stop));
+        for end in start..stop {
+            test.expect(is_err(_uv(data[..end],start)),"truncated varint");
+        }
+        test.expect(is_err(_uv(data,MAX_INT)),"varint offset");
+        let bad = buf.concat(hex"808080808080808080",enc.uint_le(2+n%254,1)?);
+        test.expect(is_err(_uv(bad,0)),"last varint byte");
+        let expected = if n%2 == 0 { n/2 } else { MAX_INT-n/2 };
+        test.equal(_zig(n),expected);
+        for tag in 4..7 {
+            let result = _item(data,start,23,tag,0,1,false);
+            let fits = tag == 6 || (tag == 5 && n <= 0xffffffff) || n <= 65535;
+            test.equal(is_ok(result),fits);
+            if let ok((value,next,left)) = result {
+                test.equal((value.key,value.tag,value.number),(23,tag,expected));
+                test.equal((next,left),(stop,0));
+            }
+        }
+        let fixed = buf.concat(pad,enc.u64_le(n));
+        test.equal(_fixed(fixed,start,8)?,n);
+        for count in [0,1,4,7,8,9,MAX_INT] {
+            for at in [0,start,start+1,start+8,start+9,MAX_INT] {
+                let available = buf.len(fixed);
+                let fits = at <= available && count <= available-at && count <= 8;
+                test.equal(is_ok(_fixed(fixed,at,count)),fits);
+            }
+        }
+        ok(())
+    })
+}
+
+// A field header uses a delta of one. The root and each container
+// consume one node in addition to every scalar and each map key.
+fn test_parquet_compact_collections() -> result<unit> {
+    trials(|n| {
+        let count = if n == 0 { 14 } else if n == 1 { 15 } else { n%130 };
+        let list_header = if count < 15 { enc.uint_le(16*count+1,1)? }
+                          else { buf.concat(hex"f1",compact_number(count)?) };
+        let flags = [for i in 0..count { if (n%2+i)%2 == 0 { 1 } else { 2 } }];
+        let payload = option_ok_or(buf.from_octets(flags),"Boolean bytes")?;
+        let pair_count = draw(n,2)%14;
+        let code = if pair_count == 0 { b"" } else { hex"38" };
+        let pairs = [for i in 0..pair_count { buf.join([enc.uint_le(i,1)?,hex"01",b"x"],b"") }];
+        let block = buf.join([hex"19",list_header,payload,hex"1b",compact_number(pair_count)?,
+                              code,buf.join(pairs,b""),hex"1802c3a900"],b"");
+        let budget = 4+count+2*pair_count;
+        let data = buf.concat(block,hex"ffaa");
+        let (root,stop,left) = _item(data,0,0,12,0,budget,false)?;
+        test.equal((stop,left),(buf.len(block),0));
+        let list = _many(root,1)?;
+        test.equal(list_len(list),count);
+        for i, item in list { test.equal(item.number,if flags[i] == 1 { 1 } else { 0 }); }
+        let entries = _need(root,2,11)?.members;
+        test.equal(list_len(entries),pair_count*2);
+        for i in 0..pair_count {
+            test.equal(entries[2*i].number,i);
+            test.equal(entries[2*i+1].data,b"x");
+        }
+        test.equal(_string(root,3)?,"é");
+        test.equal(_integer(root,99,n)?,n);
+        test.expect(is_err(_integer(root,3,0)),"string as integer");
+        test.expect(is_err(_need(root,1,8)) && is_err(_many(root,4)),"incorrect field");
+        test.expect(is_err(_item(data,0,0,12,0,budget-1,false)),"short node budget");
+        let end = draw(n,3)%buf.len(block);
+        test.expect(is_err(_thrift(block[..end])),"truncated collection");
+        let (whole,after) = _thrift(data)?;
+        test.equal((after,list_len(whole.members)),(buf.len(block),3));
+        ok(())
+    })
+}
+
+fn test_parquet_metadata_limits() -> result<unit> {
+    trials(|n| {
+        for depth in [0,1,31,32,33,draw(n,0)%41] {
+            let nested = [for _ in 0..depth { hex"1c" }];
+            let stops = [for _ in 0..depth+1 { b"\0" }];
+            let data = buf.concat(buf.join(nested,b""),buf.join(stops,b""));
+            let parsed = _thrift(data);
+            test.equal(is_ok(parsed),depth <= 32);
+            if let ok((root,end)) = parsed {
+                test.equal(end,2*depth+1);
+                test.equal(list_len(root.members),if depth == 0 { 0 } else { 1 });
+            }
+        }
+        // Duplicate explicit field number, invalid Boolean in a list,
+        // truncated fixed-width payloads, map size overflow, unknown tag.
+        for bad in [hex"11010200",hex"19110300",hex"17010203",hex"1d01020304",
+                    hex"1bffffffffffffffffff01",hex"1e00",hex"19f3ffffffffffffffffff01",
+                    hex"18ffffffffffffffffff01",hex"010100",hex"0180800400"] {
+            test.expect(is_err(_thrift(bad)),"accepted bad metadata "+enc.hex(bad));
+        }
+        let fixed = enc.u64_le(n);
+        let other = enc.u64_le(draw(n,1));
+        let seed = buf.join([hex"17",fixed,hex"1d",fixed,other,hex"1a2300ff160100"],b"");
+        let (root,end) = _thrift(seed)?;
+        test.equal(end,buf.len(seed));
+        test.equal(_need(root,1,7)?.data,fixed);
+        test.equal(_need(root,2,13)?.data,buf.concat(fixed,other));
+        test.equal(list_len(_need(root,3,10)?.members),2);
+        test.expect(is_err(_size(root,4,6)),"negative size");
+        fuzz_bytes(seed,n,|data| {
+            if let ok((tree,after)) = _thrift(data) {
+                test.expect(after > 0 && after <= buf.len(data),"metadata end");
+                test.equal(data[after-1],0);
+                let (again,stop) = _thrift(data[..after])?;
+                test.equal((list_len(tree.members),after),(list_len(again.members),stop));
+                let mut previous = set<int>();
+                for member in tree.members {
+                    test.expect(!set_contains(previous,member.key),"duplicate field");
+                    set_insert(previous,member.key);
+                    test.expect(member.key <= 32767 && member.tag > 0 && member.tag <= 13,
+                                "field id or tag outside compact representation");
+                }
+            }
+            ok(())
+        })
+    })
+}
+
+// Hand-assembled FlatBuffers. A signed vtable offset can point forward
+// to a shared table as well as backward to one preceding the object.
+fn test_parquet_arrow_tables() -> result<unit> {
+    trials(|n| {
+        let raw = enc.uint_le(n%0x100000000,4)?;
+        let after = buf.join([hex"00000000f8ffffff",raw,hex"060008000400"],b"");
+        let before = buf.concat(hex"060008000400000008000000",raw);
+        for field in [_Hint(after,4),_Hint(before,8)] {
+            test.equal(_scalar(field,0,4,0)?,n%0x100000000);
+            test.equal(_scalar(field,1,1,n)?,n);
+            test.expect(is_err(_slot(field,0,5)),"field crosses table");
+            test.expect(is_err(_slot(_Hint(field.data[..buf.len(field.data)-1],field.pointer),0,4)),
+                        "truncated vtable or object");
+        }
+        let width = [8,16,32,64,0,7,65][n%7];
+        let signed = draw(n,1)%2;
+        let data = buf.join([
+            hex"0e000800000000000000000004000000100000000c000000",
+            hex"0800080000000400080000000c000000",
+            hex"08000c000400080008000000",enc.uint_le(width,4)?,enc.uint_le(signed,4)?
+        ],b"");
+        let key = _dict_key(_Hint(data,16));
+        if n%7 < 4 {
+            let label = if signed == 0 { "UInt" } else { "Int" };
+            test.equal(key,ok(label+int_text(width)));
+        } else { test.expect(is_err(key),"invalid dictionary key width"); }
+        let mut damaged = data;
+        damaged[20] = draw(n,2)%4;
+        test.expect(is_err(_dict_key(_Hint(damaged,16))),"dictionary offset overlaps itself");
+
+        // An IPC schema with an empty field vector, prefixed with either
+        // a message size or a continuation marker and message size.
+        let message = hex"100000000a000c0000000400080000000c000000010000000c0000000800080000000400080000000400000000000000";
+        let prefix = if n%2 == 0 { hex"30000000" } else { hex"ffffffff30000000" };
+        let packet = buf.concat(prefix,message);
+        let vector = _hints(enc.base64(packet))?;
+        test.equal((vector.data,vector.pointer),(message,44));
+        test.expect(is_err(_subfield(vector,n)),"empty field vector");
+        let cut = draw(n,3)%buf.len(packet);
+        test.expect(is_err(_hints(enc.base64(packet[..cut]))),"truncated Arrow packet");
+        ok(())
+    })
+}
+
+// In a timestamp field the type tag points at a second table. Its
+// string length is in bytes. A bad hint must not read into the suffix.
+fn test_parquet_type_hints() -> result<unit> {
+    trials(|n| {
+        let empty = _T(0,12,0,b"",list<_T>());
+        let zone = ["UTC","Europe/London","Asia/Tokyo",""][draw(n,0)%4];
+        let precision = n%5;
+        let raw = enc.bytes(zone);
+        let prefix = buf.join([
+            hex"0c000c0000000000040008000c0000000a0000000c000000",
+            hex"08000c000400080008000000",enc.uint_le(precision,4)?,hex"04000000"
+        ],b"");
+        let data = buf.join([prefix,enc.uint_le(buf.len(raw),4)?,raw],b"");
+        let field = _Hint(data,12);
+        let props = _link(field,3)?;
+        test.equal(_hint_text(props,1)?,zone);
+        let invalid = buf.join([prefix,enc.uint_le(buf.len(raw)+1,4)?,raw],b"");
+        test.expect(is_err(_hint_text(_Hint(invalid,32),1)),"oversized Arrow string");
+        let stamp = _atom(empty,2,0,MAX_INT,0,empty,field);
+        let julian = _atom(empty,3,0,MAX_INT,0,empty,field);
+        if precision < 4 {
+            let item = stamp?;
+            let unit = ["s","ms","µs","ns"][precision];
+            let suffix = if zone == "" { "" } else { ", \""+zone+"\"" };
+            test.equal((item.param,item.zone,item.title),(precision,zone,"Timestamp("+unit+suffix+")"));
+            let legacy = julian?;
+            test.equal((legacy.param,legacy.zone,legacy.title),(item.param,item.zone,item.title));
+        } else { test.expect(is_err(stamp) && is_err(julian),"unknown timestamp precision"); }
+
+        let union = _T(2,12,0,b"",[_T(1+n%3,12,0,b"",list<_T>())]);
+        let clock = _T(0,12,0,b"",[union]);
+        let name = ["Time32(ms)","Time64(µs)","Time64(ns)"][n%3];
+        test.equal(_atom(empty,if n%3 == 0 { 1 } else { 2 },0,MAX_INT,7,clock,_absent())?.title,name);
+        let utc = _T(0,12,0,b"",[_T(1,1,1,b"",list<_T>()),union]);
+        let zoned = _atom(empty,2,0,MAX_INT,8,utc,field)?;
+        let wanted = if precision == 1+n%3 && zone != "" { zone } else { "UTC" };
+        test.equal((zoned.param,zoned.zone),(1+n%3,wanted));
+        let half = _atom(empty,7,n%5,MAX_INT,15,empty,_absent());
+        if n%5 == 2 { test.equal(half?.title,"Float16"); }
+        else { test.expect(is_err(half),"wrong half width"); }
+        test.expect(is_err(_choice(empty)) && is_err(_choice(_T(1,12,0,b"",[union,union]))),
+                    "logical type must contain one choice");
+        let width = [8,16,32,64,0,9,255][n%7];
+        let signed = draw(n,1)%2;
+        let detail = _T(0,12,0,b"",[_T(1,3,width,b"",list<_T>()),_T(2,1,signed,b"",list<_T>())]);
+        for physical in [1,2] {
+            let result = _atom(empty,physical,0,MAX_INT,10,detail,_absent());
+            let fits = n%7 < 3 || (width == 64 && physical == 2);
+            test.equal(is_ok(result),fits);
+            if fits {
+                let label = if signed == 0 { "UInt" } else { "Int" };
+                test.equal(result?.title,label+int_text(width));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_parquet_decimal_bounds() -> result<unit> {
+    trials(|n| {
+        let digits = n%78;
+        for width, physical in [1,2,7] {
+            let limit = [9,18,76][width];
+            let length = if physical == 7 { 32 } else { 4*(1+width) };
+            for places in [0,digits,digits+1,MAX_INT,MAX_INT-127,MAX_INT-128] {
+                let decimal = _decimal_type(physical,length,places,digits,0);
+                let valid = digits > 0 && digits <= limit && (places <= digits || places >= MAX_INT-127);
+                test.equal(is_ok(decimal),valid);
+                if let ok(item) = decimal {
+                    test.equal((item.param,item.scale),(digits,places));
+                    let prefix = if digits > 38 { "Decimal256(" } else { "Decimal128(" };
+                    test.expect(txt.starts_with(item.title,prefix),"decimal storage width");
+                }
+            }
+        }
+        test.expect(is_err(_decimal_type(7,33,0,1,0)),"oversized decimal");
+        ok(())
+    })
+}

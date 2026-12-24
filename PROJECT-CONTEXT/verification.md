@@ -633,8 +633,15 @@ from `parquet.write` since the reader accepts more types. For a new
 column, check the file with an independent reader before adding the
 expected text. Construct fields inside the input trial so a focused
 run also records the required and nullable schema paths. The page
-and schema lengths here must fit one byte
-after zigzag encoding.
+and schema lengths here must fit one byte after zigzag encoding.
+
+Run `python3 tools/contracts.py stdlib.parquet_metadata --stage 2 --sdk-coverage --seed 719283 --cases 1024`.
+`tests/contracts/stdlib/parquet_metadata.rv` links `parquet_compact`,
+`parquet_hint` and `parquet_types` directly. The private node budget
+makes it possible to test one-node differences without creating a
+multi-million-element record. Hand-built vtables cover both signs
+of the object offset. Keep the compact number reference based on
+division to check the decoder’s shifts independently.
 
 Run `python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage`.
 The standalone Parquet codec crates cannot call `rustv_std` probes.
