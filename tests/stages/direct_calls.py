@@ -91,6 +91,9 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
         for sources in [(first, second), (second, first)]:
             subprocess.run([stage, "emit-module", *sources, "-o", result], check=True)
             code = result.read_text(encoding="utf-8")
+            assert "fn __scalar_rv_branch(mut p_n:" in code
+            assert "pub async fn rv_branch(p_n:" in code
+            assert "pub async fn rv_branch(mut p_n:" not in code
             assert expected.setdefault(sources, code) == code, stage
             for name in ("twice", "total", "depth3", "depth4", "branch", "ratio", "tagged"):
                 assert f"pub fn __scalar_rv_{name}(" in code and f"pub async fn rv_{name}(" in code

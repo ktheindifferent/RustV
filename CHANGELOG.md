@@ -333,6 +333,7 @@
 
 - Parallel `make check-contracts` runs keep their job slots when a compiler worker exits or a test times out. Coverage discovery and module generation no longer produce jobserver warnings in Make’s pipe mode.
 
+- Generated async wrappers for small numeric functions no longer warn about unused mutable parameters. The function body still receives its mutable bindings.
 - The API reference for `fs.build_dir` keeps the `path` and `build` labels and the single-use callback accepted by the compiler.
 - [`rustv-prototype`](rustv-prototype) can check and run programs that import Lantern again after the texture helper moved to `core/lantern/`.
 

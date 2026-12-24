@@ -4182,10 +4182,11 @@ impl Parser {
             let body = self.framed(declaration, &result, body, scalar);
             if scalar {
                 self.exports.push(format!("__scalar_{target}"));
-                let args = names.iter().map(|name| format!("p_{name}")).collect::<Vec<_>>().join(",");
+                let wrapper = super::calls::scalar_wrapper(
+                    signature, &entry, &result, &target, &forwarding_types(), names,
+                );
                 return Ok(format!(
-                    "#[inline] #[doc(hidden)] pub fn __scalar_{entry} -> {result} {body}\n\
-                     {signature} {entry} -> {result} {{ __scalar_{target}({args}) }}\n"
+                    "#[inline] #[doc(hidden)] pub fn __scalar_{entry} -> {result} {body}\n{wrapper}"
                 ));
             }
             return Ok(self.definition(&target, signature, &entry, &result, &body));
