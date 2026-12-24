@@ -1067,6 +1067,15 @@ fn read_source(file: &Path, import_rust: bool) -> Result<String> {
     String::from_utf8(result.stdout).map_err(|e| format!("invalid Rust importer output: {e}"))
 }
 
+// A reader may finish before the driver has printed a complete listing.
+// Treat a closed pipe as success and preserve other output errors.
+fn write_info(message: impl std::fmt::Display) -> Result<()> {
+    match writeln!(std::io::stdout().lock(), "{message}") {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(not(target_arch = "wasm32"))]
@@ -1117,14 +1126,54 @@ fn compile_command(
     #[cfg(not(target_arch = "wasm32"))]
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
         #[cfg(portable_sdk)]
-        targets::help();
+        let overview = targets::help();
         #[cfg(not(portable_sdk))]
-        launch::help();
-        println!("\nWatch and share\n  {}\n  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]\n  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]\n  rustv bundle [PROJECT] [--locked] [--library FILE] [-O] -o DIRECTORY|APP.zip", watch::USAGE);
-        println!("  {}", library::USAGE);
-        println!("\nDevelopment SDK\n  rustv doctor [--quick]\n  rustv lsp [--stdio] [--for MODE]\n  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]\n  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]");
-        println!("\nProjects\n  {}\n  rustv new [--lib] DIRECTORY\n  rustv new --exercise --list\n  rustv new --exercise NAME DIRECTORY\n  rustv sources [PROJECT]\n  rustv types [--json] [--locked] [PROJECT | SOURCE...]\n  rustv tree [--json] [--locked] [PROJECT]\n  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]\n  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]\n  rustv api diff [--json] [--locked] OLD NEW\n  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]\n  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]\n  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]\n  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--coverage-by-test] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]\n  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]\n  rustv lock [--check] [PROJECT]\n  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]\n  rustv capabilities [--json] [NAME]\n  rustv check --fast [--for installed|full|portable|sync|web|playground] [--json] [--lib] [--locked] [PROJECT]\n    Run RustV source checks without rustc or Cargo.\n  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]\n  rustv run [--tasks FILE] [PROJECT] [-- ARG...]\n  rustv tasks [--json] FILE\nA directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.", console::USAGE);
-        return Ok(());
+        let overview = launch::help();
+        return write_info(format_args!(
+            "{overview}
+
+Watch and share
+  {}
+  rustv play [PROJECT] [--no-open] [--once] [--port N] [--native | --compiled | --tests]
+  rustv package [PROJECT] [--native | --compiled] [-o OUTPUT]
+  rustv bundle [PROJECT] [--locked] [--library FILE] [-O] -o DIRECTORY|APP.zip
+  {}
+
+Development SDK
+  rustv doctor [--quick]
+  rustv lsp [--stdio] [--for MODE]
+  rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]
+  rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]
+
+Projects
+  {}
+  rustv new [--lib] DIRECTORY
+  rustv new --exercise --list
+  rustv new --exercise NAME DIRECTORY
+  rustv sources [PROJECT]
+  rustv types [--json] [--locked] [PROJECT | SOURCE...]
+  rustv tree [--json] [--locked] [PROJECT]
+  rustv check | test | lock | tree | sources --workspace [--package NAME] [DIRECTORY]
+  rustv fmt [--check | --stdout] [PROJECT | SOURCE...]
+  rustv api diff [--json] [--locked] OLD NEW
+  rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]
+  rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]
+  rustv fix [--check | --dry-run] [PROJECT | SOURCE...]
+  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--coverage-by-test] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]
+  rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]
+  rustv lock [--check] [PROJECT]
+  rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]
+  rustv capabilities [--json] [NAME]
+  rustv check --fast [--for installed|full|portable|sync|web|playground] [--json] [--lib] [--locked] [PROJECT]
+    Run RustV source checks without rustc or Cargo.
+  rustv build [-O] [--locked] [--incremental-dir DIR] [PROJECT] [-o PROGRAM]
+  rustv run [--tasks FILE] [PROJECT] [-- ARG...]
+  rustv tasks [--json] FILE
+A directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.",
+            watch::USAGE,
+            library::USAGE,
+            console::USAGE,
+        ));
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "new") {
@@ -1197,8 +1246,7 @@ fn compile_command(
         None
     };
     if args.len() == 1 && args[0] == "--version" {
-        println!("rustv {}", include_str!("../VERSION").trim());
-        return Ok(());
+        return write_info(format_args!("rustv {}", include_str!("../VERSION").trim()));
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|arg| arg == "capabilities") {
@@ -1214,27 +1262,22 @@ fn compile_command(
         if path.join("librustv_visual.rlib").is_file() {
             let info = fs::read_to_string(path.join("SDL"))
                 .map_err(|e| format!("missing SDL identity: {e}"))?;
-            println!("{}", info.trim());
-        } else {
-            println!("No native SDL");
+            return write_info(info.trim());
         }
-        return Ok(());
+        return write_info("No native SDL");
     }
     if args.len() == 1 && args[0] == "--lantern" {
         #[cfg(portable_sdk)]
         if targets::headless()? {
-            println!("No Lantern (headless SDK)");
-            return Ok(());
+            return write_info("No Lantern (headless SDK)");
         }
         let exe = driver_path()?;
         let path = lantern_target(exe.parent().ok_or("missing compiler directory")?, "lantern-engine");
         if path.join("librustv_visual.rlib").is_file() {
             let revision = fs::read_to_string(path.join("REVISION")).map_err(|e| e.to_string())?;
-            println!("LanternEngine {}", revision.trim());
-        } else {
-            println!("Lantern core");
+            return write_info(format_args!("LanternEngine {}", revision.trim()));
         }
-        return Ok(());
+        return write_info("Lantern core");
     }
     let checking = args.first().is_some_and(|arg| arg == "check");
     // A metadata-only check should leave the tree alone even in a shell

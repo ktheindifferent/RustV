@@ -3,7 +3,6 @@
 use super::{check_output, Result};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -45,7 +44,6 @@ pub(super) fn build_scanner_tool(
 // source imports accepted by the emitters, even before installing a target.
 pub(super) fn list_modules(options: &[OsString]) -> Result<()> {
     use super::{json::quote, synchronous, web, STANDARD_MODULES};
-    use std::io::Write;
 
     #[cfg(portable_sdk)]
     use super::targets::installed_modules;
@@ -79,15 +77,12 @@ pub(super) fn list_modules(options: &[OsString]) -> Result<()> {
         ),
         _ => return Err("usage: rustv --modules [--sync | --web | --json]".into()),
     };
-    match writeln!(std::io::stdout().lock(), "{output}") {
-        Err(e) if e.kind() != ErrorKind::BrokenPipe => Err(e.to_string()),
-        _ => Ok(()),
-    }
+    super::write_info(output)
 }
 
 #[cfg(not(portable_sdk))]
-pub(super) fn help() {
-    println!(
+pub(super) fn help() -> String {
+    format!(
         "RustV {}
 
 Run programs and export to the web
@@ -136,7 +131,7 @@ Inspect the SDK
   rustv1 --version | --lantern | --sdl",
         include_str!("../VERSION").trim(),
         super::synchronous::USAGE,
-    );
+    )
 }
 
 pub(super) fn new(args: &[OsString]) -> Result<()> {

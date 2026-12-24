@@ -18,22 +18,31 @@ mod target_export;
 const DEFAULT: &str = env!("RUSTV_PORTABLE_TARGET");
 const USAGE: &str = "rustv1 build [--sdk-only] [-O] [--target TRIPLE ... | --all-targets] [--sdk-root DIR] [--out-dir DIR] [--incremental-dir DIR | --cache-dir DIR [--incremental]] [--jobs N] SOURCE ... -o OUTPUT | targets [--sdk-root DIR]";
 
-pub(super) fn help() {
-    println!("RustV {} (portable SDK)\n{USAGE}", include_str!("../VERSION").trim());
-    println!("rustv sdk list | sdk add NAME [--from DIRECTORY] | sdk verify NAME (lantern, http, console)");
-    println!("rustv web [--playground] [--console] PROJECT -o APP.html [-- ARG...]");
-    println!("rustv web [--console] PROJECT -o APP.wasm");
-    println!("Use --console for text programs. The offline manual supplies --playground. Compiled web needs the Lantern component.");
-    println!("{}", super::rust_host::USAGE);
-    println!("{}", super::synchronous::USAGE);
-    println!("{}", programs::USAGE);
-    println!("{}", target_export::USAGE);
-    println!("Use --out-dir with multiple targets. List standard modules with rustv1 --modules [--sync | --web | --json].");
-    if headless().unwrap_or(false) {
-        println!("Headless SDK. Run rustv1 doctor to check installed target packs.");
+pub(super) fn help() -> String {
+    let hint = if headless().unwrap_or(false) {
+        "Headless SDK. Run rustv1 doctor to check installed target packs."
     } else {
-        println!("Try rustv new --lantern --template garden --with-tests song, then rustv test song or rustv play song --tests.");
-    }
+        "Try rustv new --lantern --template garden --with-tests song, then rustv test song or rustv play song --tests."
+    };
+    format!(
+        "RustV {} (portable SDK)
+{USAGE}
+rustv sdk list | sdk add NAME [--from DIRECTORY] | sdk verify NAME (lantern, http, console)
+rustv web [--playground] [--console] PROJECT -o APP.html [-- ARG...]
+rustv web [--console] PROJECT -o APP.wasm
+Use --console for text programs. The offline manual supplies --playground. Compiled web needs the Lantern component.
+{}
+{}
+{}
+{}
+Use --out-dir with multiple targets. List standard modules with rustv1 --modules [--sync | --web | --json].
+{hint}",
+        include_str!("../VERSION").trim(),
+        super::rust_host::USAGE,
+        super::synchronous::USAGE,
+        programs::USAGE,
+        target_export::USAGE,
+    )
 }
 
 pub(super) fn supports(module: &str) -> bool {

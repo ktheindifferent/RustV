@@ -4,7 +4,6 @@
 use super::{json::quote, Result};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::Write;
 use std::sync::OnceLock;
 
 const TARGETS: [&str; 5] = ["full", "portable", "sync", "web", "playground"];
@@ -304,9 +303,5 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     } else {
         rows.join("\n")
     };
-    match writeln!(std::io::stdout().lock(), "{body}") {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-        Err(e) => Err(e.to_string()),
-    }
+    super::write_info(body)
 }

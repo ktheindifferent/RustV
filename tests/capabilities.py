@@ -17,6 +17,25 @@ def query(*args, success=True, packet=None):
     return run
 
 
+def early_reader():
+    # Close the only reader before launch so the result is independent
+    # of the amount of output and the scheduler.
+    for args in [("--help",), ("-h",), ("--version",), ("--sdl",), ("--lantern",),
+                 ("--modules", "--sync"), ("capabilities", "--json")]:
+        read, write = os.pipe()
+        os.close(read)
+        with os.fdopen(write, "wb") as sink:
+            result = subprocess.run([compiler, *args], cwd=root, env=env, stdout=sink,
+                                    stderr=subprocess.PIPE, timeout=20)
+        assert result.returncode == 0 and not result.stderr, (args, result)
+    # A different write error must still reach the caller.
+    if Path("/dev/full").is_char_device():
+        with open("/dev/full", "wb", buffering=0) as sink:
+            result = subprocess.run([compiler, "--version"], cwd=root, env=env, stdout=sink,
+                                    stderr=subprocess.PIPE, timeout=20)
+        assert result.returncode == 1 and result.stderr.startswith(b"rustv:"), result
+
+
 def blocked(mode, source, needle, message, hint):
     app.write_text(source, encoding="utf-8")
     args = ["check", "--fast", "--for", mode, app]
@@ -54,6 +73,8 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
     for i, driver in enumerate(STAGES):
         compiler = root / f"driver{i}{driver.suffix}"
         shutil.copy2(driver, compiler)
+        early_reader()
+        assert query("--help").stdout == query("-h").stdout
         result = json.loads(query("capabilities", "--json").stdout)
         assert previous in (None, result)
         previous = result
@@ -62,7 +83,8 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         assert entries["feature", "fixed-arrays"]["targets"] == ["full", "portable", "sync", "web", "playground"]
         for call in ("url.ip", "url.segment", "url.decode_segment"):
             assert entries["call", call]["targets"] == entries["feature", "fixed-arrays"]["targets"]
-        assert entries["call", "url.parse"]["targets"] == ["full", "portable"]
+        for name in ("parse", "host", "resolve", "scoped", "text"):
+            assert entries["call", "url." + name]["targets"] == ["full", "portable", "web", "playground"]
         assert not entries["call", "lantern.run"]["installed"]
         assert "playground" not in entries["feature", "spawn"]["targets"]
         assert "web" not in entries["call", "encoding.open_aes256_gcm"]["targets"]
@@ -85,8 +107,11 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         query("check", "--for", "full", app)
         blocked("installed", "use lantern; fn main() { lantern.run(scene, state, draw); }",
                 "run", "lantern.run", "sdk add lantern")
-        blocked("web", 'use std url as u; fn main() { let f = u.parse; }',
-                "parse", "url.parse", "native")
+        for name in ("parse", "host", "resolve", "scoped", "text"):
+            source = f"use std url as u; fn main() {{ let f = u.{name}; }}"
+            blocked("sync", source, name, "url." + name, "native")
+            for mode in ("web", "playground"):
+                query("check", "--fast", "--for", mode, app)
         blocked("sync", 'use std unicode as u; fn main() { let n = u.graphemes("π"); }',
                 "graphemes", "unicode.graphemes", "native")
         blocked("web", "use sdk local_package; fn main() {}",
