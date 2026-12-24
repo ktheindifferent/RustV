@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build the variable part of the display sandbox here. Only numbered
+// device names can appear in the framebuffer and input bindings.
+use std text;
+
+struct _Display(text mode, text platform, bool recover, list<text> devices);
+
+fn _device(text name, text prefix) -> result<unit> {
+    if text.starts_with(name, prefix) {
+        let number = option_unwrap_or(text.get_range(name, text.byte_len(prefix), none(), false), "");
+        if number != "" && text.ascii_digits(number) { return ok(()); }
+    }
+    err("expected a numbered " + prefix + " device")
+}
+
+fn open(text framebuffer, text keyboard, text pointer) -> result<_Display> {
+    if framebuffer == "" { return err("a framebuffer is required"); }
+    _device(framebuffer, "/dev/fb")?;
+    let mut args = ["--dev-bind", framebuffer, framebuffer];
+    if keyboard != "" || pointer != "" {
+        push(args, "--dir");
+        push(args, "/dev/input");
+    }
+    for (device, key) in [(keyboard, "QT_QPA_EVDEV_KEYBOARD_PARAMETERS"),
+                          (pointer, "QT_QPA_EVDEV_MOUSE_PARAMETERS")] {
+        if device == "" { continue; }
+        _device(device, "/dev/input/event")?;
+        for field in ["--dev-bind", device, device, "--setenv", key, device] {
+            push(args, field);
+        }
+    }
+    ok(_Display("interactive", "linuxfb:fb=" + framebuffer, false, args))
+}
+
+// The host creates and locks the owner-only directory. Only an explicit
+// resume can reclaim a directory containing inactive sockets.
+fn virtual() -> _Display { _Display("virtual", "xcb", false, []) }
+fn resume_virtual() -> _Display { _Display("virtual", "xcb", true, []) }
+fn _offscreen() -> _Display { _Display("snapshot", "offscreen", false, []) }
+
+fn _event_limit() -> int { 1 << 20 }
+
+fn next(text line) -> result<option<text>> {
+    if line == "" { return ok(none()); }
+    if text.byte_len(line) > _event_limit() || !text.ends_with(line, "\n") {
+        return err("incomplete desktop event");
+    }
+    ok(some(line))
+}
+
+fn update(text kind, text first, text second, fn(text,text,text) -> text encode,
+          mut fn(text) -> result<unit> send) -> result<unit> {
+    send(encode(kind, first, second) + "\n")
+}
+
+// The host retains the image until both the process and the signature
+// check succeed. Preserve an existing target on any failure.
+fn snapshot(bool success, list<int> signature, mut fn() -> text reason,
+            mut fn() -> result<unit> save) -> result<unit> {
+    if !success || signature != [137,80,78,71,13,10,26,10] {
+        return err("SDK display capture failed: " + reason());
+    }
+    save()
+}

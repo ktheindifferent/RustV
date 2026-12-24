@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std desktop;
+use std env;
+use std fs;
+use std test;
+use std text;
+
+fn test_desktop_bindings() -> result<unit> {
+    let fresh = virtual();
+    let old = resume_virtual();
+    let image = _offscreen();
+    test.equal((fresh.mode, fresh.platform, fresh.recover), ("virtual", "xcb", false));
+    test.equal((old.mode, old.platform, old.recover), ("virtual", "xcb", true));
+    test.equal((image.mode, image.platform, image.recover), ("snapshot", "offscreen", false));
+    test.equal(is_err(open("", "", "")), true);
+    for bad in ["", "0/../fb1", "-1", "+1", "0 ", "８", "1\0", "2\n", "x", "0 --bind"] {
+        test.equal(is_err(open("/dev/fb" + bad, "", "")), true);
+        test.equal(is_err(open("/dev/fb0", "/dev/input/event" + bad, "")), true);
+        test.equal(is_err(open("/dev/fb0", "", "/dev/input/event" + bad)), true);
+    }
+    test.equal(is_err(open("fb0", "", "")), true);
+    test.equal(is_err(open("/dev/fb1", "event1", "")), true);
+    trials(|n| {
+        let fb = "/dev/fb" + int_text(n);
+        let key = "/dev/input/event" + int_text(n);
+        let pointer = "/dev/input/event" + int_text(n % 7);
+        let basic = open(fb, "", "")?;
+        test.equal((basic.mode, basic.platform), ("interactive", "linuxfb:fb=" + fb));
+        test.equal(basic.devices, ["--dev-bind", fb, fb]);
+        let full = open(fb, key, pointer)?;
+        test.equal(full.devices, ["--dev-bind", fb, fb, "--dir", "/dev/input",
+                    "--dev-bind", key, key, "--setenv", "QT_QPA_EVDEV_KEYBOARD_PARAMETERS", key,
+                    "--dev-bind", pointer, pointer, "--setenv", "QT_QPA_EVDEV_MOUSE_PARAMETERS", pointer]);
+        let one = open(fb, "", pointer)?;
+        test.equal(list_len(one.devices), 11);
+        ok(())
+    })
+}
+
+fn test_desktop_protocol() -> result<unit> {
+    test.equal(next("")?, none::<text>());
+    let full = text.repeat("x", _event_limit() - 1);
+    test.equal(next(full), err("incomplete desktop event"));
+    test.equal(is_some(next(full + "\n")?), true);
+    test.equal(next(full + "x\n"), err("incomplete desktop event"));
+    let png = [137,80,78,71,13,10,26,10];
+    let failed = "SDK display capture failed: reason";
+    test.equal(snapshot(false, png, || "reason", || err("save")), err(failed));
+    test.equal(snapshot(true, [], || "reason", || err("save")), err(failed));
+    test.equal(snapshot(true, png, || "reason", || err("save")), err("save"));
+    snapshot(true, png, || "reason", || ok(()))?;
+    trials(|n| {
+        let item = sample_text(n);
+        test.equal(next(item + "\n")?, some(item + "\n"));
+        let mut line = "";
+        update("set", item, "ok", |k, a, b| k + "|" + a + "|" + b, |value| {
+            line += value;
+            ok(())
+        })?;
+        test.equal(line, "set|" + item + "|ok\n");
+        test.equal(update("", "", "", |k,a,b| item, |s| err(s)), err(item + "\n"));
+        let mut corrupt = png;
+        corrupt[n % 8] = 0;
+        test.equal(snapshot(true, corrupt, || item, || err("save")), err("SDK display capture failed: " + item));
+        ok(())
+    })
+}
+
+fn test_display_entry_points() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let err(issue) = desktop.open(tmp.path, "{}", "", "", "") else { return err("expected missing framebuffer"); };
+    test.equal(issue, "a framebuffer is required");
+    let target = fs.join(tmp.path, "test.png");
+    test.expect(is_err(desktop.snapshot(tmp.path, "{}", target)), "missing pack");
+    test.expect(!fs.exists(target)?, "unpublished capture");
+    let some(sdk) = env.path("RUSTV_CONTRACT_DISPLAY") else { return ok(()); };
+    let directory = fs.join(tmp.path, "display");
+    let first = desktop.virtual(sdk, "fresh", directory)?;
+    test.equal(desktop.next(first)?, some("send\n"));
+    desktop.update(first, "line", "two\nlines", "🌙")?;
+    test.equal(desktop.next(first)?, some("done\n"));
+    let other = fs.join(tmp.path, "second");
+    let resumed = desktop.resume_virtual(sdk, "resume", other)?;
+    test.equal(desktop.next(resumed)?, some("send\n"));
+    desktop.update(resumed, "line", "two\nlines", "🌙")?;
+    test.equal(desktop.next(resumed)?, some("done\n"));
+    desktop.snapshot(sdk, "capture", target)?;
+    test.expect(fs.exists(target)?, "published capture");
+    ok(())
+}

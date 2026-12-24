@@ -50,6 +50,9 @@ def main():
     assert set(functions["document"]["rustv"]) == {
         "document.extract", "document.extract_for", "document.capabilities", "document.profile",
     }
+    assert set(functions["desktop"]["rustv"]) == {
+        "desktop.open", "desktop.virtual", "desktop.resume_virtual", "desktop.next", "desktop.update", "desktop.snapshot",
+    }
     assert set(functions["process"]["rustv"]) == {
         "process.capture_command", "process.finish", "process.next_line", "process.pipe_read",
         "process.pipe_wait", "process.pipe_write", "process.read_text", "process.run_inherited",

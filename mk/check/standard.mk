@@ -137,6 +137,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/stages/storage.py
 	python3 tests/stages/scene_motion.py
 	python3 tests/stages/desktop_actions.py
+	python3 tests/stages/engine_calls.py
 	python3 tests/stages/task_channels.py
 	python3 tests/stages/task_deadlines.py
 	python3 tests/stages/runtime_sites.py

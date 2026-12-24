@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The caller supplies a private test engine directory. Never discover or
+// contact an installed converter or the user's desktop on our own.
+use std desktop;
+use std document;
+use std fs;
+
+fn main() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 2 { return err("expected fixture directory and action"); }
+    let sdk = argv[0];
+    let action = fs.display(argv[1]);
+    if action == "profile" {
+        print(document.capabilities(sdk));
+        print(document.profile(sdk)?);
+        return ok(());
+    }
+    if action == "pdf" {
+        print(document.extract(sdk, "PDF", b"%PDF-1.6")?);
+        return ok(());
+    }
+    if action == "rtf" {
+        print(document.extract_for(sdk, "rtf", b"{\\rtf1}", 5000)?);
+        return ok(());
+    }
+    if action == "timeout" {
+        print(document.extract_for(sdk, "pdf", b"%PDF-wait", 0)?);
+        return ok(());
+    }
+    if action == "capture" || action == "bad" {
+        return desktop.snapshot(sdk, action, path("preview.png"));
+    }
+    let directory = path("screen");
+    let screen = if action == "console" {
+        desktop.open(sdk, action, "/dev/fb23", "/dev/input/event4", "")?
+    } else if action == "resume" {
+        desktop.resume_virtual(sdk, action, directory)?
+    } else {
+        desktop.virtual(sdk, action, directory)?
+    };
+    while let some(event) = desktop.next(screen)? {
+        if event == "done\n" { return ok(()); }
+        if event != "send\n" { return err("bad event"); }
+        desktop.update(screen, "line", "two\nlines", "🌙")?;
+    }
+    err("missing event")
+}

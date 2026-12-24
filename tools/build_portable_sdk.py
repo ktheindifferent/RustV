@@ -197,6 +197,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
               "--use-runtime", "crate::native_core::rustv")
     translate("document", [ROOT / "core/runtime/document.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
+    translate("desktop", [ROOT / "core/ui/desktop.rv"], "emit-sync",
+              "--use-runtime", "crate::native_core::rustv")
     translate("process", [ROOT / "core/runtime/process_io.rv", ROOT / "core/process.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
     translate("service", [ROOT / "core/runtime/service_policy.rv", ROOT / "core/service.rv"], "emit-sync",

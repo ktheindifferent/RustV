@@ -8,6 +8,8 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, Mutex},
 };
+include!(concat!(env!("RUSTV_CORE_DIR"), "/desktop.rs"));
+
 pub struct Window {
     _directory: Option<SocketDirectory>,
     child: Child,
@@ -86,17 +88,6 @@ impl Drop for SocketDirectory {
     }
 }
 pub type Session = Arc<Window>;
-fn device(name: &str, prefix: &str) -> io::Result<()> {
-    if !name
-        .strip_prefix(prefix)
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
-    {
-        return Err(io::Error::other(format!(
-            "expected a numbered {prefix} device"
-        )));
-    }
-    Ok(())
-}
 // D-Bus EXTERNAL authentication resolves the real UID inside the mount
 // namespace. Provide an anonymous passwd entry without exposing host accounts.
 #[cfg(target_os = "linux")]
@@ -124,9 +115,7 @@ fn session_identity(cmd: &mut Command) -> io::Result<()> {
 fn command(
     sdk: PathBuf,
     layout: String,
-    fb: &str,
-    keyboard: &str,
-    pointer: &str,
+    display: rustv::rv__Display,
     directory: Option<&Path>,
 ) -> io::Result<Command> {
     let root = fs::canonicalize(sdk.join("engines"))?;
@@ -171,33 +160,13 @@ fn command(
             "1",
             "--setenv",
             "QT_QPA_PLATFORM",
-        ]);
+            &display.p_platform,
+        ])
+        .args(display.p_devices.into_vec());
     if let Some(dir) = directory {
-        c.arg("xcb")
-            .args(["--dir", "/work/session", "--bind"])
+        c.args(["--dir", "/work/session", "--bind"])
             .arg(dir)
             .arg("/work/session");
-    } else if fb.is_empty() {
-        if !keyboard.is_empty() || !pointer.is_empty() {
-            return Err(io::Error::other("input devices require a framebuffer"));
-        }
-        c.arg("offscreen");
-    } else {
-        device(fb, "/dev/fb")?;
-        c.arg(format!("linuxfb:fb={fb}"))
-            .args(["--dev-bind", fb, fb]);
-        if !keyboard.is_empty() || !pointer.is_empty() {
-            c.args(["--dir", "/dev/input"]);
-        }
-        for (path, variable) in [
-            (keyboard, "QT_QPA_EVDEV_KEYBOARD_PARAMETERS"),
-            (pointer, "QT_QPA_EVDEV_MOUSE_PARAMETERS"),
-        ] {
-            if !path.is_empty() {
-                device(path, "/dev/input/event")?;
-                c.args(["--dev-bind", path, path, "--setenv", variable, path]);
-            }
-        }
     }
     #[cfg(target_os = "linux")]
     session_identity(&mut c)?;
@@ -212,19 +181,14 @@ fn command(
             include_str!("platform/desktop.py")
         ),
         &layout,
+        &display.p_mode,
     ]);
     Ok(c)
 }
 fn line(reader: &mut impl BufRead) -> io::Result<Option<String>> {
     let mut line = String::new();
-    let n = reader.take(1 << 20).read_line(&mut line)?;
-    if n == 0 {
-        return Ok(None);
-    }
-    if !line.ends_with('\n') {
-        return Err(io::Error::other("incomplete desktop event"));
-    }
-    Ok(Some(line))
+    reader.take(rustv::rv__event_limit()).read_line(&mut line)?;
+    rustv::rv_next(line).map_err(io::Error::other)
 }
 pub fn rv_open(
     sdk: PathBuf,
@@ -234,23 +198,16 @@ pub fn rv_open(
     pointer: String,
 ) -> TaskFuture<Result<Session, String>> {
     Box::pin(worker(move || {
-        (|| -> io::Result<Session> {
-            if fb.is_empty() {
-                return Err(io::Error::other("a framebuffer is required"));
-            }
-            let cmd = command(sdk, layout, &fb, &keyboard, &pointer, None)?;
-            start(cmd, "interactive", None)
-        })()
-        .map_err(|e| e.to_string())
+        let display = rustv::rv_open(fb, keyboard, pointer)?;
+        let cmd = command(sdk, layout, display, None).map_err(|e| e.to_string())?;
+        start(cmd, None).map_err(|e| e.to_string())
     }))
 }
 fn start(
     mut command: Command,
-    mode: &str,
     directory: Option<SocketDirectory>,
 ) -> io::Result<Session> {
     let mut child = command
-        .arg(mode)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -273,27 +230,27 @@ pub fn rv_virtual(
     layout: String,
     dir: PathBuf,
 ) -> TaskFuture<Result<Session, String>> {
-    virtual_session(sdk, layout, dir, false)
+    virtual_session(sdk, layout, dir, rustv::rv_virtual())
 }
 pub fn rv_resume_virtual(
     sdk: PathBuf,
     layout: String,
     dir: PathBuf,
 ) -> TaskFuture<Result<Session, String>> {
-    virtual_session(sdk, layout, dir, true)
+    virtual_session(sdk, layout, dir, rustv::rv_resume_virtual())
 }
 fn virtual_session(
     sdk: PathBuf,
     layout: String,
     dir: PathBuf,
-    recover: bool,
+    display: rustv::rv__Display,
 ) -> TaskFuture<Result<Session, String>> {
     Box::pin(worker(move || {
         (|| -> io::Result<Session> {
-            let directory = SocketDirectory::open(dir, recover)?;
+            let directory = SocketDirectory::open(dir, display.p_recover)?;
             let absolute = fs::canonicalize(&directory.path)?;
-            let cmd = command(sdk, layout, "", "", "", Some(&absolute))?;
-            start(cmd, "virtual", Some(directory))
+            let cmd = command(sdk, layout, display, Some(&absolute))?;
+            start(cmd, Some(directory))
         })()
         .map_err(|e| e.to_string())
     }))
@@ -311,31 +268,33 @@ pub fn rv_update(
 ) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
         let mut input = session.input.lock().unwrap();
-        let json = crate::json_scan::rustv::rv__display_line(kind, first, second);
-        writeln!(input, "{json}").map_err(|e| e.to_string())
+        rustv::rv_update(kind, first, second, crate::json_scan::rustv::rv__display_line, |line| {
+            input.write_all(line.as_bytes()).map_err(|e| e.to_string())
+        })
     }))
 }
 pub fn rv_snapshot(sdk: PathBuf, layout: String, file: PathBuf) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
-        (|| -> io::Result<()> {
-            let output = command(sdk, layout, "", "", "", None)?
-                .arg("snapshot")
-                .output()?;
-            if !output.status.success() || !output.stdout.starts_with(b"\x89PNG\r\n\x1a\n") {
-                return Err(io::Error::other(format!(
-                    "SDK display capture failed: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                )));
-            }
-            let parent = file
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            let mut tmp = rustv_temp::NamedFile::new_in(parent)?;
-            tmp.write_all(&output.stdout)?;
-            tmp.persist(file)?;
-            Ok(())
-        })()
-        .map_err(|e| e.to_string())
+        let output = command(sdk, layout, rustv::rv__offscreen(), None)
+            .and_then(|mut cmd| cmd.output())
+            .map_err(|e| e.to_string())?;
+        let prefix = output.stdout.iter().take(8).copied().map(u64::from).collect();
+        rustv::rv_snapshot(
+            output.status.success(),
+            rustv::RvList::new(prefix),
+            || String::from_utf8_lossy(&output.stderr).into_owned(),
+            || publish(&file, &output.stdout).map_err(|e| e.to_string()),
+        )
     }))
+}
+
+fn publish(file: &Path, data: &[u8]) -> io::Result<()> {
+    let parent = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut tmp = rustv_temp::NamedFile::new_in(parent)?;
+    tmp.write_all(data)?;
+    tmp.persist(file)?;
+    Ok(())
 }

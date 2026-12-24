@@ -136,6 +136,7 @@ ADAPTER_SIGNATURES = {
     "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
     "sdl.write_uint", "sdl.write_int",
     "document.extract", "document.extract_for", "document.capabilities", "document.profile",
+    "desktop.open", "desktop.virtual", "desktop.resume_virtual", "desktop.next", "desktop.update", "desktop.snapshot",
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
     "git.head", "git.bounded_head", "git.limits",
@@ -246,6 +247,7 @@ def rustv_sources():
     yield "test", ROOT / "core/test/test_assertions.rv"
     yield "test", ROOT / "core/test/test_fixtures.rv"
     yield "document", ROOT / "core/runtime/document.rv"
+    yield "desktop", ROOT / "core/ui/desktop.rv"
     yield "process", ROOT / "core/runtime/process_io.rv"
     yield "process", ROOT / "core/process.rv"
     yield "service", ROOT / "core/service.rv"

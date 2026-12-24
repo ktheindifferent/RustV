@@ -114,6 +114,7 @@ PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 COMPANIONS = {
     **TARGET_SOURCES,
     "stdlib.document": ("document",),
+    "stdlib.desktop": ("desktop",),
     "stdlib.desktop_input": ("system",),
     "stdlib.digest_bytes": ("digest_blocks", "sha256"),
     "stdlib.dsp_frames": ("dsp",),
@@ -912,6 +913,13 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         if any(suite["name"] == "stdlib.test" for suite in suites):
             assertion_fixtures(work)
             env["RUSTV_CONTRACT_FIXTURES"] = os.name
+        if any(suite["name"] == "stdlib.desktop" for suite in suites):
+            env.pop("RUSTV_CONTRACT_DISPLAY", None)
+            if sys.platform == "linux":
+                import contract_engines
+                display = work / "display SDK"
+                contract_engines.install(display)
+                env["RUSTV_CONTRACT_DISPLAY"] = str(display)
         if any(suite["name"] == "stdlib.git" for suite in suites):
             git_fixture(work / "history.git")
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
