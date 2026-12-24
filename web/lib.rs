@@ -82,6 +82,8 @@ pub mod atlas;
 pub mod vision;
 #[path = "../stdlib/modules/strokes.rs"]
 pub mod strokes;
+#[path = "../stdlib/modules/case.rs"]
+pub mod case;
 #[path = "../stdlib/modules/sketch.rs"]
 pub mod sketch;
 #[path = "../stdlib/modules/diff.rs"]

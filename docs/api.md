@@ -131,6 +131,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`binary` · Read and write binary records](api/binary.md)
 - [`buffer` · Assemble and patch byte buffers](api/buffer.md)
 - [`bytes` · Inspect and slice binary data](api/bytes.md)
+- [`case` · Identifier and title case](api/case.md)
 - [`crypto` · Authenticate data and verify signatures](api/crypto.md)
 - [`csv` · Read, write and index CSV records](api/csv.md)
 - [`diff` · Compare sequences and text and apply patches](api/diff.md)

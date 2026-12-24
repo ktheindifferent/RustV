@@ -119,6 +119,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("binary", StandardLibrary::Modules),
     ("buffer", StandardLibrary::Modules),
     ("bytes", StandardLibrary::Modules),
+    ("case", StandardLibrary::Modules),
     ("cli", StandardLibrary::Modules),
     ("collections", StandardLibrary::Modules),
     ("color", StandardLibrary::Modules),
