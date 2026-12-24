@@ -16,7 +16,7 @@ In an installed SDK, use the included [command source](../examples/arduino/compi
 
 ## Language subset
 
-- Supply `fn setup()` and `fn cycle()`. Both take no parameters and return unit. Define helpers before calling them. A helper takes up to eight scalars or fixed arrays and returns `unit`, `bool`, `u16` or `int`. Recursive calls are unsupported.
+- Supply `fn setup()` and `fn cycle()` for a program with no persistent state. To [carry state between readings](#carry-state-between-readings), return a value from `setup` and accept and return the same type in `cycle`. Define helpers before calling them. A helper takes up to eight scalars, fixed arrays or records and returns `unit`, a scalar or a record. Recursive calls are unsupported.
 - Use `const LED = 13` for an integer pin or `const MAX: u16 = 1023u16` for a runtime value. Board operations require literal or named constants for pins, channels, rates, modes and I²C device addresses. EEPROM byte addresses may also be computed. Pass a quoted literal to `serial_text`.
 - Use `let`, `let mut`, assignments and arithmetic compound assignments. Names cannot shadow a local or constant. Use [branches and patterns](#branch-on-a-reading), `for`, `while`, `loop`, `break`, `continue`, `return` and a final value expression. A value-returning helper must cover all paths.
 - Use `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `~`, `<<` and `>>` on `u16`. Arithmetic wraps at sixteen bits. Shift counts are constants from 0 through 15. Division or remainder by zero halts execution. Comparisons are unsigned. Booleans support equality, `!`, `&&` and `||` with short-circuit evaluation.
@@ -53,7 +53,74 @@ A range evaluates its bounds once and excludes the upper bound. Use `for i, valu
 
 A constant index outside the array is a compile error. A bad computed index stops the board before the memory access. For a recoverable read, use `let reading = array_get(samples, cursor);` and `option_unwrap_or(reading, 0u16)`. The fallback expression always runs. The same option operations, including `is_some` and `is_none`, work with `to_int` and `to_u16`.
 
-Parameters and locals use static slots initialized on entry. Each scalar and array element takes two bytes, each optional scalar three. Binding an array to another name and passing it to a helper both copy the array. A range reserves four bytes. An array loop reserves another two bytes for a named value. A mutable array snapshot costs the size of the array, unless the value is discarded with `_`. To keep samples between readings, declare the array outside a `loop` inside an entry function. Check the compiler report for the total including the stack.
+Parameters and locals use static slots initialized on entry. Each scalar and array element takes two bytes, each optional scalar three. Binding an array to another name and passing it to a helper both copy the array. A range reserves four bytes. An array loop reserves another two bytes for a named value. A mutable array snapshot costs the size of the array, unless the value is discarded with `_`. To keep samples between readings, declare the array outside a `loop` inside an entry function or include it in a state record. Check the compiler report for the total including the stack.
+
+## Carry state between readings
+
+Return an initial value from `setup`. The first `cycle` receives that value. Each subsequent call receives the previous return value. For example, this program sends successive sixteen-bit counts at 115200 baud.
+
+```rustv
+host fn serial_begin(int baud);
+host fn serial_u16(u16 n);
+host fn serial_text(text message);
+
+fn setup() -> u16 {
+    serial_begin(115200);
+    0u16
+}
+
+fn cycle(u16 count) -> u16 {
+    serial_u16(count);
+    serial_text("\n");
+    count + 1u16
+}
+```
+
+Choose `bool`, `u16`, bounded `int` or a flat `copy struct`. Define the record before the functions that use it. A record has up to 64 named fields of those scalar types or fixed arrays of scalars. It needs at least one scalar or array element for storage. This state remembers the last four samples.
+
+```rustv
+host fn analog_read(int channel) -> u16;
+
+const N = 4;
+copy struct History(array<u16,N> values, int next);
+
+fn setup() -> History {
+    History(array[0u16; N],0)
+}
+
+fn cycle(mut History history) -> History {
+    let sample = analog_read(0);
+    if sample <= 1023u16 {
+        history.values[history.next] = sample;
+        history.next = (history.next+1)%N;
+    }
+    history
+}
+```
+
+- Use positional constructors, named fields and array indices. To replace a whole record, assign a constructor, another variable or a helper result. A constructor can read the old fields in any order. For example, `p = Pair(p.right,p.left);` exchanges two values.
+- Pass a named record to a helper and bind its return value before selecting fields. Use `mut` to modify the local copy. Return the updated record to keep the changes. Each helper has its own parameter slots and, for a record return, a result slot.
+- The two entry functions share one persistent record. `History` above uses ten bytes for its fields. Returning the parameter reuses that storage. Reconstructing a live record from a constructor reserves another record for the intermediate result. Check the reported static and stack totals before increasing a window size.
+
+### Run the rolling meter
+
+[Meter](../examples/arduino/meter.rv) reads A0 every 125 ms. It keeps the eight most recent valid readings and sends CSV over the serial port at 115200 baud. The mean uses the number of available samples while the window fills. The output on D13 switches on at a mean of 640 and off at 384, keeping its previous state in between. A timed-out ADC read leaves the history unchanged. If a cycle runs late, it skips missed slots.
+
+```sh
+make compiler-arduino
+build/rustv-arduino uno examples/arduino/meter.rv build/meter.hex
+```
+
+Hold D2 low during reset to send 64 deterministic samples and then idle. The first four lines are
+
+```csv
+sample,raw,mean,low,high,led
+1,0,0,0,0,0
+2,64,32,0,64,0
+3,128,64,0,128,0
+```
+
+On Linux, `make check-arduino` compares this output byte for byte to the desktop program. The [desktop test](../tests/arduino_meter.rv) also checks the window, skipped deadlines and timer and sample counter rollover.
 
 ## Branch on a reading
 
@@ -129,7 +196,7 @@ fn cycle() {
 }
 ```
 
-This sends one dot every 20 ms. If a full transmit buffer delays a dot, the next deadline stays on the original schedule. Keep persistent variables outside the loop. Returning from `cycle` starts a new invocation with fresh locals.
+This sends one dot every 20 ms. If a full transmit buffer delays a dot, the next deadline stays on the original schedule. Each call to `cycle` starts with fresh locals. To keep the deadline, put it outside the inner loop as shown here or return it from a [stateful cycle](#carry-state-between-readings).
 
 The compiler reserves two bytes of SRAM and accounts for the interrupt handler on the stack. Timer1 is then unavailable to `analog_write` on D9 and D10 of Uno, Nano and Duemilanove 168, or D11 and D12 of Mega 2560. Digital I/O still works on those pins. A declaration reserves the timer even if the function is unused. Programs with neither clock declaration keep their original startup code.
 

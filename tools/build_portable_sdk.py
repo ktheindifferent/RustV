@@ -120,7 +120,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
                             "parquet_decode.rv", "parquet_levels.rv", "parquet_pages.rv",
                             "parquet_values.rv", "parquet_rows.rv", "parquet_project.rv"))
         if name == "arduino":
-            sources.extend([ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_control.rv", ROOT / "core/arduino_avr.rv"])
+            sources.extend([ROOT / "core/arduino_records.rv", ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_control.rv", ROOT / "core/arduino_avr.rv"])
         if name == "source":
             sources.extend(ROOT / "compiler" / part for part in ("scanner.rv", "integers.rv", "escapes.rv", "names.rv"))
         if name == "math":

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Test the rolling window without a clock or a physical board.
+use std math;
+
+fn pin_input(int pin, bool pullup) { }
+fn pin_output(int pin) { }
+fn digital_write(int pin, bool high) { }
+fn digital_read(int pin) -> bool { false }
+fn analog_read(int channel) -> u16 { 65535u16 }
+fn millis() -> u16 { 0u16 }
+
+fn test_meter() -> result<unit> {
+    let mut s = begin(65500u16,false);
+    if observe(s,88u16,800u16) != s || observe(s,89u16,65535u16) != s {
+        return err("premature or invalid reading");
+    }
+    s = observe(s,89u16,640u16);
+    if s.last != 89u16 || s.mean != 640u16 || !s.lit || s.used != 1 {
+        return err("first sample or wrap");
+    }
+    s = observe(s,483u16,128u16);
+    if s.last != 464u16 || s.count != 2u16 || s.lit || s.mean != 384u16 {
+        return err("late poll or lower threshold");
+    }
+    s = begin(0u16,false);
+    let mut series = list<int>();
+    let mut active = false;
+    for i in 1..2049 {
+        let now = option_ok_or(to_u16((i*125)%65536),"millis")?;
+        let value = (i*19+i/17)%1024;
+        let raw = option_ok_or(to_u16(value),"ADC")?;
+        let old = s;
+        s = observe(s,now,raw);
+        push(series,value);
+        let mut sum = 0;
+        let mut low = 1023;
+        let mut high = 0;
+        let start = if i > 8 { i-8 } else { 0 };
+        for j in start..i {
+            let v = series[j];
+            sum += v;
+            if v > high { high = v; }
+            if v < low { low = v; }
+        }
+        let mean = sum/(i-start);
+        if mean >= 640 { active = true; }
+        if mean <= 384 { active = false; }
+        if s.used != i-start || s.cursor != i%8 || s.last != now ||
+            to_int(s.count) != some(i) || to_int(s.mean) != some(mean) ||
+            to_int(s.low) != some(low) || to_int(s.high) != some(high) ||
+            s.lit != active || old == s || observe(s,now,raw) != s {
+            return err(f"meter sample {i}");
+        }
+    }
+    s.count = 65535u16;
+    if observe(s,math.wrapping_add(s.last,125u16),777u16).count != 0u16 { return err("serial index wrap"); }
+    ok(())
+}

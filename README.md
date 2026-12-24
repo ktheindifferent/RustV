@@ -278,6 +278,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Boot log](examples/os/logbook.rv) | [Run cooperative jobs](docs/kernels.md#run-cooperative-jobs) and route UTF-8 messages through a bounded mailbox. |
 | [UEFI boot report](examples/os/boot_card.rv) | Run `make compiler-os` and `build/rustv-os examples/os/boot_card.rv -o build/BOOTX64.EFI`. The [kernel guide](docs/kernels.md) covers QEMU, memory maps and the framebuffer. |
 | [Two-channel sampler](examples/arduino/trace.rv) | [Record timed ADC pairs](docs/boards.md#capture-two-channels), change the interval over serial and replay a checked waveform on an emulator. |
+| [Arduino rolling meter](examples/arduino/meter.rv) | [Keep an eight-sample window](docs/boards.md#run-the-rolling-meter) between calls and stream CSV. |
 | [Arduino light probe](examples/arduino/light_probe.rv) | Run `make compiler-arduino` and `build/rustv-arduino uno examples/arduino/light_probe.rv build/probe.hex` to produce Intel HEX. The [board guide](docs/boards.md) also shows how to send emulated readings to MQTT. |
 | [Trace Scope](examples/lantern/trace_scope.rv) | [Read a board capture](docs/boards.md#inspect-a-recording), zoom in on rising edges and export the visible samples as CSV. |
 | [Climate logger](examples/iot/climate_log.rv) | Convert SHT3x or SHT4x serial captures into temperature and humidity CSV files for [Fieldbook](examples/web/fieldbook.rv). See the [sensor guide](docs/api/sensors.md). |

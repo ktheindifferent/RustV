@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the setup-to-cycle handoff, helper calls and field snapshots.
+host fn serial_begin(int baud);
+host fn serial_u16(u16 n);
+host fn serial_text(text msg);
+
+const N = 4;
+copy struct Stream(int index, u16 step, bool rising, array<u16,N> history);
+copy struct Pair(u16 a, u16 b);
+
+fn flipped(mut Pair pair) -> Pair {
+    pair = Pair(pair.b,pair.a);
+    pair
+}
+
+fn touch(mut Stream s, u16 item) -> Stream {
+    let previous = s.history[s.index];
+    s.history[s.index] = item + previous;
+    s.index = (s.index + 1) % N;
+    s.step += 1u16;
+    if s.index == 0 { s.rising = !s.rising; }
+    if s.rising { return s; }
+    Stream(s.index,s.step,s.rising,s.history)
+}
+
+fn sum(Stream s) -> u16 {
+    let mut value = 0u16;
+    for item in s.history { value += item; }
+    value
+}
+
+fn setup() -> Stream {
+    serial_begin(115200);
+    let mut swapped = Pair(17u16,890u16);
+    let before = swapped;
+    swapped = flipped(swapped);
+    serial_u16(before.a);
+    serial_text("/");
+    serial_u16(swapped.a);
+    serial_text("/");
+    serial_u16(swapped.b);
+    serial_text("\n");
+    let first = array[100u16,200u16,300u16,400u16];
+    Stream(0,0u16,false,first)
+}
+
+fn cycle(mut Stream state) -> Stream {
+    if state.step >= 32u16 { return state; }
+    let previous: Stream = state;
+    let delta = if state.rising { 101u16 } else { 7u16 };
+    let next = touch(state,delta+state.step);
+    let other = touch(state,0u16);
+    serial_u16(previous.history[state.index]);
+    serial_text("/");
+    serial_u16(sum(other));
+    serial_text("/");
+    serial_u16(sum(next));
+    state = next;
+    serial_text("/");
+    serial_u16(state.step);
+    serial_text("\n");
+    if state.step == 6u16 {
+        state = Stream(0,state.step,!state.rising,array[state.history[0]; N]);
+    }
+    state
+}

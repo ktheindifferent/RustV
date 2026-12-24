@@ -453,6 +453,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/seeded.rv"), include_str!("../core/seeded.rv")));
             }
             if name == "arduino" {
+                inputs.push((Path::new("core/arduino_records.rv"), include_str!("../core/arduino_records.rv")));
                 inputs.push((Path::new("core/arduino_blocks.rv"), include_str!("../core/arduino_blocks.rv")));
                 inputs.push((Path::new("core/arduino_control.rv"), include_str!("../core/arduino_control.rv")));
                 inputs.push((Path::new("core/arduino_avr.rv"), include_str!("../core/arduino_avr.rv")));

@@ -577,3 +577,94 @@ fn test_arduino_index_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn arduino_record_sample(int count, text replace) -> text {
+    f"const N = {count}; " +
+        "copy struct State(array<u16,N> history, bool active); " +
+        "fn setup() -> State { State(array[1u16; N],true) } " +
+        "fn cycle(mut State s) -> State { " + replace + " s }"
+}
+
+fn test_arduino_state_ram() -> result<unit> {
+    // setup and cycle share one state object. Rebuilding it from its
+    // own fields needs one extra copy, but returning a name never does.
+    for board in [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560] {
+        let pc = if board == a.Board::Mega2560 { 3 } else { 2 };
+        let last = (a.profile(board).ram-pc)/2-1;
+        let fit = a.compile(board,arduino_record_sample(last,""))?;
+        test.equal(fit.static_ram,2*(last+1));
+        test.equal(fit.stack,pc);
+        test.expect(is_err(a.compile(board,arduino_record_sample(last+1,""))),"stack collision");
+        let swap = "s = State(s.history,!s.active);";
+        let half = (last+1)/2-1;
+        let copy = a.compile(board,arduino_record_sample(half,swap))?;
+        test.equal(copy.static_ram,4*(half+1));
+        test.expect(is_err(a.compile(board,arduino_record_sample(half+1,swap))),"snapshot collision");
+        for program in [
+            "fn setup() -> int { 4 } fn cycle(mut int i) -> int { i += 1; i }",
+            "fn setup() -> bool { true } fn cycle(bool b) -> bool { !b }",
+            "fn cycle(u16 v) -> u16 { v } fn setup() -> u16 { 7u16 }"
+        ] { test.equal(a.compile(board,program)?.static_ram,2); }
+    }
+    ok(())
+}
+
+fn test_arduino_state_types() -> result<unit> {
+    let fields = "copy struct Pair(u16 a, u16 b); copy struct Other(u16 a, u16 b); ";
+    let setup = "fn setup() -> Pair { Pair(2u16,1u16) } ";
+    let cycle = "fn cycle(Pair s) -> Pair { s } ";
+    let board = a.Board::Uno;
+    for part in [
+        "fn setup(Pair x) -> Pair { x } " + cycle,
+        "fn setup() {} " + cycle,
+        setup + "fn cycle() {}",
+        setup + "fn cycle(Pair x) {}",
+        setup + "fn cycle(Pair x, Pair y) -> Pair { x }",
+        setup + "fn cycle(Other x) -> Pair { Pair(x.a,x.b) }",
+        setup + "fn cycle(Pair x) -> Other { Other(x.a,x.b) }",
+        "fn setup() -> int { 0 } fn cycle(array<int,1> x) -> int { x[0] }",
+        "fn setup() -> int { 0 } fn cycle(int x) -> int { x += 1; x }",
+        "fn setup() -> bool { false } fn cycle(bool x) -> u16 { 0u16 }"
+    ] { if is_ok(a.compile(board,fields+part)) { return err(f"accepted {part}"); } }
+    let prefix = fields + "fn keep(Pair s) -> Pair { s } " + setup + "fn cycle(Pair s) -> Pair { ";
+    for part in [
+        "s.a += 1u16; s", "s = s; s", "s.extra", "s.a", "s.a.b", "Pair(s.a)",
+        "Pair(s.a,s.b,true)", "Pair(s.a,1)", "Other(s.b,s.a)", "Pair(s,s.a)", "keep(s.a)",
+        "let q: Other = s; q", "let q = s; q.a = 2u16; q", "let mut q = s; q += s; q",
+        "let mut q = s; q = Other(s.a,s.b); q", "let t = s == s; s", "let q = array[s]; s",
+        "let s.a = 1u16; s", "let mut q = s; q.b = false; q"
+    ] { if is_ok(a.compile(board,prefix+part+" }")) { return err(f"accepted {part}"); } }
+    for decl in [
+        "copy struct Pair();", "copy struct Empty(array<int,0> data);", "copy struct cycle(bool x);",
+        "copy struct Wrap(Pair x);", "copy struct Bad(int a, bool a);", "copy struct u16(int x);",
+        "copy struct Bad(array<Pair,2> a);", "copy struct Bad(array<u16,1025> a);",
+        "copy struct Bad(text a);", "copy struct Bad(array<bool,1> a, int a);",
+        "copy struct Wide(" + text_join([for i in 0..65 { f"int p{i}" }],",") + ");"
+    ] { if is_ok(a.compile(board,fields+decl+setup+cycle)) { return err(f"accepted {decl}"); } }
+    ok(())
+}
+
+fn test_arduino_state_arrays() -> result<unit> {
+    let layout = "copy struct Frame(array<bool,0> unused, array<u16,2> data); ";
+    let init = "fn setup() -> Frame { Frame(array<bool,0>[],array[4u16,2u16]) } ";
+    let cycle = "fn cycle(Frame x) -> Frame { ";
+    let board = a.Board::Uno;
+    test.equal(a.compile(board,layout+init+cycle+" x }")?.static_ram,4);
+    for part in [
+        "x.data[1] = 0u16; x", "let mut t = x; t.data[2] = 4u16; t",
+        "let mut t = x; t.data = x.data; t", "let b = x.unused[0]; x",
+        "Frame(x.unused,x.unused)", "Frame(x.unused,array[1u16])", "Frame(x.unused,array[1,2])",
+        "Frame(x.unused,x.data[0])", "Frame(array<bool,1>[],x.data)", "Frame(x.unused,x)"
+    ] { if is_ok(a.compile(board,layout+init+cycle+part+" }")) { return err(f"accepted {part}"); } }
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let count = 1+draw(n,1)%52;
+        let i = draw(n,2)%count;
+        let edit = "s.history[" + int_text(i) + "] += 1u16; s.active = !s.active;";
+        let program = a.compile(target,arduino_record_sample(count,edit))?;
+        test.equal(program.static_ram,2*(count+1));
+        let bad = "s.history[" + int_text(count) + "] = 0u16;";
+        test.expect(is_err(a.compile(target,arduino_record_sample(count,bad))),"record field bound");
+        ok(())
+    })
+}

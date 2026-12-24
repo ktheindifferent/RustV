@@ -81,20 +81,23 @@ fn serial(Board target, int baud) -> result<Serial> {
 
 // Parse the board interface before emitting code. Never step outside the
 // section being parsed, even for a truncated but balanced declaration.
-struct _Code(list<lex.Token> tokens, list<int> pair);
+struct _Code(list<lex.Token> tokens, list<int> pair, list<text> names);
 copy struct _Literal(int n, bool narrow);
 struct _Signature(list<text> types, text output);
-struct _Routine(text name, list<text> names, list<option<int>> lengths, _Signature sig, int body, int end);
+struct _Routine(text name, list<text> names, list<option<int>> lengths,
+    list<bool> changes, _Signature sig, int body, int end);
 struct _Module(_Code code, Board board, map<text, _Literal> constants,
-    map<text, _Signature> hosts, list<_Routine> functions, text math_name);
+    map<text, _Signature> hosts, list<_Routine> functions, text math_name,
+    map<text,_Record> records, text state);
 struct _Symbol(text kind, int slot, bool mutable, option<int> length);
-struct _Function(_Signature sig, int entry, list<_Symbol> args, int peak);
-struct _Context(_Module tree, map<text, _Function> functions, int tx, int decimal, map<int,int> bindings);
+struct _Function(_Signature sig, int entry, list<_Symbol> args, int peak, int result_slot);
+struct _Context(_Module tree, map<text, _Function> functions, int tx, int decimal,
+    map<int,int> bindings, int result_slot);
 struct _Expr(list<int> w, text kind, int stack);
 struct _Body(list<int> w, int next, int stack, list<int> breaks, bool returns);
 
 fn _word(_Code src, int i) -> text {
-    if i < list_len(src.tokens) { src.tokens[i].word } else { "" }
+    if i < list_len(src.names) { src.names[i] } else { "" }
 }
 
 fn _error(_Code src, int i, text why) -> text {
@@ -126,7 +129,8 @@ fn _board_import(_Code src) -> result<(text, int)> {
 
 fn _name(_Code src, int i) -> result<text> {
     let name = _word(src, i);
-    if name == "" || src.tokens[i].kind != lex.Kind::Name || text.byte_len(name) > 128 {
+    if name == "" || src.tokens[i].kind != lex.Kind::Name ||
+        name != src.tokens[i].word || text.byte_len(name) > 128 {
         return err(_error(src, i, "expected an identifier up to 128 bytes"));
     }
     match name {
@@ -186,125 +190,6 @@ fn _array_type(_Code src, map<text, _Literal> constants, int at) -> result<(text
     ok((kind, n))
 }
 
-fn _header(_Code src, map<text, _Literal> constants, int start, bool host) -> result<_Routine> {
-    _need(src, start, "fn")?;
-    let name = _name(src, start + 1)?;
-    let open = start + 2;
-    _need(src, open, "(")?;
-    let close = src.pair[open];
-    let mut names = list<text>();
-    let mut types = list<text>();
-    let mut lengths = list<option<int>>();
-    let mut i = open + 1;
-    while i < close {
-        if list_len(types) >= 8 { return err(_error(src, i, "more than eight parameters")); }
-        let mut kind = _word(src, i);
-        if kind == "array" && !host {
-            let (element, count) = _array_type(src, constants, i)?;
-            kind = element;
-            push(lengths, some(count));
-            i += 6;
-        } else {
-            if !_element_type(kind) && !(host && kind == "text") {
-                return err(_error(src, i, "unsupported parameter type"));
-            }
-            push(lengths, none());
-            i += 1;
-        }
-        let param = _name(src, i)?;
-        for old in names {
-            if old == param { return err(_error(src, i, "duplicate parameter")); }
-        }
-        push(names, param);
-        push(types, kind);
-        i += 1;
-        if i < close {
-            _need(src, i, ",")?;
-            i += 1;
-        }
-    }
-    i = close + 1;
-    let mut output = "unit";
-    if _word(src, i) == "-" {
-        _need(src, i + 1, ">")?;
-        output = _word(src, i + 2);
-        if !_element_type(output) && output != "unit" {
-            return err(_error(src, i + 2, "expected u16, bool, int or unit"));
-        }
-        i += 3;
-    }
-    _need(src, i, if host { ";" } else { "{" })?;
-    ok(_Routine(name, names, lengths, _Signature(types, output), i, src.pair[i]))
-}
-
-fn _parse(Board target, text source) -> result<_Module> {
-    if text.byte_len(source) > 131072 { return err("board source exceeds 128 KiB"); }
-    let words = lex.tokenize(source)?;
-    if list_len(words) > 32768 { return err("board source exceeds 32768 tokens"); }
-    let src = _Code(words, lex.matching(words)?);
-    let mut constants = map<text, _Literal>();
-    let mut hosts = map<text, _Signature>();
-    let mut functions = list<_Routine>();
-    let mut seen = set<text>();
-    let (math_name, first) = _board_import(src)?;
-    if math_name != "" { set_insert(seen, math_name); }
-    let mut i = first;
-    while i < list_len(src.tokens) {
-        let keyword = _word(src, i);
-        let host = keyword == "host";
-        let start = if host { i + 1 } else { i };
-        let name = _name(src, start + 1)?;
-        if set_contains(seen, name) {
-            return err(_error(src, start + 1, f"duplicate definition of {name}"));
-        }
-        set_insert(seen, name);
-        if keyword == "const" {
-            i += 2;
-            let mut annotation = "";
-            if _word(src, i) == ":" {
-                annotation = _word(src, i + 1);
-                i += 2;
-            }
-            _need(src, i, "=")?;
-            let number = _literal(src, i + 1)?;
-            let expected = if number.narrow { "u16" } else { "int" };
-            if annotation != "" && annotation != expected {
-                return err(_error(src, i, f"expected a {annotation} literal, found {expected}"));
-            }
-            _need(src, i + 2, ";")?;
-            put(constants, name, number);
-            i += 3;
-            continue;
-        }
-        let routine = _header(src, constants, start, host)?;
-        i = routine.end + 1;
-        if host {
-            let some(expected) = _interface(name) else {
-                return err(_error(src, start + 1, f"no board function named {name}"));
-            };
-            if expected.types != routine.sig.types || expected.output != routine.sig.output {
-                let params = text_join(expected.types, ", ");
-                return err(_error(src, start + 1, f"expected {name}({params}) -> {expected.output}"));
-            }
-            put(hosts, name, routine.sig);
-        } else {
-            if list_len(functions) >= 128 {
-                return err(_error(src, start, "more than 128 board functions"));
-            }
-            if (name == "setup" || name == "cycle") &&
-                (routine.sig.output != "unit" || list_len(routine.names) > 0) {
-                return err(_error(src, start + 1, "setup and cycle take no arguments and return unit"));
-            }
-            push(functions, routine);
-        }
-    }
-    if !set_contains(seen, "setup") || !set_contains(seen, "cycle") ||
-        map_contains(constants, "setup") || map_contains(constants, "cycle") {
-        return err("board program requires fn setup() and fn cycle()");
-    }
-    ok(_Module(src, target, constants, hosts, functions, math_name))
-}
-
 fn _max(int a, int b) -> int {
     if a > b { a } else { b }
 }
@@ -335,6 +220,13 @@ fn _arguments(_Code src, int open, int end, int expected) -> result<list<(int, i
     let mut start = open + 1;
     let mut i = start;
     while i < end {
+        // Keep the comma in a typed empty array inside its argument.
+        if i == start && i + 7 < end && _word(src,i) == "array" &&
+            _word(src,i+1) == "<" && _word(src,i+3) == "," &&
+            _word(src,i+5) == ">" && _word(src,i+6) == "[" && _word(src,i+7) == "]" {
+            i += 8;
+            continue;
+        }
         if _word(src, i) == "," {
             if i == start { return err(_error(src, i, "empty argument")); }
             push(result, (start, i));
@@ -517,6 +409,15 @@ fn _call(_Context ctx, map<text, _Symbol> scope, int at, int end, int depth,
         let kind = sig.types[index];
         if let some(f) = function {
             let target = f.args[index];
+            if let some(record) = map_get(ctx.tree.records,kind) {
+                let actual = _word(src,part.0);
+                let from = option_ok_or(map_get(scope,actual),_error(src,part.0,f"expected a {kind} binding"))?;
+                if part.1 != part.0+1 || from.kind != kind {
+                    return err(_error(src,part.0,f"expected a {kind} binding"));
+                }
+                push(copies,(target.slot,record.cells,from.slot));
+                continue;
+            }
             if let some(count) = target.length {
                 if part.1 != part.0 + 1 { return err(_error(src, part.0, "expected an array name")); }
                 let from = _array_symbol(src, scope, part.0)?;
@@ -580,6 +481,9 @@ fn _atom(_Context ctx, map<text, _Symbol> scope, int i, mut list<int> w) -> resu
         return ok(_Expr(_pair(w, 24, if word == "true" { 1 } else { 0 }), "bool", 0));
     }
     if let some(binding) = map_get(scope, word) {
+        if map_contains(ctx.tree.records,binding.kind) {
+            return err(_error(src,i,"select a record field or copy the whole value"));
+        }
         if is_some(binding.length) { return err(_error(src, i, "expected an array index")); }
         w = _read_pair(w, 24, binding.slot);
         if _optional(binding.kind) != "" { w = _load(w, 20, binding.slot + 2); }
@@ -648,7 +552,11 @@ fn _expr(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     }
     if src.tokens[start].kind == lex.Kind::Name && _word(src, start + 1) == "(" &&
         src.pair[start + 1] == end - 1 {
-        return _call(ctx, scope, start, end, depth, w);
+        let call = _call(ctx,scope,start,end,depth,w)?;
+        if map_contains(ctx.tree.records,call.kind) {
+            return err(_error(src,start,"bind the returned record before using its fields"));
+        }
+        return ok(call);
     }
     if src.tokens[start].kind == lex.Kind::Name && _word(src, start + 1) == "[" &&
         src.pair[start + 1] == end - 1 {
@@ -733,26 +641,49 @@ fn compile(Board target, text source) -> result<Program> {
     if numbers { w = _decimal(w, tx); }
     let mut functions = map<text, _Function>();
     let mut next = if clock { base + 2 } else { base };
+    // A record state has one owner. setup writes it, then cycle receives
+    // it and replaces it for the next call. Scalar state uses r24:r25
+    // across the existing reset loop, with a normal parameter slot.
+    let persistent = next;
+    if let some(state) = map_get(tree.records,tree.state) { next += 2*state.cells; }
     let mut stack = 0;
     for routine in tree.functions {
         let start = list_len(w);
+        let entry = routine.name == "setup" || routine.name == "cycle";
+        let mut result_slot = persistent;
+        if !entry {
+            if let some(record) = map_get(tree.records,routine.sig.output) {
+                result_slot = next;
+                next += 2*record.cells;
+            }
+        }
+        if next > base+info.ram { return err(_error(tree.code,routine.body,"return value exceeds SRAM")); }
         let mut scope = map<text, _Symbol>();
         let mut args = list<_Symbol>();
         for i, name in routine.names {
             if map_contains(tree.constants, name) {
                 return err(_error(tree.code, routine.body, f"parameter shadows constant {name}"));
             }
-            let param = _Symbol(routine.sig.types[i], next, false, routine.lengths[i]);
-            let size = option_unwrap_or(param.length, 1);
+            let kind = routine.sig.types[i];
+            let record = map_get(tree.records,kind);
+            let shared = entry && is_some(record);
+            let slot = if shared { persistent } else { next };
+            let param = _Symbol(kind,slot,routine.changes[i],routine.lengths[i]);
+            let size = if shared { 0 } else if let some(r) = record { r.cells }
+                else { option_unwrap_or(param.length,1) };
             if next > base + info.ram || size > (base + info.ram - next) / 2 {
                 return err(_error(tree.code, routine.body, "parameters exceed SRAM"));
             }
-            put(scope, name, param);
+            if let some(r) = record { scope = _bind_record(scope,name,param,r); }
+            else {
+                put(scope,name,param);
+                if entry { w = _store_value(w,slot); }
+            }
             push(args, param);
             next += 2 * size;
         }
         let (bindings,after) = _bindings(tree.code,routine,next);
-        let ctx = _Context(tree, functions, tx, decimal,bindings);
+        let ctx = _Context(tree,functions,tx,decimal,bindings,result_slot);
         let block = _block(ctx, scope, routine.body, routine.sig.output, 0, 0, true, w, after)?;
         w = block.w;
         next = block.next;
@@ -766,7 +697,7 @@ fn compile(Board target, text source) -> result<Program> {
             w = _patch(w, if routine.name == "setup" { setup } else { setup + 2 }, start);
             stack = _max(stack, _return_bytes(target) + block.stack);
         } else {
-            put(functions, routine.name, _Function(routine.sig, start, args, block.stack));
+            put(functions, routine.name, _Function(routine.sig,start,args,block.stack,result_slot));
         }
     }
     if clock { stack += _return_bytes(target) + 3; }

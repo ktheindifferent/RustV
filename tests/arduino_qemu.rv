@@ -202,6 +202,17 @@ fn main() -> result<unit> {
         if encoding.bytes(expected) != actual { return err(f"{machine} arithmetic or UART mismatch"); }
         print(f"{machine} matched all 48 vectors");
     }
+    let states = fs.read_text_bounded(path("tests/fixtures/arduino_state.rv"),65536)?;
+    let state_trace = fs.read_regular_bounded(path("build/avr-state.ref"),65536)?;
+    let meter = fs.read_text_bounded(path("examples/arduino/meter.rv"),65536)?;
+    let meter_trace = fs.read_regular_bounded(path("build/avr-meter.ref"),65536)?;
+    let scalar = "host fn serial_begin(int rate); host fn serial_u16(u16 v); " +
+        "fn setup() -> u16 { serial_begin(115200); 65533u16 } " +
+        "fn cycle(mut u16 n) -> u16 { if n == 3u16 { return n; } serial_u16(n); " +
+        "n += 1u16; n }";
+    if !buf.ends_with(meter_trace,b"64,0,224,0,448,0\n") || !buf.ends_with(state_trace,b"638/2601/2639/32\n") {
+        return err("invalid desktop state trace");
+    }
     let choices = fs.read_text_bounded(path("tests/fixtures/arduino_choices.rv"),65536)?;
     let oracle = fs.read_regular_bounded(path("build/avr-choices.ref"),65536)?;
     let arrays = fs.read_text_bounded(path("tests/fixtures/arduino_arrays.rv"), 65536)?;
@@ -215,6 +226,12 @@ fn main() -> result<unit> {
         let output = run_board(board,machine,"choices-"+machine,choices)?;
         if output != oracle { return err(f"{machine} branching differs from desktop RustV"); }
         print(f"{machine} matched the desktop choices and guard evaluations");
+        if run_board(board,machine,"scalar-"+machine,scalar)? != b"655336553465535012" ||
+            run_board(board,machine,"state-"+machine,states)? != state_trace ||
+            run_board(board,machine,"meter-"+machine,meter)? != meter_trace {
+            return err(f"{machine} state handoff differs from desktop RustV");
+        }
+        print(f"{machine} matched scalar state, record snapshots and 64 meter samples");
     }
     let clocks = fs.read_text_bounded(path("tests/fixtures/arduino_clock.rv"), 65536)?;
     let expected = clock_reference()?;

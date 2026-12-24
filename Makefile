@@ -49,7 +49,7 @@ COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
 COMPILER_SOURCES += core/elf.rv stdlib/modules/elf_types.rs
 COMPILER_SOURCES += core/pe.rv stdlib/modules/pe_types.rs
 COMPILER_SOURCES += core/uefi.rv core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv stdlib/modules/uefi_types.rs
-COMPILER_SOURCES += core/arduino.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv stdlib/modules/arduino_types.rs
+COMPILER_SOURCES += core/arduino.rv core/arduino_records.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv stdlib/modules/arduino_types.rs
 COMPILER_SOURCES += core/firmware.rv stdlib/modules/firmware_types.rs
 COMPILER_SOURCES += core/source.rv stdlib/modules/source_types.rs
 COMPILER_SOURCES += core/mqtt.rv stdlib/modules/mqtt_types.rs
@@ -151,16 +151,23 @@ check-arduino: compiler-arduino
 	build/rustv1 check --fast --lib examples/arduino/register_reader.rv
 	build/rustv1 check --fast --lib examples/arduino/climate.rv
 	build/rustv1 check --fast --lib examples/arduino/trace.rv
+	build/rustv1 check --fast --lib examples/arduino/meter.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_clock.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_arrays.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_choices.rv
+	build/rustv1 check --fast --lib tests/fixtures/arduino_state.rv
 	build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
 	sed '/^host fn /d' examples/arduino/climate.rv > build/arduino-climate.rv
 	build/rustv1 run tests/arduino_bus.rv build/arduino-climate.rv
 	sed '/^host fn /d' examples/arduino/trace.rv > build/arduino-trace.rv
 	build/rustv1 run tests/arduino_timing.rv build/arduino-trace.rv
 	sed '/^host fn /d' tests/fixtures/arduino_choices.rv > build/arduino-choices.rv
-	build/rustv1 run tests/arduino_uart.rv build/arduino-choices.rv > build/avr-choices.ref
+	build/rustv1 run tests/arduino_uart.rv tests/arduino_once.rv build/arduino-choices.rv > build/avr-choices.ref
+	sed '/^host fn /d' tests/fixtures/arduino_state.rv > build/arduino-state.rv
+	build/rustv1 run tests/arduino_uart.rv tests/arduino_state.rv build/arduino-state.rv > build/avr-state.ref
+	sed '/^host fn /d' examples/arduino/meter.rv > build/arduino-meter.rv
+	build/rustv1 test tests/arduino_uart.rv tests/arduino_meter.rv build/arduino-meter.rv
+	build/rustv1 run tests/arduino_uart.rv tests/arduino_state.rv tests/arduino_meter.rv build/arduino-meter.rv > build/avr-meter.ref
 	build/rustv1 run tests/arduino_qemu.rv
 	build/rustv1 run examples/iot/climate_log.rv -- sht3x temperature build/avr-climate.out build/temperature.csv
 	build/rustv1 run examples/iot/trace_report.rv -- build/avr-trace-uno.out
@@ -250,7 +257,7 @@ build/sensors.rs: core/sensors_trace.rv
 build/music.rs: core/notes.rv
 build/json.rs: core/record_values.rv core/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
-build/arduino.rs: core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv
+build/arduino.rs: core/arduino_records.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv
 build/http_stream.rs: core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv
 PARQUET_FORMAT := core/parquet_layout.rv core/parquet_ipc.rv core/parquet_plain.rv core/parquet_footer.rv
 PARQUET_FORMAT += core/parquet_compact.rv core/parquet_hint.rv core/parquet_types.rv core/parquet_schema.rv core/parquet_catalog.rv
@@ -744,7 +751,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/pe.rs build/pe-stage2.rs
 	build/rustv2 emit-module core/uefi.rv core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv -o build/uefi-stage2.rs
 	cmp build/uefi.rs build/uefi-stage2.rs
-	build/rustv2 emit-module core/arduino.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv -o build/arduino-stage2.rs
+	build/rustv2 emit-module core/arduino.rv core/arduino_records.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv -o build/arduino-stage2.rs
 	cmp build/arduino.rs build/arduino-stage2.rs
 	build/rustv2 emit-module core/firmware.rv -o build/firmware-stage2.rs
 	cmp build/firmware.rs build/firmware-stage2.rs
@@ -1221,6 +1228,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/source.rv tests/contracts/stdlib/firmware.rv tests/contracts/stdlib/arduino.rv
 	build/rustv1 check --fast --lib examples/arduino/light_probe.rv
 	build/rustv1 check --fast --lib examples/arduino/trace.rv
+	build/rustv1 check --fast --lib examples/arduino/meter.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv tests/contracts/stdlib/disk.rv tests/contracts/stdlib/fat.rv tests/contracts/stdlib/initrd.rv tests/contracts/stdlib/packed.rv
 	build/rustv1 check --fast examples/os/compile.rv
 	build/rustv1 check --fast examples/os/inspect.rv
