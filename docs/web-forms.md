@@ -104,6 +104,35 @@ A complete download requires HTTP 200, explicit framing and no content encoding.
 
 For general HTTP clients, including HTTPS, use [std http](api/http.md). This example demonstrates the codec on a local socket.
 
+## Pack sprites in Cutline
+
+[Cutline](../examples/web/cutline.rv) turns a PNG into a sprite sheet. Run the local editor and open the printed loopback address. It starts with eight sea creatures drawn in RustV. Pass a file after `--` to start with your own artwork.
+
+```sh
+build/rustv1 run examples/web/cutline.rv
+```
+
+![Cutline showing the original sea creatures, the packed atlas and the download controls](assets/cutline.png)
+
+1. Pick **Alpha islands** to separate shapes by transparency. Lower **Alpha cutoff** to include faint edges or raise **Min. area** to ignore small flecks. Turn off **Join diagonal pixels** to separate shapes touching at a corner.
+2. For a strip of animation frames, choose **Regular grid** instead. Set columns, rows, outer inset and gap. Each cell must contain a whole number of pixels in each direction. **Single sprite** keeps one frame.
+3. Choose **Trim empty borders** to remove transparent margins. Cutline remembers the offsets so the animation keeps its alignment. **Extrude** copies edge pixels around a frame. **Padding** leaves space between frames.
+4. Press **Pack sheet**. Compare the source and output. Toggle **Balance sheet sides** to compare a compact shape with the smallest area found by the packer. Choose a frame name to download that sprite on its original canvas.
+
+**Download RVAT** saves a self-contained [atlas](api/atlas.md). **Sheet PNG** and **JSON** give the image and coordinates separately. **Directory** saves the binary frame table for use with decoded RGBA pixels. Try the result in [Reef Roll](lantern.md#play-reef-roll).
+
+To rebuild the original game art without opening the editor, redirect the starter export to a file.
+
+```sh
+build/rustv1 build examples/web/cutline.rv -o build/cutline
+build/cutline --starter > build/reef_roll.rvat
+cmp build/reef_roll.rvat examples/lantern/reef_roll.rvat
+```
+
+A PNG can use up to 4 MiB and 1,048,576 pixels, with neither side above 2,048. Keep at most 256 frames and fit the packed sheet within 2,048 × 2,048. A failed upload leaves your previous sheet available.
+
+Cutline keeps a single project in memory. A second tab can display an older revision. If a save reports a conflict, reopen the printed address. Download the files you want before repacking or stopping the server with Ctrl+C.
+
 ## Compare a recording in Listening Room
 
 Run [Listening Room](../examples/web/listening_room.rv) with the full SDK and open the printed loopback address. The app serves ordinary HTML, CSS, inline SVG and browser audio controls. It starts with a file picker. You can also supply your own WAV on the command line.

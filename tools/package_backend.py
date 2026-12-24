@@ -129,6 +129,9 @@ if lantern:
         replay = example.with_suffix(".json")
         if replay.is_file():
             files[str(replay.relative_to(root))] = replay
+        atlas = example.with_suffix(".rvat")
+        if atlas.is_file():
+            files[str(atlas.relative_to(root))] = atlas
     if options.web:
         target = visual.parent / "lantern-web"
         if lantern_package.include_sources(files, target, build / "lantern-web-src", "lantern-web") != licensed:

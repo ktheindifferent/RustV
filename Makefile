@@ -88,6 +88,7 @@ STAGE2 := build/scanner-stage2.rs
 LIBRARIES := librustv_std.rlib librustv_modules.rlib librustv_audio.rlib librustv_parquet.rlib
 SDK_LIBS := $(LIBRARIES) librustv_lantern.rlib librustv_visual_check.rmeta librustv_visual_check.rlib
 SDK_GUIDES := core/LICENSE.color.txt core/LICENSE.unicode.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv examples/ai/*.rv examples/ai/*.safetensors examples/ai/*.json examples/arduino/*.rv examples/os/*.rv examples/os/*.rvp examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
+SDK_GUIDES += $(wildcard examples/lantern/*.rvat)
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/*.rs ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
 # Track only the bootstrap files included by stdlib/lib.rs and runtime.rs.
@@ -1263,6 +1264,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 check examples/web/download.rv
 	build/rustv1 test examples/web/receive.rv
 	build/rustv1 test examples/web/listening_room.rv
+	build/rustv1 test examples/web/cutline.rv
 	python3 tests/http_server.py
 	python3 tests/http_client.py
 	python3 tests/streams.py
@@ -1455,6 +1457,7 @@ check-lantern: compiler-lantern
 	build/lantern-local/rustv1 test examples/lantern/tern_atlas.rv
 	build/lantern-local/rustv1 test examples/ai/flags.rv examples/ai/flag_lab.rv
 	build/lantern-local/rustv1 test examples/lantern/trace_scope.rv
+	build/lantern-local/rustv1 test examples/lantern/reef_roll.rv
 	build/lantern-local/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/windpost.rv
 
 sdk-linux-lantern: $(LINUX_SDK_INPUTS) check-lantern

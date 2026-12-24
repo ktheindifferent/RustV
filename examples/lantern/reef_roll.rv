@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reef Roll. Match the creature in the yellow card before the air runs out.
+// Replace reef_roll.rvat with a Cutline export to play with your own art.
+use lantern as sea;
+use std atlas as a;
+use std math;
+use std random;
+use std sdl;
+
+const INK = 0x092738;
+const DEEP = 0x0b3545;
+const PAPER = 0xfff5d7;
+const MINT = 0x79f2c6;
+const SUN = 0xffd768;
+const ROSE = 0xff8b82;
+const FIND = 18;
+const AIR = 45.0;
+
+struct School(a.Sheet page, list<a.Frame> fish);
+copy struct Box(int x, int y, int width, int height);
+struct Dive(int seed, list<int> spots, list<int> targets, int found, int errors,
+    int focus, bool keyboard, bool paused, bool started, f32 clock, f32 air,
+    f32 flare, int last, bool correct);
+
+fn round_for(int found) -> int {
+    if found < 4 { 1 } else if found < 10 { 2 } else { 3 }
+}
+
+fn setup(a.Sheet page) -> result<School> {
+    let entries = a.frames(page);
+    if list_len(entries) < 8 { return err("Pack at least eight sprites."); }
+    for frame in entries[0..8] {
+        let b = in_box(frame,48,48,66);
+        if is_none(target_point(page,frame,b)?) {
+            return err("Each of the first eight frames needs a visible pixel at game scale.");
+        }
+    }
+    ok(School(page,entries[0..8]))
+}
+
+fn target_point(a.Sheet page, a.Frame f, Box b) -> result<option<(int,int)>> {
+    // Start at the center. Thin sprites can disappear when scaled down.
+    for i in 0..b.height {
+        let y = (i+b.height/2)%b.height;
+        for j in 0..b.width {
+            let x = (j+b.width/2)%b.width;
+            if a.pick(page,f.name,b.width,b.height,x,y,1)? { return ok(some((x+b.x,y+b.y))); }
+        }
+    }
+    ok(none())
+}
+
+fn start(int seed) -> Dive {
+    let all = [0,1,2,3,4,5,6,7];
+    let mut route = list<int>();
+    for level in 1..4 {
+        let mut group = random.shuffled(all,seed+level);
+        if list_last(route) == some(group[0]) { list_swap(group,0,1); }
+        for j in 0..(2+level*2) { push(route,group[j]); }
+    }
+    Dive(seed,random.shuffled(all,seed),route,0,0,0,false,false,false,0.0,AIR,0.0,0,true)
+}
+
+fn finished(Dive d) -> bool { d.found == FIND || d.air <= 0.0 }
+
+fn choose(mut Dive d, int spot) -> Dive {
+    if spot >= 8 || d.paused || finished(d) { return d; }
+    d.started = true;
+    d.focus = spot;
+    d.last = spot;
+    d.correct = d.spots[spot] == d.targets[d.found];
+    d.flare = 0.39;
+    if !d.correct {
+        d.errors += 1;
+        d.air = math.max(0.0,d.air-3.0);
+        return d;
+    }
+    d.found += 1;
+    if d.found == 4 || d.found == 10 {
+        d.spots = random.shuffled(d.spots,d.seed+9+d.found);
+        d.flare = 0.0;
+    }
+    d
+}
+
+fn drift(mut Dive d, f32 dt) -> Dive {
+    if d.paused || finished(d) { return d; }
+    d.clock += dt;
+    d.flare = math.max(0.0,d.flare-dt);
+    if d.started { d.air = math.max(0.0,d.air-dt); }
+    d
+}
+
+fn in_box(a.Frame f, int cx, int cy, int size) -> Box {
+    let longest = if f.width > f.height { f.width } else { f.height };
+    let w = (f.width*size+longest/2)/longest;
+    let h = (f.height*size+longest/2)/longest;
+    Box(cx-w/2,cy-h/2,w,h)
+}
+
+fn place(School s, Dive d, int i) -> Box {
+    let id = d.spots[i];
+    let t = d.clock*(0.55+math.from_int(round_for(d.found))*0.24);
+    let phase = math.from_int(2*id)+t;
+    let dx = math.saturating_int(16.0+16.0*math.sin(phase));
+    let dy = math.saturating_int(10.0+10.0*math.cos(phase*1.6));
+    in_box(s.fish[id],48+i%4*128+dx,112+i/4*98+dy,66)
+}
+
+// Pick from the same positions as the drawn frame. Transparent pixels
+// between a creature's limbs and in the trimmed margin should miss.
+fn under(School s, Dive d, f32 x, f32 y) -> result<option<int>> {
+    if x < 0.0 || y < 0.0 { return ok(none()); }
+    let col = math.saturating_int(x);
+    let row = math.saturating_int(y);
+    for i in 0..8 {
+        let b = place(s,d,i);
+        if col < b.x || row < b.y || col >= b.x+b.width || row >= b.y+b.height { continue; }
+        if a.pick(s.page,s.fish[d.spots[i]].name,b.width,b.height,col-b.x,row-b.y,1)? {
+            return ok(some(i));
+        }
+    }
+    ok(none())
+}
+
+fn update(School s, mut Dive d, sea.Input e) -> result<Dive> {
+    let select = sea.pressed(e,"Space") || sea.pressed(e,"Enter");
+    if sea.pressed(e,"R") || finished(d) && (e.clicked || select) {
+        return ok(start((d.seed+1)%1000000));
+    }
+    if finished(d) { return ok(d); }
+    if sea.pressed(e,"P") || d.paused && (select || e.clicked) {
+        d.paused = !d.paused;
+        return ok(d);
+    }
+    if d.paused { return ok(d); }
+    let mut step = 0;
+    if sea.pressed(e,"Left") { step = 7; }
+    if sea.pressed(e,"Right") { step = 1; }
+    if sea.pressed(e,"Down") || sea.pressed(e,"Up") { step = 4; }
+    if step != 0 { d.focus = (d.focus+step)%8; d.keyboard = true; }
+    if e.clicked {
+        d.keyboard = false;
+        if let some(hit) = under(s,d,e.click_x,e.click_y)? { d = choose(d,hit); }
+    } else if select {
+        d.keyboard = true;
+        d = choose(d,d.focus);
+    } else if e.mouse_dx != 0.0 || e.mouse_dy != 0.0 { d.keyboard = false; }
+    ok(drift(d,math.min(e.dt,0.1)))
+}
+
+fn tag(sea.Frame p, int x, int y, text title, int n, int rgb) -> result<unit> {
+    sea.label(p,math.from_int(x),math.from_int(y),title,rgb,sea.typeface("comfortable",n))
+}
+
+fn coral(sea.Frame p, f32 x, f32 y, f32 size, int rgb) -> result<unit> {
+    for k in 0..5 {
+        let i = math.from_int(k)-2.0;
+        let u = x+i*size*0.33;
+        let v = y-size*(1.0-i*i*0.082);
+        sea.line_thick(p,x,y,u,v+size*0.26,5.0,rgb)?;
+        sea.line_thick(p,u,v+size*0.26,u,v,5.0,rgb)?;
+        sea.circle(p,u,v,2.5,rgb)?;
+    }
+    ok(())
+}
+
+fn reef() -> result<sea.Sprite> {
+    let p = sea.frame(512,320)?;
+    sea.gradient(p,0.0,0.0,512,320,0x1aabae,0x113d60)?;
+    for i in 0..7 {
+        let x = math.from_int(i*83);
+        let edge = x-47.0;
+        sea.triangle(p,sea.Vec2(x,0.0),sea.Vec2(x+48.0,0.0),sea.Vec2(edge,201.0),0x21939f)?;
+        sea.triangle(p,sea.Vec2(x+53.0,0.0),sea.Vec2(x+65.0,0.0),sea.Vec2(edge+36.0,161.0),0x239aa4)?;
+    }
+    for i in 0..83 {
+        let x = math.from_int((i*137)%512);
+        let y = math.from_int(64+i*49%219);
+        sea.circle(p,x,y,1.0,if i%5 == 1 { 0x84cfbe } else { 0x4695a4 })?;
+    }
+    for i in 0..56 {
+        let x = math.from_int((i*151)%512);
+        let y = math.from_int(63+i*47%13);
+        sea.rect(p,x,y,4+i*13%24,1,0x49bbb6)?;
+    }
+    for i in 0..10 {
+        let x = math.from_int(i*56);
+        let r = math.from_int(32+(i*37)%45);
+        sea.circle(p,x,312.0,r,0x125772)?;
+        sea.circle(p,x+21.0,313.0,r-6.0,0x10445c)?;
+    }
+    for i in 0..13 {
+        let x = math.from_int(i*43);
+        let scale = math.from_int(17+(i*37)%31);
+        coral(p,x,289.0,scale,0x146477)?;
+    }
+    for i in 0..5 {
+        let x = math.from_int(i*128);
+        let color = if i%2 == 0 { 0xed8569 } else { 0x38be98 };
+        coral(p,x,288.0,37.0,color)?;
+        coral(p,x+21.0,289.0,21.0,0x197b79)?;
+        coral(p,x-18.0,289.0,16.0,0x87d8a6)?;
+    }
+    for i in 0..31 {
+        let x = math.from_int(i*18);
+        sea.circle(p,x,291.0,math.from_int(12+i%6),0x0f3851)?;
+    }
+    sea.freeze(p)
+}
+
+fn bubbles(sea.Frame p, f32 t) -> result<unit> {
+    for i in 0..26 {
+        let rate = math.from_int(10+7*i%23);
+        let y = 271.0-math.rem_euclid(t*rate+math.from_int(i*71),193.0);
+        let x = math.from_int(i*91%512)+math.sin(t+math.from_int(i))*4.0;
+        if i%3 == 0 {
+            sea.circle(p,x,y,3.5,0x5fc6c1)?;
+            sea.circle(p,x,y,2.5,0x1c8095)?;
+            sea.circle(p,x-1.0,y-1.0,1.0,PAPER)?;
+        } else { sea.circle(p,x,y,1.2,0x63c2c0)?; }
+    }
+    ok(())
+}
+
+fn stamp(sea.Frame p, School s, sea.Sprite texture, int id, Box b, int tint) -> result<unit> {
+    let f = s.fish[id];
+    let some(d) = a.destination(f,b.width,b.height)? else { return ok(()); };
+    let r = f.region;
+    let src = sdl.rect(math.from_int(r.x),math.from_int(r.y),r.width,r.height);
+    let dst = sdl.rect(math.from_int(b.x+d.x),math.from_int(b.y+d.y),d.width,d.height);
+    sea.draw_region(p,texture,src,dst,tint,"blend")
+}
+
+fn shoal(sea.Frame p, School s, sea.Sprite texture, Dive d, option<int> over) -> result<unit> {
+    for i in 0..8 {
+        let b = place(s,d,i);
+        let cx = b.x+b.width/2;
+        let cy = b.y+b.height/2;
+        let mut tint = 0xffffffff;
+        if d.flare > 0.0 && i == d.last {
+            let color = if d.correct { MINT } else { ROSE };
+            sea.rounded_outline(p,math.from_int(cx)-39.0,math.from_int(cy)-38.0,78,76,24,color)?;
+            if !d.correct { tint = 0xff9d9dff; }
+        }
+        if over == some(i) {
+            sea.rounded_outline(p,math.from_int(cx)-37.0,math.from_int(cy)-36.0,74,72,22,SUN)?;
+        }
+        stamp(p,s,texture,d.spots[i],Box(b.x,b.y+4,b.width,b.height),0x123b585f)?;
+        stamp(p,s,texture,d.spots[i],b,tint)?;
+    }
+    ok(())
+}
+
+fn score(sea.Frame p, School s, sea.Sprite texture, Dive d) -> result<unit> {
+    sea.rect(p,0.0,0.0,512,63,INK)?;
+    sea.rect(p,0.0,61.0,512,2,0x228180)?;
+    tag(p,14,10,"REEF ROLL",2,PAPER)?;
+    let level = round_for(d.found);
+    tag(p,15,39,f"DIVE  {level} / 3",1,MINT)?;
+    if d.found < FIND {
+        sea.rounded_rect(p,163.0,6.0,105,48,10,SUN)?;
+        tag(p,174,24,"FIND",1,INK)?;
+        let id = d.targets[d.found];
+        stamp(p,s,texture,id,in_box(s.fish[id],240,30,38),0xffffffff)?;
+        for i in 0..2 {
+            let x = 293+i*40;
+            sea.rounded_rect(p,math.from_int(x-17),13.0,34,34,7,0x184858)?;
+            if let some(next) = list_get(d.targets,d.found+i+1) {
+                stamp(p,s,texture,next,in_box(s.fish[next],x,30,27),0xfffee0e0)?;
+            }
+        }
+    } else { tag(p,174,21,"ALL FOUND",2,SUN)?; }
+    let percent = math.saturating_int(124.0*d.air/AIR);
+    let color = if d.air < 10.0 { ROSE } else { MINT };
+    let secs = math.saturating_int(math.ceil(d.air));
+    tag(p,372,13,"AIR",1,PAPER)?;
+    tag(p,458,13,f"{secs}s",1,color)?;
+    sea.rounded_rect(p,372.0,32.0,124,11,5,0x184858)?;
+    if percent > 1 {
+        sea.rounded_rect(p,372.0,32.0,percent,11,if percent < 10 { percent/2 } else { 5 },color)?;
+    }
+    sea.rect(p,0.0,282.0,512,38,INK)?;
+    let found = d.found;
+    let missed = d.errors;
+    tag(p,15,295,f"{found} / {FIND} FOUND",1,SUN)?;
+    if !d.started { tag(p,150,295,"CLICK OR ARROWS + SPACE",1,PAPER)?; }
+    else if !d.correct && d.flare > 0.0 { tag(p,166,295,"MISSED    -3 SEC",1,ROSE)?; }
+    else { tag(p,177,295,f"{missed} MISSED",1,PAPER)?; }
+    tag(p,371,295,"P PAUSE   R RESET",1,MINT)?;
+    ok(())
+}
+
+fn card(sea.Frame p, Dive d) -> result<unit> {
+    sea.blend_rect(p,0.0,63.0,512,219,INK,124)?;
+    sea.rounded_rect(p,88.0,105.0,336,138,19,INK)?;
+    sea.rounded_outline(p,93.0,110.0,326,128,15,0x397271)?;
+    if d.paused {
+        tag(p,162,134,"DIVE PAUSED",2,SUN)?;
+        tag(p,150,181,"P OR CLICK TO CONTINUE",1,PAPER)?;
+        return ok(());
+    }
+    let errors = d.errors;
+    if d.found == FIND {
+        tag(p,135,124,"REEF COMPLETE",2,SUN)?;
+        tag(p,150,163,f"18 FOUND    {errors} MISSED",1,MINT)?;
+    } else {
+        tag(p,164,124,"OUT OF AIR",2,ROSE)?;
+        let n = d.found;
+        tag(p,151,163,f"{n} FOUND    {errors} MISSED",1,PAPER)?;
+    }
+    tag(p,143,203,"CLICK OR SPACE TO REPLAY",1,PAPER)
+}
+
+fn draw(sea.Frame p, School s, sea.Sprite texture, sea.Sprite water, Dive d, f32 x, f32 y) -> result<unit> {
+    sea.stamp(p,water,0.0,0.0,1)?;
+    bubbles(p,d.clock)?;
+    let over = if d.keyboard { some(d.focus) } else { under(s,d,x,y)? };
+    shoal(p,s,texture,d,over)?;
+    score(p,s,texture,d)?;
+    if d.paused || finished(d) { card(p,d)?; }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let s = setup(a.decode(embed_bytes("reef_roll.rvat"))?)?;
+    let (width,height) = a.size(s.page);
+    let texture = sea.rgba_sprite(width,height,a.pixels(s.page))?;
+    let water = reef()?;
+    let mut window = sea.window("Reef Roll",512,320);
+    window.scale = 2;
+    window.fps = 60;
+    window.audio = false;
+    sea.run(window,start(42),|p,e,d| {
+        if sea.pressed(e,"Escape") { return ok(none()); }
+        let next = update(s,d,e)?;
+        draw(p,s,texture,water,next,e.mouse_x,e.mouse_y)?;
+        ok(some(next))
+    })
+}
+
+fn test_roll_course() -> result<unit> {
+    let s = setup(a.decode(embed_bytes("reef_roll.rvat"))?)?;
+    for seed in 0..6 {
+        let mut d = start(seed);
+        let mut last = 8;
+        for step in 0..FIND {
+            let id = d.targets[step];
+            if last == id { return err("adjacent targets repeated"); }
+            last = id;
+            let mut spot = 8;
+            for i, n in d.spots { if n == id { spot = i; } }
+            if spot == 8 { return err("missing creature"); }
+            let b = place(s,d,spot);
+            let some((x,y)) = target_point(s.page,s.fish[id],b)? else { return err("unreachable"); };
+            let actual = under(s,d,math.from_int(x),math.from_int(y))?;
+            if actual != some(spot) || is_some(under(s,d,15.0,0.0)?) { return err("pick"); }
+            d = drift(choose(d,spot),0.5);
+        }
+        if d.found != FIND || !finished(d) || d.errors != 0 { return err("another dive"); }
+    }
+    ok(())
+}
+
+fn test_roll_clock() -> result<unit> {
+    let mut d = drift(start(42),5.0);
+    if d.air != AIR { return err("expired before first pick"); }
+    let wrong = if d.targets[0] == d.spots[0] { 1 } else { 0 };
+    d = choose(d,wrong);
+    if d.errors != 1 || d.found != 0 || d.air != AIR-3.0 { return err("miss"); }
+    d.paused = true;
+    let now = d.clock;
+    d = drift(choose(d,wrong),30.0);
+    if d.clock != now || d.errors != 1 || d.air != AIR-3.0 { return err("pause"); }
+    d.paused = false;
+    d = drift(d,92.0);
+    if d.air != 0.0 || !finished(d) || choose(d,wrong).errors != 1 { return err("timeout"); }
+    ok(())
+}

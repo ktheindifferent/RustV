@@ -39,6 +39,36 @@ In a game, preview runs the actual update callback without opening a window. It 
 
 [Play Firefly Cove](index.html#play/cove) to see how the pieces fit together. Steer with a finger, mouse, stick, D-pad, WASD or arrow keys. Gather the five sparks, then return to the striped tower. Tap, press Enter or use the south button to play again. [Read the game](../examples/lantern/firefly_cove.rv) or download it in the playground.
 
+## Play Reef Roll
+
+[Reef Roll](../examples/lantern/reef_roll.rv) is a three-round search game built from one [sprite sheet](api/atlas.md), `reef_roll.rvat`. The yellow card shows the creature to catch. The next two cards give you a preview.
+
+![A purple octopus on the yellow card and eight creatures swimming through a coral reef](assets/reef-roll.png)
+
+Click the animal itself. Clicks on open water or transparent corners have no effect. You can also move the highlight with the arrows and choose with Space or Enter. Press **P** to pause, **R** for a new course or Esc to close the native game.
+
+The first selection starts a 45-second clock. A wrong catch costs three seconds. Find 18 animals to win. The school changes places after the fourth and tenth catches. At the end, click or press Space to dive again.
+
+Run from the checkout with a [development SDK](#build-the-development-sdk) or substitute the installed Lantern compiler. The game embeds its sheet at build time. Keep both files together.
+
+```sh
+build/lantern-local/rustv1 test examples/lantern/reef_roll.rv
+build/lantern-local/rustv1 run examples/lantern/reef_roll.rv
+build/lantern-local/rustv1 preview --replay examples/lantern/reef_roll.json --frame 165 examples/lantern/reef_roll.rv -o build/reef.png
+```
+
+Use the [Lantern Web SDK](#use-the-linux-lantern-sdk) for a compiled offline game. Open the page and choose the bundled replay to see a miss, a pause, keyboard input and all three rounds.
+
+```sh
+build/lantern-local/rustv1 web --replay examples/lantern/reef_roll.json examples/lantern/reef_roll.rv -o build/reef.html
+```
+
+### Swap the art
+
+[Pack a sheet with Cutline](web-forms.md#pack-sprites-in-cutline). Download RVAT, copy the game source to a new folder and save your download beside the copy as `reef_roll.rvat`. Build that copy. The first eight frames should be distinct. Give each a visible shape at a 66-pixel size. The included replay targets the original art.
+
+The game uses [atlas.destination](api/atlas.md) to place the visible pixels in each moving box. The same box goes to `atlas.pick` for hit testing. A fin or tentacle stays clickable after trimming and scaling. `lantern.rgba_sprite` creates the texture once. Drawing each animal only needs a region of that texture.
+
 ## Bank a pearl through the reefs
 
 In [Tide Pool](../examples/lantern/tide_pool.rv), light all three stars with up to four pearls in each of three coves. Point toward a star or aim with the arrow keys. Click or press Space to fire. Press again to recall a pearl early. Press R to start over or Escape to quit.

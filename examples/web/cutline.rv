@@ -1,0 +1,678 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Cutline. Run locally and open the printed address. Only the active
+// sprite project is retained, in memory, until the program stops.
+use std atlas as a;
+use std buffer;
+use std bytes as buf;
+use std encoding;
+use std forms;
+use std fs;
+use std html as h;
+use std http;
+use std http_stream as wire;
+use std io;
+use std json;
+use std multipart;
+use std net;
+use std task;
+use std text;
+use std uuid;
+
+struct Project(a.Sprite art, forms.Form settings, bool starter);
+struct File(text route, text kind, bytes body);
+struct Studio(text version, Project project, bytes page, list<File> files);
+json struct Box(int x, int y, int width, int height);
+json struct Cell(text name, Box source, Box placed, int left, int top);
+json struct Catalog(int width, int height, list<Cell> frames);
+
+fn settings() -> result<forms.Form> {
+    forms.create([
+        forms.required(forms.input("prefix","Frame name","reef",32)),
+        forms.required(forms.choice("mode","Cut method","islands",[
+            ("islands","Alpha islands"), ("grid","Regular grid"), ("whole","Single sprite")
+        ])),
+        forms.integer("cutoff","Alpha cutoff",1,1,255),
+        forms.integer("area","Min. area",4,1,1048576),
+        forms.toggle("corners","Join diagonal pixels",true),
+        forms.integer("columns","Columns",4,1,256),
+        forms.integer("rows","Rows",2,1,256),
+        forms.integer("gap","Gap",0,0,512),
+        forms.integer("inset","Inset",0,0,512),
+        forms.integer("padding","Padding",1,0,16),
+        forms.integer("bleed","Extrude",1,0,16),
+        forms.toggle("trim","Trim empty borders",true),
+        forms.toggle("power","Power of two",false),
+        forms.toggle("balance","Balance sheet sides",true)
+    ])
+}
+
+fn png(a.Sprite art) -> result<bytes> {
+    ok(encode_png(image_rgba(art.width,art.height,art.rgba)?))
+}
+
+fn artwork(bytes data) -> result<a.Sprite> {
+    // Bound the decoded image before allocating a surface. The PNG
+    // decoder checks the complete header, chunk lengths and checksums.
+    if buf.len(data) < 33 || buf.len(data) > 4194304 ||
+        data[0..16] != hex"89504e470d0a1a0a0000000d49484452" {
+        return err("Choose a PNG file up to 4 MiB.");
+    }
+    let w = option_unwrap_or(encoding.read_uint_be(data,16,4),0);
+    let hgt = option_unwrap_or(encoding.read_uint_be(data,20,4),0);
+    if w == 0 || hgt == 0 || w > 2048 || hgt > 2048 || w*hgt > 1048576 {
+        return err("Choose up to 1,048,576 pixels with neither side above 2,048.");
+    }
+    let ok(img) = decode_png(data) else { return err("The PNG data is incomplete or damaged."); };
+    ok(a.Sprite("upload",image_width(img),image_height(img),image_bytes(img)))
+}
+
+fn choose(Project last, list<multipart.Part> parts) -> result<Project> {
+    let inputs = multipart.bind(last.settings,parts)?;
+    if !forms.valid(inputs) { return err("Check the field values and ranges."); }
+    let prefix = forms.value(inputs,"prefix")?;
+    for c in text.codepoints(prefix) {
+        if c == 45 || c == 95 || c >= 48 && c <= 57 ||
+            c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue; }
+        return err("Use letters A to Z, digits, hyphens and underscores in names.");
+    }
+    let mut seen = false;
+    let mut source = last.art;
+    let mut starter = last.starter;
+    for part in parts {
+        if let some(name) = part.filename {
+            if seen || part.name != "art" { return err("Choose one PNG."); }
+            seen = true;
+            // Browsers also send an empty part when no file is selected.
+            if name != "" || buf.len(part.data) > 0 {
+                source = artwork(part.data)?;
+                starter = false;
+            }
+        }
+    }
+    ok(Project(source,inputs,starter))
+}
+
+fn pieces(Project p) -> result<list<a.Cut>> {
+    let s = p.settings;
+    let art = a.Sprite(forms.value(s,"prefix")?,p.art.width,p.art.height,p.art.rgba);
+    let mode = forms.value(s,"mode")?;
+    if mode == "whole" {
+        return a.grid(art,1,1,0,0);
+    }
+    if mode == "grid" {
+        let w = forms.number(s,"columns")?;
+        let height = forms.number(s,"rows")?;
+        if w*height > 256 { return err("Use at most 256 grid cells."); }
+        let ok(cells) = a.grid(art,w,height,forms.number(s,"inset")?,forms.number(s,"gap")?) else {
+            return err("After gaps and inset, divide both image dimensions into whole cells.");
+        };
+        return ok(cells);
+    }
+    let ok(cells) = a.split(art,forms.number(s,"cutoff")?,
+        forms.number(s,"area")?,forms.checked(s,"corners")?) else {
+        return err("Too many or too large islands. Raise the cutoff or minimum area.");
+    };
+    if list_len(cells) == 0 { return err("No islands found. Lower the cutoff or minimum area."); }
+    if list_len(cells) > 256 { return err("Over 256 islands. Raise the cutoff or minimum area."); }
+    ok(cells)
+}
+
+fn arrange(forms.Form s, list<a.Cut> cuts) -> result<a.Sheet> {
+    let cutoff = if forms.checked(s,"trim")? { forms.number(s,"cutoff")? } else { 0 };
+    let opts = a.Options(2048,2048,forms.number(s,"padding")?,
+        forms.number(s,"bleed")?,cutoff,forms.checked(s,"power")?);
+    let sprites = [for c in cuts { c.sprite }];
+    let packed = if forms.checked(s,"balance")? { a.balanced(sprites,opts) } else { a.pack(sprites,opts) };
+    let ok(page) = packed else {
+        return err("This layout exceeds 2048 × 2048. Try smaller margins or a smaller image.");
+    };
+    ok(page)
+}
+
+fn bounds(a.Region r) -> Box { Box(r.x,r.y,r.width,r.height) }
+
+fn catalog(a.Sheet sheet, list<a.Cut> cuts) -> result<bytes> {
+    let mut items = list<Cell>();
+    for i, frame in a.frames(sheet) {
+        push(items,Cell(frame.name,bounds(cuts[i].source),bounds(frame.region),frame.left,frame.top));
+    }
+    let (w,height) = a.size(sheet);
+    ok(encoding.bytes(json.encode_record_pretty(Catalog(w,height,items))?))
+}
+
+fn block(text tag, text style, list<h.Markup> children) -> result<h.Markup> {
+    h.element(tag,[("class",style)],children)
+}
+
+fn fields(forms.Form data, text style, list<text> names) -> result<h.Markup> {
+    let mut content = list<h.Markup>();
+    for name in names { push(content,h.field(data,name,"cut")?); }
+    block("div",style,content)
+}
+
+fn tools(Project p, text base) -> result<h.Markup> {
+    let s = p.settings;
+    let grid_attrs = [("class","grid")];
+    let grid = h.element("details",grid_attrs,[
+        h.block("summary","Grid dimensions")?,
+        fields(s,"pairs",["columns","rows","gap","inset"])?
+    ])?;
+    let controls = [
+        h.file_input("pick","art","Source PNG",[".png","image/png"],false,false)?,
+        h.block("p","Leave blank to keep the current image.")?,
+        fields(s,"stack",["prefix","mode"])?,
+        fields(s,"pairs",["cutoff","area"])?,
+        fields(s,"checks",["corners"])?,
+        grid,
+        fields(s,"pairs",["padding","bleed"])?,
+        fields(s,"checks",["trim","power","balance"])?
+    ];
+    let changer = h.upload_form("settings",base+"pack",controls,"Pack sheet")?;
+    let reset = h.upload_form("reset",base+"reset",list<h.Markup>(),"Reload starter art")?;
+    block("aside","rail",[h.block("h2","Cut settings")?,changer,reset])
+}
+
+fn brand() -> result<h.Markup> {
+    let icon = block("span","mark",[h.plain("✦")])?;
+    let word = block("div","brand",[icon,h.block("h1","Cutline")?,h.block("span","Sprite packer")?])?;
+    let status = block("div","local",[h.plain("Local session")])?;
+    block("header","mast",[word,status])
+}
+
+fn screen(text heading, text file, text stats, int w, int height) -> result<h.Markup> {
+    let info = block("figcaption","ruler",[h.block("strong",heading)?,h.block("span",stats)?])?;
+    let pic = h.image(file,heading,w,height)?;
+    block("figure","screen",[info,block("div","board",[pic])?])
+}
+
+fn download_bar(text base) -> result<h.Markup> {
+    let main_link = h.download(base+"sheet.rvat","Download RVAT")?;
+    let pieces = block("div","extras",[
+        h.download(base+"sheet.png","Sheet PNG")?,
+        h.download(base+"frames.json","JSON")?,
+        h.download(base+"sheet.idx","Directory")?
+    ])?;
+    block("nav","exports",[main_link,pieces])
+}
+
+fn display(text base, Project p, a.Sheet sheet, list<h.Markup> cards) -> result<bytes> {
+    let (w,height) = a.size(sheet);
+    let count = list_len(cards);
+    let art = p.art;
+    let mut label = "Your PNG";
+    if p.starter { label = "Reef collection"; }
+    let method = forms.value(p.settings,"mode")?;
+    let kind = if method == "grid" { "Regular grid" }
+        else if method == "islands" { "Alpha islands" } else { "Single sprite" };
+    let heading = block("div","intro",[
+        h.block("h2",label)?,
+        h.block("span",kind)?
+    ])?;
+    let before = screen("Source",base+"source.png",f"{art.width} × {art.height}",art.width,art.height)?;
+    let after = screen("Packed",base+"sheet.png",f"{w} × {height}",w,height)?;
+    let preview = block("section","previews",[before,after])?;
+    let unit = if count == 1 { "frame" } else { "frames" };
+    let line = block("div","ruler heading",[
+        h.block("h2",f"{count} {unit}")?,h.block("span","Select a name to save its PNG")?
+    ])?;
+    let notes = block("details","hint",[
+        h.block("summary","About these files")?,
+        h.block("p","RVAT contains the sheet and its frame table. Use atlas.decode in RustV. Or pair the PNG with the binary directory and call atlas.open on the decoded RGBA pixels.")?,
+        h.block("p","JSON lists the source boxes, packed boxes and trim offsets. Individual PNGs restore each frame to its original size. Discarded borders become transparent black.")?,
+        h.block("p","Alpha islands use the minimum area and diagonal setting. Grid dimensions include an outer inset and a gap between cells. Extrude copies edge pixels before padding. Balance favors the shortest long edge. Turn it off to minimize area.")?
+    ])?;
+    let desk = block("section","desk",[
+        heading,preview,download_bar(base)?,line,block("ul","frames",cards)?,notes
+    ])?;
+    let panel = block("main","layout",[tools(p,base)?,desk])?;
+    let foot = h.block("footer","Up to 4 MiB per PNG, 1,048,576 pixels and 256 frames. The current project lives in memory until you stop the server.")?;
+    ok(encoding.bytes(h.render(h.page("en","Cutline · Sprite packer",[brand()?,panel,foot],some("/cut.css"))?)))
+}
+
+fn studio(Project p) -> result<Studio> {
+    let cuts = pieces(p)?;
+    let sheet = arrange(p.settings,cuts)?;
+    let (w,height) = a.size(sheet);
+    let packed = a.Sprite("sheet",w,height,a.pixels(sheet));
+    let base = "/"+uuid.simple(uuid.v4())+"/";
+    let mut files = [
+        File(base+"source.png","image/png",png(p.art)?),
+        File(base+"sheet.png","image/png",png(packed)?),
+        File(base+"sheet.rvat","application/octet-stream",a.encode(sheet)?),
+        File(base+"sheet.idx","application/octet-stream",a.directory(sheet)?),
+        File(base+"frames.json","application/json",catalog(sheet,cuts)?)
+    ];
+    let mut cards = list<h.Markup>();
+    for part in a.frames(sheet) {
+        let icon = a.extract(sheet,part.name)?;
+        let file = base+part.name+".png";
+        push(files,File(file,"image/png",png(icon)?));
+        let stamp = h.image(file,"",part.width,part.height)?;
+        let r = part.region;
+        push(cards,block("li","stamp",[
+            block("div","tile",[stamp])?,
+            h.download(file,part.name)?,
+            h.block("span",f"{r.width} × {r.height} at {r.x}, {r.y}")?
+        ])?);
+    }
+    ok(Studio(base,p,display(base,p,sheet,cards)?,files))
+}
+
+// Eight original stamps. Each one sits in a 24 by 24 cell, with enough
+// room to trim a border or repack the source as a regular animation.
+fn reef() -> result<a.Sprite> {
+    let patterns = [
+        [
+            ".....####",
+            "....#oopp##",
+            "....#oopp#",
+            "....#########....##",
+            "..##yypppoypp##.#o#",
+            ".#yyyypwpooypw##yo#",
+            "#yywyyypwooypwpoo#",
+            "#yp#yyypwooypwpo#",
+            "#oooooowppoooppoo#",
+            ".#p#ppowppoopp##po#",
+            "..##ppwpppopp#..#p#",
+            "....#########....##",
+            ".....#opp#",
+            "......###"
+        ],
+        [
+            "..###.......###",
+            ".#aag#.....#gaa#",
+            ".#agg#######gga#",
+            "..##gtttttttg##",
+            ".#agttmmmamttga#",
+            ".#gttmaggmmgttg#",
+            "#agttmmggmmmttga###",
+            "#ggttgmgagmmttg#ama#",
+            ".#gttmmggmmmttgaawg#",
+            ".#ggttmmmggttggag#g#",
+            "..##ggtttttgg##ggg#",
+            ".#ag#########ga###",
+            ".#gg#.......#gg#",
+            "..##.........##"
+        ],
+        [
+            "......#####",
+            "....##hhhhh##",
+            "...#hwwhrrrhh#",
+            "..#hwwhrrrhrrh#",
+            ".#hwhrrrhrrhrrh#",
+            ".#hhrrhrrrrrrrh#",
+            "#hrrrrrpppprrrrh#",
+            "#rrppppppppppppr#",
+            "#pp##pp##pp##ppp#",
+            ".##hr##hh##rh###",
+            "..#hr#.#h#.#hh#",
+            "..#r#..#r#..#r#",
+            ".#r#...#h#..#rh#",
+            "..#....#r#...##",
+            "........#"
+        ],
+        [
+            ".............##..##",
+            "............#cc##bc#",
+            ".............#cbbc#",
+            "....#######...#bb#",
+            "..##ccccccc###bb#",
+            ".#cwwccbbbbbbbbs#",
+            "#cwccbbbbbbbbbbs#",
+            "#cbbbbsbbbbbbbs#",
+            "#b#wbbbsbbbbbs#",
+            "#bbbbbbsbbbss#",
+            ".#wwwwwbsbb#",
+            "..##wwww###",
+            "....####"
+        ],
+        [
+            ".##.##.......##.##",
+            "#ro#ro#.....#or#or#",
+            "#rrror#.....#rorrr#",
+            ".#prrp#.....#prrp#",
+            "..####.#####.####",
+            "...#p##orrrro##p#",
+            "....#orrrrrrrro#",
+            ".###rrwrrrrrwrr###",
+            "##p#rr#rrrrr#rr#p##",
+            "#..#ppppprppppp#..#",
+            "..#p#ppppppppp#p#",
+            ".#p#.#########.#p#",
+            ".##..#p#...#p#..##",
+            "......#.....#"
+        ],
+        [
+            "........#",
+            ".......#y#",
+            ".......#w#",
+            "......#ywy#",
+            "......#yyy#",
+            ".#####yyoyy#####",
+            "#yywyyoyyyoyyoyy#",
+            ".#yyyyyyoyyyyyy#",
+            "..##oyyoyoyyo##",
+            "....#oyyyyyoo#",
+            "....#yyooyyoy#",
+            "...#yyo###oyyy#",
+            "...#oo#...#oyo#",
+            "..#yo#.....#oy#",
+            "..###.......###"
+        ],
+        [
+            ".....#######",
+            "...##hhhwwwh##",
+            "..#hhwwhrrhhwh#",
+            ".#hwwhrrhwhrrrh#",
+            "#hwhrrhppprhrrrh#",
+            "#whrrrhppphrrhrr#",
+            "#hrrhhprppphrhrr#",
+            "#prrrhrwppprhrrp#",
+            ".#prrphwpphrprp#",
+            "..#prhhrprrrpp#",
+            "...#ppprrpppp#",
+            "....###ppp###",
+            "...#yoy###yoy#",
+            "....#########"
+        ],
+        [
+            ".....#######",
+            "....#lllvvvl#",
+            "...#lwwlvvvvl#",
+            "..#lwllvvvuvvl#",
+            "..#llvvvvvuvvl#",
+            "..#lvvvvvvvvvl#",
+            "..#vvwwvvvwwvv#",
+            "..#vvw#vvvw#vv#",
+            "...#vvvvvvvvv#",
+            ".###uvvvvvvvu###",
+            "#lvlvuvuvuvuvlvl#",
+            "#u#vvuvuvuvuvv#u#",
+            ".#lvu#uvuvu#uvl#",
+            ".#uu#.#uvu#.##u#",
+            "..##..#uu#....#",
+            ".......##"
+        ]
+    ];
+    let inks = [
+        (35,0x182b3b),(119,0xfff9df),(121,0xffcd50),(111,0xfe873c),(112,0xbd4150),
+        (97,0x72e3b7),(103,0x238672),(116,0x185663),(109,0xd0eb78),
+        (104,0xffb3b7),(114,0xf46972),(99,0x84dcfa),(98,0x378acf),(115,0x285192),
+        (108,0xc7b5ff),(118,0x8c73d9),(117,0x58489e)
+    ];
+    let mut colors = map<int,int>();
+    for (key,value) in inks { put(colors,key,value); }
+    let mut data = buffer.fill(96*48*4,0)?;
+    for index, rows in patterns {
+        let mut width = 0;
+        for row in rows {
+            if text.byte_len(row) > width { width = text.byte_len(row); }
+        }
+        let left = index%4*24+(24-width)/2;
+        let top = index/4*24+(24-list_len(rows))/2;
+        for y, row in rows {
+            for x,key in text.codepoints(row) {
+                if key == 46 { continue; }
+                let color = option_ok_or(map_get(colors,key),"unknown palette entry")?;
+                let at = ((top+y)*96+left+x)*4;
+                data[at] = color >> 16;
+                data[at+1] = (color >> 8)&255;
+                data[at+2] = color&255;
+                data[at+3] = 255;
+            }
+        }
+    }
+    ok(a.Sprite("reef",96,48,data))
+}
+
+fn starter() -> result<Studio> {
+    studio(Project(reef()?,settings()?,true))
+}
+
+fn send(int status, text kind, bytes data) -> result<wire.Content> {
+    let mut reply = wire.reply(status,kind,data)?;
+    reply = wire.with_header(reply,"Content-Security-Policy",
+        "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")?;
+    reply = wire.with_header(reply,"X-Content-Type-Options","nosniff")?;
+    reply = wire.with_header(reply,"Cross-Origin-Resource-Policy","same-origin")?;
+    wire.fixed(wire.with_header(reply,"Cache-Control","private, no-store")?)
+}
+
+fn problem(int status, text why) -> result<wire.Content> {
+    let panel = block("main","problem",[
+        h.block("h2","The current sheet is unchanged")?,
+        h.element("p",[("role","alert")],[h.plain(why)])?,
+        h.link("/","Back to settings")?
+    ])?;
+    let page = h.page("en","Cutline · Check settings",[brand()?,panel],some("/cut.css"))?;
+    send(status,"text/html; charset=utf-8",encoding.bytes(h.render(page)))
+}
+
+fn upload(wire.Request req, Studio last) -> result<Studio> {
+    if req.path == last.version+"reset" { return starter(); }
+    let kinds = wire.headers(req,"Content-Type");
+    if list_len(kinds) != 1 { return err("Expected one form."); }
+    let ok(parts) = multipart.parse(kinds[0],req.body,15,4194304) else {
+        return err("Send a complete form with up to one 4 MiB image.");
+    };
+    let p = choose(last.project,parts)?;
+    studio(p)
+}
+
+fn version_changed() -> result<wire.Content> {
+    problem(409,"This tab has an older sheet. Reopen the current one before changing it.")
+}
+
+fn answer(wire.Request req, text host, task.Slot<Studio> current, bytes css) -> result<wire.Content> {
+    if wire.headers(req,"host") != [host] {
+        return send(400,"text/plain",b"Use the printed address");
+    }
+    let before = task.slot_read(current);
+    let last = option_ok_or(before.value,"missing project")?;
+    if req.method == "POST" {
+        if wire.headers(req,"origin") != ["http://"+host] {
+            return send(403,"text/plain",b"Use the local upload form");
+        }
+        if req.path != last.version+"pack" && req.path != last.version+"reset" {
+            return version_changed();
+        }
+        match upload(req,last) {
+            err(why) { return problem(400,why); }
+            ok(next) {
+                if !task.slot_publish(current,before.revision,next) { return version_changed(); }
+            }
+        }
+        let redirect = wire.with_header(wire.reply(303,"text/plain",b"See sheet")?,"Location","/")?;
+        return wire.fixed(redirect);
+    }
+    if req.method != "GET" && req.method != "HEAD" {
+        return wire.fixed(wire.with_header(wire.reply(405,"text/plain",b"")?,"Allow","GET, HEAD, POST")?);
+    }
+    if req.path == "/" { return send(200,"text/html; charset=utf-8",last.page); }
+    if req.path == "/cut.css" { return send(200,"text/css; charset=utf-8",css); }
+    for file in last.files {
+        if req.path == file.route { return send(200,file.kind,file.body); }
+    }
+    send(404,"text/plain",b"Open the current sprite project")
+}
+
+fn main() -> result<unit> {
+    let argv = args();
+    if list_len(argv) > 1 { return err("usage: cutline [art.png | --starter]"); }
+    if argv == [path("--starter")] {
+        if io.stdout_terminal() { return err("redirect standard output to a .rvat file"); }
+        let sample = starter()?;
+        return io.write_bytes(sample.files[2].body);
+    }
+    let current: task.Slot<Studio> = task.slot();
+    let initial = if let some(file) = list_first(argv) {
+        let art = artwork(fs.read_regular_bounded(file,4194304)?)?;
+        let single = forms.edit(settings()?,"mode","whole")?;
+        let renamed = forms.edit(single,"prefix","sprite")?;
+        studio(Project(art,renamed,false))?
+    } else { starter()? };
+    if !task.slot_publish(current,0,initial) { return err("project initialization failed"); }
+    let css = styles();
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let address = room.address;
+    let app = wire.Handler(|req| answer(req,address,current,css));
+    io.write_line("http://"+address+"/")?;
+    let limits = wire.Limits(3,4227072,5000,10000,120000);
+    let served = http.serve_content(room,0,limits,task.cancellation(),app);
+    net.listener_close(room);
+    let _ = served?;
+    ok(())
+}
+
+fn styles() -> bytes {
+    encoding.bytes(text_join([
+        "*{box-sizing:border-box}",
+        ":root{--ink:#16332f;--muted:#536b64;--line:#d6dcd3;--sea:#126352;--sky:#d6ebde;--paper:#f6f6ee;--white:#fffef9;--lime:#dafa77;--mono:ui-monospace,Consolas,monospace}",
+        "body{margin:0 auto;max-width:1440px;background:var(--paper);color:var(--ink);padding:0 clamp(18px,4vw,62px);font:15px/1.5 system-ui,sans-serif}",
+        "h1,h2,h3,p,figure,ul{margin:0;padding:0}",
+        "a,button,summary{cursor:pointer}",
+        "a{color:var(--sea);text-underline-offset:4px;text-decoration-thickness:1px;font-weight:650}",
+        "a:hover{text-decoration-thickness:2px}",
+        ":focus-visible{outline:3px solid #d4643f;outline-offset:3px}",
+        "button,input,select{font:inherit;color:inherit}",
+        ".mast,.brand,.local,.intro,.ruler,.exports,.extras,.checks .field{display:flex;align-items:center}",
+        ".mast,.intro,.ruler,.exports{justify-content:space-between;gap:12px}",
+        ".mast{min-height:86px;border-bottom:1px solid #bdc8bf}",
+        ".brand{gap:12px}",
+        ".mark{display:grid;place-items:center;width:37px;height:37px;border-radius:11px;background:var(--ink);color:var(--lime);font:29px/1 system-ui}",
+        "h1{font-size:26px;letter-spacing:-1.1px}",
+        ".brand span:last-child{padding-left:15px;border-left:1px solid #bdc8bf;font-weight:550;color:var(--muted)}",
+        ".local{gap:9px;font:600 12px var(--mono)}",
+        ".local:before{content:'';width:8px;height:8px;background:#17725d;border-radius:100%;box-shadow:0 0 0 4px #d8ead7}",
+        ".layout{display:grid;grid-template-columns:256px minmax(0,1fr);gap:clamp(22px,3vw,50px);padding:32px 0}",
+        ".rail,.desk,.field,.stamp,.screen,.checks,.stack,.pairs{min-width:0}",
+        "h2{font-size:20px;line-height:1.2;letter-spacing:-.7px}",
+        ".rail h2{margin:6px 0 20px}",
+        "form{font-size:14px}",
+        "label,summary{font-weight:620}",
+        "label{display:block;margin-bottom:5px}",
+        "label span{color:#a34c37}",
+        "input:not([type=checkbox]),select{padding:7px 10px;background:var(--white);border:1px solid #b7c6bd;border-radius:7px;width:100%;min-width:0;height:38px}",
+        "input[type=file]{padding:4px;font-size:12px}",
+        "input::file-selector-button{border:0;background:var(--sky);padding:6px 9px;border-radius:4px;font-weight:600;color:var(--ink);cursor:pointer}",
+        "input[type=checkbox]{accent-color:var(--sea);width:17px;height:17px;margin:0;flex-shrink:0}",
+        "form p{color:var(--muted);font-size:12px;margin-top:7px}",
+        "form .stack,.pairs,.checks{display:grid;gap:12px;margin-top:15px}",
+        ".pairs{grid-template-columns:repeat(2,minmax(0,1fr))}",
+        ".checks{gap:8px}",
+        ".checks .field{gap:8px}",
+        ".checks label{margin:0;font-weight:500;order:1}",
+        ".grid{border-block:1px solid var(--line);margin:14px 0;padding:10px 0}",
+        ".grid summary,.hint summary{color:var(--sea)}",
+        ".grid .pairs{margin-bottom:6px}",
+        "button,.exports>a{background:var(--ink);color:white;border:0;border-radius:9px;padding:12px 19px;text-decoration:none;font-weight:670}",
+        "button:hover,.exports>a:hover{background:#254d41}",
+        "#settings button{margin-top:20px;width:100%}",
+        "#reset button{background:none;color:var(--sea);text-decoration:underline;text-underline-offset:3px;font-size:13px;width:100%}",
+        ".intro{margin-bottom:19px}",
+        ".intro h2{font-size:clamp(26px,3vw,38px);letter-spacing:-1.4px}",
+        ".intro span{border-radius:20px;background:var(--sky);color:#105d47;padding:5px 12px;font-size:13px;font-weight:600}",
+        ".previews{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}",
+        ".screen,.stamp{background:var(--white);border:1px solid var(--line);border-radius:14px;overflow:hidden}",
+        "figcaption{padding:13px 16px;border-bottom:1px solid var(--line)}",
+        "figcaption span,.stamp span{color:var(--muted);font:12px var(--mono)}",
+        ".board,.tile{display:grid;place-items:center}",
+        ".board{height:clamp(216px,21vw,300px);padding:18px;background:repeating-conic-gradient(#233f3d 0 25%,#294744 0 50%) 0 0/28px 28px}",
+        "img{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;image-rendering:pixelated}",
+        ".board,.tile{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}",
+        ".exports{background:var(--ink);border-radius:14px;padding:13px 18px 13px 13px;margin-top:16px;flex-wrap:wrap}",
+        ".exports a{font-size:14px;color:#f3faed}",
+        ".exports>a{color:var(--ink);background:var(--lime)}",
+        ".exports>a:hover{background:#e9ffac}",
+        ".extras{flex-wrap:wrap;gap:12px 20px}",
+        ".heading{margin:28px 0 15px}",
+        ".heading span,footer{color:var(--muted);font-size:13px}",
+        ".frames{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;list-style:none}",
+        ".stamp{text-align:center;position:relative;padding:12px 8px 14px}",
+        ".stamp:hover,.stamp:focus-within{background:#e2f2df;border-color:var(--sea)}",
+        ".tile{height:76px;padding:3px 6px 7px}",
+        ".stamp a{word-break:break-word;font:600 14px var(--mono)}",
+        ".stamp a:after{content:'';position:absolute;inset:0}",
+        ".stamp span{display:block;margin-top:8px;font-size:11px}",
+        ".hint{margin-top:20px}",
+        ".hint p{margin:10px 0;max-width:72ch;color:var(--muted)}",
+        "footer{padding:18px 0 30px;border-top:1px solid var(--line)}",
+        ".problem{max-width:500px;margin:12vh auto;padding:25px;background:var(--white);border:1px solid var(--line);border-radius:14px}",
+        ".problem p{margin:1em 0}",
+        "@media(max-width:1020px){.layout{grid-template-columns:228px minmax(0,1fr)}.frames{grid-template-columns:repeat(3,minmax(0,1fr))}.extras{gap:14px}.board{padding:12px}.stamp span{font-size:10px}}",
+        "@media(max-width:840px){.exports{justify-content:center}.intro{flex-wrap:wrap}.previews{gap:10px}.board{height:180px}figcaption{padding:10px}.frames{grid-template-columns:repeat(2,minmax(0,1fr))}}",
+        "@media(max-width:740px){.mast{min-height:70px}.layout{grid-template-columns:minmax(0,1fr);padding:22px 0}.rail{border:1px solid var(--line);border-radius:14px;padding:16px}.rail h2{margin:0 0 12px}.stack,.checks{grid-template-columns:repeat(2,minmax(0,1fr))}.rail .checks{gap:8px}.board{height:clamp(135px,34vw,220px)}.frames{grid-template-columns:repeat(3,minmax(0,1fr))}.heading{flex-wrap:wrap}.grid .pairs{grid-template-columns:repeat(4,minmax(0,1fr))}#reset button{padding-bottom:2px}}",
+        "@media(max-width:500px){.brand span:last-child{display:none}.local{font-size:11px}.frames{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{gap:6px}figcaption.ruler{display:block}figcaption span{display:block;font-size:11px;margin-top:3px}.intro h2{font-size:24px}.intro span{font-size:12px}.stack,.checks{grid-template-columns:minmax(0,1fr)}form .stack{gap:10px}.exports{padding:13px 8px 17px}.exports a{font-size:13px}.grid .pairs{grid-template-columns:repeat(2,minmax(0,1fr))}.board{padding:7px}.tile{height:64px}}"
+    ],"\n"))
+}
+
+fn test_sheet_export() -> result<unit> {
+    let s = starter()?;
+    let all = s.files;
+    if list_len(all) != 13 { return err("expected five downloads and eight frames"); }
+    let sheet = a.decode(all[2].body)?;
+    let page = artwork(all[1].body)?;
+    if a.open(all[3].body,page.rgba)? != sheet { return err("separate sheet differs"); }
+    let _ = json.parse_bytes(all[4].body)?;
+    for i, frame in a.frames(sheet) {
+        let stamp = artwork(all[i+5].body)?;
+        if a.extract(sheet,frame.name)?.rgba != stamp.rgba { return err("frame differs"); }
+    }
+    let raw = s.project.art;
+    if list_len(a.grid(raw,4,2,0,0)?) != 8 || list_len(a.split(raw,1,1,false)?) != 8 {
+        return err("unexpected starter cuts");
+    }
+    ok(())
+}
+
+fn test_cut_limits() -> result<unit> {
+    let invalid = hex"89504e470d0a1a0a0000000d49484452ffffffffffffffff080600000000000000";
+    let img = reef()?;
+    let data = png(img)?;
+    if is_ok(artwork(invalid)) || is_ok(artwork(data[0..buf.len(data)-5])) || is_ok(artwork(b"")) {
+        return err("unexpected PNG");
+    }
+    let inputs = settings()?;
+    let start = Project(img,inputs,true);
+    let mut parts = list<multipart.Part>();
+    for (k,v) in forms.pairs(inputs)? {
+        push(parts,multipart.field(k,v));
+    }
+    let missing = multipart.file("art","","application/octet-stream",b"");
+    push(parts,missing);
+    let kept = choose(start,parts)?;
+    if !kept.starter || kept.art != img { return err("lost source"); }
+    push(parts,missing);
+    if is_ok(choose(start,parts)) { return err("duplicate image"); }
+    let grid = forms.edit(inputs,"mode","grid")?;
+    let broken = forms.edit(grid,"columns","5")?;
+    if is_ok(pieces(Project(img,broken,true))) { return err("bad grid"); }
+    let too_many = forms.edit(grid,"rows","256")?;
+    if is_ok(pieces(Project(img,too_many,true))) { return err("grid limit"); }
+    ok(())
+}
+
+fn test_cut_session() -> result<unit> {
+    let first = starter()?;
+    let current: task.Slot<Studio> = task.slot();
+    if !task.slot_publish(current,0,first) { return err("initial revision"); }
+    let base = first.version;
+    let origin = "Origin: http://studio\r\n";
+    let valid = "POST "+base+"reset HTTP/1.1\r\nHost: studio\r\n";
+    for (request,code) in [
+        ("GET / HTTP/1.1\r\nHost: studio\r\n",200),
+        ("GET / HTTP/1.1\r\nHost: elsewhere\r\n",400),
+        (valid,403),
+        ("POST "+base+"pack HTTP/1.1\r\nHost: studio\r\n"+origin,400),
+        (valid+origin,303),
+        (valid+origin,409),
+        ("GET "+base+"sheet.png HTTP/1.1\r\nHost: studio\r\n",404)
+    ] {
+        let req = wire.parse(encoding.bytes(request+"Content-Length: 0\r\n\r\n"),8192)?;
+        let content = answer(req,"studio",current,b"")?;
+        let head = wire.begin(content,false,0)?.data;
+        if is_none(buf.find(head,encoding.bytes(f"HTTP/1.1 {code} "))) { return err(f"expected {code}"); }
+    }
+    if task.slot_read(current).revision != 2 { return err("unexpected replacement"); }
+    ok(())
+}

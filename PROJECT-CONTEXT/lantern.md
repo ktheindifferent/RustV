@@ -1,5 +1,13 @@
 # Lantern in RustV
 
+## PNG fixtures
+
+Run `python3 tests/lantern.py build/lantern-local` with a Lantern SDK. For the source
+card and color study, keep checking chunk metadata, size and CRCs, then
+compare all decoded RGBA bytes using `tests/lantern_rgba.rv`. The PNG
+writer can change row filters without changing a single pixel. Keep the
+independent scanline hash for the unfiltered postcard.
+
 ## Shared helpers
 
 Small pure algorithms live in `core/lantern*.rv`. The native SDK builds
@@ -50,6 +58,18 @@ Run `python3 tools/contracts.py stdlib.physics` for the 360-tick stack, impacts,
 ## Menus and tile maps
 
 `native/lantern/menu.rv` uses a one-column `TileGrid` so a menu and its tap targets share rounded origins and half-open edges. `menu_step` accepts explicit actions to support custom bindings and headless tests. `tile_walls` in `native/lantern/board.rv` joins solid IDs on the same row. Recompute on edits, outside the frame loop. Run `build/rustv1 test tests/lantern_menu.rv` for logic. The same file has a rendering entry point for `tests/docs.py`.
+
+## Sprite sheets
+
+[Reef Roll](../docs/lantern.md#play-reef-roll) separates the atlas and
+course logic from the Lantern texture, so the ordinary SDK can test the
+six seeded courses without a renderer. Compare `build/lantern-local/rustv1 preview --replay examples/lantern/reef_roll.json --frame 165 examples/lantern/reef_roll.rv -o build/reef.png` with the completed
+replay. Expect 18 found and one miss. The replay depends on the first
+eight frames and their alpha masks. Align the hit box with the draw box.
+
+Regenerate `examples/lantern/reef_roll.rvat` with [Cutline](../docs/web-forms.md#pack-sprites-in-cutline).
+Keep the file beside the source in `SDK_GUIDES` and the Lantern package
+list in `tools/package_backend.py`. `make check-lantern` runs the game tests.
 
 ## Image callbacks
 
