@@ -364,7 +364,9 @@ RASTER_SOURCES := core/raster.rv core/raster_resize.rv core/raster_format.rv cor
 	core/raster_exr.rv core/raster_exr_header.rv core/raster_exr_layout.rv core/raster_exr_zip.rv \
 	core/raster_exr_write.rv core/raster_piz.rv core/raster_exr_huffman.rv core/raster_exr_b44.rv \
 	core/raster_dwa.rv core/raster_dwa_rules.rv core/raster_dwa_groups.rv core/raster_dwa_dct.rv \
-	core/inflate.rv core/deflate.rv
+	core/raster_avif.rv core/raster_avif_boxes.rv core/raster_av1_headers.rv core/raster_av1_stream.rv \
+	core/raster_av1_tiles.rv core/raster_av1_transform.rv core/raster_av1_coefficients.rv core/raster_av1_range.rv \
+	core/raster_av1_tables.rv core/inflate.rv core/deflate.rv
 build/raster.rs: $(RASTER_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))
 

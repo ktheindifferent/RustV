@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// AV1 still pictures (AV1 sections 5, 6 and 8, AVIF sections 2 and 3).
+// Try one pass for small images. For large images and the rare overflow,
+// measure the streams with a short output slice to bound peak memory.
+use native;
+
+fn _av_measure(image source) -> result<int> {
+    storage(8192 + 136, |mem| {
+        let work = native.region(mem, 0, 8192);
+        let scratch = native.region(mem, 8192, 128);
+        inspect(source, |data, width, height| {
+            let color = _av_stream(data, width, height, false, work, scratch, 0);
+            let mut alpha = 0;
+            if _av_alpha(data) { alpha = _av_stream(data, width, height, true, work, scratch, 0); }
+            if color + alpha + 512 > 0xffffffff { return err("AVIF exceeds container limit"); }
+            native.put_u64(mem, 8320, (color << 32) | alpha);
+            ok(())
+        })?;
+        ok(native.u64(native.view(mem), 8320))
+    })
+}
+
+fn _av_pack(image source, int w, int h, int capacity) -> result<bytes> {
+    encode_pixels(source, capacity, |data, out| {
+        let has_alpha = _av_alpha(data);
+        native.fill_u8(out, 0, 512, 0);
+        let start = _av_header(out, w, h, 0, if has_alpha { 1 } else { 0 });
+        storage(8192, |work| {
+            let end = _av_stream(data, w, h, false, work, out, start);
+            if end > capacity { return err("AVIF output exceeds buffer"); }
+            let mut last = end;
+            if has_alpha {
+                if end + 64 > capacity { return err("AVIF output exceeds buffer"); }
+                last = _av_stream(data, w, h, true, work, out, end);
+                if last > capacity { return err("AVIF output exceeds buffer"); }
+            }
+            _av_header(out, w, h, end - start, last - end);
+            ok(last)
+        })
+    })
+}
+
+fn _write_avif(image source) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    let padded = ((w + 7) / 8) * ((h + 7) / 8) * 64;
+    if padded <= 4194304 {
+        let candidate = _av_pack(source, w, h, 1024 + 7 * padded);
+        if !is_err(candidate) { return candidate; }
+    }
+    let sizes = _av_measure(source)?;
+    _av_pack(source, w, h, 512 + (sizes >> 32) + (sizes & 0xffffffff))
+}

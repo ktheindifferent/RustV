@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each superblock splits down to 4 by 4 intra blocks. Because every
+// neighbor has the same size and prediction mode, partition contexts
+// only depend on whether an above and a left neighbor exist.
+use native;
+
+fn _av_boundary(native.View table, int slot, bool horizontal) -> int {
+    let horz = array[2,3,4,6,7,9];
+    let vert = array[1,3,4,5,6,8];
+    let mut split = 0;
+    for i in 0..6 {
+        let kind = if horizontal { horz[i] } else { vert[i] };
+        let at = slot * 32 + 2 * kind;
+        split += _read16(table, at) - _read16(table, at - 2);
+    }
+    32768 - split
+}
+
+fn _av_block(native.View data, native.Buffer out, native.Buffer work, _AvTile tile, int x, int y) {
+    _av_symbol(out, work, 2, 2, 0);
+    _av_symbol(out, work, 0, 13, 0);
+    if !tile.alpha { _av_symbol(out, work, 1, 14, 0); }
+    let top = 4992 + 3 * ((x - tile.left) / 4);
+    let left = 4992 + 3 * ((tile.right - tile.left + y - tile.top) / 4);
+    let block = native.region(work, 4864, 64);
+    let count = if tile.alpha { 1 } else { 3 };
+    for plane in 0..count {
+        _av_transform(data, tile, x, y, plane, block);
+        _av_coefficients(out, work, native.view(block), plane, top + plane, left + plane);
+    }
+}
+
+fn _av_partition(native.View data, native.Buffer out, native.Buffer work,
+                 _AvTile tile, int x, int y, int level) {
+    if x >= tile.right || y >= tile.bottom { return; }
+    if level == 0 {
+        _av_block(data, out, work, tile, x, y);
+        return;
+    }
+    let step = 2 << level;
+    let cols = x + step < tile.right;
+    let rows = y + step < tile.bottom;
+    let above = if y > tile.top { 1 } else { 0 };
+    let left = if x > tile.left { 2 } else { 0 };
+    let slot = level * 4 + above + left;
+    if cols && rows {
+        _av_symbol(out, work, slot, if level == 1 { 4 } else { 10 }, 3);
+    } else if cols || rows {
+        // The binary distribution at an edge does not update the
+        // full partition table. A missing row and column imply split.
+        _av_binary(out, work, _av_boundary(native.view(work), slot, cols), 1);
+    }
+    _av_partition(data, out, work, tile, x, y, level - 1);
+    if cols { _av_partition(data, out, work, tile, x + step, y, level - 1); }
+    if rows { _av_partition(data, out, work, tile, x, y + step, level - 1); }
+    if cols && rows { _av_partition(data, out, work, tile, x + step, y + step, level - 1); }
+}
+
+fn _av_tile(native.View data, native.Buffer out, native.Buffer work, _AvTile tile, int start) -> int {
+    _av_begin(work, start);
+    let mut y = tile.top;
+    while y < tile.bottom {
+        let mut x = tile.left;
+        while x < tile.right {
+            _av_partition(data, out, work, tile, x, y, 4);
+            x += 64;
+        }
+        y += 64;
+    }
+    _av_end(out, work)
+}

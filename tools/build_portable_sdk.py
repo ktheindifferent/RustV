@@ -181,7 +181,9 @@ def generate_graphics(generated, translate):
               "raster_exr", "raster_exr_header", "raster_exr_layout", "raster_exr_zip",
               "raster_exr_write", "raster_piz", "raster_exr_huffman", "raster_exr_b44",
               "raster_dwa", "raster_dwa_rules", "raster_dwa_groups", "raster_dwa_dct",
-              "inflate", "deflate")
+              "raster_avif", "raster_avif_boxes", "raster_av1_headers", "raster_av1_stream",
+              "raster_av1_tiles", "raster_av1_transform", "raster_av1_coefficients", "raster_av1_range",
+              "raster_av1_tables", "inflate", "deflate")
     translate("raster", [ROOT / "core" / (name + ".rv") for name in raster], "emit-sync", "--inline")
     qr = ("qr", "qr_data", "qr_ecc", "qr_grid", "qr_repair", "qr_decode",
           "qr_threshold", "qr_finder", "qr_groups", "qr_project", "qr_scan")

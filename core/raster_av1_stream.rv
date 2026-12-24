@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each AVIF item is a low-overhead AV1 stream with a sequence header
+// and one frame. Tile size fields are little-endian inside the frame.
+use native;
+
+fn _av_leb(native.Buffer out, int at, int value) {
+    // Five LEB128 bytes reserve space for the final frame size.
+    for i in 0..5 {
+        let more = if i < 4 { 128 } else { 0 };
+        native.put_u8(out, at + i, more | ((value >> (7 * i)) & 127));
+    }
+}
+
+fn _av_stream(native.View data, int width, int height, bool alpha, native.Buffer work,
+              native.Buffer out, int start) -> int {
+    let grid = _av_grid(width, height);
+    let frame = _av_sequence(out, start, width, height, alpha);
+    native.put_u8(out, frame, 0x32);
+    let payload = frame + 6;
+    let mut pos = _av_frame_header(out, payload, width, height, grid, alpha);
+    let padded_w = ((width + 7) / 8) * 8;
+    let padded_h = ((height + 7) / 8) * 8;
+    for row in 0..grid.rows {
+        for col in 0..grid.cols {
+            let x = col * grid.width;
+            let y = row * grid.height;
+            let right = _min(padded_w, x + grid.width);
+            let bottom = _min(padded_h, y + grid.height);
+            let tile = _AvTile(width, height, x, y, right, bottom, alpha);
+            let last = col + 1 == grid.cols && row + 1 == grid.rows;
+            let offset = if last { pos } else { pos + 4 };
+            let end = _av_tile(data, out, work, tile, offset);
+            if !last && offset <= native.capacity(out) { _raster_set32(out, pos, end - offset - 1); }
+            pos = end;
+        }
+    }
+    _av_leb(out, frame + 1, pos - payload);
+    pos
+}
+
+fn _av_alpha(native.View rgba) -> bool {
+    for i in 0..(native.length(rgba) / 4) {
+        if native.u8(rgba, i * 4 + 3) != 255 { return true; }
+    }
+    false
+}

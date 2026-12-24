@@ -63,17 +63,17 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"gif", "color_quant"})
     assert resolved.isdisjoint({"zune-core", "zune-jpeg"})
     assert "image-webp" not in resolved
+    assert resolved.isdisjoint({"image", "ravif", "rav1e", "avif-serialize", "av1-grain"})
     assert resolved.isdisjoint({"exr", "bit_field", "lebe", "multiversion", "multiversion-macros", "target-features", "zune-inflate"})
     assert resolved.isdisjoint({"tiff", "weezl", "jpeg-decoder"})
     # Native build tooling and tree-sitter still use regex transitively.
     assert "regex" not in {name for name, _, _ in listed}
     assert not {"regex", "regex-automata", "regex-syntax", "aho-corasick"} & {
         p["name"] for p in vendor_sdk.packages(ROOT / "playground")}
-    # Cargo tooling still uses TOML. The native SDK only has an older
-    # transitive reader and the browser resolves no TOML packages.
-    assert {"toml", "toml_edit"}.isdisjoint(name for name, _, _ in listed)
-    assert not any(p["name"] == "toml" and p["version"].startswith("1.")
-                   for p in vendor_sdk.packages(ROOT / "stdlib"))
+    # Cargo tooling still uses TOML. The SDK lock retains toml_edit
+    # and the optional cexpr parser, neither as a portable binding.
+    assert {"toml", "toml_edit", "nom"}.isdisjoint(name for name, _, _ in listed)
+    assert "toml" not in resolved
     assert {"toml", "toml_edit", "toml_parser", "toml_writer"}.isdisjoint(
         p["name"] for p in vendor_sdk.packages(ROOT / "playground"))
     archives = set(vendor_sdk.registry())

@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Arithmetic writer for AV1 tile symbols. Cumulative probabilities
+// increase from 0 to 32768. Each table occupies a 32-byte slot. The
+// final entry after the cumulative probabilities is the update count.
+use native;
+
+fn _av_begin(native.Buffer work, int start) {
+    native.fill_u8(work, 0, native.capacity(work), 0);
+    _av_defaults(work);
+    native.put_u64(work, 4808, 32768);
+    native.put_u64(work, 4824, start);
+    native.put_u64(work, 4832, start);
+}
+
+fn _av_carry(native.Buffer out, int first, int pos) {
+    if pos > native.capacity(out) { return; }
+    let mut end = pos;
+    while end > first {
+        end -= 1;
+        let value = native.u8(native.view(out), end) + 1;
+        native.put_u8(out, end, value & 255);
+        if value != 256 { return; }
+    }
+}
+
+fn _av_interval(native.Buffer out, native.Buffer work, int range, int lo, int hi) {
+    let table = native.view(work);
+    let mut low = native.u64(table, 4800) + range - hi;
+    let mut span = hi - lo;
+    let mut bits = native.u64(table, 4816);
+    while span < 32768 {
+        span *= 2;
+        low *= 2;
+        bits += 1;
+    }
+    if bits >= 24 {
+        let pos = native.u64(table, 4824);
+        let word = low >> (bits - 1);
+        if pos + 2 <= native.capacity(out) {
+            if word >= 65536 { _av_carry(out, native.u64(table, 4832), pos); }
+            native.put_u8(out, pos, (word >> 8) & 255);
+            native.put_u8(out, pos + 1, word & 255);
+        }
+        native.put_u64(work, 4824, pos + 2);
+        low = low & ((1 << (bits - 1)) - 1);
+        bits -= 16;
+    }
+    native.put_u64(work, 4800, low);
+    native.put_u64(work, 4808, span);
+    native.put_u64(work, 4816, bits);
+}
+
+fn _av_cut(int range, int cdf, int remaining) -> int {
+    (((range >> 8) * ((32768 - cdf) >> 6)) >> 1) + 4 * remaining
+}
+
+fn _av_binary(native.Buffer out, native.Buffer work, int prob, int bit) {
+    let range = native.u64(native.view(work), 4808);
+    let pivot = _av_cut(range, prob, 1);
+    if bit == 0 { _av_interval(out, work, range, pivot, range); }
+    else { _av_interval(out, work, range, 0, pivot); }
+}
+
+fn _av_literal(native.Buffer out, native.Buffer work, int value, int width) {
+    let mut i = width;
+    while i != 0 {
+        i -= 1;
+        _av_binary(out, work, 16384, (value >> i) & 1);
+    }
+}
+
+fn _av_symbol(native.Buffer out, native.Buffer work, int slot, int size, int value) {
+    let table = native.view(work);
+    let range = native.u64(table, 4808);
+    let base = slot * 32;
+    let p = base + value * 2;
+    let after = size - value - 1;
+    let hi = if value == 0 { range } else { _av_cut(range, _read16(table, p - 2), after + 1) };
+    let lo = if after == 0 { 0 } else { _av_cut(range, _read16(table, p), after) };
+    _av_interval(out, work, range, lo, hi);
+    let n = native.u8(table, base + 2 * size);
+    let rate = (if size < 4 { 4 } else { 5 }) + n / 16;
+    for i in 0..(size - 1) {
+        let at = base + 2 * i;
+        let old = _read16(table, at);
+        let next = if i < value { old - (old >> rate) } else { old + ((32768 - old) >> rate) };
+        _little16(work, at, next);
+    }
+    if n < 32 { native.put_u8(work, base + 2 * size, n + 1); }
+}
+
+// The final interval contains a value with a single trailing one and
+// zero padding. It needs exactly one more bit than the shifts so far.
+fn _av_end(native.Buffer out, native.Buffer work) -> int {
+    let table = native.view(work);
+    let low = native.u64(table, 4800);
+    let pos = native.u64(table, 4824);
+    let bits = native.u64(table, 4816) + 1;
+    let value = (((low + 16383) >> 15) << 1) | 1;
+    let bytes_out = (bits + 7) / 8;
+    if pos + bytes_out <= native.capacity(out) {
+        if value >= 1 << bits { _av_carry(out, native.u64(table, 4832), pos); }
+        let aligned = value << (bytes_out * 8 - bits);
+        for i in 0..bytes_out {
+            native.put_u8(out, pos + i, (aligned >> (8 * (bytes_out - i - 1))) & 255);
+        }
+    }
+    pos + bytes_out
+}

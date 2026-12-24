@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Invert the AV1 lossless lifting steps, taking columns before rows.
+// With the identity color matrix the planes are G, B and R. Alpha uses
+// a separate monochrome frame and the same tile boundaries.
+use native;
+use std math;
+
+copy struct _AvTile(int w, int h, int left, int top, int right, int bottom, bool alpha);
+
+fn _av_channel(native.View data, _AvTile tile, int x, int y, int channel) -> int {
+    let index = _min(y, tile.h - 1) * tile.w + _min(x, tile.w - 1);
+    native.u8(data, index * 4 + channel)
+}
+
+fn _av_predict(native.View data, _AvTile tile, int x, int y, int channel) -> i64 {
+    let mut sum = 0;
+    let mut count = 0;
+    if x > tile.left {
+        for j in 0..4 { sum += _av_channel(data, tile, x - 1, y + j, channel); }
+        count += 4;
+    }
+    if y > tile.top {
+        for j in 0..4 { sum += _av_channel(data, tile, x + j, y - 1, channel); }
+        count += 4;
+    }
+    if count == 0 { return 128i64; }
+    math.i64_from_bits((sum + count / 2) / count)
+}
+
+fn _av_transform(native.View data, _AvTile tile, int x, int y, int plane, native.Buffer buffer) {
+    let channel = if tile.alpha { 3 } else { (plane + 1) % 3 };
+    let prediction = _av_predict(data, tile, x, y, channel);
+    let mut block = array[0i64; 16];
+    for row in 0..4 {
+        for col in 0..4 {
+            let sample = _av_channel(data, tile, x + col, y + row, channel);
+            block[4 * row + col] = math.i64_from_bits(sample) - prediction;
+        }
+    }
+    for pass in 0..2 {
+        let step = if pass == 0 { 4 } else { 1 };
+        for i in 0..4 {
+            let base = if pass == 0 { i } else { i * 4 };
+            let a = block[base];
+            let b = block[base + step];
+            let c = block[base + 2 * step];
+            let d = block[base + 3 * step];
+            let sum = a + b;
+            let diff = d - c;
+            let middle = (sum - diff) >> 1;
+            let odd = middle - b;
+            let even = middle - c;
+            block[base] = sum - even;
+            block[base + step] = even;
+            block[base + 2 * step] = diff + odd;
+            block[base + 3 * step] = odd;
+        }
+    }
+    for i in 0..16 { native.put_i32(buffer, i * 4, block[i]); }
+}

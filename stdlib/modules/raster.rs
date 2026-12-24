@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Still-image codecs and transforms shared by CLI tools and Lantern sprites.
 #[cfg(not(target_family = "wasm"))]
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
-#[cfg(not(target_family = "wasm"))]
 use resvg::{tiny_skia, usvg};
 use rustv_std::{prelude::TaskFuture, worker, Image};
-#[cfg(not(target_family = "wasm"))]
-use std::io::Cursor;
 use std::sync::Arc;
 
 #[cfg(not(target_family = "wasm"))]
@@ -32,63 +28,18 @@ pub(super) fn size(width: u64, height: u64) -> Result<(u32, u32), String> {
     Ok((width as u32, height as u32))
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn pixels(source: Image) -> Result<RgbaImage, String> {
-    let (w, h, bytes) = source.rgba_pixels();
-    let (w, h) = size(w as u64, h as u64)?;
-    RgbaImage::from_raw(w, h, bytes).ok_or_else(|| "invalid RGBA pixels".to_string())
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn texture(pixels: RgbaImage) -> Result<Image, String> {
-    Image::from_rgba(
-        pixels.width() as u64,
-        pixels.height() as u64,
-        pixels.as_raw(),
-    )
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn extension(format: &str) -> Result<ImageFormat, String> {
-    ImageFormat::from_extension(format).ok_or_else(|| format!("unknown image format '{format}'"))
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn decode(bytes: &[u8], name: &str) -> Result<Image, String> {
-    let format = extension(name)?;
-    if format == ImageFormat::Bmp {
-        return super::sdl::bitmap::decode(bytes);
-    }
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(EDGE as u32);
-    limits.max_image_height = Some(EDGE as u32);
-    limits.max_alloc = Some(4 * PIXELS);
-    reader.limits(limits);
-    let decoder = reader.into_decoder().map_err(|e| e.to_string())?;
-    let (w, h) = decoder.dimensions();
-    size(w as u64, h as u64)?;
-    if decoder.total_bytes() > 4 * PIXELS {
-        return Err("decoded image exceeds the pixel buffer limit".into());
-    }
-    let decoded = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    texture(decoded.into_rgba8())
-}
-
-#[cfg(target_family = "wasm")]
 fn decode(bytes: &[u8], name: &str) -> Result<Image, String> {
     if name == "bmp" {
         return super::sdl::bitmap::decode(bytes);
     }
-    Err(format!("unsupported web image format '{name}'"))
+    Err(format!("unknown image format '{name}'"))
 }
 
-#[cfg(target_family = "wasm")]
 fn encode(source: Image, name: &str) -> Result<Arc<[u8]>, String> {
     if name == "bmp" {
         return super::sdl::bitmap::encode(source);
     }
-    Err(format!("unsupported web image format '{name}'"))
+    Err(format!("unknown image format '{name}'"))
 }
 
 #[cfg(target_family = "wasm")]
@@ -148,18 +99,6 @@ pub fn rv_decode_svg(data: Arc<[u8]>) -> TaskFuture<Result<Image, String>> {
 
 pub fn rv_encode(source: Image, format: String) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || transforms::rv_encode(source, format)))
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn encode(source: Image, name: &str) -> Result<Arc<[u8]>, String> {
-    let codec = extension(name)?;
-    if codec == ImageFormat::Bmp {
-        return super::sdl::bitmap::encode(source);
-    }
-    let image = DynamicImage::ImageRgba8(pixels(source)?);
-    let mut output = Cursor::new(Vec::new());
-    image.write_to(&mut output, codec).map_err(|e| e.to_string())?;
-    Ok(Arc::from(output.into_inner()))
 }
 
 include!("raster_filters.rs");

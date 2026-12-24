@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// AVIF item metadata. Item 1 carries the full-range RGB image. An
+// optional item 2 supplies straight alpha through an auxiliary reference.
+use native;
+
+fn _av_copy(native.Buffer out, int at, native.View bytes_in) -> int {
+    let size = native.length(bytes_in);
+    native.copy(out, at, bytes_in, 0, size);
+    at + size
+}
+
+fn _av_box(native.Buffer out, int at, native.View name) -> int {
+    _av_copy(out, at + 4, name)
+}
+
+fn _av_close(native.Buffer out, int at, int end) {
+    _put32(out, at, end - at);
+}
+
+fn _av_items(native.Buffer out, int at, int count) -> int {
+    let mut pos = _av_box(out, at, b"iinf") + 6;
+    native.put_u8(out, pos - 1, count);
+    for id in 1..(count + 1) {
+        let entry = _av_box(out, pos, b"infe");
+        native.put_u8(out, entry, 2);
+        native.put_u8(out, entry + 5, id);
+        let end = _av_copy(out, entry + 8, b"av01") + 1;
+        _av_close(out, pos, end);
+        pos = end;
+    }
+    _av_close(out, at, pos);
+    if count == 2 {
+        let refs = _av_box(out, pos, b"iref") + 4;
+        let links = _av_box(out, refs, b"auxl");
+        let finish = _av_copy(out, links, hex"000200010001");
+        _av_close(out, refs, finish);
+        _av_close(out, pos, finish);
+        pos = finish;
+    }
+    pos
+}
+
+fn _av_config(native.Buffer out, int at, int level, bool alpha) -> int {
+    let pixi = _av_box(out, at, b"pixi") + 4;
+    let count = if alpha { 1 } else { 3 };
+    native.put_u8(out, pixi, count);
+    native.fill_u8(out, pixi + 1, count, 8);
+    let end = pixi + 1 + count;
+    _av_close(out, at, end);
+    let config = _av_box(out, end, b"av1C");
+    native.put_u8(out, config, 0x81);
+    native.put_u8(out, config + 1, if alpha { level } else { 32 + level });
+    native.put_u8(out, config + 2, if alpha { 28 } else { 0 });
+    let next = config + 4;
+    _av_close(out, end, next);
+    if alpha {
+        let kind = _av_box(out, next, b"auxC") + 4;
+        let last = _av_copy(out, kind, b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha") + 1;
+        _av_close(out, next, last);
+        return last;
+    }
+    let color = _av_box(out, next, b"colr");
+    let flags = _av_copy(out, color, b"nclx");
+    let last = _av_copy(out, flags, hex"0001000d000080");
+    _av_close(out, next, last);
+    last
+}
+
+fn _av_properties(native.Buffer out, int at, int width, int height, int count) -> int {
+    let level = _av_level(width, height);
+    let entry = _av_box(out, at, b"iprp");
+    let start = _av_box(out, entry, b"ipco");
+    let size = _av_box(out, start, b"ispe") + 4;
+    _put32(out, size, width);
+    _put32(out, size + 4, height);
+    _av_close(out, start, size + 8);
+    let mut end = _av_config(out, size + 8, level, false);
+    if count == 2 { end = _av_config(out, end, level, true); }
+    _av_close(out, entry, end);
+    let records = _av_box(out, end, b"ipma") + 4;
+    _put32(out, records, count);
+    // Both items reference the same spatial extents. Mark av1C as essential.
+    let mut pos = _av_copy(out, records + 4, hex"00010401028304");
+    if count == 2 { pos = _av_copy(out, pos, hex"00020401058607"); }
+    _av_close(out, end, pos);
+    _av_close(out, at, pos);
+    pos
+}
+
+fn _av_header(native.Buffer out, int width, int height, int color, int alpha) -> int {
+    let count = if alpha == 0 { 1 } else { 2 };
+    let ftyp = _av_box(out, 0, b"ftyp");
+    let brands = _av_copy(out, ftyp, b"avif") + 4;
+    let meta = _av_copy(out, brands, b"avifmif1miaf");
+    _av_close(out, 0, meta);
+    let handler = _av_box(out, meta, b"meta") + 4;
+    let name = _av_box(out, handler, b"hdlr") + 8;
+    let primary = _av_copy(out, name, b"pict") + 13;
+    _av_close(out, handler, primary);
+    let id = _av_box(out, primary, b"pitm") + 4;
+    native.put_u8(out, id + 1, 1);
+    let location = id + 2;
+    _av_close(out, primary, location);
+    let sizes = _av_box(out, location, b"iloc") + 4;
+    native.put_u8(out, sizes, 0x44);
+    native.put_u8(out, sizes + 3, count);
+    let items = sizes + 4 + 14 * count;
+    _av_close(out, location, items);
+    let props = _av_items(out, items, count);
+    let payload = _av_properties(out, props, width, height, count);
+    _av_close(out, meta, payload);
+    let start = _av_box(out, payload, b"mdat");
+    _av_close(out, payload, start + color + alpha);
+    for i in 0..count {
+        let p = sizes + 4 + 14 * i;
+        native.put_u8(out, p + 1, i + 1);
+        native.put_u8(out, p + 5, 1);
+        _put32(out, p + 6, if i == 0 { start } else { start + color });
+        _put32(out, p + 10, if i == 0 { color } else { alpha });
+    }
+    start
+}

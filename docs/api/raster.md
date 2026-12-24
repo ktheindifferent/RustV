@@ -48,6 +48,7 @@ The following formats also work on native, web and playground targets.
 | `tif`, `tiff` | Read the first page with orientation. Classic TIFF and BigTIFF support unsigned samples, tiled and planar data, PackBits, LZW and Deflate. JPEG strips and tiles use the same RustV decoder as standalone files. Write one uncompressed RGBA strip with straight alpha. |
 | `webp` | Read VP8 and VP8L, including the first frame of animations on a transparent canvas. Write lossless WebP (VP8L) preserving the RGB underneath transparent pixels. |
 | `exr` | Read the first flat RGB or luminance image at full resolution. Use the display window, clipping samples to [0, 1]. Write uncompressed half-float RGBA scanlines. RLE, ZIP, ZIPS, PXR24, PIZ, B44, B44A, DWAA and DWAB decoding work on all targets. Deep images and subsampled channels are unsupported. |
+| `avif` | Write a single lossless AV1 image with full-resolution RGB and an optional straight alpha plane. The reader does not support AVIF. |
 
 ### `raster.decode`
 

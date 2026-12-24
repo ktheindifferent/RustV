@@ -1021,6 +1021,8 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `core/raster_exr.rv` handles OpenEXR. Use the [OpenEXR file layout](https://openexr.com/en/latest/OpenEXRFileLayout.html). Validate multipart offsets before slicing data, select the highest resolution and map signed data windows onto the display. RLE and ZIP share a predictor. PXR24 uses byte planes. PIZ inverts the wavelet on each 16-bit plane before applying the bitmap. B44 and B44A code groups of 16 half floats. DWA reuses PIZ Huffman codes, the ZIP predictor and JPEG zigzag order. Decode complete RGB groups before independent DCT channels. The writer stores straight RGBA samples. Run `python3 tools/contracts.py stdlib.raster_exr stdlib.raster_piz stdlib.raster_dwa`.
 
+`core/raster_avif.rv` writes AVIF. The [AVIF file format](https://aomediacodec.github.io/av1-avif/) stores RGB in a profile 1 [AV1 still picture](https://aomediacodec.github.io/av1-spec/). Profile 0 carries optional alpha. Lossless 4 by 4 transforms use DC prediction and a tile-local arithmetic coder. Large images use a sizing pass to bound output memory. Run `python3 tools/contracts.py stdlib.raster_avif`.
+
 ## Cryptography
 
 `stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.

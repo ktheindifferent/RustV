@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std raster;
+use std test;
+
+fn avif_word(bytes data, int pos) -> int {
+    (data[pos] << 24) | (data[pos+1] << 16) | (data[pos+2] << 8) | data[pos+3]
+}
+
+fn avif_check(bytes data, bool alpha) {
+    test.equal(data[4..12],b"ftypavif");
+    test.equal(data[32..36],b"meta");
+    test.equal(data[91..95],b"iloc");
+    let items = if alpha { 2 } else { 1 };
+    test.equal(data[102],items);
+    let start = 28 + avif_word(data,28);
+    test.equal(data[(start+4)..(start+8)],b"mdat");
+    test.equal(start + avif_word(data,start),bytes.len(data));
+    let mut next = start + 8;
+    for i in 0..items {
+        let pos = 103 + 14*i;
+        test.equal(avif_word(data,pos+6),next);
+        let size = avif_word(data,pos+10);
+        test.expect(size > 12 && size <= bytes.len(data)-next,"item length");
+        test.equal(data[next],10);
+        test.equal(data[next+2] >> 3, if i == 0 { 7 } else { 3 });
+        test.equal(data[next+2+data[next+1]],50);
+        next += size;
+    }
+    test.equal(next,bytes.len(data));
+}
+
+fn test_avif_items() -> result<unit> {
+    let plain = image_from_pixels(3,1,[0x20f030ff,0xaabbccff,0x112233ff])?;
+    let alpha = image_from_pixels(3,1,[0x20f030ff,0xaabbcc00,0x11223320])?;
+    avif_check(raster.encode(plain,"AVIF")?,false);
+    avif_check(raster.encode(alpha,"avif")?,true);
+    let wide = image_from_pixels(2051,1,[0x6789ab45;2051])?;
+    avif_check(raster.encode(wide,"avif")?,true);
+    trials(|n| {
+        let w = 1 + draw(n,0) % 51;
+        let h = 1 + draw(n,1) % 31;
+        let mut pixels = list<int>();
+        for i in 0..(w*h) {
+            let rgb = draw(n,2+i) & 0xffffff00;
+            push(pixels,rgb | (n % 256));
+        }
+        let source = image_from_pixels(w,h,pixels)?;
+        let encoded = raster.encode(source,"avif")?;
+        avif_check(encoded,n%256 != 255);
+        test.equal(encoded,raster.encode(source,"avif")?);
+        ok(())
+    })
+}

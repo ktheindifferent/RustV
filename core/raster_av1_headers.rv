@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// AV1 reduced still-picture headers. Use profile 1 for full-range RGB
+// and profile 0 for monochrome alpha. Uniform tiles are at most 32 by
+// 32 superblocks so each OBU can use the same small encoder workspace.
+use native;
+
+copy struct _AvGrid(int cols, int rows, int xbits, int ybits, int width, int height);
+
+fn _av_log(int unit, int value) -> int {
+    let mut bits = 0;
+    while (unit << bits) < value { bits += 1; }
+    bits
+}
+
+fn _av_grid(int w, int h) -> _AvGrid {
+    let sx = (w + 63) / 64;
+    let sy = (h + 63) / 64;
+    let xb = _av_log(32, sx);
+    let yb = _av_log(32, sy);
+    let tw = (sx + (1 << xb) - 1) >> xb;
+    let th = (sy + (1 << yb) - 1) >> yb;
+    _AvGrid((sx + tw - 1) / tw, (sy + th - 1) / th, xb, yb, tw * 64, th * 64)
+}
+
+fn _av_level(int w, int h) -> int {
+    let widths = array[2048,2816,4352,5504,6144,8192,8192,16384];
+    let heights = array[1152,1584,2448,3096,3456,4352,4352,8704];
+    let areas = array[147456,278784,665856,1065024,2359296,8912896,8912896,35651584];
+    let levels = array[0,1,4,5,8,12,13,16];
+    for i in 0..8 {
+        if w <= widths[i] && h <= heights[i] && w * h <= areas[i] { return levels[i]; }
+    }
+    31
+}
+
+fn _av_bits(native.Buffer out, int bit, int value, int width) -> int {
+    for i in 0..width {
+        let offset = bit + i;
+        let pos = offset >> 3;
+        let old = if offset % 8 == 0 { 0 } else { native.u8(native.view(out), pos) };
+        let flag = (value >> (width - 1 - i)) & 1;
+        native.put_u8(out, pos, old | (flag << (7 - offset % 8)));
+    }
+    bit + width
+}
+
+fn _av_sequence(native.Buffer out, int at, int w, int h, bool alpha) -> int {
+    native.put_u8(out, at, 10);
+    let xbits = _max(1, _av_log(1, w));
+    let ybits = _max(1, _av_log(1, h));
+    let mut pos = _av_bits(out, (at + 2) * 8, if alpha { 3 } else { 7 }, 5);
+    pos = _av_bits(out, pos, _av_level(w, h), 5);
+    pos = _av_bits(out, pos, xbits - 1, 4);
+    pos = _av_bits(out, pos, ybits - 1, 4);
+    pos = _av_bits(out, pos, w - 1, xbits);
+    pos = _av_bits(out, pos, h - 1, ybits);
+    // 64x64 superblocks, no filter-intra, edge filter, superresolution,
+    // CDEF or restoration. Eight-bit samples.
+    pos = _av_bits(out, pos, 0, 7);
+    if alpha {
+        pos = _av_bits(out, pos, 5, 3);
+    } else {
+        // Signalling sRGB with identity matrix implies full range and
+        // 4:4:4 sampling. Use the same quantizer for all three planes.
+        pos = _av_bits(out, pos, 1, 1);
+        pos = _av_bits(out, pos, 0x010d00, 24);
+        pos = _av_bits(out, pos, 0, 1);
+    }
+    // No film grain. Finish the sequence OBU with a one and zero padding.
+    pos = _av_bits(out, pos, 1, 2);
+    let end = (pos + 7) / 8;
+    native.put_u8(out, at + 1, end - at - 2);
+    end
+}
+
+fn _av_spacing(native.Buffer out, int bit, int start, int chosen, int limit) -> int {
+    let mut pos = bit;
+    for i in start..chosen { pos = _av_bits(out, pos, 1, 1); }
+    if chosen < limit { pos = _av_bits(out, pos, 0, 1); }
+    pos
+}
+
+fn _av_frame_header(native.Buffer out, int at, int w, int h, _AvGrid grid, bool alpha) -> int {
+    let cols = (w + 63) / 64;
+    let rows = (h + 63) / 64;
+    let minimum = _av_log(64, cols);
+    let total = _max(minimum, _av_log(2304, cols * rows));
+    let vertical = _max(total, grid.xbits) - grid.xbits;
+    // Allow CDF updates. Disable screen tools and render resizing.
+    // Select uniform tiling and four-byte tile lengths.
+    let mut pos = _av_bits(out, 8 * at, 1, 4);
+    pos = _av_spacing(out, pos, minimum, grid.xbits, _av_log(1, _min(64, cols)));
+    pos = _av_spacing(out, pos, vertical, grid.ybits, _av_log(1, _min(64, rows)));
+    if grid.cols * grid.rows > 1 { pos = _av_bits(out, pos, 3, grid.xbits + grid.ybits + 2); }
+    // Zero base quantizer, zero deltas, no matrices or segmentation,
+    // reduced transform set. The frame header ends on a byte boundary.
+    pos = _av_bits(out, pos, 1, if alpha { 12 } else { 14 });
+    let first = (pos + 7) / 8;
+    if grid.cols * grid.rows > 1 {
+        native.put_u8(out, first, 0);
+        return first + 1;
+    }
+    first
+}
