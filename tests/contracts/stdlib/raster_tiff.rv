@@ -86,6 +86,12 @@ fn test_tiff_jpeg() -> result<unit> {
         for i in 0..64 { test.equal(image_pixel(decoded,i%8,i/8),0x1880ebff); }
         let truncated = tables[..(bytes.len(tables)-1)];
         test.expect(is_err(raster.decode(truncated)),"short shared JPEG tables");
+        let mut broken = tables;
+        let marker = if n % 2 == 0 { 194 } else { bytes.len(broken) - 1 };
+        broken[marker] = 0;
+        test.expect(is_err(raster.decode(broken)), "invalid shared JPEG table marker");
+        let short = bytes.join([tables[..176], encoding.uint_le(1 + n % 3, 4)?, tables[180..]], b"");
+        test.expect(is_err(raster.decode(short)), "shared tables shorter than the markers");
         let mut bad = tables;
         bad[8+n%2] = 0;
         test.expect(is_err(raster.decode(bad)),"invalid JPEG start");
@@ -219,6 +225,349 @@ fn test_tiff_planar_tiles() -> result<unit> {
             test.expect(is_err(raster.decode(edited)),"oversized BigTIFF field");
         }
         test.expect(is_err(raster.decode(file[..(bytes.len(file)-1)])),"short last plane");
+        ok(())
+    })
+}
+
+// Classic TIFF, one uncompressed strip. SHORT values start at the
+// beginning of the four-byte slot even in a big-endian directory.
+fn tiff_strip(bool be, int width, int height, int depth, int samples, int photo,
+    int extra, bytes palette, bytes body) -> result<bytes> {
+    let count = if photo == 3 || extra != 0 {
+        10
+    } else {
+        9
+    };
+    let end = 14 + count * 12;
+    let mut bits = list<bytes>();
+    for i in 0..samples {
+        push(bits, tiff_number(be, depth, 2)?);
+    }
+    let widths = bytes.join(bits, b"");
+    let external = if samples > 2 {
+        widths
+    } else {
+        b""
+    };
+    let offset = end + bytes.len(external) + bytes.len(palette);
+    let fields = [(256, width), (257, height), (258, depth), (259, 1), (262, photo),
+        (273, offset), (277, samples), (278, height), (279, bytes.len(body))];
+    let magic = if be {
+        hex"4d4d002a"
+    } else {
+        hex"49492a00"
+    };
+    let mut parts = [magic, tiff_number(be, 8, 4)?, tiff_number(be, count, 2)?];
+    for (tag, value) in fields {
+        let wide = tag == 273 || tag == 279;
+        push(parts, tiff_number(be, tag, 2)?);
+        push(parts, tiff_number(be, if wide {
+            4
+        } else {
+            3
+        }, 2)?);
+        push(parts, tiff_number(be, if tag == 258 {
+            samples
+        } else {
+            1
+        }, 4)?);
+        if tag == 258 && samples > 2 {
+            push(parts, tiff_number(be, end, 4)?);
+        }
+        else if tag == 258 && samples == 2 {
+            push(parts, widths);
+        }
+        else if wide {
+            push(parts, tiff_number(be, value, 4)?);
+        }
+        else {
+            push(parts, tiff_number(be, value, 2)?);
+            push(parts, hex"0000");
+        }
+    }
+    if photo == 3 {
+        push(parts, tiff_number(be, 320, 2)?);
+        push(parts, tiff_number(be, 3, 2)?);
+        push(parts, tiff_number(be, bytes.len(palette) / 2, 4)?);
+        push(parts, tiff_number(be, end, 4)?);
+    } else if extra != 0 {
+        push(parts, tiff_number(be, 338, 2)?);
+        push(parts, tiff_number(be, 3, 2)?);
+        push(parts, tiff_number(be, 1, 4)?);
+        push(parts, tiff_number(be, extra, 2)?);
+        push(parts, hex"0000");
+    }
+    push(parts, hex"00000000");
+    let header = bytes.join(parts, b"");
+    test.equal(bytes.len(header), end);
+    ok(bytes.join([header, external, palette, body], b""))
+}
+
+fn test_tiff_subbyte_palette() -> result<unit> {
+    trials(|n| {
+        let be = n % 2 == 0;
+        let depth = 1 << (draw(n, 1) % 3);
+        let shades = 1 << depth;
+        let per_byte = 8 / depth;
+        let width = 3 + 2 * (draw(n, 2) % 15);
+        let mut table = list<bytes>();
+        let mut colors = list<int>();
+        for i in 0..3 * shades {
+            let base = draw(n, 3 + i) % 255;
+            // Adjacent 16-bit values fall on opposite sides of a rounding threshold.
+            let step = i % 2;
+            push(table, tiff_number(be, base * 257 + 128 + step, 2)?);
+            push(colors, base + step);
+        }
+        let palette = bytes.join(table, b"");
+        let mut samples = list<int>();
+        let mut packed = list<int>();
+        let mut expected = list<int>();
+        for row in 0..2 {
+            let mut byte = 0;
+            for col in 0..width {
+                let index = (row + col + n % shades) % shades;
+                push(samples, index);
+                for channel in 0..3 {
+                    push(expected, colors[channel * shades + index]);
+                }
+                push(expected, 255);
+                byte = byte * shades + index;
+                if (col + 1) % per_byte == 0 {
+                    push(packed, byte);
+                    byte = 0;
+                }
+            }
+            // Set every padding bit to one and start the next row at a byte boundary.
+            for i in (width % per_byte)..per_byte {
+                byte = byte * shades + shades - 1;
+            }
+            push(packed, byte);
+        }
+        let body = option_ok_or(bytes.from_octets(packed), "packed indices")?;
+        let file = tiff_strip(be, width, 2, depth, 1, 3, 0, palette, body)?;
+        let decoded = raster.decode(file)?;
+        test.equal((image_width(decoded), image_height(decoded)), (width, 2));
+        test.equal(image_bytes(decoded), option_ok_or(bytes.from_octets(expected), "palette colors")?);
+        let white = raster.decode(tiff_strip(be, width, 2, depth, 1, 0, 0, b"", body)?)?;
+        for i, sample in samples {
+            let gray = 255 - sample * (255 / (shades - 1));
+            test.equal(image_pixel(white, i % width, i / width), gray * 0x01010100 + 255);
+        }
+        for bad in [palette[..bytes.len(palette) - 2], bytes.concat(palette, hex"0000")] {
+            let changed = tiff_strip(be, width, 2, depth, 1, 3, 0, bad, body)?;
+            test.expect(is_err(raster.decode(changed)), "off-by-one palette size");
+        }
+        let short = tiff_strip(be, width, 2, depth, 1, 3, 0, palette, body[..bytes.len(body) - 1])?;
+        test.expect(is_err(raster.decode(short)), "missing last packed byte");
+        ok(())
+    })
+}
+
+fn tiff_unassociate(int value, int alpha) -> int {
+    if alpha == 0 {
+        return 0;
+    }
+    let scaled = 255 * value;
+    let nearest = scaled / alpha + if 2 * (scaled % alpha) >= alpha {
+        1
+    } else {
+        0
+    };
+    if nearest > 255 {
+        255
+    } else {
+        nearest
+    }
+}
+
+fn test_tiff_color_planes() -> result<unit> {
+    trials(|n| {
+        let be = n % 2 == 0;
+        let levels = [0, 1, 2, n % 256, 254, 255];
+        let mut samples = list<int>();
+        let mut gray = list<int>();
+        let mut rgb = list<int>();
+        let mut ink = list<int>();
+        let mut mono = list<int>();
+        for i, a in levels {
+            let red = draw(n, i) % 256;
+            let green = a / 2;
+            let blue = if a == 255 {
+                255
+            } else {
+                a + 1
+            };
+            push(gray, red);
+            push(gray, a);
+            for c in 0..3 {
+                push(mono, tiff_unassociate(red, a));
+            }
+            push(mono, a);
+            for value in [red, green, blue] {
+                push(samples, value);
+                push(rgb, tiff_unassociate(value, a));
+                // In the separated image the last channel is black ink.
+                // Round the total absorbed light up to the next byte.
+                let absorbed = value * 255 + a * (255 - value);
+                push(ink, 255 - (absorbed + 254) / 255);
+            }
+            push(samples, a);
+            push(rgb, a);
+            push(ink, 255);
+        }
+        let count = list_len(levels);
+        let data = option_ok_or(bytes.from_octets(samples), "color samples")?;
+        let both = option_ok_or(bytes.from_octets(gray), "gray and opacity")?;
+        let associated = tiff_strip(be, count, 1, 8, 4, 2, 1, b"", data)?;
+        let straight = tiff_strip(be, count, 1, 8, 4, 2, 2, b"", data)?;
+        let separated = tiff_strip(be, count, 1, 8, 4, 5, 0, b"", data)?;
+        let intensity = tiff_strip(be, count, 1, 8, 2, 1, 1, b"", both)?;
+        test.equal(image_bytes(raster.decode(associated)?), option_ok_or(bytes.from_octets(rgb), "RGBA")?);
+        test.equal(image_bytes(raster.decode(straight)?), data);
+        test.equal(image_bytes(raster.decode(separated)?), option_ok_or(bytes.from_octets(ink), "CMYK")?);
+        test.equal(image_bytes(raster.decode(intensity)?), option_ok_or(bytes.from_octets(mono), "gray")?);
+        let three = tiff_strip(be, count, 1, 8, 3, 5, 0, b"", data[..count * 3])?;
+        test.expect(is_err(raster.decode(three)), "missing black channel");
+        ok(())
+    })
+}
+
+fn test_tiff_packbits_boundaries() -> result<unit> {
+    trials(|n| {
+        let a = n % 256;
+        let b = draw(n, 0) % 256;
+        let c = draw(n, 1) % 256;
+        let d = draw(n, 2) % 256;
+        // Two repeats surround a literal that crosses a row boundary.
+        // 0x80 does nothing even after the last output byte.
+        let body = option_ok_or(bytes.from_octets([128, 255, a, 1, b, c, 255, d, 128]), "runs")?;
+        let pixels = raster.decode(tiff_gray(32773, body)?)?;
+        test.equal((image_width(pixels), image_height(pixels)), (2, 3));
+        for i, sample in [c, a, d, a, d, b] {
+            test.equal(image_pixel(pixels, i % 2, i / 2), sample * 0x01010100 + 255);
+        }
+        let overflow = bytes.concat(body, hex"00ff");
+        let short = bytes.concat(body[..6], hex"ff");
+        let incomplete = bytes.concat(body[..6], hex"80");
+        let literal = bytes.concat(body[..3], hex"03010203");
+        for bad in [overflow, short, incomplete, literal, hex"81ff", hex"7f00", hex"80"] {
+            test.expect(is_err(raster.decode(tiff_gray(32773, bad)?)), "PackBits input or output extent");
+        }
+        ok(())
+    })
+}
+
+// Each block uses two zero bits for DC difference zero and end of
+// block. One block needs six pad bits. Four blocks fill the byte.
+// Both images are constant gray 128.
+fn tiff_jpeg_gray(int width, int height, bool four) -> result<bytes> {
+    let quantizers = option_ok_or(bytes.from_octets([for i in 0..64 { 1 }]), "quantizers")?;
+    let code = hex"0100000000000000000000000000000000";
+    let scan = if four { hex"00ffd9" } else { hex"3fffd9" };
+    ok(bytes.join([
+        hex"ffd8ffdb004300", quantizers, hex"ffc0000b08",
+        encoding.uint_be(height, 2)?, encoding.uint_be(width, 2)?, hex"01011100",
+        hex"ffc4002600", code, hex"10", code, hex"ffda0008010100003f00", scan
+    ], b""))
+}
+
+fn test_tiff_white_zero_jpeg() -> result<unit> {
+    trials(|n| {
+        let width = 1 + n % 8;
+        let height = 1 + draw(n, 0) % 8;
+        let jpeg = tiff_jpeg_gray(width, height, false)?;
+        let mut file = tiff_strip(true, width, height, 8, 1, 0, 0, b"", jpeg)?;
+        test.equal(file[46..48], hex"0103");
+        file[55] = 7;
+        let pixels = raster.decode(file)?;
+        test.equal((image_width(pixels), image_height(pixels)), (width, height));
+        for i in 0..(width * height) {
+            test.equal(image_pixel(pixels, i % width, i / width), 0x7f7f7fff);
+        }
+        file[19] = width + 1;
+        test.expect(is_err(raster.decode(file)), "JPEG dimensions differ from the TIFF strip");
+        ok(())
+    })
+}
+
+// Classic little-endian directory. The tile has scalar offsets and
+// counts. Two strips instead point at two arrays of LONG values.
+fn tiff_gray_blocks(int width, int height, bool tiled, bytes data) -> result<bytes> {
+    let codec = if tiled {
+        7
+    } else {
+        1
+    };
+    let mut fields = [(256, width), (257, height), (258, 8), (259, codec), (262, 1)];
+    if tiled {
+        fields = [..fields, (322, 16), (323, 16), (324, 122), (325, bytes.len(data))];
+    } else {
+        fields = [..fields, (273, 122), (277, 1), (278, 2), (279, 130)];
+    }
+    let mut parts = [hex"49492a00080000000900"];
+    for (tag, value) in fields {
+        let multiple = tag == 273 || tag == 279;
+        let kind = if multiple || tag >= 324 {
+            4
+        } else {
+            3
+        };
+        push(parts, encoding.uint_le(tag, 2)?);
+        push(parts, encoding.uint_le(kind, 2)?);
+        push(parts, encoding.uint_le(if multiple {
+            2
+        } else {
+            1
+        }, 4)?);
+        push(parts, encoding.uint_le(value, 4)?);
+    }
+    push(parts, hex"00000000");
+    if !tiled {
+        for value in [138, 138 + 2 * width, 2 * width, width] {
+            push(parts, encoding.uint_le(value, 4)?);
+        }
+    }
+    push(parts, data);
+    ok(bytes.join(parts, b""))
+}
+
+fn test_tiff_partial_blocks() -> result<unit> {
+    let tile = tiff_jpeg_gray(16, 16, true)?;
+    trials(|n| {
+        let width = 1 + n % 15;
+        let height = 1 + draw(n, 0) % 15;
+        let clipped = raster.decode(tiff_gray_blocks(width, height, true, tile)?)?;
+        test.equal((image_width(clipped), image_height(clipped)), (width, height));
+        test.equal(image_bytes(clipped), bytes.join([for i in 0..(width * height) {
+            hex"808080ff"
+        }], b""));
+        let raw = sample_bytes(n, 3 * width);
+        let mut file = tiff_gray_blocks(width, 3, false, raw)?;
+        let pixels = raster.decode(file)?;
+        for i in 0..(3 * width) {
+            test.equal(image_pixel(pixels, i % width, i / width), byte_at(raw, i) * 0x01010100 + 255);
+        }
+        file[134] = width - 1;
+        test.expect(is_err(raster.decode(file)), "short final strip");
+        // A clear code and one literal leave the next nine-bit code incomplete.
+        let lzw = encoding.uint_be(0x800000 | ((n % 256) << 6), 3)?;
+        test.expect(is_err(raster.decode(tiff_gray(5, lzw)?)), "short LZW strip");
+        let mut stream = hex"789c1350301050300000026600c1";
+        let at = bytes.len(stream) - 1 - draw(n, 1) % 4;
+        stream[at] = byte_at(stream, at) ^ (1 + draw(n, 2) % 255);
+        test.expect(is_err(raster.decode(tiff_gray(8, stream)?)), "bad strip checksum");
+        if n == 0 {
+            // At eight bytes per pixel the encoded block would need
+            // 64 KiB more scratch space than the 256 MiB native cap.
+            let mut huge = tiff_strip(true, 8192, 4097, 16, 4, 2, 2, b"", hex"80")?;
+            huge[54] = 128;
+            huge[55] = 5;
+            let err(issue) = raster.decode(huge) else {
+                return err("oversized TIFF block accepted");
+            };
+            test.expect(text_contains(issue, "TIFF block exceeds pixel buffer limit"), issue);
+        }
         ok(())
     })
 }

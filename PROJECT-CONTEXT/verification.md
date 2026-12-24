@@ -431,6 +431,11 @@ DC coefficients give known values across a block edge. Vary the final
 row and column without adding a coded unit. The BigTIFF
 fixture uses two tiles per plane and a table of 64-bit offsets. A
 nonzero high word must never alias an in-range low word.
+In `test_tiff_partial_blocks`, a grayscale JPEG has four blocks
+with zero DC differences. The expected intensity is 128, or 127 with
+white at zero. Replay `0` for an 8,192 × 4,097 RGBA16 block that
+exceeds the native scratch limit by 64 KiB.
+Run `python3 tools/contracts.py stdlib.raster_tiff --stage 2 --cases 512 --seed 1036981 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py stdlib.raster_webp stdlib.raster_vp8 --stage 2 --seed 275891 --cases 256 --sdk-coverage --timeout 1200`.
 In `test_webp_predictor_modes`, the 3 × 3 input uses one prediction

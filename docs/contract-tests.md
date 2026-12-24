@@ -1575,6 +1575,11 @@ The [TIFF tests](../tests/contracts/stdlib/raster_tiff.rv)
 check all eight orientations, compressed strips, shared JPEG tables and
 BigTIFF tiles. They edit the upper half of 64-bit fields while preserving
 the lower half, so accepting a truncated offset fails the test.
+The `test_tiff_partial_blocks` trials clip a 16×16 JPEG tile at both
+edges and check a final strip with just one row. Replay `0` to check
+that an oversized compressed block is rejected before allocating space.
+The other trials cover 1-, 2- and 4-bit indices, row padding, palette
+lengths, alpha conversion, CMYK and short or overlong PackBits runs.
 
 Run both WebP suites to check lossless and lossy inputs.
 
