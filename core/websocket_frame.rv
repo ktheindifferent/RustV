@@ -51,6 +51,22 @@ fn inspect(native.View data, bool server, int active, int used) -> result<option
     ok(some(Frame(header, size, kind, last)))
 }
 
+// A control frame can interrupt a fragmented message without ending it.
+// Choose what to retain, deliver or reply before taking any input bytes.
+copy struct Action(int header, int size, int kind, int active, int reply, bool append, bool deliver);
+
+fn next_frame(native.View data, bool server, int active, int used) -> result<option<Action>> {
+    let some(frame) = inspect(data, server, active, used)? else { return ok(none()); };
+    if frame.header + frame.size > native.length(data) { return ok(none()); }
+    let kind = frame.kind;
+    let message = kind < 8;
+    let next = if !message { active } else if frame.last { 0 } else { kind };
+    let reply = if kind == 9 { 10 } else if kind == 8 { 8 } else { 0 };
+    let append = message && (active != 0 || !frame.last);
+    let deliver = (message && frame.last) || kind == 8;
+    ok(some(Action(frame.header, frame.size, kind, next, reply, append, deliver)))
+}
+
 // Emit a single complete message, pong or close response. The host
 // supplies a fresh four-byte mask for every frame sent by a client.
 fn header(int opcode, int size, bytes key) -> result<bytes> {

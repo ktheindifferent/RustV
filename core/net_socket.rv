@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The transport holds the lifetime of each upgrade and its single
+// deadline. Keep the order of reads, replies and close events here.
+use std net;
+
+host fn ws_open(text hostname, int port, bool tls) -> result<net.WebSocket>;
+host fn ws_request(text authority, text target) -> result<(text,text)>;
+host fn ws_headers(net.WebSocket socket) -> result<text>;
+host fn ws_handshake(net.WebSocket socket, text data) -> result<unit>;
+host fn ws_validate(text response, text expected) -> result<unit>;
+host fn ws_response(text request) -> result<text>;
+host fn ws_rejection(text reason) -> text;
+host fn ws_send(net.WebSocket socket, int kind, option<text> words, bytes data, int milliseconds)
+    -> result<result<bool>>;
+host fn ws_next(net.WebSocket socket, int milliseconds) -> result<option<net.Message>>;
+host fn ws_disconnect(net.WebSocket socket) -> unit;
+
+// Validate the request before dialing. Neither end publishes a handle
+// until its handshake succeeds. Extra bytes belong to the first frame.
+fn ws_connect(text hostname, int port, bool tls, text authority, text target) -> result<net.WebSocket> {
+    let (request, expected) = ws_request(authority, target)?;
+    let socket = ws_open(hostname, port, tls)?;
+    ws_handshake(socket, request)?;
+    ws_validate(ws_headers(socket)?, expected)?;
+    ok(socket)
+}
+
+fn ws_accept(net.WebSocket socket) -> result<net.WebSocket> {
+    let request = ws_headers(socket)?;
+    match ws_response(request) {
+        ok(reply) {
+            ws_handshake(socket, reply)?;
+            ok(socket)
+        }
+        err(reason) {
+            // Preserve the protocol error if the peer already left.
+            let _ = ws_handshake(socket, ws_rejection(reason));
+            err(reason)
+        }
+    }
+}
+
+// Reject a malformed outgoing message without disturbing the stream.
+// After a partial write, another frame would corrupt the byte stream.
+fn _ws_send(net.WebSocket socket, int kind, option<text> words, bytes data, int delay) -> result<unit> {
+    let sent = ws_send(socket, kind, words, data, delay)?;
+    let reason = match sent {
+        ok(done) {
+            if done { return ok(()); }
+            "network write timed out"
+        }
+        err(problem) { problem }
+    };
+    ws_disconnect(socket);
+    err(reason)
+}
+
+fn ws_text(net.WebSocket socket, text text, int milliseconds) -> result<unit> {
+    _ws_send(socket, 1, some(text), b"", milliseconds)
+}
+
+fn ws_binary(net.WebSocket socket, bytes data, int milliseconds) -> result<unit> {
+    _ws_send(socket, 2, none(), data, milliseconds)
+}
+
+fn ws_receive(net.WebSocket socket, int milliseconds) -> result<option<net.Message>> {
+    match ws_next(socket, milliseconds) {
+        ok(item) {
+            if let some(message) = item {
+                if message.kind == "close" { ws_disconnect(socket); }
+                return ok(some(message));
+            }
+            ok(none())
+        }
+        err(reason) {
+            ws_disconnect(socket);
+            err(reason)
+        }
+    }
+}
+
+fn ws_close(net.WebSocket socket, int milliseconds) -> result<unit> {
+    let outcome = _ws_send(socket, 8, none(), b"", milliseconds);
+    ws_disconnect(socket);
+    outcome
+}

@@ -32,7 +32,7 @@ mod protocol {
 pub use protocol::{
     rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,
     rv_tcp_read_detailed, rv_tcp_read_exact, rv_tcp_receive_frame, rv_tcp_send_frame, rv_tcp_write,
-    rv_udp_bind, rv_udp_receive, rv_udp_send,
+    rv_udp_bind, rv_udp_receive, rv_udp_send, rv_ws_binary, rv_ws_close, rv_ws_receive, rv_ws_text,
 };
 pub type Datagram = protocol::rv_Datagram;
 async fn deadline<T>(
@@ -89,22 +89,11 @@ impl<T> Shared<T> {
         }
     }
 
-    // A timed-out write may have transmitted only part of a frame. Prevent
-    // callers from appending another message to that incomplete stream.
-    async fn write<F: Future<Output = Result<(), String>>>(
-        &self,
-        ms: u64,
-        operation: impl FnOnce(Arc<T>) -> F,
-    ) -> Result<(), String> {
-        match self.wait(ms, operation).await {
-            Ok(Some(())) => Ok(()),
-            failure => {
-                self.close();
-                Err(failure
-                    .err()
-                    .unwrap_or_else(|| "network write timed out".into()))
-            }
-        }
+    fn current(&self) -> Result<Arc<T>, String> {
+        self.0
+            .borrow()
+            .clone()
+            .ok_or_else(|| "socket closed".to_string())
     }
 }
 

@@ -129,6 +129,7 @@ ADAPTER_SIGNATURES = {
     "sdl.memory", "sdl.writer", "sdl.tell", "sdl.stream_size", "sdl.seek", "sdl.contents",
     "sdl.read_bytes", "sdl.read_exact", "sdl.write_bytes", "sdl.read_uint", "sdl.read_int",
     "sdl.write_uint", "sdl.write_int",
+    "net.ws_connect", "net.ws_accept",
     "crypto.verify_hmac_sha256",
     "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
     "task.cache", "task.cache_get", "task.cache_put", "task.cache_peek", "task.cache_clear",
@@ -198,6 +199,7 @@ def rustv_sources():
     yield "error", ROOT / "core/error_context.rv"
     yield "regex", ROOT / "core/regex_api.rv"
     yield "regex", ROOT / "core/regex_rewrite.rv"
+    yield "net", ROOT / "core/net_socket.rv"
     yield "http", ROOT / "core/http_client.rv"
     yield "http", ROOT / "core/http_store.rv"
     yield "json", ROOT / "core/json_path.rv"

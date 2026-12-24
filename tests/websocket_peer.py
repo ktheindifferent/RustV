@@ -143,7 +143,10 @@ def exchange(app, server):
             value = (bytes(range(256)) * (1 + size // 256))[:size]
             conn.sendall(outgoing(2, value))
             expect(stream, 2, value, not server)
-        conn.sendall(outgoing(8, b"\x03\xe8done"))
+        # The close frame interrupts an unfinished data message. It has
+        # its own body and is echoed without the earlier fragment.
+        conn.sendall(outgoing(2, b"partial", False) + outgoing(9, b"") + outgoing(8, b"\x03\xe8done"))
+        expect(stream, 10, b"", not server)
         expect(stream, 8, b"\x03\xe8done", not server)
 
 

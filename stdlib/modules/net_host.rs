@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native socket primitives. The watch channel owns each connection.
 //! Hold its read or write lock across a complete operation.
+pub(super) use super::websocket::{
+    rv_ws_disconnect, rv_ws_handshake, rv_ws_headers, rv_ws_next, rv_ws_open, rv_ws_rejection,
+    rv_ws_request, rv_ws_response, rv_ws_send, rv_ws_validate,
+};
 use super::{
     protocol::{rv__Endpoint as Endpoint, rv__length},
     *,

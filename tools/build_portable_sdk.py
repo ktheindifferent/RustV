@@ -82,6 +82,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/zone_lookup.rv")
         if name == "random":
             sources.append(ROOT / "core/random_host.rv")
+        if name == "net":
+            sources.append(ROOT / "core/net_socket.rv")
         if name == "tensor":
             sources.append(ROOT / "core/tensor_quantized.rv")
             sources.append(ROOT / "core/tensor_spatial.rv")

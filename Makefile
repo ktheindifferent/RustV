@@ -266,6 +266,7 @@ build/music.rs: core/notes.rv
 build/json.rs: core/record_values.rv core/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
 build/arduino.rs: core/arduino_records.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv
+build/net.rs: core/net_socket.rv
 build/http.rs: core/http_store.rv
 build/http_stream.rs: core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv core/http_tus.rv
 PARQUET_FORMAT := core/parquet_layout.rv core/parquet_ipc.rv core/parquet_plain.rv core/parquet_footer.rv
@@ -810,7 +811,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/forms.rs build/forms-stage2.rs
 	build/rustv2 emit-module core/navigation.rv -o build/navigation-stage2.rs
 	cmp build/navigation.rs build/navigation-stage2.rs
-	build/rustv2 emit-module core/net.rv -o build/net-stage2.rs
+	build/rustv2 emit-module core/net.rv core/net_socket.rv -o build/net-stage2.rs
 	cmp build/net.rs build/net-stage2.rs
 	build/rustv2 emit-module core/neural.rv -o build/neural-stage2.rs
 	cmp build/neural.rs build/neural-stage2.rs
