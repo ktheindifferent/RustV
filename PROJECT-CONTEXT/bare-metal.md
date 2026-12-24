@@ -23,6 +23,12 @@ On Linux with GNU timeout and QEMU's AVR emulator, `make check-arduino` compares
 
 QEMU covers CPU and USART behavior. SimAVR 1.6 also exercised digital output, pull-ups, PWM endpoints, ADC, EEPROM read-back and the no-device I²C path on the three MCU types. For that last case run `build/rustv-arduino uno examples/arduino/register_reader.rv build/register.hex` and `timeout 2s simavr -m atmega328p -f 16000000 build/register.hex`. Expect repeated `No response` output. For an EEPROM loop, check nested `eeprom_update(i, eeprom_read(j))` across byte 255. SimAVR read all 24 test values back on the three chips. Physical pin behavior, timing and transactions with attached SPI and I²C devices remain unverified.
 
+## Board control flow
+
+`core/arduino_control.rv` lowers statement and expression branches. Keep it in every list of Arduino module inputs alongside `core/arduino_blocks.rv`. Pattern misses jump to the next alternative with the original selector in r25:r24 and presence in r20. A guard saves and restores these registers. [AVR POP preserves the flags](https://onlinedocs.microchip.com/oxy/GUID-06C36746-0136-4691-8940-69BFD41FCC56-en-US-1/GUID-64F3D141-2594-4755-9103-550108045801.html) from the last boolean test. Stack estimates include these saves. A routine reserves a two-byte static slot for each named option pattern, so its payload survives nested calls. The compiler checks coverage in blocks of 32 values. Endpoints use 17 bits so 65536 can represent the exclusive end.
+
+`make check-arduino` links the [choices fixture](../tests/fixtures/arduino_choices.rv) against [desktop serial functions](../tests/arduino_uart.rv) and compares all bytes on three AVR machines. Keep the selector and guard markers so extra evaluations change the trace. `stdlib.arduino_math` independently executes generated pattern tests and rejects scope, coverage and stack errors.
+
 ## AVR clocks and arithmetic
 
 A `millis` or `micros` declaration selects the interrupt reset path in

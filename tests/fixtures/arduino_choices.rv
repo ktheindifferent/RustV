@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Host and board run the same functions. The selector writes a dot on
+// each evaluation. An eager fallback emits an extra X or stops at zero.
+host fn serial_begin(int baud);
+host fn serial_u16(u16 value);
+host fn serial_text(text word);
+const MID: u16 = 256u16;
+const TOP: u16 = 65535u16;
+
+fn select(u16 n) -> u16 {
+    serial_text(".");
+    n
+}
+
+fn rejected() -> u16 {
+    serial_text("X");
+    5u16
+}
+
+fn classify(u16 value) -> u16 {
+    match select(value) {
+        1u16 | 3u16 | 65534u16 { 11u16 }
+        2u16..MID { 12u16 }
+        MID..=258u16 { 13u16 }
+        TOP { 14u16 }
+        _ { 15u16 }
+    }
+}
+
+fn flag(bool bit) -> u16 {
+    match bit {
+        false { return 7u16; }
+        true { 8u16 }
+    }
+}
+
+fn choose(u16 x) -> u16 {
+    let lead = if x == 0u16 { 37u16 } else if x == MID { 38u16 } else { TOP/x };
+    let suffix = match x {
+        32768u16..=TOP { flag(false) }
+        0u16..32768u16 { flag(true) }
+    };
+    if x == 0u16 { lead }
+    else if x == 1u16 { suffix }
+    else { lead+suffix }
+}
+
+fn sum(array<u16, 6> row) -> u16 {
+    let mut i: int = 0;
+    let mut total = 0u16;
+    while let some(item) = array_get(row,i) {
+        i += 1;
+        match item {
+            0u16 { continue; }
+            9u16 { break; }
+            _ { total += item; }
+        }
+    }
+    total
+}
+
+fn look(array<u16, 6> row, int index) -> u16 {
+    if let some(sample) = array_get(row,index) {
+        let correction = match array_get(row,index+1) {
+            some(other) { select(other) }
+            none() { 5u16 }
+        };
+        return sample+correction;
+    } else if let none() = array_get(row,index) {
+        return 42u16;
+    } else { rejected() }
+}
+
+fn pass(u16 n) -> bool {
+    serial_text(":");
+    n == 7u16
+}
+
+fn ranged(u16 n) -> u16 {
+    let 1u16..=18u16 = select(n) else { return 100u16; };
+    match select(n) {
+        1u16..=7u16 | 4u16..=15u16 if pass(n) { 101u16 }
+        1u16..=5u16 { 102u16 }
+        _ if pass(6u16) { rejected() }
+        8u16..=16u16 { 103u16 }
+        _ { 104u16 }
+    }
+}
+
+fn guarded(array<u16, 6> row, int index) -> u16 {
+    let some(x) = array_get(row,index) else {
+        if index == 6 { return 111u16; } else { return 112u16; }
+    };
+    let y = match array_get(row,index+1) {
+        some(k) if pass(k) { k }
+        some(t) { x+t }
+        none() { 113u16 }
+    };
+    y
+}
+
+fn series(array<u16, 6> row) -> u16 {
+    let mut pos: int = 0;
+    let mut total = 0u16;
+    while pos < 6 && let some(v) = array_get(row,pos) && (pos < 3 || v >= 9u16) {
+        pos += 1;
+        let 1u16..=12u16 = v else { continue; };
+        if let some(a) = array_get(row,pos) && let some(b) = array_get(row,pos+1)
+            && select(a) <= b {
+            total += v+b;
+        }
+    }
+    let mut cursor: int = 0;
+    loop {
+        let some(n) = array_get(row,cursor) else { break; };
+        cursor += 1;
+        total += n;
+    }
+    total
+}
+
+fn emit(u16 n) {
+    serial_u16(n);
+    serial_text(" ");
+}
+
+fn setup() {
+    serial_begin(115200);
+    let values = array[0u16,1u16,2u16,3u16,4u16,255u16,MID,258u16,259u16,32767u16,32768u16,65534u16,TOP];
+    for x in values {
+        emit(classify(x));
+        emit(choose(x));
+        let mark = if x > TOP { rejected() } else { 50u16 };
+        emit(mark);
+    }
+    let row = array[1u16,0u16,7u16,9u16,12u16,16u16];
+    emit(sum(row));
+    emit(series(row));
+    emit(ranged(6u16));
+    let mut i: int = 0;
+    while i < 8 {
+        emit(look(row,i));
+        emit(guarded(row,i));
+        emit(ranged(look(row,i)));
+        emit(if let some(v) = array_get(row,i) { v } else { 88u16 });
+        match array_get(row,i) {
+            some(v) { emit(v+1u16); }
+            none() { emit(90u16); }
+        }
+        i += 1;
+    }
+    serial_text("OK\n");
+}
+
+fn cycle() {}

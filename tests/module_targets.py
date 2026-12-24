@@ -21,7 +21,7 @@ def command(driver, *args, success=True):
 # files may import modules the main file never names (e.g. tensor uses
 # bytes only in its quantized operations).
 PARTS = {
-    "arduino": ("arduino_blocks", "arduino_avr"),
+    "arduino": ("arduino_blocks", "arduino_control", "arduino_avr"),
     "autodiff": ("autodiff_ops", "autodiff_recurrent"),
     "bytes": ("byte_search", "byte_runs", "byte_segments", "utf8_decode"),
     "disk": ("disk_tables",),

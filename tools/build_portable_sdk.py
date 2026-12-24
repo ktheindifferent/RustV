@@ -111,7 +111,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/http_content.rv")
             sources.append(ROOT / "core/http_response.rv")
         if name == "arduino":
-            sources.extend([ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_avr.rv"])
+            sources.extend([ROOT / "core/arduino_blocks.rv", ROOT / "core/arduino_control.rv", ROOT / "core/arduino_avr.rv"])
         if name == "source":
             sources.extend(ROOT / "compiler" / part for part in ("scanner.rv", "integers.rv", "escapes.rv", "names.rv"))
         if name == "math":

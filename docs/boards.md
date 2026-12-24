@@ -18,7 +18,7 @@ In an installed SDK, use the included [command source](../examples/arduino/compi
 
 - Supply `fn setup()` and `fn cycle()`. Both take no parameters and return unit. Define helpers before calling them. A helper takes up to eight scalars or fixed arrays and returns `unit`, `bool`, `u16` or `int`. Recursive calls are unsupported.
 - Use `const LED = 13` for an integer pin or `const MAX: u16 = 1023u16` for a runtime value. Board operations require literal or named constants for pins, channels, rates, modes and I²C device addresses. EEPROM byte addresses may also be computed. Pass a quoted literal to `serial_text`.
-- Use `let`, `let mut`, assignments and arithmetic compound assignments. Names cannot shadow a local or constant. Use `if`, `else` with a block, `for`, `while`, `loop`, `break`, `continue`, `return` and a final value expression. A value-returning helper must cover all paths.
+- Use `let`, `let mut`, assignments and arithmetic compound assignments. Names cannot shadow a local or constant. Use [branches and patterns](#branch-on-a-reading), `for`, `while`, `loop`, `break`, `continue`, `return` and a final value expression. A value-returning helper must cover all paths.
 - Use `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `~`, `<<` and `>>` on `u16`. Arithmetic wraps at sixteen bits. Shift counts are constants from 0 through 15. Division or remainder by zero halts execution. Comparisons are unsigned. Booleans support equality, `!`, `&&` and `||` with short-circuit evaluation.
 - Declare a runtime index with `let mut cursor: int = 0;`. On AVR a runtime `int` ranges from 0 through 65,535. It supports arithmetic, `&`, `|`, `^` and comparisons. Overflow and underflow halt execution. Keep larger constant arguments such as baud rates in their board calls.
 - The limits are 128 KiB of source, 32,768 tokens, 128 functions, 24 nested blocks and 40 nested expression levels. The browser has smaller [playground limits](playground.md). The board compiler accepts the [math subset](#choose-the-arithmetic-for-a-board-value) below. Other imports, dynamic collections, heap allocation, user-defined interrupts and general host calls are outside this target.
@@ -54,6 +54,43 @@ A range evaluates its bounds once and excludes the upper bound. Use `for i, valu
 A constant index outside the array is a compile error. A bad computed index stops the board before the memory access. For a recoverable read, use `let reading = array_get(samples, cursor);` and `option_unwrap_or(reading, 0u16)`. The fallback expression always runs. The same option operations, including `is_some` and `is_none`, work with `to_int` and `to_u16`.
 
 Parameters and locals use static slots initialized on entry. Each scalar and array element takes two bytes, each optional scalar three. Binding an array to another name and passing it to a helper both copy the array. A range reserves four bytes. An array loop reserves another two bytes for a named value. A mutable array snapshot costs the size of the array, unless the value is discarded with `_`. To keep samples between readings, declare the array outside a `loop` inside an entry function. Check the compiler report for the total including the stack.
+
+## Branch on a reading
+
+Try this sketch in a serial terminal at 115200 baud. Press a digit to look up a level. The output for `012345` is `1`, `2`, `2`, `3`, `3` and `0` on separate lines. Each iteration polls once. Empty polls, UART errors and other keys leave the loop free for the next event.
+
+```rustv
+host fn serial_begin(int baud);
+host fn serial_poll() -> u16;
+host fn serial_u16(u16 n);
+host fn serial_text(text message);
+
+fn setup() { serial_begin(115200); }
+
+fn cycle() {
+    let levels = array[100u16,250u16,500u16,750u16,1000u16];
+    let key = serial_poll();
+    let 48u16..=57u16 = key else { return; };
+    let some(index) = to_int(key-48u16) else { return; };
+    let label = match array_get(levels,index) {
+        some(n) if n >= 750u16 { 3u16 }
+        some(n) if n >= 250u16 { 2u16 }
+        some(_) { 1u16 }
+        none() { 0u16 }
+    };
+    serial_u16(label);
+    serial_text("\n");
+}
+```
+
+Use `let … else` to exit early with `return`, `break` or `continue`. Each path in the `else` block must exit. A payload in `some(name)` is immutable and costs two bytes of static memory. Use `some(_)` when only presence matters.
+
+- `if`, `else if` and `match` work as statements or values. Give each branch of a value expression one expression of the same type. Only the selected branch runs.
+- Match a `bool`, `u16`, bounded `int` or optional scalar. Use `some(name)` and `none()` in separate option arms. For integers, use literals and named constants of the selector's type, `..` and `..=` ranges, or `|` alternatives. Use a final `_` for `int` and whenever unconditional arms leave a gap.
+- A guard such as `if n >= 750u16` runs only after the pattern matches. A false guard tries the next alternative, then the next arm. A guard may run more than once. The selector runs once. Budget two stack bytes for the saved selector or three for an option, plus the guard's own work.
+- Combine tests in `if let` and `while let` with `&&`. Later tests see earlier bindings. Failed tests skip the rest of the chain. Parenthesize `||` expressions in a chain.
+
+For example, `while let some(x) = array_get(levels,i) && x < 500u16 { i += 1; }` advances a mutable `int` index to the first level at least 500 or the end of the array.
 
 ## Read temperature and humidity
 

@@ -450,7 +450,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                           (ROOT / "core/uefi_timer.rv").read_text(),
                           (ROOT / "core/uefi_events.rv").read_text()],
                  "arduino": [(ROOT / f"core/{name}.rv").read_text()
-                             for name in ("arduino", "arduino_blocks", "arduino_avr")],
+                             for name in ("arduino", "arduino_blocks", "arduino_control", "arduino_avr")],
                  "firmware": [(ROOT / "core/firmware.rv").read_text()],
                  "source": [(ROOT / path).read_text() for path in (
                      "core/source.rv", "compiler/scanner.rv", "compiler/integers.rv",

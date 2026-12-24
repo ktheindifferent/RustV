@@ -47,7 +47,7 @@ COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
 COMPILER_SOURCES += core/elf.rv stdlib/modules/elf_types.rs
 COMPILER_SOURCES += core/pe.rv stdlib/modules/pe_types.rs
 COMPILER_SOURCES += core/uefi.rv core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv stdlib/modules/uefi_types.rs
-COMPILER_SOURCES += core/arduino.rv core/arduino_blocks.rv core/arduino_avr.rv stdlib/modules/arduino_types.rs
+COMPILER_SOURCES += core/arduino.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv stdlib/modules/arduino_types.rs
 COMPILER_SOURCES += core/firmware.rv stdlib/modules/firmware_types.rs
 COMPILER_SOURCES += core/source.rv stdlib/modules/source_types.rs
 COMPILER_SOURCES += core/mqtt.rv stdlib/modules/mqtt_types.rs
@@ -150,11 +150,14 @@ check-arduino: compiler-arduino
 	build/rustv1 check --fast --lib examples/arduino/trace.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_clock.rv
 	build/rustv1 check --fast --lib tests/fixtures/arduino_arrays.rv
+	build/rustv1 check --fast --lib tests/fixtures/arduino_choices.rv
 	build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
 	sed '/^host fn /d' examples/arduino/climate.rv > build/arduino-climate.rv
 	build/rustv1 run tests/arduino_bus.rv build/arduino-climate.rv
 	sed '/^host fn /d' examples/arduino/trace.rv > build/arduino-trace.rv
 	build/rustv1 run tests/arduino_timing.rv build/arduino-trace.rv
+	sed '/^host fn /d' tests/fixtures/arduino_choices.rv > build/arduino-choices.rv
+	build/rustv1 run tests/arduino_uart.rv build/arduino-choices.rv > build/avr-choices.ref
 	build/rustv1 run tests/arduino_qemu.rv
 	build/rustv1 run examples/iot/climate_log.rv -- sht3x temperature build/avr-climate.out build/temperature.csv
 	build/rustv1 run examples/iot/trace_report.rv -- build/avr-trace-uno.out
@@ -244,7 +247,7 @@ build/sensors.rs: core/sensors_trace.rv
 build/music.rs: core/notes.rv
 build/json.rs: core/record_values.rv core/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
-build/arduino.rs: core/arduino_blocks.rv core/arduino_avr.rv
+build/arduino.rs: core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv
 build/http_stream.rs: core/calendar.rv core/utc.rv core/http_date.rv core/http_content.rv core/http_response.rv
 build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
@@ -705,7 +708,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/pe.rs build/pe-stage2.rs
 	build/rustv2 emit-module core/uefi.rv core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv -o build/uefi-stage2.rs
 	cmp build/uefi.rs build/uefi-stage2.rs
-	build/rustv2 emit-module core/arduino.rv core/arduino_blocks.rv core/arduino_avr.rv -o build/arduino-stage2.rs
+	build/rustv2 emit-module core/arduino.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv -o build/arduino-stage2.rs
 	cmp build/arduino.rs build/arduino-stage2.rs
 	build/rustv2 emit-module core/firmware.rv -o build/firmware-stage2.rs
 	cmp build/firmware.rs build/firmware-stage2.rs

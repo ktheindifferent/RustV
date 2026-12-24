@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Branches share r25:r24 as the result. Test the selector in place so
+// a volatile board read happens once and a failed test can try another
+// arm. Each short conditional steps over one full-width jump.
+use std source as lex;
+
+struct _Gate(list<int> w, list<int> misses, map<text,_Symbol> scope, list<int> spans);
+struct _Condition(_Gate test, int stack);
+struct _Choice(_Body body, text kind);
+
+// Reserve a stable slot for each named optional payload in the routine.
+// Such a value can outlive a nested function call in an arm expression.
+fn _bindings(_Code src, _Routine routine, mut int next) -> (map<int,int>,int) {
+    let mut slots = map<int,int>();
+    for i in routine.body+1..routine.end {
+        if _word(src,i) == "some" && _word(src,i+1) == "(" && _word(src,i+2) != "_" &&
+            _word(src,i+3) == ")" && (_word(src,i-1) == "let" ||
+                ((_word(src,i-1) == "{" || _word(src,i-1) == "}") &&
+                 (_word(src,i+4) == "{" || _word(src,i+4) == "if"))) {
+            put(slots,i,next);
+            next += 2;
+        }
+    }
+    (slots,next)
+}
+
+fn _board_literal(_Context ctx, int i, text kind) -> result<int> {
+    let src = ctx.tree.code;
+    let word = _word(src,i);
+    if kind == "bool" {
+        if word == "true" { return ok(1); }
+        if word == "false" { return ok(0); }
+        return err(_error(src,i,"expected true or false"));
+    }
+    let value = if let some(number) = map_get(ctx.tree.constants,word) { number }
+        else if src.tokens[i].kind == lex.Kind::Integer { _literal(src,i)? }
+        else { return err(_error(src,i,"expected an integer or named constant")); };
+    if value.narrow != (kind == "u16") || value.n > 65535 {
+        return err(_error(src,i,f"expected a {kind} pattern"));
+    }
+    ok(value.n)
+}
+
+fn _case_span(_Context ctx, int first, int last, text kind) -> result<(int,int)> {
+    let src = ctx.tree.code;
+    let lo = _board_literal(ctx,first,kind)?;
+    if first+1 == last { return ok((lo,lo+1)); }
+    let op = _word(src,first+1);
+    if first+3 != last || kind == "bool" || (op != ".." && op != "..=") {
+        return err(_error(src,first,"expected a literal or integer range"));
+    }
+    let mut end = _board_literal(ctx,last-1,kind)?;
+    if op == "..=" { end += 1; }
+    if end <= lo { return err(_error(src,first,"empty pattern range")); }
+    ok((lo,end))
+}
+
+// Pattern coverage belongs to the compiler, never to the board. Check
+// one block of 32 values at a time, including the exclusive 65536 end.
+// A guarded arm must be reachable but leaves every case open.
+fn _cover(_Code src, int at, mut list<int> seen, list<int> spans, bool guarded) -> result<list<int>> {
+    for span in spans {
+        let mut low = span >> 17;
+        let end = span & 131071;
+        let mut fresh = false;
+        while low < end {
+            let page = low >> 5;
+            while list_len(seen) <= page { push(seen,0); }
+            let count = 32-(low&31);
+            let take = if end-low < count { end-low } else { count };
+            let bits = ((1 << take)-1) << (low&31);
+            fresh = fresh || (seen[page]&bits) != bits;
+            if !guarded { seen[page] = seen[page] | bits; }
+            low += take;
+        }
+        if !fresh { return err(_error(src,at,"unreachable pattern")); }
+    }
+    ok(seen)
+}
+
+fn _all_cases(list<int> seen, text kind) -> bool {
+    if kind == "int" { return false; }
+    if kind != "u16" { return list_len(seen) == 1 && seen[0] == 3; }
+    if list_len(seen) != 2048 { return false; }
+    for page in seen { if page != 0xffffffff { return false; } }
+    true
+}
+
+fn _require_flag(_Gate gate, bool set, int flag) -> _Gate {
+    let mut w = gate.w;
+    push(w,_branch(set,flag,2));
+    let mut misses = gate.misses;
+    push(misses,list_len(w));
+    _Gate(_jump_to(w,0),misses,gate.scope,gate.spans)
+}
+
+fn _case_number(mut _Gate gate, int lo, int end) -> _Gate {
+    if lo+1 == end {
+        gate.w = _compare_immediate(gate.w,lo);
+        return _require_flag(gate,true,1);
+    }
+    if lo > 0 {
+        gate.w = _compare_immediate(gate.w,lo);
+        gate = _require_flag(gate,false,0);
+    }
+    if end < 65536 {
+        gate.w = _compare_immediate(gate.w,end);
+        gate = _require_flag(gate,true,0);
+    }
+    gate
+}
+
+fn _patch_cases(mut list<int> w, list<int> jumps) -> list<int> {
+    for at in jumps { w = _finish(w,at); }
+    w
+}
+
+fn _pattern(_Context ctx, map<text,_Symbol> scope, int start, int end, text kind, list<int> w)
+    -> result<_Gate> {
+    let src = ctx.tree.code;
+    let mut gate = _Gate(w,list<int>(),scope,list<int>());
+    if start >= end { return err(_error(src,start,"expected a pattern")); }
+    if _word(src,start) == "_" && start+1 == end { return ok(gate); }
+    let payload = _optional(kind);
+    if payload != "" {
+        let name = _word(src,start);
+        if name != "none" && name != "some" { return err(_error(src,start,"expected some or none")); }
+        let full = name == "some";
+        _need(src,start+1,"(")?;
+        _need(src,end-1,")")?;
+        if end != start+(if full { 4 } else { 3 }) { return err(_error(src,start,"bad option pattern")); }
+        let mut test = gate.w;
+        push(test,_test(20));
+        gate.w = test;
+        gate = _require_flag(gate,!full,1);
+        gate.spans = [if full { 131074 } else { 1 }];
+        if full && _word(src,start+2) != "_" {
+            let some(slot) = map_get(ctx.bindings,start)
+                else { return err(_error(src,start,"expected a payload binding")); };
+            gate.scope = _loop_name(ctx,scope,start+2,payload,slot)?;
+            gate.w = _store_value(gate.w,slot);
+        }
+        return ok(gate);
+    }
+    let mut hits = list<int>();
+    let mut spans = list<int>();
+    let mut i = start;
+    while i < end {
+        let last = _find(src,i,end,"|");
+        if i == last || last+1 == end { return err(_error(src,i,"missing pattern")); }
+        let (lo,hi) = _case_span(ctx,i,last,kind)?;
+        push(spans,(lo << 17) | hi);
+        gate = _case_number(gate,lo,hi);
+        if last < end {
+            // A successful alternative jumps directly to the shared arm.
+            push(hits,list_len(gate.w));
+            gate.w = _patch_cases(_jump_to(gate.w,0),gate.misses);
+            gate.misses = list<int>();
+        }
+        i = last+1;
+    }
+    gate.w = _patch_cases(gate.w,hits);
+    gate.spans = spans;
+    ok(gate)
+}
+
+fn _test_one(_Context ctx, map<text,_Symbol> scope, int start, int end, int depth, list<int> w)
+    -> result<_Condition> {
+    let src = ctx.tree.code;
+    if _word(src,start) == "let" {
+        let equals = _find(src,start+1,end,"=");
+        if equals >= end { return err(_error(src,start,"expected a pattern and '='")); }
+        let input = _expr(ctx,scope,equals+1,end,depth,w)?;
+        if input.kind == "unit" { return err(_error(src,start,"expected a value")); }
+        let guard = _pattern(ctx,scope,start+1,equals,input.kind,input.w)?;
+        return ok(_Condition(guard,input.stack));
+    }
+    let value = _expr(ctx,scope,start,end,depth,w)?;
+    if value.kind != "bool" { return err(_error(src,start,"expected a bool condition")); }
+    let code = _skip(value.w,false);
+    ok(_Condition(_Gate(code,[list_len(code)-2],scope,list<int>()),value.stack))
+}
+
+// The ordinary boolean grammar still determines the precedence of ||
+// and &&. Only split at top-level && when the condition contains let.
+fn _condition(_Context ctx, mut map<text,_Symbol> scope, int start, int end, int depth,
+    mut list<int> w) -> result<_Condition> {
+    let src = ctx.tree.code;
+    if _find(src,start,end,"let") == end { return _test_one(ctx,scope,start,end,depth,w); }
+    let either = _find(src,start,end,"||");
+    if either < end { return err(_error(src,either,"parenthesize || in a let chain")); }
+    let mut misses = list<int>();
+    let mut peak = 0;
+    let mut i = start;
+    loop {
+        let last = _find(src,i,end,"&&");
+        let part = _test_one(ctx,scope,i,last,depth,w)?;
+        peak = _max(peak,part.stack);
+        scope = part.test.scope;
+        w = part.test.w;
+        list_extend(misses,part.test.misses);
+        if last == end { break; }
+        i = last+1;
+    }
+    ok(_Condition(_Gate(w,misses,scope,list<int>()),peak))
+}
+
+fn _refutable(_Context ctx, int i) -> bool {
+    let src = ctx.tree.code;
+    let word = _word(src,i);
+    if word == "mut" { return false; }
+    word == "true" || word == "false" || word == "_" || map_contains(ctx.tree.constants,word) ||
+        _word(src,i+1) == "(" || _word(src,i+1) == ".." || _word(src,i+1) == "..=" ||
+        _word(src,i+1) == "|" || src.tokens[i].kind != lex.Kind::Name
+}
+
+fn _early_exit(_Context ctx, map<text,_Symbol> scope, int start, int semi, text output,
+    int depth, int repeat, list<int> w, int next) -> result<(_Body,map<text,_Symbol>)> {
+    let src = ctx.tree.code;
+    if semi < start+6 || _word(src,semi) != ";" || _word(src,semi-1) != "}" {
+        return err(_error(src,start,"expected let pattern = value else { ... };"));
+    }
+    let body = src.pair[semi-1];
+    if body <= start+3 { return err(_error(src,start,"expected a let else block")); }
+    _need(src,body-1,"else")?;
+    let cond = _test_one(ctx,scope,start,body-1,0,w)?;
+    let exit = list_len(cond.test.w);
+    let failed = _patch_cases(_jump_to(cond.test.w,0),cond.test.misses);
+    let arm = _block(ctx,scope,body,output,depth+1,repeat,false,failed,next)?;
+    if !arm.returns { return err(_error(src,body,"let else must exit on every path")); }
+    let code = _finish(arm.w,exit);
+    ok((_Body(code,arm.next,_max(arm.stack,cond.stack),arm.breaks,false),cond.test.scope))
+}
+
+fn _if_value(_Context ctx, map<text,_Symbol> scope, int start, int end, int depth, list<int> w)
+    -> result<_Expr> {
+    let src = ctx.tree.code;
+    let open = _find(src,start+1,end,"{");
+    if open >= end { return err(_error(src,start,"expected a block")); }
+    let close = src.pair[open];
+    let other = close+2;
+    if other >= end || _word(src,close+1) != "else" {
+        return err(_error(src,close,"an if expression requires else"));
+    }
+    let cond = _condition(ctx,scope,start+1,open,depth+1,w)?;
+    let a = _expr(ctx,cond.test.scope,open+1,close,depth+1,cond.test.w)?;
+    let exit = list_len(a.w);
+    let pending = _patch_cases(_jump_to(a.w,0),cond.test.misses);
+    let b = if _word(src,other) == "if" { _expr(ctx,scope,other,end,depth+1,pending)? }
+        else {
+            _need(src,other,"{")?;
+            if src.pair[other]+1 != end { return err(_error(src,other,"unexpected tokens after else")); }
+            _expr(ctx,scope,other+1,end-1,depth+1,pending)?
+        };
+    if a.kind != b.kind { return err(_error(src,other,"if branches must have the same type")); }
+    ok(_Expr(_finish(b.w,exit),a.kind,_max(cond.stack,_max(a.stack,b.stack))))
+}
+
+// Try an arm's guarded alternatives from left to right. A guard may
+// call another function, so save the selector across the call. AVR POP
+// preserves the last test's flags. Restore before either branch.
+fn _guarded(_Context ctx, map<text,_Symbol> scope, int start, int guard, int body,
+    text kind, int depth, mut list<int> w) -> result<_Condition> {
+    let src = ctx.tree.code;
+    if guard == body { return ok(_Condition(_pattern(ctx,scope,start,body,kind,w)?,0)); }
+    let optional = _optional(kind) != "";
+    let saved = if optional { 3 } else { 2 };
+    let mut hits = list<int>();
+    let mut spans = list<int>();
+    let mut peak = 0;
+    let mut i = start;
+    loop {
+        let next = _find(src,i,guard,"|");
+        if next < guard && (_word(src,i) == "_" || optional) {
+            return err(_error(src,i,"use separate option or wildcard arms"));
+        }
+        if i > start && _word(src,i) == "_" { return err(_error(src,i,"use _ in its own arm")); }
+        let test = _pattern(ctx,scope,i,next,kind,w)?;
+        list_extend(spans,test.spans);
+        w = _save(test.w);
+        if optional { push(w,0x934f); } // push r20
+        let value = _expr(ctx,test.scope,guard+1,body,depth+1,w)?;
+        if value.kind != "bool" { return err(_error(src,guard,"expected a bool guard")); }
+        peak = _max(peak,saved+value.stack);
+        w = value.w;
+        push(w,_test(24));
+        if optional { push(w,0x914f); } // pop r20
+        push(w,0x919f); // pop r25
+        push(w,0x918f); // pop r24
+        let gate = _require_flag(_Gate(w,test.misses,test.scope,spans),false,1);
+        if next == guard {
+            return ok(_Condition(_Gate(_patch_cases(gate.w,hits),gate.misses,gate.scope,spans),peak));
+        }
+        push(hits,list_len(gate.w));
+        w = _patch_cases(_jump_to(gate.w,0),gate.misses);
+        if list_len(w)*2 > profile(ctx.tree.board).flash { return err(_error(src,i,"guards exceed board flash")); }
+        i = next+1;
+    }
+}
+
+// Shared lowering for a match used as a statement or as an expression.
+// An expression joins at the first instruction after the match. A block
+// can also return, break or continue, and contributes to the SRAM bound.
+fn _dispatch(_Context ctx, map<text,_Symbol> scope, int start, int open, int depth,
+    int repeat, text output, bool tail, bool value, mut list<int> w, mut int next) -> result<_Choice> {
+    let src = ctx.tree.code;
+    let selector = _expr(ctx,scope,start+1,open,if value { depth+1 } else { 0 },w)?;
+    if selector.kind == "unit" { return err(_error(src,start,"expected a match value")); }
+    w = selector.w;
+    let mut peak = selector.stack;
+    let mut kind = "";
+    let end = src.pair[open];
+    let mut i = open+1;
+    let mut exits = list<int>();
+    let mut breaks = list<int>();
+    let mut seen = list<int>();
+    let mut returns = true;
+    let mut wildcard = false;
+    while i < end {
+        if list_len(w)*2 > profile(ctx.tree.board).flash {
+            return err(_error(src,i,"match exceeds board flash"));
+        }
+        let body = _find(src,i,end,"{");
+        if body >= end || wildcard { return err(_error(src,i,"unexpected match arm")); }
+        let check = _find(src,i,body,"if");
+        let branch = _guarded(ctx,scope,i,check,body,selector.kind,if value { depth } else { 0 },w)?;
+        let guard = branch.test;
+        peak = _max(peak,branch.stack);
+        wildcard = list_len(guard.spans) == 0 && check == body;
+        seen = _cover(src,i,seen,guard.spans,check != body)?;
+        if value {
+            let arm = _expr(ctx,guard.scope,body+1,src.pair[body],depth+1,guard.w)?;
+            if kind != "" && arm.kind != kind { return err(_error(src,body,"match arm type mismatch")); }
+            kind = arm.kind;
+            peak = _max(peak,arm.stack);
+            w = arm.w;
+        } else {
+            let arm = _block(ctx,guard.scope,body,output,depth+1,repeat,tail,guard.w,next)?;
+            w = arm.w;
+            next = arm.next;
+            peak = _max(peak,arm.stack);
+            returns = returns && arm.returns;
+            list_extend(breaks,arm.breaks);
+        }
+        i = src.pair[body]+1;
+        if i < end {
+            push(exits,list_len(w));
+            w = _jump_to(w,0);
+        }
+        w = _patch_cases(w,guard.misses);
+    }
+    if !wildcard && !_all_cases(seen,selector.kind) {
+        return err(_error(src,start,"non-exhaustive match, add a final _ arm"));
+    }
+    let code = _patch_cases(w,exits);
+    ok(_Choice(_Body(code,next,peak,breaks,returns),kind))
+}
+
+fn _match_value(_Context ctx, map<text,_Symbol> scope, int start, int end, int depth,
+    list<int> w) -> result<_Expr> {
+    let src = ctx.tree.code;
+    let open = _find(src,start+1,end,"{");
+    if open >= end || src.pair[open]+1 != end { return err(_error(src,start,"expected match arms")); }
+    let choice = _dispatch(ctx,scope,start,open,depth,0,"",false,true,w,0)?;
+    ok(_Expr(choice.body.w,choice.kind,choice.body.stack))
+}
+
+fn _if_end(_Code src, int start, int end) -> result<int> {
+    let mut i = start;
+    while i < end {
+        let body = _find(src,i+1,end,"{");
+        if body == end { return err(_error(src,i,"expected an if block")); }
+        i = src.pair[body]+1;
+        if _word(src,i) != "else" { return ok(i); }
+        i += 1;
+        if _word(src,i) == "{" { return ok(src.pair[i]+1); }
+        _need(src,i,"if")?;
+    }
+    err(_error(src,start,"incomplete conditional"))
+}
+
+fn _if_blocks(_Context ctx, map<text,_Symbol> scope, int start, int end, text output,
+    int depth, int repeat, bool tail, mut list<int> w, mut int next) -> result<_Body> {
+    let src = ctx.tree.code;
+    let mut breaks = list<int>();
+    let mut exits = list<int>();
+    let mut peak = 0;
+    let mut returns = true;
+    let mut i = start;
+    let mut fallback = false;
+    while i < end {
+        let mut body = i;
+        let mut local = scope;
+        let mut misses = list<int>();
+        if _word(src,i) == "if" {
+            body = _find(src,i+1,end,"{");
+            let branch = _condition(ctx,scope,i+1,body,0,w)?;
+            w = branch.test.w;
+            misses = branch.test.misses;
+            local = branch.test.scope;
+            peak = _max(peak,branch.stack);
+        } else { fallback = true; }
+        let arm = _block(ctx,local,body,output,depth+1,repeat,tail,w,next)?;
+        w = arm.w;
+        peak = _max(peak,arm.stack);
+        next = arm.next;
+        list_extend(breaks,arm.breaks);
+        returns = returns && arm.returns;
+        i = src.pair[body]+1;
+        if i < end {
+            i += 1; // else
+            push(exits,list_len(w));
+            w = _jump_to(w,0);
+        }
+        w = _patch_cases(w,misses);
+    }
+    ok(_Body(_patch_cases(w,exits),next,peak,breaks,returns && fallback))
+}

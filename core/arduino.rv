@@ -89,7 +89,7 @@ struct _Module(_Code code, Board board, map<text, _Literal> constants,
     map<text, _Signature> hosts, list<_Routine> functions, text math_name);
 struct _Symbol(text kind, int slot, bool mutable, option<int> length);
 struct _Function(_Signature sig, int entry, list<_Symbol> args, int peak);
-struct _Context(_Module tree, map<text, _Function> functions, int tx, int decimal);
+struct _Context(_Module tree, map<text, _Function> functions, int tx, int decimal, map<int,int> bindings);
 struct _Expr(list<int> w, text kind, int stack);
 struct _Body(list<int> w, int next, int stack, list<int> breaks, bool returns);
 
@@ -636,6 +636,8 @@ fn _expr(_Context ctx, map<text, _Symbol> scope, int start, int end, int depth,
     if depth > 40 { return err(_error(src, start, "expression exceeds 40 levels")); }
     if start >= end { return err(_error(src, start, "expected an expression")); }
     let first = _word(src, start);
+    if first == "if" { return _if_value(ctx,scope,start,end,depth,w); }
+    if first == "match" { return _match_value(ctx,scope,start,end,depth,w); }
     if end == start + 1 { return _atom(ctx, scope, start, w); }
     if first == "(" && src.pair[start] == end - 1 {
         return _expr(ctx, scope, start + 1, end - 1, depth + 1, w);
@@ -749,8 +751,9 @@ fn compile(Board target, text source) -> result<Program> {
             push(args, param);
             next += 2 * size;
         }
-        let ctx = _Context(tree, functions, tx, decimal);
-        let block = _block(ctx, scope, routine.body, routine.sig.output, 0, 0, w, next)?;
+        let (bindings,after) = _bindings(tree.code,routine,next);
+        let ctx = _Context(tree, functions, tx, decimal,bindings);
+        let block = _block(ctx, scope, routine.body, routine.sig.output, 0, 0, true, w, after)?;
         w = block.w;
         next = block.next;
         if !block.returns {

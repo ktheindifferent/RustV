@@ -23,7 +23,7 @@ fn _assignment(text op) -> text {
 }
 
 fn _block(_Context ctx, mut map<text, _Symbol> scope, int open, text output,
-    int depth, int repeat, mut list<int> w, mut int next) -> result<_Body> {
+    int depth, int repeat, bool tail, mut list<int> w, mut int next) -> result<_Body> {
     let src = ctx.tree.code;
     if depth > 24 { return err(_error(src, open, "block exceeds 24 levels")); }
     let end = src.pair[open];
@@ -36,7 +36,7 @@ fn _block(_Context ctx, mut map<text, _Symbol> scope, int open, text output,
         if list_len(w) * 2 > board.flash { return err(_error(src, i, "program exceeds flash")); }
         if next > _base(ctx.tree.board) + board.ram { return err(_error(src, i, "program exceeds SRAM")); }
         let keyword = _word(src, i);
-        if returns { return err(_error(src, i, "unreachable after return")); }
+        if returns { return err(_error(src, i, "unreachable after an unconditional exit")); }
         if keyword == "for" {
             let body = _find(src, i + 1, end, "{");
             if body == end { return err(_error(src, i, "expected a for body")); }
@@ -47,69 +47,85 @@ fn _block(_Context ctx, mut map<text, _Symbol> scope, int open, text output,
             i = src.pair[body] + 1;
             continue;
         }
-        if keyword == "if" || keyword == "while" || keyword == "loop" {
+        if keyword == "if" {
+            let last = _if_end(src,i,end)?;
+            let arms = _if_blocks(ctx,scope,i,last,output,depth,repeat,tail && last == end,w,next)?;
+            next = arms.next;
+            w = arms.w;
+            returns = arms.returns;
+            peak = _max(peak,arms.stack);
+            list_extend(breaks,arms.breaks);
+            i = last;
+            continue;
+        }
+        if keyword == "match" {
+            let body = _find(src,i+1,end,"{");
+            if body >= end { return err(_error(src,i,"expected match arms")); }
+            let last = src.pair[body]+1;
+            let choice = _dispatch(ctx,scope,i,body,depth,repeat,output,tail && last == end,false,w,next)?;
+            w = choice.body.w;
+            next = choice.body.next;
+            peak = _max(peak,choice.body.stack);
+            returns = choice.body.returns;
+            list_extend(breaks,choice.body.breaks);
+            i = last;
+            continue;
+        }
+        if keyword == "while" || keyword == "loop" {
             let label = list_len(w);
-            let body = _find(src, i + 1, end, "{");
-            if body == end { return err(_error(src, i, "expected a block")); }
+            let body = _find(src,i+1,end,"{");
+            if body == end { return err(_error(src,i,"expected a block")); }
+            let mut local = scope;
+            let mut misses = list<int>();
             if keyword == "loop" {
-                if body != i + 1 { return err(_error(src, i + 1, "expected '{' after loop")); }
+                if body != i+1 { return err(_error(src,i+1,"expected '{' after loop")); }
             } else {
-                let test = _expr(ctx, scope, i + 1, body, 0, w)?;
-                if test.kind != "bool" { return err(_error(src, i, "expected a bool condition")); }
-                peak = _max(peak, test.stack);
-                w = _skip(test.w, false);
+                let test = _condition(ctx,scope,i+1,body,0,w)?;
+                local = test.test.scope;
+                misses = test.test.misses;
+                w = test.test.w;
+                peak = _max(peak,test.stack);
             }
-            let skip = list_len(w) - 2;
-            let back = if keyword == "if" { repeat } else { label };
-            let branch = _block(ctx, scope, body, output, depth + 1, back, w, next)?;
-            w = branch.w;
+            let branch = _block(ctx,local,body,output,depth+1,label,false,w,next)?;
+            w = _patch_cases(_jump_to(branch.w,label),misses);
+            w = _patch_cases(w,branch.breaks);
             next = branch.next;
-            peak = _max(peak, branch.stack);
-            i = src.pair[body] + 1;
-            if keyword != "if" {
-                w = _jump_to(w, label);
-                if keyword == "while" { w = _finish(w, skip); }
-                for exit in branch.breaks { w = _finish(w, exit); }
-            } else {
-                for exit in branch.breaks { push(breaks, exit); }
-                if _word(src, i) == "else" {
-                    _need(src, i + 1, "{")?;
-                    let after = list_len(w);
-                    w = _jump_to(w, 0);
-                    w = _finish(w, skip);
-                    let other = _block(ctx, scope, i + 1, output, depth + 1, repeat, w, next)?;
-                    w = _finish(other.w, after);
-                    next = other.next;
-                    peak = _max(peak, other.stack);
-                    for exit in other.breaks { push(breaks, exit); }
-                    i = src.pair[i + 1] + 1;
-                    returns = branch.returns && other.returns;
-                } else {
-                    w = _finish(w, skip);
-                }
-            }
+            peak = _max(peak,branch.stack);
+            i = src.pair[body]+1;
             continue;
         }
         let semi = _find(src, i, end, ";");
+        if keyword == "let" && _refutable(ctx,i+1) {
+            let (branch,local) = _early_exit(ctx,scope,i,semi,output,depth,repeat,w,next)?;
+            scope = local;
+            next = branch.next;
+            w = branch.w;
+            peak = _max(peak,branch.stack);
+            list_extend(breaks,branch.breaks);
+            i = semi+1;
+            continue;
+        }
         if keyword == "break" || keyword == "continue" {
             if repeat == 0 || semi != i + 1 || semi == end {
                 return err(_error(src, i, "expected a loop control statement ending in ';'"));
             }
             if keyword == "break" { push(breaks, list_len(w)); }
             w = _jump_to(w, repeat);
+            returns = true;
         } else if keyword == "return" || semi == end {
             let start = if keyword == "return" { i + 1 } else { i };
             if start == semi {
                 if output != "unit" { return err(_error(src, i, "missing return value")); }
             } else {
                 let value = _expr(ctx, scope, start, semi, 0, w)?;
-                if value.kind != output || keyword != "return" && depth > 0 && output != "unit" {
-                    return err(_error(src, i, f"expected return type {output}"));
+                let expected = if keyword == "return" || tail { output } else { "unit" };
+                if value.kind != expected {
+                    return err(_error(src, i, f"expected return type {expected}"));
                 }
                 w = value.w;
                 peak = _max(peak, value.stack);
             }
-            if keyword == "return" || depth == 0 {
+            if keyword == "return" || tail {
                 w = _ret(w);
                 returns = true;
             }
@@ -418,7 +434,7 @@ fn _for_block(_Context ctx, mut map<text, _Symbol> scope, int at, int body,
     if let some(slot) = read {
         w = _store_value(_from_z(_address(w, slot)), next - 2);
     }
-    let branch = _block(ctx, scope, body, output, depth + 1, step, w, next)?;
+    let branch = _block(ctx, scope, body, output, depth + 1, step, false, w, next)?;
     w = _finish(_jump_to(branch.w, step), skip);
     for exit in branch.breaks { w = _finish(w, exit); }
     ok(_Body(w, branch.next, _max(peak, branch.stack), list<int>(), false))
