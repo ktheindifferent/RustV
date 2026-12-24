@@ -313,6 +313,15 @@ For local frames, bind a short relative name in a private directory
 under the test working directory. The full path of a nested checkout
 or temporary directory can exceed the Unix socket address limit.
 
+Run `python3 tools/contracts.py stdlib.state_files stdlib.json_roundtrip stdlib.system stdlib.regex_budget --stage 2 --cases 128 --seed 153791 --sdk-coverage --timeout 1200`.
+`state_files.rv` exercises `core/json_pages.rv` with labeled tokens and
+`core/json_snapshot.rv` with failing callbacks. Its `float_digits` adapter
+calls the same RustV CSV formatter as the SDK. Keep the corresponding
+decimal fragments in `tools/contracts.py` with the writer tests.
+`json_roundtrip.rv` supplies raw Zstandard frames independently of the
+writer and checks absolute byte positions across refills. Snapshot
+errors can omit the field path included in a text decoder error.
+
 In `stdlib.json_roundtrip` exercise both entries of a generated
 integer and exponent pair and reject the next array index. Check that
 `json.decode_at` reports the exact path on a narrowing overflow.

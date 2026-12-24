@@ -886,6 +886,27 @@ The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.
 
+## Check JSON snapshot pages
+
+```sh
+python3 tools/contracts.py stdlib.state_files stdlib.json_roundtrip --stage 2 --cases 128 --seed 153791 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.json_roundtrip --stage 2 --replay 2
+```
+
+The [snapshot tests](../tests/contracts/stdlib/json_roundtrip.rv) write
+a raw Zstandard block with a known JSON spelling. Replay 0, 1 or 2 for
+a UTF-8 character, escaped quote or surrogate pair split at 64 KiB.
+Replay 7 puts a character at the start of the second 8 KiB slice.
+Replay 8 checks that the writer moves a whole emoji to that slice.
+The tests verify exact byte budgets and retain the previous file after
+a rejected replacement. For malformed records, the text and snapshot
+decoders must agree on the error category, line and byte column.
+
+The [state file tests](../tests/contracts/stdlib/state_files.rv) label
+token endings before splitting the input into pages. They compare
+the writer's output with independently assembled JSON and check that a
+failed write skips sync. Each test uses synthetic records.
+
 ## Check timer and vault state
 
 ```sh

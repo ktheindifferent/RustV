@@ -3,6 +3,8 @@
 // handle synthetic JSON. They never install a timer or open a vault.
 use std bytes;
 use std encoding;
+use std json;
+use std math;
 use std test;
 use std text;
 
@@ -160,6 +162,239 @@ fn test_timer_json_refusals() -> result<unit> {
         }
         let raw = bytes.join([encoding.bytes(full+",\"login_entry\":\""),hex"f4908080",b"\"}"],b"");
         test.expect(is_err(_timer_decode(raw)),"invalid login path encoding");
+        ok(())
+    })
+}
+
+// Match the snapshot writer's call to the RustV CSV formatter.
+fn float_digits(int bits, bool single) -> text { _float(bits,single) }
+
+// Label the bytes while constructing tokens. Delimiters and closing
+// quotes end tokens. A slash run of odd length escapes the next byte.
+fn test_json_page_cuts() -> result<unit> {
+    trials(|n| {
+        let (_,name) = state_word(draw(n,0));
+        let (_,value) = state_word(n);
+        let mut raw = b"";
+        let mut ends = list<bool>();
+        let mut inside = list<bool>();
+        let mut escaped = list<bool>();
+        for (token,kind) in [(" \r\n{\t",1),(name,2),(":[",1),(int_text(n),0),(",\n",1),
+                             (value,2),(",",1),("\"雪\\\"\\\\🚲\"",2),(", ",1),("true",0),
+                             (",",1),("null",0),(",",1),("-1.25e+03",0),("]}\n",1)] {
+            let data = text_data(token);
+            raw = bytes.concat(raw,data);
+            let mut slashes = 0;
+            for i in 0..length(data) {
+                let quoted = kind==2 && i+1<length(data);
+                if data[i]==92 { slashes+=1; } else { slashes=0; }
+                push(ends,kind==1 || (kind==2 && !quoted));
+                push(inside,quoted);
+                push(escaped,slashes%2==1);
+            }
+        }
+        let mut at = 0;
+        let mut quoted = false;
+        let mut escape = false;
+        let mut line = 1;
+        let mut column = 0;
+        // The first range is empty. Its surrounding bytes must not move
+        // the absolute position of the next page.
+        let mut source = _range_source(b"\nignored\n",4,4,true);
+        while at<length(raw) {
+            let size = if n%8==0 { 1 } else { 1+draw(n,at)%17 };
+            let stop = if length(raw)-at<size { length(raw) } else { at+size };
+            let block = raw[at..stop];
+            test.equal(_page_cut(b"",quoted,escape),(0,quoted,escape));
+            let (cut,q,e) = _page_cut(block,quoted,escape);
+            let mut wanted = 0;
+            source = _page_source(source,block);
+            test.equal((source.origin,source.end,source.open),(0,stop-at,false));
+            test.equal(source.data,block);
+            test.equal((source.line,source.column),(line,column));
+            for i in at..stop {
+                if ends[i] { wanted = i-at+1; }
+                if raw[i]==10 { line+=1; column=0; } else { column+=1; }
+            }
+            test.equal((cut,q,e),(wanted,inside[stop-1],escaped[stop-1]));
+            test.equal(_location(source,stop-at),(line,column));
+            test.equal(_peek(source,stop-at),256);
+            quoted=q;
+            escape=e;
+            at=stop;
+        }
+        test.equal(_page_cut(raw,false,false),(length(raw),false,false));
+        test.equal(_page_cut(b"123\"unfinished",false,false),(3,true,false));
+        test.equal(_page_cut(b"123e-",false,false),(0,false,false));
+        ok(())
+    })
+}
+
+fn test_json_page_fragments() -> result<unit> {
+    trials(|n| {
+        // Framing accepts arbitrary byte slices. Feeding a second fragment
+        // must preserve the same escape state as scanning the whole block.
+        let data = bytes.concat(sample_bytes(n,n%32),text_data(sample_text(n)));
+        let size = length(data);
+        let middle = draw(n,0)%(size+1);
+        let (end,quoted,escape) = _page_cut(data,false,false);
+        let (left,q,e) = _page_cut(data[..middle],false,false);
+        let (right,after,waiting) = _page_cut(data[middle..],q,e);
+        test.expect(left<=middle && right<=size-middle && end<=size,"page cut outside input");
+        test.expect(!escape || quoted,"escape outside a string");
+        test.equal((after,waiting),(quoted,escape));
+        if right>0 { test.equal(end,middle+right); }
+        else if !q && middle<size && data[middle]==34 { test.equal(end,middle); }
+        else { test.equal(end,left); }
+        if end>0 {
+            let (_,open,pending) = _page_cut(data[..end],false,false);
+            test.expect(!open && !pending,"cut inside a string");
+        }
+        ok(())
+    })
+}
+
+fn test_json_page_atoms() -> result<unit> {
+    trials(|n| {
+        let signed = if n<1<<63 { int_text(n) } else { "-"+int_text(MAX_INT-n+1) };
+        let wide = if n%2==0 { "340282366920938463463374607431768211455" }
+                   else { "-170141183460469231731687303715884105728" };
+        for (atom,token) in [
+            (_PageAtom::Flag(n%2==0),if n%2==0 { "true" } else { "false" }),
+            (_PageAtom::Signed(math.i64_from_bits(n)),signed),
+            (_PageAtom::Unsigned(n),int_text(n)),(_PageAtom::Wide(wide),wide),
+            (_PageAtom::Float(0x3f800000,true),"1.0"),
+            (_PageAtom::Float(0x8000000000000000,false),"-0.0"),
+            (_PageAtom::Float(0x7f7fffff,true),"3.4028235e+38"),
+            (_PageAtom::Float(1,false),"5e-324")
+        ] {
+            test.equal(_page_atom(atom,false)?,token);
+            test.equal(_page_atom(atom,true)?,"\""+token+"\"");
+        }
+        for atom in [_PageAtom::Null,_PageAtom::Float(0x7fc00001,true),
+                     _PageAtom::Float(0xfff0000000000000,false)] {
+            test.equal(_page_atom(atom,false)?,"null");
+            test.equal(_page_atom(atom,true),err("key must be a string or a finite number"));
+        }
+        for single in [true,false] {
+            let bits = if single { n&0xffffffff } else { n };
+            let atom = _PageAtom::Float(bits,single);
+            let token = _page_atom(atom,false)?;
+            let mask = if single { 0x7f800000 } else { 0x7ff0000000000000 };
+            if bits&mask==mask {
+                test.equal(token,"null");
+                test.expect(is_err(_page_atom(atom,true)),"nonfinite map key");
+            } else {
+                let restored = if single { math.bits(json.decode::<f32>(token)?) }
+                               else { math.bits64(json.decode::<f64>(token)?) };
+                test.equal(restored,bits);
+                test.expect(text.byte_len(token)<=25,"float spelling too long");
+                test.equal(_page_atom(atom,true)?,"\""+token+"\"");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_json_page_writer() -> result<unit> {
+    trials(|n| {
+        let (value,quoted) = state_word(n);
+        let (tail,suffix) = state_word(draw(n,0));
+        let (tag,name) = state_word(draw(n,1));
+        let parts = _json_piece(value,true,false)+_json_piece(tail,false,false)+_json_piece(tag,false,true);
+        test.equal(parts,quoted[..text.byte_len(quoted)-1]+suffix[1..text.byte_len(suffix)-1]+name[1..]);
+        test.equal(_json_piece("",true,false)+_json_piece(value,false,true),quoted);
+        test.equal(_json_piece(value,true,false)+_json_piece("",false,true),quoted);
+        for object in [false,true] {
+            let label = if n%2==0 { some(tag) } else { none() };
+            let start = if is_some(label) { "{"+name+":" } else { "" };
+            let end = if is_some(label) { "}" } else { "" };
+            let open = if object { "{" } else { "[" };
+            let close = if object { "}" } else { "]" };
+            test.expect(is_err(_page_begin(object,label,true)),"container map key");
+            let (initial,head) = _page_begin(object,label,false)?;
+            test.equal(head,start+open);
+            test.equal(_page_end(initial)?,close+end);
+            let mut group = initial;
+            let mut out = head;
+            let mut expected = start+open;
+            for i in 0..1+draw(n,2)%6 {
+                if i>0 { expected+=","; }
+                test.expect(is_err(_page_before(group,!object)),"bad item order");
+                if object {
+                    let (key,sep) = _page_before(group,true)?;
+                    out += sep+_page_atom(_PageAtom::Unsigned(i),true)?;
+                    expected += "\""+int_text(i)+"\":";
+                    test.expect(is_err(_page_before(key,true)),"two keys without a value");
+                    test.equal(_page_end(key),err("missing map value"));
+                    group = key;
+                }
+                let (next,sep) = _page_before(group,false)?;
+                out += sep+_json_piece(value,true,true);
+                group = next;
+                expected += quoted;
+                test.equal(out+_page_end(group)?,expected+close+end);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_json_snapshot_budget() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,65535,65536,65537,n,MAX_INT];
+        let compressed = draw(n,0);
+        for decoded in sizes {
+            let cap = if decoded==0 { 1 } else if decoded>=65536 { 65536 } else { decoded };
+            let limit = _limits(compressed,decoded);
+            test.equal((limit.compressed,limit.decoded,limit.buffer),(compressed,decoded,cap));
+            test.equal(_charge(decoded,decoded,true)?,0);
+            test.equal(_charge(decoded,0,false)?,decoded);
+            test.equal(_read_size(decoded,0),0);
+            test.equal(_read_size(decoded,MAX_INT),if decoded==0 { 1 } else { decoded });
+            test.equal(_read_size(MAX_INT,decoded),decoded);
+            if decoded<MAX_INT {
+                test.equal(_charge(decoded,decoded+1,true),err("decoded JSON snapshot exceeds its size limit"));
+                test.equal(_charge(decoded,decoded+1,false),err("JSON snapshot exceeds its size limit"));
+            }
+        }
+        let mut reads = 0;
+        let load = read_zstd(true,n,n,compressed,|limit,window| {
+            reads+=1;
+            test.equal((limit.compressed,limit.decoded,window),(n,compressed,27));
+            err("read failure")
+        });
+        test.equal(load,err("read failure"));
+        test.equal(reads,1);
+        for regular in [false,true] {
+            let result = read_zstd(regular,compressed,if compressed==0 { 0 } else { compressed-1 },n,
+                                   |limit,window| { reads+=1; ok(()) });
+            let permitted = regular && compressed==0;
+            test.equal(is_ok(result),permitted);
+            test.equal(reads,if permitted { 2 } else { 1 });
+        }
+        let mut writes = 0;
+        let allowance = 1+n%65536;
+        for (out,raw) in [(0,allowance),(allowance,0),(allowance,n|1)] {
+            let saved = store_zstd(out,raw,|limit,level| {
+                writes+=1;
+                test.equal((limit.compressed,limit.decoded,level),(out,raw,1));
+                err("incomplete frame")
+            },|| {
+                test.expect(false,"sync before a frame is complete");
+                err("unexpected sync")
+            });
+            if out==0 || raw==0 {
+                test.equal(saved,err("JSON snapshot exceeds its size limit"));
+                test.equal(writes,0);
+            } else {
+                test.equal(saved,err("incomplete frame"));
+                test.equal(writes,1);
+            }
+        }
+        let sync = store_zstd(allowance,MAX_INT,|limit,level| { writes+=1; ok(()) },|| err("sync failure"));
+        test.equal(sync,err("sync failure"));
+        test.equal(writes,2);
         ok(())
     })
 }

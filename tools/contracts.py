@@ -145,7 +145,8 @@ COMPANIONS = {
     "stdlib.service": ("service_policy",),
     "stdlib.service_state": ("service_policy", "service"),
     "stdlib.state_files": ("json_string", "json_scan", "json_raw", "json_typed",
-                           "service_json", "vault_json"),
+                           "service_json", "vault_json", "json_pages", "json_snapshot", "json_compact",
+                           "decimal", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
     "stdlib.task_policy": ("task", "task_state", "task_schedule"),
     "stdlib.url_policy": (
@@ -186,6 +187,9 @@ FRAGMENTS = {
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
     # Share the writer's field constructors and the reader's value
     # types with the storage tests. File handles stay in the SDK.
+    "decimal": (("use std math;", "fn _sign("), ("fn _power10(", "fn _short_bits("),
+                ("fn _scaled(", "fn _coefficient(")),
+    "json_compact": (("use std text as utf8;", "host fn float_digits("), ("fn _number(", "enum _Compact ")),
     "json_scan": (("struct _Source(", None),),
     "json_raw": (("fn _opening(", "fn raw_array("),),
     "json_typed": (("fn _typed_colon(", "fn _typed_kind("),),

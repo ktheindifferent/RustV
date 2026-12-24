@@ -2,6 +2,7 @@
 use std bytes;
 use std encoding;
 use std fs;
+use std io;
 use std json;
 use std math;
 use std test;
@@ -205,6 +206,85 @@ fn test_json_single_precision() -> result<unit> {
         }
         if is_ok(json.decode::<f32>(raw + ".")) || is_ok(json.decode::<f32>("false")) ||
             is_ok(json.from_value::<f32>(json.parse("null")?)) { return err("wrong single input type"); }
+        ok(())
+    })
+}
+
+json strict struct PageRow(text title, int code, list<text> names);
+
+// One raw Zstandard block under 128 KiB. Control the JSON spelling and
+// byte positions independently of store_zstd, including incomplete input.
+fn page_frame(text raw) -> result<bytes> {
+    let data = encoding.bytes(raw);
+    let size = bytes.len(data);
+    if size>131072 { return err("test block too large"); }
+    let last = size*8+1;
+    let head = option_ok_or(bytes.from_octets([size&255,(size>>8)&255,size>>16,0,
+                        last&255,(last>>8)&255,last>>16]),"raw frame header")?;
+    ok(bytes.join([hex"28b52ffda0",head,data],b""))
+}
+
+fn test_json_snapshot_pages() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"page.json.zst");
+    trials(|n| {
+        let head = "{\"title\":\"";
+        let prefix = text.repeat("x",if n<=2 { 65535-text.byte_len(head) }
+                     else if n==7 || n==8 { 8190+n-7 } else { n%40 });
+        let (token,plain) = [("🚲","🚲"),("\\\"","\""),("\\ud83d\\udeb2","🚲"),("\\\\","\\")][n%4];
+        let title = prefix+plain+"\n雪";
+        let raw = head+prefix+token+"\\n雪\",\n\"code\":"+int_text(n)+",\"names\":[\"A\",\"\\u0000\"]}";
+        let body = page_frame(raw)?;
+        let size = text.byte_len(raw);
+        let count = bytes.len(body);
+        io.with_writer(file,|out| io.write(out,body))?;
+        let row = json.read_zstd::<PageRow>(file,count,size)?;
+        test.expect(row.title==title && row.code==n && row.names==["A","\0"],"split token");
+        test.expect(is_err(json.read_zstd::<PageRow>(file,count,size-1)),"decoded byte limit");
+        test.expect(is_err(json.read_zstd::<PageRow>(file,count-1,size)),"compressed byte limit");
+
+        // A failed replacement must preserve the original frame byte for byte.
+        let canonical = text.byte_len(json.encode_record(row)?);
+        test.expect(is_err(json.store_zstd(file,row,200000,canonical-1)),"short write budget");
+        test.expect(fs.read_bounded(file,count)?==body,"partial write replaced snapshot");
+        json.store_zstd(file,row,200000,canonical)?;
+        let saved = fs.read_bounded(file,200000)?;
+        let copy = json.read_zstd::<PageRow>(file,bytes.len(saved),canonical)?;
+        test.expect(copy.title==title && copy.code==n && copy.names==row.names,"escaped output slices");
+        test.expect(is_err(json.store_zstd(file,row,bytes.len(saved)-1,canonical)),"compressed write budget");
+        test.expect(fs.read_bounded(file,200000)?==saved,"compressed limit replaced snapshot");
+        ok(())
+    })
+}
+
+fn test_json_snapshot_positions() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"position.json.zst");
+    trials(|n| {
+        // A newline before the refill fixes the origin for the error's
+        // one-based line and byte column. A second page must not reset it.
+        let spaces = text.repeat(" ",if n<3 { 65536+n } else { n%32 });
+        let start = "{\"title\":\"🚲\",\n"+spaces;
+        let tail = ["\"code\":0,\"names\":[\"x\",]}","\"code\":-1,\"names\":[]}",
+                    "\"code\":0,\"names\":[\"bad\\q\"]}","\"title\":\"again\"}",
+                    "\"code\":0,\"names\":[\"unfinished\\","\"code\":1e-",
+                    "\"code\":0,\"names\":[]}false"][n%7];
+        let raw = start+tail;
+        let err(wanted) = json.decode::<PageRow>(raw) else { return err("accepted invalid text"); };
+        let frame = page_frame(raw)?;
+        io.with_writer(file,|out| io.write(out,frame))?;
+        let err(issue) = json.read_zstd::<PageRow>(file,bytes.len(frame),text.byte_len(raw)) else {
+            return err("accepted invalid snapshot");
+        };
+        // The record decoder prefixes a field path. The snapshot visitor
+        // reports its own type names. Both must point at the same byte.
+        let (category,offset) = [("trailing comma",23),("integer",9),("invalid escape",24),
+            ("duplicate field",7),("EOF while parsing a string",30),
+            ("EOF while parsing a value",10),("trailing characters",21)][n%7];
+        let place = " at line 2 column "+int_text(text.byte_len(spaces)+offset);
+        test.expect(text.ends_with(wanted,place) && text.ends_with(issue,place),"snapshot error location");
+        test.expect(is_some(text.find(issue,category)) && is_some(text.find(wanted,category)),
+                    "snapshot error category");
         ok(())
     })
 }

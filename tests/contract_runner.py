@@ -84,7 +84,13 @@ timers, = contracts.select(report["suites"], ["stdlib.service_state"])
 public, = contracts.select(report["suites"], ["stdlib.service"])
 vault, = contracts.select(report["suites"], ["stdlib.vault"])
 assert {"test_timer_json_roundtrip", "test_timer_json_refusals", "test_vault_json_budget"} <= set(storage["properties"])
-assert {"json_scan", "json_raw", "json_typed", "service_json", "vault_json"} <= set(contracts.COMPANIONS[storage["name"]])
+assert {"test_json_page_cuts", "test_json_page_fragments", "test_json_page_atoms",
+        "test_json_page_writer", "test_json_snapshot_budget"} <= set(storage["properties"])
+assert {"json_scan", "json_raw", "json_typed", "service_json", "vault_json", "json_pages",
+        "json_snapshot", "json_compact", "decimal", "decimal_shortest", "csv_float"} <= set(
+            contracts.COMPANIONS[storage["name"]])
+snapshots, = contracts.select(report["suites"], ["stdlib.json_roundtrip"])
+assert {"test_json_snapshot_pages", "test_json_snapshot_positions"} <= set(snapshots["properties"])
 assert {"test_timer_control", "test_timer_rollback"} <= set(timers["properties"])
 assert set(contracts.COMPANIONS[timers["name"]]) == {"service_policy", "service"}
 assert {"test_service_invalid_names", "test_timer_login_arguments"} <= set(public["properties"])
