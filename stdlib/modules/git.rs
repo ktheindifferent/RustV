@@ -182,7 +182,7 @@ pub struct HttpsCredentials {
 // credential boundary. A disagreement must never widen the set of
 // addresses that can receive the caller's credentials.
 fn compatible_remote(address: &str, url: &crate::url::Value) -> bool {
-    reqwest::Url::parse(address).is_ok_and(|wire| {
+    url::Url::parse(address).is_ok_and(|wire| {
         wire.scheme() == url.p_scheme
             && wire.host_str() == Some(url.p_hostname.as_str())
             && wire.port().map(u64::from) == url.p_port

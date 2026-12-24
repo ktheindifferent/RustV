@@ -189,6 +189,11 @@ The optional client no longer pulls in ICU. The base kit needs no extra
 full-only. Check `tests/capabilities.py` for target behavior and
 `tests/http_client.py` for streaming, cancellation, deadlines and limits.
 
+The separate full-SDK Lantern host manifest lists `serde`, `serde_json`
+and `url`. `bootstrap/synchronous.rs` also links `rustv_std` and
+`rustv_modules` from the same SDK. Never inject those libraries into
+the smaller portable game component. Run `python3 tests/lantern_host.py build`.
+
 ## Portable archives
 
 `tools/sdk_archive.py` streams sorted regular files into ZIP and gzip-compressed tar archives. Keep executable modes on Unix, include full payloads for hard-linked inputs and normalize timestamps in both the container and members. Each optional component inventory pins the final compressed bytes. Test the full distribution step, including its private staging directory and pin installation. Run `python3 tests/release_archives.py` to compare different source roots and file times with the same compressor. Two independently compiled SDKs can have different inputs.

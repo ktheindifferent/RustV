@@ -79,7 +79,7 @@ compiled = set()
 # Record the actual artifacts exposed to native host code. Do not use a glob
 # in the installed SDK, which can contain older compiler builds.
 host_features = {"serde": {"derive", "rc"}, "serde_json": {"raw_value"},
-                 "reqwest": {"rustls", "blocking", "json"}}
+                 "url": {"std"}}
 host_artifacts = {}
 binding_paths = {path: name for name, path in bindings.items()}
 for line in subprocess.check_output(command, text=True, env=env).splitlines():

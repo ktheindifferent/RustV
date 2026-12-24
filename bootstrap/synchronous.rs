@@ -694,13 +694,16 @@ pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()>
         library(backend, name, &file.ok_or_else(|| format!("missing LanternEngine library {name}"))?)?;
     }
     // The portable game component contains SDL and Lantern. The full SDK
-    // additionally publishes the network and serialization dependencies.
+    // also exposes its RustV HTTP client and the host serialization libraries.
     if cfg!(portable_sdk) {
         return Ok(());
     }
+    backend.arg("-L").arg(sdk).arg("-L").arg(sdk.join("stdlib-deps"));
+    library(backend, "rustv_std", &sdk.join("librustv_std.rlib"))?;
+    library(backend, "rustv_modules", &sdk.join("librustv_modules.rlib"))?;
     let libraries = fs::read_to_string(sdk.join("packages/host-libraries.txt"))
         .map_err(|e| format!("missing native host library manifest: {e}"))?;
-    let mut required = std::collections::BTreeSet::from(["serde", "serde_json", "reqwest"]);
+    let mut required = std::collections::BTreeSet::from(["serde", "serde_json", "url"]);
     for line in libraries.lines() {
         let (name, file) = line
             .split_once(' ')

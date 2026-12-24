@@ -70,7 +70,9 @@ with tempfile.TemporaryDirectory() as td:
     assert "streaming-iterator" not in resolved
     for language, digest in syntax_tables.TABLES.items():
         assert vendor_sdk.sha256(ROOT / f"core/syntax_{language}.bin") == digest
-    assert "httpdate" not in resolved
+    assert resolved.isdisjoint({"httpdate", "reqwest", "http", "hyper", "hyper-util", "hyper-rustls",
+                                "http-body", "http-body-util", "httparse", "tower", "tower-http",
+                                "quinn", "quinn-proto", "quinn-udp"})
     assert "image-webp" not in resolved
     assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
     assert "tokio-rustls" in resolved

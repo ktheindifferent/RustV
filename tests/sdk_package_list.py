@@ -33,6 +33,7 @@ class PackageList(unittest.TestCase):
         transport = manifest["dependencies"]["rustls-platform-verifier"]
         self.assertTrue(transport["optional"])
         locked = tomllib.loads((ROOT / "stdlib/Cargo.lock").read_text())["package"]
+        self.assertFalse({"reqwest", "hyper"} & {p["name"] for p in locked})
         self.assertEqual([p["version"] for p in locked if p["name"] == "rustls-platform-verifier"],
                          [transport["version"].removeprefix("=")])
 

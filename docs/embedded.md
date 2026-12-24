@@ -40,7 +40,22 @@ With a [LanternEngine SDK](lantern.md#build-the-development-sdk), build the exam
 
 The first executable prints `2.0`. The second runs the host's Rust test against the RustV function. More than one `.rv` file can follow the host. Put `--test` immediately after the host path. Place `-O` before `--lantern-host` to optimize the program with integer overflow checks enabled.
 
-The compiler includes the host source at the crate root, sets `cfg(rustv_host)`, emits `pub mod rustv` and supplies an entry point for your RustV `main`. A host file supplies items, without a second `main` or crate-level inner attributes. Relative modules and `include_bytes!` assets resolve from the host source. The backend uses Rust 2024 and provides `lantern_engine`, `png`, `serde` with derive support, `serde_json` and `reqwest` with blocking, JSON and Rustls features. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by `env!` yourself.
+The compiler includes the host source at the crate root, sets `cfg(rustv_host)`, emits `pub mod rustv` and supplies an entry point for your RustV `main`. A host file supplies items, without a second `main` or crate-level inner attributes. Relative modules and `include_bytes!` assets resolve from the host source. The backend uses Rust 2024. The full SDK provides `lantern_engine`, `png`, `serde` with derive support, `serde_json`, `url`, `rustv_std` and `rustv_modules`. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by `env!` yourself.
+
+For hosts upgrading from 0.0.9, change `reqwest::Url` to `url::Url`.
+For a blocking text request from a synchronous host thread, use the
+[SDK client](api/http.md). The example uses the same timeout and
+redirect rules as `http.get_text`.
+
+```rust
+fn download(address: &str) -> Result<String, String> {
+    rustv_std::block_on(rustv_modules::http::rv_get_text(address.to_owned()))
+}
+```
+
+Inside a task, await `rv_get_text` directly. For a JSON response, decode
+the returned text with `serde_json::from_str`. Hosts that depend on
+other `reqwest` APIs need a separate Cargo build with that dependency.
 
 Host builds recompile even if the `.rv` sources are unchanged, because assets and sibling Rust modules can change independently. The native compiler exposes the SDK's engine commit as `env!("RUSTV_LANTERN_REVISION")` and `cfg(rustv_lantern_revision = "...")`. Both use the full commit ID. Treat the host as trusted native code. The RustV module forbids unsafe Rust, while the application's own Rust items retain their normal permissions. The engine repository is public. Keep this development SDK and built programs within the project.
 
