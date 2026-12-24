@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// OpenEXR version 2. A half float round-trips all 256 values of an
+// eight-bit channel. Write one independently addressable row per chunk.
+use native;
+use std math;
+
+fn _ex_attr(native.Buffer out, int at, native.View name, native.View kind, int size) -> int {
+    let n = native.length(name);
+    let k = native.length(kind);
+    native.copy(out, at, name, 0, n);
+    native.copy(out, at + n + 1, kind, 0, k);
+    _raster_set32(out, at + n + k + 2, size);
+    at + n + k + 6
+}
+
+fn _ex_write_header(native.Buffer out, int width, int height) -> int {
+    native.copy(out, 0, hex"762f310102000000", 0, 8);
+    let channels = _ex_attr(out, 8, b"channels", b"chlist", 73);
+    let letters = array[65,66,71,82];
+    for i in 0..4 {
+        let p = channels + i * 18;
+        native.put_u8(out, p, letters[i]);
+        native.put_u8(out, p + 2, 1);
+        native.put_u8(out, p + 10, 1);
+        native.put_u8(out, p + 14, 1);
+    }
+    let method = _ex_attr(out, channels + 73, b"compression", b"compression", 1);
+    let area = _ex_attr(out, method + 1, b"dataWindow", b"box2i", 16);
+    let display = _ex_attr(out, area + 16, b"displayWindow", b"box2i", 16);
+    _raster_set32(out, area + 8, width - 1);
+    _raster_set32(out, area + 12, height - 1);
+    _raster_set32(out, display + 8, width - 1);
+    _raster_set32(out, display + 12, height - 1);
+    let order = _ex_attr(out, display + 16, b"lineOrder", b"lineOrder", 1);
+    let aspect = _ex_attr(out, order + 1, b"pixelAspectRatio", b"float", 4);
+    _raster_set32(out, aspect, 0x3f800000);
+    let center = _ex_attr(out, aspect + 4, b"screenWindowCenter", b"v2f", 8);
+    let scale = _ex_attr(out, center + 8, b"screenWindowWidth", b"float", 4);
+    _raster_set32(out, scale, 0x3f800000);
+    scale + 5
+}
+
+fn _write_exr(image source) -> result<bytes> {
+    let (w, h) = shape(source)?;
+    let stride = 8 * w;
+    encode_pixels(source, 331 + h * (stride + 16), |data, out| {
+        native.fill_u8(out, 0, 331, 0);
+        let header = _ex_write_header(out, w, h);
+        if header != 331 { return err("invalid OpenEXR header size"); }
+        let mut table = array[0; 256];
+        for i in 0..256 { table[i] = math.half_bits(math.from_int(i) / 255.0); }
+        let mut at = header + 8 * h;
+        for row in 0..h {
+            _raster_set32(out, header + 8 * row, at);
+            _raster_set32(out, header + 8 * row + 4, 0);
+            _raster_set32(out, at, row);
+            _raster_set32(out, at + 4, stride);
+            at += 8;
+            for channel in 0..4 {
+                let base = 4 * row * w + 3 - channel;
+                for x in 0..w {
+                    _little16(out, at, table[native.u8(data, base + 4 * x)]);
+                    at += 2;
+                }
+            }
+        }
+        ok(at)
+    })
+}

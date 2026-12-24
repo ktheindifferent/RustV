@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A part's table lists the highest resolution first, ordered by
+// coordinates even when the file stores chunks in a different order.
+use native;
+use std math;
+
+copy struct _ExGrid(bool tiled, int width, int height, int cols, int rows, int total);
+copy struct _ExLayout(_ExWindow area, _ExWindow display, _ExChannels channels, _ExGrid grid,
+                      int method, bool multipart, int part, int offsets, int first);
+copy struct _ExBlock(int x, int y, int w, int h, int start, int size);
+
+fn _ex_div(int size, int step) -> int { (size + step - 1) / step }
+
+fn _ex_next(int side, int rounding) -> int { _max(1, (side + rounding) / 2) }
+
+fn _ex_levels(int w, int h, int tw, int th, int mode, int rounding) -> int {
+    let mut width = w;
+    let mut height = h;
+    let mut count = 0;
+    if mode == 2 {
+        // Ripmaps have independent sets of horizontal and vertical levels.
+        let mut cols = 0;
+        let mut rows = 0;
+        while true {
+            cols += _ex_div(width, tw);
+            if width == 1 { break; }
+            width = _ex_next(width, rounding);
+        }
+        while true {
+            rows += _ex_div(height, th);
+            if height == 1 { break; }
+            height = _ex_next(height, rounding);
+        }
+        return rows * cols;
+    }
+    while true {
+        count += _ex_div(width, tw) * _ex_div(height, th);
+        if mode == 0 || (width == 1 && height == 1) { break; }
+        width = _ex_next(width, rounding);
+        height = _ex_next(height, rounding);
+    }
+    count
+}
+
+fn _ex_grid(native.View data, _ExPart p, _ExWindow area, bool tiled) -> result<_ExGrid> {
+    if p.method > 9 { return err("unsupported OpenEXR compression"); }
+    if tiled != (p.tiles != 0) { return err("missing or unexpected OpenEXR tiles"); }
+    if !tiled {
+        let lines = array[1,1,1,16,32,16,32,32,32,256];
+        let height = lines[p.method];
+        let rows = _ex_div(area.h, height);
+        return ok(_ExGrid(false, area.w, height, 1, rows, rows));
+    }
+    let tw = _raster_le32(data, p.tiles);
+    let th = _raster_le32(data, p.tiles + 4);
+    let levels = native.u8(data, p.tiles + 8);
+    let mode = levels & 15;
+    if tw == 0 || th == 0 || mode > 2 || levels > 18 { return err("invalid OpenEXR tile grid"); }
+    let total = _ex_levels(area.w, area.h, tw, th, mode, levels >> 4);
+    ok(_ExGrid(true, tw, th, _ex_div(area.w, tw), _ex_div(area.h, th), total))
+}
+
+fn _ex_layout(native.View data) -> result<_ExLayout> {
+    let size = native.length(data);
+    if size < 9 || !_prefix(data, hex"762f3101") { return err("invalid OpenEXR signature"); }
+    let flags = _raster_le32(data, 4);
+    if (flags & 0xffffe1ff) != 2 { return err("unsupported OpenEXR version"); }
+    let multi = (flags & 4096) != 0;
+    let mut at = 8;
+    let mut index = 0;
+    let mut preceding = 0;
+    while at < size && native.u8(data, at) != 0 {
+        let p = _ex_part(data, at)?;
+        if multi && (p.count == 0 || p.kind == 0) { return err("invalid multipart OpenEXR header"); }
+        let deep = p.kind == 3 || (!multi && (flags & 2048) != 0);
+        if !deep {
+            let channels = _ex_channels(data, p)?;
+            if (channels.mask & 7) == 7 || (channels.mask & 16) != 0 {
+                let area = _ex_window(data, p.data)?;
+                let display = _ex_window(data, p.display)?;
+                let tiled = if multi { p.kind == 2 } else { (flags & 512) != 0 };
+                let grid = _ex_grid(data, p, area, tiled)?;
+                if p.count != 0 && p.count != grid.total { return err("OpenEXR chunk count differs"); }
+                let mut total = preceding + grid.total;
+                let mut table = p.next;
+                if multi {
+                    while table < size && native.u8(data, table) != 0 {
+                        let later = _ex_part(data, table)?;
+                        if later.count == 0 { return err("missing OpenEXR chunk count"); }
+                        total += later.count;
+                        table = later.next;
+                    }
+                    table += 1;
+                }
+                let first = table + total * 8;
+                if first > size { return err("short OpenEXR offset table"); }
+                return ok(_ExLayout(area, display, channels, grid, p.method, multi,
+                                    index, table + preceding * 8, first));
+            }
+        }
+        if !multi { break; }
+        at = p.next;
+        preceding += p.count;
+        if preceding > size / 8 { return err("oversized OpenEXR offset table"); }
+        index += 1;
+    }
+    err("OpenEXR has no flat RGB or luminance image")
+}
+
+fn _ex_block(native.View data, _ExLayout layout, int col, int row) -> result<_ExBlock> {
+    let g = layout.grid;
+    let index = row * g.cols + col;
+    let pos = layout.offsets + index * 8;
+    let mut at = _t_value(data, pos, 8, false);
+    let bound = native.length(data);
+    if at < layout.first || at + 8 > bound { return err("invalid OpenEXR chunk offset"); }
+    if layout.multipart {
+        if _raster_le32(data, at) != layout.part { return err("wrong OpenEXR part"); }
+        at += 4;
+    }
+    let x = col * g.width;
+    let y = row * g.height;
+    if g.tiled {
+        if at + 20 > bound || _raster_le32(data, at) != col || _raster_le32(data, at + 4) != row ||
+           _raster_le32(data, at + 8) != 0 || _raster_le32(data, at + 12) != 0 {
+            return err("invalid OpenEXR tile coordinates");
+        }
+        at += 16;
+    } else {
+        if at + 8 > bound || _ex_signed(data, at) != layout.area.y + math.i64_from_bits(y) {
+            return err("invalid OpenEXR scanline coordinate");
+        }
+        at += 4;
+    }
+    let length = _raster_le32(data, at);
+    let w = _min(layout.area.w - x, g.width);
+    let h = _min(layout.area.h - y, g.height);
+    if length == 0 || length > bound - at - 4 { return err("short OpenEXR chunk"); }
+    ok(_ExBlock(x, y, w, h, at + 4, length))
+}

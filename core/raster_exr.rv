@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read the first flat OpenEXR image at full resolution. Map data
+// coordinates onto the display window, cropping or padding as needed.
+use native;
+use std math;
+
+fn _ex_byte(native.View data, int at, int kind) -> int {
+    if kind == 0 { if _raster_le32(data, at) == 0 { return 0; } return 255; }
+    let f = if kind == 1 { math.from_half_bits(_read16(data, at)) } else { math.from_bits(_raster_le32(data, at)) };
+    if !(f > 0.0) { return 0; }
+    if f >= 1.0 { return 255; }
+    math.saturating_int(f * 255.0 + 0.5)
+}
+
+fn _ex_draw(native.View data, _ExLayout t, _ExBlock block, native.View raw, native.Buffer out) -> result<unit> {
+    let mono = (t.channels.mask & 7) != 7;
+    let x = t.area.x + math.i64_from_bits(block.x) - t.display.x;
+    let y = t.area.y + math.i64_from_bits(block.y) - t.display.y;
+    let left = if x < 0i64 { math.i64_bits(0i64 - x) } else { 0 };
+    let first = if x < 0i64 { 0 } else { math.i64_bits(x) };
+    if left >= block.w || first >= t.display.w { return ok(()); }
+    let count = _min(block.w - left, t.display.w - first);
+    let mut pos = t.channels.start;
+    let mut channel_base = 0;
+    for component in 0..t.channels.count {
+        let ch = _ex_channel(data, pos, native.length(data))?;
+        let write = ch.target == 3 || (mono && ch.target == 4) || (!mono && ch.target < 3);
+        if write {
+            for row in 0..block.h {
+                let index = y + math.i64_from_bits(row);
+                if index < 0i64 || index >= math.i64_from_bits(t.display.h) { continue; }
+                let src = (row * t.channels.bytes + channel_base) * block.w + left * ch.width;
+                let dest = 4 * (math.i64_bits(index) * t.display.w + first);
+                for col in 0..count {
+                    let value = _ex_byte(raw, src + col * ch.width, ch.kind);
+                    let at = dest + col * 4;
+                    if ch.target == 4 { native.fill_u8(out, at, 3, value); }
+                    else { native.put_u8(out, at + ch.target, value); }
+                }
+            }
+        }
+        pos = ch.next;
+        channel_base += ch.width;
+    }
+    ok(())
+}
+
+fn _ex_decode(native.View data, _ExLayout layout, _ExBlock block, native.Buffer raw,
+              native.Buffer work) -> result<unit> {
+    let method = layout.method;
+    let src = native.slice(data, block.start, block.size);
+    if method >= 1 && method <= 3 { return _ex_unpack(src, raw, work, method == 1); }
+    if method == 5 { return _ex_pxr(data, layout.channels, block, src, raw, work); }
+    err("unsupported OpenEXR block compression")
+}
+
+fn _ex_pixels(native.View data, _ExLayout layout, native.Buffer out) -> result<unit> {
+    let grid = layout.grid;
+    let stride = layout.channels.bytes;
+    let width = _min(layout.area.w, grid.width);
+    let height = _min(layout.area.h, grid.height);
+    let max_size = width * height * stride;
+    if max_size > 4 * pixel_limit() { return err("OpenEXR block exceeds pixel buffer limit"); }
+    if (layout.channels.mask & 8) == 0 {
+        for i in 0..(layout.display.w * layout.display.h) { native.put_u8(out, 4 * i + 3, 255); }
+    }
+    if layout.method == 0 {
+        for row in 0..grid.rows {
+            for col in 0..grid.cols {
+                let block = _ex_block(data, layout, col, row)?;
+                if block.size != block.w * block.h * stride { return err("wrong OpenEXR pixel count"); }
+                _ex_draw(data, layout, block, native.slice(data, block.start, block.size), out)?;
+            }
+        }
+        return ok(());
+    }
+    let scratch = max_size + inflate_workspace();
+    storage(max_size + scratch, |mem| {
+        let work = native.region(mem, max_size, scratch);
+        for row in 0..grid.rows {
+            for col in 0..grid.cols {
+                let block = _ex_block(data, layout, col, row)?;
+                let expected = block.w * block.h * stride;
+                if block.size > expected { return err("oversized OpenEXR block"); }
+                // Compressors store the original bytes when compression
+                // would make a chunk larger.
+                if block.size == expected {
+                    _ex_draw(data, layout, block, native.slice(data, block.start, expected), out)?;
+                } else {
+                    let raw = native.region(mem, 0, expected);
+                    _ex_decode(data, layout, block, raw, work)?;
+                    _ex_draw(data, layout, block, native.view(raw), out)?;
+                }
+            }
+        }
+        ok(0)
+    })?;
+    ok(())
+}
+
+fn _read_exr(native.View data) -> result<image> {
+    let layout = _ex_layout(data)?;
+    if layout.method == 4 || layout.method >= 6 { return unpack(data, "exr"); }
+    canvas(layout.display.w, layout.display.h, |out| { _ex_pixels(data, layout, out) })
+}

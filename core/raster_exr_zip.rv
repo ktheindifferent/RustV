@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// OpenEXR RLE, ZIPS, ZIP and PXR24. RLE and ZIP share byte differencing
+// and even/odd separation. PXR24 predicts samples independently per row.
+use native;
+
+fn _ex_runs(native.View data, native.Buffer out) -> result<unit> {
+    let mut pos = 0;
+    let mut dest = 0;
+    let end = native.length(data);
+    while pos < end {
+        let code = native.u8(data, pos);
+        pos += 1;
+        let n = if code >= 128 { 256 - code } else { code + 1 };
+        if n > native.capacity(out) - dest { return err("OpenEXR run exceeds block"); }
+        if code >= 128 {
+            if n > end - pos { return err("short OpenEXR literal"); }
+            native.copy(out, dest, data, pos, n);
+            pos += n;
+        } else {
+            if pos == end { return err("missing OpenEXR run value"); }
+            native.fill_u8(out, dest, n, native.u8(data, pos));
+            pos += 1;
+        }
+        dest += n;
+    }
+    if dest != native.capacity(out) { return err("short OpenEXR run stream"); }
+    ok(())
+}
+
+fn _ex_restore(native.View src, native.Buffer raw) {
+    let length = native.length(src);
+    let mid = (length + 1) / 2;
+    let mut previous = 128;
+    for i in 0..length {
+        previous = (previous + native.u8(src, i) + 128) & 255;
+        let at = if i < mid { i * 2 } else { (i - mid) * 2 + 1 };
+        native.put_u8(raw, at, previous);
+    }
+}
+
+fn _ex_unpack(native.View src, native.Buffer raw, native.Buffer work, bool runs) -> result<unit> {
+    let size = native.capacity(raw);
+    let packed = native.region(work, 0, size);
+    if runs { _ex_runs(src, packed)?; }
+    else { _expand_image(src, packed, native.region(work, size, inflate_workspace()))?; }
+    _ex_restore(native.view(packed), raw);
+    ok(())
+}
+
+fn _ex_pxr(native.View data, _ExChannels channels, _ExBlock block, native.View src,
+           native.Buffer raw, native.Buffer work) -> result<unit> {
+    let mut stride = channels.bytes;
+    let mut name = channels.start;
+    for i in 0..channels.count {
+        let ch = _ex_channel(data, name, native.length(data))?;
+        if ch.kind == 2 { stride -= 1; }
+        name = ch.next;
+    }
+    let size = block.w * block.h * stride;
+    let buf = native.region(work, 0, size);
+    _expand_image(src, buf, native.region(work, size, inflate_workspace()))?;
+    let read = native.view(buf);
+    let mut from = 0;
+    let mut to = 0;
+    for row in 0..block.h {
+        name = channels.start;
+        for component in 0..channels.count {
+            let ch = _ex_channel(data, name, native.length(data))?;
+            let planes = if ch.kind == 2 { 3 } else { ch.width };
+            let mut sample = 0;
+            for x in 0..block.w {
+                let mut delta = 0;
+                for j in 0..planes { delta = (delta << 8) | native.u8(read, from + j * block.w + x); }
+                if ch.kind == 2 { delta = delta << 8; }
+                sample = (sample + delta) & 0xffffffff;
+                if ch.width == 2 { _little16(raw, to, sample & 65535); }
+                else { _raster_set32(raw, to, sample); }
+                to += ch.width;
+            }
+            from += planes * block.w;
+            name = ch.next;
+        }
+    }
+    ok(())
+}

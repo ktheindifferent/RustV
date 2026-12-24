@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// OpenEXR attributes and flat channels. Keep offsets in the original
+// byte slice so names can be skipped without an allocation or UTF-8.
+use native;
+use std math;
+
+copy struct _ExWindow(i64 x, i64 y, int w, int h);
+copy struct _ExPart(int next, int data, int display, int channels, int size,
+                    int method, int tiles, int count, int kind);
+copy struct _ExChannel(int next, int kind, int width, int target, bool linear);
+copy struct _ExChannels(int start, int count, int bytes, int mask);
+
+fn _ex_signed(native.View data, int at) -> i64 {
+    let word = _raster_le32(data, at);
+    if word < 0x80000000 { return math.i64_from_bits(word); }
+    math.i64_from_bits(word) - 4294967296i64
+}
+
+fn _ex_window(native.View data, int at) -> result<_ExWindow> {
+    let x = _ex_signed(data, at);
+    let y = _ex_signed(data, at + 4);
+    let w = _ex_signed(data, at + 8) + 1i64 - x;
+    let h = _ex_signed(data, at + 12) + 1i64 - y;
+    if w <= 0i64 || h <= 0i64 { return err("empty OpenEXR window"); }
+    dimensions(math.i64_bits(w), math.i64_bits(h))?;
+    ok(_ExWindow(x, y, math.i64_bits(w), math.i64_bits(h)))
+}
+
+fn _ex_end(native.View data, int start, int limit) -> result<int> {
+    let mut at = start;
+    while at < limit && at <= start + 255 {
+        if native.u8(data, at) == 0 { return ok(at); }
+        at += 1;
+    }
+    err("invalid OpenEXR name")
+}
+
+fn _ex_part(native.View data, int start) -> result<_ExPart> {
+    let end = native.length(data);
+    let mut at = start;
+    let mut area = 0;
+    let mut display = 0;
+    let mut channels = 0;
+    let mut size = 0;
+    let mut method = 256;
+    let mut tiles = 0;
+    let mut count = 0;
+    let mut kind = 0;
+    while at < end {
+        if native.u8(data, at) == 0 {
+            if area == 0 || display == 0 || channels == 0 || method == 256 {
+                return err("incomplete OpenEXR header");
+            }
+            return ok(_ExPart(at + 1, area, display, channels, size, method, tiles, count, kind));
+        }
+        let stop = _ex_end(data, at, end)?;
+        let name = native.slice(data, at, stop - at);
+        let last = _ex_end(data, stop + 1, end)?;
+        if last + 5 > end || last == stop + 1 { return err("short OpenEXR attribute"); }
+        let tag = native.slice(data, stop + 1, last - stop - 1);
+        let n = _raster_le32(data, last + 1);
+        let value = last + 5;
+        if n > end - value { return err("OpenEXR attribute exceeds file"); }
+        if native.equal(name, b"channels") {
+            if n < 1 || channels != 0 || !native.equal(tag, b"chlist") { return err("invalid OpenEXR channel list"); }
+            channels = value;
+            size = n;
+        } else if native.equal(name, b"compression") {
+            if n != 1 || method != 256 || !native.equal(tag, b"compression") {
+                return err("invalid OpenEXR compression");
+            }
+            method = native.u8(data, value);
+        } else if native.equal(name, b"dataWindow") {
+            if n != 16 || area != 0 || !native.equal(tag, b"box2i") { return err("invalid OpenEXR data window"); }
+            area = value;
+        } else if native.equal(name, b"displayWindow") {
+            if n != 16 || display != 0 || !native.equal(tag, b"box2i") { return err("invalid OpenEXR display window"); }
+            display = value;
+        } else if native.equal(name, b"tiles") {
+            if n != 9 || tiles != 0 || !native.equal(tag, b"tiledesc") { return err("invalid OpenEXR tile descriptor"); }
+            tiles = value;
+        } else if native.equal(name, b"chunkCount") {
+            if n != 4 || count != 0 || !native.equal(tag, b"int") { return err("invalid OpenEXR chunk count"); }
+            count = _raster_le32(data, value);
+            if count == 0 || count > end / 8 { return err("invalid OpenEXR chunk table size"); }
+        } else if native.equal(name, b"type") {
+            if kind != 0 || !native.equal(tag, b"string") { return err("invalid OpenEXR part type"); }
+            let value_type = native.slice(data, value, n);
+            if native.equal(value_type, b"scanlineimage") { kind = 1; }
+            else if native.equal(value_type, b"tiledimage") { kind = 2; }
+            else { kind = 3; }
+        }
+        at = value + n;
+    }
+    err("unterminated OpenEXR header")
+}
+
+fn _ex_component(int symbol) -> int {
+    if symbol == 82 { return 0; }
+    if symbol == 71 { return 1; }
+    if symbol == 66 { return 2; }
+    if symbol == 65 { return 3; }
+    if symbol == 89 { return 4; }
+    5
+}
+
+fn _ex_channel(native.View data, int at, int end) -> result<_ExChannel> {
+    let last = _ex_end(data, at, end)?;
+    if last == at || last + 17 > end { return err("short OpenEXR channel"); }
+    let kind = _raster_le32(data, last + 1);
+    if kind > 2 { return err("unknown OpenEXR sample type"); }
+    if _raster_le32(data, last + 9) != 1 || _raster_le32(data, last + 13) != 1 {
+        return err("subsampled OpenEXR channels are unsupported");
+    }
+    let target = if last == at + 1 { _ex_component(native.u8(data, at)) } else { 5 };
+    ok(_ExChannel(last + 17, kind, if kind == 1 { 2 } else { 4 }, target, native.u8(data, last + 5) != 0))
+}
+
+fn _ex_channels(native.View data, _ExPart part) -> result<_ExChannels> {
+    let mut at = part.channels;
+    let end = at + part.size;
+    let mut count = 0;
+    let mut stride = 0;
+    let mut mask = 0;
+    while at < end && native.u8(data, at) != 0 {
+        let ch = _ex_channel(data, at, end)?;
+        if ch.target < 5 {
+            let flag = 1 << ch.target;
+            if (mask & flag) != 0 { return err("duplicate OpenEXR component"); }
+            mask = mask | flag;
+        }
+        stride += ch.width;
+        count += 1;
+        at = ch.next;
+    }
+    if count == 0 || at + 1 != end || native.u8(data, at) != 0 {
+        return err("invalid OpenEXR channel list length");
+    }
+    ok(_ExChannels(part.channels, count, stride, mask))
+}
