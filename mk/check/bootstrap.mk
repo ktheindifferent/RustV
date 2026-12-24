@@ -67,6 +67,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/git_tree.rs build/git-tree-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(GIT_HISTORY) -o build/git-history-stage2.rs
 	cmp build/git_history.rs build/git-history-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(LFS_CHECKOUT) -o build/lfs-checkout-stage2.rs
+	cmp build/lfs_checkout.rs build/lfs-checkout-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(TEST_CHECKS) -o build/test-checks-stage2.rs
 	cmp build/test_checks.rs build/test-checks-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(PROCESS_SOURCES) -o build/process-stage2.rs

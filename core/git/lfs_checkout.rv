@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// The plan contains only process arguments. Credential data stays in a
+// private descriptor supplied by the caller. The SDK mounts the agent
+// or identity in a separate process only for a network phase.
+struct _Plan(text phase, text kind, bool bridge, list<text> argv);
+
+fn _network_phase(text phase) -> result<bool> {
+    if phase == "fetch" || phase == "pull" { return ok(true); }
+    if phase == "check" || utf8.starts_with(phase,"behind ") { return ok(false); }
+    err("unknown Git LFS checkout step")
+}
+
+fn _variables(text protocol, list<(text,text)> settings) -> list<text> {
+    let mut args = ["--setenv","GIT_TERMINAL_PROMPT","0","--setenv","GIT_LFS_SKIP_SMUDGE","1",
+                    "--setenv","GIT_CONFIG_NOSYSTEM","1","--setenv","GIT_ALLOW_PROTOCOL",protocol];
+    if protocol == "ssh" {
+        for item in ["--setenv","GIT_SSH_COMMAND","/bin/false"] { push(args,item); }
+    }
+    for item in ["--setenv","GIT_CONFIG_COUNT",int_text(list_len(settings))] { push(args,item); }
+    for i, setting in settings {
+        let (key,value) = setting;
+        for item in ["--setenv",f"GIT_CONFIG_KEY_{i}",key,"--setenv",f"GIT_CONFIG_VALUE_{i}",value] {
+            push(args,item);
+        }
+    }
+    args
+}
+
+fn _settings() -> list<(text,text)> {
+    [("filter.lfs.clean","git-lfs clean -- %f"),("filter.lfs.smudge","git-lfs smudge -- %f"),
+     ("filter.lfs.process","git-lfs filter-process"),("filter.lfs.required","true"),
+     ("credential.helper",""),("core.hooksPath","/dev/null"),("safe.directory","/work"),
+     ("http.followRedirects","false"),("core.fsmonitor","false")]
+}
+
+fn checkout_step(text phase) -> result<_Plan> {
+    _network_phase(phase)?;
+    ok(_Plan(phase,"http",false,_variables("http:https",_settings())))
+}
+
+fn checkout_step_https(text phase, bool authorized) -> result<_Plan> {
+    _network_phase(phase)?;
+    if !authorized { return err("remote differs from the authorized LFS credential origin"); }
+    let mut settings = _settings();
+    push(settings,("credential.useHttpPath","false"));
+    push(settings,("credential.helper","store --file=/tmp/credentials"));
+    ok(_Plan(phase,"http",false,_variables("http:https",settings)))
+}
+
+fn checkout_step_ssh(text phase, text expected) -> result<_Plan> {
+    let bridge = _network_phase(phase)?;
+    let scp = !text_contains(expected,"://") && text_contains(expected,"@") && text_contains(expected,":");
+    if utf8.starts_with(expected,"-") || utf8.has_control(expected) ||
+        (!utf8.starts_with(expected,"ssh://") && !scp) {
+        return err("expected an SSH clone URL");
+    }
+    let mut settings = _settings();
+    push(settings,("lfs.url",expected));
+    push(settings,("remote.origin.lfsurl",expected));
+    push(settings,("lfs.ssh.automultiplex","false"));
+    push(settings,("lfs.remote.autodetect","false"));
+    push(settings,("lfs.remote.searchall","false"));
+    ok(_Plan(phase,"ssh",bridge,_variables("ssh",settings)))
+}
+
+// Consume exactly one documented engine result. Preserve the full
+// pending plan for the checkout's second comparison under the sandbox.
+fn _status(text output) -> result<text> {
+    let value = utf8.trim(output);
+    match value {
+        "ready" | "dirty" | "detached" | "origin_mismatch" | "behind" | "pulled" |
+        "up_to_date" | "lfs_pulled" { return ok(value); }
+        _ {}
+    }
+    for tag in ["ahead ","diverged ","no_upstream ","behind "] {
+        if utf8.starts_with(value,tag) { return ok(value); }
+    }
+    err("unexpected Git LFS status")
+}

@@ -50,7 +50,7 @@ fn main() { print("Pass a checkout and its authorized HTTPS origin to refresh");
 
 ### `lfs.checkout_step_https`
 
-Run a single LFS phase with credentials restricted to the expected HTTPS origin. The phase and status protocol matches `lfs.checkout_step`. A mismatched credential origin fails before the transfer.
+Run a single LFS phase with credentials restricted to the expected HTTPS origin. A different origin fails before the SDK opens the checkout or creates a credential file. The phase and status protocol matches `lfs.checkout_step`. A mismatched credential origin fails before the transfer.
 
 ### `lfs.sync_https`
 

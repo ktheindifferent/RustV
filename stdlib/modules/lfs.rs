@@ -5,6 +5,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+include!(concat!(env!("RUSTV_CORE_DIR"), "/lfs_checkout.rs"));
+
 enum Transport {
     Http(Option<super::git::HttpsCredentials>),
     Ssh,
@@ -46,11 +48,21 @@ fn step(
     transport: Transport,
 ) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
-        if !matches!(phase.as_str(), "check" | "fetch" | "pull") && !phase.starts_with("behind ") {
-            return Err("unknown Git LFS checkout step".into());
-        }
-        run(&sdk, &checkout, &phase, &expected, &transport)
+        let plan = checkout_plan(phase, &expected, &transport)?;
+        run(&sdk, &checkout, plan, &expected, &transport)
     }))
+}
+
+fn checkout_plan(
+    phase: String,
+    expected: &str,
+    transport: &Transport,
+) -> Result<rustv::rv__Plan, String> {
+    match transport {
+        Transport::Http(None) => rustv::rv_checkout_step(phase),
+        Transport::Http(Some(pair)) => rustv::rv_checkout_step_https(phase, pair.permits(expected)),
+        Transport::Ssh => rustv::rv_checkout_step_ssh(phase, expected.into()),
+    }
 }
 
 pub fn rv_sync(
@@ -81,7 +93,10 @@ fn sync(
     transport: Transport,
 ) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
-        let checkout_step = |phase: &str| run(&sdk, &checkout, phase, &expected, &transport);
+        let checkout_step = |phase: &str| {
+            let plan = checkout_plan(phase.into(), &expected, &transport)?;
+            run(&sdk, &checkout, plan, &expected, &transport)
+        };
         let mut status = checkout_step(if cloned { "check" } else { "fetch" })?;
         if status.starts_with("behind ") {
             status = checkout_step(&status)?;
@@ -236,7 +251,7 @@ fn ssh_bridge(root: &Path, expected: &str) -> Result<SshBridge, String> {
 fn run(
     sdk: &Path,
     checkout: &Path,
-    phase: &str,
+    plan: rustv::rv__Plan,
     expected: &str,
     transport: &Transport,
 ) -> Result<String, String> {
@@ -257,103 +272,40 @@ fn run(
     let mut cmd = engine_sandbox(&root);
     cmd.args(["--dir", "/work", "--bind"])
         .arg(&checkout)
-        .arg("/work")
-        .args([
-            "--chdir",
-            "/work",
-            "--setenv",
-            "GIT_TERMINAL_PROMPT",
-            "0",
-            "--setenv",
-            "GIT_LFS_SKIP_SMUDGE",
-            "1",
-            "--setenv",
-            "GIT_CONFIG_NOSYSTEM",
-            "1",
-        ]);
-    let mut settings = vec![
-        ("filter.lfs.clean", "git-lfs clean -- %f"),
-        ("filter.lfs.smudge", "git-lfs smudge -- %f"),
-        ("filter.lfs.process", "git-lfs filter-process"),
-        ("filter.lfs.required", "true"),
-        ("credential.helper", ""),
-        ("core.hooksPath", "/dev/null"),
-        ("safe.directory", "/work"),
-        ("http.followRedirects", "false"),
-        ("core.fsmonitor", "false"),
-    ];
+        .args(["/work", "--chdir", "/work"])
+        .args(plan.p_argv.as_slice());
     #[cfg(unix)]
     let _bridge;
-    let mut input = Stdio::null();
-    let kind = match transport {
-        Transport::Ssh => {
-            if expected.is_empty()
-                || expected.starts_with('-')
-                || expected.chars().any(|c| c.is_control())
-                || !(expected.starts_with("ssh://")
-                    || (!expected.contains("://")
-                        && expected.contains('@')
-                        && expected.contains(':')))
-            {
-                return Err("expected an SSH clone URL".into());
-            }
-            // A branch mismatch must be observable even without an agent or trusted key installed.
-            // check and merge perform local operations; Git cannot start an SSH process there.
-            cmd.args([
-                "--setenv",
-                "GIT_ALLOW_PROTOCOL",
-                "ssh",
+    if plan.p_bridge {
+        #[cfg(unix)]
+        {
+            _bridge = ssh_bridge(&root, expected)?;
+            cmd.arg("--ro-bind").arg(_bridge.directory.path()).args([
+                "/tmp/rustv-ssh",
                 "--setenv",
                 "GIT_SSH_COMMAND",
-                "/bin/false",
+                "/tmp/rustv-ssh/ssh",
+                "--setenv",
+                "GIT_SSH_VARIANT",
+                "ssh",
+                "--setenv",
+                "RUSTV_LFS_REMOTE",
+                expected,
             ]);
-            if matches!(phase, "fetch" | "pull") {
-                #[cfg(unix)]
-                {
-                    _bridge = ssh_bridge(&root, expected)?;
-                    cmd.arg("--ro-bind").arg(_bridge.directory.path()).args([
-                        "/tmp/rustv-ssh",
-                        "--setenv",
-                        "GIT_SSH_COMMAND",
-                        "/tmp/rustv-ssh/ssh",
-                        "--setenv",
-                        "GIT_SSH_VARIANT",
-                        "ssh",
-                        "--setenv",
-                        "RUSTV_LFS_REMOTE",
-                        expected,
-                    ]);
-                }
-                #[cfg(not(unix))]
-                return Err("SSH Git LFS requires the Linux SDK".into());
-            }
-            settings.extend([
-                ("lfs.url", expected),
-                ("remote.origin.lfsurl", expected),
-                ("lfs.ssh.automultiplex", "false"),
-                ("lfs.remote.autodetect", "false"),
-                ("lfs.remote.searchall", "false"),
-            ]);
-            "ssh"
         }
-        Transport::Http(pair) => {
-            cmd.args(["--setenv", "GIT_ALLOW_PROTOCOL", "http:https"]);
-            if let Some(pair) = pair {
-                if !pair.permits(expected) {
-                    return Err("remote differs from the authorized LFS credential origin".into());
-                }
-                use std::io::{Seek, Write};
-                let mut file = rustv_temp::anonymous().map_err(|e| e.to_string())?;
-                file.write_all(pair.store_record()?.as_bytes())
-                    .and_then(|()| file.rewind())
-                    .map_err(|e| e.to_string())?;
-                input = Stdio::from(file);
-                cmd.args(["--ro-bind-data", "0", "/tmp/credentials"]);
-                settings.push(("credential.useHttpPath", "false"));
-                settings.push(("credential.helper", "store --file=/tmp/credentials"));
-            }
-            "http"
-        }
+        #[cfg(not(unix))]
+        return Err("SSH Git LFS requires the Linux SDK".into());
+    }
+    let input = if let Transport::Http(Some(pair)) = transport {
+        use std::io::{Seek, Write};
+        let mut file = rustv_temp::anonymous().map_err(|e| e.to_string())?;
+        file.write_all(pair.store_record()?.as_bytes())
+            .and_then(|()| file.rewind())
+            .map_err(|e| e.to_string())?;
+        cmd.args(["--ro-bind-data", "0", "/tmp/credentials"]);
+        Stdio::from(file)
+    } else {
+        Stdio::null()
     };
     {
         if let Some(ca) = std::env::var_os("SSL_CERT_FILE") {
@@ -369,17 +321,8 @@ fn run(
             ]);
         }
     }
-    cmd.args(["--setenv", "GIT_CONFIG_COUNT", &settings.len().to_string()]);
-    for (i, (key, value)) in settings.iter().enumerate() {
-        cmd.args([
-            "--setenv",
-            &format!("GIT_CONFIG_KEY_{i}"),
-            key,
-            "--setenv",
-            &format!("GIT_CONFIG_VALUE_{i}"),
-            value,
-        ]);
-    }
+    let phase = plan.p_phase.as_str();
+    let kind = plan.p_kind.as_str();
     let output = cmd
         .args([
             "--",
@@ -401,18 +344,5 @@ fn run(
     if !output.status.success() {
         return Err(format!("SDK Git LFS {phase} failed ({})", output.status));
     }
-    let status = std::str::from_utf8(&output.stdout)
-        .map_err(|e| e.to_string())?
-        .trim();
-    match status {
-        "ready" | "dirty" | "detached" | "origin_mismatch" | "behind" | "pulled" | "up_to_date"
-        | "lfs_pulled" => Ok(status.into()),
-        s if ["ahead ", "diverged ", "no_upstream ", "behind "]
-            .iter()
-            .any(|tag| s.starts_with(tag)) =>
-        {
-            Ok(status.into())
-        }
-        _ => Err("unexpected Git LFS status".into()),
-    }
+    rustv::rv__status(String::from_utf8(output.stdout).map_err(|e| e.to_string())?)
 }

@@ -73,6 +73,7 @@ def main():
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert {"test.expect", "test.close", "test.close64", "test.equal", "test.not_equal",
             "test.fixture", "test.fixture_bytes"} <= set(functions["test"]["rustv"])
+    assert {"lfs.checkout_step", "lfs.checkout_step_https", "lfs.checkout_step_ssh"} <= set(functions["lfs"]["rustv"])
     assert "git.status_report" in functions["git"]["rustv"]
     assert {"git.commit", "git.head_commit", "git.blob", "git.snapshot_text", "git.sha256_checkout"} <= set(functions["git"]["rustv"])
     assert {"git.open", "git.https_credentials", "git.clone", "git.clone_public",

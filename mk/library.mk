@@ -287,6 +287,10 @@ GIT_TREE := core/git/git_tree.rv core/git/git_transport.rv core/git/git_update.r
 build/git_tree.rs: $(GIT_TREE) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_TREE))
 
+LFS_CHECKOUT := core/git/lfs_checkout.rv
+build/lfs_checkout.rs: $(LFS_CHECKOUT) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(LFS_CHECKOUT))
+
 GIT_HISTORY := core/git/git_records.rv core/git/git_history.rv
 build/git_history.rs: $(GIT_HISTORY) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_HISTORY))
@@ -353,7 +357,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 $(GENE
 	$(call emit_source,build/rustv0 emit-module $<)
 
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
-SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/test_checks.rs build/document.rs build/desktop.rs build/process.rs \
+SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs build/test_checks.rs build/document.rs build/desktop.rs build/process.rs \
     build/service.rs build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs \
     build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs \
     build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs \

@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std lfs;
+use std git;
+use std fs;
+use std test;
+use std text;
+
+fn _variable(list<text> argv, text key) -> option<text> {
+    for i in 0..list_len(argv)/3 {
+        let j = i*3;
+        if argv[j] == "--setenv" && argv[j+1] == key { return some(argv[j+2]); }
+    }
+    none()
+}
+
+fn _verify(_Plan plan, int count, text protocol) {
+    let args = plan.argv;
+    test.equal(list_len(args)%3,0);
+    test.equal(_variable(args,"GIT_TERMINAL_PROMPT"),some("0"));
+    test.equal(_variable(args,"GIT_LFS_SKIP_SMUDGE"),some("1"));
+    test.equal(_variable(args,"GIT_CONFIG_NOSYSTEM"),some("1"));
+    test.equal(_variable(args,"GIT_ALLOW_PROTOCOL"),some(protocol));
+    test.equal(_variable(args,"GIT_CONFIG_COUNT"),some(int_text(count)));
+    for i in 0..count {
+        test.expect(is_some(_variable(args,f"GIT_CONFIG_KEY_{i}")),"missing setting");
+        test.expect(is_some(_variable(args,f"GIT_CONFIG_VALUE_{i}")),"missing value");
+    }
+    test.equal(_variable(args,"GIT_CONFIG_KEY_4"),some("credential.helper"));
+    test.equal(_variable(args,"GIT_CONFIG_VALUE_4"),some(""));
+    test.equal(_variable(args,"GIT_CONFIG_KEY_5"),some("core.hooksPath"));
+    test.equal(_variable(args,"GIT_CONFIG_VALUE_5"),some("/dev/null"));
+    test.equal(_variable(args,"GIT_CONFIG_KEY_7"),some("http.followRedirects"));
+    test.equal(_variable(args,"GIT_CONFIG_VALUE_7"),some("false"));
+}
+
+fn test_lfs_steps() -> result<unit> {
+    let temp = fs.temporary()?;
+    let dir = temp.path;
+    let grant = git.https_credentials("https://example.org","name","secret")?;
+    test.equal(lfs.checkout_step(dir,dir,"start",""),err("unknown Git LFS checkout step"));
+    test.equal(lfs.checkout_step_https(dir,dir,"check","https://other.example.org",grant),
+               err("remote differs from the authorized LFS credential origin"));
+    test.equal(lfs.checkout_step_ssh(dir,dir,"check","https://example.org"),
+               err("expected an SSH clone URL"));
+    for phase in ["","status","FETCH","behind","checkout","pull extra"] {
+        test.expect(is_err(checkout_step(phase)),"unexpected public phase");
+        test.expect(is_err(checkout_step_https(phase,true)),"unexpected HTTPS phase");
+        test.expect(is_err(checkout_step_ssh(phase,"git@example.org:site")),"unexpected SSH phase");
+    }
+    for address in ["","file:///tmp/repo","-host@name:path","git@example.org:bad\nname",
+                    "https://user@example.org:8000","user@host","host:path"] {
+        test.expect(is_err(checkout_step_ssh("fetch",address)),"invalid SSH remote");
+    }
+    trials(|n| {
+        let pending = "behind work a1 origin/work " + int_text(n);
+        let phase = ["check","fetch","pull",pending][n%4];
+        let plain = checkout_step(phase)?;
+        let pair = checkout_step_https(phase,true)?;
+        let remote = if n%2 == 0 { "git@example.org:project" } else { "ssh://git@example.org/project" };
+        let ssh = checkout_step_ssh(phase,remote)?;
+        for plan in [plain,pair,ssh] { test.equal(plan.phase,phase); }
+        test.equal((plain.kind,pair.kind,ssh.kind),("http","http","ssh"));
+        test.equal((plain.bridge,pair.bridge,ssh.bridge),(false,false,phase == "fetch" || phase == "pull"));
+        _verify(plain,9,"http:https");
+        _verify(pair,11,"http:https");
+        _verify(ssh,14,"ssh");
+        test.equal(_variable(plain.argv,"GIT_CONFIG_KEY_9"),none());
+        test.expect(is_err(checkout_step_https(phase,false)),"unauthorized origin");
+        test.equal(_variable(pair.argv,"GIT_CONFIG_KEY_10"),some("credential.helper"));
+        test.equal(_variable(pair.argv,"GIT_CONFIG_VALUE_10"),some("store --file=/tmp/credentials"));
+        test.equal(_variable(ssh.argv,"GIT_SSH_COMMAND"),some("/bin/false"));
+        test.equal(_variable(ssh.argv,"GIT_CONFIG_KEY_9"),some("lfs.url"));
+        test.equal(_variable(ssh.argv,"GIT_CONFIG_KEY_10"),some("remote.origin.lfsurl"));
+        for i in 9..11 { test.equal(_variable(ssh.argv,f"GIT_CONFIG_VALUE_{i}"),some(remote)); }
+        for i in 11..14 { test.equal(_variable(ssh.argv,f"GIT_CONFIG_VALUE_{i}"),some("false")); }
+        ok(())
+    })
+}
+
+fn test_lfs_status() -> result<unit> {
+    let stable = ["ready","dirty","detached","origin_mismatch","behind","pulled","up_to_date","lfs_pulled"];
+    for status in stable { test.equal(_status(status+"\r\n"),ok(status)); }
+    trials(|n| {
+        let branch = "branch/雪-" + int_text(n);
+        let label = ["ahead ","diverged ","no_upstream ","behind "][n%4];
+        let status = label + branch;
+        test.equal(_status("  "+status+"\n"),ok(status));
+        test.equal(_status("ok " + branch),err("unexpected Git LFS status"));
+        test.equal(_status(label+""),if label == "behind " { ok("behind") }
+                   else { err("unexpected Git LFS status") });
+        ok(())
+    })
+}
