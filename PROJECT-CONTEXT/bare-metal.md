@@ -23,10 +23,19 @@ independent check on the complete program and boot sequence.
 
 Keep the generated `test_avr_let_else_paths` in that second suite.
 Fixed rejection examples reached `_early_exit` in `core/arduino_control.rv`
-only outside trials. In `avr_execution` the early path requires a return
+only outside trials. In `avr_run` the early path requires a return
 before the final instruction and zero stores. The normal path still
 requires every address in order. Replay `0` for a failed checked
 subtraction and its matching `none()` branch.
+
+Run `python3 tools/contracts.py stdlib.arduino_math --stage 2 --cases 256 --seed 985132 --sdk-coverage`.
+`avr_run` also checks the SRAM write sequence for record copies and
+statement matches. The test supports at most 64 local bytes, including
+the compiler's temporary record for a field swap. Decode the X and Z
+post-increments one byte at a time and check initialization before each
+load. Test the full snapshot budget separately with `arduino.compile`.
+The six input residues in `test_avr_assignment_errors` each select
+three invalid sketches.
 
 Run `make compiler-arduino` and `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{source,arduino,firmware}.rv`. The compiler tool in `examples/arduino/compile.rv` accepts only file output. Ordinary `check --fast --lib` can also validate board declarations. Check the [SDK examples](../examples/arduino) in `Makefile`, `tools/build_portable_sdk.py` and `tools/package_backend.py`.
 

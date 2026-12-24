@@ -426,8 +426,16 @@ with wider integer arithmetic. They also simulate empty and ready serial
 ports and a clock tick between loads, check interrupt vectors, and reject
 unexpected memory accesses. The `let … else` sketches check both paths.
 A failed pattern must return before any store. A successful pattern
-writes the expected two bytes to SRAM. Run `make check-arduino` for
-full programs in QEMU.
+writes the expected two bytes to SRAM.
+
+The record sketches swap fields, copy fixed arrays and restore a saved
+record. The test checks the address and value of each store, including
+temporary copies. It rejects reads from unwritten memory and checks the
+largest record that fits beside the return address. The assignment tests
+compare the line, column and message for 18 invalid forms. Replay
+`python3 tools/contracts.py stdlib.arduino_math --replay 5` for a type
+mismatch, an invalid empty array and extra tokens after an array. Run `make check-arduino`
+for full programs in QEMU.
 
 ```sh
 python3 tools/contracts.py stdlib.disk stdlib.fat stdlib.fat_info stdlib.initrd kernel.initrd --cases 256
