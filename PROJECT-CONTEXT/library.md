@@ -651,7 +651,7 @@ multiples and integer roots. `mul_high` computes the upper word of a
 least as large as the divisor before long division. `hypot_int`
 checks the carry out of the two-word sum of squares before comparing
 candidate squares. Keep float classification bitwise so Clippy accepts
-the generated source. Use the correct rounded constant at each precision.
+the generated source. Use exact bit patterns for the rounded values of `sqrt(2)` and `log2(e)`. Decimal spellings in emitted code can trip Clippy's `approx_constant`. Check with `python3 tests/interop/native_library.py`.
 
 For integer arithmetic, `_bit_width` shifts a single bit to distinguish
 the four operand widths. `_word_bits` complements negative inputs
