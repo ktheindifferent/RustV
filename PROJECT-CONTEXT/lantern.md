@@ -10,6 +10,10 @@ independent scanline hash for the unfiltered postcard.
 
 ## Engine and SDL revisions
 
+The offline manual embeds both source locks. Keep `.lock` in the
+source types accepted by `tools/build_docs.py`. Run `make docs` and
+check the revision links in [the development build](../docs/lantern.md#build-the-development-sdk).
+
 The authoritative repositories are [LanternEngine](https://github.com/ktheindifferent/LanternEngine) and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL). Use `git submodule update --init stdlib/lantern stdlib/rustv-sdl`. The engine compiles `src/native` with the importer and `src/rustv` with the synchronous compiler. Its web worker feature exposes the mixer queue and excludes the window storage provider. The legacy SDK bridge applies only to older overrides.
 
 For an update, review the upstream commits, check out those commits inside the submodules and stage both paths. Run `python3 tools/game_sources.py` and stage `stdlib/lantern.lock`, `stdlib/sdl.lock` and `stdlib/sdl` together. The script reads the staged gitlinks. The locks keep plain Git archives usable. The only repeated code is a read-only copy of the portable SDL functions and their notices for offline core builds. Make changes in RustV-SDL. The packaging tools reject a different snapshot, adapter or binding. `python3 tools/rustv_sdl.py --direct` checks the SDL inputs without compiling.

@@ -279,6 +279,7 @@
 - Console and graphical WebAssembly programs can use the HTTP streaming codec without linking a native socket runtime.
 - The [SVG reader](docs/api/raster.md#rasterdecode_svg) resolves IDs ending in XML character references and preserves actual trailing whitespace. Wide erosion and dilation filters now reach pixels at the opposite edge of the image.
 - The Lantern SDK checks compare source card and color study pixels after decoding. Equivalent PNG row filters now pass while even a one-byte color change fails.
+- The offline manual opens the [LanternEngine and RustV-SDL revision files](docs/lantern.md#build-the-development-sdk). This fixes the manual build after the switch to pinned game sources.
 - `make docs` now generates the encoding, URL and UUID modules needed by the Playground on a fresh checkout.
 - A private record constructor with explicit type arguments now reports `E0451` at the constructor name. [Field visibility tests](docs/contract-tests.md#check-field-visibility-across-modules) compare diagnostic spans, field updates, patterns and public methods across compiler stages.
 - The [embedded module checks](tests/module_targets.py) follow imports through every file in a synchronous module, including the byte operations in quantized tensors. The missing Lantern SDK test now uses a small input to keep its timeout independent of the full callback example.

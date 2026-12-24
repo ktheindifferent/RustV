@@ -199,7 +199,7 @@ Close the game window to continue. Open `orchard.html` to play the compiled game
 
 ## Build the development SDK
 
-From a RustV checkout, initialize both standard library submodules. Git checks out the exact engine and SDL versions selected by this RustV commit. Neither submodule needs a local branch.
+From a RustV checkout, initialize both standard library submodules. Git checks out the exact [LanternEngine revision](../stdlib/lantern.lock) and [RustV-SDL revision](../stdlib/sdl.lock) selected by this RustV commit. Neither submodule needs a local branch.
 
 ```sh
 git submodule update --init stdlib/lantern stdlib/rustv-sdl
