@@ -338,9 +338,14 @@ unlinked. Check collisions with `python3 tests/library/streams.py`.
 `core/io.rv` sets the reply budget for `local_exchange_line` and
 distinguishes absent and refused addresses from a busy pipe. The
 adapter wraps one timer around the entire `local_connect` retry
-loop, including each sleep. Zero disables that timer. In `io_local.rs`
-the explicit `rv_local_connect` selects the public adapter over the
-pipeline helper. The accompanying wildcard exports the remaining API. Check both
+loop, including each sleep. Zero disables that timer. `local_accept`
+uses a single poll for zero, even when another Windows caller holds
+the listener mutex. Put that lock inside the timed future. A timeout
+returns `none()` from accept and an error from a message operation.
+`local_frames.rs` lends the pinned operation to each policy through
+`RvAction`. Check cancellation with `python3 tests/stages/io_scopes.py`.
+In `io_local.rs` the explicit `rv_local_accept` and `rv_local_connect`
+select the public adapters over the pipeline helpers. The accompanying wildcard exports the remaining API. Check both
 a connected pair and split frames with
 `python3 tools/contracts.py stdlib.io stdlib.io_frame`.
 

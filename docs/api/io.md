@@ -312,7 +312,7 @@ Listen on a Unix socket in a private directory, creating the directory if needed
 
 ### `io.local_accept`
 
-Wait up to `timeout_ms` milliseconds for one connection. A timeout returns `none()` and zero polls immediately. Accepted streams initially have no read or write timeout.
+Wait up to `timeout_ms` milliseconds for one connection. A timeout returns `none()` and zero polls immediately. On Windows, the timeout includes waiting for an earlier accept on the same named pipe. Accepted streams initially have no read or write timeout.
 
 ### `io.local_timeout`
 

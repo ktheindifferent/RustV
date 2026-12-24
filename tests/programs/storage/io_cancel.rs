@@ -26,9 +26,41 @@ async fn cancel_after<T>(
     slot.take().unwrap()
 }
 
+// Hold one accept pending while another caller polls or waits with a
+// short deadline. A named pipe must time out while waiting for its lock.
+#[cfg(any(unix, windows))]
+async fn concurrent_accept() {
+    let folder = PathBuf::from("accept-test");
+    std::fs::create_dir(&folder).unwrap();
+    let address = folder.join("pipe");
+    let server = io::rv_local_bind(address.clone()).await.unwrap().unwrap();
+    let mut first = Box::pin(io::rv_local_accept(server.clone(), 10_000));
+    poll_fn(|cx| {
+        assert!(first.as_mut().poll(cx).is_pending());
+        let mut check = Box::pin(io::rv_local_accept(server.clone(), 0));
+        assert!(matches!(check.as_mut().poll(cx), Poll::Ready(Ok(None))));
+        Poll::Ready(())
+    })
+    .await;
+    assert!(io::rv_local_accept(server.clone(), 5).await.unwrap().is_none());
+    drop(first);
+    let client = io::rv_local_connect(address, 5000).await.unwrap().unwrap();
+    let peer = io::rv_local_accept(server.clone(), 5000).await.unwrap().unwrap();
+    io::rv_local_timeout(peer.clone(), 5).await;
+    let timed = io::rv_local_read_line(peer.clone(), 8).await.unwrap_err();
+    assert_eq!(timed,"local socket operation timed out");
+    io::rv_local_timeout(peer.clone(), 0).await;
+    io::rv_local_write_line(client, "after".into()).await.unwrap();
+    assert_eq!(io::rv_local_read_line(peer, 8).await.unwrap().unwrap(), "after");
+    drop(server);
+    std::fs::remove_dir(folder).unwrap();
+}
+
 fn main() {
     let file = PathBuf::from("protected");
     rustv_std::block_on(async {
+        #[cfg(any(unix, windows))]
+        concurrent_accept().await;
         let input = RefCell::new(None);
         let reader = cancel_after(
             &input,

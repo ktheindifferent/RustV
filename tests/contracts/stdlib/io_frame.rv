@@ -128,3 +128,31 @@ fn test_local_connection_outcomes() -> result<unit> {
         ok(())
     })
 }
+
+fn test_local_listener_and_frame_limits() -> result<unit> {
+    trials(|n| {
+        let ms = [0,1,MAX_INT,n][n%4];
+        let accept = if ms == 0 { _LocalWait::Poll } else { _LocalWait::Timed(ms) };
+        let stream = if ms == 0 { _LocalWait::Unlimited } else { _LocalWait::Timed(ms) };
+        let mut visits = 0;
+        let result = local_accept(ms,|mode| {
+            test.equal(mode,accept);
+            visits += 1;
+            some(ok(n))
+        });
+        test.equal(result,ok(some(n)));
+        test.equal(visits,1);
+        test.equal(local_accept::<int>(ms,|mode| none()),ok(none()));
+        test.equal(local_accept::<int>(ms,|mode| some(err("pipe"))),err("pipe"));
+        let reply = _local_message(ms,|mode| {
+            test.equal(mode,stream);
+            visits += 1;
+            some(ok(n))
+        });
+        test.equal(reply,ok(n));
+        test.equal(visits,2);
+        test.equal(_local_message::<int>(ms,|mode| some(err("socket"))),err("socket"));
+        test.equal(_local_message::<int>(ms,|mode| none()),err("local socket operation timed out"));
+        ok(())
+    })
+}

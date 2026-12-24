@@ -166,14 +166,9 @@ pub async fn rv_local_accept(
     listener: LocalListener,
     timeout_ms: u64,
 ) -> Result<Option<LocalStream>, String> {
-    let accepted = tokio::time::timeout(
-        Duration::from_millis(timeout_ms),
-        listener.listener.accept(),
-    )
-    .await;
-    match accepted {
-        Ok(Ok((stream, _))) => Ok(Some(connection(stream, 0))),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Ok(None),
-    }
+    accept_with(timeout_ms, async {
+        let (stream, _) = listener.listener.accept().await?;
+        Ok(connection(stream, 0))
+    })
+    .await
 }

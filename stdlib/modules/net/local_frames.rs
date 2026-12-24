@@ -1,16 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Framed transport shared by Unix sockets and Windows named pipes.
-async fn bounded<T, E: std::fmt::Display>(
-    ms: u64,
-    operation: impl std::future::Future<Output = Result<T, E>>,
-) -> Result<T, String> {
-    if ms == 0 {
-        return operation.await.map_err(|error| error.to_string());
+use crate::io::pipelines::{self, rv__LocalWait as Wait};
+use std::future::{poll_fn, Future};
+
+// Lend the pinned operation to RustV for one wait. A single poll can
+// never be queued behind an earlier accept or wait for a timer tick.
+struct Request<F>(F);
+
+impl<T, E, F> rustv_std::RvAction<(Wait,), Option<Result<T, String>>> for Request<F>
+where
+    E: std::fmt::Display,
+    F: Future<Output = Result<T, E>> + Unpin,
+{
+    async fn rv_invoke(&mut self, (wait,): (Wait,)) -> Option<Result<T, String>> {
+        let result = match wait {
+            Wait::v_Poll => {
+                use std::task::Poll;
+                poll_fn(|cx| Poll::Ready(match std::pin::Pin::new(&mut self.0).poll(cx) {
+                    Poll::Ready(output) => Some(output),
+                    Poll::Pending => None,
+                })).await?
+            }
+            Wait::v_Unlimited => (&mut self.0).await,
+            Wait::v_Timed(ms) => {
+                tokio::time::timeout(Duration::from_millis(ms), &mut self.0).await.ok()?
+            }
+        };
+        Some(result.map_err(|error| error.to_string()))
     }
-    tokio::time::timeout(Duration::from_millis(ms), operation)
-        .await
-        .map_err(|_| "local socket operation timed out".to_string())?
-        .map_err(|error| error.to_string())
+}
+
+async fn bounded<T: Clone, E: std::fmt::Display>(
+    ms: u64,
+    operation: impl Future<Output = Result<T, E>>,
+) -> Result<T, String> {
+    pipelines::rv__local_message(ms, Request(std::pin::pin!(operation))).await
+}
+
+async fn accept_with(
+    ms: u64,
+    operation: impl Future<Output = io::Result<LocalStream>>,
+) -> Result<Option<LocalStream>, String> {
+    pipelines::rv_local_accept(ms, Request(std::pin::pin!(operation))).await
 }
 
 use crate::io::pipelines::rv__Peer as Peer;

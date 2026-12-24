@@ -154,3 +154,28 @@ fn local_connect<T>(fn(int) -> result<_Peer<T>> attempt) -> result<option<T>> {
         }
     }
 }
+
+// A zero accept deadline polls once. For a connect, read or write it
+// disables the timer. Start the wait before taking any transport locks.
+eq enum _LocalWait { Poll, Unlimited, Timed(int) }
+
+fn _local_wait(int milliseconds, bool listener) -> _LocalWait {
+    if milliseconds != 0 { return _LocalWait::Timed(milliseconds); }
+    if listener { _LocalWait::Poll } else { _LocalWait::Unlimited }
+}
+
+// The callback returns none only if the budget ran out. An accepted
+// stream starts with its own unbounded read and write interval.
+fn local_accept<T>(int timeout_ms, mut fn(_LocalWait) -> option<result<T>> wait)
+    -> result<option<T>> {
+    let some(outcome) = wait(_local_wait(timeout_ms,true)) else { return ok(none()); };
+    ok(some(outcome?))
+}
+
+fn _local_message<T>(int timeout_ms, mut fn(_LocalWait) -> option<result<T>> wait)
+    -> result<T> {
+    let some(outcome) = wait(_local_wait(timeout_ms,false)) else {
+        return err("local socket operation timed out");
+    };
+    outcome
+}

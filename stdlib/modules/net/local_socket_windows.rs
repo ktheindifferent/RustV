@@ -48,17 +48,21 @@ pub async fn rv_local_bind(path:PathBuf)->Result<Option<LocalListener>,String> {
         Err(e)=>Err(e.to_string()),
     }
 }
-pub async fn rv_local_accept(listener:LocalListener,ms:u64)->Result<Option<LocalStream>,String> {
-    let mut next=listener.server.lock().await;
-    match tokio::time::timeout(Duration::from_millis(ms), next.connect()).await {
-        Err(_)=>Ok(None),
-        Ok(Err(e))=>Err(e.to_string()),
-        Ok(Ok(()))=>{
-            let replacement=create(&listener.name,false).map_err(|e|e.to_string())?;
-            Ok(Some(connection(std::mem::replace(&mut *next,replacement),0)))
-        }
-    }
+pub async fn rv_local_accept(
+    listener: LocalListener,
+    ms: u64,
+) -> Result<Option<LocalStream>, String> {
+    accept_with(ms, async {
+        // Contending accepts share the pending pipe. A caller's own
+        // deadline includes the time spent waiting for exclusive access.
+        let mut next = listener.server.lock().await;
+        next.connect().await?;
+        let replacement = create(&listener.name, false)?;
+        Ok(connection(std::mem::replace(&mut *next, replacement), 0))
+    })
+    .await
 }
+
 pub async fn rv_local_connect(path:PathBuf,ms:u64)->Result<Option<LocalStream>,String> {
     let name=pipe_name(&path).map_err(|e|e.to_string())?;
     connect_with(ms, async || {
