@@ -92,3 +92,17 @@ impl PartialEq for View {
     }
 }
 impl Eq for View {}
+
+mod host {
+    use std::convert::TryFrom as _;
+
+    // Perform the platform-sized allocation once before copying any text.
+    pub(super) fn rv_repeated_space(width: u64, count: u64) -> String {
+        let size = width.checked_mul(count).and_then(|n| usize::try_from(n).ok());
+        String::with_capacity(size.expect("repeat count exceeds platform size"))
+    }
+
+    pub(super) fn rv_printable_scalar(point: u64) -> bool {
+        char::from_u32(point as u32).is_some_and(|ch| ch.escape_debug().count() == 1)
+    }
+}

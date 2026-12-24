@@ -376,3 +376,34 @@ fn test_text_lazy_segments() -> result<unit> {
     test.equal([for p in upper { p }], [65, 83, 83, 0]);
     ok(())
 }
+
+fn test_text_byte_edges() -> result<unit> {
+    for end in [~0, 11, 3, 4, 6, 8] {
+        test.equal(t.get_range("é雪🦔", 0, some(end), false), none::<text>());
+    }
+    test.equal(t.get_range("é雪🦔", 2, some(4), true), some("雪"));
+    test.equal(t.get_range("é雪🦔", 2, some(2), false), some(""));
+    test.equal(t.get_range("é雪🦔", 5, none(), false), some("🦔"));
+    test.equal(t.get_range("é雪🦔", 3, none(), false), none::<text>());
+    test.equal(t.get_range("é雪🦔", 0, none(), true), none::<text>());
+    test.equal(t.get_range("", 0, some(0), true), none::<text>());
+    test.equal(t.get_range("abcd", 3, some(2), false), none::<text>());
+    test.equal(t.get_range("abcd", 0, some(4), false), some("abcd"));
+    test.equal(t.repeat("", ~0), "");
+    test.equal(t.debug_literal("a\"'\u{0}\t\r\n\\Σ雪🦔"), "\"a\\\"'\\0\\t\\r\\n\\\\Σ雪🦔\"");
+    test.equal(t.debug_literal("\u{1}\u{7f}\u{85}\u{301}"), "\"\\u{1}\\u{7f}\\u{85}\\u{301}\"");
+    trials(|n| {
+        let count = n % 29;
+        let value = t.repeat("雪β🦔", count);
+        test.equal(value, text_join([for i in 0..count { "雪β🦔" }], ""));
+        test.equal(t.starts_with(value + "A", value), true);
+        test.equal(t.ends_with("A" + value, value), true);
+        test.equal(t.starts_with(value, value + "a"), false);
+        test.equal(t.ends_with(value, "a" + value), false);
+        test.equal(t.starts_with("雪" + value, "a"), false);
+        test.equal(t.ends_with(value + "雪", "a"), false);
+        test.equal(t.starts_with("A" + value, "B" + value), false);
+        test.equal(t.ends_with(value + "A", value + "B"), false);
+        ok(())
+    })
+}

@@ -400,6 +400,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((source, include_str!("../core/text/text_case.rv")));
                 inputs.push((Path::new("core/text/text_views.rv"), include_str!("../core/text/text_views.rv")));
                 inputs.push((Path::new("core/text/text_segments.rv"), include_str!("../core/text/text_segments.rv")));
+                inputs.push((Path::new("core/text/text_ranges.rv"), include_str!("../core/text/text_ranges.rv")));
                 inputs.push((Path::new("core/decimal.rv"), include_str!("../core/decimal.rv")));
                 inputs.push((Path::new("core/text/decimal_shortest.rv"), include_str!("../core/text/decimal_shortest.rv")));
                 inputs.push((Path::new("core/text/text_decimal.rv"), include_str!("../core/text/text_decimal.rv")));

@@ -18,6 +18,11 @@ macro_rules! forward {
 }
 
 forward! {
+    rv_debug_literal(value: String) -> String;
+    rv_get_range(value: String, start: u64, end: Option<u64>, inclusive: bool) -> Option<String>;
+    rv_repeat(value: String, count: u64) -> String;
+    rv_starts_with(value: String, prefix: String) -> bool;
+    rv_ends_with(value: String, suffix: String) -> bool;
     rv_iter_codepoints(source: String) -> Codepoints;
     rv_iter_lowercase(source: String) -> Lowercase;
     rv_iter_uppercase(source: String) -> Uppercase;
