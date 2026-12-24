@@ -78,6 +78,8 @@ def main():
     assert {"git.open", "git.https_credentials", "git.clone", "git.clone_public",
             "git.clone_https"} <= set(functions["git"]["rustv"])
     assert {"git.clone_external", "git.fetch_external"} <= set(functions["git"]["rustv"])
+    assert {"git.fetch_update_public", "git.fetch_update_https", "git.update_public",
+            "git.update_https"} <= set(functions["git"]["rustv"])
     assert "git.mirror" in functions["git"]["rustv"]
     assert {"git.update_status"} <= set(functions["git"]["rustv"])
     assert {"git.fetch_update", "git.fetch_update_at", "git.update"} <= set(functions["git"]["rustv"])

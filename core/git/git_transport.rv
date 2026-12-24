@@ -168,3 +168,27 @@ fn _public_args(bool cloning, text remote) -> list<text> {
     }
     argv
 }
+
+// Refuse an untrusted address before acquiring the repository lock or
+// reading any local configuration.
+fn fetch_update_public(option<_Remote> parsed, fn() -> option<_Remote> transport) -> result<unit> {
+    _anonymous(_public_http(parsed,transport))
+}
+
+fn fetch_update_https(_Remote origin, option<_Remote> parsed,
+                      fn() -> option<_Remote> transport) -> result<unit> {
+    _authorized(_permits(origin,parsed,transport))
+}
+
+// A combined operation may only apply the plan for the original URL.
+// No-op results have no plan. Leave branch labels and missing-upstream
+// handling to the same rules as an agent-backed update.
+fn update_public(text status, fn() -> bool pinned) -> result<option<text>> {
+    if status == "behind" { _anonymous(pinned())?; }
+    update(status)
+}
+
+fn update_https(text status, fn() -> bool pinned) -> result<option<text>> {
+    if status == "behind" { _authorized(pinned())?; }
+    update(status)
+}

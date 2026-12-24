@@ -58,7 +58,7 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - `core/git/git_update.rv` checks the expected origin first, then repository state, changed paths and detached HEAD. Each probe can fail or block later work. Run `python3 tools/contracts.py stdlib.git` with the generated dirty worktree and a local bare origin.
 
-- `fetch_update_at` rechecks both the selected remote name and address. `fetch_update` reads shorthand only when the status needs it. A missing upstream reports the local branch. The combined `git.update` still returns the short legacy status or an error when there is no upstream.
+- `fetch_update_at` rechecks both the selected remote name and address. `fetch_update` reads shorthand only when the status needs it. A missing upstream reports the local branch. A combined anonymous or credentialed fast-forward must carry the exact URL requested by the caller. The combined `git.update` still returns the short legacy status or an error when there is no upstream.
 
 - `apply_update` verifies local and tracking references under one libgit2 transaction before repeating the preflight. Keep those locks through safe checkout and reference publication. Run `python3 tests/library/git_updates.py` to exercise changes between inspection and application.
 

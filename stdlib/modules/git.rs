@@ -409,25 +409,40 @@ pub fn rv_fetch_update_public(
     repo: Repository,
     address: String,
 ) -> TaskFuture<Result<FetchedUpdate, String>> {
-    if !public_http(&address) {
-        return Box::pin(async { Err("expected an anonymous HTTP(S) remote".into()) });
+    if let Err(issue) = checked_public_fetch(&address) {
+        return Box::pin(async move { Err(issue) });
     }
     fetch_update(repo, Some(address), TransportAuth::Anonymous, None)
 }
 
-pub fn rv_fetch_external(sdk: PathBuf, repo: Repository, address: String, exporting: bool, quiet: bool) -> TaskFuture<Result<FetchedUpdate, String>> {
-    if !public_http(&address) { return Box::pin(async {Err("expected an anonymous HTTP(S) remote".into())}); }
-    fetch_update(repo, Some(address), TransportAuth::Anonymous, Some(ExternalTransport { sdk, exporting, quiet }))
+fn checked_public_fetch(address: &str) -> Result<(), String> {
+    rustv::rv_fetch_update_public(parsed_remote(address), || transport_remote(address))
 }
+
+pub fn rv_fetch_external(
+    sdk: PathBuf,
+    repo: Repository,
+    address: String,
+    exporting: bool,
+    quiet: bool,
+) -> TaskFuture<Result<FetchedUpdate, String>> {
+    if let Err(issue) = checked_public_fetch(&address) {
+        return Box::pin(async move { Err(issue) });
+    }
+    let external = ExternalTransport { sdk, exporting, quiet };
+    fetch_update(repo, Some(address), TransportAuth::Anonymous, Some(external))
+}
+
 pub fn rv_fetch_update_https(
     repo: Repository,
     address: String,
     pair: HttpsCredentials,
 ) -> TaskFuture<Result<FetchedUpdate, String>> {
-    if !pair.permits(&address) {
-        return Box::pin(async {
-            Err("remote differs from the authorized Git credential origin".into())
-        });
+    let result = rustv::rv_fetch_update_https(endpoint(&pair.origin), parsed_remote(&address), || {
+        transport_remote(&address)
+    });
+    if let Err(issue) = result {
+        return Box::pin(async move { Err(issue) });
     }
     fetch_update(repo, Some(address), TransportAuth::Https(pair), None)
 }
@@ -565,28 +580,39 @@ pub fn rv_apply_update(update: FetchedUpdate) -> TaskFuture<Result<String, Strin
 
 fn finish_update(
     fetched: TaskFuture<Result<FetchedUpdate, String>>,
+    finish: impl FnOnce(&FetchedUpdate) -> Result<Option<String>, String> + Send + 'static,
 ) -> TaskFuture<Result<String, String>> {
     Box::pin(async move {
         let fetched = fetched.await?;
-        if let Some(status) = rustv::rv_update(fetched.p_status.clone())? {
+        if let Some(status) = finish(&fetched)? {
             return Ok(status);
         }
         rv_apply_update(fetched).await
     })
 }
 
+fn pinned(fetched: &FetchedUpdate, address: &str) -> bool {
+    fetched.plan.as_ref().and_then(|plan| plan.expected.as_deref()) == Some(address)
+}
+
 pub fn rv_update(repo: Repository) -> TaskFuture<Result<String, String>> {
-    finish_update(rv_fetch_update(repo))
+    finish_update(rv_fetch_update(repo), |f| rustv::rv_update(f.p_status.clone()))
 }
+
 pub fn rv_update_public(repo: Repository, address: String) -> TaskFuture<Result<String, String>> {
-    finish_update(rv_fetch_update_public(repo, address))
+    finish_update(rv_fetch_update_public(repo, address.clone()), move |f| {
+        rustv::rv_update_public(f.p_status.clone(), || pinned(f, &address))
+    })
 }
+
 pub fn rv_update_https(
     repo: Repository,
     address: String,
     pair: HttpsCredentials,
 ) -> TaskFuture<Result<String, String>> {
-    finish_update(rv_fetch_update_https(repo, address, pair))
+    finish_update(rv_fetch_update_https(repo, address.clone(), pair), move |f| {
+        rustv::rv_update_https(f.p_status.clone(), || pinned(f, &address))
+    })
 }
 
 pub fn rv_commit(repo: Repository) -> TaskFuture<Result<String, String>> {

@@ -495,7 +495,7 @@ Inspect an update by fetching from the expected anonymous HTTP or HTTPS origin. 
 
 ### `git.update_public`
 
-Fetch from a specified public HTTP or HTTPS origin and apply an eligible fast-forward. Check the returned status for an origin mismatch, local edits or a branch that cannot advance.
+Fetch from a specified public HTTP or HTTPS origin and apply an eligible fast-forward. The plan must still identify the requested URL. Check the returned status for an origin mismatch, local edits or a branch that cannot advance.
 
 ## Use an origin-scoped HTTPS account
 
@@ -537,7 +537,7 @@ Fetch from the expected HTTPS origin and return an update plan without advancing
 
 ### `git.update_https`
 
-Fetch and fast-forward a clean, eligible checkout with origin-scoped HTTPS credentials. A different configured origin prevents updating. Credential, fetch and checkout failures can return errors.
+Fetch and fast-forward a clean, eligible checkout with origin-scoped HTTPS credentials. Both the fetched plan and the configured origin must match the requested URL. Credential, fetch and checkout failures can return errors.
 
 ## Allow the SDK transport fallback
 

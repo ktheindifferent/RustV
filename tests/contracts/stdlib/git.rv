@@ -921,3 +921,40 @@ fn test_git_sdk_arguments() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_pinned_transfers() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing repository"); };
+    let repo = git.open(root)?;
+    let grant = git.https_credentials("https://example.org","name","secret")?;
+    let public = "expected an anonymous HTTP(S) remote";
+    let denied = "remote differs from the authorized Git credential origin";
+    for bad in ["file:///absent","ssh://git@example.org/repo","https://example.org/repo?"] {
+        test.expect(failed_with(git.fetch_update_public(repo,bad),public),bad);
+        test.expect(failed_with(git.fetch_external(root,repo,bad,false,true),public),bad);
+        test.equal(git.update_public(repo,bad),err(public));
+    }
+    for bad in ["http://example.org","https://other.example.org","https://example.org:8443/repo",
+                "https://example.org/repo#","https://user@example.org/repo"] {
+        test.expect(failed_with(git.fetch_update_https(repo,bad,grant),denied),bad);
+        test.equal(git.update_https(repo,bad,grant),err(denied));
+    }
+    trials(|n| {
+        let pair = _Remote("https","example.org",none(),true,true);
+        let remote = _Remote("https","example.org",none(),false,true);
+        let changed = _Remote("https","example.org",some(1+n%442),false,true);
+        test.equal(fetch_update_public(some(remote),|| some(remote)),ok(()));
+        test.equal(fetch_update_public(some(remote),|| some(changed)),err(public));
+        test.equal(fetch_update_https(pair,some(remote),|| some(remote)),ok(()));
+        test.equal(fetch_update_https(pair,some(changed),|| some(changed)),err(denied));
+        test.equal(update_public("behind",|| false),err(public));
+        test.equal(update_https("behind",|| false),err(denied));
+        test.equal(update_public("behind",|| true),ok(none()));
+        test.equal(update_https("behind",|| true),ok(none()));
+        let statuses = ["up_to_date","dirty","detached","origin_mismatch","ahead work",
+                        "diverged work","no_upstream work"];
+        let status = statuses[n%list_len(statuses)];
+        test.equal(update_public(status,|| false),update(status));
+        test.equal(update_https(status,|| false),update(status));
+        ok(())
+    })
+}

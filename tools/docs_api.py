@@ -143,6 +143,7 @@ ADAPTER_SIGNATURES = {
     "git.commit", "git.head_commit", "git.blob", "git.snapshot_text", "git.sha256_checkout",
     "git.open", "git.https_credentials", "git.clone", "git.clone_public", "git.clone_https",
     "git.clone_external", "git.fetch_external",
+    "git.fetch_update_public", "git.fetch_update_https", "git.update_public", "git.update_https",
     "git.mirror",
     "git.update_status",
     "git.fetch_update", "git.fetch_update_at", "git.update",
