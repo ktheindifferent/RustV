@@ -329,40 +329,24 @@ impl<T> rustv_std::RvAction<(bool,), ()> for Shutdown<'_, T> {
     }
 }
 
-use policy::rv__Take as Take;
-
-struct Receive<'a, T> {
-    queue: &'a mut mpsc::Receiver<T>,
-    closing: &'a Cancellation,
-    output: Option<T>,
-}
-
-impl<T> rustv_std::RvAction<(Take,), bool> for Receive<'_, T> {
-    async fn rv_invoke(&mut self, (step,): (Take,)) -> bool {
-        match step {
-            Take::v_Listen => {
-                let Some(message) = race(self.queue.recv(), self.closing.local(), true).await else {
-                    return false;
-                };
-                self.output = message;
-            }
-            Take::v_Seal => self.queue.close(),
-            Take::v_Drain => self.output = self.queue.recv().await,
-        }
-        true
-    }
-}
-
 pub async fn rv_receive<T>(receiver: Receiver<T>) -> Option<T> {
+    use state::rv__Take as Take;
     let _wait = rustv_std::trace::waiting("task.receive", || {
         receiver.0.queue.try_lock().ok().map(|q| (q.len(), q.max_capacity()))
     });
     let mut queue = receiver.0.queue.lock().await;
-    let buffered = !queue.is_empty();
     let closing = &receiver.0.closing;
-    let mut read = Receive { queue: &mut queue, closing, output: None };
-    policy::rv_receive(buffered, closing.stopped(), &mut read).await;
-    read.output
+    match state::rv_receive(!queue.is_empty(), closing.stopped()) {
+        Take::v_Drain => return queue.recv().await,
+        Take::v_Listen => {
+            if let Some(message) = race(queue.recv(), closing.local(), true).await {
+                return message;
+            }
+        }
+        Take::v_Seal => {}
+    }
+    queue.close();
+    queue.recv().await
 }
 
 pub async fn rv_try_receive<T>(receiver: Receiver<T>) -> Result<Option<T>, String> {
