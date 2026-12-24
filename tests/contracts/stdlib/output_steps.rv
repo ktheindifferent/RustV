@@ -121,3 +121,59 @@ fn test_output_interrupted_text() -> result<unit> {
         ok(())
     })
 }
+
+fn test_output_standard_stream() -> result<unit> {
+    trials(|n| {
+        let mut calls = list<int>();
+        let mut checks = 0;
+        let why = "flush "+int_text(n);
+        let result = commit(false,|step| {
+            push(calls,operation(step));
+            if n%2==1 { return err(error.new(why)); }
+            ok(())
+        });
+        test.equal(result,if n%2==1 { err(why) } else { ok(()) });
+        test.equal(calls,[7]);
+        let rejected = commit_until(false,|| {
+            checks += 1;
+            true
+        },|step| {
+            push(calls,operation(step));
+            ok(())
+        });
+        test.equal(rejected,err("commit_until needs a staged file"));
+        test.equal(checks,0);
+        discard(false,|step| {
+            push(calls,operation(step));
+            ok(())
+        })?;
+        test.equal(calls,[7]);
+        let failed = discard(true,|step| {
+            push(calls,operation(step));
+            err(error.new("take"))
+        });
+        test.equal(failed,err("take"));
+        test.equal(calls,[7,1]);
+        ok(())
+    })
+}
+
+fn test_output_stage_refusal() -> result<unit> {
+    trials(|n| {
+        let target = path("target"+int_text(n));
+        let mut creates = 0;
+        let why = "status "+int_text(n);
+        let lookup = stage(target,err(error.new(why)),|mode,prior| {
+            creates += 1;
+            ok(mode)
+        });
+        test.equal(lookup,err(why));
+        let invalid = stage(target,ok(some((false,n))),|mode,prior| {
+            creates += 1;
+            ok(mode)
+        });
+        test.equal(invalid,err("refusing to replace a non-regular file: target"+int_text(n)));
+        test.equal(creates,0);
+        ok(())
+    })
+}

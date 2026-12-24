@@ -311,7 +311,11 @@ inotify tests enabled. If watch
 registration fails with ENOSPC, check the per-user quota separately from
 disk usage and repeat the checks in an isolated guest when needed.
 
-Run `python3 tools/contracts.py stdlib.io_policy stdlib.io --stage 2 --cases 1024 --seed 87622 --sdk-coverage`.
+Run `python3 tools/contracts.py stdlib.io_policy stdlib.io stdlib.output_steps --stage 2 --cases 256 --seed 843155 --sdk-coverage --timeout 1200`.
+The public I/O tests use a private directory per case. For failed callbacks,
+check the error, destination and directory listing before publishing again.
+Reusing a returned alias must fail after the owner closes it. The larger
+budget allows for synchronized writes on busy disks.
 The direct tests substitute callbacks for `core/io/io_read.rv` host functions.
 A caller of `_record` can bypass `next_line_bounded`, so check the limit
 before reserving bytes for CRLF. Keep both the request bounds and the

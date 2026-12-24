@@ -344,3 +344,114 @@ fn test_io_scope_expiry() -> result<unit> {
         ok(())
     })
 }
+
+fn test_io_failed_scope_cleanup() -> result<unit> {
+    let dir = fs.temporary()?;
+    let file = fs.join(dir.path,"destination");
+    let marker = fs.join(dir.path,"unexpected");
+    trials(|n| {
+        let missing = fs.join(dir.path,"absent"+int_text(n));
+        let read = io.with_reader(missing,|input| fs.replace_text(marker,"reader"));
+        let write = io.with_writer(dir.path,|output| fs.replace_text(marker,"writer"));
+        test.expect(is_err(read) && is_err(write),"open failure");
+        test.expect(!fs.exists(marker)?,"callback must not run after open failure");
+        let before = "stable λ "+int_text(n);
+        let after = "new 雪 "+int_text(draw(n,0));
+        fs.replace_text(file,before)?;
+        let left = text.byte_len(before);
+        let loaded = io.with_reader(file,|reader| {
+            let bytes_read = io.read_all(reader,left)?;
+            test.equal(bytes_read,encoding.bytes(before));
+            return err::<int>("read callback "+int_text(n));
+        });
+        test.equal(loaded,err("read callback "+int_text(n)));
+        let failed = io.with_writer(file,|out| {
+            let alias = out;
+            test.expect(is_err(io.discard(alias)),"callback cannot discard the owner's writer");
+            io.write_text_to(out,after)?;
+            io.flush(alias)?;
+            test.equal(fs.read_text_bounded(file,left)?,before);
+            // Propagate a nested read error after a successful staged write.
+            let consumed = io.with_reader(file,|input| {
+                test.equal(io.read_all(input,left)?,encoding.bytes(before));
+                return err::<int>("source failed "+int_text(n));
+            })?;
+            ok(consumed)
+        });
+        test.equal(failed,err("source failed "+int_text(n)));
+        test.equal(fs.read_text_bounded(file,left)?,before);
+        test.equal(list_len(fs.entries(dir.path)?),1);
+        let (saved,tag) = io.with_writer(file,|out| {
+            io.write_text_to(out,after)?;
+            ok((out,n))
+        })?;
+        test.equal(tag,n);
+        test.expect(is_err(io.flush(saved)) && is_err(io.commit(saved)) &&
+                    is_err(io.discard(saved)),"writer escaped its scope");
+        let reader = io.with_reader(file,|input| ok(input))?;
+        test.expect(is_err(io.tell(reader)) && is_err(io.seek(reader,0)) &&
+                    is_err(io.peek_byte(reader)),"reader escaped its scope");
+        test.expect(is_err(io.write_lines(saved,[after])),"write after close");
+        test.expect(is_err(io.copy_up_to(reader,saved,1)),"read after close");
+        test.expect(is_err(io.copy_bounded(reader,saved,0)),"peek after close");
+        test.expect(is_err(io.copy_bounded(io.open(file)?,saved,1)),"copy to closed writer");
+        test.equal(fs.read_text_bounded(file,text.byte_len(after))?,after);
+        test.equal(list_len(fs.entries(dir.path)?),1);
+        ok(())
+    })
+}
+
+fn test_io_fold_recovery() -> result<unit> {
+    let dir = fs.temporary()?;
+    let file = fs.join(dir.path,"records");
+    let data = "a\nb\r\n雪1234\nnext\n";
+    let raw = encoding.bytes(data);
+    let length = bytes.len(raw);
+    fs.create_text(file,data)?;
+    trials(|n| {
+        let line_reader = io.open(file)?;
+        let limit = 1+n%6;
+        let lines = io.fold_lines(line_reader,limit,0,|count,number,value| {
+            test.equal(number,count+1);
+            test.equal(value,if number==1 { "a" } else { "b" });
+            ok(count+1)
+        });
+        test.equal(lines,err(f"line 3: line exceeds {limit} bytes"));
+        test.equal(io.next_line_bounded(line_reader,4)?,some("next"));
+        test.equal(io.next_line_bounded(line_reader,4)?,none());
+
+        let chunks = io.open(file)?;
+        let bad = [0,16777217,MAX_INT][n%3];
+        let rejected = io.fold_chunks(chunks,bad,0,|total,offset,part| ok(total+bytes.len(part)));
+        test.equal(rejected,err("byte 0: read size must be between 1 byte and 16 MiB"));
+        test.equal(io.tell(chunks)?,0);
+        let width = 1+draw(n,0)%length;
+        let stop = (draw(n,1)%length)/width*width;
+        let result = io.for_each_chunk(chunks,width,|offset,part| {
+            test.equal(part,raw[offset..offset+bytes.len(part)]);
+            if offset==stop { return err("stop"); }
+            ok(())
+        });
+        test.equal(result,err(f"byte {stop}: stop"));
+        let next = if stop+width < length { stop+width } else { length };
+        test.equal(io.tell(chunks)?,next);
+        test.equal(io.read_all(chunks,length)?,raw[next..]);
+
+        let json_reader = io.open(file)?;
+        let err(reason) = io.next_json_line::<int>(json_reader,4) else { return err("invalid JSON accepted"); };
+        test.equal(io.next_line_bounded(json_reader,4)?,some("b"));
+        let folded = io.fold_json_lines::<int,int>(io.open(file)?,4,0,|s,i,x| ok(s+x));
+        test.equal(folded,err("line 1: "+reason));
+        let short = io.open(file)?;
+        // Reject an invalid limit before reading. A valid limit on an
+        // oversized record consumes that record through its delimiter.
+        test.equal(io.next_json_line::<int>(short,bad),
+            err("line limit must be between 1 byte and 16 MiB"));
+        test.equal(io.tell(short)?,0);
+        test.equal(io.next_line_bounded(short,4)?,some("a"));
+        test.equal(io.next_line_bounded(short,4)?,some("b"));
+        test.equal(io.next_json_line::<int>(short,limit),err(f"line exceeds {limit} bytes"));
+        test.equal(io.next_line_bounded(short,4)?,some("next"));
+        ok(())
+    })
+}

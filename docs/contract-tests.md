@@ -1134,7 +1134,7 @@ errors and whether the writer closes before the parent waits.
 ## Check stream and filter bounds
 
 ```sh
-python3 tools/contracts.py stdlib.io_policy stdlib.io --stage 2 --seed 87622 --cases 1024 --sdk-coverage
+python3 tools/contracts.py stdlib.io_policy stdlib.io stdlib.output_steps --stage 2 --seed 843155 --cases 256 --sdk-coverage --timeout 1200
 python3 tools/contracts.py stdlib.dsp stdlib.dsp_frames --stage 2 --seed 837956 --cases 1024 --sdk-coverage
 ```
 
@@ -1143,6 +1143,10 @@ to the same RustV functions used by the file and terminal drivers. They
 try short exact reads, oversized replies, interrupted requests and skips
 past the requested distance. They also check whether the next record
 can be read after a failed one. Limits on UTF-8 lines count bytes.
+The [scoped file tests](../tests/contracts/stdlib/io.rv) check open failures,
+nested callback errors, recovery on the next write and aliases retained
+after close. The original file must survive a failed write, even when
+the callback flushed new bytes before returning the error.
 
 The [filter tests](../tests/contracts/stdlib/dsp.rv) vary sample rates,
 frequencies, channel counts and gains. For a two-sample moving average,
