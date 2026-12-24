@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native task groups, ordered concurrency and cancellable operations.
-use super::task_channels::{timed, until, Cancellation};
+use super::task_channels::{timed, until, Cancellation, Timed, Until};
 use rustv_std::RvList;
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::task::JoinSet;
@@ -62,12 +62,22 @@ pub async fn rv_next<T: 'static>(group: Group<T>) -> Result<Option<T>, String> {
     }).await
 }
 
+async fn completion<T: 'static>(output: &mut Option<T>, group: Group<T>) -> Result<bool, String> {
+    // A pending poll_join_next leaves the job in the group on interruption.
+    *output = rv_next(group).await?;
+    Ok(output.is_some())
+}
+
 pub async fn rv_next_timeout<T: 'static>(
     group: Group<T>,
     milliseconds: u64,
 ) -> Result<Option<Option<T>>, String> {
-    // poll_join_next leaves the pending job in the set on timeout.
-    timed(milliseconds, rv_next(group)).await.transpose()
+    let mut output = None;
+    let decision = {
+        let read = std::pin::pin!(completion(&mut output, group));
+        policy::rv_next_timeout(milliseconds, Timed(read)).await?
+    };
+    Ok(decision.map(|found| if found { output } else { None }))
 }
 
 pub async fn rv_pending<T: 'static>(group: Group<T>) -> u64 {
@@ -346,5 +356,10 @@ pub async fn rv_next_until<T: 'static>(
     group: Group<T>,
     token: Cancellation,
 ) -> Result<Option<Option<T>>, String> {
-    until(&token, rv_next(group)).await.transpose()
+    let mut output = None;
+    let decision = {
+        let read = std::pin::pin!(completion(&mut output, group));
+        policy::rv_next_until(Until(&token, read)).await?
+    };
+    Ok(decision.map(|found| if found { output } else { None }))
 }

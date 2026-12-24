@@ -184,7 +184,7 @@ Wait for the next job to finish. Success gives `some(value)` for a completion or
 
 ### `task.next_timeout`
 
-Wait up to the requested milliseconds for one completion. After `?`, `none()` means timeout, `some(none())` means an empty group, and `some(some(value))` carries the result. Timeout leaves pending jobs in the group.
+Wait up to the requested milliseconds for one completion. After `?`, `none()` means timeout, `some(none())` means an empty group, and `some(some(value))` carries the result. Zero polls the group once. Timeout leaves pending jobs in the group.
 
 ## Remember and consume a signal
 

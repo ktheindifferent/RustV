@@ -624,3 +624,18 @@ fn test_read_waits_keep_empty_distinct_from_a_message() -> result<unit> {
         ok(())
     })
 }
+
+fn test_interrupted_group_read_preserves_join_state() -> result<unit> {
+    trials(|n| {
+        let ms = [0,1,n,MAX_INT][n%4];
+        let mode = if ms == 0 { _Timer::Poll } else { _Timer::Timed(ms) };
+        let outcome = [none(),some(ok(false)),some(ok(true)),some(err("worker"))][n%4];
+        let expected = [ok(none()),ok(some(false)),ok(some(true)),err("worker")][n%4];
+        test.equal(next_timeout(ms,|action| {
+            test.equal(action,mode);
+            outcome
+        }),expected);
+        test.equal(next_until(|| outcome),expected);
+        ok(())
+    })
+}

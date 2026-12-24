@@ -488,3 +488,35 @@ async fn immediate_reads_of_ready_queues_do_not_need_a_timer_tick() {
         assert_eq!(item, Some(index));
     }
 }
+
+#[tokio::test]
+async fn interrupted_join_keeps_the_job_and_distinguishes_an_empty_group() {
+    struct Message(u64);
+    let group = rv_group::<Message>().await;
+    let empty = first_poll(rv_next_timeout(group.clone(), 0)).await.unwrap();
+    assert!(matches!(empty, Some(None)));
+    let gate = Arc::new(Notify::new());
+    rv_submit(group.clone(), gate.clone(), |ready| async move {
+        ready.notified().await;
+        Message(42)
+    })
+    .await;
+    let pending = first_poll(rv_next_timeout(group.clone(), 0)).await.unwrap();
+    assert!(pending.is_none());
+    let token = rv_cancellation().await;
+    rv_cancel(token.clone()).await;
+    gate.notify_one();
+    assert!(rv_next_until(group.clone(), token).await.unwrap().is_none());
+    assert_eq!(rv_pending(group.clone()).await, 1);
+    let done = rv_next_until(group.clone(), rv_cancellation().await).await.unwrap();
+    assert_eq!(done.unwrap().unwrap().0, 42);
+    assert_eq!(rv_pending(group).await, 0);
+}
+
+#[tokio::test]
+async fn repeated_empty_group_polls_stay_distinct_from_a_timeout() {
+    let empty = rv_group::<u64>().await;
+    for _ in 0..512 {
+        assert_eq!(first_poll(rv_next_timeout(empty.clone(), 0)).await, Ok(Some(None)));
+    }
+}

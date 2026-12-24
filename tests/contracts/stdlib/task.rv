@@ -384,3 +384,23 @@ fn test_read_timeouts_leave_future_messages_available() -> result<unit> {
         ok(())
     })
 }
+
+fn test_join_deadlines_distinguish_empty_and_pending() -> result<unit> {
+    trials(|n| {
+        let root = task.cancellation();
+        let gate = task.cancellation();
+        let jobs: task.Group<int> = task.group();
+        test.equal(task.next_timeout(jobs,0)?,some(none()));
+        task.submit(jobs,n,|value| {
+            task.wait_cancelled(gate);
+            value
+        });
+        test.equal(task.next_timeout(jobs,0)?,none());
+        test.expect(task.cancel(gate),"release worker");
+        test.equal(task.next_until(jobs,task.deadline(root,0))?,none());
+        test.equal(task.pending(jobs),1);
+        test.equal(task.next_until(jobs,root)?,some(some(n)));
+        test.equal(task.next_until(jobs,root)?,some(none()));
+        ok(())
+    })
+}

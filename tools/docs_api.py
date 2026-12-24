@@ -153,6 +153,7 @@ ADAPTER_SIGNATURES = {
     "task.deadline", "task.is_cancelled", "task.cancel",
     "task.wait_cancelled_timeout", "task.send_until",
     "task.timeout", "task.run_until",
+    "task.next_timeout", "task.next_until",
     "task.next",
     "task.receive_timeout", "task.receive_until",
     "task.channel_of", "task.receive", "task.close",

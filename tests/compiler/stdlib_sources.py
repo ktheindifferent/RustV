@@ -240,6 +240,7 @@ def main():
     assert {"task.deadline", "task.is_cancelled", "task.cancel"} <= set(functions["task"]["rustv"])
     assert {"task.wait_cancelled_timeout", "task.send_until"} <= set(functions["task"]["rustv"])
     assert {"task.timeout", "task.run_until"} <= set(functions["task"]["rustv"])
+    assert {"task.next_timeout", "task.next_until"} <= set(functions["task"]["rustv"])
     assert {"task.next"} <= set(functions["task"]["rustv"])
     assert {"task.receive_timeout", "task.receive_until"} <= set(functions["task"]["rustv"])
     assert {"task.channel_of", "task.receive", "task.close"} <= set(functions["task"]["rustv"])
