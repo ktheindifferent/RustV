@@ -462,4 +462,4 @@ Serialize JSON through a Zstandard encoder into a temporary file, sync it and pu
 
 ### `json.read_zstd`
 
-Read a regular Zstandard-compressed JSON file into the expected RustV type. Both file size and decoded byte count are bounded. The RustV reader accepts concatenated frames, skips metadata frames, checks optional content checksums and keeps up to 128 MiB of history. Snapshots must be readable without an external dictionary. Truncated streams and unused Huffman bits are errors. I/O, decompression, limit and type errors propagate.
+Read a regular Zstandard-compressed JSON file into the expected RustV type. Both file size and decoded byte count are bounded. The reader decodes records in field order. It buffers up to 64 KiB at a time and retains a partial token across reads. A single long string or number can still use more memory than one buffer. The RustV reader accepts concatenated frames, skips metadata frames, checks optional content checksums and keeps up to 128 MiB of history. Snapshots must be readable without an external dictionary. Truncated streams and unused Huffman bits are errors. I/O, decompression, limit and type errors propagate.

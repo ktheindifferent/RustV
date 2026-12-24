@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Deliver only whole tokens to a record visitor. The last token in a
+// read may span many pages. Scan each byte of it once to find its end,
+// then let the usual typed scanner validate its spelling and UTF-8.
+fn _page_cut(bytes data, mut bool quoted, mut bool escape) -> (int, bool, bool) {
+    let mut cut = 0;
+    for i in 0..length(data) {
+        let ch = byte_at(data, i);
+        if quoted {
+            if escape { escape = false; }
+            else if ch == 92 { escape = true; }
+            else if ch == 34 { quoted = false; cut = i + 1; }
+        } else if ch == 34 {
+            cut = i;
+            quoted = true;
+        } else if _space(ch) || ch == 44 || ch == 58 || ch == 91 || ch == 93 || ch == 123 || ch == 125 {
+            cut = i + 1;
+        }
+    }
+    (cut, quoted, escape)
+}
+
+// Carry absolute positions across refills while keeping the ordinary
+// text, byte range and JSONL entry points relative to their own origin.
+fn _page_source(_Source old, bytes data) -> _Source {
+    let (line, column) = _location(old, old.end);
+    _Source(data, 0, length(data), false, line, column)
+}

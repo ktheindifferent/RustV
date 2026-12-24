@@ -152,7 +152,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("websocket", [ROOT / f"core/{name}.rv" for name in websocket], "emit-sync")
     translate("stats_series", [ROOT / "core/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
-    scanner = ("utf8_decode", "json_string", "json_path", "json_scan", "json_raw", "json_stream", "storage", "storage_list",
+    scanner = ("utf8_decode", "json_string", "json_path", "json_scan", "json_raw", "json_pages", "json_stream", "storage", "storage_list",
                "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact", "desktop_messages", "vault_json", "service_json")
     translate("json_scan", [ROOT / f"core/{name}.rv" for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")

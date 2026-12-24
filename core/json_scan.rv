@@ -5,11 +5,15 @@ host fn text_data(text input) -> bytes;
 host fn length(bytes data) -> int;
 host fn fragment(bytes data, int start, int end) -> text;
 
-struct _Source(bytes data, int origin, int end, bool open);
+struct _Source(bytes data, int origin, int end, bool open, int line, int column);
+
+fn _range_source(bytes data, int start, int end, bool open) -> _Source {
+    _Source(data, start, end, open, 1, 0)
+}
 
 fn _source(text input) -> _Source {
     let data = text_data(input);
-    _Source(data, 0, length(data), false)
+    _range_source(data, 0, length(data), false)
 }
 
 fn _space(int ch) -> bool {
@@ -31,8 +35,8 @@ fn _skip(_Source src, mut int at) -> int {
 // Columns count bytes from the last LF. Each read starts a new diagnostic
 // at the cursor, even when several records share one input allocation.
 fn _location(_Source src, int at) -> (int, int) {
-    let mut line = 1;
-    let mut column = 0;
+    let mut line = src.line;
+    let mut column = src.column;
     for i in src.origin..at {
         if byte_at(src.data, i) == 10 { line += 1; column = 0; }
         else { column += 1; }
@@ -223,36 +227,74 @@ fn _separator(_Source src, int at, int close) -> result<unit> {
     ok(())
 }
 
-// Skip exactly one value without parsing numbers into machine types. Every
-// open container needs only its closing delimiter, regardless of nesting.
-fn _raw_end(_Source src, mut int at) -> result<int> {
-    let mut stack = list<int>();
+// Skip exactly one value without converting numbers or building a tree.
+// A refill can fall between any two tokens, even inside an unknown field.
+// Keep a closing delimiter for each open container and one pending action.
+enum _Expect { Item, First, Key, Colon, Separator }
+struct _Walk(list<int> closes, _Expect expect);
+
+fn _start_walk() -> _Walk { _Walk(list<int>(), _Expect::Item) }
+
+fn _walk(_Source src, mut int at, _Walk walk, bool last) -> result<(int, option<_Walk>)> {
+    let mut stack = walk.closes;
+    let mut expect = walk.expect;
     loop {
+        at = _skip(src, at);
+        if at == src.end && !last { return ok((at, some(_Walk(stack, expect)))); }
         let ch = _peek(src, at);
-        if ch == 91 || ch == 123 {
-            let close = ch + 2;
-            at = _skip(src, at + 1);
-            if at == src.end {
-                return err(_short(src, if close == 93 { "a list" } else { "an object" }));
+        match expect {
+            _Expect::First {
+                let close = stack[list_len(stack) - 1];
+                if at == src.end {
+                    return err(_short(src, if close == 93 { "a list" } else { "an object" }));
+                }
+                if ch != close {
+                    expect = if close == 93 { _Expect::Item } else { _Expect::Key };
+                    continue;
+                }
+                list_pop(stack);
+                at += 1;
             }
-            if _peek(src, at) == close { at += 1; }
-            else {
-                push(stack, close);
-                if close == 125 { at = _key(src, at, false)?.0; }
+            _Expect::Key {
+                if at == src.end { return err(_short(src, "an object")); }
+                if ch != 34 { return err(_unexpected(src, at, "key must be a string")); }
+                at = _quoted(src, at, false)?.0;
+                expect = _Expect::Colon;
                 continue;
             }
-        } else { at = _atom(src, at)?; }
-        loop {
-            let some(close) = list_pop(stack) else { return ok(at); };
-            at = _skip(src, at);
-            if _peek(src, at) == close { at += 1; continue; }
-            _separator(src, at, close)?;
-            push(stack, close);
-            at = _skip(src, at + 1);
-            if close == 125 { at = _key(src, at, false)?.0; }
-            break;
+            _Expect::Colon {
+                at = _typed_colon(src, at)?;
+                expect = _Expect::Item;
+                continue;
+            }
+            _Expect::Item {
+                if ch == 91 || ch == 123 {
+                    push(stack, ch + 2);
+                    at += 1;
+                    expect = _Expect::First;
+                    continue;
+                }
+                at = _atom(src, at)?;
+            }
+            _Expect::Separator {
+                let close = stack[list_len(stack) - 1];
+                if ch != close {
+                    _separator(src, at, close)?;
+                    at += 1;
+                    expect = if close == 93 { _Expect::Item } else { _Expect::Key };
+                    continue;
+                }
+                list_pop(stack);
+                at += 1;
+            }
         }
+        if list_len(stack) == 0 { return ok((at, none())); }
+        expect = _Expect::Separator;
     }
+}
+
+fn _raw_end(_Source src, int at) -> result<int> {
+    ok(_walk(src, at, _start_walk(), true)?.0)
 }
 
 fn _complete(_Source src, int end) -> result<unit> {

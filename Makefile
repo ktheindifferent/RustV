@@ -400,7 +400,7 @@ build/io_frame.rs: core/io_frame.rv build/rustv0 Makefile
 build/error.rs: core/error.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::error $<)
 
-JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_string.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_stream.rv core/storage.rv core/storage_list.rv \
+JSON_SCAN_SOURCES := core/utf8_decode.rv core/json_string.rv core/json_path.rv core/json_scan.rv core/json_raw.rv core/json_pages.rv core/json_stream.rv core/storage.rv core/storage_list.rv \
 	core/json_value.rv core/decimal.rv core/json_numbers.rv core/json_parse.rv core/json_typed.rv core/json_access.rv core/json_compact.rv core/desktop_messages.rv core/vault_json.rv core/service_json.rv
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
@@ -558,7 +558,7 @@ WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
 WEB_SDK_SOURCES += stdlib/modules/tracing.rs stdlib/modules/tracing_types.rs build/tracing.rs
 WEB_SDK_SOURCES += stdlib/modules/json_scan.rs stdlib/modules/json_model.rs build/json_scan.rs build/json.rs
-WEB_SDK_SOURCES += stdlib/modules/json_input.rs stdlib/modules/json_tree.rs stdlib/modules/json_typed.rs stdlib/modules/json_stream.rs stdlib/modules/json_events.rs
+WEB_SDK_SOURCES += stdlib/modules/json_input.rs stdlib/modules/json_pages.rs stdlib/modules/json_tree.rs stdlib/modules/json_typed.rs stdlib/modules/json_stream.rs stdlib/modules/json_events.rs
 WEB_SDK_SOURCES += stdlib/modules/regex_text.rs build/regex.rs build/regex_template.rs
 WEB_SDK_SOURCES += stdlib/modules/seeded.rs build/random.rs build/seeded.rs
 build/light_pass.rs: core/light_pass.rv build/rustv0 Makefile
@@ -1276,6 +1276,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	python3 tests/structured_errors.py
 	python3 tests/detailed_errors.py
 	python3 tests/json_stream.py
+	python3 tests/json_snapshots.py
 	python3 tests/csv_typed.py
 	python3 tests/schema_migration.py
 	python3 tests/text_storage.py

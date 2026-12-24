@@ -4,7 +4,7 @@
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     fs::File,
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -61,7 +61,7 @@ fn read_snapshot(
     path: &Path,
     max_bytes: u64,
     max_decoded: u64,
-    deserialize: &mut dyn FnMut(&mut dyn Read) -> Result<(), String>,
+    deserialize: &mut dyn FnMut(&mut dyn BufRead) -> Result<(), String>,
 ) -> Result<(), String> {
     let file = open(path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
@@ -96,7 +96,7 @@ pub fn rv_read_zstd<T: serde::de::DeserializeOwned + Send + 'static>(
     Box::pin(worker(move || {
         let mut result = None;
         read_snapshot(&path, max_bytes, max_decoded, &mut |source| {
-            result = Some(serde_json::from_reader(source).map_err(|e| e.to_string())?);
+            result = Some(crate::json::read_pages(source)?);
             Ok(())
         })?;
         Ok(result.expect("successful JSON snapshot read"))

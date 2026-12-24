@@ -3,13 +3,15 @@
 
 #[path = "json_input.rs"]
 mod input;
+#[cfg(feature = "full")]
+pub(crate) use input::read_pages;
 
 fn typed<T: serde::de::DeserializeOwned>(
     value: &mut Option<T>,
     src: syntax::rv__Source,
     at: u64,
 ) -> syntax::rv__Read {
-    let mut reader = input::Reader { src, at, depth: 0 };
+    let mut reader = input::Reader::new(src, at);
     match events::read(&mut reader) {
         Ok(item) => {
             *value = Some(item);

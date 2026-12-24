@@ -565,6 +565,12 @@ before sync. `stdlib/modules/json_snapshot.rs` adapts native Zstandard and
 Serde streams and atomically publishes the temporary file. The extra byte
 read at the exact limit distinguishes EOF from a larger decoded payload.
 `tests/contracts/stdlib/json.rv` exercises both limits and failed replacement.
+`core/json_pages.rv` locates whole tokens in decoded pages. Carry the UTF-8
+byte column, quote and escape state across refills. The typed visitor in
+`stdlib/modules/json_input.rs` reads a page at a time and the RustV scanner
+walks unrequested containers iteratively. Retain field bytes only for a
+host that requests `RawValue`. Run `python3 tests/json_snapshots.py` to
+exercise split tokens, deep ignored fields, limits and diagnostics.
 
 `core/json_scan.rv` walks a raw value with an explicit stack. Only keys
 selected for comparison need to decode UTF-16 escapes. `core/json_raw.rv`
