@@ -321,6 +321,7 @@ embedded_modules! {
     "dsp" => include_str!("../stdlib/modules/dsp_types.rs"),
     "plot" => include_str!("../stdlib/modules/plot_types.rs"),
     "strokes" => include_str!("../stdlib/modules/strokes_types.rs"),
+    "psf" => include_str!("../stdlib/modules/psf_types.rs"),
     "tar" => include_str!("../stdlib/modules/tar_types.rs"),
     "multiboot" => include_str!("../stdlib/modules/multiboot_types.rs"),
     "devicetree" => include_str!("../stdlib/modules/devicetree_types.rs"),

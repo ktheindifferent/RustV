@@ -82,6 +82,8 @@ pub mod atlas;
 pub mod vision;
 #[path = "../stdlib/modules/strokes.rs"]
 pub mod strokes;
+#[path = "../stdlib/modules/psf.rs"]
+pub mod psf;
 #[path = "../stdlib/modules/tar.rs"]
 pub mod tar;
 #[path = "../stdlib/modules/multiboot.rs"]

@@ -24,6 +24,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`tar`](api/tar.md) | Read ustar, pax and GNU tar archives in memory, look up files through links and write reproducible ustar archives for boot images and initial RAM disks. |
 | [`elf`](api/elf.md) | Inspect objects and archives, produce ELF64 and check static load plans. |
 | [`devicetree`](api/devicetree.md) | Parse and build flattened devicetree blobs, follow aliases and decode memory, `reg` and `compatible` properties for ARM and RISC-V boards. |
+| [`psf`](api/psf.md) | Read PSF1 and PSF2 console fonts, look up glyphs through their Unicode tables, draw text in bitmap rows and write fonts for a kernel console. |
 | [`multiboot`](api/multiboot.md) | Find and write Multiboot2 image headers, and parse or build GRUB boot information with modules, memory maps, framebuffers and ACPI tables. |
 | [`pe`](api/pe.md) | Map PE addresses and build relocatable x64 EFI applications. |
 | [`packed`](api/packed.md) | Define packed integers, bit fields, arrays and nested records once and generate hosted and heap-free RustV readers and writers. |

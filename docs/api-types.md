@@ -1026,6 +1026,10 @@ An image header found by `multiboot.find_header`: its byte offset in the file, t
 
 `int offset` · `int architecture` · `list<multiboot.HeaderTag> tags`
 
+### `psf.Font`
+
+A validated [PC Screen Font](api/psf.md) with its glyph size, glyph bitmaps and optional Unicode table. Its fields are private; use `psf.glyph`, `psf.row`, `psf.lookup` and the other operations to inspect it.
+
 ### `tar.Archive`
 
 A validated [tar archive](api/tar.md) with its entries, the offsets of their data and an index of member names. Its fields are private; use `tar.entries`, `tar.read` and the other operations to inspect it.

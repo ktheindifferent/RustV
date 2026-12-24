@@ -185,6 +185,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("physics", StandardLibrary::Modules),
     ("plot", StandardLibrary::Modules),
     ("process", StandardLibrary::Modules),
+    ("psf", StandardLibrary::Modules),
     ("qr", StandardLibrary::Modules),
     ("random", StandardLibrary::Modules),
     ("ranges", StandardLibrary::Modules),

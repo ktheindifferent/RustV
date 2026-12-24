@@ -56,6 +56,7 @@ pub mod fat;
 pub mod atlas;
 pub mod vision;
 pub mod strokes;
+pub mod psf;
 pub mod tar;
 pub mod multiboot;
 pub mod devicetree;
