@@ -912,6 +912,10 @@ The [exception linker](api/uefi.md#link-an-exception-handler) selects the entry 
 
 A linked freestanding program, ready to embed in an EFI application. Reuse it with different resources and memory settings.
 
+### `uefi.Function`
+
+A linked function covers `int size` bytes starting at `int offset` from the image base. Its display label is `text name`.
+
 ### `uefi.Summary`
 
 The relative `int entry` address, byte sizes for `int code`, `int constants` and `int globals`, and the number of absolute pointer `int relocations`. Code and constant sizes include page padding.
@@ -3103,6 +3107,10 @@ An [x64 IDT gate](api/native.md#prepare-x64-exception-tables) holds `int address
 ### `native.Fault`
 
 An [x64 exception](api/native.md#inspect-an-x64-fault) records `int vector`, `int error`, `int rip`, `int cs`, `int flags`, `int rsp`, `int ss`, `int cr2` and `int cr3`.
+
+### `native.Symbol`
+
+A function in the loaded kernel starts at `int address` and spans `int size` bytes. The queried instruction is `int offset` bytes into it. The one-based declaration location is `int line`, or zero without source information. Borrow the name and filename from the same boot record.
 
 ### `native.PageFault`
 

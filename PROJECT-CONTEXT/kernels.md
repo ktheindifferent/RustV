@@ -1,5 +1,7 @@
 # Kernel development
 
+Run `python3 tests/docs_api.py --from-source --stages` after building all three stages to compare emitted headers and slice modules. For examples in [the native API](../docs/api/native.md) keep records and options inside RustV functions. Export a wrapper with ABI-supported fields or buffers when a callback accepts a canvas, event or tick.
+
 [Build and boot a kernel](../docs/kernels.md) documents the x64 handoff. The RustV host command in `examples/os/compile.rv` injects a small typed entry adapter before `build-lib`. It runs the compiler directly with path arguments, keeps the archive in an owned temporary directory and stages the output after linking. A raw archive or object skips type checking. The application assumes a trusted x86-64 System V kernel object from a Linux compiler.
 
 - `core/buffer.rv` checks disjoint fixed-offset patches before applying them. `core/elf.rv` reads archives and ELF32/64 and emits ELF64. Segment permissions and section flags have different bit assignments. Keep declared zero-filled memory separate from stored bytes.
@@ -21,6 +23,10 @@ Run `python3 tools/contracts.py kernel.fault kernel.pages --stage 2 --cases 256`
 `--faults` and `--fault-handler` in `examples/os/compile.rv` opt a source kernel into this layout. `core/uefi_link.rv` selects entry modes before relocation. `core/uefi_fault.rv` emits one page of setup, terminal exception code and 256 fixed-stride stubs. The loader reserves 71 zero-fill pages after the memory map budget, before optional page storage. Keeping the space outside the serialized data saves 284 KiB per image. The two descriptor pages remain writable through LTR, then read-only after CR3 changes. `native.x64_fault_map` leaves four separate guards and the ordinary stack guard unmapped. Vector 255 handles abort only after LIDT. A second entry stops without calling RustV again.
 
 Run `make check-os`. `tests/uefi_qemu.rv` and `tests/uefi_faults.rv` share setup. Hold the QMP connection until the NMI arrival marker. Closing immediately can drop the command. `tests/native_fault.rv` deliberately hits a guard page or a bounds check in a disposable guest. The handler checks saved registers, the fault address and root. `tests/contracts/stdlib/uefi.rv` checks linker aliases, vector encodings, device combinations and file size. See [the kernel guide](../docs/kernels.md#stop-on-a-kernel-fault) for the terminal callback contract.
+
+`--symbols` is independent of the handoff mode. `core/uefi_link.rv` retains nonempty linked ELF function spans and recognizes the SDK's `rv_` names, including private `source_N` partitions. Compiler inlining can remove an entry. `examples/os/compile.rv` scans top-level function names with `std source` and records final path components and declaration lines only. `uefi.with_symbols` opts an image into the `RVSYMS01` extension. The fixed header stays 160 bytes. Resource offset 136 skips the aligned table, so existing resource and ACPI readers need no adjustment.
+
+The extension contains an eight-byte signature, count and unpadded length as little-endian u32, then sorted 20-byte entries (RVA, size, declaration line, table-relative string offset as u32, name and file lengths as u16). `core/native_fault.rv` resolves an absolute address without dereferencing it, checks only the search path and selected record, then appends to the saved report. Use `python3 tools/contracts.py kernel.fault stdlib.uefi --stage 2 --cases 256`. The QEMU guard test checks the name and declaration line independently of the optimizer's byte displacement. Keep the expected line in `tests/uefi_faults.rv` synchronized with `tests/native_fault.rv`.
 
 ## Four-level paging
 

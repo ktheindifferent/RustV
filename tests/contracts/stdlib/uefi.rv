@@ -456,3 +456,55 @@ fn test_uefi_generated_fault_image() -> result<unit> {
         ok(())
     })
 }
+
+fn test_uefi_symbols() -> result<unit> {
+    let raw = b.fill(96,0)?;
+    let section = elf.Part(".text",6,16,raw,0);
+    let names = [
+        elf.Symbol("_RNvNtNtCs12_9rustv_lib5rustv9source_127rv_dive",0,2,0,1,64,32),
+        elf.Symbol("rv_empty",0,2,0,1,48,0),
+        elf.Symbol("rv_bad/name",0,2,0,1,48,4),
+        elf.Symbol("rv_shadow",0,2,0,1,64,32),
+        elf.Symbol("rv_kernel",1,2,0,1,0,48)
+    ];
+    let obj = elf.relocatable64(62,true,[section],names,list<elf.Relocation>())?;
+    let image = uefi.link(obj,"rv_kernel")?;
+    let first = uefi.Function(8192,48,"kernel");
+    let second = uefi.Function(8256,32,"dive");
+    test.equal(uefi.functions(image),[first,second]);
+    for i in 0..96 {
+        let answer = if i < 48 { some(first) } else if i >= 64 { some(second) }
+            else { none::<uefi.Function>() };
+        test.equal(uefi.function_at(image,8192+i),answer);
+    }
+    for offset in [0,8191,8288,~0] { test.equal(uefi.function_at(image,offset),none::<uefi.Function>()); }
+    for invalid in [
+        [("kernel","",1)], [("dive","../log",1)], [("kernel","app.rv",0)],
+        [("kernel","app.rv",0x100000000)], [("kernel","app.rv",1),("kernel","lib.rv",9)],
+        [("kernel","file\n.rv",1)], [("bad name","app.rv",7)], [("kernel","..",7)]
+    ] {
+        test.expect(is_err(uefi.with_symbols(image,invalid)),"bad symbol label or location");
+    }
+    let options = uefi.defaults();
+    let plain = uefi.application(image,options,b"hello")?;
+    let marked = uefi.with_symbols(image,[("dive","core.rv",15)])?;
+    let data = uefi.application(marked,options,b"hello")?;
+    test.equal(uefi.summary(image),uefi.summary(marked));
+    let pe_image = pe.parse(data)?;
+    test.equal(pe.relocations(pe_image)?,pe.relocations(pe.parse(plain)?)?);
+    let header = 0x4000;
+    test.equal(uefi_word(pe.parse(plain)?,plain,header+136,8)?,160);
+    let payload = uefi_word(pe_image,data,header+136,8)?;
+    test.equal(payload,240);
+    let base = option_ok_or(pe.offset(pe_image,header,payload+5),"boot record not found")?;
+    let table = data[base+160..base+payload];
+    test.equal(table[..8],b"RVSYMS01");
+    test.equal(table[56..73],b"kerneldivecore.rv");
+    test.equal(uefi_word(pe_image,data,header+168,4)?,2);
+    test.equal(uefi_word(pe_image,data,header+172,4)?,73);
+    test.equal(uefi_word(pe_image,data,header+196,4)?,8256);
+    test.equal(uefi_word(pe_image,data,header+204,4)?,15);
+    test.equal(data[base+payload..base+payload+5],b"hello");
+    test.equal(uefi.application(image,options,b"hello")?,plain);
+    ok(())
+}

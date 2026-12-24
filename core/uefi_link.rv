@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+
 // Select the entry ABI and reserve the corresponding loader pages.
 fn link(bytes object, text entry) -> result<Kernel> {
     _link(object, entry, "", "", false)
@@ -90,4 +94,144 @@ fn with_timer(mut Kernel program) -> Kernel {
 fn with_ata(mut Kernel program) -> Kernel {
     program.ata = true;
     program
+}
+
+// Retain only complete, nonempty function ranges within linked code.
+// A raw ELF name never supplies a file path or terminal controls.
+eq struct Function(int offset, int size, text name);
+
+fn _safe_label(bytes name, int limit) -> bool {
+    let n = buf.len(name);
+    if n == 0 || n > limit || name == b"." || name == b".." { return false; }
+    for i in 0..n {
+        let c = name[i];
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
+            c == 95 || c == 46 || c == 45) { return false; }
+    }
+    true
+}
+
+fn _function_name(text symbol) -> option<text> {
+    let raw = encoding.bytes(symbol);
+    if buf.len(raw) > 256 { return none(); }
+    let mut name = raw;
+    if buf.starts_with(raw,b"rv_") {
+        name = raw[3..];
+    } else if buf.starts_with(raw,b"_R") {
+        // Non-exported RustV helpers in the SDK's static library have a
+        // length-prefixed final component inside rustv_lib::rustv.
+        let marker = b"_9rustv_lib5rustv";
+        let at = buf.find(raw,marker)?;
+        let mut i = at+buf.len(marker);
+        let mut library = false;
+        let mut partition = false;
+        if buf.starts_with(raw[i..],b"13rustv_modules6native") {
+            library = true;
+            i += buf.len(b"13rustv_modules6native");
+        }
+        // A multi-file build inserts source_N before the last name.
+        // Consume the declared length so the digits in N cannot be
+        // confused with the length of the next component.
+        loop {
+            let mut width = 0;
+            while i < buf.len(raw) && raw[i] >= 48 && raw[i] <= 57 {
+                width = width*10+(raw[i]-48);
+                if width > 99 { return none(); }
+                i += 1;
+            }
+            if width == 0 || width > buf.len(raw)-i { return none(); }
+            let part = raw[i..i+width];
+            i += width;
+            if i == buf.len(raw) {
+                if width < 4 || !buf.starts_with(part,b"rv_") { return none(); }
+                name = part[3..];
+                if library { name = buf.concat(b"native.",name); }
+                break;
+            }
+            if partition || width < 8 || !buf.starts_with(part,b"source_") { return none(); }
+            for j in 7..width {
+                if part[j] < 48 || part[j] > 57 { return none(); }
+            }
+            partition = true;
+        }
+    }
+    if !_safe_label(name,96) { return none(); }
+    if let ok(label) = encoding.text(name) { return some(label); }
+    none()
+}
+
+fn _functions(_Input input, _Layout layout) -> list<Function> {
+    let mut keys = list<(int,int,text)>();
+    for item in input.symbols {
+        if item.kind != 2 || item.size == 0 || item.section >= list_len(layout.bases) { continue; }
+        let base = layout.bases[item.section];
+        let size = input.sections[item.section].size;
+        if base == 0 || base >= layout.ro || item.value >= size || item.size > size-item.value {
+            continue;
+        }
+        let some(name) = _function_name(item.name) else { continue; };
+        push(keys,(base+item.value,item.size,name));
+    }
+    list_sort(keys);
+    let mut result = list<Function>();
+    let mut end = 0;
+    for (offset,size,name) in keys {
+        // An alias must never extend the preceding range into a gap.
+        if offset < end { continue; }
+        push(result,Function(offset,size,name));
+        end = offset+size;
+    }
+    result
+}
+
+fn functions(Kernel program) -> list<Function> { program.functions }
+
+fn function_at(Kernel program, int offset) -> option<Function> {
+    let mut lo = 0;
+    let mut hi = list_len(program.functions);
+    while lo < hi {
+        let mid = lo+(hi-lo)/2;
+        let f = program.functions[mid];
+        if offset < f.offset { hi = mid; }
+        else if offset-f.offset >= f.size { lo = mid+1; }
+        else { return some(f); }
+    }
+    none()
+}
+
+// Labels are opt-in. Offsets are RVAs, independent of the chosen EFI
+// load address. A source location denotes the function declaration.
+fn with_symbols(mut Kernel program, list<(text,text,int)> declarations) -> result<Kernel> {
+    let count = list_len(program.functions);
+    if count == 0 || count > 16384 || list_len(declarations) > 16384 {
+        return err("expected 1 to 16384 functions and at most 16384 declarations");
+    }
+    let mut lookup = map<text,(text,int)>();
+    for (name,file,line) in declarations {
+        if !_safe_label(encoding.bytes(name),96) || !_safe_label(encoding.bytes(file),80) ||
+            line == 0 || line > 0xffffffff || is_some(map_get(lookup,name)) {
+            return err("invalid or duplicate function declaration");
+        }
+        put(lookup,name,(file,line));
+    }
+    let mut chunks = [b.Patch(0,b"RVSYMS01"),b.uint(8,count,4,true)?];
+    let mut cursor = 16+20*count;
+    for i,f in program.functions {
+        let (file,line) = option_unwrap_or(map_get(lookup,f.name),("",0));
+        let name = encoding.bytes(f.name);
+        let source = encoding.bytes(file);
+        let here = 16+i*20;
+        if cursor+buf.len(name)+buf.len(source) > 2097152 { return err("symbol table exceeds 2 MiB"); }
+        push(chunks,b.uint(here,f.offset,4,true)?);
+        push(chunks,b.uint(here+4,f.size,4,true)?);
+        push(chunks,b.uint(here+8,line,4,true)?);
+        push(chunks,b.uint(here+12,cursor,4,true)?);
+        push(chunks,b.uint(here+16,buf.len(name),2,true)?);
+        push(chunks,b.uint(here+18,buf.len(source),2,true)?);
+        push(chunks,b.Patch(cursor,buf.concat(name,source)));
+        cursor += buf.len(name)+buf.len(source);
+    }
+    push(chunks,b.uint(12,cursor,4,true)?);
+    program.symbols = b.build(b.align(cursor,8)?,0,chunks)?;
+    ok(program)
 }

@@ -829,8 +829,10 @@ Load an archive with [rustv-os --resource](../kernels.md#build-the-boot-report),
 ```rustv
 use native;
 
-export fn paint_fish(native.Buffer video, native.Canvas panel, native.View data,
-    native.Buffer index) -> bool {
+export fn paint_fish(native.Buffer video, int width, int height, int pitch,
+    int format, native.View data, native.Buffer index) -> bool {
+    let some(screen) = native.surface(width,height,pitch,format) else { return false; };
+    let some(panel) = native.canvas_fit(screen,80,72) else { return false; };
     let some(needed) = native.atlas_storage(data) else { return false; };
     if native.capacity(index) < needed { return false; }
     let some(page) = native.atlas_open(data,index) else { return false; };
@@ -873,7 +875,12 @@ Use raw RGBA for an image in memory or export it as an atlas. Keep the input and
 ```rustv
 use native;
 
-export fn dots(native.Buffer out) -> option<int> {
+// Zero means the archive could not be written.
+export fn dots(native.Buffer out) -> int {
+    option_unwrap_or(write_tiles(out),0)
+}
+
+fn write_tiles(native.Buffer out) -> option<int> {
     let pixels = hex"ff9900ff22445580";
     let raw = native.sprite(pixels,2,1)?;
     // Display at twice the source size. Select a point in the right tile.
@@ -1102,7 +1109,7 @@ Supply the scheduled deadline, a positive interval and the current time, all in 
 
 ## Schedule a kernel callback
 
-A [timer entry](../kernels.md#run-periodic-jobs) receives a ready event and returns one alarm. This example waits 10 ms from the first reading, then stops. The lower-level adapter functions below support handoff tests and custom linkers.
+A [timer entry](../kernels.md#run-periodic-jobs) receives a ready event and returns one alarm. This example waits 10 ms from the first reading, then stops. To check it on the host, pass a valid FADT and 64 writable bytes to `check_timer`. The adapter reads two simulated samples.
 
 ```rustv
 use native;
@@ -1111,6 +1118,16 @@ fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick
     if tick.first { return native.wake_at(10000000); }
     if tick.deadline != 10000000 || tick.now < tick.deadline { return native.timer_stop(1); }
     native.timer_stop(0)
+}
+
+export fn check_timer(native.View table, native.Buffer state) -> bool {
+    if native.timer_open(state,table) == none() { return false; }
+    let empty = native.region(state,0,0);
+    let some(first) = native.timer_sample(state,0) else { return false; };
+    let alarm = kernel(empty,b"",empty,first);
+    let some(wait) = native.timer_control(state,first,alarm) else { return false; };
+    let some(next) = native.timer_sample(state,wait & 0xffffffff) else { return false; };
+    next.ready && native.timer_control(state,next,kernel(empty,b"",empty,next)) == some(0)
 }
 ```
 
@@ -1349,6 +1366,47 @@ Decode a page fault from vector 14. Other vectors yield `none`.
 ### `native.x64_report`
 
 Write a plain text report and return its byte count. Include the image-relative offset for a saved instruction inside `[image,image+size)`. Pass zero for both values to omit that offset. A short buffer, invalid frame or overflowing range returns `none`. The report includes kernel addresses. Keep it with local diagnostics.
+
+## Look up a kernel address
+
+Use [`rustv-os --symbols`](../kernels.md#locate-a-fault-in-source) to attach function names to the boot record. Pass an absolute instruction address from the running kernel. This example writes a compact name for an address or a complete diagnostic for a saved exception.
+
+```rustv
+use native;
+
+export fn describe(native.View boot, int address, native.Buffer out) -> int {
+    let some(site) = native.boot_symbol(boot,address) else { return 0; };
+    let mut w = native.write_bytes(out,native.writer(),native.symbol_name(boot,site));
+    if site.line > 0 {
+        w = native.write_byte(out,w,32);
+        w = native.write_bytes(out,w,native.symbol_file(boot,site));
+        w = native.write_byte(out,w,32);
+        w = native.write_number(out,w,site.line,10,1);
+    }
+    if w.failed { return 0; }
+    return w.size;
+}
+
+export fn report(native.View boot, native.View frame, native.Buffer out) -> int {
+    return option_unwrap_or(native.x64_boot_report(out,frame,boot),0);
+}
+```
+
+### `native.boot_symbol`
+
+Look up a code address using the recorded load base and the function ranges in the supplied record. A missing table, invalid entry or address outside a recorded range yields `none`. The kernel reads the supplied bytes without following a physical address.
+
+### `native.symbol_name`
+
+Borrow the display name of the matching function from the same boot record. Returns an empty view when lookup no longer matches the saved range.
+
+### `native.symbol_file`
+
+Borrow the source basename. A location without source information has an empty file view and line zero.
+
+### `native.x64_boot_report`
+
+Write a [register report](#inspect-an-x64-fault) into at least 1,024 bytes. Append the function and hexadecimal displacement when available. Include a source basename and declaration line if supplied. An absent or invalid symbol entry leaves the original register report usable. An invalid boot record, frame or output buffer returns `none`.
 
 ## Map exception stacks and draw a report
 
@@ -1922,7 +1980,7 @@ This example turns each left press into a canvas position. For an 800 by 600 dis
 ```rustv
 use native;
 
-export fn start_pointer(native.Buffer work, native.Surface screen) -> bool {
+fn start_pointer(native.Buffer work, native.Surface screen) -> bool {
     if !native.mouse_init(work,0,screen.width,screen.height) { return false; }
     // Restore a previously selected position.
     if !native.mouse_place(work,native.Point(40,32)) { return false; }
@@ -1935,7 +1993,7 @@ fn left_press(native.Canvas canvas, native.MouseEvent event) -> option<native.Po
     native.canvas_pick(canvas,native.Point(event.after.x,event.after.y))
 }
 
-export fn feed_pointer(native.Buffer work, native.Canvas canvas,
+fn feed_pointer(native.Buffer work, native.Canvas canvas,
     int byte, bool lost) -> option<native.Point> {
     if lost {
         native.mouse_cancel(work);
@@ -1946,10 +2004,20 @@ export fn feed_pointer(native.Buffer work, native.Canvas canvas,
 }
 
 // A different driver can deliver the same event to the widget.
-export fn tap(native.Canvas canvas, int x, int y) -> option<native.Point> {
+fn tap(native.Canvas canvas, int x, int y) -> option<native.Point> {
     let start = native.Pointer(x,y,0);
     let end = native.Pointer(x,y,1);
     left_press(canvas,native.MouseEvent(start,end,1,0,0,0,false,false,false))
+}
+
+export fn check_pointer(native.Buffer work) -> bool {
+    let some(screen) = native.surface(800,600,800,0) else { return false; };
+    let some(canvas) = native.canvas_fit(screen,400,300) else { return false; };
+    if !start_pointer(work,screen) { return false; }
+    if feed_pointer(work,canvas,0x09,false) != none() ||
+        feed_pointer(work,canvas,0x06,false) != none() { return false; }
+    let hit = feed_pointer(work,canvas,0x02,false);
+    hit == some(native.Point(23,15)) && hit == tap(canvas,46,30)
 }
 ```
 
@@ -2640,6 +2708,20 @@ fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick
         if input.data != none() { return native.io_exit(w,0); }
     }
     native.io_until(native.io_wait(w),tick.deadline)
+}
+
+// Supply a FADT, a 1,024-byte sector pair, 72 scratch bytes and 13 output bytes.
+export fn check_prompt(native.View table, native.View pair, native.Buffer scratch,
+    native.Buffer out) -> bool {
+    let tail = native.region(scratch,0,72);
+    let state = native.region(tail,8,64);
+    if native.timer_open(state,table) == none() { return false; }
+    let some(tick) = native.timer_sample(state,0) else { return false; };
+    let some(start) = native.poll_event(pair,0,0,true,false) else { return false; };
+    let empty = native.region(scratch,0,0);
+    let reply = kernel(empty,b"",empty,tick,start,b"",out);
+    let some(control) = native.poll_control(tail,tick,start,reply,true) else { return false; };
+    (control & 65535) == 13 && native.equal(native.slice(native.view(out),0,13),b"Press a key\r\n")
 }
 ```
 

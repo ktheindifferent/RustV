@@ -19,7 +19,7 @@ const INFO = 160;
 copy struct Options(int workspace, int stack, int map_capacity, bool emulator);
 eq struct Kernel(private bytes code, private bytes constants, private bytes globals,
     private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect, private bool pci, private bool serial, private bool ata, private bool devices, private bool timer, private int events,
-    private int fault_setup, private int fault_report);
+    private int fault_setup, private int fault_report, private list<Function> functions, private bytes symbols);
 copy struct Summary(int entry, int code, int constants, int globals, int relocations);
 
 fn defaults() -> Options { Options(4194304, 262144, 262144, false) }
@@ -259,7 +259,8 @@ fn _link_image(bytes object, text entry, text prepare, text collect, bool device
     }
     let file = b.patch(b.build(layout.size, 0, chunks)?, patches)?;
     ok(Kernel(file[base..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
-        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false, devices, false, 0, traps, panic))
+        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false, devices, false, 0, traps, panic,
+        _functions(input,layout), b""))
 }
 
 // Layout of the first code page. Relative instructions are placed from
@@ -652,7 +653,7 @@ fn _addresses(Kernel program, Options options, int length) -> result<_Addresses>
     let paged = program.prepare != 0;
     let info = b.align(program.rw + buf.len(program.globals), if paged { PAGE } else { 16 })?;
     let extra = if program.collect != 0 { 524288 } else { 0 };
-    let map_at = b.align(info + INFO + length, PAGE)? + extra + (if program.pci { PCI_SPACE } else { 0 });
+    let map_at = b.align(info + INFO + buf.len(program.symbols) + length, PAGE)? + extra + (if program.pci { PCI_SPACE } else { 0 });
     let faults = map_at + options.map_capacity;
     let tables = faults + if program.fault_setup != 0 { 71*PAGE } else { 0 };
     let work = tables + if paged { 1048576 } else { 0 };
@@ -669,15 +670,17 @@ fn application(Kernel program, Options options, bytes resource) -> result<bytes>
         return err("select a single callback ABI or use link_io for both devices");
     }
     let a = _addresses(program, options, buf.len(resource))?;
+    let payload = INFO + buf.len(program.symbols);
     let header = b.build(INFO, 0, [
         b.Patch(0, b"RUSTVOS1"), b.uint(8, 1, 4, true)?, b.uint(12, INFO, 4, true)?,
         b.uint(44, 255, 4, true)?, b.uint(48, a.map_at - a.info, 8, true)?,
         b.uint(112, options.workspace, 8, true)?, b.uint(128, options.stack, 8, true)?,
-        b.uint(136, INFO, 8, true)?, b.uint(144, buf.len(resource), 8, true)?
+        b.uint(136, payload, 8, true)?, b.uint(144, buf.len(resource), 8, true)?
     ])?;
-    let data = b.build(a.info - program.rw + INFO + buf.len(resource), 0, [
+    let data = b.build(a.info - program.rw + payload + buf.len(resource), 0, [
         b.Patch(0, program.globals), b.Patch(a.info - program.rw, header),
-        b.Patch(a.info - program.rw + INFO, resource)
+        b.Patch(a.info - program.rw + INFO, program.symbols),
+        b.Patch(a.info - program.rw + payload, resource)
     ])?;
     let code = buf.concat(_boot(program, options, a)?, program.code);
     pe.efi_x64(BASE, PAGE, [

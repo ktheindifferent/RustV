@@ -11,6 +11,7 @@ use std initrd;
 use std io;
 use std packed;
 use std process;
+use std source as scan;
 use std text;
 use std uefi;
 use std uuid;
@@ -112,8 +113,7 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
             "}\n" +
             "export fn rustv_fault(native.Buffer video, native.View boot,\n" +
             "    native.View frame, native.Buffer message) -> int {\n" +
-            "    let some(info) = native.boot_info(boot) else { return 0; };\n" +
-            "    let some(n) = native.x64_report(message,frame,info.image_base,info.image_size)\n" +
+            "    let some(n) = native.x64_boot_report(message,frame,boot)\n" +
             "        else { return 0; };\n" +
             "    let report = native.slice(native.view(message),0,n);\n" +
             show + "    return n;\n}\n";
@@ -300,6 +300,40 @@ fn save(path output, bytes data) -> result<unit> {
     io.commit(staged)
 }
 
+// A declaration is a stable source landmark even when the optimizer
+// folds several expressions or inlines a helper into its caller.
+fn source_file(path file, int index) -> text {
+    let fallback = f"input-{index}.rv";
+    let some(last) = fs.file_name(file) else { return fallback; };
+    let ok(name) = path_text(last) else { return fallback; };
+    let data = encoding.bytes(name);
+    if buf.len(data) == 0 || buf.len(data) > 80 { return fallback; }
+    for i in 0..buf.len(data) {
+        let c = data[i];
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
+            c == 95 || c == 46 || c == 45) { return fallback; }
+    }
+    name
+}
+
+fn annotate(uefi.Kernel program, list<path> files) -> result<uefi.Kernel> {
+    let mut known = set<text>();
+    for entry in uefi.functions(program) { set_insert(known,entry.name); }
+    let mut locations = list<(text,text,int)>();
+    for index,file in files {
+        if fs.extension(file) != some(path("rv")) { continue; }
+        let label = source_file(file,index+1);
+        let words = scan.tokenize(fs.read_text_bounded(file,4194304)?)?;
+        for i,word in words {
+            if i > 0 && words[i-1].word == "fn" && word.kind == scan.Kind::Name &&
+                set_contains(known,word.word) {
+                push(locations,(word.word,label,word.line));
+            }
+        }
+    }
+    uefi.with_symbols(program,locations)
+}
+
 fn run(cli.Matches flags) -> result<unit> {
     let files = cli.paths(flags, "input");
     let output = option_ok_or(cli.get_path(flags, "output"), "missing output")?;
@@ -311,7 +345,7 @@ fn run(cli.Matches flags) -> result<unit> {
             return err("--emit-layout requires one .rvp declaration and a .rv destination");
         }
         for key in ["volume-mib", "disk-id", "partition-id", "compiler", "resource", "file", "checksum",
-            "entry", "workspace", "stack", "map", "timer", "keyboard", "mouse", "acpi", "pci", "paging", "serial", "ata", "faults", "fault-handler", "emulator"] {
+            "entry", "workspace", "stack", "map", "timer", "keyboard", "mouse", "acpi", "pci", "paging", "serial", "ata", "faults", "fault-handler", "symbols", "emulator"] {
             if cli.has(flags, key) { return err("kernel options cannot be combined with --emit-layout"); }
         }
         distinct(files[0], output)?;
@@ -324,7 +358,7 @@ fn run(cli.Matches flags) -> result<unit> {
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
     if kind == "cpio" {
         if !cli.has(flags, "file") { return err("use --file NAME=PATH to build a .cpio archive"); }
-        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "timer", "keyboard", "mouse", "acpi", "pci", "serial", "ata", "faults", "fault-handler", "emulator", "input"] {
+        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "timer", "keyboard", "mouse", "acpi", "pci", "serial", "ata", "faults", "fault-handler", "symbols", "emulator", "input"] {
             if cli.has(flags, name) { return err("kernel inputs and options require .efi or .img output"); }
         }
         let data = resource(flags, output)?;
@@ -341,6 +375,7 @@ fn run(cli.Matches flags) -> result<unit> {
         cli.has(flags, "emulator"));
     let payload = resource(flags, output)?;
     let mut kernel = program(flags, files)?;
+    if cli.has(flags, "symbols") { kernel = annotate(kernel,files)?; }
     if cli.has(flags, "pci") { kernel = uefi.with_pci(kernel); }
     let serial = cli.has(flags, "serial");
     let ata = cli.has(flags, "ata");
@@ -384,6 +419,7 @@ fn main() -> result<int> {
         cli.flag("timer", "", "Schedule ACPI PM timer deadlines, optionally with --serial or --ata"),
         cli.flag("acpi", "", "Capture ACPI hardware tables before entering a source kernel"),
         cli.flag("pci", "", "Read PCI functions from UEFI before leaving boot services"),
+        cli.flag("symbols", "", "Include function ranges, source file names and declaration lines in the boot record"),
         cli.flag("faults", "", "Install x64 exception tables and show a register report on a fault"),
         cli.flag("fault-handler", "", "Install exception tables and use a RustV fault callback for display"),
         cli.flag("paging", "", "Experimental four-level page tables for source kernels on QEMU"),

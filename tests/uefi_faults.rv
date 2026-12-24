@@ -20,7 +20,10 @@ fn compare_fault(path log, int status, int vector, text trace, text why) -> resu
     }
     if vector == 14 {
         if !text_contains(data,"Error 0000000000000002\nKernel write at ") ||
-            !text_contains(data,"   Not present\n") { return err(f"guard fault {data}"); }
+            !text_contains(data,"   Not present\n") || !text_contains(data,"\nIn     dive + ") ||
+            !text_contains(data,"\nFrom   native_fault.rv   line 6\n") {
+            return err(f"guard fault {data}");
+        }
     } else if !text_contains(data,"Error 0000000000000000\n") {
         return err(f"expected synthetic zero error word {data}");
     }
@@ -58,6 +61,7 @@ fn fault_checks(path sdk, path root, path esp, path target, path log) -> result<
         let mut flags = [path("tests/native_fault.rv"),path("--emulator"),path(flag),
             path("--stack"),path("65536"),path("--resource"),data,path("-o"),target];
         if mode != "bounds" { push(flags,path("--paging")); }
+        if mode == "stack" { push(flags,path("--symbols")); }
         if command(sdk,flags)? != 0 { return err(f"failed to compile fault case {mode}"); }
         if mode == "ok" { boot(esp,log,true,67,"EFPK")?; continue; }
         if mode == "again" { boot(esp,log,false,127,"EFPK!!")?; continue; }

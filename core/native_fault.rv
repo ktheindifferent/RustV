@@ -224,3 +224,92 @@ fn x64_fault_map(native.Buffer space, native.View boot, int ro, int rw, int reco
     }
     some(root)
 }
+
+// Optional function ranges between the boot header and resource. All
+// pointers here remain numerical image-relative or record offsets.
+copy struct Symbol(int address, int size, int offset, int line,
+    private int name_at, private int name_size, private int file_size);
+
+fn _symbol_chars(native.View table, int at, int width) -> bool {
+    for i in 0..width {
+        let c = native.u8(table,at+i);
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
+            c == 95 || c == 46 || c == 45) { return false; }
+    }
+    true
+}
+
+fn boot_symbol(native.View record, int address) -> option<Symbol> {
+    let some(info) = boot_info(record) else { return none(); };
+    if address < info.image_base || address-info.image_base >= info.image_size ||
+        info.resource_offset < 176 || info.resource_offset > 160+2097152 { return none(); }
+    let relative = address-info.image_base;
+    let table = native.slice(record,160,info.resource_offset-160);
+    if !native.equal(native.slice(table,0,8),b"RVSYMS01") { return none(); }
+    let count = native.u32(table,8);
+    let used = native.u32(table,12);
+    if count == 0 || count > 16384 || used < 16+count*20 ||
+        native.length(table) != ((used+7)&(~7)) { return none(); }
+    let mut low = 0;
+    let mut high = count;
+    while low < high {
+        let mid = low+(high-low)/2;
+        let slot = 16+mid*20;
+        let start = native.u32(table,slot);
+        let size = native.u32(table,slot+4);
+        if size == 0 || !contains_range(info.image_size,start,size) { return none(); }
+        if relative < start { high = mid; }
+        else if relative-start >= size { low = mid+1; }
+        else {
+            let line = native.u32(table,slot+8);
+            let at = native.u32(table,slot+12);
+            let width = native.u16(table,slot+16);
+            let file = native.u16(table,slot+18);
+            if width == 0 || width > 96 || file > 80 || (file == 0) != (line == 0) ||
+                at < 16+count*20 || !contains_range(used,at,width+file) ||
+                !_symbol_chars(table,at,width+file) { return none(); }
+            if mid != 0 && native.u32(table,slot-20)+native.u32(table,slot-16) > start {
+                return none();
+            }
+            if mid+1 < count && native.u32(table,slot+20) < start+size { return none(); }
+            return some(Symbol(info.image_base+start,size,relative-start,line,160+at,width,file));
+        }
+    }
+    none()
+}
+
+fn symbol_name(native.View record, Symbol symbol) -> native.View {
+    if symbol.offset > ~symbol.address || boot_symbol(record,symbol.address+symbol.offset) != some(symbol) {
+        return native.slice(record,0,0);
+    }
+    native.slice(record,symbol.name_at,symbol.name_size)
+}
+
+fn symbol_file(native.View record, Symbol symbol) -> native.View {
+    if symbol.offset > ~symbol.address || boot_symbol(record,symbol.address+symbol.offset) != some(symbol) {
+        return native.slice(record,0,0);
+    }
+    native.slice(record,symbol.name_at+symbol.name_size,symbol.file_size)
+}
+
+// Keep the original register report intact if a table is absent, bad,
+// or has no entry for the interrupted instruction.
+fn x64_boot_report(native.Buffer out, native.View frame, native.View boot) -> option<int> {
+    let some(info) = boot_info(boot) else { return none(); };
+    let some(n) = x64_report(out,frame,info.image_base,info.image_size) else { return none(); };
+    let some(f) = x64_fault(frame) else { return none(); };
+    let some(site) = boot_symbol(boot,f.rip) else { return some(n); };
+    let mut w = write_bytes(out,Writer(n,false),b"\nIn     ");
+    w = write_bytes(out,w,symbol_name(boot,site));
+    w = write_bytes(out,w,b" + 0x");
+    w = write_number(out,w,site.offset,16,1);
+    if site.line != 0 {
+        w = write_bytes(out,w,b"\nFrom   ");
+        w = write_bytes(out,w,symbol_file(boot,site));
+        w = write_bytes(out,w,b"   line ");
+        w = write_number(out,w,site.line,10,1);
+    }
+    w = write_byte(out,w,10);
+    if w.failed { return some(n); }
+    some(w.size)
+}

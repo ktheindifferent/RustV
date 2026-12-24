@@ -17,7 +17,7 @@
 - [Paint and animate pixels in Finch](docs/kernels.md#paint-a-sprite-in-finch). Boot a three-frame editor with mouse tools and undo history, recover the last valid serial save and exchange sprites with PNG and RVAT files.
 - [Draw and export sprite sheets in a kernel](docs/api/native.md#draw-sprites-from-an-atlas). Open the same RVAT files as Lantern, look up frames by name or number, blend scaled sprites and sample their alpha without a heap.
 - [Boot with a PS/2 mouse](docs/kernels.md#read-a-pc-mouse) using `rustv-os --mouse`. Receive keyboard and pointer input together with timer deadlines, COM1 traffic and disk reads.
-- [Report x64 kernel faults](docs/kernels.md#stop-on-a-kernel-fault) with `rustv-os --faults` or supply a RustV display callback with `--fault-handler`. The loader captures registers on separate emergency stacks. [Build tables, check gates and decode faults](docs/api/native.md#prepare-x64-exception-tables) without a heap.
+- [Report x64 kernel faults](docs/kernels.md#stop-on-a-kernel-fault) with `rustv-os --faults` or supply a RustV display callback with `--fault-handler`. The loader captures registers on separate emergency stacks. Add [`--symbols`](docs/kernels.md#locate-a-fault-in-source) to identify emitted functions and their declaration lines. [Build tables, check gates and decode faults](docs/api/native.md#prepare-x64-exception-tables) without a heap.
 - [Decode PS/2 mouse packets](docs/api/native.md#decode-a-pc-mouse) with 32 bytes per pointer. Map movement to nested canvases, follow five buttons and a scroll wheel, and cancel a drag on lost input.
 - [Boot Trailhead](docs/kernels.md#boot-trailhead) to edit a packing list, time a hike and inspect PCI devices. Undo or redo 64 changes, export over COM1 and reopen the last complete list on the next boot.
 - [Decode PC keyboard input](docs/api/native.md#decode-a-pc-keyboard) with 40 bytes of state. Track held keys, distinguish repeats, translate US characters and send editing commands to the native line editor. [Boot with `rustv-os --keyboard`](docs/kernels.md#read-a-pc-keyboard) to receive keys alongside deadlines, serial input and disk completions.
@@ -301,6 +301,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- Five [native examples](docs/api/native.md) now generate matching C headers and Rust slice modules on all three compiler stages. They keep RustV canvas, timer and input records inside the kernel and export values supported by the native interface.
 
 - [Parquet index pages](docs/api/parquet.md#parquetread_page) now enforce the 320 MiB limit. The [level decoder](tests/contracts/stdlib/parquet_levels.rv) rejects out-of-range offsets even for required columns and checks counts before calculating bit and byte ranges.
 - The built-in 5 × 7 console font draws a continuous diagonal on capital `N`, including text on scaled kernel canvases.

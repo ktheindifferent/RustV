@@ -231,3 +231,82 @@ export fn test_kernel_pages_fault_display(int n, native.View data, native.Buffer
     }
     return violation(report,b"first crash glyph");
 }
+
+export fn test_kernel_pages_fault_symbols(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let record = native.region(work,0,336);
+    boot_fixture(record,n);
+    let boot = native.view(record);
+    let base = (1+n%0xffff)<<21;
+    native.put_u64(record,88,base);
+    native.put_u64(record,104,base+0x4000);
+    native.put_u64(record,96,24*4096);
+    native.put_u64(record,48,240);
+    native.put_u64(record,136,232);
+    native.fill_u8(record,160,176,0);
+    native.put_u64(record,232,n);
+    let table = native.region(record,160,72);
+    native.copy(table,0,b"RVSYMS01",0,8);
+    native.put_u32(table,8,2);
+    native.put_u32(table,12,71);
+    native.put_u32(table,16,8192);
+    native.put_u32(table,20,64);
+    native.put_u32(table,24,13);
+    native.put_u32(table,28,56);
+    native.put_u16(table,32,4);
+    native.put_u16(table,34,7);
+    native.put_u32(table,36,9216);
+    native.put_u32(table,40,7);
+    native.put_u32(table,48,67);
+    native.put_u16(table,52,4);
+    native.copy(table,56,b"divefile.rvnext",0,15);
+    let ip = base+8192+(n%64);
+    if !native.little_endian() { return 0; }
+    let some(f) = native.boot_symbol(boot,ip) else { return violation(report,b"symbol lookup"); };
+    let some(g) = native.boot_symbol(boot,base+9222) else { return violation(report,b"last symbol"); };
+    if f.address != base+8192 || f.offset != n%64 || f.size != 64 || f.line != 13 ||
+        !native.equal(native.symbol_name(boot,f),b"dive") ||
+        !native.equal(native.symbol_file(boot,f),b"file.rv") ||
+        !native.equal(native.symbol_name(boot,g),b"next") ||
+        !native.equal(native.symbol_file(boot,g),b"") || g.line != 0 ||
+        native.u64(native.boot_resource(boot),0) != n ||
+        is_some(native.boot_symbol(boot,base-1)) || is_some(native.boot_symbol(boot,~0)) ||
+        is_some(native.boot_symbol(boot,base+8191)) || is_some(native.boot_symbol(boot,base+8256)) ||
+        is_some(native.boot_symbol(boot,base+9223)) {
+        return violation(report,b"symbol span or source");
+    }
+    let raw = native.region(work,336,192);
+    native.fill_u8(raw,0,192,0);
+    native.put_u64(raw,136,2);
+    native.put_u64(raw,152,ip);
+    native.put_u64(raw,160,8);
+    native.put_u64(raw,168,2);
+    let frame = native.view(raw);
+    let some(short) = native.x64_report(out,frame,base,24*4096) else {
+        return violation(report,b"basic report");
+    };
+    let some(full) = native.x64_boot_report(out,frame,boot) else {
+        return violation(report,b"symbolic report");
+    };
+    if full <= short || !native.equal(native.slice(native.view(out),short,12),b"\nIn     dive") ||
+        !guard(out,full) { return violation(report,b"missing symbol in report"); }
+    match n%12 {
+        0 { native.put_u8(table,0,0); }
+        1 { native.put_u32(table,8,0xffffffff); }
+        2 { native.put_u32(table,12,73); }
+        3 { native.put_u32(table,16,0xffffffff); }
+        4 { native.put_u32(table,20,0); }
+        5 { native.put_u32(table,24,0); }
+        6 { native.put_u32(table,28,55); }
+        7 { native.put_u32(table,28,0xffffffff); }
+        8 { native.put_u16(table,32,0); }
+        9 { native.put_u16(table,34,81); }
+        10 { native.put_u32(table,36,8200); }
+        _ { native.put_u8(table,56+(n%11),10); }
+    }
+    if is_some(native.boot_symbol(boot,ip)) || native.length(native.symbol_name(boot,f)) != 0 ||
+        native.length(native.symbol_file(boot,f)) != 0 || native.x64_boot_report(out,frame,boot) != some(short) {
+        return violation(report,b"malformed symbol data");
+    }
+    return 0;
+}

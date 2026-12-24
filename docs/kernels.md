@@ -898,6 +898,27 @@ The extra loader code takes one 4 KiB page. Another 284 KiB of memory holds the 
 
 With `--emulator` the debug console prints `F` after installation, `!` on a fault and the report text after the callback. The debug exit value is `96 + (vector & 31)`. Read the report for the full vector. A second fault prints another `!` and exits with 127. Setup rejection prints `X` and exits with 124. Keep the register dump local since it contains addresses. See [the QEMU checks](../tests/uefi_faults.rv) for an abort, a stack overflow, a recursive fault and a non-maskable interrupt.
 
+## Locate a fault in source
+
+Add `--symbols` when you want the crash screen and the emulator log to identify the interrupted function. The option works with the default screen, a custom handler or a kernel that calls [`native.boot_symbol`](api/native.md#look-up-a-kernel-address) directly.
+
+```sh
+build/rustv-os --faults --symbols --paging examples/os/boot_card.rv -o build/boot.img
+```
+
+The page-guard check in `make check-os` uses a recursive helper in [the guest fixture](../tests/native_fault.rv). An example report ends with these lines.
+
+```text
+In     dive + 0x55
+From   native_fault.rv   line 6
+```
+
+The displacement counts bytes from the start of the compiled function. It can change with the compiler and optimization settings. Line 6 is the **function declaration**. The exact expression may have been inlined, and a shared abort path can be outside the recorded functions. In these cases, the original register values and image offset are still available.
+
+Source builds record the final filename component and one-based declaration line where possible. Use short ASCII basenames to keep names readable. A path component with unsupported characters becomes `input-N.rv` using its one-based input position. A file being scanned can contain up to 4 MiB and 262,144 tokens. An object or archive can supply function names and sizes without RustV source. The new table sits before the resource, so [`native.boot_resource`](api/native.md#inspect-a-boot-record) still returns the original bytes. Omit `--symbols` to leave labels out of the image.
+
+Use [`uefi.function_at`](api/uefi.md#find-a-function-by-image-offset) with the same linked program to look up an image offset on the host. Address gaps stay unnamed. Keep debug builds and reports with the source version they describe.
+
 ## Set memory limits
 
 Pass values in bytes, in multiples of 4,096. Increase the map budget if firmware reports that the buffer is too small.

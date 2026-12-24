@@ -59,6 +59,50 @@ Build an unsigned EFI application with up to 32 MiB of resource bytes. The linke
 
 The adapter locates the current display and ACPI configuration table, obtains the firmware memory map, exits boot services and calls the program on a dedicated stack with maskable interrupts disabled. Returning from an ordinary kernel stops the processor. A [serial callback](#select-a-serial-entry) can also request another call. Emulator mode also writes the return code to the QEMU exit device.
 
+## Find a function by image offset
+
+A crash report prints the saved instruction pointer and its offset within the loaded image. The offset stays the same if firmware places the same image at a different base. This example creates a four-byte function and looks up its last byte.
+
+```rustv playground
+use std elf;
+use std uefi;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text",6,16,hex"9031c0c3",0);
+    let entry = elf.Symbol("rv_start",1,2,0,1,0,4);
+    let file = elf.relocatable64(62,true,[code],[entry],list<elf.Relocation>())?;
+    let image = uefi.link(file,"rv_start")?;
+    if uefi.functions(image) == [uefi.Function(8192,4,"start")] {
+        if let some(found) = uefi.function_at(image,8195) {
+            print(f"{found.name} + {8195-found.offset}");
+        }
+    }
+    let named = uefi.with_symbols(image,[("start","main.rv",12)])?;
+    let _ = uefi.application(named,uefi.defaults(),b"")?;
+    ok(())
+}
+```
+
+```text
+start + 3
+```
+
+### `uefi.Function`
+
+Describe one emitted function with a starting image offset, byte count and display name. The range includes the first byte and excludes the end.
+
+### `uefi.functions`
+
+Return the sorted, nonoverlapping function ranges that have a nonzero size, fit in linked executable bytes and have a supported name. Exported RustV names lose their `rv_` prefix. The linker also recognizes private helpers in single-file and multi-file SDK objects. Aliases share one range. The optimizer can inline a function and omit its separate entry.
+
+### `uefi.function_at`
+
+Find a function by image offset with binary search. An address in padding, in the loader or outside the image returns `none`. For an absolute instruction pointer in a live kernel, use [`native.boot_symbol`](native.md#look-up-a-kernel-address).
+
+### `uefi.with_symbols`
+
+Include the function ranges in the [boot record](../kernels.md#locate-a-fault-in-source). Supply zero or more triples of function name, source basename and one-based declaration line. Names must be unique. Use ASCII letters, digits, periods, hyphens and underscores. The limits are 96 bytes per function, 80 per basename and a positive 32-bit line number. A table can have 1 to 16,384 ranges and at most 16,384 declarations. The encoded table must fit in 2 MiB. Extra declarations for inlined functions are ignored. Without this call, the image contains no table.
+
 ## Link a page setup function
 
 Use `rustv-os --paging` to supply a working [setup function](native.md#set-up-a-paged-efi-handoff). This example checks the extra memory reservation without booting. Its two placeholder functions return zero, so the adapter would stop before installing any tables.
