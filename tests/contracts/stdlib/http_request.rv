@@ -130,3 +130,26 @@ fn test_link_header_framing() -> result<unit> {
         ok(())
     })
 }
+
+fn test_client_pool_and_body_limits() -> result<unit> {
+    test.equal(client(256, 1, 255, 8, |n| true), err("HTTP capacity too large"));
+    test.equal(client(0, 1, 255, 8, |n| true), err("invalid HTTP client capacity"));
+    test.equal(client(9, 1, 255, 8, |n| true), err("invalid HTTP client capacity"));
+    test.equal(client(8, 0, 255, 8, |n| true), err("invalid HTTP client timeout"));
+    test.equal(client(8, 1, 255, 8, |n| false), err("invalid HTTP client timeout"));
+    trials(|n| {
+        let count = n % 8 + 1;
+        test.equal(client(count, count, 255, 8, |ms| ms == count)?, count);
+        let max = n % 100000;
+        _response_limit(true, none(), max)?;
+        _response_limit(true, some(max), max)?;
+        _response_limit(false, some(~0), max)?;
+        test.equal(_response_limit(true, some(max + 1), max), err("response exceeds byte limit"));
+        test.equal(_frame_budget(max, 0)?, none::<int>());
+        test.equal(_frame_budget(max, max + 1), err("response exceeds byte limit"));
+        test.equal(_frame_budget(~0, ~0)?, some(0));
+        let received = draw(n, 7) % (max + 1);
+        if received > 0 { test.equal(_frame_budget(max, received)?, some(max - received)); }
+        ok(())
+    })
+}

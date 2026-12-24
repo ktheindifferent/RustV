@@ -25,14 +25,14 @@ pub struct Client {
 
 pub fn rv_client(maximum_active: u64, timeout_ms: u64) -> TaskFuture<Result<Client, String>> {
     Box::pin(async move {
-        let limit = usize::try_from(maximum_active).map_err(|_| "HTTP capacity too large")?;
-        if limit == 0 || limit > Semaphore::MAX_PERMITS {
-            return Err("invalid HTTP client capacity".into());
-        }
+        let limit = policy::rv_client(
+            maximum_active,
+            timeout_ms,
+            usize::MAX as u64,
+            Semaphore::MAX_PERMITS as u64,
+            |ms| Instant::now().checked_add(Duration::from_millis(ms)).is_some(),
+        )? as usize;
         let timeout = Duration::from_millis(timeout_ms);
-        if timeout_ms == 0 || Instant::now().checked_add(timeout).is_none() {
-            return Err("invalid HTTP client timeout".into());
-        }
         Ok(Client {
             transport: Pool::new(limit),
             slots: Arc::new(Semaphore::new(limit)),
@@ -221,9 +221,8 @@ async fn open(
     // A retryable status can take precedence over a large declared body.
     // For a streaming call, reject the length before returning the cursor.
     let length = response.length;
-    if slot.is_some() && length.is_some_and(|n| n > maximum) {
-        return Err((TOO_LARGE.into(), false));
-    }
+    policy::rv__response_limit(slot.is_some(), length, maximum)
+        .map_err(|error| (error, false))?;
     let status = response.head.p_status;
     let headers = response.head.p_fields.clone();
     let live = (!response.complete()).then_some(Download {
@@ -278,13 +277,13 @@ impl Cursor {
                     self.live = None;
                     return Ok(false);
                 }
-                Ok(Ok(Some(bytes))) if bytes.is_empty() => continue,
                 Ok(Ok(Some(bytes))) => bytes,
             };
-            let Some(left) = job.remaining.checked_sub(bytes.len() as u64) else {
-                return Err(self.fail(TOO_LARGE.into()));
+            job.remaining = match policy::rv__frame_budget(job.remaining, bytes.len() as u64) {
+                Ok(Some(left)) => left,
+                Ok(None) => continue,
+                Err(reason) => return Err(self.fail(reason)),
             };
-            job.remaining = left;
             if self.buffered.try_reserve(bytes.len()).is_err() {
                 return Err(self.fail("response too large for memory".into()));
             }

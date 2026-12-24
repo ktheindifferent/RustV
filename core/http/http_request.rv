@@ -74,3 +74,32 @@ fn _form_body(int count, fn(int, bool, int) -> int read) -> text {
     }
     out
 }
+
+// Keep machine width separate from the executor's permit limit so a
+// request that cannot be represented on a narrow host fails before use.
+fn client(int capacity, int timeout, int width, int permits,
+          fn(int) -> bool supported) -> result<int> {
+    if capacity > width { return err("HTTP capacity too large"); }
+    if capacity == 0 || capacity > permits { return err("invalid HTTP client capacity"); }
+    if timeout == 0 || !supported(timeout) { return err("invalid HTTP client timeout"); }
+    ok(capacity)
+}
+
+// Streaming requests reserve a slot before writing. An ordinary GET
+// inspects the status first so a retry can skip a large response body.
+fn _response_limit(bool streaming, option<int> length, int maximum) -> result<unit> {
+    if streaming {
+        if let some(size) = length {
+            if size > maximum { return err("response exceeds byte limit"); }
+        }
+    }
+    ok(())
+}
+
+// Empty transport frames do not signal EOF. Charge each data frame once,
+// including any unread suffix kept for a second reader.
+fn _frame_budget(int remaining, int received) -> result<option<int>> {
+    if received == 0 { return ok(none()); }
+    if received > remaining { return err("response exceeds byte limit"); }
+    ok(some(remaining - received))
+}
