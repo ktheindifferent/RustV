@@ -233,6 +233,13 @@ batched products, attention and padded filters. Empty tensor data lets
 the shape test distinguish the 16,777,216-element limit from one row
 over it without materializing either shape. The attention test places
 a nonfinite product above the diagonal to check masking before evaluation.
+Run `python3 tools/contracts.py stdlib.tensor stdlib.transformer --stage 2 --cases 256 --seed 1073139 --sdk-coverage --timeout 1200`.
+In `test_tensor_probability_limits`, the mean of two losses fits even
+when one difference overflows. The one-row control must reject the same
+difference. Keep the outer archive valid in
+`test_transformer_quantized_bounds` to distinguish failures in
+`inspect_quantized` and `decode_quantized`. Check both byte counts
+against the embedding dimensions before mutating the payload.
 
 Run `python3 tools/contracts.py stdlib.neural --cases 1024 --seed 827098`
 for dense network and optimizer bounds. Keep the `RVN1` and `RVA1`

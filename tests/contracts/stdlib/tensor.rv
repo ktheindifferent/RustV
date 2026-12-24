@@ -438,10 +438,6 @@ fn test_tensor_output_bounds() -> result<unit> {
     let err(over_limit) = t.create([4096,4097],[]) else { return err("oversized tensor"); };
     test.equal(at_limit,"tensor shape does not match data");
     test.equal(over_limit,"tensor exceeds 16777216 elements");
-    let tall = t.filled([4097,1],1f64)?;
-    let wide = t.filled([1,4096],1f64)?;
-    test.expect(is_err(t.matmul(tall,wide)),"matrix product exceeds output limit");
-    test.expect(is_err(t.attention(tall,t.filled([1,1],1f64)?,wide,false)),"attention output limit");
     let pixel = t.filled([1,1,1,1],1f64)?;
     test.expect(is_err(t.conv2d(pixel,pixel,1,2048)),"padded image exceeds output limit");
     trials(|n| {
@@ -687,6 +683,130 @@ fn test_tensor_embedding_batches() -> result<unit> {
         test.expect(is_err(t.sparse_cross_entropy(logits,t.indices([1,..dims],labels)?)),
                     "wrong label rank");
         test.equal(t.data(input),[for id in ids { math.real(id) }]);
+        ok(())
+    })
+}
+
+// Change one dimension, index or axis around a valid rectangle. A
+// rejection must leave the input available for the next operation.
+fn test_tensor_invalid_shapes() -> result<unit> {
+    trials(|n| {
+        let rows = 2 + n % 5;
+        let width = rows + 1;
+        let row = [math.real(draw(n,0) & 255);width];
+        let value = row[0];
+        let matrix = t.from_rows([row;rows])?;
+        let vector = t.create([width],row)?;
+        let bad_axis = if n % 2 == 0 { 2 } else { MAX_INT };
+        let bad_lengths = [0,width-1,width+1];
+        let mut data = [row;rows];
+        data[1+draw(n,1)%(rows-1)] = [value;bad_lengths[n%3]];
+        test.equal(t.from_rows([]),err("missing tensor rows"));
+        test.equal(t.from_rows([[]]),err("tensor dimensions must be positive"));
+        test.equal(t.from_rows(data),err("unequal tensor row lengths"));
+        test.equal(t.reshape(matrix,[rows,width+1]),err("reshape changes tensor size"));
+        test.equal(t.permute(matrix,[n%2]),err("permutation needs every axis"));
+        test.equal(t.gather(matrix,n%2,[]),err("tensor dimensions must be positive"));
+        test.equal(t.concat([],n%2),err("concat needs tensors"));
+        test.equal(t.concat([matrix],bad_axis),err("invalid concat axis"));
+        test.equal(t.concat([matrix,vector],n%2),err("concat needs equal ranks"));
+        let transposed = t.permute(matrix,[1,0])?;
+        test.equal(t.concat([matrix,transposed],n%2),err("concat shape mismatch"));
+        test.equal(t.broadcast(matrix,[width]),err("cannot broadcast to requested shape"));
+        test.equal(t.broadcast(matrix,[rows,width+1]),err("incompatible broadcast shapes"));
+        test.equal(t.add(transposed,matrix),err("incompatible broadcast shapes"));
+        test.equal(t.argmax(matrix,bad_axis),err("invalid argmax axis"));
+        test.equal(t.softmax(matrix,bad_axis),err("invalid softmax axis"));
+        test.equal(t.log_softmax(matrix,bad_axis),err("invalid softmax axis"));
+        test.equal(t.matmul(vector,matrix),err("matmul needs rank two or higher"));
+        test.equal(t.attention(matrix,matrix,vector,false),err("attention needs equal ranks of at least two"));
+        let left = t.filled([rows,1,1],value)?;
+        let right = t.filled([width,1,1],value)?;
+        test.equal(t.matmul(left,right),err("incompatible broadcast shapes"));
+        test.equal(t.attention(left,right,left,n%2 == 0),err("attention batch and head dimensions differ"));
+        test.equal(t.embedding(vector,matrix),err("embedding table must have two axes"));
+        test.equal(t.add(vector,matrix)?,t.filled([rows,width],2f64*value)?);
+        test.equal(t.data(matrix),[value;rows*width]);
+        ok(())
+    })
+}
+
+// An embedding adds a feature dimension even for a single index. Use
+// small shared inputs to test output sizes before expanding their data.
+fn test_tensor_expansion_limits() -> result<unit> {
+    trials(|n| {
+        let rank = 30 + n%3;
+        let indices = t.indices([1;rank],[0])?;
+        let width = 1 + draw(n,1)%8;
+        let table = t.filled([1,width],-1f64)?;
+        if rank == 32 {
+            test.equal(t.embedding(table,indices),err("tensor rank exceeds 32"));
+        } else {
+            let output = t.embedding(table,indices)?;
+            test.equal((t.rank(output),t.size(output)),(rank+1,width));
+            test.equal(t.data(output),[-1f64;width]);
+        }
+        let invalid = if n%2 == 0 { math.from_bits64(0x7ff8000000000000) }
+            else { math.from_bits64(0xfff0000000000000) };
+        test.equal(t.filled([width],invalid),err("nonfinite tensor fill"));
+        test.equal(t.layer_norm(table,invalid),err("expected positive finite epsilon"));
+        test.equal(t.layer_norm(t.filled([],1f64)?,1f64),err("layer norm needs a feature axis"));
+        // MAX_INT and the first shape over the budget both fail before
+        // the fill is examined.
+        let large = if n%2 == 0 { 16777217 } else { MAX_INT };
+        test.equal(t.filled([large],invalid),err("tensor exceeds 16777216 elements"));
+        if n == 0 {
+            let over = "tensor exceeds 16777216 elements";
+            let tall = t.filled([4097,1],1f64)?;
+            let wide = t.filled([1,4096],1f64)?;
+            test.equal(t.add(tall,wide),err(over));
+            test.equal(t.gather(tall,1,[0;4096]),err(over));
+            test.equal(t.concat([wide;4097],0),err(over));
+            test.equal(t.matmul(tall,wide),err(over));
+            test.equal(t.attention(tall,t.filled([1,1],1f64)?,wide,false),err(over));
+        }
+        ok(())
+    })
+}
+
+// Equal logits split the unit interval into exact halves. Separating
+// opposite finite extremes overflows their difference, but the mean loss
+// for two rows still fits when only one target is the unlikely class.
+fn test_tensor_probability_limits() -> result<unit> {
+    trials(|n| {
+        let high = math.from_bits64(0x7fefffffffffffff);
+        let tiny = math.from_bits64(1);
+        let below = math.from_bits64(0x3fefffffffffffff);
+        let above = math.from_bits64(0x3ff0000000000001);
+        let bad = math.from_bits64(0x7ff0000000000000 | (n & 0xffff));
+        let pair = t.create([2],[high,-high])?;
+        let flat = t.filled([2],math.real(n%17))?;
+        let uniform = [0f64,math.from_bits64(0x3fdfffffffffffff),0.5f64,below];
+        let q = uniform[n%4];
+        test.equal(t.sample(flat,2,1f64,tiny,[q])?,[(n%4)/2]);
+        test.equal(t.sample(flat,2,tiny,1f64,[below])?,[0]);
+        test.equal(t.sample(pair,2,1f64,high,[0.9f64])?,[1]);
+        test.equal(t.sample(pair,2,1f64,tiny,[below])?,[0]);
+        test.equal(t.sample(pair,2,1f64,0f64,[q])?,[0]);
+        let invalid = [0,3,MAX_INT];
+        let k = invalid[n%3];
+        test.equal(t.top_k(flat,k),err("invalid class count"));
+        test.equal(t.sample(flat,k,1f64,1f64,[q]),err("invalid class count"));
+        let probabilities = [-tiny,-0f64,above,bad];
+        test.equal(t.sample(flat,2,probabilities[n%4],1f64,[q]),err("expected 0 < p <= 1"));
+        let temp = if n%2 == 0 { -tiny } else { bad };
+        test.equal(t.sample(flat,2,1f64,temp,[q]),err("invalid temperature"));
+        test.equal(t.sample(flat,2,1f64,1f64,[q;2*(n%2)]),err("expected one draw per row"));
+        let draws = [-tiny,1f64,bad];
+        test.equal(t.sample(flat,2,1f64,0f64,[draws[n%3]]),err("expected 0 <= draw < 1"));
+        let rows = t.create([2,2],[high,-high,high,-high])?;
+        let target = n%2;
+        let loss = t.sparse_cross_entropy(rows,t.indices([2],[target,1-target])?)?;
+        test.equal(t.shape(loss),[]);
+        test.equal(t.data(loss),[high]);
+        test.equal(t.sparse_cross_entropy(pair,t.indices([],[1])?),err("nonfinite tensor fill"));
+        test.equal(t.sparse_cross_entropy(t.filled([1],0f64)?,t.indices([],[0])?),
+                   err("at least two classes are required"));
         ok(())
     })
 }

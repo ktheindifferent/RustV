@@ -653,6 +653,17 @@ They check generation length, stop tokens, per-class loss and optimizer
 state. The archive checks compare every matrix shape and byte range
 before loading the weights again. The size tests count parameters at
 the exact limit and check that one more context position is rejected.
+Run `python3 tools/contracts.py stdlib.tensor stdlib.transformer --stage 2 --cases 256 --seed 1073139 --sdk-coverage --timeout 1200`.
+In `test_tensor_expansion_limits`, replay 0 for outputs over 16,777,216
+elements and 2 for an embedding that would raise the rank from 32 to 33.
+In `test_tensor_probability_limits`, replay 1 and 2 for consecutive
+floating-point draws just below and exactly at a half.
+
+The model tests rebuild valid SafeTensors containers with a single change.
+Replay 6 in `test_transformer_quantized_bounds` for a missing code table.
+Replay 11, 12 or 13 for a reserved code, a nonzero padding nibble or
+a zero scale. These three pass directory inspection and fail when the
+weights are decoded. The original model must still load.
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --cases 1024`.
 
