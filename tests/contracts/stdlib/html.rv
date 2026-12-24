@@ -481,3 +481,130 @@ fn test_html_meter_path() -> result<unit> {
         ok(())
     })
 }
+
+// An HTML number control must not round the next integer after the
+// browser's exact integer range. Compare full values and the independent
+// control attributes across the boundary, including the maximum int.
+fn test_html_numeric_controls() -> result<unit> {
+    trials(|n| {
+        let prefix = "f" + int_text(draw(n, 0));
+        let end = 9007199254740991;
+        let limit = [end - 1, end, end + 1, end + 2, MAX_INT][n % 5];
+        let data = f.create([
+            f.integer("amount", "Amount", limit, 0, limit),
+            f.slider("level", "Level", limit, 0, limit, 1)
+        ])?;
+        let disabled = f.enable(data, "level", false)?;
+        for name in ["amount", "level"] {
+            let on = h.render(h.field(data, name, prefix)?);
+            let off = h.render(h.field(disabled, name, prefix)?);
+            let typed = if limit > end {
+                "text"
+            } else if name == "amount" {
+                "number"
+            } else {
+                "range"
+            };
+            let numeric = if limit > end {
+                " inputmode=\"numeric\""
+            } else {
+                " min=\"0\" max=\"" + int_text(limit) + "\" step=\"1\""
+            };
+            let start = "<input type=\"" + typed + "\" id=\"" + prefix + "-field-" + name + "\" name=\"" + name + "\" required";
+            let finish = numeric + " value=\"" + int_text(limit) + "\">";
+            test.expect(text_contains(on, start + finish), "integer control");
+            let flag = if name == "level" {
+                " disabled"
+            } else {
+                ""
+            };
+            test.expect(text_contains(off, start + flag + finish), "disabled integer control");
+            let raw = "x<" + int_text(n) + "&\"";
+            let failed = f.submit(f.edit(data, name, raw)?);
+            let invalid = h.render(h.field(failed, name, prefix)?);
+            test.expect(text_contains(invalid, "<input type=\"text\""), "preserve invalid input");
+            test.expect(text_contains(invalid, " aria-invalid=\"true\""), "invalid state");
+            test.expect(text_contains(invalid, " inputmode=\"numeric\" value=\"" + html_escaped(raw) + "\">"), "escaped draft");
+            test.equal(f.value(data, name)?, int_text(limit));
+        }
+        ok(())
+    })
+}
+
+fn test_html_edit_controls() -> result<unit> {
+    trials(|n| {
+        let prefix = "a" + int_text(n);
+        let label = "Title <&\"'> " + prefix + " 雪";
+        let hint = "Use <&> " + prefix;
+        let memo = text.repeat("\n", draw(n, 1) % 4) + "</textarea>" + label;
+        let checked = n % 2 == 0;
+        let data = f.create([
+            f.hint(f.memo("note", label, memo, 256), hint),
+            f.toggle("ready", "Ready", checked),
+            f.date("day", "Date", "2024-02-29")
+        ])?;
+        let page = h.render(h.form(data, prefix, "/save", label)?);
+        let note = h.render(h.field(data, "note", prefix)?);
+        let mark = h.render(h.field(data, "ready", prefix)?);
+        let day = h.render(h.field(data, "day", prefix)?);
+        test.expect(text_contains(page, note + mark + day), "ordered controls");
+        test.expect(text_contains(note, ">" + html_escaped(label) + "</label>"), "escaped memo label");
+        test.expect(text_contains(note, " aria-describedby=\"" + prefix + "-help-note\">\n" + html_escaped(memo) + "</textarea>"), "first newline and memo body");
+        test.expect(text_contains(note, " class=\"hint\">" + html_escaped(hint) + "</small>"), "hint");
+        let state = if checked {
+            " checked"
+        } else {
+            ""
+        };
+        test.expect(text_contains(mark, "<input type=\"checkbox\" value=\"1\" id=\"" + prefix + "-field-ready\" name=\"ready\"" + state + ">"), "checkbox state");
+        test.expect(text_contains(day, "<input type=\"date\""), "date control");
+        let invalid = f.submit(f.edit(data, "day", "2023-02-29")?);
+        let problem = h.render(h.field(invalid, "day", prefix)?);
+        test.expect(text_contains(problem, "<input type=\"text\""), "editable invalid date");
+        test.expect(text_contains(problem, " placeholder=\"YYYY-MM-DD\" value=\"2023-02-29\">"), "date draft");
+        let rejected = f.reject(data, "note", label)?;
+        let error = h.render(h.field(rejected, "note", prefix)?);
+        test.expect(text_contains(error, " class=\"error\">" + html_escaped(label) + "</small>"), "application error");
+        test.expect(!text_contains(error, html_escaped(hint)), "stale hint");
+        test.expect(is_err(h.field(data, "missing", prefix)), "unknown field");
+        test.expect(is_err(h.form(data, prefix, "/save", " \t ")), "missing submit label");
+        ok(())
+    })
+}
+
+fn test_html_name_boundaries() -> result<unit> {
+    trials(|n| {
+        let label = "Note & " + int_text(n);
+        let id = text.repeat("a", 127) + "_";
+        let name = "data-" + text.repeat("b", 122) + "7";
+        let node = h.element("span", [(name, label)], [h.plain(label)])?;
+        let safe = html_escaped(label);
+        test.equal(h.render(node), "<span " + name + "=\"" + safe + "\">" + safe + "</span>");
+        let form = f.create([f.input("key", "Name", "", 1)])?;
+        let _ = h.field(form, "key", id)?;
+        let control = h.file_input(id, "upload", label, [], false, false)?;
+        let expected = "<div class=\"field\"><label for=\"" + id + "\">" + safe +
+            "</label><input type=\"file\" id=\"" + id + "\" name=\"upload\"></div>";
+        test.equal(h.render(control), expected);
+        let cut = draw(n, 0) % 125;
+        let separator = [" ", ".", "\t", ">", "=", "\"", "雪", "\0"][n % 8];
+        let invalid = text.repeat("z", cut) + separator;
+        for key in ["", id + "_", invalid] {
+            test.expect(is_err(h.field(form, "key", key)), "field id");
+            test.expect(is_err(h.form(form, key, "/post", "OK")), "form id");
+            test.expect(is_err(h.file_input(key, "upload", label, [], false, false)), "file id");
+            test.expect(is_err(h.file_input(id, key, label, [], false, false)), "file name");
+            test.expect(is_err(h.upload_form(key, "/post", [control], "OK")), "upload id");
+        }
+        test.expect(is_err(h.element("span", [(name + "0", label)], [])), "attribute name length");
+        test.expect(is_err(h.element("span", [("data-" + invalid, label)], [])), "attribute character");
+        test.expect(is_err(h.element("span", [("Title", label), ("TITLE", label)], [])), "duplicate attribute");
+        test.expect(is_err(h.element("span" + separator, [], [])), "tag name");
+        test.expect(is_err(h.file_input(id, "upload", " ", [], false, false)), "missing label");
+        test.expect(is_err(h.upload_form(id, "/post", [control], " ")), "missing upload label");
+        for side in [(0, n), (n, 0)] {
+            test.expect(is_err(h.video("/clip", label, side.0, side.1, none(), [])), "empty video size");
+        }
+        ok(())
+    })
+}

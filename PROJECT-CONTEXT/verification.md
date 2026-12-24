@@ -1852,6 +1852,10 @@ For typed JSON the echo handler must return the original bytes. A single
 client slot exercises release on a size error before the next request.
 Read only the binary prefix before calling `http.read_json` and check the
 field path on a type mismatch.
+`test_html_numeric_controls` checks the transition from a maximum of
+2^53 − 1 to 2^53 in `core/html.rv`. Preserve the original decimal bytes
+and the escaped invalid draft. Replays 1 and 2 check the two sides.
+Run `python3 tools/contracts.py stdlib.html --stage 2 --cases 512 --seed 1051537 --sdk-coverage`.
 Run `python3 tools/contracts.py stdlib.http stdlib.http_stream stdlib.http_content stdlib.html stdlib.multipart stdlib.sse --cases 256`.
 Run `python3 tools/contracts.py stdlib.multipart --cases 256 --seed 1013511`.
 In `tests/contracts/stdlib/multipart.rv`, keep the 64 MiB allocation

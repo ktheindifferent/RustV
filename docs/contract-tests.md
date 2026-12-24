@@ -405,7 +405,11 @@ client checks the exact byte limit and a one-byte shortfall, consumes a
 binary prefix, then decodes the remaining record. An invalid reading must
 name the failing array index. The [HTML cases](../tests/contracts/stdlib/html.rv) check
 escaped page fragments, exact progress values, finite meter ranges and
-chart coordinates. Run
+chart coordinates. The `test_html_numeric_controls` trials check the
+switch from number and range inputs to text above 9,007,199,254,740,991.
+They verify the exact decimal value, disabled fields and invalid drafts.
+Other cases check 128-byte names, duplicate attributes, date errors,
+checkbox state and leading newlines in a memo. Run
 `python3 tools/contracts.py stdlib.multipart stdlib.sse stdlib.http stdlib.http_stream stdlib.html --cases 256`.
 
 Run `python3 tools/contracts.py stdlib.document --stage 2 --cases 128 --seed 934100 --sdk-coverage`.
