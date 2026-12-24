@@ -2,6 +2,8 @@
 use std test;
 use std firmware as fw;
 use std bytes as buf;
+use std encoding;
+use std text;
 
 fn test_firmware_sparse_pages() -> result<unit> {
     let data = fw.image([fw.Region(14, b"XY"), fw.Region(3, b"ef"),
@@ -189,6 +191,217 @@ fn test_firmware_generated_memory() -> result<unit> {
         let mut bad = blocks;
         bad[508 + n % 4] ^= 1;
         test.expect(is_err(fw.read_uf2(bad)), "modified UF2 trailer");
+        ok(())
+    })
+}
+
+// Assemble the checksum by subtracting each byte modulo 256. Include
+// all metadata in that computation so invalid records reach the parser
+// with a valid checksum.
+fn fw_line(int kind, int offset, bytes payload) -> result<text> {
+    let header = encoding.uint_be((buf.len(payload)<<24) | (offset<<8) | kind,4)?;
+    let raw = buf.concat(header,payload);
+    let mut check = 0;
+    for octet in raw { check = (check+256-octet)%256; }
+    ok(":" + encoding.hex_upper(buf.concat(raw,encoding.uint_be(check,1)?)))
+}
+
+fn test_firmware_hex_windows() -> result<unit> {
+    trials(|n| {
+        let segment = n & 65535;
+        let base = encoding.uint_be(segment,2)?;
+        let offset = draw(n,0) & 65535;
+        let target = buf.concat(base,encoding.uint_be(offset,2)?);
+        let linear = (segment << 16) + offset;
+        let segmented = (segment << 4) + offset;
+        let data = sample_bytes(n,1);
+        let eof = ":00000001FF";
+        let row = fw_line(0,offset,data)?;
+        let seg_start = fw_line(3,0,target)?;
+        let lin_start = fw_line(5,0,target)?;
+        let seg_file = fw_line(2,0,base)?+"\r\n"+row+"\r"+seg_start+"\n\n"+eof;
+        let bank = fw_line(4,0,base)?;
+        let lin_file = bank+"\n"+row+"\n"+lin_start+"\n"+eof+"\n";
+        let image = fw.image([fw.Region(linear,data)],some(linear))?;
+        test.equal(fw.read_ihex(lin_file)?,image);
+        let prefix = if segment == 0 { "" } else { bank+"\n" };
+        test.equal(fw.ihex(image,1)?,prefix+row+"\n"+lin_start+"\n"+eof+"\n");
+        let expected = fw.image([fw.Region(segmented,data)],some(segmented))?;
+        test.equal(fw.read_ihex(seg_file)?,expected);
+        test.equal(fw.read_ihex(seg_start+"\r\n"+lin_start+"\n"+eof),err("line 2: duplicate start address"));
+        test.equal(fw.read_ihex(lin_file+row),err("line 5: data after HEX end record"));
+        test.equal(fw.read_ihex(row),err("missing HEX end record"));
+        test.equal(fw.read_ihex(fw_line(0,65535,base)?),err("line 1: invalid HEX data extent"));
+        test.equal(fw.read_ihex(fw_line(1,1,b"")?),err("line 1: unsupported HEX record"));
+        test.equal(fw.read_ihex(fw_line(6+n%250,0,b"")?),err("line 1: unsupported HEX record"));
+        test.equal(fw.read_ihex(fw_line(1+n%5,0,data)?),err("line 1: wrong HEX metadata size"));
+        test.equal(fw.read_ihex(":FF000001FF"),err("line 1: incorrect HEX length"));
+        test.equal(fw.read_ihex(":0g000001FF"),err("line 1: invalid hex digit"));
+        test.equal(fw.read_ihex(eof+"0"),err("line 1: hex value had odd length"));
+        test.equal(fw.read_ihex("\n!"+sample_text(n)+"\n"+eof),err("line 2: malformed HEX record"));
+
+        // A full-width record ends at the last byte of its bank.
+        let payload = sample_bytes(n,255);
+        let full = fw_line(0,65281,payload)?;
+        test.equal(text.byte_len(full),521);
+        test.equal(fw.regions(fw.read_ihex(full+"\n"+eof)?),[fw.Region(65281,payload)]);
+        test.equal(fw.read_ihex("\n"+full+"0"),err("line 2: HEX record too long"));
+        test.equal(fw.read_ihex(text.repeat("0",n%10)),err(
+            if n%10 == 0 { "missing HEX end record" } else { "line 1: malformed HEX record" }));
+        ok(())
+    })
+}
+
+fn fw_field(mut bytes file, int offset, int value) -> bytes {
+    for j in 0..4 { file[offset+j] = (value >> (8*j)) & 255; }
+    file
+}
+
+fn test_firmware_uf2_fields() -> result<unit> {
+    trials(|n| {
+        let chunk = if n == 0 { 4 } else if n == 1 { 476 } else { 4*(1+draw(n,1)%119) };
+        let family = if n == 2 { 0xffffffff } else { 1 + n%0xffffffff };
+        let length = chunk+4;
+        let first = 0x100000000-length;
+        let payload = sample_bytes(n,length);
+        let region = fw.Region(first,payload);
+        let image = fw.image([region],none())?;
+        let file = fw.uf2(image,some(family),chunk)?;
+        test.equal(buf.len(file),1024);
+        for i in 0..2 {
+            let at = i*512;
+            let size = if i == 0 { chunk } else { 4 };
+            let address = first + i*chunk;
+            let fields = [0x0a324655,0x9e5d5157,0x2000,address,size,i,2,family];
+            for j, word in fields {
+                for k in 0..4 { test.equal(file[at+4*j+k],(word >> (8*k)) & 255); }
+            }
+            test.equal(file[at+32..at+32+size],payload[i*chunk..i*chunk+size]);
+            for k in at+32+size..at+508 { test.equal(file[k],0); }
+            test.equal(file[at+508..at+512],hex"306fb10a");
+        }
+        let reversed = buf.concat(file[512..],file[..512]);
+        let loaded = fw.read_uf2(reversed)?;
+        test.equal((loaded.image,loaded.family),(image,some(family)));
+
+        let inconsistent = "UF2 block 1: inconsistent flags, family, size or count";
+        for offset in [8,24,28] {
+            test.equal(fw.read_uf2(fw_field(file,512+offset,0)),err(inconsistent));
+        }
+        for index in [0,2,0xffffffff] {
+            test.equal(fw.read_uf2(fw_field(file,532,index)),err("UF2 block 1: invalid or duplicate index"));
+        }
+        let extent = "UF2 block 0: invalid payload extent";
+        for size in [0,3,475,477,480,0xffffffff] {
+            test.equal(fw.read_uf2(fw_field(file,16,size)),err(extent));
+        }
+        test.equal(fw.read_uf2(fw_field(file,12,first+1)),err(extent));
+        test.equal(fw.read_uf2(fw_field(file,524,first)),err("overlapping firmware regions"));
+        test.equal(fw.read_uf2(fw_field(file,528,8)),
+            err("expected nonempty data inside the 32-bit address space"));
+        test.equal(fw.read_uf2(fw_field(file,8,1)),err("unsupported UF2 flags"));
+        test.equal(fw.read_uf2(fw_field(file,28,0)),err("empty UF2 family ID"));
+
+        // Without a family flag the optional word is the total file size.
+        let plain = fw.uf2(image,none(),chunk)?;
+        let tagged = fw_field(fw_field(plain,28,length),540,length);
+        let sized = fw.read_uf2(tagged)?;
+        test.equal((sized.image,sized.family),(image,none::<int>()));
+        let wrong = fw_field(fw_field(plain,28,length+1),540,length+1);
+        test.equal(fw.read_uf2(wrong),err("incorrect UF2 file size"));
+        test.equal(fw.read_uf2(file)?,loaded);
+
+        for bad in [0,1,5,475,477,MAX_INT] {
+            test.equal(fw.uf2(image,none(),bad),err("UF2 payload must be a multiple of four in 4..=476"));
+        }
+        for id in [0,0x100000000,MAX_INT] {
+            test.equal(fw.uf2(image,some(id),4),err("expected a nonzero 32-bit family ID"));
+        }
+        test.equal(fw.uf2(fw.image([region],some(first))?,none(),chunk),
+            err("UF2 cannot represent a start address"));
+        let odd = fw.image([fw.Region(first+1,payload[..4])],none())?;
+        test.equal(fw.uf2(odd,none(),chunk),err("UF2 requires four-byte aligned regions"));
+        test.equal(fw.uf2(fw.image([],none())?,none(),chunk),err("expected one to 65536 UF2 blocks"));
+        ok(())
+    })
+}
+
+// Repeat whole 4 KiB chunks so a measured run spends its time on
+// firmware checks instead of millions of single-character appends.
+fn fw_mib(int count) -> text {
+    text.repeat(text.repeat("x",4096),count*256)
+}
+
+fn fw_page_budget() -> result<unit> {
+    let empty = fw.image([],none())?;
+    let limit = 16777216;
+    let cap = 65536;
+    let reason = "expanded page list exceeds the firmware budget";
+    // A few hundred single-byte writes can request 16 MiB of pages.
+    let bytes = [for i in 0..257 { fw.Region(cap*i,b"!") }];
+    let small = fw.image(bytes[..256],none())?;
+    let full = fw.pages(small,cap,255)?;
+    test.equal(list_len(full),256);
+    for i, region in full {
+        test.equal(region.address,i*cap);
+        test.equal(buf.len(region.data),cap);
+        test.equal((region.data[0],region.data[cap-1]),(33,255));
+    }
+    let excess = fw.image(bytes,none())?;
+    test.equal(fw.pages(excess,cap,255),err(reason));
+    test.equal(fw.changed_pages(empty,excess,cap,255),err(reason));
+    let raw = encoding.bytes(fw_mib(16));
+    let edge = fw.image([fw.Region(0,raw)],none())?;
+    test.equal(fw.size(edge),limit);
+    test.equal(fw.read(edge,0,limit,0)?,raw);
+    test.equal(fw.read(edge,0,limit+1,0),err("invalid address, length or fill byte"));
+    test.equal(fw.image([fw.Region(0,raw),fw.Region(limit,b"!")],none()),
+        err("firmware exceeds sixteen MiB"));
+    test.equal(fw.uf2(edge,none(),4),err("expected one to 65536 UF2 blocks"));
+    ok(())
+}
+
+fn test_firmware_page_edits() -> result<unit> {
+    trials(|n| {
+        let width = 4 << (n%7);
+        let first = 0x100000000-2*width;
+        let fill = draw(n,2) & 255;
+        let data = sample_bytes(n,2*width);
+        let original = fw.image([fw.Region(first,data)],none())?;
+        let mut changed = data;
+        changed[width-1] ^= 1;
+        changed[width] ^= 2;
+        changed[2*width-1] ^= 4;
+        let pieces = [fw.Region(first+2*width-1,changed[2*width-1..]),
+                      fw.Region(first+width-1,changed[width-1..width+1]),
+                      fw.Region(first,changed[..1])];
+        let patch = fw.image(pieces,none())?;
+        let expected = [fw.Region(first,changed[..width]),fw.Region(first+width,changed[width..])];
+        test.equal(fw.changed_pages(original,patch,width,fill)?,expected);
+        test.equal(fw.changed_pages(original,original,width,fill)?,list<fw.Region>());
+        test.equal(fw.read(original,first,width*2,fill)?,data);
+        test.equal(fw.read(patch,first+width-1,2,fill)?,changed[width-1..width+1]);
+        test.equal(fw.read(patch,0xffffffff,1,fill)?,changed[2*width-1..]);
+        test.equal(fw.read(patch,0xffffffff,2,fill),err("invalid address, length or fill byte"));
+
+        let reason = "page size must be a power of two up to 65536";
+        for bad in [0,width-1,width+1,131072,MAX_INT] {
+            test.equal(fw.pages(patch,bad,fill),err(reason));
+            test.equal(fw.changed_pages(original,patch,bad,fill),err(reason));
+        }
+        test.equal(fw.pages(patch,width,256),err("expected a fill byte"));
+        test.equal(fw.changed_pages(original,patch,width,MAX_INT),err("expected a fill byte"));
+        test.equal(fw.image(pieces,some(0x100000000)),err("entry outside 32 bits or too many regions"));
+
+        if n == 0 { fw_page_budget()?; }
+        if n == 1 {
+            let file = fw_mib(48)+"x";
+            test.equal(fw.read_ihex(file),err("HEX file exceeds 48 MiB"));
+        }
+        if n == 2 {
+            let packet = encoding.bytes(fw_mib(32)+text.repeat("x",512));
+            test.equal(fw.read_uf2(packet),err("expected one to 65536 complete UF2 blocks"));
+        }
         ok(())
     })
 }

@@ -1286,6 +1286,19 @@ host counts bytes. The glob walker counts Unicode scalars. Replay `0`
 supplies a byte position inside a character to both the cursor and the
 command-line matcher. Neither may produce a match.
 
+## Check firmware images
+
+Run `python3 tools/contracts.py stdlib.firmware --stage 2 --cases 256 --seed 1080129`.
+The [firmware tests](../tests/contracts/stdlib/firmware.rv) work in memory.
+They compare segmented and linear Intel HEX addresses, build records
+with independent checksums and check both sides of the 521-byte line
+limit. The UF2 tests check each header field and the zero padding. They
+accept reversed blocks and reject duplicate indices and overlapping data.
+
+In `test_firmware_page_edits`, replay 0 for 256 sparse pages of 64 KiB
+each and the first page beyond that budget. Replay 1 for a HEX file one
+byte over 48 MiB and 2 for a UF2 file one block over 32 MiB.
+
 ## Check device signals
 
 Run `python3 tools/contracts.py stdlib.devices --stage 2 --cases 1024 --seed 967973`.

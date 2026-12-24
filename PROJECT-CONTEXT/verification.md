@@ -1063,6 +1063,13 @@ the decoder ignores the old addend. Replay `0` for the BSD inline
 and ELF section name limits, a symbolic 64-bit zero-fill section and a
 128 MiB file size check that shares its one-MiB input across 128 mappings.
 
+Run `python3 tools/contracts.py stdlib.firmware --stage 2 --cases 256 --seed 1080129 --sdk-coverage --timeout 1200`.
+In `test_firmware_page_edits`, keep the sparse expansion and raw payload
+limits independent. Use 4 KiB chunks to construct the largest fixtures
+so the text repetition loop does not dominate measured runs. In the HEX
+tests recompute checksums after changing a field. For UF2 use two blocks
+ending at 2³² and edit the optional file size in both headers.
+
 Run `python3 tools/contracts.py stdlib.uefi --stage 2 --cases 256 --seed 967973 --sdk-coverage --timeout 1200`.
 In `tests/contracts/stdlib/uefi.rv`, compare references to a single
 runtime function with a constant in a separate slot. Check the slot
