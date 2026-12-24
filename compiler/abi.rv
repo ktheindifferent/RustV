@@ -161,3 +161,98 @@ fn native_header(list<NativeExport> exports,
     push(lines, "\n#ifdef __cplusplus\n}\n#endif\n");
     ok(NativeHeader(text_join(lines, ""), set_values(done)))
 }
+
+// When a helper returns a window, the shortest borrow of its arguments
+// covers the result. With no input window only literal storage survives.
+// These are parsed parameter and return types, never the function body.
+struct NativeBorrows(list<text> params, text output, bool shared);
+
+fn native_borrows(list<text> params, text output) -> option<NativeBorrows> {
+    let paths = [for kind in ["View", "Buffer", "F32View", "F32Buffer",
+                             "F64View", "F64Buffer", "U32View", "U32Buffer"] {
+        "rustv_modules::native::" + kind
+    }];
+    let mut found = false;
+    let mut shared = false;
+    for path in paths {
+        if text_contains(output, path) { found = true; }
+        for param in params {
+            if text_contains(param, path) { shared = true; }
+        }
+    }
+    if !found { return none(); }
+    let lifetime = if shared { "<'rv>" } else { "<'static>" };
+    let mut types = params;
+    let mut result_type = output;
+    for path in paths {
+        let named = path + lifetime;
+        if text_contains(result_type, path) { result_type = text_replace(result_type, path, named); }
+        for i in 0..list_len(types) {
+            if text_contains(types[i], path) { types[i] = text_replace(types[i], path, named); }
+        }
+    }
+    some(NativeBorrows(types, result_type, shared))
+}
+
+fn native_rust_type(text ty) -> text {
+    let window = native_window(ty);
+    if window != "" { return "memory::" + window; }
+    if ty == "()" || native_scalar(ty) != "" { return ty; }
+    "rustv::" + ty
+}
+
+fn native_slice_argument(text name, text ty) -> (text,text) {
+    let kind = native_window(ty);
+    if kind == "" { return (ty, name); }
+    let scalar = match kind {
+        "F32View" | "F32Buffer" { "f32" }
+        "F64View" | "F64Buffer" { "f64" }
+        "U32View" | "U32Buffer" { "u32" }
+        _ { "u8" }
+    };
+    let array = if scalar == "u8" { "" } else { "Array" };
+    let value = "(" + name + ")";
+    if text_contains(kind, "View") {
+        return ("&[" + scalar + "]", "native::" + array + "View::Read" + value);
+    }
+    ("&mut [" + scalar + "]", "native::" + array + "Buffer::new" + value)
+}
+
+// Only validated signatures reach the wrappers. A Rust slice host
+// supplies bounds and borrows. C callers uphold the memory contract.
+fn native_bindings(list<NativeExport> exports, bool slices) -> text {
+    let mut lines = list<text>();
+    for entry in exports {
+        let mut args = list<text>();
+        let mut values = list<text>();
+        let mut qualifier = "";
+        for (name, ty) in entry.params {
+            if slices {
+                let (decl, value) = native_slice_argument(name, ty);
+                push(args, name + ": " + decl);
+                push(values, value);
+            } else {
+                if native_window(ty) != "" { qualifier = "unsafe "; }
+                push(args, name + ": " + native_rust_type(ty));
+                push(values, name);
+            }
+        }
+        let signature = entry.name + "(" + text_join(args, ", ") + ") -> ";
+        let call = entry.name + "(" + text_join(values, ", ") + ")";
+        if slices {
+            let fixed = native_window(entry.output) == "View";
+            let output = if fixed { "&'static [u8]" } else { entry.output };
+            let base = "inner::" + call;
+            let body = if fixed { "native::static_bytes(" + base + ")" } else { base };
+            push(lines, "#[inline] pub fn " + signature + output + " { " + body + " }\n");
+        } else {
+            let byte = entry.output == "bool";
+            let output = if byte { "u8" } else { native_rust_type(entry.output) };
+            let base = "rustv::" + call;
+            let body = if byte { "u8::from(" + base + ")" } else { base };
+            push(lines, "#[unsafe(no_mangle)]\npub " + qualifier + "extern \"C\" fn ");
+            push(lines, signature + output + " { " + body + " }\n");
+        }
+    }
+    text_join(lines, "")
+}

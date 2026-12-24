@@ -107,3 +107,58 @@ fn test_native_layout_depth() -> result<unit> {
     test.equal(issue, "rv_call: native record nesting exceeds 128 at rv_T128");
     ok(())
 }
+
+fn test_native_borrows() -> result<unit> {
+    trials(|n| {
+        let path = "rustv_modules::native::";
+        let param = "p_x" + int_text(n) + ": ";
+        let view = path + "View";
+        let buffer = path + "F32Buffer";
+        let output = "Option<" + view + ">";
+        test.equal(is_some(native_borrows([view], "u32")), false);
+        let some(fixed) = native_borrows([], output) else { return err("static output"); };
+        test.equal(fixed.shared, false);
+        test.equal(fixed.output, "Option<" + view + "<'static>>");
+        let params = [param + buffer, "p_v: " + view, "p_n: u64"];
+        let some(shared) = native_borrows(params, output) else { return err("borrowed output"); };
+        test.equal(shared.shared, true);
+        test.equal(shared.output, "Option<" + view + "<'rv>>");
+        test.equal(shared.params, [param + buffer + "<'rv>", "p_v: " + view + "<'rv>", "p_n: u64"]);
+        test.equal(params[0], param + buffer);
+        test.equal(native_rust_type("u16"), "u16");
+        test.equal(native_rust_type("()"), "()");
+        test.equal(native_rust_type("rv_R"), "rustv::rv_R");
+        for (prefix, scalar) in [("", "u8"), ("F32", "f32"), ("F64", "f64"), ("U32", "u32")] {
+            let value = path + prefix;
+            let wrapper = if prefix == "" { "native::" } else { "native::Array" };
+            let decl = "[" + scalar + "]";
+            test.equal(native_slice_argument("x", value + "View"), ("&" + decl, wrapper + "View::Read(x)"));
+            test.equal(native_slice_argument("x", value + "Buffer"), ("&mut " + decl, wrapper + "Buffer::new(x)"));
+            test.equal(native_rust_type(value + "Buffer"), "memory::" + prefix + "Buffer");
+        }
+        test.equal(native_slice_argument("r", "rv_R"), ("rv_R", "r"));
+        ok(())
+    })
+}
+
+fn test_native_wrappers() -> result<unit> {
+    trials(|n| {
+        let name = "rv_op" + int_text(n);
+        let view = "rustv_modules::native::View";
+        let data = "rustv_modules::native::F64Buffer";
+        let exports = [NativeExport(name, [("a", data), ("n", "u32")], "bool"),
+                       NativeExport("rv_fixed", [], view)];
+        let c = "#[unsafe(no_mangle)]\npub ";
+        let plain = "extern \"C\" fn ";
+        let first = c + "unsafe " + plain + name + "(a: memory::F64Buffer, n: u32) -> u8 { " +
+                    "u8::from(rustv::" + name + "(a, n)) }\n";
+        let second = c + plain + "rv_fixed() -> memory::View { rustv::rv_fixed() }\n";
+        test.equal(native_bindings(exports, false), first + second);
+        let rust = "#[inline] pub fn ";
+        let borrowed = rust + name + "(a: &mut [f64], n: u32) -> bool { inner::" + name +
+                       "(native::ArrayBuffer::new(a), n) }\n";
+        let fixed = rust + "rv_fixed() -> &'static [u8] { native::static_bytes(inner::rv_fixed()) }\n";
+        test.equal(native_bindings(exports, true), borrowed + fixed);
+        ok(())
+    })
+}

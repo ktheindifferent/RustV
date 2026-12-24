@@ -232,7 +232,7 @@
 
 - [Regular expressions](docs/api/regex.md#capture-a-field-and-its-position) now compile, search and expand captures in RustV on native and browser targets. The playground also supports `regex.replace_bytes`. The [standard library example](docs/standard.md#examples) checks a label and prints a UTC timestamp on a native SDK. RustV now expands replacements one record at a time, preserving delimiters and resetting the limit at each boundary. [Regex tests](tests/contracts/stdlib/regex_budget.rv) check each ASCII class against all 256 bytes, Unicode boundaries and capture offsets. They check replacement limits and verify that a failed read or write stops processing immediately. Pattern diagnostics and compiled size estimates have changed. Rust hosts using `regex` directly should declare their own dependency and use the SDK functions for opaque RustV patterns.
 
-- Later compiler stages now check [native interfaces](compiler/abi.rv) and generate C headers in RustV. Shared records appear once, before their users. Byte views may still refer to static storage only when there are no borrowed inputs.
+- Later compiler stages now check [native interfaces](compiler/abi.rv) and generate C headers, C wrappers and safe Rust slice adapters in RustV. Shared records appear once, before their users. Byte views may still refer to static storage only when there are no borrowed inputs.
 
 - Later compiler stages now resolve [package imports](compiler/package_scope.rv) in RustV. A shared dependency counts once even when reached through multiple keys. Ambiguous imports retain the same ordered suggestions, including quotes around keys containing hyphens. Standalone playground exports use RustV to assign distinct module names and preserve local aliases.
 

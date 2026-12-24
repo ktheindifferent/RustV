@@ -11,7 +11,9 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 type Fields = Vec<(String, String)>;
+#[cfg(not(rv_scanner))]
 const VIEW: &str = "rustv_modules::native::View";
+#[cfg(not(rv_scanner))]
 const BUFFER: &str = "rustv_modules::native::Buffer";
 
 // C and borrowed-slice interfaces cannot depend on a string allocator.
@@ -38,43 +40,42 @@ fn slice_support(source: &str, items: &str, prefix: &str) -> String {
     support.replace("pub async fn ", "pub fn ")
 }
 
+#[cfg(not(rv_scanner))]
 struct Array {
     view: &'static str,
     buffer: &'static str,
     scalar: &'static str,
-    #[cfg(not(rv_scanner))]
     c_scalar: &'static str,
-    #[cfg(not(rv_scanner))]
     c_view: &'static str,
-    #[cfg(not(rv_scanner))]
     c_buffer: &'static str,
 }
 
+#[cfg(not(rv_scanner))]
 macro_rules! array {
     ($name:literal, $scalar:literal, $c:literal) => {
         Array {
             view: concat!("rustv_modules::native::", $name, "View"),
             buffer: concat!("rustv_modules::native::", $name, "Buffer"),
             scalar: $scalar,
-            #[cfg(not(rv_scanner))]
             c_scalar: $c,
-            #[cfg(not(rv_scanner))]
             c_view: concat!("RustV_", $name, "View"),
-            #[cfg(not(rv_scanner))]
             c_buffer: concat!("RustV_", $name, "Buffer"),
         }
     };
 }
+#[cfg(not(rv_scanner))]
 const ARRAYS: &[Array] = &[
     array!("F32", "f32", "float"),
     array!("F64", "f64", "double"),
     array!("U32", "u32", "uint32_t"),
 ];
 
+#[cfg(not(rv_scanner))]
 fn array(ty: &str) -> Option<&'static Array> {
     ARRAYS.iter().find(|a| a.view == ty || a.buffer == ty)
 }
 
+#[cfg(not(rv_scanner))]
 fn windows() -> impl Iterator<Item = &'static str> {
     [VIEW, BUFFER].into_iter().chain(ARRAYS.iter().flat_map(|a| [a.view, a.buffer]))
 }
@@ -95,10 +96,24 @@ impl Interface {
         self.slices
     }
 
+    #[cfg(rv_scanner)]
+    pub fn slice_borrows(params: &mut [String], result: &mut String) -> Option<&'static str> {
+        if !result.contains("rustv_modules::native::") {
+            return None;
+        }
+        let plan = scanner::rv_native_borrows(scanner::RvList::new(params.to_vec()), result.clone())?;
+        for (param, ty) in params.iter_mut().zip(plan.p_params.into_vec()) {
+            *param = ty;
+        }
+        *result = plan.p_output;
+        plan.p_shared.then_some("'rv")
+    }
+
     /// A helper may return a view into any of its arguments. A single
     /// call-scoped borrow covers the shortest of them. With no input
     /// windows the only backing storage available is a byte literal.
     /// Rewrite parsed types only, leaving the function body untouched.
+    #[cfg(not(rv_scanner))]
     pub fn slice_borrows(params: &mut [String], result: &mut String) -> Option<&'static str> {
         let window = |ty: &str| windows().any(|kind| ty.contains(kind));
         if !window(result) {
@@ -346,6 +361,9 @@ impl Interface {
         for name in records {
             writeln!(code, "pub use inner::{name};").unwrap();
         }
+        #[cfg(rv_scanner)]
+        code.push_str(&scanner::rv_native_bindings(self.exports(), true));
+        #[cfg(not(rv_scanner))]
         for (name, (params, output)) in &self.functions {
             let mut signature = Vec::new();
             let mut args = Vec::new();
@@ -405,6 +423,9 @@ impl Interface {
         code.push_str("\nuse super::super::FloatMath;\nuse core as std;\n} }\n");
         code.push_str(items);
         code.push_str("\n}\n");
+        #[cfg(rv_scanner)]
+        code.push_str(&scanner::rv_native_bindings(self.exports(), false));
+        #[cfg(not(rv_scanner))]
         for (name, (params, output)) in &self.functions {
             let declarations = params
                 .iter()
@@ -436,10 +457,12 @@ impl Interface {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn memory_input(params: &Fields) -> bool {
     params.iter().any(|(_, ty)| windows().any(|window| ty == window))
 }
 
+#[cfg(not(rv_scanner))]
 fn scalar(ty: &str) -> Option<&'static str> {
     Some(match ty {
         "u64" => "uint64_t",
@@ -470,6 +493,7 @@ fn c_type(ty: &str) -> &str {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn rust_type(ty: &str) -> String {
     if array(ty).is_some() {
         return ty.replacen("rustv_modules::native", "memory", 1);
