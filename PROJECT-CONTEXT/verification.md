@@ -301,6 +301,13 @@ with a native driver, with `--web` and a web driver, and with `--playground`
 after rebuilding the respective runtimes. The JSON fixture checks both
 precision and the original spelling of integer and boolean keys.
 
+Run `python3 tools/contracts.py stdlib.filesystem --stage 2 --seed 916357 --cases 128 --sdk-coverage --timeout 1200`.
+Keep the directory transitions, scoped reads, copies and staged versions
+inside `trials` in `tests/contracts/stdlib/filesystem.rv`. The callback
+tests cover failure ordering but cannot exercise the public SDK handles.
+Use different lengths for successive file versions to avoid relying on
+timestamp resolution.
+
 Run `python3 tools/contracts.py stdlib.fs_bounds stdlib.fs --seed 81294 --cases 256 --sdk-coverage --timeout 1200`.
 Vary the limit in bytes, test stale stamps and put repeated markers across
 the 64 KiB read boundaries. Run `python3 tools/contracts.py stdlib.fs_policy --stage 2 --seed 72342 --cases 1024 --sdk-coverage`

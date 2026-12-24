@@ -224,3 +224,126 @@ fn test_staged_update_conflict() -> result<unit> {
     test.equal(list_len(fs.entries(root.path)?), 1);
     ok(())
 }
+
+fn test_directory_handle_transitions() -> result<unit> {
+    trials(|n| {
+        let root = fs.temporary()?;
+        let owned = fs.temporary_in(root.path)?;
+        let alias = owned;
+        let target = fs.join(root.path,"published-"+int_text(n));
+        let taken = fs.join(root.path,"occupied");
+        fs.create_dirs(taken)?;
+        let data = "雪"+sample_text(n);
+        let size = text.byte_len(data);
+        fs.create_text(fs.join(alias.path,"child"),data)?;
+        test.expect(is_err(fs.publish_dir(owned,taken)),"replaced an existing directory");
+        test.equal(fs.read_scoped_regular(alias.path,"child",size)?,encoding.bytes(data));
+        test.equal(list_len(fs.entries(taken)?),0);
+        if n%3==0 {
+            fs.publish_dir(alias,target)?;
+            test.expect(!fs.entry_exists(owned.path)?,"published path still present");
+            test.equal(fs.read_scoped_regular(target,"child",size)?,encoding.bytes(data));
+        } else if n%3==1 {
+            test.equal(fs.keep_dir(alias)?,owned.path);
+            test.equal(fs.read_scoped_regular(owned.path,"child",size)?,encoding.bytes(data));
+        } else {
+            fs.discard_dir(alias)?;
+            test.expect(!fs.entry_exists(owned.path)?,"discarded path still present");
+        }
+        let next = fs.join(root.path,"again");
+        test.expect(is_err(fs.keep_dir(owned)) && is_err(fs.publish_dir(alias,next)) &&
+            is_err(fs.discard_dir(owned)),"consumed handle reused");
+        test.expect(!fs.entry_exists(next)?,"consumed handle created a directory");
+        let before = list_len(fs.entries(root.path)?);
+        let reason = "abort "+int_text(n);
+        let aborted = fs.build_dir(next,|dir| {
+            fs.create_text(fs.join(dir,"partial"),data)?;
+            err(reason)
+        });
+        test.equal(aborted,err(reason));
+        test.equal(list_len(fs.entries(root.path)?),before);
+        test.expect(!fs.entry_exists(next)?,"failed callback published");
+        fs.build_dir(next,|dir| {
+            test.expect(fs.create_text(fs.join(dir,"ready"),data)?,"missing staged child");
+            ok(())
+        })?;
+        test.equal(fs.read_text_bounded(fs.join(next,"ready"),size)?,data);
+        fs.discard_dir(root)?;
+        test.expect(!fs.entry_exists(root.path)?,"root did not clean up");
+        ok(())
+    })
+}
+
+fn test_scoped_copy_limits() -> result<unit> {
+    trials(|n| {
+        let root = fs.temporary()?;
+        let input = fs.join(root.path,"source");
+        let folder = "branch"+int_text(n);
+        let name = folder+"/file";
+        let subdir = fs.join(input,folder);
+        fs.create_dirs(subdir)?;
+        let original = fs.join(subdir,"file");
+        let dest = fs.join(root.path,"out");
+        let data = "💡"+sample_text(n);
+        let size = text.byte_len(data);
+        fs.create_text(original,data)?;
+        fs.create_text(fs.join(input,"root"),"r")?;
+        test.equal(fs.walk_regular(input,[],0)?,["root"]);
+        test.equal(fs.walk_regular(input,[folder],MAX_INT)?,["root"]);
+        test.equal(fs.walk_regular(input,[],1+draw(n,1)%128)?,[name,"root"]);
+        test.equal(fs.read_scoped_regular(input,name,size)?,encoding.bytes(data));
+        test.expect(is_err(fs.read_scoped_regular(input,name,size-1)),"oversize scoped read");
+        test.expect(is_err(fs.read_scoped_regular(input,folder+"/../root",size)),"accepted parent path");
+        test.expect(is_err(fs.read_scoped_regular(input,folder,size)),"directory read as file");
+        test.equal(fs.copy_file(original,dest,size-1),err("copy exceeds byte limit"));
+        test.expect(!fs.entry_exists(dest)?,"published a short copy");
+        test.equal(fs.copy_file(original,dest,size)?,size);
+        test.equal(fs.read_text_bounded(dest,size)?,data);
+        fs.replace_text(original,"changed")?;
+        test.expect(is_err(fs.copy_file(original,dest,7)),"overwrote existing file");
+        test.equal(fs.read_text_bounded(dest,size)?,data);
+        ok(())
+    })
+}
+
+fn test_staged_versions() -> result<unit> {
+    trials(|n| {
+        let root = fs.temporary()?;
+        let file = fs.join(root.path,"data");
+        let data = "é"+sample_text(n);
+        let size = text.byte_len(data);
+        let fresh = fs.stage_text(file,data,none())?;
+        let other = fs.stage_text(file,data+"!",none())?;
+        let (winner,loser) = if n%2==0 { (fresh,other) } else { (other,fresh) };
+        let first = if n%2==0 { data } else { data+"!" };
+        test.expect(!fs.entry_exists(file)?,"pending write became visible");
+        fs.publish_staged(winner)?;
+        test.expect(is_err(fs.publish_staged(loser)),"second create replaced the first");
+        for pending in [winner,loser] {
+            test.equal(fs.publish_staged(pending),err("staged output already consumed"));
+        }
+        test.equal(fs.read_text_bounded(file,size+1)?,first);
+        let stamp = fs.file_stamp(file)?;
+        test.expect(is_err(fs.stage_text(file,"new",none())),"accepted existing destination");
+        let pending = fs.stage_text(file,data+"!!",some(stamp))?;
+        let late = fs.stage_text(file,"late",some(stamp))?;
+        fs.publish_staged(pending)?;
+        test.expect(is_err(fs.publish_staged(late)),"stale replacement");
+        test.expect(is_err(fs.remove_stamped(file,stamp)),"stale removal");
+        test.expect(is_err(fs.stage_text(file,"late",some(stamp))),"staged over a newer version");
+        test.equal(fs.read_text_bounded(file,size+2)?,data+"!!");
+        test.equal(fs.update_text(file,size+2,|old| {
+            test.equal(old,some(data+"!!"));
+            ok(data+"!!")
+        })?,false);
+        test.equal(fs.update_text(file,size+2,|_| ok(data+"!!!")),err("replacement exceeds size limit"));
+        test.equal(fs.update_text(file,size+2,|_| ok(data))?,true);
+        test.equal(fs.read_text_bounded(file,size)?,data);
+        let latest = fs.file_stamp(file)?;
+        fs.remove_stamped(file,latest)?;
+        test.expect(is_err(fs.remove_stamped(file,latest)),"double removal");
+        test.expect(is_err(fs.stage_text(file,"late",some(latest))),"accepted missing destination");
+        test.equal(list_len(fs.entries(root.path)?),0);
+        ok(())
+    })
+}
