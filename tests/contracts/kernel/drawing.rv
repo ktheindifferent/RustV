@@ -94,3 +94,348 @@ export fn test_kernel_strokes(int n, native.View data, native.Buffer out,
     if !guard(out, 196) { return violation(report, b"stroke output extent"); }
     return 0;
 }
+
+// Per-channel reference. For unassociated colors, round the source
+// product down before adding the independently rounded destination.
+fn paint_expected(int source, int old, int mode) -> int {
+    if mode == 0 {
+        return source & 0xffffffff;
+    }
+    let alpha = source & 255;
+    let mut word = old & 255;
+    if mode == 1 || mode == 16 {
+        word = alpha + word * (255 - alpha) / 255;
+    }
+    for i in 1..4 {
+        let c = (source >> (8 * i)) & 255;
+        let d = (old >> (8 * i)) & 255;
+        let s = if mode == 1 || mode == 2 {
+            c * alpha / 255
+        } else {
+            c
+        };
+        let mut value = s + d;
+        if mode == 1 || mode == 16 {
+            value = s + d * (255 - alpha) / 255;
+        }
+        if mode == 4 {
+            value = c * d / 255;
+        }
+        if mode == 8 {
+            value = c * d / 255 + d * (255 - alpha) / 255;
+        }
+        if value > 255 {
+            value = 255;
+        }
+        word = word | (value << (8 * i));
+    }
+    return word;
+}
+
+fn paint565(int color, int raw, int mode) -> int {
+    let r = raw / 2048;
+    let g = raw / 32 % 64;
+    let b = raw % 32;
+    let decoded = ((r * 8 + r / 4) << 24) | ((g * 4 + g / 16) << 16) | ((b * 8 + b / 4) << 8) | 255;
+    let blended = paint_expected(color, decoded, mode);
+    return ((blended >> 27) * 2048) + (((blended >> 18) & 63) * 32) + ((blended >> 11) & 31);
+}
+
+export fn test_kernel_paint_channels(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = pixel_format(work, 0, 0x16462004);
+    let rgb = pixel_format(work, 32, 0x15151002);
+    let bounds = native.region(work, 64, 16);
+    native.put_u32(bounds, 0, 1);
+    native.put_u32(bounds, 4, 1);
+    native.put_u32(bounds, 8, 2);
+    native.put_u32(bounds, 12, 1);
+    let point = native.slice(native.view(bounds), 0, 8);
+    let clip = SdlRect(0i64, 0i64, 3i64, 2i64);
+    let plane = SdlPlane(3, 2, 16);
+    let short = SdlPlane(3, 2, 8);
+    let old = _draw(n, 0) & 0xffffffff;
+    let color = (_draw(n, 1) & ~255) | (n & 255);
+    let raw = old & 65535;
+
+    let modes = array[0, 1, 2, 4, 8, 16, 32];
+    for i in 0..7 {
+        let mode = modes[i];
+        let brush = SdlInk(color, mode, false);
+        let at = i * 48;
+        let dst = native.region(out, at, 28);
+        let dst16 = native.region(out, at + 32, 14);
+        native.put_u32(dst, 20, old);
+        native.put_u32(dst, 24, old);
+        native.put_u16(dst16, 10, raw);
+        native.put_u16(dst16, 12, raw);
+        // Draw the same pixel through a span and a point. The point
+        // covers the first pixel only, so it gets two applications.
+        if sdl_blend_rects(dst, plane, fmt, clip, native.view(bounds), brush) != 0 ||
+            sdl_draw_points(dst, plane, fmt, clip, point, brush) != 0 ||
+            sdl_blend_rects(dst16, short, rgb, clip, native.view(bounds), brush) != 0 ||
+            sdl_draw_points(dst16, short, rgb, clip, point, brush) != 0 {
+            return violation(report, b"blending a valid clipped span");
+        }
+        let once = paint_expected(color, old, mode);
+        let twice = paint_expected(color, once, mode);
+        let packed = paint565(color, raw, mode);
+        let repainted = paint565(color, packed, mode);
+        if native.u32(native.view(dst), 20) != twice || native.u32(native.view(dst), 24) != once ||
+            native.u16(native.view(dst16), 10) != repainted || native.u16(native.view(dst16), 12) != packed {
+            return violation(report, b"RGBA or RGB565 channel rounding and saturation");
+        }
+        for j in 0..48 {
+            if (j < 20 || (j >= 28 && j < 42) || j >= 46) && native.u8(native.view(out), at + j) != 0xa5 {
+                return violation(report, b"row padding or adjacent destination changed");
+            }
+        }
+    }
+    if !guard(out, 336) || !guard(work, 80) {
+        return violation(report, b"channel draw extent");
+    }
+    return 0;
+}
+
+export fn test_kernel_paint_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgb555 = pixel_format(work, 0, 0x15130f02);
+    let argb4444 = pixel_format(work, 32, 0x15321002);
+    let rgb24 = pixel_format(work, 64, 0x17101803);
+    let coords = native.region(work, 96, 16);
+    let path = native.view(coords);
+    native.put_u32(coords, 0, 0);
+    native.put_u32(coords, 4, 0);
+    native.put_u32(coords, 8, 2);
+    native.put_u32(coords, 12, 0);
+    let point = native.slice(path, 0, 8);
+    let row = SdlPlane(3, 1, 6);
+    let clip = SdlRect(0i64, 0i64, 3i64, 1i64);
+    let empty = SdlRect(0i64, 0i64, 0i64, 1i64);
+    let color = n & 0xffffffff;
+    let ink = SdlInk(color, 0, false);
+    let dst = native.region(out, 0, 6);
+    let short = native.region(out, 0, 5);
+    if sdl_draw_lines(dst, row, rgb555, clip, point, ink, false) != 2 ||
+        sdl_draw_lines(dst, row, rgb555, clip, point, ink, true) != 0 ||
+        sdl_draw_lines(dst, row, rgb555, empty, path, ink, false) != 0 ||
+        sdl_draw_points(dst, row, rgb555, empty, point, ink) != 0 ||
+        sdl_blend_rects(dst, row, rgb555, empty, path, ink) != 0 ||
+        sdl_draw_points(dst, row, native.slice(rgb555, 0, 31), clip, point, ink) != 2 ||
+        sdl_blend_rects(short, row, rgb555, clip, path, ink) != 2 ||
+        sdl_draw_lines(short, row, rgb555, clip, path, ink, false) != 2 ||
+        sdl_draw_points(dst, SdlPlane(3, 1, 5), rgb555, clip, point, ink) != 2 ||
+        sdl_draw_lines(dst, SdlPlane(2147483648, 1, ~0), rgb555, clip, path, ink, false) != 2 {
+        return violation(report, b"list size, empty clip, short row or plane overflow");
+    }
+    let full = SdlPlane(3, 1, 9);
+    if sdl_draw_points(out, full, rgb24, clip, point, ink) != 1 ||
+        sdl_draw_lines(out, full, rgb24, clip, path, ink, false) != 1 ||
+        sdl_draw_points(dst, row, argb4444, clip, point, ink) != 1 || !guard(out, 0) {
+        return violation(report, b"unsupported drawing format wrote bytes");
+    }
+    // A single line includes both ends. An open strip asks the point
+    // renderer for the last pixel, which cannot draw to ARGB4444.
+    if sdl_draw_lines(dst, row, argb4444, clip, path, ink, true) != 3 ||
+        sdl_draw_lines(native.region(out, 6, 6), row, rgb555, clip, path, ink, false) != 0 {
+        return violation(report, b"16-bit stroke status");
+    }
+    let argb = 0xf000 | (((color >> 28) & 15) << 8) | (((color >> 20) & 15) << 4) | ((color >> 12) & 15);
+    let rgb = ((color >> 27) << 10) | (((color >> 19) & 31) << 5) | ((color >> 11) & 31);
+    for i in 0..3 {
+        if native.u16(native.view(out), 2 * i) != (if i < 2 {
+            argb
+        } else {
+            0xa5a5
+        }) ||
+            native.u16(native.view(out), 6 + 2 * i) != rgb {
+            return violation(report, b"RGB555 stroke or unsupported ARGB4444 endpoint");
+        }
+    }
+    let extra = native.region(out, 12, 9);
+    native.put_u32(coords, 12, 1);
+    if sdl_blend_rects(extra, full, rgb24, clip, path, ink) != 1 {
+        return violation(report, b"visible unsupported rectangle");
+    }
+    native.put_i32(coords, 0, 4i64);
+    if sdl_blend_rects(extra, full, rgb24, clip, path, ink) != 0 {
+        return violation(report, b"off-screen rectangle");
+    }
+    native.put_i32(coords, 0, 1073741823i64);
+    if sdl_blend_rects(extra, full, rgb24, clip, path, ink) != 4 ||
+        !guard(out, 12) || !guard(work, 112) {
+        return violation(report, b"unsafe rectangle or excess write");
+    }
+    return 0;
+}
+
+// Compare Bresenham's stepper with the nearest point on the exact
+// segment at each major-axis coordinate. A tie advances from the start.
+fn check_segment(int n, int pair, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = pixel_format(work, 0, 0x16462004);
+    let path = native.region(work, 32, 16);
+    let clip = SdlRect(0i64, 0i64, 7i64, 7i64);
+    let plane = SdlPlane(7, 7, 32);
+    let ax = pair % 7;
+    let ay = pair / 7 % 7;
+    let bx = pair / 49 % 7;
+    let by = pair / 343 % 7;
+    let dx = if bx < ax {
+        ax - bx
+    } else {
+        bx - ax
+    };
+    let dy = if by < ay {
+        ay - by
+    } else {
+        by - ay
+    };
+    let length = if dx > dy {
+        dx
+    } else {
+        dy
+    };
+    let color = (n & 0xffffff00) | 255;
+    let ink = SdlInk(color, 0, true);
+    let mut expected = array[false; 49];
+    for step in 0..length + 1 {
+        let rx = if length == 0 {
+            0
+        } else {
+            (2 * step * dx + length) / (2 * length)
+        };
+        let ry = if length == 0 {
+            0
+        } else {
+            (2 * step * dy + length) / (2 * length)
+        };
+        let x = if bx < ax {
+            ax - rx
+        } else {
+            ax + rx
+        };
+        let y = if by < ay {
+            ay - ry
+        } else {
+            ay + ry
+        };
+        expected[y * 7 + x] = true;
+    }
+    native.put_u32(path, 0, ax);
+    native.put_u32(path, 4, ay);
+    native.put_u32(path, 8, bx);
+    native.put_u32(path, 12, by);
+    // Skip a leading guard word. The last row has no trailing padding.
+    let dst = native.region(out, 4, 220);
+    if sdl_draw_lines(dst, plane, fmt, clip, native.view(path), ink, false) != 0 ||
+        native.u32(native.view(out), 0) != 0xa5a5a5a5 {
+        return violation(report, b"line target size or leading guard");
+    }
+    for y in 0..7 {
+        for x in 0..8 {
+            let painted = x < 7 && expected[7 * y + x];
+            let word = native.u32(native.view(out), 4 + 32 * y + 4 * x);
+            if word != (if painted {
+                color
+            } else {
+                0xa5a5a5a5
+            }) {
+                return violation(report, b"line interpolation, direction or row padding");
+            }
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_stroke_octants(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // Replay zero sweeps all ordered pairs on a 7 by 7 grid.
+    let count = if n == 0 {
+        2401
+    } else {
+        1
+    };
+    for i in 0..count {
+        let pair = if n == 0 {
+            i
+        } else {
+            _draw(n, 1) % 2401
+        };
+        if i > 0 {
+            native.fill_u8(out, 4, 220, 0xa5);
+        }
+        let error = check_segment(n, pair, out, work, report);
+        if error != 0 {
+            return error;
+        }
+    }
+    if !guard(out, 224) || !guard(work, 48) {
+        return violation(report, b"line buffer extent");
+    }
+    return 0;
+}
+
+export fn test_kernel_stroke_joints(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = pixel_format(work, 0, 0x16462004);
+    let plane = SdlPlane(7, 7, 28);
+    let frame = SdlRect(0i64, 0i64, 7i64, 7i64);
+    let ink = SdlInk(0x010203ff, 2, false);
+    let right = 2 + _draw(n, 0) % 5;
+    let bottom = 2 + _draw(n, 1) % 5;
+    let closed = n % 2 == 0;
+    let x = array[1, right, right, right, 1, 1];
+    let y = array[1, 1, 1, bottom, bottom, 1];
+    let path = native.region(work, 32, 48);
+    for i in 0..6 {
+        native.put_u32(path, i * 8, x[i]);
+        native.put_u32(path, i * 8 + 4, y[i]);
+    }
+    // The duplicated corner is a zero-length segment. Additive ink
+    // makes a second write to any joint observable in the destination.
+    let size = if closed {
+        48
+    } else {
+        40
+    };
+    let dst = native.region(out, 0, 196);
+    if sdl_draw_lines(dst, plane, fmt, frame, native.slice(native.view(path), 0, size), ink, true) != 0 {
+        return violation(report, b"open or closed stroke");
+    }
+    let second = native.region(out, 196, 196);
+    let clip = SdlRect(1i64, 1i64, 5i64, 5i64);
+    let row = n % 5 + 1;
+    native.put_i32(path, 0, 9i64);
+    native.put_u32(path, 4, row);
+    native.put_i32(path, 8, -3i64);
+    native.put_u32(path, 12, row);
+    native.put_i32(path, 16, -4i64);
+    native.put_u32(path, 20, row);
+    if sdl_draw_lines(second, plane, fmt, clip, native.slice(native.view(path), 0, 24), ink, true) != 0 {
+        return violation(report, b"clipped reverse strip");
+    }
+    for j in 0..49 {
+        let col = j % 7;
+        let line = j / 7;
+        let inside = col >= 1 && col <= right && line >= 1 && line <= bottom;
+        let edge = line == 1 || line == bottom || col == right || (closed && col == 1);
+        let stroke = line == row && col >= 1 && col <= 5;
+        if native.u32(native.view(dst), j * 4) != (if inside && edge {
+            0xa6a7a8a5
+        } else {
+            0xa5a5a5a5
+        }) ||
+            native.u32(native.view(second), j * 4) != (if stroke {
+            0xa6a7a8a5
+        } else {
+            0xa5a5a5a5
+        }) {
+            return violation(report, b"strip missed or double-painted a joint or clip edge");
+        }
+    }
+    if !guard(out, 392) || !guard(work, 80) {
+        return violation(report, b"strip buffer extent");
+    }
+    return 0;
+}

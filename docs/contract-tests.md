@@ -1853,6 +1853,14 @@ distinguish SDL's 32-bit texture queries from checked transfer sizes.
 They compare each panel pixel with a separate coordinate calculation
 and check row padding and both ends of the output buffer.
 
+Run `python3 tools/contracts.py kernel.drawing --stage 2 --cases 4096 --seed 1023157`.
+The [drawing tests](../tests/contracts/kernel/drawing.rv) compare each channel
+of RGBA and RGB565 pixels after one and two writes. They also check short
+buffers, unsupported formats, row padding and clipped or repeated endpoints.
+Use `--replay 0` to check all 2,401 ordered pairs of endpoints on a 7×7 grid.
+The reference rounds the exact position at each step along the longer axis,
+including ties in both directions.
+
 Run `python3 tools/contracts.py kernel.rle --stage 2 --cases 4096 --seed 932471`
 for SDL sprites. The tests compute each red, green and blue channel
 separately, compare the packed 16-bit pixels and verify both transparent

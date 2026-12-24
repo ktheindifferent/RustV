@@ -1593,6 +1593,11 @@ RGBA buffer untouched. Use odd deltas to test both halves of a byte.
 Raw indexed rows decode in order. Check the output guard from the
 first invalid pixel, since earlier pixels can already be visible.
 
+Run `python3 tools/contracts.py kernel.drawing --stage 2 --cases 4096 --seed 1023157 --sdk-coverage --timeout 1200`.
+The drawing suite checks separately rounded channels and compares the line
+stepper with rational interpolation. Replay zero checks every pair of endpoints
+on a 7×7 grid. Additive strokes reveal double writes at strip joints.
+
 Run `python3 tools/contracts.py kernel.rle --stage 2 --cases 4096 --seed 932471 --sdk-coverage --timeout 1200`.
 Compare the packed operations in `stdlib/sdl/src/rle.rv` to separate
 channel arithmetic in `tests/contracts/kernel/rle.rv`. A short encoding
