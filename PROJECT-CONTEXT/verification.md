@@ -1633,7 +1633,14 @@ calls in `test_git_workspace_refusals` and `test_git_local_fast_forward`
 inside trials. A dirty checkout alone returns before the RustV fetch and
 apply decisions. The clean empty commit needs no index. Its local file
 remote supplies two tracked files, and the checkout needs `objects/pack`
-to receive them. Check trial hits with
+to receive them. In `test_mirror_references`, create a fresh obsolete
+reference below the bare backup's `refs/heads` on every draw before
+calling `git.mirror`. In `test_git_local_transport`, configure a fresh
+local clone to fetch from the test's loopback HTTP listener. Invalid
+origin arguments alone return before the external transfer policy runs.
+The listener only returns 404 for Git discovery. Check one attempt,
+no partial directory and an unchanged checkout. Keep the SDK path inside
+the empty fixture so a regression cannot launch a bundled engine. Check trial hits with
 `python3 tools/contracts.py stdlib.git --stage 2 --cases 512 --seed 1027349 --sdk-coverage --timeout 1200`.
 Supply files for
 `test.fixture` only under the private batch directory. The POSIX link

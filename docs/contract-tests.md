@@ -324,8 +324,20 @@ origins on a dirty checkout. A second checkout starts one commit behind.
 Each trial creates a local file after fetching, then checks that applying
 the plan preserves the file and leaves the branch unchanged. After the
 trials, a clean update must publish both files and reject a stale plan.
-The remote is a temporary directory on disk. A RustV
-stand-in for the history process checks the argument list, timeout and
+The remote is a temporary directory on disk.
+In `test_mirror_references` each input adds a stale branch to a separate
+bare backup. Mirroring must remove that branch and preserve the source
+commit at both ends, even on a repeated input.
+
+Run `python3 tools/contracts.py stdlib.git --stage 2 --cases 128 --seed 1092371 --sdk-coverage --timeout 1200`.
+In `test_git_local_transport` a loopback server answers Git discovery
+requests with HTTP 404. Clone and fetch must stop after one attempt.
+A failed clone must leave the parent directory empty so a local clone
+can use the same path. A failed fetch must preserve the checked-out
+files and commit. Requests with a different scheme or path must stop
+before transfer.
+
+A RustV stand-in for the history process checks the argument list, timeout and
 byte budget before returning complete or clipped records. The
 [assertion tests](../tests/contracts/stdlib/test.rv) compare each floating-point
 tolerance with the next smaller representable value. The runner supplies

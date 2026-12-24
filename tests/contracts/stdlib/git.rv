@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std git;
+use std http;
+use std task;
 use std fs;
 use std bytes;
 use std env;
@@ -715,11 +717,20 @@ fn test_mirror_references() -> result<unit> {
     let some(backup) = env.path("RUSTV_CONTRACT_BACKUP_DIR") else { return err("missing backup"); };
     let some(address) = env.get("RUSTV_CONTRACT_BACKUP") else { return err("missing local URI"); };
     let repo = git.open(root)?;
-    git.mirror(repo,address)?;
-    test.equal(git.head_commit(backup),some(git.commit(repo)?));
-    test.expect(!fs.exists(fs.join(backup,"refs/heads/obsolete"))?,"stale branch");
+    let main = git.commit(repo)?;
+    let obsolete = fs.join(backup,"refs/heads/obsolete");
     trials(|n| {
+        // The runner supplies a separate local bare backup. Add a new
+        // stale ref on each draw so replay does not rely on the first
+        // transfer having had work to do.
         let name = "refs/heads/" + int_text(n);
+        let stale = fs.join(backup,name);
+        test.expect(fs.create_text(stale,main+"\n")?,"fixture already contains the trial branch");
+        git.mirror(repo,address)?;
+        test.equal(git.head_commit(backup),some(main));
+        test.expect(!fs.exists(obsolete)? && !fs.exists(stale)?,"stale backup branch");
+        test.equal(git.commit(repo)?,main);
+
         let tag = "refs/tags/t";
         let old = "refs/tags/removed";
         let local = [tag,name,name,"HEAD"];
@@ -957,4 +968,74 @@ fn test_git_pinned_transfers() -> result<unit> {
         test.equal(update_https(status,|| false),update(status));
         ok(())
     })
+}
+
+fn git_absent_repository(http.Request request) -> result<http.Reply> {
+    if request.method != "GET" || !text.ends_with(request.path,"/info/refs") ||
+        request.query != "service=git-upload-pack" {
+        return http.plain(400,"unexpected Git request");
+    }
+    http.plain(404,"no such repository")
+}
+
+fn test_git_local_transport() -> result<unit> {
+    let some(source) = env.get("RUSTV_CONTRACT_ORIGIN") else { return err("missing local origin"); };
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing repository"); };
+    let initial = git.head_commit(root);
+    let server = http.listen("127.0.0.1:0",1024)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,|site| http.serve(site,0,git_absent_repository));
+    let checks = trials(|n| {
+        let temp = fs.temporary()?;
+        let name = "repo-" + int_text(n);
+        let dest = fs.join(temp.path,name);
+        let address = server.address;
+        let remote = f"http://{address}/{name}";
+        let origin = "https://"+address;
+        let secure = origin+"/"+name;
+        let user = "user-"+int_text(n);
+        let grant = git.https_credentials(origin,user,"fixture")?;
+        let denied = "remote differs from the authorized Git credential origin";
+        test.expect(failed_with(git.clone_https(remote,dest,grant),denied),"changed scheme");
+        test.expect(failed_with(git.clone_public(source,dest),
+            "expected an anonymous HTTP(S) remote"),"local URI");
+        test.equal(list_len(fs.entries(temp.path)?),0);
+
+        // A failed public clone must clean up its staging directory.
+        // The server only answers discovery and cannot supply a checkout.
+        let exporting = n%2 == 0;
+        let err(clone_issue) = git.clone_external(temp.path,remote,dest,exporting,true)
+            else { return err("published absent repository"); };
+        test.expect(text_contains(clone_issue,"failed after 1 attempt") &&
+                    text_contains(clone_issue,"404"),clone_issue);
+        test.equal(list_len(fs.entries(temp.path)?),0);
+        git.clone(source,dest)?;
+        test.equal(git.head_commit(dest),initial);
+        let file = fs.join(dest,"d/a");
+        test.equal(fs.read_text_bounded(file,6)?, "hello\n");
+
+        // Point just this checkout at the local HTTP server. Origin
+        // checks for a different scheme must precede any transfer.
+        let config = fs.join(dest,".git/config");
+        let contents = "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = "+remote+
+            "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"+
+            "[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n";
+        fs.replace_text(config,contents)?;
+        let repo = git.open(dest)?;
+        test.equal(git.fetch_update_https(repo,secure,grant)?.status,"origin_mismatch");
+        test.equal(git.update_https(repo,secure,grant)?,"origin_mismatch");
+        test.equal(git.fetch_update_public(repo,remote+"-other")?.status,"origin_mismatch");
+        test.equal(git.update_public(repo,remote+"-other")?,"origin_mismatch");
+        let err(fetch_issue) = git.fetch_external(temp.path,repo,remote,exporting,true)
+            else { return err("fetched absent repository"); };
+        test.expect(text_contains(fetch_issue,"failed after 1 attempt") &&
+                    text_contains(fetch_issue,"404"),fetch_issue);
+        test.equal(git.head_commit(dest),initial);
+        test.equal(fs.read_text_bounded(file,6)?,"hello\n");
+        test.equal(git.update_status(repo,remote)?,"ready");
+        test.equal(list_len(fs.entries(temp.path)?),1);
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
 }
