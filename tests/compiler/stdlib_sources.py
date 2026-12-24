@@ -46,6 +46,7 @@ def main():
     assert {"math.exp", "math.exp_m1", "math.exp64", "math.exp_m1_64", "math.sinh64"} <= set(functions["math"]["rustv"])
     assert {"math.asin64", "math.acos64", "math.atan2_64", "math.asin", "math.acos", "math.atan2"} <= set(functions["math"]["rustv"])
     assert {"math.sin", "math.cos", "math.tan", "math.sin64", "math.cos64", "math.tan64"} <= set(functions["math"]["rustv"])
+    assert {"math.pow", "math.pow64"} <= set(functions["math"]["rustv"])
     assert {"math.isqrt", "math.mul_div", "math.hypot_int", "math.total_less",
             "math.integer", "math.fixed64", "math.checked_add", "math.checked_div_euclid", "math.saturating_mul",
             "math.wrapping_sub", "math.abs_diff", "math.rotate_left", "math.half_bits", "math.from_bfloat_bits"} <= set(functions["math"]["rustv"])

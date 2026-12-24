@@ -344,11 +344,7 @@ impl Interface {
             code.push_str(&super::synchronous::native_algorithms(true)?);
         }
         code.push_str("\n} pub mod math {\n");
-        code.push_str(&slice_support(
-            SCALAR_MATH,
-            items,
-            "rustv_modules::math::",
-        ));
+        code.push_str(&SCALAR_MATH.replace("pub async fn ", "pub fn "));
         if items.contains("rustv_modules::math::") {
             code.push_str(&super::synchronous::math_algorithms(false)?);
         }
@@ -417,7 +413,7 @@ impl Interface {
         if items.contains("rustv_modules::math::") {
             code.push_str(&super::synchronous::math_algorithms(false)?);
         }
-        code.push_str("\nuse super::super::FloatMath;\nuse core as std;\n} }\n");
+        code.push_str("\nuse core as std;\n} }\n");
         code.push_str(items);
         code.push_str("\n}\n");
         #[cfg(rv_scanner)]

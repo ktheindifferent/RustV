@@ -83,12 +83,7 @@ fn hypot(f32 x, f32 y) -> f32 {
     raw.narrow(raw.sqrt64(a * a + b * b))
 }
 
-// For 1 + fraction in [sqrt(1/2), sqrt(2)], z has magnitude below
-// 0.172. Evaluate 2 * atanh(z) through z^23. Keep the leading term
-// separate when the answer is near zero or another term will be added.
-fn _log_tail(f64 fraction) -> f64 {
-    let z = fraction / (2f64 + fraction);
-    let square = z * z;
+fn _log_series(f64 square) -> f64 {
     let mut series = 2f64 / 23f64;
     series = 2f64 / 21f64 + square * series;
     series = 2f64 / 19f64 + square * series;
@@ -99,9 +94,19 @@ fn _log_tail(f64 fraction) -> f64 {
     series = 2f64 / 9f64 + square * series;
     series = 2f64 / 7f64 + square * series;
     series = 2f64 / 5f64 + square * series;
-    series = 2f64 / 3f64 + square * series;
+    series
+}
+
+// For 1 + fraction in [sqrt(1/2), sqrt(2)], z has magnitude below
+// 0.172. Evaluate 2 * atanh(z) through z^23. Keep the leading term
+// separate when the answer is near zero or another term will be added.
+fn _log_tail(f64 fraction) -> f64 {
+    let z = fraction / (2f64 + fraction);
+    let square = z * z;
+    let series = _log_series(square);
+    let terms = 2f64 / 3f64 + square * series;
     let half = 0.5f64 * fraction * fraction;
-    z * (half + square * series) - half
+    z * (half + square * terms) - half
 }
 
 // Split a finite positive x into 2^k * (1+f). Multiplying a subnormal
@@ -208,7 +213,7 @@ fn _exp_scale(f64 k, f64 mantissa) -> f64 {
     mantissa * raw.from_bits64(raw.saturating_int64(k + 1023f64) << 52)
 }
 
-fn _exp(f64 value, bool subtract, bool halve) -> f64 {
+fn _exp(f64 value, f64 correction, bool subtract, bool halve) -> f64 {
     if raw.is_nan64(value) { return value + value; }
     if value > 711f64 { return raw.from_bits64(0x7ff0000000000000); }
     if value < -746f64 { return if subtract { -1f64 } else { 0f64 }; }
@@ -216,7 +221,7 @@ fn _exp(f64 value, bool subtract, bool halve) -> f64 {
     let log2_e = raw.from_bits64(0x3ff71547652b82fe);
     let k = raw.round64(value * log2_e);
     let high = value - k * 0.6931471803691238f64;
-    let low = k * 1.9082149292705878e-10f64;
+    let low = k * 1.9082149292705878e-10f64 - correction;
     let r = high - low;
     let tail = _exp_tail(r) - low;
     let fraction = high + tail;
@@ -234,8 +239,8 @@ fn _exp(f64 value, bool subtract, bool halve) -> f64 {
     if subtract { result - 1f64 } else { result }
 }
 
-fn exp64(f64 value) -> f64 { _exp(value, false, false) }
-fn exp_m1_64(f64 value) -> f64 { _exp(value, true, false) }
+fn exp64(f64 value) -> f64 { _exp(value, 0f64, false, false) }
+fn exp_m1_64(f64 value) -> f64 { _exp(value, 0f64, true, false) }
 fn exp(f32 value) -> f32 { raw.narrow(exp64(raw.widen(value))) }
 fn exp_m1(f32 value) -> f32 { raw.narrow(exp_m1_64(raw.widen(value))) }
 
@@ -259,10 +264,118 @@ fn sinh64(f64 value) -> f64 {
     if x < 1f64 { return _sinh_small(value); }
     let magnitude = if x >= 20f64 {
         // exp(x) can overflow while exp(x)/2 is still representable.
-        _exp(x, false, true)
+        _exp(x, 0f64, false, true)
     } else {
         let growth = exp64(x);
         0.5f64 * (growth - 1f64 / growth)
     };
     if value < 0f64 { -magnitude } else { magnitude }
+}
+
+// The rounded logarithm alone can lose many places when multiplied
+// by a large exponent. Split each operand and retain the low product.
+// Here all arguments are bounded and all products are finite.
+fn _product_tail(f64 x, f64 y, f64 product) -> f64 {
+    let a = 134217729f64 * x;
+    let b = 134217729f64 * y;
+    let xh = a - (a - x);
+    let yh = b - (b - y);
+    let xl = x - xh;
+    let yl = y - yh;
+    (((xh * yh - product) + xh * yl) + xl * yh) + xl * yl
+}
+
+// With z = f/(2+f), ln(1+f) = 2*(z + z^3/3 + z^5/5 + ...).
+// Keep the division residual, the low part of the cubic term and
+// the lost part of the final sum. The remaining terms start at z^5.
+fn _power_log(f64 k, f64 f) -> (f64, f64) {
+    let denominator = 2f64 + f;
+    let lost = (2f64 - denominator) + f;
+    let z = f / denominator;
+    let used = z * denominator;
+    let dz = ((f - used) - (_product_tail(z, denominator, used) + z * lost)) / denominator;
+    let square = z * z;
+    let cube = z * square;
+    let low = _product_tail(z, square, cube) + z * _product_tail(z, z, square);
+    let third = cube / 3f64;
+    let triple = third * 3f64;
+    let correction = (((cube - triple) - _product_tail(third, 3f64, triple)) + low) / 3f64;
+    let part = z + third;
+    let small = ((z - part) + third) + (correction + dz / (1f64 - square));
+    let tail = 2f64 * small + cube * square * _log_series(square);
+    let high = k * 0.6931471803691238f64;
+    let result = high + 2f64 * part;
+    let error = ((high - result) + 2f64 * part) + (tail + k * 1.9082149292705878e-10f64);
+    (result, error)
+}
+
+fn _positive_power(f64 base, f64 exponent) -> f64 {
+    if exponent == 0.5f64 { return sqrt64(base); }
+    if exponent == 2f64 { return base * base; }
+    if exponent == -1f64 { return 1f64 / base; }
+    let (k, fraction) = _log_parts(base);
+    if fraction == 0f64 {
+        let power = k * exponent;
+        // The multiplication can round to an integer even when its
+        // residual changes the final result by many units. Only exact
+        // multiples of one half can bypass the logarithm.
+        if _product_tail(k, exponent, power) == 0f64 {
+            let whole = raw.floor64(power);
+            if whole == power { return _exp_scale(whole, 1f64); }
+            if power == whole + 0.5f64 {
+                return _exp_scale(whole, raw.from_bits64(0x3ff6a09e667f3bcd));
+            }
+        }
+    }
+    let (logarithm, tail) = _power_log(k, fraction);
+    let product = logarithm * exponent;
+    let error = _product_tail(logarithm, exponent, product) + tail * exponent;
+    _exp(product, error, false, false)
+}
+
+// A quiet NaN still permits the identities x^0 and 1^y. A signaling
+// NaN instead produces a quiet NaN. Check before widening a binary32
+// input because conversion itself sets the quiet bit.
+fn _signals(int magnitude, int infinity, int quiet) -> bool {
+    magnitude > infinity && magnitude < quiet
+}
+
+fn pow64(f64 value, f64 exponent) -> f64 {
+    if exponent == 0f64 || value == 1f64 {
+        let word = raw.bits64(if exponent == 0f64 { value } else { exponent });
+        if _signals(word & 0x7fffffffffffffff, 0x7ff0000000000000, 0x7ff8000000000000) {
+            return value + exponent;
+        }
+        return 1f64;
+    }
+    if raw.is_nan64(value) || raw.is_nan64(exponent) { return value + exponent; }
+    if exponent == 1f64 { return value; }
+    let base = raw.abs64(value);
+    let size = raw.abs64(exponent);
+    let infinity = raw.from_bits64(0x7ff0000000000000);
+    // At this scale every finite exponent is even and even the nearest
+    // neighbor of 1 must overflow or round to zero.
+    if size >= 9223372036854775808f64 {
+        if base == 1f64 { return 1f64; }
+        return if (base > 1f64) == (exponent > 0f64) { infinity } else { 0f64 };
+    }
+    let negative = (raw.bits64(value) >> 63) != 0;
+    let odd = negative && size < 9007199254740992f64 && raw.floor64(size) == size
+        && (raw.saturating_int64(size) & 1) != 0;
+    if base == 0f64 || base == infinity {
+        let result = if (base == infinity) == (exponent > 0f64) { infinity } else { 0f64 };
+        return if odd { -result } else { result };
+    }
+    if negative && raw.floor64(size) != size { return raw.from_bits64(0x7ff8000000000000); }
+    let result = _positive_power(base, exponent);
+    if odd { -result } else { result }
+}
+
+fn pow(f32 value, f32 exponent) -> f32 {
+    if exponent == 0f32 || value == 1f32 {
+        let word = raw.bits(if exponent == 0f32 { value } else { exponent });
+        if _signals(word & 0x7fffffff, 0x7f800000, 0x7fc00000) { return value + exponent; }
+        return 1f32;
+    }
+    raw.narrow(pow64(raw.widen(value), raw.widen(exponent)))
 }

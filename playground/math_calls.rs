@@ -22,6 +22,8 @@ scalar! {
     math_isqrt(value: u64) -> u64 = rv_isqrt;
     math_abs(x: f32) -> f32 = rv_abs;
     math_abs64(x: f64) -> f64 = rv_abs64;
+    math_pow(value: f32, exponent: f32) -> f32 = rv_pow;
+    math_pow64(value: f64, exponent: f64) -> f64 = rv_pow64;
     math_sin(angle: f32) -> f32 = rv_sin;
     math_cos(angle: f32) -> f32 = rv_cos;
     math_tan(angle: f32) -> f32 = rv_tan;

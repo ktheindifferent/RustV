@@ -232,7 +232,7 @@ function standard(vm) {
     });
     def("math.log2_64", "f64", n => new Double(vm.wasm.math_log2_64(n.value)));
     def("math.log10_64", "f64", n => new Double(vm.wasm.math_log10_64(n.value)));
-    def("math.pow64", "f64 f64", (n, e) => new Double(Math.pow(n.value, e.value)));
+    def("math.pow64", "f64 f64", (n, e) => new Double(vm.wasm.math_pow64(n.value, e.value)));
     def("math.trunc_i64", "f64", n => new Signed(saturate(n.value, MIN_I64, MAX_I64)));
     def("math.saturating_int64", "f64", n => saturate(n.value, 0n, MAX_INT));
     def("math.atan2_64", "f64 f64", (y, x) => new Double(vm.wasm.math_atan2_64(y.value, x.value)));
@@ -303,7 +303,7 @@ function standard(vm) {
         def("math." + name + "64", "f64 f64", (a, b) =>
             new Double(vm.wasm["math_" + name + "64"](a.value, b.value)));
     }
-    def("math.pow", "f32 f32", (v, p) => Math.fround(Math.pow(v, p)));
+    def("math.pow", "f32 f32", (v, p) => vm.wasm.math_pow(v, p));
     def("math.signum", "f32", n => vm.wasm.math_signum(n));
     def("math.rem_euclid", "f32 f32", (n, base) => {
         const r = Math.fround(n % base);

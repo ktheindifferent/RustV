@@ -347,6 +347,12 @@ fn elementary_close(label: &str, x: f64, actual: f64, expected: f64, steps: u64)
 }
 
 fn elementary() {
+    for step in -128..=128 {
+        let x = f64::from_bits((1f64.to_bits() as i64 + step) as u64);
+        for y in [0.25, -3.5, 4096.0, 1e12, -1e14, 1e16, -1e16, 1e17, -1e17] {
+            elementary_close("pow", x, rustv::rv_power(x, y), x.powf(y), 3);
+        }
+    }
     for n in -4096..=4096 {
         let x = f64::from(n) / 4096.0;
         let y = 0.25 - x * x;

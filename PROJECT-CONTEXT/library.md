@@ -699,6 +699,14 @@ inverse sine and cosine to preserve the small factor near either endpoint.
 the quadrant and 156 fractional bits. Recompute the table and compare
 each exponent against host math with `python3 tests/stages/integer_math.py`.
 
+For `pow64`, handle zero, sign, integer parity and nonfinite inputs
+before logarithms. Retain the low part of `y*ln(x)` during reduction.
+Even for powers of two, skip the logarithm only when the product of the
+binary exponent and `y` is an exact multiple of one half.
+Tiny errors in `ln(x)` can otherwise grow to hundreds of output units
+near the limits of the exponent range. Keep tests around both neighbors
+of one in `tests/programs/math/integer_math.rs`.
+
 `stdlib/modules/math_values.rs` combines these algorithms with host
 primitives from `math.rs`. Standalone, C and borrowed-slice outputs
 compile the scalar source using `math_algorithms` in

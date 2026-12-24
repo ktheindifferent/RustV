@@ -354,6 +354,7 @@ require("./pearlight.cjs")(options => {
                math.acos(-1.0) == math.pi() && math.asin64(1f64) == math.pi64()/2f64 &&
                math.atan2_64(-0f64, -0f64) == -math.pi64() && math.atan2(1.0, 0.0) == math.asin(1.0) &&
                math.is_nan64(math.acos64(-2f64)) &&
+               math.pow(-3.0, 3.0) == -27.0 && math.pow64(2f64, -1074f64) == math.from_bits64(1) &&
                math.bits64(math.sin64(-0f64)) == 0x8000000000000000 &&
                math.cos(0.0) == 1.0 && math.tan(0.0) == 0.0 && math.sin(0.0) == 0.0 &&
                math.sin64(1e100f64) < -0.38f64 && math.cos64(1e20f64) > 0.76f64 &&
