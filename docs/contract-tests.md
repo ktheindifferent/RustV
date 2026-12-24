@@ -490,6 +490,10 @@ flags with the expected display name, message, stream and exit status.
 They also mix attached values, separate values, empty tags and switches
 after `--`. A value beginning with a dash must stay intact when its
 option allows it. Repeating a count flag must stop at 255.
+Try `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 1010023`.
+The tests compare complete diagnostics when an option is misspelled or
+belongs to a child command. They also try the suggested `--` escape and
+check that the parser returns the original filename.
 [Terminal tests](../tests/contracts/stdlib/terminal.rv) check the escape
 sequence for mixed-case hex channels, leading plus signs and invalid bytes
 at each position. Run

@@ -352,3 +352,92 @@ fn test_cli_switch_runs() -> result<unit> {
         ok(())
     })
 }
+
+fn cli_error_message(cli.Command spec, list<text> words, text expected) -> result<unit> {
+    let err(issue) = cli.parse(spec, [for word in words { path(word) }])
+        else { return err("accepted " + text_join(words, " ")); };
+    test.equal(issue.status, 2);
+    test.expect(issue.stderr, "parse error went to standard output");
+    test.equal(issue.message, "error: " + expected + "\n\nFor more information, try '--help'.\n");
+    ok(())
+}
+
+fn test_cli_suggestion_context() -> result<unit> {
+    let quiet = cli.flag("quiet","q","Quiet");
+    let loud = cli.overrides(cli.flag("verbose","v","Details"), "quiet");
+    let tag = cli.repeat(cli.value("tag","t","TAG","Labels"));
+    let hidden = cli.hidden(cli.flag("legacy","","Old spelling"));
+    let file = cli.operand("file","FILE","Input");
+    let spec = cli.command("copy","1","",[quiet, loud, tag, hidden, file]);
+    let files = cli.repeat(cli.operand("files","FILE","Inputs"));
+    let pass_to = cli.overrides(cli.value("output","o","PATH","Write here"),"quiet");
+    let redirected = cli.command("copy","","",[quiet, pass_to, loud, cli.hidden(file)]);
+    let many = cli.command("copy","","",[quiet, loud, files]);
+    trials(|n| {
+        let word = "file" + int_text(n);
+        let typo = ["--verbos", "--verboes", "--verbosx"][n%3];
+        let bad = "unexpected argument '" + typo + "' found";
+        let tip = "\n\n  tip: a similar argument exists: '--verbose'\n\nUsage: copy ";
+        // A correction to --verbose replaces --quiet. Print one label
+        // per visible option even when a repeated tag is still pending.
+        cli_error_message(spec, ["-q","--legacy","-t","a","-t",word,typo+"=ignored"],
+                          bad + tip + "--tag <TAG> --verbose [FILE]")?;
+        cli_error_message(spec, [word,typo], bad + tip + "--verbose <FILE>")?;
+        cli_error_message(redirected, ["-q","-o",word,typo], bad + tip + "--output <PATH> --verbose")?;
+        cli_error_message(redirected, ["--output=one","-o",word,typo], bad + tip + "--verbose")?;
+        cli_error_message(many, ["a",word,typo], bad + tip + "--verbose <FILE>...")?;
+        cli_error_message(spec, ["--versio"],
+            "unexpected argument '--versio' found\n\n  tip: a similar argument exists: '--version'" +
+            "\n\nUsage: copy --version [FILE]")?;
+        let unknown = "--zzzz" + int_text(n);
+        cli_error_message(spec, [unknown], "unexpected argument '" + unknown + "' found\n\n  tip: to pass '" +
+            unknown + "' as a value, use '-- " + unknown + "'\n\nUsage: copy [OPTIONS] [FILE]")?;
+        let parsed = cli_matches(spec, [path("--"), path(unknown)])?;
+        test.equal(cli.paths(parsed,"file"), [path(unknown)]);
+        ok(())
+    })
+}
+
+fn test_cli_subcommand_diagnostics() -> result<unit> {
+    let root = cli.command("pack","","",[cli.flag("quiet","q","Quiet")]);
+    let mode = cli.value("compression","c","KIND","Codec");
+    let child = cli.command_alias(cli.command("store","","",[mode]),"save");
+    let spare = cli.hidden_command(cli.command("legacy","","",list<cli.Argument>()));
+    let tree = cli.subcommand(cli.subcommand(root,child),spare);
+    let directory = cli.required(cli.operand("directory","DIR","Directory"));
+    let role = cli.required(cli.value("role","r","ROLE","Access"));
+    let routed = cli.subcommand(cli.command("pack","","",[directory,role]),child);
+    trials(|n| {
+        let token = int_text(n);
+        let alias = if n%2 == 0 { "save" } else { "store" };
+        let usage = "\n\nUsage: pack [OPTIONS] [COMMAND]";
+        let bad = "unexpected argument '--compressio' found";
+        cli_error_message(tree, ["--compressio","no"+token,"legacy",alias],
+            bad + "\n\n  tip: 'store --compression' exists" + usage)?;
+        cli_error_message(tree, ["-q","--compressio",alias],
+            bad + "\n\n  tip: 'store --compression' exists\n\nUsage: pack --quiet")?;
+        cli_error_message(routed, ["--zzzz"+token],
+            "unexpected argument '--zzzz" + token + "' found\n\n  tip: to pass '--zzzz" +
+            token + "' as a value, use '-- --zzzz" + token + "'\n\nUsage: pack --role <ROLE> <DIR> [COMMAND]")?;
+        cli_error_message(routed, ["dir","zzzz"+token],
+            "unexpected argument 'zzzz" + token + "' found\n\nUsage: pack --role <ROLE> <DIR> [COMMAND]")?;
+        cli_error_message(routed, ["-r","writer","dir"+token,alias,"--compressio"],
+            bad + "\n\n  tip: a similar argument exists: '--compression'" +
+            "\n\nUsage: pack --role <ROLE> <DIR> store --compression <KIND>")?;
+        cli_error_message(tree, ["--",alias], "unexpected argument '" + alias +
+            "' found\n\n  tip: subcommand '" + alias + "' exists; to use it, remove the '--' before it" + usage)?;
+        cli_error_message(tree, ["zz"+token], "unrecognized subcommand 'zz" + token + "'" + usage)?;
+        cli_error_message(cli.require_command(tree), ["-q"],
+            "'pack' requires a subcommand but one was not provided\n  [subcommands: store, save, help]" +
+            "\n\nUsage: pack [OPTIONS] <COMMAND>")?;
+        let spelling = "orange" + token;
+        let arg = cli.choices(mode, ["", "plain text", spelling]);
+        let codec = cli.command("pack","","",[arg]);
+        let attempt = "orang" + token;
+        cli_error_message(codec, ["--compression="+attempt],
+            "invalid value '" + attempt + "' for '--compression <KIND>'" +
+            "\n  [possible values: \"\", \"plain text\", " + spelling + "]" +
+            "\n\n  tip: a similar value exists: '" + spelling + "'")?;
+        ok(())
+    })
+}

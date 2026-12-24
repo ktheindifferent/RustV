@@ -706,6 +706,12 @@ For changes to `_take_value` or `_switches` in `core/cli/cli_parse.rv`,
 run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 408618`.
 Check both `--key --quiet=value` and `--name --quiet` in the detached
 argument test. Only the second option permits a leading dash as data.
+For `core/cli/cli_usage.rv`, run
+`python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 1010023`.
+The suggestion tests in `tests/contracts/stdlib/cli.rv` check usage
+with pending values, overrides, required parent arguments and command
+aliases. Compare the full error so a duplicate option or an unexpected
+attachment cannot pass a substring check.
 
 For FAT directory decoding, compare the [hosted and native readers](kernels.md#freestanding-file-access).
 Run `python3 tools/contracts.py kernel.fat stdlib.fat --stage 2 --sdk-coverage --cases 256 --timeout 720`.
