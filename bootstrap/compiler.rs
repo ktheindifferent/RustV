@@ -207,6 +207,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("strokes", StandardLibrary::Modules),
     ("syntax", StandardLibrary::Modules),
     ("system", StandardLibrary::Modules),
+    ("tar", StandardLibrary::Modules),
     ("task", StandardLibrary::Modules),
     ("tensor", StandardLibrary::Modules),
     ("terminal", StandardLibrary::Modules),

@@ -1026,6 +1026,22 @@ An image header found by `multiboot.find_header`: its byte offset in the file, t
 
 `int offset` · `int architecture` · `list<multiboot.HeaderTag> tags`
 
+### `tar.Archive`
+
+A validated [tar archive](api/tar.md) with its entries, the offsets of their data and an index of member names. Its fields are private; use `tar.entries`, `tar.read` and the other operations to inspect it.
+
+### `tar.Entry`
+
+One member's normalized relative name, kind, permission bits, owner IDs, data size, modification time in seconds since the Unix epoch, link target, owner names and device numbers.
+
+`text name` · `text kind` · `int mode` · `int uid` · `int gid` · `int size` · `int modified` · `text link` · `text user` · `text group` · `int major` · `int minor`
+
+### `tar.Member`
+
+An entry and its data for `tar.encode`. Only files carry data.
+
+`tar.Entry entry` · `bytes data`
+
 ### `fat.Source`
 
 One relative name and its contents for `fat.build`. A directory must have empty data. Missing parent directories are created automatically.

@@ -21,6 +21,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`disk`](api/disk.md) | Check both GPT copies, read MBR entries and put a filesystem on an EFI system disk. A kernel can [scan partitions](api/native.md#read-gpt-sectors-on-demand) one sector at a time. |
 | [`fat`](api/fat.md) | Create FAT12, FAT16 and FAT32 volumes, read long names and check cluster ownership. A kernel can [stream file ranges](api/native.md#stream-a-fat-file-from-disk). |
 | [`initrd`](api/initrd.md) | Pack named boot files, inspect cpio entries and read individual byte ranges. |
+| [`tar`](api/tar.md) | Read ustar, pax and GNU tar archives in memory, look up files through links and write reproducible ustar archives for boot images and initial RAM disks. |
 | [`elf`](api/elf.md) | Inspect objects and archives, produce ELF64 and check static load plans. |
 | [`devicetree`](api/devicetree.md) | Parse and build flattened devicetree blobs, follow aliases and decode memory, `reg` and `compatible` properties for ARM and RISC-V boards. |
 | [`multiboot`](api/multiboot.md) | Find and write Multiboot2 image headers, and parse or build GRUB boot information with modules, memory maps, framebuffers and ACPI tables. |

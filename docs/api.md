@@ -244,6 +244,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`sensors` · Read temperature, humidity and pressure sensors](api/sensors.md)
 - [`service` · Manage a Linux user timer](api/service.md)
 - [`system` · Use the clipboard and notifications](api/system.md)
+- [`tar` · Read and write tar archives in memory](api/tar.md)
 - [`uefi` · Link a RustV kernel for UEFI](api/uefi.md)
 - [`vault` · Manage named values in a private vault](api/vault.md)
 - [`volume_metrics` · Find local volumes](api/volume_metrics.md)
