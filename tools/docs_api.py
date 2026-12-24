@@ -168,7 +168,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "dsp": ("Response", "Block", "AudioBlock"),
              "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",), "storage": ("Save",),
              "terminal": ("Colors", "Size"), "text": ("SplitPair",),
-             "url": ("Ip",), "uuid": ("Timestamp",), "wav": ("Info",), "xml": ("Item",)}
+             "url": ("Ip", "Network"), "uuid": ("Timestamp",), "wav": ("Info",), "xml": ("Item",)}
 
 
 def rustv_sources():

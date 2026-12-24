@@ -21,6 +21,73 @@ fn ip(text value) -> option<Ip> {
     some(Ip(_canonical(words, true), 6, buf.from_octets(octets)?))
 }
 
+// Retain the supplied host address for text round trips. The two
+// endpoints describe the entire inclusive block, even for /31 and /127.
+struct Network(text text, Ip address, int prefix, Ip first, Ip last);
+
+fn _host_mask(int prefix, int i) -> int {
+    if prefix <= 8*i { return 255; }
+    if prefix >= 8*i + 8 { return 0; }
+    (1 << (8*i + 8 - prefix)) - 1
+}
+
+fn _endpoint(list<int> octets) -> option<Ip> {
+    let data = buf.from_octets(octets)?;
+    if list_len(octets) == 4 {
+        let names = [for item in octets { int_text(item) }];
+        return some(Ip(text_join(names, "."), 4, data));
+    }
+    let words = [for i in 0..8 { octets[2*i]*256 + octets[2*i+1] }];
+    some(Ip(_canonical(words, true), 6, data))
+}
+
+fn network(text value) -> option<Network> {
+    if utf8.byte_len(value) > 49 { return none(); }
+    let parts = text_split(value, "/");
+    if list_len(parts) != 2 { return none(); }
+    let address = ip(parts[0])?;
+    let size = utf8.byte_len(parts[1]);
+    if size == 0 || size > 3 || (address.version == 4 && size > 2) { return none(); }
+    let mut prefix = 0;
+    for i in 0..size {
+        let c = text_byte_at(parts[1], i);
+        if c < 48 || c > 57 { return none(); }
+        prefix = prefix*10 + (c-48);
+    }
+    let length = buf.len(address.octets);
+    if prefix > 8*length { return none(); }
+    let mut lo = list<int>();
+    let mut hi = list<int>();
+    for i in 0..length {
+        let mask = _host_mask(prefix, i);
+        push(lo, address.octets[i] & (255-mask));
+        push(hi, address.octets[i] | mask);
+    }
+    let spelling = address.text + "/" + int_text(prefix);
+    some(Network(spelling, address, prefix, _endpoint(lo)?, _endpoint(hi)?))
+}
+
+fn _valid_prefix(Ip address, int prefix) -> bool {
+    let n = buf.len(address.octets);
+    prefix <= 8*n && ((address.version == 4 && n == 4) || (address.version == 6 && n == 16))
+}
+
+fn contains_ip(Network network, Ip address) -> bool {
+    if network.address.version != address.version ||
+        !_valid_prefix(network.address, network.prefix) ||
+        !_valid_prefix(address, network.prefix) { return false; }
+    for i in 0..((network.prefix+7)/8) {
+        let bits = 255 - _host_mask(network.prefix, i);
+        if (network.address.octets[i] & bits) != (address.octets[i] & bits) { return false; }
+    }
+    true
+}
+
+fn contains_network(Network outer, Network inner) -> bool {
+    outer.prefix <= inner.prefix && _valid_prefix(inner.address, inner.prefix) &&
+        contains_ip(outer, inner.address)
+}
+
 // Encode the UTF-8 bytes of one path segment. Only unreserved
 // characters can cross the component boundary unchanged.
 fn segment(text text) -> text {

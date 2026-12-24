@@ -374,6 +374,8 @@ without resolving a name. The fields are `text` (canonical spelling),
 `version` (4 or 6) and `octets` (4 or 16 bytes in network order).
 Sort by version and then by octets for numeric address order. Whitespace,
 ports, bracketed IPv6 URL hosts and zone identifiers are rejected.
+Use [`url.network`](api/url.md#check-a-cidr-block) to get the inclusive
+endpoints of a CIDR block and test address or subnet containment.
 
 | Text operation | Result |
 | --- | --- |

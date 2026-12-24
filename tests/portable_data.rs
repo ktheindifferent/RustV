@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Exercise the portable data profile with a temporary in-memory database.
-use ipnet::IpNet;
 use rusqlite::{Connection, backup::Backup};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -13,7 +12,7 @@ struct Observation {
     id: String,
     at: String,
     zone: String,
-    network: IpNet,
+    network: String,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -24,7 +23,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::from_str(&std::env::args().nth(1).ok_or("missing record")?)?;
     assert_eq!(sample.at, "2021-07-01T02:00:00.250+02:00");
     assert_eq!(sample.zone, "Europe/Paris");
-    assert_eq!(sample.network.to_string(), "192.0.2.0/24");
+    assert_eq!(sample.network, "192.0.2.0/24");
     let record = serde_json::to_string(&sample)?;
     let mut db = Connection::open_in_memory()?;
     db.progress_handler(100, Some(|| false))?;

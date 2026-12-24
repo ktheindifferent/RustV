@@ -356,7 +356,7 @@ embedded_modules! {
     "text" => include_str!("../stdlib/modules/text_types.rs"),
     "tween" => "",
     "unicode" => "",
-    "url" => "pub type Ip = rv_Ip;\n",
+    "url" => "pub type Ip = rv_Ip;\npub type Network = rv_Network;\n",
 }
 
 // A RustV library can import other libraries. Follow their declarations

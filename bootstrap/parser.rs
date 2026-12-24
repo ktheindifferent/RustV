@@ -751,8 +751,9 @@ impl Parser {
                     | "sha256" | "sha256_parts" | "Sha1" | "Sha256") => {
                     return Some(format!("encoding.{item} is unavailable in synchronous modules\n  = only encoding conversions can be embedded"));
                 }
-                "url" if !matches!(item, "ip" | "Ip" | "segment" | "decode_segment") => {
-                    return Some(format!("url.{item} is unavailable in synchronous modules\n  = only url.ip, url.Ip, url.segment and url.decode_segment can be embedded"));
+                "url" if !matches!(item, "ip" | "Ip" | "network" | "Network" |
+                                   "contains_ip" | "contains_network" | "segment" | "decode_segment") => {
+                    return Some(format!("url.{item} is unavailable in synchronous modules\n  = only IP addresses, CIDR networks and URL segment conversions can be embedded"));
                 }
                 "unicode" if !matches!(item, "utf16" | "from_utf16" | "utf16_len" | "utf16_offset" | "utf16_index") => {
                     return Some(format!("unicode.{item} is unavailable in synchronous modules\n  = only UTF-16 conversions can be embedded"));

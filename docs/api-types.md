@@ -1852,6 +1852,12 @@ The optional time information returned by `uuid.timestamp`. Seconds use the Unix
 
 A numeric address from [`url.ip`](api/url.md#read-a-numeric-address). The fields are `text text` for the canonical spelling, `int version` for 4 or 6 and `bytes octets` for the 4 or 16 bytes in network order.
 
+### `url.Network`
+
+A [CIDR block](api/url.md#check-a-cidr-block) with canonical `text text`, the
+supplied `url.Ip address`, an `int prefix` in bits and inclusive endpoints
+`url.Ip first` and `url.Ip last`.
+
 ### `url.Value`
 
 An address parsed with `url.parse`. Keep the value to resolve relative links with `url.resolve` or inspect its host with `url.host`. Use `url.text` for the serialized address.

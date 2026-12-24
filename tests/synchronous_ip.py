@@ -14,6 +14,17 @@ fn lookup(text raw, fn(text) -> option<address.Ip> parse) -> option<address.Ip> 
     return parse(raw);
 }
 
+fn block(text raw) -> option<address.Network> {
+    return address.network(raw);
+}
+
+fn includes(text network, text host) -> option<bool> {
+    let net = address.network(network)?;
+    let single = address.network(host)?;
+    let contains = address.contains_ip;
+    return some(contains(net,single.address) && address.contains_network(net,single));
+}
+
 fn component(text raw) -> text {
     let encode = address.segment;
     encode(raw)
@@ -52,7 +63,34 @@ fn verify(raw: &str) {
     assert_eq!(rustv::rv_octets(raw.into()).as_deref(), bytes.as_deref(), "{raw:?}");
 }
 
+fn verify_networks() {
+    // Calculate both bounds independently as native unsigned integers.
+    for (version, bits, raw) in [(4,32,0xc00002adu128), (6,128,0x20010db84ecd56780123456789abcdef)] {
+        let name = |word| if version==4 {
+            std::net::Ipv4Addr::from(word as u32).to_string()
+        } else {
+            std::net::Ipv6Addr::from(word).to_string()
+        };
+        for prefix in 0..=bits {
+            let cidr = format!("{}/{prefix}", name(raw));
+            let net = rustv::rv_block(cidr.clone()).unwrap();
+            let mask = 1u128.checked_shl(bits-prefix).unwrap_or(0).wrapping_sub(1);
+            assert_eq!(net.p_text, cidr);
+            assert_eq!(net.p_prefix, u64::from(prefix));
+            assert_eq!(net.p_first.p_text, name(raw & !mask));
+            assert_eq!(net.p_last.p_text, name(raw | mask));
+            for item in [raw, raw & !mask, raw | mask, (raw & !mask).wrapping_sub(1),
+                         (raw | mask).wrapping_add(1)] {
+                let single = format!("{}/{bits}", name(item));
+                let fits = (item & !mask) == (raw & !mask) || prefix==0;
+                assert_eq!(rustv::rv_includes(cidr.clone(),single.clone()), Some(fits), "{cidr} {single}");
+            }
+        }
+    }
+}
+
 fn main() {
+    verify_networks();
     for code in (0..=0x10ffff).step_by(251).chain(0..=255) {
         let Some(ch) = char::from_u32(code) else { continue };
         let raw = ch.to_string();
@@ -103,7 +141,7 @@ def rejects(stage, source, output, item, expression):
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 1, (stage, result)
     assert f"url.{item} is unavailable in synchronous modules" in result.stderr, result
-    assert "only url.ip, url.Ip, url.segment and url.decode_segment" in result.stderr, result
+    assert "only IP addresses, CIDR networks and URL segment conversions" in result.stderr, result
     return result.stderr
 
 
@@ -118,6 +156,7 @@ def main():
             subprocess.run([stage, "emit-sync", source, "-o", output], check=True, timeout=30)
             generated = output.read_text(encoding="utf-8")
             assert "pub mod url {" in generated and "pub fn rv_ip(" in generated
+            assert "pub fn rv_network(" in generated and "pub type Network =" in generated
             assert "::url::Url" not in generated and "std::net::IpAddr" not in generated
             assert previous is None or generated == previous
             previous = generated

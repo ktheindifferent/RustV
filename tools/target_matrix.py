@@ -126,7 +126,7 @@ def generate(api, worker):
                     or group == "csv" and member not in csv
                     or group == "io" and member not in console):
                 status = status.replace("S", "-").replace("W", "-")
-            if group == "url" and member not in {"ip", "segment", "decode_segment"}:
+            if group == "url" and member not in {"ip", "network", "contains_ip", "contains_network", "segment", "decode_segment"}:
                 status = status.replace("S", "-")
             if group == "crypto" and member not in auth:
                 status = status.replace("W", "-")
