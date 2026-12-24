@@ -815,6 +815,21 @@ Replay `2` also checks the root mean square of 79 readings. Only one
 magnitude differs, by four binary64 steps. The result must stay within
 the observed magnitudes and at least as large as the absolute mean.
 
+## Check sprite atlases and vision inputs
+
+Run both groups with the same seed to compare a failing input across stages.
+
+```sh
+python3 tools/contracts.py stdlib.atlas_inputs stdlib.vision_inputs --stage 2 --cases 512 --seed 608441
+```
+
+The [sprite tests](../tests/contracts/stdlib/atlas_inputs.rv) reconstruct
+grid cells, distinguish connected diagonals from isolated pixels and
+look up packed frames through the directory. The [vision tests](../tests/contracts/stdlib/vision_inputs.rv)
+check channel counts, normalization and the placement of cropped or
+padded pixels after restoring a mask. Single-row boxes give an independent
+way to calculate overlaps and check prediction order and matching.
+
 ## Check image formats
 
 ```sh

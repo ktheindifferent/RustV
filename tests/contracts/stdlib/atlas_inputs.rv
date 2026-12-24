@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std atlas as a;
+use std bytes as buf;
+use std buffer;
+use std encoding;
+use std text;
+use std test;
+
+fn test_atlas_grid_pixels() -> result<unit> {
+    trials(|n| {
+        let across = 1+draw(n,0)%4;
+        let down = 1+draw(n,1)%4;
+        let cw = 1+draw(n,2)%6;
+        let ch = 1+draw(n,3)%5;
+        let inset = n%3;
+        let gap = draw(n,4)%3;
+        let w = 2*inset+across*cw+(across-1)*gap;
+        let h = 2*inset+down*ch+(down-1)*gap;
+        let input = sample_bytes(n,w*h*4);
+        let sprite = a.Sprite("雪",w,h,input);
+        let cells = a.grid(sprite,across,down,inset,gap)?;
+        test.equal(list_len(cells),across*down);
+        for i, cell in cells {
+            let x = inset+(i%across)*(cw+gap);
+            let y = inset+(i/across)*(ch+gap);
+            let r = a.Region(x,y,cw,ch);
+            let name = "雪-"+int_text(i);
+            test.equal(cell.source,r);
+            test.equal((cell.sprite.name,cell.sprite.width,cell.sprite.height),(name,cw,ch));
+            test.equal(cell.sprite,a.cut(sprite,r,name)?);
+            test.equal(buf.len(cell.sprite.rgba),4*cw*ch);
+            for j, value in cell.sprite.rgba {
+                let pixel = j/4;
+                let original = (y+pixel/cw)*w+x+pixel%cw;
+                test.equal(value,input[original*4+j%4]);
+            }
+        }
+        let corner = a.Region(w-1,h-1,1,1);
+        let full = text.repeat("é",64);
+        test.equal(a.cut(sprite,corner,full)?.rgba,input[buf.len(input)-4..]);
+        test.expect(is_err(a.cut(sprite,corner,full+"z")),"name exceeds 128 UTF-8 bytes");
+        for r in [a.Region(w,h,1,1),a.Region(0,0,MAX_INT,h),a.Region(w-1,0,2,h),
+                  a.Region(0,MAX_INT,w,1),a.Region(0,0,w,0)] {
+            test.expect(is_err(a.cut(sprite,r,"bad")),"cut escaped input");
+        }
+        for (x,y,border,stride) in [(0,1,0,0),(1,0,0,0),(MAX_INT,MAX_INT,0,0),(4097,1,0,0),
+            (1,1,MAX_INT,0),(1,2,0,MAX_INT),(w+1,h,0,0)] {
+            test.expect(is_err(a.grid(sprite,x,y,border,stride)),"invalid grid");
+        }
+        ok(())
+    })
+}
+
+fn test_atlas_diagonal_islands() -> result<unit> {
+    trials(|n| {
+        let count = 2+n%9;
+        let left = draw(n,0)%4;
+        let top = draw(n,1)%4;
+        let w = left+count+1;
+        let h = top+count+1;
+        let threshold = 1+draw(n,2)%255;
+        let mut pixels = buffer.fill(4*w*h,threshold-1)?;
+        let mut masked = buffer.fill(4*count*count,0)?;
+        let mut colored = buffer.fill(4*count*count,threshold-1)?;
+        let mut expected = list<(a.Region,a.Sprite)>();
+        for i in 0..count {
+            let x = left+i;
+            let y = top+i;
+            let at = (x+w*y)*4;
+            for channel in 0..4 {
+                let word = if channel == 3 { threshold } else { draw(n,4*i+channel)%256 };
+                pixels[at+channel] = word;
+                masked[4*(i*count+i)+channel] = word;
+                colored[4*(i*count+i)+channel] = word;
+            }
+            let dot = a.Sprite("x-"+int_text(i),1,1,pixels[at..at+4]);
+            push(expected,(a.Region(x,y,1,1),dot));
+        }
+        let item = a.Sprite("x",w,h,pixels);
+        let box = a.Region(left,top,count,count);
+        let crop = option_ok_or(a.trim(item,threshold)?,"missing trim")?;
+        test.equal((crop.source,crop.sprite),(box,a.Sprite("x",count,count,colored)));
+        let whole = option_ok_or(a.trim(item,0)?,"missing transparent pixels")?;
+        test.equal((whole.source,whole.sprite),(a.Region(0,0,w,h),item));
+        let dots = a.split(item,threshold,1,false)?;
+        test.equal([for c in dots { (c.source,c.sprite) }],expected);
+        test.equal(a.split(item,threshold,2,false)?,[]);
+        let joined = a.split(item,threshold,count,true)?;
+        test.equal(list_len(joined),1);
+        test.equal((joined[0].source,joined[0].sprite),(box,a.Sprite("x-0",count,count,masked)));
+        test.equal(a.split(item,threshold,count+1,true)?,[]);
+        test.expect(is_err(a.split(item,0,1,true)) && is_err(a.trim(item,256)),"alpha outside range");
+        let frame = a.Frame("x",a.Region(0,0,count,count),left,top,w,h);
+        let scale = 1+draw(n,3)%1024;
+        let region = a.Region(left*scale,top*scale,count*scale,count*scale);
+        test.equal(a.destination(frame,w*scale,h*scale)?,some(region));
+        test.equal(a.destination(frame,0,h)?,none());
+        test.expect(is_err(a.destination(frame,0x80000000,h)),"oversized display");
+        ok(())
+    })
+}
+
+fn test_atlas_balanced_directory() -> result<unit> {
+    trials(|n| {
+        // N by N congruent squares have an attainable lower bound of
+        // N times the tile pitch on the longer side.
+        let side = if n%2 == 0 { 2 } else { 4 };
+        let size = 1+draw(n,0)%5;
+        let border = draw(n,1)%2;
+        let bleed = draw(n,2)%2;
+        let pitch = size+2*(border+bleed);
+        let tiles = [for i in 0..side*side {
+            a.Sprite("絵"+int_text(i),size,size,sample_bytes(draw(n,i),size*size*4))
+        }];
+        let page = a.balanced(tiles,a.Options(128,128,border,bleed,0,false))?;
+        let width = side*pitch;
+        test.equal(a.size(page),(width,width));
+        let pixels = a.pixels(page);
+        let frames = a.frames(page);
+        test.equal(list_len(frames),list_len(tiles));
+        test.equal(buf.len(pixels),4*width*width);
+        test.equal(a.sheet(width,width,pixels,frames)?,page);
+        let mut expected = [hex"525641540100",encoding.uint_le(width,2)?,encoding.uint_le(width,2)?,
+            encoding.uint_le(side*side,2)?];
+        for i, frame in frames {
+            let name = tiles[i].name;
+            test.equal(frame.name,name);
+            test.equal(a.extract(page,name)?,tiles[i]);
+            let label = encoding.bytes(name);
+            push(expected,encoding.uint_le(buf.len(label),1)?);
+            for word in [frame.region.x,frame.region.y,size,size,0,0,size,size] {
+                push(expected,encoding.uint_le(word,2)?);
+            }
+            push(expected,label);
+        }
+        let directory = a.directory(page)?;
+        test.equal(directory,buf.join(expected,b""));
+        test.equal(a.open(directory,pixels)?,page);
+        let cut = draw(n,3)%buf.len(directory);
+        test.expect(is_err(a.open(directory[..cut],pixels)),"short directory");
+        test.expect(is_err(a.open(buf.concat(directory,b"!"),pixels)),"extra directory byte");
+        test.expect(is_err(a.open(directory,pixels[..buf.len(pixels)-1])),"short pixels");
+        test.expect(is_err(a.sheet(width,width,pixels,[frames[0],frames[0]])),"duplicate names");
+        let mut invalid = directory;
+        invalid[12] = 0;
+        test.expect(is_err(a.open(invalid,pixels)),"zero-length entry");
+        ok(())
+    })
+}

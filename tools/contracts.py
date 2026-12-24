@@ -34,6 +34,7 @@ DECLARATION = re.compile(r"^(?:(?:pub|export) )?fn (\w+)\b", re.M)
 # utilities used to construct test inputs, do not count toward that target.
 EXTRA_MODULE_SUITES = {
     "stdlib.arduino_math": ("arduino",),
+    "stdlib.atlas_inputs": ("atlas",),
     "stdlib.csv_records": ("csv",),
     "stdlib.fs_bounds": ("fs",),
     "stdlib.fs_stream": ("fs",),
@@ -73,6 +74,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.tensor_quantized": ("tensor",),
     "stdlib.text_decimal": ("text",),
     "stdlib.ui_view": ("ui",),
+    "stdlib.vision_inputs": ("vision",),
 }
 # On-disk saves and temporary preview sessions exercise the same public
 # module in separate programs. Preview settings are process-wide.
