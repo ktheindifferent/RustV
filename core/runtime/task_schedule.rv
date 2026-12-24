@@ -205,3 +205,20 @@ fn timeout(mut fn(_WaitFor) -> bool ready) -> _Outcome {
     if ready(_WaitFor::Limit) { return _Outcome::Interrupted; }
     _Outcome::Pending
 }
+
+// A group may still contain cancelled jobs after aborting. Skip just
+// these completions. A pending poll has registered the consumer's waker,
+// while an empty group completes the current call immediately.
+eq enum _Join { Pending, Empty, Cancelled, Ready, Failed(text) }
+
+fn next(mut fn() -> _Join poll) -> result<option<bool>> {
+    loop {
+        match poll() {
+            _Join::Pending { return ok(none()); }
+            _Join::Empty { return ok(some(false)); }
+            _Join::Ready { return ok(some(true)); }
+            _Join::Failed(issue) { return err(issue); }
+            _Join::Cancelled { }
+        }
+    }
+}

@@ -148,6 +148,7 @@ ADAPTER_SIGNATURES = {
     "crypto.verify_hmac_sha256",
     "task.deadline", "task.is_cancelled", "task.cancel",
     "task.timeout", "task.run_until",
+    "task.next",
     "task.pool", "task.close_pool",
     "task.send", "task.try_send", "task.send_timeout", "task.try_receive",
     "task.select", "task.select_pair",

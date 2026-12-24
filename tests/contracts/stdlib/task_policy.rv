@@ -524,3 +524,24 @@ fn test_job_and_limit_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_group_completions() -> result<unit> {
+    trials(|n| {
+        let failure = sample_text(n);
+        for skips in [0, 1, n % 32] {
+            for last in [_Join::Pending, _Join::Empty, _Join::Ready, _Join::Failed(failure)] {
+                let mut calls = 0;
+                let outcome = next(|| {
+                    calls += 1;
+                    if calls <= skips { _Join::Cancelled } else { last }
+                });
+                test.equal(calls, skips + 1);
+                if last == _Join::Pending { test.equal(outcome, ok(none())); }
+                else if last == _Join::Empty { test.equal(outcome, ok(some(false))); }
+                else if last == _Join::Ready { test.equal(outcome, ok(some(true))); }
+                else { test.equal(outcome, err(failure)); }
+            }
+        }
+        ok(())
+    })
+}

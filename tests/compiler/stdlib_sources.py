@@ -225,6 +225,7 @@ def main():
         "time.zone_offset", "time.format_zoned"}
     assert {"task.deadline", "task.is_cancelled", "task.cancel"} <= set(functions["task"]["rustv"])
     assert {"task.timeout", "task.run_until"} <= set(functions["task"]["rustv"])
+    assert {"task.next"} <= set(functions["task"]["rustv"])
     assert {"task.pool", "task.close_pool"} <= set(functions["task"]["rustv"])
     assert {"task.send", "task.try_send", "task.send_timeout", "task.try_receive"} <= set(functions["task"]["rustv"])
     assert {"task.select", "task.select_pair"} <= set(functions["task"]["rustv"])

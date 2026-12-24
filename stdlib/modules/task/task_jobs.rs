@@ -33,14 +33,33 @@ pub async fn rv_next<T: 'static>(group: Group<T>) -> Result<Option<T>, String> {
     // the task-set lock between polls so other tasks can submit more work.
     let _wait = rustv_std::trace::waiting("task.next", || None);
     let _consumer = group.consumer.lock().await;
-    loop {
-        match std::future::poll_fn(|cx| group.tasks.lock().unwrap().poll_join_next(cx)).await {
-            None => return Ok(None),
-            Some(Ok(value)) => return Ok(Some(value)),
-            Some(Err(error)) if error.is_cancelled() => continue,
-            Some(Err(error)) => return Err(error.to_string()),
+    use super::task_cache::state::{rv_next as next, rv__Join as Join};
+    std::future::poll_fn(|cx| {
+        use std::task::Poll;
+        let mut output = None;
+        let outcome = next(|| {
+            // Reacquire per poll, including after a cancelled completion.
+            let ready = group.tasks.lock().unwrap().poll_join_next(cx);
+            match ready {
+                Poll::Pending => Join::v_Pending,
+                Poll::Ready(None) => Join::v_Empty,
+                Poll::Ready(Some(Ok(value))) => {
+                    output = Some(value);
+                    Join::v_Ready
+                }
+                Poll::Ready(Some(Err(error))) if error.is_cancelled() => Join::v_Cancelled,
+                Poll::Ready(Some(Err(error))) => Join::v_Failed(error.to_string()),
+            }
+        });
+        match outcome {
+            Ok(None) => Poll::Pending,
+            Ok(Some(found)) => {
+                debug_assert_eq!(found, output.is_some());
+                Poll::Ready(Ok(output))
+            }
+            Err(issue) => Poll::Ready(Err(issue)),
         }
-    }
+    }).await
 }
 
 pub async fn rv_next_timeout<T: 'static>(
