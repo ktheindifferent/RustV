@@ -2,6 +2,7 @@
 // Compare sequences and text. `edits` finds a shortest edit script with
 // Myers' linear-space algorithm, then groups it into opcodes in the style
 // of Python's difflib. `unified` and `apply` read and write GNU unified diffs.
+// `three_way` and `merge` combine two edits of a common base as diff3 does.
 use std math;
 use std text as utf8;
 
@@ -457,4 +458,170 @@ fn words(text old, text new) -> text {
         }
     }
     out
+}
+
+// Three-way merge, following GNU diff3. Changes from base to ours and from
+// base to theirs that overlap or touch in base form one chunk. Chunk ranges
+// cover all three lists in order without gaps.
+eq struct Chunk(text tag, int base_start, int base_end, int ours_start, int ours_end,
+    int theirs_start, int theirs_end);
+
+eq struct Merge(text merged, int conflicts);
+
+fn _max(int a, int b) -> int { if a > b { a } else { b } }
+
+fn _changes(list<Edit> edits) -> list<Edit> {
+    let mut out = list<Edit>();
+    for edit in edits {
+        if edit.tag != "equal" { push(out, edit); }
+    }
+    out
+}
+
+fn _same<T:eq>(list<T> a, int a0, int a1, list<T> b, int b0, int b1) -> bool {
+    if a1 - a0 != b1 - b0 { return false; }
+    for k in 0..(a1 - a0) {
+        if a[a0 + k] != b[b0 + k] { return false; }
+    }
+    true
+}
+
+fn three_way<T:eq>(list<T> base, list<T> ours, list<T> theirs) -> list<Chunk> {
+    let a = _changes(edits(base, ours));
+    let b = _changes(edits(base, theirs));
+    let na = list_len(a);
+    let nb = list_len(b);
+    let mut out = list<Chunk>();
+    let mut i = 0;
+    let mut j = 0;
+    let mut base_at = 0;
+    let mut ours_at = 0;
+    let mut theirs_at = 0;
+    while i < na || j < nb {
+        let start = if j >= nb || (i < na && a[i].old_start <= b[j].old_start) { a[i].old_start } else { b[j].old_start };
+        if start > base_at {
+            let run = start - base_at;
+            push(out, Chunk("equal", base_at, start, ours_at, ours_at + run, theirs_at, theirs_at + run));
+            ours_at += run;
+            theirs_at += run;
+        }
+        let first_a = i;
+        let first_b = j;
+        let mut end = start;
+        loop {
+            if i < na && a[i].old_start <= end { end = _max(end, a[i].old_end); i += 1; continue; }
+            if j < nb && b[j].old_start <= end { end = _max(end, b[j].old_end); j += 1; continue; }
+            break;
+        }
+        let mut ours_start = ours_at;
+        let mut ours_end = ours_at + (end - start);
+        if i > first_a {
+            ours_start = a[first_a].new_start - (a[first_a].old_start - start);
+            ours_end = a[i - 1].new_end + (end - a[i - 1].old_end);
+        }
+        let mut theirs_start = theirs_at;
+        let mut theirs_end = theirs_at + (end - start);
+        if j > first_b {
+            theirs_start = b[first_b].new_start - (b[first_b].old_start - start);
+            theirs_end = b[j - 1].new_end + (end - b[j - 1].old_end);
+        }
+        let tag = if j == first_b { "ours" } else if i == first_a { "theirs" }
+            else if _same(ours, ours_start, ours_end, theirs, theirs_start, theirs_end) { "both" }
+            else { "conflict" };
+        push(out, Chunk(tag, start, end, ours_start, ours_end, theirs_start, theirs_end));
+        base_at = end;
+        ours_at = ours_end;
+        theirs_at = theirs_end;
+    }
+    let size = list_len(base);
+    if size > base_at {
+        let run = size - base_at;
+        push(out, Chunk("equal", base_at, size, ours_at, ours_at + run, theirs_at, theirs_at + run));
+    }
+    out
+}
+
+fn conflicts(list<Chunk> chunks) -> int {
+    let mut count = 0;
+    for chunk in chunks {
+        if chunk.tag == "conflict" { count += 1; }
+    }
+    count
+}
+
+fn resolve<T:eq>(list<T> base, list<T> ours, list<T> theirs, text favor) -> result<list<T>> {
+    if favor != "none" && favor != "ours" && favor != "theirs" && favor != "union" {
+        return err("favor must be none, ours, theirs or union");
+    }
+    let chunks = three_way(base, ours, theirs);
+    let count = conflicts(chunks);
+    if favor == "none" && count > 0 {
+        return err(if count == 1 { "1 conflict" } else { f"{count} conflicts" });
+    }
+    let mut out = list<T>();
+    for chunk in chunks {
+        let take_ours = chunk.tag != "theirs" && !(chunk.tag == "conflict" && favor == "theirs");
+        let take_theirs = chunk.tag == "theirs" || (chunk.tag == "conflict" && favor != "ours");
+        if take_ours {
+            for k in chunk.ours_start..chunk.ours_end { push(out, ours[k]); }
+        }
+        if take_theirs {
+            for k in chunk.theirs_start..chunk.theirs_end { push(out, theirs[k]); }
+        }
+    }
+    ok(out)
+}
+
+fn _intern3(list<text> base, list<text> ours, list<text> theirs) -> (list<int>, list<int>, list<int>) {
+    let mut ids = map<text, int>();
+    let mut out = list<list<int>>();
+    for lines in [base, ours, theirs] {
+        let mut numbers = list<int>();
+        for item in lines {
+            if !map_contains(ids, item) { map_set(ids, item, map_len(ids)); }
+            push(numbers, option_unwrap_or(map_get(ids, item), 0));
+        }
+        push(out, numbers);
+    }
+    (out[0], out[1], out[2])
+}
+
+fn _marker(text mark, text name) -> text {
+    if name == "" { mark + "\n" } else { mark + " " + name + "\n" }
+}
+
+// A conflict section always ends with a newline so the next marker starts
+// its own line, as in git merge-file.
+fn _section(list<text> lines, int start, int end) -> text {
+    let mut out = "";
+    for k in start..end { out += lines[k]; }
+    if end > start && !utf8.ends_with(lines[end - 1], "\n") { out += "\n"; }
+    out
+}
+
+fn merge_labeled(text base, text ours, text theirs, text ours_name, text base_name, text theirs_name,
+    bool show_base) -> Merge {
+    let b = split(base);
+    let o = split(ours);
+    let t = split(theirs);
+    let (ids_b, ids_o, ids_t) = _intern3(b, o, t);
+    let mut out = "";
+    let mut count = 0;
+    for chunk in three_way(ids_b, ids_o, ids_t) {
+        if chunk.tag == "theirs" {
+            for k in chunk.theirs_start..chunk.theirs_end { out += t[k]; }
+        } else if chunk.tag != "conflict" {
+            for k in chunk.ours_start..chunk.ours_end { out += o[k]; }
+        } else {
+            count += 1;
+            out += _marker("<<<<<<<", ours_name) + _section(o, chunk.ours_start, chunk.ours_end);
+            if show_base { out += _marker("|||||||", base_name) + _section(b, chunk.base_start, chunk.base_end); }
+            out += "=======\n" + _section(t, chunk.theirs_start, chunk.theirs_end) + _marker(">>>>>>>", theirs_name);
+        }
+    }
+    Merge(out, count)
+}
+
+fn merge(text base, text ours, text theirs) -> Merge {
+    merge_labeled(base, ours, theirs, "ours", "base", "theirs", false)
 }

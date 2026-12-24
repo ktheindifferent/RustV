@@ -1294,6 +1294,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/case.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/sketch.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/diff.rv
+	python3 tests/merge3.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/humanize.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/fuzzy.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/semver.rv

@@ -1336,6 +1336,14 @@ A pair of zero-based indices, `int detection` and `int target`, with their inter
 
 One step of an [edit script](api/diff.md) with a `text tag` of `equal`, `delete`, `insert` or `replace` and the half-open ranges `int old_start` to `int old_end` and `int new_start` to `int new_end`.
 
+### `diff.Chunk`
+
+One step of a [three-way merge](api/diff.md#merge-lists) with a `text tag` of `equal`, `ours`, `theirs`, `both` or `conflict` and half-open ranges in the base, ours and theirs lists: `int base_start`, `int base_end`, `int ours_start`, `int ours_end`, `int theirs_start` and `int theirs_end`.
+
+### `diff.Merge`
+
+The [merged text](api/diff.md#merge-two-edited-copies) in `text merged` and the number of conflicts marked in it, `int conflicts`.
+
 ### `fuzzy.Match`
 
 A [fuzzy search](api/fuzzy.md#filter-a-list-as-the-user-types) result with the candidate's `int index` in the searched list, its `i64 score` and the ascending scalar `list<int> positions` of the matched pattern.
