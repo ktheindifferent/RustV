@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// ACPI PM timer with an optional UART and read-only primary disk. The
+// ACPI PM timer with optional UART, PC keyboard and primary disk. The
 // second loader page has room for both the dispatcher and ATA routines.
 // RSP+0x40: two sectors. +0x440: output, task word, timer state.
 // +0x1488: port, mask, last count and delay, four 32-bit words private
@@ -14,10 +14,27 @@ const EVENT_WAIT = 0x2300;
 const EVENT_BYTE = 0x2390;
 const EVENT_WAKE = 0x23c0;
 const EVENT_ERROR = 0x23e0;
+const EVENT_KEYS = 0x2400;
+const EVENT_AUX = 0x2460;
 
-fn _event_init() -> _Block {
+// Reserve the extra executable page before applying relocations. The
+// mask selects exactly which ports the loader is allowed to poll.
+fn _link_devices(bytes object, text entry, text collect, text prepare, bool serial, bool ata,
+    bool keys) -> result<Kernel> {
+    if keys && collect == "" { return err("keyboard callbacks require ACPI capture"); }
+    if collect == "" || (!keys && !serial && !ata) {
+        return err("expected ACPI capture and at least one device");
+    }
+    let mut program = link_io(object,entry,collect,prepare)?;
+    program.events = (if serial { 1 } else { 0 }) | (if ata { 2 } else { 0 }) |
+        (if keys { 4 } else { 0 });
+    ok(program)
+}
+
+fn _event_init(bool fair) -> _Block {
     let mut x = _Block(_io_start(),hex"4881eca01400004c8d6424404531ed");
     x = _emit(x,hex"4c89e731c0b980000000f348ab"); // zero the sector pair
+    if fair { x = _emit(x,hex"c684249814000000"); }
     // A reserved task number opens the clock. R15 survives the call.
     _relative(_emit(x,hex"31db49c7c7ffffffff"),hex"e9",_io_callback())
 }
@@ -33,14 +50,15 @@ fn _event_setup() -> _Block {
     _relative(_emit(x,hex"b9ffffffff"),hex"e9",EVENT_BEGIN)
 }
 
-fn _event_begin(bool emulator, bool disk, int port) -> _Block {
+fn _event_begin(bool emulator, bool disk, bool keys, int port) -> _Block {
     let mut x = _signal(_Block(EVENT_BEGIN,hex"898c248c140000"),emulator,84); // T
+    if keys { x = _signal(x,emulator,66); } // B
     if disk {
         x = _signal(x,emulator,68); // D
         x = _emit(x,hex"4c8d64244041bfa0ec0000"); // IDENTIFY DEVICE
         return _relative(x,hex"e9",port);
     }
-    // A serial-only kernel receives an opening event instead of IDENTIFY.
+    // A diskless kernel receives an opening event instead of IDENTIFY.
     _relative(_emit(x,hex"4531ff31db"),hex"e9",EVENT_SAMPLE)
 }
 
@@ -57,10 +75,10 @@ fn _event_call(int entry, bool serial, bool disk) -> _Block {
 
 // Without COM1, only wait, stop and disk read are valid. Reject output
 // and UART continuation even if the source adapter was bypassed.
-fn _event_quiet(bool emulator) -> _Block {
+fn _event_quiet(bool emulator, bool disk) -> _Block {
     let mut x = _relative(_Block(EVENT_QUIET,hex"6685c0"),hex"0f85",EVENT_ERROR);
     x = _relative(_emit(x,hex"c1e81085c0"),hex"0f84",EVENT_WAIT);
-    x = _relative(_emit(x,hex"3d82000000"),hex"0f84",_io_read());
+    if disk { x = _relative(_emit(x,hex"3d82000000"),hex"0f84",_io_read()); }
     x = _relative(_emit(x,hex"83e80283f87f"),hex"0f87",EVENT_ERROR);
     _stop(x,emulator)
 }
@@ -72,10 +90,33 @@ fn _event_sample() -> _Block {
     _relative(_emit(x,hex"89842490140000"),hex"e9",_io_callback())
 }
 
-fn _event_wait(bool serial) -> _Block {
+// Poll only the firmware-configured keyboard port. On controllers
+// with two ports, drain an auxiliary byte without interpreting it as
+// a key. Alternate priority with COM1 when both devices are active.
+// The byte at RSP+0x1498 lives in the padding above the timer words.
+fn _event_keys(int resume, bool serial) -> _Block {
+    let mut x = _Block(EVENT_KEYS,b"");
+    if serial {
+        x = _relative(_emit(x,hex"80b4249814000001"),hex"0f84",resume);
+    }
+    x = _relative(_emit(x,hex"e4643cff"),hex"0f84",EVENT_ERROR); // missing port
+    x = _relative(_emit(x,hex"a801"),hex"0f84",resume); // no byte
+    x = _relative(_emit(x,hex"a820"),hex"0f85",EVENT_AUX);
+    // Bit 16 tags a keyboard report. Retain timeout and parity bits.
+    x = _emit(x,hex"25c0000000c1e0080d00000100e46089c34531ff");
+    _relative(x,hex"e9",EVENT_SAMPLE)
+}
+
+fn _event_wait(bool serial, bool keys) -> list<b.Patch> {
+    let mut parts = list<b.Patch>();
     let mut x = _Block(EVENT_WAIT,hex"be00000001"); // 2^24 attempts
     if serial { x = _emit(x,hex"4183e51e"); } // retain line errors
     let poll = _here(x);
+    if keys {
+        x = _relative(x,hex"e9",EVENT_KEYS);
+        push(parts,_part(_event_keys(_here(x),serial)));
+        push(parts,_part(_relative(_Block(EVENT_AUX,hex"e460"),hex"e9",_here(x))));
+    }
     if serial {
         x = _emit(x,hex"bafd030000ec3cff");
         x = _relative(x,hex"0f84",_serial_fail());
@@ -85,20 +126,23 @@ fn _event_wait(bool serial) -> _Block {
     x = _emit(x,hex"2b8c2490140000238c248c1400003b8c2494140000");
     x = _relative(x,hex"0f83",EVENT_WAKE); // (now - last) & mask >= delay
     x = _relative(_emit(x,hex"f390ffce"),hex"0f85",poll);
-    _relative(x,hex"e9",EVENT_ERROR)
+    push(parts,_part(_relative(x,hex"e9",EVENT_ERROR)));
+    parts
 }
 
 fn _event_parts(int entry, bool emulator, int shift, int mode) -> result<list<b.Patch>> {
     let serial = (mode & 1) != 0;
     let disk = (mode & 2) != 0;
+    let keys = (mode & 4) != 0;
     let port = _ata_port(shift);
     let wake = _Block(EVENT_WAKE,hex"4531ffbb0200000089842490140000");
     let fail = _signal(_Block(EVENT_ERROR,b""),emulator,67); // C
-    let mut parts = [_part(_event_init()),_part(_event_setup()),
-        _part(_event_begin(emulator,disk,port)),_part(_event_call(entry,serial,disk)),
-        _part(_event_sample()),_part(_event_wait(serial)),
+    let mut parts = [_part(_event_init(keys && serial)),_part(_event_setup()),
+        _part(_event_begin(emulator,disk,keys,port)),_part(_event_call(entry,serial,disk)),
+        _part(_event_sample()),
         _part(_relative(wake,hex"e9",_io_callback())),
         _part(_stop(_emit(fail,hex"b878000000"),emulator))];
+    for part in _event_wait(serial,keys) { push(parts,part); }
     if serial {
         push(parts,_part(_serial_error(emulator)));
         push(parts,_part(_serial_init(emulator,true)));
@@ -107,7 +151,7 @@ fn _event_parts(int entry, bool emulator, int shift, int mode) -> result<list<b.
         push(parts,_part(_relative(_Block(_serial_rx(),b""),hex"e9",EVENT_WAIT)));
         push(parts,_part(_serial_payload(_Block(EVENT_BYTE,b""))));
     } else {
-        push(parts,_part(_event_quiet(emulator)));
+        push(parts,_part(_event_quiet(emulator,disk)));
     }
     if disk {
         push(parts,_part(_io_issue(emulator,port)));

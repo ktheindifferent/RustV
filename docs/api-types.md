@@ -3004,7 +3004,7 @@ Allocation-free [byte output](api/native.md#format-into-a-fixed-buffer) with `in
 
 ### `native.IoEvent`
 
-A [combined device callback](api/native.md#handle-serial-input-and-disk-reads-together) supplies either `option<native.SerialEvent> serial` or `option<native.AtaEvent> disk`. The first disk event has `opened` set. Check its `fault` before using `option<native.AtaDrive> drive`. Later serial events can carry the identified drive even though there is no current sector. A [timed wake](api/native.md#wait-for-a-device-or-a-deadline) can have both event fields empty.
+A [combined device callback](api/native.md#handle-serial-input-and-disk-reads-together) supplies up to one of `option<native.SerialEvent> serial`, `option<native.AtaEvent> disk` and `option<native.KeySample> keyboard`. The first disk event has `opened` set. Check its `fault` before using `option<native.AtaDrive> drive`. Later serial events can carry the identified drive even though there is no current sector. A [timed wake](api/native.md#wait-for-a-device-or-a-deadline) can have all three input fields empty.
 
 ### `native.IoReply`
 
@@ -3017,6 +3017,10 @@ One [serial callback](api/native.md#handle-a-serial-event). `bool opened` marks 
 ### `native.SerialReply`
 
 A `native.Writer output`, a `bool more` continuation flag and an `option<int> status` exit code. Return one of the three serial actions to the adapter.
+
+### `native.KeySample`
+
+A [controller sample](api/native.md#read-the-pc-keyboard) exposes `int data`, `bool timeout` and `bool parity`. Check both error flags before using the byte.
 
 ### `native.KeyEvent`
 

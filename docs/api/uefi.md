@@ -295,6 +295,8 @@ fn main() -> result<unit> {
     let symbols = [elf.Symbol("tables",1,2,0,1,0,3),elf.Symbol("events",1,2,0,1,3,6)];
     let object = elf.relocatable64(62,true,[code],symbols,list<elf.Relocation>())?;
     let app = uefi.link_events(object,"events","tables","",true,false)?;
+    let keys = uefi.link_keyboard(object,"events","tables","",false,false)?;
+    if uefi.summary(keys).entry != uefi.summary(app).entry { return err("loader size changed"); }
     let image = pe.parse(uefi.application(app,uefi.defaults(),b"")?)?;
     if pe.header(image).image_size > 0 { print(int_text(uefi.summary(app).entry)); }
     ok(())
@@ -312,3 +314,7 @@ Link the device entry, a required ACPI collector and an optional page setup name
 The machine entry receives the three usual spans, then the task, sector pair address and length, report, packet address and length, and raw count. The 1,024-byte pair survives each callback. In the 4,168-byte packet, the first 4,096 bytes hold output, the next eight hold an optional disk command and the final 64 hold the timer state. The loader clears output and command bytes before each call. Including private words, arguments and padding, it reserves 5,280 stack bytes.
 
 Task `~0` asks the entry to initialize the clock with [native.timer_open](native.md#test-a-timer-handoff). The first sample follows UART setup and any initial disk identification. For subsequent calls use [native.poll_event and native.poll_control](native.md#wait-for-a-device-or-a-deadline). The high 32 bits of the response give the timer distance. The low 32 bits select transmission, an ATA request, waiting or exit. Use [the source driver](../kernels.md#combine-input-with-a-deadline) to generate the adapter and type-check the kernel signature.
+
+### `uefi.link_keyboard`
+
+Link the same timed adapter with a polling keyboard. The booleans still select serial and disk. Passing `false,false` gives a keyboard and clock alone. Use [native.keyboard_present](native.md#read-the-pc-keyboard) before opening the clock, then decode reports with `native.poll_keyboard`. The loader reads the keyboard after a successful clock setup. It uses no controller configuration commands. Use [rustv-os --keyboard](../kernels.md#read-a-pc-keyboard) for a checked entry.

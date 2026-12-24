@@ -198,6 +198,94 @@ fn event_reject(net.Connection tty) -> result<unit> {
     ok(())
 }
 
+// QMP can report asynchronous machine events between commands.
+fn qmp_return(net.Connection monitor) -> result<unit> {
+    let mut data = b"";
+    while buf.len(data) < 16384 {
+        let some(block) = net.tcp_read(monitor,4096,5000)? else { return err("QMP timeout"); };
+        if buf.len(block) == 0 { return err("QMP ended"); }
+        data = buf.concat(data,block);
+        if buf.ends_with(data,b"\r\n") {
+            if is_some(buf.find(data,b"\"error\"")) { return err("QMP "+buf.utf8_lossy(data)); }
+            if is_some(buf.find(data,b"\"return\"")) { return ok(()); }
+        }
+    }
+    err("QMP response limit")
+}
+
+// Generate key presses at the emulator boundary. Wait for the loader
+// to leave firmware before sending the first key.
+fn key_packet(text code, bool down) -> bytes {
+    let state = if down { "true" } else { "false" };
+    encoding.bytes("{\"type\":\"key\",\"data\":{\"down\":"+state+
+        ",\"key\":{\"type\":\"qcode\",\"data\":\""+code+"\"}}}")
+}
+
+fn keyboard_dialog(net.Connection monitor, path log) -> result<unit> {
+    let greeting = serial_until(monitor,b"\r\n",16384)?;
+    if is_none(buf.find(greeting,b"\"QMP\"")) { return err("expected QMP greeting"); }
+    net.tcp_write(monitor,b"{\"execute\":\"qmp_capabilities\"}\r\n",5000)?;
+    qmp_return(monitor)?;
+    let mut budget = 900;
+    while !text_contains(fs.read_text_bounded(log,1024)?,"B") {
+        if budget == 0 { return err("keyboard never opened"); }
+        time.sleep(50);
+        budget -= 1;
+    }
+    for code in ["a","c","d","left","left","b","delete","end","ret"] {
+        let mut keys = [key_packet(code,true),key_packet(code,false)];
+        if code == "a" {
+            keys = [key_packet("shift",true),keys[0],keys[1],key_packet("shift",false)];
+        }
+        let packet = buf.join([b"{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[",
+            buf.join(keys,b","),b"]}}\r\n"],b"");
+        net.tcp_write(monitor,packet,5000)?;
+        if code == "ret" { return ok(()); }
+        qmp_return(monitor)?;
+        time.sleep(30);
+    }
+    err("keyboard input ended early")
+}
+
+fn keyboard_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let raw = fs.join(root,"typing.raw");
+    write_fixture(raw,tiny_disk()?)?;
+    let message = fs.join(root,"typing.txt");
+    fs.replace_text(message,"serial")?;
+    let input = path("tests/native_keyboard.rv");
+    for (mask,trace) in [(0,"EAKTB"),(1,"EAKSTB"),(2,"EAKTBD"),(3,"EAPKSTBD")] {
+        let mut flags = [input,path("--emulator"),path("--keyboard"),path("-o"),target];
+        let uart = (mask & 1) != 0;
+        let ata = (mask & 2) != 0;
+        if uart { list_extend(flags,[path("--serial"),path("--resource"),message]); }
+        if ata { push(flags,path("--ata")); }
+        if mask == 3 {
+            list_extend(flags,[path("--pci"),path("--paging"),path("--timer"),path("--stack"),path("65536")]);
+        }
+        if command(sdk,flags)? != 0 { return err("keyboard build failed"); }
+        let serial = if uart { "null" } else { "none" };
+        let drive = if ata { path_text(raw)? } else { "" };
+        let mut options = disk_options(machine(esp,log,true,"max",2,false,serial)?,drive);
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        list_extend(options,["-qmp","tcp:"+room.address+",nodelay=on"]);
+        let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
+        let outcome = serial_dialog(room,|monitor| { keyboard_dialog(monitor,log) });
+        net.listener_close(room);
+        while let some(line) = process.next_line(child)? { stderr(line); }
+        let status = process.finish(child)?;
+        let debug = fs.read_text_bounded(log,1024)?;
+        if let err(why) = outcome {
+            return err(f"QEMU keyboard {mask}, exit {status}, trace {debug}, {why}");
+        }
+        let code = 70+mask;
+        if status != code*2+1 || debug != trace {
+            return err(f"QEMU keyboard exit {status}, trace {debug}");
+        }
+        print(f"QEMU keyboard   kernel status {code}   trace {debug}");
+    }
+    ok(())
+}
+
 fn event_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
     let input = path("tests/native_events.rv");
     let mut flags = [input,path("--emulator"),path("--timer"),path("--serial"),path("-o"),target];
@@ -938,6 +1026,7 @@ fn main() -> result<unit> {
     boot_filesystem(sdk, root.path, esp, target, log)?;
     timer_checks(sdk,esp,target,log)?;
     event_checks(sdk,root.path,esp,target,log)?;
+    keyboard_checks(sdk,root.path,esp,target,log)?;
     split_checks(sdk,root.path,esp,target,log)?;
     serial_checks(sdk,root.path,esp,target,log)?;
     ata_checks(sdk,root.path,esp,target,log)?;

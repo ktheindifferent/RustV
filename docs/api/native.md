@@ -2418,3 +2418,37 @@ Decode a timed [device entry](uefi.md#link-a-timed-device-entry). Pass a 1,024-b
 ### `native.poll_control`
 
 Pass the 72-byte writable tail of the adapter packet, the current tick, decoded device event, reply and serial flag. The first eight bytes are the command slot. The remaining 64 hold the clock state. The result packs a poll distance of 1 to 1,789,772 ticks above the existing [I/O control word](#handle-serial-input-and-disk-reads-together). The distance is unused on exit. A rejected action or stale tick returns `none` without issuing a new command. The adapter calls this helper on behalf of source kernels.
+
+## Read the PC keyboard
+
+Build the [keyboard entry](../kernels.md#read-a-pc-keyboard) with `rustv-os --keyboard`. The generated adapter validates the firmware and turns a report into an `IoEvent`. In your callback, pass the event to `native.read_key` with the decoder's buffer.
+
+For a test or a custom adapter, supply a captured FADT, a 1,024-byte device buffer and a decoder initialized with [native.keyboard_init](#decode-a-pc-keyboard). This example feeds one byte with no controller errors.
+
+```rustv
+use native;
+
+export fn replay_key(native.View table, native.View pair, native.Buffer keys, int scan) -> bool {
+    if scan > 255 || !native.keyboard_present(table) { return false; }
+    let some(input) = native.poll_keyboard(pair,0,65536+scan,false,false) else { return false; };
+    if input.keyboard != some(native.KeySample(scan,false,false)) { return false; }
+    let some(key) = native.read_key(keys,input) else { return false; };
+    key.pressed
+}
+```
+
+### `native.keyboard_present`
+
+Check the signature, declared size and checksum of the FADT. Require revision 3 or later, the 8042 flag in the IA-PC boot architecture field and a clear hardware-reduced bit. Firmware advertises the controller. This check cannot determine whether a keyboard is plugged in or which scan set it sends.
+
+### `native.KeySample`
+
+Describe a byte with the timeout and parity flags read before consuming it. Use `data` in the range 0 through 255.
+
+### `native.poll_keyboard`
+
+Decode a task and report like [native.poll_event](#test-the-timed-device-adapter), with support for keyboard input. Both serial and disk may be disabled. At task zero, bit 16 marks a scan, bits 14 and 15 report timeout and parity, and the low eight bits hold the data. Other bits must be clear. A nonzero task still describes a disk operation. The optional drive survives across input events.
+
+### `native.read_key`
+
+Advance the [keyboard decoder](#decode-a-pc-keyboard) by one event. Leave the state untouched for an unrelated wake. On a timeout or parity error, discard the byte, release held keys and clear any pending prefix. Return `none()` on an error, an incomplete sequence or an event without a key.

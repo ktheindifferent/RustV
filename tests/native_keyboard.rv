@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run one editing session across all four keyboard device combinations.
+// Read a sector on open, write to COM1 where available, and wake after
+// the last key release even when there is no more input.
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick t,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let keys = native.region(work,0,40);
+    let line = native.region(work,40,80);
+    let state = native.view(work);
+    let serial = native.equal(native.boot_resource(boot),b"serial");
+    let disk = event.drive != none();
+    let mut w = native.writer();
+    if t.first {
+        if !native.keyboard_init(keys) || !native.line_init(line) || event.keyboard != none() {
+            return native.io_exit(w,1);
+        }
+        if serial { w = native.write_bytes(out,w,b"open\r\n"); }
+        let mut request = native.io_wait(w);
+        if disk {
+            let some(id) = event.disk else { return native.io_exit(w,2); };
+            if !id.opened || id.fault != 0 { return native.io_exit(w,3); }
+            request = native.io_read(w,7);
+        } else if (event.serial != none()) != serial || event.disk != none() {
+            return native.io_exit(w,4);
+        }
+        return native.io_until(request,30000000000);
+    }
+    if let some(read) = event.disk {
+        if !disk || read.opened || read.fault != 0 || read.lba != 7 ||
+            !native.equal(native.slice(data,0,6),b"RVTail") { return native.io_exit(w,5); }
+        native.put_u8(work,120,1);
+    } else if disk != (native.u8(state,120) == 1) || native.length(data) != 0 {
+        return native.io_exit(w,6);
+    }
+    if let some(scan) = event.keyboard {
+        if event.serial != none() || event.disk != none() || scan.timeout || scan.parity {
+            return native.io_exit(w,7);
+        }
+        if let some(key) = native.read_key(keys,event) {
+            if let some(c) = native.key_for_line(key) {
+                let some(s) = native.line_step(line,c) else { return native.io_exit(w,8); };
+                if s.rejected || s.cancelled { return native.io_exit(w,9); }
+                if s.complete {
+                    if !native.equal(native.line_text(native.view(line)),b"Abd") {
+                        return native.io_exit(w,10);
+                    }
+                    native.put_u8(work,121,1);
+                }
+            }
+            if key.code == 28 && !key.pressed && native.u8(state,121) == 1 {
+                native.put_u8(work,121,2);
+                return native.io_until(native.io_wait(w),t.now+5000000);
+            }
+        }
+    }
+    if t.ready {
+        if native.u8(state,121) != 2 || native.key_held(native.view(keys),28) {
+            return native.io_exit(w,11);
+        }
+        let score = if disk { 72 } else { 70 };
+        return native.io_exit(w,if serial { score+1 } else { score });
+    }
+    native.io_until(native.io_wait(w),t.deadline)
+}

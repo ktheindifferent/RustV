@@ -214,6 +214,24 @@ choices, intermediate sampling, early input and an injected read error.
 `tests/uefi_qemu.rv` also drives [Split Clock](../docs/kernels.md#time-laps-with-split-clock)
 with and without video and with a damaged comparison table.
 
+## Keyboard handoff
+
+`rustv-os --keyboard` uses the timed device ABI even without COM1 or
+ATA. The source adapter checks the firmware before returning a timer
+port. `core/uefi_events.rv` uses bit 2 of the device mask and one byte
+of stack padding at offset 0x1498 to alternate keyboard and UART
+priority. With neither option enabled it never probes either port.
+The driver leaves controller configuration to firmware and assumes
+translated set 1. USB and LEDs remain outside the adapter.
+
+At task zero only, report bit 16 selects keyboard input. Keep the
+ATA error register for nonzero tasks. See `core/native_io.rv`,
+`tests/contracts/kernel/clock.rv` and `tests/native_keyboard.rv`.
+`make check-os` sends [QMP key events](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-input-send-event)
+after marker B in all four modes. Skip asynchronous QMP notifications
+while waiting for replies. See the [boot guide](../docs/kernels.md#read-a-pc-keyboard).
+Hardware support outside emulation is unverified.
+
 ## Keyboard decoding
 
 `core/native_keys.rv` processes translated scan set 1 in a caller-owned

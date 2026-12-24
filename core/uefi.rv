@@ -220,13 +220,13 @@ fn link_io(bytes object, text entry, text collect, text prepare) -> result<Kerne
     _link(object,entry,prepare,collect,true)
 }
 
-// Timed device callbacks use the second loader page. Remember which
-// ports the caller explicitly enabled. Never probe the other device.
 fn link_events(bytes object, text entry, text collect, text prepare, bool serial, bool ata) -> result<Kernel> {
-    if collect == "" || (!serial && !ata) { return err("expected ACPI capture and at least one device"); }
-    let mut program = link_io(object,entry,collect,prepare)?;
-    program.events = (if serial { 1 } else { 0 }) | (if ata { 2 } else { 0 });
-    ok(program)
+    _link_devices(object,entry,collect,prepare,serial,ata,false)
+}
+
+fn link_keyboard(bytes object, text entry, text collect, text prepare, bool serial, bool ata)
+    -> result<Kernel> {
+    _link_devices(object,entry,collect,prepare,serial,ata,true)
 }
 
 // Ask the firmware's existing PCI I/O drivers for an inventory. Leave
@@ -527,7 +527,7 @@ fn _enter(Kernel program, Options options, _Addresses addresses) -> _Block {
     }
     if program.prepare != 0 { x = _activate(x, program, addresses, options.emulator); }
     x = _signal(x, options.emulator, 75); // K
-    if program.events == 2 { return _relative(x, hex"e9", _io_start()); }
+    if program.events!=0 && (program.events & 1)==0 { return _relative(x, hex"e9", _io_start()); }
     if program.serial || program.devices { return _relative(x, hex"e9", _serial_start()); }
     if program.timer { return _relative(x, hex"e9", _timer_start()); }
     if program.ata { return _relative(x, hex"e9", _ata_entry()); }

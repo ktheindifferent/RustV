@@ -23,7 +23,7 @@ fn declarations(path file) -> result<list<packed.Layout>> {
     }
 }
 
-fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool serial, bool ata, bool timer) -> result<uefi.Kernel> {
+fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool serial, bool ata, bool timer, bool keyboard) -> result<uefi.Kernel> {
     // A RustV adapter makes the compiler type-check the entry contract.
     // No parsing of generated headers or dependence on argument names.
     let dir = fs.temporary()?;
@@ -32,20 +32,24 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     let mut adapter_text = "use native;\n" +
         "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work) -> int {\n" +
         "    return kernel(video, boot, work);\n}\n";
-    if timer && (serial || ata) {
+    if timer && (serial || ata || keyboard) {
         let console = if serial { "true" } else { "false" };
         let disk = if ata { "true" } else { "false" };
+        let poll = if keyboard { "poll_keyboard" } else { "poll_event" };
+        let present = if keyboard {
+            "        if !native.keyboard_present(native.boot_table(boot,b\"FACP\",0)) { return 120; }\n"
+        } else { "" };
         adapter_text = "use native;\n" +
             "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
             "int task, native.View pair, int report, native.Buffer packet, int count) -> int {\n" +
             "    let state = native.region(packet,4104,64);\n" +
-            "    if task == ~0 {\n" +
+            "    if task == ~0 {\n" + present +
             "        let some(start) = native.timer_open(state,native.boot_table(boot,b\"FACP\",0)) else { return 120; };\n" +
             "        return start;\n" +
             "    }\n" +
             "    let fail = (1 << 32) | ((121+2) << 16);\n" +
             "    let some(tick) = native.timer_sample(state,count) else { return (1 << 32) | ((120+2) << 16); };\n" +
-            "    let some(event) = native.poll_event(pair,task,report," + console + "," + disk + ") else { return fail; };\n" +
+            "    let some(event) = native." + poll + "(pair,task,report," + console + "," + disk + ") else { return fail; };\n" +
             "    let out = native.region(packet,0,4096);\n" +
             "    let reply = if task == 0 && report == 2 && !tick.ready {\n" +
             "        native.io_until(native.io_wait(native.writer()),tick.deadline)\n" +
@@ -132,7 +136,7 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     let build = process.start_program(compiler, arguments)?;
     while let some(line) = process.next_line(build)? { stderr(line); }
     if process.finish(build)? != 0 {
-        if timer && (serial || ata) {
+        if timer && (serial || ata || keyboard) {
             return err("expected kernel(native.Buffer, native.View, native.Buffer, native.Tick, native.IoEvent, native.View, native.Buffer) -> native.IoReply");
         }
         if timer {
@@ -151,8 +155,11 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     }
     let object = fs.read_regular_bounded(archive, 134217728)?;
     fs.discard_dir(dir)?;
-    if timer && (serial || ata) {
+    if timer && (serial || ata || keyboard) {
         let setup = if paging { "rv_rustv_prepare" } else { "" };
+        if keyboard {
+            return uefi.link_keyboard(object,"rv_rustv_handoff","rv_rustv_collect",setup,serial,ata);
+        }
         return uefi.link_events(object,"rv_rustv_handoff","rv_rustv_collect",setup,serial,ata);
     }
     if serial && ata {
@@ -169,10 +176,12 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
 }
 
 fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
-    let timer = cli.has(flags, "timer");
+    let keyboard = cli.has(flags, "keyboard");
+    let timer = keyboard || cli.has(flags, "timer");
     if list_len(files) == 1 {
         let ext = fs.extension(files[0]);
         if ext == some(path("a")) || ext == some(path("o")) {
+            if keyboard { return err("--keyboard requires RustV source input"); }
             if timer { return err("--timer requires RustV source input"); }
             if cli.has(flags, "acpi") { return err("--acpi requires RustV source input"); }
             if cli.has(flags, "serial") { return err("--serial requires RustV source input"); }
@@ -185,7 +194,7 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     if cli.has(flags, "entry") { return err("use --entry only with an archive or object"); }
     let driver = option_unwrap_or(cli.get_path(flags, "compiler"), fs.join(fs.application_dir()?, "rustv1"));
     compile(driver, files, cli.has(flags, "paging"), timer || cli.has(flags, "acpi"),
-        cli.has(flags, "serial"), cli.has(flags, "ata"), timer)
+        cli.has(flags, "serial"), cli.has(flags, "ata"), timer, keyboard)
 }
 
 fn size(cli.Matches flags, text name, int fallback) -> result<int> {
@@ -266,7 +275,7 @@ fn run(cli.Matches flags) -> result<unit> {
             return err("--emit-layout requires one .rvp declaration and a .rv destination");
         }
         for key in ["volume-mib", "disk-id", "partition-id", "compiler", "resource", "file", "checksum",
-            "entry", "workspace", "stack", "map", "timer", "acpi", "pci", "paging", "serial", "ata", "emulator"] {
+            "entry", "workspace", "stack", "map", "timer", "keyboard", "acpi", "pci", "paging", "serial", "ata", "emulator"] {
             if cli.has(flags, key) { return err("kernel options cannot be combined with --emit-layout"); }
         }
         distinct(files[0], output)?;
@@ -279,7 +288,7 @@ fn run(cli.Matches flags) -> result<unit> {
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
     if kind == "cpio" {
         if !cli.has(flags, "file") { return err("use --file NAME=PATH to build a .cpio archive"); }
-        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "timer", "acpi", "pci", "serial", "ata", "emulator", "input"] {
+        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "timer", "keyboard", "acpi", "pci", "serial", "ata", "emulator", "input"] {
             if cli.has(flags, name) { return err("kernel inputs and options require .efi or .img output"); }
         }
         let data = resource(flags, output)?;
@@ -299,8 +308,9 @@ fn run(cli.Matches flags) -> result<unit> {
     if cli.has(flags, "pci") { kernel = uefi.with_pci(kernel); }
     let serial = cli.has(flags, "serial");
     let ata = cli.has(flags, "ata");
-    if cli.has(flags, "timer") {
-        if !serial && !ata { kernel = uefi.with_timer(kernel); }
+    let keyboard = cli.has(flags,"keyboard");
+    if cli.has(flags, "timer") || keyboard {
+        if !serial && !ata && !keyboard { kernel = uefi.with_timer(kernel); }
     } else {
         if serial && !ata { kernel = uefi.with_serial(kernel); }
         if ata && !serial { kernel = uefi.with_ata(kernel); }
@@ -333,6 +343,7 @@ fn main() -> result<int> {
         cli.range(cli.number("workspace", "", "BYTES", "Zeroed work buffer, default 4194304"), 0, 67108864),
         cli.range(cli.number("stack", "", "BYTES", "Kernel stack, default 262144"), 65536, 8388608),
         cli.range(cli.number("map", "", "BYTES", "Memory map capacity, default 262144"), 4096, 4194304),
+        cli.flag("keyboard", "", "Poll the firmware-configured PC keyboard with timed events, optionally add --serial or --ata"),
         cli.flag("timer", "", "Schedule ACPI PM timer deadlines, optionally with --serial or --ata"),
         cli.flag("acpi", "", "Capture ACPI hardware tables before entering a source kernel"),
         cli.flag("pci", "", "Read PCI functions from UEFI before leaving boot services"),

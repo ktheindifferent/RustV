@@ -274,3 +274,79 @@ export fn test_kernel_clock_devices(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// At task zero keyboard reports have a disjoint namespace from serial errors.
+// Even in a mixed session, only the sampled device supplies input.
+export fn test_kernel_clock_keyboard(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let hardware = native.region(work,1024,220);
+    let description = native.view(hardware);
+    build_fadt(hardware,220,false);
+    if native.keyboard_present(description) { return violation(report,b"unadvertised keyboard"); }
+    native.put_u16(hardware,109,2 | (n & 0xfffd));
+    finish_fadt(hardware);
+    if !native.keyboard_present(description) || native.keyboard_present(native.slice(description,0,219)) {
+        return violation(report,b"keyboard flag and table bounds");
+    }
+    native.put_u32(hardware,112,1 << 20);
+    finish_fadt(hardware);
+    if native.keyboard_present(description) { return violation(report,b"hardware reduced"); }
+    build_fadt(hardware,116,false);
+    native.put_u16(hardware,109,2);
+    finish_fadt(hardware);
+    if native.keyboard_present(description) { return violation(report,b"reserved flag on old firmware"); }
+
+    native.fill_u8(work,0,1024,0);
+    native.put_u16(work,0,0x40);
+    native.put_u16(work,98,512);
+    native.put_u16(work,166,0x4000);
+    native.put_u32(work,120,128);
+    let pair = native.slice(native.view(work),0,1024);
+    let keys = native.region(work,1248,40);
+    let scan = 0x10000 | (n & 255);
+    let flags = (n >> 8) & 3;
+    let serial = (n & 1024) != 0;
+    let ata = (n & 2048) != 0;
+    if !native.keyboard_init(keys) ||
+        native.poll_keyboard(pair,0,scan | (1 << (8+n%6)),serial,ata) != none() ||
+        native.poll_keyboard(pair,0,0x20000,serial,ata) != none() ||
+        native.poll_keyboard(pair,0,~0,serial,ata) != none() ||
+        native.poll_keyboard(pair,0,1,false,false) != none() ||
+        native.poll_keyboard(pair,native.ata_start(),0x10000,serial,ata) != none() ||
+        native.poll_keyboard(native.slice(pair,0,1023),0,scan,serial,ata) != none() ||
+        native.poll_event(pair,0,scan,true,true) != none() {
+        return violation(report,b"invalid keyboard signal");
+    }
+    // A disk completion can also use bit 16 for its error register.
+    let some(fault) = native.poll_keyboard(pair,native.ata_start(),0x10001,serial,true)
+        else { return violation(report,b"ATA report namespace"); };
+    if fault.keyboard != none() || fault.disk != native.ata_event(pair,native.ata_start(),0x10001) {
+        return violation(report,b"lost disk failure");
+    }
+    let some(quiet) = native.poll_keyboard(pair,0,0,false,false)
+        else { return violation(report,b"keyboard only"); };
+    let some(sample) = native.poll_keyboard(pair,0,scan | (flags << 14),serial,ata)
+        else { return violation(report,b"keyboard sample"); };
+    let expected = native.KeySample(n & 255,(flags & 1) != 0,(flags & 2) != 0);
+    if some(quiet) != native.poll_keyboard(pair,0,2,false,false) || quiet.keyboard != none() ||
+        quiet.serial != none() || quiet.disk != none() || quiet.drive != none() ||
+        sample.keyboard != some(expected) || sample.serial != none() ||
+        sample.disk != none() || (sample.drive != none()) != ata ||
+        native.length(native.io_data(pair,sample)) != 0 {
+        return violation(report,b"sample routing");
+    }
+    if native.key_step(keys,42) == none() || native.read_key(keys,quiet) != none() ||
+        !native.key_held(native.view(keys),42) { return violation(report,b"unrelated wake"); }
+    let result = native.read_key(keys,sample);
+    if flags == 0 {
+        let other = native.region(work,1300,40);
+        if !native.keyboard_init(other) || native.key_step(other,42) == none() ||
+            native.key_step(other,n & 255) != result || !native.equal(native.view(keys),native.view(other)) {
+            return violation(report,b"good scan");
+        }
+    } else if result != none() || native.key_held(native.view(keys),42) {
+        return violation(report,b"lost input recovery");
+    }
+    0
+}

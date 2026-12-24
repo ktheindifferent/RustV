@@ -183,7 +183,7 @@ With `--emulator` the debug trace adds `T` after `K` on successful setup. Missin
 
 ## Combine input with a deadline
 
-Enable `--timer` and either `--serial`, `--ata` or both. A single callback handles elapsed time, input and completed reads. The loader probes only the requested devices. The ACPI counter and firmware requirements are the same as for [periodic jobs](#run-periodic-jobs). The adapter reserves 5,280 stack bytes.
+Enable `--timer` and either `--serial`, `--ata` or both. You can also enable the [PC keyboard](#read-a-pc-keyboard). A single callback handles elapsed time, input and completed reads. The loader probes only the requested devices. The ACPI counter and firmware requirements are the same as for [periodic jobs](#run-periodic-jobs). The adapter reserves 5,280 stack bytes.
 
 ```rustv
 use native;
@@ -202,10 +202,11 @@ Build this example with `--timer --serial`. It stops on serial activity or after
 
 | What woke the kernel | What to inspect |
 | --- | --- |
-| First call | `tick.first` and a serial opening or the result of disk identification. ATA takes precedence when enabled. |
+| First call | `tick.first` and the result of disk identification, a serial opening or an empty event, in that order of precedence. |
 | Serial activity | `event.serial` contains a byte, line error or continuation. |
 | Disk completion | Check `event.disk` and its fault code before using the sector. |
-| Timer alone | `tick.ready` is true and both device fields are empty. A previously identified drive is still available. |
+| Keyboard input | `event.keyboard` carries a byte and any controller errors. |
+| Timer alone | `tick.ready` is true and all three input fields are empty. A previously identified drive is still available. |
 
 A device event can coincide with an expired deadline. Check `tick.ready` and `tick.late` on every call. Output drains and disk transfers run to completion before the next call. They can delay a deadline. Without `--serial`, return an empty writer. A rejected device reply stops with status 121 before sending bytes. Timer setup and sampling failures use 120 and UART hardware failures use 123.
 
@@ -234,6 +235,42 @@ Use the [QEMU command](#run-in-qemu) with `-serial stdio` in place of `-serial n
 In the serial terminal, press **S** to start or pause and **L** to mark a lap. The six most recent laps appear on the display. A mint marker means you reached the lap at or before its cumulative target. Gold means later. Pausing excludes time until the next start. **R** resets the session. **Q** stops the kernel. Use **C** before quitting or resetting to export the table.
 
 Save just the CSV, starting with `lap,elapsed_ns,lap_ns`, to `build/laps.csv`. Run `build/split-goals build/goals.raw build/laps.csv` while QEMU is closed to use those times on the next boot. The writer checks the numbering, cumulative nanoseconds and each lap duration. The kernel checks the signature, CRC-32 and increasing targets. An absent or invalid table leaves free timing available. For a standalone stopwatch omit `--ata` and the reference disk.
+
+## Read a PC keyboard
+
+Use `rustv-os --keyboard` to receive physical key presses and releases after firmware exit. The flag enables the [timer and device callback](#combine-input-with-a-deadline). Add `--serial` for COM1 or `--ata` for disk reads. You can enable both. With just the keyboard, the opening event has no device data.
+
+Save this as `build/key.rv`. It waits up to 30 seconds for Escape. A timeout returns status 2. Every other key keeps the original deadline.
+
+```rustv
+use native;
+
+fn kernel(native.Buffer video, native.View boot, native.Buffer work, native.Tick t,
+    native.IoEvent event, native.View data, native.Buffer out) -> native.IoReply {
+    let w = native.writer();
+    let keys = native.region(work,0,40);
+    if t.first {
+        if !native.keyboard_init(keys) { return native.io_exit(w,1); }
+        return native.io_until(native.io_wait(w),30000000000);
+    }
+    if let some(key) = native.read_key(keys,event) {
+        if key.code == 1 && key.pressed { return native.io_exit(w,0); }
+    }
+    if t.ready { return native.io_exit(w,2); }
+    native.io_until(native.io_wait(w),t.deadline)
+}
+```
+
+```sh
+mkdir -p build/esp/EFI/BOOT
+build/rustv-os --keyboard build/key.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
+```
+
+Use the [QEMU command](#run-in-qemu) and focus its window. `--emulator` enables the test exit and trace ports. The keyboard marker is `B`, immediately after timer setup (`T`). See [the QEMU test](../tests/native_keyboard.rv) for an editing session using `native.key_for_line` and `native.line_step`. See [the decoder](api/native.md#decode-a-pc-keyboard) for physical codes and US character mapping.
+
+The target is an x86 PC with a firmware-configured [8042 controller](https://wiki.osdev.org/I8042_PS/2_Controller) and translated [scan set 1](https://wiki.osdev.org/PS2_Keyboard#Scan_Code_Set_1). The adapter checks the [ACPI FADT boot architecture flags](https://uefi.org/specs/ACPI/6.5_A/05_ACPI_Software_Programming_Model.html) before enabling port access. Missing support stops the handoff with status 120. Passing the check does not guarantee a connected keyboard. The loader polls ports `0x64` and `0x60`, consumes auxiliary bytes without forwarding them, and leaves controller settings and LEDs alone. USB keyboards need firmware emulation or a separate USB driver. Test on QEMU first.
+
+Read `event.keyboard` to inspect timeouts and parity errors. [native.read_key](api/native.md#read-the-pc-keyboard) handles both and clears held keys on lost input. Keep the 40-byte state separate from the line editor. The callback can receive a timer wake and a key together. Check `t.ready` independently.
 
 ## Run an interactive serial monitor
 

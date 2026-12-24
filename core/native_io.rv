@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// One outstanding request on a polled COM1 and primary ATA device.
-// Both standalone adapters use the same command and event validators.
+// Polled COM1, PC keyboard and one outstanding primary ATA read.
+// The standalone adapters use the same command and event validators.
 use native;
 
 copy struct IoEvent(option<SerialEvent> serial, option<AtaEvent> disk,
-    option<AtaDrive> drive, private int task);
+    option<AtaDrive> drive, option<KeySample> keyboard, private int task);
 copy struct IoReply(private SerialReply terminal, private option<int> lba, private option<int> deadline);
 
 // IDENTIFY (success or failure) is the only opening event. Task zero
@@ -15,10 +15,10 @@ fn io_event(native.View pair, int task, int report) -> option<IoEvent> {
         let signal = serial_event(report)?;
         if signal.opened { return none(); }
         let drive = ata_identify(native.slice(pair,0,512));
-        return some(IoEvent(some(signal),none(),drive,0));
+        return some(IoEvent(some(signal),none(),drive,none(),0));
     }
     let event = ata_event(pair,task,report)?;
-    some(IoEvent(none(),some(event),event.drive,task))
+    some(IoEvent(none(),some(event),event.drive,none(),task))
 }
 
 fn io_data(native.View pair, IoEvent event) -> native.View {
@@ -71,11 +71,11 @@ fn poll_event(native.View pair, int task, int report, bool serial, bool ata) -> 
         return io_event(pair,task,report);
     }
     let drive = if ata { ata_identify(native.slice(pair,0,512)) } else { none() };
-    if report == 2 { return some(IoEvent(none(),none(),drive,0)); }
+    if report == 2 { return some(IoEvent(none(),none(),drive,none(),0)); }
     if !serial { return none(); }
     let signal = serial_event(report)?;
     if signal.opened && ata { return none(); }
-    some(IoEvent(some(signal),none(),drive,0))
+    some(IoEvent(some(signal),none(),drive,none(),0))
 }
 
 // The loader reserves 4096 output bytes, an eight-byte ATA slot and
@@ -98,4 +98,40 @@ fn poll_control(native.Buffer tail, Tick tick, IoEvent event, IoReply reply, boo
     }
     if command != 0 { native.put_u64(tail,0,command); }
     some((delay << 32) | control)
+}
+
+// The legacy controller must be explicitly advertised by firmware.
+// Reading the device is separate from interpreting its byte stream.
+copy struct KeySample(int data, bool timeout, bool parity);
+
+fn keyboard_present(native.View table) -> bool {
+    let some(h) = acpi_header(table) else { return false; };
+    native.equal(native.slice(table,0,4),b"FACP") && h.revision>=3 && h.length>=116 &&
+        (native.u16(table,109) & 2)!=0 && (native.u32(table,112) & (1 << 20))==0
+}
+
+fn poll_keyboard(native.View pair, int task, int report, bool serial, bool ata) -> option<IoEvent> {
+    if native.length(pair)!=1024 { return none(); }
+    if task==0 && report>=0x10000 {
+        if report>0x1c0ff || (report & 0x3f00)!=0 { return none(); }
+        let sample = KeySample(report & 255,(report & 0x4000)!=0,(report & 0x8000)!=0);
+        let drive = if ata { ata_identify(native.slice(pair,0,512)) } else { none() };
+        return some(IoEvent(none(),none(),drive,some(sample),0));
+    }
+    // Without either of the other devices there is a single empty
+    // opening event followed by keyboard and deadline observations.
+    if !serial && !ata {
+        if task!=0 || (report!=0 && report!=2) { return none(); }
+        return some(IoEvent(none(),none(),none(),none(),0));
+    }
+    poll_event(pair,task,report,serial,ata)
+}
+
+fn read_key(native.Buffer keys, IoEvent event) -> option<KeyEvent> {
+    let sample = event.keyboard?;
+    if sample.timeout || sample.parity {
+        key_release_all(keys);
+        return none();
+    }
+    key_step(keys,sample.data)
 }
