@@ -1261,6 +1261,15 @@ distinguish SDL's 32-bit texture queries from checked transfer sizes.
 They compare each panel pixel with a separate coordinate calculation
 and check row padding and both ends of the output buffer.
 
+Run `python3 tools/contracts.py kernel.blit kernel.blit_bounds kernel.color --stage 2 --cases 1024 --seed 687301`.
+The [conversion tests](../tests/contracts/kernel/blit.rv) compare channel
+order and values in 18 array formats and four packed 10-bit formats.
+They compute the expected blend using integer fractions before comparing
+the floating-point output. The [bounds tests](../tests/contracts/kernel/blit_bounds.rv)
+check the sRGB table at 255, 256 and 257 pixels, a palette cache at
+2,047 and 2,048 bytes, HDR transfer and malformed format records.
+Rejected formats must leave output and cache bytes untouched.
+
 ```sh
 python3 tools/contracts.py kernel.video kernel.alpha kernel.bmp --stage 2 --seed 471179 --cases 1024
 ```

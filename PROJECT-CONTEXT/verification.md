@@ -1260,6 +1260,13 @@ RGBA buffer untouched. Use odd deltas to test both halves of a byte.
 Raw indexed rows decode in order. Check the output guard from the
 first invalid pixel, since earlier pixels can already be visible.
 
+Run `python3 tools/contracts.py kernel.blit kernel.blit_bounds kernel.color --stage 2 --cases 1024 --seed 687301 --sdk-coverage --timeout 1200`.
+These three suites exercise every recorded outcome in
+`stdlib/sdl/src/blit_float.rv`. The blend reference uses eighths for
+samples and 255ths for modulation. A half-to-float round trip cannot
+test finite overflow, so `kernel.color` also starts with magnitudes of
+at least 65,536 and checks both signs of infinity.
+
 Run `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --sdk-coverage --cases 256`.
 The hash module calls `native.adler32` and `native.crc32` directly.
 Keep the four `core/checksum.rv` exports in `contract_kernels.sources`

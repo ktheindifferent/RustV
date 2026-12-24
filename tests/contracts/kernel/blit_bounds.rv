@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+use std math;
+
+export fn test_kernel_blit_format_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let floats = pixel_format(work, 0, 0x1b208010);
+    let row = SdlRows(SdlPlane(1, 1, 16), false);
+    let linear = SdlLight(8, 1.0);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let normal = SdlTone(0, 1.0, 1.0, 1.0);
+    let cache = native.region(work, 80, 1024);
+    let src = native.slice(native.view(work), 64, 16);
+    for i in 0..7 {
+        native.copy(work, 32, floats, 0, 32);
+        if i == 1 { native.put_u8(work, 37, 0); }
+        if i == 2 { native.put_u8(work, 37, 5+n%11); }
+        if i == 3 { native.put_u32(work, 32, 0x1b008010); }
+        if i == 4 { native.put_u32(work, 32, 0x1b708010); }
+        if i == 5 { native.put_u32(work, 32, 0x19208010); }
+        if i == 6 { native.put_u8(work, 37, 17+n%239); }
+        let length = if i == 0 { n%32 } else { 32 };
+        let bad = native.slice(native.view(work), 32, length);
+        if sdl_blit_float(src, row, bad, b"", out, row, floats, b"",
+            copy, cache, linear, linear, normal, b"", b"") ||
+            sdl_blit_float(src, row, floats, b"", out, row, bad, b"",
+            copy, cache, linear, linear, normal, b"", b"") {
+            return violation(report, b"invalid float format accepted");
+        }
+    }
+    // The public guard above rejects these layouts. Check the channel
+    // helpers separately so an unknown kind cannot change a byte.
+    let kind = n%8;
+    blit_set_channel(out, 0, kind, 1.0);
+    let invalid = BlitFormat(0x18004008, 8, false, false, false, false);
+    let zero = blit_array(src, 0, invalid);
+    if blit_channel(src, 0, kind) != 0.0 || zero.r != 0.0 || zero.g != 0.0 ||
+       zero.b != 0.0 || zero.a != 0.0 {
+        return violation(report, b"invalid channel fallback");
+    }
+    if !guard(cache, 0) || !guard(out, 0) {
+        return violation(report, b"invalid format changed cache or output");
+    }
+    return 0;
+}
+
+// Cross the 256-pixel table threshold at the exact cache size and one
+// byte below it. Both paths must give the same result as the source.
+export fn test_kernel_blit_srgb_cache(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgba = pixel_format(work, 0, 0x16462004);
+    let width = 255 + n%3;
+    let size = 4*width;
+    let row = SdlRows(SdlPlane(width, 1, size), false);
+    let srgb = SdlLight(13, 1.0);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let normal = SdlTone(0, 1.0, 1.0, 1.0);
+    for i in 0..width { native.put_u32(work, 32+4*i, _draw(n, i)&0xffffffff); }
+    let src = native.slice(native.view(work), 32, size);
+    for i in 0..2 {
+        let cache = native.region(work, 1100+i*1024, 1023+i);
+        let dst = native.region(out, i*size, size);
+        if !sdl_blit_float(src, row, rgba, b"", dst, row, rgba, b"",
+            copy, cache, srgb, srgb, normal, b"", b"") || !native.equal(src, native.view(dst)) {
+            return violation(report, b"sRGB conversion changed pixel bytes");
+        }
+        if i == 0 || width < 256 {
+            if !guard(cache, 0) { return violation(report, b"unexpected table write"); }
+        } else if native.f32(native.view(cache), 0) != 0.0 ||
+                  native.f32(native.view(cache), 1020) != 1.0 {
+            return violation(report, b"sRGB table endpoints");
+        }
+    }
+    if !guard(out, size*2) || !guard(work, 3148) || native.u8(native.view(work), 2123) != 0xa5 {
+        return violation(report, b"sRGB table or destination extent");
+    }
+    return 0;
+}
+
+// With source peak 4 and destination peak 2, these nonnegative channels
+// halve exactly. A zero peak leaves the channels untouched, including
+// negative samples. Neither transform should change the alpha channel.
+export fn test_kernel_blit_tone(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let floats = pixel_format(work, 0, 0x1b208010);
+    let row = SdlRows(SdlPlane(1, 1, 16), false);
+    let cache = native.region(work, 48, 0);
+    let linear = SdlLight(8, 1.0);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let map = SdlTone(2, 1.0, 4.0, 2.0);
+    let peak = n%3;
+    let positive = (n & 4) == 0;
+    for i in 0..3 {
+        let small = math.from_int(_draw(n, i)%32) / 8.0;
+        let v = if positive { if i == peak { 4.0 } else { small } }
+                else { if i == peak { 0.0 } else { 0.0-small } };
+        native.put_f32(work, 32+4*i, v);
+    }
+    native.put_f32(work, 44, math.from_int(n%9) / 8.0);
+    let src = native.slice(native.view(work), 32, 16);
+    if !sdl_blit_float(src, row, floats, b"", out, row, floats, b"",
+        copy, cache, linear, linear, map, b"", b"") || !guard(out, 16) {
+        return violation(report, b"tone mapping extent");
+    }
+    for i in 0..4 {
+        let scale = if i != 3 && positive { 0.5 } else { 1.0 };
+        if native.f32(native.view(out), 4*i) != scale*native.f32(src, 4*i) {
+            return violation(report, b"tone mapping peak or alpha");
+        }
+    }
+    return 0;
+}
+
+// Float gray values are converted to sRGB before palette lookup. On a
+// two-entry black/white palette, 127 and 128 straddle the midpoint.
+export fn test_kernel_blit_palette_cache(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let rgba = pixel_format(work, 0, 0x16462004);
+    let indexed = pixel_format(work, 32, 0x13000801);
+    let colors = hex"000000ffffffffff";
+    let from = SdlRows(SdlPlane(4, 1, 16), false);
+    let to = SdlRows(SdlPlane(4, 1, 4), false);
+    let srgb = SdlLight(13, 1.0);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let normal = SdlTone(0, 1.0, 1.0, 1.0);
+    let gray = n & 255;
+    for i in 0..4 {
+        let v = if i < 2 { gray } else { 255-gray };
+        native.put_u32(work, 64+4*i, v*0x01010100 + 255);
+    }
+    let src = native.slice(native.view(work), 64, 16);
+    for i in 0..2 {
+        let cache = native.region(work, 80, 2047+i);
+        let dst = native.region(out, 4*i, 4);
+        if !sdl_blit_float(src, from, rgba, b"", dst, to, indexed, colors,
+            copy, cache, srgb, srgb, normal, b"", b"") {
+            return violation(report, b"indexed float conversion");
+        }
+        if i == 0 && !guard(cache, 0) {
+            return violation(report, b"short palette cache used");
+        }
+        for j in 0..4 {
+            let expected = if j < 2 { gray/128 } else { 1-gray/128 };
+            if native.u8(native.view(dst), j) != expected {
+                return violation(report, b"incorrect palette index");
+            }
+        }
+    }
+    if !guard(work, 2128) || !guard(out, 8) {
+        return violation(report, b"palette cache or destination extent");
+    }
+    return 0;
+}
+
+export fn test_kernel_blit_hdr(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let floats = pixel_format(work, 0, 0x1b208010);
+    let row = SdlRows(SdlPlane(1, 1, 16), false);
+    let cache = native.region(work, 48, 0);
+    let direct = SdlLight(0, 1.0);
+    let white = math.from_int(1 + n%1024);
+    let pq = SdlLight(16, white);
+    let copy = SdlCopy(0, 0xffffffff, 0);
+    let normal = SdlTone(0, 1.0, 1.0, 1.0);
+    for i in 0..4 {
+        let code = (n >> (16*i)) & 65535;
+        native.put_f32(work, 32+4*i, math.from_int(code) / 65535.0);
+    }
+    let src = native.slice(native.view(work), 32, 16);
+    let linear = native.region(out, 0, 16);
+    let dst = native.region(out, 16, 16);
+    if !sdl_blit_float(src, row, floats, b"", linear, row, floats, b"",
+        copy, cache, pq, direct, normal, b"", b"") ||
+        !sdl_blit_float(native.view(linear), row, floats, b"", dst, row, floats, b"",
+        copy, cache, direct, pq, normal, b"", b"") || !guard(out, 32) {
+        return violation(report, b"HDR transfer extent");
+    }
+    for i in 0..4 {
+        let v = native.f32(src, 4*i);
+        let expected = if i == 3 { v } else { sdl_pq_to_nits(v)/white };
+        let restored = native.f32(native.view(dst), 4*i);
+        if native.f32(native.view(linear), 4*i) != expected || !math.finite(restored) ||
+           math.abs(restored-v) > 0.00003 || (i == 3 && restored != v) {
+            return violation(report, b"PQ white level, inverse tolerance or alpha");
+        }
+    }
+    return 0;
+}

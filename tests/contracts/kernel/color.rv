@@ -43,7 +43,11 @@ export fn test_kernel_binary16(int n, native.View data, native.Buffer out,
     native.Buffer work, native.Buffer report) -> int {
     let bits = n & 65535;
     let expected = if (bits & 0x7fff) > 0x7c00 { bits | 0x200 } else { bits };
-    if sdl_to_half(sdl_from_half(bits)) != expected ||
+    // The input is finite with magnitude in [65536,131072). Its sign
+    // must survive overflow to a half-precision infinity.
+    let large = math.from_bits(0x47800000 | (n & 0x807fffff));
+    let infinity = 0x7c00 | ((n >> 16) & 0x8000);
+    if sdl_to_half(large) != infinity || sdl_to_half(sdl_from_half(bits)) != expected ||
         math.bits(sdl_from_half(1)) != 0x33800000 ||
         math.bits(sdl_from_half(0x8000)) != 0x80000000 ||
         sdl_from_half(0x7bff) != 65504.0 || sdl_to_half(65520.0) != 0x7c00 ||
