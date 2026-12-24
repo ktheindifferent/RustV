@@ -1686,6 +1686,12 @@ the first four edge cases. Reject excess input before calling the
 converter and count the output bytes after conversion. Verify the
 four public calls against a missing converter pack.
 
+Run `python3 tools/contracts.py stdlib.desktop --stage 2 --cases 128 --seed 934100 --sdk-coverage`
+for the six public display calls. On Linux `tools/contract_engines.py`
+installs a private loader for the runner. Keep the device paths as
+arguments to that loader. Assert the final event, EOF, the previous
+capture after a failed signature check and the new bytes on success.
+
 Keep `stdlib.system` desktop requests on the rejected side of validation.
 `stdlib.desktop_input` links the checks from `core/system.rv` directly to
 in-memory stand-ins through `COMPANIONS` and `FRAGMENTS` in

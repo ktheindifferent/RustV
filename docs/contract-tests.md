@@ -379,6 +379,13 @@ Other trials place a PDF signature across the end of the 1,024-byte
 search window and check the timeout sent to the worker. The public
 entry points run against an empty directory.
 
+Run `python3 tools/contracts.py stdlib.desktop --stage 2 --cases 128 --seed 934100 --sdk-coverage`.
+A failed capture must preserve the previous file byte for byte. On
+Linux the test runner installs a private display fixture. Replay 0
+to open a virtual session, 1 to resume it or 2 for the framebuffer
+arguments. The fixture checks the command, exchanges events and sends
+a fixed capture payload. It never opens a display device.
+
 The [desktop tests](../tests/contracts/stdlib/desktop_input.rv) use
 in-memory replacements for the clipboard and notification services. They
 check the exact text passed on, host errors, NUL characters, blank titles
