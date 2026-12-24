@@ -220,6 +220,8 @@ sdk=build/lantern-local
 "$sdk/rustv1" build --lantern-host game/main.rv -o build/game
 ```
 
+The native SDK enables LanternEngine’s `gltf-import` feature. Call `lantern_engine::import_glb("scene.glb", &lantern_engine::GltfImportOptions::default())` to load a binary scene. The result contains the model, extracted images and an import report. Texture references use the image identifiers from the import. This preserves the scene’s hierarchy, materials, skins and animation tracks. The [portable model API](#textures-and-models) reads geometry without the desktop importer.
+
 For an application that also has portable modules, use `rustv1 build -O --lantern-host src/native rustv/*.rv -o game`. The native directory supplies `lib.rv` and the portable modules supply the entry point. Existing `.rs` hosts continue to work. See [native project syntax](native-projects.md). Native modules can call platform APIs and must come from a trusted source.
 
 ### Use a matching checkout

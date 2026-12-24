@@ -9,7 +9,7 @@
 
 ### Added
 
-- [Native SDL and Lantern games](docs/lantern.md#build-with-the-rustv-engine-modules) can supply a native RustV file or module directory directly to `rustv1 build --sdl-host` or `--lantern-host`. The game SDK exposes the engine and SDL3 bindings together. Existing Rust hosts still work.
+- [Native SDL and Lantern games](docs/lantern.md#build-with-the-rustv-engine-modules) can supply a native RustV file or module directory directly to `rustv1 build --sdl-host` or `--lantern-host`. The game SDK exposes the engine, its full binary glTF importer and the SDL3 bindings together. Existing Rust hosts still work.
 - [`sdl.nine_slice`](docs/api/sdl.md#sdlnine_slice) stretches a panel’s center and edges while preserving its corners and alpha in the SDK and playground.
 
 - [Run periodic kernel jobs](docs/kernels.md#run-periodic-jobs) with `rustv-os --timer`. Extend wrapping counters, schedule absolute deadlines and count missed periods without accumulating drift. The Cadence example runs three cooperative jobs after firmware exit. [Combine deadlines with serial input and read-only ATA](docs/kernels.md#combine-input-with-a-deadline). [Split Clock](docs/kernels.md#time-laps-with-split-clock) exports lap times as CSV and compares a new run against an optional target disk.

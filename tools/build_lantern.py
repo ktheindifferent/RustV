@@ -58,19 +58,32 @@ def default_repository():
     return Path(os.environ.get("LANTERN_ENGINE_DIR") or game_sources.LANTERN)
 
 
+def engine_features():
+    return tomllib.loads((SOURCE / "Cargo.toml").read_text()).get("features", {})
+
+
 def worker_api():
-    return "rustv-worker" in tomllib.loads((SOURCE / "Cargo.toml").read_text()).get("features", {})
+    return "rustv-worker" in engine_features()
 
 
 def rustv_engine():
     """Select the engine's own RustV modules when its manifest offers them."""
-    manifest = tomllib.loads((SOURCE / "Cargo.toml").read_text())
-    return "rustv" in manifest.get("features", {})
+    return "rustv" in engine_features()
+
+
+def native_features():
+    # Desktop games can import binary scenes directly. The windowless player
+    # uses its portable mesh decoder and has a separate dependency lock.
+    available = engine_features()
+    if "rustv" not in available:
+        return []
+    return [name for name in ("rustv", "gltf-import") if name in available]
 
 
 def engine_artifacts(output, *, worker=False):
     """Check the actual feature graph before accepting either target's libraries."""
     enabled = rustv_engine()
+    importer = not worker and "gltf-import" in native_features()
     found = False
     for event in map(json.loads, output.splitlines()):
         if event["reason"] != "compiler-artifact":
@@ -81,6 +94,8 @@ def engine_artifacts(output, *, worker=False):
                 raise RuntimeError("LanternEngine built with the wrong RustV feature set")
             if ("rustv-worker" in event["features"]) != (worker and worker_api()):
                 raise RuntimeError("LanternEngine built with the wrong worker feature set")
+            if enabled and ("gltf-import" in event["features"]) != importer:
+                raise RuntimeError("LanternEngine built with the wrong glTF feature set")
         yield event
     if not found:
         raise RuntimeError("missing LanternEngine library in Cargo output")
@@ -219,9 +234,9 @@ def compile_engine(folder, *, compiler=None, upstream_sdl=False):
     flag = "-Cmetadata=rustv_lantern_direct_" + REVISION[:12]
     env[key] = separator.join(filter(None, (env.get(key), flag)))
     features = []
-    if rustv_engine():
+    if selected := native_features():
         env["RUSTV_COMPILER"] = str(compiler or BUILD / "rustv1")
-        features = ["--features", "rustv"]
+        features = ["--features", ",".join(selected)]
     output = subprocess.check_output([
         "cargo", "build", "--locked", "--offline", "--config", BUILD / "vendor.toml",
         *cargo_config, "--lib", *features, "--target-dir", BUILD / "lantern-cargo",

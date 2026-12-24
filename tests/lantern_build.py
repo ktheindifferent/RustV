@@ -56,10 +56,10 @@ assert sdk.engine_api("audio").count("pub fn stereo_frames(") == 1
 
 # Check that a build script or a cached library with the opposite feature
 # selection cannot stand in for a correctly configured engine library.
-def artifact(enabled, kind="lib"):
+def artifact(enabled, kind="lib", extra=()):
     return json.dumps({
         "reason": "compiler-artifact", "target": {"name": "lantern_engine", "kind": [kind]},
-        "features": ["rustv"] if enabled else [], "filenames": [],
+        "features": (["rustv"] if enabled else []) + list(extra), "filenames": [],
     })
 
 
@@ -72,4 +72,14 @@ with TemporaryDirectory() as temp:
             list(sdk.engine_artifacts(artifact(not enabled)))
         with checks.assertRaisesRegex(RuntimeError, "missing LanternEngine"):
             list(sdk.engine_artifacts(artifact(enabled, "custom-build")))
+    (sdk.SOURCE / "Cargo.toml").write_text(
+        "[features]\nrustv = []\nrustv-worker = ['rustv']\ngltf-import = []\n")
+    assert sdk.native_features() == ["rustv", "gltf-import"]
+    assert len(list(sdk.engine_artifacts(artifact(True, extra=["gltf-import"])))) == 1
+    with checks.assertRaisesRegex(RuntimeError, "wrong glTF feature"):
+        list(sdk.engine_artifacts(artifact(True)))
+    worker = artifact(True, extra=["rustv-worker"])
+    assert len(list(sdk.engine_artifacts(worker, worker=True))) == 1
+    with checks.assertRaisesRegex(RuntimeError, "wrong glTF feature"):
+        list(sdk.engine_artifacts(artifact(True, extra=["rustv-worker", "gltf-import"]), worker=True))
 print("Verified engine source, input bridge and Cargo feature selection")
