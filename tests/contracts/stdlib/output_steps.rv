@@ -58,3 +58,66 @@ fn test_output_modes() -> result<unit> {
         ok(())
     })
 }
+
+fn test_output_short_writes() -> result<unit> {
+    trials(|n| {
+        let length = n % 16385;
+        let mut count = 0;
+        let mut calls = 0;
+        let mut flushes = 0;
+        write_bytes(length, |step| {
+            match step {
+                _Send::Part(start, end) {
+                    test.equal((start, end), (count, length));
+                    test.equal(flushes, 0);
+                    calls += 1;
+                    if calls % 3 == 1 { return ok(none()); }
+                    let amount = if end - start < 251 { end - start } else { 251 };
+                    count += amount;
+                    ok(some(amount))
+                }
+                _Send::Flush {
+                    test.equal(count, length);
+                    flushes += 1;
+                    if flushes == 1 { return ok(none()); }
+                    ok(some(0))
+                }
+            }
+        })?;
+        test.equal(count, length);
+        test.equal(flushes, 2);
+        test.equal(write(0, |step| err("unexpected call")), ok(()));
+        test.equal(write(1, |step| ok(some(0))), err("failed to write whole buffer"));
+        test.equal(write(MAX_INT - 1, |step| ok(some(MAX_INT))), err("write exceeds requested size"));
+        test.equal(flush(|step| err("no space")), err("no space"));
+        ok(())
+    })
+}
+
+fn test_output_interrupted_text() -> result<unit> {
+    trials(|n| {
+        let stop = n % 9;
+        let mut at = 0;
+        let mut flushed = false;
+        let result = write_text(7, |step| {
+            match step {
+                _Send::Part(start, end) {
+                    test.equal((start, end), (at, 7));
+                    if start == stop { return err("no space"); }
+                    at += 1;
+                    ok(some(1))
+                }
+                _Send::Flush {
+                    flushed = true;
+                    if stop == 7 { return err("flush failed"); }
+                    ok(some(0))
+                }
+            }
+        });
+        test.equal(flushed, stop >= 7);
+        if stop < 7 { test.equal(result, err("no space")); }
+        else if stop == 7 { test.equal(result, err("flush failed")); }
+        else { test.equal(result, ok(())); }
+        ok(())
+    })
+}

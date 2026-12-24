@@ -280,7 +280,10 @@ operation through directory sync. `stdlib/modules/io/io_writer.rs` takes the
 owner once and holds the temporary handle until the rename. Take it before
 the first cancellation check to invalidate every copy. Check again after
 file sync. Never report cancellation after publication. Native errors
-retain their causes. `stdlib.output_steps` injects each operation failure.
+retain their causes. A byte range in `_Send::Part` refers to a borrowed
+buffer. Hold the same lock through short writes, retries and the final
+flush to standard output. Staged writes stay buffered until flush or commit.
+`stdlib.output_steps` injects each operation failure.
 Run
 `python3 tools/contracts.py stdlib.io stdlib.output_steps` and `python3 tests/library/streams.py`.
 

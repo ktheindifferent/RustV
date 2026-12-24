@@ -4,6 +4,7 @@
 use super::{handle::Handle, publish::rustv};
 use crate::{error::Error, task};
 use rustv::rv__Step as Step;
+use rustv::rv__Send as SendStep;
 use rustv_std::{prelude::TaskFuture, worker};
 use rustv_temp::NamedFile;
 use std::fs::{self, Permissions};
@@ -197,15 +198,46 @@ pub fn rv_stage_detailed(file: PathBuf) -> TaskFuture<Result<Writer, Error>> {
     }))
 }
 
+fn operations<'a>(
+    out: &'a mut dyn Write,
+    bytes: &'a [u8],
+) -> impl FnMut(SendStep) -> Result<Option<u64>, String> + 'a {
+    move |step| {
+        let result = match step {
+            SendStep::v_Part(start, end) => out.write(&bytes[start as usize..end as usize]),
+            SendStep::v_Flush => out.flush().map(|()| 0),
+        };
+        match result {
+            Ok(n) => Ok(Some(n as u64)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+pub fn rv_write_bytes(value: Arc<[u8]>) -> TaskFuture<Result<(), String>> {
+    Box::pin(worker(move || {
+        let mut out = io::stdout().lock();
+        rustv::rv_write_bytes(value.len() as u64, operations(&mut out, &value))
+    }))
+}
+
+pub fn rv_write_text(value: String) -> TaskFuture<Result<(), String>> {
+    Box::pin(worker(move || {
+        let mut out = io::stdout().lock();
+        rustv::rv_write_text(value.len() as u64, operations(&mut out, value.as_bytes()))
+    }))
+}
+
 pub fn rv_write(output: Writer, data: Arc<[u8]>) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
-        output.with_writer(|out| out.write_all(&data).map_err(|e| e.to_string()))
+        output.with_writer(|out| rustv::rv_write(data.len() as u64, operations(out, &data)))
     }))
 }
 
 pub fn rv_flush(output: Writer) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
-        output.with_writer(|out| out.flush().map_err(|e| e.to_string()))
+        output.with_writer(|out| rustv::rv_flush(operations(out, &[])))
     }))
 }
 

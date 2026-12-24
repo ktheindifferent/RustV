@@ -145,6 +145,7 @@ ADAPTER_SIGNATURES = {
     "task.cache", "task.cache_get", "task.cache_put", "task.cache_peek", "task.cache_clear",
     "task.cache_remove", "task.cache_keys", "task.slot_publish",
     "io.local_read_line", "io.local_write_line",
+    "io.write", "io.write_bytes", "io.write_text", "io.flush",
     "io.stage", "io.stage_detailed", "io.commit", "io.commit_detailed", "io.discard",
     "io.commit_until", "io.commit_until_detailed",
     "io.tail_lines", "io.prompt_line", "io.secret_line",

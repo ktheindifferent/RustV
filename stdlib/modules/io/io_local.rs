@@ -36,15 +36,6 @@ pub fn rv_read_remaining(reader: TextReader) -> TaskFuture<Result<String, String
     }))
 }
 
-pub fn rv_write_text(value: String) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || {
-        let mut out = io::stdout().lock();
-        out.write_all(value.as_bytes())
-            .and_then(|_| out.flush())
-            .map_err(|e| e.to_string())
-    }))
-}
-
 #[cfg(unix)]
 pub use super::local_socket::*;
 #[cfg(windows)]

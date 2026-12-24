@@ -5,7 +5,7 @@ use super::{handle::Handle, read::rustv};
 use crate::error::Error;
 use rustv_std::{prelude::TaskFuture, worker};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -185,16 +185,6 @@ pub(super) fn read_line(input: &mut dyn BufRead) -> io::Result<Option<String>> {
 
 pub fn rv_next_line(reader: Reader) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(worker(move || reader.with_reader(read_line)))
-}
-
-pub fn rv_write_bytes(value: Arc<[u8]>) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || {
-        let mut output = io::stdout().lock();
-        output
-            .write_all(&value)
-            .and_then(|_| output.flush())
-            .map_err(|e| e.to_string())
-    }))
 }
 
 pub async fn rv_stdin_terminal() -> bool {
