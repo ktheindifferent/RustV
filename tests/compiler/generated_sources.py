@@ -12,7 +12,8 @@ ENV = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "
 
 
 def source_inputs():
-    # Keep the Make list complete when the native runtime gains another include.
+    # Follow both includes and out-of-line modules, including cfg-specific
+    # sources. A host-only dep-info file would miss the other platforms.
     found = set()
     queue = [ROOT / "stdlib/lib.rs"]
     while queue:
@@ -20,8 +21,20 @@ def source_inputs():
         if path in found:
             continue
         found.add(path)
-        for name in re.findall(r'include!\("([^"]+\.rs)"\)', path.read_text()):
+        code = path.read_text(encoding="utf-8")
+        for name in re.findall(r'include!\("([^"]+\.rs)"\)', code):
             queue.append((path.parent / name).resolve())
+        modules = re.findall(
+            r'^(?:#\[path = "([^"]+)"\]\s*)?(?:pub(?:\(crate\))? )?mod (\w+);', code, re.M)
+        for override, name in modules:
+            if override:
+                child = path.parent / override
+            else:
+                folder = path.parent if path.stem in ("lib", "mod") else path.with_suffix("")
+                child = folder / (name + ".rs")
+                if not child.is_file():
+                    child = folder / name / "mod.rs"
+            queue.append(child.resolve())
     expected = {str(p.relative_to(ROOT)) for p in found if p.parent == ROOT / "bootstrap"}
     runtime, core, adapters = subprocess.check_output(
         ["make", "-s", "-f", "Makefile", "-f", "-", "source-inputs"],
@@ -30,7 +43,7 @@ def source_inputs():
             "\t$(info $(RUNTIME_SOURCES))\n"
             "\t$(info $(CORE_FILES))\n"
             "\t$(info $(filter stdlib/modules/%.rs,$(SDK_INPUTS)))\n")).splitlines()
-    assert set(runtime.split()) == expected, (runtime, expected)
+    assert set(runtime.split()) == expected, set(runtime.split()) ^ expected
 
     # A new subdirectory must still participate in incremental builds.
     files = {p.relative_to(ROOT).as_posix() for p in (ROOT / "core").rglob("*.rv")}

@@ -152,7 +152,7 @@
 
 - [Virtual time](docs/toolchain.md#control-time-in-tests) lets native tests advance the scheduler, record checkpoints and replay the sequence in fresh processes. `rustv test --coverage` counts both outcomes of `if` and `?` and each `match` arm. Use `--workspace --lcov FILE` for one report and `--min-branch-coverage` for an independent threshold. [`--coverage-by-test`](docs/toolchain.md#measure-line-coverage) shows the source lines reached by each test. Test Lab can search the measured functions for each case.
 
-- Native panic reports include [RustV frames and spawn sites](docs/toolchain.md#trace-a-native-failure). Use `rustv run --tasks FILE` and `rustv tasks [--json] FILE` to inspect live waits, parent tasks and queue capacity. On Windows a brief file-sharing conflict no longer stops live updates or interrupts inspection. Set `RUSTV_RAW_ERRORS=1` for the backend report.
+- Native panic reports include [RustV frames and spawn sites](docs/toolchain.md#trace-a-native-failure). Use `rustv run --tasks FILE` and `rustv tasks [--json] FILE` to inspect live waits, parent tasks and queue capacity. On Windows a brief file-sharing conflict no longer stops live updates or interrupts inspection. The incremental build check now follows the shared snapshot helper through the runtime module tree. Set `RUSTV_RAW_ERRORS=1` for the backend report.
 
 - [Detailed file and TCP errors](docs/api/error.md#identify-a-system-failure) preserve the original cause. Use `error.kind` for portable handling and `error.os_code` for platform diagnostics. Existing calls continue to return text.
 - `rustv lint` warns about discarded results. To migrate with `--deny-warnings`, handle or propagate each failure or use `let _ = call();` for an intentional discard.
