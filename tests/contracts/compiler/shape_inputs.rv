@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Construct the expected tree alongside its tokens. In particular a
+// comma in a child tuple or callback must stay inside its parent.
+struct ShapeSample(list<text> words, TypeShape shape);
+
+fn sample_declaration(int n, int levels) -> ShapeSample {
+    let label = "Entry"+int_text(n);
+    let leaves = [
+        ShapeSample(["P"],TypeShape::Parameter(0)),
+        ShapeSample(["Q",":",":","Item"],TypeShape::Associated(1,"Item")),
+        ShapeSample([label],TypeShape::Named(label,[])),
+        ShapeSample(["_"],TypeShape::Infer),
+        ShapeSample(["(",")"],TypeShape::Scalar("unit")),
+        ShapeSample(["u32"],TypeShape::Scalar("u32")),
+    ];
+    let mut item = leaves[n%list_len(leaves)];
+    let string = TypeShape::Scalar("text");
+    for i in 0..levels {
+        let choice = draw(n,i)%9;
+        let words = item.words;
+        let inner = item.shape;
+        if choice == 0 {
+            item = ShapeSample(["(",..words,",","text",")"],TypeShape::Composite("tuple",[inner,string]));
+        } else if choice == 1 {
+            item = ShapeSample(["fn","(","text",",",..words,")","-",">","P"],
+                TypeShape::Composite("fn",[string,inner,TypeShape::Parameter(0)]));
+        } else if choice == 2 {
+            item = ShapeSample(["fn","(",")","-",">",..words],TypeShape::Composite("fn",[inner]));
+        } else if choice == 3 {
+            let width = int_text(draw(n,32+i)%4294967296);
+            item = ShapeSample(["array","<",..words,",",width,">"],
+                TypeShape::Composite("array",[inner,TypeShape::Length(width)]));
+        } else if choice == 4 {
+            item = ShapeSample(["map","<","text",",",..words,">"],TypeShape::Composite("map",[string,inner]));
+        } else if choice == 5 {
+            item = ShapeSample([label,"<",..words,",",">"],TypeShape::Named(label,[inner]));
+        } else if choice == 6 {
+            item = ShapeSample(["result","<",..words,">"],TypeShape::Composite("result",[inner,string]));
+        } else {
+            let name = if choice == 7 { "option" } else { "list" };
+            item = ShapeSample([name,"<",..words,">"],TypeShape::Composite(name,[inner]));
+        }
+    }
+    item
+}
+
+fn test_shape_trees_and_positions() -> result<unit> {
+    let scope = ShapeScope(["P","Q"],[],false);
+    trials(|n| {
+        let part = sample_declaration(n,n%9);
+        let words = part.words;
+        let expected = part.shape;
+        test.equal(declaration_shape(words,scope),expected);
+        let pad = n%8;
+        let end = pad+list_len(words);
+        let stream = [..[";";pad],..words,",","text"];
+        test.equal(read_shape_part(stream,pad,scope,0),some(ShapePart(expected,end)));
+        for start in [list_len(stream),list_len(stream)+1,MAX_INT] {
+            test.equal(read_shape_part(stream,start,scope,0),none());
+        }
+        test.equal(declaration_shape([..words,";"],scope),TypeShape::Opaque);
+        // Each prefix loses the outer closing delimiter.
+        let wrapped = ["list","<",..words,">"];
+        for stop in [0,2,2+n%list_len(words),list_len(wrapped)-1] {
+            test.equal(declaration_shape(wrapped[..stop],scope),TypeShape::Opaque);
+        }
+        ok(())
+    })
+}
+
+fn test_shape_arity_and_bindings() -> result<unit> {
+    let scope = ShapeScope(["P","Q"],[],false);
+    trials(|n| {
+        let count = 1+n%6;
+        let mut words = ["<"];
+        let mut expected = list<(int,TypeShape)>();
+        let mut args = list<TypeShape>();
+        for i in 0..count {
+            if i > 0 { push(words,","); }
+            let item = sample_declaration(draw(n,i),1+draw(n,i+6)%5);
+            push(expected,(list_len(words),item.shape));
+            push(args,item.shape);
+            list_extend(words,item.words);
+        }
+        let member = "Assoc"+int_text(n);
+        let binding = sample_declaration(draw(n,17),n%4);
+        let incomplete = [..words,",",member,"="];
+        test.equal(trait_shapes(incomplete,scope),ShapeArguments(args,[]));
+        let fields = [ShapeBinding(member,binding.shape)];
+        test.equal(trait_shapes([..incomplete,..binding.words,",",">"],scope),ShapeArguments(args,fields));
+        test.equal(constrained_shapes([..words,","],scope,MAX_INT),expected);
+        push(words,">");
+        test.equal(trait_shapes(words,scope),ShapeArguments(args,[]));
+        let limit = n%(count+1);
+        test.equal(constrained_shapes(words,scope,limit),expected[..limit]);
+        test.equal(constrained_shapes(words,scope,MAX_INT),expected);
+        // Array indexing makes a callback beyond the end a test failure.
+        let codes = |i: int| text_byte_at(words[i],0);
+        test.equal(declaration_arity(list_len(words),codes),count);
+        ok(())
+    })
+}
+
+fn test_shape_depth_bounds() -> result<unit> {
+    let scope = ShapeScope(["P"],[],false);
+    trials(|n| {
+        // Keep the same combined recursion depth as the starting depth varies.
+        let levels = if n == 0 { 96 } else { 1+n%12 };
+        let words = [..["(";levels],"P",..[")";levels]];
+        let value = TypeShape::Parameter(0);
+        test.equal(read_shape_part(words,0,scope,96-levels),some(ShapePart(value,list_len(words))));
+        test.equal(read_shape_part(words,0,scope,97-levels),none());
+        test.equal(read_shape_part(words,0,scope,MAX_INT),none());
+        if n == 0 {
+            test.equal(declaration_shape(words,scope),value);
+            test.equal(declaration_shape(["(",..words,")"],scope),TypeShape::Opaque);
+        }
+        let digits = int_text(n%4294967296);
+        for token in [digits,"+"+digits,"000"+digits] {
+            test.expect(shape_length(token),"valid width");
+            test.equal(declaration_shape(["@#"+token],scope),TypeShape::Length(token));
+        }
+        for token in ["","+",digits+"x","-1","4294967296",int_text(MAX_INT),"+"+digits+"\0"] {
+            test.expect(!shape_length(token),"invalid width");
+        }
+        ok(())
+    })
+}
+
+fn test_shape_token_edits() -> result<unit> {
+    let scope = ShapeScope(["P","Q"],[],false);
+    trials(|n| {
+        let original = sample_declaration(n,1+n%8);
+        let mut changed = original.words;
+        let symbols = ["<",">","(",")","=","fn",".",",",":","-","@#","\0","🌱","int","P",""];
+        for i in 0..1+n%5 {
+            changed[draw(n,41+i)%list_len(changed)] = symbols[draw(n,50+i)%list_len(symbols)];
+        }
+        let limit = draw(n,80)%(1+list_len(changed));
+        let words = changed[..limit];
+        let start = draw(n,81)%(1+limit);
+        if let some(item) = read_shape_part(words,start,scope,0) {
+            test.expect(item.next > start && item.next <= limit,"token cursor");
+        }
+        let mut whole = TypeShape::Opaque;
+        if let some(item) = read_shape_part(words,0,scope,0) {
+            if item.next == limit { whole = item.shape; }
+        }
+        test.equal(declaration_shape(words,scope),whole);
+        let args = ["<",..words];
+        let slots = constrained_shapes(args,scope,n);
+        test.expect(list_len(slots) <= n && list_len(slots) <= limit,"slot bound");
+        let mut previous = 0;
+        for (site,_) in slots {
+            test.expect(site > previous && site < list_len(args),"distinct locations");
+            previous = site;
+        }
+        let traits = trait_shapes(args,scope);
+        test.expect(list_len(traits.arguments)+list_len(traits.bindings) <= limit,"trait slots");
+        ok(())
+    })
+}
+
+fn test_shape_import_positions() -> result<unit> {
+    trials(|n| {
+        // Only resolved paths occupy entries in the sorted import table.
+        // Distinct positions can refer to the same module and member.
+        let mut words = ["("];
+        let mut imports = list<ShapeImport>();
+        let mut parts = list<TypeShape>();
+        for i in 0..1+n%19 {
+            let site = list_len(words);
+            let slot = list_len(imports);
+            let kind = draw(n,i)%5;
+            list_extend(words,["a",".","Item"]);
+            if kind == 0 {
+                push(parts,TypeShape::Opaque);
+            } else if kind == 1 {
+                push(imports,ShapeImport(site,"view",true,false));
+                push(parts,TypeShape::Library(slot,true,[]));
+            } else {
+                push(imports,ShapeImport(site,"record",false,true));
+                if kind == 2 {
+                    push(parts,TypeShape::Library(slot,true,[]));
+                } else {
+                    list_extend(words,["<","bool",">"]);
+                    push(parts,TypeShape::Library(slot,false,[TypeShape::Scalar("bool")]));
+                }
+            }
+            push(words,",");
+        }
+        push(words,")");
+        let scope = ShapeScope([],imports,false);
+        test.equal(declaration_shape(words,scope),TypeShape::Composite("tuple",parts));
+        for shift in [0,1,n%22] {
+            // The punctuation callback sees the file, including neighbors.
+            let data = [..[0;shift],0,46,0,0,58,58,0,60,0,62];
+            let size = list_len(data);
+            test.equal(type_reference("a",shift,size,false,|i| data[i]),TypeUse::Qualified);
+            test.equal(type_reference("Item",shift+2,size,false,|i| data[i]),TypeUse::Skip);
+            test.equal(type_reference("Key",shift+6,size,false,|i| data[i]),TypeUse::Projection);
+        }
+        ok(())
+    })
+}

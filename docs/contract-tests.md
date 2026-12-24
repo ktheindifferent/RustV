@@ -1358,6 +1358,27 @@ It checks direct calls and function references to `seq.map` and
 `seq.try_map`, including aliases. A Unicode string before each call
 lets the test check both byte offsets and character columns.
 
+## Check declaration types and bounds
+
+```sh
+python3 tools/contracts.py compiler.shapes compiler.shape_inputs --stage 2 --seed 937154 --cases 1024
+python3 tools/contracts.py compiler.shape_inputs --replay 0
+python3 tests/compiler_fuzz.py --shapes --native --seed 0 --cases 288
+```
+
+The [RustV generator](../tests/contracts/compiler/shape_inputs.rv)
+builds tokens and an expected type tree together. It checks the end
+position, argument count, imported names and associated bindings.
+It then cuts and edits the tokens and checks that every returned
+position stays within the input. Replay `0` for a complete declaration
+at the recursion limit and a second one just beyond it.
+
+The stage comparison generates complete files containing nested local,
+aliased and standard library types. It checks the message and location
+of each failed bound, including two identical arguments at different
+positions. Accepted files must emit the same code across stages.
+Use `--seed 9 --cases 1` to replay a repeated invalid argument.
+
 ## Check statement and expression parsing
 
 ```sh

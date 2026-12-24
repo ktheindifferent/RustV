@@ -242,7 +242,7 @@
 
 - Small helpers that construct options and results can now run without allocating a separate future for each call. Recursive calls inside constructor arguments retain their indirection.
 
-- The compiler reads declaration types, callback signatures and associated trait arguments in RustV. The same parser locates individual type arguments for bound checks. The Rust bootstrap retains its own implementation.
+- The compiler reads declaration types, callback signatures and associated trait arguments in RustV. The same parser locates individual type arguments for bound checks. [Generated declarations](docs/contract-tests.md#check-declaration-types-and-bounds) check nested types and the exact location of each failed bound across compiler stages. The Rust bootstrap retains its own implementation.
 
 - The compiler now decides in RustV when to borrow values for comparisons, indexing, text loops, joins, buffer and JSON reads. Simple byte, scalar and length reads on [text views](docs/api/text.md#textview_byte) borrow the backing string. A text slice with simple bounds copies only the selected bytes. If a bound can change the input, the slice still uses the original value. The independent Rust bootstrap retains the same rules. [Generated read tests](tests/contracts/compiler/borrowed.rv) check the emitted calls, missing bindings and the 64-item limit for joining borrowed strings.
 

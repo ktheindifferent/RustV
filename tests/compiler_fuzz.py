@@ -322,9 +322,100 @@ def generate_fields(seed):
     return before + token + after, (code, start, start + len(token.encode()))
 
 
-def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=()):
+SHAPE_HEADER = """use std json as api;
+use std graph as g;
+struct Pair<A, B>(A first, B second);
+struct Holder<T>(T value);
+struct Numeric<X: integer, Y: integer>(X x, Y y);
+type Wrap<T> = Holder<T>;
+type Digits<A, B> = Numeric<A, B>;
+"""
+INTEGERS = ["int", "i64", "i8", "u8", "i16", "u16", "i32", "u32"]
+# Pair each source type with its diagnostic spelling, including resolved
+# module aliases. An invalid constrained argument must identify its own
+# first token, even if the other argument has the very same spelling.
+NONINTEGERS = ["text", "bytes", "bool", "f32", "f64", "array<u8, 2>", "list<int>",
+               "(text, int)", "option<text>", "fn(text, bool) -> int", "Pair<int, text>", "api.Value"]
+
+
+def shape_wrapper(rng, item):
+    for _ in range(rng.randrange(5)):
+        item = rng.choice([f"option<{item}>", f"({item}, text)", f"Pair<bool, {item}>",
+                           f"array<{item}, {rng.choice([1, 2, 8])}>", f"list<{item}>", f"Wrap<{item}>",
+                           f"result<{item}>", f"(fn(int, {item}) -> text, u8)"])
+    return item
+
+
+def generate_shapes(seed):
+    """Declare a type, recording expected diagnostics before any driver runs."""
+    rng = random.Random(seed)
+    errors = []
+
+    def marked(token, code, message):
+        errors.append((code, message))
+        return "\0" + token + "\0"
+
+    def argument(word, message):
+        first = "(" if word.startswith("(") else word.split("<")[0].split("(")[0].split(".")[0]
+        return marked(first, "E0277", message) + word[len(first):]
+
+    mode = seed % 12
+    if mode < 4:
+        number = rng.choice(INTEGERS)
+        leaf = rng.choice(INTEGERS + NONINTEGERS)
+        item = [f"Pair<{leaf}, api.Value>", f"Digits<{number}, {rng.choice(INTEGERS)}>",
+                f"g.Graph<({number}, text)>", f"Holder<({leaf}, {leaf})>"][mode]
+    elif mode < 7:
+        if mode == 4:
+            name, expected, code = rng.choice([("Holder", 1, None), ("Wrap", 1, None), ("Pair", 2, None)])
+            prefix, label = "", name
+        else:
+            prefix, name, label, expected = (("g.", "Graph", "graph.Graph", 1) if mode == 5 else
+                                             ("api.", "Value", "json.Value", 0))
+            code = "E0107"
+        actual = rng.choice([i for i in [0, 1, 2, 3, 4, 8, 16] if i != expected])
+        args = [shape_wrapper(rng, rng.choice(NONINTEGERS)) for _ in range(actual)]
+        suffix = "" if expected == 1 else "s"
+        item = prefix + marked(name, code, f"{label} expects {expected} type argument{suffix}, got {actual}")
+        if actual:
+            item += "<" + ", ".join(args) + rng.choice([">", ",>"])
+    elif mode < 10:
+        bad = rng.choice(NONINTEGERS)
+        pair = [bad, bad]
+        if mode != 9:
+            pair[mode - 7] = rng.choice(INTEGERS)
+        display = bad.replace("api.Value", "json.Value")
+        issue = f"the `integer` bound requires an integer type, found `{display}`"
+        args = [argument(word, issue) if word == bad else word for word in pair]
+        item = rng.choice(["Numeric", "Digits"]) + "<" + ", ".join(args) + ">"
+    elif mode == 10:
+        word, display = rng.choice([("f32", "f32"), ("f64", "f64"), ("api.Value", "json.Value"),
+                                    ("(int, f64)", "f64"), ("fn(int) -> text", "fn(int) -> text")])
+        key = argument(word, f"expected a totally ordered type, found `{display}`")
+        item = rng.choice([f"set<{key}>", f"map<{key}, int>", f"g.Graph<{key}>"])
+    else:
+        name = "Absent" + str(rng.randrange(10000))
+        item = "api." + marked(name, "E0412", f"unknown type `json.{name}`")
+    item = shape_wrapper(rng, item)
+    output = "{}" if errors else f"-> {item} {{ value }}"
+    source = f"// 🌿 seed {seed}\n{SHAPE_HEADER}fn sample({item} value) {output}\n"
+    pieces = source.split("\0")
+    text = pieces[0]
+    expected = []
+    for (code, message), token, tail in zip(errors, pieces[1::2], pieces[2::2], strict=True):
+        start = len(text.encode())
+        expected.append((code, message, start, start + len(token.encode())))
+        text += token + tail
+    return text, expected or None
+
+
+def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
+             shapes=False):
     expected = None
-    if modules:
+    if shapes:
+        text, expected = generate_shapes(seed)
+        edits = expected is not None
+    elif modules:
         text, expected = generate_fields(seed)
         edits = expected is not None
     elif records or arguments:
@@ -347,7 +438,11 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if modules and expected:
+            if shapes and expected:
+                actual = [(row["code"], row["message"], row["location"]["start"], row["location"]["end"])
+                          for row in rows]
+                assert actual == expected, (driver, expected, response)
+            elif modules and expected:
                 assert len(rows) == 1, (driver, expected, response)
                 location = rows[0]["location"]
                 assert Path(location["path"]) == path, (driver, path, response)
@@ -371,7 +466,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
                 assert at["column"] == len(prefix.rsplit("\n", 1)[-1]) + 1, row
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
-            if (floats or records or arguments or modules) and response["ok"]:
+            if (floats or records or arguments or modules or shapes) and response["ok"]:
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, *modules, "-o", output],
@@ -427,6 +522,7 @@ def main():
     corpus.add_argument("--records", action="store_true", help="check record attributes and emitted schemas")
     corpus.add_argument("--arguments", action="store_true", help="check explicit type counts and aliases")
     corpus.add_argument("--fields", action="store_true", help="check field privacy and diagnostic spans across modules")
+    corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
@@ -441,7 +537,7 @@ def main():
         root = Path(tmp)
         modules = field_modules(root) if args.fields else ()
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
-                                                 args.records, args.arguments, modules), seeds)
+                                                 args.records, args.arguments, modules, args.shapes), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -452,7 +548,7 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if args.arguments or args.fields:
+        if args.arguments or args.fields or args.shapes:
             check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within

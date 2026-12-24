@@ -736,6 +736,14 @@ for the RustV generator that checks counts against the selected driver.
 `compiler.types` also exercises `type_argument_issue` with counts too
 large to materialize as input files, including the maximum `int`.
 
+Use `python3 tools/contracts.py compiler.shapes compiler.shape_inputs --stage 2 --seed 937154 --cases 1024`
+to check `compiler/shapes.rv`, `trait_arguments.rv` and `type_uses.rv`.
+The expected trees come from the construction order of the tokens.
+Replay `0` for depth 96 and 97. The bootstrap check runs
+`python3 tests/compiler_fuzz.py --shapes --native`. Use `--seed 9 --cases 1`
+to check separate UTF-8 spans for two identical type arguments. Keep
+the expected spans independent of the compiler's own tokenization.
+
 Use `python3 tools/contracts.py language.diagnostics --stage 2 --replay 0`
 for the restricted generic constructor. In `bootstrap/parser.rs`,
 `read_arguments` receives the first token of the call before consuming
