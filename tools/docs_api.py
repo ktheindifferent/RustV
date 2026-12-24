@@ -187,6 +187,7 @@ ADAPTER_SIGNATURES = {
     "io.read_all", "io.read_remaining", "io.seek", "io.seek_tail", "io.skip",
     "glob.open", "glob.next",
     "fs.watcher", "fs.watch_next", "fs.watch_change",
+    "fs.lock", "fs.lock_dir",
     "fs.relative_to", "fs.empty", "fs.os_equal",
     "fs.join", "fs.join_path", "fs.append_os", "fs.with_file_name",
     "fs.parent", "fs.file_name", "fs.file_stem", "fs.extension",

@@ -184,6 +184,8 @@
 
 - [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. [Task trials](docs/contract-tests.md#check-task-limits-and-cleanup) check queue ordering, cache links, revision exhaustion and cleanup after job failures. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
 
+- [File and directory locks](docs/api/fs.md#fslock) use RustV to check the opened descriptor before waiting for exclusive access. Opening an existing lock file preserves its contents.
+
 - [File watchers](docs/api/fs.md#fswatch_next) share one RustV queue for individual and coalesced reads. A 257th pending change replaces the backlog with one rescan request. Subsequent edits still arrive in order.
 
 - RustV now selects the [parent, file name, stem and extension](docs/api/fs.md#fsparent) from native path units. It compares raw spellings, removes matching prefixes by component, and handles joins, name replacements and literal suffixes. This preserves non-UTF-8 names, leading dots and empty extensions without accessing the filesystem.

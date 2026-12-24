@@ -627,3 +627,44 @@ fn test_staged_identity() -> result<unit> {
         ok(())
     })
 }
+
+fn test_lock_descriptor_order() -> result<unit> {
+    trials(|n| {
+        let mut opened = 0;
+        let mut acquired = 0;
+        let valid = n & 1 == 0;
+        let fail_open = n & 2 != 0;
+        let fail_lock = n & 4 != 0;
+        let directory = n & 8 != 0;
+        let actual = if directory {
+            lock_dir(|| {
+                opened += 1;
+                if fail_open { err("open") } else { ok((n,valid)) }
+            },|id| {
+                test.equal(id,n);
+                acquired += 1;
+                if fail_lock { err("busy") } else { ok(()) }
+            })
+        } else {
+            lock(|mode| {
+                test.equal(mode,0o600);
+                opened += 1;
+                if fail_open { err("open") } else { ok((n,valid)) }
+            },|id| {
+                test.equal(id,n);
+                acquired += 1;
+                if fail_lock { err("busy") } else { ok(()) }
+            })
+        };
+        let reason = if directory { "expected a directory to lock" }
+                     else { "lock must be a regular file" };
+        let expected = if fail_open { err("open") }
+                       else if !valid { err(reason) }
+                       else if fail_lock { err("busy") }
+                       else { ok(n) };
+        test.equal(actual,expected);
+        test.equal(opened,1);
+        test.equal(acquired,if valid && !fail_open { 1 } else { 0 });
+        ok(())
+    })
+}

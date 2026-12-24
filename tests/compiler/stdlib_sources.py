@@ -154,6 +154,7 @@ def main():
     assert {"fs.relative_to", "fs.empty", "fs.os_equal"} <= set(functions["fs"]["rustv"])
     assert {"fs.join", "fs.join_path", "fs.append_os", "fs.with_file_name"} <= set(functions["fs"]["rustv"])
     assert {"fs.watcher", "fs.watch_next", "fs.watch_change"} <= set(functions["fs"]["rustv"])
+    assert {"fs.lock", "fs.lock_dir"} <= set(functions["fs"]["rustv"])
     assert {"fs.parent", "fs.file_name", "fs.file_stem", "fs.extension"} <= set(functions["fs"]["rustv"])
     assert {"fs.stage_text", "fs.update_text", "fs.publish_staged"} <= set(functions["fs"]["rustv"])
     assert {"fs.file_stamp", "fs.entry_exists", "fs.entries", "fs.remove_stamped"} <= set(functions["fs"]["rustv"])

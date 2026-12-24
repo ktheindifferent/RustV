@@ -256,6 +256,7 @@ pub mod fs {
     }
     pub use policy::rv_watch_paths;
     pub use super::fs_write::{
+        rv_lock, rv_lock_dir, Lock,
         rv_create_text, rv_replace_text, rv_replace_text_exact, rv_replace_text_preserving_mode,
         rv_replace_text_with_mode,
     };
@@ -292,46 +293,6 @@ pub mod fs {
     }
     pub async fn rv_to_text(path: PathBuf) -> Option<String> {
         path.into_os_string().into_string().ok()
-    }
-    pub type Lock = std::sync::Arc<std::fs::File>;
-    /// Serialize writers on a stable directory inode without creating sidecars.
-    pub fn rv_lock_dir(path: PathBuf) -> TaskFuture<Result<Lock, String>> {
-        Box::pin(worker(move || {
-            #[cfg(target_os = "linux")]
-            let directory = {
-                use rustix::fs::{open, Mode, OFlags};
-                let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-                let fd = open(path, flags, Mode::empty())
-                    .map_err(|e| e.to_string())?;
-                std::fs::File::from(fd)
-            };
-            #[cfg(not(target_os = "linux"))]
-            let directory = std::fs::File::open(path).map_err(|e| e.to_string())?;
-            if !directory.metadata().map_err(|e| e.to_string())?.is_dir() {
-                return Err("expected a directory to lock".into());
-            }
-            directory.lock().map_err(|e| e.to_string())?;
-            Ok(std::sync::Arc::new(directory))
-        }))
-    }
-    pub fn rv_lock(path: PathBuf) -> TaskFuture<Result<Lock, String>> {
-        Box::pin(worker(move || {
-            let mut options = std::fs::OpenOptions::new();
-            options.read(true).write(true).create(true).truncate(false);
-            #[cfg(target_os = "linux")]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options
-                    .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-                    .mode(0o600);
-            }
-            let file = options.open(path).map_err(|e| e.to_string())?;
-            if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-                return Err("lock must be a regular file".into());
-            }
-            file.lock().map_err(|e| e.to_string())?;
-            Ok(std::sync::Arc::new(file))
-        }))
     }
     #[derive(Clone)]
     pub struct Digest {

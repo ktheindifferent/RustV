@@ -216,3 +216,20 @@ fn update_text(int length, int maximum, bool unchanged,
     replace()?;
     ok(true)
 }
+
+// Inspect and lock the same descriptor. Checking a path before the
+// open would let an intervening replacement bypass the type check.
+fn lock<T>(mut fn(int) -> result<(T,bool)> open, mut fn(T) -> result<unit> acquire) -> result<T> {
+    let (file,regular) = open(0o600)?;
+    if !regular { return err("lock must be a regular file"); }
+    acquire(file)?;
+    ok(file)
+}
+
+// A directory lock uses the directory itself, never a sidecar file.
+fn lock_dir<T>(mut fn() -> result<(T,bool)> open, mut fn(T) -> result<unit> acquire) -> result<T> {
+    let (folder,directory) = open()?;
+    if !directory { return err("expected a directory to lock"); }
+    acquire(folder)?;
+    ok(folder)
+}

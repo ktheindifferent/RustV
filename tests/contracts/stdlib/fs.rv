@@ -188,3 +188,21 @@ fn test_fs_atomic_writes() -> result<unit> {
     test.expect(fs.is_directory(temp.path)?, "unchanged directory");
     ok(())
 }
+
+fn _hold_file(path name) -> result<unit> {
+    let handle = fs.lock(name)?;
+    test.expect(fs.exists(name)?,"lock file disappeared");
+    ok(())
+}
+
+fn test_file_lock_lifetime() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let name = fs.join(tmp.path,"lease");
+    _hold_file(name)?;
+    fs.replace_text(name,"still here")?;
+    _hold_file(name)?;
+    test.equal(fs.read_text_bounded(name,10)?,"still here");
+    test.expect(is_err(fs.lock_dir(name)),"regular file used as directory");
+    test.expect(is_err(fs.lock(tmp.path)),"directory used as regular file");
+    ok(())
+}

@@ -422,7 +422,7 @@ fn main() -> result<unit> {
 
 ### `fs.lock`
 
-Create or open a regular file without truncation and wait for an exclusive lock. Keep at least one handle alive while accessing shared data. Dropping the lock does not remove its file.
+Create or open a regular file without truncation and wait for an exclusive lock. Keep at least one handle alive while accessing shared data. The last handle releases the lock and leaves the file in place. On Linux, opening a final symbolic link fails and a new file requests owner-only permissions.
 
 ### `fs.remove_file`
 

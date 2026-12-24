@@ -181,3 +181,52 @@ pub fn rv_replace_text_exact(
         )
     }))
 }
+
+pub type Lock = std::sync::Arc<fs::File>;
+
+fn acquire(handle: Lock) -> Result<(), String> {
+    handle.lock().map_err(|e| e.to_string())
+}
+
+pub fn rv_lock(path: PathBuf) -> TaskFuture<Result<Lock, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_lock(
+            |_mode| {
+                let mut options = fs::OpenOptions::new();
+                options.read(true).write(true).create(true).truncate(false);
+                #[cfg(target_os = "linux")]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options
+                        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+                        .mode(_mode as u32);
+                }
+                let file = options.open(&path).map_err(|e| e.to_string())?;
+                let regular = file.metadata().map_err(|e| e.to_string())?.is_file();
+                Ok((Lock::new(file), regular))
+            },
+            acquire,
+        )
+    }))
+}
+
+pub fn rv_lock_dir(path: PathBuf) -> TaskFuture<Result<Lock, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_lock_dir(
+            || {
+                #[cfg(target_os = "linux")]
+                let directory = {
+                    use rustix::fs::{open, Mode, OFlags};
+                    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+                    let fd = open(&path, flags, Mode::empty()).map_err(|e| e.to_string())?;
+                    fs::File::from(fd)
+                };
+                #[cfg(not(target_os = "linux"))]
+                let directory = fs::File::open(&path).map_err(|e| e.to_string())?;
+                let folder = directory.metadata().map_err(|e| e.to_string())?.is_dir();
+                Ok((Lock::new(directory), folder))
+            },
+            acquire,
+        )
+    }))
+}
