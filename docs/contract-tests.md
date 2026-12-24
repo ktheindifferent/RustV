@@ -995,6 +995,10 @@ look up packed frames through the directory. The [vision tests](../tests/contrac
 check channel counts, normalization and the placement of cropped or
 padded pixels after restoring a mask. Single-row boxes give an independent
 way to calculate overlaps and check prediction order and matching.
+Alpha trials check rounding, clipping and hidden colors at zero opacity.
+Tile tests label each input pixel and each part of an enlarged pixel.
+They check callback order, margins, the shape of the result and the exact
+point where a callback error must stop processing.
 
 ## Check image formats
 

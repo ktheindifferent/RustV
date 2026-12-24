@@ -348,6 +348,9 @@ Run `python3 tools/contracts.py stdlib.atlas_inputs stdlib.vision_inputs --stage
 The [sprite and vision properties](../docs/contract-tests.md#check-sprite-atlases-and-vision-inputs)
 check reconstructed pixels and prediction matches. Keep these suites in
 the atlas and vision batches so they share the same measured modules.
+For tiled inference, use a slot revision to count calls and label output
+channels with input and subpixel indices. This catches lost margins and
+incorrect offsets even when the final shape is correct.
 
 Run `python3 tools/contracts.py stdlib.raster_dds stdlib.raster_gif stdlib.raster_ico stdlib.raster_jpeg stdlib.raster_tiff --stage 2 --cases 512 --seed 740337 --sdk-coverage --timeout 1200`.
 The [image trials](../docs/contract-tests.md#check-image-formats) use
