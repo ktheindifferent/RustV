@@ -56,9 +56,63 @@ fn ease_out(f32 amount) -> f32 {
     return 1.0 - t * t * t;
 }
 
+fn ease_in_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t < 0.5 { return 4.0 * t * t * t; }
+    let u = 2.0 - 2.0 * t;
+    return 1.0 - u * u * u * 0.5;
+}
+
+// Curves with transcendental functions work in f64 and round once, so
+// every target that rounds f64 operations correctly gives the same f32.
+fn sine_in(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    return math.narrow(1f64 - math.cos64(t * math.pi64() * 0.5f64));
+}
+
+fn sine_out(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    return math.narrow(math.sin64(t * math.pi64() * 0.5f64));
+}
+
+fn sine_in_out(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    return math.narrow((1f64 - math.cos64(t * math.pi64())) * 0.5f64);
+}
+
+fn expo_in(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 0.0 { return 0.0; }
+    return math.narrow(math.pow64(2f64, 10f64 * math.widen(t) - 10f64));
+}
+
+fn expo_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 1.0 { return 1.0; }
+    return math.narrow(1f64 - math.pow64(2f64, -10f64 * math.widen(t)));
+}
+
+fn circ_in(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    return math.narrow(1f64 - math.sqrt64(1f64 - t * t));
+}
+
+fn circ_out(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0)) - 1f64;
+    return math.narrow(math.sqrt64(1f64 - t * t));
+}
+
 fn back_out(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0) - 1.0;
     return 1.0 + t * t * (2.5 * t + 1.5);
+}
+
+// The mirror image of back_out: dip 8% below the start before setting off.
+fn back_in(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    // Avoid returning negative zero at the start.
+    if t == 0.0 { return 0.0; }
+    return t * t * (2.5 * t - 1.5);
 }
 
 // Three successively smaller rebounds after the first impact.
@@ -76,6 +130,20 @@ fn bounce_out(f32 amount) -> f32 {
     }
     let d = t - 10.5 / 11.0;
     return 7.5625 * d * d + 0.984375;
+}
+
+fn bounce_in(f32 amount) -> f32 {
+    return 1.0 - bounce_out(1.0 - clamp(amount, 0.0, 1.0));
+}
+
+// A spring released past its rest point. The swing halves every tenth of
+// the duration and repeats every three tenths, as in Penner's easing.
+fn elastic_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 0.0 || t == 1.0 { return t; }
+    let x = math.widen(t);
+    let swing = math.sin64((10f64 * x - 0.75f64) * math.pi64() * 2f64 / 3f64);
+    return math.narrow(math.pow64(2f64, -10f64 * x) * swing + 1f64);
 }
 
 // De Casteljau interpolation. Sample x and y separately for a curved path.
