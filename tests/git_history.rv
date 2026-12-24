@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The Python fixture supplies two commits and an uncommitted edit.
+use std git;
+use std test;
+
+fn main() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 2 { return err("expected the SDK and repository roots"); }
+    let sdk = argv[0];
+    let root = argv[1];
+    let file = "sub/a*[b].txt";
+    let odd = "two\nlines";
+    let query = "first word";
+    test.expect(text_contains(git.engine_version(sdk)?, "git version"), "git engine");
+    let versions = git.version_refs(sdk, root);
+    test.equal(versions.description, some("v2"));
+    test.equal(versions.tags, ["v2"]);
+    let tree = git.tree_paths(sdk, root, "HEAD", none())?;
+    test.expect(!tree.truncated, "tree exceeds cap");
+    test.equal(tree.names, [some(file), some("sub/axb.txt"), some(odd)]);
+    test.equal(git.tracked_paths(sdk, root, 20000)?.names, tree.names);
+    test.equal(git.changed_paths(sdk, root, "HEAD")?.names, [some(file)]);
+    test.equal(git.history_paths(sdk, root, "--all", some(odd))?.names, [some(odd)]);
+    let commits = git.history_commits(sdk, root, "HEAD", [file], some("change"), 3)?;
+    test.equal(list_len(commits.entries), 1);
+    let latest = commits.entries[0];
+    test.equal(latest.author, "Test Author");
+    test.equal(latest.subject, "Change one file");
+    test.equal(git.path_commits(sdk, root, "HEAD", file, 1)?.content, latest.hash);
+    test.equal(git.commit_files(sdk, root, "HEAD")?.content, file);
+    test.equal(git.files_between(sdk, root, "HEAD^", "HEAD")?.content, file);
+    test.equal(git.show_file(sdk, root, "HEAD", file)?.content, "second");
+    let show = git.show_commit(sdk, root, "HEAD", [file])?;
+    test.expect(text_contains(show.content, "+second"), "commit patch");
+    let blame = git.blame_file(sdk, root, "HEAD", file, 1, 1)?;
+    test.expect(text_contains(blame.content, "author Test Author"), "blame");
+    let hit = git.pickaxe(sdk, root, "--all", "second", 1, [file])?;
+    test.expect(text_contains(hit.content, latest.hash), "occurrence changed");
+    let stats = git.numstat_history(sdk, root, "HEAD", [file], 1)?;
+    test.expect(list_len(stats.names) >= 2 && !stats.truncated, "commit and numstat");
+    test.equal(git.diff_paths(sdk, root, "working", none(), none(), none())?.names, [some(file)]);
+    let diff = git.diff_patch(sdk, root, "commit", some("HEAD^"), none(), 1, [file])?;
+    test.expect(text_contains(diff.content, "+second"), "commit diff");
+    let patch = git.diff_patch(sdk, root, "working", none(), none(), 1, [file])?;
+    test.expect(text_contains(patch.content, "+third"), "working diff");
+    test.expect(text_contains(git.status_v2(sdk, root, 20000)?, file), "status");
+    let a = git.grep_tree(sdk, root, "HEAD", query, [odd])?;
+    let b = git.grep_worktree(sdk, root, [query], [odd], 20000)?;
+    for matches in [a, b] {
+        test.equal(list_len(matches.entries), 1);
+        let row = matches.entries[0];
+        test.equal((row.line, row.content), (2, "First word!"));
+        test.equal(row.path, odd);
+    }
+    ok(())
+}

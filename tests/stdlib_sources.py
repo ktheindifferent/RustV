@@ -43,6 +43,9 @@ def main():
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert {"test.expect", "test.close", "test.close64", "test.equal", "test.not_equal",
             "test.fixture", "test.fixture_bytes"} <= set(functions["test"]["rustv"])
+    assert {"git.changed_paths", "git.history_paths", "git.history_commits", "git.literal_file_pattern",
+            "git.diff_paths", "git.diff_patch", "git.grep_tree", "git.grep_worktree", "git.status_v2",
+            "git.version_refs", "git.is_lfs_pointer"} <= set(functions["git"]["rustv"])
     assert set(functions["process"]["rustv"]) == {
         "process.capture_command", "process.finish", "process.next_line", "process.pipe_read",
         "process.pipe_wait", "process.pipe_write", "process.read_text", "process.run_inherited",

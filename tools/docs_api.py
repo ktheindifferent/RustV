@@ -169,6 +169,8 @@ READ_ONLY = {"autodiff": ("Carry",),
              "modbus": ("Query", "Reply", "Change", "Frame", "Batch", "SerialStep"),
              "datagrid": ("Window", "Region"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
+             "git": ("HistoryPaths", "HistoryEntry", "HistoryCommits", "GitText",
+                     "GrepLine", "GrepResult", "VersionRefs"),
              "net": ("Datagram",),
              "process": ("CapturedOutput",),
              "pcm": ("Level",),
@@ -217,6 +219,8 @@ def rustv_sources():
     yield "json", ROOT / "core/json_snapshot.rv"
     yield "json", ROOT / "core/json_access.rv"
     yield "json", ROOT / "core/json_compact.rv"
+    yield "git", ROOT / "core/git_records.rv"
+    yield "git", ROOT / "core/git_history.rv"
     yield "test", ROOT / "core/test_assertions.rv"
     yield "test", ROOT / "core/test_fixtures.rv"
     yield "process", ROOT / "core/process_io.rv"

@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Git uses NUL-delimited file names. Keep them as bytes until their
+// boundaries are known, including when the capture ends mid-record.
+use std bytes as buf;
+use std text as utf8;
+
+struct HistoryPaths(list<option<text>> names, bool truncated);
+struct HistoryEntry(text hash, text date, text author, text subject);
+struct HistoryCommits(list<HistoryEntry> entries, bool truncated);
+struct GitText(text content, bool truncated);
+struct GrepLine(text path, int line, text content);
+struct GrepResult(list<GrepLine> entries, bool truncated);
+struct VersionRefs(option<text> description, list<text> tags);
+
+fn is_lfs_pointer(bytes content) -> bool {
+    buf.starts_with(content, b"version https://git-lfs.github.com/spec/v1\n") &&
+        is_some(buf.find(content, b"oid sha256:"))
+}
+
+fn _revision(text value, bool all) -> result<unit> {
+    if all && value == "--all" { return ok(()); }
+    if value == "" || utf8.starts_with(value, "-") { return err("invalid Git revision"); }
+    for code in utf8.iter_codepoints(value) {
+        if code < 32 || (code >= 127 && code <= 159) { return err("invalid Git revision"); }
+    }
+    ok(())
+}
+
+// Escaping the first character of the basename makes git match the
+// file itself, including when a newer tree has a directory at that path.
+fn literal_file_pattern(text path) -> text {
+    let mut base = 0;
+    let mut i = 0;
+    for code in utf8.iter_codepoints(path) {
+        i += 1;
+        if code == 47 { base = i; }
+    }
+    let mut pattern = ":(top,glob)";
+    i = 0;
+    for code in utf8.iter_codepoints(path) {
+        if i == base || code == 92 || code == 42 || code == 63 || code == 91 || code == 93 {
+            text_push_codepoint(pattern, 92);
+        }
+        text_push_codepoint(pattern, code);
+        i += 1;
+    }
+    pattern
+}
+
+fn _name(bytes value) -> option<text> {
+    if !buf.valid_utf8(value) { return none(); }
+    some(buf.utf8_lossy(value))
+}
+
+fn _listing((bytes,bool) output, bool tracked) -> HistoryPaths {
+    let (data, clipped) = output;
+    let n = buf.len(data);
+    let mut start = 0;
+    let mut names = list<option<text>>();
+    while start < n {
+        let end = option_unwrap_or(buf.find_byte(data, start, 0), n);
+        if end == n && (clipped || tracked) { break; }
+        if end > start || tracked { push(names, _name(data[start..end])); }
+        start = end + 1;
+    }
+    HistoryPaths(names, clipped)
+}
+
+fn _output((bytes,bool) output) -> GitText {
+    GitText(utf8.trim_end(buf.utf8_lossy(output.0)), output.1)
+}
+
+fn _commits((bytes,bool) output) -> HistoryCommits {
+    let report = _output(output);
+    let mut entries = list<HistoryEntry>();
+    for line in utf8.lines(report.content) {
+        // Only the first three separators belong to the format.
+        let ok(first) = utf8.split_once(line, "\t") else { continue; };
+        let ok(second) = utf8.split_once(first[1], "\t") else { continue; };
+        let ok(third) = utf8.split_once(second[1], "\t") else { continue; };
+        push(entries, HistoryEntry(first[0], second[0], third[0], third[1]));
+    }
+    HistoryCommits(entries, report.truncated)
+}
+
+fn _matches(result<(bytes,bool)> output, text prefix) -> result<GrepResult> {
+    let (data, clipped) = match output {
+        ok(pair) { pair }
+        err(message) {
+            if message != "no diagnostic output" { return err(message); }
+            (b"", false)
+        }
+    };
+    let n = buf.len(data);
+    let mut start = 0;
+    let mut entries = list<GrepLine>();
+    // With -z -n the record is path NUL number NUL content LF.
+    // A newline in a path is data. Only scan for LF in the third field.
+    while start < n {
+        let some(a) = buf.find_byte(data, start, 0) else { break; };
+        let some(b) = buf.find_byte(data, a + 1, 0) else { break; };
+        let end = option_unwrap_or(buf.find_byte(data, b + 1, 10), n);
+        let name = _name(data[start..a]);
+        start = end + 1;
+        let some(file) = name else { continue; };
+        let some(number) = _name(data[a + 1..b]) else { continue; };
+        let ok(line) = parse_int(number) else { continue; };
+        let relative = option_unwrap_or(utf8.strip_prefix(file, prefix), file);
+        push(entries, GrepLine(relative, line, buf.utf8_lossy(data[b + 1..end])));
+    }
+    ok(GrepResult(entries, clipped))
+}
+
+fn _versions(result<(bytes,bool)> describe, result<(bytes,bool)> points) -> VersionRefs {
+    let mut description = none::<text>();
+    if let ok(output) = describe {
+        let value = utf8.trim(buf.utf8_lossy(output.0));
+        if value != "" { description = some(value); }
+    }
+    let mut tags = list<text>();
+    if let ok(output) = points {
+        for tag in utf8.lines(buf.utf8_lossy(output.0)) {
+            if list_len(tags) == 100 { break; }
+            push(tags, tag);
+        }
+    }
+    VersionRefs(description, tags)
+}

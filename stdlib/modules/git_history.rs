@@ -1,5 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Bounded Git history queries using the SDK's read-only Git engine.
-use super::{RvList, TaskFuture, open_repository, worker};
+use super::{open_repository, worker, RvList, TaskFuture};
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
@@ -8,39 +9,126 @@ use std::{
     time::{Duration, Instant},
 };
 
+include!(concat!(env!("RUSTV_CORE_DIR"), "/git_history.rs"));
+pub type HistoryEntry = rustv::rv_HistoryEntry;
+pub type GitText = rustv::rv_GitText;
+pub type GrepLine = rustv::rv_GrepLine;
+
 #[derive(Clone)]
 pub struct HistoryPaths {
     pub p_names: RvList<Option<String>>,
     pub p_truncated: bool,
 }
-
-#[derive(Clone)]
-pub struct HistoryEntry {
-    pub p_hash: String,
-    pub p_date: String,
-    pub p_author: String,
-    pub p_subject: String,
+impl From<rustv::rv_HistoryPaths> for HistoryPaths {
+    fn from(value: rustv::rv_HistoryPaths) -> Self {
+        Self {
+            p_names: RvList::from_shared(value.p_names.into_shared()),
+            p_truncated: value.p_truncated,
+        }
+    }
 }
-
 #[derive(Clone)]
 pub struct HistoryCommits {
     pub p_entries: RvList<HistoryEntry>,
     pub p_truncated: bool,
 }
-
-fn exact(path: &str) -> String {
-    let basename = path.rfind('/').map_or(0, |i| i + 1);
-    let mut pattern = ":(top,glob)".to_owned();
-    for (offset, ch) in path.char_indices() {
-        if offset == basename || matches!(ch, '\\' | '*' | '?' | '[' | ']') {
-            pattern.push('\\');
+impl From<rustv::rv_HistoryCommits> for HistoryCommits {
+    fn from(value: rustv::rv_HistoryCommits) -> Self {
+        Self {
+            p_entries: RvList::from_shared(value.p_entries.into_shared()),
+            p_truncated: value.p_truncated,
         }
-        pattern.push(ch);
     }
-    pattern
 }
+#[derive(Clone)]
+pub struct GrepResult {
+    pub p_entries: RvList<GrepLine>,
+    pub p_truncated: bool,
+}
+impl From<rustv::rv_GrepResult> for GrepResult {
+    fn from(value: rustv::rv_GrepResult) -> Self {
+        Self {
+            p_entries: RvList::from_shared(value.p_entries.into_shared()),
+            p_truncated: value.p_truncated,
+        }
+    }
+}
+#[derive(Clone)]
+pub struct VersionRefs {
+    pub p_description: Option<String>,
+    pub p_tags: RvList<String>,
+}
+impl From<rustv::rv_VersionRefs> for VersionRefs {
+    fn from(value: rustv::rv_VersionRefs) -> Self {
+        Self {
+            p_tags: RvList::from_shared(value.p_tags.into_shared()),
+            p_description: value.p_description,
+        }
+    }
+}
+
+mod host {
+    use super::*;
+    use std::sync::Arc;
+
+    pub(super) fn rv_query(
+        sdk: PathBuf,
+        root: PathBuf,
+        argv: rustv::RvList<String>,
+        literal: bool,
+        size: u64,
+        delay: u64,
+    ) -> Result<(Arc<[u8]>, bool), String> {
+        let (data, clipped) = timed(
+            &sdk,
+            &root,
+            argv.as_slice(),
+            literal,
+            size as usize,
+            Duration::from_millis(delay),
+        )?;
+        Ok((data.into(), clipped))
+    }
+
+    pub(super) fn rv_check_commit(root: PathBuf, revision: String) -> Result<(), String> {
+        let repo = open_repository(&root).map_err(|e| e.to_string())?;
+        if let Ok(object) = repo.revparse_single(&revision) {
+            object
+                .peel_to_commit()
+                .map_err(|_| "revision must refer to a commit")?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn rv_version(sdk: PathBuf) -> Result<(bool, Arc<[u8]>, Arc<[u8]>), String> {
+        let engine = sdk.join("engines");
+        let lib = engine.join("usr/lib/x86_64-linux-gnu");
+        let output = Command::new(lib.join("ld-linux-x86-64.so.2"))
+            .env_clear()
+            .arg("--library-path")
+            .arg(lib)
+            .arg(engine.join("usr/bin/git"))
+            .arg("--version")
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok((
+            output.status.success(),
+            output.stdout.into(),
+            output.stderr.into(),
+        ))
+    }
+}
+
 pub async fn rv_literal_file_pattern(path: String) -> String {
-    exact(&path)
+    rustv::rv_literal_file_pattern(path)
+}
+
+pub async fn rv_is_lfs_pointer(content: std::sync::Arc<[u8]>) -> bool {
+    rustv::rv_is_lfs_pointer(content)
+}
+
+pub fn rv_version_refs(sdk: PathBuf, root: PathBuf) -> TaskFuture<VersionRefs> {
+    Box::pin(worker(move || rustv::rv_version_refs(sdk, root).into()))
 }
 
 fn read_bounded(pipe: impl Read, limit: usize) -> io::Result<Vec<u8>> {
@@ -50,24 +138,18 @@ fn read_bounded(pipe: impl Read, limit: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn validate_revision(revision: &str) -> Result<(), String> {
-    if revision.is_empty() || revision.starts_with('-') || revision.chars().any(char::is_control) {
-        return Err("invalid Git revision".into());
-    }
-    Ok(())
+fn words(values: &[&str]) -> Vec<String> {
+    values.iter().map(|s| (*s).to_owned()).collect()
 }
 
-const LIMIT: usize = 96 * 1024;
-
-fn run(sdk: &Path, root: &Path, args: &[String], literal: bool) -> Result<(Vec<u8>, bool), String> {
-    run_limited(sdk, root, args, literal, LIMIT)
-}
-
-fn run_limited(sdk: &Path, root: &Path, args: &[String], literal: bool, limit: usize) -> Result<(Vec<u8>, bool), String> {
-    timed(sdk,root,args,literal,limit,Duration::from_secs(20))
-}
-
-fn timed(sdk:&Path, root:&Path, args:&[String], literal:bool, limit:usize, timeout:Duration) -> Result<(Vec<u8>,bool),String> {
+fn timed(
+    sdk: &Path,
+    root: &Path,
+    args: &[String],
+    literal: bool,
+    limit: usize,
+    timeout: Duration,
+) -> Result<(Vec<u8>, bool), String> {
     let deadline = Instant::now() + timeout;
     let mut overrides = Vec::new();
     if matches!(
@@ -103,7 +185,7 @@ fn timed(sdk:&Path, root:&Path, args:&[String], literal:bool, limit:usize, timeo
     invoke(sdk, root, args, literal, &overrides, limit, deadline)
 }
 
-pub(super) fn invoke(
+fn invoke(
     sdk: &Path,
     root: &Path,
     args: &[String],
@@ -117,7 +199,8 @@ pub(super) fn invoke(
     // directory. Preserve that layout inside the read-only engine mount.
     let metadata = repo.path().canonicalize().map_err(|e| e.to_string())?;
     let common = repo.commondir().canonicalize().map_err(|e| e.to_string())?;
-    let git_dir = metadata.strip_prefix(&common)
+    let git_dir = metadata
+        .strip_prefix(&common)
         .map(|relative| Path::new("/work/common").join(relative))
         .unwrap_or_else(|_| PathBuf::from("/work/meta"));
     let engine = sdk.join("engines");
@@ -190,10 +273,7 @@ pub(super) fn invoke(
             "/usr/bin/git",
         ])
         .arg(format!("--git-dir={}", git_dir.display()))
-        .args([
-            "--work-tree=/work/tree",
-            "--no-pager",
-        ])
+        .args(["--work-tree=/work/tree", "--no-pager"])
         .arg(if literal {
             "--literal-pathspecs"
         } else {
@@ -281,37 +361,10 @@ pub fn rv_history_paths(
     path: Option<String>,
 ) -> TaskFuture<Result<HistoryPaths, String>> {
     Box::pin(worker(move || {
-        if revision != "--all" {
-            validate_revision(&revision)?;
-        }
-        let mut args = vec![
-            "log".into(),
-            "--format=".to_owned(),
-            "--name-only".into(),
-            "--no-renames".into(),
-            "-z".into(),
-            revision.clone(),
-            "--".into(),
-        ];
-        args.extend(path);
-        return path_listing(run(&sdk, &root, &args, true)?);
+        rustv::rv_history_paths(sdk, root, revision, path).map(Into::into)
     }))
 }
 
-fn path_listing((mut out, truncated): (Vec<u8>, bool)) -> Result<HistoryPaths, String> {
-    if truncated && out.last() != Some(&0) {
-        out.truncate(out.iter().rposition(|c| *c == 0).map_or(0, |i| i + 1));
-    }
-    let names = out
-        .split(|b| *b == 0)
-        .filter(|s| !s.is_empty())
-        .map(|raw| std::str::from_utf8(raw).ok().map(str::to_owned))
-        .collect();
-    Ok(HistoryPaths {
-        p_names: RvList::new(names),
-        p_truncated: truncated,
-    })
-}
 pub fn rv_history_commits(
     sdk: PathBuf,
     root: PathBuf,
@@ -321,62 +374,16 @@ pub fn rv_history_commits(
     limit: u64,
 ) -> TaskFuture<Result<HistoryCommits, String>> {
     Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        let mut args = vec![
-            "log".into(),
-            "--no-decorate".into(),
-            "--no-ext-diff".into(),
-            "--no-textconv".into(),
-            "--date=iso-strict".to_owned(),
-            "--format=%H%x09%aI%x09%an%x09%s".into(),
-            format!("--max-count={limit}"),
-        ];
-        if let Some(query) = query {
-            args.extend([
-                "--fixed-strings".into(),
-                "--regexp-ignore-case".into(),
-                format!("--grep={query}"),
-            ]);
-        }
-        args.extend([revision.clone(), "--".into()]);
-        args.extend(paths.elements().map(|p| exact(&p)));
-        let (bytes, truncated) = run(&sdk, &root, &args, false)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let entries = text
-            .trim_end()
-            .lines()
-            .filter_map(|line| {
-                let mut cols = line.splitn(4, '\t');
-                Some(HistoryEntry {
-                    p_hash: cols.next()?.to_owned(),
-                    p_date: cols.next()?.to_owned(),
-                    p_author: cols.next()?.to_owned(),
-                    p_subject: cols.next()?.to_owned(),
-                })
-            })
-            .collect();
-        Ok(HistoryCommits {
-            p_entries: RvList::new(entries),
-            p_truncated: truncated,
-        })
+        rustv::rv_history_commits(
+            sdk,
+            root,
+            revision,
+            rustv::RvList::from_shared(paths.into_shared()),
+            query,
+            limit,
+        )
+        .map(Into::into)
     }))
-}
-
-#[derive(Clone)]
-pub struct GitText {
-    pub p_content: String,
-    pub p_truncated: bool,
-}
-
-fn words(values: &[&str]) -> Vec<String> {
-    values.iter().map(|s| (*s).to_owned()).collect()
-}
-
-fn text_output((bytes, truncated): (Vec<u8>, bool)) -> GitText {
-    GitText {
-        p_content: String::from_utf8_lossy(&bytes).trim_end().to_owned(),
-        p_truncated: truncated,
-    }
 }
 
 pub fn rv_changed_paths(
@@ -385,20 +392,7 @@ pub fn rv_changed_paths(
     revision: String,
 ) -> TaskFuture<Result<HistoryPaths, String>> {
     Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        let args = words(&[
-            "diff-tree",
-            "--root",
-            "--no-commit-id",
-            "--name-only",
-            "--no-renames",
-            "-m",
-            "-z",
-            "-r",
-            &revision,
-            "--",
-        ]);
-        path_listing(run(&sdk, &root, &args, true)?)
+        rustv::rv_changed_paths(sdk, root, revision).map(Into::into)
     }))
 }
 
@@ -409,28 +403,12 @@ pub fn rv_show_commit(
     paths: RvList<String>,
 ) -> TaskFuture<Result<GitText, String>> {
     Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        let repo = open_repository(&root).map_err(|e| e.to_string())?;
-        if let Ok(object) = repo.revparse_single(&revision) {
-            object
-                .peel_to_commit()
-                .map_err(|_| "revision must refer to a commit")?;
-        }
-        let mut args = words(&[
-            "show",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-notes",
-            "--no-renames",
-            "--format=fuller",
-        ]);
-        if paths.elements().next().is_none() {
-            args.push("--no-patch".into());
-        }
-        args.push(revision);
-        args.push("--".into());
-        args.extend(paths.elements().map(|p| exact(&p)));
-        Ok(text_output(run(&sdk, &root, &args, false)?))
+        rustv::rv_show_commit(
+            sdk,
+            root,
+            revision,
+            rustv::RvList::from_shared(paths.into_shared()),
+        )
     }))
 }
 
@@ -441,9 +419,7 @@ pub fn rv_show_file(
     path: String,
 ) -> TaskFuture<Result<GitText, String>> {
     Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        let args = words(&["cat-file", "blob", &format!("{revision}:{path}")]);
-        Ok(text_output(run(&sdk, &root, &args, true)?))
+        rustv::rv_show_file(sdk, root, revision, path)
     }))
 }
 
@@ -456,17 +432,7 @@ pub fn rv_blame_file(
     end: u64,
 ) -> TaskFuture<Result<GitText, String>> {
     Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        let args = words(&[
-            "blame",
-            "--no-textconv",
-            "--line-porcelain",
-            &format!("-L{start},{end}"),
-            &revision,
-            "--",
-            &path,
-        ]);
-        Ok(text_output(run(&sdk, &root, &args, true)?))
+        rustv::rv_blame_file(sdk, root, revision, path, start, end)
     }))
 }
 
@@ -479,55 +445,15 @@ pub fn rv_pickaxe(
     paths: RvList<String>,
 ) -> TaskFuture<Result<GitText, String>> {
     Box::pin(worker(move || {
-        if revision != "--all" {
-            validate_revision(&revision)?;
-        }
-        let mut args = words(&[
-            "log",
-            "--no-decorate",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--date=iso-strict",
-            "--format=%H%x09%aI%x09%an%x09%s",
-            &format!("--max-count={limit}"),
-            &format!("-S{query}"),
-            &revision,
-            "--",
-        ]);
-        args.extend(paths.elements().map(|p| exact(&p)));
-        Ok(text_output(run(&sdk, &root, &args, false)?))
+        rustv::rv_pickaxe(
+            sdk,
+            root,
+            revision,
+            query,
+            limit,
+            rustv::RvList::from_shared(paths.into_shared()),
+        )
     }))
-}
-
-fn diff_args(
-    scope: &str,
-    base: &Option<String>,
-    head: &Option<String>,
-) -> Result<Vec<String>, String> {
-    let mut args = words(&[
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-renames",
-        "--no-color",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-    ]);
-    match scope {
-        "working" => {}
-        "staged" => args.push("--cached".into()),
-        "commit" => {
-            let base = base
-                .as_deref()
-                .ok_or("commit diff requires a base revision")?;
-            let head = head.as_deref().unwrap_or("HEAD");
-            validate_revision(base)?;
-            validate_revision(head)?;
-            args.extend(words(&[base, head]));
-        }
-        _ => return Err("invalid diff scope".into()),
-    }
-    Ok(args)
 }
 
 pub fn rv_diff_paths(
@@ -539,10 +465,7 @@ pub fn rv_diff_paths(
     path: Option<String>,
 ) -> TaskFuture<Result<HistoryPaths, String>> {
     Box::pin(worker(move || {
-        let mut args = diff_args(&scope, &base, &head)?;
-        args.extend(words(&["--name-only", "-z", "--"]));
-        args.extend(path);
-        path_listing(run(&sdk, &root, &args, true)?)
+        rustv::rv_diff_paths(sdk, root, scope, base, head, path).map(Into::into)
     }))
 }
 
@@ -556,13 +479,15 @@ pub fn rv_diff_patch(
     paths: RvList<String>,
 ) -> TaskFuture<Result<GitText, String>> {
     Box::pin(worker(move || {
-        let mut args = diff_args(&scope, &base, &head)?;
-        if paths.elements().next().is_none() {
-            return Err("diff requires at least one file".into());
-        }
-        args.extend(words(&[&format!("--unified={context}"), "--"]));
-        args.extend(paths.elements().map(|p| exact(&p)));
-        Ok(text_output(run(&sdk, &root, &args, false)?))
+        rustv::rv_diff_patch(
+            sdk,
+            root,
+            scope,
+            base,
+            head,
+            context,
+            rustv::RvList::from_shared(paths.into_shared()),
+        )
     }))
 }
 
@@ -573,24 +498,8 @@ pub fn rv_tree_paths(
     path: Option<String>,
 ) -> TaskFuture<Result<HistoryPaths, String>> {
     Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        let mut args = words(&["ls-tree", "-r", "--name-only", "-z", &revision, "--"]);
-        args.extend(path);
-        path_listing(run(&sdk, &root, &args, true)?)
+        rustv::rv_tree_paths(sdk, root, revision, path).map(Into::into)
     }))
-}
-
-#[derive(Clone)]
-pub struct GrepLine {
-    pub p_path: String,
-    pub p_line: u64,
-    pub p_content: String,
-}
-
-#[derive(Clone)]
-pub struct GrepResult {
-    pub p_entries: RvList<GrepLine>,
-    pub p_truncated: bool,
 }
 
 pub fn rv_grep_tree(
@@ -601,57 +510,29 @@ pub fn rv_grep_tree(
     paths: RvList<String>,
 ) -> TaskFuture<Result<GrepResult, String>> {
     Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        let mut args = words(&[
-            "grep", "-z", "-n", "-I", "-i", "--full-name", "--fixed-strings", "-e", &query, &revision, "--",
-        ]);
-        if paths.elements().next().is_none() {
-            return Err("grep requires at least one file".into());
-        }
-        args.extend(paths.elements());
-        let (out, truncated) = match run(&sdk, &root, &args, true) {
-            Err(e) if e == "no diagnostic output" => (Vec::new(), false),
-            other => other?,
-        };
-        let prefix = format!("{revision}:");
-        let lines = out.split(|c| *c == b'\n').filter_map(|record| {
-            let mut fields = record.splitn(3, |c| *c == 0);
-            let path = std::str::from_utf8(fields.next()?).ok()?;
-            Some(GrepLine {
-                p_path: path.strip_prefix(&prefix).unwrap_or(path).to_owned(),
-                p_line: std::str::from_utf8(fields.next()?).ok()?.parse().ok()?,
-                p_content: String::from_utf8_lossy(fields.next()?).into_owned(),
-            })
-        }).collect();
-        Ok(GrepResult { p_entries: RvList::new(lines), p_truncated: truncated })
+        rustv::rv_grep_tree(
+            sdk,
+            root,
+            revision,
+            query,
+            rustv::RvList::from_shared(paths.into_shared()),
+        )
+        .map(Into::into)
     }))
 }
 
 pub fn rv_engine_version(sdk: PathBuf) -> TaskFuture<Result<String, String>> {
-    Box::pin(worker(move || {
-        let engine = sdk.join("engines");
-        let lib = engine.join("usr/lib/x86_64-linux-gnu");
-        let output = Command::new(lib.join("ld-linux-x86-64.so.2"))
-            .env_clear().arg("--library-path").arg(lib)
-            .arg(engine.join("usr/bin/git")).arg("--version")
-            .output().map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    }))
+    Box::pin(worker(move || rustv::rv_engine_version(sdk)))
 }
 
-
-pub fn rv_status_v2(sdk: PathBuf, root: PathBuf, timeout_ms:u64) -> TaskFuture<Result<String,String>> {
-    Box::pin(worker(move || {
-        let args = words(&["status","--porcelain=v2","--branch","-z","--untracked-files=all"]);
-        let (data, _) = timed(&sdk, &root, &args, false, 64 * 1024 * 1024, Duration::from_millis(timeout_ms.min(20000)))?;
-        Ok(String::from_utf8_lossy(&data).trim_end().to_owned())
-    }))
+pub fn rv_status_v2(
+    sdk: PathBuf,
+    root: PathBuf,
+    timeout_ms: u64,
+) -> TaskFuture<Result<String, String>> {
+    Box::pin(worker(move || rustv::rv_status_v2(sdk, root, timeout_ms)))
 }
 
-/// Human-readable NUL-separated commit and numstat records for exact files.
 pub fn rv_numstat_history(
     sdk: PathBuf,
     root: PathBuf,
@@ -660,67 +541,73 @@ pub fn rv_numstat_history(
     limit: u64,
 ) -> TaskFuture<Result<HistoryPaths, String>> {
     Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        if paths.elements().next().is_none() { return Err("numstat requires at least one file".into()); }
-        let mut args = words(&["log", "--no-merges", "--no-ext-diff", "--no-textconv", "--no-renames",
-            "--format=commit%x09%H%x09%an%x00", "--numstat", "-z", &format!("--max-count={limit}"),
-            &revision, "--"]);
-        args.extend(paths.elements().map(|p| exact(&p)));
-        path_listing(run_limited(&sdk, &root, &args, false, 8 * LIMIT)?)
-    }))
-}
-pub fn rv_path_commits(sdk: PathBuf, root: PathBuf, revision: String, path: String, limit: u64) -> TaskFuture<Result<GitText, String>> {
-    Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        let args = words(&["log", "--format=%H", &format!("--max-count={limit}"), &revision, "--", &path]);
-        Ok(text_output(run_limited(&sdk, &root, &args, true, 16 * 1024)?))
-    }))
-}
-pub fn rv_commit_files(sdk: PathBuf, root: PathBuf, revision: String) -> TaskFuture<Result<GitText, String>> {
-    Box::pin(worker(move || {
-        validate_revision(&revision)?;
-        let args = words(&["show", "--no-ext-diff", "--no-textconv", "--format=", "--name-only", "--no-renames", &revision, "--"]);
-        Ok(text_output(run(&sdk, &root, &args, true)?))
-    }))
-}
-pub fn rv_files_between(sdk: PathBuf, root: PathBuf, base: String, head: String) -> TaskFuture<Result<GitText, String>> {
-    Box::pin(worker(move || {
-        validate_revision(&base)?;
-        validate_revision(&head)?;
-        let args = words(&["diff", "--no-ext-diff", "--no-textconv", "--name-only", &base, &head, "--"]);
-        Ok(text_output(run(&sdk, &root, &args, true)?))
+        rustv::rv_numstat_history(
+            sdk,
+            root,
+            revision,
+            rustv::RvList::from_shared(paths.into_shared()),
+            limit,
+        )
+        .map(Into::into)
     }))
 }
 
-pub fn rv_tracked_paths(sdk:PathBuf,root:PathBuf,timeout_ms:u64) -> TaskFuture<Result<HistoryPaths,String>> {
+pub fn rv_path_commits(
+    sdk: PathBuf,
+    root: PathBuf,
+    revision: String,
+    path: String,
+    limit: u64,
+) -> TaskFuture<Result<GitText, String>> {
     Box::pin(worker(move || {
-        let args=words(&["ls-files","--cached","-z","--"]);
-        let (data,truncated)=timed(&sdk,&root,&args,true,LIMIT,Duration::from_millis(timeout_ms.min(20000)))?;
-        let mut names=Vec::new();
-        for part in data.split_inclusive(|b|*b==0) {
-            if let Some(raw)=part.strip_suffix(&[0]) {
-                names.push(std::str::from_utf8(raw).ok().map(str::to_owned));
-            }
-        }
-        Ok(HistoryPaths{p_names:RvList::new(names),p_truncated:truncated})
+        rustv::rv_path_commits(sdk, root, revision, path, limit)
     }))
 }
-pub fn rv_grep_worktree(sdk:PathBuf, root:PathBuf, terms:RvList<String>, paths:RvList<String>, timeout_ms:u64) -> TaskFuture<Result<GrepResult,String>> {
+
+pub fn rv_commit_files(
+    sdk: PathBuf,
+    root: PathBuf,
+    revision: String,
+) -> TaskFuture<Result<GitText, String>> {
+    Box::pin(worker(move || rustv::rv_commit_files(sdk, root, revision)))
+}
+
+pub fn rv_files_between(
+    sdk: PathBuf,
+    root: PathBuf,
+    base: String,
+    head: String,
+) -> TaskFuture<Result<GitText, String>> {
     Box::pin(worker(move || {
-        let mut args=words(&["grep","-z","-n","-I","-i","-F"]);
-        if terms.len()==0 || paths.len()==0 {return Ok(GrepResult{p_entries:RvList::new(Vec::new()),p_truncated:false});}
-        for term in terms.elements() {args.push("-e".into());args.push(term);}
-        args.push("--".into());args.extend(paths.elements());
-        let (out,truncated)=match timed(&sdk,&root,&args,true,LIMIT,Duration::from_millis(timeout_ms.min(20000))) {
-            Err(e) if e=="no diagnostic output" => (Vec::new(),false),
-            other=>other?,
-        };
-        let entries=out.split(|b|*b==b'\n').filter_map(|record|{
-            let mut fields=record.splitn(3,|b|*b==0);
-            let path=std::str::from_utf8(fields.next()?).ok()?.to_owned();
-            let line=std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
-            Some(GrepLine{p_path:path,p_line:line,p_content:String::from_utf8_lossy(fields.next()?).into_owned()})
-        }).collect();
-        Ok(GrepResult{p_entries:RvList::new(entries),p_truncated:truncated})
+        rustv::rv_files_between(sdk, root, base, head)
+    }))
+}
+
+pub fn rv_tracked_paths(
+    sdk: PathBuf,
+    root: PathBuf,
+    timeout_ms: u64,
+) -> TaskFuture<Result<HistoryPaths, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_tracked_paths(sdk, root, timeout_ms).map(Into::into)
+    }))
+}
+
+pub fn rv_grep_worktree(
+    sdk: PathBuf,
+    root: PathBuf,
+    terms: RvList<String>,
+    paths: RvList<String>,
+    timeout_ms: u64,
+) -> TaskFuture<Result<GrepResult, String>> {
+    Box::pin(worker(move || {
+        rustv::rv_grep_worktree(
+            sdk,
+            root,
+            rustv::RvList::from_shared(terms.into_shared()),
+            rustv::RvList::from_shared(paths.into_shared()),
+            timeout_ms,
+        )
+        .map(Into::into)
     }))
 }

@@ -12,13 +12,6 @@ use std::{
 
 pub type Repository = Arc<Mutex<git2::Repository>>;
 
-pub async fn rv_is_lfs_pointer(content: Arc<[u8]>) -> bool {
-    content.starts_with(b"version https://git-lfs.github.com/spec/v1\n")
-        && content
-            .windows(b"oid sha256:".len())
-            .any(|s| s == b"oid sha256:")
-}
-
 #[derive(Clone)]
 pub struct Entry {
     pub p_path: String,
@@ -750,7 +743,8 @@ pub use history_query::{rv_history_paths, rv_history_commits, rv_literal_file_pa
 
 #[path = "git_versions.rs"]
 mod version_query;
-pub use version_query::{rv_version_refs, rv_snapshot_text, VersionRefs};
+pub use history_query::{rv_is_lfs_pointer, rv_version_refs, VersionRefs};
+pub use version_query::rv_snapshot_text;
 
 pub fn rv_head_commit(root: PathBuf) -> TaskFuture<Option<String>> {
     Box::pin(worker(move || {

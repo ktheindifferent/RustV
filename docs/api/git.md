@@ -334,7 +334,7 @@ fn main() -> result<unit> {
 
 ### `git.grep_tree`
 
-Search a committed tree for a fixed string, ignoring case and skipping binary files. Supply at least one path. Results include `entries` with `path`, `line` and `content`, and a `truncated` flag.
+Search a committed tree for a fixed string, ignoring case and skipping binary files. Supply at least one path. Results include `entries` with `path`, `line` and `content`, and a `truncated` flag. Both search functions keep newlines and tabs inside file names. The line number and matched text are separate fields.
 
 ### `git.grep_worktree`
 

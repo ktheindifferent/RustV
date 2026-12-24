@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// These commands run on the same blocking worker as the read-only
+// repository mount. Keep each revision, path and search term in one argv slot.
+use std bytes as buf;
+use std text as utf8;
+
+const HISTORY_LIMIT = 98304;
+const QUERY_MS = 20000;
+
+host fn query(path sdk, path root, list<text> argv, bool literal, int size, int delay)
+    -> result<(bytes,bool)>;
+host fn check_commit(path root, text revision) -> result<unit>;
+host fn version(path sdk) -> result<(bool,bytes,bytes)>;
+
+fn _deadline(int delay) -> int { if delay < QUERY_MS { delay } else { QUERY_MS } }
+
+fn _run(path sdk, path root, list<text> argv, bool literal) -> result<(bytes,bool)> {
+    query(sdk, root, argv, literal, HISTORY_LIMIT, QUERY_MS)
+}
+
+fn _path(mut list<text> argv, option<text> name) -> list<text> {
+    push(argv, "--");
+    if let some(file) = name { push(argv, file); }
+    argv
+}
+
+fn _files(mut list<text> argv, list<text> paths, bool literal) -> list<text> {
+    push(argv, "--");
+    for file in paths {
+        if literal { push(argv, file); } else { push(argv, literal_file_pattern(file)); }
+    }
+    argv
+}
+
+fn history_paths(path sdk, path root, text revision, option<text> path) -> result<HistoryPaths> {
+    _revision(revision, true)?;
+    let argv = ["log", "--format=", "--name-only", "--no-renames", "-z", revision];
+    ok(_listing(_run(sdk, root, _path(argv, path), true)?, false))
+}
+
+fn _log(int limit) -> list<text> {
+    ["log", "--no-decorate", "--no-ext-diff", "--no-textconv", "--date=iso-strict",
+        "--format=%H%x09%aI%x09%an%x09%s", f"--max-count={limit}"]
+}
+
+fn history_commits(path sdk, path root, text revision, list<text> paths, option<text> query, int limit)
+    -> result<HistoryCommits> {
+    _revision(revision, false)?;
+    let mut argv = _log(limit);
+    if let some(term) = query {
+        push(argv, "--fixed-strings");
+        push(argv, "--regexp-ignore-case");
+        push(argv, "--grep=" + term);
+    }
+    push(argv, revision);
+    ok(_commits(_run(sdk, root, _files(argv, paths, false), false)?))
+}
+
+fn changed_paths(path sdk, path root, text revision) -> result<HistoryPaths> {
+    _revision(revision, false)?;
+    let argv = ["diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames",
+                "-m", "-z", "-r", revision, "--"];
+    ok(_listing(_run(sdk, root, argv, true)?, false))
+}
+
+fn show_commit(path sdk, path root, text revision, list<text> paths) -> result<GitText> {
+    _revision(revision, false)?;
+    check_commit(root, revision)?;
+    let mut argv = ["show", "--no-ext-diff", "--no-textconv", "--no-notes", "--no-renames", "--format=fuller"];
+    if list_len(paths) == 0 { push(argv, "--no-patch"); }
+    push(argv, revision);
+    ok(_output(_run(sdk, root, _files(argv, paths, false), false)?))
+}
+
+fn show_file(path sdk, path root, text revision, text path) -> result<GitText> {
+    _revision(revision, false)?;
+    ok(_output(_run(sdk, root, ["cat-file", "blob", revision + ":" + path], true)?))
+}
+
+fn blame_file(path sdk, path root, text revision, text path, int start, int end) -> result<GitText> {
+    _revision(revision, false)?;
+    let argv = ["blame", "--no-textconv", "--line-porcelain", f"-L{start},{end}", revision, "--", path];
+    ok(_output(_run(sdk, root, argv, true)?))
+}
+
+fn pickaxe(path sdk, path root, text revision, text query, int limit, list<text> paths) -> result<GitText> {
+    _revision(revision, true)?;
+    let mut argv = _log(limit);
+    push(argv, "-S" + query);
+    push(argv, revision);
+    ok(_output(_run(sdk, root, _files(argv, paths, false), false)?))
+}
+
+fn _diff(text scope, option<text> base, option<text> head) -> result<list<text>> {
+    let mut argv = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+                    "--src-prefix=a/", "--dst-prefix=b/"];
+    if scope == "staged" { push(argv, "--cached"); }
+    else if scope == "commit" {
+        let some(previous) = base else { return err("commit diff requires a base revision"); };
+        let current = option_unwrap_or(head, "HEAD");
+        _revision(previous, false)?;
+        _revision(current, false)?;
+        push(argv, previous);
+        push(argv, current);
+    } else if scope != "working" { return err("invalid diff scope"); }
+    ok(argv)
+}
+
+fn diff_paths(path sdk, path root, text scope, option<text> base, option<text> head,
+              option<text> path) -> result<HistoryPaths> {
+    let mut argv = _diff(scope, base, head)?;
+    push(argv, "--name-only");
+    push(argv, "-z");
+    ok(_listing(_run(sdk, root, _path(argv, path), true)?, false))
+}
+
+fn diff_patch(path sdk, path root, text scope, option<text> base, option<text> head,
+              int context, list<text> paths) -> result<GitText> {
+    let mut argv = _diff(scope, base, head)?;
+    if list_len(paths) == 0 { return err("diff requires at least one file"); }
+    push(argv, f"--unified={context}");
+    ok(_output(_run(sdk, root, _files(argv, paths, false), false)?))
+}
+
+fn tree_paths(path sdk, path root, text revision, option<text> path) -> result<HistoryPaths> {
+    _revision(revision, false)?;
+    let argv = ["ls-tree", "-r", "--name-only", "-z", revision];
+    ok(_listing(_run(sdk, root, _path(argv, path), true)?, false))
+}
+
+fn grep_tree(path sdk, path root, text revision, text query, list<text> paths) -> result<GrepResult> {
+    _revision(revision, false)?;
+    if list_len(paths) == 0 { return err("grep requires at least one file"); }
+    let argv = ["grep", "-z", "-n", "-I", "-i", "--full-name", "--fixed-strings", "-e", query, revision];
+    _matches(_run(sdk, root, _files(argv, paths, true), true), revision + ":")
+}
+
+fn engine_version(path sdk) -> result<text> {
+    let (success, output, errors) = version(sdk)?;
+    if !success { return err(utf8.trim(buf.utf8_lossy(errors))); }
+    ok(utf8.trim(buf.utf8_lossy(output)))
+}
+
+fn status_v2(path sdk, path root, int timeout_ms) -> result<text> {
+    let argv = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"];
+    let data = query(sdk, root, argv, false, 67108864, _deadline(timeout_ms))?;
+    ok(_output(data).content)
+}
+
+fn numstat_history(path sdk, path root, text revision, list<text> paths, int limit) -> result<HistoryPaths> {
+    _revision(revision, false)?;
+    if list_len(paths) == 0 { return err("numstat requires at least one file"); }
+    let argv = ["log", "--no-merges", "--no-ext-diff", "--no-textconv", "--no-renames",
+        "--format=commit%x09%H%x09%an%x00", "--numstat", "-z", f"--max-count={limit}", revision];
+    ok(_listing(query(sdk, root, _files(argv, paths, false), false, 8 * HISTORY_LIMIT, QUERY_MS)?, false))
+}
+
+fn path_commits(path sdk, path root, text revision, text path, int limit) -> result<GitText> {
+    _revision(revision, false)?;
+    let argv = ["log", "--format=%H", f"--max-count={limit}", revision, "--", path];
+    ok(_output(query(sdk, root, argv, true, 16384, QUERY_MS)?))
+}
+
+fn commit_files(path sdk, path root, text revision) -> result<GitText> {
+    _revision(revision, false)?;
+    let argv = ["show", "--no-ext-diff", "--no-textconv", "--format=", "--name-only", "--no-renames",
+                revision, "--"];
+    ok(_output(_run(sdk, root, argv, true)?))
+}
+
+fn files_between(path sdk, path root, text base, text head) -> result<GitText> {
+    _revision(base, false)?;
+    _revision(head, false)?;
+    let argv = ["diff", "--no-ext-diff", "--no-textconv", "--name-only", base, head, "--"];
+    ok(_output(_run(sdk, root, argv, true)?))
+}
+
+fn tracked_paths(path sdk, path root, int timeout_ms) -> result<HistoryPaths> {
+    let argv = ["ls-files", "--cached", "-z", "--"];
+    ok(_listing(query(sdk, root, argv, true, HISTORY_LIMIT, _deadline(timeout_ms))?, true))
+}
+
+fn grep_worktree(path sdk, path root, list<text> terms, list<text> paths, int timeout_ms) -> result<GrepResult> {
+    if list_len(terms) == 0 || list_len(paths) == 0 { return ok(GrepResult([], false)); }
+    let mut argv = ["grep", "-z", "-n", "-I", "-i", "-F"];
+    for term in terms {
+        push(argv, "-e");
+        push(argv, term);
+    }
+    let args = _files(argv, paths, true);
+    _matches(query(sdk, root, args, true, HISTORY_LIMIT, _deadline(timeout_ms)), "")
+}
+
+fn version_refs(path sdk, path root) -> VersionRefs {
+    let description = query(sdk, root, ["describe", "--tags", "--always"], true, 4096, QUERY_MS);
+    let tags = query(sdk, root, ["tag", "--points-at", "HEAD"], true, 16384, QUERY_MS);
+    _versions(description, tags)
+}

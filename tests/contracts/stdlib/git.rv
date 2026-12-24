@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std git;
+use std test;
+use std encoding;
+
+fn test_git_history_fields() -> result<unit> {
+    let paths = _listing((b"one\0\0two\nlines\0part", true), false);
+    test.equal(paths.names, [some("one"), some("two\nlines")]);
+    test.expect(paths.truncated, "discarded partial path");
+    let tracked = _listing((hex"ff00610062", false), true);
+    test.equal(tracked.names, [none::<text>(), some("a")]);
+    test.equal(_listing((b"complete", false), false).names, [some("complete")]);
+    let report = _commits((b"bad\nabc\tdate\tauthor\tsubject\tpart\r\nincomplete\tline", true));
+    test.equal(list_len(report.entries), 1);
+    let commit = report.entries[0];
+    test.equal((commit.hash, commit.date, commit.author, commit.subject),
+               ("abc", "date", "author", "subject\tpart"));
+    test.expect(report.truncated, "clipped log");
+    let refs = _versions(ok((b" v2 \n", false)), ok((b"v1\nv2\n", false)));
+    test.equal(refs.description, some("v2"));
+    test.equal(refs.tags, ["v1", "v2"]);
+    test.equal(_versions(err("none"), err("none")).tags, list<text>());
+    let result = _matches(ok((b"a\nb\01\0final", true)), "")?;
+    test.equal(result.entries[0].path, "a\nb");
+    test.equal(result.entries[0].content, "final");
+    test.expect(result.truncated, "clipped match");
+    test.equal(list_len(_matches(err("no diagnostic output"), "")?.entries), 0);
+    test.expect(is_err(_matches(err("read failed"), "")), "other failures propagate");
+    return trials(|n| {
+        let number = n % 100000 + 1;
+        let name = "folder\nname:" + int_text(n);
+        let record = "HEAD:" + name + "\0" + int_text(number) + "\0words\t\n";
+        let matches = _matches(ok((encoding.bytes(record + "tail"), false)), "HEAD:")?;
+        test.equal(list_len(matches.entries), 1);
+        let line = matches.entries[0];
+        test.equal((line.path, line.line, line.content), (name, number, "words\t"));
+        let wire = encoding.bytes(name + "\0tail");
+        test.equal(_listing((wire, true), false).names, [some(name)]);
+        ok(())
+    });
+}
+
+fn test_git_selection() -> result<unit> {
+    test.equal(git.literal_file_pattern("dir/a*[?]"), ":(top,glob)dir/\\a\\*\\[\\?\\]");
+    test.equal(git.literal_file_pattern("λ/*"), ":(top,glob)λ/\\*");
+    test.equal(git.literal_file_pattern("sub/😀"), ":(top,glob)sub/\\😀");
+    test.expect(git.is_lfs_pointer(b"version https://git-lfs.github.com/spec/v1\noid sha256:x"), "pointer");
+    test.expect(!git.is_lfs_pointer(b"oid sha256:x"), "missing version");
+    test.expect(!git.is_lfs_pointer(b"version https://git-lfs.github.com/spec/v1\n"), "missing ID");
+    _revision("--all", true)?;
+    _revision("refs/heads/🌲", false)?;
+    for bad in ["", "--all", "-p", "A\rB", "x\n", "\0", "a\tb"] {
+        test.expect(is_err(_revision(bad, false)), "invalid revision");
+    }
+    ok(())
+}
+
+// All failures precede invocation or refer to an absent test directory.
+// There is no dependence on the enclosing repository or an installed Git.
+fn test_git_history_errors() -> result<unit> {
+    let sdk = path("missing-sdk");
+    let root = path("missing-repository");
+    let rev = "-bad";
+    let invalid = "invalid Git revision";
+    test.expect(is_err(git.history_paths(sdk, root, rev, none())), invalid);
+    test.expect(is_err(git.history_commits(sdk, root, "--all", [], none(), 3)), invalid);
+    test.expect(is_err(git.changed_paths(sdk, root, rev)), invalid);
+    test.expect(is_err(git.show_commit(sdk, root, rev, [])), invalid);
+    test.expect(is_err(git.show_file(sdk, root, rev, "path")), invalid);
+    test.expect(is_err(git.blame_file(sdk, root, rev, "path", 1, 1)), invalid);
+    test.expect(is_err(git.pickaxe(sdk, root, rev, "change", 4, [])), invalid);
+    test.expect(is_err(git.diff_paths(sdk, root, "commit", none(), none(), none())), "no base");
+    test.expect(is_err(git.diff_patch(sdk, root, "working", none(), none(), 0, [])), "no paths");
+    test.expect(is_err(git.tree_paths(sdk, root, rev, none())), invalid);
+    test.expect(is_err(git.grep_tree(sdk, root, "HEAD", "x", [])), "no paths");
+    test.expect(is_err(git.numstat_history(sdk, root, "HEAD", [], 2)), "no paths");
+    test.expect(is_err(git.path_commits(sdk, root, rev, "path", 1)), invalid);
+    test.expect(is_err(git.commit_files(sdk, root, rev)), invalid);
+    test.expect(is_err(git.files_between(sdk, root, "HEAD", rev)), invalid);
+    test.expect(is_err(git.engine_version(sdk)), "missing engine");
+    test.expect(is_err(git.status_v2(sdk, root, 1)), "missing tree");
+    test.expect(is_err(git.tracked_paths(sdk, root, 1)), "missing tracked paths");
+    let empty = git.grep_worktree(sdk, root, [], ["name"], 0)?;
+    test.equal(list_len(empty.entries), 0);
+    test.expect(!empty.truncated, "no search");
+    test.equal(git.version_refs(sdk, root).description, none::<text>());
+    ok(())
+}
