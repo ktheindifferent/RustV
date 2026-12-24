@@ -104,7 +104,12 @@ fn main() {
     print(f32_text(tween.sine_in_out(0.5)));
     print(f32_text(tween.expo_in(0.5)));
     print(f32_text(tween.expo_out(0.5)));
+    print(f32_text(tween.expo_in_out(0.25)));
     print(f32_text(tween.circ_out(0.5)));
+    print(f32_text(tween.circ_in_out(0.25)));
+    print(f32_text(tween.back_in_out(0.25)));
+    print(f32_text(tween.elastic_in(0.5)));
+    print(f32_text(tween.elastic_in_out(0.25)));
     print(f32_text(tween.elastic_out(0.5)));
     let wind_up = seq.map([0.0, 0.25, 0.5, 0.75, 1.0], tween.back_in);
     print(text_join([for y in wind_up { f32_text(y) }], " "));
@@ -116,7 +121,12 @@ fn main() {
 0.5
 0.03125
 0.96875
+0.015625
 0.8660253882408142
+0.0669872984290123
+-0.08046874403953552
+-0.015625
+0.011969444341957569
 1.015625
 0.0 -0.0546875 -0.0625 0.2109375 1.0
 ```
@@ -145,6 +155,10 @@ Stay near zero, then rise sharply, doubling every tenth of the input. Zero maps 
 
 Rise sharply and approach one, halving the remaining distance every tenth of the input. One maps exactly to one. Input is limited to 0 through 1.
 
+### `tween.expo_in_out`
+
+Accelerate and decelerate exponentially, with the halfway point at 0.5. Both endpoints map exactly. Input is limited to 0 through 1.
+
 ### `tween.circ_in`
 
 Follow a quarter circle that starts flat and ends vertical. Input is limited to 0 through 1.
@@ -152,6 +166,14 @@ Follow a quarter circle that starts flat and ends vertical. Input is limited to 
 ### `tween.circ_out`
 
 Follow a quarter circle that starts vertical and ends flat. Input is limited to 0 through 1.
+
+### `tween.circ_in_out`
+
+Join circular acceleration and deceleration at the halfway point. Input is limited to 0 through 1.
+
+### `tween.back_in_out`
+
+Dip below zero, then pass the destination before settling. The curve is symmetric around `(0.5, 0.5)` and input is limited to 0 through 1.
 
 ### `tween.back_in`
 
@@ -164,6 +186,14 @@ Play `bounce_out` backwards, so the rebounds grow before the final rise. Input i
 ### `tween.elastic_out`
 
 Overshoot one and settle like a released spring. The swing halves every tenth of the input and repeats every three tenths. Zero and one map exactly. Input is limited to 0 through 1.
+
+### `tween.elastic_in`
+
+Pull back like a spring before launching toward one. Zero and one map exactly. Input is limited to 0 through 1.
+
+### `tween.elastic_in_out`
+
+Combine spring-like acceleration and settling around the halfway point. Zero and one map exactly. Input is limited to 0 through 1.
 
 ## Choreograph a jump
 
