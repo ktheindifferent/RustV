@@ -1433,6 +1433,12 @@ Use `python3 tools/contracts.py stdlib.identity stdlib.platform stdlib.playback 
 and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.
 
+Use `python3 tools/contracts.py stdlib.xml stdlib.xml_input --stage 2 --cases 128 --seed 882093 --sdk-coverage`
+to compare the file cursor with the direct byte reader in `core/xml.rv`.
+The latter injects short reads and a terminal read failure inside a token.
+Keep the SDK and direct counts separate. A callback failure on demand
+requires the direct fixture.
+
 Run `python3 tools/contracts.py kernel.sdl_devices kernel.sdl_policy kernel.sdl_paths kernel.sdl_text kernel.sdl_graphics --cases 1024 --seed 892747`.
 For `test_kernel_sdl_fold_pages`, use Unicode 15.1 full default folding
 (common and full mappings). The 1,530 changed scalars occupy 25 pages.

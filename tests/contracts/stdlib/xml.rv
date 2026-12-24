@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std xml;
+use std io;
+use std bytes;
 use std fs;
 use std test;
 use std text;
@@ -74,6 +76,90 @@ fn test_xml_generated_events() -> result<unit> {
         test.expect(is_none(xml.next(reader)?), "event after EOF");
         test.expect(is_none(xml.next(reader)?), "event after EOF");
         test.expect(is_err(xml.elements(start + "<leaf/>" + end + "</extra>")), "unmatched end");
+        ok(())
+    })
+}
+
+fn xml_event(xml.Stream stream, text kind, text value) -> result<unit> {
+    let some(item) = xml.next(stream)? else { return err("missing XML "+kind); };
+    test.equal((item.kind,item.value),(kind,value));
+    ok(())
+}
+
+fn test_xml_shared_cursor() -> result<unit> {
+    let dir = fs.temporary()?;
+    let path = fs.join(dir.path,"cursor.xml");
+    let absent = fs.join(dir.path,"missing");
+    trials(|n| {
+        let name = "ns:item"+int_text(n);
+        let prefix = "\u{feff}<?xml version='1.0'?><?xml-stylesheet href='x'?>"+
+            "<!DOCTYPE r [  <?skip ]> ?><!-- ]> --><!ENTITY word 'ignored'>]><r a='>'>";
+        // The file adapter reads 32 KiB blocks. Put a multibyte scalar,
+        // reference or CDATA delimiter across the end of the first block.
+        let end = "雪&word;<![CDATA[<tag/>🌱]]><!-- comment -->";
+        let shift = (n/64)%text.byte_len(end);
+        let padding = if n%64==0 { 32768-text.byte_len(prefix)-shift } else { n%29 };
+        let fill = text.repeat("x",padding);
+        let document = prefix+fill+end+"<"+name+"/></r   >";
+        test.equal(xml.elements(document)?,["r",name]);
+        fs.replace_text(path,document)?;
+        let stream = xml.open(path)?;
+        let alias = stream;
+        xml_event(stream,"start","r")?;
+        xml_event(alias,"text",fill+"雪")?;
+        xml_event(stream,"reference","word")?;
+        xml_event(alias,"cdata","<tag/>🌱")?;
+        xml_event(stream,"empty",name)?;
+        xml_event(alias,"end","r")?;
+        test.expect(is_none(xml.next(stream)?) && is_none(xml.next(alias)?),"unstable XML EOF");
+        test.expect(is_err(xml.open(absent)),"opened a missing XML file");
+        ok(())
+    })
+}
+
+fn test_xml_fragment_errors() -> result<unit> {
+    let dir = fs.temporary()?;
+    let path = fs.join(dir.path,"incomplete.xml");
+    trials(|n| {
+        let name = "t"+int_text(n);
+        // A new reference starts a fresh event after a missing semicolon.
+        let data = "<"+name+">&bad&amp;<leaf/></"+name+">";
+        let err(why) = xml.elements(data) else { return err("accepted unterminated reference"); };
+        test.expect(text.starts_with(why,"ill-formed document: entity or character reference not closed"),
+            "reference diagnostic");
+        fs.replace_text(path,data)?;
+        let cursor = xml.open(path)?;
+        xml_event(cursor,"start",name)?;
+        let err(reason) = xml.next(cursor) else { return err("missing reference error"); };
+        test.equal(reason,why);
+        xml_event(cursor,"reference","amp")?;
+        xml_event(cursor,"empty","leaf")?;
+        xml_event(cursor,"end",name)?;
+        test.expect(is_none(xml.next(cursor)?),"extra event");
+        for malformed in ["<!DOCTXPE x>", "<?>", "<!-x-->", "<![CDXTA[x]]>", "</>", "<!?", "<!--"+name, "<![CDATA["+name, "<?xml "+name, "<?"+name,
+            "<"+name+" attr='>", "<"+name+" attr=\">", "<"+name, "<!DOCTYPE "+name+" [<?pi ]>"] {
+            test.expect(is_err(xml.elements(malformed)),"incomplete XML token");
+        }
+        // These APIs consume fragments. A name already emitted before
+        // EOF is valid even when no corresponding end tag is present.
+        test.equal(xml.elements("<"+name+"><child/>")?,[name,"child"]);
+        ok(())
+    })
+}
+
+fn test_xml_bad_file_bytes() -> result<unit> {
+    let dir = fs.temporary()?;
+    let file = fs.join(dir.path,"corrupt.xml");
+    trials(|n| {
+        let invalid = [hex"c080",hex"80",hex"ff",hex"f4908080",hex"eda080"][n%5];
+        let data = bytes.join([b"<r>",invalid,b"</",invalid,b"><tail/>"],b"");
+        io.with_writer(file,|out| io.write(out,data))?;
+        let cursor = xml.open(file)?;
+        xml_event(cursor,"start","r")?;
+        test.expect(is_err(xml.next(cursor)),"malformed UTF-8 text");
+        test.expect(is_err(xml.next(cursor)),"malformed UTF-8 closing name");
+        xml_event(cursor,"empty","tail")?;
+        test.expect(is_none(xml.next(cursor)?),"extra event after bad bytes");
         ok(())
     })
 }

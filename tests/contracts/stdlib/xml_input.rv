@@ -49,3 +49,77 @@ fn test_xml_chunk_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+fn test_xml_block_delimiters() -> result<unit> {
+    trials(|n| {
+        let name = "n"+int_text(n);
+        let header = "\u{feff}<?xml version=\"1.0\"?><?xml-stylesheet type='text/x'?>" +
+            "<!DOCTYPE "+name+" [  <!ENTITY a ']> xx'><!ATTLIST x a CDATA '>'>"+
+            "<!NOTATION n SYSTEM 'test>name'><!-- ]> --><?p ]> ?>]>";
+        let body = "<"+name+" a='>' b=\">\">α&a;🌱<![CDATA[<x/>&a;]]>"+
+            "<!--hidden--><?skip?><雪/><![CDATA[]]></"+name+"  >";
+        let data = encoding.bytes(header+body);
+        let width = 1+draw(n,0)%23;
+        let expected = [("start",name),("text","α"),("reference","a"),("text","🌱"),
+            ("cdata","<x/>&a;"),("empty","雪"),("cdata",""),("end",name)];
+        test.equal(xml_events(data,width)?,expected);
+        test.equal(xml_events(data,MAX_INT)?,expected);
+        test.equal(xml_events(encoding.bytes("<a>&one;&two;</a>"),width)?,
+            [("start","a"),("reference","one"),("reference","two"),("end","a")]);
+        // No read after a terminal transport error, even in a partial token.
+        let tag = encoding.bytes("<"+name+" attr='未完");
+        let stop = 1+draw(n,1)%bytes.len(tag);
+        let mut calls = 0;
+        let reason = "read stopped "+int_text(n);
+        let failed = _advance(_reader(tag[..stop],false),|| {
+            calls += 1;
+            err(reason)
+        },false);
+        let err(message) = failed.event else { return err("missing read error"); };
+        test.equal(message,reason);
+        test.expect(failed.done,"reader must stop after failure");
+        let end = _advance(failed,|| {
+            calls += 1;
+            err("second read")
+        },false);
+        test.expect(end.done && is_none(end.event?),"event after read failure");
+        test.equal(calls,1);
+        ok(())
+    })
+}
+
+fn test_xml_delimiter_errors() -> result<unit> {
+    trials(|n| {
+        let width = 1+draw(n,0)%12;
+        let suffix = "x"+int_text(n);
+        for (start,kind,missing) in [("<?xml ","XML declaration","?>"),
+            ("<?xml-tools ","processing instruction","?>"),("<!--","comment","-->"),
+            ("<![CDATA[","CDATA","]]>"),("<!DOCTYPE ","DOCTYPE",">"),("<a ","tag",">"),
+            ("<a k='","attribute value","'"),("<a k=\"","attribute value","\"")] {
+            let reason = "syntax error: "+kind+" not closed: `"+missing+"` not found before end of input";
+            let input = encoding.bytes(start+suffix);
+            test.equal(xml_events(input,width),err(reason));
+            test.equal(xml_events(input,MAX_INT),err(reason));
+        }
+        for bad in [b"<!",b"<!?",b"<!bad>"] {
+            test.equal(xml_events(bad,width),err("syntax error: unknown or missed symbol in markup"));
+        }
+        test.equal(xml_events(b"<!DOCTYPE r><r/>",width)?,[("empty","r")]);
+        for invalid in [b"<!DOCTXPE x>",b"<?>",b"<!-x-->",b"<![CDXTA[x]]>",b"</>"] {
+            test.expect(is_err(xml_events(invalid,width)),"invalid delimiter");
+        }
+        let empty_type = _advance(_reader(b"<!DOCTYPE   >",true),_eof,false);
+        test.expect(is_err(empty_type.event),"nameless doctype");
+        let names = _advance(_reader(b"text&amp;<![CDATA[x]]><r/>",true),_eof,true);
+        let some(item) = names.event? else { return err("missing tag in name-only mode"); };
+        test.equal((item.kind,item.value),("empty","r"));
+        let invalid = [hex"80",hex"eda080",hex"e08080",hex"f4908080",hex"ff"][n%5];
+        for (left,right) in [(b"<",b"/>"),(b"<![CDATA[",b"]]>"),(b"&",b";"),(b"",b"")] {
+            let data = bytes.join([left,invalid,right],b"");
+            test.expect(is_err(xml_events(data,width)),"malformed UTF-8 event");
+        }
+        let corrupt = bytes.join([b"<a></",invalid,b">"],b"");
+        test.equal(xml_events(corrupt,width),err("ill-formed document: expected `</a>`, but `</>` was found"));
+        ok(())
+    })
+}

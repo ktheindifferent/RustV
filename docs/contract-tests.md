@@ -1451,6 +1451,20 @@ check every pair of channel and alpha bytes before the final conversion
 back to straight RGBA. This suite also checks curve interpolation and
 perpendicular vectors using coordinates with exact binary fractions.
 
+## Check XML events
+
+Run `python3 tools/contracts.py stdlib.xml stdlib.xml_input --stage 2 --cases 128 --seed 882093 --sdk-coverage`.
+The file tests share a cursor across a 32 KiB read boundary. They check the
+next event after an unterminated reference or invalid UTF-8 in text and end
+tags. The element reader accepts fragments, including a complete start tag
+with no matching end tag at EOF.
+
+The direct tests feed the same document in one block and in chunks of
+1 to 23 bytes. They compare every event and its value with an explicit
+list. Delimiters inside quotes, comments and processing instructions in
+a document type declaration must stay inside it. A failed read in the
+middle of a token must return the original error once and stop reading.
+
 ## Check CSV records
 
 ```sh
