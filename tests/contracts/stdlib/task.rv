@@ -295,6 +295,12 @@ fn test_timeout_queue() -> result<unit> {
         task.close(q.receiver);
         test.equal(task.try_receive(q.receiver)?, some(last));
         test.equal(task.try_receive(q.receiver), err("channel closed"));
+        test.equal(task.receive(q.receiver), none());
+        let drain = task.channel(capacity)?;
+        for message in messages { task.send(drain.sender, message)?; }
+        task.close(drain.receiver);
+        for message in messages { test.equal(task.receive(drain.receiver), some(message)); }
+        test.equal(task.receive(drain.receiver), none());
         test.equal(task.send(q.sender, "ignored"), err("channel closed"));
         test.equal(task.send_timeout(q.sender, "ignored", 0), err("channel closed"));
         test.equal(task.send_timeout(q.sender, "ignored", 1), err("channel closed"));

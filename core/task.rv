@@ -118,3 +118,24 @@ fn close_pool(bool worker, mut fn(bool) -> option<bool> join) -> result<unit> {
     if failed { return err("pool worker failed"); }
     ok(())
 }
+
+// Notify an idle receiver before trying to take its lock. Reversing
+// these steps deadlocks when that receiver is waiting on an empty queue.
+fn close(mut fn(bool) -> unit stop) {
+    stop(true);
+    stop(false);
+}
+
+eq enum _Take { Listen, Seal, Drain }
+
+// Listen returns true if the receive completed, including end of stream.
+// A close notification instead seals the queue before draining its tail.
+// An exclusive receiver can read buffered data without registering a
+// second waiter, but must still respect an outstanding close request.
+fn receive(bool buffered, bool closing, mut fn(_Take) -> bool queue) {
+    if !buffered && !closing {
+        if queue(_Take::Listen) { return; }
+    }
+    if !buffered || closing { queue(_Take::Seal); }
+    queue(_Take::Drain);
+}

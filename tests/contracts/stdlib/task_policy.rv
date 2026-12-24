@@ -545,3 +545,43 @@ fn test_group_completions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_inbox_lifecycle() -> result<unit> {
+    trials(|n| {
+        let mut requests = list<int>();
+        let addressable = draw(n, 2);
+        for size in [0, n, 1, MAX_INT] {
+            for bound in [0, 1, addressable, MAX_INT] {
+                let count = list_len(requests);
+                let attempt = channel_of(size, addressable, bound, |amount| { push(requests, amount); });
+                if size > addressable {
+                    test.equal(attempt, err("capacity too large"));
+                    test.equal(list_len(requests), count);
+                } else if size == 0 || size > bound {
+                    test.equal(attempt, err("invalid channel capacity"));
+                    test.equal(list_len(requests), count);
+                } else {
+                    test.equal(attempt, ok(()));
+                    test.equal(list_len(requests), count + 1);
+                    test.equal(requests[count], size);
+                }
+            }
+        }
+        let mut stops = list<bool>();
+        close(|notify| { push(stops, notify); });
+        test.equal(stops, [true, false]);
+        for buffered in [true, false] {
+            for closing in [true, false] {
+                for message in [true, false] {
+                    let mut steps = list<_Take>();
+                    receive(buffered, closing, |step| { push(steps, step); message });
+                    if closing { test.equal(steps, [_Take::Seal, _Take::Drain]); }
+                    else if buffered { test.equal(steps, [_Take::Drain]); }
+                    else if message { test.equal(steps, [_Take::Listen]); }
+                    else { test.equal(steps, [_Take::Listen, _Take::Seal, _Take::Drain]); }
+                }
+            }
+        }
+        ok(())
+    })
+}

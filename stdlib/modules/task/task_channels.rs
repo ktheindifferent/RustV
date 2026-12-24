@@ -175,12 +175,14 @@ pub async fn rv_channel(capacity: u64) -> Result<Channel, String> {
 }
 
 pub async fn rv_channel_of<T>(capacity: u64) -> Result<Channel<T>, String> {
-    let n = super::task_cache::state::rv__channel_capacity(
+    let mut endpoints = None;
+    state::rv_channel_of(
         capacity,
         usize::MAX as u64,
         tokio::sync::Semaphore::MAX_PERMITS as u64,
-    )? as usize;
-    let (sender, receiver) = mpsc::channel(n);
+        |size| endpoints = Some(mpsc::channel(size as usize)),
+    )?;
+    let (sender, receiver) = endpoints.expect("validated channel capacity");
     Ok(Channel {
         p_sender: sender,
         p_receiver: Receiver(Arc::new(Inbox {
@@ -312,9 +314,43 @@ pub async fn rv_send_until<T>(
 }
 
 pub async fn rv_close<T>(receiver: Receiver<T>) {
-    // An idle receive may own the lock. Wake it before waiting for exclusive access.
-    receiver.0.closing.cancel();
-    receiver.0.queue.lock().await.close();
+    policy::rv_close(Shutdown(&receiver.0)).await
+}
+
+struct Shutdown<'a, T>(&'a Inbox<T>);
+
+impl<T> rustv_std::RvAction<(bool,), ()> for Shutdown<'_, T> {
+    async fn rv_invoke(&mut self, (notify,): (bool,)) {
+        if notify {
+            self.0.closing.cancel();
+        } else {
+            self.0.queue.lock().await.close();
+        }
+    }
+}
+
+use policy::rv__Take as Take;
+
+struct Receive<'a, T> {
+    queue: &'a mut mpsc::Receiver<T>,
+    closing: &'a Cancellation,
+    output: Option<T>,
+}
+
+impl<T> rustv_std::RvAction<(Take,), bool> for Receive<'_, T> {
+    async fn rv_invoke(&mut self, (step,): (Take,)) -> bool {
+        match step {
+            Take::v_Listen => {
+                let Some(message) = race(self.queue.recv(), self.closing.local(), true).await else {
+                    return false;
+                };
+                self.output = message;
+            }
+            Take::v_Seal => self.queue.close(),
+            Take::v_Drain => self.output = self.queue.recv().await,
+        }
+        true
+    }
 }
 
 pub async fn rv_receive<T>(receiver: Receiver<T>) -> Option<T> {
@@ -322,23 +358,11 @@ pub async fn rv_receive<T>(receiver: Receiver<T>) -> Option<T> {
         receiver.0.queue.try_lock().ok().map(|q| (q.len(), q.max_capacity()))
     });
     let mut queue = receiver.0.queue.lock().await;
-    // The lock gives this future the only receive right. A buffered
-    // message will stay available until drained, even after close. Keep
-    // recv's cooperative scheduling budget but skip the watch waiter.
-    if !queue.is_empty() {
-        if receiver.0.closing.stopped() {
-            queue.close();
-        }
-        return queue.recv().await;
-    }
-    tokio::select! {
-        biased;
-        _ = receiver.0.closing.local() => {
-            queue.close();
-            queue.recv().await
-        },
-        message = queue.recv() => message,
-    }
+    let buffered = !queue.is_empty();
+    let closing = &receiver.0.closing;
+    let mut read = Receive { queue: &mut queue, closing, output: None };
+    policy::rv_receive(buffered, closing.stopped(), &mut read).await;
+    read.output
 }
 
 pub async fn rv_try_receive<T>(receiver: Receiver<T>) -> Result<Option<T>, String> {
