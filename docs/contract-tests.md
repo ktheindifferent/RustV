@@ -1853,6 +1853,13 @@ distinguish SDL's 32-bit texture queries from checked transfer sizes.
 They compare each panel pixel with a separate coordinate calculation
 and check row padding and both ends of the output buffer.
 
+Run `python3 tools/contracts.py kernel.render --stage 2 --cases 4096 --seed 1023157`
+for the [batch renderer](../tests/contracts/kernel/render.rv). It checks
+seven named blend modes, half-pixel rounding, non-finite coordinates
+and the exact cost of clipped lines and rectangles. Overlapping boxes
+count each write, including the second one to the same pixel.
+Rejected batches must leave every destination byte untouched.
+
 Run `python3 tools/contracts.py kernel.drawing --stage 2 --cases 4096 --seed 1023157`.
 The [drawing tests](../tests/contracts/kernel/drawing.rv) compare each channel
 of RGBA and RGB565 pixels after one and two writes. They also check short

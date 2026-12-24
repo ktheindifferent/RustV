@@ -94,3 +94,248 @@ export fn test_kernel_ink_and_stamp(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+export fn test_kernel_ink_modes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = pixel_format(work, 0, 0x16462004);
+    let plane = SdlPlane(4, 3, 16);
+    let point = native.region(work, 32, 8);
+    let color = 0x33669955;
+    let old = 0x1e3c5a78;
+    // Source alpha is 1/3. The background channels are multiples of
+    // three. Each mode gives a distinct pixel without a rounding tie.
+    let names = array[b"none", b"blend", b"add", b"mod", b"mul", b"blend-premultiplied", b"add-premultiplied"];
+    let wanted = array[0x33669955, 0x254a6fa5, 0x2f5e8d78, 0x06183678, 0x1a407278, 0x478ed5a5, 0x51a2f378];
+    let x = 1 + n % 3;
+    let y = _draw(n, 0) % 3;
+    for i in 0..7 {
+        let dst = native.region(out, 48 * i, 48);
+        native.put_f32(point, 0, math.from_int(x) - 0.5);
+        native.put_f32(point, 4, math.from_int(y) + 0.25);
+        if ink_draw(dst, plane, fmt, point, 0, old, b"none", 12) != 0 ||
+            ink_draw(dst, plane, fmt, point, 1, color, names[i], 1) != 0 {
+            return violation(report, b"valid clear or point blend rejected");
+        }
+        for j in 0..12 {
+            let expected = if j == 4 * y + x {
+                wanted[i]
+            } else {
+                old
+            };
+            if native.u32(native.view(dst), 4 * j) != expected {
+                return violation(report, b"named blend or half-pixel position");
+            }
+        }
+    }
+    if !guard(out, 336) || !guard(work, 40) {
+        return violation(report, b"clear or point extent");
+    }
+    return 0;
+}
+
+fn ink_boxes(native.Buffer batch, int x, int y, int w, int h) {
+    // Partly clipped, invisible, then visible. Compaction must read the
+    // third full-width record before overwriting its first fields.
+    for i in 0..3 {
+        let at = 24 * i;
+        let left = if i == 0 {
+            -1.5
+        } else if i == 1 {
+            -16384.0
+        } else {
+            math.from_int(x)
+        };
+        let top = if i == 2 {
+            math.from_int(y)
+        } else {
+            0.0
+        };
+        native.put_f32(batch, at, left);
+        native.put_f32(batch, at + 4, top);
+        native.put_u64(batch, at + 8, if i == 0 {
+            4
+        } else if i == 1 {
+            16384
+        } else {
+            w
+        });
+        native.put_u64(batch, at + 16, if i == 0 {
+            2
+        } else if i == 1 {
+            16384
+        } else {
+            h
+        });
+    }
+}
+
+export fn test_kernel_ink_rectangles(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = pixel_format(work, 0, 0x16462004);
+    let plane = SdlPlane(5, 5, 20);
+    let dst = native.region(out, 0, 100);
+    let batch = native.region(work, 32, 72);
+    let x = n % 5;
+    let y = _draw(n, 1) % 5;
+    let w = _draw(n, 2) % 7;
+    let h = _draw(n, 3) % 7;
+    let visible_w = if x + w <= 5 {
+        w
+    } else {
+        5 - x
+    };
+    let visible_h = if y + h <= 5 {
+        h
+    } else {
+        5 - y
+    };
+    let pixels = 4 + visible_w * visible_h;
+    let color = 0x010203ff;
+    // A malformed final item must leave the first two unpainted.
+    for i in 0..3 {
+        ink_boxes(batch, x, y, w, h);
+        if i < 2 {
+            native.put_u64(batch, 56 + 8 * i, if n % 2 == 0 {
+                16385
+            } else {
+                ~0
+            });
+        }
+        let want = if i == 2 {
+            4
+        } else {
+            3
+        };
+        let limit = if i == 2 { pixels - 1 } else { pixels };
+        if ink_draw(dst, plane, fmt, batch, 3, color, b"add", limit) != want {
+            return violation(report, b"box dimension or budget status");
+        }
+        if !guard(out, 0) { return violation(report, b"partial write from invalid box batch"); }
+    }
+    ink_boxes(batch, x, y, w, h);
+    if ink_draw(dst, plane, fmt, batch, 3, color, b"add", pixels) != 0 {
+        return violation(report, b"exact clipped box budget");
+    }
+    for i in 0..25 {
+        let col = i % 5;
+        let row = i / 5;
+        let first = if col < 2 && row < 2 {
+            1
+        } else {
+            0
+        };
+        let last = if col >= x && row >= y && col < x + w && row < y + h {
+            1
+        } else {
+            0
+        };
+        if native.u32(native.view(dst), 4 * i) != 0xa5a5a5a5 + (first + last) * 0x01020300 {
+            return violation(report, b"box rounding, overlap or in-place compaction");
+        }
+    }
+    if !guard(out, 100) || !guard(work, 104) {
+        return violation(report, b"box extent");
+    }
+    return 0;
+}
+
+export fn test_kernel_ink_strips(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = pixel_format(work, 0, 0x16462004);
+    let plane = SdlPlane(5, 5, 20);
+    let dst = native.region(out, 0, 100);
+    let batch = native.region(work, 32, 24);
+    let color = n & 0xffffffff;
+    let axis = _draw(n, 0) % 5;
+    let upright = n % 2 == 0;
+    let sign = if n % 4 < 2 {
+        1.0
+    } else {
+        -1.0
+    };
+    let values = array[-16384.0, 16384.0, 16383.0];
+    // The first edge crosses the whole target. Its continuation misses
+    // entirely, so only the five clipped pixels count towards the budget.
+    for limit in 4..6 {
+        for i in 0..3 {
+            let along = values[i] * sign;
+            let fixed = math.from_int(axis);
+            native.put_f32(batch, 8 * i, if upright {
+                fixed
+            } else {
+                along
+            });
+            native.put_f32(batch, 8 * i + 4, if upright {
+                along
+            } else {
+                fixed
+            });
+        }
+        let status = ink_draw(dst, plane, fmt, batch, 2, color, b"none", limit);
+        if limit == 4 && (status != 4 || !guard(out, 0)) {
+            return violation(report, b"partial line beyond clipped budget");
+        }
+        if limit == 5 && status != 0 {
+            return violation(report, b"exact strip budget");
+        }
+    }
+    for i in 0..25 {
+        let at = if upright {
+            i % 5
+        } else {
+            i / 5
+        };
+        if native.u32(native.view(dst), i * 4) != (if at == axis {
+            color
+        } else {
+            0xa5a5a5a5
+        }) {
+            return violation(report, b"clipped horizontal or vertical strip");
+        }
+    }
+    if !guard(out, 100) || !guard(work, 56) {
+        return violation(report, b"strip extent");
+    }
+    return 0;
+}
+
+export fn test_kernel_ink_failures(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let fmt = pixel_format(work, 0, 0x16462004);
+    let rgb24 = pixel_format(work, 32, 0x17101803);
+    let plane = SdlPlane(1, 1, 4);
+    let dst = native.region(out, 0, 4);
+    let one = native.region(work, 64, 8);
+    let points = native.region(work, 64, 16);
+    let partial = native.region(work, 64, 15);
+    let color = n & 0xffffffff;
+    native.fill_u8(points, 0, 16, 0);
+    if ink_draw(native.region(out, 0, 3), plane, fmt, one, 0, color, b"none", 1) != 7 ||
+        ink_draw(out, SdlPlane(1, 1, 5), fmt, one, 1, color, b"none", 1) != 7 ||
+        ink_draw(dst, plane, native.slice(fmt, 0, 31), one, 1, color, b"none", 1) != 7 ||
+        ink_draw(dst, plane, fmt, one, 4, color, b"none", 1) != 7 ||
+        ink_draw(dst, plane, fmt, partial, 1, color, b"none", 2) != 1 ||
+        ink_draw(dst, plane, fmt, one, 2, color, b"none", 1) != 1 ||
+        ink_draw(dst, plane, fmt, points, 3, color, b"none", 1) != 1 ||
+        ink_draw(dst, plane, rgb24, one, 1, color, b"blend", 1) != 7 || !guard(out, 0) {
+        return violation(report, b"surface, format, record or operation error");
+    }
+    // The second point rounds out of view. A non-finite or oversized
+    // coordinate must still fail before the first point reaches the plane.
+    let large = 0x46800001 + _draw(n, 0) % 0x38ffffff;
+    let samples = array[large, large | 0x80000000, 0x7f800000, 0xff800000, 0x7fc00000 | (n & 0x3fffff)];
+    for i in 0..5 {
+        native.fill_u8(points, 0, 16, 0);
+        native.put_u32(points, 8 + (i % 2) * 4, samples[i]);
+        if ink_draw(dst, plane, fmt, points, 1, color, b"none", 1) != 2 || !guard(out, 0) {
+            return violation(report, b"invalid final coordinate partially painted points");
+        }
+    }
+    native.fill_u8(points, 0, 16, 0);
+    native.put_f32(points, 12, -0.5);
+    if ink_draw(dst, plane, fmt, points, 1, color, b"none", 1) != 0 ||
+        native.u32(native.view(dst), 0) != color || !guard(out, 4) || !guard(work, 80) {
+        return violation(report, b"negative half ties or point budget");
+    }
+    return 0;
+}

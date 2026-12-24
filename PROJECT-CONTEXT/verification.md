@@ -1593,6 +1593,11 @@ RGBA buffer untouched. Use odd deltas to test both halves of a byte.
 Raw indexed rows decode in order. Check the output guard from the
 first invalid pixel, since earlier pixels can already be visible.
 
+Run `python3 tools/contracts.py kernel.render --stage 2 --cases 4096 --seed 1023157 --sdk-coverage --timeout 1200`.
+The ink tests use additive blending to count overlapping rectangles.
+Keep the limit large enough for earlier items when testing an invalid
+final dimension. Test a one-pixel budget shortfall separately.
+
 Run `python3 tools/contracts.py kernel.drawing --stage 2 --cases 4096 --seed 1023157 --sdk-coverage --timeout 1200`.
 The drawing suite checks separately rounded channels and compares the line
 stepper with rational interpolation. Replay zero checks every pair of endpoints
