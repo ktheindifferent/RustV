@@ -98,9 +98,7 @@ struct Workers {
 pub struct Pool(Arc<Workers>);
 
 pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
-    if !(1..=4096).contains(&workers) {
-        return Err("worker count must be between 1 and 4096".into());
-    }
+    let workers = super::task_cache::state::rv__pool_workers(workers)?;
     let queue = Arc::new(Queue {
         waiting: Mutex::default(),
         available: Notify::new(),

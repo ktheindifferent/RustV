@@ -15,3 +15,33 @@ fn _worker_limit(int requested, int available, int ceiling) -> int {
     let capacity = if ceiling < available { ceiling } else { available };
     if requested == 0 || requested > capacity { capacity } else { requested }
 }
+
+// A receive appends one completed value to the caller's output and
+// reports whether there was a job. Native payloads need no Clone bound.
+fn gather(mut fn() -> result<bool> receive) -> result<unit> {
+    loop {
+        match receive() {
+            ok(more) { if !more { return ok(()); } }
+            err(issue) { return err(issue); }
+        }
+    }
+}
+
+// A failing callback or panicked task stops the group. Drain all cancelled
+// and already completed tasks, ignoring later errors and discarding values
+// so cleanup cannot obscure the original failure or grow the result.
+fn try_gather(mut fn(bool) -> result<bool> receive, fn() -> unit cancel) -> result<unit> {
+    loop {
+        match receive(true) {
+            ok(more) { if !more { return ok(()); } }
+            err(issue) {
+                cancel();
+                loop {
+                    if let ok(more) = receive(false) {
+                        if !more { return err(issue); }
+                    }
+                }
+            }
+        }
+    }
+}

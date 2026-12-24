@@ -20,3 +20,88 @@ fn test_task_capacity() -> result<unit> {
         ok(())
     })
 }
+
+// Compare the cache with a list ordered from oldest to newest. Use a
+// small key space to force replacements, promotions and slot reuse.
+fn test_task_cache_order() -> result<unit> {
+    trials(|n| {
+        let capacity = n%9;
+        let cache: task.Cache<int> = task.cache(capacity);
+        let mut order = list<text>();
+        let mut values = map<text,int>();
+        for step in 0..80 {
+            let draw_key = draw(n,2*step);
+            let key = if draw_key%11 == 0 { "" } else { f"é-{draw_key%11}" };
+            let op = draw(n,2*step+1)%16;
+            let before = map_get(values,key);
+            if op == 0 {
+                task.cache_clear(cache);
+                order = list<text>();
+                values = map<text,int>();
+            } else if op == 1 {
+                test.equal(task.cache_peek(cache,key),before);
+            } else {
+                let erase = op < 5;
+                let read = op >= 5 && op < 9;
+                if erase {
+                    task.cache_remove(cache,key);
+                    map_take(values,key);
+                } else if read {
+                    test.equal(task.cache_get(cache,key),before);
+                } else {
+                    task.cache_put(cache,key,step);
+                    put(values,key,step);
+                }
+                order = [for old in order if old != key { old }];
+                if map_contains(values,key) { push(order,key); }
+                if list_len(order) > capacity {
+                    let expired = list_remove(order,0);
+                    map_take(values,expired);
+                }
+            }
+            test.equal(task.cache_keys(cache),order);
+            test.equal(task.cache_peek(cache,key),map_get(values,key));
+        }
+        ok(())
+    })
+}
+
+fn test_task_slot_and_signals() -> result<unit> {
+    let slot: task.Slot<text> = task.slot();
+    let marks = task.signals();
+    for i in 0..64 {
+        let saved = task.slot_read(slot);
+        test.equal(saved.revision,i);
+        test.expect(task.slot_publish(slot,i,int_text(i)),"publish fresh revision");
+        test.expect(!task.slot_publish(slot,i,"old"),"reject stale revision");
+        let after = task.slot_read(slot);
+        test.equal(after.value,some(int_text(i)));
+        test.equal(after.revision,i+1);
+        task.mark(marks,"");
+        task.mark(marks,"");
+        test.expect(task.take_mark(marks,""),"missing mark");
+        test.expect(!task.take_mark(marks,""),"duplicate mark");
+    }
+    ok(())
+}
+
+fn test_task_gather_and_cleanup() -> result<unit> {
+    let plain: task.Group<int> = task.group();
+    task.submit(plain,7,|value| value+1);
+    test.equal(task.gather(plain)?,[8]);
+    test.equal(task.pending(plain),0);
+
+    let blocked = task.cancellation();
+    let jobs: task.Group<result<int>> = task.group();
+    task.submit(jobs,1,|value| -> result<int> {
+        task.wait_cancelled(blocked);
+        ok(value)
+    });
+    task.submit(jobs,2,|value| -> result<int> { err(f"job {value}") });
+    let outcome = task.try_gather(jobs);
+    test.equal(outcome,err("job 2"));
+    test.equal(task.pending(jobs),0);
+    task.submit(jobs,3,|value| -> result<int> { ok(value) });
+    test.equal(task.try_gather(jobs)?,[3]);
+    ok(())
+}

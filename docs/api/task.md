@@ -239,7 +239,7 @@ fn main() {
 
 ### `task.cache`
 
-Create a shared, text-keyed cache with a fixed entry capacity. Specify the value type on the binding if needed. Zero capacity retains no entries.
+Create a shared, text-keyed cache with a fixed entry capacity. Specify the value type on the binding if needed. Zero capacity retains no entries. A lookup updates recency without scanning the other keys. The cache grows on demand and reuses the slots of evicted or removed entries.
 
 ### `task.cache_put`
 
@@ -293,7 +293,7 @@ Snapshot a slot’s `revision` and optional `value` together. A subsequent publi
 
 ### `task.slot_publish`
 
-Store the supplied value and increment the revision only if it equals `expected`. A stale revision returns false with the slot unchanged. A successful publication returns true.
+Store the supplied value and increment the revision only if it equals `expected`. A stale revision or a revision already at the largest `int` returns false with the slot unchanged. A successful publication returns true.
 
 ## Limit a wait
 

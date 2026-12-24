@@ -321,6 +321,10 @@ UNICODE_TABLES := core/unicode_graphemes.bin core/unicode_words.bin core/unicode
 build/unicode_text.rs: $(UNICODE_SOURCES) $(UNICODE_TABLES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $(UNICODE_SOURCES))
 
+TASK_STATE := core/task_state.rv core/task_schedule.rv
+build/task_state.rs: $(TASK_STATE) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync --inline $(TASK_STATE))
+
 build/stats_series.rs: core/stats_series.rv build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $<)
 
@@ -430,7 +434,7 @@ build/gitbox_training_text.rs: ports/gitbox/training_text.rv build/rustv0 Makefi
 SDK_ARTIFACTS := $(addprefix build/,$(LIBRARIES)) $(SDK_PACKAGES) $(HOST_MANIFEST) build/sdk-deps.list
 SDK_SUPPORT := build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs build/file_identity.rs build/tree_walk.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_slices.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+SDK_SUPPORT += build/task_state.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 $(SDK_ARTIFACTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	@set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \
@@ -738,6 +742,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/uuid_native.rs build/uuid_native-stage2.rs
 	build/rustv2 emit-module core/task.rv -o build/task-stage2.rs
 	cmp build/task.rs build/task-stage2.rs
+	build/rustv2 emit-sync --inline $(TASK_STATE) -o build/task_state-stage2.rs
+	cmp build/task_state.rs build/task_state-stage2.rs
 	build/rustv2 emit-module core/system.rv -o build/system-stage2.rs
 	cmp build/system.rs build/system-stage2.rs
 	build/rustv2 emit-module core/stats.rv -o build/stats-stage2.rs

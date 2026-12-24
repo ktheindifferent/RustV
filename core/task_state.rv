@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The host lends exclusive ownership of the index for one operation.
+// Values stay in numbered slots and never move when the order changes.
+// Zero is the end of a chain. Other IDs are one greater than a list index.
+// Freed slots are linked through next and reused before growing the list.
+struct _Link(text key, int previous, int next);
+struct _Cache(int capacity, map<text,int> names, list<_Link> entries,
+              int oldest, int newest, int unused);
+
+fn cache(int capacity) -> _Cache {
+    _Cache(capacity, map<text,int>(), list<_Link>(), 0, 0, 0)
+}
+
+fn _unlink(mut _Cache index, int id) -> _Cache {
+    let previous = index.entries[id-1].previous;
+    let next = index.entries[id-1].next;
+    if previous == 0 { index.oldest = next; }
+    else { index.entries[previous-1].next = next; }
+    if next == 0 { index.newest = previous; }
+    else { index.entries[next-1].previous = previous; }
+    index
+}
+
+fn _append(mut _Cache index, int id) -> _Cache {
+    if index.newest == 0 { index.oldest = id; }
+    else { index.entries[index.newest-1].next = id; }
+    index.entries[id-1].previous = index.newest;
+    index.entries[id-1].next = 0;
+    index.newest = id;
+    index
+}
+
+fn cache_peek(_Cache index, text key) -> int {
+    option_unwrap_or(map_get(index.names, key), 0)
+}
+
+fn cache_get(mut _Cache index, text key) -> (_Cache, int) {
+    let id = cache_peek(index, key);
+    if id != 0 && id != index.newest {
+        index = _unlink(index, id);
+        index = _append(index, id);
+    }
+    (index, id)
+}
+
+fn cache_put(mut _Cache index, text key) -> (_Cache, int) {
+    if index.capacity == 0 { return (index, 0); }
+    let mut id = cache_peek(index, key);
+    if id != 0 {
+        if id == index.newest { return (index, id); }
+        index = _unlink(index, id);
+    } else {
+        if index.unused != 0 {
+            id = index.unused;
+            index.unused = index.entries[id-1].next;
+        } else if list_len(index.entries) == index.capacity {
+            id = index.oldest;
+            index = _unlink(index, id);
+            let expired = index.entries[id-1].key;
+            map_take(index.names, expired);
+        } else {
+            push(index.entries, _Link("", 0, 0));
+            id = list_len(index.entries);
+        }
+        index.entries[id-1].key = key;
+        put(index.names, key, id);
+    }
+    index = _append(index, id);
+    (index, id)
+}
+
+fn cache_remove(mut _Cache index, text key) -> (_Cache, int) {
+    let some(id) = map_take(index.names, key) else { return (index, 0); };
+    index = _unlink(index, id);
+    index.entries[id-1] = _Link("", 0, index.unused);
+    index.unused = id;
+    (index, id)
+}
+
+fn cache_keys(_Cache index) -> list<text> {
+    let mut result_keys = list<text>();
+    let mut id = index.oldest;
+    while id != 0 {
+        push(result_keys, index.entries[id-1].key);
+        id = index.entries[id-1].next;
+    }
+    result_keys
+}
+
+fn cache_clear(_Cache index) -> _Cache {
+    cache(index.capacity)
+}
+
+// Marks coalesce. A take both observes and removes a pending key.
+type _Marks = map<text,bool>;
+
+fn signals() -> _Marks { map<text,bool>() }
+
+fn mark(mut _Marks signals, text key) -> _Marks {
+    put(signals, key, true);
+    signals
+}
+
+fn marked(_Marks signals, text key) -> bool {
+    map_contains(signals, key)
+}
+
+fn take_mark(mut _Marks signals, text key) -> (_Marks, bool) {
+    let pending = option_unwrap_or(map_take(signals, key), false);
+    (signals, pending)
+}
+
+// Never wrap a revision back to one a reader could have observed.
+fn slot_publish(int revision, int expected) -> option<int> {
+    if revision != expected || revision == 0xffffffffffffffff { return none(); }
+    some(revision + 1)
+}

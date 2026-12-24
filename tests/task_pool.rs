@@ -27,6 +27,7 @@ mod policy {
             None
         }
     }
+    use rustv_std::RvAction;
     include!("../build/task.rs");
 
     #[tokio::test]
@@ -229,4 +230,84 @@ async fn closing_drains_accepted_jobs_and_rejects_waiters() {
         second.unwrap();
     })
     .await;
+}
+
+// A native payload can call back into the cache during Drop. Allow a
+// helper to observe the cache before each destructor returns. A timeout
+// bounds the failure if a regression drops the old value under the lock.
+#[tokio::test]
+async fn cache_payload_cleanup_can_reenter() {
+    struct Probe(Cache<Probe>, Arc<AtomicUsize>);
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            let cache = self.0.clone();
+            let runtime = tokio::runtime::Handle::current();
+            let (finished, done) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let keys = runtime.block_on(rv_cache_keys(cache));
+                let _ = finished.send(keys);
+            });
+            if done.recv_timeout(Duration::from_secs(5)).is_ok() {
+                self.1.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    let ready = Arc::new(AtomicUsize::new(0));
+    let cache = rv_cache(1).await;
+    for key in ["a", "a", "b"] {
+        rv_cache_put(
+            cache.clone(),
+            key.into(),
+            Probe(cache.clone(), ready.clone()),
+        )
+        .await;
+    }
+    rv_cache_remove(cache.clone(), "b".into()).await;
+    rv_cache_put(
+        cache.clone(),
+        "c".into(),
+        Probe(cache.clone(), ready.clone()),
+    )
+    .await;
+    rv_cache_clear(cache).await;
+    assert_eq!(ready.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn saturating_retry_steps() {
+    assert!(retry_start(0, 1, 1).is_err());
+    assert_eq!(retry_start(4, u64::MAX, 10), Ok(10));
+    assert_eq!(retry_next(4, 1, 0, 10), Some((2, 0)));
+    assert_eq!(retry_next(4, 2, 4, 10), Some((3, 8)));
+    assert_eq!(retry_next(4, 3, 8, 10), Some((4, 10)));
+    let max = u64::MAX;
+    assert_eq!(retry_next(max, max - 1, max / 2 + 1, max), Some((max, max)));
+    assert_eq!(retry_next(max, max, max, max), None);
+}
+
+#[tokio::test]
+async fn gather_moves_non_clone_results_and_drains_errors() {
+    struct Ticket(u64);
+    let first = rv_group().await;
+    rv_submit(first.clone(), 7, |n| async move { Ticket(n) }).await;
+    let ready = tokio::spawn(rv_gather(first)).await.unwrap().unwrap();
+    assert_eq!(ready.as_slice()[0].0, 7);
+
+    let second = rv_group::<Result<Ticket, String>>().await;
+    rv_submit(second.clone(), (), |()| pending()).await;
+    rv_submit(second.clone(), (), |()| async {
+        Err("first failure".into())
+    })
+    .await;
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::spawn(rv_try_gather(second.clone())),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(matches!(outcome, Err(e) if e == "first failure"));
+    assert_eq!(rv_pending(second.clone()).await, 0);
+    rv_submit(second.clone(), 9, |n| async move { Ok(Ticket(n)) }).await;
+    assert_eq!(rv_try_gather(second).await.unwrap().as_slice()[0].0, 9);
 }

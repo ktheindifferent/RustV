@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The scheduler supplies machine limits, wait primitives and ready jobs.
+// Keep decisions independent of Tokio and the clock.
+
+fn _channel_capacity(int capacity, int addressable, int permits) -> result<int> {
+    if capacity > addressable { return err("capacity too large"); }
+    if capacity == 0 || capacity > permits { return err("invalid channel capacity"); }
+    ok(capacity)
+}
+
+fn _pool_workers(int workers) -> result<int> {
+    if workers < 1 || workers > 4096 { return err("worker count must be between 1 and 4096"); }
+    ok(workers)
+}
+
+fn _map_limit(int limit, int count) -> result<int> {
+    if limit == 0 { return err("parallel map needs a positive limit"); }
+    ok(if limit > count { count } else { limit })
+}
+
+// Empty inputs are handled by the caller before constructing any waits.
+// Each sweep starts one position later. Stop on the first ready message.
+fn _select_index(int start, int offset, int size) -> int {
+    let rest = size - start;
+    if offset >= rest { offset - rest } else { start + offset }
+}
+
+fn _retry_start(int attempts, int initial, int ceiling) -> result<int> {
+    if attempts == 0 { return err("retry needs a positive attempt count"); }
+    ok(if initial > ceiling { ceiling } else { initial })
+}
+
+// The initial delay is already bounded. Saturate before doubling, and
+// check the attempt number before adding one, even at the largest int.
+fn _retry_next(int attempts, int attempt, int delay, int ceiling) -> option<(int,int)> {
+    if attempt >= attempts { return none(); }
+    let later = if delay >= ceiling - delay { ceiling } else { delay + delay };
+    some((attempt + 1, later))
+}

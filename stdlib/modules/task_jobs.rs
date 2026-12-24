@@ -64,29 +64,56 @@ pub async fn rv_cancel_group<T: 'static>(group: Group<T>) {
     group.tasks.lock().unwrap().abort_all();
 }
 
-pub async fn rv_gather<T: 'static>(group: Group<T>) -> Result<RvList<T>, String> {
-    let mut results = Vec::new();
-    while let Some(value) = rv_next(group.clone()).await? {
-        results.push(value);
+// A named action keeps the group and results in a single owner. The
+// runtime moves each value directly from the JoinSet into its output.
+struct Collect<T, U> {
+    group: Group<T>,
+    output: Vec<U>,
+}
+
+impl<T: 'static> rustv_std::RvAction<(), Result<bool, String>> for Collect<T, T> {
+    async fn rv_invoke(&mut self, (): ()) -> Result<bool, String> {
+        let Some(value) = rv_next(self.group.clone()).await? else {
+            return Ok(false);
+        };
+        self.output.push(value);
+        Ok(true)
     }
-    Ok(RvList::from_vec(results))
+}
+
+impl<T: 'static> rustv_std::RvAction<(bool,), Result<bool, String>>
+    for Collect<Result<T, String>, T>
+{
+    async fn rv_invoke(&mut self, (keep,): (bool,)) -> Result<bool, String> {
+        let Some(value) = rv_next(self.group.clone()).await? else {
+            return Ok(false);
+        };
+        let value = value?;
+        if keep {
+            self.output.push(value);
+        }
+        Ok(true)
+    }
+}
+
+pub async fn rv_gather<T: 'static>(group: Group<T>) -> Result<RvList<T>, String> {
+    let mut jobs = Collect {
+        group,
+        output: Vec::new(),
+    };
+    super::task::policy::rv_gather(&mut jobs).await?;
+    Ok(RvList::from_vec(jobs.output))
 }
 
 pub async fn rv_try_gather<T: 'static>(
     group: Group<Result<T, String>>,
 ) -> Result<RvList<T>, String> {
-    let mut results = Vec::new();
-    loop {
-        match rv_next(group.clone()).await {
-            Ok(None) => return Ok(RvList::from_vec(results)),
-            Ok(Some(Ok(value))) => results.push(value),
-            Err(error) | Ok(Some(Err(error))) => {
-                rv_cancel_group(group.clone()).await;
-                while !matches!(rv_next(group.clone()).await, Ok(None)) {}
-                return Err(error);
-            }
-        }
-    }
+    let mut jobs = Collect {
+        group: group.clone(),
+        output: Vec::new(),
+    };
+    super::task::policy::rv_try_gather(&mut jobs, move || rv_cancel_group(group.clone())).await?;
+    Ok(RvList::from_vec(jobs.output))
 }
 
 /// A JoinSet aborts unfinished work on drop, including when the caller
@@ -103,10 +130,7 @@ where
     TryJob: Fn(T) -> Fut,
     Fut: Future<Output = Result<U, String>> + Send + 'static,
 {
-    if limit == 0 {
-        return Err("parallel map needs a positive limit".into());
-    }
-    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let limit = super::task_cache::state::rv__map_limit(limit, values.len() as u64)? as usize;
     let mut jobs = JoinSet::new();
     let mut input = values.elements().enumerate();
     let mut output = Vec::with_capacity(values.len());
@@ -205,21 +229,20 @@ macro_rules! __rustv_attempts {
         #[allow(unused_mut)]
         let mut callback = $callback;
         async move {
-            if attempts == 0 {
-                return Err(String::from("retry needs a positive attempt count"));
-            }
-            let mut delay = first.min(cap);
-            for attempt in 1..=attempts {
+            let mut delay = $crate::task::retry_start(attempts, first, cap)?;
+            let mut attempt = 1;
+            loop {
                 let outcome: Result<_, String> = callback(attempt).await;
-                match outcome {
-                    Err(_) if attempt < attempts => {
-                        $crate::task::backoff(delay).await;
-                        delay = delay.saturating_mul(2).min(cap);
-                    }
-                    result => return result,
+                if outcome.is_ok() {
+                    return outcome;
                 }
+                let Some((next, later)) = $crate::task::retry_next(attempts, attempt, delay, cap) else {
+                    return outcome;
+                };
+                $crate::task::backoff(delay).await;
+                attempt = next;
+                delay = later;
             }
-            unreachable!()
         }
     }};
     ($token:expr, $attempts:expr, $delay:expr, $max:expr, $callback:expr) => {

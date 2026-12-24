@@ -1308,6 +1308,19 @@ and file filters against the active backend on every host.
 
 ## Tasks
 
+`core/task_state.rv` keeps one-based links for the least and most
+recently used cache entries and a chain of vacant slots. The host
+moves the index into each mutation while the mutex is held. Cloning a
+shared index for a write would copy every key. `stdlib/modules/task_cache.rs`
+drops displaced native values after releasing their guards, which lets
+a destructor safely access its owner. `tests/task_pool.rs` covers reentry
+and `tests/contracts/stdlib/task.rv` compares operations to a list model.
+
+`core/task_schedule.rv` clips retry delays before doubling. The inline
+`__rustv_attempts!` macro keeps lending callbacks in the caller's future
+so the backend can check whether a spawned task is sendable. Test retry
+timing with `tests/task_clock.rv`.
+
 `stdlib/modules/task_channels.rs` stores the earliest absolute deadline in each cancellation token. Poll the clock before messages, including at the exact boundary, and rotate the first receiver per left inbox for `select_pair`. Awaiting `task.next_until` can be cancelled without consuming the group result. Check cancellation again in `io_writer.rs` immediately before persisting the temporary file. An OS replacement already in progress must report its actual result.
 
 `bootstrap/test_time.rs` splits a bounded trace by case. `stdlib/test_clock.rs` runs a single paused Tokio scheduler per isolated test and supplies advances from the trace. Timeouts, retry backoff and the monotonic timer use the scheduler clock. Keep real network, filesystem and worker tests outside that runtime. Run `python3 tests/task_deadlines.py` for staged publication, ties, wakeups, trace divergence and 100 independent replays on each side of the deadline.

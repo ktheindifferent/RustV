@@ -124,6 +124,9 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
+    "task.cache", "task.cache_get", "task.cache_put", "task.cache_peek", "task.cache_clear",
+    "task.cache_remove", "task.cache_keys", "task.slot_publish",
     "io.local_read_line", "io.local_write_line",
     "io.stage", "io.stage_detailed", "io.commit", "io.commit_detailed", "io.discard",
     "io.commit_until", "io.commit_until_detailed",
@@ -244,6 +247,7 @@ def rustv_sources():
     yield "stats", ROOT / "core/stats_columns.rv"
     yield "stats", ROOT / "core/stats_fields.rv"
     yield "stats", ROOT / "core/stats_table.rv"
+    yield "task", ROOT / "core/task_state.rv"
 
 
 def lantern_sources(root=ROOT):

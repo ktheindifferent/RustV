@@ -148,6 +148,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("bytes", [ROOT / "core" / (name + ".rv")
                         for name in ("bytes", "byte_search", "byte_runs", "byte_segments", "utf8_decode")], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
+    translate("task_state", [ROOT / "core/task_state.rv", ROOT / "core/task_schedule.rv"], "emit-sync", "--inline")
     translate("hash", [ROOT / f"core/{name}.rv" for name in ("hash", "blake3", "blake3_compress", "blake3_files")],
               "emit-sync", "--inline")
     translate("zip_writer", [ROOT / "core/zip_layout.rv", ROOT / "core/zip_writer.rv"], "emit-sync")

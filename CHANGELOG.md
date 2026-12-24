@@ -150,6 +150,10 @@
 
 ### Changed
 
+- [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
+
+- [Hashing](docs/api/hash.md) uses RustV for BLAKE3 snapshots, keyed hashes, key derivation and extended output on native targets, compiled WebAssembly and the playground. Native `hash.mapped` uses bounded reads and reusable workers. Keep the source file stable until it returns. Rust hosts importing `blake3`, `rayon-core`, `memmap2` or their private dependencies should declare them in Cargo.
+
 - Passing a list to a RustV implementation of text, bytes, CSV, JSON and other SDK operations can reuse its storage even when the caller keeps a copy. The first write still isolates the modified list. Reassigning a local with a call such as `rows = append(rows, i + 1)` can reuse its storage when the other arguments calculate values without reading it.
 
 - RustV checks [clipboard writes and notifications](docs/api/system.md) and formats desktop messages. The helper protocols preserve the same byte limits, Unicode text and escaping.
@@ -443,8 +447,6 @@ This release includes the 0.0.5 and 0.0.6 development snapshots documented below
 - [Compiler profiling](docs/toolchain.md#profile-translation) and [native program benchmarks](docs/toolchain.md#measure-heap-use-in-native-programs) report allocations, total allocated bytes and peak live bytes. Compare drivers on the same inputs and keep DHAT reports for individual allocation sites. Linux hosts with access to `perf` can also measure user instructions. Both tools reject partial or duplicate counts. Translation benchmarks require fresh output for every sample. `tools/compare_frontend.py` checks input and output hashes across runs and summarizes timing ranges, profiles and editor latency. [Save an editor workload](docs/toolchain.md#replay-editor-changes) with `tools/bench_edits.py --emit-stream` to profile the same requests across compilers.
 
 ### Changed
-
-- [Hashing](docs/api/hash.md) uses RustV for BLAKE3 snapshots, keyed hashes, key derivation and extended output on native targets, compiled WebAssembly and the playground. Native `hash.mapped` uses bounded reads and reusable workers. Keep the source file stable until it returns. Rust hosts importing `blake3`, `rayon-core`, `memmap2` or their private dependencies should declare them in Cargo.
 
 - A trait with a direct or inherited `send` bound guarantees that its native methods can move between threads while suspended. This allows stored closures to call them through a generic receiver. If an implementation holds a non-sendable generic argument across a call, add `send` to that argument's type bound or finish using it before the call.
 

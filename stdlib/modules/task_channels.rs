@@ -171,10 +171,11 @@ pub async fn rv_channel(capacity: u64) -> Result<Channel, String> {
 }
 
 pub async fn rv_channel_of<T>(capacity: u64) -> Result<Channel<T>, String> {
-    let n = usize::try_from(capacity).map_err(|_| "capacity too large")?;
-    if n == 0 || n > tokio::sync::Semaphore::MAX_PERMITS {
-        return Err("invalid channel capacity".into());
-    }
+    let n = super::task_cache::state::rv__channel_capacity(
+        capacity,
+        usize::MAX as u64,
+        tokio::sync::Semaphore::MAX_PERMITS as u64,
+    )? as usize;
     let (sender, receiver) = mpsc::channel(n);
     Ok(Channel {
         p_sender: sender,
@@ -313,7 +314,9 @@ pub async fn rv_select<T>(receivers: RvList<Receiver<T>>) -> Option<Selected<T>>
     poll_fn(|cx| {
         let mut pending = false;
         for offset in 0..waits.len() {
-            let index = (start + offset) % waits.len();
+            let index = super::task_cache::state::rv__select_index(
+                start as u64, offset as u64, waits.len() as u64,
+            ) as usize;
             let Some(wait) = &mut waits[index] else {
                 continue;
             };

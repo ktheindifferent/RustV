@@ -1,6 +1,6 @@
 //! RustV standard module implementations. The compiler imports only requested namespaces.
 use rustv_std::{prelude::TaskFuture, worker, RvList};
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 // Synchronous RustV modules share one runtime inside the native SDK.
 mod native_core {
@@ -154,34 +154,24 @@ pub mod task {
     pub use super::task_channels::*;
     pub use super::task_jobs::*;
     pub use super::task_pool::*;
-    use super::*;
 
     mod host {
         pub(super) async fn rv_available_cpus() -> Option<u64> {
             std::thread::available_parallelism().ok().map(|count| count.get() as u64)
         }
     }
-    mod policy {
+    pub(super) mod policy {
         #![allow(unused_braces, unused_parens, non_snake_case)]
         use super::host;
+        use rustv_std::RvAction;
         include!(concat!(env!("RUSTV_CORE_DIR"), "/task.rs"));
     }
     pub use policy::rv_cpu_count;
     pub(crate) use policy::rv__worker_limit as worker_limit;
 
-    pub type Signals = Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>;
-    pub async fn rv_signals() -> Signals {
-        Signals::default()
-    }
-    pub async fn rv_mark(signals: Signals, key: String) {
-        signals.lock().unwrap().insert(key);
-    }
-    pub async fn rv_marked(signals: Signals, key: String) -> bool {
-        signals.lock().unwrap().contains(&key)
-    }
-    pub async fn rv_take_mark(signals: Signals, key: String) -> bool {
-        signals.lock().unwrap().remove(&key)
-    }
+    // The inline retry macro is also expanded in client crates.
+    #[doc(hidden)]
+    pub use super::task_cache::state::{rv__retry_next as retry_next, rv__retry_start as retry_start};
 }
 
 pub mod error;
