@@ -206,6 +206,9 @@ function sdkBindings(vm, def) {
     bind("encoding.u64_le", "int", byteReply);
     fallible("encoding.uint_le encoding.uint_be", "int int", byteReply);
     bind("encoding.read_uint_le encoding.read_uint_be", "bytes int int", optional(BigInt));
+    bind("crypto.hmac_sha256", "bytes bytes", fromHex);
+    bind("crypto.verify_hmac_sha256", "bytes bytes bytes");
+    fallible("crypto.hkdf_sha256", "bytes bytes bytes int", fromHex);
     const hasher = handle("hash.Blake3");
     bind("hash.crc32 hash.adler32", "bytes", BigInt);
     bind("hash.crc32_append hash.adler32_append", "int bytes", BigInt);

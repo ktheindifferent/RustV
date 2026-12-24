@@ -53,6 +53,8 @@ pub mod csv {
 pub mod encoding;
 #[path = "../stdlib/modules/collections.rs"]
 pub mod collections;
+#[path = "../stdlib/modules/auth.rs"]
+pub mod crypto;
 #[cfg(not(feature = "console-only"))]
 #[path = "../stdlib/modules/color.rs"]
 pub mod color;

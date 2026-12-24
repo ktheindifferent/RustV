@@ -276,7 +276,7 @@ build/cli.rs: $(CLI_HELPERS)
 build/cuid.rs: core/cuid_state.rv core/sha3.rv
 build/uuid_native.rs: core/uuid.rv core/uuid_clock.rv
 
-DIGEST_SOURCES := core/digest_blocks.rv core/sha1.rv core/sha1_api.rv core/uuid_digest.rv core/sha256.rv core/sha256_api.rv
+DIGEST_SOURCES := core/digest_blocks.rv core/sha1.rv core/sha1_api.rv core/uuid_digest.rv core/sha256.rv core/sha256_api.rv core/auth.rv
 build/digests.rs: $(DIGEST_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
 
@@ -494,7 +494,7 @@ vsix:
 docs-toolchain:
 	python3 tools/build_web_frontend.py --fetch
 
-WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,cli.rs color.rs csv_format.rs docopt.rs hash.rs json_value.rs record_values.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs uuid.rs) bootstrap/texture.rs
+WEB_SDK_SOURCES := native/polygons.rs native/replay_format.rs native/clips.rs build/sound.rs $(wildcard playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,auth.rs cli.rs color.rs csv_format.rs docopt.rs hash.rs json_value.rs record_values.rs qr.rs raster.rs raster_filters.rs sdl.rs sdl_bitmap.rs sdl_stream.rs sdl_audio_stream.rs sdl_wave.rs sdl_mesh.rs sdl_draw.rs sdl_index.rs sdl_pixels.rs sdl_stamp.rs stats.rs stats_series.rs storage.rs toml.rs uuid.rs) bootstrap/texture.rs
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs byte_storage.rs byte_segments.rs url.rs seq.rs seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += build/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
 WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/toml.rs build/color.rs build/qr.rs build/raster.rs

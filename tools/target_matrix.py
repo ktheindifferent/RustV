@@ -89,6 +89,7 @@ def generate(api, worker):
     client.update(name for name, *_ in rustv_exports(ROOT / "core/http_json.rv"))
     seeded = {name for source in ("random", "seeded")
               for name, *_ in rustv_exports(ROOT / f"core/{source}.rv")}
+    auth = exports("stdlib/modules/auth.rs")
     encodings = {name for source in ("encoding", "encoding_sync")
                  for name, *_ in rustv_exports(ROOT / f"core/{source}.rv")}
     csv = exports("stdlib/modules/csv_format.rs") | exports("stdlib/modules/csv_typed.rs")
@@ -127,6 +128,8 @@ def generate(api, worker):
                 status = status.replace("S", "-").replace("W", "-")
             if group == "url" and member not in {"ip", "segment", "decode_segment"}:
                 status = status.replace("S", "-")
+            if group == "crypto" and member not in auth:
+                status = status.replace("W", "-")
             if group == "encoding" and member not in encodings:
                 status = status.replace("S", "-")
             if group == "unicode" and member != "from_utf16" and not member.startswith("utf16"):

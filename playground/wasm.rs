@@ -97,6 +97,8 @@ mod encoding {
     use crate as rustv_modules;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/encoding.rs"));
 }
+#[path = "../stdlib/modules/auth.rs"]
+mod crypto;
 #[path = "../stdlib/modules/color.rs"]
 mod color;
 #[allow(unused_imports)]

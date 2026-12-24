@@ -124,6 +124,7 @@ RUSTV_MODULES = ("algorithms", "archive", "arduino", "audio", "autodiff", "binar
 # Take the user-facing parameter names and types from the SDK adapter
 # while retaining the RustV implementation for source links and tests.
 ADAPTER_SIGNATURES = {
+    "crypto.verify_hmac_sha256",
     "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
     "task.cache", "task.cache_get", "task.cache_put", "task.cache_peek", "task.cache_clear",
     "task.cache_remove", "task.cache_keys", "task.slot_publish",
@@ -241,6 +242,7 @@ def rustv_sources():
     yield "uuid", ROOT / "core/uuid_native.rv"
     yield "encoding", ROOT / "core/sha1_api.rv"
     yield "encoding", ROOT / "core/sha256_api.rv"
+    yield "crypto", ROOT / "core/auth.rv"
     yield "ids", ROOT / "core/object_id.rv"
     yield "ids", ROOT / "core/cuid.rv"
     yield "ids", ROOT / "core/cuid_state.rv"

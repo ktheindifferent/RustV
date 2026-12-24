@@ -152,6 +152,8 @@
 
 - [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. [Task trials](docs/contract-tests.md#check-task-limits-and-cleanup) check queue ordering, cache links, revision exhaustion and cleanup after job failures. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
 
+- [HMAC-SHA256 and HKDF-SHA256](docs/api/crypto.md) use RustV on native targets, compiled WebAssembly and the playground. Verification requires a complete 32-byte tag. Native calls still run on workers.
+
 - [Hashing](docs/api/hash.md) uses RustV for BLAKE3 snapshots, keyed hashes, key derivation and extended output on native targets, compiled WebAssembly and the playground. Native `hash.mapped` uses bounded reads and reusable workers. Keep the source file stable until it returns. [Hash trials](docs/contract-tests.md#check-hash-snapshots-and-file-ranges) check file splits, key lengths, reader positions and output windows through the largest byte offset. Rust hosts importing `blake3`, `rayon-core`, `memmap2` or their private dependencies should declare them in Cargo.
 
 - Passing a list to a RustV implementation of text, bytes, CSV, JSON and other SDK operations can reuse its storage even when the caller keeps a copy. The first write still isolates the modified list. Reassigning a local with a call such as `rows = append(rows, i + 1)` can reuse its storage when the other arguments calculate values without reading it.

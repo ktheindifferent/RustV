@@ -22,6 +22,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Standard library ports
 
+- HMAC-SHA256 and HKDF-SHA256 share the RustV SHA-256 implementation on native and web targets. The SDK retains `constant_time_eq` for verification and AWS-LC for native cryptographic operations and TLS. See [the library notes](library.md).
+
 - `core/hash.rv`, `core/blake3.rv`, `core/blake3_compress.rv` and `core/blake3_files.rv` handle BLAKE3, including key derivation, output seeking and parallel subtrees. `stdlib/modules/hash_files.rs` hosts file and thread operations. `hash.equal` retains `constant_time_eq` for equal-length buffers. Run `make build/hash.rs` and `python3 tools/contracts.py stdlib.hash --stage 2` after rebuilding the SDK.
 
 When adapting a flat list to a second generated runtime, use

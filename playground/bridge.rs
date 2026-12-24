@@ -786,6 +786,15 @@ async fn dispatch(op: &str, v: &Value) -> Reply {
         "encoding.unhex" => byte_reply(crate::encoding::rv_unhex(text(a)?).await?),
         "encoding.base64" => Ok(json!(crate::encoding::rv_base64(bytes(a)?).await)),
         "encoding.decode64" => byte_reply(crate::encoding::rv_decode64(text(a)?).await?),
+        "crypto.hmac_sha256" => Ok(json!(wire_hex(
+            crate::crypto::rv_hmac_sha256(bytes(a)?, bytes(b)?).await
+        ))),
+        "crypto.verify_hmac_sha256" => Ok(json!(
+            crate::crypto::rv_verify_hmac_sha256(bytes(a)?, bytes(b)?, bytes(c)?).await
+        )),
+        "crypto.hkdf_sha256" => Ok(json!(wire_hex(
+            crate::crypto::rv_hkdf_sha256(bytes(a)?, bytes(b)?, bytes(c)?, number(&v[4])?).await?
+        ))),
         "hash.adler32" => Ok(json!(hash::rv_adler32(bytes(a)?).await)),
         "hash.crc32" => Ok(json!(hash::rv_crc32(bytes(a)?).await)),
         "hash.adler32_append" => Ok(json!(hash::rv_adler32_append(number(a)?, bytes(b)?).await)),

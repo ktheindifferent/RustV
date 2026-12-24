@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// HMAC-SHA256 (RFC 2104) and HKDF-SHA256 (RFC 5869). A prepared key
+// holds the two SHA-256 states after hashing one 64-byte pad each.
+// The extract result and expansion blocks stay in fixed-width arrays.
+use std bytes as buf;
+
+type _Tag256 = array<u8, 32>;
+type _KeyBlock = array<u8, 64>;
+struct _Mac256(_Sha256 inner, _Sha256 outer);
+
+fn _mac_int(u8 value) -> int { option_unwrap_or(to_int(value), 0) }
+
+fn _mac_prepare(_KeyBlock block) -> _Mac256 {
+    let inner = _sha256_feed(_sha256_start(), 64, |i| _mac_int(block[i] ^ 0x36u8));
+    let outer = _sha256_feed(_sha256_start(), 64, |i| _mac_int(block[i] ^ 0x5cu8));
+    _Mac256(inner, outer)
+}
+
+fn _mac_tag_key(_Tag256 tag) -> _Mac256 {
+    let mut block = array[0u8; 64];
+    for i in 0..32 { block[i] = tag[i]; }
+    _mac_prepare(block)
+}
+
+fn _mac_key(bytes key) -> _Mac256 {
+    let n = buf.len(key);
+    if n > 64 {
+        let state = _sha256_feed(_sha256_start(), n, |i| byte_at(key, i));
+        return _mac_tag_key(_sha256_bytes(state));
+    }
+    let mut block = array[0u8; 64];
+    for i in 0..n { block[i] = option_unwrap_or(to_u8(byte_at(key, i)), 0u8); }
+    _mac_prepare(block)
+}
+
+fn _mac_final(_Sha256 inner, _Sha256 outer) -> _Tag256 {
+    let tag = _sha256_bytes(inner);
+    _sha256_bytes(_sha256_feed(outer, 32, |i| _mac_int(tag[i])))
+}
+
+fn _mac_tag(bytes key, bytes data) -> _Tag256 {
+    let pads = _mac_key(key);
+    let inner = _sha256_feed(pads.inner, buf.len(data), |i| byte_at(data, i));
+    _mac_final(inner, pads.outer)
+}
+
+fn hmac_sha256(bytes key, bytes data) -> bytes {
+    let tag = _mac_tag(key, data);
+    let mut out = list<int>();
+    for i in 0..32 { push(out, _mac_int(tag[i])); }
+    option_unwrap_or(buf.from_octets(out), b"")
+}
+
+// The SDK adapter supplies its fixed-time byte comparison.
+fn verify_hmac_sha256(bytes key, bytes data, bytes tag, fn(bytes, bytes) -> bool equal) -> bool {
+    buf.len(tag) == 32 && equal(hmac_sha256(key, data), tag)
+}
+
+fn hkdf_sha256(bytes secret, bytes salt, bytes context, int count) -> result<bytes> {
+    if count == 0 || count > 255*32 {
+        return err("HKDF-SHA256 length must be between 1 and 8160 bytes");
+    }
+    // An empty key and 32 zero bytes give the same padded key block.
+    let pads = _mac_tag_key(_mac_tag(salt, secret));
+    let mut previous = array[0u8; 32];
+    let mut out = list<int>();
+    let mut counter = 1;
+    while list_len(out) < count {
+        let mut inner = pads.inner;
+        if counter > 1 {
+            inner = _sha256_feed(inner, 32, |i| _mac_int(previous[i]));
+        }
+        inner = _sha256_feed(inner, buf.len(context), |i| byte_at(context, i));
+        inner = _sha256_feed(inner, 1, |i| counter);
+        previous = _mac_final(inner, pads.outer);
+        for i in 0..32 {
+            if list_len(out) == count { break; }
+            push(out, _mac_int(previous[i]));
+        }
+        counter += 1;
+    }
+    let some(material) = buf.from_octets(out) else { return err("HKDF-SHA256 derivation failed"); };
+    ok(material)
+}

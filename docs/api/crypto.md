@@ -1,6 +1,6 @@
 # Authenticate data and verify signatures
 
-Use `std crypto` in native programs for random bytes, HMAC, HKDF, AES-GCM and Ed25519. The SDK supplies the AWS-LC implementation. Data, keys, tags and signatures are byte strings. Use [`encoding`](encoding.md) to convert text and bytes. Each example generates its own temporary keys.
+Use `std crypto` for HMAC-SHA256 and HKDF-SHA256 in native programs, compiled WebAssembly and the playground. The RustV implementation uses the same SHA-256 as `encoding.sha256`. Native programs also have random bytes, AES-GCM and Ed25519 through AWS-LC. Data, keys, tags and signatures are byte strings. Use [`encoding`](encoding.md) to convert text and bytes. The native encryption and signing examples generate fresh keys.
 
 ## Seal a message
 
@@ -39,20 +39,25 @@ Check the tag and recover the plaintext. Pass the key, nonce, tagged ciphertext 
 
 ## Check a message with a shared key
 
-Two participants who share a secret can derive matching keys for a purpose. This example uses a context label for scoreboard messages and checks the tag against the original and edited messages.
+Two participants who share a secret can derive matching keys for a purpose. This example uses a context label for scoreboard messages and checks the tag against the original and edited messages. The input bytes and salt are public test values from [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869#appendix-A.1). Keep real secrets out of source files and playgrounds.
 
-```rustv
+```rustv playground
 use std crypto;
 
 fn main() -> result<unit> {
-    let secret = crypto.random_bytes(32)?;
-    let salt = crypto.random_bytes(16)?;
+    let secret = hex"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b";
+    let salt = hex"000102030405060708090a0b0c";
     let key = crypto.hkdf_sha256(secret, salt, b"scoreboard/v1", 32)?;
     let tag = crypto.hmac_sha256(key, b"Owls 4");
     if crypto.verify_hmac_sha256(key, b"Owls 4", tag) { print("Original"); }
     if !crypto.verify_hmac_sha256(key, b"Owls 5", tag) { print("Edited"); }
     return ok(());
 }
+```
+
+```text
+Original
+Edited
 ```
 
 ### `crypto.hkdf_sha256`

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Native bindings to the SDK's AWS-LC provider. Keep message authentication,
-//! nonce generation, signature checks and key derivation in the provider.
+//! AWS-LC supplies entropy, AES-GCM and Ed25519. Message authentication
+//! and key derivation share the RustV SHA-256 core with web builds.
+#[path = "auth.rs"]
+mod auth;
+pub use auth::{rv_hkdf_sha256, rv_hmac_sha256, rv_verify_hmac_sha256};
+
 use aws_lc_rs::{
     aead::{Aad, Nonce, RandomizedNonceKey, AES_256_GCM},
-    hkdf, hmac, rand,
+    rand,
     signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519},
 };
 use rustv_std::worker;
@@ -17,54 +21,6 @@ pub async fn rv_random_bytes(count: u64) -> Result<Arc<[u8]>, String> {
         let mut bytes = vec![0; count as usize];
         rand::fill(&mut bytes).map_err(|_| "random source unavailable")?;
         Ok(Arc::from(bytes))
-    })
-    .await
-}
-
-pub async fn rv_hmac_sha256(key: Arc<[u8]>, data: Arc<[u8]>) -> Arc<[u8]> {
-    worker(move || {
-        let key = hmac::Key::new(hmac::HMAC_SHA256, &key);
-        Arc::from(hmac::sign(&key, &data).as_ref())
-    })
-    .await
-}
-
-pub async fn rv_verify_hmac_sha256(key: Arc<[u8]>, data: Arc<[u8]>, tag: Arc<[u8]>) -> bool {
-    worker(move || {
-        let key = hmac::Key::new(hmac::HMAC_SHA256, &key);
-        hmac::verify(&key, &data, &tag).is_ok()
-    })
-    .await
-}
-
-struct Length(usize);
-impl hkdf::KeyType for Length {
-    fn len(&self) -> usize {
-        self.0
-    }
-}
-
-pub async fn rv_hkdf_sha256(
-    secret: Arc<[u8]>,
-    salt: Arc<[u8]>,
-    context: Arc<[u8]>,
-    count: u64,
-) -> Result<Arc<[u8]>, String> {
-    if !(1..=255 * 32).contains(&count) {
-        return Err("HKDF-SHA256 length must be between 1 and 8160 bytes".into());
-    }
-    worker(move || {
-        let salt = if salt.is_empty() {
-            hkdf::Salt::none(hkdf::HKDF_SHA256)
-        } else {
-            hkdf::Salt::new(hkdf::HKDF_SHA256, &salt)
-        };
-        let prk = salt.extract(&secret);
-        let mut key = vec![0; count as usize];
-        prk.expand(&[&context], Length(key.len()))
-            .and_then(|output| output.fill(&mut key))
-            .map_err(|_| "HKDF-SHA256 derivation failed")?;
-        Ok(Arc::from(key))
     })
     .await
 }

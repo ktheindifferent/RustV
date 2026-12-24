@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as directory:
     }
     for module, expected in outputs.items():
         doc = (ROOT / f"docs/api/{module}.md").read_text()
-        examples = re.findall(r"^\x60{3}rustv\n(.*?)^\x60{3}$", doc, re.M | re.S)
+        examples = re.findall(r"^\x60{3}rustv(?: playground)?\n(.*?)^\x60{3}$", doc, re.M | re.S)
         if module == "encoding":
             examples = [case for case in examples if "encoding.open_aes256_gcm" in case]
         for example, stdout in zip(examples, expected, strict=True):

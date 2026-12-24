@@ -144,7 +144,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
              "regex_filter", "regex_runs", "regex_api", "regex_rewrite"]
     translate("regex_template", [ROOT / "core" / (name + ".rv") for name in regex], "emit-sync", "--inline")
     translate("csv", [ROOT / f"core/{name}.rv" for name in csv_sources], "emit-sync", "--inline")
-    digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api")
+    digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api", "auth")
     translate("digests", [ROOT / "core" / (name + ".rv") for name in digests], "emit-sync")
     translate("http_policy", [ROOT / f"core/{name}.rv" for name in
                               ("calendar", "http_link", "http_request", "http_date", "http_retry")], "emit-sync")

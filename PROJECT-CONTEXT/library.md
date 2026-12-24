@@ -1048,7 +1048,9 @@ digest of 327,691 bytes for input `0`. Run
 
 ## Cryptography
 
-`stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.
+`core/auth.rv` implements [HMAC](https://www.rfc-editor.org/rfc/rfc2104) and [HKDF](https://www.rfc-editor.org/rfc/rfc5869) over `core/sha256.rv`. `stdlib/modules/auth.rs` passes the constant-time tag comparison to RustV on every target and dispatches native work to a worker. Keep the callback internal to the adapter. Run `python3 tools/contracts.py stdlib.crypto` for RFC 4231 and RFC 5869 vectors.
+
+`stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS for entropy, AES-GCM and Ed25519. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.
 
 ## Regular expressions
 
