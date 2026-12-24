@@ -649,6 +649,15 @@ visible fields on a node and checks that it still reads the original
 text and children, without crossing into its sibling. It also tries
 every byte limit in a comment containing multibyte characters.
 
+Run `python3 tools/contracts.py stdlib.syntax_inputs --stage 2 --cases 256 --seed 939369 --sdk-coverage`.
+The Rust scanner must keep the dot in `1._next()` or `9.追加()`
+with the method name. The same test checks ranges and decimal values,
+including exponents and precision suffixes. The other cases truncate
+a literal, cut strings inside a UTF-8 character and check the exact
+line numbers of escapes. Remove one hash from a raw string and check
+the first error span. Restore it to check the full literal, line range
+and nested documentation comment.
+
 Replay `254` for a Rust raw string with 255 hashes. An almost matching
 delimiter inside the string must stay in the content. JavaScript trials
 put a line break before `in` or `instanceof`, then an identifier starting

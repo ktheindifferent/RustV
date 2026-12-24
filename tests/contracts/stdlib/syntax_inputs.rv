@@ -223,3 +223,142 @@ fn test_syntax_script_boundaries() -> result<unit> {
         ok(())
     })
 }
+
+fn test_rust_numeric_tokens() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n % 100000);
+        let extra = int_text(draw(n, 0) % 100);
+        let exponent = ["e+", "e-", "E", "E-"][n % 4] + extra;
+        let suffix = ["", "f32", "f64"][draw(n, 1) % 3];
+        let name = ["_next", "追加", "λ", "A", "lower", "é", "𐐀"][n % 7];
+        let method = name + extra;
+        let field = digits + "." + method;
+        let range = digits + (if n % 2 == 0 { ".." } else { "..=" }) + extra;
+        let numbers = [digits + ".", digits + ".0" + suffix,
+                       digits + exponent, digits + ".1_5" + exponent + suffix];
+        let source = "fn f(){ " + field + "(); let a = " + range +
+                     "; let b = [" + text_join(numbers, ",") + "]; after(); }";
+        let tree = sx.parse("rust", source)?;
+        test.equal(list_len(sx.nodes(tree, ["ERROR"], 1)), 0);
+        let fields = sx.nodes(tree, ["field_expression", "field_identifier"], MAX_INT);
+        test.equal([for node in fields { sx.text(node, MAX_INT) }], [field, method]);
+        let member = fields[1];
+        test.equal(sx.text(member, txt.byte_len(name)), name);
+        let floats = sx.nodes(tree, ["float_literal"], MAX_INT);
+        test.equal([for node in floats { sx.text(node, MAX_INT) }], numbers);
+        let bounds = sx.nodes(tree, ["range_expression"], MAX_INT);
+        test.equal([for node in bounds { sx.text(node, MAX_INT) }], [range]);
+        let calls = sx.nodes(tree, ["call_expression"], MAX_INT);
+        test.equal([for node in calls { sx.text(node, MAX_INT) }], [field + "()", "after()"]);
+        ok(())
+    })
+}
+
+fn test_rust_literal_recovery() -> result<unit> {
+    trials(|n| {
+        let whole = int_text(n % 100000);
+        let complete = whole + ".5";
+        // Preserve the last complete span when editing an exponent or
+        // suffix. A non-identifier after a trailing dot is separate.
+        let i = n % 7;
+        let raw = ["e+", "e-", "E", "f", "🌱", "", "e"][i];
+        let number = if i == 4 || i == 5 { whole + "." } else { complete };
+        let tail = if i < 5 { "; after(); }" } else { "" };
+        let tree = sx.parse("rust", "fn f(){let x=" + number + raw + tail)?;
+        let floats = sx.nodes(tree, ["float_literal"], MAX_INT);
+        test.equal([for node in floats { sx.text(node, MAX_INT) }], [number]);
+        if i < 5 {
+            let calls = sx.nodes(tree, ["call_expression"], MAX_INT);
+            test.equal([for node in calls { sx.text(node, MAX_INT) }], ["after()"]);
+        }
+        ok(())
+    })
+}
+
+fn test_rust_doc_and_escape_spans() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let marker = if n % 2 == 0 { "///" } else { "//!" };
+        let docs = " example " + id + "\n";
+        let depth = 1 + n % 8;
+        let block = txt.repeat("/* nested ", depth) + id + txt.repeat(" */", depth);
+        let first = "🌱" + id + "\nλ";
+        let escape = ["\\t", "\\n", "\\\"", "\\\\"][draw(n, 0) % 4];
+        let last = "雪" + id;
+        let literal = "\"" + first + escape + last + "\"";
+        let source = marker + docs + block + "\nfn f(){let t=" + literal + "; after();}";
+        let tree = sx.parse("rust", source)?;
+        test.equal(list_len(sx.nodes(tree, ["ERROR"], 1)), 0);
+        let comments = sx.nodes(tree, ["line_comment", "doc_comment", "block_comment"], MAX_INT);
+        test.equal([for node in comments { sx.text(node, MAX_INT) }], [marker + docs, docs, block]);
+        let parts = sx.nodes(tree, ["string_literal", "string_content", "escape_sequence"], MAX_INT);
+        test.equal([for node in parts { sx.text(node, MAX_INT) }], [literal, first, escape, last]);
+        test.equal((parts[0].start_line, parts[0].end_line), (3, 4));
+        test.equal((parts[2].start_line, parts[2].end_line), (4, 4));
+        test.equal(sx.text(parts[1], 3), "");
+        test.equal(sx.text(parts[1], 4), "🌱");
+        test.equal(sx.text(parts[3], 2), "");
+        test.equal(sx.text(parts[3], 3), "雪");
+        let unfinished = sx.parse("rust", marker + docs + "fn f(){ let x=\"" + first)?;
+        test.expect(list_len(sx.nodes(unfinished, ["ERROR"], 1)) == 1, "unterminated string");
+        ok(())
+    })
+}
+
+fn test_rust_unclosed_raw_and_block_docs() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let hashes = 1 + n % 31;
+        let start = "r" + txt.repeat("#", hashes) + "\"";
+        let body = "line " + id + "\n第二";
+        let short = start + body + "\"" + txt.repeat("#", hashes - 1);
+        let prefix = "fn f(){ let raw = ";
+        let broken = sx.parse("rust", prefix + short)?;
+        let errors = sx.nodes(broken, ["ERROR"], 1);
+        test.equal(list_len(errors), 1);
+        // Recovery can resume on the next token. Only the opening
+        // delimiter is the first rejected span.
+        test.equal(sx.text(errors[0], MAX_INT), start);
+        test.equal((errors[0].start_line, errors[0].end_line), (1, 1));
+        test.equal(list_len(sx.nodes(broken, ["raw_string_literal"], 1)), 0);
+        let marker = if n % 2 == 0 { "!" } else { "*" };
+        let content = " docs /* " + id + " */ end ";
+        let annotation = "/*" + marker + content + "*/";
+        let literal = short + "#";
+        let source = annotation + "\n" + prefix + literal + "; }";
+        let tree = sx.parse("rust", source)?;
+        test.equal(list_len(sx.nodes(tree, ["ERROR"], 1)), 0);
+        let found = sx.nodes(tree, ["block_comment", "doc_comment", "raw_string_literal"], MAX_INT);
+        test.equal([for item in found { sx.text(item, MAX_INT) }], [annotation, content, literal]);
+        test.equal((found[2].start_line, found[2].end_line), (2, 3));
+        ok(())
+    })
+}
+
+fn test_rust_block_boundaries() -> result<unit> {
+    trials(|n| {
+        let lines = 1 + n%5;
+        let body = "*** " + int_text(n) + txt.repeat("\n * 雪 / text", lines);
+        let block = "/*" + body + " */";
+        let suffix = "\nfn intact(){ after(); }";
+        let tree = sx.parse("rust", "/**/" + block + suffix)?;
+        test.equal(list_len(sx.nodes(tree, ["ERROR", "doc_comment"], 1)), 0);
+        let comments = sx.nodes(tree, ["block_comment"], MAX_INT);
+        test.equal([for item in comments { sx.text(item, MAX_INT) }], ["/**/", block]);
+        test.equal((comments[1].start_line, comments[1].end_line), (1, lines+1));
+        let calls = sx.nodes(tree, ["call_expression"], MAX_INT);
+        test.equal([for item in calls { sx.text(item, MAX_INT) }], ["after()"]);
+        test.equal(calls[0].start_line, lines+2);
+        let broken = ["/*", "/**", "/*!", "/* unfinished\n" + body][n%4];
+        let prefix = "fn ok() {} ";
+        let cut = sx.parse("rust", prefix + broken)?;
+        let functions = sx.nodes(cut, ["function_item"], MAX_INT);
+        test.equal([for item in functions { sx.text(item, MAX_INT) }], ["fn ok() {}"]);
+        for item in sx.nodes(cut, ["ERROR", "block_comment"], MAX_INT) {
+            let span = sx.text(item, MAX_INT);
+            test.expect(txt.byte_len(span) <= txt.byte_len(broken), "recovery consumed prefix");
+            test.expect(is_some(txt.find(broken, span)), "comment extends beyond input");
+        }
+        ok(())
+    })
+}

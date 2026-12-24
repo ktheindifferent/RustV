@@ -48,14 +48,26 @@ fn _digits(bytes source, int length, int first, bool separators) -> int {
 
 // A dot introducing a method or range belongs to the next token.
 // Exponents and precision suffixes must not consume the next identifier.
-fn _float_token(bytes data, bytes source, int length, _Point pos) -> option<_Token> {
+fn _float_token(bytes data, bytes source, int length, int mode, _Point pos) -> option<_Token> {
     let mut at = _digits(source, length, pos.at, true);
     let mut number = false;
     if at < length && byte_at(source, at) == 46 {
         at += 1;
         if at < length {
             let c = byte_at(source, at);
-            if c == 46 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { return none(); }
+            if c == 46 || c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+                return none();
+            }
+            if c >= 128 {
+                // Ask the grammar whether this scalar starts an identifier.
+                // Bound the lookahead to one scalar, even for a long name.
+                let (_, end) = _utf8_point(source, at, length);
+                let table = _word(|i| byte_at(data, i), 24);
+                let state = _half(|i| byte_at(data, i), mode + 4);
+                if let some(token) = _run_lexer(data, source, end, table, state, _Point(at, pos.row)) {
+                    if token.symbol == _word(|i| byte_at(data, i), 32) { return none(); }
+                }
+            }
         }
         number = true;
         at = _digits(source, length, at, true);
@@ -100,7 +112,7 @@ fn _raw_close(bytes source, int length, int at, int count) -> bool {
     true
 }
 
-fn _rust(bytes data, bytes source, int length, int flags, _Point pos, int context) -> option<_Token> {
+fn _rust(bytes data, bytes source, int length, int mode, int flags, _Point pos, int context) -> option<_Token> {
     if (flags & 1024) != 0 { return none(); }
     if (flags & 448) != 0 { return _block(data, source, length, flags, pos); }
     let mut start = pos;
@@ -157,6 +169,6 @@ fn _rust(bytes data, bytes source, int length, int flags, _Point pos, int contex
     if (flags & 4) != 0 && (c == 114 || c == 98 || c == 99) {
         return _raw_start(data, source, length, start);
     }
-    if (flags & 32) != 0 && c >= 48 && c <= 57 { return _float_token(data, source, length, start); }
+    if (flags & 32) != 0 && c >= 48 && c <= 57 { return _float_token(data, source, length, mode, start); }
     none()
 }

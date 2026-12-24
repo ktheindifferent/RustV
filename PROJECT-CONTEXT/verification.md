@@ -751,6 +751,13 @@ After changing the Rust or script scanners, replay `254` for a 255-hash
 delimiter and `1` for `instanceof`. Keep these and the TSX expression
 inside trials so the external scanner branches are measured.
 
+Run `python3 tools/contracts.py stdlib.syntax_inputs --stage 2 --cases 256 --seed 939369 --sdk-coverage`.
+The Rust scanner in `core/syntax/syntax_rust.rv` uses the lexer's
+current state for a non-ASCII byte after a decimal point. Pass only the
+next scalar through the grammar to distinguish an identifier from an
+unrelated token. Replays 0 and 1 cover the underscore and CJK cases.
+Rebuild the measured SDK before comparing node spans.
+
 For sharding, build `make build/gitbox` and run
 `python3 tests/gitbox/gitbox_shard_recovery.py build/gitbox` and
 `python3 tests/gitbox/gitbox_retirement.py build/gitbox`. Use
