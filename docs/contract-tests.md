@@ -531,6 +531,26 @@ budgets and 65,536 nonempty chunks. Replay `1` uses 1 KiB size lines to
 fill exactly 1 MiB of chunk framing, then adds a single byte. These cases
 use byte buffers and require no server.
 
+## Check URL normalization and transport fields
+
+```sh
+python3 tools/contracts.py stdlib.url stdlib.url_inputs stdlib.url_policy --stage 2 --seed 763981 --cases 512 --sdk-coverage
+python3 tools/contracts.py stdlib.url_inputs stdlib.url_policy --replay 0
+```
+
+These tests parse records locally and never send a request. The
+[public trials](../tests/contracts/stdlib/url_inputs.rv) mutate text
+and delimiters, compare alternate numeric host spellings and check
+that serialized URLs parse back to the same record. They exercise
+Unicode domains, empty query and fragment fields, file drives and
+path component boundaries in pagination links.
+
+The [policy tests](../tests/contracts/stdlib/url_policy.rv) pass
+the real RustV parser and transport helpers the same NFC normalization
+used by the native adapter. They check user field escaping and
+WebSocket host, port and TLS selection. Replay `0` to compare labels
+at the scalar and Punycode byte limits with labels one unit too large.
+
 ## Check retry dates and delays
 
 ```sh

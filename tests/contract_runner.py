@@ -68,6 +68,9 @@ tasks, = contracts.select(report["suites"], ["stdlib.task_policy"])
 assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_capped_delays",
         "test_collector_drains_after_failure", "test_queue_rotation_and_revisions"} <= set(tasks["properties"])
 assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule")
+urls, = contracts.select(report["suites"], ["stdlib.url_policy"])
+assert {"test_socket_records", "test_origin_and_user_fields", "test_punycode_scalar_limits"} <= set(urls["properties"])
+assert {"url_transport", "url_idna", "url_punycode"} <= set(contracts.COMPANIONS[urls["name"]])
 sizes, = contracts.select(report["suites"], ["stdlib.dsp_frames"])
 assert "test_filter_frame_limits" in sizes["properties"]
 assert contracts.COMPANIONS[sizes["name"]] == ("dsp",)
@@ -541,6 +544,8 @@ fn main() {
         assert len(src) == len(excerpt) and any(excerpt)
         assert all(not line or line == src[i] for i, line in enumerate(excerpt))
         assert all(not line.startswith("host fn ") for line in excerpt)
+    for table in ("url_idna.bin", "url_mappings.bin"):
+        assert (work / table).read_bytes() == (ROOT / "core" / table).read_bytes()
     for module, fixture in contracts.HOST_MODULES.items():
         original = (ROOT / "core" / f"{module}.rv").read_text(encoding="utf-8")
         adapted = contracts.companion(module, work).read_text(encoding="utf-8")
@@ -691,7 +696,8 @@ fn test_fixed() -> bool { "trials(" != "" }
     (first / "build.log").write_text("outside the source set", encoding="utf-8")
     assert contracts.source_id(first) == identity
     # Check content, including a body-only edit and the kernel adapter.
-    for relative in ("core/bytes.rv", "core/unicode_forms.bin", "tests/contracts/kernel_host.rs", suite["source"]):
+    for relative in ("core/bytes.rv", "core/unicode_forms.bin", "core/url_idna.bin", "core/url_mappings.bin",
+                     "tests/contracts/kernel_host.rs", suite["source"]):
         file = first / relative
         original = file.read_bytes()
         file.write_bytes(original + b"\n")

@@ -116,6 +116,10 @@ COMPANIONS = {
     ),
     "stdlib.system": ("desktop_messages", "json_path"),
     "stdlib.task_policy": ("task", "task_state", "task_schedule"),
+    "stdlib.url_policy": (
+        "unicode_properties", "url_address", "url_parts", "url_number", "url_punycode",
+        "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope",
+    ),
     "stdlib.playback": ("audio", "wav"),
     "stdlib.watch_snapshot": ("watch_snapshot",),
     "stdlib.watch_windows": ("watch_windows",),
@@ -158,6 +162,7 @@ FRAGMENTS = {
     "regex_api": (("use std bytes ", "host fn text_data("), ("struct Pattern(", None)),
     "system": (("use std text;", "host fn write_clipboard("), ("fn copy_text(", None)),
     "task": (("fn _worker_limit(", None),),
+    "url_idna": (("use std text as utf8;", "host fn nfc("), ("fn _idna_entry(", None)),
     "glob_walk": (("ord struct Entry(", "host fn joined("), ("enum Rule ", None)),
     "glob_cursor": (("use std text;", None),),
     "io_write": (("use std error;", "host fn problem("), ("fn _plain<", None)),
@@ -176,7 +181,9 @@ def source_files(root):
 
 def snapshot_files(root):
     yield from source_files(root)
-    yield from (root / "core").glob("unicode_*.bin")
+    # The SDK builds inside this snapshot. Include every embedded table
+    # in the source fingerprint as well as the isolated build directory.
+    yield from (root / "core").glob("*.bin")
     yield from (root / "tests/contracts").rglob("*.rv")
     yield root / "tests/contracts/kernel_host.rs"
 
@@ -229,6 +236,10 @@ def companion(name, work, root=ROOT):
             raise ValueError(f"Invalid declaration range in {source}")
         selected[first:last] = lines[first:last]
     target = work / source.name
+    if name == "url_idna":
+        # embed_bytes resolves names next to the source fragment.
+        for table in ("url_idna.bin", "url_mappings.bin"):
+            shutil.copyfile(source.with_name(table), work / table)
     target.write_text("".join(selected), encoding="utf-8")
     return target
 

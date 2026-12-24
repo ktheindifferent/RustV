@@ -30,7 +30,7 @@ July/August
 
 Parse an absolute URL into a reusable value. Relative input needs a base and will produce a parse error here. Parsing runs locally without DNS in native programs, compiled WebAssembly and the playground.
 
-For HTTP, HTTPS, WS, WSS, FTP and file URLs, parsing normalizes domain names using [Unicode 18 IDNA](https://www.unicode.org/reports/tr46/) and canonicalizes numeric hosts. For example, `https://bücher.example:443/` becomes `https://xn--bcher-kva.example/`. Malformed `xn--` labels return an error. URL hosts accept some abbreviated, hexadecimal and octal IPv4 spellings. Use [`url.ip`](#read-a-numeric-address) when you need a strict numeric literal.
+For HTTP, HTTPS, WS, WSS, FTP and file URLs, parsing normalizes domain names using [Unicode 18 IDNA](https://www.unicode.org/reports/tr46/) and canonicalizes numeric hosts. For example, `https://bücher.example:443/` becomes `https://xn--bcher-kva.example/`. Malformed `xn--` labels return an error. Each label that requires Punycode can have up to 1,000 normalized Unicode scalar values and up to 2,000 encoded bytes after `xn--`. Both limits apply when reading a Unicode label or its ASCII spelling. URL hosts accept some abbreviated, hexadecimal and octal IPv4 spellings. Use [`url.ip`](#read-a-numeric-address) when you need a strict numeric literal.
 
 ### `url.resolve`
 

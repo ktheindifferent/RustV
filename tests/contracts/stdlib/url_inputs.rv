@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// All examples are parsed locally. No lookup or socket is involved.
+use std bytes;
+use std test;
+use std text;
+use std url;
+
+fn stable_url(url.Value value) -> result<unit> {
+    let canonical = url.text(value);
+    let again = url.parse(canonical)?;
+    test.equal(again,value);
+    test.equal(url.host(again),url.host(value));
+    test.equal(url.text(again),canonical);
+    ok(())
+}
+
+fn test_url_numeric_hosts() -> result<unit> {
+    trials(|n| {
+        let number = n&0xffffffff;
+        let a = number>>24;
+        let b = (number>>16)&255;
+        let c = (number>>8)&255;
+        let d = number&255;
+        let dotted = f"{a}.{b}.{c}.{d}";
+        let low = number&0xffffff;
+        let pair = number&65535;
+        for raw in [int_text(number),f"0X{number:x}",f"{a}.{low}",f"{a}.{b}.0x{pair:x}",
+                    f"{a}.{b}.{c}.{d}.",f"{a}.{b}.0x{c:x}.{d}"] {
+            let record = url.parse("http://"+raw+":080")?;
+            test.equal(url.host(record),some(dotted));
+            test.equal(url.text(record),"http://"+dotted+"/");
+            test.expect(is_none(url.ip(raw)),"URL notation in strict address");
+        }
+        let octal = f"0{a%8}{b%8}{c%8}";
+        let expected = (a%8)*64+(b%8)*8+(c%8);
+        test.equal(url.host(url.parse("http://1.2."+octal)?),
+                   some(f"1.2.{expected/256}.{expected%256}"));
+        for bad in [int_text(0x100000000+number),f"{a}.0x1000000",f"{a}.{b}.65536",
+                    f"{a}.{b}.{c}.{d+256}",f"{a}.08","1.2.3.4.5","1..3","1.999.2",
+                    "0xffffffffffffffffffffffffffffffff"] {
+            test.expect(is_err(url.parse("http://"+bad)),"numeric host out of range");
+        }
+        ok(())
+    })
+}
+
+fn test_url_unicode_hosts() -> result<unit> {
+    // Independent ASCII spellings include labels with a virama,
+    // a join control, combining marks and right-to-left text.
+    let names = [("e\u{301}","xn--9ca"),("faß","xn--fa-hia"),("例え","xn--r8jz45g"),
+        ("雪","xn--gp5a"),("مثال","xn--mgbh0fb"),("نامه\u{200c}ای","xn--mgba3gch31f060k"),
+        ("क्\u{200d}ष","xn--11b2ezcw70k"),("παράδειγμα","xn--hxajbheg2az3al"),
+        ("ＥｘＡｍＰＬＥ","example"),("שָׁלוֹם","xn--gdbcx4f8ai2f")];
+    trials(|n| {
+        let (label,ascii) = names[n%list_len(names)];
+        let path = "/"+int_text(n);
+        let value = url.parse("https://"+label+"。example:443"+path)?;
+        test.equal(url.host(value),some(ascii+".example"));
+        test.equal(url.text(value),"https://"+ascii+".example"+path);
+        stable_url(value)?;
+        for bad in ["\u{301}a","xn--","xn--a-","\u{200c}a","a\u{200d}b",
+                    "a\u{200c}b","\u{5d0}a","%00","%7F","%2F","%ff"] {
+            test.expect(is_err(url.parse("https://"+bad+".example"+path)),"invalid host");
+        }
+        if n == 0 {
+            let mut name = "";
+            for i in 0..959 { text_push_codepoint(name,0x4e00+i); }
+            stable_url(url.parse("https://x"+name+".example/")?)?;
+            for i in 959..961 { text_push_codepoint(name,0x4e00+i); }
+            test.expect(is_err(url.parse("https://"+name+".example/")),"oversized Punycode output");
+        }
+        ok(())
+    })
+}
+
+fn test_url_references_and_scope() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let root = "https://example.org/api/"+id;
+        let current = root+"/page?q=1";
+        let base = url.parse(current)?;
+        for suffix in ["?","#","?#","?k=%25%2F%5C","#a b"] {
+            let stem = if text.starts_with(suffix,"#") { current } else { root+"/page" };
+            let expected = if suffix == "#a b" { "#a%20b" } else { suffix };
+            let page = url.resolve(base,suffix)?;
+            test.equal(url.text(page),stem+expected);
+            stable_url(page)?;
+        }
+        test.equal(url.scoped(root+"/",current,"./sub/..")?,root+"/");
+        test.equal(url.scoped(root,current,"?q=%2f%25")?,root+"/page?q=%2f%25");
+        for outside in ["%2e%2e/x",".%2E/y","%2E./z","..\\x","%2f","%2F","%5C","%5c","%25",
+                        root+"0/item",root+"#","//sub.example.org/api/"+id,"http://example.org/api/"+id] {
+            test.expect(is_err(url.scoped(root,current,outside)),"invalid continuation");
+        }
+        let opaque = url.parse("data:text/plain,item"+id+"?")?;
+        test.equal(url.text(url.resolve(opaque,"#")?),url.text(opaque)+"#");
+        test.expect(is_err(url.resolve(opaque,"relative")),"opaque base");
+        let file = url.parse("file:///C|/data/"+id)?;
+        test.equal(url.text(url.resolve(file,"../../x")?),"file:///C:/x");
+        ok(())
+    })
+}
+
+fn test_url_mutated_records() -> result<unit> {
+    trials(|n| {
+        let seeds = [b"https://example.org:443/a/../b?#",b"ftp://0x7f.1:21/x",
+            b"file://localhost/c|/a",b"wss://[::1]:88/x?y",b"test:/.//x",b"mailto:name@example.org",
+            b"http://xn--bcher-kva.example/",b"data:text/plain,abc?x#y",b"https://a:b@x/"];
+        let base = url.parse("https://example.org/root/?original#tail")?;
+        let mut values = [sample_text(n)];
+        for edit in byte_mutations(seeds[n%list_len(seeds)],n)? {
+            push(values,bytes.utf8_lossy(edit.data));
+        }
+        for raw in values {
+            if let ok(record) = url.parse(raw) { stable_url(record)?; }
+            if let ok(target) = url.resolve(base,raw) { stable_url(target)?; }
+            test.equal(url.text(base),"https://example.org/root/?original#tail");
+        }
+        ok(())
+    })
+}

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the same normalization as the native URL adapter. No transport
+// is opened while exercising the records handed to Git and WebSockets.
+use std test;
+use std unicode as u;
+use std text as utf8;
+
+fn nfc(text value) -> text {
+    let ok(normalized) = u.normalize(value,"NFC") else {
+        test.expect(false,"NFC unavailable");
+        return "";
+    };
+    normalized
+}
+
+fn test_origin_and_user_fields() -> result<unit> {
+    trials(|n| {
+        let path = "/item/"+int_text(n);
+        let root = parse("HTTPS://bu\u{308}cher.example:443"+path)?;
+        let canonical = "https://xn--bcher-kva.example"+path;
+        test.equal(text(root),canonical);
+        test.expect(_url_public(root),"ordinary origin");
+        let joined = parse("https://क्\u{200d}ष.example"+path)?;
+        test.equal(host(joined),some("xn--11b2ezcw70k.example"));
+        test.expect(is_err(parse("https://a\u{200d}b.example")),"invalid joining control");
+        test.expect(_url_same_origin(root,parse("https://BÜCHER.example/")?),"origin changed");
+        for suffix in ["?","#","?x=1","#tail"] {
+            test.expect(!_url_public(parse(canonical+suffix)?),"unexpected URL suffix");
+        }
+        let user = "name:@/"+int_text(n);
+        let token = "a b;=\\[]|?#雪";
+        let rendered = _url_credentials(root,user,token);
+        test.equal(rendered,"https://name%3A%40%2F"+int_text(n)+
+            ":a%20b%3B%3D%5C%5B%5D%7C%3F%23%E9%9B%AA@xn--bcher-kva.example"+path);
+        let with_user = parse(rendered)?;
+        test.expect(_url_same_origin(root,with_user) && !_url_public(with_user),"user fields changed host");
+        test.equal(text(with_user),rendered);
+        test.equal(text(root),canonical);
+        let page = canonical+"/list";
+        test.equal(scoped(canonical,page,"?p=%2F")?,page+"?p=%2F");
+        let next = "https://bücher.example:"+int_text(444+n%60000)+path;
+        test.expect(is_err(scoped(canonical,page,next)),"nondefault port");
+        test.expect(is_err(scoped(canonical,page,rendered)),"unexpected user fields");
+        test.expect(!_url_public(parse("file:///local")?),"unexpected scheme");
+        ok(())
+    })
+}
+
+fn test_socket_records() -> result<unit> {
+    trials(|n| {
+        let number = n%65536;
+        for secure in [false,true] {
+            let scheme = if secure { "wss" } else { "ws" };
+            let standard = if secure { 443 } else { 80 };
+            let host_name = if n%2 == 0 { "[2001:db8::1]" } else { "example.org" };
+            let base = scheme+"://"+host_name;
+            for port in [0,number,standard,65535] {
+                let raw = f"{base}:000{port}/x/../y?z";
+                let socket = _url_socket(raw)?;
+                test.equal(socket.hostname,host_name);
+                test.equal(socket.port,port);
+                test.equal(socket.tls,secure);
+                let expected = if port == standard { host_name } else { f"{host_name}:{port}" };
+                test.equal(socket.authority,expected);
+                test.equal(socket.target,"/y?z");
+                test.equal(text(parse(raw)?),scheme+"://"+expected+"/y?z");
+            }
+            test.equal(_url_socket(base)?.port,standard);
+            for bad in [base+":a",base+":"+int_text(65536+number),base+"#",
+                        scheme+"://a:b@"+host_name,scheme+"://:b@"+host_name] {
+                test.expect(is_err(_url_socket(bad)),"invalid socket accepted");
+            }
+        }
+        let ipv6 = _url_socket("wss://[::ffff:192.0.2.1]?")?;
+        test.equal(ipv6.authority,"[::ffff:c000:201]");
+        test.equal(ipv6.target,"/?");
+        test.expect(is_err(_url_socket("https://example.org")),"not a WebSocket");
+        ok(())
+    })
+}
+
+fn test_punycode_scalar_limits() -> result<unit> {
+    trials(|n| {
+        let label = "bücher"+int_text(n)+"雪";
+        let points = utf8.codepoints(label);
+        let encoded = _puny_encode(points);
+        test.equal(_puny_decode(encoded),some(points));
+        test.equal(host(parse("http://"+label+".example")?),some(encoded+".example"));
+        test.equal(_puny_encode(utf8.codepoints("bücher")),"xn--bcher-kva");
+        for malformed in ["xn--","xn--a-","xn---aaa","xn--a!","xn--é",
+                          "xn--9999999999999999","xn--zzzzzzzzzzzzzz"] {
+            test.expect(is_none(_puny_decode(malformed)),"invalid Punycode");
+        }
+        if n == 0 {
+            let exact = utf8.repeat("é",1000);
+            let address = parse("https://"+exact+".example")?;
+            test.equal(parse(text(address))?,address);
+            test.expect(is_err(parse("https://"+exact+"é.example")),"label exceeds scalar limit");
+            test.expect(is_none(_puny_decode("xn--"+utf8.repeat("a",2001))),"large encoded label");
+
+            // "x" plus 959 consecutive ideographs encodes to exactly
+            // 2000 bytes after xn--. The first 961 alone need 2001.
+            let mut ideographs = "";
+            for i in 0..959 { text_push_codepoint(ideographs,0x4e00+i); }
+            let limit = parse("https://x"+ideographs+".example/")?;
+            test.equal(utf8.byte_len(option_ok_or(host(limit),"missing host")?),4+2000+8);
+            test.equal(parse(text(limit))?,limit);
+            for i in 959..961 { text_push_codepoint(ideographs,0x4e00+i); }
+            test.equal(utf8.byte_len(_puny_encode(utf8.codepoints(ideographs))),4+2001);
+            test.expect(is_err(parse("https://"+ideographs+".example/")),"unreadable host");
+        }
+        ok(())
+    })
+}

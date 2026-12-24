@@ -1217,6 +1217,15 @@ the corresponding weekday must change. In the default policy an explicit
 
 Native, web and browser programs share the URL record and [WHATWG parsing rules](https://url.spec.whatwg.org/#url-parsing) in `core/url_value.rv`. `stdlib/modules/url.rs` links the existing RustV NFC implementation. `tools/idna_tables.py UCD.zip IdnaMappingTable.txt` checks the pinned Unicode 18 tables. Use `python3` to run it and pass `--write` to regenerate. Retain rejection of malformed `xn--` domains even on the ASCII fast path. `core/url_transport.rv` supplies Git and WebSocket policy. Git also checks the origin against the transport parser before accepting a remote.
 
+The Punycode limits in `core/url_punycode.rv` apply in both directions.
+A label of 961 successive code points starting at U+4E00 fits the scalar
+budget but encodes to 2,001 bytes. Reject it before returning a URL that
+would fail to parse after serialization. Run
+`python3 tools/contracts.py stdlib.url_inputs stdlib.url_policy --replay 0`.
+Include `core/url_idna.bin` and `core/url_mappings.bin` in the contract
+snapshot, its source ID and the directory containing the IDNA companion.
+The companion uses `unicode.normalize(value,"NFC")` for the adapter hook.
+
 `core/url_scope.rv` checks continuations on normalized components. Avoid basing the decision on a string prefix of the whole URL. Keep the path prefix case sensitive, trim trailing slashes only on the base and require a component boundary. Run `build/rustv1 run tests/url_scope.rv` and `make build/gitbox && python3 tests/gitbox_pagination.py build/gitbox` after a change.
 
 Both native clients compile `core/http_json.rv`. Keep this source separate from the full server in `core/http.rv`. Send `json.encode_record` output so field order and single-precision numbers survive. `http.read_json` decodes only the unread text. Run `python3 tests/http_client.py` to exercise the wire format and a partially consumed stream.
