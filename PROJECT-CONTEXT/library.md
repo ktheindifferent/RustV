@@ -1336,7 +1336,13 @@ and `tests/contracts/stdlib/task.rv` compares operations to a list model.
 `core/task_schedule.rv` clips retry delays before doubling. The inline
 `__rustv_attempts!` macro keeps lending callbacks in the caller's future
 so the backend can check whether a spawned task is sendable. Test retry
-timing with `tests/task_clock.rv`.
+timing with `tests/task_clock.rv`. Run
+`python3 tools/contracts.py stdlib.task stdlib.task_policy --cases 512 --seed 511049`
+for queue, pool and cancellation trials. The policy companion takes
+complete declarations from `_worker_limit` onward in `core/task.rv` plus
+the state and schedule files. Supply limits and callbacks directly to
+check revision exhaustion, saturated delays, cache link ownership and
+secondary errors while draining without sleeping or creating giant pools.
 
 `stdlib/modules/task_channels.rs` stores the earliest absolute deadline in each cancellation token. Poll the clock before messages, including at the exact boundary, and rotate the first receiver per left inbox for `select_pair`. Awaiting `task.next_until` can be cancelled without consuming the group result. Check cancellation again in `io_writer.rs` immediately before persisting the temporary file. An OS replacement already in progress must report its actual result.
 

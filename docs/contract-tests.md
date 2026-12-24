@@ -561,6 +561,28 @@ The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.
 
+## Check task limits and cleanup
+
+```sh
+python3 tools/contracts.py stdlib.task stdlib.task_policy --stage 2 --cases 512 --seed 511049 --sdk-coverage
+python3 tools/contracts.py stdlib.task_policy --replay 18446744073709551615
+```
+
+The [task tests](../tests/contracts/stdlib/task.rv) fill bounded queues,
+close them and drain both through `select`. Either ready queue can win.
+Values must arrive once, in order within each queue. Trials also compare
+cache operations with an ordered list, reject stale slot publications,
+count retry calls and reuse pools and groups after a child fails.
+
+The [policy tests](../tests/contracts/stdlib/task_policy.rv) supply
+machine limits and completed jobs directly to RustV. Replay the largest
+integer to exercise revision exhaustion, delays near overflow and
+a cache with a huge declared capacity but only a few keys. The tests
+walk both cache chains after each operation. Every allocated slot must
+belong to exactly one chain. Injecting a second error during group
+cleanup checks that the first error reaches the caller and that the
+group stops collecting values after cancellation.
+
 ## Check hash snapshots and file ranges
 
 ```sh

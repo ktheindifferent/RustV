@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Supply limits and completions directly. These trials do not allocate
+// one worker, queue cell or timer per requested unit.
+use std test;
+use std task as native_task;
+
+fn test_worker_and_channel_limits() -> result<unit> {
+    trials(|n| {
+        let requested = draw(n,0);
+        let available = draw(n,1);
+        for ceiling in [0,1,4096,n,MAX_INT] {
+            for workers in [0,n,requested] {
+                let bound = if available < ceiling { available } else { ceiling };
+                let chosen = _worker_limit(workers,available,ceiling);
+                if bound == 0 { test.equal(chosen,1); }
+                else {
+                    test.expect(chosen > 0 && chosen <= bound,"worker count");
+                    test.equal(chosen,if workers > 0 && workers <= bound { workers } else { bound });
+                }
+            }
+            for capacity in [0,n,requested,ceiling] {
+                let checked = _channel_capacity(capacity,n,ceiling);
+                if capacity != 0 && capacity <= n && capacity <= ceiling {
+                    test.equal(checked,ok(capacity));
+                } else { test.expect(is_err(checked),"invalid channel accepted"); }
+            }
+            if n == 0 { test.expect(is_err(_map_limit(n,ceiling)),"zero limit"); }
+            else { test.equal(_map_limit(n,ceiling)?,if n < ceiling { n } else { ceiling }); }
+        }
+        for workers in [n,1,4095,4096,4097,requested%8192] {
+            let checked = _pool_workers(workers);
+            if workers == 0 || workers >= 4097 { test.expect(is_err(checked),"pool size"); }
+            else { test.equal(checked,ok(workers)); }
+        }
+        test.equal(_worker_limit(requested,0,MAX_INT),1);
+        ok(())
+    })
+}
+
+fn test_queue_rotation_and_revisions() -> result<unit> {
+    trials(|n| {
+        let size = 1+n%32;
+        for start in 0..size {
+            for offset in 0..size {
+                test.equal(_select_index(start,offset,size),(start+offset)%size);
+            }
+        }
+        // The sum would overflow before taking the remainder.
+        if n > 0 { test.equal(_select_index(MAX_INT-1,n-1,MAX_INT),
+            if n == 1 { MAX_INT-1 } else { n-2 }); }
+        test.equal(slot_publish(n,n),if n == MAX_INT { none() } else { some(n+1) });
+        test.equal(slot_publish(n,n^1),none());
+
+        let key = sample_text(n);
+        let other = key+"\0";
+        let marked_twice = mark(mark(signals(),key),key);
+        let both = mark(marked_twice,other);
+        test.equal(map_len(both),2);
+        let (remaining,first) = take_mark(both,key);
+        test.expect(first && !marked(remaining,key) && marked(remaining,other),"independent marks");
+        let (unchanged,again) = take_mark(remaining,key);
+        test.expect(!again && marked(unchanged,other),"duplicate take");
+        let (empty,last) = take_mark(unchanged,other);
+        test.expect(last && map_len(empty) == 0,"mark not consumed");
+        ok(())
+    })
+}
+
+fn test_capped_delays() -> result<unit> {
+    trials(|n| {
+        let initial = draw(n,0);
+        for ceiling in [0,1,2,3,n,MAX_INT] {
+            test.expect(is_err(_retry_start(0,initial,ceiling)),"empty schedule");
+            let first = _retry_start(MAX_INT,initial,ceiling)?;
+            test.equal(first,if initial < ceiling { initial } else { ceiling });
+            for delay in [0,first,ceiling/2,ceiling/2+ceiling%2,ceiling] {
+                let expected = if delay > ceiling/2 { ceiling } else { delay*2 };
+                test.equal(_retry_next(MAX_INT,MAX_INT-1,delay,ceiling),some((MAX_INT,expected)));
+                test.equal(_retry_next(MAX_INT,MAX_INT,delay,ceiling),none());
+                test.equal(_retry_next(n,MAX_INT,delay,ceiling),none());
+            }
+        }
+        ok(())
+    })
+}
+
+// Inspect links before asking the implementation to traverse them. An
+// invalid cycle or slot ID should report the trial that introduced it.
+fn inspect_links(_Cache state) {
+    let size = list_len(state.entries);
+    test.expect(size <= state.capacity,"cache grew beyond capacity");
+    let mut visited = [false;size];
+    let mut keys = list<text>();
+    let mut previous = 0;
+    let mut id = state.oldest;
+    while id != 0 {
+        test.expect(id <= size && !visited[id-1],"invalid live chain");
+        visited[id-1] = true;
+        let link = state.entries[id-1];
+        test.equal(link.previous,previous);
+        test.equal(map_get(state.names,link.key),some(id));
+        push(keys,link.key);
+        previous = id;
+        id = link.next;
+    }
+    test.equal(previous,state.newest);
+    test.equal(list_len(keys),map_len(state.names));
+    test.equal(keys,cache_keys(state));
+    id = state.unused;
+    while id != 0 {
+        test.expect(id <= size && !visited[id-1],"invalid free chain");
+        visited[id-1] = true;
+        let link = state.entries[id-1];
+        test.equal(link.previous,0);
+        test.equal(link.key,"");
+        id = link.next;
+    }
+    for found in visited { test.expect(found,"lost cache slot"); }
+}
+
+fn test_cache_slot_ownership() -> result<unit> {
+    trials(|n| {
+        let capacity = if n == MAX_INT { n } else { n%7 };
+        let mut state = cache(capacity);
+        inspect_links(state);
+        for i in 0..48 {
+            let key = ["","a","b","c","雪","\0","e\u{301}","é"][draw(n,i*2)%8];
+            let op = draw(n,i*2+1)%8;
+            let old = cache_peek(state,key);
+            let (next,id) = if op < 2 { cache_remove(state,key) }
+                else if op < 4 { cache_get(state,key) }
+                else { cache_put(state,key) };
+            if op < 4 || old != 0 || capacity == 0 { test.equal(id,old); }
+            else if state.unused != 0 { test.equal(id,state.unused); }
+            else if list_len(state.entries) == capacity { test.equal(id,state.oldest); }
+            else { test.equal(id,list_len(state.entries)+1); }
+            test.equal(cache_peek(next,key),if op < 2 { 0 } else { id });
+            test.equal(next.capacity,capacity);
+            inspect_links(next);
+            state = next;
+        }
+        let cleared = cache_clear(state);
+        test.equal(cleared.capacity,capacity);
+        test.equal(list_len(cleared.entries),0);
+        inspect_links(cleared);
+        ok(())
+    })
+}
+
+// The native scheduler can finish several jobs between two receives.
+// Inject a second failure during cleanup and track every attempted append.
+fn test_collector_drains_after_failure() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%12;
+        let fail = draw(n,0)%count;
+        let mut successes = 0;
+        gather(|| {
+            test.expect(successes <= count,"reading after completion");
+            successes += 1;
+            ok(successes <= count)
+        })?;
+        test.equal(successes,count+1);
+        let mut reads = 0;
+        let failed = gather(|| -> result<bool> {
+            let i = reads;
+            reads += 1;
+            test.expect(i <= fail,"reading after failure");
+            if i == fail { err("receive") } else { ok(true) }
+        });
+        test.equal(failed,err("receive"));
+        test.equal(reads,fail+1);
+
+        let cancelled: native_task.Slot<int> = native_task.slot();
+        let mut received = 0;
+        let first = try_gather(|keep| -> result<bool> {
+            let i = received;
+            received += 1;
+            test.expect(i <= count+1,"reading after end");
+            test.equal(keep,i <= fail);
+            test.equal(native_task.slot_read(cancelled).revision,if keep { 0 } else { 1 });
+            if i == fail { err("original") }
+            else if i == fail+1 { err("secondary") }
+            else { ok(i < count+1) }
+        },|| {
+            test.expect(native_task.slot_publish(cancelled,0,fail),"double cancellation");
+        });
+        test.equal(first,err("original"));
+        test.equal(received,count+2);
+        test.equal(native_task.slot_read(cancelled).value,some(fail));
+
+        let mut collected = 0;
+        try_gather(|keep| {
+            test.expect(keep && collected <= count,"collect success");
+            collected += 1;
+            ok(collected <= count)
+        },|| { test.expect(false,"cancelled successful group"); })?;
+        test.equal(collected,count+1);
+        ok(())
+    })
+}

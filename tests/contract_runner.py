@@ -64,6 +64,10 @@ streams, = contracts.select(report["suites"], ["stdlib.io_policy"])
 assert {"test_stream_reply_limits", "test_record_budget_limits", "test_stream_record_recovery",
         "test_stream_seek_fallback", "test_stream_prompt_limits"} <= set(streams["properties"])
 assert contracts.COMPANIONS[streams["name"]] == ("io_read",)
+tasks, = contracts.select(report["suites"], ["stdlib.task_policy"])
+assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_capped_delays",
+        "test_collector_drains_after_failure", "test_queue_rotation_and_revisions"} <= set(tasks["properties"])
+assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule")
 sizes, = contracts.select(report["suites"], ["stdlib.dsp_frames"])
 assert "test_filter_frame_limits" in sizes["properties"]
 assert contracts.COMPANIONS[sizes["name"]] == ("dsp",)

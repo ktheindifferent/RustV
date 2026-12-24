@@ -11,6 +11,7 @@ fn test_task_capacity() -> result<unit> {
         let inputs = [for i in 0..n%12 { i }];
         let limit = if n%2 == 0 { task.cpu_count() } else { n };
         test.expect(limit > 0, "zero worker capacity");
+        test.expect(is_err(task.map_limit(inputs,0,|i| i*i)),"zero map limit");
         let jobs = task.map_limit(inputs,limit, |i| i*i)?;
         test.equal(jobs,[for i in inputs { i*i }]);
         test.expect(!task.marked(shared,key), "stale mark");
@@ -67,41 +68,155 @@ fn test_task_cache_order() -> result<unit> {
 }
 
 fn test_task_slot_and_signals() -> result<unit> {
-    let slot: task.Slot<text> = task.slot();
-    let marks = task.signals();
-    for i in 0..64 {
-        let saved = task.slot_read(slot);
-        test.equal(saved.revision,i);
-        test.expect(task.slot_publish(slot,i,int_text(i)),"publish fresh revision");
-        test.expect(!task.slot_publish(slot,i,"old"),"reject stale revision");
-        let after = task.slot_read(slot);
-        test.equal(after.value,some(int_text(i)));
-        test.equal(after.revision,i+1);
-        task.mark(marks,"");
-        task.mark(marks,"");
-        test.expect(task.take_mark(marks,""),"missing mark");
-        test.expect(!task.take_mark(marks,""),"duplicate mark");
-    }
-    ok(())
+    trials(|n| {
+        let slot: task.Slot<text> = task.slot();
+        let marks = task.signals();
+        let key = sample_text(n);
+        let updates = if n == 0 { 64 } else { 1+n%9 };
+        for i in 0..updates {
+            let saved = task.slot_read(slot);
+            test.equal(saved.revision,i);
+            test.expect(task.slot_publish(slot,i,int_text(i)),"publish fresh revision");
+            test.expect(!task.slot_publish(slot,i,"old") &&
+                !task.slot_publish(slot,MAX_INT,"future"),"unexpected revision");
+            let after = task.slot_read(slot);
+            test.equal(after.value,some(int_text(i)));
+            test.equal(after.revision,i+1);
+            test.equal(saved.value,if i == 0 { none() } else { some(int_text(i-1)) });
+            task.mark(marks,key);
+            task.mark(marks,key);
+            test.expect(task.take_mark(marks,key),"missing mark");
+            test.expect(!task.take_mark(marks,key),"duplicate mark");
+        }
+        ok(())
+    })
 }
 
 fn test_task_gather_and_cleanup() -> result<unit> {
-    let plain: task.Group<int> = task.group();
-    task.submit(plain,7,|value| value+1);
-    test.equal(task.gather(plain)?,[8]);
-    test.equal(task.pending(plain),0);
+    trials(|n| {
+        let count = n%9;
+        let plain: task.Group<int> = task.group();
+        for i in 0..count { task.submit(plain,i,|value| value+1); }
+        let values = task.gather(plain)?;
+        test.equal(list_len(values),count);
+        let mut seen = [false;count];
+        for value in values {
+            test.expect(value > 0 && value <= count && !seen[value-1],"unexpected job");
+            seen[value-1] = true;
+        }
+        test.equal(task.pending(plain),0);
+        test.equal(list_len(task.gather(plain)?),0);
 
-    let blocked = task.cancellation();
-    let jobs: task.Group<result<int>> = task.group();
-    task.submit(jobs,1,|value| -> result<int> {
-        task.wait_cancelled(blocked);
-        ok(value)
-    });
-    task.submit(jobs,2,|value| -> result<int> { err(f"job {value}") });
-    let outcome = task.try_gather(jobs);
-    test.equal(outcome,err("job 2"));
-    test.equal(task.pending(jobs),0);
-    task.submit(jobs,3,|value| -> result<int> { ok(value) });
-    test.equal(task.try_gather(jobs)?,[3]);
-    ok(())
+        let blocked = task.cancellation();
+        let jobs: task.Group<result<int>> = task.group();
+        task.submit(jobs,1,|value| -> result<int> {
+            task.wait_cancelled(blocked);
+            ok(value)
+        });
+        task.submit(jobs,n,|value| -> result<int> { err(f"job {value}") });
+        test.equal(task.try_gather(jobs),err(f"job {n}"));
+        test.equal(task.pending(jobs),0);
+        task.submit(jobs,n,|value| -> result<int> { ok(value) });
+        test.equal(task.try_gather(jobs)?,[n]);
+        ok(())
+    })
+}
+
+fn test_task_queue_boundaries() -> result<unit> {
+    trials(|n| {
+        test.expect(is_err(task.channel(0)) && is_err(task.channel(MAX_INT)),"invalid channel");
+        let capacity = 1+n%8;
+        let a: task.Channel<int> = task.channel_of(capacity)?;
+        let b: task.Channel<int> = task.channel_of(capacity)?;
+        test.equal(task.try_receive(a.receiver)?,none());
+        for i in 0..capacity {
+            test.expect(task.try_send(a.sender,i)? && task.try_send(b.sender,MAX_INT-i)?,"not full");
+        }
+        test.expect(!task.try_send(a.sender,n)? && !task.try_send(b.sender,n)?,"queue overflow");
+        task.close(a.receiver);
+        task.close(a.receiver);
+        task.close(b.receiver);
+        test.expect(is_err(task.try_send(a.sender,n)) && is_err(task.send(b.sender,n)),"closed queue");
+        let queues = [a.receiver,b.receiver];
+        let mut taken = [0,0];
+        // Either ready queue may win. Every receive must advance just
+        // that queue and deliver its oldest remaining value.
+        for i in 0..(capacity*2) {
+            let hit = option_ok_or(task.select(queues),"missing queued value")?;
+            test.expect(hit.index < 2 && taken[hit.index] < capacity,"invalid selected index");
+            let next = taken[hit.index];
+            test.equal(hit.value,if hit.index == 0 { next } else { MAX_INT-next });
+            taken[hit.index] += 1;
+        }
+        test.equal(taken,[capacity,capacity]);
+        test.expect(is_none(task.select(queues)) && is_none(task.select(queues[..0])),"drained queue");
+        test.expect(is_err(task.try_receive(a.receiver)) && is_err(task.try_receive(b.receiver)),
+            "closed receiver");
+        ok(())
+    })
+}
+
+fn test_task_retry_limits() -> result<unit> {
+    trials(|n| {
+        let tries = 1+draw(n,0)%8;
+        let success = 1+draw(n,1)%(tries+1);
+        let mut calls = 0;
+        let outcome = task.retry(tries,n,0,|attempt| -> result<int> {
+            calls += 1;
+            test.equal(attempt,calls);
+            if attempt == success { ok(attempt) } else { err(f"failed {attempt}") }
+        });
+        if success <= tries {
+            test.equal(outcome,ok(success));
+            test.equal(calls,success);
+        } else {
+            test.equal(outcome,err(f"failed {tries}"));
+            test.equal(calls,tries);
+        }
+        let mut extra = 0;
+        let invalid = task.retry(0,n,0,|i| -> result<int> { extra += 1; ok(i) });
+        test.expect(is_err(invalid),"empty retry");
+        let stop = task.cancellation();
+        task.cancel(stop);
+        let cancelled = task.retry_until(stop,tries,n,0,|i| -> result<int> { extra += 1; ok(i) })?;
+        test.equal(cancelled,none());
+        test.equal(extra,0);
+        ok(())
+    })
+}
+
+fn test_pool_order_and_reuse() -> result<unit> {
+    trials(|n| {
+        let workers = 1+n%3;
+        let count = 1+draw(n,0)%12;
+        let fail = draw(n,1)%count;
+        let pool = task.pool(workers)?;
+        test.equal(task.pool_size(pool),workers);
+        test.equal(task.worker_index(pool),none());
+        let outcome = task.scope::<int>(pool,|jobs| {
+            for i in 0..count {
+                task.fork(jobs,i,|job| {
+                    if job == fail { err(f"failure {job}") } else { ok(job) }
+                })?;
+            }
+            ok(())
+        });
+        test.equal(outcome,err(f"failure {fail}"));
+        let results = task.scope(pool,|jobs| {
+            for i in 0..count {
+                task.fork(jobs,i,|job| {
+                    let worker = option_ok_or(task.worker_index(pool),"outside worker")?;
+                    if worker >= workers { return err("invalid worker index"); }
+                    ok(n^job)
+                })?;
+            }
+            ok(())
+        })?;
+        test.equal(results,[for i in 0..count { n^i }]);
+        test.equal(task.worker_index(pool),none());
+        task.close_pool(pool)?;
+        task.close_pool(pool)?;
+        test.expect(is_err(task.scope::<int>(pool,|jobs| ok(()))),"closed pool");
+        ok(())
+    })
 }
