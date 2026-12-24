@@ -52,3 +52,68 @@ fn test_watch_mixed_readers() -> result<unit> {
         ok(())
     })
 }
+
+fn test_watch_queue_sequences() -> result<unit> {
+    // Compare the two stacks with a single FIFO. A full queue must skip
+    // the event callback and replace every stale event by one notice.
+    trials(|n| {
+        let mut queue = watcher::<int>();
+        let mut fifo = list<int>();
+        let mut issued = 0;
+        let mut made = 0;
+        let mut dropped = 0;
+        let mut received = 0;
+        let mut scans = 0;
+        for step in 0..32 {
+            let word = draw(n,step);
+            let op = if step == 0 { 0 } else { word%8 };
+            if op < 5 {
+                let burst = if step == 0 { 255+n%4 }
+                            else if op == 0 { 257-list_len(fifo) }
+                            else { (word>>8)%12 };
+                for i in 0..burst {
+                    issued += 1;
+                    if list_len(fifo) == 256 {
+                        dropped += 1;
+                        fifo = [MAX_INT];
+                    } else {
+                        push(fifo,issued);
+                    }
+                    queue = _enqueue(queue,|| {
+                        made += 1;
+                        issued
+                    },|warning| {
+                        test.equal(warning,"file event queue overflow");
+                        MAX_INT
+                    });
+                    test.equal(_pending(queue),list_len(fifo));
+                    test.equal(made,issued-dropped);
+                }
+            } else {
+                let coalesce = op == 7;
+                let expected = list_first(fifo);
+                if coalesce { fifo = list<int>(); }
+                else if is_some(expected) { list_remove(fifo,0); }
+                let (event,tail,wake) = if coalesce { watch_change(queue) } else { watch_next(queue) };
+                test.equal(event,expected);
+                test.equal(wake,list_len(fifo) > 0);
+                test.equal(_pending(tail),list_len(fifo));
+                if event == some(MAX_INT) { scans += 1; }
+                if is_some(event) { received += 1; }
+                queue = tail;
+            }
+        }
+        for i, expected in fifo {
+            let (event,tail,more) = watch_next(queue);
+            test.equal(event,some(expected));
+            test.equal(more,i+1 < list_len(fifo));
+            if expected == MAX_INT { scans += 1; }
+            received += 1;
+            queue = tail;
+        }
+        let (none_left,last,again) = watch_next(queue);
+        test.expect(is_none(none_left) && !again && _pending(last) == 0,"queue did not drain");
+        test.expect(scans <= dropped && received <= issued,"invented file events");
+        ok(())
+    })
+}

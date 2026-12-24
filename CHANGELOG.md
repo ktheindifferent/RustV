@@ -188,7 +188,7 @@
 
 - [File and directory locks](docs/api/fs.md#fslock) use RustV to check the opened descriptor before waiting for exclusive access. Opening an existing lock file preserves its contents.
 
-- [File watchers](docs/api/fs.md#fswatch_next) share one RustV queue for individual and coalesced reads. A 257th pending change replaces the backlog with one rescan request. Subsequent edits still arrive in order.
+- [File watchers](docs/api/fs.md#fswatch_next) share one RustV queue for individual and coalesced reads. A 257th pending change replaces the backlog with one rescan request. Subsequent edits still arrive in order. [Queue tests](tests/contracts/stdlib/watch_queue.rv) compare generated bursts, overflows and mixed readers with a single FIFO.
 
 - RustV now selects the [parent, file name, stem and extension](docs/api/fs.md#fsparent) from native path units. It compares raw spellings, removes matching prefixes by component, and handles joins, name replacements and literal suffixes. This preserves non-UTF-8 names, leading dots and empty extensions without accessing the filesystem.
 

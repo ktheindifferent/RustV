@@ -2378,7 +2378,12 @@ through a [local host module](../tests/contracts/identity_host.rv).
 The [palette checks](../tests/contracts/stdlib/palette.rv) compare a
 proposed color change with a full search for the closest pair. The
 [watcher checks](../tests/contracts/stdlib/fs.rv) compare directory
-coverage with a tree model. The [notification checks](../tests/contracts/stdlib/inotify.rv)
+coverage with a tree model. The [queue tests](../tests/contracts/stdlib/watch_queue.rv)
+compare individual and coalesced reads with a FIFO. Replay `0`, `1`, `2`
+or `3` in `test_watch_queue_sequences` to start with 255 through 258
+events. Later bursts mix both readers with repeated overflows. A full
+queue must request a rescan without building the discarded event.
+The [notification checks](../tests/contracts/stdlib/inotify.rv)
 simulate events arriving in separate batches, including a rescan
 between a move and its destination. The [Windows records](../tests/contracts/stdlib/watch_windows.rv)
 check chained UTF-16 names and padding. The [macOS filters](../tests/contracts/stdlib/fsevents.rv)

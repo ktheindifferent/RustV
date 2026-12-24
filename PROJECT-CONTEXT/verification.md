@@ -1061,7 +1061,14 @@ against this SDK so `bootstrap/test_hits.rs` can use the same phase flag.
 Keep the flag and replay state in sync. `examples_only` includes hits in
 setup and final assertions that no input trial reached.
 Use `python3 tools/contracts.py stdlib.fs stdlib.inotify stdlib.watch_windows stdlib.fsevents stdlib.watch_snapshot --measure-stdlib`
-to check watcher roots and notification fixtures. The `stdlib.palette` fixture uses individual
+to check watcher roots and notification fixtures. For the shared queue, run
+`python3 tools/contracts.py stdlib.watch_queue --stage 2 --cases 1024 --seed 1107139`.
+`test_watch_queue_sequences` in `tests/contracts/stdlib/watch_queue.rv`
+uses one FIFO to check the two lists in `core/fs/watch_queue.rv`.
+Check the pending count after every operation, including the wake flag
+when a reader needs to signal another waiter.
+
+The `stdlib.palette` fixture uses individual
 deterministic proposals because the complete optimizer draws host entropy
 and runs 300,000 rounds. Keep the SDK test of the full optimizer as well.
 
