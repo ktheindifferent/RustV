@@ -55,3 +55,28 @@ fn test_catalog_signature_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_catalog_arity_and_suggestions() -> result<unit> {
+    trials(|n| {
+        let count = n%4;
+        let expected = if count <= 1 { "" }
+            else { "task.Channel expects 0 or 1 type argument, got " + int_text(count) };
+        test.equal(catalog_arity(1,1,count,|| "task.Channel"),expected);
+        test.equal(catalog_arity(2,0,count,|| "pair.KV"),declaration_arity_issue("pair.KV",2,count));
+        test.equal(catalog_arity(2,1,0,|| "Pair"),"Pair expects 1 or 2 type arguments, got 0");
+        test.equal(catalog_arity(2,1,2,|| {
+            test.expect(false,"formatted a valid type");
+            ""
+        }),"");
+        let owner = "pkg" + int_text(n);
+        let prefix = "unknown type `" + owner + ".Roww`";
+        let hint = "\n  = did you mean `" + owner + ".Row`?";
+        test.equal(catalog_missing(CatalogName::Type,owner,"Roww",some("Row")),prefix+hint);
+        test.equal(catalog_missing(CatalogName::Type,owner,"Roww",none()),prefix);
+        test.equal(catalog_missing(CatalogName::Package,owner,"Roww",some("Row")),
+                   "unknown SDK call `" + owner + ".Roww`" + hint);
+        test.equal(catalog_missing(CatalogName::Operation,owner,"rad",some("read")),
+                   "unknown call `" + owner + ".rad`\n  = did you mean `read`?");
+        ok(())
+    })
+}

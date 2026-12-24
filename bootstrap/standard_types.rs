@@ -112,18 +112,45 @@ pub(super) fn check_type(
 ) -> Result<&'static LibraryType, (&'static str, String)> {
     let Some(entry) = library_type(module, name) else {
         let candidates = TYPES.iter().filter(|&(owner, _, _)| owner == module).map(|(_, name, _)| name);
-        let mut message = format!("unknown type `{module}.{name}`");
-        if let Some(best) = super::super::spelling::closest(name, candidates) {
-            message.push_str(&format!("\n  = did you mean `{module}.{best}`?"));
-        }
+        let best = super::super::spelling::closest(name, candidates);
+        #[cfg(rv_scanner)]
+        let message = catalog_missing(CatalogName::v_Type, module, name, best);
+        #[cfg(not(rv_scanner))]
+        let message = {
+            let mut message = format!("unknown type `{module}.{name}`");
+            if let Some(best) = best {
+                message.push_str(&format!("\n  = did you mean `{module}.{best}`?"));
+            }
+            message
+        };
         return Err(("E0412", message));
     };
-    let min = entry.slots - entry.defaults.len();
-    let max = entry.slots;
-    if (min..=max).contains(&arity) { return Ok(entry); }
-    let expected = if min == max { max.to_string() } else { format!("{min} or {max}") };
-    let plural = if max == 1 { "" } else { "s" };
-    Err(("E0107", format!("{} expects {expected} type argument{plural}, got {arity}", entry.name)))
+    #[cfg(rv_scanner)]
+    {
+        let issue = super::super::scanner::rv_catalog_arity(
+            entry.slots as u64, entry.defaults.len() as u64, arity as u64, || entry.name.clone(),
+        );
+        if issue.is_empty() { Ok(entry) } else { Err(("E0107", issue)) }
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        let min = entry.slots - entry.defaults.len();
+        let max = entry.slots;
+        if (min..=max).contains(&arity) { return Ok(entry); }
+        let expected = if min == max { max.to_string() } else { format!("{min} or {max}") };
+        let plural = if max == 1 { "" } else { "s" };
+        Err(("E0107", format!("{} expects {expected} type argument{plural}, got {arity}", entry.name)))
+    }
+}
+
+#[cfg(rv_scanner)]
+use super::super::scanner::rv_CatalogName as CatalogName;
+
+#[cfg(rv_scanner)]
+fn catalog_missing(kind: CatalogName, owner: &str, name: &str, best: Option<&str>) -> String {
+    super::super::scanner::rv_catalog_missing(
+        kind, owner.to_owned(), name.to_owned(), best.map(str::to_owned),
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -319,16 +346,23 @@ pub(super) fn sdk_header(package: &str, item: &str) -> Option<&'static Header> {
 }
 
 pub(super) fn check_sdk_call(package: &str, item: &str, count: usize) -> super::super::Result<()> {
-    let label = format!("{package}.{item}");
     if let Some(header) = sdk_header(package, item) {
-        return check_count(&label, header, count);
+        return check_count(header, count, || format!("{package}.{item}"));
     }
     let group = format!("sdk/{package}");
-    let mut message = format!("unknown SDK call `{label}`");
-    if let Some(best) = super::super::spelling::closest(item, operation_names(&group)) {
-        message.push_str(&format!("\n  = did you mean `{package}.{best}`?"));
+    let best = super::super::spelling::closest(item, operation_names(&group));
+    #[cfg(rv_scanner)]
+    {
+        Err(catalog_missing(CatalogName::v_Package, package, item, best))
     }
-    Err(message)
+    #[cfg(not(rv_scanner))]
+    {
+        let mut message = format!("unknown SDK call `{package}.{item}`");
+        if let Some(best) = best {
+            message.push_str(&format!("\n  = did you mean `{package}.{best}`?"));
+        }
+        Err(message)
+    }
 }
 
 fn signature(target: &str) -> Option<&'static Signature> {
@@ -427,18 +461,34 @@ pub(super) fn misspelling(target: &str) -> Option<String> {
     }
     let choices = operation_names(module);
     let best = super::super::spelling::closest(name, choices)?;
-    Some(format!(
-        "unknown call `{module}.{name}`\n  = did you mean `{best}`?"
-    ))
+    #[cfg(rv_scanner)]
+    {
+        Some(catalog_missing(CatalogName::v_Operation, module, name, Some(best)))
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        Some(format!(
+            "unknown call `{module}.{name}`\n  = did you mean `{best}`?"
+        ))
+    }
 }
 
-fn check_count(label: &str, header: &Header, count: usize) -> super::super::Result<()> {
+// A matching call needs neither a display name nor a diagnostic.
+fn check_count(header: &Header, count: usize, label: impl Fn() -> String) -> super::super::Result<()> {
     let expected = header.params.len();
-    if count != expected {
-        let wanted = super::super::declarations::arguments(expected);
-        return Err(format!("{label} expects {wanted}, got {count}"));
+    #[cfg(rv_scanner)]
+    {
+        let issue = super::super::scanner::rv_argument_issue(expected as u64, count as u64, false, label);
+        if issue.is_empty() { Ok(()) } else { Err(issue) }
     }
-    Ok(())
+    #[cfg(not(rv_scanner))]
+    {
+        if count != expected {
+            let wanted = super::super::declarations::arguments(expected);
+            return Err(format!("{} expects {wanted}, got {count}", label()));
+        }
+        Ok(())
+    }
 }
 
 // Host modules may supply arbitrary functions to emit-module. A standalone
@@ -455,13 +505,10 @@ pub(super) fn check_call<'a>(
         return Ok(());
     }
     let core = module == "core";
-    let label = if core {
-        name.into()
-    } else {
-        format!("{module}.{name}")
-    };
     if let Some(header) = header(target) {
-        return check_count(&label, header, count);
+        return check_count(header, count, || {
+            if core { name.to_owned() } else { format!("{module}.{name}") }
+        });
     }
     let choices = operation_names(module);
     if core {
@@ -471,6 +518,14 @@ pub(super) fn check_call<'a>(
             locals.chain(choices.map(|name| -> &'a str { name })),
         ))
     } else {
-        Err(misspelling(target).unwrap_or_else(|| format!("unknown call `{label}`")))
+        #[cfg(rv_scanner)]
+        {
+            let best = super::super::spelling::closest(name, choices);
+            Err(catalog_missing(CatalogName::v_Operation, module, name, best))
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            Err(misspelling(target).unwrap_or_else(|| format!("unknown call `{module}.{name}`")))
+        }
     }
 }
