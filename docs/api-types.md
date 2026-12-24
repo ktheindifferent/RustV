@@ -1140,6 +1140,10 @@ A labeled `vision.Bounds region` and `int label` in the same coordinates and cla
 
 A pair of zero-based indices, `int detection` and `int target`, with their intersection over union in `f64 overlap`. [Assignment](api/vision.md#select-detections) uses each index at most once.
 
+### `diff.Edit`
+
+One step of an [edit script](api/diff.md) with a `text tag` of `equal`, `delete`, `insert` or `replace` and the half-open ranges `int old_start` to `int old_end` and `int new_start` to `int new_end`.
+
 ### `fuzzy.Match`
 
 A [fuzzy search](api/fuzzy.md#filter-a-list-as-the-user-types) result with the candidate's `int index` in the searched list, its `i64 score` and the ascending scalar `list<int> positions` of the matched pattern.

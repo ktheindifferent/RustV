@@ -41,6 +41,7 @@ COMPILER_SOURCES += core/http_stream.rv core/calendar.rv core/utc.rv core/http_d
 COMPILER_SOURCES += core/dsp.rv stdlib/modules/dsp_types.rs
 COMPILER_SOURCES += core/plot.rv stdlib/modules/plot_types.rs
 COMPILER_SOURCES += core/strokes.rv stdlib/modules/strokes_types.rs
+COMPILER_SOURCES += core/diff.rv stdlib/modules/diff_types.rs
 COMPILER_SOURCES += core/humanize.rv
 COMPILER_SOURCES += core/fuzzy.rv stdlib/modules/fuzzy_types.rs
 COMPILER_SOURCES += core/semver.rv stdlib/modules/semver_types.rs
@@ -108,7 +109,7 @@ IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream fuzzy geo glob graph grid history html http http_json http_stream humanize ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics plot random random_native ranges regex resample result safetensors semver sensors seq source sse stats stats_table streams strokes system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections csv_file cuid datagrid devices diff disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream fuzzy geo glob graph grid history html http http_json http_stream humanize ids initrd io iter json json_records layout math matrix mqtt multipart music navigation neural numeric object_id option packed parallel pcm pe physics plot random random_native ranges regex resample result safetensors semver sensors seq source sse stats stats_table streams strokes system task tensor terminal test time tokenizer toml transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -679,6 +680,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/vision.rs build/vision-stage2.rs
 	build/rustv2 emit-module core/strokes.rv -o build/strokes-stage2.rs
 	cmp build/strokes.rs build/strokes-stage2.rs
+	build/rustv2 emit-module core/diff.rv -o build/diff-stage2.rs
+	cmp build/diff.rs build/diff-stage2.rs
 	build/rustv2 emit-module core/humanize.rv -o build/humanize-stage2.rs
 	cmp build/humanize.rs build/humanize-stage2.rs
 	build/rustv2 emit-module core/fuzzy.rv -o build/fuzzy-stage2.rs
@@ -1188,6 +1191,7 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/ribbons_test.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/strokes.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/diff.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/humanize.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/fuzzy.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/semver.rv

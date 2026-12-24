@@ -12,7 +12,7 @@ TYPE_NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?")
 GROUPS = {
     "Language and tasks": ["core", "algorithms", "autodiff", "collections", "error", "graph", "grid", "history", "iter", "log", "math", "matrix", "navigation", "neural", "numeric", "option", "parallel", "random", "ranges", "result", "safetensors",
                            "seq", "task", "tensor", "test", "time", "tokenizer", "transformer", "tween"],
-    "Text and data": ["binary", "buffer", "bytes", "crypto", "csv", "editing", "encoding", "forms", "fuzzy", "hash", "html", "humanize", "ids", "json", "packed", "parquet",
+    "Text and data": ["binary", "buffer", "bytes", "crypto", "csv", "diff", "editing", "encoding", "forms", "fuzzy", "hash", "html", "humanize", "ids", "json", "packed", "parquet",
                       "regex", "semver", "source", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Network and repositories": ["git", "http", "http_stream", "lfs", "mqtt", "multipart", "net", "sse", "url", "webapp"],
