@@ -75,6 +75,8 @@ def main():
             "test.fixture", "test.fixture_bytes"} <= set(functions["test"]["rustv"])
     assert "git.status_report" in functions["git"]["rustv"]
     assert {"git.commit", "git.head_commit", "git.blob", "git.snapshot_text", "git.sha256_checkout"} <= set(functions["git"]["rustv"])
+    assert {"git.open", "git.https_credentials", "git.clone", "git.clone_public",
+            "git.clone_https"} <= set(functions["git"]["rustv"])
     assert "git.mirror" in functions["git"]["rustv"]
     assert {"git.update_status"} <= set(functions["git"]["rustv"])
     assert {"git.fetch_update", "git.fetch_update_at", "git.update"} <= set(functions["git"]["rustv"])

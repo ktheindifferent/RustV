@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// A successful open never needs a display string, which can be lossy
+// for repository names that are not UTF-8.
+fn open<T>(result<T> value, fn() -> text display) -> result<T> {
+    match value {
+        ok(repo) { ok(repo) }
+        err(issue) { err("cannot open repository " + display() + ": " + issue) }
+    }
+}
+
+// Two parsers must agree about the endpoint. Only the scheme, host,
+// port and cleanliness cross this boundary. Neither parser passes a
+// username, password, query or fragment to the other.
+struct _Remote(text scheme, text host, option<int> port, bool root, bool clean);
+
+fn _same_origin(_Remote a, _Remote b) -> bool {
+    a.scheme == b.scheme && a.host == b.host && a.port == b.port
+}
+
+fn _checked_remote(_Remote address, fn() -> option<_Remote> transport) -> bool {
+    if !address.clean || address.host == "" ||
+        (address.scheme != "http" && address.scheme != "https") { return false; }
+    let some(wire) = transport() else { return false; };
+    wire.clean && _same_origin(address,wire) && (!address.root || wire.root)
+}
+
+fn _public_http(option<_Remote> parsed, fn() -> option<_Remote> transport) -> bool {
+    let some(address) = parsed else { return false; };
+    _checked_remote(address,transport)
+}
+
+// Recheck the current address on every credential callback, even after
+// the original clone or fetch already passed the same test.
+fn _permits(_Remote origin, option<_Remote> parsed, fn() -> option<_Remote> transport) -> bool {
+    let some(address) = parsed else { return false; };
+    _same_origin(origin,address) && _checked_remote(address,transport)
+}
+
+fn https_credentials(option<_Remote> parsed, fn() -> option<_Remote> transport,
+                     text username, text password) -> result<unit> {
+    let some(origin) = parsed else { return err("invalid Git credential origin"); };
+    if origin.scheme != "https" || !origin.root || !_checked_remote(origin,transport) ||
+        username == "" || password == "" || utf8.has_control(username) || utf8.has_control(password) {
+        return err("expected an HTTPS origin and nonempty Git credentials");
+    }
+    ok(())
+}
+
+fn _anonymous(bool allowed) -> result<unit> {
+    if !allowed { return err("expected an anonymous HTTP(S) remote"); }
+    ok(())
+}
+
+fn _authorized(bool allowed) -> result<unit> {
+    if !allowed { return err("remote differs from the authorized Git credential origin"); }
+    ok(())
+}
+
+// Keep libgit2's normal file modes for anonymous HTTPS. Local, SSH,
+// anonymous HTTP and authenticated clones use the worktree selector.
+fn clone_public(text address, bool allowed) -> result<bool> {
+    _anonymous(allowed)?;
+    ok(utf8.starts_with(utf8.ascii_lower(address),"https://"))
+}
+
+fn clone_https(bool allowed) -> result<bool> {
+    _authorized(allowed)?;
+    ok(false)
+}
+
+// Each attempt has private scratch space. Publish exactly once and only
+// after the built-in transport or its allowed fallback has completed.
+fn clone(mut fn() -> result<unit> stage, mut fn() -> result<unit> publish) -> result<unit> {
+    stage()?;
+    publish()
+}

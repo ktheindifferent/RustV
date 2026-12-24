@@ -158,7 +158,7 @@ COMPANIONS = {
         "regex_parse", "regex_program", "regex_assert", "regex_search",
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
-    "stdlib.git": ("git_records", "git_tree", "git_status", "git_update", "git_history"),
+    "stdlib.git": ("git_records", "git_tree", "git_transport", "git_status", "git_update", "git_history"),
     "stdlib.process": ("process_io",),
     "stdlib.test": ("test_assertions",),
     "stdlib.service": ("service_policy",),

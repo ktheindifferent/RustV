@@ -529,7 +529,7 @@ Create an HTTPS credential pair scoped to one origin. Supply an HTTPS origin wit
 
 ### `git.clone_https`
 
-Clone to a new Linux destination using an authorized HTTPS pair. A URL outside the pair’s origin is rejected. Keep the address free of embedded credentials.
+Clone to a new Linux destination using an authorized HTTPS pair. The SDK and transport must agree on scheme, host and port. The same check runs again when the transport asks for credentials. Keep the address free of embedded credentials.
 
 ### `git.fetch_update_https`
 

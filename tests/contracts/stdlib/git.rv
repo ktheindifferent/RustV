@@ -740,3 +740,83 @@ fn test_mirror_references() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_remote_boundary() -> result<unit> {
+    let invalid = "expected an HTTPS origin and nonempty Git credentials";
+    for bad in ["http://example.org","https://example.org/path","https://u@example.org",
+                "https://example.org/?","https://example.org/#"] {
+        test.expect(failed_with(git.https_credentials(bad,"name","secret"),invalid),bad);
+    }
+    for bad in ["","a\nb","x\0","a\r","\t"] {
+        test.expect(failed_with(git.https_credentials("https://example.org",bad,"secret"),invalid),"user");
+        test.expect(failed_with(git.https_credentials("https://example.org","name",bad),invalid),"password");
+    }
+    let grant = git.https_credentials("HTTPS://EXAMPLE.org:443/","name","🔐")?;
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing source"); };
+    let dest = fs.join(root,"must-not-exist/checkout");
+    test.expect(failed_with(git.clone_https("file:///absent",dest,grant),
+        "remote differs from the authorized Git credential origin"),"different origin");
+    test.expect(failed_with(git.clone_public("file:///absent",dest),
+        "expected an anonymous HTTP(S) remote"),"file URL");
+    test.expect(!fs.exists(fs.join(root,"must-not-exist"))?,"staged a forbidden remote");
+    let err(issue) = git.open(dest) else { return err("absent repository"); };
+    test.expect(text.starts_with(issue,"cannot open repository " + path_text(dest)? + ": "),"open error");
+    trials(|n| {
+        let host = "host-" + int_text(n);
+        let port = some(1+n%65535);
+        let origin = _Remote("https",host,port,true,true);
+        let address = _Remote("https",host,port,false,true);
+        let other = [_Remote("http",host,port,true,true),_Remote("https","other",port,true,true),
+                     _Remote("https",host,none(),true,true),_Remote("https",host,port,true,false)][n%4];
+        test.expect(_permits(origin,some(address),|| some(address)),"valid path");
+        test.expect(!_permits(origin,some(other),|| some(other)),"wrong origin");
+        test.expect(!_public_http(some(address),|| some(other)),"parser disagreement");
+        test.expect(!_public_http(some(origin),|| some(address)),"wire root");
+        test.expect(!_public_http(some(origin),|| none()),"wire parse failure");
+        test.expect(!_public_http(none(),|| some(origin)),"SDK parse failure");
+        test.equal(https_credentials(some(origin),|| some(other),"u","p"),err(invalid));
+        test.equal(https_credentials(some(origin),|| some(origin),"u","p"),ok(()));
+        test.equal(https_credentials(none(),|| some(origin),"u","p"),err("invalid Git credential origin"));
+        test.equal(clone_public("hTtPs://" + host,true),ok(true));
+        test.equal(clone_public("HTTP://" + host,true),ok(false));
+        test.equal(clone_https(true),ok(false));
+        ok(())
+    })
+}
+
+fn test_git_clone_publication() -> result<unit> {
+    trials(|n| {
+        let failed = n%3;
+        let mut stages = 0;
+        let mut commits = 0;
+        let result = clone(|| {
+            stages += 1;
+            if failed == 0 { return err("transfer"); }
+            ok(())
+        },|| {
+            commits += 1;
+            if failed == 1 { return err("destination"); }
+            ok(())
+        });
+        test.equal(stages,1);
+        test.equal(commits,if failed == 0 { 0 } else { 1 });
+        test.equal(result,if failed == 0 { err("transfer") }
+                    else if failed == 1 { err("destination") } else { ok(()) });
+        test.equal(open(ok(n),|| "unused"),ok(n));
+        test.equal(open::<int>(err("gone"),|| "dir"),err("cannot open repository dir: gone"));
+        ok(())
+    })
+}
+
+fn test_git_clone_local() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing source"); };
+    let some(parent) = fs.parent(root) else { return err("missing parent"); };
+    let some(address) = env.get("RUSTV_CONTRACT_ORIGIN") else { return err("missing origin"); };
+    let dest = fs.join(parent,"local clone");
+    git.clone(address,dest)?;
+    test.equal(git.head_commit(dest),git.head_commit(root));
+    test.expect(fs.exists(fs.join(dest,"d/a"))?,"missing checkout");
+    test.expect(is_err(git.clone(address,dest)),"replaced checkout");
+    test.equal(git.head_commit(dest),git.head_commit(root));
+    ok(())
+}

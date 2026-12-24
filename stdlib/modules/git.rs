@@ -18,9 +18,10 @@ pub fn open_repository(path: &std::path::Path) -> Result<git2::Repository, git2:
 
 pub fn rv_open(path: PathBuf) -> TaskFuture<Result<Repository, String>> {
     Box::pin(worker(move || {
-        open_repository(&path)
+        let repo = open_repository(&path)
             .map(|repo| Arc::new(Mutex::new(repo)))
-            .map_err(|e| format!("cannot open repository {}: {e}", path.display()))
+            .map_err(|e| e.to_string());
+        rustv::rv_open(repo, || path.display().to_string())
     }))
 }
 include!(concat!(env!("RUSTV_CORE_DIR"), "/git_tree.rs"));
@@ -147,28 +148,38 @@ pub struct HttpsCredentials {
     password: String,
 }
 
-// Keep the previous transport parser as a second check at the Git
-// credential boundary. A disagreement must never widen the set of
-// addresses that can receive the caller's credentials.
-fn compatible_remote(address: &str, url: &crate::url::Value) -> bool {
-    url::Url::parse(address).is_ok_and(|wire| {
-        wire.scheme() == url.p_scheme
-            && wire.host_str() == Some(url.p_hostname.as_str())
-            && wire.port().map(u64::from) == url.p_port
-            && wire.username().is_empty()
-            && wire.password().is_none()
-            && wire.fragment().is_none()
-            && wire.query().is_none()
-            && (url.p_path != "/" || wire.path() == "/")
-    })
+fn endpoint(value: &crate::url::Value) -> rustv::rv__Remote {
+    rustv::rv__Remote(
+        value.p_scheme.clone(),
+        value.p_hostname.clone(),
+        value.p_port,
+        value.p_path == "/",
+        value.p_username.is_empty() && value.p_password.is_empty()
+            && value.p_query.is_none() && value.p_fragment.is_none(),
+    )
+}
+
+fn parsed_remote(address: &str) -> Option<rustv::rv__Remote> {
+    crate::url::rustv::rv_parse(address.into()).ok().as_ref().map(endpoint)
+}
+
+// Use the transport's own parser independently of the SDK parser.
+fn transport_remote(address: &str) -> Option<rustv::rv__Remote> {
+    let wire = url::Url::parse(address).ok()?;
+    Some(rustv::rv__Remote(
+        wire.scheme().into(),
+        wire.host_str()?.into(),
+        wire.port().map(u64::from),
+        wire.path() == "/",
+        wire.username().is_empty() && wire.password().is_none()
+            && wire.query().is_none() && wire.fragment().is_none(),
+    ))
 }
 
 impl HttpsCredentials {
     pub(crate) fn permits(&self, address: &str) -> bool {
-        crate::url::rustv::rv_parse(address.into()).is_ok_and(|next| {
-            compatible_remote(address, &next)
-                && crate::url::rustv::rv__url_public(next.clone())
-                && crate::url::rustv::rv__url_same_origin(self.origin.clone(), next)
+        rustv::rv__permits(endpoint(&self.origin), parsed_remote(address), || {
+            transport_remote(address)
         })
     }
     pub(crate) fn store_record(&self) -> Result<String, String> {
@@ -183,22 +194,15 @@ pub async fn rv_https_credentials(
     username: String,
     password: String,
 ) -> Result<HttpsCredentials, String> {
-    let parsed = crate::url::rustv::rv_parse(origin.clone()).map_err(|_| "invalid Git credential origin")?;
-    if parsed.p_scheme != "https"
-        || parsed.p_path != "/"
-        || !crate::url::rustv::rv__url_public(parsed.clone())
-        || !compatible_remote(&origin, &parsed)
-        || username.is_empty()
-        || password.is_empty()
-        || username
-            .chars()
-            .chain(password.chars())
-            .any(char::is_control)
-    {
-        return Err("expected an HTTPS origin and nonempty Git credentials".into());
-    }
+    let parsed = crate::url::rustv::rv_parse(origin.clone()).ok();
+    rustv::rv_https_credentials(
+        parsed.as_ref().map(endpoint),
+        || transport_remote(&origin),
+        username.clone(),
+        password.clone(),
+    )?;
     Ok(HttpsCredentials {
-        origin: parsed,
+        origin: parsed.ok_or("invalid Git credential origin")?,
         username,
         password,
     })
@@ -278,9 +282,7 @@ pub fn rv_clone_https(
     clone_repository(address, destination, TransportAuth::Https(credentials), None)
 }
 fn public_http(address: &str) -> bool {
-    crate::url::rustv::rv_parse(address.into()).is_ok_and(|url| {
-        compatible_remote(address, &url) && crate::url::rustv::rv__url_public(url)
-    })
+    rustv::rv__public_http(parsed_remote(address), || transport_remote(address))
 }
 
 // A selector outside the Unix mode bits, recognized by the SDK's libgit2 patch.
@@ -300,14 +302,11 @@ fn clone_repository(
     external: Option<ExternalTransport>,
 ) -> TaskFuture<Result<(), String>> {
     Box::pin(worker(move || {
-        if let TransportAuth::Https(pair) = &auth {
-            if !pair.permits(&address) {
-                return Err("remote differs from the authorized Git credential origin".into());
-            }
-        }
-        if matches!(auth, TransportAuth::Anonymous) && !public_http(&address) {
-            return Err("expected an anonymous HTTP(S) remote".into());
-        }
+        let public_https = match &auth {
+            TransportAuth::Agent => false,
+            TransportAuth::Anonymous => rustv::rv_clone_public(address.clone(), public_http(&address))?,
+            TransportAuth::Https(pair) => rustv::rv_clone_https(pair.permits(&address))?,
+        };
         let parent = destination
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -322,8 +321,6 @@ fn clone_repository(
             let attempt = rustv_temp::Entry::directory(stage.path(), "attempt-")
                 .map_err(|e| git2::Error::from_str(&e.to_string()))?;
             let mut options = git2::build::CheckoutBuilder::new();
-            let public_https = matches!(auth, TransportAuth::Anonymous)
-                && address.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
             if !public_https { options.file_perm(WORKTREE_CREATE_MODE).dir_perm(0o777); }
             let tree = attempt.path().join("checkout");
             std::fs::create_dir(&tree).map_err(|e| git2::Error::from_str(&e.to_string()))?;
@@ -331,14 +328,17 @@ fn clone_repository(
                 .with_checkout(options).clone(&address, &tree)?;
             std::fs::rename(tree, &checkout).map_err(|e| git2::Error::from_str(&e.to_string()))
         };
-        if let Some(transport) = external {
-            std::fs::create_dir(&checkout).map_err(|e|e.to_string())?;
-            transport.transfer("clone", &address, &checkout, builtin)?;
-        } else {
-            builtin().map_err(|e|e.to_string())?;
-        }
-        super::fs_directory::publish_new(&checkout, &destination).map_err(|e| e.to_string())?;
-        Ok(())
+        rustv::rv_clone(
+            || {
+                if let Some(transport) = &external {
+                    std::fs::create_dir(&checkout).map_err(|e| e.to_string())?;
+                    transport.transfer("clone", &address, &checkout, builtin)
+                } else {
+                    builtin().map_err(|e| e.to_string())
+                }
+            },
+            || super::fs_directory::publish_new(&checkout, &destination).map_err(|e| e.to_string()),
+        )
     }))
 }
 
