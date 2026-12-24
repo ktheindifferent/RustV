@@ -79,3 +79,25 @@ fn _status(text output) -> result<text> {
     }
     err("unexpected Git LFS status")
 }
+
+// Keep the combined API's short status while applying the complete
+// behind token. A changed origin during hydration wins over success.
+fn _sync(bool cloned, mut fn(text) -> result<text> step) -> result<text> {
+    let mut status = step(if cloned { "check" } else { "fetch" })?;
+    if utf8.starts_with(status,"behind ") { status = step(status)?; }
+    if cloned && status == "ready" { status = "cloned"; }
+    if status == "cloned" || status == "pulled" || status == "up_to_date" {
+        if step("pull")? == "origin_mismatch" { return ok("origin_mismatch"); }
+    }
+    if let ok(pair) = utf8.split_once(status," ") { return ok(pair[0]); }
+    ok(status)
+}
+
+fn sync(bool cloned, mut fn(_Plan) -> result<text> execute) -> result<text> {
+    _sync(cloned,|phase| execute(checkout_step(phase)?))
+}
+
+fn sync_https(bool cloned, fn() -> bool authorized,
+              mut fn(_Plan) -> result<text> execute) -> result<text> {
+    _sync(cloned,|phase| execute(checkout_step_https(phase,authorized())?))
+}

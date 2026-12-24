@@ -139,6 +139,7 @@ ADAPTER_SIGNATURES = {
     "desktop.open", "desktop.virtual", "desktop.resume_virtual", "desktop.next", "desktop.update", "desktop.snapshot",
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
+    "lfs.sync", "lfs.sync_https",
     "lfs.checkout_step", "lfs.checkout_step_https", "lfs.checkout_step_ssh",
     "git.status_report",
     "git.commit", "git.head_commit", "git.blob", "git.snapshot_text", "git.sha256_checkout",

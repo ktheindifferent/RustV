@@ -91,3 +91,66 @@ fn test_lfs_status() -> result<unit> {
         ok(())
     })
 }
+
+fn test_lfs_combined() -> result<unit> {
+    let temp = fs.temporary()?;
+    let dir = temp.path;
+    let grant = git.https_credentials("https://example.org","name","secret")?;
+    test.expect(is_err(lfs.sync(dir,dir,false,"")),"opened an absent checkout");
+    test.equal(lfs.sync_https(dir,dir,true,"http://example.org",grant),
+               err("remote differs from the authorized LFS credential origin"));
+    trials(|n| {
+        let pending = "behind work local origin/work " + int_text(n);
+        let first = ["ready","up_to_date","behind","dirty","origin_mismatch","detached",
+                     "ahead work","diverged origin/work","no_upstream work",pending][n%10];
+        let result = ["cloned","up_to_date","behind","dirty","origin_mismatch","detached",
+                      "ahead","diverged","no_upstream","pulled"][n%10];
+        let fresh = first == "ready";
+        let hydrate = fresh || first == "up_to_date" || first == pending;
+        let mut expected = if fresh { ["check"] } else { ["fetch"] };
+        if first == pending { push(expected,pending); }
+        if hydrate { push(expected,"pull"); }
+        let mut log = list<text>();
+        let status = sync(fresh,|plan| {
+            push(log,plan.phase);
+            test.equal(_variable(plan.argv,"GIT_CONFIG_COUNT"),some("9"));
+            if plan.phase == "pull" { return ok("lfs_pulled"); }
+            if plan.phase == pending { return ok("pulled"); }
+            ok(first)
+        });
+        test.equal(status,ok(result));
+        test.equal(log,expected);
+        let mut authorized = list<text>();
+        let secure = sync_https(fresh,|| true,|plan| {
+            push(authorized,plan.phase);
+            test.equal(_variable(plan.argv,"GIT_CONFIG_COUNT"),some("11"));
+            if plan.phase == "pull" { return ok("origin_mismatch"); }
+            if plan.phase == pending { return ok("pulled"); }
+            ok(first)
+        });
+        test.equal(secure,if hydrate { ok("origin_mismatch") } else { ok(result) });
+        test.equal(authorized,expected);
+        ok(())
+    })
+}
+
+fn test_lfs_sync_stops_on_error() -> result<unit> {
+    trials(|n| {
+        let pending = "behind work local origin/work " + int_text(n);
+        let fail = n%3;
+        let mut calls = 0;
+        let outcome = sync(false,|plan| {
+            calls += 1;
+            if calls == fail+1 { return err("changed"); }
+            if calls == 1 { return ok(pending); }
+            ok("pulled")
+        });
+        test.equal(outcome,err("changed"));
+        test.equal(calls,fail+1);
+        let mut count = 0;
+        let refused = sync_https(false,|| false,|plan| { count += 1; ok("ready") });
+        test.equal(refused,err("remote differs from the authorized LFS credential origin"));
+        test.equal(count,0);
+        ok(())
+    })
+}

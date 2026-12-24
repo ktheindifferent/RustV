@@ -49,7 +49,11 @@ fn step(
 ) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
         let plan = checkout_plan(phase, &expected, &transport)?;
-        run(&sdk, &checkout, plan, &expected, &transport)
+        let credentials = match &transport {
+            Transport::Http(pair) => pair.as_ref(),
+            Transport::Ssh => None,
+        };
+        run(&sdk, &checkout, plan, &expected, credentials)
     }))
 }
 
@@ -71,7 +75,11 @@ pub fn rv_sync(
     cloned: bool,
     public_origin: String,
 ) -> TaskFuture<Result<String, String>> {
-    sync(sdk, checkout, cloned, public_origin, Transport::Http(None))
+    Box::pin(worker(move || {
+        rustv::rv_sync(cloned, |plan| {
+            run(&sdk, &checkout, plan, &public_origin, None)
+        })
+    }))
 }
 
 pub fn rv_sync_https(
@@ -81,38 +89,12 @@ pub fn rv_sync_https(
     expected: String,
     pair: super::git::HttpsCredentials,
 ) -> TaskFuture<Result<String, String>> {
-    sync(sdk, checkout, cloned, expected, Transport::Http(Some(pair)))
-}
-
-// Preserve the combined API for existing SDK clients.
-fn sync(
-    sdk: PathBuf,
-    checkout: PathBuf,
-    cloned: bool,
-    expected: String,
-    transport: Transport,
-) -> TaskFuture<Result<String, String>> {
     Box::pin(worker(move || {
-        let checkout_step = |phase: &str| {
-            let plan = checkout_plan(phase.into(), &expected, &transport)?;
-            run(&sdk, &checkout, plan, &expected, &transport)
-        };
-        let mut status = checkout_step(if cloned { "check" } else { "fetch" })?;
-        if status.starts_with("behind ") {
-            status = checkout_step(&status)?;
-        }
-        if cloned && status == "ready" {
-            status = "cloned".into();
-        }
-        if matches!(status.as_str(), "cloned" | "pulled" | "up_to_date") {
-            if checkout_step("pull")? == "origin_mismatch" {
-                return Ok("origin_mismatch".into());
-            }
-        }
-        Ok(status
-            .split_once(' ')
-            .map_or(status.as_str(), |(kind, _)| kind)
-            .into())
+        rustv::rv_sync_https(
+            cloned,
+            || pair.permits(&expected),
+            |plan| run(&sdk, &checkout, plan, &expected, Some(&pair)),
+        )
     }))
 }
 
@@ -253,7 +235,7 @@ fn run(
     checkout: &Path,
     plan: rustv::rv__Plan,
     expected: &str,
-    transport: &Transport,
+    credentials: Option<&super::git::HttpsCredentials>,
 ) -> Result<String, String> {
     let checkout = checkout.canonicalize().map_err(|e| e.to_string())?;
     if !std::fs::symlink_metadata(checkout.join(".git"))
@@ -296,7 +278,7 @@ fn run(
         #[cfg(not(unix))]
         return Err("SSH Git LFS requires the Linux SDK".into());
     }
-    let input = if let Transport::Http(Some(pair)) = transport {
+    let input = if let Some(pair) = credentials {
         use std::io::{Seek, Write};
         let mut file = rustv_temp::anonymous().map_err(|e| e.to_string())?;
         file.write_all(pair.store_record()?.as_bytes())

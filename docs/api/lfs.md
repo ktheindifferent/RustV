@@ -28,7 +28,7 @@ Perform one Git LFS phase for an HTTP or HTTPS checkout. Use `check` to inspect,
 
 ### `lfs.sync`
 
-Check a new clone or fetch an existing checkout, then fast-forward when possible and hydrate eligible files. Set `cloned` only for a fresh clone. Results include `cloned`, `pulled`, `up_to_date`, `ahead`, `diverged`, `dirty`, `detached`, `no_upstream` and `origin_mismatch`. Failed engine operations return errors.
+Check a new clone or fetch an existing checkout, then fast-forward when possible and hydrate eligible files. Set `cloned` only for a fresh clone. Sync reuses the entire fetched plan when advancing and reports `origin_mismatch` if the remote changes before hydration. Results include `cloned`, `pulled`, `up_to_date`, `ahead`, `diverged`, `dirty`, `detached`, `no_upstream` and `origin_mismatch`. Failed engine operations return errors.
 
 ## Reuse an HTTPS authorization
 
