@@ -415,3 +415,27 @@ fn test_math_binary_precision() -> result<unit> {
         ok(())
     })
 }
+
+fn test_math_half_word_carries() -> result<unit> {
+    test.equal(m.overflowing_add(32767i16, 1i16), (-32768i16, true));
+    test.equal(m.overflowing_sub(-32768i16, 1i16), (32767i16, true));
+    test.equal(m.overflowing_mul(-128i8, -1i8), (-128i8, true));
+    test.equal(m.overflowing_mul(-128i8, 0i8), (0i8, false));
+    test.equal(m.overflowing_mul(0xffffffff, 0xffffffff), (0xfffffffe00000001, false));
+    test.equal(m.overflowing_mul(MAX_INT, MAX_INT), (1, true));
+    test.equal(m.overflowing_sub(0, MAX_INT), (1, true));
+    test.equal(m.overflowing_add(MAX_INT, 1), (0, true));
+    trials(|n| {
+        let x = draw(n, 23);
+        let y = draw(n, 24);
+        let (z, carry) = m.overflowing_add(x, y);
+        test.equal(m.overflowing_sub(z, y), (x, carry));
+        let (product, overflow) = m.overflowing_mul(x, y);
+        test.equal(overflow, m.mul_high(x, y) != 0);
+        // Distribute a product over the low and high halves of y.
+        let low = (x & 0xffffffff) * (y & 0xffffffff);
+        let cross = m.wrapping_add((x >> 32) * (y & 0xffffffff), (y >> 32) * (x & 0xffffffff));
+        test.equal(product, m.wrapping_add(low, cross << 32));
+        ok(())
+    })
+}

@@ -109,9 +109,69 @@ fn _checked<T: integer>((T, bool) pair) -> option<T> {
 fn checked_add<T: integer>(T a, T b) -> option<T> { _checked(raw.overflowing_add(a, b)) }
 fn checked_sub<T: integer>(T a, T b) -> option<T> { _checked(raw.overflowing_sub(a, b)) }
 fn checked_mul<T: integer>(T a, T b) -> option<T> { _checked(raw.overflowing_mul(a, b)) }
-fn wrapping_add<T: integer>(T a, T b) -> T { raw.overflowing_add(a, b).0 }
-fn wrapping_sub<T: integer>(T a, T b) -> T { raw.overflowing_sub(a, b).0 }
-fn wrapping_mul<T: integer>(T a, T b) -> T { raw.overflowing_mul(a, b).0 }
+// Split off the low bit. The two high parts plus carry fit at the
+// original width, including when a signed right shift extends the sign.
+fn wrapping_add<T: integer>(T a, T b) -> T {
+    let zero = a & ~a;
+    let one = ~(~zero << 1);
+    let high = (a >> 1) + (b >> 1) + ((a & b) & one);
+    (high << 1) | ((a ^ b) & one)
+}
+
+// Subtract by adding the complement and one. The bottom bit carries
+// when either low bit of a or ~b is set.
+fn wrapping_sub<T: integer>(T a, T b) -> T {
+    let zero = a & ~a;
+    let one = ~(~zero << 1);
+    let high = (a >> 1) + (~b >> 1) + ((a | ~b) & one);
+    (high << 1) | ((a ^ b) & one)
+}
+
+fn overflowing_add<T: integer>(T a, T b) -> (T, bool) {
+    let zero = a & ~a;
+    let sum = wrapping_add(a, b);
+    // Signed overflow changes the sign relative to both inputs.
+    let overflow = if ~zero < zero { ((a ^ sum) & (b ^ sum)) < zero } else { sum < a };
+    (sum, overflow)
+}
+
+fn overflowing_sub<T: integer>(T a, T b) -> (T, bool) {
+    let zero = a & ~a;
+    let diff = wrapping_sub(a, b);
+    let overflow = if ~zero < zero { ((a ^ diff) & (a ^ b)) < zero } else { a < b };
+    (diff, overflow)
+}
+
+fn wrapping_mul<T: integer>(T a, T b) -> T {
+    let zero = a & ~a;
+    let one = ~(~zero << 1);
+    let half = _bit_width(a) >> 1;
+    let mask = ~(~zero << half);
+    let x = a & mask;
+    let y = b & mask;
+
+    // For signed operands compute floor(x*y/2) in the positive
+    // range before restoring the bottom bit. Unsigned products fit.
+    let low = if ~zero > zero { x * y } else {
+        let upper = x * (y >> 1);
+        if (y & one) == zero { upper << 1 }
+        else { ((upper + (x >> 1)) << 1) | (x & one) }
+    };
+    // Both cross products fit because each high half retains its sign.
+    // Only the bottom half of each term survives the final shift.
+    let high = (low >> half) + (((a >> half) * y) & mask) + (((b >> half) * x) & mask);
+    (low & mask) | (high << half)
+}
+
+fn overflowing_mul<T: integer>(T a, T b) -> (T, bool) {
+    let zero = a & ~a;
+    if b == zero { return (zero, false); }
+    let product = wrapping_mul(a, b);
+    // Losing a multiple of 2^width changes the quotient by at least
+    // one. Handle the one unrepresentable signed quotient separately.
+    if !_divides(product, b) { return (product, true); }
+    (product, product / b != a)
+}
 
 fn _saturate<T: integer>((T, bool) pair, bool low, int width) -> T {
     if !pair.1 { return pair.0; }

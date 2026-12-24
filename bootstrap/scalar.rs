@@ -152,49 +152,19 @@ pub trait RvFloat: RvSigned + RvFloatPart {}
 impl RvFloat for f32 {}
 impl RvFloat for f64 {}
 
-// Delegate to the primitives so overflow checks use the operand width.
-macro_rules! impl_integer_arithmetic {
-    ($int:ty, $($op:ident -> $result:ty),+) => {
-        impl RvIntegerArithmetic for $int {
-            $(#[inline] fn $op(self, other: Self) -> $result { <$int>::$op(self, other) })+
-        }
-    };
-}
-macro_rules! integer_arithmetic {
-    ($($op:ident -> $result:ty),+ $(,)?) => {
-        pub trait RvIntegerArithmetic: Sized {
-            $(fn $op(self, other: Self) -> $result;)+
-        }
-        impl_integer_arithmetic!(u64, $($op -> $result),+);
-        impl_integer_arithmetic!(i64, $($op -> $result),+);
-        impl_integer_arithmetic!(u8, $($op -> $result),+);
-        impl_integer_arithmetic!(i8, $($op -> $result),+);
-        impl_integer_arithmetic!(u16, $($op -> $result),+);
-        impl_integer_arithmetic!(i16, $($op -> $result),+);
-        impl_integer_arithmetic!(u32, $($op -> $result),+);
-        impl_integer_arithmetic!(i32, $($op -> $result),+);
-    };
-}
-integer_arithmetic! {
-    overflowing_add -> (Self, bool),
-    overflowing_sub -> (Self, bool),
-    overflowing_mul -> (Self, bool),
-}
-
-// The concrete endpoints select a standard range iterator. This keeps
-// generic loops portable without requiring the unstable Step trait.
 // The bound implies equivalence, but does not imply an ordering.
 pub trait RvHash: Eq + core::hash::Hash {}
 impl<T: Eq + core::hash::Hash> RvHash for T {}
 
 pub trait RvInteger:
-    RvNumber + RvHash + Ord + RvIntegerPart + RvIntegerArithmetic + core::ops::Not<Output = Self>
+    RvNumber + RvHash + Ord + RvIntegerPart + core::ops::Not<Output = Self>
     + core::ops::BitAnd<Output = Self> + core::ops::BitAndAssign
     + core::ops::BitOr<Output = Self> + core::ops::BitOrAssign
     + core::ops::BitXor<Output = Self> + core::ops::BitXorAssign
     + core::ops::Shl<u64, Output = Self> + core::ops::ShlAssign<u64>
     + core::ops::Shr<u64, Output = Self> + core::ops::ShrAssign<u64>
 {
+    // The concrete endpoints select a range iterator without the unstable Step trait.
     type Open: Iterator<Item = Self> + Send;
     type Closed: Iterator<Item = Self> + Send;
     const WIDTH: u64;

@@ -18,7 +18,6 @@ def native_parameters():
     bounds = {"Clone": "", "Ord": "ord", "PartialEq": "eq", "RvInteger": "integer", "RvHash": "hash"}
     parts = ("scalar", "pure", "collections", "maps", "sets", "sorting")
     sources = [("core", ROOT / "bootstrap" / f"{part}.rs") for part in parts]
-    sources.append(("math", ROOT / "stdlib/modules/math.rs"))
     for module, path in sources:
         source = path.read_text(encoding="utf-8")
         for match in re.finditer(r"(?m)^pub async fn rv_(\w+)<([^>]+)>\(", source):
