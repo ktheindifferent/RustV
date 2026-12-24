@@ -6,15 +6,61 @@ use super::{constants::Source, spelling};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Checked<T> = std::result::Result<T, (usize, usize, String)>;
+#[cfg(rv_scanner)]
+use super::scanner;
+
+#[cfg(rv_scanner)]
+pub(super) fn standard(name: &str) -> String {
+    scanner::rv_module_standard(name.into())
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn uses(files: &[Source], module: &str) -> bool {
+    files.iter().any(|source| {
+        scanner::rv_module_uses(source.words.len() as u64, module.into(), |i| {
+            word(&source.words, i as usize).into()
+        })
+    })
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn symbol(module: &str, name: &str) -> String {
+    scanner::rv_module_symbol(module.into(), name.into())
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn interface_item(target: &str) -> Option<(&str, &str)> {
+    let (start, end) = scanner::rv_module_interface(target.into())?;
+    Some((&target[start as usize..end as usize], &target[end as usize + 1..]))
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn display(message: String) -> String {
+    scanner::rv_module_display(message)
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn ident(name: &str) -> bool {
+    scanner::rv_identifier_spelling(name.into())
+}
+
+#[cfg(rv_scanner)]
+fn valid(name: &str) -> bool {
+    scanner::rv_module_name(name.into())
+}
+
 type Members = BTreeMap<String, bool>;
 const PREFIX: &str = "__rv_local_";
 const STANDARD: &str = "__rv_local_std_";
+#[cfg(not(rv_scanner))]
 const PACKAGE: &str = "__rv_local_pkg_";
 
+#[cfg(not(rv_scanner))]
 pub(super) fn standard(name: &str) -> String {
     format!("{STANDARD}{name}")
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn uses(files: &[Source], module: &str) -> bool {
     files.iter().any(|source| {
         let w = &source.words;
@@ -42,6 +88,7 @@ struct Header {
     body: usize,
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn symbol(module: &str, name: &str) -> String {
     if module.is_empty() {
         name.to_owned()
@@ -55,6 +102,7 @@ pub(super) fn symbol(module: &str, name: &str) -> String {
 
 // A namespaced item stores the byte length of its module before its
 // spelling. Module names can contain underscores.
+#[cfg(not(rv_scanner))]
 fn split_symbol(rest: &str) -> Option<(&str, &str)> {
     let (length, tail) = rest.split_once('_')?;
     let (owner, item) = tail.split_at_checked(length.parse().ok()?)?;
@@ -63,11 +111,13 @@ fn split_symbol(rest: &str) -> Option<(&str, &str)> {
 
 // Standard declarations imported for trait checking still use the public
 // argument labels, even though their bound names look like local items.
+#[cfg(not(rv_scanner))]
 pub(super) fn interface_item(target: &str) -> Option<(&str, &str)> {
     let (module, item) = split_symbol(target.strip_prefix("rv_")?.strip_prefix(PREFIX)?)?;
     Some((module.strip_prefix(STANDARD)?, item))
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn display(message: String) -> String {
     if !message.contains(PREFIX) {
         return message;
@@ -96,10 +146,12 @@ pub(super) fn display(message: String) -> String {
 fn word(words: &[String], index: usize) -> &str {
     words.get(index).map(String::as_str).unwrap_or("")
 }
+#[cfg(not(rv_scanner))]
 pub(super) fn ident(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
 }
+#[cfg(not(rv_scanner))]
 fn valid(name: &str) -> bool {
     ident(name)
         && !matches!(

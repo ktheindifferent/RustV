@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bound items carry their module's byte length. Keep names stable across
+// native, interpreter and browser targets and across package export.
+use std text as utf8;
+
+fn module_standard(text name) -> text { "__rv_local_std_" + name }
+
+fn module_symbol(text owner, text item) -> text {
+    if owner == "" { return item; }
+    let name = if text_contains(owner, ".") {
+        let escaped = text_replace(owner, "_", "_u");
+        "__rv_local_pkg_" + text_replace(text_replace(escaped, ".", "_p"), "-", "_d")
+    } else { owner };
+    "__rv_local_" + int_text(utf8.byte_len(name)) + "_" + name + "_" + item
+}
+
+// Find the two underscores delimiting the owner. The second must be
+// present before slicing. A malformed byte count cannot split a scalar.
+fn module_span(text value, int start) -> option<(int,int)> {
+    let size = utf8.byte_len(value);
+    if start >= size { return none(); }
+    let mut at = start;
+    if text_byte_at(value, at) == 43 { at += 1; }
+    while digit(text_byte_at(value, at)) { at += 1; }
+    if text_byte_at(value, at) != 95 { return none(); }
+    let width = utf8.parse_u64(value[start..at])?;
+    at += 1;
+    if width >= size - at || text_byte_at(value, at + width) != 95 { return none(); }
+    some((at, at + width))
+}
+
+// Return offsets into the input, so the host can look up argument labels
+// without retaining another owned copy of the target.
+fn module_interface(text target) -> option<(int,int)> {
+    let prefix = "rv___rv_local_";
+    if !utf8.starts_with(target, prefix) { return none(); }
+    let (first, last) = module_span(target, utf8.byte_len(prefix))?;
+    let standard = module_standard("");
+    if !utf8.starts_with(target[first..last], standard) { return none(); }
+    some((first + utf8.byte_len(standard), last))
+}
+
+fn module_display(text message) -> text {
+    let prefix = "__rv_local_";
+    let standard = module_standard("");
+    let package = "__rv_local_pkg_";
+    let mut out = "";
+    let mut rest = message;
+    while let some(at) = utf8.find(rest, prefix) {
+        out += rest[..at];
+        let start = at + utf8.byte_len(prefix);
+        let some((first, last)) = module_span(rest, start) else {
+            out += prefix;
+            rest = rest[start..];
+            continue;
+        };
+        let owner = rest[first..last];
+        if utf8.starts_with(owner, package) {
+            let path = owner[utf8.byte_len(package)..];
+            out += text_replace(text_replace(text_replace(path, "_p", "."), "_d", "-"), "_u", "_");
+        } else if utf8.starts_with(owner, standard) {
+            out += owner[utf8.byte_len(standard)..];
+        } else { out += owner; }
+        out += ".";
+        rest = rest[last + 1..];
+    }
+    out + rest
+}
+
+// Local modules historically accept some contextual keywords as names.
+// Keep this list separate from console and pattern binding restrictions.
+fn module_name(text name) -> bool {
+    if !identifier_spelling(name) { return false; }
+    match name {
+        "_" | "use" | "local" | "module" | "pub" | "as" | "fn" | "struct" | "enum" |
+        "let" | "mut" | "return" | "const" | "match" | "if" | "else" | "true" | "false" |
+        "for" | "in" | "while" | "break" | "continue" | "spawn" | "json" | "copy" | "eq" |
+        "unit" | "bool" | "text" | "int" | "i64" | "i32" | "i16" | "i8" | "u32" | "u16" |
+        "u8" | "f32" | "f64" | "array" | "list" | "map" | "set" | "option" | "box" |
+        "result" | "bytes" | "path" { false }
+        _ { true }
+    }
+}
+
+// Only inspect the leading imports. Avoid copying whole files just to
+// decide whether a standard interface must be loaded.
+fn module_uses(int count, text name, fn(int) -> text word) -> bool {
+    let mut i = if word(0) == "module" { 3 } else { 0 };
+    while i < count && word(i) == "use" {
+        if word(i+1) == "std" && word(i+2) == name { return true; }
+        i += 1;
+        while i < count && word(i) != ";" { i += 1; }
+        i += 1;
+    }
+    false
+}

@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_local_symbols() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let name = "_kit_" + suffix;
+        let item = "open_" + suffix;
+        let nested = "my_d-kit._p.root_u." + name;
+        let standard = module_standard(name);
+        test.equal(standard, "__rv_local_std_" + name);
+        test.equal(module_symbol("", item), item);
+        let local = module_symbol(name, item);
+        test.equal(local, "__rv_local_" + int_text(utf8.byte_len(name)) + "_" + name + "_" + item);
+        let qualified = module_symbol(nested, item);
+        let path = module_symbol(standard, item);
+        test.equal(module_display("🪶 " + local + " and " + qualified + ", " + path),
+                   "🪶 " + name + "." + item + " and " + nested + "." + item + ", " + name + "." + item);
+        let target = "rv_" + path;
+        let some((start, end)) = module_interface(target) else { return err("standard item"); };
+        test.equal(target[start..end], name);
+        test.equal(target[end+1..], item);
+        test.expect(is_none(module_interface("rv_" + local)), "local with no interface");
+        test.expect(is_none(module_interface(item)), "plain name");
+        test.expect(is_none(module_interface("rv___rv_local_?")), "bad owner length");
+        ok(())
+    })
+}
+
+fn test_local_spans() -> result<unit> {
+    test.equal(module_span("a+2_é_read", 1), some((4, 6)));
+    test.equal(module_span("0__item", 0), some((2, 2)));
+    test.expect(is_none(module_span("", ~0)), "past end");
+    for malformed in ["", "x_", "2", "_", "+_", "1_é_x", "1_ab_c", "3_abc", "18446744073709551616__x"] {
+        let raw = "__rv_local_" + malformed;
+        test.equal(module_display(raw), raw);
+    }
+    test.equal(module_display("no prefix"), "no prefix");
+    test.equal(module_display("__rv_local_bad __rv_local_1_a_x"), "__rv_local_bad a.x");
+    ok(())
+}
+
+fn test_local_names() -> result<unit> {
+    for name in ["", "é", "7z", "not.name", "a-b", "_", "use", "local", "module", "pub", "as",
+                 "fn", "struct", "enum", "let", "mut", "return", "const", "match", "if", "else",
+                 "true", "false", "for", "in", "while", "break", "continue", "spawn", "json",
+                 "copy", "eq", "unit", "bool", "text", "int", "i64", "i32", "i16", "i8", "u32",
+                 "u16", "u8", "f32", "f64", "array", "list", "map", "set", "option", "box",
+                 "result", "bytes", "path"] {
+        test.equal(module_name(name), false);
+    }
+    for name in ["reader", "_7", "Word", "ord", "defer", "hash", "lantern"] {
+        test.equal(module_name(name), true);
+    }
+    trials(|n| {
+        let name = "item_" + int_text(n);
+        let words = ["module", "kit", ";", "use", "local", name, ";",
+                     "use", "std", name, "as", "label", ";", "fn", "run", "use", "std", "late"];
+        test.equal(module_uses(list_len(words), name, |at| type_token(words, at)), true);
+        test.equal(module_uses(list_len(words), "late", |at| type_token(words, at)), false);
+        let short = ["use", "std", "other"];
+        test.equal(module_uses(3, name, |at| type_token(short, at)), false);
+        test.equal(module_uses(0, name, |at| ""), false);
+        ok(())
+    })
+}
