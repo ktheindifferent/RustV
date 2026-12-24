@@ -1166,6 +1166,15 @@ host counts bytes. The glob walker counts Unicode scalars. Replay `0`
 supplies a byte position inside a character to both the cursor and the
 command-line matcher. Neither may produce a match.
 
+## Check device signals
+
+Run `python3 tools/contracts.py stdlib.devices --stage 2 --cases 1024 --seed 967973`.
+A one-shot timer must fire once and stay idle until restarted. A held
+button must report at most 4,294,967,295 ticks even through another
+clock wrap. The [device tests](../tests/contracts/stdlib/devices.rv)
+generate forward steps, reversals and skips on both encoder lines.
+Replay `0` for a 4,096-point calibration curve and one point too many.
+
 ## Check Modbus frames
 
 ```sh

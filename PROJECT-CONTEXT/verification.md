@@ -558,6 +558,13 @@ the declared 256 MiB data cap with an absent payload. The exact cap must
 reach the missing-data check. One extra byte fails the range check first.
 Use real metadata strings to check their size after JSON escaping.
 
+Run `python3 tools/contracts.py stdlib.devices --stage 2 --cases 1024 --seed 967973`.
+Generate encoder inputs as two Gray code lines and count physical
+edges independently in `tests/contracts/stdlib/devices.rv`. Opposite
+phases discard an incomplete step. Check the calibration search with
+alternating slopes of 3 and −3. Keep each tick interval below half a
+cycle when checking the saturation of the total press duration.
+
 Run
 `python3 tools/contracts.py stdlib.physics --seed 30981 --cases 512`
 for world capacity, contact, clock and query checks. The clock oracle
