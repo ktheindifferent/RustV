@@ -198,3 +198,60 @@ fn test_collector_drains_after_failure() -> result<unit> {
         ok(())
     })
 }
+
+fn test_selection_stops_at_first_ready_input() -> result<unit> {
+    trials(|n| {
+        let size = 1 + n % 31;
+        let start = draw(n,0);
+        let distance = draw(n,1) % size;
+        let ready = (start % size + distance) % size;
+        test.equal(_sweep(start,0,|_| some(true)),_Sweep::Closed);
+        test.equal(_sweep(start,size,|_| none()),_Sweep::Closed);
+        test.equal(_sweep(start,size,|i| {
+            if i == ready { some(false) } else { none() }
+        }),_Sweep::Waiting);
+        test.equal(_sweep(start,size,|i| {
+            let offset = (i + size - start % size) % size;
+            test.expect(offset <= distance,"poll after a winning input");
+            if offset < distance && i % 2 == 0 { return none(); }
+            some(i == ready)
+        }),_Sweep::Ready(ready));
+        test.equal(_sweep(start,size,|_| some(true)),_Sweep::Ready(start % size));
+        ok(())
+    })
+}
+
+fn test_scope_admission_and_failure_drain() -> result<unit> {
+    trials(|n| {
+        test.equal(_scope_access(false,true,true,true),err("a worker cannot wait on its own pool"));
+        test.equal(_scope_access(true,true,false,true),err("a worker cannot submit to its own pool"));
+        test.equal(_scope_admit(true,true,n),err("worker pool is closed"));
+        test.equal(_scope_admit(false,true,n),err("task scope is closed"));
+        test.equal(_scope_admit(false,false,MAX_INT),err("too many pending scope jobs"));
+        test.equal(_scope_panic(false),"task scope body panicked");
+        test.equal(_scope_panic(true),"task scope child panicked");
+        let status = _scope_new();
+        test.equal(_scope_complete(status),(status,false));
+        let count = n % 23;
+        let next = _scope_admit(false,false,count)?;
+        test.equal(next,count+1);
+        let active = _ScopeStatus(false,next,none());
+        let (sealed,abort) = _scope_end(active,none());
+        test.equal(sealed,_ScopeStatus(true,next,none()));
+        test.expect(!abort,"sealing does not cancel children");
+        let failure = some(sample_text(n));
+        let (stopped,first) = _scope_end(sealed,failure);
+        test.expect(first,"first failure cancels pending jobs");
+        test.equal(_scope_end(stopped,some("later")),(stopped,false));
+        test.equal(_scope_end(stopped,none()),(stopped,false));
+        test.equal(_scope_end(active,failure),(stopped,true));
+        let mut current = stopped;
+        for i in 0..next {
+            let (remaining,notify) = _scope_complete(current);
+            test.equal(remaining,_ScopeStatus(true,next-i-1,failure));
+            test.equal(notify,i == count);
+            current = remaining;
+        }
+        ok(())
+    })
+}

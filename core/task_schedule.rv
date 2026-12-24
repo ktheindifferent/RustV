@@ -37,3 +37,66 @@ fn _retry_next(int attempts, int attempt, int delay, int ceiling) -> option<(int
     let later = if delay >= ceiling - delay { ceiling } else { delay + delay };
     some((attempt + 1, later))
 }
+
+// The host polls pinned futures. None marks a closed input, false an
+// outstanding wait, and true the first value committed by this call.
+// Never poll another input after a value has been consumed.
+eq enum _Sweep { Closed, Waiting, Ready(int) }
+
+fn _sweep(int start, int size, mut fn(int) -> option<bool> probe) -> _Sweep {
+    let mut outcome = _Sweep::Closed;
+    if size == 0 { return outcome; }
+    let first = start % size;
+    for offset in 0..size {
+        let index = _select_index(first, offset, size);
+        if let some(ready) = probe(index) {
+            if ready { return _Sweep::Ready(index); }
+            outcome = _Sweep::Waiting;
+        }
+    }
+    return outcome;
+}
+
+// A scope stops admitting jobs when its body finishes or a failure
+// arrives. A previously accepted child can still fail during the drain.
+// Only the first failure initiates cancellation and removes queued jobs.
+eq struct _ScopeStatus(bool sealed, int pending, option<text> error);
+
+fn _scope_new() -> _ScopeStatus {
+    _ScopeStatus(false, 0, none())
+}
+
+fn _scope_access(bool submit, bool worker, bool closed, bool sealed) -> result<unit> {
+    if worker {
+        if submit { return err("a worker cannot submit to its own pool"); }
+        return err("a worker cannot wait on its own pool");
+    }
+    if closed { return err("worker pool is closed"); }
+    if sealed { return err("task scope is closed"); }
+    ok(())
+}
+
+fn _scope_admit(bool closed, bool sealed, int pending) -> result<int> {
+    _scope_access(true, false, closed, sealed)?;
+    if pending == 18446744073709551615 { return err("too many pending scope jobs"); }
+    ok(pending + 1)
+}
+
+fn _scope_end(mut _ScopeStatus state, option<text> failure) -> (_ScopeStatus, bool) {
+    state.sealed = true;
+    if state.error != none() || failure == none() { return (state, false); }
+    state.error = failure;
+    return (state, true);
+}
+
+fn _scope_complete(mut _ScopeStatus state) -> (_ScopeStatus, bool) {
+    if state.pending == 0 { return (state, false); }
+    state.pending -= 1;
+    let drained = state.pending == 0;
+    return (state, drained);
+}
+
+fn _scope_panic(bool child) -> text {
+    if child { return "task scope child panicked"; }
+    return "task scope body panicked";
+}

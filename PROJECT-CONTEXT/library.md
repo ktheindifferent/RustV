@@ -1346,6 +1346,14 @@ drops displaced native values after releasing their guards, which lets
 a destructor safely access its owner. `tests/task_pool.rs` covers reentry
 and `tests/contracts/stdlib/task.rv` compares operations to a list model.
 
+`core/task_schedule.rv` uses `_sweep` for queue selection and for waiting
+on a token and its ancestors. `task_channels.rs` owns the pinned futures.
+Return immediately on the first ready input to preserve losing values.
+A closed receiver never gets polled again. `task_pool.rs` catches unwinds
+on the polling thread, including after a suspension. Keep the first error
+until all accepted jobs retire, even if it arrives after sealing.
+Exercise deep cancellation chains and suspended panics with `tests/task_pool.rs`.
+
 `core/task_schedule.rv` clips retry delays before doubling. The inline
 `__rustv_attempts!` macro keeps lending callbacks in the caller's future
 so the backend can check whether a spawned task is sendable. Test retry

@@ -311,3 +311,101 @@ async fn gather_moves_non_clone_results_and_drains_errors() {
     rv_submit(second.clone(), 9, |n| async move { Ok(Ticket(n)) }).await;
     assert_eq!(rv_try_gather(second).await.unwrap().as_slice()[0].0, 9);
 }
+
+#[tokio::test]
+async fn deep_cancellation_registers_and_drops_direct_waits() {
+    bounded(async {
+        let root = rv_cancellation().await;
+        let middle = rv_child(root.clone()).await;
+        let sibling = rv_child(root.clone()).await;
+        let mut leaf = middle.clone();
+        for _ in 0..4096 {
+            leaf = rv_child(leaf).await;
+        }
+        for _ in 0..4 {
+            let mut pending = std::pin::pin!(rv_wait_cancelled(leaf.clone()));
+            std::future::poll_fn(|cx| {
+                assert!(pending.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+        }
+        let mut registered = std::pin::pin!(rv_wait_cancelled(leaf.clone()));
+        std::future::poll_fn(|cx| {
+            assert!(registered.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        assert!(rv_cancel(middle).await);
+        registered.await;
+        assert!(rv_is_cancelled(leaf.clone()).await);
+        rv_wait_cancelled(leaf).await;
+        assert!(!rv_is_cancelled(sibling.clone()).await);
+        assert!(rv_cancel(root).await);
+        rv_wait_cancelled(sibling).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_panicking_body_releases_the_pool_after_suspending() {
+    bounded(async {
+        let pool = rv_pool(1).await.unwrap();
+        let failed: Result<rustv_std::RvList<u64>, _> = rv_scope(pool.clone(), async |scope| {
+            rv_fork(scope, 1, |_| async { pending().await }).await?;
+            tokio::task::yield_now().await;
+            panic!("failed body")
+        })
+        .await;
+        assert_eq!(failed.err().as_deref(), Some("task scope body panicked"));
+        let mut observed = 0;
+        let result = rv_scope(pool.clone(), async |scope| {
+            observed += 1;
+            rv_fork(scope, observed, |n| async move { Ok(n) }).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.as_slice(), &[1]);
+        assert_eq!(observed, 1);
+        rv_close_pool(pool).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn selecting_closed_and_duplicate_queues_preserves_other_values() {
+    use rustv_std::RvList;
+    bounded(async {
+        let closed = rv_channel_of::<u64>(1).await.unwrap();
+        drop(closed.p_sender);
+        let a = rv_channel_of(2).await.unwrap();
+        let b = rv_channel_of(2).await.unwrap();
+        let inputs = RvList::from_vec(vec![
+            closed.p_receiver,
+            a.p_receiver.clone(),
+            b.p_receiver.clone(),
+            a.p_receiver.clone(),
+        ]);
+        assert!(rv_select(RvList::<Receiver<u64>>::from_vec(vec![]))
+            .await
+            .is_none());
+        for _ in 0..4 {
+            let mut selection = std::pin::pin!(rv_select(inputs.clone()));
+            std::future::poll_fn(|cx| {
+                assert!(selection.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+        }
+        rv_send(a.p_sender, 11).await.unwrap();
+        rv_send(b.p_sender, 42).await.unwrap();
+        let one = rv_select(inputs.clone()).await.unwrap();
+        let two = rv_select(inputs.clone()).await.unwrap();
+        assert_ne!(one.p_value, two.p_value);
+        for hit in [one, two] {
+            assert!(matches!((hit.p_index, hit.p_value), (1 | 3, 11) | (2, 42)));
+        }
+        assert!(rv_select(inputs).await.is_none());
+    })
+    .await;
+}

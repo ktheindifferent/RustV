@@ -91,9 +91,11 @@ impl Cancellation {
             return;
         }
         // Listen directly. No background forwarding tasks or retained children.
-        use futures_util::{stream::FuturesUnordered, StreamExt};
-        let mut signals: FuturesUnordered<_> = self.lineage().map(Self::local).collect();
-        signals.next().await;
+        let signals = self.lineage().map(|token| async move {
+            token.local().await;
+            Some(())
+        });
+        first_ready(signals, 0).await;
     }
 }
 
@@ -299,45 +301,51 @@ pub async fn rv_receive_until<T>(receiver: Receiver<T>, token: Cancellation) -> 
     }
 }
 
-pub async fn rv_select<T>(receivers: RvList<Receiver<T>>) -> Option<Selected<T>> {
-    let mut waits: Vec<_> = receivers
-        .elements()
-        .map(|r| Some(Box::pin(rv_receive(r))))
-        .collect();
-    if waits.is_empty() {
-        return None;
-    }
-    // Vary the first queue across calls. Stop polling immediately on the first
-    // value. Spawning a receive per channel could consume multiple messages.
-    static FIRST: AtomicUsize = AtomicUsize::new(0);
-    let start = FIRST.fetch_add(1, Ordering::Relaxed) % waits.len();
+// Each wait owns its registration. Dropping the selection unregisters
+// every loser, including the ancestors of a cancelled child token.
+async fn first_ready<T, F: Future<Output = Option<T>>>(
+    futures: impl Iterator<Item = F>,
+    first: usize,
+) -> Option<Selected<T>> {
+    use super::task_cache::state::{rv__sweep, rv__Sweep as Sweep};
+    let mut waits: Vec<_> = futures.map(|work| Some(Box::pin(work))).collect();
     poll_fn(|cx| {
-        let mut pending = false;
-        for offset in 0..waits.len() {
-            let index = super::task_cache::state::rv__select_index(
-                start as u64, offset as u64, waits.len() as u64,
-            ) as usize;
-            let Some(wait) = &mut waits[index] else {
-                continue;
-            };
-            match wait.as_mut().poll(cx) {
+        let mut received = None;
+        let choice = rv__sweep(first as u64, waits.len() as u64, |index| {
+            let slot = &mut waits[index as usize];
+            match slot.as_mut()?.as_mut().poll(cx) {
                 Poll::Ready(Some(value)) => {
-                    return Poll::Ready(Some(Selected {
-                        p_index: index as u64,
-                        p_value: value,
-                    }));
+                    received = Some(value);
+                    Some(true)
                 }
-                Poll::Ready(None) => waits[index] = None,
-                Poll::Pending => pending = true,
+                Poll::Ready(None) => {
+                    *slot = None;
+                    None
+                }
+                Poll::Pending => Some(false),
             }
-        }
-        if pending {
-            Poll::Pending
-        } else {
-            Poll::Ready(None)
+        });
+        match choice {
+            Sweep::v_Closed => Poll::Ready(None),
+            Sweep::v_Waiting => Poll::Pending,
+            Sweep::v_Ready(index) => Poll::Ready(Some(Selected {
+                p_index: index,
+                p_value: received.expect("ready input"),
+            })),
         }
     })
     .await
+}
+
+pub async fn rv_select<T>(receivers: RvList<Receiver<T>>) -> Option<Selected<T>> {
+    // Rotate once per call. The same call keeps its starting position
+    // across wakeups, even when another select polls the same queues.
+    static FIRST: AtomicUsize = AtomicUsize::new(0);
+    if receivers.len() == 0 {
+        return None;
+    }
+    let start = FIRST.fetch_add(1, Ordering::Relaxed);
+    first_ready(receivers.elements().map(rv_receive), start).await
 }
 
 pub async fn rv_select_timeout<T>(

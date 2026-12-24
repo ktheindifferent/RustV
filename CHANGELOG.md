@@ -151,6 +151,8 @@
 
 ### Changed
 
+- RustV now selects ready queues and cancellation signals, controls task scope admission and preserves the first failure while accepted jobs drain. The SDK no longer depends directly on `futures-util`. Native Rust hosts importing it should declare it in Cargo.
+
 - [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. [Task trials](docs/contract-tests.md#check-task-limits-and-cleanup) check queue ordering, cache links, revision exhaustion and cleanup after job failures. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
 
 - The [WebSocket client and server](docs/api/net.md#netws_connect) use RustV for handshakes and frames. Receive timeouts preserve partial messages and control replies. The decoder rejects invalid masking, nonminimal frame lengths and messages larger than 4 MiB. Native Rust hosts importing `tokio-tungstenite` or `tungstenite` should declare them in Cargo.

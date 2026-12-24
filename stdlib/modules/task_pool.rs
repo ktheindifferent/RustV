@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Reusable asynchronous workers with ordered, cancellable task scopes.
 use super::task_channels::Cancellation;
-use futures_util::FutureExt;
+use super::task_cache::state;
 use rustv_std::RvList;
 use std::{
     collections::VecDeque,
-    future::Future,
+    future::{poll_fn, Future},
     panic::AssertUnwindSafe,
     pin::Pin,
     sync::{Arc, Mutex},
+    task::Poll,
 };
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify, OwnedSemaphorePermit, Semaphore},
@@ -147,10 +148,22 @@ pub async fn rv_close_pool(pool: Pool) -> Result<(), String> {
 // One body owns a scope. Copies can submit while it is open, but do not
 // extend its lifetime. Keep results in order without serializing execution.
 struct State<T> {
-    sealed: bool,
-    error: Option<String>,
+    status: state::rv__ScopeStatus,
     output: Vec<Option<T>>,
-    pending: usize,
+}
+
+impl<T> State<T> {
+    // Move any failure string into the transition under the existing lock.
+    // A long error must not be copied for every cancelled job.
+    fn update(
+        &mut self,
+        apply: impl FnOnce(state::rv__ScopeStatus) -> (state::rv__ScopeStatus, bool),
+    ) -> bool {
+        let old = std::mem::replace(&mut self.status, state::rv__scope_new());
+        let (status, notify) = apply(old);
+        self.status = status;
+        notify
+    }
 }
 
 pub struct Batch<T> {
@@ -167,11 +180,9 @@ impl<T> Batch<T> {
     fn fail(&self, error: String) {
         {
             let mut state = self.state.lock().unwrap();
-            if state.error.is_some() {
+            if !state.update(|old| state::rv__scope_end(old, Some(error))) {
                 return;
             }
-            state.error = Some(error);
-            state.sealed = true;
         }
         self.sealed.cancel();
         self.stop.cancel();
@@ -179,14 +190,14 @@ impl<T> Batch<T> {
     }
 
     async fn join(&self) -> Result<RvList<T>, String> {
-        self.state.lock().unwrap().sealed = true;
+        self.state.lock().unwrap().update(|old| state::rv__scope_end(old, None));
         self.sealed.cancel();
-        while self.state.lock().unwrap().pending != 0 {
+        while self.state.lock().unwrap().status.p_pending != 0 {
             self.drained.notified().await;
         }
         let (error, items) = {
             let mut state = self.state.lock().unwrap();
-            (state.error.take(), std::mem::take(&mut state.output))
+            (state.status.p_error.take(), std::mem::take(&mut state.output))
         };
         match error {
             Some(error) => Err(error),
@@ -206,23 +217,32 @@ impl<T> Drop for Owner<T> {
     }
 }
 
+// Poll in the caller's task. The body may borrow its caller, and a
+// losing stop race must drop all of the body's outstanding work here.
+async fn guarded<T>(
+    work: impl Future<Output = Result<T, String>>,
+    child: bool,
+) -> Result<T, String> {
+    let mut work = std::pin::pin!(work);
+    poll_fn(|cx| {
+        std::panic::catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx)))
+            .unwrap_or_else(|_| Poll::Ready(Err(state::rv__scope_panic(child))))
+    })
+    .await
+}
+
 pub async fn rv_scope<T>(
     pool: Pool,
     body: impl AsyncFnOnce(Scope<T>) -> Result<(), String>,
 ) -> Result<RvList<T>, String> {
     let queue = &pool.0.queue;
-    if queue.current().is_some() {
-        return Err("a worker cannot wait on its own pool".into());
-    }
-    if queue.waiting.lock().unwrap().closed {
-        return Err("worker pool is closed".into());
-    }
+    state::rv__scope_access(
+        false, queue.current().is_some(), queue.waiting.lock().unwrap().closed, false,
+    )?;
     let scope = Arc::new(Batch {
         state: Mutex::new(State {
-            sealed: false,
-            error: None,
+            status: state::rv__scope_new(),
             output: Vec::new(),
-            pending: 0,
         }),
         queue: queue.clone(),
         stop: Arc::new(Cancellation::new()),
@@ -234,12 +254,8 @@ pub async fn rv_scope<T>(
     tokio::select! {
         biased;
         _ = scope.stop.wait() => (),
-        result = AssertUnwindSafe(body(scope.clone())).catch_unwind() => {
-            match result {
-                Ok(Ok(())) => (),
-                Ok(Err(error)) => scope.fail(error),
-                Err(_) => scope.fail("task scope body panicked".into()),
-            }
+        result = guarded(body(scope.clone()), false) => {
+            if let Err(error) = result { scope.fail(error); }
         }
     }
     let result = scope.join().await;
@@ -252,8 +268,7 @@ struct Child<T>(Scope<T>);
 impl<T> Drop for Child<T> {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
-        state.pending -= 1;
-        if state.pending == 0 {
+        if state.update(state::rv__scope_complete) {
             self.0.drained.notify_one();
         }
     }
@@ -265,11 +280,10 @@ impl<T> Child<T> {
         tokio::select! {
             biased;
             _ = scope.stop.wait() => (),
-            result = AssertUnwindSafe(work).catch_unwind() => {
+            result = guarded(work, true) => {
                 match result {
-                    Ok(Ok(value)) => scope.state.lock().unwrap().output[index] = Some(value),
-                    Ok(Err(error)) => scope.fail(error),
-                    Err(_) => scope.fail("task scope child panicked".into()),
+                    Ok(value) => scope.state.lock().unwrap().output[index] = Some(value),
+                    Err(error) => scope.fail(error),
                 }
             }
         }
@@ -287,12 +301,9 @@ where
     Fut: Future<Output = Result<U, String>> + Send + 'static,
 {
     let queue = &scope.queue;
-    if queue.current().is_some() {
-        return Err("a worker cannot submit to its own pool".into());
-    }
-    if scope.state.lock().unwrap().sealed {
-        return Err("task scope is closed".into());
-    }
+    state::rv__scope_access(
+        true, queue.current().is_some(), false, scope.state.lock().unwrap().status.p_sealed,
+    )?;
     let slot = tokio::select! {
         biased;
         _ = scope.sealed.wait() => return Err("task scope is closed".into()),
@@ -302,16 +313,11 @@ where
     // Sealing and shutdown race with an awaited permit. Recheck both
     // under the locks that linearize admission before committing the job.
     let mut waiting = queue.waiting.lock().unwrap();
-    if waiting.closed {
-        return Err("worker pool is closed".into());
-    }
     let mut state = scope.state.lock().unwrap();
-    if state.sealed {
-        return Err("task scope is closed".into());
-    }
+    let status = &mut state.status;
+    status.p_pending = state::rv__scope_admit(waiting.closed, status.p_sealed, status.p_pending)?;
     let index = state.output.len();
     state.output.push(None);
-    state.pending += 1;
     waiting.jobs.push_back(Job {
         family: scope.stop.clone(),
         work: Box::pin(rustv_std::trace::child(Child(scope.clone()).run(index, work))),
