@@ -1077,6 +1077,15 @@ uses one FIFO to check the two lists in `core/fs/watch_queue.rv`.
 Check the pending count after every operation, including the wake flag
 when a reader needs to signal another waiter.
 
+Run `python3 tools/contracts.py stdlib.fs_lexical --stage 2 --cases 4096 --seed 1107139`.
+`test_fs_component_prefixes` records the byte offsets before appending
+components. Compare native spelling with `fs.os_equal` so a normalized
+path cannot hide changes. `test_fs_verbatim_components` checks offsets
+in `core/fs/fs_lexical.rv` on any host. `test_fs_wide_boundaries`
+checks every read against the logical end, including when the backing
+list still contains additional code units. `make check-standard` runs
+`tests/programs/storage/native_paths.rs` against the host adapter.
+
 The `stdlib.palette` fixture uses individual
 deterministic proposals because the complete optimizer draws host entropy
 and runs 300,000 rounds. Keep the SDK test of the full optimizer as well.

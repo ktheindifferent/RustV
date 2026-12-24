@@ -1223,6 +1223,16 @@ their exact size and one byte below it. A stale stamp must fail. A search
 across a 64 KiB boundary must return the first matching byte offset.
 Failed creations and invalid modes must leave the previous bytes intact.
 
+Run `python3 tools/contracts.py stdlib.fs_lexical --stage 2 --cases 4096 --seed 1107139`.
+`test_fs_component_prefixes` builds paths from known components and
+checks the exact spelling left after stripping each prefix. The names
+include dots, a zero byte and multibyte text. `test_fs_verbatim_components`
+checks the Windows join plan on every host. It counts how many directories
+remain after parent steps and checks which original path supplies each
+piece. `test_fs_wide_boundaries` cuts a UTF-16 name at every unit. The
+reader must stop at the cut, even when checking a surrogate pair.
+These tests never open a path.
+
 The [callback tests](../tests/contracts/stdlib/fs_policy.rv) use the RustV
 functions from the file reader, directory display and replacement code.
 The tests supply lengths and offsets without allocating huge buffers.

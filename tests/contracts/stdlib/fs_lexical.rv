@@ -155,3 +155,104 @@ fn test_fs_path_views() -> result<unit> {
         ok(())
     })
 }
+
+fn test_fs_component_prefixes() -> result<unit> {
+    // Construct both spellings from known components. Removing a prefix
+    // must retain the original spelling between the remaining components.
+    trials(|n| {
+        let count = 1 + n%9;
+        let lead = ["",".","/"][draw(n,0)%3];
+        let names = ["..","...","a",".profile","a.","a.b.c","e\u{301}","雪","\0x"];
+        let separators = ["/","//","/./","/.//.///"];
+        let mut full = lead;
+        let mut prefixes = [lead];
+        let mut parents = list<text>();
+        let mut starts = list<int>();
+        let mut last = "";
+        for i in 0..count {
+            let word = draw(n,i+1);
+            last = names[word%list_len(names)];
+            push(parents,full);
+            if full != "" && full != "/" { full += separators[(word>>8)%4]; }
+            push(starts,text.byte_len(full));
+            full += last;
+            let prefix = prefixes[i];
+            push(prefixes,if prefix == "" || prefix == "/" { prefix+last } else { prefix+"/"+last });
+        }
+        let raw = full + ["","/","//./","/.///."][draw(n,11)%4];
+        let name = path(raw);
+        _native_equal(fs.parent(name),some(path(parents[count-1])));
+        _native_equal(fs.file_name(name),if last == ".." { none() } else { some(path(last)) });
+        _native_equal(fs.relative_to(name,path("")),some(path(full)));
+        for i, prefix in prefixes {
+            let suffix = if i == count { "" } else { full[starts[i]..] };
+            _native_equal(fs.relative_to(name,path(prefix)),some(path(suffix)));
+            _native_equal(fs.relative_to(name,path(prefix+"!")),none());
+        }
+        let changed = path("new-" + int_text(n));
+        let target = if last == ".." { name } else { path(parents[count-1]) };
+        _native_equal(some(fs.with_file_name(name,changed)),some(fs.join_path(target,changed)));
+        ok(())
+    })
+}
+
+fn test_fs_verbatim_components() -> result<unit> {
+    // Exercise the Windows plan directly on every host. A parent added
+    // after the root has been reached must never remove the drive.
+    trials(|n| {
+        let depth = 1+n%5;
+        let pops = draw(n,0)%8;
+        let rooted = draw(n,1)%2 == 1;
+        let mut raw = "\\\\?\\C:\\";
+        let mut suffix = if rooted { "/" } else { "" };
+        for i in 0..depth { raw += "x\\"; }
+        for i in 0..pops { suffix += "../"; }
+        let offset = text.byte_len(suffix);
+        suffix += "ab/.//cd/../e.";
+        let base = _layout(text.byte_len(raw),6,true,true,true,|i| text_byte_at(raw,i));
+        let child = _layout(text.byte_len(suffix),0,true,false,rooted,|i| text_byte_at(suffix,i));
+        let plan = join_path(base,child,false,|i| text_byte_at(raw,i),|i| text_byte_at(suffix,i));
+        let _Merge::Verbatim(end,root,parts) = plan else { return err("expected literal parts"); };
+        let kept = if rooted || pops >= depth { 0 } else { depth-pops };
+        test.equal((end,root,list_len(parts)),(6,true,kept+2));
+        for i in 0..kept {
+            let part = parts[i];
+            test.equal((part.start,part.end,part.child,part.normal),(7+2*i,8+2*i,false,true));
+        }
+        let first = parts[kept];
+        let last = parts[kept+1];
+        test.equal((first.start,first.end,first.child),(offset,offset+2,true));
+        test.equal((last.start,last.end,last.child),(offset+12,text.byte_len(suffix),true));
+        ok(())
+    })
+}
+
+fn test_fs_wide_boundaries() -> result<unit> {
+    // Truncating a well-formed pair leaves exactly one invalid unit.
+    // A second high surrogate may still start a pair on the next step.
+    trials(|n| {
+        let high = 0xd800 + draw(n,0)%1024;
+        let low = 0xdc00 + draw(n,1)%1024;
+        let near = [0,0x2f,0xd7ff,0xe000,0xfffd,0xffff][n%6];
+        let mut scalar = "";
+        text_push_codepoint(scalar,0x10000+(high-0xd800)*1024+(low-0xdc00));
+        let mut separator = "";
+        text_push_codepoint(separator,near);
+        let units = [low,high,high,low,high,near,high,low];
+        let decoded = ["","�","��","���","��"+scalar,"��"+scalar+"�",
+                       "��"+scalar+"�"+separator,"��"+scalar+"�"+separator+"�",
+                       "��"+scalar+"�"+separator+scalar];
+        for end in 0..9 {
+            let read = |i| _wide_point(i,end,|at| {
+                test.expect(at < end,"read beyond the native path");
+                units[at]
+            });
+            test.equal(display(end,read),decoded[end]);
+            test.equal(to_text(end,read),if end == 0 { some("") } else { none() });
+        }
+        let clean = [near,high,low];
+        test.equal(to_text(3,|i| _wide_point(i,3,|j| clean[j])),some(separator+scalar));
+        test.equal(to_text(2,|i| _wide_point(i,2,|j| clean[j])),none());
+        ok(())
+    })
+}
