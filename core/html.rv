@@ -3,6 +3,7 @@
 // markup between functions. Program-provided URLs are site-local paths.
 use std text;
 use std math;
+use std pcm;
 use std forms;
 use std webapp;
 
@@ -137,6 +138,68 @@ fn image(text address, text alternative, int width, int height) -> result<Markup
     }
     ok(Markup("<img src=\"" + _local(address)? + "\"" + _attr("alt", alternative) +
         _attr("width", int_text(width)) + _attr("height", int_text(height)) + ">"))
+}
+
+eq struct Captions(text language, text label, text address, bool selected);
+
+fn download(text address, text caption) -> result<Markup> {
+    if text.trim(caption) == "" { return err("expected a download label"); }
+    ok(Markup("<a href=\"" + _local(address)? + "\" download>" + escape(caption) + "</a>"))
+}
+
+fn _player(text tag, text address, text label, text extra, text tracks) -> result<Markup> {
+    if text.trim(label) == "" { return err("expected a media label"); }
+    let source = _local(address)?;
+    let fallback = "<a href=\"" + source + "\">" + escape(label) + "</a>";
+    ok(Markup("<" + tag + " src=\"" + source + "\" controls preload=\"metadata\"" +
+        _attr("aria-label",label) + extra + ">" + tracks + fallback + "</" + tag + ">"))
+}
+
+fn audio(text address, text label) -> result<Markup> {
+    _player("audio",address,label,"","")
+}
+
+// Accept a language code and optional short alphanumeric subtags.
+// Leave language registry lookups to the author of the caption file.
+fn _track_language(text code) -> bool {
+    if text.byte_len(code) > 128 { return false; }
+    let parts = text_split(code,"-");
+    if text.byte_len(parts[0]) < 2 { return false; }
+    for i, part in parts {
+        if part == "" || text.byte_len(part) > 8 { return false; }
+        for c in text.codepoints(part) {
+            if c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue; }
+            if i == 0 || c < 48 || c > 57 { return false; }
+        }
+    }
+    true
+}
+
+fn video(text address, text label, int width, int height, option<text> poster,
+    list<Captions> captions) -> result<Markup> {
+    if width == 0 || height == 0 { return err("video dimensions must be positive"); }
+    if list_len(captions) > 64 { return err("too many caption tracks"); }
+    let mut extra = " playsinline" + _attr("width",int_text(width)) + _attr("height",int_text(height));
+    if let some(path) = poster { text_append(extra," poster=\"" + _local(path)? + "\""); }
+    let mut tracks = "";
+    let mut selected = false;
+    let mut seen = set<(text,text)>();
+    for track in captions {
+        let key = (text.ascii_lower(track.language),text.trim(track.label));
+        if !_track_language(track.language) || key.1 == "" || set_contains(seen,key) {
+            return err("invalid or repeated caption track");
+        }
+        set_insert(seen,key);
+        text_append(tracks,"<track kind=\"captions\" src=\"" + _local(track.address)? + "\"" +
+            _attr("srclang",track.language) + _attr("label",track.label));
+        if track.selected {
+            if selected { return err("multiple default caption tracks"); }
+            text_append(tracks," default");
+            selected = true;
+        }
+        text_append(tracks,">");
+    }
+    _player("video",address,label,extra,tracks)
 }
 
 fn page_parts(text language, text title, option<text> stylesheet) -> result<(text,text)> {
@@ -384,4 +447,38 @@ fn sparkline(text label, list<f64> samples, int width, int height) -> result<Mar
     let mark = "<circle fill=\"currentColor\" r=\"4\"" + _attr("cx",int_text(last_x)) +
         _attr("cy",int_text(last_y)) + "/>";
     ok(Markup(start + fill + stroke + mark + "</svg>"))
+}
+
+fn _coordinate(f32 sample) -> int {
+    if sample >= 1.0 { return 0; }
+    if sample <= -1.0 { return 2000; }
+    option_unwrap_or(math.floor_int((1f64-math.widen(sample))*1000f64+0.5f64),1000)
+}
+
+// Keep the same scale across panels. Saturate out-of-range peaks in the
+// preview only. A one-unit stroke gives silent buckets a visible mark.
+fn waveform(text label, list<pcm.Level> levels, int width, int height) -> result<Markup> {
+    let n = list_len(levels);
+    if n == 0 || n > 4096 || width < 12 || width > 16384 ||
+        height < 12 || height > 16384 || text.trim(label) == "" {
+        return err("invalid waveform dimensions, column count or label");
+    }
+    let mut path = "";
+    for i, level in levels {
+        let x = 4*i+2;
+        let mut top = _coordinate(level.high);
+        let mut bottom = _coordinate(level.low);
+        if top == bottom {
+            if bottom < 2000 { bottom += 1; } else { top -= 1; }
+        }
+        text_append(path,f"M{x} {top}V{bottom}");
+    }
+    let span = 4*n;
+    let source = "<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\"" + _attr("aria-label",label) +
+        _attr("width",int_text(width)) + _attr("height",int_text(height)) +
+        _attr("viewBox",f"0 0 {span} 2000") + " preserveAspectRatio=\"none\"><title>" +
+        escape(label) + "</title><path stroke=\"currentColor\" stroke-width=\"12\" opacity=\"0.25\"" +
+        _attr("d",f"M0 1000H{span}") + "/><path stroke=\"currentColor\" stroke-width=\"3\"" +
+        _attr("d",path) + "/></svg>";
+    ok(Markup(source))
 }

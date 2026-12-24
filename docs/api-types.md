@@ -544,6 +544,10 @@ Select `webapp.RangeKind::Whole`, `Partial` or `Unsatisfiable` for the response 
 
 A `webapp.RangeKind kind` and byte offsets `int start` and `int end`. The end is exclusive.
 
+### `html.Captions`
+
+One [WebVTT track](api/html.md#play-a-recording) has a `text language` tag, `text label`, local `text address` and `bool selected` for the default track.
+
 ### `html.Markup`
 
 A fragment built with [HTML functions](api/html.md). Use `html.render` when writing its contents to a file or HTTP response.
@@ -1025,6 +1029,10 @@ the keys that start together. An empty list is a rest. The second
 field counts the beats until the next step.
 
 `list<int> keys` · `int beats`
+
+### `pcm.Level`
+
+One [audio measurement](api/pcm.md#measure-short-peaks) covers frames from `int first` up to but excluding `int end`. The `f32 low` and `f32 high` extrema and `f64 rms` include every channel.
 
 ### `dsp.Section`
 

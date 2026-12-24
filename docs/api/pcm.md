@@ -162,3 +162,30 @@ Apply the inverse transform and return its real components as `f32` samples. Kee
 ### `pcm.transform`
 
 Apply a radix-2 FFT to complex values. Set `inverse` to `true` to reverse the sign of the angle and divide by the signal length. Both directions use the same length limits as `fft` and require finite input and output.
+
+## Measure short peaks
+
+Split a stereo signal into display columns. Each column reports the lowest and highest sample and the root mean square across all channels. Opposite values in one frame remain visible.
+
+```rustv playground
+use std pcm;
+
+fn main() -> result<unit> {
+    let music = [1.0,-1.0,0.0,0.0,0.5,0.5,-0.5,0.5];
+    for bin in pcm.levels(music,2,2)? {
+        print(f"{bin.first}..{bin.end} {bin.low:.1} to {bin.high:.1} RMS {bin.rms:.3}");
+    }
+    ok(())
+}
+```
+
+```text
+0..2 -1.0 to 1.0 RMS 0.707
+2..4 -0.5 to 0.5 RMS 0.500
+```
+
+### `pcm.levels`
+
+Supply interleaved `f32` samples, a positive channel count and a desired column count from 1 to 65,536. The resulting [levels](../api-types.md) cover every input frame exactly once. Empty input yields an empty list. Nonfinite samples and incomplete frames are errors.
+
+The actual count `k` is the smaller of the frame count and column count. Column `i` starts at `floor(i * frames / k)` and ends just before the next column. Minimum and maximum sample values retain the original scale. The RMS calculation squares and accumulates samples in `f64`. Pass up to 4,096 columns to [html.waveform](html.md#draw-a-waveform) for an SVG preview.

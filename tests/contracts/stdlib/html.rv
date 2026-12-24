@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 use std html as h;
+use std pcm;
 use std forms as f;
 use std text;
 use std math;
@@ -300,4 +301,83 @@ fn test_html_generated_gauges() -> result<unit> {
         }
         ok(())
     })
+}
+
+fn test_html_media() -> result<unit> {
+    let file = "/sound?a=%2B&b=2";
+    let source = "/sound?a=%2B&amp;b=2";
+    let link = "<a href=\"" + source + "\">A &amp; B</a>";
+    test.equal(h.render(h.download(file,"A & B")?),
+        "<a href=\"" + source + "\" download>A &amp; B</a>");
+    test.equal(h.render(h.audio(file,"A & B")?),"<audio src=\"" + source +
+        "\" controls preload=\"metadata\" aria-label=\"A &amp; B\">" + link + "</audio>");
+    let english = h.Captions("en-US","A \"B\"","/a.vtt",true);
+    let spanish = h.Captions("es-419","Español","/b.vtt",false);
+    let expected = "<video src=\"" + source + "\" controls preload=\"metadata\" aria-label=\"A &amp; B\"" +
+        " playsinline width=\"320\" height=\"180\" poster=\"/art?a=1&amp;b=2\">" +
+        "<track kind=\"captions\" src=\"/a.vtt\" srclang=\"en-US\" label=\"A &quot;B&quot;\" default>" +
+        "<track kind=\"captions\" src=\"/b.vtt\" srclang=\"es-419\" label=\"Español\">" + link + "</video>";
+    test.equal(h.render(h.video(file,"A & B",320,180,some("/art?a=1&b=2"),[english,spanish])?),expected);
+    let no_track = h.render(h.video(file,"A & B",12,12,none(),[])?);
+    if text_contains(no_track,"poster=") || text_contains(no_track,"<track") ||
+        text_contains(no_track,"autoplay") { return err("unexpected video attributes"); }
+    for address in ["", "http://example.org/", "//test", "/%2e%2e/x", "/\\file", "/ok#frag", "/x?a=%ff"] {
+        let bad = h.Captions("en","English",address,false);
+        if is_ok(h.audio(address,"A")) || is_ok(h.download(address,"A")) ||
+            is_ok(h.video(address,"A",1,1,none(),[])) || is_ok(h.video(file,"A",1,1,some(address),[])) ||
+            is_ok(h.video(file,"A",1,1,none(),[bad])) { return err("invalid media path"); }
+    }
+    for code in ["","en_uk","A","333","1a","de-","-FR","zh--Hant","loooooooooong","en-abcdefghi"] {
+        if is_ok(h.video(file,"A",1,1,none(),[h.Captions(code,"Tracks","/a.vtt",true)])) {
+            return err(f"invalid language accepted {code}");
+        }
+    }
+    for bad in [
+        h.Captions("EN-us","  A \"B\"","/another.vtt",false),
+        h.Captions("fr","Français","/a.vtt",true), h.Captions("de"," ","/a.vtt",false)
+    ] {
+        if is_ok(h.video(file,"A",1,1,none(),[english,bad])) { return err("invalid captions"); }
+    }
+    let tracks = [for i in 0..65 { h.Captions("en",int_text(i),"/t",false) }];
+    if is_err(h.video(file,"A",1,1,none(),tracks[..64])) ||
+        is_ok(h.video(file,"A",1,1,none(),tracks)) ||
+        is_ok(h.video(file,"A",0,1,none(),[])) || is_ok(h.video(file,"A",1,0,none(),[])) ||
+        is_ok(h.audio(file," \t")) || is_ok(h.download(file,"")) ||
+        is_ok(h.video(file,"",1,1,none(),[])) { return err("media limits"); }
+    ok(())
+}
+
+fn test_html_media_attributes() -> result<unit> {
+    trials(|n| {
+        let value = "Item " + sample_text(n);
+        let title = h.escape(value);
+        let path = f"/take/{n}?view=1&part=2";
+        let escaped = h.escape(path);
+        let caption = h.Captions("en",value,path,true);
+        let markup = h.render(h.video(path,value,640,360,some(path),[caption])?);
+        test.expect(text_contains(markup," aria-label=\"" + title + "\""),"media label");
+        test.expect(text_contains(markup," label=\"" + title + "\""),"track label");
+        test.expect(text_contains(markup," poster=\"" + escaped + "\""),"poster address");
+        test.equal(h.render(h.download(path,value)?),"<a href=\"" + escaped + "\" download>" + title + "</a>");
+        ok(())
+    })
+}
+
+fn test_html_waveform() -> result<unit> {
+    let samples = [2.0,-2.0,0.0,0.0,0.75,-0.25,-1.0,-1.0];
+    let levels = pcm.levels(samples,2,4)?;
+    let markup = h.render(h.waveform("Rain & wind",levels,240,48)?);
+    for expected in ["aria-label=\"Rain &amp; wind\"","viewBox=\"0 0 16 2000\"",
+        "<title>Rain &amp; wind</title>","d=\"M2 0V2000M6 1000V1001M10 250V1250M14 1999V2000\""] {
+        test.expect(text_contains(markup,expected),"waveform path, bounds or label");
+    }
+    test.equal(levels[0].low,-2.0);
+    test.equal(levels[0].high,2.0);
+    let long = pcm.levels([0.0; 4097],1,4097)?;
+    if is_ok(h.waveform("x",long,100,40)) || is_err(h.waveform("x",long[..4096],16384,12)) ||
+        is_ok(h.waveform("x",[],32,32)) || is_ok(h.waveform("",levels,32,32)) ||
+        is_ok(h.waveform("x",levels,11,32)) || is_ok(h.waveform("x",levels,32,16385)) {
+        return err("waveform limits");
+    }
+    ok(())
 }

@@ -163,3 +163,73 @@ Label a progress bar with the number of completed items and a maximum from 1 thr
 ### `html.meter`
 
 Label a gauge with a finite value, minimum and maximum. The minimum must be less than the maximum. Values at either boundary are allowed. The numeric text is also available as a fallback.
+
+## Play a recording
+
+Use native browser controls for audio and video. Give both players a visible caption or heading on the page and an accessible name. Provide a separate download link so a listener can keep the file. These examples generate markup without fetching the media.
+
+```rustv playground
+use std html as h;
+
+fn main() -> result<unit> {
+    let sound = h.audio("/mix.wav","Rain & wind")?;
+    let track = h.Captions("en","English","/notes.vtt",true);
+    let video = h.video("/walk.webm","River walk",640,360,some("/cover.png"),[track])?;
+    let keep = h.download("/mix.wav","Save WAV")?;
+    print(h.render(sound));
+    print(h.render(video));
+    print(h.render(keep));
+    ok(())
+}
+```
+
+```text
+<audio src="/mix.wav" controls preload="metadata" aria-label="Rain &amp; wind"><a href="/mix.wav">Rain &amp; wind</a></audio>
+<video src="/walk.webm" controls preload="metadata" aria-label="River walk" playsinline width="640" height="360" poster="/cover.png"><track kind="captions" src="/notes.vtt" srclang="en" label="English" default><a href="/walk.webm">River walk</a></video>
+<a href="/mix.wav" download>Save WAV</a>
+```
+
+### `html.audio`
+
+Build an [audio player](https://html.spec.whatwg.org/multipage/media.html#the-audio-element) with controls, a metadata preload hint and a fallback link. Use a site-local address and a nonblank label. The browser chooses when to load the media. Playback starts under user control.
+
+### `html.video`
+
+Build a video player with controls, inline playback, positive width and height, an optional poster image and up to 64 WebVTT caption tracks. Pass an empty list for a silent clip with no captions. Use local paths for the media, poster and tracks. Supply a nonblank accessible label.
+
+### `html.Captions`
+
+Describe a [caption track](https://html.spec.whatwg.org/multipage/media.html#the-track-element) with its language tag, nonblank label, local WebVTT URL and default selection. Choose at most one default. The language and trimmed label must be unique together. Language comparisons ignore ASCII case.
+
+The helper accepts language codes of two to eight ASCII letters, optionally followed by hyphen-separated subtags of one to eight ASCII letters or digits. The entire tag may use up to 128 bytes. Choose a registered language yourself and serve captions as `text/vtt`.
+
+### `html.download`
+
+Make a local link with a [download hint](https://html.spec.whatwg.org/multipage/links.html#attr-hyperlink-download) and a nonblank caption. The browser and server determine the saved file name.
+
+## Draw a waveform
+
+Measure one vertical bar per group of samples. Use the same scale for each recording so quiet and loud passages can be compared. This example checks the two waveform bars inside the SVG.
+
+```rustv playground
+use std html;
+use std pcm;
+use std text;
+
+fn main() -> result<unit> {
+    let music = [1.0,-1.0,0.0,0.0,0.5,0.5,-0.5,0.5];
+    let levels = pcm.levels(music,2,2)?;
+    let svg = html.waveform("Two beats",levels,240,48)?;
+    let bars = text.find(html.render(svg),"M2 0V2000M6 500V1500");
+    if is_some(bars) { print("Two bars"); }
+    ok(())
+}
+```
+
+```text
+Two bars
+```
+
+### `html.waveform`
+
+Render 1 to 4,096 [PCM level columns](pcm.md#measure-short-peaks) in an SVG with a nonblank accessible label, a center line and one vertical min/max stroke per column. Set the width and height to 12 through 16,384. The graph uses `currentColor` and fills the supplied dimensions. The visible range runs from −1 to +1. Larger peaks remain in the measurement and are clipped only in the picture.

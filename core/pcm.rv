@@ -224,3 +224,40 @@ fn spectrogram(list<f32> samples, int window, int hop) -> result<list<list<f64>>
     }
     return ok(frames);
 }
+
+copy struct Level(int first, int end, f32 low, f32 high, f64 rms);
+
+// Divide at floor(i * frames / columns) without multiplying the frame
+// count. Measure every sample before mixing so opposite channels cannot
+// cancel a transient. The square of any finite f32 fits in f64.
+fn levels(list<f32> samples, int channels, int columns) -> result<list<Level>> {
+    let n = frames(samples,channels)?;
+    if columns == 0 || columns > 65536 { return err("expected 1 to 65536 level columns"); }
+    let mut out = list<Level>();
+    if n == 0 { return ok(out); }
+    let size = if columns < n { columns } else { n };
+    let width = n/size;
+    let extra = n%size;
+    let mut carry = 0;
+    let mut first = 0;
+    for _ in 0..size {
+        carry += extra;
+        let mut end = first+width;
+        if carry >= size { end += 1; carry -= size; }
+        let mut low = samples[first*channels];
+        let mut high = low;
+        let mut power = 0f64;
+        for i in first*channels..end*channels {
+            let sample = samples[i];
+            if !math.finite(sample) { return err("nonfinite level sample"); }
+            if sample < low { low = sample; }
+            if sample > high { high = sample; }
+            let value = math.widen(sample);
+            power += value*value;
+        }
+        let count = (end-first)*channels;
+        push(out,Level(first,end,low,high,math.sqrt64(power/math.real(count))));
+        first = end;
+    }
+    ok(out)
+}

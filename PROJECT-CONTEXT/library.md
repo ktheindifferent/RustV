@@ -1070,6 +1070,13 @@ parameter. Reverse links verify the selected route. Parse media parameters
 before comparing weights. Chromium can include a versioned media type even
 when the user requests HTML. `core/html.rv` keeps fragments opaque and
 renders the standard form model. Both modules use all five targets.
+Use `_local` for media, poster, caption and download addresses. It already
+escapes HTML, so writing the result through `_attr` would double escape
+query separators. Test `stdlib.html` with generated labels, multi-track
+video and a query containing more than one field. `pcm.levels` works on
+whole frames before downmixing so opposite-polarity peaks survive.
+Its proportional bins share no samples. `html.waveform` clips only the
+display. Run `python3 tools/contracts.py stdlib.html stdlib.pcm`.
 
 `core/http.rv` runs inside the existing full SDK server. Keep the include in
 `stdlib/modules/http_server.rs` so the standalone HTTP client and portable

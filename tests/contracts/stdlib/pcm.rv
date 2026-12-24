@@ -90,3 +90,54 @@ fn test_pcm_spectrum() -> result<unit> {
         ok(())
     })
 }
+
+fn test_pcm_level_frames() -> result<unit> {
+    test.expect(is_err(p.levels([],0,1)) && is_err(p.levels([0.0],2,1)) &&
+        is_err(p.levels([],1,0)) && is_err(p.levels([0.0],1,65537)), "invalid level dimensions");
+    test.equal(list_len(p.levels([],1,65536)?),0);
+    for invalid in [math.from_bits(0x7fc00000),math.from_bits(0x7f800000),math.from_bits(0xff800000)] {
+        if is_ok(p.levels([0.0,invalid],2,1)) { return err("nonfinite meter input"); }
+    }
+    let high = math.from_bits(0x7f7fffff);
+    let opposite = p.levels([high,-high,0.0,0.0],2,999)?;
+    test.equal(list_len(opposite),2);
+    test.equal(opposite[0].low,-high);
+    test.equal(opposite[0].high,high);
+    test.equal(opposite[0].rms,math.widen(high));
+    test.equal(opposite[1].rms,0f64);
+    let mut click = [0.0; 12001];
+    click[5999] = 1.0;
+    let peak = p.levels(click,1,1)?[0];
+    test.equal(peak.high,1.0);
+    test.close64(peak.rms,math.sqrt64(1f64/12001f64),1e-12f64);
+    ok(())
+}
+
+fn test_pcm_level_partitions() -> result<unit> {
+    trials(|n| {
+        let channels = draw(n,0)%8+1;
+        let frames = draw(n,1)%65+1;
+        let columns = draw(n,2)%86+1;
+        let count = if frames < columns { frames } else { columns };
+        let data = [for i in 0..frames*channels { math.from_int(draw(n,i+3)%81)/32.0-1.25 }];
+        let levels = p.levels(data,channels,columns)?;
+        test.equal(list_len(levels),count);
+        for i, part in levels {
+            let first = i*frames/count;
+            let end = (i+1)*frames/count;
+            test.equal((part.first,part.end),(first,end));
+            let mut low = 2.0;
+            let mut high = -2.0;
+            let mut total = 0f64;
+            for x in data[first*channels..end*channels] {
+                if x < low { low = x; }
+                if x > high { high = x; }
+                total += math.widen(x)*math.widen(x);
+            }
+            test.equal(part.low,low);
+            test.equal(part.high,high);
+            test.close64(part.rms*part.rms*math.real((end-first)*channels),total,1e-10f64);
+        }
+        ok(())
+    })
+}

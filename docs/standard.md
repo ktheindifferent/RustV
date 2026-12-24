@@ -12,7 +12,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | --- | --- |
 | [`cli`](api/cli.md) | Declare arguments, parse native paths, inspect diagnostics and generate [completion scripts](cli.md#declare-the-interface). |
 | [`webapp`](api/webapp.md) | Route by method and path, bind URL-encoded forms, choose media types and parse byte ranges. |
-| [`html`](api/html.md) | Combine escaped text, structured elements, local links, forms and SVG charts into a page. |
+| [`html`](api/html.md) | Combine escaped text, structured elements, local links, [audio and video controls](api/html.md#play-a-recording), forms and SVG charts into a page. |
 | [`multipart`](api/multipart.md) | Encode file uploads, read complete or chunked forms and bind text controls. |
 | [`http_stream`](api/http_stream.md) | Decode HTTP/1.1 requests in pieces, frame fixed and chunked replies, and [resume a download](api/http_stream.md#resume-a-download) with validators and byte ranges. |
 | [`sse`](api/sse.md) | Encode server-sent events and decode streams with resumable IDs. |
@@ -96,7 +96,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`binary`](api/binary.md) | Read and write [typed binary records](api/binary.md#describe-a-fixed-record), variable-length integers and [streamed frames](api/binary.md#feed-chunks-to-a-decoder). Errors include a byte offset. |
 | [`bytes`](api/bytes.md) | Byte buffers support indexed reads and writes, slicing, UTF-8 validation and searches by literal or byte set. Updates preserve earlier copies. |
 | [`music`](api/music.md) | [Transpose a tune](api/music.md), look up a pitch or follow a melody one beat at a time. Pass the same score to [Lantern](lantern-music.md). |
-| [`pcm`](api/pcm.md) | [Process floating-point audio](api/pcm.md) with downmixing, normalization, DC offset removal and fades. Generate tones, [find frequencies](api/pcm.md#find-a-note) or make a spectrogram with an FFT. |
+| [`pcm`](api/pcm.md) | [Process floating-point audio](api/pcm.md) with downmixing, normalization, DC offset removal, fades and [peak measurements](api/pcm.md#measure-short-peaks). Generate tones, [find frequencies](api/pcm.md#find-a-note) or make a spectrogram with an FFT. |
 | [`dsp`](api/dsp.md) | Design [digital filters](api/dsp.md), process interleaved audio or sensor samples and inspect the frequency response. |
 | [`resample`](api/resample.md) | [Sample numeric signals](api/resample.md) or reuse nearest, linear, cubic and Lanczos filter weights across image channels. |
 | [`wav`](api/wav.md) | `info(path)` returns channels, rate, frames and bits. `read_pcm16(path)` returns interleaved normalized floats. `encode_pcm16(rate, channels, samples)` returns WAV bytes, with samples scaled to signed 16-bit PCM. Read and encode are fallible. |
