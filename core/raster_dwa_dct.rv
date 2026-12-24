@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// DWA uses orthonormal 8 by 8 DCTs with half-float coefficients.
+// Decode one group at a time, keeping only three blocks of samples.
+use native;
+use std math;
+
+fn _ex_inverse(native.View stream, int start, int dc, native.Buffer out, int dest) -> result<int> {
+    let mut coeff = array[0.0; 64];
+    coeff[0] = math.from_half_bits(dc);
+    let mut at = start;
+    let mut next = 1;
+    let mut detail = false;
+    while next < 64 {
+        if at + 2 > native.length(stream) { return err("short OpenEXR DWA AC stream"); }
+        let code = _read16(stream, at);
+        at += 2;
+        if code == 0xff00 { break; }
+        if code > 0xff00 {
+            next += code & 255;
+            if next > 64 { return err("invalid OpenEXR DWA zero run"); }
+        } else {
+            coeff[_j_zig(next)] = math.from_half_bits(code);
+            detail = true;
+            next += 1;
+        }
+    }
+    if !detail {
+        let sample = math.bits(coeff[0] * 0.125);
+        for i in 0..64 { native.put_u32(out, dest + i * 4, sample); }
+        return ok(at);
+    }
+    // basis[x,k] = cos((2x + 1) k pi / 16) / 2 with the DC
+    // column divided by sqrt(2).
+    let basis = array[
+        0.3535533906, 0.4903926402, 0.4619397663, 0.4157348062, 0.3535533906, 0.2777851165, 0.1913417162, 0.0975451610,
+        0.3535533906, 0.4157348062, 0.1913417162, -0.0975451610, -0.3535533906, -0.4903926402, -0.4619397663, -0.2777851165,
+        0.3535533906, 0.2777851165, -0.1913417162, -0.4903926402, -0.3535533906, 0.0975451610, 0.4619397663, 0.4157348062,
+        0.3535533906, 0.0975451610, -0.4619397663, -0.2777851165, 0.3535533906, 0.4157348062, -0.1913417162, -0.4903926402,
+        0.3535533906, -0.0975451610, -0.4619397663, 0.2777851165, 0.3535533906, -0.4157348062, -0.1913417162, 0.4903926402,
+        0.3535533906, -0.2777851165, -0.1913417162, 0.4903926402, -0.3535533906, -0.0975451610, 0.4619397663, -0.4157348062,
+        0.3535533906, -0.4157348062, 0.1913417162, 0.0975451610, -0.3535533906, 0.4903926402, -0.4619397663, 0.2777851165,
+        0.3535533906, -0.4903926402, 0.4619397663, -0.4157348062, 0.3535533906, -0.2777851165, 0.1913417162, -0.0975451610
+    ];
+    let mut across = array[0.0; 64];
+    for row in 0..8 {
+        for x in 0..8 {
+            let mut sum = 0.0;
+            for k in 0..8 { sum += coeff[row * 8 + k] * basis[x * 8 + k]; }
+            across[row * 8 + x] = sum;
+        }
+    }
+    for y in 0..8 {
+        for col in 0..8 {
+            let mut sum = 0.0;
+            for k in 0..8 { sum += across[k * 8 + col] * basis[y * 8 + k]; }
+            native.put_u32(out, dest + 4 * (y * 8 + col), math.bits(sum));
+        }
+    }
+    ok(at)
+}
+
+fn _ex_dwa_word(f32 sample, bool convert) -> int {
+    let half = math.half_bits(sample);
+    if !convert { return half; }
+    let value = math.from_half_bits(half);
+    if !math.finite(value) { return 0; }
+    let magnitude = math.abs(value);
+    let intensity = if magnitude <= 1.0 { math.pow(magnitude, 2.2) } else { math.pow(9.02501329156, magnitude - 1.0) };
+    math.half_bits(if value < 0.0 { 0.0 - intensity } else { intensity })
+}
+
+fn _ex_dwa_pixel(native.View pixels, int index, int channel, bool rgb) -> f32 {
+    let y = math.from_bits(native.u32(pixels, 4 * index));
+    if !rgb { return y; }
+    let cb = math.from_bits(native.u32(pixels, 256 + 4 * index));
+    let cr = math.from_bits(native.u32(pixels, 512 + 4 * index));
+    if channel == 0 { return y + 1.5747 * cr; }
+    if channel == 1 { return y - 0.1873 * cb - 0.4682 * cr; }
+    y + 1.8556 * cb
+}

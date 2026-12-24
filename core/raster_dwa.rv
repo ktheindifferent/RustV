@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// DWAA and DWAB differ in scanline block height. Each block has
+// independent zlib, AC, DC and run-length sections.
+use native;
+
+copy struct _ExDwa(int start, int other, int ac, int dc, int runs, int tokens,
+                   int bytes, int highs, int lows, int plain, bool huffman);
+
+fn _ex_dwa_header(native.View src) -> result<_ExDwa> {
+    if native.length(src) < 88 { return err("short OpenEXR DWA header"); }
+    let mut fields = array[0; 11];
+    for i in 0..11 { fields[i] = _t_value(src, 8 * i, 8, false); }
+    if fields[0] > 2 || fields[10] > 1 { return err("unsupported OpenEXR DWA version or encoding"); }
+    let mut start = 88;
+    if fields[0] == 2 {
+        if native.length(src) < 90 { return err("short OpenEXR DWA rule size"); }
+        start += _read16(src, 88);
+        if start < 90 { return err("invalid OpenEXR DWA rule size"); }
+    }
+    if start + fields[2] + fields[3] + fields[4] + fields[5] != native.length(src) {
+        return err("wrong OpenEXR DWA section sizes");
+    }
+    ok(_ExDwa(start, fields[2], fields[3], fields[4], fields[5], fields[6], fields[7],
+              fields[8], fields[9], fields[1], fields[10] == 0))
+}
+
+fn _ex_dwa_plain(native.View info, _ExChannels channels, _ExBlock block, native.View plain,
+                 native.View runs, native.Buffer raw) {
+    let pixels = block.w * block.h;
+    let mut other_pos = 0;
+    let mut run_pos = 0;
+    for i in 0..channels.count {
+        let method = native.u8(info, i * 24 + 5);
+        if method == 1 { continue; }
+        let start = native.u32(info, i * 24) * block.w;
+        let width = native.u8(info, i * 24 + 4);
+        for row in 0..block.h {
+            let dest = row * block.w * channels.bytes + start;
+            if method == 0 {
+                native.copy(raw, dest, plain, other_pos, width * block.w);
+                other_pos += width * block.w;
+            } else {
+                for j in 0..width {
+                    let base = run_pos + j * pixels + row * block.w;
+                    for col in 0..block.w {
+                        native.put_u8(raw, dest + col * width + j, native.u8(runs, base + col));
+                    }
+                }
+            }
+        }
+        if method == 2 { run_pos += width * pixels; }
+    }
+}
+
+fn _ex_dwa_streams(native.View data, _ExChannels channels, _ExBlock block, native.View src,
+                   _ExDwa header, native.Buffer info, native.Buffer raw, native.Buffer work) -> result<int> {
+    let plan = _ex_plan(data, channels, src, header.start, info)?;
+    let pixels = block.w * block.h;
+    let blocks = _ex_div(block.w, 8) * _ex_div(block.h, 8);
+    if plan.other * pixels != header.plain || plan.runs * pixels != header.bytes ||
+       plan.transformed * blocks != header.lows || header.highs > 63 * header.lows ||
+       header.tokens > 2 * header.bytes {
+        return err("OpenEXR DWA sample counts differ");
+    }
+    let high = header.plain;
+    let low = high + 2 * header.highs;
+    let alpha = low + 2 * header.lows;
+    let packed = alpha + header.bytes;
+    let size = packed + header.tokens;
+    if size > 4 * pixel_limit() { return err("OpenEXR DWA workspace exceeds pixel buffer limit"); }
+    storage(size + 768, |mem| {
+        let plain = native.region(mem, 0, high);
+        let ac = native.region(mem, high, low - high);
+        let dc = native.region(mem, low, alpha - low);
+        let runs = native.region(mem, alpha, header.bytes);
+        let tokens = native.region(mem, packed, header.tokens);
+        let scratch = native.region(mem, size, 768);
+        let table = native.region(work, 0, inflate_workspace());
+        let mut pos = header.start;
+        if header.plain != 0 {
+            _expand_image(native.slice(src, pos, header.other), plain, table)?;
+        }
+        pos += header.other;
+        if header.highs != 0 {
+            let encoded = native.slice(src, pos, header.ac);
+            if header.huffman { _ex_huffman(encoded, ac)?; }
+            else { _expand_image(encoded, ac, table)?; }
+        }
+        pos += header.ac;
+        if header.lows != 0 {
+            _ex_unpack(native.slice(src, pos, header.dc), dc, work, false)?;
+        }
+        pos += header.dc;
+        if header.bytes != 0 {
+            _expand_image(native.slice(src, pos, header.runs), tokens, table)?;
+            _ex_runs(native.view(tokens), runs)?;
+        }
+        _ex_dwa_plain(native.view(info), channels, block, native.view(plain), native.view(runs), raw);
+        _ex_transforms(data, channels, block, info, native.view(ac), native.view(dc), scratch, raw)?;
+        ok(0)
+    })
+}
+
+fn _ex_dwa(native.View data, _ExChannels channels, _ExBlock block, native.View src,
+           native.Buffer raw, native.Buffer work) -> result<unit> {
+    let header = _ex_dwa_header(src)?;
+    if channels.count * 24 > 4 * pixel_limit() { return err("too many OpenEXR DWA channels"); }
+    storage(channels.count * 24, |info| {
+        _ex_dwa_streams(data, channels, block, src, header, info, raw, work)
+    })?;
+    ok(())
+}

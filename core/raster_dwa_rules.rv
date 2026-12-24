@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// DWA channel rules are keyed by name suffix and sample type. Keep a
+// row offset, type, compressor, color index, linear flag and name prefix
+// for each channel. The last byte records membership in an RGB group.
+use native;
+
+copy struct _ExDwaPlan(int other, int runs, int transformed);
+
+fn _ex_case(native.View a, native.View b) -> bool {
+    if native.length(a) != native.length(b) { return false; }
+    for i in 0..native.length(a) {
+        let x = native.u8(a, i);
+        let y = native.u8(b, i);
+        let lower = if x >= 65 && x <= 90 { x + 32 } else { x };
+        let other = if y >= 65 && y <= 90 { y + 32 } else { y };
+        if lower != other { return false; }
+    }
+    true
+}
+
+fn _ex_legacy(native.View suffix, int kind) -> int {
+    if kind == 0 { return 0; }
+    if _ex_case(suffix, b"r") || _ex_case(suffix, b"red") { return 20; }
+    if _ex_case(suffix, b"g") || _ex_case(suffix, b"grn") || _ex_case(suffix, b"green") { return 36; }
+    if _ex_case(suffix, b"b") || _ex_case(suffix, b"blu") || _ex_case(suffix, b"blue") { return 52; }
+    if _ex_case(suffix, b"y") || _ex_case(suffix, b"by") || _ex_case(suffix, b"ry") { return 4; }
+    if _ex_case(suffix, b"a") { return 8; }
+    0
+}
+
+fn _ex_rule(native.View src, int start, native.View suffix, int kind) -> result<int> {
+    if start == 88 { return ok(_ex_legacy(suffix, kind)); }
+    let mut pos = 90;
+    let mut result = 0;
+    while pos < start {
+        let end = _ex_end(src, pos, start)?;
+        if end + 3 > start { return err("short OpenEXR DWA rule"); }
+        let flags = native.u8(src, end + 1);
+        let sample = native.u8(src, end + 2);
+        if flags >= 64 || (flags & 12) == 12 || sample > 2 { return err("invalid OpenEXR DWA rule"); }
+        if sample == kind {
+            let key = native.slice(src, pos, end - pos);
+            let matches = if (flags & 1) != 0 { _ex_case(suffix, key) } else { native.equal(suffix, key) };
+            if matches { result = flags; }
+        }
+        pos = end + 3;
+    }
+    ok(result)
+}
+
+fn _ex_plan(native.View data, _ExChannels channels, native.View src, int start,
+            native.Buffer info) -> result<_ExDwaPlan> {
+    let mut pos = channels.start;
+    let mut offset = 0;
+    let mut other = 0;
+    let mut runs = 0;
+    let mut transformed = 0;
+    for i in 0..channels.count {
+        let ch = _ex_channel(data, pos, native.length(data))?;
+        let end = ch.next - 17;
+        let mut suffix = end;
+        while suffix > pos && native.u8(data, suffix - 1) != 46 { suffix -= 1; }
+        let flags = _ex_rule(src, start, native.slice(data, suffix, end - suffix), ch.kind)?;
+        let method = (flags >> 2) & 3;
+        if method == 1 {
+            if ch.kind == 0 { return err("DWA transform on integer channel"); }
+            transformed += 1;
+        } else if method == 2 {
+            runs += ch.width;
+        } else {
+            other += ch.width;
+        }
+        let at = i * 24;
+        native.put_u32(info, at, offset);
+        native.put_u8(info, at + 4, ch.width);
+        native.put_u8(info, at + 5, method);
+        native.put_u8(info, at + 6, flags >> 4);
+        native.put_u8(info, at + 7, if ch.linear { 1 } else { 0 });
+        native.put_u64(info, at + 8, pos);
+        native.put_u16(info, at + 16, suffix - pos);
+        offset += ch.width;
+        pos = ch.next;
+    }
+    ok(_ExDwaPlan(other, runs, transformed))
+}
+
+fn _ex_prefix(native.View data, native.View meta, int index) -> native.View {
+    native.slice(data, native.u64(meta, index * 24 + 8), native.u16(meta, index * 24 + 16))
+}

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// DWA AC coefficients are interleaved by block. DC values follow
+// component order, with all blocks for one component stored together.
+use native;
+use std math;
+
+copy struct _ExGroup(int r, int g, int b, int count);
+
+fn _ex_transform_group(native.View info, _ExGroup group, _ExBlock block, int stride,
+                       native.View ac, native.View dc, int start, int first,
+                       native.Buffer pixels, native.Buffer raw) -> result<int> {
+    let cols = _ex_div(block.w, 8);
+    let rows = _ex_div(block.h, 8);
+    let blocks = cols * rows;
+    let mut at = start;
+    let indexes = array[group.r, group.g, group.b];
+    if first + group.count * blocks * 2 > native.length(dc) { return err("short OpenEXR DWA DC stream"); }
+    for by in 0..rows {
+        for bx in 0..cols {
+            let index = by * cols + bx;
+            for component in 0..group.count {
+                let low = _read16(dc, first + 2 * (component * blocks + index));
+                at = _ex_inverse(ac, at, low, pixels, component * 256)?;
+            }
+            let height = _min(8, block.h - 8 * by);
+            let width = _min(8, block.w - 8 * bx);
+            for component in 0..group.count {
+                let entry = indexes[component] * 24;
+                let size = native.u8(info, entry + 4);
+                let offset = native.u32(info, entry) * block.w;
+                let linearize = group.count == 3 || native.u8(info, entry + 7) == 0;
+                for y in 0..height {
+                    let row = (by * 8 + y) * stride + offset + bx * 8 * size;
+                    for x in 0..width {
+                        let sample = _ex_dwa_pixel(native.view(pixels), y * 8 + x, component, group.count == 3);
+                        let half = _ex_dwa_word(sample, linearize);
+                        let pos = row + x * size;
+                        if size == 2 { _little16(raw, pos, half); }
+                        else { _raster_set32(raw, pos, math.bits(math.from_half_bits(half))); }
+                    }
+                }
+            }
+        }
+    }
+    ok(at)
+}
+
+fn _ex_transforms(native.View data, _ExChannels channels, _ExBlock block, native.Buffer info,
+                  native.View ac, native.View dc, native.Buffer pixels, native.Buffer raw) -> result<unit> {
+    let meta = native.view(info);
+    let stride = channels.bytes * block.w;
+    let size = _ex_div(block.w, 8) * _ex_div(block.h, 8) * 2;
+    let mut at = 0;
+    let mut first = 0;
+    // Complete RGB groups precede independent DCT channels.
+    for i in 0..channels.count {
+        let entry = 24 * i;
+        if native.u8(meta, entry + 5) != 1 || native.u8(meta, entry + 6) == 0 ||
+           native.u8(meta, entry + 18) != 0 { continue; }
+        let prefix = _ex_prefix(data, meta, i);
+        let mut order = array[0; 3];
+        let mut found = 0;
+        for j in i..channels.count {
+            let other = j * 24;
+            let component = native.u8(meta, other + 6);
+            if component == 0 || native.u8(meta, other + 5) != 1 { continue; }
+            let candidate = _ex_prefix(data, meta, j);
+            if !native.equal(candidate, prefix) { continue; }
+            native.put_u8(info, other + 18, 1);
+            let flag = 1 << component;
+            if (found & flag) != 0 { return err("duplicate OpenEXR DWA color component"); }
+            found = found | flag;
+            order[component - 1] = j;
+        }
+        if found == 14 {
+            let group = _ExGroup(order[0], order[1], order[2], 3);
+            at = _ex_transform_group(meta, group, block, stride, ac, dc, at, first, pixels, raw)?;
+            first += size * 3;
+            for k in 0..3 { native.put_u8(info, order[k] * 24 + 18, 2); }
+        }
+    }
+    for i in 0..channels.count {
+        if native.u8(meta, i * 24 + 5) != 1 || native.u8(meta, i * 24 + 18) == 2 { continue; }
+        let group = _ExGroup(i, 0, 0, 1);
+        at = _ex_transform_group(meta, group, block, stride, ac, dc, at, first, pixels, raw)?;
+        first += size;
+    }
+    if first != native.length(dc) || at != native.length(ac) { return err("extra OpenEXR DWA coefficients"); }
+    ok(())
+}
