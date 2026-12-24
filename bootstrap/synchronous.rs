@@ -313,6 +313,7 @@ embedded_modules! {
     "dsp" => include_str!("../stdlib/modules/dsp_types.rs"),
     "plot" => include_str!("../stdlib/modules/plot_types.rs"),
     "strokes" => include_str!("../stdlib/modules/strokes_types.rs"),
+    "cron" => include_str!("../stdlib/modules/cron_types.rs"),
     "case" => "",
     "sketch" => include_str!("../stdlib/modules/sketch_types.rs"),
     "diff" => include_str!("../stdlib/modules/diff_types.rs"),

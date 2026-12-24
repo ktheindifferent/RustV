@@ -220,6 +220,10 @@ The next job and all remaining work after taking it from the queue.
 
 `int priority` · `T value` · [`collections.PriorityQueue<T> rest`](#collectionspriorityqueue)
 
+### `cron.Schedule`
+
+A parsed [cron expression](api/cron.md): the allowed minutes, hours, days, months and weekdays, and whether each day field starts with `*`. Spellings of the same fields, such as names, macros or `7` for Sunday, compare equal.
+
 ### `numeric.Complex`
 
 A [complex number](api/numeric.md#calculate-with-complex-numbers) in rectangular coordinates. Both components use double precision.
