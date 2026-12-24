@@ -479,6 +479,26 @@ paths because they can give different answers. The same [short
 program](../tests/json_numbers.rv) runs on the native compiler, compiled
 WebAssembly and playground targets in `tests/language_programs.py`.
 
+## Check retry dates and delays
+
+```sh
+python3 tools/contracts.py stdlib.http_request stdlib.http_retry --stage 2 --seed 725642 --cases 512 --sdk-coverage
+```
+
+The [retry tests](../tests/contracts/stdlib/http_retry.rv) use fixed
+Unix day counts and generated clock readings. They check all three HTTP
+date formats, the retry parser's two-digit year window of 1970 through
+2069 and the last second of year 9999. They also vary the weekday, digit
+count, time separators and leap days.
+
+A rate-limited 403 with no `Retry-After` uses the reset timestamp when
+available. The trials check the 30-second limit and give the parser
+conflicting headers. In the all-errors policy the tests compare decimal
+and date delays on both sides of the six-hour cap. The
+[link tests](../tests/contracts/stdlib/http_request.rv) also try empty
+targets, unmatched brackets and incomplete relation parameters. These
+suites run without a network connection.
+
 ## Check file limits and replacement
 
 ```sh

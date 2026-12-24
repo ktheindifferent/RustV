@@ -1116,6 +1116,13 @@ Include the date and content sources in embedded, portable and browser
 builds when changing their source lists. Run
 `python3 tools/contracts.py stdlib.http_content stdlib.http_stream stdlib.http stdlib.http_retry`.
 
+For [retry and link tests](../docs/contract-tests.md#check-retry-dates-and-delays)
+run `python3 tools/contracts.py stdlib.http_request stdlib.http_retry --stage 2 --cases 512 --seed 725642 --sdk-coverage`.
+Keep the retry year cutoff and legacy separator checks distinct from
+conditional requests. The same two digits can select 1970 or 2070 and
+the corresponding weekday must change. In the default policy an explicit
+`Retry-After` takes precedence over the rate-limit reset timestamp.
+
 `emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/bridge.rs` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/synchronous_ip.py` and compare `tests/url_segments.rv` with `python3 tests/language_programs.py --playground`.
 
 `core/url_scope.rv` checks continuations on normalized components. `stdlib/modules/url_scope.rs` reads the parsed paths, credentials and fragment flags and compares origins using the same library as the HTTP client. Avoid basing the decision on a string prefix of the whole URL. Keep the path prefix case sensitive, trim trailing slashes only on the base and require a component boundary. Run `build/rustv1 run tests/url_scope.rv` and `make build/gitbox && python3 tests/gitbox_pagination.py build/gitbox` after a change.

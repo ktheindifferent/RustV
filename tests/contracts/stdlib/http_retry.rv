@@ -68,3 +68,114 @@ fn test_retry_delay_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_retry_date_forms() -> result<unit> {
+    // Unix days computed independently of the shared Gregorian helpers.
+    let dates = [(0,1970,"Jan",1),(9075,1994,"Nov",6),(10956,1999,"Dec",31),
+                 (11016,2000,"Feb",29),(11381,2001,"Feb",28),(16921,2016,"Apr",30),
+                 (36524,2069,"Dec",31),(36525,2070,"Jan",1),(47540,2100,"Feb",28),
+                 (47541,2100,"Mar",1),(157113,2400,"Feb",29),(2932896,9999,"Dec",31)];
+    trials(|n| {
+        let (days,year,month,day) = dates[n%list_len(dates)];
+        let weekday = days%7;
+        let short = ["Thu","Fri","Sat","Sun","Mon","Tue","Wed"][weekday];
+        let long = ["Thursday","Friday","Saturday","Sunday","Monday","Tuesday","Wednesday"][weekday];
+        let seconds = [0,86399,draw(n,1)%86400][draw(n,0)%3];
+        let clock = retry_two(seconds/3600) + ":" + retry_two(seconds/60%60) + ":" + retry_two(seconds%60);
+        let epoch = days*86400+seconds;
+        let dd = retry_two(day);
+        let padded = if day < 10 { f" {day}" } else { dd };
+        let stamp = f"{short}, {dd} {month} {year} {clock} GMT";
+        for value in [stamp,f"{short} {month} {padded} {clock} {year}",f"{short} {month} {dd} {clock} {year}"] {
+            test.equal(_http_date(value),some(epoch));
+            test.equal(_retry_after(value,none()),none());
+            test.equal(_retry_after(value,some(MAX_INT)),some(0));
+            test.equal(_retry_after(value,some(epoch/2)),some(epoch-epoch/2));
+        }
+        let yy = retry_two(year%100);
+        let prefix = f"{long}, {dd}-{month}-{yy}";
+        let standard = f"{prefix} {clock} GMT";
+        let sep = ["T","!","\t","_"][draw(n,2)%4];
+        let legacy = f"{prefix}{sep}{clock} GMT";
+        test.equal(_parse_date(standard,year,false),some(epoch));
+        test.equal(_parse_date(legacy,year,false),none());
+        if year <= 2069 {
+            test.equal(_http_date(standard),some(epoch));
+            test.equal(_http_date(legacy),some(epoch));
+        }
+        // The same two-digit year can mean 1970 or 2070. The wrong
+        // weekday must be rejected after choosing the century.
+        test.equal(_http_date("Wednesday, 01-Jan-70 00:00:00 GMT"),none());
+        test.equal(_parse_date("Wednesday, 01-Jan-70 00:00:00 GMT",2070,false),some(3155760000));
+        test.equal(_http_date(f"{short}, 00 {month} {year} {clock} GMT"),none());
+        test.equal(_http_date(f"{short}, {dd} Xxx {year} {clock} GMT"),none());
+        test.equal(_http_date(f"{short}, {dd} {month} {year} {clock} UTC"),none());
+        test.equal(_http_date(f"{short}, {dd} {month} {year} {clock} GMT extra"),none());
+        ok(())
+    })
+}
+
+fn test_retry_invalid_dates() -> result<unit> {
+    trials(|n| {
+        let bad = ["x","/",":","!","\0"][n%5];
+        let hour = retry_two(draw(n,0)%24);
+        let minute = retry_two(draw(n,1)%60);
+        let second = retry_two(draw(n,2)%60);
+        let time = f"{hour}:{minute}:{second}";
+        for clock in [f"{bad}0:00:00",f"00:{bad}0:00",f"00:00:0{bad}",
+                      f"{hour}-{minute}:{second}",f"{hour}:{minute}-{second}",time+"0",
+                      f"24:{minute}:{second}",f"{hour}:60:{second}",f"{hour}:{minute}:60"] {
+            test.equal(_http_date(f"Sun, 06 Nov 1994 {clock} GMT"),none());
+        }
+        for stamp in ["Thu, 01 Jan 1969","Thu, 1 Jan 1970","Thu, 01 Jan 19700","Thu, 01 Jan 19a0",
+                      "Thu, 01 Jan 197","Tue, 29 Feb 2001","Mon, 29 Feb 2100","Sun, 31 Apr 2016",
+                      "Thursday, 01-Jan","Thursday, 01-Jan-ab","Thursday, 01-Jan-070",
+                      "Thursday, 01-jan-70","Thursday, 1-Jan-70","Friday, 01-Jan-70"] {
+            test.equal(_http_date(f"{stamp} {time} GMT"),none());
+        }
+        for raw in [f"01-Jan-70T{time}x",f"01-Jan-70T{hour}:{minute}:0",f"01-Jan-7é{time}"] {
+            test.equal(_http_date(f"Thursday, {raw} GMT"),none());
+        }
+        for value in [f"Thu Jan  01 {time} 1970",f"Thu Jan 1 {time} 1970",
+                      f"Thu Jan  1 {time} 19x0",f"Thu Xxx 01 {time} 1970"] {
+            test.equal(_http_date(value),none());
+        }
+        test.equal(_day_number(0,1,1),some(0));
+        test.equal(_day_number(10000+n%1000,1,1),none());
+        test.equal(_day_number(2000,13+n%100,1),none());
+        test.equal(_day_number(2000,0,1),none());
+        ok(())
+    })
+}
+
+fn test_retry_header_priority() -> result<unit> {
+    trials(|n| {
+        let now = if n == MAX_INT { MAX_INT-32 } else { n>>1 };
+        let delta = [0,1,29,30,31,32,draw(n,0)%33][n%7];
+        let reset = some(int_text(now+delta));
+        let empty = some("0");
+        let expected = if delta <= 30 { some(delta) } else { none() };
+        test.equal(_retry_delay(403,false,3,some(now),none(),empty,reset),expected);
+        test.equal(_retry_delay(403,false,3,none(),none(),empty,reset),none());
+        test.equal(_retry_delay(403,false,3,some(now),none(),empty,some("0")),some(0));
+        test.equal(_retry_delay(403,false,3,some(now),none(),empty,none()),some(3));
+        test.equal(_retry_delay(403,false,3,some(now),none(),some("00"),reset),none());
+        test.equal(_retry_delay(429,false,3,some(now),none(),empty,reset),some(3));
+        let after = some(int_text(delta));
+        for bad in ["",int_text(n)+"s","18446744073709551616","-1"] {
+            test.equal(_retry_delay(403,false,3,some(now),none(),empty,some(bad)),none());
+            test.equal(_retry_delay(403,false,3,some(now),some(bad),empty,reset),none());
+            test.equal(_retry_delay(403,false,3,none(),after,empty,some(bad)),expected);
+        }
+        let wait = [0,4,5,6,21599,21600,21601,draw(n,1)%43200][n%8];
+        let capped = if wait <= 5 { 5 } else if wait > 21600 { 21600 } else { wait };
+        let date = some("Sun, 06 Nov 1994 08:49:37 GMT");
+        let clock = some(784111777-wait);
+        test.equal(_retry_delay(503,true,5,clock,date,none(),none()),some(capped));
+        test.equal(_retry_delay(503,true,5,none(),date,none(),none()),some(5));
+        test.equal(_retry_delay(503,true,5,clock,none(),none(),none()),some(5));
+        test.equal(_retry_delay(503,true,5,clock,some(int_text(wait)+" seconds"),none(),none()),some(capped));
+        test.equal(_retry_delay(503,true,5,clock,some(int_text((MAX_INT>>1)+1+(n>>1))),none(),none()),some(5));
+        ok(())
+    })
+}
