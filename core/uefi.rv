@@ -18,7 +18,8 @@ const INFO = 160;
 
 copy struct Options(int workspace, int stack, int map_capacity, bool emulator);
 eq struct Kernel(private bytes code, private bytes constants, private bytes globals,
-    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect, private bool pci, private bool serial, private bool ata, private bool devices, private bool timer, private int events);
+    private int entry, private int ro, private int rw, private list<int> pointers, private int prepare, private int collect, private bool pci, private bool serial, private bool ata, private bool devices, private bool timer, private int events,
+    private int fault_setup, private int fault_report);
 copy struct Summary(int entry, int code, int constants, int globals, int relocations);
 
 fn defaults() -> Options { Options(4194304, 262144, 262144, false) }
@@ -195,72 +196,7 @@ fn _relocate(_Input input, _Layout layout, elf.Relocation r, int symbol) -> resu
     b.signed(address, value, width, true)
 }
 
-fn link(bytes object, text entry) -> result<Kernel> {
-    _link(object, entry, "", "", false)
-}
-
-fn link_paged(bytes object, text entry, text prepare) -> result<Kernel> {
-    if prepare == "" || prepare == entry { return err("expected a separate page setup function"); }
-    _link(object, entry, prepare, "", false)
-}
-
-fn link_acpi(bytes object, text entry, text collect, text prepare) -> result<Kernel> {
-    if collect == "" || collect == entry || collect == prepare || prepare == entry {
-        return err("expected distinct entry, table collection and optional page setup functions");
-    }
-    _link(object, entry, prepare, collect, false)
-}
-
-// The combined serial and disk ABI needs an additional executable
-// loader page. Reserve it before applying any section relocations.
-fn link_io(bytes object, text entry, text collect, text prepare) -> result<Kernel> {
-    if entry == "" || collect == entry || prepare == entry || (collect != "" && collect == prepare) {
-        return err("expected a distinct device entry and optional setup functions");
-    }
-    _link(object,entry,prepare,collect,true)
-}
-
-fn link_events(bytes object, text entry, text collect, text prepare, bool serial, bool ata) -> result<Kernel> {
-    _link_devices(object,entry,collect,prepare,serial,ata,false)
-}
-
-fn link_keyboard(bytes object, text entry, text collect, text prepare, bool serial, bool ata)
-    -> result<Kernel> {
-    _link_devices(object,entry,collect,prepare,serial,ata,true)
-}
-
-fn link_mouse(bytes object, text entry, text collect, text prepare, bool serial, bool ata)
-    -> result<Kernel> {
-    let mut program = link_keyboard(object,entry,collect,prepare,serial,ata)?;
-    program.events |= 8;
-    ok(program)
-}
-
-// Ask the firmware's existing PCI I/O drivers for an inventory. Leave
-// all address assignment, bus ownership and device control to firmware.
-fn with_pci(mut Kernel program) -> Kernel {
-    program.pci = true;
-    program
-}
-
-// Select the serial callback ABI only for an entry built for that ABI.
-fn with_serial(mut Kernel program) -> Kernel {
-    program.serial = true;
-    program
-}
-
-// Select the deadline callback ABI on an image with ACPI capture.
-fn with_timer(mut Kernel program) -> Kernel {
-    program.timer = true;
-    program
-}
-
-// Select the primary ATA disk callback ABI. The loader checks for a
-// conflicting serial entry before constructing the executable.
-fn with_ata(mut Kernel program) -> Kernel {
-    program.ata = true;
-    program
-}
+fn _fault_start(bool devices) -> int { if devices { CODE+PAGE } else { CODE } }
 
 fn _callback(_Input input, _Layout layout, int start, text name) -> result<int> {
     if name == "" { return ok(0); }
@@ -280,8 +216,13 @@ fn _callback(_Input input, _Layout layout, int start, text name) -> result<int> 
 }
 
 fn _link(bytes object, text entry, text prepare, text collect, bool devices) -> result<Kernel> {
+    _link_image(object,entry,prepare,collect,devices,"","")
+}
+
+fn _link_image(bytes object, text entry, text prepare, text collect, bool devices,
+    text install, text report) -> result<Kernel> {
     let input = _select(object, entry)?;
-    let base = if devices { CODE+PAGE } else { CODE };
+    let base = _fault_start(devices) + if install == "" { 0 } else { PAGE };
     let layout = _layout(input,base)?;
     let start = _resolve(input, layout, input.entry)?;
     let function = input.symbols[input.entry];
@@ -291,6 +232,10 @@ fn _link(bytes object, text entry, text prepare, text collect, bool devices) -> 
     let setup = _callback(input, layout, start, prepare)?;
     let copy = _callback(input, layout, start, collect)?;
     if copy != 0 && copy == setup { return err("aliased handoff functions"); }
+    let traps = _callback(input,layout,start,install)?;
+    let panic = _callback(input,layout,start,report)?;
+    if traps != 0 && (traps == setup || traps == copy || traps == panic ||
+        panic == setup || panic == copy) { return err("aliased exception callbacks"); }
     let mut chunks = [b.uint(layout.ro, BASE, 8, true)?];
     let mut pointers = [layout.ro];
     for i, address in layout.bases {
@@ -314,7 +259,7 @@ fn _link(bytes object, text entry, text prepare, text collect, bool devices) -> 
     }
     let file = b.patch(b.build(layout.size, 0, chunks)?, patches)?;
     ok(Kernel(file[base..layout.ro], file[layout.ro..layout.rw], file[layout.rw..],
-        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false, devices, false, 0))
+        start, layout.ro, layout.rw, pointers, setup, copy, false, false, false, devices, false, 0, traps, panic))
 }
 
 // Layout of the first code page. Relative instructions are placed from
@@ -353,7 +298,7 @@ fn _signal(_Block block, bool emulator, int marker) -> _Block {
     _emit(block, buf.concat(hex"b0", buf.concat(encoding.u64_le(marker)[..1], hex"e6e9")))
 }
 
-struct _Addresses(int info, int map_at, int work, int top);
+struct _Addresses(int info, int map_at, int faults, int work, int top);
 
 fn _start(Kernel program, Options options, _Addresses addresses) -> _Block {
     // EFIAPI: RCX image handle, RDX system table. Save nonvolatile
@@ -532,6 +477,10 @@ fn _enter(Kernel program, Options options, _Addresses addresses) -> _Block {
         x = _relative(x, hex"e8", CAPTURE);
         x = _signal(x, options.emulator, 65); // A
     }
+    if program.fault_setup != 0 {
+        x = _relative(x,hex"e8",_fault_start(program.devices));
+        x = _signal(x,options.emulator,70); // F
+    }
     if program.prepare != 0 { x = _activate(x, program, addresses, options.emulator); }
     x = _signal(x, options.emulator, 75); // K
     if program.events!=0 && (program.events & 1)==0 { return _relative(x, hex"e9", _io_start()); }
@@ -632,7 +581,8 @@ fn _pci_return() -> _Block {
 }
 
 fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes> {
-    let halt = if options.emulator { hex"b021e6e9b07fe6f4faf4ebfd" } else { hex"faf4ebfd" };
+    let mut halt = if options.emulator { hex"b021e6e9b07fe6f4faf4ebfd" } else { hex"faf4ebfd" };
+    if program.fault_setup != 0 { halt = _fault_abort(addresses.faults,halt); }
     // The C memory primitives return the destination and preserve the
     // caller's forward string direction. memmove copies backwards when
     // dst > src. memcmp compares unsigned bytes and accepts zero length.
@@ -685,7 +635,12 @@ fn _boot(Kernel program, Options options, _Addresses addresses) -> result<bytes>
     if program.ata {
         for part in _ata_parts(program.entry, options.emulator)? { push(parts, part); }
     }
-    b.build(if program.devices { 2*PAGE } else { PAGE }, 0xcc, parts)
+    let mut length = _fault_start(program.devices)-PAGE;
+    if program.fault_setup != 0 {
+        for part in _fault_parts(program,options.emulator,addresses)? { push(parts,part); }
+        length += PAGE;
+    }
+    b.build(length, 0xcc, parts)
 }
 
 fn _addresses(Kernel program, Options options, int length) -> result<_Addresses> {
@@ -698,10 +653,12 @@ fn _addresses(Kernel program, Options options, int length) -> result<_Addresses>
     let info = b.align(program.rw + buf.len(program.globals), if paged { PAGE } else { 16 })?;
     let extra = if program.collect != 0 { 524288 } else { 0 };
     let map_at = b.align(info + INFO + length, PAGE)? + extra + (if program.pci { PCI_SPACE } else { 0 });
-    let work = map_at + options.map_capacity + if paged { 1048576 } else { 0 };
+    let faults = map_at + options.map_capacity;
+    let tables = faults + if program.fault_setup != 0 { 71*PAGE } else { 0 };
+    let work = tables + if paged { 1048576 } else { 0 };
     let top = work + options.workspace + options.stack + if paged { PAGE } else { 0 };
     if top > 134217728 - PAGE { return err("UEFI image exceeds 128 MiB"); }
-    ok(_Addresses(info, map_at, work, top))
+    ok(_Addresses(info, map_at, faults, work, top))
 }
 
 fn application(Kernel program, Options options, bytes resource) -> result<bytes> {

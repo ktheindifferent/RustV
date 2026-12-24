@@ -690,7 +690,7 @@ To link an existing archive instead, export `kernel` with `export fn`, build it 
 
 ## Understand the handoff
 
-The adapter reads the [EFI system table](https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html), requests the current [graphics mode](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html), and records the ACPI table address if available. It calls [GetMemoryMap and ExitBootServices](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) consecutively, retrying up to three times when the map key changes. It clears the direction flag, disables maskable interrupts and switches to a dedicated stack. Returning from the kernel halts. The loader has no interrupt handlers or scheduler.
+The adapter reads the [EFI system table](https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html), requests the current [graphics mode](https://uefi.org/specs/UEFI/2.11/12_Protocols_Console_Support.html), and records the ACPI table address if available. It calls [GetMemoryMap and ExitBootServices](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html) consecutively, retrying up to three times when the map key changes. It clears the direction flag, disables maskable interrupts and switches to a dedicated stack. Returning from the kernel halts. Add [`--faults`](#stop-on-a-kernel-fault) for a terminal exception handler. There is no scheduler.
 
 The first parameter is a writable view of `pitch × height` pixels, with four bytes per pixel. Use pitch when moving between rows. A machine without a supported direct display gets an empty buffer. The third parameter is a separate zeroed workspace. The image remains live and contains code, globals, resource, map, workspace and stack.
 
@@ -870,11 +870,33 @@ The adapter calls a RustV [page setup function](api/native.md#set-up-a-paged-efi
 | Direct framebuffer, when present | Read and write with page attribute table index 3 |
 | Null page, stack guard and other physical memory | Unmapped |
 
-The setup function checks address width and alignment. The adapter checks for execute-disable support, rejects active five-level paging, PCID or CET, enables `EFER.NXE`, clears global translations, installs the new root in `CR3` and sets `CR0.WP`. The [Intel system programming guide](https://cdrdv2-public.intel.com/922486/325384-092-sdm-vol-3abcd.pdf) describes the page-table format in the paging chapter. This example assumes QEMU's firmware cache settings and has no page fault handler. An access to an unmapped page can stop the guest. Firmware and ACPI addresses in the boot record are informational.
+The setup function checks address width and alignment. The adapter checks for execute-disable support, rejects active five-level paging, PCID or CET, enables `EFER.NXE`, clears global translations, installs the new root in `CR3` and sets `CR0.WP`. The [Intel system programming guide](https://cdrdv2-public.intel.com/922486/325384-092-sdm-vol-3abcd.pdf) describes the page-table format in the paging chapter. This example assumes QEMU's firmware cache settings. Add [`--faults`](#stop-on-a-kernel-fault) to see the failing address on an unmapped access. Firmware and ACPI addresses in the boot record are informational.
 
 Use a QEMU monitor to run `info registers`, `info mem` and `info tlb` after the report appears. In emulator mode a successful handoff prints `EPK` on the debug console. A setup failure prints `EX` and exits with code 124 through the debug device. Without the debug device the failure path halts. The CLI generates the setup function for RustV source files. For custom objects see [`uefi.link_paged`](api/uefi.md#link-a-page-setup-function).
 
 The [table builder](api/native.md#prepare-x86-64-page-tables) also works without booting. It supports ranges of 4 KiB, 2 MiB and 1 GiB leaves, splits, merges and checked permission changes. Use it on separate, inactive table storage. The active arena is outside the kernel's writable workspace.
+
+## Stop on a kernel fault
+
+For a source kernel, add `--faults` to install a handler after firmware exit. Pair it with [`--paging`](#use-four-level-paging) to catch access to the stack guard. The kernel's entry type stays the same.
+
+```sh
+build/rustv-os --faults --paging examples/os/boot_card.rv -o build/boot.img
+```
+
+Run the disk [in QEMU](#run-in-qemu). A normal boot displays the usual report. An exception draws a register dump and halts. Start with the vector and error code, then check `RIP` and the image-relative offset. For a page fault, the report identifies the access, address and reason. `CR2` may contain a previous address on other vectors. A RustV panic after installation enters vector 255. Its instruction pointer is inside the abort adapter.
+
+Use `--fault-handler` to supply your own display. This flag enables `--faults` too. The [banner example](../examples/os/fault_banner.rv) checks whether a failed write reached the kernel stack guard.
+
+```sh
+build/rustv-os --fault-handler --paging examples/os/boot_card.rv examples/os/fault_banner.rv -o build/boot.img
+```
+
+Define `fn fault(native.Buffer video, native.View boot, native.View frame, native.View report) -> bool`. Use [`native.x64_fault`](api/native.md#inspect-an-x64-fault) on the saved frame. The last argument contains the finished plain text report. Return `true` after drawing or `false` to request the default screen. Keep the callback small. It has a 64 KiB emergency stack, no workspace and no way to resume the interrupted code. A fault while reporting halts immediately. On a headless guest `video` is empty.
+
+The extra loader code takes one 4 KiB page. Another 284 KiB of memory holds the [descriptor tables](api/native.md#prepare-x64-exception-tables), a latch and four stacks. With paging each stack has an unmapped page below it. The tables become read-only when the new page map takes effect. The handler covers the boot processor. It leaves maskable interrupts disabled and does not schedule tasks or acknowledge devices.
+
+With `--emulator` the debug console prints `F` after installation, `!` on a fault and the report text after the callback. The debug exit value is `96 + (vector & 31)`. Read the report for the full vector. A second fault prints another `!` and exits with 127. Setup rejection prints `X` and exits with 124. Keep the register dump local since it contains addresses. See [the QEMU checks](../tests/uefi_faults.rv) for an abort, a stack overflow, a recursive fault and a non-maskable interrupt.
 
 ## Set memory limits
 

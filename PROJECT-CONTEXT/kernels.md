@@ -18,6 +18,10 @@ Run `make compiler-os`, then `build/rustv1 test tests/contracts/support.rv tests
 
 Run `python3 tools/contracts.py kernel.fault kernel.pages --stage 2 --cases 256`. The cases in `tests/contracts/kernel/fault.rv` use the existing page-table workspace and check addresses in both halves, all 256 vectors, reserved bits, frame indexes, failed-write boundaries and text reports.
 
+`--faults` and `--fault-handler` in `examples/os/compile.rv` opt a source kernel into this layout. `core/uefi_link.rv` selects entry modes before relocation. `core/uefi_fault.rv` emits one page of setup, terminal exception code and 256 fixed-stride stubs. The loader reserves 71 zero-fill pages after the memory map budget, before optional page storage. Keeping the space outside the serialized data saves 284 KiB per image. The two descriptor pages remain writable through LTR, then read-only after CR3 changes. `native.x64_fault_map` leaves four separate guards and the ordinary stack guard unmapped. Vector 255 handles abort only after LIDT. A second entry stops without calling RustV again.
+
+Run `make check-os`. `tests/uefi_qemu.rv` and `tests/uefi_faults.rv` share setup. Hold the QMP connection until the NMI arrival marker. Closing immediately can drop the command. `tests/native_fault.rv` deliberately hits a guard page or a bounds check in a disposable guest. The handler checks saved registers, the fault address and root. `tests/contracts/stdlib/uefi.rv` checks linker aliases, vector encodings, device combinations and file size. See [the kernel guide](../docs/kernels.md#stop-on-a-kernel-fault) for the terminal callback contract.
+
 ## Four-level paging
 
 `core/native_paging.rv` owns inactive table storage. The first 4 KiB hold a header and three-byte parent offsets. Page one is the PML4. Table indices start at one and the hardware root is a physical byte address. Check the whole tree and range before edits. The count of missing prefixes must include each new PDPT, PD and PT once even when a range crosses several boundaries. `tests/native_paging.rv` checks actual entry bits, allocation failure, duplicate links, canonical boundaries and transitions between all three leaf sizes. Run `python3 tools/contracts.py kernel.paging kernel.pages --stage 2 --cases 256` to check address limits, flag combinations and failed edits in memory. The `test_kernel_pages_` cases get a fixed 1 MiB output from `tests/contracts/kernel_host.rs` to match the EFI private tables. They share `boot_fixture` with the frame allocator tests. Verify that failed range edits preserve every byte, that merging needs uniform permissions and that neither end of the stack guard translates.
@@ -33,7 +37,7 @@ The [boot disk guide](../docs/kernels.md#build-a-boot-disk) covers `.img` output
 
 Run `make check-os` for the contracts and an OVMF boot from a raw disk. To check interoperability, build `build/boot.img` as in the guide. Run `sgdisk -v build/boot.img` and `mdir -i build/boot.img@@1048576 ::/EFI/BOOT`. For the default size, use `dd if=build/boot.img of=build/esp.fat bs=1M skip=1 count=64 status=none` followed by `fsck.fat -n build/esp.fat`. These checks require no mounted filesystems.
 
-The reference targets are QEMU q35 with standard VGA and no video. The linker has one object’s symbol scope and no runtime loader. Calls to external math libraries are unsupported. Real firmware, device timing, multiprocessor startup and interrupt handling are unverified.
+The reference targets are QEMU q35 with standard VGA and no video. The linker has one object’s symbol scope and no runtime loader. Calls to external math libraries are unsupported. Real firmware, device timing, multiprocessor startup and maskable interrupt handling are unverified.
 
 ### Sector-by-sector partition discovery
 

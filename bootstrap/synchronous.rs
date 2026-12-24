@@ -427,6 +427,8 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/uefi_io.rv"), include_str!("../core/uefi_io.rv")));
                 inputs.push((Path::new("core/uefi_timer.rv"), include_str!("../core/uefi_timer.rv")));
                 inputs.push((Path::new("core/uefi_events.rv"), include_str!("../core/uefi_events.rv")));
+                inputs.push((Path::new("core/uefi_fault.rv"), include_str!("../core/uefi_fault.rv")));
+                inputs.push((Path::new("core/uefi_link.rv"), include_str!("../core/uefi_link.rv")));
             }
             if name == "ui" {
                 inputs.push((Path::new("core/ui_view.rv"), include_str!("../core/ui_view.rv")));

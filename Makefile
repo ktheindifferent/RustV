@@ -48,7 +48,7 @@ COMPILER_SOURCES += core/disk.rv core/disk_tables.rv stdlib/modules/disk_types.r
 COMPILER_SOURCES += core/buffer.rv stdlib/modules/buffer_types.rs
 COMPILER_SOURCES += core/elf.rv stdlib/modules/elf_types.rs
 COMPILER_SOURCES += core/pe.rv stdlib/modules/pe_types.rs
-COMPILER_SOURCES += core/uefi.rv core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv stdlib/modules/uefi_types.rs
+COMPILER_SOURCES += core/uefi.rv core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv core/uefi_fault.rv core/uefi_link.rv stdlib/modules/uefi_types.rs
 COMPILER_SOURCES += core/arduino.rv core/arduino_records.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv stdlib/modules/arduino_types.rs
 COMPILER_SOURCES += core/firmware.rv stdlib/modules/firmware_types.rs
 COMPILER_SOURCES += core/source.rv stdlib/modules/source_types.rs
@@ -138,7 +138,7 @@ build/rustv-os: examples/os/compile.rv build/rustv1 build/sdk.version $(SDK_HELP
 # Optional x86-64 Linux check with OVMF, QEMU and GNU timeout.
 check-os: compiler-os
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv tests/contracts/stdlib/disk.rv tests/contracts/stdlib/fat.rv tests/contracts/stdlib/initrd.rv tests/contracts/stdlib/packed.rv
-	build/rustv1 run tests/uefi_qemu.rv
+	build/rustv1 run tests/uefi_qemu.rv tests/uefi_faults.rv
 
 .PHONY: compiler-arduino
 compiler-arduino: build/rustv-arduino
@@ -269,7 +269,7 @@ build/physics.rs: core/physics_contacts.rv core/physics_solver.rv
 build/initrd.rs: core/cpio.rv
 build/disk.rs: core/disk_tables.rv
 build/fat.rs: core/fat_tables.rv
-build/uefi.rs: core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv
+build/uefi.rs: core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv core/uefi_fault.rv core/uefi_link.rv
 build/ui.rs: core/ui_view.rv core/ui_overlay.rv
 build/autodiff.rs: core/autodiff_ops.rv core/autodiff_recurrent.rv
 build/tensor.rs: core/tensor_quantized.rv core/tensor_spatial.rv
@@ -756,7 +756,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/elf.rs build/elf-stage2.rs
 	build/rustv2 emit-module core/pe.rv -o build/pe-stage2.rs
 	cmp build/pe.rs build/pe-stage2.rs
-	build/rustv2 emit-module core/uefi.rv core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv -o build/uefi-stage2.rs
+	build/rustv2 emit-module core/uefi.rv core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv core/uefi_events.rv core/uefi_fault.rv core/uefi_link.rv -o build/uefi-stage2.rs
 	cmp build/uefi.rs build/uefi-stage2.rs
 	build/rustv2 emit-module core/arduino.rv core/arduino_records.rv core/arduino_blocks.rv core/arduino_control.rv core/arduino_avr.rv -o build/arduino-stage2.rs
 	cmp build/arduino.rs build/arduino-stage2.rs

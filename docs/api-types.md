@@ -836,6 +836,10 @@ A checked PE32 or PE32+ image. Resolve initialized ranges with `pe.offset`.
 
 Sizes in bytes for `int workspace`, `int stack` and `int map_capacity`, plus `bool emulator` to enable the QEMU debug and exit ports. Start with `uefi.defaults`.
 
+### `uefi.Devices`
+
+The [exception linker](api/uefi.md#link-an-exception-handler) selects the entry with `bool serial`, `bool ata`, `bool timer`, `bool keyboard` and `bool mouse`.
+
 ### `uefi.Kernel`
 
 A linked freestanding program, ready to embed in an EFI application. Reuse it with different resources and memory settings.

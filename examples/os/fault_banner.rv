@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Add this file and --fault-handler to a source kernel. This callback
+// has a separate stack and can only borrow the four supplied windows.
+use native;
+
+fn fault(native.Buffer video, native.View boot, native.View frame, native.View report) -> bool {
+    let some(f) = native.x64_fault(frame) else { return false; };
+    let some(s) = native.boot_surface(boot) else { return false; };
+    if !native.x64_fault_screen(video,boot,report) { return false; }
+    if s.width < 800 || s.height < 600 { return true; }
+    let hint = if let some(p) = native.x64_page_fault(f) {
+        if p.reserved { b"Check the reserved bits in the page tables." }
+        else if p.execute { b"Check the page execute permission." }
+        else if p.protection { b"Check the access flags on the faulting page." }
+        else if let some(info) = native.boot_info(boot) {
+            let guard = info.workspace+info.workspace_size;
+            if p.write && p.address >= guard && p.address-guard < 4096 {
+                b"Stack guard reached. Check recursion and local arrays."
+            } else { b"Check the mapping at the address in CR2." }
+        } else { b"Check the boot record." }
+    } else if f.vector == 255 { b"RustV stopped the kernel. Check array bounds." }
+    else { b"Use the image offset to locate the interrupted code." };
+    let some(area) = native.console(s,24,s.height-46,s.width-48,36,2) else { return true; };
+    let colors = native.console_colors(area,0xffc585,0x101d31);
+    native.console_flush(video,native.console_write(video,colors,hint));
+    return true;
+}

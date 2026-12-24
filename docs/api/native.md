@@ -1350,6 +1350,31 @@ Decode a page fault from vector 14. Other vectors yield `none`.
 
 Write a plain text report and return its byte count. Include the image-relative offset for a saved instruction inside `[image,image+size)`. Pass zero for both values to omit that offset. A short buffer, invalid frame or overflowing range returns `none`. The report includes kernel addresses. Keep it with local diagnostics.
 
+## Map exception stacks and draw a report
+
+`rustv-os --faults --paging` supplies the setup callback. A hand-written [fault adapter](uefi.md#link-an-exception-handler) can build the same mappings and display a preformatted report.
+
+```rustv
+use native;
+
+export fn root(native.Buffer tables, native.View boot, int ro, int rw, int record, int bits) -> int {
+    let some(address) = native.x64_fault_map(tables,boot,ro,rw,record,bits) else { return 0; };
+    return address;
+}
+
+export fn display(native.Buffer video, native.View boot, native.View report) -> bool {
+    return native.x64_fault_screen(video,boot,report);
+}
+```
+
+### `native.x64_fault_map`
+
+Use the same inputs as [`native.x64_boot_map`](#set-up-a-paged-efi-handoff). Allow 71 extra pages between the end of the boot record and the 1 MiB table arena. In the last 71 pages below the arena, keep the first two pages read-only for the descriptors, the third writable for the latch and the remaining 68 as four groups of one unmapped guard and 16 writable stack pages. All are non-executable. Returns the root address or `none`. Discard the inactive map on failure.
+
+### `native.x64_fault_screen`
+
+Draw up to 1,024 bytes of report text on the boot display. This clears the visible area and chooses a text scale from 1 to 3. A missing display, resolution below 320 by 200, short framebuffer or oversized report returns `false` without drawing. The [custom handler](../kernels.md#stop-on-a-kernel-fault) receives the text ready to display.
+
 ## Prepare x86-64 page tables
 
 Use an exclusive, inactive buffer. This example splits one 2 MiB mapping, changes permissions for one 4 KiB page, then restores the original mapping. Give it a 20 KiB buffer. The declared base is a physical address for the table storage. It need not equal the virtual address of the host buffer.

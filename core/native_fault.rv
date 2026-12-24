@@ -133,6 +133,7 @@ fn _fault_kind(int vector) -> native.View {
     if vector == 28 { return b"Hypervisor injection"; }
     if vector == 29 { return b"VMM communication"; }
     if vector == 30 { return b"Security exception"; }
+    if vector == 255 { return b"RustV abort"; }
     if vector > 31 { return b"Interrupt"; }
     b"Reserved vector"
 }
@@ -183,4 +184,43 @@ fn x64_report(native.Buffer out, native.View frame, int image, int size) -> opti
     w = write_byte(out,w,10);
     if w.failed { return none(); }
     some(w.size)
+}
+
+// A compact crash screen for the built-in x64 reporter. Accept a
+// preformatted report so a custom handler can draw the same text.
+fn x64_fault_screen(native.Buffer video, native.View boot, native.View report) -> bool {
+    let some(s) = boot_surface(boot) else { return false; };
+    if s.width < 320 || s.height < 200 || native.capacity(video) < s.size ||
+        native.length(report) > 1024 { return false; }
+    let scale = if s.width >= 1120 && s.height >= 620 { 3 }
+        else if s.width >= 744 && s.height >= 420 { 2 } else { 1 };
+    let pad = if s.width >= 352*scale { 9*scale } else { 2 };
+    let some(view) = console(s,pad,12*scale,s.width-pad*2,s.height-12*scale,scale)
+        else { return false; };
+    let dark = 0x101d31;
+    if !surface_fill(video,s,0,0,s.width,s.height,dark) ||
+        !surface_fill(video,s,0,0,s.width,3*scale,0xff765c) { return false; }
+    let c = console_colors(view,0xe7f4ff,dark);
+    let result = console_flush(video,console_write(video,c,report));
+    !result.failed
+}
+
+// Fault-enabled images put two descriptor pages, a report latch and
+// four protected stacks in zero-fill immediately below the paging arena.
+// The loaded TSS is already busy. Keep descriptor storage read-only.
+fn x64_fault_map(native.Buffer space, native.View boot, int ro, int rw, int record,
+    int physical_bits) -> option<int> {
+    let some(info) = boot_info(boot) else { return none(); };
+    let reserve = 1048576 + 71*4096;
+    if info.workspace-info.image_base < reserve { return none(); }
+    let base = info.workspace-reserve;
+    let gap = base-info.image_base;
+    if record > gap || native.length(boot) > gap-record { return none(); }
+    let some(root) = x64_boot_map(space,boot,ro,rw,record,physical_bits) else { return none(); };
+    let some(data) = x64_flags(true,false,false,false,0) else { return none(); };
+    if !x64_protect(space,base+8192,4096,69,data) { return none(); }
+    for i in 0..4 {
+        if !x64_unmap(space,base+12288+69632*i,4096,1) { return none(); }
+    }
+    some(root)
 }

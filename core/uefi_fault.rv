@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One additional loader page. All addresses used by the setup and
+// handler are RIP-relative, including the stubs for all 256 vectors.
+// Reserve two descriptor pages, one latch page and four 64 KiB stacks
+// each preceded by a page that the paging adapter can leave unmapped.
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+
+fn _fault_setup(int base, int arena, int install) -> _Block {
+    let mut x = _Block(base,hex"53"); // save RBX, align System V call
+    x = _relative(x,hex"488d1d",arena); // RBX = private descriptor pages
+    x = _emit(x,hex"4889dfbe002000004889da"); // RDI, RSI = data, 8192. RDX = base
+    x = _relative(x,hex"488d0d",base+512); // RCX = first stub
+    x = _relative(x,hex"e8",install);
+    x = _emit(x,hex"4883f801");
+    x = _relative(x,hex"0f85",base+128);
+    x = _emit(x,hex"0f015330"); // LGDT [RBX+48]
+    x = _relative(x,hex"488d05",base+80);
+    _emit(x,hex"6a085048cb") // far return to the new 64-bit code selector
+}
+
+fn _fault_resume(int base) -> _Block {
+    let mut x = _Block(base+80,hex"66b810008ed88ec08ed0"); // DS ES SS
+    x = _emit(x,hex"66b818000f00d8"); // LTR AX
+    _emit(x,hex"0f015b40c68301200000015bc3") // LIDT, mark ready for abort, return
+}
+
+fn _fault_handler(int base, _Addresses a, int report, bool emulator) -> _Block {
+    // The IST switch supplied SS, RSP, flags, CS and RIP. Two normalized
+    // slots and 17 pushes below put the 192-byte frame on a 16-byte
+    // boundary. Save every GPR before borrowing one for the control words.
+    let mut x = _Block(base+160,hex"fafc41574156415541544153415241514150");
+    x = _emit(x,hex"575655535251500f20d8500f20d050"); // RDI..RAX, CR3, CR2
+    x = _emit(x,hex"4989e4b001"); // R12 = frame
+    x = _relative(x,hex"8605",a.faults+8192); // reporting latch
+    x = _emit(x,hex"84c0");
+    x = _relative(x,hex"0f85",base+464);
+    x = _signal(x,emulator,33); // !
+    x = _relative(x,hex"4c8d35",a.info);
+    x = _emit(x,hex"498b7e10498b76184c89f2498b4e3049034e38"); // framebuffer, record
+    x = _emit(x,hex"4d89e041b9c0000000"); // R8, R9 = frame, size
+    x = _emit(x,hex"4881ec000400004989e568000400004155"); // scratch pointer and length
+    x = _relative(x,hex"e8",report);
+    if emulator {
+        // Only a bounded report goes to the emulator debug console.
+        x = _emit(x,hex"483d00040000");
+        x = _relative(x,hex"0f87",base+464);
+        x = _emit(x,hex"89c14c89eebae9000000f36e"); // REP OUTSB
+        x = _emit(x,hex"418b84248800000083e01f83c060"); // 96 + low five vector bits
+    }
+    _stop(x,emulator)
+}
+
+fn _fault_code(int vector) -> bool {
+    vector == 8 || (vector >= 10 && vector <= 14) || vector == 17 ||
+        vector == 21 || vector == 29 || vector == 30
+}
+
+fn _fault_parts(Kernel program, bool emulator, _Addresses a) -> result<list<b.Patch>> {
+    let base = _fault_start(program.devices);
+    let reject = _signal(_Block(base+128,b""),emulator,88); // X
+    let stop = _signal(_Block(base+464,b""),emulator,33); // !
+    let mut pieces = [
+        _part(_fault_setup(base,a.faults,program.fault_setup)),
+        _part(_fault_resume(base)),
+        _part(_stop(_emit(reject,hex"b87c000000"),emulator)),
+        _part(_fault_handler(base,a,program.fault_report,emulator)),
+        _part(_stop(_emit(stop,hex"b87f000000"),emulator))
+    ];
+    let mut entries = list<bytes>();
+    for i in 0..256 {
+        // PUSH imm32 keeps the vector positive even above 127. A
+        // hardware error word replaces the synthetic zero slot.
+        let prefix = if _fault_code(i) { hex"909068" } else { hex"6a0068" };
+        let head = buf.concat(prefix,encoding.u64_le(i)[..4]);
+        let stub = _relative(_Block(base+512+12*i,head),hex"e9",base+160);
+        if buf.len(stub.data) != 12 { return err("invalid exception stub length"); }
+        push(entries,stub.data);
+    }
+    push(pieces,_part(_Block(base+512,buf.join(entries,b""))));
+    ok(pieces)
+}
+
+// The no-std panic path calls abort. Only raise the reserved interrupt
+// after the private IDT is live. An earlier abort retains the halt path.
+fn _fault_abort(int arena, bytes halt) -> bytes {
+    let x = _relative(_Block(0x1c00,b""),hex"0fb605",arena+8193);
+    buf.join([x.data,hex"84c07402cdff",halt],b"")
+}

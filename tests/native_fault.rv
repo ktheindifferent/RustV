@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Deliberately fail in a disposable QEMU guest. The host checks both
+// the saved fault data and the one-way transition to the halt path.
+use native;
+
+fn dive(int depth, int seed, native.Buffer work) -> int {
+    let mut steps = array[0; 32];
+    for i in 0..32 { steps[i] = (seed+i) & 255; }
+    if depth == 0 { return steps[seed & 31]; }
+    let after = dive(depth-1,seed+1,work);
+    native.put_u8(work,0,steps[after & 31]);
+    return steps[after & 31];
+}
+
+fn bad_index(int i) -> int {
+    let values = array[11,14,17];
+    return values[i];
+}
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let input = native.boot_resource(boot);
+    if native.equal(input,b"ok") { return 67; }
+    if native.equal(input,b"stack") { return dive(65536,native.length(boot),work); }
+    return bad_index(native.length(boot));
+}
+
+fn fault(native.Buffer video, native.View boot, native.View frame, native.View report) -> bool {
+    let some(f) = native.x64_fault(frame) else { return false; };
+    let some(info) = native.boot_info(boot) else { return false; };
+    let guard = info.workspace + info.workspace_size;
+    let recursive = native.equal(native.boot_resource(boot),b"again");
+    if recursive || f.cs != 8 || f.ss != 16 || f.vector != 14 ||
+        f.cr2 < guard || f.cr2 >= guard+4096 || f.error != 2 ||
+        f.cr3 != info.workspace-1048576+4096 ||
+        f.rip < info.image_base || f.rip >= info.image_base+info.image_size ||
+        native.x64_register(frame,4) != some(f.rsp) || native.length(report) < 500 {
+        return bad_index(native.length(frame)) == 0;
+    }
+    return native.x64_fault_screen(video,boot,report);
+}

@@ -278,6 +278,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [System inventory](examples/os/inventory.rv) | Display PCI addresses, interrupt capacities and memory totals with a [freestanding console](docs/kernels.md#print-a-boot-log). |
 | [Boot log](examples/os/logbook.rv) | [Run cooperative jobs](docs/kernels.md#run-cooperative-jobs) and route UTF-8 messages through a bounded mailbox. |
 | [UEFI boot report](examples/os/boot_card.rv) | Run `make compiler-os` and `build/rustv-os examples/os/boot_card.rv -o build/BOOTX64.EFI`. The [kernel guide](docs/kernels.md) covers QEMU, memory maps and the framebuffer. |
+| [Kernel fault banner](examples/os/fault_banner.rv) | Add [a stack-guard diagnostic](docs/kernels.md#stop-on-a-kernel-fault) to a paged kernel with `--fault-handler`. |
 | [Two-channel sampler](examples/arduino/trace.rv) | [Record timed ADC pairs](docs/boards.md#capture-two-channels), change the interval over serial and replay a checked waveform on an emulator. |
 | [Arduino rolling meter](examples/arduino/meter.rv) | [Keep an eight-sample window](docs/boards.md#run-the-rolling-meter) between calls and stream CSV. |
 | [Arduino light probe](examples/arduino/light_probe.rv) | Run `make compiler-arduino` and `build/rustv-arduino uno examples/arduino/light_probe.rv build/probe.hex` to produce Intel HEX. The [board guide](docs/boards.md) also shows how to send emulated readings to MQTT. |
