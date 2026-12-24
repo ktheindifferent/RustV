@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// B44 and B44A code 4 by 4 groups of half samples. The first column
+// predicts downwards. Every other column predicts from its left neighbor.
+use native;
+use std math;
+
+fn _ex_b44_value(int ordered, bool linear) -> int {
+    let word = if ordered >= 32768 { ordered - 32768 } else { 65535 - ordered };
+    if !linear { return word; }
+    let value = math.from_half_bits(word);
+    if value < 0.0 || !math.finite(value) { return 0; }
+    if value == 0.0 { return 0xfc00; }
+    math.half_bits(8.0 * math.ln(value))
+}
+
+fn _ex_b44(native.View data, _ExChannels channels, _ExBlock block, native.View src,
+           native.Buffer raw) -> result<unit> {
+    let end = native.length(src);
+    let stride = block.w * channels.bytes;
+    let mut pos = 0;
+    let mut name = channels.start;
+    let mut dest = 0;
+    for component in 0..channels.count {
+        let ch = _ex_channel(data, name, native.length(data))?;
+        if ch.kind != 1 {
+            let n = block.w * ch.width;
+            if n * block.h > end - pos { return err("short OpenEXR B44 channel"); }
+            for row in 0..block.h {
+                native.copy(raw, dest + row * stride, src, pos, n);
+                pos += n;
+            }
+        } else {
+            let mut samples = array[0; 16];
+            for by in 0.._ex_div(block.h, 4) {
+                for bx in 0.._ex_div(block.w, 4) {
+                    if pos + 3 > end { return err("short OpenEXR B44 group"); }
+                    let first = (native.u8(src, pos) << 8) | native.u8(src, pos + 1);
+                    let shift = native.u8(src, pos + 2) >> 2;
+                    samples[0] = first;
+                    if shift >= 13 {
+                        for i in 1..16 { samples[i] = first; }
+                        pos += 3;
+                    } else {
+                        if pos + 14 > end { return err("short OpenEXR B44 deltas"); }
+                        for i in 1..16 {
+                            let delta = _ex_msb(src, pos * 8 + 16 + i * 6, 6);
+                            let from = if i < 4 { i - 1 } else { i - 4 };
+                            samples[i] = (samples[from] + 131072 + (delta << shift) - (32 << shift)) & 65535;
+                        }
+                        pos += 14;
+                    }
+                    let rows = _min(4, block.h - by * 4);
+                    let cols = _min(4, block.w - bx * 4);
+                    for y in 0..rows {
+                        let at = dest + (by * 4 + y) * stride + 8 * bx;
+                        for x in 0..cols {
+                            _little16(raw, at + x * 2, _ex_b44_value(samples[4 * x + y], ch.linear));
+                        }
+                    }
+                }
+            }
+        }
+        name = ch.next;
+        dest += ch.width * block.w;
+    }
+    if pos != end { return err("extra OpenEXR B44 data"); }
+    ok(())
+}

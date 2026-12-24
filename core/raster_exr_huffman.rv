@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// OpenEXR Huffman streams. The final symbol repeats the last value.
+// Longer codewords have smaller prefixes than shorter codewords.
+use native;
+
+fn _ex_msb(native.View data, int bit, int width) -> int {
+    let pos = bit >> 3;
+    let mut pair = native.u8(data, pos) << 8;
+    if pos + 1 < native.length(data) { pair += native.u8(data, pos + 1); }
+    (pair >> (16 - width - (bit & 7))) & ((1 << width) - 1)
+}
+
+fn _ex_lengths(native.View bytes_in, native.Buffer lengths, int first, int last) -> result<int> {
+    let limit = 8 * native.length(bytes_in);
+    let mut bit = 0;
+    let mut index = first;
+    while index <= last {
+        if bit + 6 > limit { return err("short OpenEXR Huffman table"); }
+        let value = _ex_msb(bytes_in, bit, 6);
+        bit += 6;
+        if value < 59 {
+            native.put_u8(lengths, index, value);
+            index += 1;
+        } else {
+            let mut zeros = value - 57;
+            if value == 63 {
+                if bit + 8 > limit { return err("short OpenEXR Huffman run"); }
+                zeros += _ex_msb(bytes_in, bit, 8);
+                bit += 8;
+            }
+            if index + zeros > last + 1 { return err("OpenEXR Huffman table overflow"); }
+            native.fill_u8(lengths, index, zeros, 0);
+            index += zeros;
+        }
+    }
+    ok((bit + 7) / 8)
+}
+
+fn _ex_huffman(native.View src, native.Buffer out) -> result<unit> {
+    if native.length(src) < 20 { return err("short OpenEXR Huffman header"); }
+    let first = _raster_le32(src, 0);
+    let marker = _raster_le32(src, 4);
+    let size = _raster_le32(src, 8);
+    let bits = _raster_le32(src, 12);
+    if first >= marker || marker > 65536 || 20 + size + (bits + 7) / 8 != native.length(src) {
+        return err("invalid OpenEXR Huffman bounds");
+    }
+    let payload = native.slice(src, 20 + size, (bits + 7) / 8);
+    let count = marker + 1;
+    storage(5 * count, |tables| {
+        let lengths = native.region(tables, count * 4, count);
+        let end = _ex_lengths(native.slice(src, 20, size), lengths, first, marker)?;
+        if end != size { return err("wrong OpenEXR Huffman table size"); }
+        let lens = native.view(lengths);
+        let mut counts = array[0; 59];
+        let mut codes = array[0; 59];
+        let mut starts = array[0; 59];
+        let mut smallest = 58;
+        let mut largest = 0;
+        for symbol in first..count {
+            let n = native.u8(lens, symbol);
+            if n > 0 {
+                counts[n] += 1;
+                smallest = _min(n, smallest);
+                largest = _max(n, largest);
+            }
+        }
+        let mut next = 0;
+        let mut width = largest;
+        let mut offset = 0;
+        while width != 0 {
+            codes[width] = next;
+            starts[width] = offset;
+            offset += counts[width];
+            next += counts[width];
+            if next > 1 << width || (next & 1) != 0 { return err("invalid OpenEXR Huffman tree"); }
+            next = next >> 1;
+            width -= 1;
+        }
+        if next != 1 { return err("incomplete OpenEXR Huffman tree"); }
+        let mut slots = starts;
+        for symbol in first..count {
+            let n = native.u8(lens, symbol);
+            if n != 0 {
+                native.put_u32(tables, 4 * slots[n], symbol);
+                slots[n] += 1;
+            }
+        }
+        let ordered = native.view(tables);
+        let mut dest = 0;
+        let mut bit = 0;
+        let mut prior = 0;
+        while bit < bits {
+            let mut code = 0;
+            let mut value = count;
+            for n in 1..(largest + 1) {
+                if bit == bits { break; }
+                code = (code << 1) | ((native.u8(payload, bit >> 3) >> (7 - (bit & 7))) & 1);
+                bit += 1;
+                if n >= smallest && code >= codes[n] && code - codes[n] < counts[n] {
+                    value = native.u32(ordered, 4 * (starts[n] + code - codes[n]));
+                    break;
+                }
+            }
+            if value == count { return err("invalid OpenEXR Huffman code"); }
+            let mut copies = 1;
+            if value == marker {
+                if dest == 0 || bit + 8 > bits { return err("invalid OpenEXR Huffman repeat"); }
+                copies = _ex_msb(payload, bit, 8);
+                bit += 8;
+            } else {
+                prior = value;
+            }
+            if dest + copies * 2 > native.capacity(out) { return err("long OpenEXR Huffman output"); }
+            for i in 0..copies {
+                _little16(out, dest, prior);
+                dest += 2;
+            }
+        }
+        if dest != native.capacity(out) { return err("short OpenEXR Huffman output"); }
+        ok(dest)
+    })?;
+    ok(())
+}

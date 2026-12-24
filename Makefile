@@ -362,7 +362,8 @@ RASTER_SOURCES := core/raster.rv core/raster_resize.rv core/raster_format.rv cor
 	core/raster_vp8.rv core/raster_vp8_modes.rv core/raster_vp8_tables.rv core/raster_vp8_frame.rv \
 	core/raster_vp8_predict.rv core/raster_vp8_transform.rv core/raster_vp8_filter.rv core/raster_vp8_pixels.rv \
 	core/raster_exr.rv core/raster_exr_header.rv core/raster_exr_layout.rv core/raster_exr_zip.rv \
-	core/raster_exr_write.rv core/inflate.rv core/deflate.rv
+	core/raster_exr_write.rv core/raster_piz.rv core/raster_exr_huffman.rv core/raster_exr_b44.rv \
+	core/inflate.rv core/deflate.rv
 build/raster.rs: $(RASTER_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync --inline $(RASTER_SOURCES))
 

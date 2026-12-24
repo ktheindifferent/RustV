@@ -50,6 +50,8 @@ fn _ex_decode(native.View data, _ExLayout layout, _ExBlock block, native.Buffer 
     let method = layout.method;
     let src = native.slice(data, block.start, block.size);
     if method >= 1 && method <= 3 { return _ex_unpack(src, raw, work, method == 1); }
+    if method == 4 { return _ex_piz(data, layout.channels, block, src, raw, work); }
+    if method == 6 || method == 7 { return _ex_b44(data, layout.channels, block, src, raw); }
     if method == 5 { return _ex_pxr(data, layout.channels, block, src, raw, work); }
     err("unsupported OpenEXR block compression")
 }
@@ -74,7 +76,7 @@ fn _ex_pixels(native.View data, _ExLayout layout, native.Buffer out) -> result<u
         }
         return ok(());
     }
-    let scratch = max_size + inflate_workspace();
+    let scratch = max_size + _max(131072, inflate_workspace());
     storage(max_size + scratch, |mem| {
         let work = native.region(mem, max_size, scratch);
         for row in 0..grid.rows {
@@ -100,6 +102,6 @@ fn _ex_pixels(native.View data, _ExLayout layout, native.Buffer out) -> result<u
 
 fn _read_exr(native.View data) -> result<image> {
     let layout = _ex_layout(data)?;
-    if layout.method == 4 || layout.method >= 6 { return unpack(data, "exr"); }
+    if layout.method >= 8 { return unpack(data, "exr"); }
     canvas(layout.display.w, layout.display.h, |out| { _ex_pixels(data, layout, out) })
 }

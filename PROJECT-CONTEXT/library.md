@@ -1019,7 +1019,7 @@ The native, compiled web and playground paths share `core/raster.rv`. Borrow RGB
 
 `core/raster_vp8.rv` handles lossy WebP. The VP8 reader follows [RFC 6386](https://www.rfc-editor.org/rfc/rfc6386.html). Filter reconstructed planes before centered chroma interpolation. Decode the optional ALPH chunk before color, using the RGBA buffer for VP8L scratch. The separate graphics lock still needs `image-webp` 0.2.4. Run `python3 tools/contracts.py stdlib.raster_vp8`.
 
-`core/raster_exr.rv` handles OpenEXR. Use the [OpenEXR file layout](https://openexr.com/en/latest/OpenEXRFileLayout.html). Validate multipart offsets before slicing data, select the highest resolution and map signed data windows onto the display. RLE and ZIP share a predictor. PXR24 uses byte planes. Run `python3 tools/contracts.py stdlib.raster_exr`.
+`core/raster_exr.rv` handles OpenEXR. Use the [OpenEXR file layout](https://openexr.com/en/latest/OpenEXRFileLayout.html). Validate multipart offsets before slicing data, select the highest resolution and map signed data windows onto the display. RLE and ZIP share a predictor. PXR24 uses byte planes. PIZ inverts the wavelet on each 16-bit plane before applying the bitmap. B44 and B44A code groups of 16 half floats. Run `python3 tools/contracts.py stdlib.raster_exr stdlib.raster_piz`.
 
 ## Cryptography
 

@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PIZ separates each channel into 16-bit planes, compresses the
+// wavelet coefficients with Huffman codes and maps the inverse
+// transform back to the original sample words through a bitmap.
+use native;
+
+fn _ex_unpair(native.Buffer plane, int at, int distance, bool small) {
+    let data = native.view(plane);
+    let low = _read16(data, at);
+    let high = _read16(data, at + distance);
+    let mut left = 0;
+    let mut right = 0;
+    if small {
+        // Interpret the high coefficient as a signed 16-bit difference.
+        let sign = if high >= 32768 { 32768 } else { 0 };
+        left = (low + (high + 1) / 2 + sign) & 65535;
+        right = (left + 65536 - high) & 65535;
+    } else {
+        right = (low + 65536 - high / 2) & 65535;
+        left = (right + high + 32768) & 65535;
+    }
+    _little16(plane, at, left);
+    _little16(plane, at + distance, right);
+}
+
+fn _ex_wavelet(native.Buffer plane, int base, int width, int height, int stride, bool small) {
+    let mut step = 1;
+    while step * 2 <= _min(width, height) { step *= 2; }
+    while step >= 2 {
+        let half = step / 2;
+        let mut y = 0;
+        while y + step <= height {
+            let mut x = 0;
+            while x + half <= width {
+                _ex_unpair(plane, base + (y * width + x) * stride, half * width * stride, small);
+                x += half;
+            }
+            y += step;
+        }
+        y = 0;
+        while y + half <= height {
+            let mut x = 0;
+            while x + step <= width {
+                _ex_unpair(plane, base + (y * width + x) * stride, half * stride, small);
+                x += step;
+            }
+            y += half;
+        }
+        step = half;
+    }
+}
+
+fn _ex_bitmap(native.View src, native.Buffer table) -> result<(int, int)> {
+    if native.length(src) < 8 { return err("short OpenEXR PIZ bitmap"); }
+    let lo = _read16(src, 0);
+    let hi = _read16(src, 2);
+    if hi >= 8192 || lo >= 8192 { return err("invalid OpenEXR PIZ bitmap"); }
+    let mut at = 4;
+    let mut count = 1;
+    _little16(table, 0, 0);
+    if hi >= lo {
+        if 9 + hi - lo > native.length(src) { return err("short OpenEXR PIZ bitmap"); }
+        for group in lo..(hi + 1) {
+            let bits = native.u8(src, at);
+            at += 1;
+            for bit in 0..8 {
+                let word = group * 8 + bit;
+                if word != 0 && (bits & (1 << bit)) != 0 {
+                    _little16(table, 2 * count, word);
+                    count += 1;
+                }
+            }
+        }
+    }
+    if _raster_le32(src, at) + at + 4 != native.length(src) { return err("invalid OpenEXR PIZ length"); }
+    ok((at + 4, count))
+}
+
+fn _ex_piz(native.View data, _ExChannels channels, _ExBlock block, native.View src,
+           native.Buffer raw, native.Buffer work) -> result<unit> {
+    let size = native.capacity(raw);
+    let plane = native.region(work, 0, size);
+    let table = native.region(work, size, 131072);
+    let (start, count) = _ex_bitmap(src, table)?;
+    _ex_huffman(native.slice(src, start, native.length(src) - start), plane)?;
+    let lookup = native.view(table);
+    let words = native.view(plane);
+    let mut offset = 0;
+    let mut name = channels.start;
+    for n in 0..channels.count {
+        let ch = _ex_channel(data, name, native.length(data))?;
+        for piece in 0..(ch.width / 2) {
+            _ex_wavelet(plane, offset * block.h + 2 * piece, block.w, block.h, ch.width, count <= 16384);
+        }
+        let row_size = block.w * ch.width;
+        for row in 0..block.h {
+            let from = offset * block.h + row * row_size;
+            let to = row * channels.bytes * block.w + offset;
+            for i in 0..(row_size / 2) {
+                let index = _read16(words, from + 2 * i);
+                if index >= count { return err("OpenEXR PIZ index exceeds bitmap"); }
+                _little16(raw, to + 2 * i, _read16(lookup, index * 2));
+            }
+        }
+        name = ch.next;
+        offset += row_size;
+    }
+    ok(())
+}
