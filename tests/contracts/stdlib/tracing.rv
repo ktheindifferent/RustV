@@ -78,3 +78,88 @@ fn test_trace_records() -> result<unit> {
         ok(())
     })
 }
+
+fn test_trace_directives() -> result<unit> {
+    trials(|n| {
+        let levels = ["off","error","warn","info","debug","trace"];
+        let root = "db"+int_text(n);
+        let target = root+"::雪";
+        let leaf = target+"::commit";
+        let a = n%6;
+        let b = draw(n,0)%6;
+        let c = draw(n,1)%6;
+        // A later ancestor cannot override the more specific target.
+        // A later directive for exactly the same target must replace it.
+        let spec = "trace,"+target+"=off, "+target+" = "+text.upper(levels[c])+
+            ", "+root+"="+levels[b]+", "+levels[a];
+        let rules = tr.filter(spec)?;
+        test.equal(map_len(rules.targets),2);
+        for (name,limit) in [(root,b),(target,c),(leaf,c),(target+"x",b),(root+"0",a)] {
+            for i in 0..6 {
+                test.equal(tr.enabled(rules,name,levels[i]),i>0 && i<=limit);
+            }
+        }
+        let raw = n%66;
+        let code = if raw<=32 { raw } else { 127+raw-33 };
+        let control = option_ok_or(text.from_codepoint(code),"control character")?;
+        let blank = map<text,text>();
+        let empty = text.repeat(" \n\t",n%9);
+        test.equal(tr.filter(empty)?,tr.Filter("info",blank));
+        for invalid in ["off","NONE"+int_text(n),"info"+control] {
+            test.expect(!tr.enabled(rules,target,invalid),"invalid enabled level");
+            test.expect(is_err(tr.span(1,none(),target,invalid,"x",n,blank)),"invalid span level");
+            test.expect(is_err(tr.event(rules,none(),target,invalid,"x",n,blank)),"invalid event level");
+        }
+        for bad in [root+control+"x",root+"::",root+":x","::"+root,root+"=x",root+",x"] {
+            test.expect(!tr.enabled(rules,bad,"error"),"invalid trace target");
+            test.expect(is_err(tr.span(1,none(),bad,"error","x",n,blank)),"invalid span target");
+            test.expect(is_err(tr.event(rules,none(),bad,"error","x",n,blank)),"invalid event target");
+        }
+        for bad in [root+control+"x=debug",root+"::=warn",root+"=error=debug",root+"=other",",info"] {
+            test.expect(is_err(tr.filter(bad)),"invalid directive");
+        }
+        ok(())
+    })
+}
+
+fn test_trace_limits() -> result<unit> {
+    let all = tr.filter("trace")?;
+    let off = tr.filter("off")?;
+    trials(|n| {
+        let blank = map<text,text>();
+        let name = f"row/{n}~雪\n\"\x00";
+        let parent = tr.span(MAX_INT-1,none(),"db","INFO",name,n,blank)?;
+        let child = tr.span(MAX_INT,some(parent),"db::write","WaRn",name,n,blank)?;
+        let active = tr.record(child,"quoted",name);
+        test.equal(tr.open(off,active),none());
+        test.equal(tr.close(off,active,n)?,none());
+        test.equal(tr.event(off,some(active),"db","info",name,n,blank)?,none());
+        let first = option_ok_or(tr.open(all,active),"opening line")?;
+        let last = option_ok_or(tr.close(all,active,MAX_INT)?,"closing line")?;
+        for (line,kind,at) in [(first,"open",n),(last,"close",MAX_INT)] {
+            test.expect(!text_contains(line,"\n") && !text_contains(line,"\x00"),"raw control in JSON");
+            let record = json.parse(line)?;
+            test.equal(json.get(record,"kind"),some(json.value(kind)?));
+            test.equal(json.get(record,"at"),some(json.value(at)?));
+            test.equal(json.get(record,"span"),some(json.value(MAX_INT)?));
+            test.equal(json.get(record,"parent"),some(json.value(MAX_INT-1)?));
+            test.equal(json.get(record,"level"),some(json.value("warn")?));
+            test.equal(json.get(record,"target"),some(json.value("db::write")?));
+            test.equal(json.pointer(record,"/fields/quoted"),some(json.value(name)?));
+            let duration = if kind=="open" { none() } else { some(json.value(MAX_INT-n)?) };
+            test.equal(json.get(record,"duration"),duration);
+        }
+        let root = tr.event(all,none(),"db","INFO",name,n,blank)?;
+        let event = json.parse(option_ok_or(root,"root event")?)?;
+        test.equal(json.get(event,"span"),some(json.value(0)?));
+        test.equal(json.get(event,"message"),some(json.value(name)?));
+        test.expect(is_err(tr.span(n,some(active),"db","info","x",MAX_INT,blank)),"exhausted ids");
+        test.expect(is_err(tr.span(1,none(),"db","info","",n,blank)),"empty span name");
+        if n>0 {
+            test.expect(is_err(tr.close(off,active,n-1)),"hidden close precedes open");
+            test.expect(is_err(tr.event(off,some(active),"db","info","x",n-1,blank)),"hidden early event");
+            test.expect(is_err(tr.span(MAX_INT,some(parent),"db","info","x",n-1,blank)),"early child");
+        }
+        ok(())
+    })
+}

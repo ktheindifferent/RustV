@@ -842,6 +842,25 @@ The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.
 
+## Check task logs and tracing
+
+```sh
+python3 tools/contracts.py stdlib.log stdlib.tracing --stage 2 --cases 512 --seed 52961 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.tracing --stage 2 --replay 18446744073709551615
+```
+
+The [log test](../tests/contracts/stdlib/log.rv) captures stderr from
+a second invocation of the same test. It checks every message, level,
+task label and line ending, and requires stdout to stay empty. The inputs
+include empty messages, NULs, combining characters and text resembling
+a second task label.
+
+The [tracing tests](../tests/contracts/stdlib/tracing.rv) compare nested
+filters, reject malformed targets, and parse each emitted JSON object.
+They check parent and child IDs through the largest integer and compare
+the closing duration with the difference between the supplied timestamps.
+An event or close before the start must fail even when output is disabled.
+
 ## Check task limits and cleanup
 
 ```sh

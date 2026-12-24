@@ -782,6 +782,13 @@ Otherwise a recursive checkout adds duplicate SDL files and external
 examples with no corresponding SDK probes. Run `python3 tests/contract_runner.py`
 to check both forms of checkout and changes to the compiled sources.
 
+Run `python3 tools/contracts.py stdlib.log stdlib.tracing --stage 2 --cases 512 --seed 52961 --sdk-coverage --timeout 1200`.
+`test_log_levels` sends batches of up to 128 decimal inputs to a child
+running the same test. No arguments means the parent. Capture stderr,
+excluding SDK probe records, and keep public calls in the parent trial
+so they count in the measured process. The trace checks include disabled
+filters, span order, C0 and C1 controls and 64-bit JSON fields.
+
 `source_coverage` in `tools/contracts.py` checks that each body in the
 snapshot has both a probe and a recorded hit from an individual test.
 For `--require-all`, every body must also be reached inside `trial_group`
