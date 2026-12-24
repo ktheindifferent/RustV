@@ -539,3 +539,299 @@ fn test_ui_pane_local_projection() -> result<unit> {
         ok(())
     })
 }
+
+fn ui_desktop() -> result<ui.Desktop> {
+    ui.desktop(ui.view(ui_fixture()?,list<ui.Pane>())?,l.Rect(0,0,160,180),20)
+}
+
+fn ui_commands() -> list<ui.Command> {
+    [ui.Command("open","Open","Ctrl+O",true,false),
+        ui.Command("hold","Arrange","",false,false),
+        ui.Command("copy","Copy","Ctrl+C",true,true),
+        ui.Command("cut","Cut","Ctrl+X",true,false),
+        ui.Command("file","Écrire","",true,false)]
+}
+
+fn ui_popup(ui.Desktop d) -> result<ui.Menu> {
+    option_ok_or(ui.popup(d),"missing menu")
+}
+
+fn ui_window(ui.Desktop d) -> ui.Panel {
+    ui.view_panel(ui.front(d).view)
+}
+
+fn ui_active(ui.Desktop d) -> result<text> {
+    let mut found = "";
+    for row in ui_popup(d)?.rows {
+        if row.active {
+            if !row.item.enabled || found != "" { return err("ambiguous or unavailable row"); }
+            found = row.item.name;
+        }
+    }
+    ok(found)
+}
+
+fn test_ui_dialog_focus_and_close() -> result<unit> {
+    let mut d = ui.dispatch(ui_desktop()?,ui.key(ui.Key::Tab),0)?;
+    d = ui.dispatch(d,ui.typing("Résumé"),1)?;
+    d = ui.dispatch(d,ui.key(ui.Key::All),2)?;
+    let old = option_ok_or(ui.selection(ui_window(d)),"no original selection")?;
+    let v = ui.view(ui_fixture()?,list<ui.Pane>())?;
+    d = ui.push_dialog(d,"file",v)?;
+    test.equal(ui.focused(ui_window(d)),some("name"));
+    d = ui.dispatch(d,ui.typing("new"),3)?;
+    d = ui.push_dialog(d,"verify",v)?;
+    test.equal(list_len(ui.layers(d)),3);
+    d = ui.open_menu(d,l.Rect(6,25,34,18),120,ui_commands(),none())?;
+    let escape = ui.key(ui.Key::Escape);
+    d = ui.dispatch(d,escape,5)?;
+    test.equal(ui.front(d).name,"verify");
+    test.equal(is_none(ui.closed(d)) && is_none(ui.popup(d)),true);
+    d = ui.dispatch(d,escape,6)?;
+    test.equal(option_ok_or(ui.closed(d),"missing dismissed dialog")?.name,"verify");
+    test.equal(f.value(ui.model(ui_window(d)),"name")?,"new");
+    d = ui.close_dialog(d)?;
+    let last = option_ok_or(ui.closed(d),"missing file form")?;
+    test.equal(last.name,"file");
+    test.equal(f.value(ui.model(ui.view_panel(last.view)),"name")?,"new");
+    test.equal(ui.front(d).name,"");
+    let restored = option_ok_or(ui.selection(ui_window(d)),"lost selection")?;
+    test.equal((restored.anchor,restored.caret),(old.anchor,old.caret));
+    test.equal(f.value(ui.model(ui_window(d)),"name")?,"Résumé");
+    d = ui.dispatch(d,ui.typing("!"),7)?;
+    test.equal(f.value(ui.model(ui_window(d)),"name")?,"!");
+    test.equal(is_none(ui.closed(d)),true);
+    test.equal(is_err(ui.close_dialog(d)),true);
+    ok(())
+}
+
+fn test_ui_menu_keyboard() -> result<unit> {
+    let d = ui_desktop()?;
+    let mut m = ui.open_menu(d,l.Rect(153,120,7,20),120,ui_commands(),some("hold"))?;
+    test.equal(ui_popup(m)?.bounds,l.Rect(40,20,120,100));
+    test.equal(ui_active(m)?,"open");
+    let mut down = ui.pointer(44,23,false,false,false);
+    m = ui.dispatch(m,down,0)?;
+    down.key = ui.Key::Down;
+    m = ui.dispatch(m,down,1)?;
+    test.equal(ui_active(m)?,"copy");
+    down.key = ui.Key::Idle;
+    m = ui.dispatch(m,down,2)?;
+    test.equal(ui_active(m)?,"copy");
+    m = ui.dispatch(m,ui.key(ui.Key::Home),3)?;
+    test.equal(ui_active(m)?,"open");
+    m = ui.dispatch(m,ui.key(ui.Key::Up),4)?;
+    test.equal(ui_active(m)?,"file");
+    m = ui.dispatch(m,ui.key(ui.Key::Down),5)?;
+    test.equal(ui_active(m)?,"open");
+    m = ui.dispatch(m,ui.typing("c"),100)?;
+    test.equal(ui_active(m)?,"copy");
+    m = ui.dispatch(m,ui.typing("C"),104)?;
+    test.equal(ui_active(m)?,"cut");
+    m = ui.dispatch(m,ui.typing("o"),205)?;
+    test.equal(ui_active(m)?,"copy");
+    m = ui.dispatch(m,ui.typing("c"),900)?;
+    m = ui.dispatch(m,ui.typing("o"),1601)?;
+    test.equal(ui_active(m)?,"open");
+    m = ui.dispatch(m,ui.typing("éCR"),~0)?;
+    test.equal(ui_active(m)?,"file");
+    m = ui.dispatch(m,ui.typing("o"),9)?;
+    test.equal(ui_active(m)?,"open");
+    m = ui.dispatch(m,ui.key(ui.Key::End),10)?;
+    test.equal(ui_active(m)?,"file");
+    m = ui.dispatch(m,ui.key(ui.Key::Enter),11)?;
+    test.equal(ui.chosen(m),some(ui_commands()[4]));
+    test.equal(is_none(ui.popup(m)),true);
+    m = ui.dispatch(m,ui.key(ui.Key::Idle),12)?;
+    test.equal(is_none(ui.chosen(m)),true);
+    ok(())
+}
+
+fn test_ui_menu_capture() -> result<unit> {
+    let d = ui_desktop()?;
+    let m = ui.open_menu(d,l.Rect(9,0,70,10),90,ui_commands(),some("cut"))?;
+    let outside = ui.pointer(14,145,true,false,true);
+    let a = ui.dispatch(m,outside,1)?;
+    test.equal(is_none(ui.popup(a)) && is_none(ui.chosen(a)),true);
+    test.equal(is_none(ui.action(ui_window(a))) && is_none(ui.focused(ui_window(a))),true);
+    let down = ui.pointer(10,11,true,true,false);
+    test.equal(is_none(ui.desktop_target(m,down)),true);
+    let b = ui.dispatch(m,down,2)?;
+    test.equal(ui_popup(b)?.rows[0].pressed,true);
+    let c = ui.dispatch(b,ui.pointer(12,54,false,false,true),3)?;
+    test.equal(is_none(ui.chosen(c)),true);
+    test.equal(ui_active(c)?,"copy");
+    let e = ui.dispatch(c,ui.pointer(14,39,true,false,true),4)?;
+    test.equal(is_none(ui.chosen(e)) && is_some(ui.popup(e)),true);
+    let selected = ui.dispatch(e,ui.pointer(13,58,true,false,true),5)?;
+    test.equal(ui.chosen(selected),some(ui_commands()[2]));
+    let click = ui.dispatch(selected,outside,6)?;
+    test.equal(ui.action(ui_window(click)),some("help"));
+    let over = ui.open_menu(click,l.Rect(9,0,70,10),90,ui_commands(),none())?;
+    test.equal(is_none(ui.action(ui_window(over))),true);
+    let tab = ui.dispatch(over,ui.key(ui.Key::Tab),7)?;
+    test.equal(ui.focused(ui_window(tab)),some("cancel"));
+    test.equal(is_none(ui.popup(tab)),true);
+    ok(())
+}
+
+fn test_ui_choice_menu() -> result<unit> {
+    let d = ui_desktop()?;
+    let pos = ui.pointer(19,81,true,true,false);
+    let press = ui.dispatch(d,pos,0)?;
+    let m = ui.dispatch(press,ui.pointer(20,77,false,false,true),1)?;
+    test.equal(ui_popup(m)?.field,some("mode"));
+    test.equal(ui_popup(m)?.bounds,l.Rect(10,90,101,40));
+    test.equal(f.value(ui.model(ui_window(m)),"mode")?,"");
+    let a = ui.dispatch(m,ui.pointer(20,117,true,false,true),2)?;
+    test.equal(f.value(ui.model(ui_window(a)),"mode")?,"b");
+    test.equal(ui.focused(ui_window(a)),some("mode"));
+    test.equal(option_ok_or(ui.chosen(a),"missing choice")?.name,"b");
+    let b = ui.dispatch(a,ui.key(ui.Key::Space),3)?;
+    test.equal(ui_popup(b)?.rows[1].item.checked,true);
+    let c = ui.dispatch(b,ui.key(ui.Key::Home),4)?;
+    let e = ui.dispatch(c,ui.key(ui.Key::Escape),5)?;
+    test.equal(f.value(ui.model(ui_window(e)),"mode")?,"b");
+    let g = ui.dispatch(e,ui.key(ui.Key::Enter),6)?;
+    let h = ui.dispatch(g,ui.key(ui.Key::Up),7)?;
+    let j = ui.dispatch(h,ui.key(ui.Key::Space),8)?;
+    test.equal(f.value(ui.model(ui_window(j)),"mode")?,"a");
+    let one = ui.dispatch(d,ui.pointer(30,80,true,false,true),9)?;
+    test.equal(ui_popup(one)?.field,some("mode"));
+    let away = ui.dispatch(press,ui.pointer(30,44,false,false,true),10)?;
+    test.equal(is_none(ui.popup(away)),true);
+    let off = ui.open_choices(d,"mode",500)?;
+    test.equal(ui_popup(off)?.bounds.width,160);
+    test.equal(is_err(ui.open_choices(d,"name",40)),true);
+    let p = ui_window(d);
+    let disabled = f.enable(ui.model(p),"mode",false)?;
+    let v = ui.view_replace(ui.front(d).view,disabled,ui.controls(p),list<ui.Pane>())?;
+    test.equal(is_err(ui.open_choices(ui.set_front(d,v),"mode",100)),true);
+    ok(())
+}
+
+fn test_ui_menu_edges() -> result<unit> {
+    let d = ui_desktop()?;
+    test.equal(ui.view_bounds(ui.front(d).view),some(l.Rect(10,10,101,150)));
+    let empty = ui.view(ui.panel(f.create(list<f.Field>())?,list<ui.Control>())?,list<ui.Pane>())?;
+    test.equal(ui.view_bounds(empty),none());
+    let nested = ui_nested()?;
+    let old = ui.view_bounds(nested);
+    test.equal(ui.view_bounds(ui.view_move(nested,ui_panes()[0].name,~0,~0)?),old);
+    let box = l.Rect(~0-4,~0-10,4,10);
+    let mut m = ui.desktop_resize(d,box,10)?;
+    m = ui.open_menu(m,l.Rect(0,~0-9,11,1),~0,ui_commands(),none())?;
+    test.equal(ui_popup(m)?.bounds,box);
+    test.equal(ui_active(m)?,"open");
+    let x = ~0-3;
+    let y = ~0-2;
+    let still = ui.desktop_scroll(m,0,0,false,false,~0);
+    test.equal(ui_popup(still)?.first,0);
+    let none_active = ui.desktop_page(m,false,false);
+    test.equal(ui_active(none_active)?,"");
+    let off = ui.dispatch(none_active,ui.key(ui.Key::Enter),0)?;
+    test.equal(is_some(ui.popup(off)) && is_none(ui.chosen(off)),true);
+    m = ui.desktop_scroll(off,x,y,false,false,~0);
+    test.equal(ui_active(m)?,"file");
+    m = ui.desktop_scroll(m,x,y,false,true,~0);
+    test.equal(ui_active(m)?,"open");
+    m = ui.desktop_scroll(m,x,y,false,false,11);
+    test.equal(ui_active(m)?,"copy");
+    let pressed = ui.dispatch(m,ui.pointer(x,y,true,true,false),0)?;
+    test.equal(ui_popup(ui.desktop_page(pressed,false,false))?.first,2);
+    let accepted = ui.dispatch(pressed,ui.pointer(x,y,false,false,true),1)?;
+    test.equal(ui.chosen(accepted),some(ui_commands()[2]));
+    let size = ui.desktop_resize(m,l.Rect(2,1,28,29),25)?;
+    test.equal(is_none(ui.popup(size)),true);
+    let unavailable = ui.open_menu(d,l.Rect(2,171,100,3),136,[ui_commands()[1]],none())?;
+    test.equal(ui_active(ui.dispatch(unavailable,ui.key(ui.Key::Down),0)?)?,"");
+    let last = ui.dispatch(unavailable,ui.key(ui.Key::Space),1)?;
+    test.equal(is_some(ui.popup(last)) && is_none(ui.chosen(last)),true);
+    ok(())
+}
+
+fn test_ui_desktop_limits() -> result<unit> {
+    let d = ui_desktop()?;
+    let b = l.Rect(0,0,30,0);
+    let item = ui_commands()[0];
+    test.equal(is_err(ui.open_menu(d,b,5,list<ui.Command>(),none())),true);
+    test.equal(is_err(ui.open_menu(d,b,5,[item,item],none())),true);
+    test.equal(is_err(ui.open_menu(d,b,0,[item],none())),true);
+    test.equal(is_err(ui.open_menu(d,b,4,[item],some("missing"))),true);
+    test.equal(is_err(ui.open_menu(d,l.Rect(~0,0,3,4),4,[item],none())),true);
+    test.equal(is_err(ui.desktop_resize(d,b,0)),true);
+    test.equal(is_err(ui.desktop_resize(d,b,1)),true);
+    test.equal(is_err(ui.desktop_resize(d,l.Rect(0,0,0,20),11)),true);
+    let v = ui.front(d).view;
+    test.equal(is_err(ui.push_dialog(d," ",v)),true);
+    let mut stack = d;
+    for i in 0..16 { stack = ui.push_dialog(stack,f"dialog-{i}",v)?; }
+    test.equal(is_err(ui.push_dialog(stack,"last",v)),true);
+    let pop = ui.close_dialog(stack)?;
+    test.equal(is_err(ui.push_dialog(pop,"dialog-0",v)),true);
+    test.equal(list_len(ui.layers(pop)),16);
+    ok(())
+}
+
+fn test_ui_menu_position_and_routing() -> result<unit> {
+    let fixture = ui_desktop()?;
+    trials(|n| {
+        let rows = 1 + draw(n,1)%51;
+        let width = 1 + draw(n,2)%120;
+        let height = rows + draw(n,3)%370;
+        let x = draw(n,4)%100;
+        let y = draw(n,5)%130;
+        let anchor = l.Rect(draw(n,6)%302,draw(n,7)%490,draw(n,8)%90,draw(n,9)%125);
+        let screen = l.Rect(x,y,width,height);
+        let d = ui.desktop_resize(fixture,screen,rows)?;
+        let mut m = ui.open_menu(d,anchor,1+draw(n,10)%310,ui_commands(),none())?;
+        let b = ui_popup(m)?.bounds;
+        test.equal(l.intersect(screen,b),some(b));
+        test.equal(b.height%rows,0);
+        test.equal(b.height >= rows && b.height <= 5*rows,true);
+        let above = anchor.y >= y+rows;
+        let below = anchor.y+anchor.height+rows <= y+height;
+        if above || below {
+            test.equal(is_none(l.intersect(anchor,b)),true);
+        }
+        m = ui.desktop_scroll(m,b.x,b.y,false,false,draw(n,11)%302);
+        let before = ui_popup(m)?;
+        let slot = draw(n,12)%list_len(before.rows);
+        let row = before.rows[slot];
+        test.equal(before.first+slot,row.index);
+        test.equal(row.bounds,l.Rect(b.x,b.y+slot*rows,b.width,rows));
+        let click = ui.pointer(row.bounds.x+row.bounds.width-1,row.bounds.y+rows-1,true,false,true);
+        let after = ui.dispatch(m,click,1)?;
+        if row.item.enabled {
+            test.equal(ui.chosen(after),some(row.item));
+            test.equal(is_none(ui.popup(after)),true);
+        } else {
+            test.equal(is_none(ui.chosen(after)) && is_some(ui.popup(after)),true);
+        }
+        ok(())
+    })
+}
+
+fn test_ui_desktop_slider_and_cancel() -> result<unit> {
+    let d = ui_desktop()?;
+    let point = ui.pointer(19,60,true,true,false);
+    let hit = option_ok_or(ui.desktop_target(d,point),"missing slider")?;
+    test.equal((hit.item.name,hit.x,hit.y),("level",9,10));
+    let drag = ui.dispatch_inset(d,point,0,9)?;
+    test.equal(f.number(ui.model(ui_window(drag)),"level")?,0);
+    test.equal(ui.captured(ui_window(drag)),some("level"));
+    let cancelled = ui.cancel(drag);
+    test.equal(is_none(ui.captured(ui_window(cancelled))),true);
+    test.equal(ui.focused(ui_window(cancelled)),some("level"));
+    let up = ui.pointer(101,60,false,false,true);
+    let after = ui.dispatch_inset(cancelled,up,1,9)?;
+    test.equal(f.number(ui.model(ui_window(after)),"level")?,0);
+    let end = ui.dispatch_inset(drag,up,1,9)?;
+    test.equal(f.number(ui.model(ui_window(end)),"level")?,100);
+    test.equal(is_err(ui.dispatch_inset(d,point,1,50)),true);
+    let opened = ui.open_menu(after,l.Rect(1,1,3,4),80,ui_commands(),none())?;
+    let aborted = ui.cancel(opened);
+    test.equal(is_none(ui.popup(aborted)) && is_none(ui.chosen(aborted)),true);
+    test.equal(ui.focused(ui_window(aborted)),some("level"));
+    ok(())
+}

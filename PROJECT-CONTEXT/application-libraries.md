@@ -94,6 +94,12 @@ Run `python3 tools/contracts.py stdlib.ui`. Build the [Lantern SDK](lantern.md),
 
 Run `python3 tools/contracts.py stdlib.ui stdlib.layout stdlib.forms stdlib.datagrid --stage 2 --cases 256`. With the [Lantern SDK](lantern.md) run `build/lantern-local/rustv1 test examples/lantern/loop_room.rv` and replay `examples/lantern/loop_room.json`. Frame 22 supplies `docs/assets/loop-room.png`. The recording exercises both axes, validation, typing, notes, save and revert. The two pane sources must stay under 32 KiB each for the Playground.
 
+## Desktop menus and modal forms
+
+`core/ui_overlay.rv` keeps one immutable view per layer. Closing a dialog restores the underlying view's focus, selection and scroll position. Opening a menu releases captures, including held scrollbar thumbs. Route an event only once. A choice opens before the panel's default cycle action, so Escape cannot commit a different value. `chosen`, `closed` and panel actions last for one update. The paint code in `native/lantern/view.rv` suppresses underlying clipboard shortcuts while the menu owns input.
+
+Keep the source after `ui_view.rv` in compiler, portable, Playground and module test lists. Run `python3 tools/contracts.py stdlib.ui stdlib.ui_view --stage 2 --cases 256`. The window checks in `tests/lantern.rv` cover one-pixel rows and dialog paint order. Run `build/lantern-local/rustv1 test examples/lantern/tern_atlas.rv` and use its [replay](../docs/lantern.md#edit-a-chart-in-tern-atlas) to check the browser. The editor processes every event and reuses the previous frame when the visible state is unchanged.
+
 ## Virtual tables
 
 `core/datagrid.rv` stores row indices and the geometry of one heading per column. Keep the scroll range in rows. Multiplying the full count by a stride would exclude large virtual sources. `window` bounds the last page before adding the first index. The scrollbar uses a full-width quotient and keeps the original row on a press and release at the same pixel. `order` sorts indices with an explicit tie break in either direction.

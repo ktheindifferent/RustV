@@ -93,6 +93,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/uefi_timer.rv")
         if name == "ui":
             sources.append(ROOT / "core/ui_view.rv")
+            sources.append(ROOT / "core/ui_overlay.rv")
         if name == "initrd":
             sources.append(ROOT / "core/cpio.rv")
         if name == "sensors":

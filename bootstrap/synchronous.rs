@@ -405,6 +405,7 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
             }
             if name == "ui" {
                 inputs.push((Path::new("core/ui_view.rv"), include_str!("../core/ui_view.rv")));
+                inputs.push((Path::new("core/ui_overlay.rv"), include_str!("../core/ui_overlay.rv")));
             }
             if name == "initrd" {
                 inputs.push((Path::new("core/cpio.rv"), include_str!("../core/cpio.rv")));

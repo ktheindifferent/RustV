@@ -57,7 +57,37 @@ fn fail(lantern.Frame frame, lantern.Input event, int state) -> result<option<in
     return err("callback stopped");
 }
 
+fn modal_controls(lantern.Input event) -> result<unit> {
+    let model = forms.create([forms.choice("tool","Tool","a",[("a","Road"),("b","Tree")])])?;
+    let box = layout.Rect(40,60,120,56);
+    let v = ui.view(ui.panel(model,[ui.control("tool",box)])?,list<ui.Pane>())?;
+    let page = lantern.frame(220,202)?;
+    let style = lantern.panel_style(false);
+    let screen = layout.Rect(0,0,220,202);
+    let d = ui.push_dialog(ui.desktop(v,screen,26)?,"Map",v)?;
+    let active = ui.open_choices(d,"tool",128)?;
+    let still = lantern.desktop_input(active,event,0)?;
+    lantern.clear(page,0xc9d7ef);
+    lantern.draw_desktop(page,still,style)?;
+    let some(m) = ui.popup(still) else { return err("missing menu"); };
+    if m.bounds != layout.Rect(40,116,128,52) || m.rows[0].item.name != "a" ||
+        lantern.pixel(page,0,0) == some(0xc9d7efff) || lantern.pixel(page,30,48) != some(0xffffffff) ||
+        lantern.pixel(page,44,121) != some(0x126455ff) || lantern.pixel(page,44,151) != some(0xffffffff) {
+        return err("dialog paint order or menu bounds");
+    }
+    let next = ui.dispatch(still,ui.key(ui.Key::Down),10)?;
+    lantern.draw_popup(page,next,style)?;
+    if lantern.pixel(page,44,121) != some(0xffffffff) || lantern.pixel(page,44,151) != some(0x126455ff) {
+        return err("menu navigation did not move the highlight");
+    }
+    let tiny = ui.desktop_resize(next,layout.Rect(218,200,2,2),1)?;
+    lantern.draw_popup(page,ui.open_choices(tiny,"tool",1)?,style)?;
+    if lantern.pixel(page,218,200) != some(0x126455ff) { return err("one pixel menu"); }
+    ok(())
+}
+
 fn count(lantern.Frame frame, lantern.Input event, int state) -> result<option<int>> {
+    if state == 0 { modal_controls(event)?; }
     if state != event.frame { return err("state not propagated"); }
     if state > 0 && lantern.pixel(frame, 0, 0) != some(0x223344ff) { return err("state of frame"); }
     if state == 2 { return ok(none()); }

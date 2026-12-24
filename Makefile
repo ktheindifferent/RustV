@@ -56,7 +56,7 @@ COMPILER_SOURCES += core/devices.rv stdlib/modules/devices_types.rs
 COMPILER_SOURCES += core/encoding.rv core/encoding_sync.rv
 COMPILER_SOURCES += core/html.rv stdlib/modules/html_types.rs
 COMPILER_SOURCES += core/webapp.rv stdlib/modules/webapp_types.rs
-COMPILER_SOURCES += core/ui.rv core/ui_view.rv stdlib/modules/ui_types.rs
+COMPILER_SOURCES += core/ui.rv core/ui_view.rv core/ui_overlay.rv stdlib/modules/ui_types.rs
 COMPILER_SOURCES += core/layout.rv stdlib/modules/layout_types.rs
 COMPILER_SOURCES += core/forms.rv stdlib/modules/forms_types.rs
 COMPILER_SOURCES += core/navigation.rv stdlib/modules/navigation_types.rs
@@ -251,7 +251,7 @@ build/initrd.rs: core/cpio.rv
 build/disk.rs: core/disk_tables.rv
 build/fat.rs: core/fat_tables.rv
 build/uefi.rs: core/uefi_serial.rv core/uefi_ata.rv core/uefi_io.rv core/uefi_timer.rv
-build/ui.rs: core/ui_view.rv
+build/ui.rs: core/ui_view.rv core/ui_overlay.rv
 build/autodiff.rs: core/autodiff_ops.rv core/autodiff_recurrent.rv
 build/tensor.rs: core/tensor_quantized.rv
 build/random.rs: core/random_host.rv
@@ -689,7 +689,7 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/html.rs build/html-stage2.rs
 	build/rustv2 emit-module core/webapp.rv -o build/webapp-stage2.rs
 	cmp build/webapp.rs build/webapp-stage2.rs
-	build/rustv2 emit-module core/ui.rv core/ui_view.rv -o build/ui-stage2.rs
+	build/rustv2 emit-module core/ui.rv core/ui_view.rv core/ui_overlay.rv -o build/ui-stage2.rs
 	cmp build/ui.rs build/ui-stage2.rs
 	build/rustv2 emit-module core/layout.rv -o build/layout-stage2.rs
 	cmp build/layout.rs build/layout-stage2.rs
@@ -1392,6 +1392,7 @@ check-lantern: compiler-lantern
 	python3 tests/sdl_sources.py
 	python3 tests/launch.py build/lantern-local
 	python3 tests/lantern.py build/lantern-local
+	build/lantern-local/rustv1 test examples/lantern/tern_atlas.rv
 	build/lantern-local/rustv1 test examples/ai/flags.rv examples/ai/flag_lab.rv
 	build/lantern-local/rustv1 test examples/lantern/trace_scope.rv
 

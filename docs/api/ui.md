@@ -357,3 +357,181 @@ Process a screen-space pointer or keyboard event. A track click pages toward the
 ### `ui.view_step_inset`
 
 Process the same event with each slider's endpoints moved in by the given number of pixels. Leave at least two distinct endpoint pixels. All other control geometry stays unchanged.
+
+## Open a menu or dialog
+
+Start with a [view](#scroll-a-form) and put it on a desktop. The desktop routes input to the front view. A menu takes over until the user chooses a command or dismisses it.
+
+This form opens the choice list with Enter. Down and Enter change the field from a pencil to a brush. The second menu offers two actions. The current selection survives opening and dismissing a dialog.
+
+```rustv playground
+use std ui;
+use std forms as f;
+use std layout as l;
+
+fn main() -> result<unit> {
+    let data = f.create([f.choice("tool","Tool","pen",[("pen","Pencil"),("paint","Brush")])])?;
+    let p = ui.panel(data,[ui.control("tool",l.Rect(12,16,168,64))])?;
+    let view = ui.view_focus(ui.view(p,list<ui.Pane>())?,some("tool"))?;
+    let mut d = ui.desktop(view,l.Rect(0,0,248,196),28)?;
+    let enter = ui.key(ui.Key::Enter);
+    d = ui.dispatch(d,enter,12)?;
+    d = ui.dispatch(d,ui.key(ui.Key::Down),145)?;
+    d = ui.dispatch(d,enter,253)?;
+    let panel = ui.view_panel(ui.front(d).view);
+    print(f.value(ui.model(panel),"tool")?);
+    let actions = [
+        ui.Command("back","Undo","Ctrl+Z",false,false),
+        ui.Command("grid","Show grid","G",true,true)
+    ];
+    d = ui.open_menu(d,l.Rect(180,10,60,32),168,actions,none())?;
+    let menu = option_ok_or(ui.popup(d),"menu closed")?;
+    print(menu.rows[0].item.label);
+    d = ui.dispatch(d,enter,390)?;
+    print(option_ok_or(ui.chosen(d),"no action")?.name);
+    d = ui.push_dialog(d,"Settings",view)?;
+    d = ui.dispatch(d,ui.key(ui.Key::Escape),611)?;
+    print(option_ok_or(ui.closed(d),"still open")?.name);
+    ok(())
+}
+```
+
+```text
+paint
+Undo
+grid
+Settings
+```
+
+### `ui.desktop`
+
+Put a view at the root. Supply a nonempty screen rectangle and a positive menu row height in pixels. At least one row must fit. The screen controls menu placement. The views keep their own coordinates.
+
+### `ui.front`
+
+Read the top [layer](../api-types.md#uilayer). The root has an empty name. Read its model with `ui.model(ui.view_panel(ui.front(d).view))`.
+
+### `ui.push_dialog`
+
+Place a named view on top. Use up to 16 dialogs with distinct, nonblank names. The new view receives focus on its first available control if it has no focus. Underlying views retain focus, text selections and scroll positions. Opening a dialog cancels a menu or drag.
+
+### `ui.closed`
+
+Read the layer just closed by `ui.close_dialog` or Escape. An application can use the form it contains after a successful submit, or ignore its contents on cancellation. Read the value before the next desktop update.
+
+### `ui.Command`
+
+Give a command a unique nonblank name, a nonblank display label, optional hint text, an enabled flag and a check mark flag. The hint can describe a shortcut implemented by the application. It does not bind a key.
+
+### `ui.open_menu`
+
+Anchor 1 to 4,096 commands to a valid rectangle. Supply a positive width and, optionally, a command name to highlight. An unknown name fails. An unavailable command falls back to the first enabled one. The menu prefers to fit below the anchor. Otherwise it tries above, uses the side with more whole rows or overlaps the anchor when neither side fits a row. Width is limited to the screen.
+
+### `ui.popup`
+
+Read the visible [menu rows](../api-types.md#uimenurow), the first row index, the total count and the menu bounds. `field` identifies the form field behind a choice list. A command menu has no field.
+
+### `ui.chosen`
+
+Read the command accepted in the most recent update, including an accepted choice. Check it before opening another menu or dialog. When handling form actions, use `ui.action(ui.view_panel(ui.front(d).view))`.
+
+### `ui.dispatch`
+
+Pass one [event](../api-types.md#uievent) and the current time in milliseconds. A click, Enter or Space on a choice opens its list. Arrow keys can still change a closed field directly.
+
+| Input while a menu is open | Effect |
+| --- | --- |
+| Up, Down, Home, End | Navigate enabled rows. The arrows wrap. |
+| Enter or Space | Accept the highlighted command. |
+| Committed text | Search label prefixes without regard to case. Type again within 700 ms to extend a match. Repeat one letter to cycle through matches. |
+| Pointer press and release | Commit only when both land on the same enabled row. An outside press dismisses the menu and is consumed. |
+| Tab or Shift+Tab | Dismiss the menu and move focus. |
+| Escape | Dismiss just the menu. Another Escape closes the front dialog, if any. |
+
+Search uses [Unicode lowercase](text.md#normalize-a-label) and keeps at most 256 scalars in a prefix. A clock moving backwards begins a new search. A menu with no enabled entries can still be dismissed.
+
+## Fit a menu to a small window
+
+Use the visible rows when drawing a menu yourself. This choice list spans two pages. A page movement exposes the fourth item. Scrolling the wheel back one row exposes the original selection again. Cancel the preview before resizing the desktop.
+
+```rustv playground
+use std ui;
+use std layout as l;
+use std forms as f;
+
+fn main() -> result<unit> {
+    let styles = [("a","Arc"),("b","Box"),("c","Cross"),("d","Dot")];
+    let data = f.create([f.choice("shape","Shape","b",styles)])?;
+    let field = ui.control("shape",l.Rect(0,0,156,56));
+    let v = ui.view(ui.panel(data,[field])?,list<ui.Pane>())?;
+    let area = option_ok_or(ui.view_bounds(v),"empty")?;
+    let mut d = ui.desktop(v,l.Rect(0,0,area.width,96),20)?;
+    d = ui.open_choices(d,"shape",area.width)?;
+    d = ui.desktop_page(d,false,false);
+    let show = option_ok_or(ui.popup(d),"closed")?;
+    for row in show.rows { print(row.item.label); }
+    d = ui.desktop_scroll(d,6,70,false,true,1);
+    let control = ui.pointer(12,11,true,true,false);
+    if is_none(ui.desktop_target(d,control)) { print("menu owns input"); }
+    d = ui.desktop_resize(ui.cancel(d),l.Rect(0,0,232,174),24)?;
+    d = ui.set_front(d,v);
+    d = ui.push_dialog(d,"Options",v)?;
+    print(int_text(list_len(ui.layers(d))));
+    d = ui.dispatch_inset(d,ui.key(ui.Key::Tab),10,9)?;
+    d = ui.close_dialog(d)?;
+    print(option_ok_or(ui.closed(d),"missing form")?.name);
+    ok(())
+}
+```
+
+```text
+Cross
+Dot
+menu owns input
+2
+Options
+```
+
+### `ui.layers`
+
+Return all layers in paint order, starting with the root. Only the front view receives input.
+
+### `ui.set_front`
+
+Install a replacement view in the current layer. This ends any open menu, pointer capture or pending action. To keep focus and scroll offsets when a form changes size, first adapt its controls with `ui.view_replace`.
+
+### `ui.close_dialog`
+
+Close the front dialog, restoring its parent. The root cannot be closed. Applications can inspect the result through `ui.closed`.
+
+### `ui.view_bounds`
+
+Find the smallest rectangle around the outer panes and fixed controls. Scrolling a pane does not change this rectangle. An empty view returns `none()`.
+
+### `ui.desktop_resize`
+
+Change the screen rectangle and menu row height. The same limits as `ui.desktop` apply. Resizing cancels any popup and releases the pointer. Use `ui.set_front` to update a view whose layout also changed.
+
+### `ui.open_choices`
+
+Focus and reveal an enabled choice field, then list its options in a menu of the requested width. The current option has a check mark. Accepting an option updates and touches the form. Escape keeps the previous value.
+
+### `ui.dispatch_inset`
+
+Dispatch using the specified thumb inset for slider tracks, as in `ui.view_step_inset`. The default is zero.
+
+### `ui.desktop_target`
+
+Look up the pointer target in the front view for caret calculations. Returns `none()` while a popup owns the pointer.
+
+### `ui.desktop_scroll`
+
+Pass pointer coordinates, the horizontal and backward flags, and a distance in pixels. An open menu accepts vertical scrolling inside its bounds, rounded up to whole rows. The wheel cannot scroll the underlying view until the menu closes.
+
+### `ui.desktop_page`
+
+Move a menu by one visible page or send a page movement to the front view. Horizontal movement is ignored while a menu is open.
+
+### `ui.cancel`
+
+Close any menu, release pointer capture and clear transient actions. The current view and its focused field stay in place. Use this when the window loses input focus.

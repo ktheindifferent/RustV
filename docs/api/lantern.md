@@ -2882,6 +2882,68 @@ Update a [scrollable form](ui.md#scroll-a-form) from one Lantern frame. Panel ke
 
 Paint visible controls and scrollbars using the panel style. Partial controls use a transparent frame only as large as the visible region. The field and button size limits from `lantern.draw_panel` still apply. Offscreen content coordinates can exceed the size of a drawing surface.
 
+## Put a dialog above a form
+
+Click Settings, then click the field to open its choices. The arrow keys and Enter also work. Escape dismisses one layer at a time, then closes the example. With a menu open, the example uses the standalone popup painter over a plain preview. On other frames the desktop paints every layer.
+
+```rustv playground
+use lantern as art;
+use std ui;
+use std layout as l;
+use std forms as f;
+
+fn settings() -> result<ui.View> {
+    let data = f.create([f.choice("paper","Paper","p",[("p","Portrait"),("l","Landscape")])])?;
+    let p = ui.panel(data,[
+        ui.control("paper",l.Rect(94,104,180,64)),
+        ui.button("done","Done",l.Rect(94,188,180,32))
+    ])?;
+    ui.view(p,list<ui.Pane>())
+}
+
+fn frame(art.Frame page, art.Input e, ui.Desktop old) -> result<option<ui.Desktop>> {
+    if art.pressed(e,"Escape") && is_none(ui.popup(old)) && ui.front(old).name=="" {
+        return ok(none());
+    }
+    let mut d = art.desktop_input(old,e,e.frame*20)?;
+    let layer = ui.front(d);
+    let action = ui.action(ui.view_panel(layer.view));
+    if action == some("settings") { d = ui.push_dialog(d,"Settings",settings()?)?; }
+    if action == some("done") { d = ui.close_dialog(d)?; }
+    let style = art.panel_style(true);
+    art.clear(page,0x142333);
+    if is_some(ui.popup(d)) {
+        art.draw_view(page,ui.front(d).view,style)?;
+        art.draw_popup(page,d,style)?;
+    } else {
+        art.draw_desktop(page,d,style)?;
+    }
+    ok(some(d))
+}
+
+fn main() -> result<unit> {
+    let data = f.create(list<f.Field>())?;
+    let p = ui.panel(data,[ui.button("settings","Settings",l.Rect(12,12,140,34))])?;
+    let desktop = ui.desktop(ui.view(p,list<ui.Pane>())?,l.Rect(0,0,368,276),28)?;
+    let mut w = art.window("Paper",368,276);
+    w.fps = 50;
+    w.text_input = true;
+    art.run(w,desktop,frame)
+}
+```
+
+### `lantern.desktop_input`
+
+Route one frame of keyboard, text, wheel, clipboard and pointer input to a [desktop](ui.md#open-a-menu-or-dialog). Pass elapsed milliseconds for prefix search. Enable text input on the window. While a menu is open, cut and copy cannot affect selected text beneath it.
+
+### `lantern.draw_desktop`
+
+Draw views from back to front. Each dialog dims the underlying content and uses its name as a title when there is room. Leave 46 pixels above and 16 pixels around its controls for the title and padding. An open popup is drawn last.
+
+### `lantern.draw_popup`
+
+Paint just the open menu on top of a custom scene. A 26-pixel row suits a single label with a check mark and a right-aligned hint. When space runs out, the renderer clips text and hides hints or check marks before reducing the label. A bar indicates how much of a long list is visible.
+
 ## Browse a table
 
 This example can navigate one million virtual records. Click a cell and press Page Down, drag the scrollbar, or hold Shift while moving with the arrow keys. Only visible rows need display strings. See the [data grid guide](datagrid.md) for keyboard commands and ordering.

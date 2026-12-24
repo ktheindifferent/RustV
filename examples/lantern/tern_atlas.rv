@@ -1,0 +1,736 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Tern Atlas. One drag is one undo step, even if the pointer crosses
+// several cells between frames. A dialog holds its own uncommitted form.
+use lantern as art;
+use std forms as f;
+use std grid as g;
+use std history as h;
+use std json;
+use std layout as l;
+use std math;
+use std storage;
+use std text;
+use std ui;
+
+const APP = "rustv.tern-atlas";
+const COLS = 16;
+const ROWS = 11;
+const CELL = 44;
+const LEFT = 44;
+const TOP = 128;
+const PAPER = 0xfff8e7;
+const INK = 0x143637;
+const SEA = 0x65b9be;
+const TEAL = 0x15665f;
+const LIGHT = 0x98dbbd;
+const SALT = 0xfff3cf;
+const SUN = 0xffb853;
+const CORAL = 0xe76743;
+const SMOKE = 0x5a7468;
+
+eq struct Chart(text title, text light, g.Grid<int> field);
+json struct Record(text title, text light, list<int> tiles);
+struct Studio(ui.Desktop desktop, h.Timeline<Chart> changes, Chart draft, Chart saved,
+    int brush, bool painting, option<g.Cell> last, text note);
+
+fn stock() -> result<Chart> {
+    let field = g.from_rows([
+        [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+        [0,0,0,0,1,1,0,0,8,0,0,1,1,0,0,0],
+        [0,0,1,1,3,3,1,1,0,0,1,4,4,1,1,0],
+        [0,1,3,4,3,2,3,3,1,0,1,3,6,2,1,0],
+        [0,1,4,3,2,2,5,2,1,0,0,1,7,1,0,0],
+        [0,1,3,2,5,7,7,7,7,7,7,7,7,1,0,0],
+        [0,0,1,2,6,7,5,2,1,0,0,0,7,0,8,0],
+        [0,8,0,1,1,7,1,1,0,0,1,1,7,1,1,0],
+        [0,0,0,0,0,7,0,0,0,1,3,2,5,3,1,0],
+        [0,0,1,6,1,1,0,0,0,0,1,1,1,1,0,0],
+        [0,0,0,0,0,0,0,8,0,0,0,0,0,0,0,0]
+    ])?;
+    ok(Chart("Bracken Sound","morning",field))
+}
+
+fn paper(text title, text light) -> result<f.Form> {
+    f.create([f.required(f.input("title","Chart title",title,24)),
+        f.required(f.choice("light","Time of day",light,[("morning","Sunrise"),("day","Noon"),("eve","Dusk")]))])
+}
+
+fn export_chart(Chart doc) -> result<text> {
+    json.encode_record(Record(doc.title,doc.light,doc.field.cells))
+}
+
+fn import_chart(text data) -> result<Chart> {
+    if text.byte_len(data) > 4096 { return err("chart exceeds 4096 bytes"); }
+    let record: Record = json.decode(data)?;
+    if list_len(record.tiles) != ROWS*COLS { return err("expected a 16 by 11 chart"); }
+    for stamp in record.tiles { if stamp > 8 { return err("unknown tile"); } }
+    let model = paper("Map","day")?;
+    let bound = f.bind(model,[("title",record.title),("light",record.light)])?;
+    let checked = f.commit(bound)?;
+    ok(Chart(f.value(checked,"title")?,f.value(checked,"light")?,g.from_cells(COLS,record.tiles)?))
+}
+
+fn tools() -> result<ui.Desktop> {
+    let data = f.create([
+        f.choice("tool","Brush","draw",[("draw","Pencil"),("fill","Fill area"),("sample","Pick a tile")]),
+        f.toggle("guides","Show grid",false)
+    ])?;
+    let v = ui.panel(data,[
+        ui.button("project","Project",l.Rect(232,17,91,36)),
+        ui.button("edit","Edit",l.Rect(332,17,70,36)),
+        ui.button("view","View",l.Rect(411,17,70,36)),
+        ui.button("undo","Undo",l.Rect(506,17,72,36)),
+        ui.button("redo","Redo",l.Rect(587,17,72,36)),
+        ui.button("info","Chart settings",l.Rect(798,17,132,36)),
+        ui.button("save","Save",l.Rect(940,17,90,36)),
+        ui.control("tool",l.Rect(807,129,216,68)),
+        ui.control("guides",l.Rect(807,493,216,62)),
+        ui.button("swap","Flip horizontally",l.Rect(807,568,216,36))
+    ])?;
+    ui.desktop(ui.view(v,list<ui.Pane>())?,l.Rect(0,0,1060,684),34)
+}
+
+fn studio(Chart doc) -> result<Studio> {
+    ok(Studio(tools()?,h.start(doc,64),doc,doc,3,false,none(),"Drag to paint. Use 1 to 9 for tiles."))
+}
+
+fn start() -> result<Studio> {
+    let response = storage.load_versioned(APP,"chart",1);
+    if let ok(slot) = response {
+        if let some(old) = slot {
+            if let ok(chart) = import_chart(old.data) { return studio(chart); }
+            let mut fallback = studio(stock()?)?;
+            fallback.note = "Could not read the local chart. Showing the original.";
+            return ok(fallback);
+        }
+    }
+    studio(stock()?)
+}
+
+fn top_panel(Studio s) -> ui.Panel {
+    ui.view_panel(ui.front(s.desktop).view)
+}
+
+fn menu(mut Studio s, text name) -> result<Studio> {
+    let mut items = list<ui.Command>();
+    let mut x = 232;
+    if name == "project" {
+        items = [
+            ui.Command("new","New chart","",true,false),
+            ui.Command("info","Chart settings","",true,false),
+            ui.Command("save","Save locally","Ctrl+S",true,false),
+            ui.Command("revert","Revert to saved","",s.draft != s.saved,false),
+            ui.Command("example","Original islands","",true,false)
+        ];
+    } else if name == "edit" {
+        x = 332;
+        items = [
+            ui.Command("undo","Undo","Ctrl+Z",h.can_undo(s.changes),false),
+            ui.Command("redo","Redo","Ctrl+Y",h.can_redo(s.changes),false),
+            ui.Command("swap","Flip horizontally","",true,false),
+            ui.Command("flood","Fill entire chart","",true,false)
+        ];
+    } else {
+        x = 411;
+        let guides = f.checked(ui.model(top_panel(s)),"guides")?;
+        let tone = s.draft.light;
+        items = [
+            ui.Command("guides","Show grid","G",true,guides),
+            ui.Command("morning","Sunrise","",true,tone=="morning"),
+            ui.Command("day","Noon","",true,tone=="day"),
+            ui.Command("eve","Dusk","",true,tone=="eve")
+        ];
+    }
+    s.desktop = ui.open_menu(s.desktop,l.Rect(x,17,70,39),238,items,none())?;
+    ok(s)
+}
+
+fn sheet(mut Studio s, text name) -> result<Studio> {
+    let fresh = name == "new";
+    let caption = if fresh { "New chart" } else { "Chart settings" };
+    let title = if fresh { "" } else { s.draft.title };
+    let data = paper(title,s.draft.light)?;
+    let v = ui.panel(data,[
+        ui.control("title",l.Rect(336,228,388,66)),
+        ui.control("light",l.Rect(336,307,388,66)),
+        ui.button("back","Cancel",l.Rect(469,396,106,38)),
+        ui.submit("accept",if fresh { "Create" } else { "Apply" },l.Rect(585,396,139,38))
+    ])?;
+    s.desktop = ui.push_dialog(s.desktop,caption,ui.view(v,list<ui.Pane>())?)?;
+    ok(s)
+}
+
+fn confirm(mut Studio s, text code) -> result<Studio> {
+    let title = if code == "flood" { "Fill every cell with this tile?" }
+        else if code == "example" { "Restore the original islands?" }
+        else { "Return to the last saved chart?" };
+    let data = f.create(list<f.Field>())?;
+    let p = ui.panel(data,[
+        ui.button("back","Cancel",l.Rect(358,330,146,40)),
+        ui.button(code+"!","Continue",l.Rect(516,330,186,40))
+    ])?;
+    s.desktop = ui.push_dialog(s.desktop,title,ui.view(p,list<ui.Pane>())?)?;
+    ok(s)
+}
+
+fn remember(mut Studio s, Chart doc, text message) -> Studio {
+    s.draft = doc;
+    s.changes = h.record_if_changed(s.changes,doc);
+    s.note = message;
+    s.painting = false;
+    s.last = none();
+    s
+}
+
+fn toggle_grid(mut Studio s) -> result<Studio> {
+    let layer = ui.front(s.desktop);
+    let old = ui.model(top_panel(s));
+    let data = f.edit(old,"guides",if f.checked(old,"guides")? { "0" } else { "1" })?;
+    let v = ui.view_replace(layer.view,data,ui.controls(top_panel(s)),list<ui.Pane>())?;
+    s.desktop = ui.set_front(s.desktop,v);
+    ok(s)
+}
+
+fn command(mut Studio s, text code) -> result<Studio> {
+    if code == "" { return ok(s); }
+    if code == "back" {
+        s.desktop = ui.close_dialog(s.desktop)?;
+        return ok(s);
+    }
+    if code == "project" || code == "edit" || code == "view" { return menu(s,code); }
+    if code == "info" || code == "new" { return sheet(s,code); }
+    if code == "flood" || code == "example" || code == "revert" { return confirm(s,code); }
+    if code == "guides" { return toggle_grid(s); }
+    if code == "undo" || code == "redo" {
+        if (code=="undo" && !h.can_undo(s.changes)) || (code=="redo" && !h.can_redo(s.changes)) {
+            s.note = if code=="undo" { "Nothing to undo" } else { "Nothing to redo" };
+            return ok(s);
+        }
+        s.changes = if code == "undo" { h.undo(s.changes) } else { h.redo(s.changes) };
+        s.draft = s.changes.current;
+        s.note = if code == "undo" { "Undo" } else { "Redo" };
+        return ok(s);
+    }
+    let mut chart = s.draft;
+    if code == "accept" {
+        let data = f.commit(ui.model(top_panel(s)))?;
+        if ui.front(s.desktop).name == "New chart" { chart.field = g.filled(COLS,ROWS,0)?; }
+        chart.title = text.trim(f.value(data,"title")?);
+        chart.light = f.value(data,"light")?;
+        s.desktop = ui.close_dialog(s.desktop)?;
+        return ok(remember(s,chart,"Updated the chart"));
+    }
+    if code == "flood!" || code == "example!" || code == "revert!" {
+        s.desktop = ui.close_dialog(s.desktop)?;
+        if code == "example!" { chart = stock()?; }
+        if code == "revert!" { chart = s.saved; }
+        if code == "flood!" { chart.field = g.filled(COLS,ROWS,s.brush)?; }
+        return ok(remember(s,chart,"Updated the map. Undo to restore it."));
+    }
+    if code == "swap" {
+        let old = chart.field.cells;
+        chart.field.cells = [for i in 0..ROWS*COLS { old[(i/COLS+1)*COLS-1-i%COLS] }];
+        return ok(remember(s,chart,"Mirrored the map"));
+    }
+    if code == "day" || code == "morning" || code == "eve" {
+        chart.light = code;
+        return ok(remember(s,chart,"Changed the light"));
+    }
+    if code == "save" {
+        match storage.save_versioned(APP,"chart",1,export_chart(chart)?) {
+            ok(_) {
+                s.saved = chart;
+                s.note = if storage.persistent() { "Saved on this device" } else { "Saved for this session" };
+            }
+            err(_) { s.note = "Save failed. Your unsaved map is still open."; }
+        }
+    }
+    ok(s)
+}
+
+fn palette(int i) -> l.Rect {
+    l.Rect(807+i%3*75,238+i/3*79,66,68)
+}
+
+fn which(int x, int y) -> option<g.Cell> {
+    if x < LEFT || y < TOP || x >= LEFT+COLS*CELL || y >= TOP+ROWS*CELL { return none(); }
+    some(g.Cell((x-LEFT)/CELL,(y-TOP)/CELL))
+}
+
+fn stamp(mut Studio s, int i) -> Studio {
+    s.brush = i;
+    s.note = "Tile selected. Press and drag on the chart.";
+    s
+}
+
+fn paint(mut Studio s, option<g.Cell> pos, bool down, bool held, bool up) -> result<Studio> {
+    if down {
+        s.painting = is_some(pos);
+        s.last = none();
+    }
+    if !s.painting { return ok(s); }
+    if let some(c) = pos {
+        let field = s.draft.field;
+        let tool = f.value(ui.model(top_panel(s)),"tool")?;
+        if down && tool == "sample" {
+            s.painting = false;
+            let p = top_panel(s);
+            let data = f.edit(ui.model(p),"tool","draw")?;
+            let v = ui.view_replace(ui.front(s.desktop).view,data,ui.controls(p),list<ui.Pane>())?;
+            s.desktop = ui.set_front(s.desktop,v);
+            return ok(stamp(s,option_ok_or(g.get(field,c.x,c.y),"map bounds")?));
+        }
+        if down && tool == "fill" {
+            s.draft.field = option_ok_or(g.flood_fill(field,c.x,c.y,s.brush),"fill bounds")?;
+            return ok(remember(s,s.draft,"Filled the connected area"));
+        }
+        if (down || held || up) && pos != s.last {
+            let points = g.line(field,option_unwrap_or(s.last,c),c);
+            s.draft.field = option_ok_or(g.with_cells(field,points,s.brush),"paint bounds")?;
+        }
+    }
+    s.last = pos;
+    if up || (!held && !down) {
+        return ok(remember(s,s.draft,"Painted one stroke"));
+    }
+    ok(s)
+}
+
+fn handle_action(Studio s, bool field) -> result<Studio> {
+    if !field {
+        if let some(item) = ui.chosen(s.desktop) { return command(s,item.name); }
+    }
+    if let some(code) = ui.action(top_panel(s)) { return command(s,code); }
+    ok(s)
+}
+
+fn update(mut Studio s, art.Input e) -> result<Studio> {
+    let popup = ui.popup(s.desktop);
+    let mut field = false;
+    if let some(m) = popup { field = is_some(m.field); }
+    let blocked = is_some(popup) || ui.front(s.desktop).name != "";
+    let captured = ui.view_captured(ui.front(s.desktop).view);
+    s.desktop = art.desktop_input(s.desktop,e,e.frame*25)?;
+    if blocked || captured {
+        return handle_action(s,field);
+    }
+    if s.painting && art.pressed(e,"Escape") {
+        s.draft = s.changes.current;
+        s.painting = false;
+        s.last = none();
+        s.note = "Stroke cancelled";
+        return ok(s);
+    }
+    if !s.painting && !ui.view_captured(ui.front(s.desktop).view) && is_none(ui.popup(s.desktop)) {
+        let chord = art.down(e,"LeftCtrl") || art.down(e,"RightCtrl") ||
+            art.down(e,"LeftGui") || art.down(e,"RightGui");
+        if chord {
+            if art.pressed(e,"Z") { return command(s,if art.down(e,"LeftShift") || art.down(e,"RightShift") { "redo" } else { "undo" }); }
+            if art.pressed(e,"Y") { return command(s,"redo"); }
+            if art.pressed(e,"S") { return command(s,"save"); }
+        } else {
+            if art.pressed(e,"G") { return command(s,"guides"); }
+            for i in 0..9 {
+                if e.text == int_text(i+1) { s = stamp(s,i); }
+            }
+        }
+    }
+    let x = if e.clicked { e.click_x } else { e.mouse_x };
+    let y = if e.clicked { e.click_y } else { e.mouse_y };
+    let px = math.saturating_int(x);
+    let py = math.saturating_int(y);
+    if e.left_pressed {
+        for i in 0..9 {
+            if l.contains(palette(i),px,py) { return ok(stamp(s,i)); }
+        }
+    }
+    if s.painting || is_some(which(px,py)) && e.left_pressed {
+        return paint(s,which(px,py),e.left_pressed,e.left,e.left_released);
+    }
+    handle_action(s,field)
+}
+
+copy struct Paint(int water, int ripple, int shallows, int edge, int sand,
+    int moss, int grass, int pine, int leaf, int stone, int sky, int roof);
+
+fn colors(text time) -> Paint {
+    if time == "eve" {
+        return Paint(0x38517c,0x6b82ae,0x6080a3,0xe49e93,0xe8c296,
+            0x42666b,0x71997f,0x183952,0x366165,0x71657b,0xffd6bf,0xd96158);
+    }
+    if time == "day" {
+        return Paint(0x40a8c6,0x9ae0e8,0x89e0d9,0xe5f8dd,0xf9e7a7,
+            0x60b481,0x9cdb82,0x136055,0x218369,0x7c9b91,0xfffcdf,0xdf5342);
+    }
+    Paint(SEA,0xa4e4db,0x9bdcc6,0xfff1c4,0xf2d593,
+        0x7fad62,0xb1ce75,0x205754,0x357866,0x778d83,0xfffae4,CORAL)
+}
+
+fn triangle(art.Frame p, f32 x, f32 y, f32 half, f32 height, int ink) -> result<unit> {
+    art.triangle(p,art.Vec2(x-half,y),art.Vec2(x+half,y),art.Vec2(x,y-height),ink)
+}
+
+fn pine(art.Frame p, f32 x, f32 y, Paint c) -> result<unit> {
+    art.rect(p,x-1.0,y-6.0,3,7,0x74583e)?;
+    triangle(p,x,y-4.0,8.0,14.0,c.pine)?;
+    triangle(p,x,y-10.0,6.5,13.0,c.leaf)?;
+    art.triangle(p,art.Vec2(x-6.0,y-10.0),art.Vec2(x,y-22.0),art.Vec2(x,y-10.0),c.pine)
+}
+
+fn picture(art.Frame p, f32 x, f32 y, int id, Paint c) -> result<unit> {
+    if id == 0 {
+        art.line(p,x-7.0,y+2.0,x+4.0,y+2.0,c.ripple)?;
+        return art.line(p,x-1.0,y-2.0,x+9.0,y-2.0,c.ripple);
+    }
+    if id == 1 {
+        art.circle(p,x-4.0,y-1.0,2.0,0xdaab6c)?;
+        art.circle(p,x+4.0,y+2.0,1.0,0xdaab6c)?;
+        return art.circle(p,x+2.0,y-6.0,1.0,c.sky);
+    }
+    if id == 2 {
+        for i in 0..3 {
+            let a = x+math.from_int(6*i)-6.0;
+            let b = y+math.from_int(i%2)*7.0-3.0;
+            art.rect(p,a,b,2,5,c.moss)?;
+            art.circle(p,a,b,2.0,if i==1 { SUN } else { c.sky })?;
+        }
+    }
+    if id == 3 {
+        art.rounded_rect(p,x-15.0,y+8.0,32,5,2,c.moss)?;
+        pine(p,x-8.0,y+9.0,c)?;
+        pine(p,x+8.0,y+7.0,c)?;
+        return pine(p,x,y+15.0,c);
+    }
+    if id == 4 {
+        art.rounded_rect(p,x-18.0,y+8.0,36,6,3,c.moss)?;
+        triangle(p,x+9.0,y+9.0,10.0,21.0,0x57726b)?;
+        triangle(p,x-4.0,y+10.0,14.0,27.0,c.stone)?;
+        art.triangle(p,art.Vec2(x-4.0,y-16.0),art.Vec2(x+9.0,y+9.0),art.Vec2(x-4.0,y+10.0),c.pine)?;
+        triangle(p,x-4.0,y-6.0,6.0,11.0,c.sky)?;
+        return triangle(p,x+9.0,y-5.0,4.0,7.0,c.sky);
+    }
+    if id == 5 {
+        art.rounded_rect(p,x-15.0,y+8.0,32,6,3,c.moss)?;
+        art.rect(p,x-12.0,y-4.0,24,16,c.sky)?;
+        art.rect(p,x+6.0,y-12.0,4,9,c.pine)?;
+        triangle(p,x,y-2.0,16.0,14.0,c.roof)?;
+        art.rect(p,x-3.0,y+3.0,6,9,0x885440)?;
+        art.rect(p,x-10.0,y+2.0,4,4,c.water)?;
+        return art.rect(p,x+6.0,y+2.0,4,4,c.water);
+    }
+    if id == 6 {
+        art.rounded_rect(p,x-12.0,y+12.0,24,4,2,c.stone)?;
+        art.rect(p,x-6.0,y-8.0,12,21,c.sky)?;
+        art.rect(p,x-6.0,y-3.0,12,5,c.roof)?;
+        art.rect(p,x-2.0,y+6.0,4,7,INK)?;
+        art.rect(p,x-9.0,y-10.0,18,3,INK)?;
+        art.rect(p,x-5.0,y-16.0,10,6,SUN)?;
+        return triangle(p,x,y-16.0,9.0,5.0,c.roof);
+    }
+    if id == 8 {
+        art.line_thick(p,x-15.0,y+12.0,x+16.0,y+12.0,2.0,c.ripple)?;
+        art.rect(p,x-1.0,y-16.0,2,25,INK)?;
+        art.triangle(p,art.Vec2(x-3.0,y-14.0),art.Vec2(x-3.0,y+3.0),art.Vec2(x-14.0,y+3.0),c.sky)?;
+        art.triangle(p,art.Vec2(x+2.0,y-11.0),art.Vec2(x+13.0,y+3.0),art.Vec2(x+2.0,y+3.0),c.roof)?;
+        art.rect(p,x-13.0,y+5.0,27,3,INK)?;
+        return art.rect(p,x-10.0,y+8.0,21,2,INK);
+    }
+    ok(())
+}
+
+fn coast(int id) -> bool { id>0 && id<7 }
+
+fn rock(int id) -> bool { id==1 || id==6 }
+
+fn floor_color(int id, Paint c) -> int {
+    if !coast(id) { return c.water; }
+    if rock(id) { return c.sand; }
+    c.grass
+}
+
+fn pier(art.Frame p, f32 x, f32 y, bool hpath, bool vpath) -> result<unit> {
+    if hpath {
+        art.rect(p,x-22.0,y-8.0,44,16,0x755642)?;
+        for i in 0..6 {
+            art.rect(p,x-21.0+math.from_int(i*7),y-6.0,6,12,0xe2aa6e)?;
+        }
+        art.rect(p,x-20.0,y-9.0,4,18,0x935b38)?;
+    }
+    if vpath {
+        art.rect(p,x-8.0,y-22.0,16,44,0x755642)?;
+        for i in 0..6 {
+            art.rect(p,x-6.0,y-21.0+math.from_int(i*7),12,6,0xe2aa6e)?;
+        }
+        art.rect(p,x-9.0,y-20.0,18,4,0x935b38)?;
+    }
+    ok(())
+}
+
+fn land(art.Frame p, list<int> cells, int i, Paint c, int pass) -> result<unit> {
+    let id = cells[i];
+    let col = i%COLS;
+    let row = i/COLS;
+    let x = math.from_int(col*CELL+22);
+    let y = math.from_int(row*CELL+22);
+    if pass<3 && !coast(id) { return ok(()); }
+    if pass==0 { return art.rounded_rect(p,x-30.0,y-30.0,60,60,18,c.shallows); }
+    if pass==1 { return art.rounded_rect(p,x-25.0,y-25.0,50,50,13,c.edge); }
+    let left = if col==0 { 0 } else { cells[i-1] };
+    let right = if col+1==COLS { 0 } else { cells[i+1] };
+    let up = if row==0 { 0 } else { cells[i-COLS] };
+    let down = if row+1==ROWS { 0 } else { cells[i+COLS] };
+    if pass==2 {
+        let color = floor_color(id,c);
+        art.rounded_rect(p,x-22.0,y-22.0,44,44,11,color)?;
+        if coast(left) { art.rect(p,x-22.0,y-22.0,22,44,color)?; }
+        if coast(right) { art.rect(p,x,y-22.0,22,44,color)?; }
+        if coast(up) { art.rect(p,x-22.0,y-22.0,44,22,color)?; }
+        if coast(down) { art.rect(p,x-22.0,y,44,22,color)?; }
+        if !coast(down) { art.rounded_rect(p,x-14.0,y+17.0,28,3,1,if rock(id) { 0xd6b070 } else { c.moss })?; }
+        return ok(());
+    }
+    if id==7 {
+        let across = left==7 || right==7;
+        let along = up==7 || down==7;
+        return pier(p,x,y,across || !along,along);
+    }
+    if id==0 {
+        let shift = math.from_int((i*19+col*3)%25);
+        if i%3==2 { return ok(()); }
+        return picture(p,x-12.0+shift,y-8.0+math.from_int((7*i)%17),id,c);
+    }
+    if id==1 && i%2==0 { return ok(()); }
+    picture(p,x,y,id,c)
+}
+
+fn chart_image(Chart doc) -> result<art.Sprite> {
+    // A tile on an edge clips its foam to the map, even in a corner.
+    let p = art.frame(CELL*COLS,CELL*ROWS)?;
+    let c = colors(doc.light);
+    art.clear(p,c.water);
+    for pass in 0..4 {
+        for i in 0..COLS*ROWS { land(p,doc.field.cells,i,c,pass)?; }
+    }
+    art.freeze(p)
+}
+
+fn draw_map(art.Frame page, art.Sprite image, bool guides, option<g.Cell> over) -> result<unit> {
+    art.blit(page,image,44.0,128.0,704,484)?;
+    if guides {
+        for i in 1..COLS { art.blend_rect(page,math.from_int(LEFT+i*CELL),128.0,1,484,INK,52)?; }
+        for i in 1..ROWS { art.blend_rect(page,44.0,math.from_int(TOP+i*CELL),704,1,INK,52)?; }
+    }
+    art.outline(page,43.0,127.0,706,486,INK)?;
+    if let some(cell) = over {
+        let x = math.from_int(LEFT+cell.x*CELL);
+        let y = math.from_int(TOP+cell.y*CELL);
+        art.blend_rect(page,x,y,44,44,0xffffff,42)?;
+        art.outline(page,x,y,44,44,INK)?;
+        art.outline(page,x+1.0,y+1.0,42,42,SALT)?;
+    }
+    ok(())
+}
+
+fn caption(art.Frame p, int x, int y, text label, int color) -> result<unit> {
+    art.label(p,math.from_int(x),math.from_int(y),label,color,art.typeface("comfortable",1))
+}
+
+fn headline(art.Frame p, int x, int y, text label, int color) -> result<unit> {
+    art.label(p,math.from_int(x),math.from_int(y),label,color,art.typeface("comfortable",2))
+}
+
+fn wheel(art.Frame p, f32 x, f32 y) -> result<unit> {
+    art.circle(p,x,y,18.0,TEAL)?;
+    art.circle(p,x,y,14.0,SALT)?;
+    art.triangle(p,art.Vec2(x-4.0,y-2.0),art.Vec2(x+9.0,y-10.0),art.Vec2(x+4.0,y+2.0),CORAL)?;
+    art.triangle(p,art.Vec2(x-4.0,y-2.0),art.Vec2(x-9.0,y+10.0),art.Vec2(x+4.0,y+2.0),INK)?;
+    art.circle(p,x,y,2.0,SALT)
+}
+
+fn stamps(art.Frame p, int brush, Paint c, bool hot, int x, int y) -> result<unit> {
+    let names = ["Sea","Sand","Lawn","Pines","Ridge","House","Light","Dock","Sail"];
+    for i,name in names {
+        let r = palette(i);
+        let left = math.from_int(r.x);
+        let top = math.from_int(r.y);
+        let selected = i==brush;
+        let over = hot && l.contains(r,x,y);
+        let paper = if selected { INK } else if over { 0x8ed4bc } else { 0xe2e6cf };
+        art.rounded_rect(p,left,top,66,68,8,paper)?;
+        art.rounded_rect(p,left+3.0,top+3.0,60,42,5,floor_color(i,c))?;
+        if i==7 {
+            pier(p,left+33.0,top+24.0,true,false)?;
+        } else {
+            picture(p,left+33.0,top+25.0,i,c)?;
+        }
+        let ink = if selected { SALT } else { INK };
+        caption(p,r.x+(66-text.char_count(name)*7)/2,r.y+49,name,ink)?;
+        if selected { art.rounded_outline(p,left+1.0,top+1.0,64,66,7,INK)?; }
+    }
+    ok(())
+}
+
+fn tray(art.Frame page, Studio s, art.Input e, bool free) -> result<unit> {
+    let px = math.saturating_int(e.mouse_x);
+    let py = math.saturating_int(e.mouse_y);
+    art.rounded_rect(page,788.0,88.0,254,544,14,0xc6ccb8)?;
+    art.rounded_rect(page,786.0,85.0,254,544,14,PAPER)?;
+    caption(page,807,101,"DRAWING TOOLS",TEAL)?;
+    art.rect(page,807.0,118.0,216,1,0xd3d7bf)?;
+    caption(page,807,210,"TILES",INK)?;
+    caption(page,929,210,"1 - 9",SMOKE)?;
+    stamps(page,s.brush,colors(s.draft.light),free,px,py)?;
+    art.rect(page,807.0,483.0,216,1,0xd3d7bf)?;
+    caption(page,808,646,"64-step undo   /   G for grid",SMOKE)
+}
+
+struct Screen(Studio session, art.Sprite chart, int hover);
+
+fn highlight(art.Input e, bool free) -> int {
+    if !free { return 0; }
+    let x = math.saturating_int(e.mouse_x);
+    let y = math.saturating_int(e.mouse_y);
+    if let some(cell) = which(x,y) { return 10+cell.y*COLS+cell.x; }
+    for i in 0..9 {
+        if l.contains(palette(i),x,y) { return i+1; }
+    }
+    0
+}
+
+fn frame(art.Frame page, art.Input e, Screen previous) -> result<option<Screen>> {
+    let s = update(previous.session,e)?;
+    let old = previous.session;
+    let free = is_none(ui.popup(s.desktop)) && ui.front(s.desktop).name=="";
+    let over = highlight(e,free);
+    // Lantern preserves the drawing surface between callbacks. Keep
+    // processing events even when the visible state has not changed.
+    if e.frame>0 && previous.hover==over && s.desktop==old.desktop &&
+        s.brush==old.brush && s.note==old.note && s.draft==old.draft && s.saved==old.saved {
+        return ok(some(Screen(s,previous.chart,over)));
+    }
+    let image = if old.draft.light == s.draft.light && old.draft.field == s.draft.field {
+        previous.chart
+    } else { chart_image(s.draft)? };
+    let panel = ui.view_panel(ui.layers(s.desktop)[0].view);
+    let guides = f.checked(ui.model(panel),"guides")?;
+    let hit = if free { which(math.saturating_int(e.mouse_x),math.saturating_int(e.mouse_y)) }
+        else { none::<g.Cell>() };
+    art.clear(page,0xdde4d4);
+    art.rect(page,0.0,0.0,1060,70,INK)?;
+    wheel(page,39.0,35.0)?;
+    headline(page,67,21,"Tern Atlas",PAPER)?;
+    let dirty = s.draft != s.saved;
+    art.circle(page,685.0,35.0,4.0,if dirty { SUN } else { LIGHT })?;
+    caption(page,697,27,if dirty { "Modified" } else { "Ready" },SALT)?;
+    art.rounded_rect(page,24.0,88.0,744,544,14,0xc6ccb8)?;
+    art.rounded_rect(page,22.0,85.0,744,544,14,PAPER)?;
+    headline(page,44,92,s.draft.title,INK)?;
+    let light = if s.draft.light=="morning" { "SUNRISE" } else if s.draft.light=="day" { "NOON" } else { "DUSK" };
+    caption(page,575,100,f"{light}  /  16 x 11",TEAL)?;
+    draw_map(page,image,guides,hit)?;
+    tray(page,s,e,free)?;
+    art.circle(page,36.0,654.0,4.0,TEAL)?;
+    caption(page,51,646,s.note,INK)?;
+    if let some(cell) = hit { caption(page,640,646,f"X {cell.x+1}   Y {cell.y+1}",TEAL)?; }
+    let style = art.PanelStyle(PAPER,INK,SMOKE,0xc0c7af,0xe0edda,
+        TEAL,0xffffff,0xb44024,0xb2e4cf);
+    art.draw_desktop(page,s.desktop,style)?;
+    ok(some(Screen(s,image,over)))
+}
+
+fn main() -> result<unit> {
+    let s = start()?;
+    let mut window = art.window("Tern Atlas",1060,684);
+    window.fps = 40;
+    window.text_input = true;
+    art.run(window,Screen(s,chart_image(s.draft)?,0),frame)
+}
+
+fn tap(mut Studio s, ui.Event input) -> result<Studio> {
+    let old = ui.popup(s.desktop);
+    let mut field = false;
+    if let some(m) = old { field = is_some(m.field); }
+    s.desktop = ui.dispatch(s.desktop,input,0)?;
+    handle_action(s,field)
+}
+
+fn test_studio_edits() -> result<unit> {
+    let original = stock()?;
+    let mut s = studio(original)?;
+    s = paint(s,which(45,130),true,true,false)?;
+    s = paint(s,which(747,130),false,true,false)?;
+    if h.can_undo(s.changes) { return err("drag recorded early"); }
+    s = paint(s,none(),false,false,true)?;
+    let drawn = s.draft;
+    if drawn.field.cells[..16] != [3;16] { return err("missing intermediate tiles"); }
+    s = command(s,"undo")?;
+    if s.draft != original || h.can_undo(s.changes) { return err("stroke grouping"); }
+    s = command(s,"redo")?;
+    if s.draft != drawn { return err("redo lost stroke"); }
+    s = command(command(s,"swap")?,"swap")?;
+    if s.draft != drawn { return err("mirror changed cells"); }
+    s = command(s,"flood")?;
+    s = tap(s,ui.key(ui.Key::Escape))?;
+    if s.draft != drawn { return err("cancelled fill"); }
+    s = command(command(s,"flood")?,"flood!")?;
+    if s.draft.field.cells != [3;176] { return err("wrong filled tile"); }
+    s = command(s,"undo")?;
+    if s.draft != drawn { return err("undo fill"); }
+    ok(())
+}
+
+fn test_studio_dialogs() -> result<unit> {
+    let original = stock()?;
+    let mut s = studio(original)?;
+    let enter = ui.key(ui.Key::Enter);
+    s = tap(s,ui.pointer(244,21,true,false,true))?;
+    if is_none(ui.popup(s.desktop)) { return err("project menu"); }
+    s = tap(s,enter)?;
+    s = tap(s,enter)?;
+    if ui.front(s.desktop).name != "New chart" || s.draft != original {
+        return err("an empty title was accepted");
+    }
+    s = tap(s,ui.typing("Dune"))?;
+    s = tap(s,ui.key(ui.Key::Tab))?;
+    s = tap(s,enter)?;
+    s = tap(s,ui.typing("du"))?;
+    s = tap(s,enter)?;
+    if s.draft != original || ui.front(s.desktop).name != "New chart" {
+        return err("choice escaped the dialog");
+    }
+    s = tap(s,ui.pointer(622,410,true,false,true))?;
+    if s.draft.title != "Dune" || s.draft.light != "eve" || s.draft.field.cells != [0;176] {
+        return err("new chart settings");
+    }
+    s = command(s,"undo")?;
+    if s.draft != original { return err("new chart overwrote history"); }
+    let docs = export_chart(original)?;
+    if import_chart(docs)? != original || is_ok(import_chart("{}")) ||
+        is_ok(import_chart(json.encode_record(Record("","day",[0;176]))?)) ||
+        is_ok(import_chart(json.encode_record(Record("Map","day",[9;176]))?)) ||
+        is_ok(import_chart(json.encode_record(Record("Map","",[0;176]))?)) {
+        return err("saved chart validation");
+    }
+    ok(())
+}
+
+fn test_studio_tools() -> result<unit> {
+    let original = stock()?;
+    let mut s = studio(original)?;
+    // Open the brush list, choose the last item, then sample a sail.
+    s = tap(s,ui.pointer(818,153,true,false,true))?;
+    s = tap(s,ui.key(ui.Key::End))?;
+    s = tap(s,ui.key(ui.Key::Enter))?;
+    s = paint(s,some(g.Cell(8,1)),true,false,true)?;
+    if s.brush != 8 || f.value(ui.model(top_panel(s)),"tool")? != "draw" ||
+        h.can_undo(s.changes) { return err("pick must switch back to pencil"); }
+    // Leaving the canvas breaks a stroke without ending its undo group.
+    s = paint(s,some(g.Cell(0,0)),true,true,false)?;
+    s = paint(s,none(),false,true,false)?;
+    s = paint(s,some(g.Cell(15,0)),false,false,true)?;
+    if g.get(s.draft.field,8,0) != some(0) || g.get(s.draft.field,15,0) != some(8) ||
+        command(s,"undo")?.draft != original { return err("dragged outside the map"); }
+    if is_some(which(43,128)) || is_some(which(748,130)) || is_some(which(50,612)) ||
+        which(747,611) != some(g.Cell(15,10)) { return err("outside edges"); }
+    ok(())
+}

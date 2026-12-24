@@ -241,6 +241,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Tide Pool](docs/lantern.md#bank-a-pearl-through-the-reefs) | Aim a pearl at three stars, use the reef walls for bank shots and navigate moving obstacles. |
 | [Night Ferry](examples/lantern/night_ferry.rv) | Click a beacon to chart a course around the islands. Press Space to visit the nearest reachable beacon. |
 | [Print Studio](examples/lantern/print_studio.rv) | Edit a poster with a mouse or keyboard, change inks and save an edition locally. |
+| [Tern Atlas](docs/lantern.md#edit-a-chart-in-tern-atlas) | Draw island maps with a tile palette, searchable menus, modal settings and 64 undo steps. |
 | [Loop Room](examples/lantern/loop_room.rv) | Paint notes, mix six voices in [nested panes](docs/lantern.md#mix-a-loop-in-nested-panes) and save a loop. |
 | [Signal Desk](examples/lantern/signal_desk.rv) | Filter and sort a [virtual table](docs/api/datagrid.md), pin a detail chart and copy a range as CSV. |
 | [File server](examples/web/download.rv) | Run `build/rustv1 run examples/web/download.rv -- README.md` for a local download with [resumable byte ranges](docs/api/http_stream.md#resume-a-download). |

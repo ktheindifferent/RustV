@@ -462,7 +462,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "dsp": [(ROOT / "core/dsp.rv").read_text()],
                  "html": [(ROOT / "core/html.rv").read_text()],
                  "webapp": [(ROOT / "core/webapp.rv").read_text()],
-                 "ui": [(ROOT / "core/ui.rv").read_text(), (ROOT / "core/ui_view.rv").read_text()],
+                 "ui": [(ROOT / "core/ui.rv").read_text(), (ROOT / "core/ui_view.rv").read_text(), (ROOT / "core/ui_overlay.rv").read_text()],
                  "datagrid": [(ROOT / "core/datagrid.rv").read_text()],
                  "layout": [(ROOT / "core/layout.rv").read_text()],
                  "forms": [(ROOT / "core/forms.rv").read_text()],

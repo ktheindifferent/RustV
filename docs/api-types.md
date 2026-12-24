@@ -418,6 +418,26 @@ The pressed or captured `ui.Control item` and the pointer pixel `int x`, `int y`
 
 The `text pane` and `bool horizontal` identify a scrollbar. Both `layout.Rect track` and `option<layout.Rect> thumb` are clipped to the screen area of enclosing panes. The `bool dragging` flag marks a held thumb.
 
+### `ui.Desktop`
+
+A root form, optional dialogs and a popup. Keep the returned snapshot after each [input step](api/ui.md#open-a-menu-or-dialog).
+
+### `ui.Layer`
+
+A dialog's `text name` and `ui.View view`. The root uses an empty name. Read the top layer with `ui.front`.
+
+### `ui.Command`
+
+The `text name` identifies the command, `text label` gives the visible caption and `text hint` holds optional shortcut text. Only an item with `bool enabled` set can be chosen. Use `bool checked` to mark a setting already in effect.
+
+### `ui.MenuRow`
+
+A visible command's zero-based `int index` in the full list, its `layout.Rect bounds` and its `ui.Command item`. The `bool active` flag tracks the keyboard highlight. The `bool pressed` flag marks the command which captured the pointer.
+
+### `ui.Menu`
+
+A popup's `layout.Rect bounds` enclose `list<ui.MenuRow> rows`. The `int first` field gives the first visible index in a list of `int total` entries. Read `option<text> field` for a choice list's field name.
+
 ### `http_stream.Decoder`
 
 Opaque state for one [HTTP request](api/http_stream.md#read-a-request). After a successful feed, keep the returned decoder.

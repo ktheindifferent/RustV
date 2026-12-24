@@ -562,6 +562,27 @@ rustv web --replay examples/lantern/trace_scope.json examples/lantern/trace_scop
 
 The horizontal axis counts sample pairs. A gap or a rate change starts another run. The summary follows the visible samples and the trigger count covers the recording. Filtering updates the summary and triggers. The cursor and CSV always use the original readings.
 
+## Edit a chart in Tern Atlas
+
+[Tern Atlas](../examples/lantern/tern_atlas.rv) is a small illustrated map editor. It uses [a desktop](api/ui.md#open-a-menu-or-dialog) for the menus, brush list and settings sheet. The canvas and tile palette have their own pointer handlers.
+
+![Tern Atlas with the drawing tools beside an island map](assets/tern-atlas.png)
+
+Use the Lantern SDK or compiled web export for the 1060 × 684 canvas. For a smaller example that fits the [Playground limits](playground.md#understand-the-browser-target), try [Paper](api/lantern.md#put-a-dialog-above-a-form).
+
+```sh
+rustv run examples/lantern/tern_atlas.rv
+rustv web --replay examples/lantern/tern_atlas.json examples/lantern/tern_atlas.rv -o atlas.html
+```
+
+1. Choose **Pines** or press 4. Drag across the islands. A continuous drag draws a [line](api/grid.md) between samples, even when the pointer moves quickly. Escape cancels a stroke.
+2. Switch **Brush** to **Fill area** to replace connected tiles of the same kind. **Pick a tile** samples a cell and switches back to the pencil.
+3. Open **View**, type `du` to find Dusk and press Enter. Try the same change under **Chart settings**. Escape closes the list and a second Escape cancels the dialog.
+4. Undo and redo with the toolbar or Ctrl+Z and Ctrl+Y. The editor keeps up to 64 [history entries](api/history.md). New charts, lighting changes and whole-map fills are reversible.
+5. Choose **Save** or press Ctrl+S. The title, lighting and 176 cells share one [local save](api/storage.md). **Project** can restore the last save or the original islands.
+
+In the replay, the **Chart settings** form holds a draft title while its lighting list is open. Test this in your own application by pressing and releasing over an underlying button. Use the popup and dialog state from **before** the input step to decide whether the canvas may receive the same click. The replay uses temporary storage.
+
 ## Mix a loop in nested panes
 
 [Loop Room](../examples/lantern/loop_room.rv) is a six-voice step sequencer. Press **Play** and drag across the grid to add notes. Start a drag on a lit pad to erase. Each column lasts an eighth note. Click **Shift steps** to rotate the active loop by one column. Changing the loop length keeps the unused steps for later.

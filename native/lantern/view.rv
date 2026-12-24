@@ -5,6 +5,7 @@ use lantern;
 use std forms;
 use std layout;
 use std math;
+use std text;
 use std ui;
 
 fn _view_caret(ui.View v, ui.Event event) -> result<option<int>> {
@@ -84,4 +85,102 @@ fn draw_view(lantern.Frame page, ui.View view, PanelStyle style) -> result<unit>
         }
     }
     ok(())
+}
+
+// Use the renderer's current text grid and slider padding. While a
+// menu is open, clipboard shortcuts cannot edit the field below it.
+fn desktop_input(mut ui.Desktop d, lantern.Input e, int millis) -> result<ui.Desktop> {
+    let v = ui.front(d).view;
+    let menu = is_some(ui.popup(d));
+    let mut event = if menu { _panel_event(e) } else { _panel_commands(ui.view_panel(v),e)? };
+    if e.left_pressed || e.left || e.left_released {
+        if !menu { event.caret = _view_caret(v,event)?; }
+    } else if e.wheel != 0.0 && event.inside {
+        let pixels = math.saturating_int(math.abs(e.wheel)*48.0+0.5);
+        d = ui.desktop_scroll(d,event.x,event.y,event.shift,e.wheel > 0.0,if pixels == 0 { 1 } else { pixels });
+    }
+    d = ui.dispatch_inset(d,event,millis,9)?;
+    if event.key == ui.Key::Idle && event.committed == "" && !e.left_pressed && !e.left_released {
+        if lantern.pressed(e,"PageUp") || lantern.repeated(e,"PageUp") {
+            return ok(ui.desktop_page(d,event.shift,true));
+        }
+        if lantern.pressed(e,"PageDown") || lantern.repeated(e,"PageDown") {
+            return ok(ui.desktop_page(d,event.shift,false));
+        }
+    }
+    ok(d)
+}
+
+fn _popup_row(lantern.Frame page, layout.Rect r, ui.MenuRow row, PanelStyle style) -> result<unit> {
+    let c = row.item;
+    let x = math.from_int(r.x);
+    let y = math.from_int(r.y);
+    let paper = if row.pressed { style.selection } else if row.active { style.accent } else { style.surface };
+    let ink = if !c.enabled { style.muted } else if row.active && !row.pressed { style.on_accent } else { style.ink };
+    lantern.rect(page,x,y,r.width,r.height,paper)?;
+    if r.height < 16 || r.width < 24 { return ok(()); }
+    let margin = if r.width < 48 { 5 } else { 20 };
+    let top = y+math.from_int((r.height-14)/2);
+    if c.checked && margin == 20 {
+        lantern.rect(page,x+8.0,top+4.0,6,6,ink)?;
+    }
+    let mut space = r.width-margin-10;
+    if c.hint != "" && space >= 64 {
+        let hint = _panel_clean(c.hint,space/14);
+        let width = text.char_count(hint)*7;
+        space -= width+10;
+        let color = if row.active { ink } else { style.muted };
+        _panel_text(page,x+math.from_int(r.width-width-9),top,hint,color,width,false)?;
+    }
+    _panel_text(page,x+math.from_int(margin),top,c.label,ink,space,false)
+}
+
+fn draw_popup(lantern.Frame page, ui.Desktop d, PanelStyle style) -> result<unit> {
+    let some(m) = ui.popup(d) else { return ok(()); };
+    let screen = layout.Rect(0,0,lantern.width(page),lantern.height(page));
+    let some(box) = layout.intersect(screen,m.bounds) else { return ok(()); };
+    let x = math.from_int(box.x);
+    let y = math.from_int(box.y);
+    lantern.blend_rect(page,x+3.0,y+4.0,box.width,box.height,0x06101c,84)?;
+    for row in m.rows {
+        if let some(r) = layout.intersect(screen,row.bounds) {
+            _popup_row(page,r,row,style)?;
+        }
+    }
+    let rows = list_len(m.rows);
+    if rows < m.total && box.width >= 8 && box.height >= 6 {
+        let height = box.height*rows/m.total;
+        let h = if height < 3 { 3 } else { height };
+        let dy = (box.height-h)*m.first/(m.total-rows);
+        lantern.rect(page,x+math.from_int(box.width-5),y+math.from_int(dy),3,h,style.muted)?;
+    }
+    if box.width < 3 || box.height < 3 { return ok(()); }
+    lantern.outline(page,x,y,box.width,box.height,style.border)
+}
+
+fn _dialog_sheet(lantern.Frame page, ui.Layer layer, PanelStyle style) -> result<unit> {
+    let screen = layout.Rect(0,0,lantern.width(page),lantern.height(page));
+    lantern.blend_rect(page,0.0,0.0,screen.width,screen.height,0x07111e,132)?;
+    let some(outer) = ui.view_bounds(layer.view) else { return ok(()); };
+    let some(r) = layout.intersect(screen,outer) else { return ok(()); };
+    let left = math.saturating_sub(r.x,16);
+    let top = math.saturating_sub(r.y,46);
+    let x = math.from_int(left);
+    let y = math.from_int(top);
+    let width = r.x-left+r.width+16;
+    let height = r.y-top+r.height+16;
+    lantern.rect(page,x,y,width,height,style.surface)?;
+    lantern.outline(page,x,y,width,height,style.border)?;
+    if r.y-top >= 32 && width > 30 {
+        _panel_text(page,x+14.0,y+13.0,layer.name,style.ink,width-28,false)?;
+    }
+    ok(())
+}
+
+fn draw_desktop(lantern.Frame page, ui.Desktop d, PanelStyle style) -> result<unit> {
+    for i,layer in ui.layers(d) {
+        if i != 0 { _dialog_sheet(page,layer,style)?; }
+        draw_view(page,layer.view,style)?;
+    }
+    draw_popup(page,d,style)
 }
