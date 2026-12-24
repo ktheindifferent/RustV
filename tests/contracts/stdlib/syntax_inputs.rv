@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std syntax as sx;
+use std test;
+use std text as txt;
+
+fn syntax_inputs(int n) -> list<text> {
+    let names = ["c","cpp","go","java","javascript","python","rust","typescript","tsx"];
+    if n == 0 { return names; }
+    [names[draw(n,40)%list_len(names)]]
+}
+
+fn syntax_body(text lang, text expr) -> text {
+    let both = expr+" + tail(v)";
+    match lang {
+        "java" { "class Main { int f(int v) { return "+both+"; } }" }
+        "go" { "package main\nfunc f(v int) int { return "+both+" }\n" }
+        "c" | "cpp" { "int f(int v) { return "+both+"; }" }
+        "python" { "def f(v):\n    return "+both+"\n" }
+        "rust" { "fn f(v: i32) -> i32 { "+both+" }" }
+        _ { "function f(v) { return "+both+"; }" }
+    }
+}
+
+fn test_syntax_nested_calls() -> result<unit> {
+    trials(|n| {
+        let depth = 1+draw(n,0)%12;
+        let mut expressions = ["v"];
+        for i in 0..depth {
+            let call = "read"+int_text(i)+"("+expressions[i]+")";
+            push(expressions,call);
+        }
+        for lang in syntax_inputs(n) {
+            let kind = match lang {
+                "java" { "method_invocation" }
+                "python" { "call" }
+                _ { "call_expression" }
+            };
+            let key = if lang == "java" { "name" } else { "function" };
+            let tree = sx.parse(lang,syntax_body(lang,expressions[depth]))?;
+            test.equal(list_len(sx.nodes(tree,["ERROR"],1)),0);
+            // The last call is a sibling. It must never appear inside the first.
+            let calls = sx.nodes(tree,[kind,"absent",kind],MAX_INT);
+            test.equal(list_len(calls),depth+1);
+            test.equal(sx.text(calls[depth],MAX_INT),"tail(v)");
+            let limit = draw(n,1)%(depth+3);
+            let prefix = sx.nodes(tree,[kind],limit);
+            test.equal(list_len(prefix),if limit > depth { depth+1 } else { limit });
+            for i, node in prefix { test.equal(node.index,calls[i].index); }
+            for i in 0..depth {
+                let left = depth-i;
+                let expected = expressions[left];
+                let original = calls[i];
+                // Access must use the private slot even if a caller overwrites
+                // every visible field, including both ends of the interval.
+                let mut item = original;
+                item.index = if n%2 == 0 { MAX_INT } else { calls[depth].index };
+                item.after = if n%2 == 0 { 0 } else { MAX_INT };
+                item.start_line = MAX_INT;
+                item.end_line = 0;
+                item.kind = "ERROR";
+                item.field = some("spoofed");
+                test.equal(sx.text(item,MAX_INT),expected);
+                let name = option_ok_or(sx.field(item,key),"missing callee in "+lang)?;
+                let args = option_ok_or(sx.field(item,"arguments"),"missing arguments in "+lang)?;
+                test.equal(sx.text(name,MAX_INT),"read"+int_text(left-1));
+                test.equal(sx.text(args,MAX_INT),"("+expressions[left-1]+")");
+                test.equal(name.field,some(key));
+                test.equal(args.field,some("arguments"));
+                test.expect(is_none(sx.field(item,"spoofed")),"injected label");
+                let pair = sx.children(item);
+                test.equal(list_len(pair),2);
+                test.equal((pair[0].index,pair[1].index),(name.index,args.index));
+                test.equal((name.index,name.after,args.after),(original.index+1,args.index,original.after));
+                let sub = sx.within(item,[kind],MAX_INT);
+                test.equal(list_len(sub),left);
+                test.equal(list_len(sx.within(item,[kind],0)),0);
+                for j, call in sub {
+                    test.equal((call.index,call.after),(calls[i+j].index,calls[i+j].after));
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+// Keep the expected byte widths independent of syntax.text. Check every
+// split through an entire token, including combining and four-byte scalars.
+fn test_syntax_comment_bytes() -> result<unit> {
+    let pieces = ["A","ñ","猫","🪴","e","\u{301}","\t","\u{10ffff}"];
+    let sizes = [1,2,3,4,1,2,1,4];
+    trials(|n| {
+        for lang in syntax_inputs(n) {
+            let start = if lang == "python" { "# " } else { "// " };
+            let lines = draw(n,0)%9;
+            let mut token = start;
+            let mut prefixes = list<text>();
+            for j in 0..txt.byte_len(start) { push(prefixes,txt.take_chars(start,j)); }
+            for j in 0..12 {
+                let part = if n == 0 { j%8 } else { draw(n,j+1)%8 };
+                for k in 0..sizes[part] { push(prefixes,token); }
+                token += pieces[part];
+            }
+            let source = txt.repeat("\n",lines)+token+"\n"+syntax_body(lang,"v");
+            let tree = sx.parse(lang,source)?;
+            let comments = sx.nodes(tree,["comment","line_comment"],MAX_INT);
+            test.equal(list_len(comments),1);
+            let item = comments[0];
+            test.equal((item.start_line,item.end_line),(lines+1,lines+1));
+            for cap, expected in prefixes { test.equal(sx.text(item,cap),expected); }
+            test.equal(sx.text(item,list_len(prefixes)),token);
+            test.equal(sx.text(item,MAX_INT),token);
+            test.equal(txt.byte_len(token),list_len(prefixes));
+        }
+        ok(())
+    })
+}
+
+// Split the source on character boundaries, then insert a fragment that
+// can interrupt a token, shift indentation or close an unrelated construct.
+fn test_syntax_repaired_ranges() -> result<unit> {
+    let edits = ["\0","💻","\u{301}","/*","\r\n\t","@","'","`"+"$"+"{",">>=",
+                 "\\\n",")]}","// Γ\r\n","[]","\"\"\"","~","\u{feff}",""];
+    trials(|n| {
+        for lang in syntax_inputs(n) {
+            let original = syntax_body(lang,"test(名前, other(v))");
+            let count = list_len(txt.codepoints(original));
+            let left = draw(n,0)%(count+1);
+            let right = left+draw(n,1)%(count-left+1);
+            let source = txt.take_chars(original,left)+edits[n%list_len(edits)]+txt.drop_chars(original,right);
+            let tree = sx.parse(lang,source)?;
+            let nodes = sx.nodes(tree,[],MAX_INT);
+            let size = list_len(nodes);
+            test.expect(size > 0,"missing root for "+lang);
+            test.equal(nodes[0].after,size);
+            let mut lines = 1;
+            for point in txt.codepoints(source) { if point == 10 { lines += 1; } }
+            let cap = draw(n,2)%(txt.byte_len(source)+1);
+            for i, node in nodes {
+                test.equal(node.index,i);
+                test.expect(i < node.after && node.after <= size,"repaired subtree bounds");
+                test.expect(node.start_line > 0 && node.start_line <= node.end_line &&
+                            node.end_line <= lines,"repaired source lines");
+                let raw = sx.text(node,MAX_INT);
+                let prefix = sx.text(node,cap);
+                test.expect(raw == "" || is_some(txt.find(source,raw)),"source span");
+                test.expect(txt.byte_len(prefix) <= cap && txt.starts_with(raw,prefix),"text cap");
+                if cap >= txt.byte_len(raw) { test.equal(prefix,raw); }
+                let mut next = i+1;
+                for child in sx.children(node) {
+                    test.equal(child.index,next);
+                    test.expect(child.after <= node.after,"child ends outside parent");
+                    let part = sx.text(child,MAX_INT);
+                    test.expect(part == "" || is_some(txt.find(raw,part)),"child text outside parent");
+                    next = child.after;
+                }
+                test.equal(next,node.after);
+            }
+        }
+        ok(())
+    })
+}
+
+// A quote followed by one fewer hash belongs to the raw string.
+// The scanner must match the original delimiter even across newlines.
+fn test_syntax_raw_delimiters() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%255;
+        let hashes = txt.repeat("#",count);
+        let quotes = "\""+txt.repeat("#",count-1);
+        let pad = txt.repeat("\n ",1+draw(n,0)%4);
+        let body = "A"+quotes+"B\n"+quotes+"C";
+        let marker = if n%2 == 0 { "r" } else { "br" };
+        let literal = marker+hashes+"\""+pad+body+"\""+hashes;
+        let source = "fn f(){ let s = "+literal+"; after(s); }";
+        let tree = sx.parse("rust",source)?;
+        test.equal(list_len(sx.nodes(tree,["ERROR"],1)),0);
+        let items = sx.nodes(tree,["raw_string_literal","string_content","call_expression"],MAX_INT);
+        test.equal(list_len(items),3);
+        test.equal(sx.text(items[0],MAX_INT),literal);
+        test.equal(sx.text(items[1],MAX_INT),body);
+        test.equal(sx.text(items[2],MAX_INT),"after(s)");
+        test.equal(items[1].start_line,2+draw(n,0)%4);
+        test.equal(items[1].end_line,items[1].start_line+1);
+        test.equal(items[0].after,items[1].after);
+        test.expect(items[0].after <= items[2].index,"raw literal consumed its neighbor");
+        ok(())
+    })
+}
+
+fn test_syntax_script_boundaries() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let test_expr = if n%2 == 0 { "key\nin table" } else { "item\ninstanceof Type" };
+        let yes = "."+int_text(draw(n,0)%10);
+        let no = "."+int_text(draw(n,1)%10);
+        let end = if n%2 == 0 { "\u{2028}" } else { "\u{2029}" };
+        let name = "index"+suffix;
+        // A dot before a digit starts the true arm, not a member access.
+        let choice = "ok?"+yes+" : "+no;
+        let source = "const found = "+test_expr+"\n"+name+"()"+end+choice;
+        let tree = sx.parse("javascript",source)?;
+        test.equal(list_len(sx.nodes(tree,["ERROR"],1)),0);
+        let items = sx.nodes(tree,["binary_expression","call_expression","ternary_expression"],MAX_INT);
+        test.equal(list_len(items),3);
+        test.equal(sx.text(items[0],MAX_INT),test_expr);
+        test.equal(sx.text(items[1],MAX_INT),name+"()");
+        test.equal(sx.text(items[2],MAX_INT),choice);
+        let left = option_ok_or(sx.field(items[2],"consequence"),"missing true expression")?;
+        let right = option_ok_or(sx.field(items[2],"alternative"),"missing false expression")?;
+        test.equal((sx.text(left,MAX_INT),sx.text(right,MAX_INT)),(yes,no));
+
+        let title = "Hi "+suffix+" 水 ";
+        let value = "{"+name+"?.value ?? 0}";
+        let markup = "<p>"+title+value+"!</p>";
+        let component = sx.parse("tsx","const View = () => "+markup)?;
+        test.equal(list_len(sx.nodes(component,["ERROR"],1)),0);
+        let parts = sx.nodes(component,["jsx_element","jsx_text","jsx_expression"],MAX_INT);
+        test.equal(list_len(parts),4);
+        for i, expected in [markup,title,value,"!"] {
+            test.equal(sx.text(parts[i],MAX_INT),expected);
+            test.expect(parts[i].after <= parts[0].after,"JSX subtree");
+        }
+        ok(())
+    })
+}

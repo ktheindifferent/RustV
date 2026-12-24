@@ -74,6 +74,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.stats_series": ("stats",),
     "stdlib.storage_session": ("storage",),
     "stdlib.structured_text": ("csv", "json"),
+    "stdlib.syntax_inputs": ("syntax",),
     "stdlib.tensor_quantized": ("tensor",),
     "stdlib.text_decimal": ("text",),
     "stdlib.ui_view": ("ui",),

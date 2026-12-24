@@ -583,6 +583,16 @@ Lantern from the snapshot before inserting probes. Only uninstrumented
 ports and the SDL adapter reuse normal build outputs. The kernel tests
 compile their slice sources separately.
 
+Run `python3 tools/contracts.py stdlib.syntax stdlib.syntax_inputs --stage 2 --cases 512 --seed 413431`.
+In `tests/contracts/stdlib/syntax_inputs.rv`, keep the public metadata
+edits separate from the saved node. An SDK built before the private
+slot can index outside the tree on replay `0`. Rebuild the native SDK
+after changing `core/syntax_tree.rv`. All nine grammars should expose
+the same nested call structure with different kind and field names.
+After changing the Rust or script scanners, replay `254` for a 255-hash
+delimiter and `1` for `instanceof`. Keep these and the TSX expression
+inside trials so the external scanner branches are measured.
+
 Use `test_parquet_catalog` to check the header, column paths, row
 count and data offsets separately from the page decoder. Compare
 `parquet.inspect` with `pyarrow.parquet.ParquetFile(path).metadata`

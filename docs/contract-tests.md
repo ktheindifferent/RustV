@@ -501,6 +501,28 @@ edits. The scanner checks source ranges and Unicode columns. The byte
 and encoding tests check replacement characters and Base64 padding
 against independent decoders.
 
+## Check syntax trees
+
+```sh
+python3 tools/contracts.py stdlib.syntax stdlib.syntax_inputs --stage 2 --seed 413431 --cases 512
+```
+
+Replay `0` to exercise all nine languages. The [generated programs](../tests/contracts/stdlib/syntax_inputs.rv)
+include a nest of calls next to an unrelated call. The test changes the
+visible fields on a node and checks that it still reads the original
+text and children, without crossing into its sibling. It also tries
+every byte limit in a comment containing multibyte characters.
+
+Replay `254` for a Rust raw string with 255 hashes. An almost matching
+delimiter inside the string must stay in the content. JavaScript trials
+put a line break before `in` or `instanceof`, then an identifier starting
+with `in`. They check both arms of a conditional after a Unicode line
+separator. TSX trials check where JSX text ends and an expression begins.
+
+Other trials remove a span of source and insert a broken token, a NUL
+or a line break. Every repaired child must fit its parent, and a text
+query must return a complete UTF-8 prefix within the requested limit.
+
 ## Check JSON numbers and record boundaries
 
 ```sh
