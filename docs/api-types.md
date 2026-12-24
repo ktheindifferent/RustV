@@ -980,6 +980,52 @@ A physical address and a size in bytes, from a memory reservation or a decoded `
 
 `int address` · `int size`
 
+### `multiboot.Info`
+
+Validated [Multiboot2 boot information](api/multiboot.md) with its tags and the decoded modules, memory map and framebuffer. Its fields are private; use `multiboot.tags`, `multiboot.memory_map` and the other operations to inspect it.
+
+### `multiboot.Tag`
+
+One boot information tag type and its body, without the 8-byte type and size prefix.
+
+`int kind` · `bytes body`
+
+### `multiboot.Module`
+
+A module that the loader placed at physical addresses from `start` up to, but not including, `end`, with its command line.
+
+`int start` · `int end` · `text command`
+
+### `multiboot.Region`
+
+A memory map entry: a physical address, a size in bytes and its type, where 1 is available RAM.
+
+`int address` · `int size` · `int kind`
+
+### `multiboot.BasicMemory`
+
+The KiB of memory below 640 KiB and above 1 MiB from the legacy basic memory tag.
+
+`int lower` · `int upper`
+
+### `multiboot.Framebuffer`
+
+A linear framebuffer: physical address, bytes per row, size, bits per pixel and type, with RGB channel positions and widths or an indexed palette of `0xRRGGBB` values.
+
+`int address` · `int pitch` · `int width` · `int height` · `int bpp` · `int kind` · `list<int> channels` · `list<int> palette`
+
+### `multiboot.HeaderTag`
+
+One image header tag type, its optional flag and its body, without the 8-byte prefix.
+
+`int kind` · `bool optional` · `bytes body`
+
+### `multiboot.Header`
+
+An image header found by `multiboot.find_header`: its byte offset in the file, the architecture and its tags.
+
+`int offset` · `int architecture` · `list<multiboot.HeaderTag> tags`
+
 ### `fat.Source`
 
 One relative name and its contents for `fat.build`. A directory must have empty data. Missing parent directories are created automatically.

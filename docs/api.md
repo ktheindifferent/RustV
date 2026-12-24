@@ -237,6 +237,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`firmware` · Read and write device firmware](api/firmware.md)
 - [`host_metrics` · Read memory and CPU counters](api/host_metrics.md)
 - [`initrd` · Pack files for a kernel](api/initrd.md)
+- [`multiboot` · Read and build Multiboot2 boot information](api/multiboot.md)
 - [`native` · Borrow byte buffers from a host](api/native.md)
 - [`pe` · Inspect PE files and build EFI applications](api/pe.md)
 - [`pressure_metrics` · Read Linux pressure and group limits](api/pressure_metrics.md)

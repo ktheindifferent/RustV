@@ -23,6 +23,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`initrd`](api/initrd.md) | Pack named boot files, inspect cpio entries and read individual byte ranges. |
 | [`elf`](api/elf.md) | Inspect objects and archives, produce ELF64 and check static load plans. |
 | [`devicetree`](api/devicetree.md) | Parse and build flattened devicetree blobs, follow aliases and decode memory, `reg` and `compatible` properties for ARM and RISC-V boards. |
+| [`multiboot`](api/multiboot.md) | Find and write Multiboot2 image headers, and parse or build GRUB boot information with modules, memory maps, framebuffers and ACPI tables. |
 | [`pe`](api/pe.md) | Map PE addresses and build relocatable x64 EFI applications. |
 | [`packed`](api/packed.md) | Define packed integers, bit fields, arrays and nested records once and generate hosted and heap-free RustV readers and writers. |
 | [`uefi`](api/uefi.md) | Link x86-64 objects and prepare a framebuffer, memory map and workspace for a RustV kernel. Select a [serial callback](api/uefi.md#select-a-serial-entry) or [read an ATA disk](api/uefi.md#select-a-disk-entry) after firmware exit. [Combine both devices](api/uefi.md#link-a-combined-console-and-disk-entry) in a single kernel. |

@@ -56,6 +56,7 @@ pub mod fat;
 pub mod atlas;
 pub mod vision;
 pub mod strokes;
+pub mod multiboot;
 pub mod devicetree;
 pub mod calendar;
 pub mod cron;
