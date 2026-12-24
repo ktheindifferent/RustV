@@ -22,6 +22,8 @@ The Linux SDK uses the full glibc profile, the generated Cargo links override an
 
 The native game entry points in `bootstrap/game_host.rs` select `main.rv` for a standalone tree or `lib.rv` when combined with portable logic. `bootstrap/synchronous.rs` supplies the engine and SDL externs. `tests/lantern.py` covers both standalone forms and output protection. `tests/sdl_sources.py` covers changed declarations and stale archive members. `core/stamp.rv` uses the shared grid split for `sdl.nine_slice`. See `tests/sdl.rv` and `tests/web_target.py`.
 
+Keep the helpers copied by `tools/build_lantern.py` in sync with `SDK_HELPERS` in the Makefile. `tests/lantern_build.py` compares them with the originals. For an offline build from a submodule use `python3 tools/check_offline_build.py build/offline --lantern-dir stdlib/lantern`. This mounts the engine object store in a bare repository so the submodule's relative worktree path stays outside the sandbox.
+
 The 0.1.0-dev change received source review only. Runtime, graphics, target packaging and parity remain unverified. Reproduce with `make check-lantern check-lantern-web` after preparing the matching toolchains.
 
 ## Shared helpers

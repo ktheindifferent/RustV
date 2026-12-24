@@ -266,7 +266,8 @@ def snapshot_sdk(staging):
             os.link(BUILD / name, target)
         except OSError:
             shutil.copy2(BUILD / name, target)
-    for name in ("rustv", "rustv1", "rustv-import", "cargo_build.py"):
+    for name in ("rustv", "rustv1", "rustv-import", "cargo_build.py", "native_pack.py",
+                 "native_pack.rv", "native_libraries.py", "native_test.rv"):
         shutil.copy2(BUILD / name, staging / name)
     for line in version.splitlines():
         digest, sep, name = line.partition("  build/")

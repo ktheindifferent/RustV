@@ -16,6 +16,8 @@ repo = Path(sys.argv[1]).resolve()
 revision = (sdk.LOCAL / "lantern-engine/REVISION").read_text().strip()
 notice = (sdk.LOCAL / "lantern-engine/NOTICE").read_text()
 assert revision == sdk.REVISION and revision in notice
+for helper in ("cargo_build.py", "native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
+    assert (sdk.LOCAL / helper).read_bytes() == (ROOT / "tools" / helper).read_bytes(), helper
 licensed = sdk.lantern_package.verify(sdk.LOCAL / "lantern-engine", sdk.SOURCE)
 if revision == sdk.DEFAULT_REVISION:
     assert licensed and (sdk.SOURCE / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()

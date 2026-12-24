@@ -55,7 +55,12 @@ def main():
         # Only expose Git data, never local edits or unrelated files.
         git = Path(subprocess.check_output(["git", "-C", args.lantern_dir, "rev-parse",
                                             "--path-format=absolute", "--git-common-dir"], text=True).strip())
-        cmd.extend(["--ro-bind", git, "/engine/.git", "--setenv", "LANTERN_ENGINE_DIR", "/engine"])
+        # A submodule's core.worktree is relative to the parent checkout.
+        # Give Git a separate bare config and only mount the object store.
+        bare = source / "build/offline-engine.git"
+        subprocess.run(["git", "init", "--quiet", "--bare", "--template=", bare], check=True)
+        cmd.extend(["--ro-bind", git / "objects", "/src/build/offline-engine.git/objects",
+                    "--setenv", "LANTERN_ENGINE_DIR", "/src/build/offline-engine.git"])
         # git archive does not recurse into gitlinks. Include only the
         # locked RustV implementation and declarations, before entering bwrap.
         pin = tomllib.loads((source / "stdlib/sdl.lock").read_text())
