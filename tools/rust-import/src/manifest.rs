@@ -260,7 +260,7 @@ pub(super) fn read(path: &Path, group: bool) -> Result<(), String> {
 // the entire NUL-delimited request before answering so large projects cannot
 // deadlock on a full stdout pipe, including on Windows.
 pub fn hash_files() -> Result<(), String> {
-    use sha2::{Digest, Sha256};
+    use crate::archive::Sha256;
     use std::io::{self, Read};
     let mut request = String::new();
     io::stdin()
@@ -274,7 +274,8 @@ pub fn hash_files() -> Result<(), String> {
         }
         let mut digest = Sha256::new();
         io::copy(&mut file, &mut digest).map_err(|e| format!("{name}: {e}"))?;
-        lines.push_str(&format!("{:x}\n", digest.finalize()));
+        lines.push_str(&digest.finish());
+        lines.push('\n');
     }
     print!("{lines}");
     Ok(())

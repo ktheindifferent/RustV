@@ -1,67 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The native SDK helper handles ZIP, checksums and lossless TOML edits.
-//! The driver selects package contents and publishes verified results.
+//! Read and stage files, validate manifests and edit TOML. The shared
+//! RustV library codec owns archive layout, path rules and checksums.
 use super::manifest;
-use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{Cursor, Read, Write};
+use std::io::{Read, Write};
 use std::path::Path;
-use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, ZipArchive, ZipWriter};
+
+#[path = "../../../stdlib/zip.rs"]
+mod host;
+include!(concat!(env!("RUSTV_CORE_DIR"), "/library_archive.rs"));
+
+use self::rustv as hashes;
+#[path = "../../../stdlib/modules/sha256_stream.rs"]
+mod stream;
+pub(crate) use stream::Sha256;
 
 type Result<T> = std::result::Result<T, String>;
-const FILES: usize = 4096;
-const BYTES: u64 = 128 << 20;
-const MAX_ZIP: u64 = BYTES + (4 << 20);
-const HEADER: &str = "RustV library v1 SHA256 ";
-const SUMS: &str = "SHA256SUMS";
 
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
-}
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-fn name_ok(name: &str) -> bool {
-    name.len() <= 240
-        && !name.contains(['\\', ':', '"', '*', '?', '<', '>', '|'])
-        && !name.chars().any(char::is_control)
-        && name.split('/').all(|part| {
-            let stub = part
-                .split('.')
-                .next()
-                .unwrap()
-                .trim_end()
-                .to_ascii_lowercase();
-            !part.is_empty()
-                && !part.ends_with(['.', ' '])
-                && !matches!(
-                    stub.as_str(),
-                    "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
-                )
-                && !matches!(
-                    stub.as_bytes(),
-                    [b'c', b'o', b'm', b'0'..=b'9'] | [b'l', b'p', b't', b'0'..=b'9']
-                )
-        })
-}
-
-fn validate(name: &str, seen: &mut BTreeSet<String>) -> Result<()> {
-    if !name_ok(name) || !seen.insert(name.to_lowercase()) {
-        return Err(format!("invalid or duplicate archive path {name:?}"));
-    }
-    if seen.len() > FILES {
-        return Err("library exceeds 4096 files".into());
-    }
-    Ok(())
 }
 
 fn contents(
     root: &Path,
     folder: &Path,
     files: &mut BTreeMap<String, std::path::PathBuf>,
+    limit: usize,
 ) -> Result<()> {
     for entry in fs::read_dir(folder).map_err(error)? {
         let entry = entry.map_err(error)?;
@@ -72,14 +38,14 @@ fn contents(
             .to_str()
             .ok_or("archive paths must be UTF-8")?
             .replace(std::path::MAIN_SEPARATOR, "/");
-        if !name_ok(&name) {
+        if !rustv::rv_library_name(name.clone()) {
             return Err(format!("invalid archive path {name:?}"));
         }
         let kind = entry.file_type().map_err(error)?;
         if kind.is_dir() {
-            contents(root, &path, files)?;
+            contents(root, &path, files, limit)?;
         } else if kind.is_file() {
-            if files.len() >= FILES - 1 {
+            if files.len() >= limit {
                 return Err("library exceeds 4096 files".into());
             }
             files.insert(name, path);
@@ -102,45 +68,19 @@ fn bounded(reader: impl Read, remaining: &mut u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn add(writer: &mut ZipWriter<Cursor<Vec<u8>>>, name: &str, data: &[u8], mode: u32) -> Result<()> {
-    let options = SimpleFileOptions::default()
-        .compression_method(CompressionMethod::Deflated)
-        .system(zip::System::Unix)
-        .unix_permissions(mode)
-        .last_modified_time(DateTime::default());
-    writer.start_file(name, options).map_err(error)?;
-    writer.write_all(data).map_err(error)
-}
-
 fn pack(root: &Path, output: &Path) -> Result<String> {
-    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-    writer
-        .set_comment(format!("{HEADER}{}", "0".repeat(64)))
-        .map_err(error)?;
     let mut files = BTreeMap::new();
-    contents(root, root, &mut files)?;
-    let mut seen = BTreeSet::new();
-    let mut remaining = BYTES;
-    let mut sums = String::new();
+    let (count, mut remaining, _) = rustv::rv_library_limits();
+    contents(root, root, &mut files, count as usize - 1)?;
+    let mut entries = Vec::with_capacity(files.len());
     for (name, path) in files {
-        validate(&name, &mut seen)?;
         let data = bounded(File::open(path).map_err(error)?, &mut remaining)?;
-        sums.push_str(&format!("{}  {name}\n", digest(&data)));
-        add(&mut writer, &name, &data, 0o644)?;
+        entries.push(rustv::rv_entry(name, data.into()));
     }
-    validate(SUMS, &mut seen)?;
-    if sums.len() as u64 > remaining {
-        return Err("archive size limit exceeded".into());
-    }
-    add(&mut writer, SUMS, sums.as_bytes(), 0o644)?;
-    let mut archive = writer.finish().map_err(error)?.into_inner();
-    // Cover the entire ZIP including metadata and the format marker.
-    let split = archive.len() - 64;
-    let hash = digest(&archive[..split]);
-    archive[split..].copy_from_slice(hash.as_bytes());
+    let archive = rustv::rv_library_pack(rustv::RvList::new(entries))?;
     let mut file = File::create_new(output).map_err(error)?;
     file.write_all(&archive).map_err(error)?;
-    Ok(digest(&archive))
+    Ok(rustv::rv_sha256(archive))
 }
 
 // Reject paths leaving the extracted project *before* the driver starts
@@ -177,83 +117,20 @@ fn check_manifest(data: &[u8]) -> Result<()> {
 }
 
 fn unpack(input: &Path, root: &Path, expected: Option<&str>) -> Result<String> {
-    let mut budget = MAX_ZIP;
+    let (_, _, mut budget) = rustv::rv_library_limits();
     let file = File::open(input).map_err(error)?;
     if !file.metadata().map_err(error)?.is_file() {
         return Err("expected a library ZIP file".into());
     }
     let data = bounded(file, &mut budget)?;
-    let actual = digest(&data);
-    if expected.is_some_and(|pin| !pin.eq_ignore_ascii_case(&actual)) {
-        return Err("library SHA-256 does not match the supplied digest".into());
-    }
-    let split = data
-        .len()
-        .checked_sub(64)
-        .ok_or("incomplete library archive")?;
-    let comment = format!("{HEADER}{}", digest(&data[..split]));
-    if !data.ends_with(comment.as_bytes()) {
-        return Err("invalid RustV library version or ZIP checksum mismatch".into());
-    }
-    let mut archive = ZipArchive::new(Cursor::new(&data)).map_err(error)?;
-    if archive.offset() != 0
-        || archive.len() > FILES
-        || archive.comment() != comment.as_bytes()
-        || archive.has_overlapping_files().map_err(error)?
-    {
-        return Err("invalid library ZIP layout".into());
-    }
-    let mut seen = BTreeSet::new();
-    let mut files = BTreeMap::new();
-    let mut remaining = BYTES;
-    for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(error)?;
-        let name = std::str::from_utf8(file.name_raw())
-            .map_err(error)?
-            .to_owned();
-        validate(&name, &mut seen)?;
-        if file.name().map_err(error)? != name
-            || !file.is_file()
-            || file.encrypted()
-            || file
-                .unix_mode()
-                .is_some_and(|mode| !matches!(mode & 0o170000, 0 | 0o100000))
-            || file.size() > remaining
-        {
-            return Err(format!("expected a bounded regular file {name}"));
+    let (actual, entries) = rustv::rv_library_unpack(data.into(), expected.map(str::to_owned))?;
+    let mut files = Vec::with_capacity(entries.len());
+    for entry in entries.into_vec() {
+        let name = std::str::from_utf8(&entry.p_name).map_err(error)?;
+        if matches!(name.split_once('/'), Some((_, "RustV.toml"))) {
+            check_manifest(&entry.p_data)?;
         }
-        let bytes = bounded(&mut file, &mut remaining)?;
-        if bytes.len() as u64 != file.size() {
-            return Err(format!("invalid size of {name}"));
-        }
-        if name != SUMS {
-            let (directory, relative) = name.split_once('/').ok_or("missing package directory")?;
-            if directory != "package"
-                && !directory
-                    .strip_prefix("dep-")
-                    .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()))
-            {
-                return Err(format!("invalid library directory {directory}"));
-            }
-            if relative.eq_ignore_ascii_case("RustV.toml") {
-                if relative != "RustV.toml" {
-                    return Err("invalid manifest name".into());
-                }
-                check_manifest(&bytes)?;
-            }
-        }
-        files.insert(name, bytes);
-    }
-    let sums = files.remove(SUMS).ok_or("missing SHA256SUMS")?;
-    let mut verified = String::new();
-    for (name, bytes) in &files {
-        verified.push_str(&format!("{}  {name}\n", digest(bytes)));
-    }
-    if verified.as_bytes() != sums {
-        return Err("library contents differ from SHA256SUMS".into());
-    }
-    if !files.contains_key("package/RustV.toml") || !files.contains_key("package/RustV.lock") {
-        return Err("missing library manifest or lockfile".into());
+        files.push((name.to_owned(), entry.p_data));
     }
     // Extract only regular files into a new directory under private staging.
     // Never invoke a system unzip command or restore ZIP metadata.
@@ -265,9 +142,6 @@ fn unpack(input: &Path, root: &Path, expected: Option<&str>) -> Result<String> {
             .and_then(|mut f| f.write_all(&bytes))
             .map_err(error)?;
     }
-    File::create_new(root.join(SUMS))
-        .and_then(|mut f| f.write_all(&sums))
-        .map_err(error)?;
     Ok(actual)
 }
 

@@ -177,7 +177,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("syntax_machine", [ROOT / f"core/{x}.rv" for x in syntax], "emit-sync", "--inline")
     translate("parquet_number", [ROOT / f"core/{part}.rv" for part in
               ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
-    translate("zip_writer", [ROOT / f"core/zip_{part}.rv" for part in ("layout", "writer", "reader")], "emit-sync")
+    translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
+    translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
     translate("zstandard", [ROOT / f"core/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
@@ -331,10 +332,10 @@ def install_lantern(pack, target, env):
                     "--out-dir", pack], env=env, cwd=ROOT, check=True)
 
 
-def install_importer(sdk, host):
+def install_importer(sdk, host, env):
     # Explicitly request the host even if Cargo defaults to a cross target.
     for event in cargo_events("tools/rust-import/Cargo.toml", BUILD / "portable-import",
-                              os.environ, "--target", host, "--release"):
+                              env, "--target", host, "--release"):
         if event.get("executable") and event["target"]["name"] == "rustv-import":
             shutil.copy2(event["executable"], sdk)
             return
@@ -513,7 +514,7 @@ def main():
         sdk.mkdir()
         vendor_sdk.prepare(BUILD)
         base = build_drivers(sdk, default, host, version, headless=args.headless)
-        install_importer(sdk, host)
+        install_importer(sdk, host, base)
         for name in ("native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
             shutil.copy2(ROOT / "tools" / name, sdk / name)
         for folder in ("ai", "arduino", "iot", "os", "web"):

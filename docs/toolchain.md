@@ -255,6 +255,12 @@ whole ZIP. Get that value from the sender through a trusted channel and pass
 it with `--sha256 HASH` to `verify` or `import` to check the expected bytes.
 The checksums inside the ZIP detect damage. They cannot identify a publisher.
 
+The reader accepts v1 libraries exported by earlier SDKs. Exporting again
+can change the ZIP compression and its digest. Keep the original ZIP for
+an existing pin. The limit is 4,096 regular files and 128 MiB of contents,
+including `SHA256SUMS`. Member paths can use up to 240 UTF-8 bytes. Use
+portable names without Windows device names, trailing dots or spaces.
+
 ```sh
 rustv library import weather-1.2.0.zip --as north ./client
 rustv test --locked ./client

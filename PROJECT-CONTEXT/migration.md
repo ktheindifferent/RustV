@@ -58,7 +58,7 @@ See `stdlib/modules/byte_search.rs` and `tests/shared_sync.py`.
 
 - `core/regex_*.rv` implements all 11 regex calls. `stdlib/modules/replace.rs` lends the RustV record loop two callbacks under the native stream locks. The SDK and playground no longer bind `regex` directly. Keep the locked sources needed by `bindgen`. See [regular expressions](library.md#regular-expressions).
 
-- `core/zip_writer.rv` and `core/zip_reader.rv` share `core/zip_layout.rv`, RustV CRC and DEFLATE kernels and the `stdlib/zip.rs` buffer adapter. The SDK needs neither `zip` nor `flate2`. See [ZIP records](library.md#zip-output).
+- `core/zip_writer.rv` and `core/zip_reader.rv` share `core/zip_layout.rv`, RustV CRC and DEFLATE kernels and the `stdlib/zip.rs` buffer adapter. The SDK and importer no longer select `zip` or `flate2`. The [library importer](projects.md#offline-library-zips) shares the SHA-256 kernel with the SDK for archives, lockfiles and native translations. The independent portable Rust seed retains `sha2`. See [ZIP records](library.md#zip-output).
 
 - `stdlib/packages/gzip` uses RustV DEFLATE, gzip framing and CRC through `stdlib/compression.rs`. Its only Cargo dependency is the SDK runtime. The raster module reads SVGZ through the same RustV decoder on every target. Invalid distances fail at the first invalid reference, which can precede the old checksum error. The graphics engine lock still selects `flate2`. See [gzip](library.md#gzip) for the reader bounds and compatibility checks.
 

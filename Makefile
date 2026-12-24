@@ -103,6 +103,7 @@ VENDOR_INPUTS := tools/vendor_sdk.py web/console/Cargo.lock stdlib/Cargo.lock to
                  tools/portable-driver/Cargo.lock ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt stdlib/vendor/retired.sha256 \
                  $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
 IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock bootstrap/json.rs
+IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/sha256_stream.rs build/library_archive.rs build/compression.rs
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
@@ -113,6 +114,7 @@ build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolcha
 
 SDK_INPUTS += $(VENDOR_INPUTS) build/vendor.toml
 build/rustv-import: $(IMPORT_INPUTS) build/toolchain.id build/vendor.toml
+	RUSTV_CORE_DIR="$(abspath build)" \
 	CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-Ctarget-feature=+crt-static" cargo build --locked --offline --config build/vendor.toml \
 	    --manifest-path tools/rust-import/Cargo.toml --release --target $(RUST_HOST) --target-dir build/rust-import-target
 	@set -eu; \
@@ -322,6 +324,10 @@ build/local_page.rs: core/local_page.rv build/rustv0 Makefile
 
 build/zip_writer.rs: $(ZIP_SOURCES) build/rustv0 Makefile
 	$(call emit_source,build/rustv0 emit-sync $(ZIP_SOURCES))
+
+LIBRARY_ARCHIVE_SOURCES := $(ZIP_SOURCES) core/digest_blocks.rv core/sha256.rv core/sha256_api.rv core/library_archive.rv
+build/library_archive.rs: $(LIBRARY_ARCHIVE_SOURCES) build/rustv0 Makefile
+	$(call emit_source,build/rustv0 emit-sync $(LIBRARY_ARCHIVE_SOURCES))
 
 COMPRESSION_SOURCES := core/checksum.rv core/deflate.rv core/inflate.rv core/gzip_write.rv core/gzip_read.rv
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 Makefile
@@ -994,6 +1000,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	build/test-snappy
 	build/rustv2 emit-sync $(ZIP_SOURCES) -o build/zip_writer-stage2.rs
 	cmp build/zip_writer.rs build/zip_writer-stage2.rs
+	build/rustv2 emit-sync $(LIBRARY_ARCHIVE_SOURCES) -o build/library_archive-stage2.rs
+	cmp build/library_archive.rs build/library_archive-stage2.rs
 	build/rustv2 emit-sync $(DIGEST_SOURCES) -o build/digests-stage2.rs
 	cmp build/digests.rs build/digests-stage2.rs
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --cfg rv_scanner --test tests/digest_driver.rs -o build/test-digest-driver

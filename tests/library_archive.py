@@ -87,6 +87,9 @@ pub fn value() -> int { parse(count.read()) }
     with zipfile.ZipFile(archive) as z:
         entries = {key: z.read(key) for key in z.namelist()}
         assert z.testzip() is None
+        assert z.comment == b"RustV library v1 SHA256 " + sha256(data[:-64]).hexdigest().encode()
+        assert all(i.compress_type == zipfile.ZIP_DEFLATED for i in z.infolist())
+        assert all(i.date_time == (1980, 1, 1, 0, 0, 0) for i in z.infolist())
     sums = entries.pop("SHA256SUMS").decode()
     assert sums == "".join(f"{sha256(payload).hexdigest()}  {name}\n" for name, payload in sorted(entries.items()))
     assert {"package/RustV.lock", "package/src/lib.rv", "package/src/other.rv", "package/display.bin",
@@ -123,6 +126,12 @@ fn test_config() -> bool { test_cfg.label() == "north" }
     # dependency confinement and the complete set of selected files.
     for edited, expected in [
         ({**entries, "../sibling.txt": b"bad"}, "invalid or duplicate archive path"),
+        ({**entries, "package/nul.log": b"device"}, "invalid or duplicate archive path"),
+        ({**entries, "package/LpT1 .txt": b"device"}, "invalid or duplicate archive path"),
+        ({**entries, "package/dot.": b"bad"}, "invalid or duplicate archive path"),
+        ({**entries, "package/<name>": b"bad"}, "invalid or duplicate archive path"),
+        ({**entries, "dep-xyz1/other.rv": b"bad"}, "invalid library directory"),
+        ({**entries, "dep-9999/rustv.toml": b"bad"}, "invalid manifest name"),
         ({**entries, "package/Display.bin": b"case"}, "duplicate archive path"),
         ({**entries, "package/unselected": b"bad"}, "selected package files"),
         ({**entries, "package/RustV.toml": entries["package/RustV.toml"].replace(
@@ -138,6 +147,21 @@ fn test_config() -> bool { test_cfg.label() == "north" }
         bad.write_bytes(body + sha256(body).hexdigest().encode())
         run("library", "import", bad, client, error=expected)
         assert manifest.read_text() == original and not (client / "vendor").exists() and not lock.exists()
+    # Independently rewrite the envelope in reverse order. Check both
+    # supported methods and the inner checksum after resealing the ZIP.
+    for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        for valid in (True, False):
+            with zipfile.ZipFile(bad, "w", compression=method) as z:
+                z.writestr("SHA256SUMS", sums if valid else sums + "\n")
+                for name in sorted(entries, reverse=True):
+                    z.writestr(name, entries[name])
+                z.comment = b"RustV library v1 SHA256 " + b"0"*64
+            body = bad.read_bytes()[:-64]
+            bad.write_bytes(body + sha256(body).hexdigest().encode())
+            if valid:
+                run("library", "verify", bad, "--sha256", sha256(bad.read_bytes()).hexdigest().upper())
+            else:
+                run("library", "verify", bad, error="SHA256SUMS")
     assert not list(client.glob(".rustv-*"))
     run("library", "import", archive, "--sha256", pin, "--as", "north", client)
     assert manifest.read_text().startswith(original) and 'north = "vendor/weather-1.2.0/package"' in manifest.read_text()
