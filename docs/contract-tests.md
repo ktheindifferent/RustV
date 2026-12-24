@@ -198,6 +198,15 @@ comparison and check **Baseline only** and **Current only** under
 each test. Select a function to see where the current run reached it.
 A removed call can also reflect a rename, a new seed or a changed test.
 
+**Trial locations changed** compares functions that input trials reached
+in both runs on the same source snapshot. Expand **Test changes** to
+see which lines and branch outcomes only one run reached.
+A location reached only in a fixed example still counts as missed by
+trials. Results combine all tests in each run, so check the selected
+suites, seed and draw range when investigating a change. Select the
+function name to inspect its current coverage. Test Lab counts compiler,
+SDK, direct source and kernel measurements separately.
+
 Choose **Copy command** to rerun suites with a changed result or a
 different set of functions reached. This uses the displayed run’s
 settings. In the live dashboard, **Add to selection** preserves the

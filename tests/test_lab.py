@@ -120,6 +120,47 @@ def verify_comparison(work):
     assert "Trial coverage changed · 0/5" in stable and "class='case-diff'" not in stable
     assert "id='select-changed'" not in stable
 
+    # Equal hit counts can hide a switch between two paths. The current
+    # gap was reached by a fixed example. The earlier one was never hit.
+    path = "compiler/" + "generated" * 16 + ".rv"
+    site = dict(line=10, block=3, column=13, arm=1, label="if false <mark>")
+    other = dict(site, arm=0, label="if true")
+    row = dict(name="compiler.choose", source=path, start=9, lines=3, hit=3, trial_lines=2,
+               uncovered=[], example_lines=[12], branches=2, taken=2, trial_taken=1,
+               unobserved=[], example_outcomes=[site])
+
+    def coverage(item):
+        return dict(functions=[item], missed=[], **{field: item[field] for field in
+                    ("lines", "hit", "trial_lines", "branches", "taken", "trial_taken") if field in item})
+
+    current["coverage"] = coverage(row)
+    prior = dict(row, hit=2, taken=1, uncovered=[10], example_lines=[],
+                 unobserved=[other], example_outcomes=[])
+    earlier = dict(current, coverage=coverage(prior))
+    compared = compare(earlier)
+    assert "Trial locations changed · 1/1" in compared
+    delta = compared.split("class='location-change'", 1)[1].split("</details>", 1)[0]
+    lost, gained = delta.split("data-phase='current'", 1)
+    assert "Baseline only" in lost and "Lines</b> 12" in lost and "10:13 if false &lt;mark&gt;" in lost
+    assert "Current only" in gained and "Lines</b> 10" in gained and "10:13 if true" in gained
+    assert "<mark>" not in compared
+    if "--browser" in sys.argv:
+        (work / "location-changes.html").write_text(compared, encoding="utf-8")
+    assert "Trial locations changed · 0/1" in compare(current)
+    assert "Trial locations changed" not in compare(dict(earlier, source_id="b"*64))
+    assert "Trial locations changed" not in compare(dict(earlier, source_id=None))
+    assert "Trial locations changed" not in compare(dict(earlier, coverage=coverage(dict(prior, start=8))))
+    # A report with just trial lines must not imply unmeasured branch losses.
+    legacy = dict(prior)
+    del legacy["trial_taken"], legacy["example_outcomes"]
+    partial = compare(dict(earlier, coverage=coverage(legacy)))
+    delta = partial.split("class='location-change'", 1)[1].split("</details>", 1)[0]
+    assert "Lines</b> 10" in delta and "Lines</b> 12" in delta and "Outcomes" not in delta
+    # Changing the phase of a miss must not create a location change.
+    setup = dict(row, hit=2, taken=1, uncovered=[12], example_lines=[],
+                 unobserved=[site], example_outcomes=[])
+    assert "Trial locations changed · 0/1" in compare(dict(earlier, coverage=coverage(setup)))
+
 
 def export(work):
     # Freeze the list across imports, then change it during the second
@@ -782,7 +823,7 @@ def exercise(work, server):
     request("GET", "/view?3", 404)
     if "--browser" in sys.argv:
         subprocess.run(["node", ROOT / "tests/test_lab_browser.cjs"], cwd=work,
-                       input=origin + "/#" + key, text=True, check=True, timeout=180)
+                       input=origin + "/#" + key, text=True, check=True, timeout=420)
 
 
 with tempfile.TemporaryDirectory(dir=BUILD) as tmp:

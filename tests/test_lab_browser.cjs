@@ -55,6 +55,23 @@ async function test(browser) {
         assert.equal(await page.inputValue("#status"), "all");
         assert.equal(await page.inputValue("#search-box"), "");
     }
+    await page.goto(pathToFileURL("location-changes.html").href);
+    await page.click(".comparison > summary");
+    const change = page.locator(".location-change");
+    assert.equal(await change.count(), 1);
+    assert.match(await change.locator("[data-phase=baseline]").textContent(), /if false <mark>/);
+    assert.match(await change.locator("[data-phase=current]").textContent(), /if true/);
+    assert.equal(await change.locator("mark").count(), 0);
+    for (const width of [1440, 760, 320]) {
+        await page.setViewportSize({width, height: 720});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            ".location-changes, .location-change, .location-sides, .location-change .chips"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await change.locator(".lookup").click();
+    assert.equal(await page.textContent("#function-name"), "compiler.choose");
+    assert.match(await page.textContent("#function-suites"), /Compiler/);
+    await page.keyboard.press("Escape");
     await page.goto(pathToFileURL("trial-changes.html").href);
     await page.click(".comparison > summary");
     assert.equal(await page.locator(".case-diff").count(), 4);
@@ -328,7 +345,7 @@ async function test(browser) {
         status: 409, contentType: "text/plain", body: "Run history changed."
     }), {times: 1});
     await page.selectOption("#baseline", "1");
-    await page.waitForFunction(() => document.querySelector("#baseline").value === "2");
+    await page.locator('#baseline option[value="2"]:checked').waitFor({state: "attached"});
     assert.match(await page.textContent("#alert"), /Run history changed/);
     assert.match(await page.textContent("#changes"), /1 now passing/);
     // The last valid draw must survive a browser round trip as text.
@@ -422,8 +439,10 @@ async function test(browser) {
     assert.ok(await page.isHidden("#batch-list"));
     assert.match(await page.textContent("#batch-time"), /stdlib\.plot/);
     progress = {...progress, completed: 10, batch: []};
-    await page.waitForFunction(() => document.querySelector("#batch-time").textContent === "Reviewing results");
-    await page.unrouteAll({behavior: "wait"});
+    // Use a locator so this wait also works with the dashboard's CSP.
+    await page.locator("#batch-time").filter({hasText: /^Reviewing results$/}).waitFor();
+    if (page.unrouteAll) await page.unrouteAll({behavior: "wait"});
+    else await page.unroute("**/state");
     assert.deepEqual(errors, []);
 }
 

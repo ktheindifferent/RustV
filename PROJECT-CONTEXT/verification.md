@@ -1184,6 +1184,14 @@ embedding the earlier diagnostics. Test replays by input alone and
 distinguish an explicit first draw of zero from the default boundary
 set. The browser tests cover keyboard navigation from a filtered view.
 
+`trial_locations` in `tools/test_lab/compare.rv` compares the union of
+uncovered and example-only locations per function across two runs. Match
+by source snapshot, area, name, file, start line and instrumentation totals.
+Require positive trial hits on both sides and match outcomes by line, block
+and arm, since labels are optional. Equal counts can hide opposite paths.
+Keep these run-wide differences separate from per-test rerun commands.
+Verify both kinds of changes with `python3 tests/test_lab.py --browser`.
+
 `compared_trials` compares sets of `trial_hits` for passing pairs with
 positive input counts. A missing phase or incomplete result cannot
 establish a change. A recorded empty set can. Keep changes per test
