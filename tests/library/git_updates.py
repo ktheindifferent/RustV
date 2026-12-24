@@ -133,6 +133,18 @@ def exercise(app, work):
     report()
     assert not (clone / "theirs").exists()
 
+    # Use a dedicated throwaway remote with both a stale branch and
+    # an annotated tag. Git advertises the latter's peeled object too.
+    backup = work / "mirror.git"
+    git(work, "clone", "-q", "--bare", str(upstream), str(backup))
+    git(backup, "branch", "obsolete")
+    git(backup, "tag", "-a", "gone", "-m", "old")
+    git(clone, "tag", "-a", "current", "-m", "current")
+    for _ in range(2):
+        subprocess.run([app, "mirror", backup.as_uri()], check=True, cwd=clone,
+                       env=env, timeout=30)
+        assert git(backup, "show-ref") == git(clone, "show-ref")
+
 
 for driver in sys.argv[1:] or [ROOT / "build/rustv2"]:
     with tempfile.TemporaryDirectory() as folder:

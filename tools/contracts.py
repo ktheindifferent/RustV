@@ -906,6 +906,11 @@ def git_fixture(root):
     commit = revision(tree, "Fixture", f"parent {initial.hex()}\n")
     (root / "refs/heads/main").write_text(commit.hex() + "\n", encoding="ascii")
 
+    backup = root.parent / "mirror.git"
+    shutil.copytree(root, backup)
+    (backup / "refs/heads/obsolete").write_text(initial.hex() + "\n", encoding="ascii")
+    (backup / "refs/heads/main").write_text(initial.hex() + "\n", encoding="ascii")
+
     # A separate working tree has no index and one untracked file. Its
     # local-only remote lets the SDK exercise the preflight checks offline.
     checkout = root.parent / "dirty-checkout"
@@ -958,6 +963,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
             env["RUSTV_CONTRACT_FORWARD"] = str(work / "forward-checkout")
             env["RUSTV_CONTRACT_ORIGIN"] = (work / "history.git").resolve().as_uri()
+            env["RUSTV_CONTRACT_BACKUP"] = (work / "mirror.git").resolve().as_uri()
+            env["RUSTV_CONTRACT_BACKUP_DIR"] = str(work / "mirror.git")
         if any(suite["name"] == "stdlib.service" for suite in suites):
             # Public tests only submit invalid names. Isolate paths as well
             # in case name validation regresses.

@@ -166,3 +166,24 @@ fn sha256_checkout(bool configured, fn() -> result<option<text>> format) -> resu
     let some(value) = format()? else { return ok(false); };
     ok(utf8.ascii_lower(value) == "sha256")
 }
+
+// Resolve local names before contacting a backup. The advertised
+// HEAD and the peeled objects of annotated tags are not writable refs.
+fn _mirror_ref(text name) -> bool {
+    utf8.starts_with(name,"refs/") && !utf8.ends_with(name,"^{}")
+}
+
+fn mirror(mut fn() -> option<text> next, mut fn() -> option<text> advertised) -> list<text> {
+    let mut local = set<text>();
+    while let some(name) = next() {
+        if _mirror_ref(name) { set_insert(local,name); }
+    }
+    let mut specs = list<text>();
+    for name in set_values(local) { push(specs,"+" + name + ":" + name); }
+    while let some(name) = advertised() {
+        if _mirror_ref(name) && !set_contains(local,name) {
+            push(specs,":" + name);
+        }
+    }
+    specs
+}

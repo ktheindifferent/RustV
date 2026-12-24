@@ -141,6 +141,7 @@ ADAPTER_SIGNATURES = {
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
     "git.status_report",
     "git.commit", "git.head_commit", "git.blob", "git.snapshot_text", "git.sha256_checkout",
+    "git.mirror",
     "git.update_status",
     "git.fetch_update", "git.fetch_update_at", "git.update",
     "git.apply_update",

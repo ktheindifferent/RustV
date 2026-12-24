@@ -709,3 +709,34 @@ fn test_git_object_policy() -> result<unit> {
         ok(())
     })
 }
+
+fn test_mirror_references() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing source"); };
+    let some(backup) = env.path("RUSTV_CONTRACT_BACKUP_DIR") else { return err("missing backup"); };
+    let some(address) = env.get("RUSTV_CONTRACT_BACKUP") else { return err("missing local URI"); };
+    let repo = git.open(root)?;
+    git.mirror(repo,address)?;
+    test.equal(git.head_commit(backup),some(git.commit(repo)?));
+    test.expect(!fs.exists(fs.join(backup,"refs/heads/obsolete"))?,"stale branch");
+    trials(|n| {
+        let name = "refs/heads/" + int_text(n);
+        let tag = "refs/tags/t";
+        let old = "refs/tags/removed";
+        let local = [tag,name,name,"HEAD"];
+        let remote = ["HEAD",tag,tag+"^{}",name,old,old+"^{}","FETCH_HEAD"];
+        let mut source = 0;
+        let mut target = 0;
+        let plan = mirror(|| {
+            if source == list_len(local) { return none(); }
+            source += 1;
+            some(local[source-1])
+        },|| {
+            if target == list_len(remote) { return none(); }
+            target += 1;
+            some(remote[target-1])
+        });
+        test.equal(plan,["+"+name+":"+name,"+"+tag+":"+tag,":"+old]);
+        test.equal(mirror(|| none(),|| none()),list<text>());
+        ok(())
+    })
+}

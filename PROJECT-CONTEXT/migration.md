@@ -50,6 +50,8 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - `core/git/git_tree.rv` uses the RustV hexadecimal codec exported via `core/native/native_core.rv` for commit IDs and blob lookups. A short SHA-1 ID is right-padded, even at a half-byte boundary. Keep libgit2's invalid ID diagnostics. For `snapshot_text` resolve the index or tree entry once and reject non-blobs and oversized headers before loading data. Exercise both selectors with `python3 tools/contracts.py stdlib.git`.
 
+- `mirror` in `core/git/git_tree.rv` produces force and deletion refspecs only for actual refs. Resolve local symbolic refs before opening the destination. `tests/library/git_updates.py` compares every ref after two pushes to a disposable bare repository with a stale branch and tag.
+
 - `core/git/git_status.rv` budgets complete status records in raw bytes, including the old name for a rename. Keep the status entries alive to sort borrowed paths in `stdlib/modules/git/git_status.rs`. Decode only rows that fit. The branch header can exceed the limit by itself. Run `python3 tests/library/git_updates.py` for comparisons with Git and `python3 tools/contracts.py stdlib.git` for invalid and boundary lengths.
 
 - `core/git/git_update.rv` checks the expected origin first, then repository state, changed paths and detached HEAD. Each probe can fail or block later work. Run `python3 tools/contracts.py stdlib.git` with the generated dirty worktree and a local bare origin.

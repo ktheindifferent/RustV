@@ -609,32 +609,30 @@ pub fn rv_mirror(repo: Repository, destination: String) -> TaskFuture<Result<(),
 }
 
 fn mirror_refs(repo: &git2::Repository, destination: &str) -> Result<(), git2::Error> {
-    use std::collections::BTreeSet;
-    let mut local = BTreeSet::new();
+    let mut local = Vec::new();
     for reference in repo.references()? {
         let reference = reference?;
-        let name = reference.name()?;
-        if name.starts_with("refs/") {
+        let name = reference.name()?.to_owned();
+        if rustv::rv__mirror_ref(name.clone()) {
             reference.resolve()?;
-            local.insert(name.to_owned());
+            local.push(name);
         }
     }
-    let mut specs: Vec<String> = local.iter().map(|name| format!("+{name}:{name}")).collect();
     let mut remote = repo.remote_anonymous(destination)?;
-    {
+    let specs = {
         let connection = remote.connect_auth(
             git2::Direction::Push,
             Some(credentials(TransportAuth::Agent)),
             None,
         )?;
-        for reference in connection.list()? {
-            let name = reference.name();
-            if name.starts_with("refs/") && !name.ends_with("^{}") && !local.contains(name) {
-                specs.push(format!(":{name}"));
-            }
-        }
-    }
-    if specs.is_empty() {
+        let mut advertised = connection.list()?.iter();
+        let mut names = local.into_iter();
+        rustv::rv_mirror(
+            || names.next(),
+            || advertised.next().map(|item| item.name().to_owned()),
+        )
+    };
+    if specs.as_slice().is_empty() {
         return Ok(());
     }
     let mut callbacks = credentials(TransportAuth::Agent);
@@ -646,7 +644,7 @@ fn mirror_refs(repo: &git2::Repository, destination: &str) -> Result<(), git2::E
     });
     let mut options = git2::PushOptions::new();
     options.remote_callbacks(callbacks);
-    remote.push(&specs, Some(&mut options))
+    remote.push(specs.as_slice(), Some(&mut options))
 }
 
 /// Registered worktrees of one repository, including its primary checkout.

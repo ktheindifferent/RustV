@@ -585,4 +585,4 @@ fn main() { print("Choose an exclusive backup destination before mirroring"); }
 
 ### `git.mirror`
 
-Push all local refs to a designated backup, force-updating matching refs and deleting destination refs absent locally. Connection failures and rejected reference updates return errors.
+Push all local refs to a designated backup, force-updating matching refs and deleting destination refs absent locally. The mirror skips the advertised `HEAD` and the peeled targets of annotated tags. Connection failures and rejected reference updates return errors.
