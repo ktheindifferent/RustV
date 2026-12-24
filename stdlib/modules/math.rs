@@ -1,8 +1,6 @@
 //! Scalar operations on 64-bit integers and IEEE binary32 and binary64.
 use rustv_std::RvInteger;
 
-pub async fn rv_widen(value: f32) -> f64 { f64::from(value) }
-pub async fn rv_narrow(value: f64) -> f32 { value as f32 }
 pub async fn rv_bits(value: f32) -> u64 { u64::from(value.to_bits()) }
 pub async fn rv_bits64(value: f64) -> u64 { value.to_bits() }
 pub async fn rv_from_bits(bits: u64) -> f32 { f32::from_bits(bits as u32) }
@@ -41,8 +39,6 @@ pub async fn rv_ln_1p(value: f32) -> f32 { value.ln_1p() }
 pub async fn rv_log2(value: f32) -> f32 { value.log2() }
 pub async fn rv_log10(value: f32) -> f32 { value.log10() }
 pub async fn rv_pow(value: f32, exponent: f32) -> f32 { value.powf(exponent) }
-pub async fn rv_rem_euclid(value: f32, divisor: f32) -> f32 { value.rem_euclid(divisor) }
-pub async fn rv_rem_euclid64(value: f64, divisor: f64) -> f64 { value.rem_euclid(divisor) }
 pub async fn rv_tan(angle: f32) -> f32 { angle.tan() }
 pub async fn rv_asin(value: f32) -> f32 { value.asin() }
 pub async fn rv_acos(value: f32) -> f32 { value.acos() }

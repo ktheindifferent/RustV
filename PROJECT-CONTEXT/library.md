@@ -667,6 +667,10 @@ signed range fits in `int`.
 `real` converts two 32-bit halves exactly before one binary64 addition. `_whole_magnitude` shifts only after checking the exponent.
 Keep NaN, the signed minimum and the 2^64 boundary in the cast tests.
 
+`narrow` rounds once at binary32 subnormal spacing. The rounded bits
+can carry across the normal threshold. Both precision conversions quiet
+NaNs and retain their sign and high payload bits.
+
 `_integral` clears fractional bits directly. Retain the sign when
 rounding to zero and the payload when the input is NaN. A tie in
 `min` or `max` selects the second operand. The browser uses the same

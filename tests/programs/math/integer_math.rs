@@ -280,8 +280,62 @@ fn narrow_widths(inputs: &[u64]) {
     }
 }
 
+fn casts() {
+    let integers = |n: u64| {
+        let i = n as i64;
+        let got = rustv::rv_integer_casts(n, i);
+        assert_eq!(got, (n as f32, n as f64, i as f32, i as f64), "{n:#x}");
+    };
+    // Neighbours of exact midpoints, including carries into a new exponent.
+    for drop in 1..=40 {
+        for keep in [1 << 23, (1 << 23) + 1, (1 << 24) - 1, (1u64 << 53) - 1] {
+            if keep > u64::MAX >> drop {
+                continue;
+            }
+            let mid = (keep << drop) + (1 << (drop - 1));
+            for n in [mid - 1, mid, mid + 1] {
+                integers(n);
+                integers(n.wrapping_neg());
+            }
+        }
+    }
+    for n in [0, 1, i64::MAX as u64, 1 << 63, u64::MAX] {
+        integers(n);
+    }
+    // Cover both signs, all exponents and bits near the binary32 rounding threshold.
+    for prefix in 0u64..4096 {
+        for tail in [0, 1, (1 << 28) - 1, 1 << 28, (1 << 28) + 1, 3 << 28,
+                     (1 << 51) - 1, 1 << 51, (1 << 52) - 1] {
+            let x = f32::from_bits((prefix as u32) << 23 | (tail >> 29) as u32);
+            let y = f64::from_bits(prefix << 52 | tail);
+            let (a, b, c, d, wide, narrow) = rustv::rv_float_casts(x, y);
+            assert_eq!((a, b, c, d), (x as u64, x as i64, y as u64, y as i64));
+            if x.is_nan() {
+                assert!(wide.is_nan());
+            } else {
+                assert_eq!(wide.to_bits(), (x as f64).to_bits(), "{x:?}");
+            }
+            if y.is_nan() {
+                assert!(narrow.is_nan());
+            } else {
+                assert_eq!(narrow.to_bits(), (y as f32).to_bits(), "{y:?}");
+            }
+        }
+    }
+}
+
+fn remainders(a: u64, b: u64) {
+    let (x, d) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
+    let (y, e) = (f64::from_bits(a), f64::from_bits(b));
+    let (r, s) = rustv::rv_remainders(x, d, y, e);
+    let (f, g) = (x.rem_euclid(d), y.rem_euclid(e));
+    assert!((r.is_nan() && f.is_nan()) || r.to_bits() == f.to_bits());
+    assert!((s.is_nan() && g.is_nan()) || s.to_bits() == g.to_bits());
+}
+
 fn main() {
     rounding();
+    casts();
     short_formats();
     rustv::rv_main().unwrap();
     let sign = 1 << 63;
@@ -300,6 +354,7 @@ fn main() {
             unsigned(a, b);
             measure(a, b);
             bits(a, b);
+            remainders(a, b);
         }
     }
 }

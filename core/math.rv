@@ -510,6 +510,57 @@ fn trunc_i64(f64 value) -> i64 {
     _to_signed(raw.bits64(value), 52, 1023, 0x7ff0000000000000, 0x8000000000000000)
 }
 
+// Quiet signalling NaNs at the destination precision and keep the
+// source sign and high payload bits. Preserve both signed zeroes.
+fn widen(f32 value) -> f64 {
+    let bits = raw.bits(value);
+    let sign = (bits & 0x80000000) << 32;
+    let exponent = (bits >> 23) & 255;
+    let tail = bits & 0x7fffff;
+    if exponent == 255 {
+        let payload = if tail == 0 { 0 } else { (tail << 29) | 0x8000000000000 };
+        return raw.from_bits64(sign | 0x7ff0000000000000 | payload);
+    }
+    if exponent != 0 {
+        return raw.from_bits64(sign | ((exponent+896) << 52) | (tail << 29));
+    }
+    if tail == 0 { return raw.from_bits64(sign); }
+    // A nonzero binary32 subnormal is normal in binary64. Its low
+    // significand bit has weight 2^-149.
+    let top = 63-leading_zeros(tail);
+    let fraction = (tail ^ (1 << top)) << (52-top);
+    raw.from_bits64(sign | ((874+top) << 52) | fraction)
+}
+
+fn narrow(f64 value) -> f32 {
+    let bits = raw.bits64(value);
+    let sign = (bits >> 32) & 0x80000000;
+    let exponent = (bits >> 52) & 2047;
+    let tail = bits & 0xfffffffffffff;
+    if exponent == 2047 && tail != 0 {
+        return raw.from_bits(sign | 0x7fc00000 | (tail >> 29));
+    }
+    if exponent > 1150 { return raw.from_bits(sign | 0x7f800000); }
+    if exponent < 873 { return raw.from_bits(sign); }
+    let digits = 0x10000000000000 | tail;
+    if exponent < 897 {
+        // Round once at the subnormal spacing. The rounded fraction
+        // can carry into the smallest normal number.
+        return raw.from_bits(sign | _nearest(digits, 926-exponent));
+    }
+    raw.from_bits(sign | (((exponent-897) << 23) + _nearest(digits, 29)))
+}
+
+fn rem_euclid(f32 value, f32 divisor) -> f32 {
+    let remainder = value % divisor;
+    if remainder < 0f32 { remainder + abs(divisor) } else { remainder }
+}
+
+fn rem_euclid64(f64 value, f64 divisor) -> f64 {
+    let remainder = value % divisor;
+    if remainder < 0f64 { remainder + abs64(divisor) } else { remainder }
+}
+
 // The nearest double to the maximum unsigned integer is already 2^64.
 // Check the upper bound before the saturating cast.
 fn truncate_u64(f64 value) -> option<int> {
