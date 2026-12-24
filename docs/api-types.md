@@ -2932,6 +2932,14 @@ The physical PML4 address, width and allocation counts from `native.x64_stats`. 
 
 `int root` · `int physical_bits` · `int capacity` · `int tables` · `int small` · `int large` · `int huge`
 
+### `native.Canvas`
+
+A [scaled window](api/native.md#draw-a-scaled-panel) has logical `int width` and `int height`, a positive `int scale` and physical offsets `int left` and `int top`. The parent surface and pitch are retained. Use `native.canvas_region` to derive a smaller drawing area.
+
+### `native.Point`
+
+A logical coordinate pair with `int x` and `int y` for [lines, disks and triangles](api/native.md#draw-a-scaled-panel).
+
 ### `native.Surface`
 
 A checked 32-bit pixel layout, independent of the backing buffer. Pitch counts pixels and size counts bytes. Use `native.surface` or `native.boot_surface` to obtain a layout.

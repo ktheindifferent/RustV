@@ -157,6 +157,7 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         (Path::new("core/native_paging.rv"), include_str!("../core/native_paging.rv")),
         (Path::new("core/native_surface.rv"), include_str!("../core/native_surface.rv")),
         (Path::new("core/native_console.rv"), include_str!("../core/native_console.rv")),
+        (Path::new("core/native_canvas.rv"), include_str!("../core/native_canvas.rv")),
         (Path::new("core/native_serial.rv"), include_str!("../core/native_serial.rv")),
         (Path::new("core/native_input.rv"), include_str!("../core/native_input.rv")),
         (Path::new("core/native_keys.rv"), include_str!("../core/native_keys.rv")),
@@ -216,6 +217,8 @@ pub(super) fn native_algorithms(slices: bool) -> Result<String> {
         pub type PciInventory = rv_PciInventory;
         pub type PciLocation = rv_PciLocation;
         pub type Console = rv_Console;
+        pub type Canvas = rv_Canvas;
+        pub type Point = rv_Point;
         pub type WorkId = rv_WorkId;
         pub type Dispatch = rv_Dispatch;
         pub type WorkInfo = rv_WorkInfo;

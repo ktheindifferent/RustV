@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Integer-scaled coordinates on a borrowed linear framebuffer. Reject
+// invalid geometry before drawing. Each view inherits the pixel format
+// and pitch, so subviews never need a second allocation.
+use native;
+
+copy struct Canvas(int width, int height, int scale, int left, int top, private Surface screen);
+copy struct Point(int x, int y);
+
+fn canvas_at(Surface screen, int left, int top, int width, int height, int scale) -> option<Canvas> {
+    // 31-bit logical coordinates keep doubled radius tests and products
+    // of two coordinate differences representable on a 64-bit target.
+    if !_surface_valid(screen) || width == 0 || height == 0 || scale == 0 || width > 0x7fffffff || height > 0x7fffffff ||
+        left >= screen.width || top >= screen.height ||
+        width > (screen.width-left)/scale || height > (screen.height-top)/scale { return none(); }
+    some(Canvas(width,height,scale,left,top,screen))
+}
+
+fn canvas_fit(Surface screen, int width, int height) -> option<Canvas> {
+    if width == 0 || height == 0 { return none(); }
+    let sx = screen.width/width;
+    let sy = screen.height/height;
+    let k = if sx < sy { sx } else { sy };
+    canvas_at(screen,(screen.width-width*k)/2,(screen.height-height*k)/2,width,height,k)
+}
+
+fn _canvas_valid(Canvas c) -> bool {
+    canvas_at(c.screen,c.left,c.top,c.width,c.height,c.scale) != none()
+}
+
+fn _canvas_bounds(Canvas c, int x, int y, int w, int h) -> bool {
+    contains_range(c.width,x,w) && contains_range(c.height,y,h)
+}
+
+fn canvas_region(Canvas c, int x, int y, int width, int height) -> option<Canvas> {
+    if !_canvas_valid(c) || !_canvas_bounds(c,x,y,width,height) || width == 0 || height == 0 { return none(); }
+    some(Canvas(width,height,c.scale,c.left+x*c.scale,c.top+y*c.scale,c.screen))
+}
+
+fn _canvas_ink(native.Buffer pixels, Canvas c, int rgb) -> bool {
+    rgb <= 0xffffff && native.capacity(pixels) >= c.screen.size && _canvas_valid(c)
+}
+
+fn _canvas_span(native.Buffer v, Canvas c, int x, int y, int w, int h, int rgb) {
+    surface_fill(v,c.screen,c.left+x*c.scale,c.top+y*c.scale,w*c.scale,h*c.scale,rgb);
+}
+
+fn canvas_fill(native.Buffer v, Canvas c, int x, int y, int width, int height, int rgb) -> bool {
+    if !_canvas_ink(v,c,rgb) || !_canvas_bounds(c,x,y,width,height) { return false; }
+    _canvas_span(v,c,x,y,width,height,rgb);
+    true
+}
+
+fn canvas_round(native.Buffer v, Canvas c, int x, int y, int width, int height, int radius,
+    int rgb) -> bool {
+    if !_canvas_ink(v,c,rgb) || !_canvas_bounds(c,x,y,width,height) ||
+        radius > width/2 || radius > height/2 { return false; }
+    // Test pixel centers in doubled units. Walk each corner once.
+    let square = 4*radius*radius;
+    let mut reach = 0;
+    for row in 0..radius {
+        let dy = 2*(radius-row)-1;
+        while reach < radius && (2*reach+1)*(2*reach+1) <= square-dy*dy { reach += 1; }
+        let gap = radius-reach;
+        _canvas_span(v,c,x+gap,y+row,width-2*gap,1,rgb);
+        _canvas_span(v,c,x+gap,y+height-row-1,width-2*gap,1,rgb);
+    }
+    _canvas_span(v,c,x,y+radius,width,height-2*radius,rgb);
+    true
+}
+
+fn canvas_disk(native.Buffer v, Canvas c, Point center, int radius, int rgb) -> bool {
+    if !_canvas_ink(v,c,rgb) || radius > center.x || radius > center.y ||
+        center.x >= c.width || center.y >= c.height ||
+        radius >= c.width-center.x || radius >= c.height-center.y { return false; }
+    let mut reach = radius;
+    for dy in 0..radius+1 {
+        while reach*reach > radius*radius-dy*dy { reach -= 1; }
+        _canvas_span(v,c,center.x-reach,center.y+dy,2*reach+1,1,rgb);
+        if dy != 0 { _canvas_span(v,c,center.x-reach,center.y-dy,2*reach+1,1,rgb); }
+    }
+    true
+}
+
+fn _canvas_inside(Canvas c, Point p) -> bool { p.x < c.width && p.y < c.height }
+
+fn _canvas_diff(int a, int b) -> int { if a > b { a-b } else { b-a } }
+
+// Use a canonical traversal order so reversing the endpoints gives the
+// same pixels at the halfway cases, even on a negative slope.
+fn canvas_line(native.Buffer v, Canvas c, Point a, Point b, int rgb) -> bool {
+    if !_canvas_ink(v,c,rgb) || !_canvas_inside(c,a) || !_canvas_inside(c,b) { return false; }
+    let dx = _canvas_diff(a.x,b.x);
+    let dy = _canvas_diff(a.y,b.y);
+    if dx == 0 || dy == 0 {
+        let x = if a.x < b.x { a.x } else { b.x };
+        let y = if a.y < b.y { a.y } else { b.y };
+        _canvas_span(v,c,x,y,dx+1,dy+1,rgb);
+        return true;
+    }
+    let steep = dy > dx;
+    let major = if steep { dy } else { dx };
+    let minor = if steep { dx } else { dy };
+    let reverse = if steep { b.y < a.y } else { b.x < a.x };
+    let p = if reverse { b } else { a };
+    let q = if reverse { a } else { b };
+    let base = if steep { p.y } else { p.x };
+    let mut offset = if steep { p.x } else { p.y };
+    let end = if steep { q.x } else { q.y };
+    let mut error = major/2;
+    for step in 0..major+1 {
+        if steep { _canvas_span(v,c,offset,base+step,1,1,rgb); }
+        else { _canvas_span(v,c,base+step,offset,1,1,rgb); }
+        error += minor;
+        if error >= major && step < major {
+            error -= major;
+            if offset < end { offset += 1; } else { offset -= 1; }
+        }
+    }
+    true
+}
+
+// Intersection of a non-horizontal edge with a logical row. Carry
+// both roundings so a narrow span can contain no pixel at all.
+fn _canvas_edge(Point a, Point b, int row) -> (int,int) {
+    let d = b.y-a.y;
+    let n = a.x*(b.y-row)+b.x*(row-a.y);
+    ((n+d-1)/d,n/d)
+}
+
+fn canvas_triangle(native.Buffer v, Canvas c, mut Point a, mut Point b, mut Point z,
+    int rgb) -> bool {
+    if !_canvas_ink(v,c,rgb) || !_canvas_inside(c,a) || !_canvas_inside(c,b) ||
+        !_canvas_inside(c,z) { return false; }
+    if a.y > b.y { let swap = b; b = a; a = swap; }
+    if b.y > z.y { let swap = z; z = b; b = swap; }
+    if a.y > b.y { let swap = b; b = a; a = swap; }
+    if a.y == z.y {
+        return canvas_line(v,c,a,b,rgb) && canvas_line(v,c,b,z,rgb);
+    }
+    if b.x*(z.y-a.y) == a.x*(z.y-b.y)+z.x*(b.y-a.y) {
+        return canvas_line(v,c,a,z,rgb);
+    }
+    for y in a.y..z.y+1 {
+        let (ax,bx) = _canvas_edge(a,z,y);
+        let (cx,dx) = if y < b.y || b.y == z.y { _canvas_edge(a,b,y) }
+            else { _canvas_edge(b,z,y) };
+        let left = if ax < cx { ax } else { cx };
+        let right = if bx > dx { bx } else { dx };
+        if left <= right { _canvas_span(v,c,left,y,right-left+1,1,rgb); }
+    }
+    true
+}
+
+fn _canvas_cells(Canvas c, int x, int y, int size, int count) -> bool {
+    size != 0 && x <= c.width && y <= c.height && size <= (c.height-y)/9 &&
+        count <= (c.width-x)/6/size
+}
+
+// Transparent one-line labels use the console cell size. Scan the
+// entire input first so an unsupported byte cannot leave half a label.
+fn canvas_text(native.Buffer v, Canvas c, int x, int y, int size, int rgb,
+    native.View text) -> bool {
+    let n = native.length(text);
+    if !_canvas_ink(v,c,rgb) || !_canvas_cells(c,x,y,size,n) { return false; }
+    for i in 0..n {
+        let b = native.u8(text,i);
+        if b < 32 || b > 126 { return false; }
+    }
+    for i in 0..n {
+        _surface_glyph(v,c.screen,c.left+(x+i*6*size)*c.scale,c.top+y*c.scale,
+            size*c.scale,rgb,native.u8(text,i));
+    }
+    true
+}
+
+fn canvas_number(native.Buffer v, Canvas c, int x, int y, int size, int rgb,
+    int value, int base, int width) -> bool {
+    if !_canvas_ink(v,c,rgb) || base < 2 || base > 36 || width > 64 { return false; }
+    let (factor,digits) = _number_extent(value,base);
+    let count = if width > digits { width } else { digits };
+    if !_canvas_cells(c,x,y,size,count) { return false; }
+    let mut divisor = factor;
+    for i in 0..count {
+        let mut d = 0;
+        if i >= count-digits {
+            d = value/divisor%base;
+            divisor /= base;
+        }
+        _surface_glyph(v,c.screen,c.left+(x+i*6*size)*c.scale,c.top+y*c.scale,
+            size*c.scale,rgb,if d < 10 { 48+d } else { 55+d });
+    }
+    true
+}

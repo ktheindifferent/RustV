@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+fn paint_screen(int n) -> option<native.Surface> { native.surface(29,28,30+n%5,n%2) }
+
+fn paint_frame(native.Buffer out, native.Surface s) -> native.Buffer {
+    native.region(out,3,s.size)
+}
+
+fn paint_guard(native.Buffer out, native.Surface s) -> bool {
+    let view = native.view(out);
+    for i in 0..3 { if native.u8(view,i) != 0xa5 { return false; } }
+    if !guard(out,3+s.size) { return false; }
+    for row in 0..s.height {
+        let start = 3+(row*s.pitch+s.width)*4;
+        for i in 0..4*(s.pitch-s.width) {
+            if native.u8(view,start+i) != 0xa5 { return false; }
+        }
+    }
+    true
+}
+
+fn paint_distance(int a, int b) -> int { if a >= b { a-b } else { b-a } }
+
+export fn test_kernel_canvas_bounds(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = paint_screen(n) else { return ~0; };
+    let v = paint_frame(out,s);
+    let some(p) = native.canvas_fit(s,12,10) else { return violation(report,b"center"); };
+    let some(c) = native.canvas_region(p,1,1,10,7) else { return violation(report,b"child"); };
+    if c.left != 4 || c.top != 6 || c.scale != 2 || c.width != 10 || c.height != 7 ||
+        native.canvas_at(s,4,6,10,7,2) != some(c) ||
+        native.canvas_fit(s,~0,~0) != none() || native.canvas_fit(s,0,1) != none() ||
+        native.canvas_fit(s,29,29) != none() || native.canvas_at(s,1,0,1,1,~0) != none() ||
+        native.canvas_at(s,~0,0,1,1,1) != none() || native.canvas_at(s,1,0,1,1,0) != none() ||
+        native.canvas_region(c,0,6,10,2) != none() || native.canvas_region(c,0,0,0,2) != none() ||
+        native.canvas_region(c,~0,0,2,2) != none() { return violation(report,b"viewport"); }
+    let bad = native.Point(10,0);
+    let a = native.Point(0,0);
+    let tiny = native.region(v,0,s.size-1);
+    if native.canvas_fill(v,c,0,0,11,7,0) || native.canvas_fill(v,c,1,1,~0,1,0) ||
+        native.canvas_fill(tiny,c,0,0,1,1,0) || native.canvas_round(v,c,0,0,10,7,4,0) ||
+        native.canvas_round(v,c,0,0,10,7,0,0x1000000) ||
+        native.canvas_disk(v,c,bad,0,0) || native.canvas_disk(v,c,a,~0,0) ||
+        native.canvas_disk(v,c,native.Point(6,4),3,0) || native.canvas_disk(v,c,a,1,0) ||
+        native.canvas_line(v,c,a,bad,0) || native.canvas_line(tiny,c,a,a,0) ||
+        native.canvas_triangle(v,c,a,a,bad,0) || native.canvas_triangle(v,c,a,bad,a,0) ||
+        !native.canvas_fill(v,c,10,7,0,0,0) || !guard(out,0) {
+        return violation(report,b"invalid call wrote pixels");
+    }
+    let color = n & 0xffffff;
+    if !native.canvas_fill(v,c,0,0,10,7,color) { return violation(report,b"fill"); }
+    for y in 0..28 {
+        for x in 0..29 {
+            let inside = x >= 4 && x < 24 && y >= 6 && y < 20;
+            if native.surface_read(native.view(v),s,x,y) != some(if inside { color } else { 0xa5a5a5 }) {
+                return violation(report,b"viewport offset");
+            }
+        }
+    }
+    if !paint_guard(out,s) { return violation(report,b"pitch"); }
+    0
+}
+
+export fn test_kernel_canvas_curves(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = paint_screen(n) else { return ~0; };
+    let v = paint_frame(out,s);
+    let some(c) = native.canvas_fit(s,14,13) else { return ~0; };
+    let r = n%7;
+    let radius = (n>>4)%6;
+    if !native.canvas_round(v,c,0,0,14,12,r,0xd2f031) ||
+        !native.canvas_disk(v,c,native.Point(7,7),radius,0xb7) {
+        return violation(report,b"curve draw");
+    }
+    for y in 0..13 {
+        for x in 0..14 {
+            let dx = paint_distance(x,7);
+            let dy = paint_distance(y,7);
+            let hx = paint_distance(2*x+1,14);
+            let hy = paint_distance(2*y+1,12);
+            let ax = if hx+2*r > 14 { hx+2*r-14 } else { 0 };
+            let ay = if hy+2*r > 12 { hy+2*r-12 } else { 0 };
+            let wanted = if dx*dx+dy*dy <= radius*radius { 0xb7 }
+                else if ax*ax+ay*ay <= 4*r*r { 0xd2f031 } else { 0xa5a5a5 };
+            for i in 0..4 {
+                if native.surface_read(native.view(v),s,x*2+i%2,1+y*2+i/2) != some(wanted) {
+                    return violation(report,b"curve coverage");
+                }
+            }
+        }
+    }
+    if !paint_guard(out,s) { return violation(report,b"edge paint"); }
+    0
+}
+
+// Round an exact rational intersection with ties toward the end point.
+fn paint_axis(int a, int b, int index, int distance) -> int {
+    if distance == 0 { return a; }
+    let change = (2*paint_distance(a,b)*index+distance)/(2*distance);
+    if a > b { a-change } else { a+change }
+}
+
+export fn test_kernel_canvas_line(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = paint_screen(n) else { return ~0; };
+    let v = paint_frame(out,s);
+    let other = paint_frame(work,s);
+    let some(c) = native.canvas_fit(s,29,28) else { return ~0; };
+    let a = native.Point(n%29,(n>>7)%28);
+    let b = native.Point((n>>21)%29,(n>>33)%28);
+    if !native.canvas_line(v,c,a,b,0x754321) || !native.canvas_line(other,c,b,a,0x754321) ||
+        !native.equal(native.view(v),native.view(other)) { return violation(report,b"line direction"); }
+    let dx = paint_distance(a.x,b.x);
+    let dy = paint_distance(a.y,b.y);
+    let steep = dy > dx;
+    let reverse = if steep { b.y < a.y } else { b.x < a.x };
+    let p = if reverse { b } else { a };
+    let q = if reverse { a } else { b };
+    let steps = if steep { dy } else { dx };
+    let mut count = 0;
+    for y in 0..28 {
+        for x in 0..29 {
+            if native.surface_read(native.view(v),s,x,y) != some(0x754321) { continue; }
+            let i = if steep { paint_distance(p.y,y) } else { paint_distance(p.x,x) };
+            if i > steps || paint_axis(p.x,q.x,i,steps) != x || paint_axis(p.y,q.y,i,steps) != y {
+                return violation(report,b"line position");
+            }
+            count += 1;
+        }
+    }
+    if count != steps+1 || !paint_guard(out,s) || !paint_guard(work,s) {
+        return violation(report,b"line length");
+    }
+    0
+}
+
+fn paint_area(native.Point a, native.Point b, native.Point c) -> int {
+    paint_distance(a.x*b.y+b.x*c.y+c.x*a.y,a.x*c.y+c.x*b.y+b.x*a.y)
+}
+
+export fn test_kernel_canvas_triangle(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = paint_screen(n) else { return ~0; };
+    let v = paint_frame(out,s);
+    let other = paint_frame(work,s);
+    let some(c) = native.canvas_fit(s,29,28) else { return ~0; };
+    let a = native.Point(n%29,(n>>7)%28);
+    let b = native.Point((n>>13)%29,(n>>20)%28);
+    let z = native.Point((n>>32)%29,(n>>44)%28);
+    let area = paint_area(a,b,z);
+    if !native.canvas_triangle(v,c,a,b,z,0x6c243b) ||
+        !native.canvas_triangle(other,c,z,b,a,0x6c243b) ||
+        !native.equal(native.view(v),native.view(other)) ||
+        !paint_guard(out,s) || !paint_guard(work,s) {
+        return violation(report,b"winding or padding");
+    }
+    if area == 0 {
+        for i in 0..3 {
+            let p = if i == 0 { a } else if i == 1 { b } else { z };
+            if native.surface_read(native.view(v),s,p.x,p.y) != some(0x6c243b) {
+                return violation(report,b"degenerate edge");
+            }
+        }
+        return 0;
+    }
+    // Compare independent triangle areas at each integer sample.
+    for y in 0..28 {
+        for x in 0..29 {
+            let p = native.Point(x,y);
+            let hit = paint_area(a,b,p)+paint_area(b,z,p)+paint_area(z,a,p) == area;
+            if native.surface_read(native.view(v),s,x,y) != some(if hit { 0x6c243b } else { 0xa5a5a5 }) {
+                return violation(report,b"triangle coverage");
+            }
+        }
+    }
+    0
+}
+
+export fn test_kernel_canvas_letters(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = paint_screen(n) else { return ~0; };
+    let v = paint_frame(out,s);
+    let other = paint_frame(work,s);
+    let some(c) = native.canvas_fit(s,29,28) else { return ~0; };
+    if native.canvas_text(v,c,0,0,1,0,b"A\n") || native.canvas_text(v,c,0,0,1,0,hex"61ff") ||
+        native.canvas_text(v,c,0,0,1,0,b"ABCDE") || native.canvas_text(v,c,0,0,0,0,b"A") ||
+        native.canvas_text(v,c,0,0,~0,0,b"A") || native.canvas_text(v,c,2,20,1,0,b"A") ||
+        native.canvas_number(v,c,0,0,1,0,~0,2,1) || native.canvas_number(v,c,0,0,1,0,7,16,5) ||
+        native.canvas_number(v,c,0,0,1,0,7,1,0) || native.canvas_number(v,c,0,0,1,0,5,37,0) ||
+        native.canvas_number(v,c,1,2,1,0,1,2,~0) || !guard(out,0) {
+        return violation(report,b"label overflow");
+    }
+    let base = 2+n%35;
+    let value = (n>>8)%(base*base*base*base);
+    let width = (n>>16)%5;
+    let paper = n & 0xffffff;
+    let ink = paper ^ 0xffffff;
+    let some(start) = native.console(s,2,1,24,27,1) else { return ~0; };
+    let mut cursor = native.console_colors(start,ink,paper);
+    if !native.surface_fill(v,s,0,0,29,28,paper) || !native.surface_fill(other,s,0,0,29,28,paper) ||
+        !native.canvas_text(v,c,2,1,1,ink,b"Ab ?") ||
+        !native.canvas_number(v,c,2,10,1,ink,value,base,width) ||
+        !native.canvas_number(v,c,2,19,1,ink,0,10,0) { return violation(report,b"letter"); }
+    cursor = native.console_write(other,cursor,b"Ab ?\n");
+    cursor = native.console_number(other,cursor,value,base,width);
+    cursor = native.console_move(cursor,0,2);
+    cursor = native.console_number(other,cursor,0,10,0);
+    if cursor.failed || !native.equal(native.view(v),native.view(other)) ||
+        !paint_guard(out,s) || !paint_guard(work,s) { return violation(report,b"console parity"); }
+    0
+}
+
+// Public record fields can change after construction. Recheck the
+// multiplications before any span, including a scaled child view.
+export fn test_kernel_canvas_record_edits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(s) = paint_screen(n) else { return ~0; };
+    let v = paint_frame(out,s);
+    let mut changed = s;
+    let edit = n%5;
+    if edit == 0 { changed.width = s.pitch+1; }
+    if edit == 1 { changed.pitch = ~0; }
+    if edit == 2 { changed.size -= 1; }
+    if edit == 3 { changed.format = 1-s.format; }
+    if edit == 4 { changed.height = ~0; }
+    if native.canvas_fit(changed,4,4) != none() || native.console(changed,0,0,12,9,1) != none() ||
+        native.surface_fill(v,changed,0,0,1,1,1) ||
+        native.surface_read(native.view(v),changed,0,1) != none() ||
+        native.surface_move(v,changed,0,0,1,1,1,1) ||
+        native.surface_blend(v,changed,0,0,1,1,hex"12345678",4) {
+        return violation(report,b"stale screen");
+    }
+    let some(initial) = native.canvas_fit(s,12,12) else { return ~0; };
+    let mut c = initial;
+    if edit == 0 { c.left = ~0; }
+    if edit == 1 { c.width = ~0; }
+    if edit == 2 { c.scale = 0; }
+    if edit == 3 { c.scale = ~0; }
+    if edit == 4 { c.top = s.height; }
+    if native.canvas_region(c,1,1,1,1) != none() || native.canvas_fill(v,c,1,1,1,1,1) ||
+        native.canvas_text(v,c,0,1,1,1,b"T") || native.canvas_disk(v,c,native.Point(2,2),1,0) ||
+        !guard(out,0) { return violation(report,b"stale canvas"); }
+    0
+}

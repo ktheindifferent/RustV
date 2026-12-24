@@ -160,12 +160,7 @@ fn _console_next(native.Buffer pixels, mut Console c) -> Console {
     c
 }
 
-fn _console_print(native.Buffer pixels, mut Console c, int scalar) -> Console {
-    if c.column == c.columns { c = _console_next(pixels, c); }
-    let u = c.scale;
-    let x = c.left + c.column * 6 * u;
-    let y = c.top + c.row * 9 * u;
-    surface_fill(pixels, c.screen, x, y, 6 * u, 9 * u, c.background);
+fn _surface_glyph(native.Buffer pixels, Surface screen, int x, int y, int u, int rgb, int scalar) {
     let shape = glyph5x7(scalar);
     for row in 0..7 {
         let line = (shape >> ((6 - row) * 8)) & 31;
@@ -175,10 +170,19 @@ fn _console_print(native.Buffer pixels, mut Console c, int scalar) -> Console {
             if line & (16 >> i) == 0 { i += 1; continue; }
             let start = i;
             while i < 5 && line & (16 >> i) != 0 { i += 1; }
-            surface_fill(pixels, c.screen, x + start * u, y + (row + 1) * u,
-                (i - start) * u, u, c.foreground);
+            surface_fill(pixels, screen, x + start * u, y + (row + 1) * u,
+                (i - start) * u, u, rgb);
         }
     }
+}
+
+fn _console_print(native.Buffer pixels, mut Console c, int scalar) -> Console {
+    if c.column == c.columns { c = _console_next(pixels, c); }
+    let u = c.scale;
+    let x = c.left + c.column * 6 * u;
+    let y = c.top + c.row * 9 * u;
+    surface_fill(pixels, c.screen, x, y, 6 * u, 9 * u, c.background);
+    _surface_glyph(pixels,c.screen,x,y,u,c.foreground,scalar);
     c.column += 1;
     c
 }
@@ -254,16 +258,23 @@ fn console_flush(native.Buffer pixels, mut Console c) -> Console {
     c
 }
 
-fn console_number(native.Buffer pixels, mut Console c, int value, int base, int width) -> Console {
-    if base < 2 || base > 36 || width > 64 { c.failed = true; return c; }
-    c = console_flush(pixels, c);
-    if c.failed { return c; }
+fn _number_extent(int value, int base) -> (int,int) {
     let mut factor = 1;
     let mut digits = 1;
     while factor <= value / base {
         factor *= base;
         digits += 1;
     }
+    (factor,digits)
+}
+
+fn console_number(native.Buffer pixels, mut Console c, int value, int base, int width) -> Console {
+    if base < 2 || base > 36 || width > 64 { c.failed = true; return c; }
+    c = console_flush(pixels, c);
+    if c.failed { return c; }
+    let (first,count) = _number_extent(value,base);
+    let mut factor = first;
+    let mut digits = count;
     while digits < width {
         c = _console_print(pixels, c, 48);
         digits += 1;

@@ -748,6 +748,78 @@ Move a rectangle within one surface. Overlaps in either direction preserve the o
 
 Composite straight-alpha RGBA bytes from a separate view over an opaque destination. Source stride counts bytes. A zero alpha leaves the entire pixel alone. Other values mix each channel with nearest-integer rounding and clear the reserved byte. Invalid strides, short rows and out-of-bounds rectangles fail without a partial update.
 
+## Draw a scaled panel
+
+A canvas maps logical pixels to a [linear surface](#draw-on-a-linear-framebuffer) at an integer scale. A child canvas uses its parent's scale and bounds. You can render into a GOP framebuffer or a caller-owned offscreen buffer. All drawing operations return a boolean. Invalid geometry, colors outside `0x000000` through `0xffffff` and short buffers return false before drawing. A shape must fit in full.
+
+This badge uses the same code at one or more physical pixels per logical pixel. It needs a surface at least 240 by 100. The outer margin stays untouched.
+
+```rustv
+use native;
+
+export fn badge(native.Buffer pixels, int width, int height, int pitch, int format, int n) -> bool {
+    let some(s) = native.surface(width,height,pitch,format) else { return false; };
+    let some(panel) = native.canvas_fit(s,240,100) else { return false; };
+    let some(card) = native.canvas_region(panel,6,6,228,88) else { return false; };
+    let some(icon) = native.canvas_at(s,card.left+12*card.scale,card.top+12*card.scale,
+        64,64,card.scale) else { return false; };
+    let a = native.Point(3,58);
+    let b = native.Point(29,16);
+    let c = native.Point(62,58);
+    native.canvas_round(pixels,card,0,0,228,88,12,0x173838) &&
+        native.canvas_fill(pixels,icon,0,0,64,64,0xf8b176) &&
+        native.canvas_disk(pixels,icon,native.Point(43,19),12,0xfff1bd) &&
+        native.canvas_triangle(pixels,icon,a,b,c,0x205654) &&
+        native.canvas_line(pixels,icon,a,b,0xffffff) &&
+        native.canvas_text(pixels,card,94,16,2,0xc0efd3,b"Elevation") &&
+        native.canvas_number(pixels,card,94,44,3,0xfff1bd,n%100000,10,1)
+}
+```
+
+### `native.canvas_at`
+
+Create a view with a physical top left and a logical width and height. Each logical dimension must be between 1 and 2,147,483,647. The entire scaled view must fit in the visible part of the surface. Scale must be positive. The screen's pitch can include row padding.
+
+### `native.canvas_fit`
+
+Choose the largest integer scale that fits, then center the logical rectangle. An odd spare pixel stays on the right or bottom. Return `none()` if the surface is too small.
+
+### `native.canvas_region`
+
+Make a child view from a logical rectangle in the parent. Coordinates in later operations start at zero in the child. No memory is allocated or copied.
+
+### `native.Point`
+
+A logical integer position measured from the upper left, with x increasing to the right and y increasing downwards.
+
+### `native.canvas_fill`
+
+Fill a logical rectangle. Width and height count pixels. A zero extent is an empty rectangle.
+
+### `native.canvas_round`
+
+Fill a rectangle with rounded corners. The radius cannot exceed half of either dimension. Radius zero gives square corners. Corner coverage uses the centers of logical pixels.
+
+### `native.canvas_disk`
+
+Fill every pixel at most `radius` units from the center. Radius zero draws one pixel. The bounding square is `2 * radius + 1` pixels on a side.
+
+### `native.canvas_line`
+
+Draw a one-pixel-wide line including both endpoints. Reversing the endpoints gives the same pixels. On a tie, round toward the endpoint farther along the increasing major axis.
+
+### `native.canvas_triangle`
+
+Fill integer samples inside the triangle or on an edge. Vertices can be in any order. A degenerate triangle draws the segment between its extreme points.
+
+### `native.canvas_text`
+
+Draw a single line of printable ASCII in transparent six-by-nine cells using [the console font](#write-to-a-framebuffer-console). Size scales the cells within the canvas. Use separate storage for the text. Control bytes, non-ASCII bytes and labels that would wrap are rejected.
+
+### `native.canvas_number`
+
+Draw an unsigned number in base 2 through 36, using uppercase digits. Width gives the minimum number of cells from 0 through 64. Leading zeroes pad a shorter number. A longer number must fit in full.
+
 ## Write to a framebuffer console
 
 A console holds cursor and decoder state. Each operation returns the next state. The program owns the pixels and supplies them with every drawing call. This example prints a hexadecimal value and a line of UTF-8 into a 640 by 480 offscreen image. It requires no allocator.

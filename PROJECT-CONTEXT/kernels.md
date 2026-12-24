@@ -122,6 +122,21 @@ compares the generated reader with the native decoder in QEMU.
 
 The [shared record example](../docs/kernels.md#share-a-binary-record) uses `examples/os/samples.rvp` with `scope_data.rv` on the host and `scope.rv` in a freestanding kernel. Keep `.rvp` examples in `SDK_GUIDES`, `tools/package_backend.py` and `tools/build_portable_sdk.py`. Run `python3 tools/contracts.py stdlib.source stdlib.packed --stage 2 --cases 256` for parser and byte checks. `make check-os` exercises generation through `examples/os/compile.rv` and boots the graph and a malformed final frame in `tests/uefi_qemu.rv`.
 
+## Scaled drawing
+
+`core/native_canvas.rv` maps integer coordinates onto a borrowed
+`native.Surface`. Scaled child views preserve pitch. The 31-bit
+logical limit keeps edge products and doubled radii in 64 bits.
+Reject invalid geometry before the first span. Public fields are mutable,
+so recheck the surface and canvas, including the backing byte count.
+Keep `_surface_glyph` and `_number_extent` shared with the console
+in `core/native_console.rv`.
+
+Run `python3 tools/contracts.py kernel.canvas kernel.console kernel.screen --stage 2 --cases 256`.
+The tests compare triangle coverage with an independent area calculation,
+exercise reversed endpoints, guard row padding and compare glyph output
+to the console. See the [panel example](../docs/api/native.md#draw-a-scaled-panel).
+
 ## Early text output
 
 `core/native_console.rv` stores cursor and UTF-8 state in a copy record.
