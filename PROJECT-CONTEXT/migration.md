@@ -591,6 +591,8 @@ match the byte count and Python's digest.
 
 - `compiler/inference.rv` shares `select_projection` between immediate reads, constraint solving and deferred field replay. `bootstrap/compiler.rs` maps term kinds and projections once per read. Loan the argument slice synchronously to avoid copying a tuple or function signature. Keep the Rust seed in `bootstrap/inference.rs` in sync and run `python3 tests/stages/inference_graphs.py`.
 
+- `compiler/value_checks.rv` validates concrete operands at first use and after inference. The host passes the type name, number of arguments and whether the SDK defines an iterator view. Test `python3 tools/contracts.py compiler.value_checks` and `python3 tests/stages/inference.py`.
+
 - `compiler/shapes.rv` reads declaration types for inference, including aliases, type parameters, projections, const lengths, defaults and function signatures. `compiler/trait_arguments.rv` reuses it for trait arguments and bindings. `compiler/type_uses.rv` counts arguments, classifies references and keeps the position of each constrained slot. The independent Rust parser remains in `bootstrap/semantic_types.rs` and `bootstrap/trait_types.rs`. Run `python3 tools/contracts.py compiler.shapes` and `python3 tools/bootstrap_report.py`.
 
 - `compiler/types.rv` checks explicit type counts for constructors and standard calls. `bootstrap/syntax_seed.rs` supplies the independent seed. `tools/standard_signatures.py` declares JSON adapter parameters and their bounds in `bootstrap/standard.api` so calls and function values share the same order. Keep `json+send` on both snapshot operations because they transfer the value to or from a worker. Run `python3 tests/stages/type_arguments.py build/rustv0 build/rustv1 build/rustv2`.

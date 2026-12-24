@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_concrete_operands() -> result<unit> {
+    trials(|n| {
+        for kind in ["int", "i8", "u8", "i16", "u16", "i32", "u32", "i64",
+                     "f32", "f64", "text", "bool", "list", "unit", "Counter"] {
+            let integral = match kind {
+                "int" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" { true }
+                _ { false }
+            };
+            let floating = kind == "f32" || kind == "f64";
+            let number = integral || floating;
+            let signed = match kind {
+                "i8" | "i16" | "i32" | "i64" | "f32" | "f64" { true }
+                _ { false }
+            };
+            for use_case in [ValueUse::Range, ValueUse::Integer, ValueUse::Radix] {
+                test.equal(is_none(operand_problem(use_case, kind, n, false)), integral);
+            }
+            for use_case in [ValueUse::Number, ValueUse::Sign] {
+                test.equal(is_none(operand_problem(use_case, kind, n, false)), number);
+            }
+            for use_case in [ValueUse::Add, ValueUse::Append] {
+                test.equal(is_none(operand_problem(use_case, kind, n, false)), number || kind == "text");
+            }
+            test.equal(is_none(operand_problem(ValueUse::Display, kind, n, false)),
+                number || kind == "text" || kind == "bool");
+            test.equal(is_none(operand_problem(ValueUse::Signed, kind, n, false)), signed);
+            test.equal(is_none(operand_problem(ValueUse::Precision, kind, n, false)), floating);
+            test.equal(operand_problem(ValueUse::Compare, kind, n, false), none());
+            test.equal(operand_problem(ValueUse::ArrayIndex, kind, n, false), none());
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_operand_shapes() -> result<unit> {
+    trials(|n| {
+        for kind in ["array", "list", "text", "bytes", "set", "map", "iter.Iter", "map_key_view",
+                     "map_value_view", "text.Words", "int", "option", "result"] {
+            let view = kind == "text.Words";
+            let items = match kind {
+                "int" | "option" | "result" { false }
+                _ { true }
+            };
+            test.equal(iterable_value(kind, view), items);
+            for paired in [true, false] {
+                let valid = items && (paired || kind != "map");
+                test.equal(is_none(operand_problem(ValueUse::Iteration(paired), kind, n, view)), valid);
+            }
+            let sequence = kind == "bytes" || kind == "list";
+            test.equal(is_none(operand_problem(ValueUse::Slice, kind, n, view)), sequence || kind == "text");
+            test.equal(is_none(operand_problem(ValueUse::Index, kind, n, view)), sequence || kind == "array");
+            test.equal(is_none(operand_problem(ValueUse::Payload, kind, n, view)), kind == "option" || kind == "result");
+        }
+        for arity in [0, 1, n, MAX_INT] {
+            for index in [0, n, MAX_INT - 1, MAX_INT] {
+                let access = ValueUse::Tuple(index);
+                test.equal(is_none(operand_problem(access, "tuple", arity, false)), index < arity);
+                test.equal(operand_problem(access, "array", arity, false), some("no field"));
+                let invoke = ValueUse::Call(index);
+                test.equal(operand_problem(invoke, "tuple", arity, false), some("expected a function"));
+                let valid = index != MAX_INT && index + 1 == arity;
+                test.equal(is_none(operand_problem(invoke, "fn", arity, false)), valid);
+            }
+        }
+        ok(())
+    })
+}

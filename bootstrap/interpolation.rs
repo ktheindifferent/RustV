@@ -396,6 +396,7 @@ pub(super) enum Field {
     Float,
 }
 
+#[cfg(not(rv_scanner))]
 impl Field {
     pub(super) fn problem(self, name: &str) -> Option<&'static str> {
         let integer = matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32");

@@ -37,6 +37,12 @@ pub(super) fn view_index(name: &str) -> Option<usize> {
     VIEWS.iter().position(|&(view, _)| view == name)
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn iterable(name: &str) -> bool {
+    super::scanner::rv_iterable_value(name.into(), view_index(name).is_some())
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn iterable(name: &str) -> bool {
     matches!(name, "array" | "list" | "bytes" | "text" | "set" | "map" | "iter.Iter" |
         "map_key_view" | "map_value_view") || view_index(name).is_some()
@@ -302,6 +308,39 @@ impl Requirement {
                 "bytes" | "unit" | "text" | "path")
     }
 
+    #[cfg(rv_scanner)]
+    fn operation(self) -> super::scanner::rv_ValueUse {
+        use super::scanner::rv_ValueUse as Use;
+        match self {
+            Self::Field(Field::Display) => Use::v_Display,
+            Self::Field(Field::Signed) => Use::v_Sign,
+            Self::Field(Field::Integer) => Use::v_Radix,
+            Self::Field(Field::Float) => Use::v_Precision,
+            Self::Equality | Self::Comparison => Use::v_Compare,
+            Self::Add => Use::v_Add,
+            Self::Append => Use::v_Append,
+            Self::Number => Use::v_Number,
+            Self::Signed => Use::v_Signed,
+            Self::Integer => Use::v_Integer,
+            Self::Range => Use::v_Range,
+            Self::Iteration { paired } => Use::v_Iteration(paired),
+            Self::Index => Use::v_Index,
+            Self::ArrayIndex(_) => Use::v_ArrayIndex,
+            Self::Slice => Use::v_Slice,
+            Self::Tuple(index) => Use::v_Tuple(index as u64),
+            Self::Payload { .. } => Use::v_Payload,
+            Self::Call(count) => Use::v_Call(count as u64),
+        }
+    }
+
+    #[cfg(rv_scanner)]
+    fn problem(self, term: &Term) -> Option<String> {
+        super::scanner::rv_operand_problem(
+            self.operation(), term.name.into(), term.args.len() as u64, view_index(term.name).is_some(),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     fn problem(self, term: &Term) -> Option<&'static str> {
         let name = term.name;
         let integer = matches!(name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32");
@@ -328,7 +367,7 @@ impl Requirement {
                 Some("a slice needs a list, bytes or text")
             }
             Self::Call(_) if name != "fn" => Some("expected a function"),
-            Self::Call(n) if n + 1 != term.args.len() => Some("function value"),
+            Self::Call(n) if term.args.len().checked_sub(1) != Some(n) => Some("function value"),
             Self::Tuple(index) if name != "tuple" || index >= term.args.len() => Some("no field"),
             Self::Payload { .. } if !matches!(name, "option" | "result") => {
                 Some("`?` expects an option or result")
@@ -1358,7 +1397,7 @@ impl Graph {
                         (true, _) => "try option needs an option before ?",
                         (false, "option") => "`?` on an option needs an option return type or `try option`",
                         (false, _) => "`?` on a result needs a result return type or `try result`",
-                    });
+                    }.into());
                 }
             }
             if let Some(problem) = problem {
@@ -1376,7 +1415,7 @@ impl Graph {
                     },
                     title: match requirement {
                         Requirement::Call(n) if term.name == "fn" => {
-                            let expected = super::declarations::arguments(term.args.len() - 1);
+                            let expected = super::declarations::arguments(term.args.len().saturating_sub(1));
                             format!("{problem} expects {expected}, got {n}")
                         }
                         Requirement::Tuple(index) => format!("{problem} `.{index}` on `{found}`"),

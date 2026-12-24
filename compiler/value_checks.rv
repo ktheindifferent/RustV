@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Concrete operands use these checks both when recording a requirement
+// and after inference resolves it. Parameter bounds and element-wise
+// comparison are separate checks on the type graph.
+copy enum ValueUse {
+    Display, Sign, Radix, Precision, Compare, Add, Append, Number, Signed, Integer,
+    Range, Iteration(bool), Index, ArrayIndex, Slice, Tuple(int), Payload, Call(int)
+}
+
+fn iterable_value(text kind, bool view) -> bool {
+    match kind {
+        "array" | "list" | "bytes" | "text" | "set" | "map" |
+        "iter.Iter" | "map_key_view" | "map_value_view" { true }
+        _ { view }
+    }
+}
+
+fn operand_problem(ValueUse operation, text kind, int arity, bool view) -> option<text> {
+    let integer = integer_type(kind);
+    let decimal = kind == "f32" || kind == "f64";
+    let numeric = integer || decimal;
+    match operation {
+        ValueUse::Display {
+            if !numeric && kind != "text" && kind != "bool" {
+                return some("interpolation requires text, a number or a boolean");
+            }
+        }
+        ValueUse::Sign {
+            if !numeric { return some("the + sign needs a number"); }
+        }
+        ValueUse::Radix {
+            if !integer { return some("binary, octal and hexadecimal formats need an integer"); }
+        }
+        ValueUse::Precision {
+            if !decimal { return some("interpolation precision needs f32 or f64"); }
+        }
+        ValueUse::Add {
+            if !numeric && kind != "text" {
+                return some("`+` expects two text values or two numbers of the same type");
+            }
+        }
+        ValueUse::Append {
+            if !numeric && kind != "text" {
+                return some("`+=` expects two text values or two numbers of the same type");
+            }
+        }
+        ValueUse::Number {
+            if !numeric { return some("arithmetic requires two numbers of the same type"); }
+        }
+        ValueUse::Signed {
+            match kind {
+                "i8" | "i16" | "i32" | "i64" | "f32" | "f64" {}
+                _ { return some("negation requires a signed integer or float"); }
+            }
+        }
+        ValueUse::Integer {
+            if !integer { return some("bit operations require integers"); }
+        }
+        ValueUse::Range {
+            if !integer { return some("a range needs integer endpoints of the same width and sign"); }
+        }
+        ValueUse::Iteration(paired) {
+            if !paired && kind == "map" { return some("a map loop needs both a key and a value binding"); }
+            if !iterable_value(kind, view) { return some("expected a collection or iterator after `in`"); }
+        }
+        ValueUse::Index {
+            if kind != "array" && kind != "list" && kind != "bytes" {
+                return some("an index needs a list, array or bytes");
+            }
+        }
+        ValueUse::Slice {
+            if kind != "list" && kind != "bytes" && kind != "text" {
+                return some("a slice needs a list, bytes or text");
+            }
+        }
+        ValueUse::Call(count) {
+            if kind != "fn" { return some("expected a function"); }
+            // The result occupies the last slot, even with zero arguments.
+            if arity == 0 || count != arity - 1 { return some("function value"); }
+        }
+        ValueUse::Tuple(index) {
+            if kind != "tuple" || index >= arity { return some("no field"); }
+        }
+        ValueUse::Payload {
+            if kind != "option" && kind != "result" { return some("`?` expects an option or result"); }
+        }
+        ValueUse::Compare | ValueUse::ArrayIndex {}
+    }
+    none()
+}
