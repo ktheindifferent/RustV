@@ -421,6 +421,95 @@ fn bfloat_bits(f32 value) -> int {
 
 fn from_bfloat_bits(int bits) -> f32 { raw.from_bits((bits & 0xffff) << 16) }
 
+// Division by a power of two with round-to-nearest, ties-to-even.
+// Callers keep at most 53 bits and shift by 1 through 53 positions.
+fn _nearest(int word, int distance) -> int {
+    let keep = word >> distance;
+    let tail = word & ((1 << distance)-1);
+    let half = 1 << (distance-1);
+    if tail > half || (tail == half && keep & 1 == 1) { return keep+1; }
+    keep
+}
+
+// The carried leading bit contributes one to the biased exponent.
+// Addition also handles the carry from rounding an all-ones fraction.
+fn _binary32(int value) -> int {
+    if value == 0 { return 0; }
+    let leading = 63-leading_zeros(value);
+    let field = if leading <= 23 {
+        value << (23-leading)
+    } else { _nearest(value, leading-23) };
+    ((leading+126) << 23) + field
+}
+
+fn from_int(int value) -> f32 { raw.from_bits(_binary32(value)) }
+
+fn from_i64(i64 value) -> f32 {
+    let sign = if value < 0i64 { 0x80000000 } else { 0 };
+    raw.from_bits(sign | _binary32(magnitude(value)))
+}
+
+// At 2^52, adjacent binary64 values are one apart. Inserting each
+// half into the fraction and subtracting the bias converts it exactly.
+// Only the final addition can round. Avoid an intermediate binary64
+// when targeting binary32 because two rounds can change a tie.
+fn real(int value) -> f64 {
+    let high = raw.from_bits64(0x4330000000000000 | (value >> 32)) - 4503599627370496f64;
+    let low = raw.from_bits64(0x4330000000000000 | (value & 0xffffffff)) - 4503599627370496f64;
+    high * 4294967296f64 + low
+}
+
+fn real_i64(i64 value) -> f64 {
+    let number = real(magnitude(value));
+    if value < 0i64 { -number } else { number }
+}
+
+// All subnormal inputs are below one. Check the exponent before
+// shifting, including the exact 2^64 boundary and infinity.
+fn _whole_magnitude(int bits, int fraction, int bias) -> int {
+    let exponent = bits >> fraction;
+    if exponent < bias { return 0; }
+    let places = exponent-bias;
+    if places >= 64 { return ~0; }
+    let top = 1 << fraction;
+    let digits = top | (bits & (top-1));
+    if places < fraction { return digits >> (fraction-places); }
+    digits << (places-fraction)
+}
+
+fn _to_unsigned(int bits, int fraction, int bias, int infinity) -> int {
+    if bits > infinity { return 0; }
+    _whole_magnitude(bits, fraction, bias)
+}
+
+fn _to_signed(int bits, int fraction, int bias, int infinity, int sign) -> i64 {
+    let positive = bits & (sign-1);
+    if positive > infinity { return 0i64; }
+    let value = _whole_magnitude(positive, fraction, bias);
+    if value >= 0x8000000000000000 {
+        if bits & sign != 0 { return -9223372036854775808i64; }
+        return 9223372036854775807i64;
+    }
+    let whole = option_unwrap_or(to_i64(value), 0i64);
+    if bits & sign != 0 { 0i64-whole } else { whole }
+}
+
+fn saturating_int(f32 value) -> int {
+    _to_unsigned(raw.bits(value), 23, 127, 0x7f800000)
+}
+
+fn saturating_int64(f64 value) -> int {
+    _to_unsigned(raw.bits64(value), 52, 1023, 0x7ff0000000000000)
+}
+
+fn saturating_i64(f32 value) -> i64 {
+    _to_signed(raw.bits(value), 23, 127, 0x7f800000, 0x80000000)
+}
+
+fn trunc_i64(f64 value) -> i64 {
+    _to_signed(raw.bits64(value), 52, 1023, 0x7ff0000000000000, 0x8000000000000000)
+}
+
 // The nearest double to the maximum unsigned integer is already 2^64.
 // Check the upper bound before the saturating cast.
 fn truncate_u64(f64 value) -> option<int> {

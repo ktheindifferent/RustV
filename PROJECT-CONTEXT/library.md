@@ -663,6 +663,10 @@ signed minimum divided by minus one. Adjust the Euclidean remainder
 without negating the divisor. Split distances at zero so even the full
 signed range fits in `int`.
 
+`_binary32` rounds a 64-bit integer directly to avoid double rounding.
+`real` converts two 32-bit halves exactly before one binary64 addition. `_whole_magnitude` shifts only after checking the exponent.
+Keep NaN, the signed minimum and the 2^64 boundary in the cast tests.
+
 `_integral` clears fractional bits directly. Retain the sign when
 rounding to zero and the payload when the input is NaN. A tie in
 `min` or `max` selects the second operand. The browser uses the same
