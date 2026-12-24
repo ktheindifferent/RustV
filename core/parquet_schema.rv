@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// SchemaElement records are in preorder. Keep the physical tree intact
+// until levels have been decoded, including the wrapper of a three-level
+// LIST. One logical column can cover several contiguous physical leaves.
+use std json;
+
+copy enum _Shape { Value, Record, Sequence, Wrapper, Map, Entry }
+
+struct _Branch(text name, bool nullable, bool repeated, int definition, int repetition,
+               int first, int span, int physical, int width, _Shape shape, _Type item,
+               text title, list<_Branch> children);
+
+struct _Path(list<text> names, int physical);
+
+fn _described(_Branch branch) -> text {
+    if branch.nullable { branch.title } else { "non-null "+branch.title }
+}
+
+fn _named_type(_Branch branch) -> result<text> {
+    ok(json.encode_record(branch.name)?+": "+_described(branch))
+}
+
+fn _list_title(_Hint hint, text name, text element) -> result<text> {
+    let tag = _scalar(hint,2,1,0)?;
+    let mut label = "List";
+    let mut prefix = "";
+    if tag==21 { label = "LargeList"; }
+    if tag==25 { label = "ListView"; }
+    if tag==26 { label = "LargeListView"; }
+    if tag==16 {
+        label = "FixedSizeList";
+        prefix = int_text(_scalar(_link(hint,3)?,0,4,0)?)+" x ";
+    }
+    let suffix = if name=="item" { "" } else { ", field: '"+name+"'" };
+    ok(label+"("+prefix+element+suffix+")")
+}
+
+fn _composite(_Shape shape, list<_Branch> children, _Hint hint) -> result<text> {
+    match shape {
+        _Shape::Sequence {
+            if list_len(children)!=1 || !children[0].repeated { return err("invalid Parquet LIST"); }
+            let group = children[0];
+            match group.shape {
+                _Shape::Wrapper {
+                    let item = group.children[0];
+                    return _list_title(hint,item.name,_described(item));
+                }
+                _ { return _list_title(hint,group.name,_described(group)); }
+            }
+        }
+        _Shape::Map {
+            if list_len(children)!=1 || !children[0].repeated || list_len(children[0].children)!=2 {
+                return err("invalid Parquet MAP");
+            }
+            let ordered = _scalar(_link(hint,3)?,0,1,0)?;
+            let label = if ordered==1 { "sorted" } else { "unsorted" };
+            return ok("Map("+_named_type(children[0])?+", "+label+")");
+        }
+        _Shape::Wrapper { return ok(children[0].title); }
+        _ {}
+    }
+    let mut labels = list<text>();
+    for child in children { push(labels,_named_type(child)?); }
+    ok("Struct("+text_join(labels,", ")+")")
+}
+
+fn _branch(list<_T> schema, int at, list<text> path, int definition, int repetition,
+           int first, _Shape parent, _Hint hint) -> result<(_Branch,int)> {
+    if at>=list_len(schema) || list_len(path)>=256 { return err("invalid Parquet schema depth"); }
+    let field = schema[at];
+    let name = _string(field,4)?;
+    let mode = _size(field,3,5)?;
+    if mode>2 { return err("invalid Parquet repetition"); }
+    let repeated = mode==2;
+    let def = if mode!=0 { definition+1 } else { definition };
+    let rep = if repeated { repetition+1 } else { repetition };
+    let physical = _integer(field,1,8)?;
+    let width = _integer(field,2,0)?;
+    let count = _integer(field,5,0)?;
+    if field.tag!=12 || physical>8 || (physical==8 && count==0) ||
+        (physical!=8 && count!=0) || count>=list_len(schema)-at ||
+        (physical==7 && (width==0 || width>2147483647)) {
+        return err("invalid Parquet schema element "+name);
+    }
+    let converted = _integer(field,6,~0)?;
+    let mut logical = 0;
+    let mut detail = _T(0,12,0,b"",list<_T>());
+    if let some(info) = _attr(field,10) {
+        logical = _choice(info)?;
+        detail = info.members[0];
+    }
+    let mut children = list<_Branch>();
+    let mut after = at+1;
+    let mut span = 1;
+    let mut shape = _Shape::Value;
+    let mut item = _simple(_Format::Group,"");
+    let mut implied = repeated;
+    match parent {
+        _Shape::Sequence { implied = false; }
+        _Shape::Map { implied = false; }
+        _ {}
+    }
+    let mut own = hint;
+    if implied { own = _subfield(_link(hint,5)?,0)?; }
+    let mut title = if physical==8 {
+        shape = _Shape::Record;
+        if logical==3 || converted==3 { shape = _Shape::Sequence; }
+        if logical==2 || converted==1 || (converted==2 && !repeated) { shape = _Shape::Map; }
+        match parent {
+            _Shape::Sequence {
+                let outer = path[list_len(path)-1];
+                if repeated && count==1 && name!="array" && name!=outer+"_tuple" {
+                    shape = _Shape::Wrapper;
+                }
+            }
+            _Shape::Map { shape = _Shape::Entry; }
+            _ {}
+        }
+        let nested = _link(own,5)?;
+        let mut route = path;
+        push(route,name);
+        span = 0;
+        for i in 0..count {
+            let next = match shape {
+                _Shape::Wrapper { own }
+                _ { _subfield(nested,i)? }
+            };
+            let (child,stop) = _branch(schema,after,route,def,rep,first+span,shape,next)?;
+            after = stop;
+            span += child.span;
+            push(children,child);
+        }
+        _composite(shape,children,own)?
+    } else {
+        item = _atom(field,physical,width,converted,logical,detail,own)?;
+        let index = _dict_key(own)?;
+        if index!="" { "Dictionary("+index+", "+item.title+")" } else { item.title }
+    };
+    if implied { title = _list_title(hint,name,"non-null "+title)?; }
+    ok((_Branch(name,mode==1,repeated,def,rep,first,span,physical,width,shape,item,title,children),after))
+}
+
+fn _paths(list<_Branch> columns) -> list<_Path> {
+    let mut paths = list<_Path>();
+    let mut stack = [(columns,list<text>(),0)];
+    while let some((nodes,route,i)) = list_pop(stack) {
+        if i==list_len(nodes) { continue; }
+        push(stack,(nodes,route,i+1));
+        let node = nodes[i];
+        let mut names = route;
+        push(names,node.name);
+        if node.physical==8 { push(stack,(node.children,names,0)); }
+        else { push(paths,_Path(names,node.physical)); }
+    }
+    paths
+}
+
+fn _columns(list<_T> schema, _Hint hints) -> result<list<_Branch>> {
+    if list_len(schema)==0 || schema[0].tag!=12 { return err("missing Parquet root"); }
+    let root = schema[0];
+    let count = _size(root,5,5)?;
+    if count>=list_len(schema) { return err("invalid Parquet root size"); }
+    let mut columns = list<_Branch>();
+    let mut after = 1;
+    let mut leaves = 0;
+    for i in 0..count {
+        let hint = _subfield(hints,i)?;
+        let (column,stop) = _branch(schema,after,list<text>(),0,0,leaves,_Shape::Record,hint)?;
+        after = stop;
+        leaves += column.span;
+        push(columns,column);
+    }
+    if after!=list_len(schema) { return err("unused Parquet schema elements"); }
+    ok(columns)
+}

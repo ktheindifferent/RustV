@@ -174,3 +174,28 @@ fn test_parquet_failed_replacement() -> result<unit> {
         ok(())
     })
 }
+
+fn test_parquet_catalog() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"metadata.parquet");
+    let data = parquet_scalar(2,hex"251c",e.u64_le(MAX_INT))?;
+    io.with_writer(file,|out| io.write(out,data))?;
+    let info = p.inspect(file)?;
+    test.equal(info.columns[0].data_type,"UInt64");
+    test.equal(info.rows,1);
+    test.equal(info.groups[0].start,0);
+    test.equal(info.groups[0].compressed_bytes,25);
+    let n = buf.len(data);
+    // Change just the header, footer column offset, row count or
+    // column path. The physical page still contains a valid integer.
+    for bad in [
+        buf.concat(b"bad!",data[4..]),
+        buf.join([data[..n-17],hex"7e",data[n-16..]],b""),
+        buf.join([data[..n-11],hex"04",data[n-10..]],b""),
+        buf.join([data[..n-27],b"q",data[n-26..]],b"")
+    ] {
+        io.with_writer(file,|out| io.write(out,bad))?;
+        test.expect(is_err(p.inspect(file)),"inconsistent Parquet metadata");
+    }
+    ok(())
+}

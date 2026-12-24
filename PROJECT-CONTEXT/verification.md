@@ -583,6 +583,11 @@ Lantern from the snapshot before inserting probes. Only uninstrumented
 ports and the SDL adapter reuse normal build outputs. The kernel tests
 compile their slice sources separately.
 
+Use `test_parquet_catalog` to check the header, column paths, row
+count and data offsets separately from the page decoder. Compare
+`parquet.inspect` with `pyarrow.parquet.ParquetFile(path).metadata`
+including group byte sizes and nested fields.
+
 The Parquet writer tests distinguish missing, empty and nested lists.
 Use `test_parquet_group_boundary` to check an invalid row after a complete
 group. For interoperability, write the example in `docs/api/parquet.md`

@@ -79,6 +79,11 @@ fn main() -> result<unit> {
 
 Read the footer and schema without decoding rows. The result holds a `parquet.FileInfo` with `rows`, `columns` and `groups`. A `parquet.Column` has `name`, `data_type` and `nullable`. Each `parquet.RowGroup` reports the first row index in `start`, its row count in `rows`, and the sizes `compressed_bytes` and `uncompressed_bytes`.
 
+Inspection checks the file signature, column paths, byte ranges and
+row counts. Supply a self-contained regular file with a footer up to
+128 MiB. Use an unencrypted file and store all column chunks in it.
+The optional Arrow schema retains large offset types and time zones.
+
 ### `parquet.read_page`
 
 `read_page(file, offset, limit, columns)` reads up to `limit` rows starting at the zero-based `offset`. It projects top-level columns before decoding and returns a `parquet.Page`. Its `rows` are JSON objects encoded as text with explicit nulls and fields in file order. The page also has `offset`, `total` and the optional offsets `previous` and `next`. An offset past the end yields an empty page at the end. A zero limit, missing column, repeated name or ambiguous name returns an error.

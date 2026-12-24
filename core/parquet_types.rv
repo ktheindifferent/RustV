@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Interpret the logical type before the legacy converted type. Hints may
+// refine a compatible type, never change the number of bytes to consume.
+use std json;
+use std math;
+
+copy enum _Format {
+    Nothing, Truth, Signed, Unsigned, Single, Double, Half, Bytes, String,
+    Decimal, Day, DateTime, Clock, Stamp, Julian, Span, Interval, Group
+}
+
+struct _Type(_Format kind, int param, int scale, text zone, text title);
+
+fn _simple(_Format kind, text title) -> _Type { _Type(kind,0,0,"",title) }
+
+fn _choice(_T table) -> result<int> {
+    if table.tag!=12 || list_len(table.members)!=1 || table.members[0].tag!=12 {
+        return err("expected one Parquet logical type");
+    }
+    ok(table.members[0].key)
+}
+
+fn _clock_type(_Format kind, int precision, text zone) -> result<_Type> {
+    let labels = ["s","ms","µs","ns"];
+    if precision>=4 { return err("invalid time precision"); }
+    let mut suffix = labels[precision];
+    if zone!="" { suffix += ", "+json.encode_record(zone)?; }
+    let prefix = match kind {
+        _Format::Clock { if precision>=2 { "Time64" } else { "Time32" } }
+        _Format::Span { "Duration" }
+        _ { "Timestamp" }
+    };
+    ok(_Type(kind,precision,0,zone,prefix+"("+suffix+")"))
+}
+
+fn _decimal_type(int physical, int length, int places, int digits, int requested)
+    -> result<_Type> {
+    let scale = math.i64_from_bits(places);
+    if digits<1 || digits>76 || scale>math.i64_from_bits(digits) || scale< -128i64 ||
+        (physical==1 && digits>9) || (physical==2 && digits>18) ||
+        (physical==7 && length>32) {
+        return err("invalid Parquet decimal");
+    }
+    let width = if requested==32 && digits<=9 { 32 }
+        else if requested==64 && digits<=18 { 64 }
+        else if digits>38 || requested==256 { 256 } else { 128 };
+    ok(_Type(_Format::Decimal,digits,places,"",f"Decimal{width}({digits}, {scale})"))
+}
+
+fn _atom(_T element, int physical, int length, int converted, int logical,
+         _T detail, _Hint hint) -> result<_Type> {
+    let arrow = _scalar(hint,2,1,0)?;
+    let props = _link(hint,3)?;
+    if logical==11 { return ok(_simple(_Format::Nothing,"Null")); }
+    if physical==0 { return ok(_simple(_Format::Truth,"Boolean")); }
+    if physical==3 { return _clock_type(_Format::Julian,3,""); }
+    if physical==4 { return ok(_simple(_Format::Single,"Float32")); }
+    if physical==5 { return ok(_simple(_Format::Double,"Float64")); }
+    if logical==5 || converted==5 {
+        let places = if logical==5 { _need(detail,1,5)?.number } else { _need(element,7,5)?.number };
+        let digits = if logical==5 { _size(detail,2,5)? } else { _size(element,8,5)? };
+        let width = if arrow==7 { _scalar(props,2,4,128)? } else { 0 };
+        return _decimal_type(physical,length,places,digits,width);
+    }
+    if physical==7 {
+        if logical==15 {
+            if length!=2 { return err("invalid Parquet FLOAT16 length"); }
+            return ok(_simple(_Format::Half,"Float16"));
+        }
+        if converted==21 {
+            if length!=12 { return err("invalid Parquet interval length"); }
+            let part = if arrow==11 { _scalar(props,0,2,0)? } else { 1 };
+            let names = ["YearMonth","DayTime","MonthDayNano"];
+            if part>2 { return err("invalid Arrow interval"); }
+            return ok(_Type(_Format::Interval,part,0,"","Interval("+names[part]+")"));
+        }
+        return ok(_simple(_Format::Bytes,f"FixedSizeBinary({length})"));
+    }
+    if physical==6 {
+        if logical==1 || logical==12 || converted==0 || converted==19 ||
+            arrow==5 || arrow==20 || arrow==24 {
+            let name = if arrow==20 { "LargeUtf8" } else if arrow==24 { "Utf8View" } else { "Utf8" };
+            return ok(_simple(_Format::String,name));
+        }
+        let name = if arrow==19 { "LargeBinary" } else if arrow==23 { "BinaryView" } else { "Binary" };
+        return ok(_simple(_Format::Bytes,name));
+    }
+    if physical!=1 && physical!=2 { return err("unknown Parquet physical type"); }
+    let bits = if physical==1 { 32 } else { 64 };
+    if logical==6 || converted==6 || arrow==8 {
+        if arrow==8 && _scalar(props,0,2,1)?==1 {
+            return ok(_Type(_Format::DateTime,bits,0,"","Date64"));
+        }
+        return ok(_simple(_Format::Day,"Date32"));
+    }
+    if arrow==18 && bits==64 { return _clock_type(_Format::Span,_scalar(props,0,2,1)?,""); }
+    if logical==7 || logical==8 || (converted>=7 && converted<=10) || arrow==9 || arrow==10 {
+        let clock = logical==7 || converted==7 || converted==8 || arrow==9;
+        let mut precision = if converted==8 || converted==10 { 2 } else { 1 };
+        let mut utc = converted==9 || converted==10;
+        if logical==7 || logical==8 {
+            precision = _choice(_need(detail,2,12)?)?;
+            utc = _integer(detail,1,0)?==1;
+        } else if arrow==9 || arrow==10 { precision = _scalar(props,0,2,if arrow==9 { 1 } else { 0 })?; }
+        if clock { return _clock_type(_Format::Clock,precision,""); }
+        let mut zone = if utc { "UTC" } else { "" };
+        if arrow==10 { zone = _hint_text(props,1)?; }
+        return _clock_type(_Format::Stamp,precision,zone);
+    }
+    let mut signed = true;
+    let mut width = bits;
+    if logical==10 {
+        width = _size(detail,1,3)?;
+        signed = _integer(detail,2,1)?==1;
+    } else if converted>=11 && converted<=18 {
+        signed = converted>=15;
+        width = 8 << ((converted-11)%4);
+    }
+    if (width!=8 && width!=16 && width!=32 && width!=64) || width>bits {
+        return err("invalid Parquet integer type");
+    }
+    if signed { return ok(_Type(_Format::Signed,width,0,"",f"Int{width}")); }
+    ok(_Type(_Format::Unsigned,width,0,"",f"UInt{width}"))
+}
