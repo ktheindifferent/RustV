@@ -1,7 +1,7 @@
 //! Per-user duplex named pipes, addressed by the caller's logical socket path.
 use crate::encoding::Sha256;
 use std::{io, os::windows::{ffi::OsStrExt, io::AsRawHandle}, path::{Path,PathBuf}, pin::Pin,
-    sync::{Arc,atomic::{AtomicU64, Ordering}}, time::Duration};
+    sync::{Arc,RwLock}, time::Duration};
 use tokio::{io::{AsyncRead, AsyncWrite, AsyncWriteExt, AsyncBufReadExt, BufReader}, sync::Mutex,
     net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions}};
 
@@ -9,11 +9,11 @@ pub type LocalStream = Arc<LocalConnection>;
 pub struct LocalConnection {
     reader: Mutex<BufReader<Pin<Box<dyn AsyncRead + Send>>>>,
     writer: Mutex<Pin<Box<dyn AsyncWrite + Send>>>,
-    timeout_ms: AtomicU64,
+    interval: RwLock<Wait>,
 }
-fn connection<T: AsyncRead + AsyncWrite + Send + 'static>(pipe:T, timeout_ms:u64) -> LocalStream {
+fn connection<T: AsyncRead + AsyncWrite + Send + 'static>(pipe:T, interval:Wait) -> LocalStream {
     let (read,write)=tokio::io::split(pipe);
-    Arc::new(LocalConnection { reader:Mutex::new(BufReader::new(Box::pin(read))),writer:Mutex::new(Box::pin(write)),timeout_ms:AtomicU64::new(timeout_ms) })
+    Arc::new(LocalConnection { reader:Mutex::new(BufReader::new(Box::pin(read))),writer:Mutex::new(Box::pin(write)),interval:RwLock::new(interval) })
 }
 include!("local_frames.rs");
 fn pipe_name(path:&Path)->io::Result<String> {
@@ -55,22 +55,24 @@ pub async fn rv_local_accept(
     accept_with(ms, async {
         // Contending accepts share the pending pipe. A caller's own
         // deadline includes the time spent waiting for exclusive access.
+        let interval = pipelines::rv_local_timeout(0).await;
         let mut next = listener.server.lock().await;
         next.connect().await?;
         let replacement = create(&listener.name, false)?;
-        Ok(connection(std::mem::replace(&mut *next, replacement), 0))
+        Ok(connection(std::mem::replace(&mut *next, replacement), interval))
     })
     .await
 }
 
 pub async fn rv_local_connect(path: PathBuf, ms: u64) -> Result<Option<LocalStream>, String> {
     let name = pipe_name(&path).map_err(|e| e.to_string())?;
-    connect_with(Dial { name, timeout_ms: ms }).await
+    let interval = pipelines::rv_local_timeout(ms).await;
+    connect_with(Dial { name, interval }).await
 }
 
 struct Dial {
     name: String,
-    timeout_ms: u64,
+    interval: Wait,
 }
 
 impl Dial {
@@ -80,7 +82,7 @@ impl Dial {
                 if !super::windows_private::owned_pipe(pipe.as_raw_handle()).map_err(|e| e.to_string())? {
                     return Err("local pipe belongs to another user".into());
                 }
-                Ok(Peer::v_Ready(connection(pipe, self.timeout_ms)))
+                Ok(Peer::v_Ready(connection(pipe, self.interval.clone())))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Peer::v_Missing),
             Err(e) if e.raw_os_error() == Some(231) => Ok(Peer::v_Busy),

@@ -46,10 +46,27 @@ async fn concurrent_accept() {
     drop(first);
     let client = io::rv_local_connect(address, 5000).await.unwrap().unwrap();
     let peer = io::rv_local_accept(server.clone(), 5000).await.unwrap().unwrap();
+    // Accepted streams start unbounded. Changing the interval must not
+    // disturb this read while a second caller times out on the reader lock.
+    let mut reading = Box::pin(io::rv_local_read_line(peer.clone(), 8));
+    poll_fn(|cx| {
+        assert!(reading.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    }).await;
     io::rv_local_timeout(peer.clone(), 5).await;
     let timed = io::rv_local_read_line(peer.clone(), 8).await.unwrap_err();
-    assert_eq!(timed,"local socket operation timed out");
+    assert_eq!(timed, "local socket operation timed out");
+    io::rv_local_write_line(client.clone(), "first".into()).await.unwrap();
+    assert_eq!(reading.await.unwrap().unwrap(), "first");
+
+    // Resetting an interval likewise leaves a pending timer in place.
+    let mut timed = Box::pin(io::rv_local_read_line(peer.clone(), 8));
+    poll_fn(|cx| {
+        assert!(timed.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    }).await;
     io::rv_local_timeout(peer.clone(), 0).await;
+    assert_eq!(timed.await.unwrap_err(), "local socket operation timed out");
     io::rv_local_write_line(client, "after".into()).await.unwrap();
     assert_eq!(io::rv_local_read_line(peer, 8).await.unwrap().unwrap(), "after");
     drop(server);

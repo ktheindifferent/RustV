@@ -31,10 +31,10 @@ where
 }
 
 async fn bounded<T: Clone, E: std::fmt::Display>(
-    ms: u64,
+    interval: Wait,
     operation: impl Future<Output = Result<T, E>>,
 ) -> Result<T, String> {
-    pipelines::rv__local_message(ms, Request(std::pin::pin!(operation))).await
+    pipelines::rv__local_message(interval, Request(std::pin::pin!(operation))).await
 }
 
 async fn accept_with(
@@ -59,11 +59,20 @@ impl rustv_std::RvAction<(u64,), Result<Peer<LocalStream>, String>> for Dial {
 }
 
 async fn connect_with(operation: Dial) -> Result<Option<LocalStream>, String> {
-    bounded(operation.timeout_ms, pipelines::rv_local_connect(operation)).await
+    bounded(operation.interval.clone(), pipelines::rv_local_connect(operation)).await
+}
+
+impl LocalConnection {
+    // Keep the guard out of the future. A caller can change the next
+    // interval while this operation is waiting for a reader or writer.
+    fn interval(&self) -> Wait {
+        self.interval.read().unwrap().clone()
+    }
 }
 
 pub async fn rv_local_timeout(stream: LocalStream, timeout_ms: u64) {
-    stream.timeout_ms.store(timeout_ms, Ordering::Relaxed);
+    let interval = pipelines::rv_local_timeout(timeout_ms).await;
+    *stream.interval.write().unwrap() = interval;
 }
 
 mod frames {
@@ -71,7 +80,7 @@ mod frames {
 }
 
 pub async fn rv_local_write_line(stream: LocalStream, line: String) -> Result<(), String> {
-    bounded(stream.timeout_ms.load(Ordering::Relaxed), async {
+    bounded(stream.interval(), async {
         let packet = frames::rustv::rv_local_write_line(line);
         let mut writer = stream.writer.lock().await;
         writer.write_all(packet.as_bytes()).await?;
@@ -84,7 +93,7 @@ pub async fn rv_local_read_line(
     stream: LocalStream,
     max_bytes: u64,
 ) -> Result<Option<String>, String> {
-    bounded(stream.timeout_ms.load(Ordering::Relaxed), async {
+    bounded(stream.interval(), async {
         let mut reader = stream.reader.lock().await;
         let mut data = Vec::new();
         loop {

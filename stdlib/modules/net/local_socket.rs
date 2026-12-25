@@ -5,10 +5,7 @@ use std::{
     io,
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
+    sync::{Arc, RwLock},
     time::Duration,
 };
 use tokio::{
@@ -24,14 +21,14 @@ pub type LocalStream = Arc<LocalConnection>;
 pub struct LocalConnection {
     reader: Mutex<BufReader<OwnedReadHalf>>,
     writer: Mutex<OwnedWriteHalf>,
-    timeout_ms: AtomicU64,
+    interval: RwLock<Wait>,
 }
-fn connection(stream: UnixStream, timeout_ms: u64) -> LocalStream {
+fn connection(stream: UnixStream, interval: Wait) -> LocalStream {
     let (reader, writer) = stream.into_split();
     Arc::new(LocalConnection {
         reader: Mutex::new(BufReader::new(reader)),
         writer: Mutex::new(writer),
-        timeout_ms: AtomicU64::new(timeout_ms),
+        interval: RwLock::new(interval),
     })
 }
 
@@ -39,18 +36,19 @@ pub async fn rv_local_connect(
     path: PathBuf,
     timeout_ms: u64,
 ) -> Result<Option<LocalStream>, String> {
-    connect_with(Dial { path, timeout_ms }).await
+    let interval = pipelines::rv_local_timeout(timeout_ms).await;
+    connect_with(Dial { path, interval }).await
 }
 
 struct Dial {
     path: PathBuf,
-    timeout_ms: u64,
+    interval: Wait,
 }
 
 impl Dial {
     async fn open(&self) -> Result<Peer<LocalStream>, String> {
         match UnixStream::connect(&self.path).await {
-            Ok(stream) => Ok(Peer::v_Ready(connection(stream, self.timeout_ms))),
+            Ok(stream) => Ok(Peer::v_Ready(connection(stream, self.interval.clone()))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Peer::v_Missing),
             Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Ok(Peer::v_Refused),
             Err(e) => Err(e.to_string()),
@@ -176,7 +174,7 @@ pub async fn rv_local_accept(
 ) -> Result<Option<LocalStream>, String> {
     accept_with(timeout_ms, async {
         let (stream, _) = listener.listener.accept().await?;
-        Ok(connection(stream, 0))
+        Ok(connection(stream, pipelines::rv_local_timeout(0).await))
     })
     .await
 }

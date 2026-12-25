@@ -144,15 +144,23 @@ fn test_local_listener_and_frame_limits() -> result<unit> {
         test.equal(visits,1);
         test.equal(local_accept::<int>(ms,|mode| none()),ok(none()));
         test.equal(local_accept::<int>(ms,|mode| some(err("pipe"))),err("pipe"));
-        let reply = _local_message(ms,|mode| {
+        let plan = local_timeout(ms);
+        test.equal(plan, stream);
+        let changed = local_timeout(if ms == 0 { 1 } else { 0 });
+        test.expect(plan != changed,"stream interval did not change");
+        test.equal(_local_message(changed,|mode| {
+            test.equal(mode,changed);
+            some(ok(n))
+        }),ok(n));
+        let reply = _local_message(plan,|mode| {
             test.equal(mode,stream);
             visits += 1;
             some(ok(n))
         });
         test.equal(reply,ok(n));
         test.equal(visits,2);
-        test.equal(_local_message::<int>(ms,|mode| some(err("socket"))),err("socket"));
-        test.equal(_local_message::<int>(ms,|mode| none()),err("local socket operation timed out"));
+        test.equal(_local_message::<int>(plan,|mode| some(err("socket"))),err("socket"));
+        test.equal(_local_message::<int>(plan,|mode| none()),err("local socket operation timed out"));
         ok(())
     })
 }
