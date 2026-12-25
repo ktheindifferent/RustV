@@ -1408,6 +1408,11 @@ and `python3 tests/stages/value_transfers.py`. The return and last-input scans
 in `compiler/transfers.rv` include a token at distance 64. The local-list
 scan starts at the first token after the declaration and stops before
 distance 384. Keep closing delimiters on both sides of those limits.
+Run `python3 tools/contracts.py compiler.reads --stage 2 --cases 1024 --seed 1131137`.
+In `test_compiler_variant_arguments`, a trailing comma can close the
+payload loop. Keep unit variants, quoted local names, rejected payload
+reads and partial qualifications inside trials so the coverage report
+checks both outcomes in `rebind_argument` after a compiler change.
 
 Run `python3 tools/contracts.py compiler.borrowed compiler.reads compiler.view_reads --seed 88311 --cases 512`
 and `python3 tests/stages/borrowed_reads.py`, `python3 tests/stages/indexed_reads.py`

@@ -2743,6 +2743,16 @@ eight- and nine-field tuples and check every returned field. Use
 `python3 tests/stages/direct_calls.py` to verify which calls use a
 synchronous entry across all compiler stages.
 
+## Check arguments beside enum variants
+
+Run `python3 tools/contracts.py compiler.reads --stage 2 --cases 1024 --seed 1131137`.
+The [argument tests](../tests/contracts/compiler/reads.rv) move a local
+before and after an enum variant in the argument list. The compiler can
+consume the local if no other argument reads it. A quoted name is just
+text. Using the same local in a payload requires the original value.
+The trials also check the returned token index after adding a prefix and
+try every cut through the variant and the closing tokens.
+
 ## Check named and default arguments
 
 ```sh

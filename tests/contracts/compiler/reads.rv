@@ -440,3 +440,42 @@ fn test_compiler_enum_updates() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_variant_arguments() -> result<unit> {
+    trials(|n| {
+        let target = "rows"+int_text(n);
+        let tag = "Mode"+int_text(draw(n,0));
+        let padding = [";";n%9];
+        let first = list_len(padding);
+        let lead = [..padding,target,"=","update","("];
+        let unit = [tag,":",":","Clear"];
+        // The source index is absolute, including the preceding statement.
+        let final = [..lead,..unit,",",target,")",";"];
+        test.equal(rebind_argument(final,first),first+9);
+        test.equal(rebind_argument(final,list_len(final)),0);
+        test.equal(rebind_argument(final,MAX_INT),0);
+        let head = [..lead,target,","];
+        let end = [")","?",";"];
+        let start = [tag,":",":","Pair","("];
+        let value = int_text(draw(n,1));
+        let field = "key"+value;
+        let quoted = "\""+target+"\"";
+        for payload in [[field,",",value],[quoted,",",value,","],[value,",",field,","]] {
+            let words = [..head,..start,..payload,")",..end];
+            test.equal(rebind_argument(words,first),first+4);
+            for cut in list_len(head)..list_len(words) {
+                test.equal(rebind_argument(words[..cut],first),0);
+            }
+        }
+        // A reference to the assigned value or a field that needs its
+        // own evaluation prevents moving the first argument.
+        for payload in [[target],[value,",",target],[field,"(",value,")"],
+                        [field,".",value],["f",quoted],[field,"+",value]] {
+            test.equal(rebind_argument([..head,..start,..payload,")",..end],first),0);
+        }
+        for bad in [[target,":",":","Clear"],[tag,":","Clear"],[tag,":",":",value]] {
+            test.equal(rebind_argument([..head,..bad,..end],first),0);
+        }
+        ok(())
+    })
+}
