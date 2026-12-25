@@ -167,7 +167,7 @@ ADAPTER_SIGNATURES = {
     "task.next",
     "task.receive_timeout", "task.receive_until",
     "task.channel_of", "task.receive", "task.close",
-    "task.pool", "task.close_pool",
+    "task.pool", "task.close_pool", "task.pool_size", "task.worker_index",
     "task.send", "task.try_send", "task.send_timeout", "task.try_receive",
     "task.select_timeout", "task.select_until",
     "task.select", "task.select_pair",

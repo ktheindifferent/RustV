@@ -156,10 +156,21 @@ fn try_receive(bool exclusive, mut fn() -> option<bool> pull) -> result<bool> {
     ok(present)
 }
 
-fn pool(int workers, mut fn(int, int) -> unit spawn_worker) -> result<int> {
-    let count = _pool_workers(workers)?;
-    for index in 0..count { spawn_worker(index, count); }
-    ok(count)
+// One configured size is shared by the queue and all of its workers.
+// It remains the size of the pool after the last worker has exited.
+eq struct _Workers(int count);
+
+fn pool_size(_Workers workers) -> int { workers.count }
+
+fn worker_index(_Workers workers, bool same_pool, int index) -> option<int> {
+    if !same_pool || index >= pool_size(workers) { return none(); }
+    some(index)
+}
+
+fn pool(int workers, mut fn(int, _Workers) -> unit spawn_worker) -> result<int> {
+    let plan = _Workers(_pool_workers(workers)?);
+    for index in 0..pool_size(plan) { spawn_worker(index, plan); }
+    ok(pool_size(plan))
 }
 
 // A timeout outside the host clock's range contributes no bound. Keep

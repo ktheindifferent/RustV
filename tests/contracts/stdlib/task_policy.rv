@@ -425,7 +425,7 @@ fn test_pool_lifecycle() -> result<unit> {
         let workers = n % 17 + 1;
         let mut started = 0;
         let total = pool(workers, |index, count| {
-            test.equal((index, count), (started, workers));
+            test.equal((index, pool_size(count)), (started, workers));
             started += 1;
         })?;
         test.equal((total, started), (workers, workers));
@@ -636,6 +636,23 @@ fn test_interrupted_group_read_preserves_join_state() -> result<unit> {
             outcome
         }),expected);
         test.equal(next_until(|| outcome),expected);
+        ok(())
+    })
+}
+
+fn test_worker_identity() -> result<unit> {
+    trials(|n| {
+        let size = 1 + n % 23;
+        let mut launched = 0;
+        let count = pool(size, |index, workers| {
+            test.equal(pool_size(workers), size);
+            test.equal(worker_index(workers, true, index), some(launched));
+            test.equal(worker_index(workers, false, index), none::<int>());
+            test.equal(worker_index(workers, true, size), none::<int>());
+            test.equal(worker_index(workers, true, MAX_INT), none::<int>());
+            launched += 1;
+        })?;
+        test.equal(launched, count);
         ok(())
     })
 }

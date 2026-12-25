@@ -29,6 +29,7 @@ struct Waiting {
 }
 
 struct Queue {
+    workers: state::rv__Workers,
     waiting: Mutex<Waiting>,
     available: Notify,
     slots: Arc<Semaphore>,
@@ -41,7 +42,9 @@ tokio::task_local! {
 impl Queue {
     fn current(&self) -> Option<u64> {
         WORKER
-            .try_with(|(queue, index)| std::ptr::eq(self, &**queue).then_some(*index))
+            .try_with(|(queue, index)| {
+                state::rv_worker_index(self.workers.clone(), std::ptr::eq(self, &**queue), *index)
+            })
             .ok()
             .flatten()
     }
@@ -91,7 +94,6 @@ impl Queue {
 
 struct Workers {
     queue: Arc<Queue>,
-    count: u64,
     tasks: AsyncMutex<JoinSet<()>>,
 }
 
@@ -101,23 +103,23 @@ pub struct Pool(Arc<Workers>);
 pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
     let mut queue = None;
     let mut tasks = JoinSet::new();
-    let count = state::rv_pool(workers, |index, capacity| {
+    state::rv_pool(workers, |index, plan| {
         let worker = queue.get_or_insert_with(|| Arc::new(Queue {
             waiting: Mutex::default(),
             available: Notify::new(),
-            slots: Arc::new(Semaphore::new(capacity as usize)),
+            slots: Arc::new(Semaphore::new(state::rv_pool_size(plan.clone()) as usize)),
+            workers: plan,
         })).clone();
         tasks.spawn(WORKER.scope((worker.clone(), index), async move { worker.serve().await }));
     })?;
     Ok(Pool(Arc::new(Workers {
         queue: queue.expect("at least one worker"),
-        count,
         tasks: AsyncMutex::new(tasks),
     })))
 }
 
 pub async fn rv_pool_size(pool: Pool) -> u64 {
-    pool.0.count
+    state::rv_pool_size(pool.0.queue.workers.clone())
 }
 
 pub async fn rv_worker_index(pool: Pool) -> Option<u64> {
