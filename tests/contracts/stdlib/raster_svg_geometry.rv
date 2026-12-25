@@ -231,3 +231,97 @@ fn test_svg_reference_depth() -> result<unit> {
         ok(())
     })
 }
+
+fn test_svg_paint_order_and_alpha() -> result<unit> {
+    trials(|n| {
+        let reverse = n%2 == 0;
+        let order = if reverse { "stroke fill" } else { "fill stroke" };
+        let join = ["miter","round","bevel"][draw(n,0)%3];
+        let limit = ["0","1","2","4.5"][draw(n,1)%4];
+        let crisp = ["crispEdges","optimizeSpeed","auto"][draw(n,2)%3];
+        let style = f"paint-order:{order};stroke-linejoin:{join};stroke-miterlimit:{limit};shape-rendering:{crisp}";
+        let rect = "<rect x='4' y='2' width='8' height='4' stroke='blue' stroke-width='2' fill='red'";
+        let frame = vg_scene(rect+f" style='{style}'/>")?;
+        for y in 0..8 {
+            let edge = y == 1 || y == 6 || (!reverse && (y == 2 || y == 5));
+            let expected = if edge { 0x0000ffff } else if y >= 2 && y < 6 { 0xff0000ff } else { 0 };
+            test.equal(image_pixel(frame,8,y),expected);
+        }
+        let (token,alpha) = [("-1",0),("0",0),(".5",128),("50%",128),("1",255),("200%",255)][n%6];
+        let inks = vg_scene(rect+f" fill-opacity='{token}' stroke-opacity='{token}'/>")?;
+        test.equal(image_pixel(inks,8,1),if alpha == 0 { 0 } else { 0x0000ff00+alpha });
+        test.equal(image_pixel(inks,8,4),if alpha == 0 { 0 } else { 0xff000000+alpha });
+        let stop = f"stop-color='red' stop-opacity='{token}'";
+        let ramp = f"<linearGradient id='t'><stop {stop}/><stop offset='1' {stop}/></linearGradient>";
+        let painted = vg_scene(ramp+"<rect width='16' height='8' fill='url(#t)'/>")?;
+        test.equal(image_pixel(painted,8,4),if alpha == 0 { 0 } else { 0xff000000+alpha });
+        let region = "filterUnits='userSpaceOnUse' x='0' y='0' width='16' height='8'";
+        let flood = f"<filter id='f' {region}><feFlood flood-color='blue' flood-opacity='{token}'/></filter>";
+        let filtered = vg_scene(flood+"<rect width='16' height='8' filter='url(#f)'/>")?;
+        test.equal(image_pixel(filtered,8,4),if alpha == 0 { 0 } else { 0x0000ff00+alpha });
+        ok(())
+    })
+}
+
+fn test_svg_stroke_units_and_markers() -> result<unit> {
+    trials(|n| {
+        let cap = ["butt","round","square"][n%3];
+        let fixed = n&4 == 0;
+        let effect = if fixed { "non-scaling-stroke" } else { "none" };
+        let shape = "<path d='M2 2H6' transform='scale(2)' stroke='red' stroke-width='2'";
+        let line = vg_scene(shape+f" stroke-linecap='{cap}' vector-effect='{effect}'/>")?;
+        for y in 0..8 {
+            let inside = if fixed { y >= 3 && y < 5 } else { y >= 2 && y < 6 };
+            test.equal(image_pixel(line,8,y),if inside { 0xff0000ff } else { 0 });
+        }
+        if cap != "round" {
+            test.equal(image_pixel(line,3,4),if cap == "butt" { 0 } else { 0xff0000ff });
+        }
+        let offset = (n%4)*2;
+        let path = "<path d='M0 2H16' stroke='red' stroke-width='2' stroke-dasharray='2 2'";
+        let dashed = vg_scene(path+f" stroke-dashoffset='{offset}'/>")?;
+        let solid = vg_scene(path+" style='stroke-dasharray:none'/>")?;
+        for x in 0..16 {
+            test.equal(image_pixel(dashed,x,1),if (x+offset)%4 < 2 { 0xff0000ff } else { 0 });
+            test.equal(image_pixel(solid,x,1),0xff0000ff);
+        }
+        let slot = n%3;
+        let key = ["marker-start","marker-mid","marker-end"][slot];
+        let marker = "<marker id='a' refX='1' refY='1' markerWidth='2' markerHeight='2'>"+
+                     "<rect width='2' height='2' fill='lime'/></marker>";
+        let marked = vg_scene(marker+f"<polyline points='2,4 8,4 14,4' {key}='url(#a)' fill='none'/>")?;
+        for i in 0..3 {
+            test.equal(image_pixel(marked,2+i*6,4),if i == slot { 0x00ff00ff } else { 0 });
+        }
+        ok(())
+    })
+}
+
+fn test_svg_visibility_and_masks() -> result<unit> {
+    trials(|n| {
+        let full = "<rect width='16' height='8' fill='red'/>";
+        let hidden = if n%2 == 0 { "display='none'" } else { "visibility='hidden'" };
+        let cover = f"<g {hidden}>{full}</g>";
+        let overflow = ["hidden","auto","visible"][n%3];
+        let viewport = f"<svg x='1' y='1' width='3' height='3' overflow='{overflow}' visibility='visible'>";
+        let nested = vg_scene(cover+viewport+full+"</svg>")?;
+        test.equal(image_pixel(nested,0,1),0);
+        test.equal(image_pixel(nested,3,3),0xff0000ff);
+        test.equal(image_pixel(nested,4,3),if overflow == "hidden" { 0 } else { 0xff0000ff });
+        let rule = if n&2 == 0 { "evenodd" } else { "nonzero" };
+        let hole = 1+draw(n,0)%3;
+        let bottom = 8-hole;
+        let rings = f"M0 0H16V8H0ZM2 {hole}H14V{bottom}H2Z";
+        let clip = f"<clipPath id='c'><path d='{rings}' clip-rule='{rule}'/></clipPath>";
+        let clipped = vg_scene(clip+"<g clip-path='url(#c)'>"+full+"</g>")?;
+        test.equal(image_pixel(clipped,0,0),0xff0000ff);
+        test.equal(image_pixel(clipped,8,4),if rule == "evenodd" { 0 } else { 0xff0000ff });
+        let kind = if n&4 == 0 { "alpha" } else { "luminance" };
+        let width = 1+draw(n,1)%15;
+        let mask = f"<mask id='m' mask-type='{kind}'><rect width='{width}' height='8' fill='black'/></mask>";
+        let masked = vg_scene(mask+"<g mask='url(#m)'>"+full+"</g>")?;
+        test.equal(image_pixel(masked,width-1,4),if kind == "alpha" { 0xff0000ff } else { 0 });
+        test.equal(image_pixel(masked,width,4),0);
+        ok(())
+    })
+}

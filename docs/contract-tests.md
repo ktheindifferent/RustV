@@ -1857,7 +1857,11 @@ names, invalid suffixes and same-length misses. The same input tests 8 MiB
 documents and a single extra byte in both raw and compressed form.
 The [geometry tests](../tests/contracts/stdlib/raster_svg_geometry.rv)
 compare transformed coordinates, gradient colors, reflected control
-points and repeated references. The [filter tests](../tests/contracts/stdlib/raster_svg_filters.rv)
+points and repeated references. In `test_svg_paint_order_and_alpha`, compare
+both sides of a rectangle edge. The other trials check marker positions,
+scaled strokes, clipping rules and the difference between luminance
+and alpha masks.
+The [filter tests](../tests/contracts/stdlib/raster_svg_filters.rv)
 check the resulting pixels, including erosion and dilation against
 a direct scan of the sample rectangle. Replay `0` in the
 [pixel tests](../tests/contracts/stdlib/raster_svg_pixels.rv) to

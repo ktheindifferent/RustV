@@ -494,6 +494,11 @@ In `test_svg_named_colors`, input zero draws all 148 entries from
 `color.named()` through the SVG byte parser. The next two pixels test an invalid
 suffix and an invalid first letter without changing the name length.
 Both must inherit the parent fill.
+In `test_svg_paint_order_and_alpha`, use solid primary colors so the
+alpha channel can be tested independently at the center of a stroke,
+fill, gradient or flood. `test_svg_stroke_units_and_markers` checks
+scaled and fixed stroke widths. `test_svg_visibility_and_masks` uses a
+black mask to distinguish opacity from luminance.
 [Input trials](../tests/contracts/stdlib/raster_svg_input.rv) distinguish
 IDs ending in a decoded character from IDs ending in whitespace. XML
 forbids NUL, so the parser can use it as padding and shorten only the
