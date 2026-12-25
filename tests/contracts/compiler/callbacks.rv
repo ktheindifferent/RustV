@@ -173,3 +173,38 @@ fn test_callback_pass() -> result<unit> {
         ok(())
     })
 }
+
+fn test_callback_emission_ranges() -> result<unit> {
+    trials(|n| {
+        let name = "work_" + int_text(n);
+        let p = "p_"+name;
+        let arity = if n == 0 { 0 } else if n == 1 { 1 } else { draw(n,0)%33 };
+        let mut args = "";
+        for i in 0..arity {
+            if i > 0 { args += ","; }
+            args += "arg" + int_text(i);
+        }
+        let tuple = if arity == 0 { "()" } else { "("+args+",)" };
+        let call = "async |"+args+"| "+p+".rv_invoke("+tuple+").await";
+        let no_scan = || { test.expect(false,"scanned a callback without forwarding it"); false };
+        test.equal(_callback_names(arity),args);
+        test.equal(native_callback(name,arity),call);
+        test.equal(callback_pass(name,arity,true,false,false,false,no_scan),(call,false));
+        test.equal(callback_pass(name,arity,false,false,false,false,no_scan),
+                   ("|"+args+"| "+p+"("+args+")",false));
+        let shared = "{ let relay = std::sync::Arc::clone(&"+p+"); async move |"+args+
+                     "| relay("+args+").await }";
+        test.equal(callback_pass(name,arity,false,false,true,false,|| false),(shared,true));
+        // Borrowing an existing handler must never allocate argument
+        // names, even when the count cannot fit in memory.
+        test.equal(callback_pass(name,MAX_INT,true,false,true,true,no_scan),("&mut *"+p,false));
+        test.equal(callback_pass(name,MAX_INT,true,true,false,false,no_scan),("&mut "+p,false));
+        test.equal(callback_loan(name,n%2 == 0),if n%2 == 0 { "&mut *"+p } else { "&mut "+p });
+        test.equal(callback_issue(CallbackInput::Frozen,n,n%2 == 0,|| name),
+                   "cannot use mutable callback "+name+" inside a read-only callback");
+        test.equal(callback_issue(CallbackInput::Parameter(MAX_INT,false),arity,true,|| name),
+                   "callback "+name+" expects 18446744073709551615 arguments but this operation supplies "+
+                   int_text(arity));
+        ok(())
+    })
+}

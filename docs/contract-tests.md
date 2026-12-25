@@ -2709,6 +2709,14 @@ The signature tests find the first use of each implicit type among all
 26 uppercase letters. They also try truncated inputs and arbitrary bytes.
 Replay 18446744073709551615 for the largest argument count.
 
+`test_callback_emission_ranges` compares the emitted argument list for
+native, borrowed and forwarded callbacks. Replay `0` for an empty tuple
+or `1` for the required comma after a single argument.
+`test_catalog_callback_bounds` checks the first and last uppercase ASCII
+letters, nonletters, empty names and a signature whose part count equals
+the largest `int`. The compiler should skip all constructor fields.
+Run `python3 tools/contracts.py compiler.callbacks compiler.catalog --stage 2 --cases 256 --seed 1113271 --measure-stdlib`.
+
 ## Check direct calls with scalar arguments
 
 Run `python3 tools/contracts.py compiler.control --stage 2 --cases 256 --seed 1019603`.

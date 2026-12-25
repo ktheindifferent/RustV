@@ -114,3 +114,35 @@ fn test_catalog_callback_positions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_catalog_callback_bounds() -> result<unit> {
+    trials(|n| {
+        let code = [0,64,65,90,91,97,255,256,MAX_INT][n%9];
+        test.equal(catalog_constructor(code),code == 65 || code == 90);
+        let constructor = 65+draw(n,0)%26;
+        // A constructor can own callbacks, but does not borrow any.
+        // It must reject the scan before consulting even the first slot.
+        let never = |i| { test.expect(false,"read outside signature"); (0,false) };
+        let no_slot = |i,arity,writable| { test.expect(false,"unexpected callback slot"); };
+        catalog_callbacks(constructor,MAX_INT,never,no_slot);
+        catalog_callbacks(97,0,never,no_slot);
+        let mut slots = list<(int,int,bool)>();
+        let write = n&1 == 0;
+        let parts = [0,1,MAX_INT];
+        catalog_callbacks(97,3,|i| (parts[i],write),|i,arity,writable| {
+            push(slots,(i,arity,writable));
+        });
+        test.equal(slots,[(1,0,write),(2,MAX_INT-1,write)]);
+        let owner = "unit"+int_text(n);
+        let label = ["A","Z","a","_","@","[","","雪"][n%8];
+        let hint = if n&8 == 0 { some("apply") } else { none::<text>() };
+        let full = owner + "." + label;
+        let expected = if label == "A" || label == "Z" {
+            "construct `"+full+"` with its fields before using it as a value"
+        } else {
+            "unknown function `"+full+"`" + if is_some(hint) { "\n  = did you mean `apply`?" } else { "" }
+        };
+        test.equal(catalog_reference(owner,label,hint),expected);
+        ok(())
+    })
+}

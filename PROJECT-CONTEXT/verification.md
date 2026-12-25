@@ -1452,6 +1452,14 @@ before slicing. A comma always starts a fresh slot. A second equals sign
 stays in the default. The signature reference walks whole ASCII words
 and records the first offset independently of the scanner bit mask.
 
+For `compiler/callbacks.rv` and `compiler/catalog.rv`, run
+`python3 tools/contracts.py compiler.callbacks compiler.catalog --stage 2 --cases 256 --seed 1113271 --measure-stdlib`.
+`test_callback_emission_ranges` checks native tuple punctuation in the
+trial body. `test_catalog_callback_bounds` keeps the constructor's
+field callbacks unreachable and checks subtraction on synthetic slot
+counts without building a list of that length. Check the trial line and
+branch totals separately from the fixed examples.
+
 In `tests/contracts/language/control.rv`, slot snapshots make order and
 cleanup observable across `defer`, `?`, loop exits and default arguments.
 `language/generics.rv` checks associated types, empty arrays, callback
