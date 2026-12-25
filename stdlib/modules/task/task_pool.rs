@@ -242,12 +242,13 @@ pub async fn rv_scope<T>(
     body: impl AsyncFnOnce(Scope<T>) -> Result<(), String>,
 ) -> Result<RvList<T>, String> {
     let queue = &pool.0.queue;
-    state::rv__scope_access(
-        false, queue.current().is_some(), queue.waiting.lock().unwrap().closed, false,
+    let status = state::rv_scope(
+        queue.current().is_some(),
+        queue.waiting.lock().unwrap().closed,
     )?;
     let scope = Arc::new(Batch {
         state: Mutex::new(State {
-            status: state::rv__scope_new(),
+            status,
             output: Vec::new(),
         }),
         queue: queue.clone(),
@@ -307,13 +308,19 @@ where
     Fut: Future<Output = Result<U, String>> + Send + 'static,
 {
     let queue = &scope.queue;
-    state::rv__scope_access(
-        true, queue.current().is_some(), false, scope.state.lock().unwrap().status.p_sealed,
-    )?;
+    {
+        let state = scope.state.lock().unwrap();
+        state::rv_fork(
+            queue.current().is_some(),
+            false,
+            state.status.p_sealed,
+            state.status.p_pending,
+        )?;
+    }
     let slot = tokio::select! {
         biased;
-        _ = scope.sealed.wait() => return Err("task scope is closed".into()),
-        slot = queue.slots.clone().acquire_owned() => slot.map_err(|_| "worker pool is closed")?,
+        _ = scope.sealed.wait() => return Err(state::rv__scope_closed()),
+        slot = queue.slots.clone().acquire_owned() => slot.map_err(|_| state::rv__pool_closed())?,
     };
     let work = function(value);
     // Sealing and shutdown race with an awaited permit. Recheck both
@@ -321,7 +328,7 @@ where
     let mut waiting = queue.waiting.lock().unwrap();
     let mut state = scope.state.lock().unwrap();
     let status = &mut state.status;
-    status.p_pending = state::rv__scope_admit(waiting.closed, status.p_sealed, status.p_pending)?;
+    status.p_pending = state::rv_fork(false, waiting.closed, status.p_sealed, status.p_pending)?;
     let index = state.output.len();
     state.output.push(None);
     waiting.jobs.push_back(Job {

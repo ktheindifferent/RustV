@@ -66,13 +66,24 @@ fn _scope_access(bool submit, bool worker, bool closed, bool sealed) -> result<u
         if submit { return err("a worker cannot submit to its own pool"); }
         return err("a worker cannot wait on its own pool");
     }
-    if closed { return err("worker pool is closed"); }
-    if sealed { return err("task scope is closed"); }
+    if closed { return err(_pool_closed()); }
+    if sealed { return err(_scope_closed()); }
     ok(())
 }
 
-fn _scope_admit(bool closed, bool sealed, int pending) -> result<int> {
-    _scope_access(true, false, closed, sealed)?;
+fn _scope_closed() -> text { "task scope is closed" }
+fn _pool_closed() -> text { "worker pool is closed" }
+
+fn scope(bool worker, bool closed) -> result<_ScopeStatus> {
+    _scope_access(false, worker, closed, false)?;
+    ok(_scope_new())
+}
+
+// Check once before waiting and once with the queue and scope locked.
+// Only the second result commits a slot. Admitted children can finish
+// or fail while the caller waits for a permit.
+fn fork(bool worker, bool closed, bool sealed, int pending) -> result<int> {
+    _scope_access(true, worker, closed, sealed)?;
     if pending == 18446744073709551615 { return err("too many pending scope jobs"); }
     ok(pending + 1)
 }

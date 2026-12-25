@@ -225,15 +225,15 @@ fn test_scope_admission_and_failure_drain() -> result<unit> {
     trials(|n| {
         test.equal(_scope_access(false,true,true,true),err("a worker cannot wait on its own pool"));
         test.equal(_scope_access(true,true,false,true),err("a worker cannot submit to its own pool"));
-        test.equal(_scope_admit(true,true,n),err("worker pool is closed"));
-        test.equal(_scope_admit(false,true,n),err("task scope is closed"));
-        test.equal(_scope_admit(false,false,MAX_INT),err("too many pending scope jobs"));
+        test.equal(fork(false,true,true,n),err("worker pool is closed"));
+        test.equal(fork(false,false,true,n),err("task scope is closed"));
+        test.equal(fork(false,false,false,MAX_INT),err("too many pending scope jobs"));
         test.equal(_scope_panic(false),"task scope body panicked");
         test.equal(_scope_panic(true),"task scope child panicked");
         let status = _scope_new();
         test.equal(_scope_complete(status),(status,false));
         let count = n % 23;
-        let next = _scope_admit(false,false,count)?;
+        let next = fork(false,false,false,count)?;
         test.equal(next,count+1);
         let active = _ScopeStatus(false,next,none());
         let (sealed,abort) = _scope_end(active,none());
@@ -653,6 +653,26 @@ fn test_worker_identity() -> result<unit> {
             launched += 1;
         })?;
         test.equal(launched, count);
+        ok(())
+    })
+}
+
+fn test_scope_reservation() -> result<unit> {
+    test.equal(scope(true, true), err("a worker cannot wait on its own pool"));
+    test.equal(scope(false, true), err("worker pool is closed"));
+    test.equal(scope(false, false)?, _scope_new());
+    test.equal(fork(true, true, true, MAX_INT), err("a worker cannot submit to its own pool"));
+    test.equal(fork(false, true, true, MAX_INT), err("worker pool is closed"));
+    test.equal(fork(false, false, true, MAX_INT), err("task scope is closed"));
+    trials(|n| {
+        let current = n%1024;
+        let admitted = fork(false, false, false, current)?;
+        test.equal(admitted, current+1);
+        let (drained, empty) = _scope_complete(_ScopeStatus(false, admitted, none()));
+        test.equal(fork(false, false, drained.sealed, drained.pending)?, admitted);
+        let (closed, cancel) = _scope_end(drained, some("failed while waiting"));
+        test.equal(fork(false, false, closed.sealed, closed.pending), err("task scope is closed"));
+        test.equal(fork(false, true, false, drained.pending), err("worker pool is closed"));
         ok(())
     })
 }
