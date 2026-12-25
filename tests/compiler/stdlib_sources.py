@@ -100,7 +100,7 @@ def main():
     assert set(functions["process"]["rustv"]) == {
         "process.capture_command", "process.finish", "process.next_line", "process.pipe_read",
         "process.pipe_wait", "process.pipe_write", "process.read_text", "process.run_inherited",
-        "process.shell_text",
+        "process.shell_text", "process.start_program", "process.start_self", "process.pipe_self",
     }
     assert "process.CapturedOutput" not in {item["name"] for item in api}
     assert {"service.install", "service.install_on_login", "service.remove", "service.start",

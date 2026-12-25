@@ -216,3 +216,26 @@ fn test_process_record_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_process_launch() -> result<unit> {
+    let program = path("directory with spaces/self");
+    let words = [path(""), path("-x"), path("λ *.txt")];
+    let diagnostics = start_program(program, words);
+    let mine = start_self(ok(program), words)?;
+    for plan in [diagnostics, mine] {
+        test.equal(plan.program, program);
+        test.equal(plan.arguments, words);
+        test.equal(plan.input, _Redirect::Closed);
+        test.equal(plan.output, _Redirect::Shared);
+        test.equal(plan.errors, _Redirect::Shared);
+    }
+    let duplex = pipe_self(ok(program), words)?;
+    test.equal(duplex.program, program);
+    test.equal(duplex.arguments, words);
+    test.equal(duplex.input, _Redirect::Piped);
+    test.equal(duplex.output, _Redirect::Piped);
+    test.equal(duplex.errors, _Redirect::Inherited);
+    test.expect(is_err(start_self(err("missing"), words)), "missing current executable");
+    test.expect(is_err(pipe_self(err("missing"), words)), "missing pipe executable");
+    ok(())
+}

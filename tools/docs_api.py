@@ -138,6 +138,7 @@ ADAPTER_SIGNATURES = {
     "document.extract", "document.extract_for", "document.capabilities", "document.profile",
     "desktop.open", "desktop.virtual", "desktop.resume_virtual", "desktop.next", "desktop.update", "desktop.snapshot",
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
+    "process.start_program", "process.start_self", "process.pipe_self",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
     "lfs.sync", "lfs.sync_https",
     "lfs.checkout_step", "lfs.checkout_step_https", "lfs.checkout_step_ssh",

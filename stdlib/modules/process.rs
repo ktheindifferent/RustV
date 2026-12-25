@@ -144,24 +144,56 @@ impl Drop for ChildOutput {
     }
 }
 pub type Invocation = std::sync::Arc<std::sync::Mutex<ChildOutput>>;
-pub fn rv_start_self(args: RvList<PathBuf>) -> TaskFuture<Result<Invocation, String>> {
-    Box::pin(async move {
-        rv_start_program(std::env::current_exe().map_err(|e| e.to_string())?, args).await
-    })
+fn current_program() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(error)
 }
+
+fn native_paths(args: RvList<PathBuf>) -> rustv::RvList<PathBuf> {
+    rustv::RvList::from_shared(args.into_shared())
+}
+
+fn command(
+    plan: rustv::rv__Launch,
+    shared: impl IntoIterator<Item = Stdio>,
+) -> Result<Command, String> {
+    use rustv::rv__Redirect as Redirect;
+    let mut streams = shared.into_iter();
+    let mut connect = |route| match route {
+        Redirect::v_Closed => Ok(Stdio::null()),
+        Redirect::v_Inherited => Ok(Stdio::inherit()),
+        Redirect::v_Piped => Ok(Stdio::piped()),
+        Redirect::v_Shared => streams.next().ok_or("missing shared child stream"),
+    };
+    let mut child = Command::new(plan.p_program);
+    child
+        .args(plan.p_arguments.elements())
+        .stdin(connect(plan.p_input)?)
+        .stdout(connect(plan.p_output)?)
+        .stderr(connect(plan.p_errors)?);
+    Ok(child)
+}
+
+pub fn rv_start_self(args: RvList<PathBuf>) -> TaskFuture<Result<Invocation, String>> {
+    Box::pin(
+        async move { merged(rustv::rv_start_self(current_program(), native_paths(args))?).await },
+    )
+}
+
 pub fn rv_start_program(
     program: PathBuf,
     args: RvList<PathBuf>,
 ) -> TaskFuture<Result<Invocation, String>> {
+    merged(rustv::rv_start_program(program, native_paths(args)))
+}
+
+fn merged(plan: rustv::rv__Launch) -> TaskFuture<Result<Invocation, String>> {
     Box::pin(worker(move || {
-        let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
-        let child = Command::new(program)
-            .args(args.elements())
-            .stdin(Stdio::null())
-            .stderr(writer.try_clone().map_err(|e| e.to_string())?)
-            .stdout(writer)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        let (reader, writer) = std::io::pipe().map_err(error)?;
+        let output = [
+            Stdio::from(writer.try_clone().map_err(error)?),
+            writer.into(),
+        ];
+        let child = command(plan, output)?.spawn().map_err(error)?;
         Ok(std::sync::Arc::new(std::sync::Mutex::new(ChildOutput {
             child,
             reader: std::io::BufReader::new(reader),
@@ -256,7 +288,7 @@ pub fn rv_background_self(
 }
 
 pub async fn rv_executable() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(|e| e.to_string())
+    current_program()
 }
 pub struct LineChild {
     child: std::process::Child,
@@ -275,13 +307,8 @@ impl Drop for LineChild {
 pub type Duplex = std::sync::Arc<std::sync::Mutex<LineChild>>;
 pub fn rv_pipe_self(args: RvList<PathBuf>) -> TaskFuture<Result<Duplex, String>> {
     Box::pin(worker(move || {
-        let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-            .args(args.elements())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        let plan = rustv::rv_pipe_self(current_program(), native_paths(args))?;
+        let mut child = command(plan, [])?.spawn().map_err(error)?;
         let stdin = child.stdin.take();
         let stdout =
             std::io::BufReader::new(child.stdout.take().ok_or("failed to open child output")?);
