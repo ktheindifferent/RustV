@@ -2099,6 +2099,15 @@ python3 tools/contracts.py kernel.boot --replay 18446744073709551615
 Use the SDL groups to check input handling, text, file names and rendering
 without starting a window or opening devices.
 
+Run `python3 tools/contracts.py kernel.wave --stage 2 --cases 1024 --seed 1128177`.
+The [WAVE trials](../tests/contracts/kernel/wave.rv) feed one header at a
+time, vary the available byte count and check the requested file position.
+They check padding after an odd chunk and distinguish a missing frame count
+from a count of zero. The ADPCM cases count whole frames in partial blocks
+and check that guard bytes beyond the destination stay unchanged.
+Replay `0` in `test_kernel_wave_format_errors` for zero channels or `11`
+for a block declaring more frames than it can hold.
+
 ```sh
 python3 tools/contracts.py kernel.sdl_policy kernel.sdl_devices kernel.sdl_paths kernel.sdl_text kernel.sdl_graphics --stage 2 --cases 1024 --seed 892747
 ```

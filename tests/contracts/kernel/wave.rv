@@ -179,3 +179,326 @@ export fn test_kernel_wave_formats(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+export fn test_kernel_wave_policy(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bits = n % 64;
+    let length = match bits & 3 {
+        1 { b"force" } 2 { b"ignore" } 3 { b"maximum" } _ { b"force\0" }
+    };
+    let partial = match bits & 12 {
+        4 { b"dropframe" } 8 { b"strict" } 12 { b"verystrict" } _ { b"strict " }
+    };
+    let count = match bits & 48 {
+        16 { b"truncate" } 32 { b"ignorezero" } 48 { b"strict" } _ { b"Strict" }
+    };
+    if sdl_wave_hints(length,partial,count) != bits ||
+        sdl_wave_begin(0,0,n,64+bits).error != 1 {
+        return violation(report, b"WAVE policy bits or malformed hint");
+    }
+    let code = n%29;
+    let message = sdl_wave_message(code);
+    let fallback = native.equal(message,b"Invalid WAVE data");
+    if fallback != (code == 0 || code > 27) ||
+        native.length(message) == 0 || native.length(message) > 96 {
+        return violation(report, b"WAVE error text range");
+    }
+    for i in 0..native.length(message) {
+        let ch = native.u8(message,i);
+        if ch < 32 || ch > 126 { return violation(report, b"control byte in WAVE error"); }
+    }
+    return 0;
+}
+
+export fn test_kernel_wave_directory(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // fmt occupies [12,36), fact [36,48), data [48,59), one pad byte,
+    // then a final odd-sized chunk [60,73). RIFF spans bytes 8 through 72.
+    let mode = n%4;
+    let start = sdl_wave_begin(0,0,4,13+mode*16);
+    let riff = sdl_wave_step(start,hex"5249464641000000");
+    let first = sdl_wave_step(riff,b"WAVE");
+    let count = sdl_wave_step(first,hex"666d742010000000");
+    let pending = sdl_wave_step(count,hex"6661637404000000");
+    if pending.phase != 4 || pending.at != 44 || pending.want != 4 ||
+        sdl_wave_step(count,b"fact").error != 3 ||
+        sdl_wave_step(riff,b"WAV").error != 2 {
+        return violation(report, b"WAVE short header or fact offset");
+    }
+    let frames = _draw(n,0)%5;
+    let got = _draw(n,1)%5;
+    native.fill_u8(work,0,4,0);
+    native.put_u8(work,0,frames);
+    let next = sdl_wave_step(pending,native.slice(native.view(work),0,got));
+    if next.phase != 3 || next.at != 48 || next.want != 8 ||
+        next.fact_status != (if got == 4 { 1 } else { 2 }) ||
+        next.fact != (if got == 4 { frames } else { 0 }) {
+        return violation(report, b"short fact count treated as zero");
+    }
+    let tail = sdl_wave_step(next,hex"6461746103000000");
+    let end = sdl_wave_step(tail,hex"4a554e4b05000000");
+    let done = sdl_wave_step(end,b"x");
+    if tail.at != 60 || tail.limit != 0 || end.phase != 5 || end.at != 72 || end.want != 1 ||
+        sdl_wave_step(end,b"").error != 6 || sdl_wave_step(tail,hex"4a554e4b06000000").error != 6 ||
+        done.error != 0 || done.phase != 0 || done.want != 0 || done.resume != 73 ||
+        done.data != 56 || done.size != 3 || sdl_wave_step(done,data).resume != 73 {
+        return violation(report, b"chunk padding, trailing byte or declared resume position");
+    }
+    let fmt = hex"01000100401f0000401f000001000800";
+    let plan = sdl_wave_plan(done,fmt,3);
+    let code = if mode == 3 && got < 4 { 12 } else if mode == 3 && frames > 3 { 17 } else { 0 };
+    let trim = got == 4 && mode != 0 && (mode != 2 || frames != 0) && frames < 3;
+    let expected = if trim { frames } else { 3 };
+    if plan.error != code || (code == 0 && (plan.frames != expected || plan.size != expected)) ||
+        sdl_wave_plan(done,fmt,2).error != (if code == 12 { 12 } else { 16 }) || !guard(out,0) {
+        return violation(report, b"WAVE fact policy or short sample data");
+    }
+    return 0;
+}
+
+export fn test_kernel_wave_chunk_bounds(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // An embedded WAVE starts directly at the type tag. In the absence
+    // of a RIFF boundary the scanner must resume before any final pad.
+    let base = n%129;
+    let enough = _draw(n,0)%33;
+    let total = base+36+enough;
+    let policy = if n%2 == 0 { 2 } else { 3 };
+    let open = sdl_wave_begin(base,total,4,policy);
+    let first = sdl_wave_step(open,b"WAVEfmt ");
+    let fmt = hex"666d742010000000";
+    let data_tag = hex"64617461ffffffff";
+    let header = sdl_wave_step(first,fmt);
+    let done = sdl_wave_step(header,data_tag);
+    if first.at != base+4 || first.stop != (if policy == 2 { base+0xffffffff } else { 0x7fffffffffffffff }) ||
+        header.at != base+28 || header.want != 8 || done.error != 0 || done.want != 0 ||
+        done.data != base+36 || done.size != enough || done.resume != total ||
+        sdl_wave_step(first,b"").error != 7 || sdl_wave_step(header,b"").error != 8 {
+        return violation(report,b"embedded WAVE data clamping or final padding");
+    }
+    let early = sdl_wave_step(first,hex"6461746100000000");
+    let small = sdl_wave_step(header,hex"6661637403000000");
+    let large = sdl_wave_step(first,hex"666d742017040000");
+    if sdl_wave_step(early,fmt).error != 5 || small.fact_status != 2 || small.at != base+40 ||
+        large.fmt_size != 1046 || large.at != base+1060 {
+        return violation(report,b"misordered, incomplete or oversized WAVE chunk");
+    }
+    let mut stale = header;
+    stale.total = base+35;
+    if sdl_wave_step(stale,data_tag).error != 3 { return violation(report,b"data beyond known EOF"); }
+    stale.phase = 6;
+    if sdl_wave_step(stale,fmt).error != 1 { return violation(report,b"unknown scan phase"); }
+    stale.phase = 3;
+    stale.position = stale.tail+1;
+    if sdl_wave_step(stale,fmt).error != 1 { return violation(report,b"reversed chunk span"); }
+
+    let last = 0x7fffffffffffffff;
+    let tiny = sdl_wave_begin(last-12,0,1,1);
+    let tag = sdl_wave_step(tiny,hex"5249464605000000");
+    let too_far = sdl_wave_begin(last-8,0,1,2);
+    let last_chunk = sdl_wave_step(sdl_wave_begin(last-12,0,1,3),b"WAVEfmt ");
+    if sdl_wave_step(tag,b"WAVE").error != 1 || sdl_wave_step(too_far,b"WAVEfmt ").error != 1 ||
+        last_chunk.at != last-8 || last_chunk.want != 8 || sdl_wave_step(last_chunk,fmt).error != 1 ||
+        sdl_wave_step(sdl_wave_begin(last-11,0,1,3),b"WAVEfmt ").error != 1 {
+        return violation(report,b"signed RIFF, chunk or seek extent");
+    }
+    let mut bad = tag;
+    bad.at = last-3;
+    if sdl_wave_step(bad,b"WAVE").error != 1 { return violation(report,b"out-of-range type position"); }
+    return 0;
+}
+
+export fn test_kernel_wave_block_lengths(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let ima = hex"11000100401f0000000000000800040002000900";
+    let ms = hex"02000100401f0000000000000800040020000400070000010000000200ff00000000c0004000f0000000cc0130ff880118ff";
+    let mut scan = sdl_wave_begin(0,0,0,4);
+    scan.phase = 0;
+    scan.want = 0;
+    scan.fmt_size = 50;
+    scan.size = n%25;
+    let parts = scan.size/8;
+    let tail = scan.size%8;
+    let a = sdl_wave_plan(scan,ima,scan.size);
+    let b = sdl_wave_plan(scan,ms,scan.size);
+    // A complete IMA header contributes one frame, then two per
+    // following byte. The MS header contains two seed samples.
+    let expected_a = 9*parts + (if tail >= 4 { 1+2*(tail-4) } else { 0 });
+    let expected_b = 4*parts + (if tail == 7 { 2 } else { 0 });
+    if a.error != 0 || b.error != 0 || a.frames != expected_a || b.frames != expected_b ||
+        a.size != 2*expected_a || b.size != 2*expected_b {
+        return violation(report,b"partial ADPCM block length");
+    }
+    let capped = hex"11000100401f0000000000000800040002000100";
+    if sdl_wave_plan(scan,capped,scan.size).frames != parts+(if tail >= 4 { 1 } else { 0 }) ||
+        sdl_wave_plan(scan,native.slice(ima,0,16),scan.size).frames != expected_a {
+        return violation(report,b"explicit or inferred ADPCM block capacity");
+    }
+    scan.policy = 8;
+    let strict = if scan.size == 0 || tail != 0 { 16 } else { 0 };
+    if sdl_wave_plan(scan,ima,scan.size).error != strict || sdl_wave_plan(scan,ms,scan.size).error != strict {
+        return violation(report,b"partial block accepted in strict mode");
+    }
+    scan.policy = 4;
+    native.fill_u8(work,0,24,0);
+    for i in 0..scan.size { native.put_u8(work,i,_draw(n,i)&255); }
+    let samples = native.slice(native.view(work),0,scan.size);
+    if sdl_wave_decode(native.region(out,0,a.size+1),scan,ima,samples) != 22 || !guard(out,0) ||
+        sdl_wave_decode(native.region(out,0,a.size),scan,ima,samples) != 0 || !guard(out,a.size) {
+        return violation(report,b"IMA expansion outside planned frames");
+    }
+    // Select a valid predictor for every block. All other bytes vary.
+    for i in 0..3 { native.put_u8(work,8*i,_draw(n,i)%7); }
+    let source = native.slice(native.view(work),0,scan.size);
+    native.fill_u8(out,0,a.size,0xa5);
+    if sdl_wave_decode(native.region(out,0,b.size),scan,ms,source) != 0 || !guard(out,b.size) {
+        return violation(report,b"MS expansion outside planned frames");
+    }
+    let law = hex"07000100401f0000401f000001000800";
+    scan.size = 0x7fffffff;
+    if sdl_wave_plan(scan,law,scan.size).size != 0xfffffffe {
+        return violation(report,b"last valid two-byte output");
+    }
+    scan.size += 1;
+    if sdl_wave_plan(scan,law,scan.size).error != 20 {
+        return violation(report,b"decoded byte count overflow");
+    }
+    return 0;
+}
+
+export fn test_kernel_wave_format_errors(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let op = n%24;
+    let base = if op < 7 { hex"01000100401f0000401f000001000800" }
+               else if op < 9 { hex"07000100401f0000401f000001000800" }
+               else if op < 12 { hex"11000100401f0000000000000800040002000900" }
+               else if op < 20 {
+                   hex"02000100401f0000000000000800040020000400070000010000000200ff00000000c0004000f0000000cc0130ff880118ff"
+               } else {
+                   hex"feff0100401f0000401f00000100080016000800040000000100000000001000800000aa00389b71"
+               };
+    let mut size = native.length(base);
+    native.copy(work,0,base,0,size);
+    let expected = match op {
+        0 { native.put_u8(work,2,0); 10 }
+        1 { native.put_u8(work,3,1); 10 }
+        2 { native.put_u8(work,7,128); 11 }
+        3 { native.put_u8(work,0,3); 14 }
+        4 { native.put_u8(work,14,7); 14 }
+        5 { native.put_u8(work,12,2); 15 }
+        6 { native.put_u8(work,0,255); 13 }
+        7 { native.put_u8(work,14,16); 14 }
+        8 { native.put_u8(work,12,2); 15 }
+        9 { native.put_u8(work,14,8); 14 }
+        10 { native.put_u8(work,12,7); 15 }
+        11 { native.put_u8(work,18,10); 18 }
+        12 { native.put_u8(work,2,3); 10 }
+        13 { native.put_u8(work,12,6); 15 }
+        14 { size = 16+_draw(n,0)%6; 9 }
+        15 { native.put_u8(work,20,6); 19 }
+        16 { native.put_u8(work,21,1); 19 }
+        17 {
+            let i = 22+_draw(n,0)%28;
+            native.put_u8(work,i,native.u8(base,i)^1);
+            19
+        }
+        18 { native.put_u8(work,18,1); 18 }
+        19 { native.put_u8(work,16,31); 19 }
+        20 { size = 16+_draw(n,0)%24; 9 }
+        21 { native.put_u8(work,16,21); 9 }
+        22 { native.put_u8(work,39,0); 13 }
+        _ { native.put_u8(work,24,2); native.put_u8(work,14,4); 13 }
+    };
+    let mut scan = sdl_wave_begin(0,0,0,0);
+    scan.phase = 0;
+    scan.want = 0;
+    scan.size = native.length(data);
+    scan.fmt_size = size;
+    let fmt = native.slice(native.view(work),0,size);
+    if sdl_wave_plan(scan,fmt,scan.size).error != expected ||
+        sdl_wave_decode(out,scan,fmt,data) != expected || !guard(out,0) {
+        return violation(report,b"malformed WAVE format, error precedence or output write");
+    }
+    return 0;
+}
+
+export fn test_kernel_wave_clip_bounds(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let file = native.region(work,0,46);
+    let pair = hex"00ff";
+    if !sdl_wave_encode(file,pair,SdlAudioSpec(8,2,8000)) ||
+        sdl_wave_stereo(native.region(out,0,8),native.view(file)) != 0 ||
+        native.f32(native.view(out),0) != -1.0 || native.f32(native.view(out),4) != 127.0/128.0 ||
+        !guard(out,8) {
+        return violation(report,b"stereo channel order or output bounds");
+    }
+    native.fill_u8(out,0,8,0xa5);
+    let duplicate = if n%2 == 0 { hex"6461746100000000" } else { hex"666d742000000000" };
+    native.copy(work,46,duplicate,0,8);
+    native.put_u8(work,4,46);
+    let repeated = native.slice(native.view(work),0,54);
+    if sdl_wave_clip(native.slice(repeated,0,n%12)).error != 2 ||
+        sdl_wave_clip(repeated).error != 23 || sdl_wave_stereo(out,repeated) != 23 || !guard(out,0) {
+        return violation(report,b"short or duplicate WAVE stream");
+    }
+    native.put_u8(work,4,38);
+    native.put_u8(work,24,63);
+    if sdl_wave_clip(native.view(file)).error != 25 { return violation(report,b"rate below 8000 Hz"); }
+    // Supply one complete three-channel frame and its RIFF pad. A
+    // partial frame fails the strict size check before the channel check.
+    native.put_u8(work,4,40);
+    native.put_u8(work,24,64);
+    native.put_u8(work,22,3);
+    native.put_u8(work,32,3);
+    native.put_u8(work,40,3);
+    native.put_u8(work,46,n&255);
+    native.put_u8(work,47,0);
+    if sdl_wave_clip(native.slice(native.view(work),0,48)).error != 24 {
+        return violation(report,b"too many clip channels");
+    }
+    let invalid = if n%2 == 0 { hex"0000c07f" } else { hex"000080ff" };
+    let floating = native.region(work,0,62);
+    if !sdl_wave_encode(floating,invalid,SdlAudioSpec(0x8120,1,192000)) ||
+        sdl_wave_stereo(native.region(out,0,8),native.view(floating)) != 27 || !guard(out,8) {
+        return violation(report,b"non-finite float or write beyond rejected clip");
+    }
+    return 0;
+}
+
+export fn test_kernel_wave_sample_guards(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    // A valid directory can still name a coefficient missing from the
+    // seven-entry predictor table. Reject the first block before output.
+    let header = hex"524946464e00000057415645666d742032000000";
+    let ms = hex"02000100401f0000000000000800040020000400070000010000000200ff00000000c0004000f0000000cc0130ff880118ff";
+    let block = hex"001000f9ff7b001f";
+    native.copy(work,0,header,0,20);
+    native.copy(work,20,ms,0,50);
+    native.copy(work,70,hex"6461746108000000",0,8);
+    native.copy(work,78,block,0,8);
+    native.put_u8(work,78,7+n%249);
+    let file = native.slice(native.view(work),0,86);
+    if sdl_wave_clip(file).frames != 4 ||
+        sdl_wave_stereo(native.region(out,0,32),file) != 21 || !guard(out,0) {
+        return violation(report,b"MS predictor outside the coefficient table");
+    }
+    let mut scan = sdl_wave_begin(0,0,0,16);
+    scan.phase = 0;
+    scan.want = 0;
+    scan.fmt_size = 50;
+    scan.size = 8;
+    scan.fact_status = 1;
+    scan.fact = 1;
+    let one = native.region(out,0,2);
+    if sdl_wave_decode(one,scan,ms,block) != 0 || native.i16(native.view(one),0) != 123i64 ||
+        !guard(out,2) { return violation(report,b"MS fact cap on second seed sample"); }
+    // An omitted block alignment defaults to one byte for mono A-law.
+    scan.size = 2;
+    scan.policy = 0;
+    let law = hex"06000100401f0000401f000000000800";
+    let pair = native.region(out,0,4);
+    if sdl_wave_decode(pair,scan,law,hex"aa2a") != 0 ||
+        native.i16(native.view(pair),0) != 32256i64 || native.i16(native.view(pair),2) != -32256i64 ||
+        !guard(out,4) { return violation(report,b"A-law peak magnitude or default stride"); }
+    return 0;
+}

@@ -1208,6 +1208,19 @@ isolated impulses, then predicts the generated mix. Keep the separate
 PCM rotation and half-gain checks for exact sample values. The opposite
 host byte order and internal sample failures after format validation
 are unobserved in local coverage.
+
+Run `python3 tools/contracts.py kernel.wave --stage 2 --cases 1024 --seed 1128177`.
+The directory fixture in `tests/contracts/kernel/wave.rv` ends its last
+chunk at byte 73. The preceding odd data chunk must skip its own pad.
+Check both the error and the first untouched output byte for compressed
+frames. On SDL pin `d34a6246` the x86-64 and emulated big-endian PowerPC64
+runs reached all 445 measured lines in the five WAVE files. The remaining
+two combined outcomes are copy failures after input and output validation.
+The signed stream limit also needs a check before requesting the four-byte
+WAVE tag following RIFF. Reproduce with a start at `0x7fffffffffffffff - 11`
+and an eight-byte RIFF header. Apply a fix in RustV-SDL before updating the
+pin and portable snapshot together.
+
 Run `python3 tools/contracts.py kernel.masks kernel.formats kernel.frames --stage 2 --seed 7844581 --cases 1024`.
 `tests/contracts/kernel/masks.rv` models packed pixel words from the
 channel names. Use a different draw for unpacking so inverse mistakes
