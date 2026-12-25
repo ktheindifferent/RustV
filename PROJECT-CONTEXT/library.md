@@ -1489,6 +1489,12 @@ and file filters against the active backend on every host.
 
 ## Tasks
 
+A stored `task.wait_cancelled_timeout` needs a sendable future even for the
+zero-time poll. The native wait owns its cancellation handle and the probe
+owns a clone. Borrowing one handle across both callbacks breaks translation
+of a stored reference. Run `python3 tests/stages/task_channels.py build/rustv2`
+for both paths and `python3 tests/stages/library_catalog.py` for all references.
+
 `core/runtime/task_state.rv` keeps one-based links for the least and most
 recently used cache entries and a chain of vacant slots. The host
 moves the index into each mutation while the mutex is held. Cloning a

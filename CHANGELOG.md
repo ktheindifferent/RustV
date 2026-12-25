@@ -358,6 +358,7 @@
 ### Fixed
 
 - The [contrast](docs/api/color.md#check-a-label-on-translucent-paint) and [SDL brightness](docs/api/sdl.md#convert-color-channels-and-brightness) examples round their output so native and browser examples agree across floating-point implementations.
+- [`task.wait_cancelled_timeout`](docs/api/task.md) works as a stored function for polling and timed waits. Previously a direct call compiled while a stored reference failed the native sendability check.
 
 - [Binary decoders](docs/api/binary.md#binarypending) reject restored frames that exceed the saved decoder's payload limit. They check fragment sizes before joining a record. Keep the original limit and pending state together when restoring a decoder.
 

@@ -338,8 +338,11 @@ impl<T, F: Future<Output = T> + Unpin> rustv_std::RvAction<(), Option<T>> for Un
 }
 
 pub async fn rv_wait_cancelled_timeout(token: Cancellation, milliseconds: u64) -> bool {
-    let wait = std::pin::pin!(token.wait());
-    policy::rv_wait_cancelled_timeout(milliseconds, async || token.stopped(), Timed(wait)).await
+    // The callable adapter requires a Send future. Give both callbacks
+    // independent handles so they never borrow the cancellation parameter.
+    let probe = token.clone();
+    let wait = std::pin::pin!(async move { token.wait().await });
+    policy::rv_wait_cancelled_timeout(milliseconds, async move || probe.stopped(), Timed(wait)).await
 }
 
 pub async fn rv_send_until<T>(
