@@ -553,7 +553,7 @@ fn test_inbox_lifecycle() -> result<unit> {
         for size in [0, n, 1, MAX_INT] {
             for bound in [0, 1, addressable, MAX_INT] {
                 let count = list_len(requests);
-                let attempt = channel_of(size, addressable, bound, |amount| { push(requests, amount); });
+                let attempt = channel_of(size, addressable, bound, |plan| { push(requests, plan.capacity); });
                 if size > addressable {
                     test.equal(attempt, err("capacity too large"));
                     test.equal(list_len(requests), count);
@@ -692,6 +692,22 @@ fn test_token_lineage() -> result<unit> {
         let inherited = child(earlier, branch.expires, none(), |a,b| a < b);
         test.equal(inherited.expires, branch.expires);
         test.equal(inherited.parent, some(earlier));
+        ok(())
+    })
+}
+
+fn test_initial_inbox() -> result<unit> {
+    test.equal(channel(0, 0, 1), err("invalid channel capacity"));
+    test.equal(channel(2, 1, 0), err("capacity too large"));
+    test.equal(channel(2, 2, 1), err("invalid channel capacity"));
+    trials(|n| {
+        let count = 1+n%32;
+        let plan = channel(count, MAX_INT, count)?;
+        test.equal(plan.capacity, count);
+        let mut first = MAX_INT;
+        let ready = select(count, || { first = plan.first; plan.first });
+        test.equal(first, 0);
+        test.equal(ready, some(0));
         ok(())
     })
 }

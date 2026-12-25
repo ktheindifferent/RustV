@@ -181,15 +181,15 @@ pub async fn rv_channel_of<T>(capacity: u64) -> Result<Channel<T>, String> {
         capacity,
         usize::MAX as u64,
         tokio::sync::Semaphore::MAX_PERMITS as u64,
-        |size| endpoints = Some(mpsc::channel(size as usize)),
+        |plan| endpoints = Some((mpsc::channel(plan.p_capacity as usize), plan.p_first)),
     )?;
-    let (sender, receiver) = endpoints.expect("validated channel capacity");
+    let ((sender, receiver), first) = endpoints.expect("validated channel capacity");
     Ok(Channel {
         p_sender: sender,
         p_receiver: Receiver(Arc::new(Inbox {
             queue: Mutex::new(receiver),
             closing: Cancellation::new(),
-            first: AtomicUsize::new(0),
+            first: AtomicUsize::new(first as usize),
         })),
     })
 }

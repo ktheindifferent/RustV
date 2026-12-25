@@ -270,7 +270,7 @@ def main():
     assert {"task.next_timeout", "task.next_until"} <= set(functions["task"]["rustv"])
     assert {"task.next"} <= set(functions["task"]["rustv"])
     assert {"task.receive_timeout", "task.receive_until"} <= set(functions["task"]["rustv"])
-    assert {"task.channel_of", "task.receive", "task.close"} <= set(functions["task"]["rustv"])
+    assert {"task.channel", "task.channel_of", "task.receive", "task.close"} <= set(functions["task"]["rustv"])
     assert {"task.pool", "task.close_pool", "task.pool_size", "task.worker_index", "task.scope", "task.fork"} <= set(functions["task"]["rustv"])
     assert {"task.send", "task.try_send", "task.send_timeout", "task.try_receive"} <= set(functions["task"]["rustv"])
     assert {"task.select_timeout", "task.select_until"} <= set(functions["task"]["rustv"])
