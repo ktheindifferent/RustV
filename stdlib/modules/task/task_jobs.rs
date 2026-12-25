@@ -1,19 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native task groups, ordered concurrency and cancellable operations.
+use super::task_cache::state;
 use super::task_channels::{timed, until, Cancellation, Timed, Until};
 use rustv_std::RvList;
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::task::JoinSet;
 
+// Access both fields under the same lock. The executor owns futures and
+// wakeups, while the scheduler counts jobs until they leave the set.
+struct Members<T> {
+    set: JoinSet<T>,
+    jobs: state::rv__Jobs,
+}
+
 pub struct TaskSet<T> {
-    tasks: std::sync::Mutex<JoinSet<T>>,
+    tasks: std::sync::Mutex<Members<T>>,
     consumer: tokio::sync::Mutex<()>,
 }
 pub type Group<T> = Arc<TaskSet<T>>;
 
 pub async fn rv_group<T>() -> Group<T> {
     Arc::new(TaskSet {
-        tasks: std::sync::Mutex::new(JoinSet::new()),
+        tasks: std::sync::Mutex::new(Members {
+            set: JoinSet::new(),
+            jobs: state::rv_group(),
+        }),
         consumer: tokio::sync::Mutex::new(()),
     })
 }
@@ -25,7 +36,9 @@ where
     Fut: Future<Output = U> + Send + 'static,
 {
     let job = function(value);
-    group.tasks.lock().unwrap().spawn(rustv_std::trace::child(job));
+    let mut tasks = group.tasks.lock().unwrap();
+    tasks.set.spawn(rustv_std::trace::child(job));
+    tasks.jobs = state::rv_submit(tasks.jobs.clone());
 }
 
 pub async fn rv_next<T: 'static>(group: Group<T>) -> Result<Option<T>, String> {
@@ -33,13 +46,21 @@ pub async fn rv_next<T: 'static>(group: Group<T>) -> Result<Option<T>, String> {
     // the task-set lock between polls so other tasks can submit more work.
     let _wait = rustv_std::trace::waiting("task.next", || None);
     let _consumer = group.consumer.lock().await;
-    use super::task_cache::state::{rv_next as next, rv__Join as Join};
+    use state::{rv_next as next, rv__Join as Join};
     std::future::poll_fn(|cx| {
         use std::task::Poll;
         let mut output = None;
         let outcome = next(|| {
             // Reacquire per poll, including after a cancelled completion.
-            let ready = group.tasks.lock().unwrap().poll_join_next(cx);
+            let ready = {
+                let mut tasks = group.tasks.lock().unwrap();
+                let result = tasks.set.poll_join_next(cx);
+                if matches!(&result, Poll::Ready(Some(_))) {
+                    tasks.jobs = state::rv__collected(tasks.jobs.clone());
+                }
+                debug_assert_eq!(state::rv_pending(tasks.jobs.clone()), tasks.set.len() as u64);
+                result
+            };
             match ready {
                 Poll::Pending => Join::v_Pending,
                 Poll::Ready(None) => Join::v_Empty,
@@ -81,13 +102,18 @@ pub async fn rv_next_timeout<T: 'static>(
 }
 
 pub async fn rv_pending<T: 'static>(group: Group<T>) -> u64 {
-    group.tasks.lock().unwrap().len() as u64
+    state::rv_pending(group.tasks.lock().unwrap().jobs.clone())
 }
 
 pub async fn rv_cancel_group<T: 'static>(group: Group<T>) {
     // Never wait on the consumer lock. A consumer might itself be waiting
     // for one of the tasks we are about to stop.
-    group.tasks.lock().unwrap().abort_all();
+    let mut tasks = group.tasks.lock().unwrap();
+    let (jobs, abort) = state::rv_cancel_group(tasks.jobs.clone());
+    if abort {
+        tasks.set.abort_all();
+        tasks.jobs = jobs;
+    }
 }
 
 // A named action keeps the group and results in a single owner. The

@@ -542,3 +542,36 @@ async fn slot_storage_accepts_payloads_without_clone() {
     assert!(rv_slot_publish(shared, 1, "next".into()).await);
     assert_eq!((first.p_revision, first.p_value.as_deref()), (1, Some("first")));
 }
+
+#[tokio::test]
+async fn group_reuse_keeps_results_and_accounts_for_every_removal() {
+    struct Message(u64);
+    let group = rv_group::<Message>().await;
+    let done = Arc::new(Notify::new());
+    rv_cancel_group(group.clone()).await;
+    rv_submit(group.clone(), done.clone(), |finished| async move {
+        finished.notify_one();
+        Message(11)
+    }).await;
+    // The single-threaded executor finishes the poll before resuming us.
+    done.notified().await;
+    rv_submit(group.clone(), (), |_| pending()).await;
+    rv_cancel_group(group.clone()).await;
+    rv_cancel_group(group.clone()).await;
+    assert_eq!(rv_pending(group.clone()).await, 2);
+    rv_submit(group.clone(), (), |_| pending()).await;
+    rv_cancel_group(group.clone()).await;
+    assert_eq!(rv_pending(group.clone()).await, 3);
+    let results = tokio::time::timeout(Duration::from_secs(5), rv_gather(group.clone()))
+        .await.unwrap().unwrap();
+    assert_eq!(results.as_slice().len(), 1);
+    assert_eq!(results.as_slice()[0].0, 11);
+    assert_eq!(rv_pending(group.clone()).await, 0);
+
+    rv_submit(group.clone(), (), |_| async { panic!("job error") }).await;
+    assert!(rv_next(group.clone()).await.is_err());
+    assert_eq!(rv_pending(group.clone()).await, 0);
+    rv_submit(group.clone(), 23, |id| async move { Message(id) }).await;
+    assert_eq!(rv_next(group.clone()).await.unwrap().unwrap().0, 23);
+    assert_eq!(rv_pending(group).await, 0);
+}

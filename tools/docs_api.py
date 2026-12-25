@@ -164,7 +164,7 @@ ADAPTER_SIGNATURES = {
     "task.wait_cancelled_timeout", "task.send_until",
     "task.timeout", "task.run_until",
     "task.next_timeout", "task.next_until",
-    "task.next",
+    "task.group", "task.submit", "task.pending", "task.cancel_group", "task.next",
     "task.receive_timeout", "task.receive_until",
     "task.channel", "task.channel_of", "task.receive", "task.close",
     "task.pool", "task.close_pool", "task.pool_size", "task.worker_index", "task.scope", "task.fork",

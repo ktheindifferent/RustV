@@ -404,3 +404,25 @@ fn test_join_deadlines_distinguish_empty_and_pending() -> result<unit> {
         ok(())
     })
 }
+
+fn test_task_cancel_group_and_reuse() -> result<unit> {
+    trials(|n| {
+        let jobs: task.Group<int> = task.group();
+        let blocked = task.cancellation();
+        task.cancel_group(jobs);
+        for i in 0..2 {
+            task.submit(jobs, i, |value| {
+                task.wait_cancelled(blocked);
+                value
+            });
+            task.cancel_group(jobs);
+            task.cancel_group(jobs);
+            test.equal(task.pending(jobs), i+1);
+        }
+        task.submit(jobs, n, |value| value);
+        test.equal(task.pending(jobs),3);
+        test.equal(task.gather(jobs)?, [n]);
+        test.equal(task.pending(jobs),0);
+        ok(())
+    })
+}

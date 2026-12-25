@@ -289,3 +289,27 @@ fn wait_cancelled(bool parent, fn() -> bool stopped) -> _Listener {
     if !parent { return _Listener::Local; }
     if stopped() { _Listener::Ready } else { _Listener::Lineage }
 }
+
+// Every submission is pending until its result, cancellation or failure
+// is removed. A request to abort never discards an uncollected result.
+eq struct _Jobs(int count, bool cancelling);
+
+fn group() -> _Jobs { _Jobs(0, false) }
+
+fn pending(_Jobs jobs) -> int { jobs.count }
+
+fn submit(_Jobs jobs) -> _Jobs {
+    // A job has already been stored in the executor. There cannot be
+    // more simultaneous jobs than addressable handles.
+    _Jobs(jobs.count + 1, false)
+}
+
+fn _collected(_Jobs jobs) -> _Jobs {
+    if jobs.count <= 1 { return group(); }
+    _Jobs(jobs.count - 1, jobs.cancelling)
+}
+
+fn cancel_group(_Jobs jobs) -> (_Jobs, bool) {
+    if jobs.count == 0 || jobs.cancelling { return (jobs, false); }
+    (_Jobs(jobs.count, true), true)
+}
