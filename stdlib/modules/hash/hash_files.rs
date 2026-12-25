@@ -56,15 +56,9 @@ impl Drop for Workers {
 pub struct Pool(Arc<Workers>);
 
 fn start(threads: u64) -> Result<Pool, String> {
-    let limit = if usize::BITS >= 64 { 65535 } else { 255 };
-    if threads > limit {
-        return Err(format!("thread count exceeds {limit}"));
-    }
-    let n = if threads == 0 {
-        thread::available_parallelism().map_or(1, usize::from)
-    } else {
-        threads as usize
-    };
+    let n = engine::rv_pool(threads, usize::BITS.into(), || {
+        thread::available_parallelism().ok().map(|n| n.get() as u64)
+    })? as usize;
     let (send, receive) = mpsc::sync_channel::<Work>(n);
     let receive = Arc::new(Mutex::new(receive));
     let mut pool = Workers {

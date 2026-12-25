@@ -137,6 +137,7 @@ ADAPTER_SIGNATURES = {
     "sdl.write_uint", "sdl.write_int",
     "document.extract", "document.extract_for", "document.capabilities", "document.profile",
     "desktop.open", "desktop.virtual", "desktop.resume_virtual", "desktop.next", "desktop.update", "desktop.snapshot",
+    "hash.pool",
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
     "process.start_program", "process.start_self", "process.pipe_self", "process.background_self",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",
@@ -352,6 +353,7 @@ def rustv_sources():
     yield "url", ROOT / "core/url/url_value.rv"
     yield "url", ROOT / "core/url/url_scope.rv"
     yield "uuid", ROOT / "core/ids/uuid_native.rv"
+    yield "hash", ROOT / "core/hash/hash_files.rv"
     yield "encoding", ROOT / "core/hash/sha1_api.rv"
     yield "encoding", ROOT / "core/hash/sha256_api.rv"
     yield "crypto", ROOT / "core/auth.rv"

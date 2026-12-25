@@ -165,6 +165,7 @@ COMPANIONS = {
     ),
     "stdlib.lfs": ("lfs_checkout",),
     "stdlib.git": ("git_records", "git_tree", "git_transport", "git_status", "git_update", "git_history"),
+    "stdlib.hash": ("hash_files",),
     "stdlib.process": ("process_io",),
     "stdlib.test": ("test_assertions",),
     "stdlib.service": ("service_policy",),

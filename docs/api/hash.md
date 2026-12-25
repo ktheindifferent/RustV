@@ -104,7 +104,7 @@ Consume a binary reader from its current position to EOF and return the updated 
 
 ### `hash.pool`
 
-Create a reusable parallel hashing pool. Zero requests the runtime default. Unsupported thread counts and pool creation failures return errors.
+Create a reusable parallel hashing pool. Zero requests the available CPU count or one worker if the count is unknown. Unsupported thread counts and pool creation failures return errors.
 
 ### `hash.mapped`
 
