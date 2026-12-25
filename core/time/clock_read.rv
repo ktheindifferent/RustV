@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Both native clocks return whole seconds and a fractional nanosecond
+// count. Wall time can be before the epoch. Elapsed time cannot.
+use std math;
+
+host fn wall_clock() -> result<(int,int)>;
+host fn elapsed_clock() -> (int,int);
+
+fn _wall_ms(result<(int,int)> reading) -> result<int> {
+    let (seconds,nanos) = reading?;
+    let part = nanos/1000000;
+    if seconds > (0xffffffffffffffff - part)/1000 { return err("timestamp overflow"); }
+    ok(seconds*1000 + part)
+}
+
+fn unix_ms() -> result<int> {
+    _wall_ms(wall_clock())
+}
+
+fn _elapsed_ms(int seconds, int nanos) -> int {
+    let part = nanos/1000000;
+    if seconds <= (0xffffffffffffffff - part)/1000 { return seconds*1000 + part; }
+    // Preserve the low word for an elapsed interval beyond 64 bits.
+    math.wrapping_add(math.wrapping_mul(seconds,1000),part)
+}
+
+fn monotonic_ms() -> int {
+    let (seconds,nanos) = elapsed_clock();
+    _elapsed_ms(seconds,nanos)
+}

@@ -80,7 +80,7 @@ build/seeded.rs: $(SEEDED_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(SEEDED_SOURCES))
 
 UTC_SOURCES := core/calendar.rv core/utc.rv
-TIME_SOURCES := $(UTC_SOURCES) core/time/zone_lookup.rv
+TIME_SOURCES := $(UTC_SOURCES) core/time/zone_lookup.rv core/time/clock_read.rv
 build/time.rs: $(TIME_SOURCES) core/time/zone_offsets.bin
 TOML_SOURCES := core/calendar.rv core/toml/toml_scalars.rv core/toml/toml_input.rv core/toml/toml_document.rv \
     core/toml/toml_edit.rv core/toml/toml_tables.rv core/runtime/record_values.rv core/toml/toml_value.rv \

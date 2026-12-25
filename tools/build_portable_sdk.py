@@ -81,6 +81,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "time":
             sources.extend(calendar)
             sources.append(ROOT / "core/time/zone_lookup.rv")
+            sources.append(ROOT / "core/time/clock_read.rv")
         if name == "random":
             sources.append(ROOT / "core/random/random_host.rv")
         if name == "http_client":

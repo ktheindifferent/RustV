@@ -247,6 +247,7 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, ROOT / "core" / f"{module}.rv"
+    yield "time", ROOT / "core/time/clock_read.rv"
     yield "fs", ROOT / "core/fs/watch_queue.rv"
     yield "fs", ROOT / "core/fs/fs_lexical.rv"
     yield "fs", ROOT / "core/fs/fs_paths.rv"

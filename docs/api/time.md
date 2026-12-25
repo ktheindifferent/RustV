@@ -73,7 +73,7 @@ Read the current wall clock and return a UTC RFC 3339 string with millisecond pr
 
 ### `time.unix_ms`
 
-Read whole milliseconds since the Unix epoch. A system clock before the epoch or a value too large for `int` produces an error.
+Read whole milliseconds since the Unix epoch. Submillisecond fractions round down. A system clock before the epoch or a value too large for `int` produces an error.
 
 ### `time.unix_nanos_le`
 

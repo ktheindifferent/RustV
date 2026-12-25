@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std time;
+
+fn wall_clock() -> result<(int,int)> { ok((23,76543210)) }
+fn elapsed_clock() -> (int,int) { (8,76543210) }
+
+fn test_read_clocks() -> result<unit> {
+    test.equal(unix_ms()?,23076);
+    test.equal(monotonic_ms(),8076);
+    test.equal(_wall_ms(err("before epoch")),err("before epoch"));
+    let last = MAX_INT / 1000;
+    let rest = MAX_INT % 1000;
+    test.equal(_wall_ms(ok((last,rest*1000000+999999)))?,MAX_INT);
+    test.equal(_wall_ms(ok((last,(rest+1)*1000000))),err("timestamp overflow"));
+    test.equal(_wall_ms(ok((last+1,0))),err("timestamp overflow"));
+    test.equal(_elapsed_ms(last,(rest+1)*1000000),0);
+    test.equal(_elapsed_ms(MAX_INT,999999999),MAX_INT);
+    let start = time.monotonic_ms();
+    time.sleep(1);
+    test.expect(time.monotonic_ms() >= start,"clock moved backwards");
+    let _ = time.unix_ms()?;
+    trials(|n| {
+        let seconds = n % last;
+        let nanos = draw(n,0)%1000000000;
+        let expected = seconds*1000 + nanos/1000000;
+        test.equal(_wall_ms(ok((seconds,nanos)))?,expected);
+        test.equal(_elapsed_ms(seconds,nanos),expected);
+        ok(())
+    })
+}
