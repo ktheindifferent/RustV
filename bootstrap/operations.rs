@@ -98,7 +98,7 @@ pub(super) fn lookup(target: &str) -> Result<Option<Operation<'_>>> {
     let kind = match module {
         "collections" => "collection",
         "seq" => "sequence",
-        "algorithms" | "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "initrd" | "physics" | "autodiff" | "safetensors" | "multipart" | "sse" | "sensors" | "packed" | "datagrid" | "tokenizer" | "transformer" | "http_stream" | "dsp" | "plot" | "strokes" | "psf" | "tar" | "multiboot" | "devicetree" | "vision" | "atlas" | "fat" | "disk" | "buffer" | "elf" | "pe" | "uefi" | "arduino" | "firmware" | "source" | "modbus" | "mqtt" | "wire" | "devices" | "html" | "webapp" | "ui" | "layout" | "forms" | "navigation" | "neural" | "tensor" | "music" | "numeric" | "calendar" | "case" | "cron" | "diff" | "fuzzy" | "humanize" | "semver" | "sketch" | "cbor" | "packet" |
+        "algorithms" | "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "initrd" | "physics" | "autodiff" | "safetensors" | "multipart" | "sse" | "sensors" | "packed" | "datagrid" | "tokenizer" | "transformer" | "http_stream" | "dsp" | "plot" | "strokes" | "psf" | "tar" | "multiboot" | "devicetree" | "vision" | "atlas" | "fat" | "disk" | "buffer" | "elf" | "pe" | "uefi" | "arduino" | "firmware" | "source" | "modbus" | "mqtt" | "wire" | "devices" | "html" | "webapp" | "ui" | "layout" | "forms" | "navigation" | "neural" | "tensor" | "music" | "numeric" | "calendar" | "case" | "cron" | "diff" | "fuzzy" | "humanize" | "semver" | "sketch" | "cbor" | "packet" | "crc" |
         "option" | "parallel" | "ranges" | "result" | "stats" | "task" | "test" | "unicode" => module,
         "fs" | "io" => "file",
         _ => return Ok(None),

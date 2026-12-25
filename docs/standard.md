@@ -57,6 +57,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`terminal`](api/terminal.md) | Detect [terminal dimensions and color capabilities](cli.md#display-bytes-in-a-terminal) and create ANSI foreground sequences. |
 | [`crypto`](api/crypto.md) | Generate random bytes, authenticate messages, derive keys and use AES-256-GCM or Ed25519 in native programs. |
 | [`hash`](api/hash.md) | Incrementally hash buffers, files and streams with [BLAKE3](cli.md#hash-a-stream), or [check chunks with CRC-32 and Adler-32](api/hash.md#check-a-compressed-stream). |
+| [`crc`](api/crc.md) | [Check messages](api/crc.md) with 111 catalogued CRCs from 3 to 64 bits or [a datasheet's parameters](api/crc.md#define-a-custom-crc), [combine CRCs of separate parts](api/crc.md#process-data-in-pieces) and [identify an unknown checksum](api/crc.md#identify-an-unknown-checksum). |
 | [`toml`](api/toml.md) | Read typed configuration and [query or edit TOML documents](toml.md) while keeping key order and comments. |
 | [`syntax`](api/syntax.md) | [Parse source code](#source-syntax-trees), find nodes by grammar kind and read fields such as a function's name. |
 | [`numeric`](api/numeric.md) | Calculate with complex numbers and polynomials and integrate sampled functions at double precision. |

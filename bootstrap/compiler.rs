@@ -123,6 +123,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("case", StandardLibrary::Modules),
     ("cbor", StandardLibrary::Modules),
     ("cli", StandardLibrary::Modules),
+    ("crc", StandardLibrary::Modules),
     ("collections", StandardLibrary::Modules),
     ("color", StandardLibrary::Modules),
     ("cron", StandardLibrary::Modules),

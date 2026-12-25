@@ -48,6 +48,7 @@ COMPILER_SOURCES += core/humanize.rv
 COMPILER_SOURCES += core/fuzzy.rv stdlib/modules/fuzzy_types.rs
 COMPILER_SOURCES += core/semver.rv stdlib/modules/semver_types.rs
 COMPILER_SOURCES += core/cbor.rv stdlib/modules/cbor_types.rs
+COMPILER_SOURCES += core/crc.rv stdlib/modules/crc_types.rs
 COMPILER_SOURCES += core/packet.rv stdlib/modules/packet_types.rs
 COMPILER_SOURCES += core/devicetree.rv stdlib/modules/devicetree_types.rs
 COMPILER_SOURCES += core/multiboot.rv stdlib/modules/multiboot_types.rs
@@ -119,7 +120,7 @@ IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/sha256_stream.rs build/library_arc
 
 # Verify the shared source tree once for both Cargo builds. Repeated builds
 # which only compile .rv applications do not walk the source tree.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer calendar case cbor cli collections cron csv_file cuid datagrid devices devicetree diff disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream fuzzy geo glob graph grid history html http http_client http_stream humanize ids initrd io iter json json_records layout log math matrix modbus mqtt multiboot multipart music navigation neural numeric object_id option packed packet parallel parquet pcm pe physics plot psf random random_native ranges regex resample result safetensors semver sensors seq sketch source sse stats stats_table streams strokes syntax_tree system tar task tensor terminal test time tokenizer toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer calendar case cbor cli collections crc cron csv_file cuid datagrid devices devicetree diff disk docopt dsp editing elf encoding error_context fat firmware forms fs fs_stream fuzzy geo glob graph grid history html http http_client http_stream humanize ids initrd io iter json json_records layout log math matrix modbus mqtt multiboot multipart music navigation neural numeric object_id option packed packet parallel parquet pcm pe physics plot psf random random_native ranges regex resample result safetensors semver sensors seq sketch source sse stats stats_table streams strokes syntax_tree system tar task tensor terminal test time tokenizer toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
 build/vendor.toml: $(VENDOR_INPUTS) $(IMPORT_INPUTS) $(SDK_INPUTS) build/toolchain.id $(CORE_MODULES) build/gitbox_research.rs build/gitbox_training_text.rs
 	python3 tools/vendor_sdk.py --prepare
 	touch $@
@@ -766,6 +767,8 @@ check-bootstrap: compiler build/rustv2 build/sound.rs build/light_pass.rs build/
 	cmp build/semver.rs build/semver-stage2.rs
 	build/rustv2 emit-module core/cbor.rv -o build/cbor-stage2.rs
 	cmp build/cbor.rs build/cbor-stage2.rs
+	build/rustv2 emit-module core/crc.rv -o build/crc-stage2.rs
+	cmp build/crc.rs build/crc-stage2.rs
 	build/rustv2 emit-module core/packet.rv -o build/packet-stage2.rs
 	cmp build/packet.rs build/packet-stage2.rs
 	build/rustv2 emit-module core/syntax_tree.rv -o build/syntax_tree-stage2.rs
@@ -1306,6 +1309,8 @@ check-standard: compiler build/rustv0 build/rustv2
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/semver.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/cbor.rv
 	python3 tests/cbor.py
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/crc.rv
+	python3 tests/crc.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/packet.rv
 	python3 tests/packet.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/atlas.rv

@@ -2076,6 +2076,16 @@ An AES-256-GCM message returned by `crypto.seal`. Keep both the 12-byte nonce an
 
 An Ed25519 signing key. Copies share the same handle. `crypto.public_key` returns its public verification key.
 
+### `crc.Params`
+
+The [parameters of a CRC](api/crc.md#define-a-custom-crc) in the Rocksoft model: `int width` from 1 through 64, `int poly` without the top x^width term, `int init`, `bool reflect_in`, `bool reflect_out` and `int xorout`. Pass them to `crc.custom` to build a model.
+
+`int width` · `int poly` · `int init` · `bool reflect_in` · `bool reflect_out` · `int xorout`
+
+### `crc.Model`
+
+A [CRC model](api/crc.md#check-a-message) with its name, parameters and lookup table. Get one from `crc.model` or `crc.custom`. Read it with `crc.name`, `crc.params` and `crc.table`.
+
 ### `hash.Blake3`
 
 An incremental BLAKE3 state. Keep the result of each `hash.update`, `hash.read` or `hash.mapped` call. Use `hash.digest` for the default bytes, or `hash.output` for an explicit range.

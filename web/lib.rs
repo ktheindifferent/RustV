@@ -108,6 +108,8 @@ pub mod fuzzy;
 pub mod semver;
 #[path = "../stdlib/modules/cbor.rs"]
 pub mod cbor;
+#[path = "../stdlib/modules/crc.rs"]
+pub mod crc;
 #[path = "../stdlib/modules/packet.rs"]
 pub mod packet;
 #[path = "../stdlib/modules/plot.rs"]

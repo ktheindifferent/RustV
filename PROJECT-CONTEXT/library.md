@@ -355,6 +355,12 @@ Run `python3 tests/unicode.py` for grapheme boundaries, display width, reference
 
 Run `RUSTV_CASES=2000 build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/cbor.rv` for RFC 8949 Appendix A and round trips. `python3 tests/cbor.py` compares 1,500 values and 256 malformed inputs with an independent codec on all three stages.
 
+## CRC models
+
+`core/crc.rv` stores 111 models of the [CRC RevEng catalogue](https://reveng.sourceforge.io/crc-catalogue/all.htm) by name and builds the 256-entry table on lookup. Reflected models keep a reflected register. Other models keep it at the top of max(width, 8) bits, so widths below 8 share the byte loop. `combine` converts both CRCs back to the unreflected register. It XORs `init` into the first register to cancel the initial value already shifted into the second, multiplies the result by x^(8n) modulo the generator with square-and-multiply, and adds the second register. The register is affine in the start value and the message, so this matches checking the joined data. Removing the `init` term breaks every model with a nonzero initial value. `Model` has private fields so its table always matches its `Params`. CRC-64/REDIS is left out until its parameters are confirmed against its published check value.
+
+Run `RUSTV_CASES=2000 build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/crc.rv` for every catalogue check value, the CRCs of `hash`, `modbus`, `sensors` and `wire`, and update, combine and framing properties. `python3 tests/crc.py` compares all three stages with a bit-at-a-time Python model, zlib, `binascii.crc_hqx`, gzip, bzip2, xz and `cksum`, including 1,500 random custom models.
+
 ## Cron schedules
 
 `core/cron.rv` stores each field as a bit mask and records whether the day-of-month and day-of-week fields start with `*`, which selects Vixie's AND or OR rule; `*/n` therefore counts as unrestricted, as in Vixie and cronie. `next` walks months, skips months outside the mask, then days with `_day_matches`, and finds the first minute with `math.trailing_zeros`. It stops after 4,801 months because the Gregorian calendar repeats every 400 years, and returns `none()` beyond 9999 so the result stays within `std time` formatting. Times are Unix milliseconds to match `time.unix_ms`. An independent Python parser with a day-by-day `datetime` search agreed on the next four runs for 1,232 random dense and sparse expressions. Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/cron.rv` with `RUSTV_CASES=4096`.

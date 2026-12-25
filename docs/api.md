@@ -136,6 +136,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`bytes` · Inspect and slice binary data](api/bytes.md)
 - [`case` · Identifier and title case](api/case.md)
 - [`cbor` · Encode and decode CBOR](api/cbor.md)
+- [`crc` · Check data with cyclic redundancy checks](api/crc.md)
 - [`crypto` · Authenticate data and verify signatures](api/crypto.md)
 - [`csv` · Read, write and index CSV records](api/csv.md)
 - [`diff` · Compare sequences and text and apply patches](api/diff.md)
