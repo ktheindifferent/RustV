@@ -24,9 +24,11 @@ packs still discard the setup tools. Check both layouts with
 `core/process.rv` selects the shell, keeps native paths intact and
 handles bounded and separate output. `core/runtime/process_io.rv` selects stdin,
 stdout and stderr for merged diagnostics and two-way pipes. It also decides
-line framing, truncation, log rotation and exit handling. Run both synchronously
-on the worker with one lock per child. The read limit includes one probe
-byte, saturating at the largest integer. Rejected children must be killed
+line framing, truncation, log rotation and exit handling. Keep blocking I/O on
+workers with one lock per child. For detached jobs, hold the directory
+lock across inspection, optional rotation and launch. Metadata failures other
+than a missing entry stop the launch. Check the opened log again before use.
+The read limit includes one probe byte, saturating at the largest integer. Rejected children must be killed
 and reaped before returning. `python3 tools/contracts.py stdlib.process`
 checks the boundary with real children and direct callback tests.
 

@@ -2,6 +2,8 @@
 // Each child inherits the selected test case. Check its action first so
 // it only runs the requested side of the protocol.
 use std process;
+use std env;
+use std time;
 use std test;
 use std fs;
 use std io;
@@ -238,4 +240,59 @@ fn test_process_launch() -> result<unit> {
     test.expect(is_err(start_self(err("missing"), words)), "missing current executable");
     test.expect(is_err(pipe_self(err("missing"), words)), "missing pipe executable");
     ok(())
+}
+
+fn test_process_log() -> result<unit> {
+    let absent = _LogEntry::Absent;
+    test.equal(background_self(absent, 1, || err("unexpected rename"), || ok(41))?, 41);
+    test.equal(background_self(_LogEntry::Other, 1, || err("rename"), || err("spawn")),
+               err("expected a regular log file"));
+    test.equal(background_self(_LogEntry::Regular(2), 1, || err("rename"), || err("spawn")),
+               err("rename"));
+    test.equal(background_self(_LogEntry::Regular(2), 1, || ok(()), || err("spawn")),
+               err("spawn"));
+    trials(|n| {
+        let limit = draw(n, 0);
+        let mut count = 0;
+        let pid = background_self(_LogEntry::Regular(n), limit, || {
+            count += 1;
+            ok(())
+        }, || ok(57))?;
+        test.equal(pid, 57);
+        test.equal(count, if limit > 0 && n > limit { 1 } else { 0 });
+        ok(())
+    })
+}
+
+fn test_process_detached_log() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 0 {
+        io.write_text("child output ")?;
+        stderr("child diagnostic");
+        return ok(());
+    }
+    let dir = fs.temporary()?;
+    let log = fs.join(dir.path, "job.log");
+    let old = fs.join(dir.path, "job.log.1");
+    let arguments = [path("log")];
+    if env.os() == "windows" {
+        test.expect(is_err(process.background_self(arguments, log, 1)), "detached jobs unavailable");
+        test.expect(!fs.exists(log)?, "no log on an unsupported host");
+        return ok(());
+    }
+    let blocked = fs.join(dir.path, "directory");
+    fs.create_dirs(blocked)?;
+    test.expect(is_err(process.background_self(arguments, blocked, 1)), "directory is not a log");
+    test.expect(fs.create_text(log, "older")?, "fresh log");
+    let pid = process.background_self(arguments, log, 4)?;
+    test.expect(pid > 0, "launched a child");
+    test.equal(fs.read_text_bounded(old, 5)?, "older");
+    for i in 0..500 {
+        let data = fs.read_text_bounded(log, 65536)?;
+        if text_contains(data, "child output ") && text_contains(data, "child diagnostic") {
+            return ok(());
+        }
+        time.sleep(10);
+    }
+    err("detached child did not write both streams")
 }

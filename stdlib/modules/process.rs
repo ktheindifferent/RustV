@@ -224,60 +224,35 @@ pub fn rv_finish(job: Invocation) -> TaskFuture<Result<u64, String>> {
 /// Launch another invocation of the installed program without attaching it
 /// to the caller's terminal. Both output streams go to a private append log.
 pub fn rv_background_self(
-    arguments: rustv_std::RvList<std::path::PathBuf>,
-    log: std::path::PathBuf,
+    arguments: RvList<PathBuf>,
+    log: PathBuf,
     rotate_bytes: u64,
 ) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
         #[cfg(unix)]
         {
-            use std::fs::{self, File, OpenOptions, Permissions};
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            use std::os::unix::process::CommandExt;
+            use rustv::rv__LogEntry as Entry;
+            use std::fs::{self, File};
             let dir = log.parent().ok_or("log file needs a parent directory")?;
-            super::local_socket::private_directory(dir).map_err(|e| e.to_string())?;
-            let lock = File::open(dir).map_err(|e| e.to_string())?;
-            lock.lock().map_err(|e| e.to_string())?;
-            if let Ok(metadata) = fs::symlink_metadata(&log) {
-                if !metadata.file_type().is_file() {
-                    return Err("expected a regular log file".into());
-                }
-                if rustv::rv__rotate(rotate_bytes, metadata.len()) {
+            super::local_socket::private_directory(dir).map_err(error)?;
+            let lock = File::open(dir).map_err(error)?;
+            lock.lock().map_err(error)?;
+            let entry = match fs::symlink_metadata(&log) {
+                Ok(m) if m.is_file() => Entry::v_Regular(m.len()),
+                Ok(_) => Entry::v_Other,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Entry::v_Absent,
+                Err(e) => return Err(error(e)),
+            };
+            rustv::rv_background_self(
+                entry,
+                rotate_bytes,
+                || {
                     let mut backup = log.as_os_str().to_owned();
                     backup.push(".1");
-                    fs::rename(&log, backup).map_err(|e| e.to_string())?;
-                }
-            }
-            let output = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .mode(0o600)
-                .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-                .open(&log)
-                .map_err(|e| e.to_string())?;
-            if !output.metadata().map_err(|e| e.to_string())?.is_file() {
-                return Err("expected a regular log file".into());
-            }
-            output
-                .set_permissions(Permissions::from_mode(0o600))
-                .map_err(|e| e.to_string())?;
-            let mut child =
-                std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-            child
-                .args(arguments.elements())
-                .stdin(std::process::Stdio::null())
-                .stdout(output.try_clone().map_err(|e| e.to_string())?)
-                .stderr(output);
-            // setsid is async-signal-safe and performs no allocations.
-            unsafe {
-                child.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
-            }
-            let mut launched = child.spawn().map_err(|e| e.to_string())?;
-            let pid = u64::from(launched.id());
-            std::thread::spawn(move || {
-                let _ = launched.wait();
-            });
-            Ok(pid)
+                    fs::rename(&log, backup).map_err(error)
+                },
+                || launch_detached(&arguments, &log),
+            )
         }
         #[cfg(not(unix))]
         {
@@ -285,6 +260,43 @@ pub fn rv_background_self(
             Err("detached self invocation requires Linux".into())
         }
     }))
+}
+
+#[cfg(unix)]
+fn launch_detached(arguments: &RvList<PathBuf>, log: &std::path::Path) -> Result<u64, String> {
+    use std::fs::{OpenOptions, Permissions};
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::os::unix::process::CommandExt;
+
+    let output = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(log)
+        .map_err(error)?;
+    if !output.metadata().map_err(error)?.is_file() {
+        return Err("expected a regular log file".into());
+    }
+    output
+        .set_permissions(Permissions::from_mode(0o600))
+        .map_err(error)?;
+    let plan = rustv::rv_start_self(current_program(), native_paths(arguments.clone()))?;
+    let streams = [
+        Stdio::from(output.try_clone().map_err(error)?),
+        output.into(),
+    ];
+    let mut child = command(plan, streams)?;
+    // setsid is async-signal-safe and performs no allocations.
+    unsafe {
+        child.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
+    }
+    let mut launched = child.spawn().map_err(error)?;
+    let pid = u64::from(launched.id());
+    std::thread::spawn(move || {
+        let _ = launched.wait();
+    });
+    Ok(pid)
 }
 
 pub async fn rv_executable() -> Result<PathBuf, String> {

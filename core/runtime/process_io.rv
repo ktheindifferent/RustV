@@ -83,3 +83,18 @@ fn start_self(result<path> program, list<path> arguments) -> result<_Launch> {
 fn pipe_self(result<path> program, list<path> arguments) -> result<_Launch> {
     ok(_Launch(program?, arguments, _Redirect::Piped, _Redirect::Piped, _Redirect::Inherited))
 }
+
+// The host holds the private log directory lock through both callbacks.
+eq enum _LogEntry { Absent, Regular(int), Other }
+
+fn background_self(_LogEntry entry, int rotate_bytes,
+                   mut fn() -> result<unit> rotate, mut fn() -> result<int> launch) -> result<int> {
+    match entry {
+        _LogEntry::Absent {}
+        _LogEntry::Other { return err("expected a regular log file"); }
+        _LogEntry::Regular(size) {
+            if _rotate(rotate_bytes, size) { rotate()?; }
+        }
+    }
+    launch()
+}

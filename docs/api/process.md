@@ -155,4 +155,4 @@ fn main() -> result<unit> {
 
 ### `process.background_self`
 
-Launch this executable in a detached Linux session with both output streams appended to a private log. The call sets the log directory to `0o700` and the file to `0o600`. A log larger than a nonzero `rotate_bytes` moves to the same name ending in `.1` before launch. The returned PID confirms startup only.
+Launch this executable in a detached Linux session with both output streams appended to a private log. The call sets the log directory to `0o700` and the file to `0o600`. A log larger than a nonzero `rotate_bytes` moves to the same name ending in `.1` before launch. If inspection or rotation fails, the call returns an error before starting the child. The returned PID confirms startup only.
