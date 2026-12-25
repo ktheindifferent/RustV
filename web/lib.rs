@@ -110,6 +110,8 @@ pub mod semver;
 pub mod cbor;
 #[path = "../stdlib/modules/crc.rs"]
 pub mod crc;
+#[path = "../stdlib/modules/bigdecimal.rs"]
+pub mod bigdecimal;
 #[path = "../stdlib/modules/packet.rs"]
 pub mod packet;
 #[path = "../stdlib/modules/plot.rs"]

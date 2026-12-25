@@ -61,6 +61,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`toml`](api/toml.md) | Read typed configuration and [query or edit TOML documents](toml.md) while keeping key order and comments. |
 | [`syntax`](api/syntax.md) | [Parse source code](#source-syntax-trees), find nodes by grammar kind and read fields such as a function's name. |
 | [`numeric`](api/numeric.md) | Calculate with complex numbers and polynomials and integrate sampled functions at double precision. |
+| [`bigdecimal`](api/bigdecimal.md) | [Add and multiply decimal amounts exactly](api/bigdecimal.md), [round and divide](api/bigdecimal.md#round-and-divide) with an explicit rounding mode, [split a total](api/bigdecimal.md#split-an-amount) without losing a cent and [convert to whole units](api/bigdecimal.md#store-whole-units) with overflow checks. |
 | [`autodiff`](api/autodiff.md) | Differentiate tensor graphs, continue [GRU and LSTM streams](api/autodiff.md#carry-state-across-a-stream), train with clipped Adam updates and resume an [image classifier](learning.md). |
 | [`safetensors`](api/safetensors.md) | Inspect a model directory, exchange weights in four floating-point formats and decode one batch of rows. |
 | [`neural`](api/neural.md) | Train and save dense networks with backpropagation and Adam. Fit scalers, evaluate predictions and resume checkpoints. |

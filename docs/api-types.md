@@ -246,6 +246,14 @@ An [adaptive integration result](api/numeric.md#integrate-a-function). The absol
 
 `f64 value` · `f64 error` · `int evaluations`
 
+### `bigdecimal.Decimal`
+
+An [exact decimal number](api/bigdecimal.md#add-exact-amounts) with any number of digits and a count of decimal places. Create one with `bigdecimal.parse`, `bigdecimal.from_int` or `bigdecimal.from_units`. `==` compares the value and the places, so use `bigdecimal.compare` to compare values alone.
+
+### `bigdecimal.Rounding`
+
+How [`bigdecimal.round` and `bigdecimal.divide`](api/bigdecimal.md#round-and-divide) treat discarded digits: `bigdecimal.Rounding::HalfEven`, `HalfUp`, `HalfDown`, `Up`, `Down`, `Ceiling` or `Floor`, as in Python's `decimal` module.
+
 ### `physics.Point`
 
 A position or vector in the plane. Use the same scale as the body’s dimensions.

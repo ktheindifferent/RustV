@@ -335,6 +335,7 @@ embedded_modules! {
     "semver" => include_str!("../stdlib/modules/semver_types.rs"),
     "cbor" => include_str!("../stdlib/modules/cbor_types.rs"),
     "crc" => include_str!("../stdlib/modules/crc_types.rs"),
+    "bigdecimal" => include_str!("../stdlib/modules/bigdecimal_types.rs"),
     "packet" => include_str!("../stdlib/modules/packet_types.rs"),
     "vision" => include_str!("../stdlib/modules/vision_types.rs"),
     "atlas" => include_str!("../stdlib/modules/atlas_types.rs"),
