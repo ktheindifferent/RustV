@@ -1119,6 +1119,16 @@ budgets and 65,536 nonempty chunks. Replay `1` uses 1 KiB size lines to
 fill exactly 1 MiB of chunk framing, then adds a single byte. These cases
 use byte buffers and require no server.
 
+## Check clock conversions
+
+Run `python3 tools/contracts.py stdlib.clock_read --stage 2 --cases 128 --seed 1134137`.
+The [clock trials](../tests/contracts/stdlib/clock_read.rv) check all 16
+bytes of a nanosecond timestamp. `test_clock_full_width` multiplies by
+hand in base 65,536, carrying between words. A millisecond result that
+doesn't fit in 64 bits must produce an error for wall time. Replays `0`,
+`1` and `2` cover consecutive second values at that boundary. The live
+clock check only assumes ordering for the monotonic clock.
+
 ## Check time zone boundaries
 
 ```sh
@@ -1235,6 +1245,14 @@ directories, compare native paths with UTF-8 listings and read files at
 their exact size and one byte below it. A stale stamp must fail. A search
 across a 64 KiB boundary must return the first matching byte offset.
 Failed creations and invalid modes must leave the previous bytes intact.
+
+`test_fs_locked_stamps` checks file and directory locks, compares digests
+with the original bytes, then changes the length and removes the file.
+Stamps from each previous version must fail. `test_fs_watcher_delivery`
+registers a directory twice and checks two edits through the event and
+boolean interfaces. On Linux it also checks that a failed replacement
+leaves the original watch active. Other platforms run delivery checks
+on inputs `0` through `2` to keep polling time bounded.
 
 Run `python3 tools/contracts.py stdlib.fs_lexical --stage 2 --cases 4096 --seed 1107139`.
 `test_fs_component_prefixes` builds paths from known components and
@@ -1495,6 +1513,14 @@ of the test program as the child. A draw chooses one action, such as
 returning a UTF-8 argument, finishing without a newline or echoing a
 line through a pipe. Capture limits count bytes. Only a decimal number
 varies in the shell test. Other arguments pass directly to the child.
+
+`test_process_log_refusal` blocks a log rotation with a directory and
+checks that the previous bytes survive. Replays `0`, `1` and `2` also
+run a background child on non-Windows hosts and compare both files
+one byte below, at and above the rotation threshold. The launch plan
+checks keep arbitrary arguments, including zero bytes, inside the test.
+Replay `63` for invalid UTF-8, `127` for child failure, `65535` for a
+65,537-byte line followed by another record and `65536` for an empty pipe.
 
 Run `python3 tools/contracts.py stdlib.process --stage 1 --seed 828383 --sdk-coverage --replay 1`
 to check the captured output with probes enabled. The parent reports

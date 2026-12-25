@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
 use std encoding;
+use std env;
 use std error;
 use std fs;
 use std test;
@@ -141,6 +142,78 @@ fn test_fs_replace_modes() -> result<unit> {
         fs.replace_text(file, original)?;
         if let some(bits) = fs.permissions(file)? { test.equal(bits & 0o177, 0); }
         test.equal(fs.read_text_bounded(file, 32)?, original);
+        ok(())
+    })
+}
+
+fn test_fs_locked_stamps() -> result<unit> {
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let root = tmp.path;
+        let name = fs.join(root, "lease_" + int_text(n));
+        let payload = sample_text(n);
+        let data = encoding.bytes(payload);
+        test.expect(!fs.exists(name)? && is_err(fs.digest(name)), "missing file");
+        if env.os() != "windows" {
+            let directory = fs.lock_dir(root)?;
+            test.equal(list_len(fs.entries(root)?), 0);
+        }
+        // Exercise both creation by lock and locking an existing file.
+        if n % 2 == 0 {
+            let first = fs.lock(name)?;
+            test.equal(fs.file_stamp(name)?.size, 0);
+        }
+        fs.replace_text(name, payload)?;
+        let stamp = fs.file_stamp(name)?;
+        test.expect(is_err(fs.lock_dir(name)) && is_err(fs.lock(root)), "wrong lock type");
+        if fs.exists(name)? {
+            let guard = fs.lock(name)?;
+            let digest = fs.digest(name)?;
+            test.equal(digest.size, bytes.len(data));
+            test.equal(digest.sha1, encoding.sha1(data));
+            test.equal(fs.sha256_stamped(name, stamp)?, encoding.sha256(data));
+            test.equal(fs.read_stamped(name, stamp, digest.size)?, data);
+        } else { return err("locked file went missing"); }
+        // A length change invalidates a stamp even on a coarse clock.
+        fs.replace_text(name, payload + "!")?;
+        test.expect(is_err(fs.sha256_stamped(name, stamp)), "stale digest");
+        let fresh = fs.file_stamp(name)?;
+        fs.remove_file(name)?;
+        test.expect(!fs.exists(name)? && is_err(fs.remove_file(name)), "removed twice");
+        test.expect(is_err(fs.sha256_stamped(name, fresh)), "removed stamp");
+        test.expect(is_err(fs.remove_file(root)) && fs.is_directory(root)?, "removed directory");
+        ok(())
+    })
+}
+
+fn test_fs_watcher_delivery() -> result<unit> {
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let root = fs.canonical(tmp.path)?;
+        let child = fs.join(root, "edit_" + int_text(n) + "_雪");
+        let watcher = fs.watcher()?;
+        test.expect(is_none(fs.watch_next(watcher, 0)), "event before registration");
+        test.expect(!fs.watch_change(watcher, 0), "edit before registration");
+        // Polling backends may take hundreds of milliseconds per edit.
+        // Run both delivery modes on the edge inputs on every host.
+        let linux = env.os() == "linux";
+        if linux || n <= 2 {
+            test.expect(fs.watch_paths(watcher, [], [root, root])?, "register folder");
+            if linux {
+                test.expect(is_err(fs.watch_paths(watcher, [child], [])), "watch missing root");
+            }
+            fs.create_dirs(child)?;
+            let some(event) = fs.watch_next(watcher, 5000) else { return err("missed edit"); };
+            if linux {
+                test.equal(event.kind, "create");
+                test.equal(event.paths, [child]);
+            } else {
+                test.expect(list_len(event.paths) > 0 || event.kind == "rescan", "empty edit");
+            }
+            fs.create_dirs(fs.join(root, "next"))?;
+            test.expect(fs.watch_change(watcher, 5000), "missed second edit");
+            test.expect(!fs.watch_paths(watcher, [], [])?, "clear folder");
+        }
         ok(())
     })
 }

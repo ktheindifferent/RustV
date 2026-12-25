@@ -333,6 +333,13 @@ inotify tests enabled. If watch
 registration fails with ENOSPC, check the per-user quota separately from
 disk usage and repeat the checks in an isolated guest when needed.
 
+Run `python3 tools/contracts.py stdlib.fs_bounds stdlib.clock_read stdlib.process --stage 2 --cases 128 --seed 1134137 --sdk-coverage --timeout 1200`.
+Use fixed readings for exact clock conversion and the real monotonic
+clock for ordering. Keep lock scopes short so a file can be replaced on
+Windows. Block the backup name with a directory to check failed rotation
+even when the test account can write any file. Keep child launch plans
+with arbitrary arguments inside the callback test.
+
 Run `python3 tools/contracts.py stdlib.io_policy stdlib.io stdlib.output_steps --stage 2 --cases 256 --seed 843155 --sdk-coverage --timeout 1200`.
 The public I/O tests use a private directory per case. For failed callbacks,
 check the error, destination and directory listing before publishing again.

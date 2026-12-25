@@ -123,6 +123,9 @@ fn test_process_generated_child() -> result<unit> {
     if list_len(argv) > 0 {
         let mode = fs.display(argv[0]);
         if mode == "quiet" { return ok(()); }
+        if mode == "bad bytes" { return io.write_bytes(hex"e2ff"); }
+        if mode == "failed" { return err("child failed"); }
+        if mode == "long" { return io.write_text(text.repeat("y",65537)+"\ntail"); }
         if mode == "pipe" {
             while let some(line) = io.read_line()? { io.write_line(line)?; }
             return ok(());
@@ -135,9 +138,30 @@ fn test_process_generated_child() -> result<unit> {
     trials(|n| {
         let data = "case " + int_text(n) + text.repeat(" λ",draw(n,0)%8);
         let size = text.byte_len(data);
-        // Run at most one child per draw. Only decimal digits enter the
-        // shell command. All other arguments go directly to this program.
-        // Include all six actions in the fixed edge corpus.
+        // Keep one child per draw. Exercise bad output, a failed process,
+        // clipped output and immediate EOF at specific boundary inputs.
+        if n == 63 {
+            test.expect(is_err(process.read_text(program,["bad bytes"],2)), "invalid child bytes");
+            return ok(());
+        }
+        if n == 127 {
+            test.expect(is_err(process.read_text(program,["failed"],32)), "unsuccessful child");
+            return ok(());
+        }
+        if n == 65535 {
+            let job = process.start_program(program,[path("long")])?;
+            test.equal(process.next_line(job)?,some(text.repeat("y",65536)+" [truncated]"));
+            test.equal(process.next_line(job)?,some("tail"));
+            test.equal(process.finish(job)?,0);
+            return ok(());
+        }
+        if n == 65536 {
+            let pipe = process.pipe_self([path("quiet")])?;
+            test.equal(process.pipe_read(pipe)?,none::<text>());
+            test.expect(process.pipe_wait(pipe)?, "quiet child");
+            return ok(());
+        }
+        // Only decimal digits vary in the shell command.
         match (n % 9) % 6 {
             0 {
                 let args = ["literal",data];
@@ -156,7 +180,10 @@ fn test_process_generated_child() -> result<unit> {
                 test.equal(result,none::<text>());
             }
             3 {
-                let job = process.start_self([path("records"),path(data)])?;
+                let words = [path("records"),path(data)];
+                // The edge inputs 255 and 4294967295 exercise both launch paths.
+                let job = if n&256 == 0 { process.start_self(words)? }
+                          else { process.start_program(program,words)? };
                 test.equal(process.next_line(job)?,some(data));
                 test.equal(process.next_line(job)?,some(""));
                 test.equal(process.next_line(job)?,some(data));
@@ -187,6 +214,10 @@ fn test_process_record_limits() -> result<unit> {
         let extra = if n%2==0 { hex"00ff0d0a" } else { hex"00ff" };
         let record = bytes.concat(encoding.bytes(message),extra);
         test.equal(next_line(record,|| err("unexpected discard"))?,some(message+"��"));
+        test.equal(_checked(true,label,ok(message))?,message);
+        test.equal(next_line(b"",|| err("discarded EOF"))?,none::<text>());
+        test.equal(pipe_read("")?,none::<text>());
+        test.equal(run_inherited(true,label)?,none::<text>());
         let err(reason) = _checked(false,label,err("decoding")) else { return err("failed status lost"); };
         test.equal(reason,f"command failed ({label})");
         test.equal(run_inherited(false,label)?,some(label));
@@ -295,4 +326,99 @@ fn test_process_detached_log() -> result<unit> {
         time.sleep(10);
     }
     err("detached child did not write both streams")
+}
+
+fn test_process_log_refusal() -> result<unit> {
+    let argv = args();
+    if list_len(argv) != 0 {
+        if fs.display(argv[0]) == "valid log" { return io.write_text("complete"); }
+        return err("launched with invalid log");
+    }
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let stem = "child " + int_text(n);
+        let log = fs.join(tmp.path,stem);
+        let backup = fs.join(tmp.path,stem + ".1");
+        let payload = sample_text(n) + "λ";
+        let size = text.byte_len(payload);
+        let words = [path("invalid log"),path(stem)];
+        fs.create_dirs(backup)?;
+        test.expect(is_err(process.background_self(words,backup,n)), "directory accepted as a log");
+        test.expect(fs.create_text(log,payload)?, "log already present");
+        // The existing directory blocks the rename. A failed rotation
+        // must leave the old log intact and stop before launching a job.
+        test.expect(is_err(process.background_self(words,log,size-1)), "ignored failed rotation");
+        test.expect(fs.is_directory(backup)?, "backup directory replaced");
+        test.equal(fs.read_text_bounded(log,size)?,payload);
+        test.equal(background_self(_LogEntry::Other,n,|| err("rename"),|| err("launch")),
+                   err("expected a regular log file"));
+        test.equal(background_self(_LogEntry::Absent,n,|| err("rename"),|| ok(n))?,n);
+        let entry = _LogEntry::Regular(size);
+        let failure = "failed rotation "+stem;
+        test.equal(background_self(entry,size-1,|| err(failure),|| err("launch")),err(failure));
+        for limit in [0,size-1,size,size+1,MAX_INT] {
+            let rotated: task.Slot<int> = task.slot();
+            let mut launches = 0;
+            let value = background_self(entry,limit,|| {
+                test.expect(task.slot_publish(rotated,0,size), "rotated twice");
+                ok(())
+            },|| {
+                launches += 1;
+                test.equal(task.slot_read(rotated).value,if limit == size-1 { some(size) } else { none() });
+                ok(n)
+            })?;
+            test.equal(value,n);
+            test.equal(launches,1);
+            test.equal(is_some(task.slot_read(rotated).value),limit == size-1);
+        }
+        // Compare the on-disk result on either side of the strict
+        // rotation threshold without starting a job for every draw.
+        if n <= 2 && env.os() != "windows" {
+            let clean = fs.join(tmp.path,"current");
+            let old = fs.join(tmp.path,"current.1");
+            test.expect(fs.create_text(clean,payload)?, "new log");
+            let limit = size-1+n;
+            let pid = process.background_self([path("valid log")],clean,limit)?;
+            test.expect(pid > 0,"child id");
+            test.equal(fs.exists(old)?,n == 0);
+            if n == 0 { test.equal(fs.read_text_bounded(old,size)?,payload); }
+            let expected = if n == 0 { "complete" } else { payload+"complete" };
+            for i in 0..500 {
+                if fs.read_text_bounded(clean,text.byte_len(expected))? == expected { return ok(()); }
+                time.sleep(10);
+            }
+            return err("incomplete child log");
+        }
+        ok(())
+    })
+}
+
+fn test_process_launch_arguments() -> result<unit> {
+    // Inspect the plan only. These argument strings may contain empty
+    // fields or embedded zeros and must never reach a shell.
+    trials(|n| {
+        let program = path("tool "+int_text(n));
+        let mut words = list<path>();
+        for i in 0..n%9 { push(words,path(sample_text(draw(n,i)))); }
+        let direct = start_program(program,words);
+        let current = start_self(ok(program),words)?;
+        let pipe = pipe_self(ok(program),words)?;
+        for plan in [direct,current,pipe] {
+            test.equal(plan.program,program);
+            test.equal(plan.arguments,words);
+        }
+        for plan in [direct,current] {
+            test.equal(plan.input,_Redirect::Closed);
+            test.equal(plan.output,_Redirect::Shared);
+            test.equal(plan.errors,_Redirect::Shared);
+        }
+        test.equal(pipe.input,_Redirect::Piped);
+        test.equal(pipe.output,_Redirect::Piped);
+        test.equal(pipe.errors,_Redirect::Inherited);
+        let failure = "lookup "+int_text(n);
+        let err(a) = start_self(err(failure),words) else { return err("missing merged program"); };
+        let err(b) = pipe_self(err(failure),words) else { return err("missing pipe program"); };
+        test.equal((a,b),(failure,failure));
+        ok(())
+    })
 }

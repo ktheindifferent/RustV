@@ -51,3 +51,55 @@ fn test_clock_nanosecond_carry() -> result<unit> {
         ok(())
     })
 }
+
+fn test_clock_full_width() -> result<unit> {
+    trials(|n| {
+        let nanos = [0,1,999999,1000000,999999999,draw(n,0)%1000000000][n%6];
+        let last = MAX_INT/1000;
+        let seconds = if n <= 2 { last-1+n } else { n };
+        let reading: result<(int,int)> = ok((seconds,nanos));
+        let failure = "unavailable " + int_text(n);
+        test.equal(_wall_ms(err(failure)),err(failure));
+        // The local clock callbacks return fixed readings, allowing
+        // conversion between the two units without a clock tick.
+        let local = unix_nanos_le();
+        let some(total) = encoding.read_uint_le(local,0,8) else { return err("short timestamp"); };
+        test.equal(total/1000000,unix_ms()?);
+        test.equal(monotonic_ms(),8076);
+        // Use base 65536 long multiplication to check all eight words
+        // independently of the two 32-bit products in _wall_nanos.
+        let raw = _wall_nanos(reading);
+        test.equal(buf.len(raw),16);
+        let mut carry = nanos;
+        let mut millis = nanos/1000000;
+        let mut low = 0;
+        for i in 0..8 {
+            let digit = if i < 4 { (seconds >> (16*i)) & 65535 } else { 0 };
+            let next = digit*1000000000 + carry;
+            test.equal(encoding.read_uint_le(raw,2*i,2),some(next%65536));
+            carry = next/65536;
+            if i < 4 {
+                let part = digit*1000 + millis;
+                low |= (part%65536) << (16*i);
+                millis = part/65536;
+            }
+        }
+        test.equal(carry,0);
+        test.equal(_elapsed_ms(seconds,nanos),low);
+        if millis == 0 { test.equal(_wall_ms(reading)?,low); }
+        else { test.equal(_wall_ms(reading),err("timestamp overflow")); }
+
+        // Wall time can be adjusted between reads. Only the elapsed
+        // clock promises ordering, including across a wall clock call.
+        let before = time.monotonic_ms();
+        let wall = time.unix_ms()?;
+        let stamp = time.unix_nanos_le();
+        test.expect(time.monotonic_ms() >= before,"elapsed clock regressed");
+        test.equal(buf.len(stamp),16);
+        test.equal(encoding.read_uint_le(stamp,12,4),some(0));
+        if wall <= 253402300799999 {
+            test.equal(time.parse_rfc3339(time.format_rfc3339(wall)?)?,wall);
+        }
+        ok(())
+    })
+}
