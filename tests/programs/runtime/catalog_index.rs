@@ -73,3 +73,16 @@ fn concurrent_lookup() {
     });
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn interleaved_keys_and_trailing_comments() {
+    let source = "# header\r\na\tA\tα\r\n\r\n# ignored\nb\tβ\nc\tc\t1\t2\r\n# trailing\n# comment";
+    compare(source);
+    let table = Index::new(source);
+    for (module, name) in [("a", ""), ("a", "b"), ("b", "a"), ("b", "🌱"), ("aa", "A")] {
+        assert_eq!(table.find(module, name, |_| panic!("missing row parsed")), None::<&()>);
+    }
+    assert!(!table.contains_module("aa"));
+    assert!(table.contains_module("b"));
+    compare("# no entries\r\n\n# end");
+}

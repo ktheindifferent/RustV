@@ -109,6 +109,26 @@ impl<T> Index<T> {
         self.search(module, None).is_some()
     }
 
+    #[cfg(rv_scanner)]
+    fn search(&self, module: &str, name: Option<&str>) -> Option<&Entry<T>> {
+        use scanner::rv_CatalogSide as Side;
+        let mut current: Option<&Entry<T>> = None;
+        let found = scanner::rv_catalog_search(|side| {
+            let section = match side {
+                Side::v_Root => self,
+                Side::v_Before => &current?.before,
+                Side::v_After => &current?.after,
+            };
+            let entry = section.root.get_or_init(|| section.split()).as_deref()?;
+            current = Some(entry);
+            let (owner, item, _) = entry.columns;
+            let order = module.cmp(owner).then_with(|| name.map_or(Ordering::Equal, |s| s.cmp(item)));
+            Some(order as i64)
+        });
+        if found { current } else { None }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn search(&self, module: &str, name: Option<&str>) -> Option<&Entry<T>> {
         let mut section = self;
         loop {

@@ -228,3 +228,38 @@ fn test_catalog_rows() -> result<unit> {
         ok(())
     })
 }
+
+fn test_catalog_search() -> result<unit> {
+    let mut seen = list<CatalogSide>();
+    test.expect(!catalog_search(|side| {
+        push(seen, side);
+        if list_len(seen) == 1 { return some(-1i64); }
+        if list_len(seen) == 2 { return some(1i64); }
+        none()
+    }), "missing key");
+    test.equal(seen, [CatalogSide::Root,CatalogSide::Before,CatalogSide::After]);
+    trials(|n| {
+        let count = n%127;
+        let target = draw(n,0)%(2*count+1);
+        let mut lo = 0;
+        let mut hi = count;
+        let mut pivot = 0;
+        let mut comparisons = 0;
+        let found = catalog_search(|side| {
+            match side {
+                CatalogSide::Root { test.equal(comparisons,0); }
+                CatalogSide::Before { hi = pivot; }
+                CatalogSide::After { lo = pivot+1; }
+            }
+            if lo >= hi { return none::<i64>(); }
+            pivot = (lo+hi)/2;
+            comparisons += 1;
+            test.expect(comparisons <= 7, "search did not shrink");
+            if target < pivot*2 { return some(-1i64); }
+            if target > pivot*2 { return some(1i64); }
+            some(0i64)
+        });
+        test.equal(found, target < count*2 && target%2 == 0);
+        ok(())
+    })
+}
