@@ -261,7 +261,10 @@ impl Reads<'_> {
         let receiver = &words[..comma];
         // Pin the list element to String before coercing it to &str. Older
         // rustc versions otherwise infer RvList<str> from rv_text_byte_at.
-        let first = if target == "rv_text_byte_at" && receiver.last().is_some_and(|w| w == "]") {
+        let first = if target == "rv_text_byte_at"
+            && (receiver.last().is_some_and(|w| w == "]")
+                || matches!(receiver, [word] if word.starts_with('"')))
+        {
             self.text_piece(receiver)?
         } else {
             self.reference(receiver)?

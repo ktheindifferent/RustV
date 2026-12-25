@@ -384,7 +384,7 @@ taking its snapshot. `RvRead::rv_text_slice` in `bootstrap/slices.rs`
 uses the owning path's bounds check and error. Run `python3 tests/stages/borrowed_reads.py`
 for field access, list elements, scalar boundaries and side effects.
 
-When lowering `text_byte_at(words[i], position)`, use `Reads::text_piece` to pass the borrowed element through `String::as_str`. Rust 1.94 infers the unsized element type `str` if the generic list read feeds the `&str` argument directly. The scanner uses this pattern during `make build/rustv1`. Check the generated borrow and snapshot fallback with `python3 tests/stages/indexed_reads.py`.
+For `text_byte_at` with a single quoted token and simple offset, `read_pair` can pass the literal directly to `RvRead`. This keeps repeated prefix checks in `compiler/catalog.rv` allocation free. When lowering `text_byte_at(words[i], position)`, use `Reads::text_piece` to pass the borrowed element through `String::as_str`. Rust 1.94 infers the unsized element type `str` if the generic list read feeds the `&str` argument directly. The scanner uses this pattern during `make build/rustv1`. Check the generated borrow and snapshot fallback with `python3 tests/stages/indexed_reads.py`.
 
 For `rows[i].label.title`, `Parser::subscript` can project through a checked `RvList::element_ref` and copy just the selected field. `Reads::reference` can use that field or a list element directly in a read-only library operation. Keep the type checks and index checks. A method can consume the whole record. A computed index, key, piece or separator can mutate the input. Preserve the snapshot in those cases. Run `python3 tests/stages/indexed_reads.py` and `python3 tests/stages/buffer_reads.py`.
 
