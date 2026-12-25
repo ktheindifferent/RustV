@@ -40,6 +40,10 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
             assert call in code, (mode, call)
         assert code.count("rv_checked(p_computed,") == 2, mode
         assert "rv_suffix(Clone::clone(&p_prefix)," in code, mode
+        # Independent variant fields allow a move. Repeated arguments
+        # and a failed call inside a local try must preserve the input.
+        assert code.count("rv_revise(p_history,") == 3, mode
+        assert code.count("rv_revise(Clone::clone(&p_history),") == 2, mode
         # A complete byte literal does not read the local named b. A
         # local try block can still observe b if the call fails.
         assert code.count("rv_byte_step(p_b,") == 2, mode

@@ -104,7 +104,36 @@ fn byte_step(mut list<bytes> blocks, bytes part) -> result<list<bytes>> {
     ok(blocks)
 }
 
+enum Edit { End, Item(int), Pair(int,int), Repeat(list<int>), Fail }
+
+fn revise(mut list<int> data, Edit operation) -> result<list<int>> {
+    match operation {
+        Edit::End { push(data, 0); }
+        Edit::Item(value) { push(data, value); }
+        Edit::Pair(a,b) { push(data, a); push(data, b); }
+        Edit::Repeat(more) { for item in more { push(data, item); } }
+        Edit::Fail { return err("stopped"); }
+    }
+    ok(data)
+}
+
+fn enum_updates() -> result<unit> {
+    let mut history = [1];
+    let original = history;
+    let next = 3;
+    history = revise(history, Edit::Item(2))?;
+    history = revise(history, Edit::Pair(next,4))?;
+    history = revise(history, Edit::End)?;
+    history = revise(history, Edit::Repeat(history))?;
+    let failed = try result { history = revise(history, Edit::Fail)?; 1 };
+    if is_ok(failed) || original != [1] || history != [1,2,3,4,0,1,2,3,4,0] {
+        return err("enum argument snapshot");
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    enum_updates()?;
     let mut b = list<bytes>();
     b = byte_step(b, b"first")?;
     let saved_bytes = b;

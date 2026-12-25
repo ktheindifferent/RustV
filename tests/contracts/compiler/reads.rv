@@ -406,3 +406,37 @@ fn test_compiler_calculated_arguments() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_enum_updates() -> result<unit> {
+    let update = ["rows","=","step","(","rows",",","Mode",":",":","Add","(","n",",","2",")",")","?",";"];
+    for end in 0..list_len(update) { test.equal(rebind_argument(update[..end], 0), 0); }
+    test.equal(rebind_argument(update, 0), 4);
+    test.equal(rebind_argument(["x","=","f","(","Mode",":",":","Clear",",","x",")",";"], 0), 9);
+    for bad in [["Mode",":","Clear"],["Mode",":",":"],["1",":",":","Clear"],
+                ["Mode",":",":","2"],["Mode",":",":","Add","(","rows",")"],
+                ["Mode",":",":","Add","(","n",",","rows",")"],
+                ["Mode",":",":","Add","(","n","(","x",")",")"],
+                ["Mode",":",":","Add","(","n",".","v",")"],
+                ["Mode",":",":","Add","(","a","b",")"],
+                ["Mode",":",":","Add","(","f","\"{rows}\"",")"]] {
+        let mut probe = update[..6];
+        list_extend(probe, bad);
+        list_extend(probe, [")",";"]);
+        test.equal(rebind_argument(probe, 0), 0);
+    }
+    trials(|n| {
+        let size = 1 + n%7;
+        let repeated = draw(n,0) % (size+1);
+        let mut words = update[..11];
+        for i in 0..size {
+            if i != 0 { push(words, ","); }
+            push(words, if i == repeated { "rows" } else { int_text(draw(n, i+1)) });
+        }
+        list_extend(words, [")",")",";"]);
+        let input = words;
+        let at = draw(n,8) % list_len(input);
+        test.equal(rebind_argument(input[..at], 0), 0);
+        test.equal(rebind_argument(input, 0), if repeated == size { 4 } else { 0 });
+        ok(())
+    })
+}

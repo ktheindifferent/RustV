@@ -77,6 +77,25 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
             || (matches!(arg, "b" | "hex") && word(pos + 1).starts_with('"'))
         {
             pos += 2;
+        } else if word(pos + 1) == ":" {
+            if arg == target || !identifier(arg) || word(pos + 2) != ":" || !identifier(word(pos + 3)) {
+                return None;
+            }
+            pos += 4;
+            if word(pos) == "(" {
+                pos += 1;
+                while word(pos) != ")" {
+                    let field = word(pos);
+                    if field == target || (!identifier(field) && !field.starts_with(|c: char| c.is_ascii_digit() || c == '"')) {
+                        return None;
+                    }
+                    pos += 1;
+                    if word(pos) == ")" { break; }
+                    if word(pos) != "," { return None; }
+                    pos += 1;
+                }
+                pos += 1;
+            }
         } else {
             if !identifier(arg) && !arg.starts_with(|c: char| c.is_ascii_digit() || c == '"') { return None; }
             if arg == target && found.replace(pos).is_some() { return None; }
