@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One JSON-RPC message per UTF-8 line. The server never initiates requests.
+// Phase 0 accepts initialize, phase 1 awaits the initialized notification,
+// phase 2 permits reads. Ping is available in every phase.
+use std json;
+use std text;
+
+struct RpcStep(int phase, option<text> body);
+json struct RpcResult(text jsonrpc, json.Value id, json.Value result);
+json struct RpcProblem(json.Value code, text message);
+json struct RpcFailure(text jsonrpc, json.Value id, RpcProblem error);
+json struct ServerInfo(text name, text version);
+json struct Welcome(text protocolVersion, json.Value capabilities, ServerInfo serverInfo, text instructions);
+
+// Do not coerce missing or null JSON values to strings.
+fn string_field(json.Value object, text name) -> option<text> {
+    json.text(json.get(object, name)?)
+}
+
+// A missing optional field differs from a present one of the wrong type.
+fn map_has(json.Value object, text name) -> bool {
+    match json.get(object, name) { some(v) { true } none() { false } }
+}
+
+// Offset and limit are unsigned integers. Reject strings and fractions.
+fn integer_field(json.Value object, text name, int fallback) -> result<int> {
+    let some(item) = json.get(object, name) else { return ok(fallback); };
+    let some(value) = json.int(item) else { return err("expected a nonnegative integer"); };
+    ok(value)
+}
+
+// Encode IDs directly so strings and integer IDs retain their type.
+fn rpc_ok(int phase, json.Value id, json.Value result) -> result<RpcStep> {
+    ok(RpcStep(phase, some(json.encode_record(RpcResult("2.0", id, result))?)))
+}
+
+// Codes are fixed signed JSON integer literals. Messages contain only
+// server-authored text and do not include input, paths or parse errors.
+fn rpc_error(int phase, json.Value id, text code, text message) -> result<RpcStep> {
+    let problem = RpcProblem(json.parse(code)?, message);
+    ok(RpcStep(phase, some(json.encode_record(RpcFailure("2.0", id, problem))?)))
+}
+
+// Negotiate the requested version when supported and otherwise propose
+// the latest implemented revision for the client to accept or decline.
+fn welcome(Catalog catalog, json.Value params) -> result<json.Value> {
+    let some(version) = string_field(params, "protocolVersion") else { return err("expected version"); };
+    let some(capabilities) = json.get(params, "capabilities") else { return err("expected capabilities"); };
+    let some(fields) = json.keys(capabilities) else { return err("expected capabilities object"); };
+    let some(client) = json.get(params, "clientInfo") else { return err("expected clientInfo"); };
+    let some(name) = string_field(client, "name") else { return err("expected client name"); };
+    let some(number) = string_field(client, "version") else { return err("expected client version"); };
+    let supported = ["2025-03-26", "2025-06-18", "2025-11-25"];
+    let selected = if list_contains(supported, version) { version } else { "2025-11-25" };
+    let caps = json.parse("{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false}}")?;
+    let info = ServerInfo("rustv", catalog.version);
+    let note = "Local read-only RustV SDK. Use rustv_api for signatures. Configure secrets locally with rustv env. Do not request or transmit values.";
+    json.value(Welcome(selected, caps, info, note))
+}
+
+// Reply only to requests. A notification cannot invoke a tool or cause
+// project I/O. Batches are unsupported and are rejected as one frame.
+fn rpc_receive(Catalog catalog, int phase, text line) -> result<RpcStep> {
+    let null_id = json.parse("null")?;
+    let ok(request) = json.parse(line) else { return rpc_error(phase, null_id, "-32700", "Parse error"); };
+    let some(method) = string_field(request, "method") else {
+        return rpc_error(phase, null_id, "-32600", "Invalid Request");
+    };
+    if string_field(request, "jsonrpc") != some("2.0") || map_has(request, "result") || map_has(request, "error") {
+        return rpc_error(phase, null_id, "-32600", "Invalid Request");
+    }
+    let params = option_unwrap_or(json.get(request, "params"), json.parse("{}")?);
+    let some(id) = json.get(request, "id") else {
+        if phase == 1 && method == "notifications/initialized" {
+            if let some(keys) = json.keys(params) { return ok(RpcStep(2, none())); }
+        }
+        return ok(RpcStep(phase, none()));
+    };
+    if !json.is_i64(id) {
+        let some(label) = json.text(id) else { return rpc_error(phase, null_id, "-32600", "Invalid Request"); };
+    }
+    let some(keys) = json.keys(params) else { return rpc_error(phase, id, "-32602", "Invalid params"); };
+    if method == "ping" { return rpc_ok(phase, id, json.parse("{}")?); }
+    if method == "initialize" && phase == 0 {
+        let ok(hello) = welcome(catalog, params) else {
+            return rpc_error(phase, id, "-32602", "Invalid initialization parameters");
+        };
+        return rpc_ok(1, id, hello);
+    }
+    if phase < 2 { return rpc_error(phase, id, "-32002", "Server not initialized"); }
+    if method == "initialize" { return rpc_error(phase, id, "-32600", "Already initialized"); }
+    if method == "tools/list" || method == "resources/list" || method == "resources/templates/list" {
+        if map_has(params, "cursor") { return rpc_error(phase, id, "-32602", "Invalid cursor"); }
+        if method == "tools/list" { return rpc_ok(phase, id, tool_list(catalog.project)?); }
+        if method == "resources/list" { return rpc_ok(phase, id, resource_list(catalog.project)?); }
+        return rpc_ok(phase, id, json.parse("{\"resourceTemplates\":[]}")?);
+    }
+    if method == "tools/call" {
+        let ok(result) = call_tool(catalog, params) else {
+            return rpc_error(phase, id, "-32602", "Unknown tool or invalid arguments");
+        };
+        return rpc_ok(phase, id, result);
+    }
+    if method == "resources/read" {
+        let some(uri) = string_field(params, "uri") else { return rpc_error(phase, id, "-32602", "Expected URI"); };
+        let ok(data) = read_resource(catalog.project, uri) else {
+            return rpc_error(phase, id, "-32002", "Resource unavailable");
+        };
+        return rpc_ok(phase, id, data);
+    }
+    rpc_error(phase, id, "-32601", "Method not found")
+}

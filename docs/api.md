@@ -162,6 +162,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`archive` · Write compressed tar archives](api/archive.md)
 - [`cli` · Build and test a command-line interface](api/cli.md)
 - [`docopt` · Parse command lines from a usage string](api/docopt.md)
+- [`dotenv` · Read and edit project settings](api/dotenv.md)
 - [`env` · Read the process environment](api/env.md)
 - [`fs` · Work with paths and files](api/fs.md)
 - [`glob` · Match and discover paths](api/glob.md)

@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep commands separate from typed text. Pasted bytes must never execute a
+// shortcut, change field, confirm a deletion or save the document.
+use std bytes as buf;
+use std encoding;
+use std io;
+use std text;
+
+struct InputKey(text action, text value);
+
+// Invalid byte sequences do not become replacement characters in secrets.
+fn committed(list<int> data) -> InputKey {
+    let some(raw) = buf.from_octets(data) else { return InputKey("invalid", ""); };
+    let ok(word) = encoding.text(raw) else { return InputKey("invalid", ""); };
+    for c in text.iter_codepoints(word) {
+        if c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 {
+            return InputKey("invalid", "");
+        }
+    }
+    InputKey("type", word)
+}
+
+// Drain a complete bracketed paste even after exceeding the edit budget.
+// Match the fixed terminator independently of the bounded input buffer.
+fn paste_key(io.Reader input) -> result<InputKey> {
+    let mut data = list<int>();
+    let mut matched = 0;
+    let mut too_long = false;
+    loop {
+        let some(c) = io.read_byte(input)? else { return ok(InputKey("eof", "")); };
+        if c == text_byte_at("\x1b[201~", matched) {
+            matched += 1;
+            if matched == 6 { break; }
+        } else {
+            if matched != 0 { too_long = true; }
+            matched = if c == 27 { 1 } else { 0 };
+            if list_len(data) >= 65536 { too_long = true; }
+            if !too_long { push(data, c); }
+        }
+    }
+    if too_long { return ok(InputKey("invalid", "")); }
+    let pasted = committed(data);
+    if pasted.action != "type" { return ok(pasted); }
+    ok(InputKey("paste", pasted.value))
+}
+
+// Handle both normal and application cursor sequences. Ignore other escape
+// codes, including their parameter bytes, rather than inserting fragments.
+fn escape_key(io.Reader input) -> result<InputKey> {
+    let some(lead) = io.read_byte(input)? else { return ok(InputKey("eof", "")); };
+    if lead != 91 && lead != 79 { return ok(InputKey("ignore", "")); }
+    let mut sequence = "";
+    loop {
+        let some(c) = io.read_byte(input)? else { return ok(InputKey("eof", "")); };
+        if text.byte_len(sequence) < 12 { text_push_codepoint(sequence, c); }
+        if c < 32 || c >= 64 { break; }
+    }
+    if sequence == "200~" { return paste_key(input); }
+    let action = match sequence {
+        "A" { "up" } "B" { "down" } "C" { "right" } "D" { "left" }
+        "H" { "home" } "F" { "end" } "1~" { "home" } "4~" { "end" }
+        "3~" { "delete" } "5~" { "previous" } "6~" { "next" }
+        _ { "ignore" }
+    };
+    ok(InputKey(action, ""))
+}
+
+// Read exactly one Unicode scalar, shortcut or paste operation.
+fn editor_key(io.Reader input) -> result<InputKey> {
+    let some(c) = io.read_byte(input)? else { return ok(InputKey("eof", "")); };
+    if c == 27 { return escape_key(input); }
+    if c < 32 || c == 127 {
+        let action = match c {
+            1 { "home" } 3 { "cancel" } 4 { "delete" } 5 { "end" }
+            8 { "back" } 10 { "enter" } 11 { "cut" } 13 { "enter" }
+            14 { "add" } 15 { "save" } 16 { "up" } 21 { "clear" }
+            24 { "exit" } 127 { "back" } _ { "ignore" }
+        };
+        return ok(InputKey(action, ""));
+    }
+    if (c >= 128 && c < 194) || c > 244 { return ok(InputKey("invalid", "")); }
+    let width = if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 };
+    let mut data = [c];
+    for i in 1..width {
+        let some(byte) = io.peek_byte(input)? else { return ok(InputKey("eof", "")); };
+        if byte < 128 || byte >= 192 { return ok(InputKey("invalid", "")); }
+        io.read_byte(input)?;
+        push(data, byte);
+    }
+    ok(committed(data))
+}

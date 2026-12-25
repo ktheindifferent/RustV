@@ -12,6 +12,7 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/sou
     bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
 COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api
 COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
+COMPILER_SOURCES += bootstrap/project_tools.rs $(wildcard tools/project/*.rv)
 COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv \
     tools/application_archive.rv core/compression/zip_layout.rv LICENSE core/color/LICENSE.color.txt \
     core/syntax/LICENSE.syntax.txt core/unicode/LICENSE.unicode.txt core/time/LICENSE.zones.txt
@@ -177,7 +178,7 @@ IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/hash/sha256_stream.rs build/librar
 
 # Modules built by the shared emit-module rule in mk/library.mk.
 CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections \
-    csv_file cuid datagrid devices disk docopt dsp editing elf encoding error_context fat firmware forms fs \
+    csv_file cuid datagrid devices disk docopt dotenv dsp editing elf encoding error_context fat firmware forms fs \
     fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records \
     layout log math matrix modbus mqtt multipart music navigation net neural numeric object_id option packed \
     parallel parquet pcm pe physics plot random random_native ranges regex resample result safetensors sensors seq \

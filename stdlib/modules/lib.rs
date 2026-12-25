@@ -15,6 +15,12 @@ pub mod collections;
 pub mod color;
 pub mod crypto;
 pub mod docopt;
+#[allow(unused, nonstandard_style)]
+pub mod dotenv {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/dotenv.rs"));
+}
 pub mod geo;
 pub mod glob;
 pub mod graph;

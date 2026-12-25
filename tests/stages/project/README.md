@@ -1,0 +1,5 @@
+# Project command checks
+
+Run `make check-project-tools` from the repository root. The tests exercise the same RustV sources that the driver embeds. `env_test.rv` covers keyboard events, masked display data and stale file rejection. `mcp_test.rv` checks session ordering, argument bounds, resource isolation and redaction.
+
+The final check creates a temporary RustV project, writes a synthetic setting through the editor and sends `requests.jsonl` to the server. `replies.rv` verifies the response IDs, metadata, standard signature and refusal of arbitrary file access. The test never reads a developer's project configuration.

@@ -207,20 +207,23 @@ Apply the sRGB transfer function to a single channel and use PQ for a separate b
 
 ```rustv playground
 use std sdl;
+use std math;
+use std text;
 
-fn main() {
+fn main() -> result<unit> {
     let linear = sdl.srgb_to_linear(0.5);
-    print(f32_text(linear));
-    print(f32_text(sdl.srgb_from_linear(linear)));
+    print(text.fixed(math.widen(linear), 6)?);
+    print(text.fixed(math.widen(sdl.srgb_from_linear(linear)), 6)?);
     let signal = sdl.pq_from_nits(100.0);
-    print(f32_text(sdl.pq_to_nits(signal)));
+    print(text.fixed(math.widen(sdl.pq_to_nits(signal)), 2)?);
+    ok(())
 }
 ```
 
 ```text
-0.21404114365577698
-0.5
-99.99971771240234
+0.214041
+0.500000
+100.00
 ```
 
 ### `sdl.srgb_to_linear`

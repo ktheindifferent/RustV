@@ -31,8 +31,18 @@ pub(super) fn build_scanner_tool(
         ("scanner.rv", include_str!("../compiler/scanner.rv")),
         ("integers.rv", include_str!("../compiler/integers.rv")),
     ];
+    build_tool(work, output, sources.iter().chain(&scanner).copied())
+}
+
+// Stage only the trusted embedded sources. No project code is loaded by
+// tools that require metadata or configuration but no RustV parser.
+pub(super) fn build_tool<'a>(
+    work: &Work,
+    output: &Path,
+    sources: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Result<()> {
     let mut args = vec!["build".into(), "--sdk-only".into()];
-    for &(name, source) in sources.iter().chain(&scanner) {
+    for (name, source) in sources {
         let path = work.0.join(name);
         fs::write(&path, source).map_err(|e| format!("cannot stage {}: {e}", path.display()))?;
         args.push(path.into_os_string());

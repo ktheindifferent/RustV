@@ -199,6 +199,51 @@ When the music library declares `module notes;`, write
 chooses its own dependency keys. See [package imports](language.md#import-a-module-from-a-dependency)
 for resolving two libraries with the same module and type names.
 
+### Configure project settings
+
+From a project root or its `src` directory, open `rustv env`. Use **Ctrl+N** for a new name, **Enter** to replace the selected value, **Ctrl+K** to remove it, **Ctrl+O** to write and **Ctrl+X** to exit. Use the arrow keys to navigate. **Ctrl+U** clears the active field and **Ctrl+C** cancels it. Value fields start empty and display a mask. Pressing Enter with an empty field stores an empty value.
+
+The full-screen editor uses a Unix terminal with system `stty`. Use `rustv env --line` for a prompt with `list`, `set NAME`, `unset NAME`, `save` and `quit`. Other terminals use this mode automatically. Pass `--project DIRECTORY` to select a different RustV project root.
+
+```sh
+rustv env --set DATABASE_URL
+rustv env --list
+rustv env --check
+rustv env --example > .env.example
+rustv env --unset OLD_NAME
+```
+
+`--set` reads one line from standard input, hiding interactive input. Keep values out of command arguments and shell history. `--list` prints names only. `--check` requires an existing, valid file. Redirection replaces a template, so review the destination first. The editor retains comments in `.env` and excludes comments and values from the template. Read [the file format](api/dotenv.md) for limits and quoting.
+
+New projects include Git exclusions for `.env` and `.env.*` with an exception for `.env.example`. Existing projects receive the rules on save. Inside a Git worktree, the editor needs Git to verify that `.env` is untracked and ignored. It refuses symlinks, special files and changes detected since opening the file. On Unix, a saved file has owner-only read and write access. Git exclusions cannot remove previously committed secrets from history. Rotate exposed credentials.
+
+Applications opt in with `use std dotenv;`, `dotenv.load(path(".env"))?` and `dotenv.lookup(settings, "DATABASE_URL")`. The compiler never sources the file and the editor never executes values. Keep credentials in server-side applications and out of browser bundles.
+
+### Connect a local assistant
+
+Configure a client that supports the Model Context Protocol over standard input and output. Point `--project` at the root containing `RustV.toml`, `main.rv` or `lib.rv`. With no explicit selection, the command uses the current RustV project when available. Use `--no-project` to offer only language and SDK help.
+
+```json
+{
+  "mcpServers": {
+    "rustv": {
+      "command": "rustv",
+      "args": ["mcp", "--stdio", "--project", "./demo"]
+    }
+  }
+}
+```
+
+| Tool | What the assistant can request |
+| --- | --- |
+| `rustv_syntax` | Select `topic` from `basics`, `errors`, `projects`, `environment` or `testing` for an explanation and example. |
+| `rustv_api` | Filter the installed driver's signature catalog by `prefix` such as `webapp.`. Check target availability with `rustv capabilities`. |
+| `project_environment` | Compare names in `.env` and `.env.example` and report `set`, `empty` or `missing`. Available only with a project. |
+
+Both search tools accept `prefix`, `offset` and `limit`. The default page has 32 rows and the maximum is 64. Use `nextOffset` until it is null. Clients can also read `rustv://language/quickstart` and, with a project, the first 64 names from `rustv://project/environment`.
+
+The server provides names and presence metadata. It never supplies credential values, comments or inherited environment variables. It accepts no arbitrary file paths, commands or writes. Names can reveal which services a project uses. Use `--no-project` if you prefer to keep even those details local. Configure actual values yourself through `rustv env`.
+
 ### Lock local dependencies
 
 Run `rustv lock` in your project and commit `RustV.lock` alongside

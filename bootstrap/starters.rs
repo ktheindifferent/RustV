@@ -234,7 +234,13 @@ pub(super) fn create(root: &Path, files: Vec<(&'static str, &[u8])>) -> Result<(
     let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     let mut created = Vec::new();
     let mut folders = Vec::new();
-    for (name, bytes) in std::iter::once(("RustV.toml", manifest.as_bytes())).chain(files) {
+    let defaults = std::iter::once(("RustV.toml", manifest.as_bytes()));
+    // Leave a pre-existing ignore file alone. The editor ensures the rules
+    // are present on first save, including for projects made by older SDKs.
+    let ignore = root.join(".gitignore").symlink_metadata().err()
+        .filter(|e| e.kind() == ErrorKind::NotFound)
+        .map(|_| (".gitignore", b"/.env\n/.env.*\n!/.env.example\n".as_slice()));
+    for (name, bytes) in defaults.chain(ignore).chain(files) {
         if let Err(error) = write(root, name, bytes, &mut created, &mut folders) {
             for path in created {
                 let _ = fs::remove_file(path);

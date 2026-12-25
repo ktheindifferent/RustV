@@ -11,6 +11,8 @@
 
 - The [expansion guide](EXPANSION-SUGGESTIONS.md) pairs open library, language and SDK projects with examples and acceptance tests.
 
+- [`rustv env`](docs/toolchain.md#configure-project-settings) edits project settings with masked values, keyboard shortcuts, Git exclusions and a line mode. [`std dotenv`](docs/api/dotenv.md) reads literal settings and exports empty templates. [`rustv mcp`](docs/toolchain.md#connect-a-local-assistant) offers read-only syntax help, standard signatures and project configuration status without sharing values.
+
 - [Native SDL and Lantern games](docs/lantern.md#build-with-the-rustv-engine-modules) can supply a native RustV file or module directory directly to `rustv1 build --sdl-host` or `--lantern-host`. The game SDK exposes the engine, its full binary glTF importer and the SDL3 bindings together. Existing Rust hosts still work.
 - [`sdl.nine_slice`](docs/api/sdl.md#sdlnine_slice) stretches a panel’s center and edges while preserving its corners and alpha in the SDK and playground.
 
@@ -354,6 +356,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- The [contrast](docs/api/color.md#check-a-label-on-translucent-paint) and [SDL brightness](docs/api/sdl.md#convert-color-channels-and-brightness) examples round their output so native and browser examples agree across floating-point implementations.
 
 - [Binary decoders](docs/api/binary.md#binarypending) reject restored frames that exceed the saved decoder's payload limit. They check fragment sizes before joining a record. Keep the original limit and pending state together when restoring a decoder.
 

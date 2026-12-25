@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A two-field editor. Only valid ASCII names and trusted interface text
+// reach the display. Replacing a secret always starts with an empty field.
+use std dotenv;
+use std editing;
+use std io;
+use std terminal;
+use std text;
+
+struct ConfigView(list<text> keys, set<text> empty);
+struct Screen(int width, int height, int page);
+
+// Derive display metadata only when a document changes.
+fn config_view(text draft) -> result<ConfigView> {
+    let values = dotenv.parse(draft)?;
+    let keys = dotenv.names(draft)?;
+    let mut empty = set<text>();
+    for name in keys {
+        if map_get(values, name) == some("") { set_insert(empty, name); }
+    }
+    ok(ConfigView(keys, empty))
+}
+
+// Clamp absurd or tiny terminal dimensions before any unsigned arithmetic.
+fn dimensions() -> Screen {
+    let some(size) = terminal.size() else { return Screen(79, 24, 17); };
+    let width = if size.columns < 2 { 1 } else if size.columns > 241 { 240 } else { size.columns - 1 };
+    let height = if size.rows == 0 { 1 } else if size.rows > 160 { 160 } else { size.rows };
+    Screen(width, height, if height > 7 { height - 7 } else { 1 })
+}
+
+// Keep the current page, count and shortcut hints visible when resizing.
+fn draw_config(ConfigView view, int at, Screen size, bool dirty, text message) -> result<unit> {
+    let mut body = "\x1b[?25l\x1b[H\x1b[2J";
+    let w = size.width;
+    let h = size.height;
+    if w < 32 || h < 9 {
+        io.write_text(body + text.take_chars("Resize to 33x9. ^X to exit.", w))?;
+        return io.flush(io.stdout());
+    }
+    let count = list_len(view.keys);
+    let changed = if dirty { "   Modified" } else { "" };
+    let title = text.take_chars(f" RustV   .env   {count} names{changed}", w);
+    text_append(body, "\x1b[7m" + title + text.repeat(" ", w - text.char_count(title)) + "\x1b[0m");
+    let start = (at / size.page) * size.page;
+    if count == 0 {
+        text_append(body, "\x1b[3;2H^N  Add your first setting");
+    }
+    for offset in 0..size.page {
+        let index = start + offset;
+        if index >= count { break; }
+        let name = view.keys[index];
+        let state = if set_contains(view.empty, name) { "[empty]" } else { "[set]  " };
+        let marker = if index == at { "> " } else { "  " };
+        let row = offset + 3;
+        let shown = text.take_chars(name, w - 11);
+        let gap = text.repeat(" ", w - 9 - text.char_count(shown));
+        text_append(body, f"\x1b[{row};1H");
+        if at == index { text_append(body, "\x1b[7m"); }
+        text_append(body, marker + shown + gap + state + "\x1b[0m");
+    }
+    let status = h - 3;
+    let shortcuts = h - 1;
+    text_append(body, f"\x1b[{status};1H" + text.take_chars(message, w));
+    text_append(body, f"\x1b[{shortcuts};1H" + text.take_chars("^N Add   Enter Replace   ^K Cut   Up/Down Select", w));
+    text_append(body, f"\x1b[{h};1H" + text.take_chars("^O Save  ^X Exit         ^C Cancel", w));
+    io.write_text(body)?;
+    io.flush(io.stdout())
+}
+
+// Use a one-column mask per scalar and a scrolling viewport. Secret
+// contents never enter an escape sequence or the terminal scrollback.
+fn field_prompt(io.Reader input, bool secret, text label) -> result<option<text>> {
+    let mut line = editing.select("", 0, 0);
+    let mut warning = "";
+    loop {
+        let size = dimensions();
+        let row = if size.height > 2 { size.height - 2 } else { 1 };
+        let limit = if secret { 65536 } else { 128 };
+        let width = if size.width > 2 { size.width - 2 } else { 1 };
+        let start = if line.caret >= width { line.caret - width + 1 } else { 0 };
+        let shown = if secret { text.repeat("*", text.char_count(line.value)) } else { line.value };
+        let position = line.caret - start + 1;
+        let hint = if warning == "" { label + "   Enter Accept   ^U Clear   ^C Cancel" } else { warning };
+        let visible = text.take_chars(text.drop_chars(shown, start), width);
+        io.write_text(f"\x1b[{row};1H\x1b[J" + text.take_chars(hint, size.width) +
+                      "\r\n" + visible + f"\r\x1b[{position}G\x1b[?25h")?;
+        io.flush(io.stdout())?;
+        let event = editor_key(input)?;
+        warning = "";
+        match event.action {
+            "cancel" { return ok(none()); }
+            "exit" { return ok(none()); }
+            "eof" { return err("input closed without saving"); }
+            "enter" {
+                if secret || dotenv.valid_name(line.value) { return ok(some(line.value)); }
+                warning = "Expected an ASCII name such as API_KEY";
+            }
+            "clear" { line = editing.select("", 0, 0); }
+            "back" { line = editing.erase(line, true, false); }
+            "delete" { line = editing.erase(line, false, false); }
+            "left" { line = editing.navigate(line, editing.Motion::Left, false); }
+            "right" { line = editing.navigate(line, editing.Motion::Right, false); }
+            "home" { line = editing.navigate(line, editing.Motion::Start, false); }
+            "end" { line = editing.navigate(line, editing.Motion::End, false); }
+            "invalid" { warning = "Invalid input. Use a single line of UTF-8."; }
+            "type" | "paste" {
+                let next = editing.insert(line, event.value, limit);
+                if text.byte_len(line.value) + text.byte_len(event.value) > limit {
+                    warning = f"Entry exceeds {limit} bytes";
+                } else if !secret && next.value != "" && !dotenv.valid_name(next.value) {
+                    warning = "Use letters, digits and _. Start with a letter or _.";
+                } else { line = next; }
+            }
+            _ {}
+        }
+    }
+}
+
+// Confirmation consumes a single keystroke, never a pasted word.
+fn confirm_action(io.Reader input, text prompt) -> result<text> {
+    let size = dimensions();
+    let h = size.height;
+    io.write_text(f"\x1b[{h};1H\x1b[K" + text.take_chars(prompt, size.width))?;
+    io.flush(io.stdout())?;
+    let choice = editor_key(input)?;
+    if choice.action == "eof" { return err("input closed without saving"); }
+    if choice.action == "type" { return ok(text.lower(choice.value)); }
+    ok("")
+}
+
+// Move by row or page with saturating boundaries and an empty-list cursor.
+fn move_cursor(text action, int at, int last, int page) -> int {
+    match action {
+        "previous" { if at < page { 0 } else { at - page } }
+        "next" { if at + page >= last { last } else { at + page } }
+        "up" { if at == 0 { 0 } else { at - 1 } }
+        "down" { if at >= last { last } else { at + 1 } }
+        "home" { 0 }
+        "end" { last }
+        _ { at }
+    }
+}
+
+// Keep the draft independent from disk until an explicit save. Every
+// successful write returns a fresh stamp for the next save.
+fn screen_editor(ConfigFile initial) -> result<unit> {
+    let input = io.stdin();
+    let mut file = initial;
+    let mut draft = initial.source;
+    let mut view = config_view(draft)?;
+    let mut at = 0;
+    let mut status = "Values are hidden. Enter replaces the selected value.";
+    io.write_text("\x1b[?1049h\x1b[?2004h")?;
+    loop {
+        let size = dimensions();
+        let count = list_len(view.keys);
+        let last = if count == 0 { 0 } else { count - 1 };
+        if at > last { at = last; }
+        draw_config(view, at, size, file.source != draft, status)?;
+        let event = editor_key(input)?;
+        let action = event.action;
+        if action == "eof" { return err("input closed without saving"); }
+        if action == "exit" && file.source == draft { break; }
+        if (size.width < 32 || size.height < 9) && action != "exit" { continue; }
+        if action == "save" || action == "exit" {
+            if action == "exit" {
+                let answer = confirm_action(input, "Save? Y Yes  N Discard  ^C Stay")?;
+                if answer == "n" { break; }
+                if answer != "y" { continue; }
+            }
+            match save_config(file, draft) {
+                ok(saved) {
+                    file = saved;
+                    if action == "exit" { break; }
+                    status = "Wrote .env";
+                }
+                err(reason) { status = "Save failed. Check permissions or changes on disk."; }
+            }
+            continue;
+        }
+        if (action == "cut" || action == "delete") && count > 0 {
+            let name = view.keys[at];
+            if confirm_action(input, "Delete? Y Yes  ^C Cancel   " + name)? == "y" {
+                draft = dotenv.remove(draft, name)?;
+                view = config_view(draft)?;
+                status = "Removed " + name;
+            }
+        } else if action == "add" || action == "enter" {
+            let new = action == "add" || count == 0;
+            let mut name = "";
+            if new {
+                let some(key) = field_prompt(input, false, "Name")? else { continue; };
+                if map_contains(dotenv.parse(draft)?, key) {
+                    status = "Name exists. Select it and press Enter to replace.";
+                    continue;
+                }
+                name = key;
+            } else { name = view.keys[at]; }
+            let some(value) = field_prompt(input, true, "Value for " + name)? else { continue; };
+            match dotenv.set_value(draft, name, value) {
+                ok(next) {
+                    draft = next;
+                    if new { at = count; }
+                    view = config_view(draft)?;
+                    status = "Updated " + name;
+                }
+                err(reason) { status = reason; }
+            }
+        } else {
+            at = move_cursor(action, at, last, size.page);
+            status = if count == 0 { "Use ^N to add a name." } else { view.keys[at] };
+        }
+    }
+    ok(())
+}

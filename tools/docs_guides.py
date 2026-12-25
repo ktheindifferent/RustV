@@ -14,7 +14,7 @@ GROUPS = {
                            "seq", "task", "tensor", "test", "time", "tokenizer", "tracing", "transformer", "tween"],
     "Text and data": ["binary", "buffer", "bytes", "crypto", "csv", "editing", "encoding", "forms", "hash", "html", "ids", "json", "packed", "parquet",
                       "regex", "source", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
-    "Files and commands": ["archive", "cli", "docopt", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
+    "Files and commands": ["archive", "cli", "docopt", "dotenv", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Network and repositories": ["git", "http", "http_stream", "lfs", "modbus", "mqtt", "multipart", "net", "sse", "url", "webapp"],
     "Graphics and sound": ["atlas", "audio", "color", "datagrid", "dsp", "engine", "geo", "lantern", "layout", "music", "pcm", "physics", "plot", "qr", "raster", "resample", "sdl", "strokes", "ui", "vision", "wav"],
     "System integration": ["arduino", "desktop", "devices", "disk", "document", "elf", "fat", "firmware", "initrd", "native", "pe", "sensors", "service", "system", "uefi", "vault", "wire"],

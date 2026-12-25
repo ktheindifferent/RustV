@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory(prefix="rustv run ") as tmp:
         assert b"rustv1 check" in notice
         assert b"rustv1 web --playground" in notice
         expected = {"main.rv": example.read_bytes(),
+                    ".gitignore": b"/.env\n/.env.*\n!/.env.example\n",
                     "RustV.toml": f'[package]\nname = "make_{name}"\nversion = "0.1.0"\n'.encode()}
         expected.update({asset: (example.parent / asset).read_bytes() for asset in item.get("assets", [])})
         assert {p.relative_to(directory).as_posix(): p.read_bytes()

@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The launcher chooses the project. Neither tool accepts a configuration
+// filename from a project file, a terminal field or an MCP request.
+use std dotenv;
+use std encoding;
+use std fs;
+use std text;
+
+struct ConfigFile(text source, option<fs.FileStamp> stamp);
+
+// Treat absence as an empty document, keeping it distinct for create-new.
+// Reject links and special files before reading, including dangling links.
+fn read_config(path file) -> result<ConfigFile> {
+    if !fs.entry_exists(file)? { return ok(ConfigFile("", none())); }
+    let stamp = fs.file_stamp(file)?;
+    let raw = fs.read_stamped(file, stamp, 1048576)?;
+    let ok(source) = encoding.text(raw) else { return err("configuration is not UTF-8"); };
+    dotenv.names(source)?;
+    ok(ConfigFile(source, some(stamp)))
+}

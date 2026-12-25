@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The server has a closed set of read-only endpoints. Client strings can
+// select a known topic or filter names. None can designate a file to open.
+use std dotenv;
+use std fs;
+use std io;
+use std json;
+use std text;
+
+struct Catalog(text version, bool project, list<text> calls, map<text, text> signatures);
+json struct ToolHints(bool readOnlyHint, bool destructiveHint, bool openWorldHint);
+json struct ToolDefinition(text name, text description, json.Value inputSchema, ToolHints annotations);
+json struct ToolList(list<ToolDefinition> tools);
+json struct ToolText(text type, text text);
+json struct ToolResult(list<ToolText> content, json.Value structuredContent, bool isError);
+json struct CallEntry(text name, text signature);
+json struct Calls(int total, int offset, option<int> nextOffset, list<CallEntry> matches);
+json struct Setting(text name, text status, bool inExample);
+json struct Settings(text file, bool exists, bool exampleExists, int total, int offset,
+                     option<int> nextOffset, list<Setting> settings);
+json struct Lesson(text topic, text guide, text example);
+json struct Resource(text uri, text name, text description, text mimeType);
+json struct Resources(list<Resource> resources);
+json struct Document(text uri, text mimeType, text text);
+json struct Documents(list<Document> contents);
+
+// Use the editor's built-in signature table. Load it once, in a fixed
+// order, so repeated prefix lookups have deterministic pagination.
+fn main() -> result<unit> {
+    let arguments = args();
+    if list_len(arguments) != 3 { return err("expected the SDK catalog, version and project mode"); }
+    let source = fs.read_text_bounded(arguments[0], 8388608)?;
+    let signatures = json.decode::<map<text, text>>(source)?;
+    let mut calls = map_keys(signatures);
+    list_sort(calls);
+    let version = option_unwrap_or(fs.to_text(arguments[1]), "development");
+    let catalog = Catalog(version, arguments[2] == path("project"), calls, signatures);
+    let input = io.stdin();
+    let mut phase = 0;
+    loop {
+        let some(line) = io.next_line_bounded(input, 262144)? else { break; };
+        let reply = rpc_receive(catalog, phase, line)?;
+        phase = reply.phase;
+        if let some(message) = reply.body {
+            io.write_line(message)?;
+            io.flush(io.stdout())?;
+        }
+    }
+    ok(())
+}
+
+// Keep an exact schema for every tool. Environment tools are absent in
+// language-only mode, even when launched in an unrelated Git checkout.
+fn tool_list(bool project) -> result<json.Value> {
+    let hints = ToolHints(true, false, false);
+    let search = json.parse("{\"type\":\"object\",\"properties\":{\"prefix\":{\"type\":\"string\",\"maxLength\":128},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64}},\"additionalProperties\":false}")?;
+    let topics = json.parse("{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"enum\":[\"basics\",\"errors\",\"projects\",\"environment\",\"testing\"]}},\"additionalProperties\":false}")?;
+    let mut definitions = [
+        ToolDefinition("rustv_syntax", "Get RustV syntax, project commands and runnable examples.", topics, hints),
+        ToolDefinition("rustv_api", "Find built-in calls by name prefix, for example http. or tensor. Follow nextOffset for more.", search, hints)
+    ];
+    if project {
+        push(definitions, ToolDefinition("project_environment",
+            "List .env names and set, empty or missing status against .env.example. No values, comments or process environment.", search, hints));
+    }
+    json.value(ToolList(definitions))
+}
+
+// Give both prose and a complete source snippet. These examples use the
+// same imports, error handling and test entry points as the local SDK.
+fn lesson(text topic) -> result<Lesson> {
+    let guide = match topic {
+        "basics" { "Declare parameters as type then name. Bind immutable values with let or use let mut. Import with use std NAME and call NAME.function. A block's final expression returns its value." }
+        "errors" { "Use result<T> with ok or err. Propagate errors with ? inside a result function. Match option<T> with some and none." }
+        "projects" { "Start with rustv new demo or rustv new --lib demo. RustV.toml selects the project. Use rustv check --fast, rustv test and rustv run from that directory. Use rustv --modules --json to inspect target availability." }
+        "environment" { "Invite the user to configure values with rustv env. Resolve names locally with std dotenv. Never send credentials to an agent or store real values in a template." }
+        "testing" { "Save this in a file ending in _test.rv. Run rustv test, then rustv test --coverage. Test boundary inputs and explicit failures as well as successes." }
+        _ { return err("unknown topic"); }
+    };
+    let example = match topic {
+        "errors" { "use std io;\nfn main() -> result<unit> {\n    io.write_line(\"Ready\")?;\n    ok(())\n}" }
+        "environment" { "use std dotenv;\nfn main() -> result<unit> {\n    let values = dotenv.load(path(\".env\"))?;\n    let some(key) = dotenv.lookup(values, \"API_KEY\") else { return err(\"missing API_KEY\"); };\n    if key == \"\" { return err(\"empty API_KEY\"); }\n    ok(())\n}" }
+        "testing" { "use std test;\nfn test_addition() {\n    test.equal(2 + 3, 5);\n}" }
+        _ { "use std io;\nfn double(int n) -> int { n * 2 }\nfn main() -> result<unit> {\n    let answer = double(21);\n    io.write_line(f\"Answer {answer}\")\n}" }
+    };
+    ok(Lesson(topic, guide, example))
+}
+
+// A large offset returns an empty page. Avoid adding the limit to unchecked
+// client input, which can be the largest integer representable by the SDK.
+fn next_offset(int offset, int returned, int count) -> option<int> {
+    if offset >= count || returned >= count - offset { return none(); }
+    some(offset + returned)
+}
+
+// Search qualified names only. The metadata is compiled into the driver.
+fn find_calls(Catalog catalog, text prefix, int offset, int limit) -> result<json.Value> {
+    let mut entries = list<CallEntry>();
+    let mut count = 0;
+    for name in catalog.calls {
+        if !text.starts_with(name, prefix) { continue; }
+        if count >= offset && list_len(entries) < limit {
+            let signature = option_unwrap_or(map_get(catalog.signatures, name), "");
+            push(entries, CallEntry(name, signature));
+        }
+        count += 1;
+    }
+    json.value(Calls(count, offset, next_offset(offset, list_len(entries), count), entries))
+}
+
+// Compare two fixed regular files. Keep credential bytes inside this
+// function. Status records are constructed afresh and contain no value.
+fn environment_page(text prefix, int offset, int limit) -> result<json.Value> {
+    let actual = read_config(path(".env"))?;
+    let template = read_config(path(".env.example"))?;
+    settings_page(actual, template, prefix, offset, limit)
+}
+
+// Join on the exact key. A template default never counts as a local value.
+fn settings_page(ConfigFile actual, ConfigFile template, text prefix, int offset, int limit) -> result<json.Value> {
+    let configured = dotenv.parse(actual.source)?;
+    let required = dotenv.names(template.source)?;
+    let mut declared = set<text>();
+    let mut names_in_project = map_keys(configured);
+    for name in required {
+        set_insert(declared, name);
+        if !map_contains(configured, name) { push(names_in_project, name); }
+    }
+    list_sort(names_in_project);
+    let mut settings = list<Setting>();
+    let mut count = 0;
+    for name in names_in_project {
+        if !text.starts_with(name, prefix) { continue; }
+        if count >= offset && list_len(settings) < limit {
+            let state = match map_get(configured, name) {
+                none() { "missing" }
+                some(value) { if value == "" { "empty" } else { "set" } }
+            };
+            push(settings, Setting(name, state, set_contains(declared, name)));
+        }
+        count += 1;
+    }
+    let exists = match actual.stamp { some(stamp) { true } none() { false } };
+    let has_example = match template.stamp { some(stamp) { true } none() { false } };
+    json.value(Settings(".env", exists, has_example, count, offset,
+                        next_offset(offset, list_len(settings), count), settings))
+}
+
+// Return a text fallback for clients that do not render structured results.
+fn tool_result(json.Value data, bool failed) -> result<json.Value> {
+    json.value(ToolResult([ToolText("text", json.encode(data))], data, failed))
+}
+
+// Only validated arguments reach the handlers. Never surface filesystem or
+// decoder errors from project data through the protocol.
+fn call_tool(Catalog catalog, json.Value params) -> result<json.Value> {
+    let some(tool) = string_field(params, "name") else { return err("missing tool"); };
+    let arguments = option_unwrap_or(json.get(params, "arguments"), json.parse("{}")?);
+    let some(keys) = json.keys(arguments) else { return err("expected object"); };
+    if tool == "rustv_syntax" {
+        for key in keys { if key != "topic" { return err("unexpected key"); } }
+        let topic = if map_has(arguments, "topic") {
+            let some(name) = string_field(arguments, "topic") else { return err("expected topic"); };
+            name
+        } else { "basics" };
+        return tool_result(json.value(lesson(topic)?)?, false);
+    }
+    for key in keys {
+        if !list_contains(["prefix", "offset", "limit"], key) { return err("unexpected key"); }
+    }
+    let mut prefix = "";
+    if let some(value) = json.get(arguments, "prefix") {
+        let some(query) = json.text(value) else { return err("expected prefix"); };
+        if text.char_count(query) > 128 { return err("prefix too long"); }
+        prefix = query;
+    }
+    let offset = integer_field(arguments, "offset", 0)?;
+    let limit = integer_field(arguments, "limit", 32)?;
+    if limit == 0 || limit > 64 { return err("page size out of range"); }
+    if tool == "rustv_api" { return tool_result(find_calls(catalog, prefix, offset, limit)?, false); }
+    if tool == "project_environment" && catalog.project {
+        let ok(page) = environment_page(prefix, offset, limit) else {
+            return tool_result(json.parse("{\"error\":\"Cannot inspect configuration. Check regular files and syntax locally with rustv env --check.\"}")?, true);
+        };
+        return tool_result(page, false);
+    }
+    err("unknown tool")
+}
+
+// Resource URIs are opaque constants, never resolved as paths or URLs.
+fn resource_list(bool project) -> result<json.Value> {
+    let mut items = [Resource("rustv://language/quickstart", "RustV", "Syntax and SDK commands", "application/json")];
+    if project {
+        push(items, Resource("rustv://project/environment", "Environment", "First 64 names and status only", "application/json"));
+    }
+    json.value(Resources(items))
+}
+
+// Match exact URIs, including when the caller supplies encoded separators.
+fn read_resource(bool project, text uri) -> result<json.Value> {
+    let body = if uri == "rustv://language/quickstart" {
+        json.encode_record([lesson("basics")?, lesson("errors")?, lesson("projects")?, lesson("environment")?, lesson("testing")?])?
+    } else if project && uri == "rustv://project/environment" {
+        json.encode(environment_page("", 0, 64)?)
+    } else { return err("unknown resource"); };
+    json.value(Documents([Document(uri, "application/json", body)]))
+}

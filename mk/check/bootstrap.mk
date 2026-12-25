@@ -11,7 +11,19 @@ build/librustv_sys.rlib: native/sys.rs native/statvfs.c build/toolchain.id
 bootstrap-report: build/rustv2
 	python3 tools/bootstrap_report.py
 
-check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report
+.PHONY: check-project-tools
+check-project-tools: compiler build/rustv2
+	build/rustv2 test tools/project/files.rv tools/project/env.rv tools/project/keys.rv tools/project/screen.rv tests/stages/project/env_test.rv
+	build/rustv2 test tools/project/files.rv tools/project/mcp.rv tools/project/rpc.rv tests/stages/project/mcp_test.rv
+	@set -eu; work=$$(mktemp -d build/.project-tools.XXXXXXXX); \
+	trap 'rm -rf "$$work"' EXIT; \
+	build/rustv1 new "$$work/demo"; \
+	printf '%s\n' synthetic_fixture | build/rustv1 env --project "$$work/demo" --set DEMO_KEY; \
+	test "$$(build/rustv2 env --project "$$work/demo" --example)" = DEMO_KEY=; \
+	build/rustv2 mcp --stdio --project "$$work/demo" < tests/stages/project/requests.jsonl > "$$work/replies"; \
+	build/rustv1 run tests/stages/project/replies.rv -- "$$work/replies"
+
+check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
 	python3 tests/sdk/release_consistency.py
 	build/rustv2 emit-module $(LANTERN_API) -o build/lantern_api-stage2.rs
 	cmp build/lantern_api.rs build/lantern_api-stage2.rs
@@ -228,6 +240,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/seq.rs build/seq-stage2.rs
 	build/rustv2 emit-module core/docopt.rv -o build/docopt-stage2.rs
 	cmp build/docopt.rs build/docopt-stage2.rs
+	build/rustv2 emit-module core/dotenv.rv -o build/dotenv-stage2.rs
+	cmp build/dotenv.rs build/dotenv-stage2.rs
 	build/rustv2 emit-module core/cli.rv $(CLI_HELPERS) -o build/cli-stage2.rs
 	cmp build/cli.rs build/cli-stage2.rs
 	build/rustv2 emit-module core/math.rv core/math/elementary.rv core/math/angles.rv core/text/math_text.rv -o build/math-stage2.rs

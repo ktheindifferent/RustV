@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Project configuration is data. No shell, expansion, includes or command
+// substitutions are involved, and diagnostics never quote the input.
+use std text;
+use std fs;
+use std env;
+use std encoding;
+
+const _MAX_DOCUMENT = 1048576;
+const _MAX_ROWS = 8192;
+const _MAX_LINE = 65536;
+const _MAX_NAMES = 1024;
+
+// Accept portable environment names without allowing syntax or terminal codes.
+fn valid_name(text name) -> bool {
+    let n = text.byte_len(name);
+    if n == 0 || n > 128 { return false; }
+    for i in 0..n {
+        let c = text_byte_at(name, i);
+        if c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { continue; }
+        if i == 0 || c < 48 || c > 57 { return false; }
+    }
+    true
+}
+
+// A literal tab is legal. Line breaks can only be escaped inside a value.
+fn _line_char(int c) -> bool {
+    c == 9 || (c >= 32 && (c < 127 || c > 159))
+}
+
+// Encode one value as a single, double-quoted assignment fragment.
+fn quote(text value) -> result<text> {
+    if text.byte_len(value) > _MAX_LINE { return err("value too long"); }
+    for c in text.iter_codepoints(value) {
+        if !_line_char(c) && c != 10 && c != 13 { return err("invalid control character"); }
+    }
+    let mut out = text_replace(value, "\\", "\\\\");
+    out = text_replace(out, "\"", "\\\"");
+    out = text_replace(out, "\n", "\\n");
+    out = text_replace(out, "\r", "\\r");
+    out = text_replace(out, "\t", "\\t");
+    if text.byte_len(out) > _MAX_LINE - 2 { return err("quoted value too long"); }
+    ok("\"" + out + "\"")
+}
+
+// Return the decoded value and the trailing comment, never the surrounding
+// whitespace. A hash inside an unquoted URL fragment is part of the value.
+fn _literal(text raw) -> result<(text, text)> {
+    let body = text.trim_start(raw);
+    let mut mark = 0;
+    let mut escaped = false;
+    let mut space = true;
+    let mut value = list<int>();
+    for i, c in text.codepoints(body) {
+        if i == 0 && (c == 39 || c == 34) { mark = c; continue; }
+        if escaped {
+            let decoded = match c {
+                110 { 10 }
+                114 { 13 }
+                116 { 9 }
+                92 { 92 }
+                34 { 34 }
+                _ { return err("unknown escape"); }
+            };
+            push(value, decoded);
+            escaped = false;
+        } else if mark == 34 && c == 92 {
+            escaped = true;
+        } else if mark != 0 && c == mark {
+            let tail = text.trim_start(text.drop_chars(body, i + 1));
+            if tail != "" && !text.starts_with(tail, "#") { return err("trailing text after quote"); }
+            return ok((option_unwrap_or(text.from_codepoints(value), ""), tail));
+        } else if mark == 0 && space && c == 35 {
+            return ok((text.trim_end(text.take_chars(body, i)), text.drop_chars(body, i)));
+        } else {
+            push(value, c);
+            space = c == 32 || c == 9;
+        }
+    }
+    if mark != 0 { return err("unterminated quote"); }
+    ok((text.trim_end(body), ""))
+}
+
+// Comments and blank rows have an empty key. Keep them when editing.
+fn _assignment(text line) -> result<(text, text, text)> {
+    if text.byte_len(line) > _MAX_LINE { return err("line too long"); }
+    for c in text.iter_codepoints(line) {
+        if !_line_char(c) { return err("invalid control character"); }
+    }
+    let mut body = text.trim_start(line);
+    if body == "" || text.starts_with(body, "#") { return ok(("", "", "")); }
+    if text.starts_with(body, "export ") || text.starts_with(body, "export\t") {
+        body = text.trim_start(text.drop_chars(body, 6));
+    }
+    let ok(parts) = text.split_once(body, "=") else { return err("expected NAME=value"); };
+    let name = text.trim_end(parts[0]);
+    if !valid_name(name) { return err("invalid name"); }
+    let (value, comment) = _literal(parts[1])?;
+    ok((name, value, comment))
+}
+
+// Validate all rows before returning anything. Duplicate choices are errors,
+// so a reviewer and a consumer cannot silently use different definitions.
+fn _scan(text source) -> result<list<(text, text, text, text)>> {
+    if text.byte_len(source) > _MAX_DOCUMENT { return err("configuration exceeds one MiB"); }
+    let mut seen = set<text>();
+    let mut rows = list<(text, text, text, text)>();
+    for line in text.iter_lines(source) {
+        let number = list_len(rows) + 1;
+        if number > _MAX_ROWS { return err("too many configuration rows"); }
+        let fields = _assignment(line);
+        if let err(reason) = fields { return err(f"line {number} {reason}"); }
+        let (name, value, comment) = fields?;
+        if name != "" {
+            if set_contains(seen, name) { return err(f"line {number} duplicate name"); }
+            if set_len(seen) == _MAX_NAMES { return err("too many configuration names"); }
+            set_insert(seen, name);
+        }
+        push(rows, (line, name, value, comment));
+    }
+    ok(rows)
+}
+
+// Parse a bounded document without reading or changing the process environment.
+fn parse(text source) -> result<map<text, text>> {
+    let mut values = map<text, text>();
+    for (_, name, value, _) in _scan(source)? {
+        if name != "" { map_set(values, name, value); }
+    }
+    ok(values)
+}
+
+// Return just the names in file order, with no comments or values.
+fn names(text source) -> result<list<text>> {
+    let mut keys = list<text>();
+    for (_, name, _, _) in _scan(source)? {
+        if name != "" { push(keys, name); }
+    }
+    ok(keys)
+}
+
+// Build an empty template suitable for checking into a project.
+fn example(text source) -> result<text> {
+    let mut out = "";
+    for name in names(source)? { text_append(out, name + "=\n"); }
+    ok(out)
+}
+
+// Keep the order, newline style and unrelated lines. Recheck every limit
+// after quoting, including when inserting the last allowed entry.
+fn _edit(text source, text key, option<text> replacement) -> result<text> {
+    if !valid_name(key) { return err("invalid name"); }
+    let newline = if text_contains(source, "\r\n") { "\r\n" } else { "\n" };
+    let mut found = false;
+    let mut out = "";
+    for (line, name, _, comment) in _scan(source)? {
+        if name != key { text_append(out, line + newline); continue; }
+        found = true;
+        if let some(new_value) = replacement {
+            let tail = if comment == "" { "" } else { " " + comment };
+            text_append(out, key + "=" + new_value + tail + newline);
+        }
+    }
+    if !found {
+        let some(append) = replacement else { return ok(source); };
+        text_append(out, key + "=" + append + newline);
+    }
+    _scan(out)?;
+    ok(out)
+}
+
+// Insert or replace a single literal value, preserving its inline comment.
+fn set_value(text source, text name, text value) -> result<text> {
+    _edit(source, name, some(quote(value)?))
+}
+
+// Remove one assignment from a valid document. Missing names are a no-op.
+fn remove(text source, text name) -> result<text> {
+    _edit(source, name, none())
+}
+
+// Read a regular UTF-8 file with an explicit byte cap. Never search a parent
+// directory and never source the file as a script.
+fn load(path file) -> result<map<text, text>> {
+    let raw = fs.read_regular_bounded(file, _MAX_DOCUMENT)?;
+    let ok(source) = encoding.text(raw) else { return err("configuration is not UTF-8"); };
+    parse(source)
+}
+
+// Resolve a single setting. An inherited empty value is still an override.
+fn lookup(map<text, text> values, text name) -> option<text> {
+    if !valid_name(name) { return none(); }
+    if let some(value) = env.get(name) { return some(value); }
+    map_get(values, name)
+}

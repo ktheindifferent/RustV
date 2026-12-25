@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the embedded RustV server without inspecting the host project.
+use std json;
+use std test;
+
+// A fixed signature order makes offsets, empty pages and limits observable.
+fn fixture_catalog() -> Catalog {
+    let mut entries = map<text, text>();
+    map_set(entries, "demo.first", "demo.first() -> text");
+    map_set(entries, "demo.last", "demo.last() -> int");
+    map_set(entries, "other.call", "other.call() -> unit");
+    Catalog("test", false, ["demo.first", "demo.last", "other.call"], entries)
+}
+
+// Construct a request, deliver a complete frame and require one reply.
+fn response(int phase, text method, text params) -> result<(int, text)> {
+    let message = "{\"jsonrpc\":\"2.0\",\"id\":\"call\",\"method\":\"" + method + "\",\"params\":" + params + "}";
+    let reply = rpc_receive(fixture_catalog(), phase, message)?;
+    let some(body) = reply.body else { return err("expected an RPC response"); };
+    let object = json.parse(body)?;
+    test.equal(string_field(object, "jsonrpc"), some("2.0"));
+    test.equal(string_field(object, "id"), some("call"));
+    ok((reply.phase, body))
+}
+
+// Initialization needs a request and notification. No notification
+// yields a response, including one that looks like a tool invocation.
+fn test_mcp_session() -> result<unit> {
+    let (early, denied) = response(0, "tools/list", "{}")?;
+    test.equal(early, 0);
+    test.expect(text_contains(denied, "-32002"), "early request accepted");
+    let hello = "{\"protocolVersion\":\"2025-06-18\",\"clientInfo\":{\"name\":\"editor\",\"version\":\"1\"},\"capabilities\":{}}";
+    let (waiting, accepted) = response(0, "initialize", hello)?;
+    test.equal(waiting, 1);
+    test.expect(text_contains(accepted, "\"protocolVersion\":\"2025-06-18\""), "wrong protocol");
+    let next = rpc_receive(fixture_catalog(), waiting, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")?;
+    test.equal(next.phase, 2);
+    test.equal(next.body, none());
+    let quiet = rpc_receive(fixture_catalog(), 2, "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\"}")?;
+    test.equal(quiet.body, none());
+    let (phase, tools) = response(2, "tools/list", "{}")?;
+    test.expect(text_contains(tools, "rustv_api") && !text_contains(tools, "project_environment"), "language isolation");
+    let (again, invalid) = response(2, "initialize", hello)?;
+    test.expect(again == 2 && text_contains(invalid, "-32600"), "accepted a second initialize");
+    ok(())
+}
+
+// Verify both response formats, typed limits, large offsets and rejection
+// of arbitrary paths, unknown tools and non-project environment requests.
+fn test_mcp_tools() -> result<unit> {
+    let (phase, first) = response(2, "tools/call", "{\"name\":\"rustv_api\",\"arguments\":{\"prefix\":\"demo.\",\"limit\":1}}")?;
+    test.expect(text_contains(first, "\"type\":\"text\"") && text_contains(first, "\"structuredContent\""), "MCP content");
+    test.expect(text_contains(first, "demo.first") && !text_contains(first, "demo.last"), "first page");
+    test.expect(text_contains(first, "\"nextOffset\":1") && text_contains(first, "\"total\":2"), "page counts");
+    let (next, empty) = response(2, "tools/call", "{\"name\":\"rustv_api\",\"arguments\":{\"offset\":18446744073709551615}}")?;
+    test.expect(text_contains(empty, "\"matches\":[]") && text_contains(empty, "\"nextOffset\":null"), "last page");
+    for query in ["{\"name\":\"project_environment\"}", "{\"name\":\"private_sentinel\"}",
+                  "{\"name\":\"rustv_syntax\",\"arguments\":{\"topic\":\"private_sentinel\"}}",
+                  "{\"name\":\"rustv_api\",\"arguments\":{\"path\":\"private_sentinel\"}}",
+                  "{\"name\":\"rustv_api\",\"arguments\":{\"limit\":65}}",
+                  "{\"name\":\"rustv_api\",\"arguments\":{\"offset\":-1}}",
+                  "{\"name\":\"rustv_api\",\"arguments\":{\"prefix\":false}}",
+                  "{\"name\":\"rustv_api\",\"arguments\":{\"limit\":0}}"] {
+        let (state, error) = response(2, "tools/call", query)?;
+        test.expect(text_contains(error, "-32602") && !text_contains(error, "private_sentinel"), "invalid parameters");
+    }
+    for topic in ["basics", "projects", "testing", "environment", "errors"] {
+        let example = lesson(topic)?;
+        test.expect(text_contains(example.example, "fn "), "missing example");
+    }
+    let (state, error) = response(2, "resources/read", "{\"uri\":\"file:///private_sentinel\"}")?;
+    test.expect(!text_contains(error, "private_sentinel") && text_contains(error, "\"error\""), "resource traversal");
+    ok(())
+}
+
+// No input fragments in errors, even for bad frames and invalid ID types.
+fn test_mcp_rejects_invalid_frames() -> result<unit> {
+    for frame in ["{private_sentinel", "[]", "true", "{}",
+                  "{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":false}",
+                  "{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":null}"] {
+        let reply = rpc_receive(fixture_catalog(), 0, frame)?;
+        let some(message) = reply.body else { return err("missing protocol error"); };
+        test.expect(text_contains(message, "\"id\":null") && text_contains(message, "\"error\""), "invalid frame");
+        test.expect(!text_contains(message, "private_sentinel"), "raw error");
+    }
+    ok(())
+}
+
+// Compare actual and example keys. Even the text fallback and inline
+// comments must not disclose values.
+fn test_mcp_metadata_only() -> result<unit> {
+    let local = ConfigFile("LOCAL=private_sentinel # hidden_comment\nDB=\n", none());
+    let example = ConfigFile("DB=hidden_default\nOTHER=hidden_template\n", none());
+    let data = settings_page(local, example, "", 0, 64)?;
+    let body = json.encode(tool_result(data, false)?);
+    for secret in ["private_sentinel", "hidden_comment", "hidden_default", "hidden_template"] {
+        test.expect(!text_contains(body, secret), "value in server output");
+    }
+    for label in ["LOCAL", "DB", "OTHER", "missing", "empty", "set"] {
+        test.expect(text_contains(body, label), "missing key or status");
+    }
+    let filtered = json.encode(settings_page(local, example, "LO", 0, 1)?);
+    test.expect(!text_contains(filtered, "DB") && text_contains(filtered, "LOCAL"), "name filter");
+    ok(())
+}

@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std io;
+use std test;
+
+// Page and row navigation must saturate at both ends, even with no rows.
+fn test_env_navigation() {
+    for last in [0, 1, 18, 1023] {
+        for at in 0..last+1 {
+            for action in ["up", "down", "previous", "next", "home", "end"] {
+                test.expect(move_cursor(action, at, last, 17) <= last, "cursor outside list");
+            }
+        }
+        test.equal(move_cursor("previous", 0, last, 17), 0);
+        test.equal(move_cursor("next", last, last, 17), last);
+    }
+}
+
+// The rendered view contains names and emptiness only.
+fn test_env_view() -> result<unit> {
+    let view = config_view("KEY='fixture_value'\nEMPTY=\n")?;
+    test.equal(view.keys, ["KEY", "EMPTY"]);
+    test.equal(set_contains(view.empty, "KEY"), false);
+    test.equal(set_contains(view.empty, "EMPTY"), true);
+    let block = with_exclusions(some("output/"))?;
+    test.equal(block, "output/\n/.env\n/.env.*\n!/.env.example\n");
+    test.equal(with_exclusions(some(block))?, block);
+    let dir = fs.temporary()?;
+    let file = fs.join(dir.path, ".env");
+    test.equal(read_config(file)?.source, "");
+    fs.replace_text(file, "X=old\n")?;
+    let previous = read_config(file)?;
+    fs.replace_text(file, "X=new\n")?;
+    test.expect(is_err(fs.stage_text(file, "X=stale\n", previous.stamp)), "stale version accepted");
+    test.equal(read_config(file)?.source, "X=new\n");
+    ok(())
+}
+
+// A pasted shortcut cannot be interpreted as a command. Reject the entire
+// invalid paste, resynchronize at its terminator and accept the next key.
+fn test_env_keyboard() -> result<unit> {
+    let dir = fs.temporary()?;
+    let file = fs.join(dir.path, "keys");
+    fs.replace_text(file, "\x1b[A\x1b[200~oops\x0f\x18\n\x1b[201~é\x1b[200~x😺\x1b[201~\x0f\x18")?;
+    let input = io.open(file)?;
+    test.equal(editor_key(input)?.action, "up");
+    test.equal(editor_key(input)?.action, "invalid");
+    test.equal(editor_key(input)?.value, "é");
+    let paste = editor_key(input)?;
+    test.equal(paste.action, "paste");
+    test.equal(paste.value, "x😺");
+    test.equal(editor_key(input)?.action, "save");
+    test.equal(editor_key(input)?.action, "exit");
+    test.equal(editor_key(input)?.action, "eof");
+    ok(())
+}

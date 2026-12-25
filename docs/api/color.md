@@ -119,8 +119,8 @@ fn main() -> result<unit> {
     let ink = color.text_color(background);
     print(color.hex(ink));
     print(text.fixed(color.contrast(ink, background), 2)?);
-    print(text.decimal(color.luminance(background)));
-    print(text.decimal(color.brightness(background)));
+    print(text.fixed(color.luminance(background), 6)?);
+    print(text.fixed(color.brightness(background), 6)?);
     return ok(());
 }
 ```
@@ -128,8 +128,8 @@ fn main() -> result<unit> {
 ```text
 #000000
 8.76
-0.38803454344271243
-0.6506980392156863
+0.388035
+0.650698
 ```
 
 ### `color.composite`

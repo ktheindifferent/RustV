@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std dotenv;
+use std fs;
+use std env;
+use std text;
+use std test;
+
+// All credentials are synthetic. Literal dollar signs and command syntax
+// must survive round trips without being evaluated by the parser.
+fn test_dotenv_round_trip() -> result<unit> {
+    let dir = fs.temporary()?;
+    let file = fs.join(dir.path, ".env");
+    trials(|n| {
+        let name = "RV_LOCAL_TEST_" + int_text(n);
+        let suffix = ["", "\r\n\t", "\\\"' #", "á😺", "$HOME", "$(echo ok)", " x "][n%7];
+        let value = "mock=" + int_text(draw(n, 7)) + suffix;
+        let quoted = dotenv.quote(value)?;
+        test.expect(dotenv.valid_name(name) && !text_contains(quoted, "\n"), "single line");
+        let before = "# stay\r\nexport URL='https://example.org/#x'\r\n";
+        let source = dotenv.set_value(before, name, value)?;
+        test.equal(source, before + name + "=" + quoted + "\r\n");
+        test.equal(dotenv.names(source)?, ["URL", name]);
+        let template = dotenv.example(source)?;
+        test.equal(template, "URL=\n" + name + "=\n");
+        test.expect(!text_contains(template, value), "value escaped into template");
+        fs.replace_text(file, source)?;
+        let settings = dotenv.load(file)?;
+        test.equal(map_get(settings, name), some(value));
+        // Never print an inherited setting on a failed assertion.
+        let previous = env.get(name);
+        let expected = option_unwrap_or(previous, value);
+        test.expect(dotenv.lookup(settings, name) == some(expected), "configuration precedence");
+        test.equal(dotenv.remove(source, name)?, before);
+        test.equal(dotenv.remove(source, "MISSING")?, source);
+        let update = dotenv.set_value("a=1 # note\nb=2\n", "a", value)?;
+        test.equal(update, "a=" + quoted + " # note\nb=2\n");
+        test.equal(map_get(dotenv.parse(update)?, "a"), some(value));
+        ok(())
+    })
+}
+
+// Neither partially parsed documents nor input fragments belong in errors.
+fn test_dotenv_rejects_ambiguous_input() -> result<unit> {
+    trials(|n| {
+        let sentinel = "private_" + int_text(n);
+        let bad = ["BAD-KEY=", "0KEY=", "X=\"\\q", "X=\"", "X=\0", "X='one' ", "X=\x1b"];
+        for prefix in bad {
+            let source = prefix + sentinel;
+            let err(reason) = dotenv.parse(source) else { return err("accepted invalid row"); };
+            test.expect(!text_contains(reason, sentinel), "diagnostic exposed input");
+            test.expect(is_err(dotenv.set_value(source, "Y", "ok")), "edited a bad document");
+            test.expect(is_err(dotenv.example(source)), "exported partial names");
+        }
+        let name = "_" + int_text(n);
+        let duplicate = name + "=a\nexport " + name + "=b";
+        test.expect(is_err(dotenv.names(duplicate)), "duplicate name");
+        test.expect(!dotenv.valid_name("A\n" + name), "newline in name");
+        test.expect(is_err(dotenv.remove(duplicate, name)), "ambiguous deletion");
+        test.expect(is_err(dotenv.quote(sentinel + "\0")), "NUL in value");
+        test.expect(is_none(dotenv.lookup(map<text,text>(), "X=Y")), "bad process key");
+        ok(())
+    })
+}
+
+fn test_dotenv_limits() -> result<unit> {
+    let temp = fs.temporary()?;
+    test.expect(is_err(dotenv.load(temp.path)), "directory read");
+    let max_key = text.repeat("A", 128);
+    test.expect(dotenv.valid_name(max_key) && !dotenv.valid_name(max_key + "B"), "name cap");
+    let line = "K=" + text.repeat("a", 65534);
+    test.equal(dotenv.names(line)?, ["K"]);
+    test.expect(is_err(dotenv.parse(line + "x")), "line cap");
+    test.expect(is_err(dotenv.parse(text.repeat("#\n", 8193))), "row cap");
+    test.expect(is_err(dotenv.parse(text.repeat("a", 1048577))), "total cap");
+    let mut keys = "";
+    for i in 0..1024 { text_append(keys, "A" + int_text(i) + "=\n"); }
+    test.equal(list_len(dotenv.names(keys)?), 1024);
+    test.expect(is_err(dotenv.set_value(keys, "MORE", "")), "name count");
+    ok(())
+}

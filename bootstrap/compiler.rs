@@ -37,6 +37,8 @@ mod bundle;
 #[cfg(not(target_arch = "wasm32"))]
 mod console;
 #[cfg(not(target_arch = "wasm32"))]
+mod project_tools;
+#[cfg(not(target_arch = "wasm32"))]
 mod format;
 #[cfg(not(target_arch = "wasm32"))]
 mod lsp;
@@ -130,6 +132,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("disk", StandardLibrary::Modules),
     ("docopt", StandardLibrary::Modules),
     ("document", StandardLibrary::Modules),
+    ("dotenv", StandardLibrary::Modules),
     ("dsp", StandardLibrary::Modules),
     ("editing", StandardLibrary::Modules),
     ("elf", StandardLibrary::Modules),
@@ -1151,6 +1154,8 @@ Development SDK
 
 Projects
   {}
+  rustv env [--project DIRECTORY] [--list | --check | --example | --set NAME | --unset NAME | --line]
+  rustv mcp [--stdio] [--project DIRECTORY | --no-project]
   rustv new [--lib] DIRECTORY
   rustv new --exercise --list
   rustv new --exercise NAME DIRECTORY
@@ -1199,6 +1204,8 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         Some("bench") => return testing::run(&args[1..], true),
         Some("api") => return api::run(&args[1..]),
         Some("console") => return console::run(&args[1..]),
+        Some("env") => return project_tools::run(false, &args[1..]),
+        Some("mcp") => return project_tools::run(true, &args[1..]),
         Some("bundle") => return bundle::run(&args[1..]),
         Some("doc") => return lsp::document(&args[1..]),
         Some("lint") => return lsp::inspect(&args[1..], false),
