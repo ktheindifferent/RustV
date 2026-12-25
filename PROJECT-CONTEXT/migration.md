@@ -593,7 +593,7 @@ for one byte, two bytes, a split text delimiter and a miss. The matching
 ### File digests
 
 `core/hash/hash_files.rv` checks the requested pool size before spawning any
-threads. The native queue and each worker use the same count. Test simulated
+threads. The reader retries interruptions and commits only nonempty pages. Test simulated
 32-bit and 64-bit limits with `python3 tools/contracts.py stdlib.hash`.
 
 `core/sha1.rv` and `core/sha256.rv` share the block and length code in

@@ -11,16 +11,19 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
-fn read_more(mut state: engine::rv_Blake3, mut input: impl Read) -> io::Result<Blake3> {
-    let mut page = vec![0; engine::rv__b3_batch() as usize];
-    loop {
-        match input.read(&mut page) {
-            Ok(0) => return Ok(Blake3(Arc::new(state))),
-            Ok(n) => state = engine::rv__b3_feed(state, View::Read(&page[..n])),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        }
-    }
+fn read_more(state: engine::rv_Blake3, mut input: impl Read) -> io::Result<Blake3> {
+    let page = std::cell::RefCell::new(vec![0; engine::rv__b3_batch() as usize]);
+    let result = engine::rv_read(
+        state,
+        || match input.read(&mut page.borrow_mut()) {
+            Ok(n) => Ok(Some(n as u64)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
+            Err(e) => Err(e.to_string()),
+        },
+        |state, count| engine::rv__b3_feed(state, View::Read(&page.borrow()[..count as usize])),
+    )
+    .map_err(io::Error::other)?;
+    Ok(Blake3(Arc::new(result)))
 }
 
 pub fn rv_read(state: Blake3, stream: Reader) -> TaskFuture<Result<Blake3, String>> {

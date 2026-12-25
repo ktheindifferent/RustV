@@ -100,7 +100,7 @@ fn main() -> result<unit> {
 
 ### `hash.read`
 
-Consume a binary reader from its current position to EOF and return the updated hash state. Read errors propagate and the reader position advances.
+Consume a binary reader from its current position to EOF and return the updated hash state. An interrupted read retries on the same page. Other errors propagate and the reader position advances.
 
 ### `hash.pool`
 

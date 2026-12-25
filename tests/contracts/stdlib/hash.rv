@@ -193,3 +193,36 @@ fn test_hash_pool_size() -> result<unit> {
         ok(())
     })
 }
+
+fn test_hash_reader_steps() -> result<unit> {
+    let mut calls = 0;
+    let total = read(0, || {
+        calls += 1;
+        if calls == 1 || calls == 3 { return ok(none::<int>()); }
+        if calls == 2 { return ok(some(4)); }
+        if calls == 4 { return ok(some(2)); }
+        if calls == 5 { return ok(some(0)); }
+        err("read past EOF")
+    }, |total, n| total*10 + n)?;
+    test.equal(total, 42);
+    test.equal(calls, 5);
+    let failure = read(0, || err("read failure"), |state, n| state+n);
+    test.equal(failure, err("read failure"));
+    trials(|n| {
+        let count = n%17;
+        let mut issued = 0;
+        let mut accepted = 0;
+        let size = read(3, || {
+            issued += 1;
+            if issued%2 == 1 { return ok(none::<int>()); }
+            if issued/2 > count { return ok(some(0)); }
+            ok(some(issued/2))
+        }, |state, bytes| {
+            accepted += 1;
+            state + bytes
+        })?;
+        test.equal(accepted, count);
+        test.equal(size, 3 + count*(count+1)/2);
+        ok(())
+    })
+}
