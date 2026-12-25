@@ -676,3 +676,22 @@ fn test_scope_reservation() -> result<unit> {
         ok(())
     })
 }
+
+fn test_token_lineage() -> result<unit> {
+    let root = cancellation::<int,int>();
+    test.expect(!root.stopped && root.parent == none() && root.expires == none(), "fresh root");
+    test.equal(wait_cancelled(false, || true), _Listener::Local);
+    test.equal(wait_cancelled(true, || true), _Listener::Ready);
+    test.equal(wait_cancelled(true, || false), _Listener::Lineage);
+    trials(|n| {
+        let earlier = draw(n,0);
+        let branch = child(n, some(n), some(earlier), |a,b| a < b);
+        test.equal(branch.parent, some(n));
+        test.expect(!branch.stopped, "fresh local bit");
+        test.equal(branch.expires, some(if earlier < n { earlier } else { n }));
+        let inherited = child(earlier, branch.expires, none(), |a,b| a < b);
+        test.equal(inherited.expires, branch.expires);
+        test.equal(inherited.parent, some(earlier));
+        ok(())
+    })
+}

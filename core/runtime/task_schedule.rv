@@ -260,3 +260,25 @@ fn receive(bool buffered, bool closing) -> _Take {
     if closing { return _Take::Seal; }
     if buffered { _Take::Drain } else { _Take::Listen }
 }
+
+// Each node has an independent stop bit. Keep the parent even when
+// there is no timer, so a later cancellation still reaches the child.
+struct _Token<P,D>(bool stopped, option<P> parent, option<D> expires);
+
+fn cancellation<P,D>() -> _Token<P,D> {
+    _Token(false, none::<P>(), none::<D>())
+}
+
+fn child<P,D>(P parent, option<D> inherited, option<D> requested,
+              fn(D,D) -> bool earlier) -> _Token<P,D> {
+    _Token(false, some(parent), deadline(inherited, requested, earlier))
+}
+
+eq enum _Listener { Ready, Local, Lineage }
+
+fn wait_cancelled(bool parent, fn() -> bool stopped) -> _Listener {
+    // A local watch subscribes before checking its bit. Only walk the
+    // chain when it might save constructing a whole set of listeners.
+    if !parent { return _Listener::Local; }
+    if stopped() { _Listener::Ready } else { _Listener::Lineage }
+}

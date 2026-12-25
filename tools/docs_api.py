@@ -160,7 +160,7 @@ ADAPTER_SIGNATURES = {
     "net.ws_connect", "net.ws_accept",
     "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
     "crypto.verify_hmac_sha256",
-    "task.deadline", "task.is_cancelled", "task.cancel",
+    "task.deadline", "task.is_cancelled", "task.cancel", "task.cancellation", "task.child", "task.wait_cancelled",
     "task.wait_cancelled_timeout", "task.send_until",
     "task.timeout", "task.run_until",
     "task.next_timeout", "task.next_until",

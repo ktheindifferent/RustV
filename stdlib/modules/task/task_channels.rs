@@ -37,18 +37,19 @@ impl Drop for Signal {
 
 impl Cancellation {
     pub(super) fn new() -> Self {
-        Self::branch(None, None)
+        Self::install(state::rv_cancellation())
     }
 
-    fn branch(parent: Option<Cancellation>, deadline: Option<Instant>) -> Self {
-        // Store the effective absolute deadline, so waiting on a deep chain
-        // only needs one timer. A child can never extend the parent's budget.
-        let inherited = parent.as_ref().and_then(|p| p.0.deadline);
-        let deadline = state::rv_deadline(inherited, deadline, |child, parent| child < parent);
+    fn branch(parent: Cancellation, deadline: Option<Instant>) -> Self {
+        let inherited = parent.0.deadline;
+        Self::install(state::rv_child(parent, inherited, deadline, |a, b| a < b))
+    }
+
+    fn install(token: state::rv__Token<Cancellation, Instant>) -> Self {
         Self(Arc::new(Signal {
-            stopped: watch::channel(false).0,
-            parent,
-            deadline,
+            stopped: watch::channel(token.p_stopped).0,
+            parent: token.p_parent,
+            deadline: token.p_expires,
         }))
     }
 
@@ -86,11 +87,11 @@ impl Cancellation {
     }
 
     async fn signalled(&self) {
-        if self.0.parent.is_none() {
-            return self.local().await;
-        }
-        if self.stopped() {
-            return;
+        use state::rv__Listener as Listener;
+        match state::rv_wait_cancelled(self.0.parent.is_some(), || self.stopped()) {
+            Listener::v_Local => return self.local().await,
+            Listener::v_Ready => return,
+            Listener::v_Lineage => {}
         }
         // Listen directly. No background forwarding tasks or retained children.
         let signals = self.lineage().map(|token| async move {
@@ -106,7 +107,7 @@ pub async fn rv_cancellation() -> Cancellation {
 }
 
 pub async fn rv_child(parent: Cancellation) -> Cancellation {
-    Cancellation::branch(Some(parent), None)
+    Cancellation::branch(parent, None)
 }
 
 // Check the clock even when the timer wheel has not yet delivered its
@@ -126,7 +127,7 @@ async fn expires(at: Instant) {
 
 pub async fn rv_deadline(parent: Cancellation, milliseconds: u64) -> Cancellation {
     let at = Instant::now().checked_add(Duration::from_millis(milliseconds));
-    Cancellation::branch(Some(parent), at)
+    Cancellation::branch(parent, at)
 }
 
 pub async fn rv_cancel(token: Cancellation) -> bool {
