@@ -77,7 +77,7 @@ Read whole milliseconds since the Unix epoch. Submillisecond fractions round dow
 
 ### `time.unix_nanos_le`
 
-Encode the current Unix nanosecond count as 16 little-endian bytes. A clock before the epoch yields sixteen zero bytes.
+Encode the current Unix nanosecond count as 16 little-endian bytes. The low 64 bits come first. A clock before the epoch yields sixteen zero bytes.
 
 ## Show local time for a UTC instant
 

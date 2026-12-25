@@ -186,7 +186,7 @@
 
 - [Task caches](docs/api/task.md) update access order without a linear scan and release displaced values outside the lock. An exhausted slot revision returns false on publication. RustV also controls signal consumption, group draining, worker limits and retry steps. [Task trials](docs/contract-tests.md#check-task-limits-and-cleanup) check queue ordering, cache links, revision exhaustion and cleanup after job failures. Rust hosts should use `rv_signals` and the mark operations instead of locking the former set alias.
 
-- RustV converts [wall and monotonic clock readings](docs/api/time.md) to whole milliseconds, including overflow checks at the end of the Unix timestamp range.
+- RustV converts [wall and monotonic clock readings](docs/api/time.md) to whole milliseconds, including overflow checks at the end of the Unix timestamp range. It also encodes the full 16-byte nanosecond value, including the carry into the upper word.
 
 - [Path queries](docs/api/fs.md#fsexists) retry interrupted existence, directory and canonical name lookups. RustV makes a single removal attempt so an interruption cannot cause an automatic retry on a replacement entry. [Directory creation](docs/api/fs.md#fscreate_dirs) tracks missing ancestors by offset and checks for concurrent directory creation.
 

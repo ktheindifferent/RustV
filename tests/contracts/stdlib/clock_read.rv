@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 use std time;
+use std bytes as buf;
+use std encoding;
 
 fn wall_clock() -> result<(int,int)> { ok((23,76543210)) }
 fn elapsed_clock() -> (int,int) { (8,76543210) }
@@ -26,6 +28,26 @@ fn test_read_clocks() -> result<unit> {
         let expected = seconds*1000 + nanos/1000000;
         test.equal(_wall_ms(ok((seconds,nanos)))?,expected);
         test.equal(_elapsed_ms(seconds,nanos),expected);
+        ok(())
+    })
+}
+
+fn test_clock_nanosecond_carry() -> result<unit> {
+    let zero = hex"00000000000000000000000000000000";
+    test.equal(_wall_nanos(err("before epoch")),zero);
+    test.equal(_wall_nanos(ok((0,0))),zero);
+    test.equal(_wall_nanos(ok((18446744073,709551615))),hex"ffffffffffffffff0000000000000000");
+    test.equal(_wall_nanos(ok((18446744073,709551616))),hex"00000000000000000100000000000000");
+    test.equal(_wall_nanos(ok((MAX_INT,999999999))),hex"ffffffffffffffffffc99a3b00000000");
+    test.equal(_wall_nanos(ok((0x123456789abcdef0,987654321))),hex"b1c827af18c7711cc7113d0400000000");
+    test.equal(unix_nanos_le(),_wall_nanos(wall_clock()));
+    test.equal(buf.len(time.unix_nanos_le()),16);
+    trials(|n| {
+        let seconds = n%18446744073;
+        let nanos = draw(n,0)%1000000000;
+        let raw = _wall_nanos(ok((seconds,nanos)));
+        test.equal(encoding.read_uint_le(raw,0,8),some(seconds*1000000000 + nanos));
+        test.equal(encoding.read_uint_le(raw,8,8),some(0));
         ok(())
     })
 }

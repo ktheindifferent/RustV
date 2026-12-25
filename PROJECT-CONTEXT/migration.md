@@ -503,7 +503,7 @@ also checks rejection of a Unix source link with trailing separators.
 `core/time.rv` parses [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6)
 and uses `core/utc.rv` and `core/calendar.rv` for formatting. Check the UTC
 date after adjusting the offset and truncate fractions to milliseconds.
-`stdlib/modules/time.rs` supplies seconds and fractional nanoseconds. `core/time/clock_read.rv` converts both clocks to milliseconds. Test overflow at the last representable millisecond with `python3 tools/contracts.py stdlib.clock_read`. Keep the formatter compatible
+`stdlib/modules/time.rs` supplies seconds and fractional nanoseconds. `core/time/clock_read.rv` converts both clocks to milliseconds and multiplies 32-bit halves for the 16-byte nanosecond timestamp. Test overflow at the last representable millisecond with `python3 tools/contracts.py stdlib.clock_read`. Keep the formatter compatible
 with 0.0.2 `emit-sync` for [file metadata](library.md#file-metadata).
 The helper takes a sign and a duration so that a nanosecond before the
 Unix epoch lands on the final second of 1969.

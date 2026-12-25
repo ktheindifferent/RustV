@@ -22,14 +22,6 @@ mod clock {
     include!(env!("RUSTV_TIME_RS"));
 }
 pub use clock::{
-    rv_format_rfc3339, rv_format_utc, rv_format_zoned, rv_now_rfc3339, rv_parse_rfc3339,
-    rv_zone_offset, rv_unix_ms, rv_monotonic_ms,
+    rv_format_rfc3339, rv_format_utc, rv_format_zoned, rv_monotonic_ms, rv_now_rfc3339,
+    rv_parse_rfc3339, rv_unix_ms, rv_unix_nanos_le, rv_zone_offset,
 };
-
-pub async fn rv_unix_nanos_le() -> std::sync::Arc<[u8]> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    std::sync::Arc::from(nanos.to_le_bytes().as_slice())
-}
