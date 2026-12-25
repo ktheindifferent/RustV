@@ -520,3 +520,25 @@ async fn repeated_empty_group_polls_stay_distinct_from_a_timeout() {
         assert_eq!(first_poll(rv_next_timeout(empty.clone(), 0)).await, Ok(Some(None)));
     }
 }
+
+#[tokio::test]
+async fn slot_storage_accepts_payloads_without_clone() {
+    struct Owned(u64);
+    let store = Slot::<Owned>::default();
+    let snapshot = ReadSlot {
+        p_revision: 0,
+        p_value: Some(Owned(41)),
+    };
+    let original = snapshot.p_value.unwrap();
+    assert_eq!(original.0, 41);
+    assert!(rv_slot_publish(store.clone(), snapshot.p_revision, original).await);
+    assert!(!rv_slot_publish(store, 0, Owned(42)).await);
+
+    let shared = rv_slot::<String>().await;
+    let initial = rv_slot_read(shared.clone()).await;
+    assert_eq!((initial.p_revision, initial.p_value), (0, None));
+    assert!(rv_slot_publish(shared.clone(), 0, "first".into()).await);
+    let first = rv_slot_read(shared.clone()).await;
+    assert!(rv_slot_publish(shared, 1, "next".into()).await);
+    assert_eq!((first.p_revision, first.p_value.as_deref()), (1, Some("first")));
+}

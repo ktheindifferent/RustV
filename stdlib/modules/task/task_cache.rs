@@ -123,7 +123,7 @@ pub struct ReadSlot<T> {
 }
 impl<T> Default for Slot<T> {
     fn default() -> Self {
-        Slot(Arc::new(Mutex::new((0, None))))
+        Slot(Arc::new(Mutex::new((state::rv_slot(), None))))
     }
 }
 pub async fn rv_slot<T>() -> Slot<T> {
@@ -131,9 +131,10 @@ pub async fn rv_slot<T>() -> Slot<T> {
 }
 pub async fn rv_slot_read<T: Clone>(slot: Slot<T>) -> ReadSlot<T> {
     let current = slot.0.lock().unwrap();
+    let value = state::rv_slot_read(current.0, || current.1.clone());
     ReadSlot {
-        p_revision: current.0,
-        p_value: current.1.clone(),
+        p_revision: value.p_revision,
+        p_value: value.p_value,
     }
 }
 pub async fn rv_slot_publish<T>(slot: Slot<T>, expected: u64, value: T) -> bool {

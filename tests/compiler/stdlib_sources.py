@@ -277,6 +277,7 @@ def main():
     assert {"task.select", "task.select_pair"} <= set(functions["task"]["rustv"])
     assert {"task.retry", "task.retry_until"} <= set(functions["task"]["rustv"])
     assert {"task.try_map", "task.map_limit", "task.parallel_map"} <= set(functions["task"]["rustv"])
+    assert {"task.slot", "task.slot_read", "task.slot_publish"} <= set(functions["task"]["rustv"])
     assert "task.cpu_count" in functions["task"]["rustv"]
     assert len(functions["terminal"]["rustv"]) == 6 and not functions["terminal"]["other"]
     assert not any(item["name"] in {"terminal.Colors", "terminal.Size"} for item in api)

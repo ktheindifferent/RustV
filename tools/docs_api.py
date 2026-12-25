@@ -175,7 +175,7 @@ ADAPTER_SIGNATURES = {
     "task.try_map", "task.map_limit", "task.parallel_map",
     "task.gather", "task.try_gather", "task.mark", "task.marked", "task.take_mark", "task.signals",
     "task.cache", "task.cache_get", "task.cache_put", "task.cache_peek", "task.cache_clear",
-    "task.cache_remove", "task.cache_keys", "task.slot_publish",
+    "task.cache_remove", "task.cache_keys", "task.slot_publish", "task.slot", "task.slot_read",
     "io.local_read_line", "io.local_write_line", "io.local_forward_stdin", "io.local_bind", "io.local_connect", "io.local_accept",
     "io.write", "io.write_bytes", "io.write_text", "io.flush",
     "io.with_reader", "io.with_writer",

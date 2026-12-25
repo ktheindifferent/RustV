@@ -110,6 +110,17 @@ fn take_mark(mut _Marks signals, text key) -> (_Marks, bool) {
     (signals, pending)
 }
 
+// The mutex retains the payload separately so publication can release
+// a displaced value after unlocking. No payload exists at revision zero.
+struct _ReadSlot<T>(int revision, option<T> value);
+
+fn slot() -> int { 0 }
+
+fn slot_read<T>(int revision, fn() -> option<T> copy_value) -> _ReadSlot<T> {
+    if revision == slot() { return _ReadSlot(revision, none::<T>()); }
+    _ReadSlot(revision, copy_value())
+}
+
 // Never wrap a revision back to one a reader could have observed.
 fn slot_publish(int revision, int expected) -> option<int> {
     if revision != expected || revision == 0xffffffffffffffff { return none(); }
