@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(rv_scanner)]
+#[allow(unused, nonstandard_style)]
+#[path = "../../../build/scanner.rs"]
+mod scanner;
 #[path = "../../../bootstrap/catalog_index.rs"]
 mod catalog_index;
 use catalog_index::Index;

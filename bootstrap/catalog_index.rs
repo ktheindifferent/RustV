@@ -2,6 +2,8 @@
 //! Lazy binary search in a sorted, tab-separated string. A lookup visits
 //! only the lines on its search path. The editor can still read every row
 //! in order without populating the compiler's lookup cache.
+#[cfg(rv_scanner)]
+use super::scanner;
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 
@@ -19,6 +21,16 @@ struct Entry<T> {
     after: Index<T>,
 }
 
+#[cfg(rv_scanner)]
+fn columns(line: &'static str) -> Columns {
+    let (first, second) = scanner::rv_catalog_columns(line.len() as u64, |i| {
+        line.as_bytes()[i as usize].into()
+    }).expect("invalid API row");
+    let (first, second) = (first as usize, second as usize);
+    (&line[..first], &line[first+1..second], line.get(second+1..).unwrap_or(""))
+}
+
+#[cfg(not(rv_scanner))]
 fn columns(line: &'static str) -> Columns {
     let (module, rest) = line.split_once('\t').expect("invalid API row");
     let (name, values) = rest.split_once('\t').unwrap_or((rest, ""));
@@ -40,6 +52,19 @@ impl<T> Index<T> {
             .map(columns)
     }
 
+    #[cfg(rv_scanner)]
+    fn split(&self) -> Option<Box<Entry<T>>> {
+        let bytes = self.source.as_bytes();
+        let row = scanner::rv_catalog_pivot(bytes.len() as u64, |i| bytes[i as usize].into())?;
+        Some(Box::new(Entry {
+            columns: columns(&self.source[row.p_start as usize..row.p_end as usize]),
+            value: OnceLock::new(),
+            before: Self::new(&self.source[..row.p_before as usize]),
+            after: Self::new(&self.source[row.p_after as usize..row.p_limit as usize]),
+        }))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn split(&self) -> Option<Box<Entry<T>>> {
         let mut source = self.source;
         while !source.is_empty() {

@@ -352,6 +352,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	python3 tools/standard_signatures.py
 	rustc --edition=2021 --test tests/programs/runtime/catalog_index.rs -o build/test-catalog-index
 	build/test-catalog-index
+	rustc --edition=2021 --cfg rv_scanner --test tests/programs/runtime/catalog_index.rs -o build/test-catalog-rows
+	build/test-catalog-rows
 	python3 tests/stages/inference.py
 	python3 tests/stages/inference_holes.py
 	python3 tests/stages/inference_graphs.py

@@ -138,3 +138,39 @@ fn catalog_target(int size, bool modules_only, fn(int) -> int byte) -> option<(i
     } else { return none(); }
     some((start, end, end+5))
 }
+
+// A row starts with module and name. The remaining tab-separated
+// columns belong to that catalog and may include empty fields.
+fn catalog_columns(int size, fn(int) -> int byte) -> option<(int,int)> {
+    let mut first = 0;
+    while first < size && byte(first) != 9 { first += 1; }
+    if first == size { return none(); }
+    let mut second = first + 1;
+    while second < size && byte(second) != 9 { second += 1; }
+    some((first,second))
+}
+
+// The midpoint may be inside a multibyte scalar. Only split on LF.
+// Skip comments to the right. If that entire suffix was empty, retry
+// on the shorter prefix and keep its end as the upper search bound.
+struct CatalogRow(int before, int start, int end, int after, int limit);
+
+fn catalog_pivot(mut int size, fn(int) -> int byte) -> option<CatalogRow> {
+    while size > 0 {
+        let mut before = size/2;
+        while before > 0 && byte(before-1) != 10 { before -= 1; }
+        let mut start = before;
+        while start < size {
+            let mut end = start;
+            while end < size && byte(end) != 10 { end += 1; }
+            let next = if end < size { end+1 } else { end };
+            if end > start && byte(end-1) == 13 { end -= 1; }
+            if start < end && byte(start) != 35 {
+                return some(CatalogRow(before,start,end,next,size));
+            }
+            start = next;
+        }
+        size = before;
+    }
+    none()
+}

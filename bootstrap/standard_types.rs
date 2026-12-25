@@ -5,6 +5,8 @@
 use super::{Header, Shape};
 use std::sync::OnceLock;
 
+#[cfg(rv_scanner)]
+use super::super::scanner;
 #[path = "catalog_index.rs"]
 mod catalog_index;
 use catalog_index::Index;

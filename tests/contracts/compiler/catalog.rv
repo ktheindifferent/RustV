@@ -187,3 +187,44 @@ fn test_catalog_targets() -> result<unit> {
         ok(())
     })
 }
+
+fn row_pivot(text source) -> option<CatalogRow> {
+    let size = utf8.byte_len(source);
+    catalog_pivot(size, |i| {
+        test.expect(i < size, "pivot read past end");
+        text_byte_at(source,i)
+    })
+}
+
+fn test_catalog_rows() -> result<unit> {
+    for empty in ["", "\r\n\n", "#", "# header\n# end", "\r\n# unused\r\n"] {
+        test.expect(is_none(row_pivot(empty)), "blank or comment only");
+    }
+    let single = "λ\t🌱";
+    let some(pivot) = row_pivot(single) else { return err("missing row"); };
+    test.equal(single[pivot.start..pivot.end], single);
+    test.equal(pivot.after, utf8.byte_len(single));
+    let suffix = "a\tb\n# a long trailing comment with no newline";
+    let some(last) = row_pivot(suffix) else { return err("missing final record"); };
+    test.equal(suffix[last.start..last.end], "a\tb");
+    test.equal((last.before,last.after,last.limit), (0,4,4));
+    test.equal(catalog_columns(4, |i| 97), none::<(int,int)>());
+    test.equal(catalog_columns(1, |i| 9), some((0,1)));
+    trials(|n| {
+        let first = "λ"+int_text(n);
+        let second = "item🌱"+int_text(draw(n,0));
+        let end = utf8.byte_len(first);
+        let row = first+"\t"+second;
+        let size = utf8.byte_len(row);
+        let line = row+"\tvalue\tmore";
+        test.equal(catalog_columns(size, |i| text_byte_at(row,i)), some((end,size)));
+        test.equal(catalog_columns(utf8.byte_len(line), |i| text_byte_at(line,i)), some((end,size)));
+        let newline = if n%2 == 0 { "\r\n" } else { "\n" };
+        let data = utf8.repeat("# ignored"+newline,n%5)+newline+line+newline+utf8.repeat("# end\n",n%11);
+        let some(part) = row_pivot(data) else { return err("row surrounded by comments"); };
+        test.equal(data[part.start..part.end], line);
+        test.expect(part.before <= part.start && part.end <= part.after &&
+                    part.after <= part.limit && part.limit <= utf8.byte_len(data), "catalog bounds");
+        ok(())
+    })
+}
