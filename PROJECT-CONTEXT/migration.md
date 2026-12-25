@@ -595,6 +595,9 @@ for one byte, two bytes, a split text delimiter and a miss. The matching
 `core/hash/hash_files.rv` checks the requested pool size before spawning any
 threads. The reader retries interruptions and commits only nonempty pages. Test simulated
 32-bit and 64-bit limits with `python3 tools/contracts.py stdlib.hash`.
+The same suite checks `mapped` at exact batch boundaries and injects failures
+at each step. Retire the oldest reply before reusing its buffer. Reserve one
+streaming byte after all full batches so truncation fails on an exact read.
 
 `core/sha1.rv` and `core/sha256.rv` share the block and length code in
 `core/hash/digest_blocks.rv`. See [FIPS 180-4, sections 5 and 6](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf).

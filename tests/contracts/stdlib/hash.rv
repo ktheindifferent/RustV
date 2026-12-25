@@ -226,3 +226,72 @@ fn test_hash_reader_steps() -> result<unit> {
         ok(())
     })
 }
+
+fn test_hash_file_order() -> result<unit> {
+    test.equal(_batches(0, 5, 8), 0);
+    test.equal(_batches(13, 5, 8), 0);
+    test.equal(_batches(14, 5, 8), 1);
+    test.equal(_batches(MAX_INT, 0, 65536), (MAX_INT-1)/65536);
+    test.equal(mapped(7, 13, 5, 8, 2, |state, action| err("unexpected job"))?, 7);
+    let mut jobs = list<_FileStep>();
+    let count = mapped(0, 30, 5, 8, 2, |state, action| {
+        push(jobs, action);
+        ok(state + 1)
+    })?;
+    test.equal(count, 9);
+    test.equal(jobs, [_FileStep::Feed(5), _FileStep::Begin, _FileStep::Submit(0),
+                      _FileStep::Submit(1), _FileStep::Join(true), _FileStep::Submit(1),
+                      _FileStep::Join(false), _FileStep::Join(false), _FileStep::Feed(1)]);
+    for fail in 0..count {
+        let mut seen = 0;
+        let result = mapped(0, 30, 5, 8, 2, |state, action| {
+            seen += 1;
+            if state == fail { return err("stopped"); }
+            ok(state + 1)
+        });
+        test.equal(result, err("stopped"));
+        test.equal(seen, fail+1);
+    }
+    trials(|n| {
+        let workers = 1+n%5;
+        let head = draw(n, 0)%8;
+        let size = draw(n, 1)%192;
+        let mut pending = 0;
+        let mut sent = 0;
+        let mut joined = 0;
+        let mut reused = 0;
+        let bytes = mapped(0, size, head, 8, workers, |position, action| {
+            match action {
+                _FileStep::Feed(count) { ok(position+count) }
+                _FileStep::Begin { ok(position) }
+                _FileStep::Submit(index) {
+                    test.equal(index, pending);
+                    pending += 1;
+                    sent += 1;
+                    test.expect(pending <= workers, "bounded queue");
+                    ok(position + 8)
+                }
+                _FileStep::Join(recycle) {
+                    test.expect(pending > 0, "no unmatched receive");
+                    if recycle {
+                        test.equal(pending, workers);
+                        reused += 1;
+                    }
+                    pending -= 1;
+                    joined += 1;
+                    ok(position)
+                }
+            }
+        })?;
+        test.equal(sent, joined);
+        test.equal(pending, 0);
+        test.equal(reused, if sent > workers { sent - workers } else { 0 });
+        if size <= head+8 {
+            test.equal(bytes, 0);
+        } else {
+            test.equal(bytes, head+8*sent+1);
+            test.expect(bytes <= size && size-bytes < 8, "only a partial page remains");
+        }
+        ok(())
+    })
+}

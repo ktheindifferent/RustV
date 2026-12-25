@@ -17,3 +17,34 @@ fn read<T>(mut T state, mut fn() -> result<option<int>> receive,
         state = feed(state, count);
     }
 }
+
+// The final byte must be available for streaming, even after an exact
+// number of batches. Do not count a complete batch ending right at EOF.
+fn _batches(int size, int prefix, int width) -> int {
+    if size <= prefix { return 0; }
+    (size - prefix - 1)/width
+}
+
+eq enum _FileStep { Feed(int), Begin, Submit(int), Join(bool) }
+
+// Retire the oldest result before reusing its page. The pending count
+// passed to Submit is relative to the last committed position.
+fn mapped<T>(mut T state, int size, int prefix, int width, int workers,
+             mut fn(T,_FileStep) -> result<T> step) -> result<T> {
+    let batches = _batches(size, prefix, width);
+    if batches == 0 { return ok(state); }
+    if prefix != 0 { state = step(state, _FileStep::Feed(prefix))?; }
+    state = step(state, _FileStep::Begin)?;
+    let mut pending = 0;
+    for i in 0..batches {
+        if pending == workers {
+            state = step(state, _FileStep::Join(true))?;
+            pending -= 1;
+        }
+        state = step(state, _FileStep::Submit(pending))?;
+        pending += 1;
+    }
+    for i in 0..pending { state = step(state, _FileStep::Join(false))?; }
+    // A concurrent truncation must fail before finalizing an empty leaf.
+    step(state, _FileStep::Feed(1))
+}

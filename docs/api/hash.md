@@ -108,7 +108,7 @@ Create a reusable parallel hashing pool. Zero requests the available CPU count o
 
 ### `hash.mapped`
 
-Hash a file using the supplied worker pool and return the updated state. `mapped` now reads bounded blocks. Workers hash independent 64 KiB batches and join them in file order. Keep the source unchanged while it is being read. File access errors propagate.
+Hash a file using the supplied worker pool and return the updated state. `mapped` now reads bounded blocks. Workers hash independent 64 KiB batches. Each call keeps at most one batch per worker in flight and joins them in file order. Keep the source unchanged while it is being read. File access errors propagate.
 
 ## Check a compressed stream
 

@@ -137,7 +137,7 @@ ADAPTER_SIGNATURES = {
     "sdl.write_uint", "sdl.write_int",
     "document.extract", "document.extract_for", "document.capabilities", "document.profile",
     "desktop.open", "desktop.virtual", "desktop.resume_virtual", "desktop.next", "desktop.update", "desktop.snapshot",
-    "hash.pool", "hash.read",
+    "hash.pool", "hash.read", "hash.mapped",
     "process.shell_text", "process.finish", "process.run_inherited", "process.next_line",
     "process.start_program", "process.start_self", "process.pipe_self", "process.background_self",
     "process.pipe_read", "process.pipe_write", "process.pipe_wait",

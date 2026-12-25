@@ -92,47 +92,55 @@ fn stopped() -> io::Error {
     io::Error::other("hash worker stopped")
 }
 
-fn parallel(mut state: engine::rv_Blake3, mut file: File, pool: &Workers) -> io::Result<Blake3> {
-    let batch = engine::rv__b3_batch();
-    let prefix = engine::rv__b3_prefix(state.clone());
-    let batches = file.metadata()?.len().saturating_sub(prefix + 1) / batch;
-    if batches == 0 {
-        return read_more(state, file);
-    }
-    let page_size = batch as usize;
-    if prefix != 0 {
-        let mut head = vec![0; prefix as usize];
-        file.read_exact(&mut head)?;
-        state = engine::rv__b3_feed(state, View::Read(&head));
-    }
-    state = engine::rv__b3_begin(state);
-    let mut pending = VecDeque::<mpsc::Receiver<Done>>::new();
-    let send = pool.send.as_ref().ok_or_else(stopped)?;
-    for _ in 0..batches {
-        let mut page = if pending.len() == pool.handles.len() {
-            let oldest = pending.pop_front().ok_or_else(stopped)?;
-            let (branch, page) = oldest.recv().map_err(|_| stopped())?;
-            state = engine::rv__b3_join(state, branch);
-            page
-        } else {
-            vec![0; page_size]
-        };
-        file.read_exact(&mut page)?;
-        let job = engine::rv__b3_job(state.clone(), pending.len() as u64);
-        let (reply, result) = mpsc::channel();
-        send.send(Work { job, page, reply })
-            .map_err(|_| stopped())?;
-        pending.push_back(result);
-    }
-    for result in pending {
-        let (branch, _) = result.recv().map_err(|_| stopped())?;
-        state = engine::rv__b3_join(state, branch);
-    }
+fn parallel(state: engine::rv_Blake3, mut file: File, pool: &Workers) -> io::Result<Blake3> {
+    use engine::rv__FileStep as Step;
 
-    // A concurrent truncation must never finalize an empty phantom leaf.
-    let mut tail = [0];
-    file.read_exact(&mut tail)?;
-    read_more(engine::rv__b3_feed(state, View::Read(&tail)), file)
+    let size = file.metadata()?.len();
+    let prefix = engine::rv__b3_prefix(state.clone());
+    let batch = engine::rv__b3_batch();
+    let mut pending = VecDeque::<mpsc::Receiver<Done>>::new();
+    let mut recycled = None;
+    let mut transfer = |state: engine::rv_Blake3, step| -> io::Result<engine::rv_Blake3> {
+        match step {
+            Step::v_Feed(count) => {
+                let mut part = vec![0; count as usize];
+                file.read_exact(&mut part)?;
+                Ok(engine::rv__b3_feed(state, View::Read(&part)))
+            }
+            Step::v_Begin => Ok(engine::rv__b3_begin(state)),
+            Step::v_Submit(index) => {
+                let mut page = recycled.take().unwrap_or_else(|| vec![0; batch as usize]);
+                file.read_exact(&mut page)?;
+                let job = engine::rv__b3_job(state.clone(), index);
+                let (reply, result) = mpsc::channel();
+                pool.send
+                    .as_ref()
+                    .ok_or_else(stopped)?
+                    .send(Work { job, page, reply })
+                    .map_err(|_| stopped())?;
+                pending.push_back(result);
+                Ok(state)
+            }
+            Step::v_Join(reuse) => {
+                let oldest = pending.pop_front().ok_or_else(stopped)?;
+                let (branch, page) = oldest.recv().map_err(|_| stopped())?;
+                if reuse {
+                    recycled = Some(page);
+                }
+                Ok(engine::rv__b3_join(state, branch))
+            }
+        }
+    };
+    let state = engine::rv_mapped(
+        state,
+        size,
+        prefix,
+        batch,
+        pool.handles.len() as u64,
+        |state, step| transfer(state, step).map_err(|e| e.to_string()),
+    )
+    .map_err(io::Error::other)?;
+    read_more(state, file)
 }
 
 pub fn rv_mapped(state: Blake3, path: PathBuf, pool: Pool) -> TaskFuture<Result<Blake3, String>> {
