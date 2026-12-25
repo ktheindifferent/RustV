@@ -106,3 +106,35 @@ fn catalog_reference(text owner, text name, option<text> candidate) -> text {
     }
     spelling_hint("unknown function `" + label + "`",candidate)
 }
+
+// Return the two module boundaries and the first byte of the item.
+// Core calls have no written module. A module-only lookup starts after
+// rustv_modules::, even when the module name itself starts with rv_.
+fn catalog_target(int size, bool modules_only, fn(int) -> int byte) -> option<(int,int,int)> {
+    if !modules_only && size >= 3 && byte(0) == 114 && byte(1) == 118 && byte(2) == 95 {
+        return some((0,0,3));
+    }
+    if size < 12 { return none(); }
+    let first = if modules_only { 15 } else { 7 };
+    let mut end = first;
+    while end <= size-5 {
+        if byte(end) == 58 && byte(end+1) == 58 && byte(end+2) == 114 &&
+           byte(end+3) == 118 && byte(end+4) == 95 { break; }
+        end += 1;
+    }
+    if end > size-5 { return none(); }
+    let mut start = 0;
+    if end >= 15 {
+        for i in 0..15 { if byte(i) != text_byte_at("rustv_modules::",i) { return none(); } }
+        start = 15;
+    } else if end == 7 {
+        for i in 0..7 { if byte(i) != text_byte_at("lantern",i) { return none(); } }
+    } else if end == 11 {
+        for i in 0..11 { if byte(i) != text_byte_at("rustv_audio",i) { return none(); } }
+        start = 6;
+    } else if end == 13 {
+        for i in 0..13 { if byte(i) != text_byte_at("rustv_parquet",i) { return none(); } }
+        start = 6;
+    } else { return none(); }
+    some((start, end, end+5))
+}

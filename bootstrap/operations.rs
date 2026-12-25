@@ -63,6 +63,12 @@ pub(super) fn prelude_value(target: &str) -> bool {
 
 // Look up the signature while choosing the call form. The parser keeps
 // that decision until it has finished reading nested arguments.
+#[cfg(rv_scanner)]
+fn library_name(target: &str) -> Option<(&str, &str)> {
+    semantic_types::catalog_target(target, true)
+}
+
+#[cfg(not(rv_scanner))]
 fn library_name(target: &str) -> Option<(&str, &str)> {
     target.strip_prefix("rustv_modules::")?.split_once("::rv_")
 }

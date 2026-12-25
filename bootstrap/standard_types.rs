@@ -311,6 +311,23 @@ fn parse(types: &str) -> Header {
     }
 }
 
+#[cfg(rv_scanner)]
+pub(crate) fn catalog_target(target: &str, modules_only: bool) -> Option<(&str, &str)> {
+    let (first, end, item) = super::super::scanner::rv_catalog_target(
+        target.len() as u64,
+        modules_only,
+        |i| target.as_bytes()[i as usize].into(),
+    )?;
+    let module = if end == 0 { "core" } else { &target[first as usize..end as usize] };
+    Some((module, &target[item as usize..]))
+}
+
+#[cfg(rv_scanner)]
+fn standard_name(target: &str) -> Option<(&str, &str)> {
+    catalog_target(target, false)
+}
+
+#[cfg(not(rv_scanner))]
 fn standard_name(target: &str) -> Option<(&str, &str)> {
     if let Some(name) = target.strip_prefix("rv_") {
         return Some(("core", name));

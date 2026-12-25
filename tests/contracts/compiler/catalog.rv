@@ -146,3 +146,44 @@ fn test_catalog_callback_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn target_bounds(text target, bool modules) -> option<(int,int,int)> {
+    let size = utf8.byte_len(target);
+    catalog_target(size, modules, |i| {
+        test.expect(i < size, "target read past end");
+        text_byte_at(target,i)
+    })
+}
+
+fn test_catalog_targets() -> result<unit> {
+    test.equal(target_bounds("rv_print", false), some((0,0,3)));
+    test.equal(target_bounds("lantern::rv_draw", false), some((0,7,12)));
+    test.equal(target_bounds("rustv_audio::rv_mix", false), some((6,11,16)));
+    test.equal(target_bounds("rustv_parquet::rv_row", false), some((6,13,18)));
+    test.equal(target_bounds("rustv_modules::rv_x::rv_y", false), none());
+    test.equal(target_bounds("rustv_modules::rv_x::rv_y", true), some((15,19,24)));
+    for word in ["rv_print","lantern::rv_draw","rustv_audio::rv_mix","rustv_parquet::rv_row"] {
+        test.equal(target_bounds(word,true),none());
+    }
+    for word in ["", "x", "::rv_call", "rustv_modules::rv_", "rustv_modules:abc::rv_x",
+                 "rustv_modules:::rv_x::rv_y", "rustv_parqueX::rv_row", "lantern::rx_"] {
+        test.equal(target_bounds(word,false),none());
+    }
+    trials(|n| {
+        let owner = "δ"+int_text(n);
+        let path = "rustv_modules::"+owner;
+        let name = path + "::rv_φ::rv_more";
+        let end = utf8.byte_len(path);
+        for strict in [true,false] {
+            test.equal(target_bounds(name,strict),some((15,end,end+5)));
+            for stop in 0..end+5 {
+                let value = catalog_target(stop,strict,|i| {
+                    test.expect(i < stop, "truncated target");
+                    text_byte_at(name,i)
+                });
+                test.equal(value,none());
+            }
+        }
+        ok(())
+    })
+}
