@@ -3,7 +3,7 @@
 //! handles serialize operations, and all device access runs off the executor.
 use crate::csv_format::{codec, from_rows, Dialect, Row, Rows};
 use crate::csv_typed::{column_names, decode_record, schema, Record};
-use crate::io::Writer;
+use crate::io::{flush_stream, write_span, Writer};
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::any::TypeId;
 use std::fs::File;
@@ -132,7 +132,7 @@ fn create_index(reader: &mut Records<File>, out: &mut impl Write) -> Result<(), 
     offsets::rv__create(
         reader.header_offset()?,
         || reader.next_offset(),
-        |word| out.write_all(&word.0).map_err(|e| e.to_string()),
+        |word| write_span(out, &word.0),
     )
 }
 
@@ -367,13 +367,13 @@ struct Sink(Writer);
 impl Write for Sink {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         self.0
-            .with_writer(|out| out.write_all(data).map_err(|e| e.to_string()))
+            .with_writer(|out| write_span(out, data))
             .map_err(io::Error::other)?;
         Ok(data.len())
     }
     fn flush(&mut self) -> io::Result<()> {
         self.0
-            .with_writer(|out| out.flush().map_err(|e| e.to_string()))
+            .with_writer(flush_stream)
             .map_err(io::Error::other)
     }
 }
@@ -391,7 +391,7 @@ struct Encoder {
 }
 
 fn send(writer: &mut BufWriter<Sink>) -> impl FnMut(Arc<[u8]>) -> Result<(), String> + '_ {
-    |line| writer.write_all(&line).map_err(|e| e.to_string())
+    |line| write_span(writer, &line)
 }
 
 #[derive(Clone)]
@@ -539,7 +539,7 @@ mod host {
             output.with_writer(|out| {
                 let mut buf = BufWriter::new(out);
                 create_index(&mut reader, &mut buf)?;
-                buf.flush().map_err(|e| e.to_string())
+                flush_stream(&mut buf)
             })
         })
         .await

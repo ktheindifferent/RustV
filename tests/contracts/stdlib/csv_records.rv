@@ -404,3 +404,30 @@ fn test_csv_typed_cursor() -> result<unit> {
         ok(())
     })
 }
+
+// Cross the buffered writer boundary inside a UTF-8 character and a
+// quoted binary field. Check the index independently of the seek reader.
+fn test_csv_buffered_index_output() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"rows.csv");
+    let index = fs.join(tmp.path,"rows.idx");
+    let mut spec = csv.dialect();
+    spec.headers = false;
+    for size in [8188,8190,8192,16383] {
+        let raw = buf.concat(encoding.bytes(text.repeat("a",size)+"雪"),hex"00ff2c220a");
+        let row = [raw,b"ok"];
+        let last = [b"end",b"done"];
+        let first = csv.encode_rows([row],spec)?;
+        let wanted = buf.concat(first,b"end,done\n");
+        let output = csv.writer(some(file),spec)?;
+        csv.write(output,row)?;
+        csv.write_many(output,[last])?;
+        csv.finish(output)?;
+        test.equal(io.read_all(io.open(file)?,buf.len(wanted))?,wanted);
+        csv.create_index(file,index,spec)?;
+        let expected = buf.join([encoding.uint_be(0,8)?,encoding.uint_be(buf.len(first),8)?,
+                                 encoding.uint_be(2,8)?],b"");
+        test.equal(io.read_all(io.open(index)?,24)?,expected);
+    }
+    ok(())
+}
