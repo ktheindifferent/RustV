@@ -59,3 +59,62 @@ fn test_closure_references() -> result<unit> {
         ok(())
     })
 }
+
+fn test_closure_captures() -> result<unit> {
+    trials(|n| {
+        let name = "n"+int_text(n);
+        let key = "p_"+name;
+        let lent = n%2==0;
+        let source = if lent { "(*"+key+")" } else { key };
+        let snapshot = "let "+key+" = Clone::clone(&"+key+"); ";
+        let local = CaptureUse(name,true,CaptureKind::Local(lent));
+        for style in [ClosureStyle::Stored,ClosureStyle::Job] {
+            let mut pending = [local];
+            let plan = closure_captures(style,true,false,|| list_pop(pending))?;
+            test.equal(plan.parts.setup,"let "+key+" = Clone::clone(&"+source+"); ");
+            test.equal(plan.parts.each,snapshot);
+            test.equal(plan.parts.loans,"");
+        }
+        for outer in [false,true] {
+            for refs in [false,true] {
+                let mut pending = [CaptureUse("list",false,CaptureKind::List),
+                    CaptureUse("run",false,CaptureKind::Writable),
+                    CaptureUse("read",false,CaptureKind::Local(false)),local];
+                let plan = closure_captures(ClosureStyle::Action,outer,refs,|| list_pop(pending))?;
+                test.equal(plan.parts.loans,key+",p_read,p_run,");
+                let place = if outer { source } else { key };
+                let pass = if outer || refs { "&mut *p_run" } else { "&mut p_run" };
+                test.equal(plan.parts.states,key+"[mut]=&mut "+place+",p_read[]=&p_read,p_run[mut]="+pass+",");
+                test.equal(plan.parts.setup,"let p_list = Clone::clone(&p_list); ");
+                test.equal(plan.parts.each,"");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_closure_capture_lifetimes() -> result<unit> {
+    trials(|n| {
+        let name = "f"+int_text(n);
+        let movable = CaptureUse(name,false,CaptureKind::Callback(true));
+        let borrow = CaptureUse(name,false,CaptureKind::Callback(false));
+        for refs in [false,true] {
+            let mut pending = [borrow];
+            let shared = closure_captures(ClosureStyle::Borrowed,false,refs,|| list_pop(pending))?;
+            test.equal(shared.parts.setup,"let p_"+name+" = Clone::clone(&p_"+name+"); ");
+            test.equal(shared.shared,if refs { [] } else { [name] });
+        }
+        let mut once = [movable];
+        let moved = closure_captures(ClosureStyle::Action,false,false,|| list_pop(once))?;
+        test.equal(moved.parts.setup,"let p_"+name+" = p_"+name+"; ");
+        test.equal(list_len(moved.shared),0);
+        for kind in [CaptureKind::Callback(false),CaptureKind::Writable,CaptureKind::Frozen] {
+            let mut pending = [movable,CaptureUse(name,false,kind)];
+            let rejected = closure_captures(ClosureStyle::Stored,false,false,|| list_pop(pending));
+            let err(message) = rejected else { return err("a borrowed callback escaped"); };
+            test.equal(message,"stored function cannot capture borrowed callback "+name);
+            test.equal(list_len(pending),1);
+        }
+        ok(())
+    })
+}

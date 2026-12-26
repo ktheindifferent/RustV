@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A stored value owns snapshots. Jobs copy them per invocation. An
 // action instead lends state for the duration of a single call.
-enum ClosureStyle { Stored, Borrowed, Action, Job }
+eq enum ClosureStyle { Stored, Borrowed, Action, Job }
 struct ClosureParts(text setup, text each, text states, text loans);
 
 // Keep the return annotation on an owned synchronous closure. An async
@@ -67,4 +67,62 @@ fn closure_action(text callback, int arity) -> text {
     let names = [for i in 0..arity { "arg"+int_text(i) }];
     "{ let action = "+callback+"; RvDirect(async move |"+tuple_type(names)+"| action("+
         text_join(names,",")+").await) }"
+}
+
+// A use is resolved by the parser and visited once in binding-name order.
+// A list with a single owner cannot be lent using ordinary local syntax.
+enum CaptureKind { Local(bool), List, Callback(bool), Writable, Frozen }
+struct CaptureUse(text name, bool write, CaptureKind kind);
+struct CapturePlan(ClosureParts parts, list<text> shared);
+
+// Stop on the first invalid borrowed callback. Earlier uses have already
+// contributed their access and send bounds to the enclosing function.
+fn closure_captures(ClosureStyle style, bool outer_action, bool callback_refs,
+                    mut fn() -> option<CaptureUse> take) -> result<CapturePlan> {
+    let owned = style == ClosureStyle::Stored || style == ClosureStyle::Job;
+    let mut setup = "";
+    let mut each = "";
+    let mut states = "";
+    let mut loans = "";
+    let mut shared = list<text>();
+    while let some(item) = take() {
+        let local = "p_"+item.name;
+        let mut place = local;
+        let mut loan = "";
+        let mut write = item.write;
+        let mut rejected = false;
+        match item.kind {
+            CaptureKind::Local(lent) {
+                if outer_action && lent { place = "(*"+local+")"; }
+                if style == ClosureStyle::Action {
+                    loan = if write { "&mut "+place } else { "&"+place };
+                }
+            }
+            CaptureKind::List {}
+            CaptureKind::Writable {
+                if style == ClosureStyle::Action {
+                    loan = callback_loan(item.name,outer_action || callback_refs);
+                    write = true;
+                } else { rejected = true; }
+            }
+            CaptureKind::Callback(movable) {
+                if owned { rejected = true; }
+                else if movable {
+                    text_append(setup,"let "+local+" = "+local+"; ");
+                    continue;
+                } else if !callback_refs { push(shared,item.name); }
+            }
+            CaptureKind::Frozen { rejected = true; }
+        }
+        if rejected { return err("stored function cannot capture borrowed callback "+item.name); }
+        if loan != "" {
+            let kind = if write { "mut" } else { "" };
+            text_append(loans,local+",");
+            text_append(states,local+"["+kind+"]="+loan+",");
+            continue;
+        }
+        text_append(setup,"let "+local+" = Clone::clone(&"+place+"); ");
+        if owned { text_append(each,"let "+local+" = Clone::clone(&"+local+"); "); }
+    }
+    ok(CapturePlan(ClosureParts(setup,each,states,loans),shared))
 }

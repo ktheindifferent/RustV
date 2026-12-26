@@ -4,10 +4,22 @@
 use super::super::{inference::Id, semantic_types};
 use super::{Binding, ClosureMode, Parser, Result, Scope};
 use std::collections::BTreeMap;
+#[cfg(not(rv_scanner))]
 use std::fmt::Write;
 
 #[cfg(rv_scanner)]
 use super::syntax;
+
+#[cfg(rv_scanner)]
+fn closure_style(mode: ClosureMode) -> syntax::rv_ClosureStyle {
+    use syntax::rv_ClosureStyle as Style;
+    match mode {
+        ClosureMode::Stored => Style::v_Stored,
+        ClosureMode::Action { .. } => Style::v_Action,
+        ClosureMode::Job(_) => Style::v_Job,
+        ClosureMode::Borrowed { .. } => Style::v_Borrowed,
+    }
+}
 
 #[cfg(not(rv_scanner))]
 fn arguments(n: usize) -> Vec<String> {
@@ -160,9 +172,50 @@ impl Parser {
     }
 
     pub(super) fn cleanup_captures(&mut self, scope: &Scope, uses: Uses) -> Result<String> {
-        Ok(self.captures(scope, uses, ClosureMode::Stored, false)?.setup)
+        let captures = self.captures(scope, uses, ClosureMode::Stored, false)?;
+        #[cfg(rv_scanner)]
+        { Ok(captures.p_setup) }
+        #[cfg(not(rv_scanner))]
+        { Ok(captures.setup) }
     }
 
+    #[cfg(rv_scanner)]
+    fn captures(
+        &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, escaping: bool,
+    ) -> Result<syntax::rv_ClosureParts> {
+        use syntax::{rv_CaptureKind as Kind, rv_CaptureUse};
+        let implicit = matches!(mode, ClosureMode::Borrowed { writable, .. } if writable || self.synchronous);
+        let owned = matches!(mode, ClosureMode::Stored | ClosureMode::Job(_));
+        let mut uses = std::mem::take(&mut *uses.borrow_mut()).into_iter();
+        let next = || loop {
+            let (name, (pos, write)) = uses.next()?;
+            let Some(binding) = scope.bindings.get(&name) else { continue };
+            scope.access(&name, pos, write);
+            if implicit { continue; }
+            if escaping && owned {
+                if let Some(&ty) = scope.bindings.ty(&name) {
+                    self.declarations.typing.graph.bound(pos, ty, "send", None);
+                }
+            }
+            let kind = match binding {
+                Binding::Immutable | Binding::Mutable => Kind::v_Local(false),
+                Binding::Lent { .. } => Kind::v_Local(true),
+                Binding::LocalList { .. } => Kind::v_List,
+                Binding::Callback { writable: true, .. } => Kind::v_Writable,
+                Binding::Callback { writable: false, .. } =>
+                    Kind::v_Callback(!owned && self.move_callback(scope, pos, &name)),
+                Binding::FrozenCallback => Kind::v_Frozen,
+            };
+            return Some(rv_CaptureUse { p_name: name, p_write: write, p_kind: kind });
+        };
+        let result = syntax::rv_closure_captures(
+            closure_style(mode), scope.action, scope.callback_refs, next,
+        )?;
+        self.shared_callbacks.extend(result.p_shared.into_vec());
+        Ok(result.p_parts)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn captures(
         &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, escaping: bool,
     ) -> Result<Captures> {
@@ -342,6 +395,7 @@ impl Parser {
     }
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 struct Captures {
     setup: String,
@@ -350,6 +404,7 @@ struct Captures {
     args: String,
 }
 
+#[cfg(not(rv_scanner))]
 impl Captures {
     fn loan(&mut self, name: &str, writable: bool, value: String) {
         let kind = if writable { "mut" } else { "" };
@@ -415,11 +470,6 @@ impl Scope {
         value
     }
 
-    #[cfg(rv_scanner)]
-    pub(super) fn reborrow(&self, name: &str) -> String {
-        super::syntax::rv_callback_loan(name.to_owned(), self.action || self.callback_refs)
-    }
-
     #[cfg(not(rv_scanner))]
     pub(super) fn reborrow(&self, name: &str) -> String {
         if self.action || self.callback_refs { format!("&mut *p_{name}") } else { format!("&mut p_{name}") }
@@ -434,20 +484,9 @@ impl Parser {
         let captures = self.captures(scope, uses, mode, true)?;
         #[cfg(rv_scanner)]
         {
-            use syntax::rv_ClosureStyle as Style;
-            let style = match mode {
-                ClosureMode::Stored => Style::v_Stored,
-                ClosureMode::Action { .. } => Style::v_Action,
-                ClosureMode::Job(_) => Style::v_Job,
-                ClosureMode::Borrowed { .. } => Style::v_Borrowed,
-            };
-            let parts = syntax::rv_ClosureParts {
-                p_setup: captures.setup,
-                p_each: captures.each,
-                p_states: captures.states,
-                p_loans: captures.args,
-            };
-            Ok(syntax::rv_closure_render(style, parts, args, result, body, self.synchronous))
+            Ok(syntax::rv_closure_render(
+                closure_style(mode), captures, args, result, body, self.synchronous,
+            ))
         }
         #[cfg(not(rv_scanner))]
         {
