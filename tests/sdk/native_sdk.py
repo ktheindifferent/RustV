@@ -51,6 +51,14 @@ def quote_batch(value):
 def qualify(sdk, work, wine, prefix, report):
     metadata = json.loads((sdk / "native-sdk.json").read_bytes())
     target, profile = metadata["target"], metadata["profile"]
+    records = metadata.get("records", "none" if profile == "core" else "serde")
+    if records == "direct":
+        manifest = (sdk / "packages/host-libraries.txt").read_text().splitlines()
+        if manifest[:1] != ["records direct"] or len(manifest) != 2 or not manifest[1].startswith("url "):
+            raise AssertionError("invalid direct record library manifest")
+        if any("serde" in path.name for path in (sdk / "stdlib-deps").iterdir()):
+            raise AssertionError("unexpected Serde dependency in direct SDK")
+    report["records"] = records
     windows = target == WINDOWS
     native = (os.name == "nt" and windows and platform.machine().lower() in ("x86_64", "amd64")
               or platform.system() == "Darwin" and platform.machine() == "arm64" and target == MACOS)

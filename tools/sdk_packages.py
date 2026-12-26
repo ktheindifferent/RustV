@@ -67,3 +67,34 @@ WORKSPACE = dict(declarations(ROOT / "stdlib/packages"))
 PORTABLE = {name for name, info in WORKSPACE.items() if info.get("portable")}
 RELEASE = {name for name, info in WORKSPACE.items() if info.get("release")}
 GUIDES = {name: info["guide"] for name, info in WORKSPACE.items() if "guide" in info}
+
+# Both native SDK builders must select the same Cargo features and exact
+# artifacts. Different builds of one dependency can coexist in a target.
+DIRECT_FEATURES = ("--no-default-features", "--features", "rustv_std/shared-runtime,rustv_modules/full")
+SERDE_CRATES = frozenset(("serde", "serde_core", "serde_derive", "serde_json"))
+
+
+class HostLibraries:
+    def __init__(self, direct):
+        self.direct = direct
+        self.features = {"url": {"std"}}
+        if not direct:
+            self.features.update(serde={"derive", "rc"}, serde_json={"raw_value"})
+        self.artifacts = {}
+
+    def collect(self, event):
+        """Select only libraries carrying the host features, skipping build tools."""
+        name = event["target"]["name"]
+        if self.direct and name in SERDE_CRATES:
+            raise RuntimeError(f"unexpected Serde artifact in direct SDK: {name}")
+        if name not in self.features or not self.features[name].issubset(event["features"]):
+            return
+        for file in map(Path, event["filenames"]):
+            if file.suffix == ".rlib" and self.artifacts.setdefault(name, file.name) != file.name:
+                raise RuntimeError(f"ambiguous native host library {name}")
+
+    def manifest(self):
+        if missing := self.features.keys() - self.artifacts.keys():
+            raise RuntimeError(f"missing native host libraries: {sorted(missing)}")
+        header = "records direct\n" if self.direct else ""
+        return header + "".join(f"{name} {library}\n" for name, library in sorted(self.artifacts.items()))

@@ -65,8 +65,7 @@ command = [
     "--message-format=json-render-diagnostics",
 ]
 if direct:
-    command.extend(["--no-default-features", "--features",
-                    "rustv_std/shared-runtime,rustv_modules/full"])
+    command.extend(sdk_packages.DIRECT_FEATURES)
     for name in ("serde", "serde_json"):
         bindings.pop(name, None)
 env = {
@@ -89,20 +88,12 @@ env.pop("LIBGIT2_NO_VENDOR", None)
 artifacts = [] if direct else [str(path.relative_to(build)) for path in source_files]
 saw_libgit2 = False
 compiled = set()
-# Cargo may build the same library for a build script with different features.
-# Record the actual artifacts exposed to native host code. Do not use a glob
-# in the installed SDK, which can contain older compiler builds.
-host_features = {"serde": {"derive", "rc"}, "serde_json": {"raw_value"},
-                 "url": {"std"}}
-if direct:
-    host_features = {"url": {"std"}}
-host_artifacts = {}
+host = sdk_packages.HostLibraries(direct)
 binding_paths = {path: name for name, path in bindings.items()}
 for line in subprocess.check_output(command, text=True, env=env).splitlines():
     event = json.loads(line)
     if event["reason"] == "compiler-artifact":
-        if direct and event["target"]["name"] in {"serde", "serde_core", "serde_derive", "serde_json"}:
-            raise RuntimeError(f"unexpected Serde artifact in direct SDK: {event['target']['name']}")
+        host.collect(event)
         manifest = Path(event["manifest_path"]).resolve()
         if manifest.parent in binding_paths and "lib" in event["target"]["kind"]:
             compiled.add(binding_paths[manifest.parent])
@@ -115,10 +106,6 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
             saw_libgit2 = True
         for file in map(Path, event["filenames"]):
             target = event["target"]["name"]
-            if (file.suffix == ".rlib" and target in host_features
-                    and host_features[target].issubset(event["features"])):
-                if host_artifacts.setdefault(target, file.name) != file.name:
-                    raise RuntimeError(f"ambiguous native host library {target}")
             if target in sdk_packages.WORKSPACE and file.suffix == ".rlib":
                 dest = sdk / "packages" / f"lib{target}.rlib"
                 dest.parent.mkdir(exist_ok=True)
@@ -146,14 +133,10 @@ manifest = sdk / "packages/gitbox_storage.sha256"
 storage_manifest(root / "ports/gitbox", manifest)
 artifacts.append(str(manifest.relative_to(sdk)))
 
-if missing := host_features.keys() - host_artifacts.keys():
-    raise RuntimeError(f"missing native host libraries: {sorted(missing)}")
 manifest = sdk / "packages/host-libraries.txt"
+libraries = host.manifest()
 with tempfile.NamedTemporaryFile(mode="w", dir=manifest.parent, delete=False) as out:
-    if direct:
-        out.write("records direct\n")
-    for name, library in sorted(host_artifacts.items()):
-        out.write(f"{name} {library}\n")
+    out.write(libraries)
 Path(out.name).chmod(0o644)
 Path(out.name).replace(manifest)
 artifacts.append(str(manifest.relative_to(sdk)))

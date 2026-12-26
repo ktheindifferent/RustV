@@ -16,6 +16,55 @@ import package_native_sdk
 ENV = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
 
 
+def native_records(work):
+    sdk = package_native_sdk
+    assert sdk.record_profile("core") == "none"
+    assert sdk.record_profile("gitbox") == "direct"
+    assert sdk.record_profile("gitbox", serde=True) == "serde"
+    assert sdk.record_profile("gitbox", work) == "serde"
+    deps = work / "stdlib-deps"
+    deps.mkdir()
+    manifest = work / "packages/host-libraries.txt"
+    manifest.parent.mkdir()
+    for direct in (True, False):
+        host = sdk.HostLibraries(direct)
+        for name, features in host.features.items():
+            file = deps / f"lib{name}-ab12.rlib"
+            file.touch()
+            target = {"name": name}
+            host.collect(dict(target=target, features=[], filenames=[f"lib{name}-old.rlib"]))
+            host.collect(dict(target=target, features=sorted(features), filenames=[file]))
+        manifest.write_text(host.manifest())
+        assert sdk.record_profile("gitbox", work) == ("direct" if direct else "serde")
+    for macro in ("serde_derive-0a.dll", "libserde_derive-aB.dylib"):
+        sdk.check_record_artifacts("serde", [Path(macro)])
+    sdk.check_record_artifacts("direct", [Path("liburl-dead.rlib")])
+    for action in [
+        lambda: sdk.record_profile("core", serde=True),
+        lambda: sdk.HostLibraries(True).manifest(),
+        lambda: sdk.HostLibraries(True).collect({"target": {"name": "serde_core"}}),
+        lambda: host.collect(dict(target={"name": "url"}, features=["std"], filenames=["liburl-0.rlib"])),
+        lambda: sdk.check_record_artifacts("direct", [Path("libserde-123.rlib")]),
+        lambda: sdk.check_record_artifacts("direct", [Path("serde_derive-02.dll")]),
+        lambda: sdk.check_record_artifacts("serde", [Path("libserde_derive-12.rlib")]),
+        lambda: sdk.check_record_artifacts("serde", [Path("libother_serde_derive-0a.so")]),
+    ]:
+        try:
+            action()
+        except (ValueError, RuntimeError):
+            continue
+        raise AssertionError("accepted invalid native record dependencies")
+    row = "url liburl-ab12.rlib\n"
+    for invalid in ["", row, "records direct\n", "records direct\n"+row*2,
+                    "records direct\nurl liburl-0000.rlib\n", "records direct\nurl ../liburl-ab12.rlib\n"]:
+        manifest.write_text(invalid)
+        try:
+            sdk.record_profile("gitbox", work)
+        except ValueError:
+            continue
+        raise AssertionError(invalid)
+
+
 def source_inputs():
     # Follow both includes and out-of-line modules, including cfg-specific
     # sources. A host-only dep-info file would miss the other platforms.
@@ -73,6 +122,7 @@ def source_inputs():
         package_native_sdk.generate_native(work, record, "gitbox")
         required = native | {Path(output).stem for output in support.split()}
         assert required <= generated, required - generated
+        native_records(work)
 
     # A new subdirectory must still participate in incremental builds.
     files = {p.relative_to(ROOT).as_posix() for p in (ROOT / "core").rglob("*.rv")}

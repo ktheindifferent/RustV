@@ -173,6 +173,13 @@ profile with `make compiler` and check `python3 tests/library/json_snapshots.py`
 for Rust host interoperability. The targets share generated sources and
 keep separate library identities and search paths.
 
+`tools/package_native_sdk.py` also defaults to direct records for target-native
+Gitbox builds. Use `--serde-records` for Rust hosts that import Serde. The
+prebuilt path reads `packages/host-libraries.txt` and treats older unmarked
+Gitbox kits as Serde builds. Check both profiles with
+`python3 tests/compiler/generated_sources.py`. Run `tests/sdk/native_sdk.py`
+on each target to exercise compiled records and the Gitbox CLI.
+
 ## Time the SDK build itself
 
 On a Linux development host, compare trusted commits with the same

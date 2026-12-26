@@ -15,11 +15,14 @@ files must be enumerated with their license and corresponding source, for exampl
       "sysroot/usr/lib/libc.tbd":"libSystem.tbd","sysroot/usr/lib/libm.tbd":"libSystem.tbd"}}]}
 
 Paths in the input manifest are relative to it. Destinations are within backend/.
-Use --profile core for the compiler and core language without the Gitbox libraries.
+Gitbox kits use RustV records by default. Add --serde-records for native Rust
+hosts that use Serde. Use --profile core to omit the Gitbox libraries entirely.
 To assemble on another host supply --toolchain, --prebuilt and the same profile.
 The prebuilt directory must contain driver, SDK rlibs, stdlib-deps, toolchain.id,
 and, for Gitbox, rustv-import, sources and packages. Cross builds must provide
-target-host proc macros for Gitbox that match the target rlibs' compiler metadata. Execute
+target-host proc macros that match the target rlibs' compiler metadata.
+Direct prebuilt kits must include packages/host-libraries.txt. Older unmarked
+Gitbox kits still require the target's Serde derive plug-in. Execute
 tests/sdk/native_sdk.py on the resulting package to check this and run the actual CLI.
 """
 
@@ -27,6 +30,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import struct
@@ -35,7 +39,7 @@ import tarfile
 import tempfile
 
 import build_portable_sdk
-from sdk_packages import core_source
+from sdk_packages import DIRECT_FEATURES, SERDE_CRATES, HostLibraries, core_source
 from prepare_libgit2 import prepare
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,7 +126,50 @@ def add_backend(toolchain, stage, target):
             copy(docs / name, dest)
 
 
-def collect_cargo(cmd, env, stage, patched=None):
+def record_profile(profile, prebuilt=None, serde=False):
+    """Read the same direct profile marker as the native host linker."""
+    if profile == "core":
+        if serde:
+            raise ValueError("--serde-records requires --profile gitbox")
+        return "none"
+    if not prebuilt:
+        return "serde" if serde else "direct"
+    manifest = prebuilt / "packages/host-libraries.txt"
+    if not manifest.is_file():
+        return "serde"  # Legacy Gitbox kits require the derive macro.
+    lines = manifest.read_text(encoding="utf-8").splitlines()
+    direct = lines[:1] == ["records direct"]
+    if direct and serde:
+        raise ValueError("--serde-records conflicts with the direct prebuilt SDK")
+    if direct:
+        lines = lines[1:]
+    required = {"url"} if direct else {"url", "serde", "serde_json"}
+    for line in lines:
+        name, _, library = line.partition(" ")
+        if name not in required or not re.fullmatch(rf"lib{name}-[0-9A-Fa-f]+\.rlib", library):
+            raise ValueError(f"invalid prebuilt host library: {line}")
+        if not (prebuilt / "stdlib-deps" / library).is_file():
+            raise ValueError(f"missing prebuilt host library: {library}")
+        required.remove(name)
+    if required:
+        raise ValueError(f"missing prebuilt host libraries: {sorted(required)}")
+    return "direct" if direct else "serde"
+
+
+def check_record_artifacts(records, dependencies):
+    """Reject mixed record profiles before a cross-built SDK is shipped."""
+    names = [path.name for path in dependencies]
+    if records == "serde":
+        if not any(re.fullmatch(r"(?:lib)?serde_derive-[0-9A-Fa-f]+\.(?:dylib|dll|so)", name)
+                   for name in names):
+            raise ValueError("missing target-host serde_derive proc macro")
+    elif records == "direct":
+        for name in names:
+            if any(name.startswith((crate + "-", "lib" + crate + "-")) for crate in SERDE_CRATES):
+                raise ValueError(f"unexpected Serde artifact in direct SDK: {name}")
+
+
+def collect_cargo(cmd, env, stage, patched=None, host=None):
     libraries = set(LIBRARIES) | {"gitbox_storage"}
     saw_patch = False
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, env=env) as child:
@@ -131,6 +178,8 @@ def collect_cargo(cmd, env, stage, patched=None):
             if record["reason"] != "compiler-artifact":
                 continue
             target = record["target"]
+            if host is not None:
+                host.collect(record)
             name = target["name"]
             if name == "libgit2_sys" and patched is not None:
                 if Path(target["src_path"]).resolve() != patched / "lib.rs":
@@ -147,6 +196,8 @@ def collect_cargo(cmd, env, stage, patched=None):
             raise subprocess.CalledProcessError(child.returncode, cmd)
     if patched and not saw_patch:
         raise ValueError("Cargo did not report the patched SDK libgit2")
+    if host is not None:
+        (stage / "packages/host-libraries.txt").write_text(host.manifest(), encoding="utf-8")
 
 
 def generate_native(work, translate, profile):
@@ -174,7 +225,7 @@ def generate_native(work, translate, profile):
     translate("gitbox_training_text", [port / "training_text.rv"], "emit-module")
 
 
-def native_build(stage, work, target, profile, compiler, version):
+def native_build(stage, work, target, profile, compiler, version, records="direct"):
     if "host: " + target not in version.splitlines():
         raise ValueError("building requires target-native rustc and Cargo; use --prebuilt to assemble a cross build")
     if "host: " + target not in subprocess.check_output(["cargo", "-vV"], text=True).splitlines():
@@ -195,14 +246,18 @@ def native_build(stage, work, target, profile, compiler, version):
     cargo = ["cargo", "build", "--locked", "--manifest-path", ROOT / "stdlib/Cargo.toml",
              "--target-dir", work / "cargo", "--message-format=json-render-diagnostics"]
     patched = None
+    host = None
     if profile == "gitbox":
         patched, sources = prepare(ROOT, work)
         for source in sources:
             copy(source, stage / source.relative_to(work))
         cargo.extend(["--workspace", "--config", "paths=" + json.dumps([str(patched)])])
+        host = HostLibraries(records == "direct")
+        if host.direct:
+            cargo.extend(DIRECT_FEATURES)
     else:
         cargo.extend(["-p", "rustv_std"])
-    collect_cargo(cargo, env, stage, patched)
+    collect_cargo(cargo, env, stage, patched, host)
     if profile == "gitbox":
         subprocess.run([*common, "-Aunused", "-Anonstandard_style", "--crate-type=rlib",
                         "--crate-name", "rustv_lantern", "--extern", f"rustv_std={stage / 'librustv_std.rlib'}",
@@ -217,6 +272,7 @@ def native_build(stage, work, target, profile, compiler, version):
 
 def bundle(args, stage):
     prebuilt, target = args.prebuilt, args.target
+    records = record_profile(args.profile, prebuilt, args.serde_records)
     exe = ".exe" if target == WINDOWS else ""
     toolchain = args.toolchain
     if toolchain is None:
@@ -242,9 +298,12 @@ def bundle(args, stage):
         shutil.copytree(prebuilt / "stdlib-deps", stage / "stdlib-deps")
         if not core:
             shutil.copytree(prebuilt / "sources", stage / "sources", dirs_exist_ok=True)
+            manifest = prebuilt / "packages/host-libraries.txt"
+            if manifest.is_file():
+                copy(manifest, stage / "packages/host-libraries.txt")
     else:
         version = subprocess.check_output([compiler, "-vV"], text=True)
-        native_build(stage, args.work.resolve() / target, target, args.profile, compiler, version)
+        native_build(stage, args.work.resolve() / target, target, args.profile, compiler, version, records)
     for name in drivers:
         machine(stage / name, target)
     macros = []
@@ -254,8 +313,7 @@ def bundle(args, stage):
             macros.append(dep.name)
         elif not dep.is_file() or dep.suffix != ".rlib":
             raise ValueError(f"unexpected target dependency {dep.name}")
-    if not core and not any("serde_derive" in macro for macro in macros):
-        raise ValueError("missing target-host serde_derive proc macro")
+    check_record_artifacts(records, (stage / "stdlib-deps").iterdir())
     if not core:
         shutil.copytree(ROOT / "ports/gitbox", stage / "ports/gitbox",
                         ignore=shutil.ignore_patterns("target", ".rustv", "__pycache__"))
@@ -271,7 +329,7 @@ def bundle(args, stage):
         "".join(f"{sha(stage / name)}  {name}\n" for name in libraries))
     (stage / "native-sdk.json").write_text(json.dumps({
         "format": 1, "target": target, "profile": args.profile, "compiler": version.splitlines(),
-        "proc_macros": sorted(macros), "components": components
+        "records": records, "proc_macros": sorted(macros), "components": components
     }, indent=2) + "\n")
 
 
@@ -279,6 +337,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--target", choices=[WINDOWS, MACOS], required=True)
     parser.add_argument("--profile", choices=["core", "gitbox"], default="gitbox")
+    parser.add_argument("--serde-records", action="store_true",
+                        help="include Serde support for Gitbox kits used by Rust hosts")
     parser.add_argument("--output", type=Path, required=True, help="new SDK directory")
     parser.add_argument("--archive", type=Path, help="also create a new .tar.gz archive")
     parser.add_argument("--toolchain", type=Path, help="native Rust host sysroot with rustc, rust-std and target linker")
