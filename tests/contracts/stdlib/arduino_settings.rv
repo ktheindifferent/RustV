@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Link the board library itself. Each test process has a private file
+// for the EEPROM cells and two bytes for the update count and fault.
+use std bytes as buf;
+use std env;
+use std fs;
+use std io;
+use std test;
+
+const CHIP_SIZE = 104;
+const CHIP_COUNT = 104;
+const CHIP_FAULT = 105;
+
+fn chip_path() -> result<path> {
+    let some(folder) = env.path("RUSTV_CONTRACT_EEPROM") else {
+        return err("run the Arduino settings suite through tools/contracts.py");
+    };
+    ok(fs.join(folder,"chip-"+int_text(env.process_id())))
+}
+
+fn chip_store(bytes image) -> result<unit> {
+    test.equal(buf.len(image),CHIP_SIZE+2);
+    io.with_writer(chip_path()?,|writer| io.write(writer,image))
+}
+
+fn chip_bytes() -> bytes {
+    let ok(file) = chip_path() else { test.expect(false,"missing chip"); return b""; };
+    let ok(image) = fs.read_bounded(file,CHIP_SIZE+2) else {
+        test.expect(false,"unreadable chip");
+        return b"";
+    };
+    test.equal(buf.len(image),CHIP_SIZE+2);
+    image
+}
+
+fn eeprom_size() -> int { CHIP_SIZE }
+
+fn eeprom_read(int at) -> u16 {
+    test.expect(at<CHIP_SIZE,"read outside EEPROM");
+    option_unwrap_or(to_u16(chip_bytes()[at]),0u16)
+}
+
+fn eeprom_update(int at, u16 value) {
+    test.expect(at<CHIP_SIZE && value<=255u16,"write outside EEPROM");
+    let mut image = chip_bytes();
+    let call = image[CHIP_COUNT]+1;
+    test.expect(call<=25,"unexpected write after commit");
+    let octet = option_unwrap_or(to_int(value),256);
+    image[at] = if call==image[CHIP_FAULT] { octet^1 } else { octet };
+    image[CHIP_COUNT] = call;
+    test.expect(is_ok(chip_store(image)),"persist simulated byte");
+}
+
+// Build records independently of the settings writer and the Modbus SDK.
+fn chip_record(u16 schema, u16 generation, array<u16,8> values) -> result<bytes> {
+    let mut record = [165,1];
+    let mut words = [schema,generation];
+    for i in 0..8 { push(words,values[i]); }
+    for word in words {
+        let value = option_ok_or(to_int(word),"word")?;
+        push(record,value&255);
+        push(record,value>>8);
+    }
+    let mut crc = 65535;
+    for i in 1..22 {
+        crc ^= record[i];
+        for bit in 0..8 {
+            let low = crc&1;
+            crc >>= 1;
+            if low!=0 { crc ^= 0xa001; }
+        }
+    }
+    push(record,crc&255);
+    push(record,crc>>8);
+    option_ok_or(buf.from_octets(record),"record bytes")
+}
+
+fn test_arduino_settings_bounds() -> result<unit> {
+    trials(|n| {
+        let slots = 2+n%3;
+        let base = CHIP_SIZE-24*slots;
+        test.expect(settings_fit(base,slots),"last full slot");
+        for (start,count) in [(base+1,slots),(base,slots+1),(base,0),(base,1),
+                              (MAX_INT,slots),(base,MAX_INT)] {
+            test.expect(!settings_fit(start,count),"region outside EEPROM");
+            test.expect(!settings_load(start,count).valid,"read outside region");
+            test.expect(!settings_save(start,count,1u16,array[0u16;8]),"write outside region");
+        }
+        let empty = settings_read(base,slots);
+        test.expect(!empty.valid && empty.schema==0u16 && empty.generation==0u16,"bad index");
+        test.expect(!settings_read(MAX_INT,n).valid && !settings_read(base,MAX_INT).valid,"slot overflow");
+        test.expect(!settings_equal(settings_empty(),0u16,array[0u16;8]),"empty slot matched");
+        ok(())
+    })
+}
+
+// Corrupt one cell of the replacement. The previous slot must still
+// load after interruption, including on the last (commit) byte.
+fn test_arduino_settings_restart() -> result<unit> {
+    trials(|n| {
+        let slots = 2+draw(n,0)%3;
+        let base = CHIP_SIZE-24*slots;
+        let mut values = array[0u16;8];
+        for i in 0..8 { values[i] = option_ok_or(to_u16(draw(n,i+1)&65535),"value")?; }
+        let schema = option_ok_or(to_u16(n&65535),"schema")?;
+        let generation = if n%2==0 { 65535u16 } else { schema };
+        let expected = if generation==65535u16 { 0u16 } else { generation+1u16 };
+        let old = chip_record(schema,generation,values)?;
+        let mut image = sample_bytes(n,CHIP_SIZE+2);
+        for slot in 0..slots { image[base+24*slot] = 0; }
+        for i in 0..24 { image[CHIP_SIZE-24+i] = old[i]; }
+        image[CHIP_COUNT] = 0;
+        image[CHIP_FAULT] = 1+n%25;
+        chip_store(image)?;
+        let loaded = settings_load(base,slots);
+        test.expect(settings_equal(loaded,schema,values),"load independent record");
+        test.equal((loaded.slot,loaded.generation),(slots-1,generation));
+        test.expect(settings_save(base,slots,schema,values),"unchanged record");
+        test.equal(chip_bytes(),image);
+
+        let mut changed = values;
+        changed[n%8] ^= 0x8080u16;
+        let next = if n%2==0 { schema } else { schema^1u16 };
+        test.expect(!settings_save(base,slots,next,changed),"bad cell committed");
+        let failed = chip_bytes();
+        test.equal(failed[CHIP_COUNT],image[CHIP_FAULT]);
+        test.equal(failed[..base],image[..base]);
+        test.equal(failed[base+24..CHIP_SIZE],image[base+24..CHIP_SIZE]);
+        test.expect(!settings_read(base,0).valid,"partial record");
+        let recovered = settings_load(base,slots);
+        test.expect(settings_equal(recovered,schema,values),"lost previous values");
+        test.equal(recovered.generation,generation);
+
+        let mut retry = failed;
+        retry[CHIP_COUNT] = 0;
+        retry[CHIP_FAULT] = 0;
+        chip_store(retry)?;
+        test.expect(settings_save(base,slots,next,changed),"commit");
+        let saved = chip_bytes();
+        test.equal(saved[CHIP_COUNT],25);
+        test.equal(saved[base..base+24],chip_record(next,expected,changed)?);
+        test.equal(saved[..base],image[..base]);
+        test.equal(saved[base+24..CHIP_SIZE],image[base+24..CHIP_SIZE]);
+        let latest = settings_load(base,slots);
+        test.equal((latest.slot,latest.generation),(0,expected));
+        test.expect(settings_equal(latest,next,changed),"read new values");
+        let mut damaged = saved;
+        damaged[base+draw(n,9)%24] ^= 1<<(n%8);
+        chip_store(damaged)?;
+        test.expect(!settings_read(base,0).valid,"bad record accepted");
+        test.equal(settings_load(base,slots).slot,slots-1);
+        ok(())
+    })
+}
+
+// Start without a valid slot, then compare two complete records at the
+// equal, half-range and wrap boundaries of the generation counter.
+fn test_arduino_settings_order() -> result<unit> {
+    trials(|n| {
+        let base = draw(n,0)%(CHIP_SIZE-48+1);
+        let value = option_ok_or(to_u16(n&65535),"value")?;
+        let values = array[value;8];
+        let mut image = sample_bytes(n,CHIP_SIZE+2);
+        image[base] = 255;
+        image[base+24] = 255;
+        image[CHIP_COUNT] = 0;
+        image[CHIP_FAULT] = 0;
+        chip_store(image)?;
+        test.expect(!settings_load(base,2).valid,"empty chip");
+        test.expect(settings_save(base,2,value,values),"first save");
+        let first = chip_bytes();
+        test.equal(first[CHIP_COUNT],25);
+        test.equal(first[..base],image[..base]);
+        test.equal(first[base..base+24],chip_record(value,0u16,values)?);
+        test.equal(first[base+24..CHIP_SIZE],image[base+24..CHIP_SIZE]);
+        let gap = [0,1,32767,32768,32769,65535,draw(n,1)&65535][n%7];
+        let generation = option_ok_or(to_u16(((n&65535)+gap)&65535),"generation")?;
+        let left = chip_record(1u16,value,values)?;
+        let right = chip_record(2u16,generation,values)?;
+        for i in 0..24 {
+            image[base+i] = left[i];
+            image[base+24+i] = right[i];
+        }
+        chip_store(image)?;
+        let read = settings_load(base,2);
+        test.expect(read.valid,"pair of complete records");
+        if gap>0 && gap<32768 {
+            test.equal((read.slot,read.schema,read.generation),(1,2u16,generation));
+        } else {
+            test.equal((read.slot,read.schema,read.generation),(0,1u16,value));
+        }
+        test.equal(chip_bytes(),image);
+        ok(())
+    })
+}

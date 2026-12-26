@@ -118,6 +118,7 @@ STORAGE_SUITES = {"stdlib.storage", "stdlib.storage_session"}
 # Count these bodies even on a partial run, separately from SDK exports.
 TARGET_SOURCES = {
     "stdlib.adapters": ("encoding_sync", "source_playground", "disk_playground"),
+    "stdlib.arduino_settings": ("avr_settings",),
     "stdlib.library_archive": ("library_archive",),
 }
 # Link pure sources for helpers which normally run behind platform
@@ -225,6 +226,7 @@ HOST_MODULES = {
 # embedded module. Copy complete declarations unchanged, retaining line
 # numbers. The suites provide in-memory file and directory operations.
 FRAGMENTS = {
+    "avr_settings": (("use std math;", "host fn eeprom_size("), ("const SETTINGS_BYTES =", None)),
     "git_history": (("use std bytes as buf;", "host fn query("), ("fn _deadline(", None)),
     "archive": (("use std bytes ", "host fn zeroes("), ("struct _Field(", "struct Writer(")),
     "audio": (("fn _interpolate(", None),),
@@ -1029,6 +1031,20 @@ def git_fixture(root):
     (checkout / "untracked").write_bytes(b"local\n")
 
 
+def eeprom_directory(suites, fallback):
+    # Verifying each simulated byte requires a separate file commit.
+    # Keep the chip in private temporary memory when available. The
+    # compiler and its executable still use the usual batch directory.
+    if not any(suite["name"] == "stdlib.arduino_settings" for suite in suites):
+        return nullcontext(None)
+    if sys.platform == "linux":
+        try:
+            return tempfile.TemporaryDirectory(dir="/dev/shm")
+        except OSError:
+            pass
+    return nullcontext(fallback)
+
+
 def run_batch(suites, args, measurement=None, root=ROOT):
     sdk = measurement.sdk if measurement is not None else ROOT / "build"
     driver = sdk / f"rustv{args.stage}"
@@ -1071,7 +1087,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env.pop(name, None)
         env.update(CI="1", IGNORE_IS_TERMINAL="1", RUSTV_CONTRACT_TERMINAL="ci")
     coverage = None
-    with run_directory() as tmp:
+    with run_directory() as tmp, eeprom_directory(suites, tmp) as chip:
         work = Path(tmp)
         env["TMPDIR"] = tmp
         if any(suite["name"] == "stdlib.test" for suite in suites):
@@ -1096,6 +1112,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env["RUSTV_CONTRACT_ORIGIN"] = (work / "history.git").resolve().as_uri()
             env["RUSTV_CONTRACT_BACKUP"] = (work / "mirror.git").resolve().as_uri()
             env["RUSTV_CONTRACT_BACKUP_DIR"] = str(work / "mirror.git")
+        if chip is not None:
+            env["RUSTV_CONTRACT_EEPROM"] = chip
         if any(suite["name"] == "stdlib.service" for suite in suites):
             # Public tests only submit invalid names. Isolate paths as well
             # in case name validation regresses.

@@ -34,6 +34,7 @@ for suite_name, required in {
     "compiler.operations": {"compiler/operations.rv"},
     "stdlib.io_frame": {"core/io/io_frame.rv", "core/io/io.rv"},
     "stdlib.playback": {"tests/contracts/playback_host.rv"},
+    "stdlib.arduino_settings": {"core/arduino/avr_settings.rv"},
     "lantern.clock": {"core/lantern/lantern_clock.rv"},
     "kernel.zstandard": {"core/compression/zstd_frame.rv", "tests/contracts/kernel_host.rs"},
     "kernel.records": {"tests/contracts/packed_kernel.rv", "tests/contracts/packed_reference.rv"},
@@ -70,7 +71,16 @@ for target, group in contract_coverage.CODEC_MODULES.items():
               contract_kernels.DECLARATION.findall(contracts.core_source(stem).read_text()) if exported}
     assert public and public <= set(suite["calls"]), public - set(suite["calls"])
 board, = contracts.select(report["suites"], ["stdlib.arduino_compile"])
-assert set(board["calls"]) == {"arduino.compile", "arduino.profile"}
+assert set(board["calls"]) == {"arduino.compile", "arduino.compile_sources", "arduino.profile",
+                               "arduino.settings_source"}
+firmware, = contracts.select(report["suites"], ["stdlib.arduino_settings"])
+assert not firmware["calls"] and set(firmware["properties"]) == set(firmware["cases"])
+assert contracts.COMPANIONS[firmware["name"]] == ("avr_settings",)
+with patch.object(tempfile, "TemporaryDirectory", side_effect=OSError("no shared memory")):
+    with contracts.eeprom_directory([firmware], "fallback") as directory:
+        assert directory == "fallback"
+    with contracts.eeprom_directory([board], "fallback") as directory:
+        assert directory is None
 avr, = contracts.select(report["suites"], ["stdlib.arduino_math"])
 assert {"arduino.compile", "arduino.profile"} <= set(avr["calls"])
 assert {"test_avr_math_results", "test_avr_clock_reads", "test_avr_poll_flags",
@@ -1158,11 +1168,14 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["library"]["source_only"] == [
         "core/bytes/encoding_sync.rv/bytes", "core/bytes/encoding_sync.rv/text",
         "core/runtime/source_playground.rv/text_byte_at", "core/uefi/disk_playground.rv/_crc"]
-    # The archive lives in the compiler. Its helpers are registered in
-    # partial runs too, but this adapter-only batch cannot execute them.
-    expected = {"core/compression/library_archive.rv/" + name
-                for name in contract_coverage.definitions(frozen / "core/compression/library_archive.rv")}
-    assert expected and set(adapters["library"]["untouched"]) == expected
+    # Register the embedded archive and board helpers even in a partial run.
+    # Neither can be reached through the native SDK or this adapter batch.
+    archive_helpers = {"core/compression/library_archive.rv/" + name
+                       for name in contract_coverage.definitions(frozen / "core/compression/library_archive.rv")}
+    board_helpers = {"core/arduino/avr_settings.rv/" + name
+                     for name in contract_coverage.definitions(frozen / "core/arduino/avr_settings.rv")}
+    assert archive_helpers and len(board_helpers) == 9
+    assert set(adapters["library"]["untouched"]) == archive_helpers | board_helpers
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.
@@ -1172,6 +1185,18 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["sources"]["executed"] == len(standalone)
     direct.origins.update({name: name for name in shared})
     assert contracts.source_coverage(frozen, adapters["suites"], direct)["executed"] == len(actual)
+    # A single replay must exercise the actual settings code with the
+    # three device operations replaced, including the final commit byte.
+    chip = dict(suites=contracts.select(report["suites"], ["stdlib.arduino_settings"]))
+    board_measurement = contract_coverage.Measurement(ROOT / "build")
+    replay = Namespace(**{**vars(native), "replay": 24})
+    assert contracts.execute(chip, replay, board_measurement, frozen), chip["suites"]
+    # Ordinary SDKs have per-case coverage. Trial probes require a measured SDK.
+    rows = chip["suites"][0]["results"].values()
+    assert all(row["inputs"] == 1 for row in rows)
+    observed = set().union(*(row["hits"] for row in rows))
+    assert board_helpers <= observed
+    assert board_helpers <= set(chip["library"]["source_only"])
     # Force the full gate on an intentionally partial inventory. Passing
     # tests alone must not make the report show a successful full check.
     native.require_all = True

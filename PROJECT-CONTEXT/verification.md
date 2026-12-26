@@ -612,6 +612,16 @@ to the first helper after the 11-word startup code. Count the live
 return addresses in the stack budget and check each byte of SRAM.
 Use `make check-arduino` for separate QEMU comparisons.
 
+Run `python3 tools/contracts.py stdlib.arduino_settings --from-input 0 --cases 25 --sdk-coverage --timeout 600`
+to interrupt every update in `core/arduino/avr_settings.rv`. The native
+SDK embeds that file as text. Keep all nine helpers in `TARGET_SOURCES`
+for partial runs and preserve their line numbers in `FRAGMENTS`. Only
+the three board intrinsics come from the test. The EEPROM image tracks
+the byte to damage and the number of attempted updates. Each byte needs
+a separate commit, so `eeprom_directory` uses a private directory under
+`/dev/shm` on Linux when available and the batch directory otherwise.
+Check both attribution and fallback with `python3 tests/contract_runner.py`.
+
 In `tests/contracts/stdlib/arduino.rv`, a full token buffer still
 reaches syntax checking. One extra token must hit the size limit
 first. Replay 0, 1 and 2 for the expensive boundary checks.
@@ -620,7 +630,8 @@ by LDI for a status bit and COM for a byte complement. Check the
 data register read count as well as the returned value.
 
 For [the device checks](../docs/contract-tests.md#check-device-signals),
-include `sensor_trace`, `mqtt_session` and both companion Arduino suites.
+include `sensor_trace`, `mqtt_session`, `arduino_compile`, `arduino_math`
+and `arduino_settings`.
 In `test_mqtt_backpressure` keep the full queue for comparison after
 releasing one identifier. Verify exactly one slot opens. Reject missing
 endpoints and duplicate joints. Check that a step beyond a quarter

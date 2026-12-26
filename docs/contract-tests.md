@@ -2033,7 +2033,7 @@ They require no attached boards or broker.
 ```sh
 python3 tools/contracts.py stdlib.sensors stdlib.sensor_trace stdlib.devices \
     stdlib.physics stdlib.modbus stdlib.mqtt stdlib.mqtt_session \
-    stdlib.arduino stdlib.arduino_compile stdlib.arduino_math \
+    stdlib.arduino stdlib.arduino_compile stdlib.arduino_math stdlib.arduino_settings \
     --stage 2 --seed 1269137 --cases 256 --sdk-coverage --timeout 2400 \
     --report build/contracts/devices.json
 build/contracts/test-lab --verify-checks stdlib.sensors stdlib.devices \
@@ -2088,6 +2088,27 @@ divisors, double speed and frame format in five register writes. The
 [AVR interpreter](../tests/contracts/stdlib/arduino_math.rv) runs generated
 sketches with two nested `update_crc` calls. It compares the final word
 with a bit-by-bit computation using the low byte of each operand.
+
+### Check settings after an interrupted write
+
+```sh
+python3 tools/contracts.py stdlib.arduino_settings --from-input 0 --cases 25 --sdk-coverage --timeout 600
+python3 tools/contracts.py stdlib.arduino_settings --replay 24
+```
+
+The [settings tests](../tests/contracts/stdlib/arduino_settings.rv) link
+the [board library](../core/arduino/avr_settings.rv) with a private
+104-byte simulated EEPROM. The nine functions appear under direct source
+coverage. A separate encoder checks the layout and checksum of each
+24-byte record.
+
+Input `0` damages the write that clears the destination marker. Input
+`24` damages the final write that marks it complete. At every step the
+writer must stop immediately and a fresh load must return the previous
+settings. The retry starts from the damaged image. The tests also check
+empty chips, unchanged values, corrupt records, the last usable slot and
+generation wrap from 65,535 to zero. This simulates failed byte updates.
+It does not measure power loss or wear on a physical device.
 
 ## Check sensor recordings
 
