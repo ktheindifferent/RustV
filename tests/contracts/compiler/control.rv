@@ -328,3 +328,90 @@ fn test_compiler_scalar_slot_bounds() -> result<unit> {
         ok(())
     })
 }
+
+// Check the placement of labels against independent reference snippets.
+// A lazy source has a separate outer scope and a single advancing cursor.
+fn test_compiler_loop_headers() -> result<unit> {
+    trials(|n| {
+        let target = if n%2==0 { some(n) } else { none() };
+        let label = if is_some(target) { "'__rv_loop_" + int_text(n) + ": " } else { "" };
+        let source = "read_" + int_text(n) + "()";
+        for indexed in [true,false] {
+            let second = if indexed { some("v") } else { none() };
+            let binding = if indexed { "(i,v)" } else { "i" };
+            let method = if indexed { "pairs" } else { "elements" };
+            let direct = if indexed { "(0u64..).zip("+source+")" } else { source };
+            let standard = "("+source+")."+method+"()";
+            let start = label+"for "+binding+" in ";
+            test.equal(iteration_header(target,"i",second,source,none(),true,false,false),
+                (start+direct+" ",""));
+            test.equal(iteration_header(target,"i",second,source,none(),false,false,true),
+                (start+standard+" ",""));
+            for sync in [true,false] {
+                let wait = if sync { "" } else { ".await" };
+                let expected = "{ use rustv_modules::iter::Advance as _; let __rv_source = "+source+
+                    "; let mut __rv_cursor = __rv_source."+method+"();\n"+
+                    label+"while let Some("+binding+") = __rv_cursor.rustv_next()"+wait+" ";
+                test.equal(iteration_header(target,"i",second,source,none(),false,true,sync),
+                    (expected,"}\n"));
+            }
+        }
+        for inclusive in [true,false] {
+            let range = if inclusive { "rv_range_inclusive" } else { "rv_range" };
+            let expected = label + "for item in RvInteger::"+range+"("+source+", limit) ";
+            test.equal(iteration_header(target,"item",none(),source,some(("limit",inclusive)),false,false,true),
+                (expected,""));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_loop_jumps() -> result<unit> {
+    trials(|n| {
+        let number = int_text(n);
+        let dest = "'__rv_loop_" + number;
+        let label = dest+": ";
+        test.equal(loop_label(none()),"");
+        test.equal(loop_label(some(n)),label);
+        test.equal(while_header(some(n),"true"),(label+"loop ",false));
+        test.equal(while_header(none(),"x<"+number),("while x<"+number+" ",true));
+        let value = "{ cleanup(); "+number+" }";
+        test.equal(loop_jump(none(),"break",some(value)),"break "+value+";\n");
+        test.equal(loop_jump(some(n),"break",some(value)),"break "+dest+" ("+value+");\n");
+        test.equal(loop_jump(some(n),"break",some(number)),"break "+dest+" "+number+";\n");
+        for keyword in ["continue","break"] {
+            test.equal(loop_jump(none(),keyword,none()),keyword+";\n");
+            test.equal(loop_jump(some(n),keyword,none()),keyword+" "+dest+";\n");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_propagation() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let label = "'__rv_try_" + id;
+        let input = "read_" + id + "()";
+        let convert = "(match RvPropagate::branch::<()>(" + input + ") { ";
+        let direct = "(match RvPropagate::branch(" + input + ") { ";
+        let branches = "Ok(next) => next, Err(exit) => ";
+        let local = "break " + label + " exit";
+        let cleanup = "clean_" + id + "(); ";
+        test.equal(attempt_header(n,"option"),"("+label+": { Option::Some(");
+        test.equal(attempt_header(n,"result"),"("+label+": { Result::Ok(");
+        test.equal(propagation_code(input,none(),false,none()),direct+branches+"return exit })");
+        test.equal(propagation_code(input,none(),true,none()),"("+input+")?");
+        for external in [true,false] {
+            let expected = direct + branches + local + " })";
+            test.equal(propagation_code(input,some(n),external,none()),expected);
+            let instrumented = direct+"Ok(next) => { pass(); next }, Err(exit) => { fail(); "+cleanup+local+" } })";
+            test.equal(propagation_code(input,some(n),external,some(("pass(); ","fail(); "+cleanup))),
+                instrumented);
+            let prefix = if external { convert } else { direct };
+            let after = if external { "exit?; unreachable!()" } else { "return exit" };
+            test.equal(propagation_code(input,none(),external,some(("",cleanup))),
+                prefix + branches + "{ "+cleanup+after+" } })");
+        }
+        ok(())
+    })
+}

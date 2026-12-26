@@ -138,6 +138,8 @@ An unresolved method receiver can use a shared argument layout during parsing. `
 
 ## User-defined iteration
 
+`compiler/loops.rv` generates loop headers and jumps. `bootstrap/parser.rs` keeps source typing, lexical scope and flow edges. A lazy source lives outside the labelled loop, so `continue` inside a local `try` always targets the cursor advance. Both statement and comprehension paths must append the matching closing text. `compiler/cleanup.rv` gives a local `try` priority over external error conversions and places deferred actions on the failed branch of `?`. The Rust seed lives in `bootstrap/syntax_seed.rs`. Compare with `python3 tools/contracts.py compiler.control --stage 2` and `python3 tests/stages/iter.py`.
+
 `Parser::iteration_source` in `bootstrap/implementations.rs` chooses a visible `iter(self)` before the usual loop or comprehension binds its patterns. Resolve an inferred source only when the project has an `iter` method. Pending projections remain available for final checking. Apply one conversion, then use the existing index, map, view or lazy stream path. A returned `iter.Iter` needs `Advance` even when the importing module uses no `std iter` alias. Run `python3 tests/stages/user_iteration.py` and `python3 tests/stages/iter.py`.
 
 ## User-defined bounds

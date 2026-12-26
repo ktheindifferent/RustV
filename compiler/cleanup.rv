@@ -21,3 +21,32 @@ fn cleanup_plan(ExitKind kind, list<int> active, int block, int iteration, int a
     }
     ExitPlan(actions, value && list_len(actions) > 0)
 }
+
+// A labelled block keeps a local ? in its own option or result without
+// introducing a closure that would catch an ordinary return.
+fn attempt_header(int target, text kind) -> text {
+    let wrap = if kind == "option" { "Option::Some" } else { "Result::Ok" };
+    text_join(["('__rv_try_",int_text(target),": { ",wrap,"("],"")
+}
+
+// Branch instrumentation and deferred work are optional. Check the
+// local target before considering any error conversion supplied by an
+// external crate. Deferred work runs before that conversion.
+fn propagation_code(text value, option<int> target, bool external,
+                    option<(text,text)> actions) -> text {
+    let convert = !is_some(target) && external;
+    if convert && !is_some(actions) { return "("+value+")?"; }
+    let param = if convert { "::<()>" } else { "" };
+    let exit = match target {
+        some(at) { "break '__rv_try_" + int_text(at) + " exit" }
+        none() { if convert { "exit?; unreachable!()" } else { "return exit" } }
+    };
+    let mut success = "next";
+    let mut failure = exit;
+    if let some((hit,failed)) = actions {
+        if hit != "" { success = "{ "+hit+"next }"; }
+        failure = text_join(["{ ",failed,exit," }"],"");
+    }
+    text_join(["(match RvPropagate::branch",param,"(",value,") { Ok(next) => ",success,
+        ", Err(exit) => ",failure," })"],"")
+}

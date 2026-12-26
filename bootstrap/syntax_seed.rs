@@ -864,3 +864,94 @@ pub(super) fn length_argument_end(words: Arc<Vec<String>>, start: usize) -> usiz
     }
     words.len()
 }
+
+// Stage zero lowers loops without calling any generated parser code.
+pub(super) fn rv_loop_label(target: Option<u64>) -> String {
+    target.map_or_else(String::new, |at| format!("'__rv_loop_{at}: "))
+}
+
+pub(super) fn rv_iteration_header(
+    target: Option<u64>, first: String, second: Option<String>, source: String,
+    range: Option<(String, bool)>, direct: bool, lazy: bool, synchronous: bool,
+) -> (String, String) {
+    let label = rv_loop_label(target);
+    let code = if let Some((end, inclusive)) = range {
+        let range = if inclusive { "rv_range_inclusive" } else { "rv_range" };
+        format!("{label}for {first} in RvInteger::{range}({source}, {end}) ")
+    } else if direct {
+        if let Some(value) = second {
+            format!("{label}for ({first},{value}) in (0u64..).zip({source}) ")
+        } else {
+            format!("{label}for {first} in {source} ")
+        }
+    } else if lazy {
+        let (binding, method) = match second {
+            Some(value) => (format!("({first},{value})"), "pairs"),
+            None => (first, "elements"),
+        };
+        let wait = if synchronous { "" } else { ".await" };
+        return (format!(
+            "{{ use rustv_modules::iter::Advance as _; let __rv_source = {source}; \
+             let mut __rv_cursor = __rv_source.{method}();\n\
+             {label}while let Some({binding}) = __rv_cursor.rustv_next(){wait} "
+        ), "}\n".into());
+    } else if let Some(value) = second {
+        format!("{label}for ({first},{value}) in ({source}).pairs() ")
+    } else {
+        format!("{label}for {first} in ({source}).elements() ")
+    };
+    (code, String::new())
+}
+
+pub(super) fn rv_while_header(target: Option<u64>, guard: String) -> (String, bool) {
+    let label = rv_loop_label(target);
+    if guard == "true" { (format!("{label}loop "), false) }
+    else { (format!("{label}while {guard} "), true) }
+}
+
+pub(super) fn rv_loop_jump(target: Option<u64>, mut keyword: String, value: Option<String>) -> String {
+    if let Some(at) = target {
+        keyword.push_str(&format!(" '__rv_loop_{at}"));
+    }
+    if let Some(value) = value {
+        if target.is_some() && value.starts_with('{') {
+            keyword.push_str(&format!(" ({value})"));
+        } else {
+            keyword.push(' ');
+            keyword.push_str(&value);
+        }
+    }
+    keyword.push_str(";\n");
+    keyword
+}
+
+pub(super) fn rv_attempt_header(target: u64, kind: String) -> String {
+    let wrap = if kind == "option" { "Option::Some" } else { "Result::Ok" };
+    format!("('__rv_try_{target}: {{ {wrap}(")
+}
+
+pub(super) fn rv_propagation_code(
+    value: String, target: Option<u64>, external: bool, actions: Option<(String, String)>,
+) -> String {
+    let Some((hit, failed)) = actions else {
+        if let Some(target) = target {
+            return format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => break '__rv_try_{target} exit }})");
+        }
+        if external { return format!("({value})?"); }
+        return format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => return exit }})");
+    };
+    let param = if target.is_none() && external { "::<()>" } else { "" };
+    let next = if hit.is_empty() { String::from("next") } else { format!("{{ {hit}next }}") };
+    let mut code = format!(
+        "(match RvPropagate::branch{param}({value}) {{ Ok(next) => {next}, Err(exit) => {{ {failed}"
+    );
+    if let Some(target) = target {
+        code.push_str(&format!("break '__rv_try_{target} exit"));
+    } else if external {
+        code.push_str("exit?; unreachable!()");
+    } else {
+        code.push_str("return exit");
+    }
+    code.push_str(" } })");
+    code
+}

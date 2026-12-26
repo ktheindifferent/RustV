@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Labels belong to the loop itself. A local try block has a separate
+// target and cannot receive a normal break or continue.
+fn loop_label(option<int> target) -> text {
+    let some(at) = target else { return ""; };
+    "'__rv_loop_" + int_text(at) + ": "
+}
+
+// The second result closes any scope needed to keep the source alive.
+// Ranges and direct text iterators do not need a cursor. A comprehension
+// has the same header and lifetime as the corresponding statement.
+fn iteration_header(option<int> target, text first, option<text> second, text source,
+                    option<(text,bool)> range, bool direct, bool lazy, bool synchronous) -> (text,text) {
+    let label = loop_label(target);
+    if let some((end,inclusive)) = range {
+        let method = if inclusive { "rv_range_inclusive" } else { "rv_range" };
+        return (text_join([label,"for ",first," in RvInteger::",method,"(",source,", ",end,") "],""),"");
+    }
+    let binding = match second {
+        some(value) { text_join(["(",first,",",value,")"],"") }
+        none() { first }
+    };
+    if direct {
+        if is_some(second) {
+            return (text_join([label,"for ",binding," in (0u64..).zip(",source,") "],""),"");
+        }
+        return (text_join([label,"for ",binding," in ",source," "],""),"");
+    }
+    let method = if is_some(second) { "pairs" } else { "elements" };
+    if lazy {
+        let wait = if synchronous { "" } else { ".await" };
+        let code = text_join(["{ use rustv_modules::iter::Advance as _; let __rv_source = ",source,
+            "; let mut __rv_cursor = __rv_source.",method,"();\n",label,"while let Some(",binding,
+            ") = __rv_cursor.rustv_next()",wait," "],"");
+        return (code,"}\n");
+    }
+    (text_join([label,"for ",binding," in (",source,").",method,"() "],""),"")
+}
+
+// Report whether control flow can leave without executing the body.
+// An unconditional while has the same flow as a value loop.
+fn while_header(option<int> target, text guard) -> (text,bool) {
+    if guard == "true" { return (loop_label(target)+"loop ",false); }
+    (text_join([loop_label(target),"while ",guard," "],""),true)
+}
+
+// A labelled break followed by a block needs parentheses to make that
+// block unambiguously the value, including when it runs deferred actions.
+fn loop_jump(option<int> target, text keyword, option<text> value) -> text {
+    let mut out = keyword;
+    if let some(at) = target { text_append(out," '__rv_loop_" + int_text(at)); }
+    if let some(expr) = value {
+        if is_some(target) && text_byte_at(expr,0) == 123 {
+            text_append(out," (");
+            text_append(out,expr);
+            text_append(out,")");
+        } else {
+            text_append(out," ");
+            text_append(out,expr);
+        }
+    }
+    out + ";\n"
+}

@@ -139,30 +139,4 @@ impl Parser {
         code.push_str("__exit }");
         code
     }
-
-    pub(super) fn propagate_with_cleanup(&mut self, scope: &Scope, value: &str) -> String {
-        // Keep Cargo result error conversions on the outgoing branch.
-        let convert = scope.try_target.is_none() && !self.external.is_empty();
-        let param = if convert { "::<()>" } else { "" };
-        let next = if self.probes.is_some() {
-            let hit = self.arm_probe(self.words.pos - 1, "?", 0);
-            format!("{{ {hit}next }}")
-        } else {
-            String::from("next")
-        };
-        let failed = self.arm_probe(self.words.pos - 1, "?", 1);
-        let mut code = format!(
-            "(match RvPropagate::branch{param}({value}) {{ Ok(next) => {next}, Err(exit) => {{ {failed}"
-        );
-        self.exit_actions(scope, ExitKind::v_Propagate, &mut code);
-        if let Some((target, _)) = scope.try_target {
-            write!(code, "break '__rv_try_{target} exit").unwrap();
-        } else if convert {
-            code.push_str("exit?; unreachable!()");
-        } else {
-            code.push_str("return exit");
-        }
-        code.push_str(" } })");
-        code
-    }
 }

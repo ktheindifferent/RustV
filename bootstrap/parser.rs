@@ -204,7 +204,7 @@ struct Scope {
     cleanup: Option<std::sync::Arc<Vec<u64>>>,
     iteration_start: usize,
     loop_kind: LoopKind,
-    loop_target: Option<usize>,
+    loop_target: Option<u64>,
     loop_value: super::inference::Id,
     try_target: Option<(usize, super::inference::Id)>,
 }
@@ -3230,8 +3230,7 @@ impl Parser {
         let target = self.words.pos;
         let (payload, output) = self.declarations.typing.graph.try_block(first, kind);
         inner.try_target = Some((target, output));
-        let wrap = if kind == "option" { "Option::Some" } else { "Result::Ok" };
-        let mut code = format!("('__rv_try_{target}: {{ {wrap}(");
+        let mut code = syntax::rv_attempt_header(target as u64, kind.to_owned());
         self.flow.push(FlowOp::v_Attempt);
         self.block_with_prefix(inner, &mut code, "", payload)?;
         self.flow.close();
@@ -3241,31 +3240,27 @@ impl Parser {
     }
 
     fn propagate(&mut self, scope: &Scope, value: String) -> String {
-        if scope.cleanup.is_some() || self.probes.is_some() {
-            return self.propagate_with_cleanup(scope, &value);
-        }
-        if let Some((target, _)) = scope.try_target {
-            return format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => break '__rv_try_{target} exit }})");
-        }
-        // A Cargo dependency can supply a foreign Try implementation or
-        // error conversion. Keep the backend operator for those files.
-        if !self.external.is_empty() {
-            return format!("({value})?");
-        }
-        format!("(match RvPropagate::branch({value}) {{ Ok(next) => next, Err(exit) => return exit }})")
+        let actions = if scope.cleanup.is_some() || self.probes.is_some() {
+            let site = self.words.pos - 1;
+            let next = self.arm_probe(site, "?", 0);
+            let mut failed = self.arm_probe(site, "?", 1);
+            self.exit_actions(scope, ExitKind::v_Propagate, &mut failed);
+            Some((next, failed))
+        } else {
+            None
+        };
+        syntax::rv_propagation_code(
+            value, scope.try_target.map(|(at, _)| at as u64), !self.external.is_empty(), actions,
+        )
     }
 
     // Rust requires an explicit loop target when a break or continue
     // crosses a labelled block. Label only units using local propagation.
-    fn enter_loop(&self, scope: &mut Scope, kind: LoopKind, code: &mut String) {
+    fn enter_loop(&self, scope: &mut Scope, kind: LoopKind) {
         scope.loop_kind = kind;
         scope.iteration_start = self.words.pos;
         scope.loop_value = 0;
-        if self.words.try_blocks {
-            let target = self.words.pos;
-            scope.loop_target = Some(target);
-            code.push_str(&format!("'__rv_loop_{target}: "));
-        }
+        scope.loop_target = self.words.try_blocks.then_some(self.words.pos as u64);
     }
 
     fn for_loop(&mut self, scope: &Scope, code: &mut String,
@@ -3277,8 +3272,7 @@ impl Parser {
         }
         let mut prefix = String::new();
         let mut inner = scope.clone();
-        let label_start = code.len();
-        self.enter_loop(&mut inner, LoopKind::Iteration, code);
+        self.enter_loop(&mut inner, LoopKind::Iteration);
         let first = self.loop_pattern(&mut inner, filter, "loop_first", &mut prefix)?;
         let second = if self.at(",") {
             self.discard()?;
@@ -3305,7 +3299,7 @@ impl Parser {
         let second = second.map(|pattern| pattern.bind(self, &mut inner, value));
         let lazy = !range && (self.standard.contains("iter")
             || matches!(self.declarations.typing.graph.parts(source), Some(("iter.Iter", _))));
-        if range {
+        let bounds = if range {
             if second.is_some() {
                 return Err("integer range loop takes one binding".into());
             }
@@ -3314,35 +3308,14 @@ impl Parser {
             let end = self.expression(scope, 0)?;
             let end_type = self.expression_type(scope, at);
             self.declarations.typing.graph.range((start, source), (at, end_type));
-            let range = if inclusive { "rv_range_inclusive" } else { "rv_range" };
-            code.push_str(&format!("for {first} in RvInteger::{range}({collection}, {end}) "));
-        } else if direct {
-            if let Some(value) = second {
-                code.push_str(&format!("for ({first},{value}) in (0u64..).zip({collection}) "));
-            } else {
-                code.push_str(&format!("for {first} in {collection} "));
-            }
-        } else if lazy {
-            // Keep the source alive for borrowing collection iterators.
-            // Put the label on the loop so continue inside try still works.
-            let label = code.split_off(label_start);
-            let (binding, method) = match second {
-                Some(value) => (format!("({first},{value})"), "pairs"),
-                None => (first, "elements"),
-            };
-            let wait = if self.synchronous { "" } else { ".await" };
-            code.push_str(&format!(
-                "{{ use rustv_modules::iter::Advance as _; let __rv_source = {collection}; \
-                 let mut __rv_cursor = __rv_source.{method}();\n\
-                 {label}while let Some({binding}) = __rv_cursor.rustv_next(){wait} "
-            ));
-        } else if let Some(value) = second {
-            code.push_str(&format!(
-                "for ({first},{value}) in ({collection}).pairs() "
-            ));
+            Some((end, inclusive))
         } else {
-            code.push_str(&format!("for {first} in ({collection}).elements() "));
-        }
+            None
+        };
+        let (header, close) = syntax::rv_iteration_header(
+            inner.loop_target, first, second, collection, bounds, direct, lazy, self.synchronous,
+        );
+        code.push_str(&header);
         // Statements and comprehensions share bindings, lazy iteration and
         // guards. Use a block instead of a callback so ?, return, break and
         // continue keep their ordinary meaning inside the collected value.
@@ -3352,7 +3325,7 @@ impl Parser {
             let unit = self.declarations.typing.graph.atom("unit");
             self.block_with_prefix(inner, code, &prefix, unit)?;
             self.flow.close();
-            if lazy { code.push_str("}\n"); }
+            code.push_str(&close);
             return Ok(());
         }
         code.push_str("{\n");
@@ -3373,7 +3346,7 @@ impl Parser {
             self.block(inner, code)?;
         }
         code.push_str("}\n");
-        if lazy { code.push_str("}\n"); }
+        code.push_str(&close);
         self.flow.close();
         Ok(())
     }
@@ -3439,8 +3412,8 @@ impl Parser {
 
     fn loop_expression(&mut self, scope: &Scope) -> Result<String> {
         let mut body = scope.clone();
-        let mut code = String::new();
-        self.enter_loop(&mut body, LoopKind::Value, &mut code);
+        self.enter_loop(&mut body, LoopKind::Value);
+        let mut code = syntax::rv_loop_label(body.loop_target);
         let first = self.words.pos - 1;
         let output = self.declarations.typing.graph.branch(first);
         body.loop_value = output;
@@ -3578,13 +3551,10 @@ impl Parser {
             v_While => {
                 let (guard, success) = self.condition(scope)?;
                 let mut body = success.unwrap_or_else(|| scope.clone());
-                self.enter_loop(&mut body, LoopKind::Iteration, code);
-                if guard == "true" {
-                    code.push_str("loop ");
-                } else {
-                    code.push_str(&format!("while {guard} "));
-                }
-                self.flow.push(if guard == "true" { FlowOp::v_Repeat } else { FlowOp::v_Iterate });
+                self.enter_loop(&mut body, LoopKind::Iteration);
+                let (header, guarded) = syntax::rv_while_header(body.loop_target, guard);
+                code.push_str(&header);
+                self.flow.push(if guarded { FlowOp::v_Iterate } else { FlowOp::v_Repeat });
                 self.block(body, code)?;
                 self.flow.close();
                 return Ok(());
@@ -3596,15 +3566,7 @@ impl Parser {
                 let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
                 let value = self.transfer_value(scope, ExitKind::v_Break, start, scope.loop_value, value);
-                code.push_str("break");
-                if let Some(target) = scope.loop_target {
-                    code.push_str(&format!(" '__rv_loop_{target}"));
-                }
-                if scope.loop_target.is_some() && value.starts_with('{') {
-                    code.push_str(&format!(" ({value});\n"));
-                } else {
-                    code.push_str(&format!(" {value};\n"));
-                }
+                code.push_str(&syntax::rv_loop_jump(scope.loop_target, "break".into(), Some(value)));
             }
             v_Exit(keyword) => {
                 if keyword == "break" && scope.loop_value != 0 {
@@ -3613,11 +3575,7 @@ impl Parser {
                 }
                 let kind = if keyword == "break" { ExitKind::v_Break } else { ExitKind::v_Continue };
                 self.exit_actions(scope, kind, code);
-                code.push_str(&keyword);
-                if let Some(target) = scope.loop_target {
-                    code.push_str(&format!(" '__rv_loop_{target}"));
-                }
-                code.push_str(";\n");
+                code.push_str(&syntax::rv_loop_jump(scope.loop_target, keyword, None));
                 return Ok(());
             }
             v_Bind { p_name: local, p_mutable: writable, p_pattern: pattern } => {
