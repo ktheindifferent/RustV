@@ -118,6 +118,7 @@ PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 COMPANIONS = {
     **TARGET_SOURCES,
     "stdlib.adapters": (*TARGET_SOURCES["stdlib.adapters"], "utf8_decode", "utf8_text"),
+    "stdlib.db_budget": ("db_client",),
     "stdlib.document": ("document",),
     "stdlib.desktop": ("desktop",),
     "stdlib.desktop_input": ("system",),
@@ -209,6 +210,8 @@ FRAGMENTS = {
     "archive": (("use std bytes ", "host fn zeroes("), ("struct _Field(", "struct Writer(")),
     "audio": (("fn _interpolate(", None),),
     "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
+    "db_client": (("use std db;", "use std encoding;"), ("use std text;", "use std time;"),
+                  ("fn _db_charge(", "fn _db_batch(")),
     "dsp": (("fn _frames(", "fn process("),),
     # Freestanding sqrt calls _sqrt_single. The native prelude uses
     # its host intrinsic, so link the RustV implementation directly.

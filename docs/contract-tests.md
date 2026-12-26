@@ -1081,6 +1081,29 @@ length over the limit must stop before the handler. Valid worker and
 timeout limits with a cancelled token must return zero counts, even on
 an unlimited listener. Invalid limits still return an error.
 
+## Check database result limits
+
+Run the database tests with local fixtures. They need no database server
+or credentials.
+
+```sh
+python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdlib.mysql stdlib.mssql --stage 2 --seed 1168137 --cases 256 --sdk-coverage --timeout 1200
+```
+
+The [configuration tests](../tests/contracts/stdlib/db.rv) check port,
+timeout, parameter and UTF-8 name limits. The
+[budget tests](../tests/contracts/stdlib/db_budget.rv) charge column
+names once and count the marker and UTF-8 bytes for each cell. They
+check an exact fit, one byte short and a second result using the
+remaining budget.
+
+The [PostgreSQL tests](../tests/contracts/stdlib/postgres.rv) generate
+column descriptions and rows with null, empty and multibyte fields.
+Replay input 0 for the 1,024-column and 1,024-byte label limits.
+The [MySQL tests](../tests/contracts/stdlib/mysql.rv) use a loopback
+connection to verify the commands the client sends. A malformed metadata
+or row terminator must close the stream before the next command.
+
 ## Check HTTP response boundaries
 
 Run the listener, retry and response tests together to check both

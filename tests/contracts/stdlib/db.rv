@@ -100,3 +100,34 @@ fn test_db_budgets() -> result<unit> {
     test.expect(is_err(db.statement(query, params)), "too many parameters");
     ok(())
 }
+
+// Check limits before opening a socket. Names use UTF-8 byte lengths.
+fn test_db_endpoint_limits() -> result<unit> {
+    trials(|n| {
+        let port = 1+n%65535;
+        let timeout = 1+draw(n,1)%300000;
+        let exact = text.repeat("é",64);
+        test.equal(db.local(port,exact,exact,timeout)?,db.Config(port,exact,exact,timeout));
+        let mut control = "";
+        text_push_codepoint(control,if n%2 == 0 { draw(n,2)%32 } else { 127+draw(n,2)%33 });
+        for name in ["",exact+"z","a"+control+"b"] {
+            test.expect(is_err(db.local(port,name,"test",timeout)),"invalid user");
+            test.expect(is_err(db.local(port,"test",name,timeout)),"invalid database");
+        }
+        for bad in [0,65536+n%65536,MAX_INT] {
+            test.expect(is_err(db.local(bad,"u","d",timeout)),"invalid port");
+        }
+        for bad in [0,300001+n%1024,MAX_INT] {
+            test.expect(is_err(db.local(port,"u","d",bad)),"invalid timeout");
+        }
+        let dialect = db.Dialect::Postgres;
+        test.equal(db.placeholder(dialect,1024)?, "$1024");
+        test.expect(is_err(db.placeholder(dialect,1025+n%256)),"parameter overflow");
+        test.expect(is_err(db.statement("SELECT $1",[some(int_text(n)+"\0")])),"embedded zero");
+        if n == 0 {
+            let values = [for i in 0..1025 { none::<text>() }];
+            test.expect(is_err(db.statement("SELECT 1",values)),"parameter count");
+        }
+        ok(())
+    })
+}

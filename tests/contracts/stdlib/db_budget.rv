@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std db;
+use std test;
+
+// The two SQL clients charge column names once, then one marker and
+// the UTF-8 content of each cell. Inject a small transaction budget.
+fn test_db_response_budget() -> result<unit> {
+    trials(|n| {
+        let count = n%17;
+        let mut rows = list<list<option<text>>>();
+        let mut total = 4;
+        for i in 0..count {
+            let width = draw(n,i)%19;
+            let mut value = "";
+            for _ in 0..width { value += "🐈"; }
+            push(rows,[some(value),if i%2 == 0 { none() } else { some("") }]);
+            total += 2 + 4*width;
+        }
+        let table = db.Table(["v","列"],rows,n);
+        test.equal(_db_charge(table,total),ok(0));
+        test.equal(_db_charge(table,total+1),ok(1));
+        test.equal(_db_charge(table,MAX_INT),ok(MAX_INT-total));
+        test.equal(_db_charge(table,total-1),err("database result limit"));
+        test.equal(_db_charge(table,3),err("database result limit"));
+        let remaining = _db_charge(table,2*total-1)?;
+        test.equal(_db_charge(table,remaining),err("database result limit"));
+        test.equal(_db_charge(db.Table([],[],MAX_INT),n),ok(n));
+        ok(())
+    })
+}

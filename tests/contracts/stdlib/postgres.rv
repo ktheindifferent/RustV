@@ -7,6 +7,7 @@ use std net;
 use std postgres;
 use std task;
 use std test;
+use std text;
 
 const PG_MS = 10000;
 
@@ -236,6 +237,58 @@ fn test_postgres_authentication() -> result<unit> {
                    else if n % 3 == 2 { "missing server nonce" }
                    else { "unsupported SCRAM work factor or salt" };
         test.equal(message, want);
+        ok(())
+    })
+}
+
+// Generate text columns independently from their 18-byte descriptors.
+// The data row distinguishes NULL, the empty string and multibyte fields.
+fn test_postgres_generated_rows() -> result<unit> {
+    let descriptor = pg_columns()[4..];
+    trials(|n| {
+        let count = if n == 0 { 1024 } else { n % 13 };
+        let header = encoding.uint_be(count, 2)?;
+        let mut descriptions = [header];
+        let mut contents = [header];
+        let mut names = list<text>();
+        let mut cells = list<option<text>>();
+        for i in 0..count {
+            let name = "列" + int_text(i);
+            push(names, name);
+            list_extend(descriptions, [encoding.bytes(name), b"\0", descriptor]);
+            let kind = draw(n, i) % 3;
+            if kind == 0 {
+                push(contents, hex"ffffffff");
+                push(cells, none());
+            } else {
+                let value = if kind == 1 { "" } else { "🌱" + int_text(i) };
+                let raw = encoding.bytes(value);
+                list_extend(contents, [encoding.uint_be(wire.len(raw), 4)?, raw]);
+                push(cells, some(value));
+            }
+        }
+        let meta = wire.join(descriptions, b"");
+        let data = wire.join(contents, b"");
+        test.equal(postgres.columns(meta)?, names);
+        test.equal(postgres.data_row(data, count)?, cells);
+        test.expect(is_err(postgres.data_row(data, count + 1)), "wrong field count");
+        test.expect(is_err(postgres.data_row(data, MAX_INT)), "unbounded width");
+        let bad = wire.concat(hex"000100000001", encoding.uint_be(128+n%128, 1)?);
+        test.equal(postgres.data_row(bad, 1), err("expected UTF-8 database text"));
+        test.expect(is_err(postgres.columns(meta[..draw(n, count) % wire.len(meta)])), "short description");
+        test.expect(is_err(postgres.data_row(data[..n % wire.len(data)], count)), "short data");
+        test.expect(is_err(postgres.columns(wire.concat(meta, b"x"))), "extra description byte");
+        test.expect(is_err(postgres.data_row(wire.concat(data, b"x"), count)), "extra data byte");
+        if n == 0 {
+            let limit = text.repeat("é", 512);
+            let exact = wire.join([hex"0001", encoding.bytes(limit), b"\0", descriptor], b"");
+            test.equal(postgres.columns(exact)?, [limit]);
+            let long = wire.join([hex"0001", encoding.bytes(limit), b"z\0", descriptor], b"");
+            test.expect(is_err(postgres.columns(long)), "label byte limit");
+            test.equal(postgres.columns(hex"0401"), err("too many PostgreSQL columns"));
+            test.expect(is_err(postgres.columns(hex"0001ff")), "unterminated column");
+            test.expect(is_err(postgres.columns(wire.concat(hex"0001ff00", descriptor))), "invalid label");
+        }
         ok(())
     })
 }

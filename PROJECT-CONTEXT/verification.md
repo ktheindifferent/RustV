@@ -2032,6 +2032,15 @@ malformed dates and invalid controls. In `core/forms.rv`, a field can
 only enter the private visited set after a successful lookup. A missing
 name in `forms.message` returns before the second lookup.
 
+Run `python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdlib.mysql stdlib.mssql --stage 2 --seed 1168137 --cases 256 --sdk-coverage --timeout 1200`.
+`stdlib.db_budget` links the shared `_db_charge` helper in
+`core/database/db_client.rv` to test byte accounting with small limits.
+Keep the endpoint and wire tests in the regular database cases as well.
+`test_mysql_result_markers` queues replies on loopback, checks each
+command and requires EOF after invalid metadata or row terminators.
+`test_postgres_generated_rows` builds independent descriptions and
+values and reserves input 0 for the maximum width.
+
 Run `python3 tools/contracts.py stdlib.http_listener stdlib.http --stage 2 --cases 256 --seed 834150`.
 Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder
 with split headers, loopback names and wrong ports. Check the exact page

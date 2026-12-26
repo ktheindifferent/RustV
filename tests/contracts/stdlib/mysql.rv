@@ -210,3 +210,56 @@ fn test_mysql_transactions() -> result<unit> {
         ok(())
     })
 }
+
+// A connected loopback pair starts at the prepared-statement boundary.
+// Queue only the replies a correct client should consume. On a bad
+// terminator the peer must see EOF before any further client command.
+fn test_mysql_result_markers() -> result<unit> {
+    let column = hex"036465660000000176000c2d000b000000032000000000";
+    trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let client = net.tcp_connect(room.address, MY_MS)?;
+        let some(peer) = net.tcp_accept(room, MY_MS)? else { return err("result listener"); };
+        net.listener_close(room);
+        let scenario = n % 8;
+        let value = n & 0xffffffff;
+        let marker = wire.join([hex"fe", encoding.uint_le(n & 65535, 2)?, hex"0200"], b"");
+        let extra = hex"fe00000a00";
+        // Prepare one column. Never send EXECUTE if its definitions are incomplete.
+        my_write(peer, hex"000700000001000000000000", 1)?;
+        my_write(peer, column, 2)?;
+        my_write(peer, if scenario == 2 { hex"0000000200" } else { marker }, 3)?;
+        if scenario != 2 {
+            my_write(peer, hex"01", 1)?;
+            my_write(peer, column, 2)?;
+            my_write(peer, if scenario == 3 { extra } else { marker }, 3)?;
+        }
+        if scenario != 2 && scenario != 3 {
+            my_write(peer, wire.concat(hex"0000", encoding.uint_le(value, 4)?), 4)?;
+            my_write(peer, hex"0004", 5)?;
+            let last = match scenario {
+                4 { marker[..1] }
+                5 { marker[..4] }
+                6 { wire.concat(marker, hex"00") }
+                7 { extra }
+                _ { marker }
+            };
+            my_write(peer, last, 6)?;
+        }
+        net.tcp_finish(peer, MY_MS)?;
+        let result = mysql.execute(client, db.Statement("SELECT 7", []), MY_MS);
+        test.equal(my_read(peer, 0)?, wire.concat(hex"16", b"SELECT 7"));
+        if scenario != 2 { test.equal(my_read(peer, 0)?, hex"17070000000001000000"); }
+        if scenario < 2 {
+            test.equal(result?, db.Table(["v"], [[some(int_text(value))], [none()]], 2));
+            test.equal(my_read(peer, 0)?, hex"1907000000");
+            mysql.close(client);
+        } else {
+            test.equal(result, err("expected final MySQL result marker"));
+            test.expect(is_err(net.tcp_write(client, b"x", MY_MS)), "bad marker left a reusable stream");
+        }
+        test.equal(net.tcp_read(peer, 16, MY_MS)?, some(b""));
+        net.tcp_close(peer);
+        ok(())
+    })
+}
