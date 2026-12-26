@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Memory, Ticks};
+use super::{rustv, Memory, Ticks};
 
 #[cfg(target_os = "linux")]
 fn read(name: &'static str, first_line: bool) -> Option<String> {
@@ -31,83 +31,37 @@ fn bounded_read(name: &'static str, first_line: bool, maximum: u64) -> Option<St
     (result.len() as u64 <= maximum).then_some(result)
 }
 
-fn unsigned(value: &str) -> Option<u64> {
-    if !value.as_bytes().iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    value.parse().ok()
+fn parse_memory(input: impl Into<String>) -> Option<Memory> {
+    rustv::rv__host_meminfo(input.into()).map(Memory::from_counters)
 }
 
-fn parse_memory(text: &str) -> Option<Memory> {
-    let names = [
-        "MemTotal",
-        "MemAvailable",
-        "MemFree",
-        "SwapTotal",
-        "SwapFree",
-    ];
-    let mut values = [None; 5];
-    for (key, raw) in text.lines().filter_map(|line| line.split_once(':')) {
-        if let Some(i) = names.iter().position(|&name| name == key) {
-            let mut tokens = raw.split_whitespace();
-            let words = unsigned(tokens.next()?)?;
-            if tokens.next()? != "kB" || tokens.next().is_some() || values[i].is_some() {
-                return None;
-            }
-            values[i] = Some(words.checked_mul(1024)?);
-        }
-    }
-    let [total, available, free, swap, remaining] = values;
-    Memory::checked(
-        total?,
-        available.or(free)?,
-        swap,
-        remaining.or_else(|| swap.filter(|&n| n == 0)),
-    )
-}
-
-fn parse_cpu(text: &str) -> Option<Ticks> {
-    let mut fields = text.split_whitespace();
-    if fields.next()? != "cpu" {
-        return None;
-    }
-    // Columns after steal account for guest time already included in user/nice.
-    let mut columns = [0u64; 8];
-    for item in &mut columns {
-        *item = unsigned(fields.next()?)?;
-    }
+fn parse_cpu(input: impl Into<String>) -> Option<Ticks> {
+    let (total, idle, wait, steal) = rustv::rv__host_cpu(input.into())?;
     Some(Ticks {
-        p_total: columns.into_iter().try_fold(0u64, u64::checked_add)?,
-        p_idle: columns[3].checked_add(columns[4])?,
-        p_iowait: Some(columns[4]),
-        p_steal: Some(columns[7]),
+        p_total: total,
+        p_idle: idle,
+        p_iowait: Some(wait),
+        p_steal: Some(steal),
     })
 }
 
-fn parse_seconds(text: &str) -> Option<u64> {
-    let token = text.split_whitespace().next()?;
-    if let Some((whole, part)) = token.split_once('.') {
-        if part.is_empty() || !part.as_bytes().iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        return unsigned(whole);
-    }
-    unsigned(token)
+fn parse_seconds(input: impl Into<String>) -> Option<u64> {
+    rustv::rv__host_uptime(input.into())
 }
 
 #[cfg(target_os = "linux")]
 pub fn memory() -> Option<Memory> {
-    parse_memory(&read("/proc/meminfo", false)?)
+    parse_memory(read("/proc/meminfo", false)?)
 }
 
 #[cfg(target_os = "linux")]
 pub fn cpu() -> Option<Ticks> {
-    parse_cpu(&read("/proc/stat", true)?)
+    parse_cpu(read("/proc/stat", true)?)
 }
 
 #[cfg(target_os = "linux")]
 pub fn uptime() -> Option<u64> {
-    parse_seconds(&read("/proc/uptime", true)?)
+    parse_seconds(read("/proc/uptime", true)?)
 }
 
 #[cfg(target_os = "linux")]
@@ -121,55 +75,12 @@ pub(super) fn processor_details(online: Option<u64>) -> (Option<String>, Option<
     // Unlike /proc/stat, this file has one block per CPU. Keep the read
     // bounded while allowing large hosts with hundreds of processor records.
     bounded_read("/proc/cpuinfo", false, 4 * 1024 * 1024)
-        .map(|raw| parse_topology(&raw, online))
+        .map(|raw| parse_topology(raw, online))
         .unwrap_or_default()
 }
 
-fn parse_topology(raw: &str, online: Option<u64>) -> (Option<String>, Option<u64>) {
-    use std::collections::BTreeSet;
-    let mut model = None;
-    let mut processors = BTreeSet::new();
-    let mut cores = BTreeSet::new();
-    let mut complete = true;
-    let (mut cpu, mut socket, mut core) = (None, None, None);
-    for line in raw.lines().chain(std::iter::once("")) {
-        let line = line.trim();
-        if line.is_empty() {
-            match (cpu.take(), socket.take(), core.take()) {
-                (None, None, None) => {}
-                (Some(id), Some(package), Some(number)) => {
-                    complete &= processors.insert(id);
-                    cores.insert((package, number));
-                }
-                _ => complete = false,
-            }
-            continue;
-        }
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        let field = match key.trim() {
-            "model name" if model.is_none() && !value.is_empty() => {
-                model = Some(value.to_owned());
-                continue;
-            }
-            "processor" => &mut cpu,
-            "physical id" => &mut socket,
-            "core id" => &mut core,
-            _ => continue,
-        };
-        let id = unsigned(value);
-        complete &= field.is_none() && id.is_some();
-        *field = id;
-    }
-    // A partial view cannot establish a host-wide physical total. Never
-    // infer topology from an assumed number of threads per core.
-    let all = online.is_some_and(|n| n == processors.len() as u64);
-    (
-        model,
-        (complete && all && !cores.is_empty()).then_some(cores.len() as u64),
-    )
+fn parse_topology(raw: impl Into<String>, online: Option<u64>) -> (Option<String>, Option<u64>) {
+    rustv::rv__host_topology(raw.into(), online)
 }
 
 #[cfg(test)]

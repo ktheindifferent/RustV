@@ -2,6 +2,8 @@
 //! Aggregate local capacity and CPU time. No process list or child commands.
 //! Each reading is independent and unsupported readings remain absent.
 
+include!(concat!(env!("RUSTV_CORE_DIR"), "/host_counters.rs"));
+
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -25,21 +27,23 @@ pub struct Memory {
 }
 
 impl Memory {
+    fn from_counters((total, available, swap, free): (u64, u64, Option<u64>, Option<u64>)) -> Self {
+        Self {
+            p_total: total,
+            p_available: available,
+            p_swap_total: swap,
+            p_swap_available: free,
+        }
+    }
+
+    #[cfg(any(test, windows, target_os = "macos"))]
     fn checked(
         total: u64,
         available: u64,
         capacity: Option<u64>,
         free: Option<u64>,
     ) -> Option<Self> {
-        if total == 0 || available > total {
-            return None;
-        }
-        Some(Self {
-            p_total: total,
-            p_available: available,
-            p_swap_total: capacity,
-            p_swap_available: free.filter(|n| capacity.is_some_and(|max| *n <= max)),
-        })
+        rustv::rv__host_memory(total, available, capacity, free).map(Self::from_counters)
     }
 }
 
@@ -87,7 +91,7 @@ pub fn topology() -> Topology {
     let (model, cores) = platform::processor_details(online);
     Topology {
         p_model: model,
-        p_physical_cores: cores.filter(|&n| n > 0 && online.is_none_or(|total| n <= total)),
+        p_physical_cores: rustv::rv__host_cores(cores, online),
         p_logical_processors: online,
     }
 }
@@ -146,18 +150,13 @@ mod platform {
 // GetLogicalProcessorInformationEx returns variable-size records. Every
 // requested core relationship contributes exactly one physical core.
 #[cfg(any(windows, test))]
-fn count_core_records(mut data: &[u8], relation: i32, minimum: usize) -> Option<u64> {
-    let mut count = 0;
-    while !data.is_empty() {
-        let kind = i32::from_le_bytes(data.get(..4)?.try_into().ok()?);
-        let size = u32::from_le_bytes(data.get(4..8)?.try_into().ok()?) as usize;
-        if kind != relation || size < minimum.max(8) {
-            return None;
-        }
-        data = data.get(size..)?;
-        count += 1;
-    }
-    (count > 0).then_some(count)
+fn count_core_records(data: &[u8], relation: i32, minimum: usize) -> Option<u64> {
+    rustv::rv__host_core_records(
+        data.len() as u64,
+        relation as u32 as u64,
+        minimum as u64,
+        |index| u64::from(data[index as usize]),
+    )
 }
 
 #[cfg(test)]

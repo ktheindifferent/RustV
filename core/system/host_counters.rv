@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Interpret bounded system readings without assuming that every controller
+// or every field is available. Preserve the source's integer precision.
+use std text;
+
+const HOST_MAX_INT = 18446744073709551615;
+
+// Accept decimal ASCII digits only. The host files never use signed values.
+fn _host_unsigned(text field) -> option<int> {
+    if field == "" || !text.ascii_digits(field) { return none(); }
+    text.parse_u64(field)
+}
+
+// Memory availability must fit the physical total. An inconsistent swap
+// observation only invalidates the free swap counter.
+fn _host_memory(int total, int available, option<int> swap, option<int> free)
+    -> option<(int,int,option<int>,option<int>)> {
+    if total == 0 || available > total { return none(); }
+    if let some(limit) = swap {
+        if let some(left) = free {
+            if left <= limit { return some((total,available,swap,free)); }
+        }
+    }
+    some((total,available,swap,none()))
+}
+
+// Read kB fields once. A present zero takes precedence over the fallback.
+fn _host_meminfo(text source) -> option<(int,int,option<int>,option<int>)> {
+    let mut values: list<option<int>> = [none(),none(),none(),none(),none()];
+    for row in text.iter_lines(source) {
+        if let ok(parts) = text.split_once(row,":") {
+            let index = match parts[0] {
+                "MemTotal" { 0 }
+                "MemAvailable" { 1 }
+                "MemFree" { 2 }
+                "SwapTotal" { 3 }
+                "SwapFree" { 4 }
+                _ { 5 }
+            };
+            if index == 5 { continue; }
+            let words = text_words(parts[1]);
+            if list_len(words) != 2 || words[1] != "kB" || is_some(values[index]) { return none(); }
+            let n = _host_unsigned(words[0])?;
+            if n > HOST_MAX_INT / 1024 { return none(); }
+            values[index] = some(n*1024);
+        }
+    }
+    let total = values[0]?;
+    let mut available = values[1];
+    if is_none(available) { available = values[2]; }
+    let mut free = values[4];
+    if is_none(free) && values[3] == some(0) { free = some(0); }
+    _host_memory(total,available?,values[3],free)
+}
+
+// Linux guest ticks already contribute to user and nice. Include iowait in
+// idle, and preserve both iowait and steal for callers using other policies.
+fn _host_cpu(text line) -> option<(int,int,int,int)> {
+    let fields = text_words(line);
+    if list_len(fields) < 9 || fields[0] != "cpu" { return none(); }
+    let mut total = 0;
+    let mut idle = 0;
+    let mut wait = 0;
+    let mut steal = 0;
+    for index in 1..9 {
+        let value = _host_unsigned(fields[index])?;
+        if value > HOST_MAX_INT - total { return none(); }
+        total += value;
+        if index == 4 { idle = value; }
+        if index == 5 { wait = value; }
+        if index == 8 { steal = value; }
+    }
+    some((total,idle+wait,wait,steal))
+}
+
+// Validate the entire first token before discarding the fractional digits.
+fn _host_uptime(text line) -> option<int> {
+    let values = text_words(line);
+    if list_len(values) == 0 { return none(); }
+    if let ok(parts) = text.split_once(values[0],".") {
+        if parts[1] == "" || !text.ascii_digits(parts[1]) { return none(); }
+        return _host_unsigned(parts[0]);
+    }
+    _host_unsigned(values[0])
+}
+
+// Count distinct socket and core pairs. Keep the model even if a processor
+// record is incomplete, repeated or inconsistent with the online count.
+fn _host_topology(text raw, option<int> online) -> (option<text>,option<int>) {
+    let mut model: option<text> = none();
+    let mut processors = set<int>();
+    let mut cores = set<(int,int)>();
+    let mut ids: list<option<int>> = [none(),none(),none()];
+    let mut complete = true;
+    // A final empty line closes the last block, including unterminated input.
+    for line in text.iter_lines(raw + "\n\n") {
+        let row = text.trim(line);
+        if row == "" {
+            if is_some(ids[0]) || is_some(ids[1]) || is_some(ids[2]) {
+                match (ids[0],ids[1],ids[2]) {
+                    (some(id),some(socket),some(core)) {
+                        if set_contains(processors,id) { complete = false; }
+                        set_insert(processors,id);
+                        set_insert(cores,(socket,core));
+                    }
+                    _ { complete = false; }
+                }
+                ids = [none(),none(),none()];
+            }
+            continue;
+        }
+        if let ok(parts) = text.split_once(row,":") {
+            let index = match text.trim(parts[0]) {
+                "processor" { 0 }
+                "physical id" { 1 }
+                "core id" { 2 }
+                "model name" { 3 }
+                _ { 4 }
+            };
+            if index == 4 { continue; }
+            let value = text.trim(parts[1]);
+            if index == 3 {
+                if is_none(model) && value != "" { model = some(value); }
+            } else {
+                let id = _host_unsigned(value);
+                if is_some(ids[index]) || is_none(id) { complete = false; }
+                ids[index] = id;
+            }
+        }
+    }
+    if complete && online == some(set_len(processors)) && set_len(cores) > 0 {
+        return (model,some(set_len(cores)));
+    }
+    (model,none())
+}
+
+// A physical count is useful only when it fits the observed logical count.
+fn _host_cores(option<int> cores, option<int> online) -> option<int> {
+    let count = cores?;
+    if count == 0 { return none(); }
+    if let some(limit) = online {
+        if count > limit { return none(); }
+    }
+    cores
+}
+
+// GetSystemTimes includes idle ticks in the kernel counter.
+fn _host_windows_ticks(int kernel, int user, int idle) -> option<int> {
+    if user > HOST_MAX_INT - kernel || idle > kernel + user { return none(); }
+    some(kernel+user)
+}
+
+// Read the two little-endian header words only after checking their extent.
+fn _host_word(int pos, fn(int) -> int read) -> int {
+    read(pos) + read(pos+1)*256 + read(pos+2)*65536 + read(pos+3)*16777216
+}
+
+// Windows processor records can differ in size. Require every record to be
+// complete and consume the entire buffer before returning a physical count.
+fn _host_core_records(int size, int relation, int minimum, fn(int) -> int read) -> option<int> {
+    let mut pos = 0;
+    let mut count = 0;
+    while pos < size {
+        if size-pos < 8 || _host_word(pos,read) != relation { return none(); }
+        let width = _host_word(pos+4,read);
+        if width < 8 || width < minimum || width > size-pos { return none(); }
+        pos += width;
+        count += 1;
+    }
+    if count == 0 { return none(); }
+    some(count)
+}

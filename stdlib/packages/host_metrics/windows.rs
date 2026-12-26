@@ -39,10 +39,9 @@ pub fn cpu() -> Option<Ticks> {
     if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
         return None;
     }
-    // Kernel time already contains idle time.
-    let total = ticks(kernel).checked_add(ticks(user))?;
     let idle = ticks(idle);
-    (idle <= total).then_some(Ticks {
+    let total = super::rustv::rv__host_windows_ticks(ticks(kernel), ticks(user), idle)?;
+    Some(Ticks {
         p_total: total,
         p_idle: idle,
         p_iowait: None,

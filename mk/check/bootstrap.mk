@@ -427,6 +427,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/snappy.rs build/snappy-stage2.rs
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O -C overflow-checks=yes --test tests/programs/formats/snappy.rs -o build/test-snappy
 	build/test-snappy
+	build/rustv2 emit-sync core/system/host_counters.rv -o build/host_counters-stage2.rs
+	cmp build/host_counters.rs build/host_counters-stage2.rs
 	build/rustv2 emit-sync core/system/pressure_scope.rv -o build/pressure_scope-stage2.rs
 	cmp build/pressure_scope.rs build/pressure_scope-stage2.rs
 	build/rustv2 emit-sync core/database/sqlite_policy.rv -o build/sqlite_policy-stage2.rs

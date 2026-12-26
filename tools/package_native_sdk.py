@@ -174,8 +174,9 @@ def native_build(stage, work, target, profile, compiler, version):
         env["RUSTV_CORE_DIR"] = str(work)
         subprocess.run([seed, "emit-sync", *sdk_packages.LIBRARY_ARCHIVE_SOURCES,
                         "-o", work / "library_archive.rs"], check=True)
-        subprocess.run([seed, "emit-sync", sdk_packages.core_source("pressure_scope"),
-                        "-o", work / "pressure_scope.rs"], check=True)
+        for stem in ("host_counters", "pressure_scope"):
+            subprocess.run([seed, "emit-sync", sdk_packages.core_source(stem),
+                            "-o", work / f"{stem}.rs"], check=True)
         subprocess.run([seed, "emit-sync", "--slices", *sdk_packages.COMPRESSION_SOURCES,
                         "-o", work / "compression.rs"], check=True)
     scanner = work / "scanner.rs"

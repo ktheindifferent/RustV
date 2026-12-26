@@ -874,6 +874,14 @@ processor core records and the x86-64 brand string where available. No helper
 process is started. Check `stdlib/packages/host_metrics/`, the package's
 unit tests and `tests/programs/packages/host_metrics.rv` for the data contract.
 
+[`core/system/host_counters.rv`](../core/system/host_counters.rv) interprets
+the bounded Linux text and checks memory and topology across platforms.
+The Windows adapter gives the record walker a byte callback over the aligned
+allocation, keeping a second copy out of the sampling path.
+Run `python3 tools/contracts.py stdlib.host_counters` and, with the vendor
+mirror ready, `make build/host_counters.rs` then
+`RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p host_metrics`.
+
 ## Windows performance counters
 
 The [Windows package](../stdlib/packages/windows_metrics/lib.rs) returns

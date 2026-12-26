@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_host_meminfo() -> result<unit> {
+    trials(|n| {
+        let free = n%1024;
+        let sample = "MemTotal: 2048 kB\nMemFree: "+int_text(free)+
+            " kB\nSwapTotal: 0 kB\nUnused: 1 byte\n";
+        test.equal(_host_meminfo(sample),some((2097152,free*1024,some(0),some(0))));
+        test.equal(_host_meminfo(sample+"MemAvailable:\t0\tkB\n"),
+            some((2097152,0,some(0),some(0))));
+        test.equal(_host_meminfo(sample+"SwapFree: 1 kB"),some((2097152,free*1024,some(0),none())));
+        for extra in ["MemFree: 1 kB","MemTotal: 2048 kB","SwapTotal: 0 kB",
+                      "SwapFree: 1 MB","MemAvailable: 2049 kB","MemAvailable: +12 kB",
+                      "SwapFree: 18014398509481984 kB","SwapFree: 42 kB x"] {
+            test.equal(_host_meminfo(sample+extra),none());
+        }
+        test.equal(_host_memory(0,0,some(n),some(0)),none());
+        test.equal(_host_memory(1,1,none(),some(n)),some((1,1,none(),none())));
+        test.equal(_host_unsigned(int_text(n)),some(n));
+        test.equal(_host_unsigned("18446744073709551616"),none());
+        ok(())
+    })
+}
+
+fn test_host_time_sources() -> result<unit> {
+    trials(|n| {
+        let steal = n%30000;
+        let row = "cpu 1 2 3 4 5 6 7 "+int_text(steal)+" 100 200";
+        test.equal(_host_cpu(row),some((28+steal,9,5,steal)));
+        test.equal(_host_cpu(text_replace(row,"cpu","cpu0")),none());
+        test.equal(_host_cpu("cpu 1 2 3 4 5 6 7"),none());
+        test.equal(_host_cpu("cpu 1 0 0 0 0 0 0 "+int_text(MAX_INT)),none());
+        test.equal(_host_uptime(int_text(n)+".999 0.001"),some(n));
+        test.equal(_host_uptime("  "+int_text(n)+" 0"),some(n));
+        for suffix in [".",".-1",".0.1",".X",".١"] {
+            test.equal(_host_uptime(int_text(n)+suffix),none());
+        }
+        test.equal(_host_windows_ticks(steal,5,steal),some(steal+5));
+        test.equal(_host_windows_ticks(1,MAX_INT,0),none());
+        test.equal(_host_windows_ticks(steal,2,steal+3),none());
+        ok(())
+    })
+}
+
+fn test_host_processor_blocks() -> result<unit> {
+    trials(|n| {
+        let socket = int_text(n);
+        let fields = "physical id: "+socket+"\r\ncore id: 6";
+        let first = "\tmodel name: Example: A   \nprocessor: 0\n"+fields;
+        let second = "\n\nprocessor: 1\n"+fields;
+        let third = "\n\nprocessor: 2\nphysical id: "+socket+"\ncore id: 5";
+        let sample = first+second+third;
+        test.equal(_host_topology(sample,some(3)),(some("Example: A"),some(2)));
+        test.equal(_host_topology(first+second,some(2)),(some("Example: A"),some(1)));
+        for bad in [second,"\nprocessor: 1","\ncore id: 5","\n\nprocessor: 3","\n\ncore id: -1"] {
+            test.equal(_host_topology(sample+bad,some(3)),(some("Example: A"),none()));
+        }
+        test.equal(_host_topology(sample,some(2)),(some("Example: A"),none()));
+        test.equal(_host_topology(sample,none()),(some("Example: A"),none()));
+        test.equal(_host_cores(some(3),some(2)),none());
+        test.equal(_host_cores(some(0),none()),none());
+        test.equal(_host_cores(some(2),none()),some(2));
+        ok(())
+    })
+}
+
+fn test_host_core_boundaries() -> result<unit> {
+    trials(|n| {
+        let first = 24 + n%48;
+        let size = first + 32;
+        let found = _host_core_records(size,0,24,|at| {
+            test.expect(at < size,"header inside buffer");
+            if at == 4 { return first; }
+            if at == first+4 { return 32; }
+            0
+        });
+        test.equal(found,some(2));
+        for short in [0,4,first-1,first+1,first+7,size-1] {
+            let incomplete = _host_core_records(short,0,24,|at| {
+                test.expect(at < short,"never read beyond declared extent");
+                if at == 4 { return first; }
+                if at == first+4 { return 32; }
+                0
+            });
+            test.equal(incomplete,none());
+        }
+        test.equal(_host_core_records(8,0,0,|_| 0),none());
+        test.equal(_host_core_records(8,0,8,|at| { if at == 4 { return 8; } 1 }),none());
+        test.equal(_host_core_records(8,0,8,|at| { if at >= 4 { return 255; } 0 }),none());
+        ok(())
+    })
+}

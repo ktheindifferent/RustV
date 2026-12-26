@@ -13,3 +13,8 @@ Read memory and CPU counters. Import with `use sdk host_metrics;`.
 Check [Cargo.toml](Cargo.toml) for the package boundary and [lib.rs](lib.rs) for the implementation. See the [SDK package index](../README.md) for the other bundled packages.
 
 Check the package examples from the repository root with `python3 tests/sdk/docs_api.py --check` after building the native SDK.
+
+[The RustV counters](../../../core/system/host_counters.rv) parse Linux
+samples, check memory and processor counts, and walk Windows core records.
+The native files read the operating system data. Test the calculations with
+`python3 tools/contracts.py stdlib.host_counters --stage 2`.
