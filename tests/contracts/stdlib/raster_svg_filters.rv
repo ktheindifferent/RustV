@@ -261,3 +261,56 @@ fn test_svg_filter_wide_radii() -> result<unit> {
         ok(())
     })
 }
+
+// Check unpremultiplied channels against integer weights. Either output
+// adjacent to an exact half is valid after floating-point evaluation.
+fn vf_rounding(int actual, int scaled, int unit_size) {
+    let value = actual*unit_size;
+    test.expect(value <= scaled+unit_size/2 && scaled <= value+unit_size/2,
+        "color outside rounding interval");
+}
+
+fn test_svg_filter_color_matrix() -> result<unit> {
+    trials(|n| {
+        let r = draw(n,0)%256;
+        let g = draw(n,1)%256;
+        let b = draw(n,2)%256;
+        let which = n%10;
+        let op = match which {
+            0 { "type='luminanceToAlpha'" }
+            1 { "type='saturate' values='0'" }
+            2 { "type='saturate' values='-1'" }
+            3 { "type='saturate' values='2'" }
+            4 { "type='hueRotate' values='180'" }
+            5 { "type='hueRotate' values='-180'" }
+            6 { "type='hueRotate' values='360'" }
+            7 { "type='saturate'" }
+            8 { "values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0'" }
+            _ { "values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0'" }
+        };
+        let input = f"<feFlood flood-color='rgb({r},{g},{b})'/>";
+        let frame = vf_apply(input+"<feColorMatrix "+op+"/>")?;
+        let pixel = image_pixel(frame,0,0);
+        if which == 0 {
+            test.equal(pixel>>8,0);
+            vf_rounding(pixel&255,2125*r+7154*g+721*b,10000);
+        } else {
+            test.equal(pixel&255,255);
+            let gray = 213*r+715*g+72*b;
+            for i,c in [r,g,b] {
+                // A half turn reflects each channel across the gray
+                // value. Double saturation reflects gray across it.
+                let shifted = if which <= 2 { gray }
+                    else if which == 3 { if 2000*c < gray { 0 } else { 2000*c-gray } }
+                    else if which <= 5 { if 2*gray < 1000*c { 0 } else { 2*gray-1000*c } }
+                    else { 1000*c };
+                let clipped = if shifted > 255000 { 255000 } else { shifted };
+                vf_rounding((pixel>>(24-8*i))&255,clipped,1000);
+            }
+        }
+        for i in 1..45 {
+            test.equal(image_pixel(frame,i%9,i/9),pixel);
+        }
+        ok(())
+    })
+}

@@ -126,11 +126,13 @@ fn test_vp8_alpha_filters() -> result<unit> {
         for i in 0..15 { expected[4*i+3] = values[i]; }
         test.equal(image_bytes(decoded),expected);
         packet[38] = [2,3,32,64,128,255][draw(n,20)%6];
-        test.expect(is_err(raster.decode(packet)),"invalid alpha method or reserved bits");
+        let err(method) = raster.decode(packet) else { return err("invalid alpha method or reserved bits"); };
+        test.equal(method,"invalid WebP alpha header");
         packet[38] = mode*4;
         // The missing sample is still physically present as padding.
         packet[34] = 15;
-        test.expect(is_err(raster.decode(packet)),"padding is not an alpha sample");
+        let err(short) = raster.decode(packet) else { return err("padding used as an alpha sample"); };
+        test.equal(short,"wrong WebP alpha size");
 
         let compact = vp8_compressed_alpha();
         let plane = raster.decode(compact)?;
@@ -162,7 +164,11 @@ fn test_vp8_canvas_bounds() -> result<unit> {
         for (at,value) in [(24,x+3),(27,y+1),(54,255),(57,255),(58,3),(61,1),(20,16),(48,15)] {
             let mut bad = file;
             bad[at] = value;
-            test.expect(is_err(raster.decode(bad)),"frame outside canvas or invalid frame metadata");
+            let err(message) = raster.decode(bad) else { return err("invalid VP8 frame accepted"); };
+            let reason = if at == 20 || at == 48 { "invalid WebP frame" }
+                else if at == 58 || at == 61 { "WebP dimensions differ" }
+                else { "WebP frame exceeds canvas" };
+            test.equal(message,reason);
         }
         let cut = draw(n,4)%bytes.len(file);
         test.expect(is_err(raster.decode(file[..cut])),"truncated RIFF");
@@ -191,6 +197,69 @@ fn test_vp8_partition_edits() -> result<unit> {
         invalid[21] = 255;
         invalid[22] = 255;
         test.expect(is_err(raster.decode(invalid)),"partition exceeds chunk");
+        ok(())
+    })
+}
+
+// Five or nine rows of flat 16 by 16 blocks, encoded by libwebp 1.5.0
+// with two, four and eight token partitions. The first partition is
+// used again after the last one. Reference levels come from WebPDecodeRGBA.
+fn vp8_stripes(int which) -> bytes {
+    match which {
+        0 { hex"524946463800000057454250565038202c0000007001009d012a1000500002814225a40003c966e0000b0000fef8cfabfb14a3fb120000fefe570cff57040000" }
+        1 { hex"52494646420000005745425056503820360000007001009d012a1000500002824225a40003c966e000080000050000050000fef8cfabfb120000fefe562000fefe5e2000feff57040000" }
+        _ { hex"524946466600000057454250565038205a000000b001009d012a1000900002834225a40003c96898cb0000080000050000050000060000050000050000060000fef8cfabfafa4000fefe562000fefe5e2000feff57040000fefe5e2000fefe562000feff54340000fefe56200000" }
+    }
+}
+
+fn test_vp8_partitions() -> result<unit> {
+    trials(|n| {
+        let which = n%3;
+        let parts = 2<<which;
+        let table = if parts == 8 { 43 } else { 41 };
+        let first = table+3*(parts-1);
+        let mut file = vp8_stripes(which);
+        let width = 1+draw(n,0)%16;
+        let height = file[28]-draw(n,1)%16;
+        file[26] = width;
+        file[28] = height;
+        let frame = raster.decode(file)?;
+        test.equal((image_width(frame),image_height(frame)),(width,height));
+        let levels = [13,95,179,31,115,198,51,134,217];
+        for y in 0..height {
+            let pixel = 0x01010100*levels[y/16]+255;
+            for x in 0..width { test.equal(image_pixel(frame,x,y),pixel); }
+        }
+        let mode = (n/3)%7;
+        let why = match mode {
+            0 {
+                // The chunk is one byte short. The omitted byte
+                // remains in the file but outside the declared extent.
+                file[16] = first-21;
+                "short VP8 partition table"
+            }
+            1 {
+                file[table+draw(n,2)%(parts-1)*3+2] = 1;
+                "short VP8 token partition"
+            }
+            2 { file[20] = file[20]&239; "invalid VP8 key frame" }
+            3 { file[30] = file[30]|128; "unsupported VP8 color space" }
+            4 { file[table+draw(n,2)%(parts-1)*3] = 0; "short VP8 residual partition" }
+            _ {
+                // Retain the complete size table, moving it left to
+                // cut through the header or through the block modes.
+                let keep = if mode == 5 { 3+draw(n,3)%4 } else { 7+draw(n,3)%3 };
+                file = bytes.join([file[..(30+keep)],file[table..]],b"");
+                file[20] = 16+32*(keep%8);
+                file[21] = keep/8;
+                file[16] = bytes.len(file)-20;
+                if bytes.len(file)%2 == 1 { file = bytes.join([file,b"\0"],b""); }
+                file[4] = bytes.len(file)-8;
+                if mode == 5 { "truncated VP8 header" } else { "short VP8 mode partition" }
+            }
+        };
+        let err(message) = raster.decode_as(file,"webp") else { return err("invalid VP8 accepted"); };
+        test.equal(message,why);
         ok(())
     })
 }

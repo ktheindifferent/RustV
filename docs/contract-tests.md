@@ -2684,6 +2684,14 @@ checks full and half resolution in each direction. The expected green
 and blue samples at a block edge are 128, 144, 176 and 192 when the
 channel is subsampled.
 
+The reader tests start from a valid gray pixel and damage one marker,
+table or scan. Automatic detection and the explicit JPEG reader must
+agree on the error. The progressive cases check signed coefficient
+limits and the last allowed scan. Each coefficient has its own band.
+A valid 512-scan image becomes too long when one more refinement is
+inserted. Run `python3 tools/contracts.py stdlib.raster_jpeg --stage 2 --from-input 0 --cases 26`
+to try every edit in `test_jpeg_reader_errors`.
+
 The [TIFF tests](../tests/contracts/stdlib/raster_tiff.rv)
 check all eight orientations, compressed strips, shared JPEG tables and
 BigTIFF tiles. They edit the upper half of 64-bit fields while preserving
@@ -2704,6 +2712,9 @@ The [lossless tests](../tests/contracts/stdlib/raster_webp.rv) assemble
 3 × 3 images for all 14 prediction modes and compare all nine pixels
 with reference values from `dwebp`. They also vary color multipliers,
 palette packing, prefix codes and the length of padded RIFF chunks.
+A row ending exactly at the last available bit must decode. Extending
+the row by one literal must fail. In this one-row fixture a copy may overlap
+its source but must stay inside the decoded image.
 Inputs `0`, `1` and `2` exercise matches just below, at and above the
 writer's 4,096-pixel limit. No external decoder is needed to run the tests.
 
@@ -2712,7 +2723,17 @@ versions of a generated transparency channel and check the decoded
 color and alpha bytes. They place a frame at different positions on a
 larger canvas and check every pixel, including the transparent border.
 When a changed partition still decodes, its dimensions, byte count
-and opaque alpha must agree with the frame header.
+and opaque alpha must agree with the frame header. In
+`test_vp8_partitions`, the input selects two, four or eight token
+partitions. Each group of 16 rows has a known gray value. The decoder
+must resume each partition at the correct position when it returns to
+that partition. The tests distinguish a short size table, a short header
+and a short partition.
+
+```sh
+python3 tools/contracts.py stdlib.raster_webp stdlib.raster_vp8 --stage 2 --cases 256 --seed 1335137 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.raster_vp8 --stage 2 --from-input 0 --cases 21
+```
 
 Run all three OpenEXR suites together.
 
@@ -2759,10 +2780,13 @@ compare transformed coordinates, gradient colors, reflected control
 points and repeated references. In `test_svg_paint_order_and_alpha`, compare
 both sides of a rectangle edge. The other trials check marker positions,
 scaled strokes, clipping rules and the difference between luminance
-and alpha masks.
+and alpha masks. Each generated `switch` should render only the first
+eligible branch, with percentages relative to the symbol instance.
 The [filter tests](../tests/contracts/stdlib/raster_svg_filters.rv)
 check the resulting pixels, including erosion and dilation against
-a direct scan of the sample rectangle. Replay `0` in the
+a direct scan of the sample rectangle. Check saturation, hue rotation
+and luminance to alpha against integer weights. Matrices with 19 or
+21 coefficients leave the input color unchanged. Replay `0` in the
 [pixel tests](../tests/contracts/stdlib/raster_svg_pixels.rv) to
 check every pair of channel and alpha bytes before the final conversion
 back to straight RGBA. This suite also checks curve interpolation and

@@ -325,3 +325,35 @@ fn test_svg_visibility_and_masks() -> result<unit> {
         ok(())
     })
 }
+
+// Only one switch child may draw, and a symbol's percentages refer
+// to its instance viewport. Compare every pixel, including clipped edges.
+fn test_svg_switch_viewport() -> result<unit> {
+    trials(|n| {
+        let x = draw(n,0)%17;
+        let y = draw(n,1)%9;
+        let width = draw(n,2)%12;
+        let height = draw(n,3)%10;
+        let pick = n%4;
+        let language = ["en","en-US","fr","de"][pick];
+        let start = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='8'>"+
+            "<defs><symbol id='tile'><switch>";
+        let rect = "<rect width='100%' height='100%' ";
+        let skip = rect+"requiredFeatures='unknown' fill='yellow'/>"+
+                   "<g requiredExtensions='unknown'>"+rect+"fill='magenta'/></g>";
+        let candidate = f"<g systemLanguage='{language}'>"+rect+"fill='lime'/></g>";
+        let fallback = if pick == 3 { "" } else { rect+"fill='blue'/>"+rect+"fill='red'/>" };
+        let instance = f"<use href='#tile' x='{x}' y='{y}' width='{width}' height='{height}'/>";
+        let doc = start+skip+candidate+fallback+"</switch></symbol></defs>"+instance+"</svg>";
+        let frame = raster.decode_svg(encoding.bytes(doc))?;
+        test.equal((image_width(frame),image_height(frame)),(16,8));
+        let selected = if pick < 2 { 0x00ff00ff } else if pick == 2 { 0x0000ffff } else { 0 };
+        for i in 0..128 {
+            let col = i%16;
+            let row = i/16;
+            let inside = col >= x && col < x+width && row >= y && row < y+height;
+            test.equal(image_pixel(frame,col,row),if inside { selected } else { 0 });
+        }
+        ok(())
+    })
+}

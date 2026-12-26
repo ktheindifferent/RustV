@@ -605,6 +605,18 @@ RGBA bytes, adding opaque alpha for RGB and skipping row padding. An
 encoder change can preserve the pixels while changing the checksum.
 
 Run `python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.raster_svg_geometry stdlib.raster_svg_filters stdlib.raster_svg_pixels --stage 2 --seed 734515 --cases 256 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.raster_svg_filters stdlib.raster_svg_geometry stdlib.raster_jpeg stdlib.raster_webp stdlib.raster_vp8 --stage 2 --seed 1335137 --cases 256 --sdk-coverage --timeout 1200`.
+In `test_svg_filter_color_matrix`, compare scaled integer channel values,
+allowing either neighbor at an exact half. In `test_jpeg_scan_count`,
+eight scans for each of 64 coefficients fill the budget. Omit the final
+refinement of a different coefficient before checking the legal case.
+The VP8 stripes in `tests/contracts/stdlib/raster_vp8.rv` use libwebp
+1.5.0 at quality 60, method 2, low memory, one segment and partition
+exponents 1, 2 and 3. Encode RGB rows with all channels equal to
+`13+(y/16*83)%230` using integer division. Check the decoded values with
+`WebPDecodeRGBA`. Cut the size table one byte short without shortening
+the backing bytes.
+
 In `test_svg_named_colors`, input zero draws all 148 entries from
 `color.named()` through the SVG byte parser. The next two pixels test an invalid
 suffix and an invalid first letter without changing the name length.

@@ -272,3 +272,111 @@ fn test_webp_chunk_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Build a green table with two symbols one bit wide. The first is
+// literal zero. Two runs of zero lengths skip to the desired second
+// symbol, including a run code just past the last literal.
+fn webp_green_pair(int second) -> list<(int,int)> {
+    [(0,5), (0,3),(1,3),(0,3),(1,3), (1,4),(2,2),
+     (0,1),(1,1),(116,7),(1,1),(second-139,7),(0,1)]
+}
+
+fn test_webp_copy_limits() -> result<unit> {
+    trials(|n| {
+        let r = draw(n,0)%256;
+        let b = draw(n,1)%256;
+        let a = 1+draw(n,2)%255;
+        let rgba = (r<<24)|(b<<8)|a;
+        // Distance symbol one copies the pixel immediately to the left.
+        let channels = [(5+8*r,11),(5+8*b,11),(5+8*a,11),(9,4)];
+        let size = 2+n%3;
+        let green = webp_green_pair(255+size);
+        let fields = [(0,3),..green,..channels];
+        let exact = webp_small(size+1,1,[..fields,(2,2)])?;
+        let frame = raster.decode(exact)?;
+        test.equal((image_width(frame),image_height(frame)),(size+1,1));
+        for col in 0..(size+1) { test.equal(image_pixel(frame,col,0),rgba); }
+        let early = webp_small(size+1,1,[..fields,(1,1)])?;
+        // Even the short row needs room after the literal, or the
+        // decoder would finish before reading the copy instruction.
+        let long = webp_small(size,1,[..fields,(2,2)])?;
+        for bad in [early,long] {
+            let err(why) = raster.decode_as(bad,"webp") else { return err("invalid copy"); };
+            test.equal(why,"invalid WebP pixel run");
+        }
+        let literals = webp_green_pair(255);
+        let value = webp_small(2,1,[(0,3),..literals,..channels,(2,2)])?;
+        test.equal(image_pixel(raster.decode(value)?,1,0),rgba | (255<<16));
+        ok(())
+    })
+}
+
+fn test_webp_prefix_limits() -> result<unit> {
+    trials(|n| {
+        let byte = draw(n,0)%256;
+        let start = [(0,3)];
+        let colors = [(5+byte*8,11),(5+byte*8,11),(5+byte*8,11),(5,11)];
+        // A one-symbol code-length table. Symbol 18 repeats 11 to
+        // 138 zeros. Three long runs do not fit the green alphabet.
+        let lengths = [..start,(0,5),(0,3),(1,3),(0,6)];
+        let which = n%8;
+        let (fields,why) = match which {
+            0 { ([(0,3)],"invalid WebP table count") }
+            1 { ([(0,24)],"invalid WebP prefix code") }
+            2 { ([..lengths,(9,4),(279+byte,10)],"invalid WebP prefix count") }
+            3 { ([..lengths,(0,1),(127,7),(127,7),(byte%128,7)],"invalid WebP code length run") }
+            4 { ([..start,..colors,(5+8*(40+byte%216),11)],"invalid WebP simple symbol") }
+            5 { ([..start,(7+byte*8,11),(byte,8),(0,2)],"invalid WebP simple pair") }
+            6 { ([..start,..colors,(5,3)],"truncated WebP prefix table") }
+            _ {
+                // 59 bits of codes leave five bits in the final byte.
+                // Six one-bit green literals require one more.
+                ([..start,(3,4),(1+byte%255,8),..colors],"truncated WebP samples")
+            }
+        };
+        let broken = webp_small(6,1,fields)?;
+        let err(message) = raster.decode(broken) else { return err("invalid WebP accepted"); };
+        test.equal(message,why);
+        if which == 7 {
+            let ok_file = webp_small(5,1,fields)?;
+            let frame = raster.decode(ok_file)?;
+            let expected = (byte<<24)|(byte<<8)|byte;
+            for i in 0..5 { test.equal(image_pixel(frame,i,0),expected); }
+        }
+        ok(())
+    })
+}
+
+fn test_webp_chunk_order() -> result<unit> {
+    trials(|n| {
+        let value = draw(n,0)%256;
+        let pixels = webp_literals(255,value,0,255);
+        let w = 1+draw(n,1)%63;
+        let h = 1+draw(n,2)%31;
+        let simple = webp_small(w,h,[(0,3),..pixels])?;
+        let mut extended = hex"565038580a00000000000000000000000000";
+        extended[12] = w-1;
+        extended[15] = h-1;
+        let mut frame = bytes.join([simple[..12],extended,simple[12..]],b"");
+        frame[4] = bytes.len(frame)-8;
+        let image = raster.decode(frame)?;
+        test.equal((image_width(image),image_height(image)),(w,h));
+        test.equal(image_pixel(image,w-1,h-1),0xff0000ff | (value<<16));
+        let why = match n%6 {
+            0 { frame[16] = 9; "invalid extended WebP header" }
+            1 { frame[20] = 2; "missing WebP animation frame" }
+            2 { frame[33] = 32; "invalid VP8 start" }
+            3 { frame[30] = 0; "missing WebP image" }
+            4 {
+                frame[4] = 12;
+                frame[12] = 65; frame[13] = 76; frame[14] = 80; frame[15] = 72;
+                frame[16] = 0;
+                "invalid WebP alpha chunk"
+            }
+            _ { frame[24] = w; "WebP dimensions differ" }
+        };
+        let err(message) = raster.decode_as(frame,"webp") else { return err("invalid chunk accepted"); };
+        test.equal(message,why);
+        ok(())
+    })
+}

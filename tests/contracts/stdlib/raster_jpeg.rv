@@ -311,3 +311,176 @@ fn test_jpeg_predictive() -> result<unit> {
         ok(())
     })
 }
+
+// A complete one-pixel JPEG. The two one-bit Huffman codes both read
+// zero. They select a zero DC difference and the end of the AC band.
+// Vary the component ID and damage one part of the otherwise valid file.
+fn test_jpeg_reader_errors() -> result<unit> {
+    trials(|n| {
+        let mut frame = hex"ffc0000b080001000101011100";
+        let ones = option_ok_or(bytes.from_octets([1;64]),"quantizers")?;
+        let mut quant = bytes.join([hex"ffdb004300",ones],b"");
+        let mut tables = hex"ffc40026000100000000000000000000000000000000100100000000000000000000000000000000";
+        let mut scan = hex"ffda0008010100003f003f";
+        let id = draw(n,0)%256;
+        frame[10] = id;
+        scan[5] = id;
+        let clean = bytes.join([hex"ffd8",frame,quant,tables,scan,hex"ffd9"],b"");
+        let pixel = raster.decode_as(clean,"jpeg")?;
+        test.equal((image_width(pixel),image_height(pixel)),(1,1));
+        test.equal(image_pixel(pixel,0,0),0x808080ff);
+        let why = match n%26 {
+            0 { scan = b""; "missing JPEG component data" }
+            1 { scan = frame; "multiple JPEG frames" }
+            2 { scan = hex"ffdd000300"; "invalid JPEG restart interval" }
+            3 { scan = hex"ffcc0002"; "unsupported JPEG marker" }
+            4 { scan = hex"00"; "missing JPEG marker" }
+            5 { frame[4] = 9+draw(n,1)%247; "unsupported JPEG frame" }
+            6 {
+                frame = hex"ffc00011080001000103011100021100011100";
+                "duplicate JPEG component"
+            }
+            7 { frame[11] = 0x51; "invalid JPEG sampling" }
+            8 {
+                // Three 2 by 2 planes exceed ten blocks even on a 1 by 1 canvas.
+                frame = hex"ffc00011080001000103012200022200032200";
+                "JPEG sample storage exceeds limit"
+            }
+            9 { tables[21] = 12; "invalid JPEG DC length" }
+            10 { tables[39] = 0x10; "invalid sequential JPEG run" }
+            11 { tables[39] = 0xf0; scan[10] = 0; "long JPEG zero run" }
+            12 { tables[39] = 11; "invalid JPEG AC symbol" }
+            13 { scan[6] = 0x40; "invalid JPEG table selectors" }
+            14 { scan[6] = 0x10; "missing JPEG Huffman table" }
+            15 { frame[1] = 0xc2; scan[7] = 1; "JPEG component needs a DC scan first" }
+            16 { frame[12] = 1; "missing JPEG quantizer" }
+            17 { scan[5] = id^1; "unknown JPEG component" }
+            18 { scan[4] = 0; "invalid JPEG scan length" }
+            19 { frame[1] = 0xc2; "invalid progressive JPEG scan" }
+            20 { scan[7] = 1; "invalid sequential JPEG scan" }
+            21 { quant[4] = 4; "invalid JPEG quantization table" }
+            22 { quant[5+draw(n,1)%64] = 0; "zero JPEG quantizer" }
+            23 { tables[4] = 4; "invalid JPEG code table" }
+            24 { tables[5] = 2; "invalid JPEG Huffman lengths" }
+            _ { tables[5] = 0; "empty JPEG code table" }
+        };
+        let file = bytes.join([hex"ffd8",frame,quant,tables,scan,hex"ffd9"],b"");
+        let err(reported) = raster.decode_as(file,"jpg") else { return err("accepted broken JPEG"); };
+        test.equal(reported,why);
+        let err(detected) = raster.decode(file) else { return err("format detection accepted JPEG"); };
+        test.equal(detected,why);
+        ok(())
+    })
+}
+
+// A high approximation shift magnifies a three-bit signed difference.
+// With shift 13 the values +4 and -4 straddle the signed 16-bit limit.
+// Check the separate DC, initial AC and AC refinement failure paths.
+fn test_jpeg_coefficient_limits() -> result<unit> {
+    trials(|n| {
+        let mode = n%5;
+        let header = hex"ffd8ffc2000b080001000101011100ffdb004300";
+        let quant = option_ok_or(bytes.from_octets([1;64]),"quantizers")?;
+        let mut table = hex"ffc40026000100000000000000000000000000000000100100000000000000000000000000000000";
+        let mut dc = hex"ffda00080101000000007f";
+        let mut ac = hex"ffda00080101000101007f";
+        let mut refine = hex"ffda00080101000101107f";
+        let mut next = hex"ffc40014100100000000000000000000000000000000";
+        let index = 1+draw(n,0)%63;
+        ac[7] = index;
+        ac[8] = index;
+        refine[7] = index;
+        refine[8] = index;
+        let why = match mode {
+            0 {
+                table[21] = 3;
+                dc[9] = 13;
+                dc[10] = 0x4f;
+                "JPEG DC coefficient out of range"
+            }
+            1 {
+                table[39] = 3;
+                ac[9] = 13;
+                ac[10] = 0x4f;
+                "JPEG AC coefficient out of range"
+            }
+            2 {
+                table[39] = 3;
+                ac[9] = 13;
+                ac[10] = 0x3f;
+                refine[9] = 0xdc;
+                "JPEG refinement out of range"
+            }
+            3 {
+                ac[9] = 1;
+                next[21] = 2;
+                "invalid JPEG refinement symbol"
+            }
+            _ {
+                ac[9] = 1;
+                next[21] = 0xf0;
+                "long JPEG refinement run"
+            }
+        };
+        let file = bytes.join([header,quant,table,dc,ac,next,refine,hex"ffd9"],b"");
+        let err(message) = raster.decode_as(file,"jpeg") else { return err("invalid coefficient"); };
+        test.equal(message,why);
+        ok(())
+    })
+}
+
+// One DC band and 63 single-coefficient AC bands. For each band
+// use one initial scan and seven refinements. Another refinement
+// would be valid for that band but exceed the decoder's scan limit.
+fn test_jpeg_scan_count() -> result<unit> {
+    let header = hex"ffd8ffc2000b080001000101011100ffdb004300";
+    let quant = option_ok_or(bytes.from_octets([1;64]),"quantizers")?;
+    let tables = hex"ffc40026000100000000000000000000000000000000100100000000000000000000000000000000";
+    let mut scans = list<bytes>();
+    for pass in 0..8 {
+        for slot in 0..64 {
+            let mut scan = hex"ffda00080101000000007f";
+            scan[7] = slot;
+            scan[8] = slot;
+            scan[9] = if pass == 0 { 8 } else { 16*(9-pass)+8-pass };
+            push(scans,scan);
+        }
+    }
+    let body = bytes.join([header,quant,tables,..scans],b"");
+    trials(|n| {
+        let band = draw(n,0)%64;
+        let mut extra = hex"ffda00080101000000107f";
+        extra[7] = band;
+        extra[8] = band;
+        // At 512 scans the final coefficient refinements all yield zero.
+        // Remove one independent scan to fit a new one at the last slot.
+        let target = if band == 63 { 62 } else { 63 };
+        let end = bytes.len(body);
+        let skip = end-11*(64-target);
+        let shorter = bytes.join([body[..skip],body[skip+11..],extra,hex"ffd9"],b"");
+        let accepted = raster.decode_as(shorter,"jpeg")?;
+        test.equal(image_pixel(accepted,0,0),0x808080ff);
+        let excess = bytes.join([body,extra,hex"ffd9"],b"");
+        let err(reason) = raster.decode(excess) else { return err("513 JPEG scans"); };
+        test.equal(reason,"invalid JPEG scan sequence");
+        ok(())
+    })
+}
+
+fn test_jpeg_precision_edges() -> result<unit> {
+    trials(|n| {
+        // The category-16 difference adds 32768 modulo 65536. Only
+        // full precision can store the resulting sample here.
+        let mut file = hex"ffd8ffc3000b100001000101011100ffc40014000100000000000000000000000000000010ffda00080101000100007fffd9";
+        file[44] = 1+draw(n,0)%7;
+        test.equal(image_pixel(raster.decode(file)?,0,0),0x000000ff);
+        file[6] = 2+n%14;
+        let err(precision) = raster.decode(file) else { return err("out-of-range sample"); };
+        test.equal(precision,"lossless JPEG sample exceeds declared precision");
+        let err(end) = raster.decode(file[..15]) else { return err("frame without end"); };
+        test.equal(end,"missing JPEG end");
+        let err(start) = raster.decode_as(file[2..],"jpeg") else { return err("frame without start"); };
+        test.equal(start,"missing JPEG start");
+        ok(())
+    })
+}
