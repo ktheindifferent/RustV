@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std webapp as w;
+use std http;
+use std task;
+use std json;
+use std net;
+use std encoding;
+use std text;
+
+fn desk_api() -> result<w.Service> {
+    w.service([
+        w.Endpoint(w.Route("find", "GET", "/find/:item"), [
+            w.Param("item", w.Location::Path, w.Format::String, true, 1, 64),
+            w.Param("query", w.Location::Query, w.Format::String, true, 1, 64)
+        ], 0),
+        w.Endpoint(w.Route("save", "POST", "/job/:id"), [
+            w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, ~0),
+            w.Param("open", w.Location::Query, w.Format::Boolean, true, 0, 1),
+            w.Param("text", w.Location::Form, w.Format::String, true, 1, 32)
+        ], 64)
+    ])
+}
+
+fn desk_route(http.Request request) -> result<http.Reply> {
+    let api = desk_api()?;
+    if request.path == "/api.json" { return http.service_description(api, "Desk", "1"); }
+    let route = http.dispatch(request, w.routes(api))?;
+    if route.status != w.Status::Found { return http.route_reply(route); }
+    let ok(call) = http.bind_service(api, request) else { return http.plain(400, "bad request"); };
+    if call.name == "find" {
+        let item = option_ok_or(map_get(call.args.strings, "item"), "missing item")?;
+        let term = option_ok_or(map_get(call.args.strings, "query"), "missing term")?;
+        return http.plain(200, item + " " + term);
+    }
+    let id = option_ok_or(map_get(call.args.numbers, "id"), "missing id")?;
+    let opened = option_ok_or(map_get(call.args.flags, "open"), "missing state")?;
+    let title = option_ok_or(map_get(call.args.strings, "text"), "missing title")?;
+    http.plain(201, int_text(id) + if opened { " open " } else { " closed " } + title)
+}
+
+fn desk_run(http.Listener listener) -> result<unit> { http.serve(listener, 0, desk_route) }
+
+fn test_http_service_exchange() -> result<unit> {
+    let api = desk_api()?;
+    let server = http.listen("127.0.0.1:0", 4096)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, desk_run);
+    let transport = http.client(2, 15000)?;
+    let origin = "http://" + server.address;
+    let search = w.Arguments(map["item" => "a &+%字", "query" => "+?# &"], map<text, int>(), map<text, bool>());
+    let lookup = http.service_call(api, origin + "/", "find", search)?;
+    let first = http.send(transport, lookup, 2048)?;
+    test.equal(first.status, 200);
+    test.equal(first.body, "a &+%字 +?# &");
+    let args = w.Arguments(map["text" => "Sky + 🌱"], map["id" => ~0], map["open" => false]);
+    let save = http.service_call(api, origin, "save", args)?;
+    let created = http.send(transport, save, 2048)?;
+    test.equal(created.status, 201);
+    test.equal(created.body, "18446744073709551615 closed Sky + 🌱");
+    let wrong = http.set_header(save, "Content-Encoding", "gzip")?;
+    test.equal(http.send(transport, wrong, 2048)?.status, 400);
+    let invalid = http.set_header(save, "Content-Type", "application/json")?;
+    test.equal(http.send(transport, invalid, 2048)?.status, 400);
+    let duplicate = http.query(save, "open", "false");
+    test.equal(http.send(transport, duplicate, 2048)?.status, 400);
+    let partial = http.bytes_body(http.request("POST", origin + "/job/1?open=false")?, hex"ff");
+    let binary = http.set_header(partial, "Content-Type", "application/x-www-form-urlencoded")?;
+    test.equal(http.send(transport, binary, 2048)?.status, 400);
+    let spec = http.send(transport, http.request("GET", origin + "/api.json")?, 8192)?;
+    test.equal(http.header(spec, "content-type"), some("application/json"));
+    test.equal(spec.body, w.openapi(api, "Desk", "1")?);
+    let value = option_ok_or(json.pointer(json.parse(spec.body)?, "/paths/~1job~1{id}/post/operationId"), "op")?;
+    test.equal(json.text(value), some("save"));
+    let checks = trials(|n| {
+        let id = 1 + n % 999999;
+        let name = "+&字 " + int_text(id);
+        let flag = n % 2 == 0;
+        let fields = w.Arguments(map["text" => name], map["id" => id], map["open" => flag]);
+        let saving = http.service_call(api, origin, "save", fields)?;
+        let result = http.send(transport, saving, 2048)?;
+        test.equal(result.status, 201);
+        let marker = if flag { " open " } else { " closed " };
+        test.equal(result.body, int_text(id) + marker + name);
+        test.equal(http.send(transport, http.query(saving, "open", "false"), 2048)?.status, 400);
+        test.expect(is_ok(http.service_description(api, name, "1")), "generated spec");
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
+}
+
+fn test_http_service_headers() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 4096)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, desk_run);
+    let kind = "Content-Type: application/x-www-form-urlencoded\r\n";
+    let coding = "Content-Encoding: identity\r\n";
+    for fields in [kind + kind, kind + coding + coding, kind + "Content-Type: \r\n"] {
+        let peer = net.tcp_connect(server.address, 15000)?;
+        let raw = "POST /job/1?open=true HTTP/1.1\r\nHost: " + server.address +
+            "\r\nContent-Length: 6\r\n" + fields + "Connection: close\r\n\r\ntext=A";
+        net.tcp_write(peer, encoding.bytes(raw), 15000)?;
+        let data = option_ok_or(net.tcp_read_exact(peer, 12, 15000)?, "no status")?;
+        test.equal(encoding.text(data)?, "HTTP/1.1 400");
+        net.tcp_close(peer);
+    }
+    task.cancel_group(jobs);
+    ok(())
+}
+
+fn test_http_service_origins() -> result<unit> {
+    let api = desk_api()?;
+    let args = w.Arguments(map["text" => "Name"], map["id" => 2], map["open" => true]);
+    for valid in ["https://example.org", "http://127.0.0.1:8080/", "https://[::1]:9090"] {
+        test.expect(is_ok(http.service_call(api, valid, "save", args)), "canonical origin");
+    }
+    for invalid in ["", "//host", "file:///etc", "https://", "https:///host", "https://host//",
+        "http://host/path", "https://host?x=1", "https://host#fragment", "https://host@other",
+        "https://host\\other", "http://ho%73t", "http://host\r\n", "https://host:0x11",
+        "http://host:80", "http://127.1", "http://[::1", "https://" + text.repeat("a", 1017)] {
+        test.expect(is_err(http.service_call(api, invalid, "save", args)), "untrusted destination");
+    }
+    test.expect(is_err(http.service_call(api, "https://example.org", "save", w.arguments())), "empty request");
+    ok(())
+}

@@ -151,6 +151,16 @@ Run `python3 tools/contracts.py stdlib.navigation` to compare both searches to r
 
 Run `python3 tools/contracts.py stdlib.forms stdlib.layout` for malformed submissions, dates, whole-number extremes, 400 generated track sets and per-pixel scroll hits. Run `make docs && node tests/browser/docs_api.cjs` to exercise the same guides in the playground. For character scans in interpreted helpers use `text.codepoints`. The worker lacks the core byte-at-offset call.
 
+`core/forms/forms_review.rv` keeps review tickets local to a single
+editor. Recheck on every edit, including invalid or identical values, to
+invalidate an older request. Pass replies to the latest snapshot. The
+contract in `tests/contracts/stdlib/forms_review.rv` covers out-of-order
+replies and simultaneous schema, cross-field and server errors.
+`forms.local_issue` deliberately ignores visibility and application
+messages. HTML checks local validity before choosing an input type so a
+bad draft survives a browser round trip while a valid date still gets
+a picker. Run `python3 tools/contracts.py stdlib.html stdlib.forms_review`.
+
 ## Image editors and split panes
 
 `core/ui/ui_canvas.rv` maps half-open edges up and pointer positions down. The 2²⁰ bounds keep products during anchored zoom in range. A divider keeps its last requested fraction through temporary layout constraints. Run `python3 tools/contracts.py --stage 2 --cases 256 stdlib.ui_canvas` to check inverse mappings, edge coordinates and capture rollback.
@@ -177,6 +187,14 @@ Replay `0` to check the dialog and command limits in `core/ui/ui_overlay.rv`.
 
 Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, then run it with `RUSTV_LANTERN_REPLAY=examples/lantern/print_studio.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. Expect `Saved Morning ferry / 12 prints` in isolated storage. Use the [web export](../docs/lantern.md#build-a-form-with-a-live-preview) to check the same recording. Rebuild the frontend before regenerating capabilities when a new helper imports a new standard module.
 
+`core/ui/ui_input.rv` separates an input method's provisional string
+from the panel. The token compares the focus, draft and selection before
+a single commit. Retire it on blur or cancellation even if an old state
+later returns. The accessible control list includes current draft
+values, so keep it inside the bridge. Platform event and screen-reader
+bindings are separate work. The manual shows how to record one commit
+in `history`. Recheck with `python3 tools/contracts.py stdlib.ui_input stdlib.forms_review --stage 2`.
+
 ## Nested scroll panes
 
 `core/ui/ui_view.rv` shares the panel's pointer and keyboard transitions in `core/ui/ui.rv`. Intersect in the parent’s content coordinates before translating into screen pixels. Keep the offset into the original control as well as the visible rectangle. This avoids signed coordinates and supports a full-width `int` extent. Parent-first order and disjoint siblings let one forward pass refresh descendants. Wheel movement consumes distance inside out. Drag deltas use the initial thumb position to avoid rounding drift.
@@ -198,6 +216,13 @@ Keep the source after `ui_view.rv` in compiler, portable, Playground and module 
 `native/lantern/table.rv` shares the event conversion and fixed character grid in `native/lantern/panel.rv`. It checks row and column counts before painting. [Signal Desk](../docs/lantern.md#inspect-rows-in-a-virtual-table) keeps the displayed row index separate from the pinned record ID. Give one widget at a time keyboard traversal.
 
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui stdlib.layout`. On the [Lantern SDK](lantern.md), run `build/lantern-local/rustv1 test examples/lantern/signal_desk.rv`. Set `RUSTV_LANTERN_REPLAY=examples/lantern/signal_desk.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. The last frame shows six selected cells across rows 93 to 95 and Reed Cove at 04:00. Check the same recording in both web exports.
+
+`core/datagrid/datagrid_edits.rv` keeps drafts in a separate bounded
+store keyed by the stable application row ID and column. Never use a
+viewport offset as a row ID. Check the underlying key and value before
+consuming a revision and persist with a matching condition. Run
+`python3 tools/contracts.py stdlib.datagrid_edits --stage 2` to exercise
+the last valid virtual row, repeated Enter and stale validation.
 
 ## Pen and pointer input
 

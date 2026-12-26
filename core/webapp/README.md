@@ -9,19 +9,20 @@ Route requests and decode form data. Import with `use std webapp;`.
 | Match a path and build a link | `webapp.router`, `webapp.segments`, `webapp.dispatch` |
 | Keep repeated query values | `webapp.query`, `webapp.values`, `webapp.single` |
 | Choose a representation | `webapp.content_type`, `webapp.negotiate`, `webapp.byte_range` |
+| Share a typed endpoint with a client | `webapp.service`, `webapp.client`, `webapp.receive` |
 
 ## Source files
 
-[`webapp.rv`](webapp.rv)
+[`webapp.rv`](webapp.rv) [`webapp_service.rv`](webapp_service.rv) [`json_string.rv`](../json/json_string.rv)
 
 The [SDK adapter](../../stdlib/modules/webapp.rs) links the implementation to the native runtime.
 
 ## Tests
 
-[`stdlib.webapp`](../../tests/contracts/stdlib/webapp.rv)
+[`stdlib.webapp`](../../tests/contracts/stdlib/webapp.rv) · [`stdlib.webapp_service`](../../tests/contracts/stdlib/webapp_service.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.webapp --stage 2
+python3 tools/contracts.py stdlib.webapp stdlib.webapp_service --stage 2
 ```

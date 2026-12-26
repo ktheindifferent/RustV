@@ -669,3 +669,109 @@ Apply the last chosen proportion to the available space after subtracting the di
 ### `ui.split_step`
 
 Start a drag on the divider and track the pointer until release. Escape restores the previous proportion. The arrows along the split axis move the divider by one pixel, or sixteen with Shift. Home and End move it to its limits.
+
+## Compose a word and undo it once
+
+Use an input method's provisional text to preview a conversion. Only a committed conversion belongs in the form or the undo history. All positions count Unicode scalars, including the offsets supplied by the platform adapter.
+
+```rustv playground
+use std forms as f;
+use std history;
+use std layout as l;
+use std ui;
+
+fn main() -> result<unit> {
+    let data = f.create([f.input("city", "City", "京都", 12)])?;
+    let panel = ui.panel(data, [ui.control("city", l.Rect(0, 0, 132, 24))])?;
+    let start = ui.select_range(ui.focus(panel, some("city"))?, 2, 0)?;
+    let journal = history.start(start, 10);
+    let ime = ui.preedit(ui.compose(start)?, "とうきょう", 0, 5)?;
+    let (a, b) = ui.composition_span(ime);
+    let shown = ui.composition_line(ime);
+    print(f"{shown.value} {a}..{b}");
+    let done = ui.commit_composition(start, ime, "東京")?;
+    let saved = history.record(journal, done);
+    print(f.value(ui.model(saved.current), "city")?);
+    let back = history.undo(saved);
+    print(f.value(ui.model(back.current), "city")?);
+    ok(())
+}
+```
+
+```text
+とうきょう 0..5
+東京
+京都
+```
+
+### `ui.select_range`
+
+Set the anchor and caret of a focused input, memo, integer or date. Reverse selections are allowed. Out-of-range positions, a missing editor or an active pointer capture return an error.
+
+### `ui.compose`
+
+Capture the current draft and selection in an enabled editor outside a drag. Keep one composition for this focus session. Drop it on cancellation, focus loss, undo or a new session.
+
+### `ui.preedit`
+
+Replace the entire provisional spelling and its selection. Both endpoints are relative to that spelling. The candidate can temporarily exceed the field's size. Each provisional or committed segment accepts at most 4,096 scalars and excludes line breaks and control characters.
+
+### `ui.composition_span`
+
+Return the half-open interval to underline in the field preview.
+
+### `ui.composition_line`
+
+Return a preview with the candidate substituted for the original selection. Its anchor and caret are in the preview's coordinates. The underlying form stays unchanged.
+
+### `ui.commit_composition`
+
+Replace the selected text with a completed conversion and collapse the selection after it. Empty text cancels. Reject excess text instead of clipping it. If the form, focus or selection differs from the original, or a pointer owns capture, discard the pending conversion. Numeric and date editors accept a draft for later validation. Retire the token after use.
+
+## Describe a panel to assistive technology
+
+Send a platform bridge the controls in tab order. Rebuild its state when a panel changes. Hover alone produces no change. The application decides which platform events to announce.
+
+```rustv playground
+use std forms as f;
+use std layout as l;
+use std ui;
+
+fn main() -> result<unit> {
+    let form = f.create([f.required(f.input("name", "Name", "", 32))])?;
+    let box = l.Rect(0, 0, 144, 24);
+    let p = ui.panel(form, [ui.control("name", box)])?;
+    let entries = ui.accessibility(p);
+    let base = ui.AccessNode("name", ui.Role::Field, some(f.Kind::Input),
+        "Name", "", "", true, true, false, none(), box);
+    if entries[0] != base { return err("unexpected field"); }
+    let next = ui.focus_issue(p)?;
+    for key in ui.access_changes(p, next) { print(key); }
+    let updated = ui.accessibility(next);
+    if updated[0].focused && is_some(updated[0].issue) {
+        print("needs attention");
+    }
+    ok(())
+}
+```
+
+```text
+name
+needs attention
+```
+
+### `ui.AccessNode`
+
+Describe one control by name, role, optional field kind, label, hint, display value, enabled, required and focused states, visible issue and bounds. Button nodes have a caption and no field kind.
+
+### `ui.accessibility`
+
+Read all panel controls, including disabled ones. Choices report the selected caption. An unvisited field has no visible issue. The values can include user input. Keep them inside the application's accessibility session.
+
+### `ui.access_changes`
+
+List added, moved or changed names in current order, then removed names in previous order. Treat a moved item as changed even if its bounds are identical.
+
+### `ui.focus_issue`
+
+Reveal the first invalid enabled field in declaration order and move focus there. Leave a valid panel untouched.

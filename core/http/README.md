@@ -20,6 +20,7 @@ HTTP clients and local servers. Import with `use std http;`.
 | Stream an upload | `http.serve_uploads` |
 | Store resumable uploads | `http.serve_uploads_with`, `http.tus_store` |
 | Serve a file | `http.file_content`, `http.serve_content` |
+| Connect a service | `http.service_call`, `http.bind_service`, `http.service_description` |
 
 ## Source files
 
@@ -29,10 +30,10 @@ The [SDK adapter](../../stdlib/modules/http.rs) links the implementation to the 
 
 ## Tests
 
-[`stdlib.http`](../../tests/contracts/stdlib/http.rv) · [`stdlib.http_fetch`](../../tests/contracts/stdlib/http_fetch.rv) · [`stdlib.http_content`](../../tests/contracts/stdlib/http_content.rv)
+[`stdlib.http`](../../tests/contracts/stdlib/http.rv) · [`stdlib.http_fetch`](../../tests/contracts/stdlib/http_fetch.rv) · [`stdlib.http_content`](../../tests/contracts/stdlib/http_content.rv) · [`stdlib.http_service`](../../tests/contracts/stdlib/http_service.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.http stdlib.http_fetch stdlib.http_content --stage 2
+python3 tools/contracts.py stdlib.http stdlib.http_service stdlib.http_fetch stdlib.http_content --stage 2
 ```

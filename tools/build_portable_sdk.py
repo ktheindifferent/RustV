@@ -126,10 +126,18 @@ def build_drivers(sdk, target, host, version, *, headless=False):
             sources.append(ROOT / "core/uefi/uefi_events.rv")
             sources.append(ROOT / "core/uefi/uefi_fault.rv")
             sources.append(ROOT / "core/uefi/uefi_link.rv")
+        if name == "forms":
+            sources.append(ROOT / "core/forms/forms_review.rv")
+        if name == "datagrid":
+            sources.append(ROOT / "core/datagrid/datagrid_edits.rv")
+        if name == "webapp":
+            sources.append(ROOT / "core/webapp/webapp_service.rv")
+            sources.append(ROOT / "core/json/json_string.rv")
         if name == "ui":
             sources.append(ROOT / "core/ui/ui_view.rv")
             sources.append(ROOT / "core/ui/ui_overlay.rv")
             sources.append(ROOT / "core/ui/ui_canvas.rv")
+            sources.append(ROOT / "core/ui/ui_input.rv")
         if name == "initrd":
             sources.append(ROOT / "core/initrd/cpio.rv")
         if name == "sensors":

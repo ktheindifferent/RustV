@@ -51,6 +51,45 @@ Expect IDs 23 and 24. Repeat with ID 24 for a 204 response. The server sends a c
 
 Run `build/rustv1 run examples/web/horizon_press.rv` for a print designer. Its form reuses the same [validation model](api/forms.md) with URL-encoded data. The result is available as an HTML page or as JSON according to the Accept header. Its PNG route supports conditional and byte range requests.
 
+## Try a typed booking form
+
+[Room Desk](../examples/web/room_desk.rv) connects a browser and a typed
+RustV client to one local handler. Try it in a checkout with the full SDK.
+
+```sh
+build/rustv1 run examples/web/room_desk.rv
+```
+
+The first stay ends before arrival. The second crosses leap day. Both
+requests run through a real listener that stops after its second response.
+
+```text
+422 2028-02-28
+200 2028-03-01
+```
+
+For the interactive version, start the server and open the printed URL.
+
+```sh
+build/rustv1 build examples/web/room_desk.rv -o build/room-desk
+build/room-desk serve
+```
+
+Choose an earlier departure. The page preserves both dates and marks
+the second field. Correct it, submit again and follow **Open API description**
+to inspect `POST /stay`. Stop with Ctrl+C. The demo checks inputs locally
+and stores no reservation.
+
+1. `desk` declares the form's wire types, names and encoded size.
+   [The client](api/webapp.md#share-a-typed-endpoint-with-a-client) uses
+   exactly these declarations to build the request.
+2. `handle` checks the method before [binding the request](api/http.md#connect-a-service).
+   Unknown or duplicate fields give a 400 response. An unmatched route
+   gets the usual 404, 405 or OPTIONS handling.
+3. `validate` reuses [the same field rules](api/forms.md#validate-related-fields-and-ignore-late-replies)
+   a local panel could use. `page` renders the submitted draft with a 422
+   response for a date error or a 200 response for a valid stay.
+
 ## Watch a recording arrive
 
 Weather relay serves the same recording as a progressively rendered page, a CSV download and a resumable event feed. It sends readings from a recording at regular intervals. It does not require a connected sensor.

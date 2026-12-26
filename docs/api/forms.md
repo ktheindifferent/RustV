@@ -99,6 +99,7 @@ fn main() -> result<unit> {
     print(option_unwrap_or(f.message(visited,"name"),"ready"));
     let draft = f.edit(visited,"name","Rose")?;
     let taken = f.reject(draft,"name","Already booked.")?;
+    print(option_unwrap_or(f.local_issue(taken,"name")?,"Name fits the field."));
     let visible = f.submit(taken);
     print(option_unwrap_or(f.message(visible,"name"),"ready"));
     let fixed = f.edit(visible,"name","Iris")?;
@@ -110,6 +111,7 @@ fn main() -> result<unit> {
 ```text
 name visible false
 Required.
+Name fits the field.
 Already booked.
 Iris ready true
 ```
@@ -117,6 +119,10 @@ Iris ready true
 ### `forms.issues`
 
 Collect one error per invalid enabled field in declaration order. Built-in checks run before application rules. Use the first name to move focus.
+
+### `forms.local_issue`
+
+Check the current value against its field definition, including untouched or disabled fields. A valid value gives `none()` even when a rule involving another field or a server reply prevents submission. An unknown name returns an error. Use `forms.message` to decide which error to show.
 
 ### `forms.message`
 
@@ -233,3 +239,71 @@ Restore the last saved values, initially the schema defaults. Keep enabled state
 ### `forms.dirty`
 
 Compare draft and saved values. Moving focus or changing a message alone leaves the result unchanged.
+
+## Validate related fields and ignore late replies
+
+Use one review per open form. Check the date range before asking a server about availability. Keep the latest returned review whenever the draft changes. Replies can arrive in either order.
+
+```rustv playground
+use std forms as f;
+
+fn main() -> result<unit> {
+    let room = f.create([
+        f.required(f.date("in", "Arrival", "2028-02-28")),
+        f.required(f.date("out", "Departure", "2028-03-01"))
+    ])?;
+    let range = f.Rule("in", f.Relation::Before, "out", "Leave after arrival");
+    let first = f.review(f.apply_rules(room, [range])?);
+    let old = option_ok_or(f.ticket(first), "invalid range")?;
+    let edited = f.edit(room, "in", "2028-02-29")?;
+    let draft = f.apply_rules(edited, [range])?;
+    let next = f.recheck(first, draft)?;
+    let now = option_ok_or(f.ticket(next), "invalid edit")?;
+    let saved = f.resolve(next, now, [])?;
+    let last = f.resolve(saved, old, [f.Issue("in", "Full")])?;
+    if f.approved(last, draft) {
+        print(f.value(f.reviewed(last), "in")?);
+    }
+    ok(())
+}
+```
+
+```text
+2028-02-29
+```
+
+### `forms.Issue`
+
+Pair a field name with a validation message for `forms.resolve`. The constructor stores both strings verbatim. The receiving review checks each pair before updating the form.
+
+### `forms.Rule`
+
+Give the first field, relation, second field and a message for the second field. `Equal` and `Different` compare exact draft text, including empty strings. `Before` means strictly less and `AtMost` allows equality. These last two compare pairs of dates or pairs of unsigned numeric fields, including sliders. Empty optional dates skip the ordered comparison.
+
+### `forms.apply_rules`
+
+Apply up to 4,096 rules after a change. Both names must exist and differ. A disabled field or an existing error skips that comparison. The first failed rule for each destination wins. Invalid field combinations or messages fail the operation. Use a fresh draft to change the rule set. A value change clears earlier application errors.
+
+### `forms.review`
+
+Start an independent sequence. Only locally valid forms can request review. Keep sequences for different editors separate.
+
+### `forms.recheck`
+
+Replace the snapshot after each edit or retry, even if a value returns to its earlier spelling. This invalidates the previous ticket. An exhausted sequence returns an error.
+
+### `forms.ticket`
+
+Return the local sequence number while a request is outstanding. Carry it with the request and use the same editor when delivering the reply. Authorize the operation on the server independently.
+
+### `forms.resolve`
+
+Complete a pending ticket once. An older or duplicate reply has no effect. An empty list approves the draft. Otherwise supply at most one issue per enabled field with a nonblank single-line message of at most 4,096 UTF-8 bytes. An invalid reply fails as a whole. Escape messages before inserting them into HTML.
+
+### `forms.reviewed`
+
+Read the form with any returned issues. Use `ui.replace` to refresh an existing panel.
+
+### `forms.approved`
+
+Return true only for a successful completed review and the same form snapshot, including visited and enabled fields. Recheck after changing the form. Validate again in the transaction that writes the booking.

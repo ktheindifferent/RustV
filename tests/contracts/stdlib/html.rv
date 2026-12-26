@@ -513,6 +513,11 @@ fn test_html_numeric_controls() -> result<unit> {
             let start = "<input type=\"" + typed + "\" id=\"" + prefix + "-field-" + name + "\" name=\"" + name + "\" required";
             let finish = numeric + " value=\"" + int_text(limit) + "\">";
             test.expect(text_contains(on, start + finish), "integer control");
+            let busy = f.reject(data, name, "Unavailable")?;
+            let constrained = h.render(h.field(busy, name, prefix)?);
+            test.expect(text_contains(constrained, start), "keep valid numeric control");
+            test.expect(text_contains(constrained, " aria-invalid=\"true\""), "mark field in error");
+            test.expect(text_contains(constrained, finish), "preserve range");
             let flag = if name == "level" {
                 " disabled"
             } else {
@@ -558,7 +563,16 @@ fn test_html_edit_controls() -> result<unit> {
         };
         test.expect(text_contains(mark, "<input type=\"checkbox\" value=\"1\" id=\"" + prefix + "-field-ready\" name=\"ready\"" + state + ">"), "checkbox state");
         test.expect(text_contains(day, "<input type=\"date\""), "date control");
-        let invalid = f.submit(f.edit(data, "day", "2023-02-29")?);
+        let busy = f.reject(data, "day", "Pick another date")?;
+        let date_error = h.render(h.field(busy, "day", prefix)?);
+        test.expect(text_contains(date_error, "<input type=\"date\""), "keep valid calendar");
+        test.expect(text_contains(date_error, " aria-invalid=\"true\""), "mark unavailable date");
+        test.expect(text_contains(date_error, " value=\"2024-02-29\">"), "preserve leap date");
+        let hidden = f.edit(data, "day", "2023-02-29")?;
+        let raw_day = h.render(h.field(hidden, "day", prefix)?);
+        test.expect(text_contains(raw_day, "<input type=\"text\""), "keep malformed draft before touch");
+        test.expect(!text_contains(raw_day, "aria-invalid"), "hide error until touch");
+        let invalid = f.submit(hidden);
         let problem = h.render(h.field(invalid, "day", prefix)?);
         test.expect(text_contains(problem, "<input type=\"text\""), "editable invalid date");
         test.expect(text_contains(problem, " placeholder=\"YYYY-MM-DD\" value=\"2023-02-29\">"), "date draft");

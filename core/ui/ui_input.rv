@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A platform input method can replace its provisional string many times.
+// Keep the draft and validation messages intact until the final commit.
+use std editing;
+use std forms;
+use std layout;
+use std text;
+
+struct Composition(private forms.Form data, private text name,
+    private editing.Line original, private editing.Line candidate, private int limit);
+
+eq struct AccessNode(text name, Role role, option<forms.Kind> kind, text label, text hint,
+    text value, bool enabled, bool required, bool focused, option<text> issue, layout.Rect bounds);
+
+// Set the selection of a focused editor, including a backwards selection.
+// A pointer drag owns the selection until release.
+fn select_range(mut Panel p, int anchor, int caret) -> result<Panel> {
+    let line = option_ok_or(selection(p), "focus an editable field")?;
+    let n = text.char_count(line.value);
+    if p.capture != "" || anchor > n || caret > n {
+        return err("selection unavailable or outside the field");
+    }
+    p.anchor = anchor;
+    p.caret = caret;
+    p.action = "";
+    ok(p)
+}
+
+// Start composing over the current selection. Discard the token to cancel.
+fn compose(Panel p) -> result<Composition> {
+    let line = option_ok_or(selection(p), "focus an editable field")?;
+    let field = option_ok_or(forms.field(p.data, p.focus), "missing field")?;
+    if p.capture != "" || !forms.enabled(p.data, p.focus) {
+        return err("cannot compose during a drag or in a disabled field");
+    }
+    let limit = if field.kind == forms.Kind::Integer { 20 }
+        else if field.kind == forms.Kind::Date { 10 }
+        else { field.maximum };
+    ok(Composition(p.data, p.focus, line, editing.select("", 0, 0), limit))
+}
+
+// Check bytes before decoding untrusted input. Never clip the converted text.
+fn _ime_length(text value) -> result<int> {
+    if text.byte_len(value) > 16384 { return err("composition exceeds 4096 characters"); }
+    let points = text.codepoints(value);
+    if list_len(points) > 4096 { return err("composition exceeds 4096 characters"); }
+    for c in points {
+        if c < 32 || (c >= 127 && c <= 159) || c == 8232 || c == 8233 {
+            return err("unexpected control in composition");
+        }
+    }
+    ok(list_len(points))
+}
+
+// Replace the whole preedit. Both offsets are Unicode scalars in the candidate.
+// A temporary spelling may be longer than the target field.
+fn preedit(mut Composition state, text value, int anchor, int caret) -> result<Composition> {
+    let size = _ime_length(value)?;
+    if anchor > size || caret > size { return err("invalid candidate selection"); }
+    state.candidate = editing.select(value, anchor, caret);
+    ok(state)
+}
+
+// Locate the half-open range to underline in the preview, in Unicode scalars.
+fn composition_span(Composition state) -> (int, int) {
+    let first = editing.ordered(state.original).anchor;
+    (first, first + text.char_count(state.candidate.value))
+}
+
+// Preview the provisional text and the candidate selection in field coordinates.
+fn composition_line(Composition state) -> editing.Line {
+    let range = editing.ordered(state.original);
+    let part = state.candidate;
+    let preview = text.replace_chars(range.value, range.anchor, range.caret, part.value);
+    editing.select(option_unwrap_or(preview, range.value),
+        range.anchor + part.anchor, range.anchor + part.caret)
+}
+
+// Accept one conversion if the form, focus and selection are still current.
+// An empty conversion cancels. A failed conversion leaves the caller's panel intact.
+fn commit_composition(mut Panel p, Composition state, text committed) -> result<Panel> {
+    if p.capture != "" || p.focus != state.name || p.data != state.data ||
+       p.anchor != state.original.anchor || p.caret != state.original.caret {
+        return err("composition belongs to an earlier edit");
+    }
+    if committed == "" { return ok(p); }
+    let count = _ime_length(committed)?;
+    let range = editing.ordered(state.original);
+    if text.char_count(range.value) - (range.caret - range.anchor) + count > state.limit {
+        return err("converted text exceeds field length");
+    }
+    let next = option_ok_or(text.replace_chars(range.value, range.anchor, range.caret, committed),
+        "invalid composition range")?;
+    p.data = forms.edit(p.data, p.focus, next)?;
+    p.caret = range.anchor + count;
+    p.anchor = p.caret;
+    p.action = "";
+    ok(p)
+}
+
+// Expose the human-readable caption of a selected choice, even when its key is opaque.
+fn _access_value(forms.Field field, text draft) -> text {
+    if field.kind == forms.Kind::Choice {
+        for (key, caption) in field.choices {
+            if key == draft { return caption; }
+        }
+    }
+    draft
+}
+
+// Build a platform-neutral accessibility tree in tab order. Include disabled
+// controls and buttons. Only report issues already visible to the user.
+fn accessibility(Panel p) -> list<AccessNode> {
+    let mut nodes = list<AccessNode>();
+    for item in p.items {
+        let name = item.name;
+        if let some(field) = forms.field(p.data, name) {
+            let ok(draft) = forms.value(p.data, name) else { continue; };
+            push(nodes, AccessNode(name, item.role, some(field.kind), field.label, field.hint,
+                _access_value(field, draft), forms.enabled(p.data, name), field.required,
+                p.focus == name, forms.message(p.data, name), item.bounds));
+        } else {
+            push(nodes, AccessNode(name, item.role, none(), item.caption, "", "",
+                true, false, p.focus == name, none(), item.bounds));
+        }
+    }
+    nodes
+}
+
+// List added, moved or updated names in current order, then removed names
+// in their previous order. Pointer hover alone is silent.
+fn access_changes(Panel before, Panel after) -> list<text> {
+    let previous = accessibility(before);
+    let mut changed = list<text>();
+    for i, node in accessibility(after) {
+        if i >= list_len(previous) || previous[i] != node { push(changed, node.name); }
+    }
+    for item in before.items {
+        if !map_contains(after.index, item.name) { push(changed, item.name); }
+    }
+    changed
+}
+
+// Reveal and focus the first invalid enabled field in schema order. Leave a
+// valid panel untouched, including its pending button action.
+fn focus_issue(mut Panel p) -> result<Panel> {
+    let issues = forms.issues(p.data);
+    if list_len(issues) == 0 { return ok(p); }
+    let name = issues[0].name;
+    p.data = forms.touch(p.data, name)?;
+    focus(p, some(name))
+}

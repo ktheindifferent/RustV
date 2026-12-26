@@ -448,10 +448,21 @@ fn compile_imports(
                 inputs.push((Path::new("core/uefi/uefi_fault.rv"), include_str!("../core/uefi/uefi_fault.rv")));
                 inputs.push((Path::new("core/uefi/uefi_link.rv"), include_str!("../core/uefi/uefi_link.rv")));
             }
+            if name == "forms" {
+                inputs.push((Path::new("core/forms/forms_review.rv"), include_str!("../core/forms/forms_review.rv")));
+            }
+            if name == "datagrid" {
+                inputs.push((Path::new("core/datagrid/datagrid_edits.rv"), include_str!("../core/datagrid/datagrid_edits.rv")));
+            }
+            if name == "webapp" {
+                inputs.push((Path::new("core/webapp/webapp_service.rv"), include_str!("../core/webapp/webapp_service.rv")));
+                inputs.push((Path::new("core/json/json_string.rv"), include_str!("../core/json/json_string.rv")));
+            }
             if name == "ui" {
                 inputs.push((Path::new("core/ui/ui_view.rv"), include_str!("../core/ui/ui_view.rv")));
                 inputs.push((Path::new("core/ui/ui_overlay.rv"), include_str!("../core/ui/ui_overlay.rv")));
                 inputs.push((Path::new("core/ui/ui_canvas.rv"), include_str!("../core/ui/ui_canvas.rv")));
+                inputs.push((Path::new("core/ui/ui_input.rv"), include_str!("../core/ui/ui_input.rv")));
             }
             if name == "initrd" {
                 inputs.push((Path::new("core/initrd/cpio.rv"), include_str!("../core/initrd/cpio.rv")));

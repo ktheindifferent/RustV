@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run a self-contained client and server with no arguments. Pass "serve"
+// to try the same form in a browser. This date checker never saves a stay.
+use std encoding;
+use std forms as f;
+use std html as h;
+use std http;
+use std io;
+use std task;
+use std webapp as w;
+
+// Share parameter locations, types and budgets with all three callers.
+fn desk() -> result<w.Service> {
+    let arrival = w.Param("arrival", w.Location::Form, w.Format::String, true, 0, 10);
+    let departure = w.Param("departure", w.Location::Form, w.Format::String, true, 0, 10);
+    let guests = w.Param("guests", w.Location::Form, w.Format::Unsigned, true, 1, 6);
+    w.service([
+        w.Endpoint(w.Route("start", "GET", "/"), [], 0),
+        w.Endpoint(w.Route("style", "GET", "/desk.css"), [], 0),
+        w.Endpoint(w.Route("spec", "GET", "/openapi.json"), [], 0),
+        w.Endpoint(w.Route("check", "POST", "/stay"), [arrival, departure, guests], 256)
+    ])
+}
+
+// Keep the controls and accessible form errors in one model.
+fn stay() -> result<f.Form> {
+    f.create([
+        f.required(f.date("arrival", "Arrival", "2028-02-28")),
+        f.required(f.date("departure", "Departure", "2028-03-01")),
+        f.integer("guests", "Guests", 2, 1, 6)
+    ])
+}
+
+// Perform the same checks for the built-in client and a normal HTML form.
+fn validate(f.Form form, w.Arguments args) -> result<f.Form> {
+    let start = option_ok_or(map_get(args.strings, "arrival"), "arrival")?;
+    let end = option_ok_or(map_get(args.strings, "departure"), "departure")?;
+    let guests = option_ok_or(map_get(args.numbers, "guests"), "guests")?;
+    let edited = f.bind(form, [("arrival", start), ("departure", end), ("guests", int_text(guests))])?;
+    let rule = f.Rule("arrival", f.Relation::Before, "departure", "Choose a date after arrival.");
+    f.apply_rules(f.submit(edited), [rule])
+}
+
+// The stylesheet uses the same URL policy as links on the page.
+fn style() -> bytes {
+    encoding.bytes(text_join([
+        "*{box-sizing:border-box}body{margin:0;background:#f5f0e6;color:#18362d;font:16px/1.5 system-ui,sans-serif}",
+        "main{width:min(760px,92%);margin:clamp(20px,9vh,110px) auto;border-top:4px solid #234b3f}",
+        "header,footer{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:17px 0}",
+        "header{border-bottom:1px solid #b7baaa;font-size:14px;font-weight:650;letter-spacing:.06em}",
+        "header span{background:#d5e3cf;border-radius:25px;padding:5px 13px;font-size:12px}",
+        "h1{font:normal clamp(38px,7vw,68px)/1.06 Georgia,serif;letter-spacing:-.04em;margin:42px 0 20px}",
+        "p{margin:8px 0 28px;max-width:56ch;color:#456255}",
+        "form{display:grid;gap:20px;grid-template-columns:2fr 2fr 1fr;padding:26px;border-radius:14px;background:#fffdf7}",
+        "form>div{min-width:0}input,button{font:inherit;color:inherit;width:100%;border-radius:8px;min-height:48px}",
+        "input{background:white;min-width:0;border:1px solid #9ba99f;padding:7px 10px;margin-top:6px}",
+        "label{font-weight:650}button{border:0;cursor:pointer;color:white;background:#24503f;grid-column:1/-1;font-weight:650}",
+        "button:hover{background:#173b2e}a{color:#24503f;text-underline-offset:4px}",
+        "[role=alert],.error{color:#9c3620;font-weight:600}input[aria-invalid=true]{border:2px solid #9c3620}",
+        ":focus-visible{outline:3px solid #a24b2f;outline-offset:4px}",
+        "footer{font-size:14px;color:#53675f}@media(max-width:720px){form{grid-template-columns:1fr;padding:18px;gap:14px}}"
+    ], "\n"))
+}
+
+// Keep personal inputs out of links and caches. Re-render invalid drafts.
+fn page(f.Form form, int status, text message) -> result<http.Reply> {
+    let header = h.element("header", [], [h.plain("ROOM DESK"), h.block("span", "LOCAL DEMO")?])?;
+    let footer = h.element("footer", [], [
+        h.plain("No reservation is saved."), h.link("/openapi.json", "Open API description")?
+    ])?;
+    let content = h.element("main", [], [header, h.block("h1", "Plan your stay")?,
+        h.block("p", message)?, h.form(form, "desk", "/stay", "Check dates")?, footer])?;
+    let document = h.page("en", "Room Desk", [content], some("/desk.css"))?;
+    let reply = http.html_reply(status, document)?;
+    http.with_header(reply, "Cache-Control", "no-store")
+}
+
+// Keep method handling separate from malformed input and business rules.
+fn handle(http.Request request) -> result<http.Reply> {
+    let api = desk()?;
+    let ok(route) = http.dispatch(request, w.routes(api)) else { return http.plain(400, "Bad path"); };
+    if route.status != w.Status::Found { return http.route_reply(route); }
+    let ok(call) = http.bind_service(api, request) else { return http.plain(400, "Check the request fields."); };
+    if call.name == "spec" { return http.service_description(api, "Room Desk", "1"); }
+    if call.name == "style" { return http.reply(200, "text/css; charset=utf-8", style()); }
+    if call.name == "start" {
+        return page(stay()?, 200, "Pick an arrival date and a later departure for up to six guests.");
+    }
+    let form = validate(stay()?, call.args)?;
+    if !f.valid(form) { return page(form, 422, "Check the highlighted dates and try again."); }
+    let end = f.value(form, "departure")?;
+    let start = f.value(form, "arrival")?;
+    page(form, 200, "Valid dates from " + start + " to " + end + ".")
+}
+
+// Run two real loopback requests and drain the listener before returning.
+fn try_desk(http.Listener server) -> result<unit> {
+    let api = desk()?;
+    let origin = "http://" + server.address;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, |listener| http.serve(listener, 2, handle));
+    let client = http.client(2, 15000)?;
+    for end in ["2028-02-28", "2028-03-01"] {
+        let mut args = w.arguments();
+        put(args.strings, "arrival", "2028-02-29");
+        put(args.strings, "departure", end);
+        put(args.numbers, "guests", 2);
+        let call = http.service_call(api, origin, "check", args)?;
+        let reply = http.send(client, call, 65536)?;
+        let valid = end == "2028-03-01";
+        let status = if valid { 200 } else { 422 };
+        let note = if valid { "Valid dates" } else { "Choose a date after arrival." };
+        if reply.status != status || !text_contains(reply.body, note) { return err("unexpected date response"); }
+        print(f"{status} {end}");
+    }
+    let done = option_ok_or(task.next_timeout(jobs, 15000)?, "listener did not stop")?;
+    option_ok_or(done, "missing serving task")?
+}
+
+// A dynamic local port permits multiple simultaneous demos.
+fn main() -> result<unit> {
+    let inputs = args();
+    let server = http.listen("127.0.0.1:0", 4096)?;
+    if list_len(inputs) == 0 { return try_desk(server); }
+    if list_len(inputs) != 1 || path_text(inputs[0])? != "serve" {
+        return err("usage: room_desk [serve]");
+    }
+    io.write_line("http://" + server.address + "/")?;
+    http.serve(server, 0, handle)
+}

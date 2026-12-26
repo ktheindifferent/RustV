@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std ui as u;
+use std test;
+use std layout;
+use std forms;
+use std editing;
+
+fn input_panel() -> result<u.Panel> {
+    let data = forms.create([
+        forms.hint(forms.input("name", "Name", "aΩ🌱z", 5), "Public"),
+        forms.required(forms.input("city", "City", "", 12)),
+        forms.choice("kind", "Color", "r", [("r", "Red"), ("b", "Blue")]),
+        forms.integer("n", "Count", 1, 0, 7),
+        forms.date("day", "Day", ""),
+        forms.toggle("tick", "More", false)
+    ])?;
+    let mut items = u.fields(data, layout.rows(layout.Rect(0, 0, 140, 120), [layout.fixed(20); 6], 0)?)?;
+    push(items, u.submit("save", "Submit", layout.Rect(0, 120, 140, 20)));
+    u.panel(data, items)
+}
+
+fn input_coordinates(editing.Line line) -> (text, int, int) {
+    (line.value, line.anchor, line.caret)
+}
+
+fn test_ui_candidate() -> result<unit> {
+    let start = u.focus(input_panel()?, some("name"))?;
+    let p = u.select_range(start, 3, 1)?;
+    let input = u.compose(p)?;
+    let draft = u.preedit(input, "とうきょう", 5, 2)?;
+    test.equal(input_coordinates(u.composition_line(draft)), ("aとうきょうz", 6, 3));
+    test.equal(u.composition_span(draft), (1, 6));
+    let chosen = u.preedit(draft, "東京", 2, 2)?;
+    test.equal(input_coordinates(u.composition_line(chosen)), ("a東京z", 3, 3));
+    test.equal(u.composition_span(chosen), (1, 3));
+    test.equal(u.commit_composition(p, chosen, "")?, p);
+    test.equal(forms.value(u.model(p), "name")?, "aΩ🌱z");
+    let hover = u.step(p, u.pointer(1, 25, false, false, false))?;
+    let done = u.commit_composition(hover, chosen, "東京都")?;
+    test.equal(u.hovered(done), some("city"));
+    test.equal(input_coordinates(option_ok_or(u.selection(done), "missing")?), ("a東京都z", 4, 4));
+    test.equal(forms.changes(u.model(done)), ["name"]);
+    test.expect(is_err(u.commit_composition(done, chosen, "again")), "stale commit");
+    test.expect(is_err(u.commit_composition(start, chosen, "A")), "selection changed");
+    test.expect(is_err(u.commit_composition(u.focus(p, some("city"))?, chosen, "A")), "focus changed");
+    let model = forms.edit(u.model(p), "n", "2")?;
+    test.expect(is_err(u.commit_composition(u.replace(p, model, u.controls(p))?, chosen, "A")), "model changed");
+    let drag = u.step(p, u.pointer(10, 5, true, true, false))?;
+    test.expect(is_err(u.commit_composition(drag, chosen, "A")), "drag in progress");
+    test.expect(is_err(u.compose(drag)) && is_err(u.select_range(drag, 0, 0)), "drag owns selection");
+    ok(())
+}
+
+fn test_ui_composition_bounds() -> result<unit> {
+    let base = input_panel()?;
+    for key in ["kind", "tick", "save"] {
+        let p = u.focus(base, some(key))?;
+        test.expect(is_err(u.compose(p)) && is_err(u.select_range(p, 0, 0)), "not editable");
+    }
+    let p = u.focus(base, some("name"))?;
+    let input = u.compose(p)?;
+    let full = text_join([for i in 0..4096 { "🌱" }], "");
+    test.expect(is_ok(u.preedit(input, full, 4096, 0)), "exact limit");
+    for bad in ["bad\n", "\0", "\u{007f}", "\u{009f}", "\u{2028}", "\u{2029}", full + "x",
+        text_join([for i in 0..4097 { "a" }], "")] {
+        test.expect(is_err(u.preedit(input, bad, 0, 0)), "unsafe preedit");
+        test.expect(is_err(u.commit_composition(p, input, bad)), "unsafe text");
+    }
+    test.expect(is_err(u.commit_composition(p, input, "xy")), "clipped final text");
+    let date = u.focus(p, some("day"))?;
+    test.expect(is_ok(u.commit_composition(date, u.compose(date)?, "2028-02-29")), "date limit");
+    test.expect(is_err(u.commit_composition(date, u.compose(date)?, "2028-02-291")), "long date");
+    let number = u.focus(p, some("n"))?;
+    test.expect(is_ok(u.commit_composition(number, u.compose(number)?, "2345678901234567890")), "number draft");
+    trials(|n| {
+        let edge = n % 6;
+        test.equal(is_ok(u.select_range(p, edge, 0)), edge <= 4);
+        test.equal(is_ok(u.preedit(input, "a🌱", edge, 0)), edge <= 2);
+        test.equal(is_ok(u.preedit(input, "a🌱", 0, n)), n <= 2);
+        let chosen = u.select_range(p, n % 5, (n / 5) % 5)?;
+        let token = u.preedit(u.compose(chosen)?, "🌱", 1, 1)?;
+        let (lo, hi) = u.composition_span(token);
+        let a = n % 5;
+        let b = (n / 5) % 5;
+        test.equal(lo, if a < b { a } else { b });
+        test.equal(hi, lo + 1);
+        let next = u.commit_composition(chosen, token, "🌱")?;
+        test.equal(input_coordinates(option_ok_or(u.selection(next), "missing")?), input_coordinates(u.composition_line(token)));
+        ok(())
+    })
+}
+
+fn test_ui_accessibility() -> result<unit> {
+    let p = input_panel()?;
+    let nodes = u.accessibility(p);
+    test.equal(list_len(nodes), 7);
+    test.equal(nodes[0], u.AccessNode("name", u.Role::Field, some(forms.Kind::Input), "Name",
+        "Public", "aΩ🌱z", true, false, false, none(), layout.Rect(0, 0, 140, 20)));
+    test.equal(nodes[1].issue, none());
+    test.equal(nodes[2].value, "Red");
+    test.equal(nodes[6].kind, none());
+    test.equal(nodes[6].label, "Submit");
+    let visited = u.focus_issue(p)?;
+    test.equal(u.focused(visited), some("city"));
+    test.equal(u.access_changes(p, visited), ["city"]);
+    let current = u.accessibility(visited);
+    test.expect(current[1].focused && current[1].required && is_some(current[1].issue), "invalid field");
+    let typed = u.step(visited, u.typing("Paris"))?;
+    test.equal(u.focus_issue(typed)?, typed);
+    test.equal(u.access_changes(visited, typed), ["city"]);
+    let off = u.replace(visited, forms.enable(u.model(visited), "city", false)?, u.controls(visited))?;
+    test.equal(u.focus_issue(off)?, off);
+    let muted = u.accessibility(off);
+    test.expect(!muted[1].enabled && !muted[1].focused && is_none(muted[1].issue), "disabled field");
+    let hover = u.step(off, u.pointer(1, 5, false, false, false))?;
+    test.equal(u.access_changes(off, hover), list<text>());
+    let mut items = u.controls(off);
+    items[6] = u.button("cancel", "Cancel", nodes[6].bounds);
+    let revised = u.replace(off, u.model(off), items)?;
+    test.equal(u.access_changes(off, revised), ["cancel", "save"]);
+    trials(|n| {
+        let value = "市" + int_text(n % 100000);
+        let focused = u.focus_issue(p)?;
+        let before = u.accessibility(focused);
+        let updated = u.step(focused, u.typing(value))?;
+        let visible = u.accessibility(updated);
+        test.equal(visible[1].value, value);
+        test.equal(visible[1].issue, none());
+        test.equal(visible[1].bounds, before[1].bounds);
+        test.equal(u.focus_issue(updated)?, updated);
+        test.equal(u.access_changes(focused, updated), ["city"]);
+        test.equal(u.access_changes(updated, updated), list<text>());
+        ok(())
+    })
+}

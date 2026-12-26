@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep a review local to one editor. Its ticket identifies the request,
+// even when two requests carry exactly the same values.
+use std text;
+
+copy enum Relation { Equal, Different, Before, AtMost }
+eq struct Rule(text first, Relation relation, text second, text message);
+eq struct Review(private Form data, private int serial, private bool waiting);
+
+// Compare like kinds after built-in validation. Decimal spelling does
+// not affect ordering, and valid fixed-width ISO dates sort as text.
+fn _relation(Relation relation, text left, text right, bool numeric) -> bool {
+    if relation == Relation::Equal { return left == right; }
+    if relation == Relation::Different { return left != right; }
+    if left == "" || right == "" { return true; }
+    if numeric {
+        let some(a) = _decimal(left) else { return false; };
+        let some(b) = _decimal(right) else { return false; };
+        return if relation == Relation::Before { a < b } else { a <= b };
+    }
+    if relation == Relation::Before { left < right } else { left <= right }
+}
+
+// Limit application and server diagnostics before trimming or decoding them.
+fn _review_message(text message) -> bool {
+    if text.byte_len(message) > 4096 || text.trim(message) == "" { return false; }
+    for c in text.codepoints(message) {
+        if c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 { return false; }
+    }
+    true
+}
+
+// Run up to 4096 cross-field rules. The first failure for a destination
+// appears on its second field. Never cover a built-in or existing issue.
+fn apply_rules(mut Form form, list<Rule> rules) -> result<Form> {
+    if list_len(rules) > 4096 { return err("too many field rules"); }
+    let mut blocked = set<text>();
+    for issue in issues(form) { set_insert(blocked, issue.name); }
+    let mut added = set<text>();
+    for rule in rules {
+        let a = _index(form, rule.first)?;
+        let b = _index(form, rule.second)?;
+        if a == b || !_review_message(rule.message) { return err("invalid field rule"); }
+        let first = form.fields[a].kind;
+        let second = form.fields[b].kind;
+        let numeric = (first == Kind::Integer || first == Kind::Slider) &&
+            (second == Kind::Integer || second == Kind::Slider);
+        if (rule.relation == Relation::Before || rule.relation == Relation::AtMost) &&
+           !numeric && !(first == Kind::Date && second == Kind::Date) {
+            return err("ordered rules need two dates or two numeric fields");
+        }
+        if !enabled(form, rule.first) || !enabled(form, rule.second) ||
+           set_contains(blocked, rule.first) || set_contains(blocked, rule.second) ||
+           set_contains(added, rule.second) { continue; }
+        if !_relation(rule.relation, form.draft[a], form.draft[b], numeric) {
+            set_insert(added, rule.second);
+            form = reject(form, rule.second, rule.message)?;
+        }
+    }
+    ok(form)
+}
+
+// Start one review sequence. A locally invalid draft has no request ticket.
+fn review(Form form) -> Review {
+    Review(form, 1, valid(form))
+}
+
+// Supersede the previous request after an edit or retry. The caller keeps
+// the returned review even when the new draft is locally invalid.
+fn recheck(Review previous, Form form) -> result<Review> {
+    if previous.serial == ~0 { return err("review sequence exhausted"); }
+    ok(Review(form, previous.serial + 1, valid(form)))
+}
+
+// Return the token to carry through the current asynchronous check.
+fn ticket(Review current) -> option<int> {
+    if current.waiting { some(current.serial) } else { none() }
+}
+
+// Apply a reply to its request once. Older and duplicate replies are
+// ignored before inspecting their payload. Validate current replies as
+// a unit so one invalid issue can never publish a partial decision.
+fn resolve(mut Review current, int token, list<Issue> problems) -> result<Review> {
+    if !current.waiting || current.serial != token { return ok(current); }
+    if list_len(problems) > list_len(current.data.fields) { return err("too many review issues"); }
+    let mut seen = set<text>();
+    for problem in problems {
+        if !set_insert(seen, problem.name) || !_review_message(problem.message) {
+            return err("invalid review issue");
+        }
+        current.data = reject(current.data, problem.name, problem.message)?;
+    }
+    current.waiting = false;
+    ok(current)
+}
+
+// Read the reviewed form, including errors suitable for a panel or web page.
+fn reviewed(Review current) -> Form { current.data }
+
+// Accept only a completed, successful review of this exact form snapshot.
+fn approved(Review current, Form draft) -> bool {
+    !current.waiting && current.data == draft && valid(draft)
+}

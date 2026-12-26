@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std forms as f;
+use std test;
+
+fn booking_form() -> result<f.Form> {
+    f.create([
+        f.required(f.date("arrival", "Arrival", "2028-02-28")),
+        f.date("checkout", "Checkout", "2028-02-29"),
+        f.integer("first", "Minimum", 1, 0, 9999),
+        f.slider("last", "Maximum", 12, 0, 9999, 1),
+        f.input("guest", "Guest", "春", 128),
+        f.input("other", "Confirm", "春", 128)
+    ])
+}
+
+fn test_forms_relations() -> result<unit> {
+    let base = booking_form()?;
+    let dates = f.Rule("arrival", f.Relation::Before, "checkout", "Choose a later date");
+    let limit = f.Rule("first", f.Relation::AtMost, "last", "Increase the maximum");
+    let same = f.Rule("guest", f.Relation::Equal, "other", "Names differ");
+    let different = f.Rule("guest", f.Relation::Different, "other", "Choose another guest");
+    let constraints = [dates, limit, same];
+    test.equal(f.apply_rules(base, constraints)?, base);
+    test.equal(f.message(f.apply_rules(base, [different])?, "other"), some(different.message));
+    let changed = f.edit(base, "checkout", "2028-02-28")?;
+    test.expect(is_err(f.local_issue(changed, "not_a_field")), "unknown field");
+    let invalid_day = f.edit(base, "arrival", "2027-02-29")?;
+    test.equal(f.message(invalid_day, "arrival"), none());
+    test.expect(is_some(f.local_issue(invalid_day, "arrival")?), "invalid unvisited date");
+    let inactive = f.enable(invalid_day, "arrival", false)?;
+    test.equal(f.local_issue(inactive, "arrival")?, f.local_issue(invalid_day, "arrival")?);
+    let check = f.apply_rules(changed, [dates, f.Rule("guest", f.Relation::Equal, "checkout", "secondary")])?;
+    test.equal(f.issues(check), [f.Issue("checkout", dates.message)]);
+    test.expect(is_err(f.pairs(check)), "invalid range submitted");
+    let existing = f.reject(changed, "checkout", "Closed")?;
+    test.equal(f.apply_rules(existing, constraints)?, existing);
+    let disabled = f.enable(changed, "arrival", false)?;
+    test.equal(f.apply_rules(disabled, constraints)?, disabled);
+    let optional = f.edit(changed, "checkout", "")?;
+    test.equal(f.apply_rules(optional, constraints)?, optional);
+    let invalid = f.edit(changed, "arrival", "2027-02-29")?;
+    test.equal(f.issues(f.apply_rules(invalid, constraints)?), f.issues(invalid));
+    let inclusive = f.Rule("arrival", f.Relation::AtMost, "checkout", "Invalid date range");
+    test.equal(f.apply_rules(changed, [inclusive])?, changed);
+    for bad in [
+        f.Rule("missing", f.Relation::Equal, "guest", "Unknown"),
+        f.Rule("guest", f.Relation::Equal, "missing", "Unknown"),
+        f.Rule("guest", f.Relation::Equal, "guest", "Self"),
+        f.Rule("guest", f.Relation::Different, "other", " "),
+        f.Rule("first", f.Relation::Before, "checkout", "Type mismatch"),
+        f.Rule("guest", f.Relation::AtMost, "other", "Bad type")
+    ] {
+        test.expect(is_err(f.apply_rules(base, [bad])), "invalid rule");
+    }
+    test.expect(is_err(f.apply_rules(base, [for i in 0..4097 { dates }])), "unbounded rules");
+    trials(|n| {
+        let x = n % 1000;
+        let y = (n / 1000) % 1000;
+        let left = f.edit(base, "first", "0" + int_text(x))?;
+        let both = f.edit(left, "last", int_text(y))?;
+        let numeric = f.apply_rules(both, [limit])?;
+        test.equal(f.valid(numeric), x <= y);
+        test.equal(f.local_issue(numeric, "last")?, none());
+        let malformed = f.edit(numeric, "first", int_text(n) + "x")?;
+        test.expect(is_some(f.local_issue(malformed, "first")?), "invalid numeric suffix");
+        let strict = f.Rule("first", f.Relation::Before, "last", "Not increasing");
+        test.equal(f.valid(f.apply_rules(both, [strict])?), x < y);
+        let mismatch = f.edit(base, "other", "春" + int_text(n))?;
+        test.equal(f.issues(f.apply_rules(mismatch, constraints)?), [f.Issue("other", same.message)]);
+        ok(())
+    })
+}
+
+fn test_forms_reply_order() -> result<unit> {
+    let base = booking_form()?;
+    let first = f.review(base);
+    let one = option_ok_or(f.ticket(first), "no request")?;
+    let invalid = f.edit(base, "first", "bad")?;
+    let skipped = f.recheck(first, invalid)?;
+    test.equal(f.ticket(skipped), none());
+    test.expect(!f.approved(skipped, invalid), "invalid form was approved");
+    test.equal(f.resolve(skipped, one, [])?, skipped);
+    test.expect(!f.approved(first, base), "request still pending");
+    trials(|n| {
+        let edited = f.edit(base, "guest", "April " + int_text(n))?;
+        let pending = f.review(edited);
+        test.equal(f.reviewed(pending), edited);
+        test.equal(f.ticket(pending), some(one));
+        let second = f.recheck(first, edited)?;
+        let two = option_ok_or(f.ticket(second), "no retry ticket")?;
+        // Retry with exactly the original data. Comparing field values alone
+        // cannot tell the old and new requests apart.
+        let third = f.recheck(second, base)?;
+        let three = option_ok_or(f.ticket(third), "no third ticket")?;
+        test.expect(one < two && two < three, "token reused");
+        let rejected = [f.Issue("arrival", "Booked")];
+        test.equal(f.resolve(third, two, rejected)?, third);
+        test.equal(f.resolve(third, one, [f.Issue("missing", "")])?, third);
+        let complete = f.resolve(third, three, [])?;
+        test.equal(f.ticket(complete), none());
+        test.expect(f.approved(complete, base), "approval lost");
+        test.expect(!f.approved(complete, edited), "approved a different snapshot");
+        test.equal(f.resolve(complete, three, rejected)?, complete);
+        let failed = f.resolve(second, two, rejected)?;
+        test.expect(!f.approved(failed, edited), "server error approved");
+        test.equal(f.message(f.reviewed(failed), "arrival"), some("Booked"));
+        test.equal(f.resolve(failed, two, [])?, failed);
+        test.equal(f.reviewed(first), base);
+        ok(())
+    })
+}
+
+fn test_forms_reply_integrity() -> result<unit> {
+    let base = f.enable(booking_form()?, "last", false)?;
+    let request = f.review(base);
+    let token = option_ok_or(f.ticket(request), "expected request")?;
+    let issue = f.Issue("guest", "Already registered");
+    test.expect(is_err(f.resolve(request, token, [issue, issue])), "duplicate destination");
+    test.expect(is_err(f.resolve(request, token, [issue, f.Issue("last", "Inactive")])), "disabled");
+    test.expect(is_err(f.resolve(request, token, [issue, f.Issue("unexpected", "Unknown")])), "unknown");
+    test.expect(is_err(f.resolve(request, token, [for i in 0..7 { issue }])), "too many diagnostics");
+    let boundary = text_join([for i in 0..1024 { "🌱" }], "");
+    test.expect(is_ok(f.resolve(request, token, [f.Issue("first", boundary)])), "exact byte limit");
+    for bad in ["", " ", "line\nbreak", "\0", "\u{0085}", "\u{2028}", "\u{2029}", boundary + "!"] {
+        test.expect(is_err(f.resolve(request, token, [issue, f.Issue("first", bad)])), "invalid message");
+    }
+    test.equal(f.reviewed(request), base);
+    test.equal(f.ticket(request), some(token));
+    ok(())
+}

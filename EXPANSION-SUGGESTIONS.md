@@ -4,11 +4,11 @@ These are open ideas from the 0.1.0 development cycle. The [development notes](P
 
 ## Where to start
 
-**Editable tables** are a useful first project. One change to [Signal Desk](examples/lantern/signal_desk.rv) can exercise focus, validation, scrolling, undo and persistence on both desktop and web. The same controls would serve a level editor, a sensor console and an image training set.
+**A reviewable table editor** is a useful first project. [Signal Desk](examples/lantern/signal_desk.rv) can combine [keyed cell drafts](docs/api/datagrid.md#edit-a-row-across-a-sort) with undo, persistence and keyboard navigation on desktop and web.
 
 | Next project | First result someone can use | Build on |
 | --- | --- | --- |
-| [Edit a table](#interfaces-and-forms) | Change a value, fix an error and keep the selection after sorting | Signal Desk and form drafts |
+| [Edit a table](#interfaces-and-forms) | Change several rows, review the pending edits and apply them together | Signal Desk and keyed cell drafts |
 | [Resume a browser upload](#http-and-web-applications) | Close a tab midway and finish the transfer after the receiver restarts | Waypoint and Carry |
 | [Design a game route](#lantern-and-game-tools) | Draw a path and immediately play it | Petal Post and the shared canvas |
 | [Restore an animation](#tensors-and-machine-learning) | Compare frames, correct one and export the sheet | Loupe Studio and sprite atlases |
@@ -24,11 +24,10 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 
 | Proposed addition | First acceptance test |
 | --- | --- |
-| Editable cells with a draft per row identity | Sort while editing, scroll the row out of view and return. A bad edit keeps its message. Escape restores the old value and Enter commits exactly once. |
-| Cross-field rules and asynchronous validation | Change a date range twice. Return the older availability check last and verify that only the latest result controls submission. |
-| Input method composition | Compose a word, move the candidate selection, cancel and retry. Commit one undoable edit with the caret after the complete word. |
+| Reviewable batches of edits | Edit cells across sorts in Signal Desk. Highlight changes, undo a batch and reload an externally changed record before confirming. |
+| Platform input method events | Feed a native composition into `ui.preedit` and position the candidate window over a scrolled selection. Check cancellation on focus loss. |
 | Multiline editing with shaped text and bidirectional selection | Mix Arabic, Latin, emoji and combining marks. Select a wrapped range by pointer and keyboard and copy the same logical text. |
-| Accessibility tree and platform bridges | Expose names, roles, values, validation messages and focus changes. Complete a booking by keyboard and screen reader, including a modal dialog. |
+| Platform accessibility bridges | Send `ui.access_changes` to a native bridge and complete a booking by keyboard and screen reader, including a modal dialog. |
 | Theme and scale preferences | Change contrast, text size, motion and display scale at runtime. Keep buttons reachable at twice the font size and preserve the active field. |
 | Window and document management | Open two documents, drag files between windows and cancel a close with unsaved changes. Restore each window's view independently. |
 | Point-and-click form designer | Drag fields onto a layout, attach a rule and generate a RustV application. Reopen the design, move one field and preserve the user's event handlers. |
@@ -42,7 +41,7 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 | --- | --- |
 | Browser transfer queue with persistent receipts | Pause two uploads, close the tab, restart Waypoint and reselect the files. Resume at the receiver's confirmed offsets and reject a different file with the same name. |
 | Download manager with persistent range state | Interrupt a download and change the remote file. Discard stale ranges and publish only a complete, consistent result. |
-| Typed endpoints shared by server, client and API description | Define a route once, generate a RustV client and OpenAPI document, then compare validation errors for bad paths, repeated query keys and malformed bodies. |
+| Typed JSON endpoints and response schemas | Extend request descriptions to JSON records, response types and error payloads. Check the generated OpenAPI file against success and failure replies. |
 | Composable request filters and trace context | Attach a request ID, deadline and body limit to a group of routes. Match the logs for a completed stream, a rejected request and a disconnected client. |
 | Graceful server shutdown | Stop accepting connections while a file is in flight. Finish accepted work up to a deadline, cancel remaining tasks and reclaim partial upload resources. |
 | Live event streams with bounded history | Connect two browsers to a running sensor. Stall one, resume it by event ID and show a clear reset if its cursor has fallen out of history. |

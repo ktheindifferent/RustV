@@ -90,7 +90,7 @@ Embed a local image with alternative text and positive width and height.
 
 ### `html.field`
 
-Build a labeled input, textarea, number, range, checkbox, date or select control. A prefix and the field name connect labels, hints and errors to their controls. Each control reflects the draft, required state and enabled state. Invalid dates and numbers use a text box during correction. Numeric ranges above the Web's safe integer limit also use a text box to preserve the exact decimal value.
+Build a labeled input, textarea, number, range, checkbox, date or select control. A prefix and the field name connect labels, hints and errors to their controls. Each control reflects the draft, required state and enabled state. Invalid dates and numbers use a text box during correction, even before showing the error. A well-formed date or number keeps its picker or numeric control when another field or a server reply causes the error. Numeric ranges above the Web's safe integer limit also use a text box to preserve the exact decimal value.
 
 ### `html.form`
 

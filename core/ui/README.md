@@ -16,19 +16,21 @@ Build a point-and-click panel. Import with `use std ui;`.
 | Fit a menu to a small window | `ui.layers`, `ui.set_front`, `ui.close_dialog` |
 | Pan and zoom a canvas | `ui.canvas`, `ui.fit_canvas`, `ui.projection` |
 | Resize two panes | `ui.split`, `ui.split_parts`, `ui.split_move` |
+| Compose a word and undo it once | `ui.compose`, `ui.preedit`, `ui.commit_composition` |
+| Describe a panel to assistive technology | `ui.accessibility`, `ui.access_changes`, `ui.focus_issue` |
 
 ## Source files
 
-[`ui.rv`](ui.rv) [`ui_canvas.rv`](ui_canvas.rv) [`ui_overlay.rv`](ui_overlay.rv) [`ui_view.rv`](ui_view.rv)
+[`ui.rv`](ui.rv) [`ui_input.rv`](ui_input.rv) [`ui_canvas.rv`](ui_canvas.rv) [`ui_overlay.rv`](ui_overlay.rv) [`ui_view.rv`](ui_view.rv)
 
 The [SDK adapter](../../stdlib/modules/ui.rs) links the implementation to the native runtime.
 
 ## Tests
 
-[`stdlib.ui`](../../tests/contracts/stdlib/ui.rv) · [`stdlib.ui_view`](../../tests/contracts/stdlib/ui_view.rv) · [`stdlib.ui_canvas`](../../tests/contracts/stdlib/ui_canvas.rv)
+[`stdlib.ui`](../../tests/contracts/stdlib/ui.rv) · [`stdlib.ui_view`](../../tests/contracts/stdlib/ui_view.rv) · [`stdlib.ui_canvas`](../../tests/contracts/stdlib/ui_canvas.rv) · [`stdlib.ui_input`](../../tests/contracts/stdlib/ui_input.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.ui stdlib.ui_view stdlib.ui_canvas --stage 2
+python3 tools/contracts.py stdlib.ui stdlib.ui_input stdlib.ui_view stdlib.ui_canvas --stage 2
 ```

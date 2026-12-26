@@ -102,7 +102,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	build/rustv1 test examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/flags_test.rv
 	build/rustv1 check --fast examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/learn_ribbons.rv
 	build/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/ribbons_test.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv tests/contracts/stdlib/forms_review.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/strokes.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/atlas.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/vision.rv
@@ -110,7 +110,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/dsp.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/dotenv.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/db.rv tests/contracts/stdlib/postgres.rv tests/contracts/stdlib/mysql.rv tests/contracts/stdlib/mssql.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/ui_canvas.rv tests/contracts/stdlib/datagrid.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/ui.rv tests/contracts/stdlib/ui_input.rv tests/contracts/stdlib/ui_canvas.rv tests/contracts/stdlib/datagrid.rv tests/contracts/stdlib/datagrid_edits.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/devices.rv tests/contracts/stdlib/wire.rv tests/contracts/stdlib/modbus.rv tests/contracts/stdlib/mqtt.rv tests/contracts/stdlib/sensors.rv tests/contracts/stdlib/sensor_trace.rv
 	build/rustv1 check --fast examples/iot/climate_log.rv
 	build/rustv1 test examples/iot/trace_report.rv
@@ -184,9 +184,10 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/stages/synchronous_utf16.py
 	python3 tests/stages/encoding_core.py
 	python3 tests/library/checksums.py
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/multipart.rv tests/contracts/stdlib/sse.rv tests/contracts/stdlib/http.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/webapp_service.rv tests/contracts/stdlib/http_service.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/multipart.rv tests/contracts/stdlib/sse.rv tests/contracts/stdlib/http.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/http_stream.rv tests/contracts/stdlib/http_content.rv tests/contracts/stdlib/http_tus.rv tests/contracts/stdlib/http_store.rv
 	build/rustv1 check examples/web/fieldbook.rv
+	build/rustv1 run examples/web/room_desk.rv
 	build/rustv1 check examples/web/relay.rv
 	build/rustv1 check examples/web/observe.rv
 	build/rustv1 check examples/web/download.rv

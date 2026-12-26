@@ -1185,6 +1185,28 @@ toggle or choice must produce a field issue, block submission through
 submitted pairs. Changing only how line breaks are encoded in a memo
 must preserve any application error.
 
+## Check pending edits and typed requests
+
+```sh
+python3 tools/contracts.py stdlib.forms_review stdlib.ui_input stdlib.datagrid_edits --stage 2 --cases 512
+python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 512
+```
+
+The [review tests](../tests/contracts/stdlib/forms_review.rv) change a
+value twice, then submit the old approval after the new decision.
+[Grid checks](../tests/contracts/stdlib/datagrid_edits.rv) deliver
+validation after a sort and consume a revision twice. Only one write can
+emerge. [Panel checks](../tests/contracts/stdlib/ui_input.rv) vary both
+ends of the selection around multibyte text and check focus changes
+against the visible errors.
+
+The [request generator](../tests/contracts/stdlib/webapp_service.rv)
+checks that every constructed request binds to the same typed values.
+The [listener tests](../tests/contracts/stdlib/http_service.rv) send
+valid requests, ambiguous content fields, duplicate parameters and
+invalid UTF-8 through a real loopback connection. Origin rejection is
+checked during call construction, before any network I/O.
+
 ## Check web request limits
 
 ```sh

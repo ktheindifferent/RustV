@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std webapp as w;
+use std test;
+use std json;
+
+fn booking_service() -> result<w.Service> {
+    let id = w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, ~0);
+    let active = w.Param("active", w.Location::Query, w.Format::Boolean, false, 0, 1);
+    let name = w.Param("name", w.Location::Form, w.Format::String, true, 1, 12);
+    let size = w.Param("count", w.Location::Form, w.Format::Unsigned, false, 0, 20);
+    let key = w.Param("key", w.Location::Path, w.Format::String, true, 1, 120);
+    w.service([
+        w.Endpoint(w.Route("latest", "GET", "/rooms/current"), [], 0),
+        w.Endpoint(w.Route("get", "GET", "/rooms/:id"), [id, active], 0),
+        w.Endpoint(w.Route("save", "POST", "/rooms/:id"), [id, active, name, size], 80),
+        w.Endpoint(w.Route("tag", "PUT", "/labels/:key"), [key], 0),
+        w.Endpoint(w.Route("fixed", "PUT", "/labels/fixed"), [], 0)
+    ])
+}
+
+fn test_webapp_client_roundtrip() -> result<unit> {
+    let api = booking_service()?;
+    let route = w.dispatch(w.routes(api), "PUT", "/rooms/3")?;
+    test.equal(route.status, w.Status::MethodNotAllowed);
+    let empty = w.arguments();
+    let fixed = w.client(api, "latest", empty)?;
+    test.equal(fixed, w.Request("GET", "/rooms/current", "", "", ""));
+    test.equal(w.receive(api, fixed)?, w.Call("latest", empty));
+    let head = w.Request("HEAD", "/rooms/current", "", "", "");
+    test.equal(w.receive(api, head)?.name, "latest");
+    trials(|n| {
+        let id = if n == 0 { ~0 } else { n };
+        let mut args = w.arguments();
+        put(args.numbers, "id", id);
+        let item = w.client(api, "get", args)?;
+        test.equal(item.path, "/rooms/" + int_text(id));
+        test.equal(w.receive(api, item)?.args, args);
+        put(args.strings, "name", "🌱 & +%=海");
+        put(args.flags, "active", n % 2 == 1);
+        put(args.numbers, "count", n % 21);
+        let post = w.client(api, "save", args)?;
+        test.equal(post.media, "application/x-www-form-urlencoded");
+        test.expect(text_contains(post.body, "%26+%2B%25%3D"), "escaped form");
+        test.equal(w.receive(api, post)?, w.Call("save", args));
+        let key = w.Arguments(map["key" => "c +#🌱" + int_text(n)], map<text, int>(), map<text, bool>());
+        let label = w.client(api, "tag", key)?;
+        test.expect(text_contains(label.path, "c%20%2B%23"), "escaped path");
+        test.equal(w.receive(api, label)?.args, key);
+        ok(())
+    })
+}
+
+fn test_webapp_client_boundaries() -> result<unit> {
+    let api = booking_service()?;
+    let mut args = w.arguments();
+    test.expect(is_err(w.client(api, "miss", args)), "unknown endpoint");
+    test.expect(is_err(w.client(api, "get", args)), "missing parameter");
+    put(args.numbers, "id", 0);
+    test.expect(is_err(w.client(api, "get", args)), "unsigned range");
+    put(args.numbers, "id", 1);
+    put(args.strings, "id", "1");
+    test.expect(is_err(w.client(api, "get", args)), "ambiguous argument");
+    for input in ["..", "a/b", "a\\b", "fixed", "\n", "\0", "\u{0085}", "\u{2029}", ""] {
+        let mut value = w.arguments();
+        put(value.strings, "key", input);
+        test.expect(is_err(w.client(api, "tag", value)), "unsafe path");
+    }
+    let kind = "application/x-www-form-urlencoded";
+    for path in ["0", "00", "+1", " 1", "18446744073709551616", "100000000000000000000", "1.0", "%2F"] {
+        test.expect(is_err(w.receive(api, w.Request("GET", "/rooms/" + path, "", "", ""))), "unsafe number");
+    }
+    for q in ["active=1", "active=True", "active=true&active=true", "id=3", "name=2", "n=x", "%=x", "#part"] {
+        test.expect(is_err(w.receive(api, w.Request("GET", "/rooms/1", q, "", ""))), "invalid query");
+    }
+    for body in ["", "name=", "name=a&n%61me=b", "name=%FF", "name=%0A", "name=x&count=21",
+        "name=1234567890123", "name=a&active=false", "name=" + text_join(["A"; 76], "")] {
+        test.expect(is_err(w.receive(api, w.Request("POST", "/rooms/1", "", kind, body))), "invalid form");
+    }
+    for bad in ["", "application/json", kind + "; charset=latin1", kind + "\n"] {
+        test.expect(is_err(w.receive(api, w.Request("POST", "/rooms/1", "", bad, "name=A"))), "content type");
+    }
+    test.expect(is_err(w.receive(api, w.Request("GET", "/rooms/1", "", kind, ""))), "GET media");
+    test.expect(is_err(w.receive(api, w.Request("GET", "/missing", "", "", ""))), "route");
+    let clean = w.Request("POST", "/rooms/1", "active=false", kind + "; charset=UTF-8", "name=Tom+%26+Jo");
+    let call = w.receive(api, clean)?;
+    test.equal(map_get(call.args.strings, "name"), some("Tom & Jo"));
+    test.equal(map_get(call.args.flags, "active"), some(false));
+    ok(())
+}
+
+fn test_webapp_service_schema() -> result<unit> {
+    let route = w.Route("get", "GET", "/items/:id");
+    let id = w.Param("id", w.Location::Path, w.Format::String, true, 1, 16);
+    let get = w.Endpoint(route, [id], 0);
+    let form = w.Param("name", w.Location::Form, w.Format::String, true, 1, 16);
+    let edit = w.Route("edit", "POST", "/items/:id");
+    test.expect(is_err(w.service([])), "no operations");
+    for spec in [w.Endpoint(w.Route("bad", "FIND", "/"), [], 0),
+        w.Endpoint(w.Route("bad", "GET", "/items/*id"), [id], 0),
+        w.Endpoint(w.Route("bad", "GET", "/"), [id], 0), w.Endpoint(route, [], 0),
+        w.Endpoint(route, [id, id], 0), w.Endpoint(route, [id], 1), w.Endpoint(route, [id, form], 2),
+        w.Endpoint(edit, [id, form], 0), w.Endpoint(edit, [id, form], 1048577),
+        w.Endpoint(route, [w.Param("id", w.Location::Path, w.Format::String, false, 1, 16)], 0),
+        w.Endpoint(route, [w.Param("id", w.Location::Path, w.Format::String, true, 0, 16)], 0),
+        w.Endpoint(route, [w.Param("id", w.Location::Path, w.Format::Boolean, true, 1, 1)], 0),
+        w.Endpoint(route, [w.Param("id", w.Location::Path, w.Format::Unsigned, true, 2, 1)], 0)] {
+        test.expect(is_err(w.service([spec])), "schema accepted");
+    }
+    let ref = w.Param("ref", w.Location::Path, w.Format::Unsigned, true, 0, 10);
+    let other = w.Endpoint(w.Route("save", "PUT", "/items/:ref"), [ref], 0);
+    test.expect(is_err(w.service([get, other])), "ambiguous OpenAPI template");
+    let api = booking_service()?;
+    test.expect(is_err(w.openapi(api, "", "1")), "title");
+    test.expect(is_err(w.openapi(api, "service", "")), "version");
+    let label = "Book \"rooms\"\n🌱";
+    let spec = w.openapi(api, label, "1.0")?;
+    let document = json.parse(spec)?;
+    test.equal(json.text(option_ok_or(json.pointer(document, "/info/title"), "title")?), some(label));
+    let base = "/paths/~1rooms~1{id}";
+    let get_name = option_ok_or(json.pointer(document, base + "/get/operationId"), "read")?;
+    test.equal(json.text(get_name), some("get"));
+    let post = base + "/post/requestBody/content/application~1x-www-form-urlencoded/schema";
+    test.equal(json.text(option_ok_or(json.pointer(document, post + "/required/0"), "form")?), some("name"));
+    let field = option_ok_or(json.pointer(document, post + "/properties/count/type"), "count")?;
+    test.equal(json.text(field), some("integer"));
+    trials(|n| {
+        let lookup = w.Route("show", "GET", "/path/:key");
+        let limit = 1 + n % 64;
+        let param = w.Param("key", w.Location::Path, w.Format::String, true, 1, limit);
+        let checked = w.service([w.Endpoint(lookup, [param], 0)])?;
+        let title = "Room \"🌱\"\n" + int_text(n);
+        let details = json.parse(w.openapi(checked, title, "1")?)?;
+        let schema = "/paths/~1path~1{key}/get/parameters/0/schema/maxLength";
+        test.equal(json.text(option_ok_or(json.pointer(details, "/info/title"), "title")?), some(title));
+        test.equal(json.int(option_ok_or(json.pointer(details, schema), "maximum")?), some(limit));
+        test.equal(w.dispatch(w.routes(checked), "GET", "/path/" + int_text(n))?.status, w.Status::Found);
+        ok(())
+    })
+}

@@ -437,6 +437,57 @@ Serialize a `json.Value` to an `application/json` response. Use `json.value` to 
 
 Serve a byte string for GET or HEAD. Supply a media type and a quoted, strong ASCII entity tag such as `"\"logo-v2\""`. Change the tag when the representation changes. A failed `If-Match` produces 412. A matching `If-None-Match` gives 304. A GET with a [single byte range](webapp.md#choose-a-representation) can return 206 with a slice or 416 with the full length. Only an exact strong tag satisfies `If-Range`. Date validators are unsupported. HEAD returns the full representation's headers without a body. The server buffers the representation and reads one value per request header.
 
+## Connect a service
+
+The full SDK connects [named endpoints](webapp.md#share-a-typed-endpoint-with-a-client) to the existing HTTP client and listener. Try [Room Desk](../../examples/web/room_desk.rv) for a self-contained exchange on loopback.
+
+```rustv
+use std webapp as w;
+use std http;
+
+fn catalog() -> result<w.Service> {
+    let route = w.Route("item", "GET", "/items/:id");
+    let id = w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, 999);
+    w.service([w.Endpoint(route, [id], 0)])
+}
+
+fn detail(http.Request request) -> result<http.Reply> {
+    let api = catalog()?;
+    if request.method == "GET" && request.path == "/openapi.json" {
+        return http.service_description(api, "Items", "1");
+    }
+    let ok(route) = http.dispatch(request, w.routes(api)) else {
+        return http.plain(400, "Bad path");
+    };
+    if route.status != w.Status::Found { return http.route_reply(route); }
+    let ok(call) = http.bind_service(api, request) else {
+        return http.plain(400, "Bad parameters");
+    };
+    let id = option_ok_or(map_get(call.args.numbers, "id"), "missing id")?;
+    http.plain(200, f"Item {id}")
+}
+
+fn main() -> result<unit> {
+    let mut args = w.arguments();
+    put(args.numbers, "id", 42);
+    let call = http.service_call(catalog()?, "https://example.org", "item", args)?;
+    print("ready");
+    ok(())
+}
+```
+
+### `http.service_call`
+
+Prepare a reusable `http.Call` from a checked service, trusted origin, endpoint name and arguments. Supply a canonical lower-case HTTP or HTTPS origin of up to 1,024 ASCII bytes with an optional final slash. Omit credentials, default ports, paths, query strings and fragments. This validates syntax. Choose an allowed destination in the application before sending. Add authentication through the normal client settings and headers.
+
+### `http.bind_service`
+
+Validate a request against the service. Reject repeated or ambiguous content fields, non-identity content encodings, invalid UTF-8, and bodies beyond the declared limit. Also set a byte limit on the listener to bound reads before the handler runs. Dispatch first for automatic OPTIONS, 404 and 405 handling.
+
+### `http.service_description`
+
+Return an HTTP 200 JSON reply with the service's OpenAPI document. Expose it only to the intended audience. Use a title and version appropriate to the application.
+
 ## Submit a file
 
 Use the full SDK for the multipart and event helpers in this section. This example sends a file to a one-request server on an ephemeral loopback port.

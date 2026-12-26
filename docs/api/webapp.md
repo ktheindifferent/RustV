@@ -154,3 +154,86 @@ Parse a [single byte range](https://www.rfc-editor.org/rfc/rfc9110.html#section-
 ### `webapp.etag_matches`
 
 Compare a list of entity tags with a single quoted tag. Set `strong` to reject matches involving weak tags. A wildcard matches an existing representation. Invalid input gives `false`.
+
+## Share a typed endpoint with a client
+
+Describe a request once, build a client request and pass it through the same decoder that the server uses. [The HTTP helpers](http.md#connect-a-service) handle the network boundary in the full SDK.
+
+```rustv playground
+use std webapp as w;
+
+fn main() -> result<unit> {
+    let route = w.Route("reserve", "POST", "/rooms/:id");
+    let api = w.service([w.Endpoint(route, [
+        w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, 100),
+        w.Param("notify", w.Location::Query, w.Format::Boolean, false, 0, 1),
+        w.Param("name", w.Location::Form, w.Format::String, true, 1, 50)
+    ], 512)])?;
+    let args = w.Arguments(map["name" => "Lee + Kay"], map["id" => 7],
+        map["notify" => true]);
+    let sent = w.client(api, "reserve", args)?;
+    print(sent.path + "?" + sent.query);
+    print(sent.body);
+    let found = w.dispatch(w.routes(api), sent.method, sent.path)?;
+    let read = w.receive(api, sent)?;
+    if read != w.Call(found.name, args) { return err("round trip"); }
+    let bad = w.Request("POST", sent.path, "notify=true&notify=false", sent.media, sent.body);
+    if is_err(w.receive(api, bad)) && is_err(w.client(api, "reserve", w.arguments())) {
+        print("rejected");
+    }
+    let spec = w.openapi(api, "Rooms", "1")?;
+    if text_contains(spec, "/rooms/{id}") { print("documented"); }
+    ok(())
+}
+```
+
+```text
+/rooms/7?notify=true
+name=Lee+%2B+Kay
+rejected
+documented
+```
+
+### `webapp.Param`
+
+Declare a name, location (`Path`, `Query` or `Form`), format, required flag and inclusive limits. `String` limits count Unicode scalars up to 262,144. Use a positive minimum for a path string. `Unsigned` uses canonical unsigned decimal, including zero when permitted. `Boolean` requires bounds `0` and `1` and accepts only `true` or `false`.
+
+### `webapp.Endpoint`
+
+Pair a named route with up to 64 distinct parameters and a body limit in bytes. Set the limit to zero when there are no form fields. URL-encoded forms accept 1 to 1,048,576 encoded bytes of capacity on POST, PUT and PATCH.
+
+### `webapp.service`
+
+Compile 1 to 256 endpoints with up to 2,048 parameter declarations in total. Each capture needs one required path parameter. Methods sharing a path template must use the same capture names. Use GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or TRACE. For wildcard tails or custom methods use `webapp.router` directly.
+
+### `webapp.routes`
+
+Get the checked router for `dispatch`. This preserves automatic HEAD fallback, OPTIONS and the allowed method list for handling unmatched requests.
+
+### `webapp.Arguments`
+
+Supply three maps keyed by parameter name, in the order strings, unsigned numbers and flags. Omit absent optional fields. Each key belongs in one map only.
+
+### `webapp.arguments`
+
+Create three empty maps ready for `put`.
+
+### `webapp.client`
+
+Construct a request by endpoint name without opening a socket. Validate the supplied types, values and encoded lengths. Escape individual path components and encode query and form pairs in declaration order. A path reserved by a literal route is an error.
+
+### `webapp.Request`
+
+Keep the method, absolute path, raw query without `?`, content type and raw UTF-8 body separate. Use empty strings for missing fields.
+
+### `webapp.receive`
+
+Dispatch the request and bind its validated values. Query strings accept up to 8,192 bytes. Reject repeated names after decoding, misplaced or unknown keys, malformed escapes, invalid media types, control characters and out-of-range values. An absent optional body may omit the content type. Reject a media type on a bodyless endpoint.
+
+### `webapp.Call`
+
+Pair the resolved operation name with its typed arguments. Constructing a value directly skips validation. Use `receive` for incoming requests.
+
+### `webapp.openapi`
+
+Generate a compact [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html) JSON description of the declared request shapes. Provide a title and version up to 512 and 128 bytes respectively. The `x-rustv-max-bytes` extension records the form byte budget. The service still enforces wire rules such as canonical decimal spelling and duplicate rejection. Supply response schemas, authentication and deployment information separately.

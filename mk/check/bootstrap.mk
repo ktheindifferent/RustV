@@ -141,7 +141,7 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	python3 tests/library/parquet_numbers.py
 	build/rustv2 emit-module core/sensors/sensors.rv core/arduino/sensors_trace.rv -o build/sensors-stage2.rs
 	cmp build/sensors.rs build/sensors-stage2.rs
-	build/rustv2 emit-module core/datagrid/datagrid.rv -o build/datagrid-stage2.rs
+	build/rustv2 emit-module core/datagrid/datagrid.rv core/datagrid/datagrid_edits.rv -o build/datagrid-stage2.rs
 	cmp build/datagrid.rs build/datagrid-stage2.rs
 	build/rustv2 emit-module core/database/db.rv -o build/db-stage2.rs
 	cmp build/db.rs build/db-stage2.rs
@@ -189,13 +189,13 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/devices.rs build/devices-stage2.rs
 	build/rustv2 emit-module core/html/html.rv -o build/html-stage2.rs
 	cmp build/html.rs build/html-stage2.rs
-	build/rustv2 emit-module core/webapp/webapp.rv -o build/webapp-stage2.rs
+	build/rustv2 emit-module core/webapp/webapp.rv core/webapp/webapp_service.rv core/json/json_string.rv -o build/webapp-stage2.rs
 	cmp build/webapp.rs build/webapp-stage2.rs
-	build/rustv2 emit-module core/ui/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv -o build/ui-stage2.rs
+	build/rustv2 emit-module core/ui/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv core/ui/ui_input.rv -o build/ui-stage2.rs
 	cmp build/ui.rs build/ui-stage2.rs
 	build/rustv2 emit-module core/layout/layout.rv -o build/layout-stage2.rs
 	cmp build/layout.rs build/layout-stage2.rs
-	build/rustv2 emit-module core/forms/forms.rv -o build/forms-stage2.rs
+	build/rustv2 emit-module core/forms/forms.rv core/forms/forms_review.rv -o build/forms-stage2.rs
 	cmp build/forms.rs build/forms-stage2.rs
 	build/rustv2 emit-module core/navigation/navigation.rv -o build/navigation-stage2.rs
 	cmp build/navigation.rs build/navigation-stage2.rs

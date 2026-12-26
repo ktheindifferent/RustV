@@ -1233,6 +1233,19 @@ before comparing weights. Chromium can include a versioned media type even
 when the user requests HTML. `core/html/html.rv` keeps fragments opaque and
 renders the standard form model. Both modules use all five targets.
 
+`core/webapp/webapp_service.rv` shares one checked operation schema
+across all targets. Compile it with `core/json/json_string.rv` for
+OpenAPI string escaping. Decode keys before duplicate checks and never
+combine fields from separate locations. The full SDK bridges this
+schema to `http.Call` and `http.Request` in `core/http/http.rv`. Keep
+the bare origin under application control and the loopback checks in
+`tests/contracts/stdlib/http_service.rv`. The schema describes inputs,
+leaving responses and authorization to the application.
+
+Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2`
+and `build/rustv1 run examples/web/room_desk.rv`. Exercise the browser
+form with [Room Desk](../docs/web-forms.md#try-a-typed-booking-form).
+
 Use `_ows` at HTTP token boundaries. `text.trim` removed line breaks
 and Unicode spaces, so a malformed condition could match an entity tag.
 Keep quoted parameter values intact and check byte limits before trimming.

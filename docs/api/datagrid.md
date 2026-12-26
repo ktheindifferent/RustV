@@ -230,3 +230,67 @@ Read the current sort request. When using a row index, derive every new permutat
 ### `datagrid.order`
 
 Return the permutation of input positions for ascending or descending keys. Keys must implement `ord`. Ties keep their input order in both directions. This optional helper sorts all keys in memory. Use a backing index instead for an unbounded source.
+
+## Edit a row across a sort
+
+Use a stable application key such as a record ID for each row. Pass the cell's original text with each revision. The edit store survives resorting independently of the viewport.
+
+```rustv playground
+use std datagrid as d;
+use std layout as l;
+
+fn main() -> result<unit> {
+    let stock = d.create(l.Rect(0, 0, 180, 100), 20,
+        [d.Column("Units", l.flex(32, 1), true)], 500)?;
+    let pending = d.edits(stock, 10)?;
+    let typed = d.revise(pending, "apples", 0, "3", "-1", none())?;
+    let first = option_ok_or(d.draft(typed, "apples", 0), "missing")?;
+    let blocked = d.reject_edit(typed, first, "Enter a positive count")?;
+    let fixed = d.revise(blocked, "apples", 0, "3", "12", none())?;
+    let current = d.cancel_edit(fixed, first);
+    let rows = d.drafts(current);
+    let sorted = d.sort(stock, some(d.Sort(0, true)))?;
+    let shown = d.resume_edit(sorted, current, rows[0], 410, "apples")?;
+    if !d.focused(shown) { return err("focus"); }
+    let (rest, write) = d.commit_edit(current, rows[0], "apples", "3")?;
+    if let some(change) = write { print(change.row + " " + change.value); }
+    if list_len(d.drafts(rest)) != 0 { return err("pending"); }
+    ok(())
+}
+```
+
+```text
+apples 12
+```
+
+### `datagrid.edits`
+
+Reserve room for 1 to 4,096 active cells with the grid's column definitions. The number of rows does not affect storage. Keep one sequence for each grid.
+
+### `datagrid.revise`
+
+Stage the full replacement text and an optional error. Supply a nonblank row key of up to 1,024 bytes, the zero-based column, original text and new text of up to 16,384 bytes each. A message must be nonblank and at most 4,096 bytes. These values must be single-line UTF-8 without control characters. Each revision replaces that cell's message and advances the counter. Changing the original requires cancelling the old draft first.
+
+### `datagrid.draft`
+
+Look up the current revision by row key and column. An unedited cell gives `none()`.
+
+### `datagrid.drafts`
+
+List all active cells in the lexical order of their decimal column, a colon and row key. This order is independent of the current sort and scroll position.
+
+### `datagrid.reject_edit`
+
+Attach an issue to the revision a validator actually inspected. Ignore a stale reply. Fetch the updated revision before acting on the rejected draft.
+
+### `datagrid.cancel_edit`
+
+Use on Escape. Remove the specified revision if still current. The original record stays in the application.
+
+### `datagrid.resume_edit`
+
+After a sort or reload, supply the current row number and its actual key. Verify the columns, key, revision and row bounds before focusing and revealing the cell.
+
+### `datagrid.commit_edit`
+
+Use on Enter. Supply the actual key and current value from the underlying store. A changed record or outstanding issue fails the commit. Retain the returned edit state before applying the optional change. An old request or unchanged value gives no write. For external storage, compare the original value again in the write transaction.

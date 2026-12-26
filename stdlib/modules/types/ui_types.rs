@@ -20,3 +20,5 @@ pub type Canvas = rv_Canvas;
 pub type Projection = rv_Projection;
 pub type Split = rv_Split;
 pub type Panes = rv_Panes;
+pub type Composition = rv_Composition;
+pub type AccessNode = rv_AccessNode;

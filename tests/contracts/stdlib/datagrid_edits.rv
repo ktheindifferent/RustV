@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std datagrid as d;
+use std layout as l;
+use std test;
+
+fn edit_fixture(int count) -> result<d.Grid> {
+    d.create(l.Rect(0, 0, 220, 100), 20, [
+        d.Column("Name", l.fixed(80), true), d.Column("Level", l.flex(50, 1), true)
+    ], count)
+}
+
+fn test_grid_drafts() -> result<unit> {
+    let g = edit_fixture(~0)?;
+    let base = d.edits(g, 2)?;
+    let bad = d.revise(base, "a:b", 1, "1", "-5", some("Use positive levels"))?;
+    let fault = option_ok_or(d.draft(bad, "a:b", 1), "missing")?;
+    let sorted = d.sort(g, some(d.Sort(1, true)))?;
+    let last = d.resume_edit(sorted, bad, fault, ~1, "a:b")?;
+    test.equal(d.active(last), some(d.Cell(~1, 1)));
+    test.expect(d.focused(last) && is_some(d.bounds(last, d.Cell(~1, 1))), "restore last row");
+    test.equal(d.sorting(last), some(d.Sort(1, true)));
+    let away = d.offset(last, 0);
+    test.equal(d.bounds(away, d.Cell(~1, 1)), none());
+    test.equal(d.drafts(bad), [fault]);
+    test.equal(fault.issue, some("Use positive levels"));
+    test.expect(is_err(d.commit_edit(bad, fault, "a:b", "1")), "message ignored");
+    test.expect(is_err(d.resume_edit(away, bad, fault, 2, "other")), "mixed rows");
+    test.expect(is_err(d.resume_edit(away, bad, fault, ~0, "a:b")), "outside view");
+    let erased = d.cancel_edit(bad, fault);
+    test.equal(d.draft(erased, "a:b", 1), none());
+    let replacement = d.revise(erased, "a:b", 1, "1", "5", none())?;
+    let ready = option_ok_or(d.draft(replacement, "a:b", 1), "missing")?;
+    let changed = d.resume_edit(away, replacement, ready, 2, "a:b")?;
+    test.equal(d.active(changed), some(d.Cell(2, 1)));
+    test.equal(d.cancel_edit(replacement, fault), replacement);
+    let (next, write) = d.commit_edit(replacement, ready, "a:b", "1")?;
+    test.equal(write, some(ready));
+    test.equal(d.commit_edit(next, ready, "a:b", "5")?, (next, none()));
+    test.expect(is_err(d.resume_edit(away, next, ready, 2, "a:b")), "already closed");
+    ok(())
+}
+
+fn test_grid_validation_order() -> result<unit> {
+    let g = edit_fixture(7)?;
+    trials(|n| {
+        let initial = d.edits(g, 2 + n % 16)?;
+        let key = int_text(n);
+        let first = d.revise(initial, key, 0, "old", "new", none())?;
+        let check = option_ok_or(d.draft(first, key, 0), "check")?;
+        let other = d.revise(first, key, 1, "123", "123", none())?;
+        let stale = d.revise(other, key, 0, "old", "next", none())?;
+        let back = d.revise(stale, key, 0, "old", "new", none())?;
+        let final = option_ok_or(d.draft(back, key, 0), "final")?;
+        test.expect(final.revision > check.revision, "version was reused");
+        let row = n % 7;
+        test.expect(is_err(d.resume_edit(g, back, check, row, key)), "late focus");
+        test.equal(d.active(d.resume_edit(g, back, final, row, key)?), some(d.Cell(row, 0)));
+        test.equal(d.reject_edit(back, check, "late")?, back);
+        test.equal(d.commit_edit(back, check, key, "old")?, (back, none()));
+        test.equal(d.cancel_edit(back, check), back);
+        test.expect(is_err(d.commit_edit(back, final, key, "updated")), "lost write");
+        test.expect(is_err(d.commit_edit(back, final, key + ":", "old")), "other row");
+        test.expect(is_err(d.revise(back, key, 0, "updated", "value", none())), "changed base");
+        let rejected = d.reject_edit(back, final, "invalid")?;
+        test.equal(option_ok_or(d.draft(rejected, key, 0), "rejected")?.issue, some("invalid"));
+        let unused = option_ok_or(d.draft(rejected, key, 1), "unchanged")?;
+        let (next, write) = d.commit_edit(rejected, unused, key, "123")?;
+        test.equal(write, none());
+        test.equal(list_len(d.drafts(next)), 1);
+        ok(())
+    })
+}
+
+fn test_grid_edit_limits() -> result<unit> {
+    let g = edit_fixture(3)?;
+    test.expect(is_err(d.edits(g, 0)) && is_err(d.edits(g, 4097)), "capacity");
+    let empty = d.edits(g, 1)?;
+    let full = d.revise(empty, "a", 0, "", "", none())?;
+    test.expect(is_err(d.revise(full, "b", 0, "", "", none())), "evicted draft");
+    test.expect(is_err(d.revise(empty, "a", 2, "", "", none())), "unknown column");
+    let key = text_join([for i in 0..256 { "🌱" }], "");
+    let message = text_join([key; 4], "");
+    let value = text_join([message; 4], "");
+    test.expect(is_ok(d.revise(empty, key, 0, value, value, some(message))), "exact boundaries");
+    test.expect(is_err(d.revise(empty, key + "x", 0, "", "", none())), "key cap");
+    test.expect(is_err(d.revise(empty, key, 0, "", value + "x", none())), "draft cap");
+    test.expect(is_err(d.revise(empty, key, 0, value + "x", "", none())), "original cap");
+    test.expect(is_err(d.revise(empty, key, 0, "", "", some(message + "x"))), "message cap");
+    for bad in ["", " ", "z\n", "\0", "\u{0081}", "\u{2028}", "\u{2029}"] {
+        test.expect(is_err(d.revise(empty, bad, 0, "", "", none())), "row");
+        test.expect(is_err(d.revise(empty, "r", 0, "", "", some(bad))), "error");
+    }
+    ok(())
+}

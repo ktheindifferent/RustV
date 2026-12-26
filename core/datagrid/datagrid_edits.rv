@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Sorts and paging change row numbers. Only the application knows which
+// primary key is currently underneath a cell, so keep that key in each draft.
+use std text;
+
+eq struct Draft(text row, int column, text original, text value, option<text> issue, int revision);
+eq struct Edits(private list<Column> fields, private int capacity, private int serial,
+    private map<text, Draft> slots);
+
+// Allocate no rows. Bound the number of independently editable cells.
+fn edits(Grid g, int capacity) -> result<Edits> {
+    if capacity == 0 || capacity > 4096 { return err("expected 1 to 4096 editable cells"); }
+    ok(Edits(g.fields, capacity, 0, map<text, Draft>()))
+}
+
+// A numeric prefix ending in a colon cannot collide with a colon in the key.
+fn _slot(text row, int column) -> text { int_text(column) + ":" + row }
+
+// Look up a cell by stable row identity, even when it is off screen.
+fn draft(Edits state, text row, int column) -> option<Draft> {
+    if column >= list_len(state.fields) || text.byte_len(row) > 1024 { return none(); }
+    map_get(state.slots, _slot(row, column))
+}
+
+// Return outstanding drafts in deterministic slot-key order.
+fn drafts(Edits state) -> list<Draft> {
+    [for _, item in state.slots { item }]
+}
+
+// Limit memory before scanning a key or a line of text from an external editor.
+fn _plain(text value, int limit) -> bool {
+    if text.byte_len(value) > limit { return false; }
+    for c in text.codepoints(value) {
+        if c < 32 || (c >= 127 && c <= 159) || c == 8232 || c == 8233 { return false; }
+    }
+    true
+}
+
+// Stage one complete single-line value, with an optional validation failure.
+// Every edit gets a fresh revision, including retyping the same text.
+fn revise(mut Edits state, text row, int column, text original, text value,
+          option<text> issue) -> result<Edits> {
+    if column >= list_len(state.fields) || !_plain(row, 1024) || text.trim(row) == "" {
+        return err("invalid row key or column");
+    }
+    if !_plain(value, 16384) || !_plain(original, 16384) {
+        return err("cell expects at most 16384 bytes of single-line text");
+    }
+    if let some(message) = issue {
+        if !_plain(message, 4096) || text.trim(message) == "" { return err("invalid cell message"); }
+    }
+    let key = _slot(row, column);
+    if let some(prior) = map_get(state.slots, key) {
+        if prior.original != original { return err("cell changed since editing began"); }
+    } else if map_len(state.slots) >= state.capacity {
+        return err("too many outstanding edits");
+    }
+    if state.serial == ~0 { return err("no more edit revisions"); }
+    state.serial = state.serial + 1;
+    put(state.slots, key, Draft(row, column, original, value, issue, state.serial));
+    ok(state)
+}
+
+// Apply a late validation message only to the exact revision that was checked.
+fn reject_edit(Edits state, Draft expected, text message) -> result<Edits> {
+    if draft(state, expected.row, expected.column) != some(expected) { return ok(state); }
+    revise(state, expected.row, expected.column, expected.original, expected.value, some(message))
+}
+
+// Cancel exactly one revision. A delayed Escape cannot erase a newer draft.
+fn cancel_edit(mut Edits state, Draft expected) -> Edits {
+    if draft(state, expected.row, expected.column) == some(expected) {
+        map_take(state.slots, _slot(expected.row, expected.column));
+    }
+    state
+}
+
+// Consume an unblocked edit only if the row and original value still match.
+// Apply the returned change once and keep the returned state for later events.
+// An old request or an unchanged value has no write to perform.
+fn commit_edit(Edits state, Draft expected, text row, text current) -> result<(Edits, option<Draft>)> {
+    if draft(state, expected.row, expected.column) != some(expected) { return ok((state, none())); }
+    if row != expected.row || current != expected.original { return err("cell changed since editing began"); }
+    if is_some(expected.issue) { return err("resolve the cell message first"); }
+    let change = if current == expected.value { none() } else { some(expected) };
+    ok((cancel_edit(state, expected), change))
+}
+
+// Focus and reveal a draft after sorting or paging. Verify the caller's key
+// for that row number before selecting anything in the new view.
+fn resume_edit(Grid g, Edits state, Draft expected, int index, text row) -> result<Grid> {
+    if g.fields != state.fields || row != expected.row ||
+       draft(state, row, expected.column) != some(expected) {
+        return err("cell does not match the current draft");
+    }
+    select(focus(g, true), Cell(index, expected.column), false)
+}

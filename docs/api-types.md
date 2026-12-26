@@ -322,6 +322,18 @@ A field's `text name` and its `text message`. See `forms.issues` for validation 
 
 An editable snapshot with validated field definitions, saved and draft values, disabled controls, visited fields and application errors. Use `forms.create`.
 
+### `forms.Relation`
+
+Compare two [fields](api/forms.md#validate-related-fields-and-ignore-late-replies) with `Equal` or `Different` for exact text and `Before` or `AtMost` for numeric and date order.
+
+### `forms.Rule`
+
+The source `text first`, `forms.Relation relation`, destination `text second` and `text message` to show on the destination when the comparison fails.
+
+### `forms.Review`
+
+An editor's form snapshot and current request state. Only use a ticket with its original review sequence. Start once with `forms.review` and advance with `forms.recheck`.
+
 ### `layout.Rect`
 
 A [rectangle](api/layout.md) with `int x`, `int y`, `int width` and `int height` in logical pixels. Right and bottom edges are exclusive.
@@ -345,6 +357,14 @@ The clamped `int offset`, `int maximum`, half-open visible range `int first` to 
 ### `layout.Row`
 
 The source `int index`, visible `layout.Rect bounds` and `int clipped` pixels to skip at the top of this item.
+
+### `datagrid.Draft`
+
+A stable `text row` key, zero-based `int column`, baseline `text original`, proposed `text value`, optional `option<text> issue` and `int revision`. Retrieve it from [the edit store](api/datagrid.md#edit-a-row-across-a-sort) and keep the revision that initiated a validation or commit.
+
+### `datagrid.Edits`
+
+A bounded set of outstanding cell revisions for one column layout. Retain this state across sorts and pass the latest state to each handler.
 
 ### `datagrid.Grid`
 
@@ -385,6 +405,14 @@ A control has `text name`, `ui.Role role`, `text caption` and `layout.Rect bound
 ### `ui.Event`
 
 A pointer sample has `bool pointer`, `bool inside`, `int x`, `int y`, `bool pressed`, `bool down`, `bool released` and optional scalar index `option<int> caret`. The same event can carry `ui.Key key`, modifiers `bool shift` and `bool word`, and `text committed` from the input method.
+
+### `ui.Composition`
+
+An input method's [provisional text](api/ui.md#compose-a-word-and-undo-it-once), original selection and form snapshot. Discard the value to cancel.
+
+### `ui.AccessNode`
+
+A [control description](api/ui.md#describe-a-panel-to-assistive-technology) with stable `text name`, `ui.Role role`, optional `option<forms.Kind> kind`, `text label`, `text hint`, display `text value`, `bool enabled`, `bool required`, `bool focused`, visible `option<text> issue` and `layout.Rect bounds` in panel coordinates.
 
 ### `ui.Panel`
 
@@ -579,6 +607,38 @@ Opaque incremental event state. Read the committed ID and retry interval with `s
 ### `sse.Batch`
 
 The `sse.Decoder next` and all complete `list<sse.Event> events` from the read, in order.
+
+### `webapp.Location`
+
+A parameter comes from a `Path` segment, `Query` pair or URL-encoded `Form` field. Use one location per name.
+
+### `webapp.Format`
+
+Parse a bounded `String`, a decimal `Unsigned` integer, or a `Boolean` spelled `true` or `false`.
+
+### `webapp.Param`
+
+A unique `text name`, `webapp.Location location`, `webapp.Format format`, `bool required` and inclusive `int minimum` and `int maximum`. For strings the bounds count Unicode scalars.
+
+### `webapp.Endpoint`
+
+A `webapp.Route route` and `list<webapp.Param> params` share an encoded `int body_limit` in bytes. Set the limit to zero for endpoints without a form.
+
+### `webapp.Service`
+
+A checked set of [endpoints](api/webapp.md#share-a-typed-endpoint-with-a-client) for constructing requests, matching routes and producing a description.
+
+### `webapp.Arguments`
+
+Three name-indexed collections hold the values for one call. Use `map<text, text> strings`, `map<text, int> numbers` and `map<text, bool> flags`. Absence differs from a supplied empty string, zero or false.
+
+### `webapp.Request`
+
+A transport-independent `text method`, `text path`, raw `text query`, content type `text media` and encoded `text body`. The path omits the query. Both omit the separating question mark.
+
+### `webapp.Call`
+
+A resolved endpoint's `text name` and typed `webapp.Arguments args`. Obtain a validated call with `webapp.receive` or `http.bind_service`.
 
 ### `webapp.Route`
 
