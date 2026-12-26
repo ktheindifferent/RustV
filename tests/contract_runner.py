@@ -843,6 +843,19 @@ fn main() {
     assert session["results"]["test_storage_envelopes"]["inputs"] == 1
     assert not any(inherited.iterdir())
 
+    # Keep synthetic names and undecodable values in the environment
+    # suite's child even if the caller has keys with the same names.
+    variables, = contracts.select(report["suites"], ["stdlib.env"])
+    other, = contracts.select(report["suites"], ["stdlib.error"])
+    assert list(contracts.batches([variables, other], "stdlib")) == [[variables], [other]]
+    settings = {f"RUSTV_CONTRACT_{key}": "inherited" for key in
+                ("ABSENT", "BLANK", "VALUE", "NATIVE_0", "NATIVE_1", "NATIVE_2")}
+    with patch.dict(os.environ, settings):
+        contracts.run_batch([variables], replay)
+        assert variables["passed"], variables
+        assert variables["results"]["test_env_value_boundaries"]["inputs"] == 1
+        assert all(os.environ.get(key) == value for key, value in settings.items())
+
     # Timed test processes must leave the caller's Make jobserver alone.
     job = work / "jobserver.rv"
     job.write_text('''use std env;

@@ -647,7 +647,18 @@ chains of up to 16 layers with empty and repeated codes, Unicode filenames
 and positions up to the largest unsigned integer. They compare every
 layer, the nearest match and the exact bytes in both report formats.
 Wrapping a missing file error must preserve the system code and call the
-description once. Run `python3 tools/contracts.py stdlib.error --cases 4096`.
+description once. Nested traces check the exact line and Unicode column
+of each call and leave the original cause unchanged.
+
+The [environment tests](../tests/contracts/stdlib/env.rv) run in a separate
+process with known missing, empty and multiline values. They insert NUL
+and equal signs into keys. On POSIX they also check that distinct paths
+with invalid UTF-8 stay distinct and have no text value. Replay both
+suites with the same seed used for these checks.
+
+```sh
+python3 tools/contracts.py stdlib.env stdlib.error --stage 2 --seed 1187137 --cases 512
+```
 
 The [record tests](../tests/contracts/language/records.rv) read older
 field names in JSON, CSV and TOML. They compare the exact output of

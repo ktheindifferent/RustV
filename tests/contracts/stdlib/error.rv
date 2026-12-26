@@ -192,3 +192,42 @@ fn test_error_trace_sites() -> result<unit> {
         ok(())
     })
 }
+
+// Compare positions relative to a neighboring call so adding earlier
+// tests cannot change the expectations. Columns count Unicode scalars.
+fn test_error_nested_sites() -> result<unit> {
+    trials(|n| {
+        let label = sample_text(n);
+        let reason = sample_text(draw(n,4));
+        let cause = error.with_code(error.new(reason),int_text(n));
+        let failure: result<int,error.Error> = err(cause);
+        let mark = "雪🌱"; let left = error.here(); let right = error.here();
+        let anchor = error.here();
+        let traced = error.trace(error.trace(failure,label),mark);
+        test.equal(anchor.source,"error.rv");
+        test.equal(left.source,anchor.source);
+        test.equal(right.source,anchor.source);
+        test.equal(left.line+1,anchor.line);
+        test.equal(left.line,right.line);
+        test.equal(left.column,1+text.char_count("        let mark = \"雪🌱\"; let left = "));
+        test.equal(right.column,left.column+text.char_count("error.here(); let right = "));
+        let err(outer) = traced else { return err("trace lost failure"); };
+        let inner = option_ok_or(error.cause(outer),"inner missing")?;
+        let root = error.root(outer);
+        test.equal(error.depth(outer),3);
+        test.equal(error.message(outer),mark);
+        test.equal(error.message(inner),label);
+        test.equal(error.message(root),reason);
+        test.equal(error.code(root),some(int_text(n)));
+        let site = error.position(anchor.source,anchor.line+1,anchor.column);
+        test.equal(error.location(outer),some(site));
+        let col = site.column+text.char_count("error.trace(");
+        test.equal(error.location(inner),some(error.position(site.source,site.line,col)));
+        test.equal(error.location(root),none());
+        test.equal(error.location(cause),none());
+        test.equal(error.depth(cause),1);
+        let success: result<int,error.Error> = ok(n);
+        test.equal(error.into_text(error.trace(error.trace(success,label),mark))?,n);
+        ok(())
+    })
+}

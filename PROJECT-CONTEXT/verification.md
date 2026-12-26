@@ -1608,6 +1608,12 @@ to check which callbacks run and in what order. Include all five outcomes
 of `result.using` when changing cleanup. Acquisition failure skips both
 callbacks. If both the body and cleanup fail, the body error comes first.
 
+Run `python3 tools/contracts.py stdlib.env stdlib.error --stage 2 --seed 1187137 --cases 512 --sdk-coverage --timeout 1200`
+to check nested call coordinates and environment lookups. Keep `stdlib.env`
+in its own batch. Only the child should inherit synthetic variables,
+including undecodable path bytes on POSIX. `tests/contract_runner.py`
+checks isolation even when the parent defines the same names.
+
 Run `python3 tools/contracts.py stdlib.error --cases 4096` for changes to
 `core/error/error.rv`, `core/runtime/error_context.rv` and `stdlib/modules/error_host.rs`. The generated chains
 use the last assigned code at each layer and search from the outermost

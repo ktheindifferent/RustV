@@ -1024,6 +1024,16 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         # Use the selected compiler and SDK for every generated program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
     env.pop("RUSTV_CONTRACT_PROBES", None)
+    if any(suite["name"] == "stdlib.env" for suite in suites):
+        # Only the test process inherits this data. An empty value is
+        # present and two non-Unicode paths must remain distinguishable.
+        env.pop("RUSTV_CONTRACT_ABSENT", None)
+        env["RUSTV_CONTRACT_BLANK"] = ""
+        value = "  a=b\t🌱\n"
+        env["RUSTV_CONTRACT_VALUE"] = os.fsdecode(value.encode()) if os.name == "posix" else value
+        if os.name == "posix":
+            for i, raw in enumerate((b"leaf-\xff", b"leaf-\xfe", b"leaf-\xff")):
+                env[f"RUSTV_CONTRACT_NATIVE_{i}"] = os.fsdecode(raw)
     if any(suite["name"] == "stdlib.terminal" for suite in suites):
         # Isolate color detection from the invoking terminal's preferences.
         for name in ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR",
@@ -1160,7 +1170,9 @@ def batches(group, area):
         modules = COMPANIONS.get(name, ())
         if name in owners:
             shared[owners[name]].append(suite)
-        elif name in STORAGE_SUITES or name in TARGET_SOURCES or any(
+        # The environment suite deliberately inherits non-Unicode
+        # values. Keep them out of every other program.
+        elif name == "stdlib.env" or name in STORAGE_SUITES or name in TARGET_SOURCES or any(
                 module in FRAGMENTS or module in HOST_MODULES for module in modules):
             yield [suite]
         else:
