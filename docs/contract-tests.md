@@ -2815,6 +2815,26 @@ invalid byte inside a line comment leaves the next token intact. Outside
 a comment, a truncated character or an unexpected byte must stop the
 scan at that byte, even if another token follows.
 
+## Check type diagnostics
+
+```sh
+python3 tools/contracts.py compiler.inference compiler.type_diagnostics --stage 2 --seed 1193137 --cases 512
+python3 tools/contracts.py compiler.inference --stage 2 --replay 18446744073709551615
+```
+
+The [inference tests](../tests/contracts/compiler/inference.rv) construct
+shared and cyclic types. Each unresolved variable should be reported
+once. A literal takes priority over the enclosing call, and ties preserve
+the original request order. The replay passes the largest possible
+argument index directly to the message formatter. The test adds one
+digit by digit to check its one-based spelling.
+
+The [display tests](../tests/contracts/compiler/type_diagnostics.rv)
+double a shared type at each level. A budget one visit short must stop
+expansion. Exactly enough visits must produce the entire type. When
+two fields differ, the comparison checks which pair the diagnostic
+identifies and whether the labels describe the outer or inner types.
+
 ## Check type parsing
 
 ```sh

@@ -370,6 +370,8 @@
 
 - Native ATA, MBR, GPT and FAT readers now decode little-endian disk fields on big-endian hosts. x64 descriptor tables and fault frames also retain x64 byte order. The [PowerPC64 check](docs/contract-tests.md#check-byte-order-on-powerpc64) runs kernel tests under QEMU.
 
+- The [type inference diagnostic](docs/contract-tests.md#check-type-diagnostics) formats the largest zero-based argument index without an integer overflow. Generated tests check repeated type variables, cycles, diagnostic ordering and the exact limit for displaying nested types.
+
 - The [WAVE reader](docs/contract-tests.md#check-native-and-sdl-kernels) rejects a RIFF header that leaves fewer than four bytes for the WAVE tag within the signed stream range. The native and portable builds use the same [RustV-SDL fix](https://github.com/ktheindifferent/RustV-SDL/commit/98723ff1fcd7119df4b9d0d62d8c9084ab4836e1).
 
 - [Binary decoders](docs/api/binary.md#binarypending) reject restored frames that exceed the saved decoder's payload limit. They check fragment sizes before joining a record. Keep the original limit and pending state together when restoring a decoder.

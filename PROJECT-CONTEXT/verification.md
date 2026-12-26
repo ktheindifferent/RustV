@@ -1445,6 +1445,14 @@ with `tests/contracts/support.rv`. Keep the eight-field tuple on the
 scalar path and the nine-field tuple on the asynchronous path. Run the
 program checks with `python3 tools/contracts.py language.generics --cases 1024 --seed 1022479`.
 
+Run `python3 tools/contracts.py compiler.inference compiler.type_diagnostics --stage 2 --cases 512 --seed 1193137`
+and `python3 tests/stages/inference_holes.py`. For the direct formatter
+boundary replay `compiler.inference --replay 18446744073709551615`.
+The original `index + 1` overflowed in `compiler/inference.rv` when
+a test supplied the largest slot. This is a synthetic helper input.
+Source programs use positions in a real argument list. The one-based
+spelling still fits in a diagnostic string.
+
 Run `python3 tools/contracts.py compiler.solver compiler.inference compiler.bounds --seed 27824 --cases 1024`
 and `python3 tests/stages/inference_graphs.py`. Check `type_parts_fit` before
 indexing a term or expanding its descendants in `compiler/inference.rv`.

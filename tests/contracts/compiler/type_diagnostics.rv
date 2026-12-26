@@ -58,3 +58,92 @@ fn test_compiler_type_difference() -> result<unit> {
         ok(())
     })
 }
+
+// Duplicate children represent one shared term, but both occurrences
+// cost space in a rendered diagnostic. Allow exactly one node per visit.
+fn test_compiler_type_render_budget() -> result<unit> {
+    trials(|n| {
+        let depth = 1+draw(n,1)%6;
+        let leaf = "L"+int_text(n);
+        let mut expected = leaf;
+        for i in 0..depth { expected = "Pair<"+expected+", "+expected+">"; }
+        let visits = (1 << (depth+1))-1;
+        for budget in [0,1,visits-1,visits,visits+1,MAX_INT] {
+            let value = display_type(depth+1,budget,|id| {
+                test.expect(budget>0,"resolved a type without a slot");
+                id
+            },|id| if id==1 { (leaf,0) } else { ("Pair",2) },
+            |id,i| {
+                test.expect(id>1 && id<=depth+1 && i<2,"out-of-bounds type argument");
+                id-1
+            });
+            test.equal(value,if budget<visits { none() } else { some(expected) });
+        }
+        let reject = |id: int,i: int| { test.expect(false,"expanded a blocked type"); 0 };
+        let limit = draw(n,2)%64+1;
+        test.equal(display_type(1,limit,|id| id,|id| ("tuple",limit),reject),none());
+        test.equal(display_type(1,MAX_INT,|id| id,|id| ("fn",MAX_INT),reject),none());
+        test.equal(display_type(1,limit,|id| id,|id| ("?",MAX_INT),reject),some("_"));
+        test.equal(display_type(1,limit,|id| 0,|id| {
+            test.expect(false,"read an opaque type"); ("",0)
+        },reject),some("_"));
+        test.equal(display_type(1,limit,|id| id,|id| ("tuple",1),|id,i| id),none());
+
+        test.equal(type_spelling(leaf,[]),leaf);
+        test.equal(type_spelling("result",[leaf,"text"]),"result<"+leaf+">");
+        test.equal(type_spelling("result",["text",leaf]),"result<text, "+leaf+">");
+        test.equal(type_spelling("tuple",[leaf]),"("+leaf+",)");
+        test.equal(type_spelling("tuple",["bool",leaf]),"(bool, "+leaf+")");
+        test.equal(type_spelling("fn",[leaf]),"fn() -> "+leaf);
+        test.equal(type_spelling("fn",[leaf,"bool","text"]),"fn("+leaf+", bool) -> text");
+        test.equal(type_outline("tuple",n),"tuple with "+int_text(n)+" elements");
+        test.equal(type_outline("fn",n),"fn(…) -> …");
+        test.equal(type_outline(leaf,n),leaf+"<…>");
+        ok(())
+    })
+}
+
+fn test_compiler_conflict_bounds() -> result<unit> {
+    trials(|n| {
+        let names = ["left","right","first","second"];
+        let short = |i| "outline "+int_text(i);
+        let mask = n & 15;
+        let visible = |i| (mask & (1 << i)) != 0;
+        let full = |i| if visible(i) { some(names[i]) } else { none() };
+        let inner = (if visible(2) { names[2] } else { short(2) },
+                     if visible(3) { names[3] } else { short(3) });
+        let expected = if visible(0) && visible(1) { (names[0],names[1]) } else { inner };
+        test.equal(conflict_labels((0,1),(2,3),full,short),expected);
+        test.equal(conflict_labels((2,3),(2,3),full,short),inner);
+
+        // Place two disagreements among otherwise equal fields. Report
+        // the rightmost one, even when the first is at slot zero.
+        let width = 2+draw(n,1)%31;
+        let low = draw(n,2)%(width-1);
+        let high = low+1+draw(n,3)%(width-low-1);
+        let left = 2*width+1;
+        let right = left+1;
+        let part = |id,i| {
+            test.expect((id==left || id==right) && i<width,"comparison read past arity");
+            if id==left { i+1 } else { width+i+1 }
+        };
+        let compare = |a,b| {
+            if a==left && b==right { (true,false,width,width) }
+            else {
+                test.equal(b,a+width);
+                (a!=low+1 && a!=high+1,false,0,0)
+            }
+        };
+        for strict in [false,true] {
+            test.equal(type_difference(left,right,strict,|id| id,compare,part),
+                       some((high+1,width+high+1)));
+            // Shared cycles terminate once the resolved pair repeats.
+            test.equal(type_difference(left,right,strict,|id| id,|a,b| (true,false,2,2),
+                                       |id,i| id),none());
+            let unknown = type_difference(left,right,strict,|id| if id==right { 0 } else { id },
+                |a,b| { test.expect(false,"inspected unknown type"); (true,false,0,0) },part);
+            test.equal(unknown,if strict { some((left,0)) } else { none() });
+        }
+        ok(())
+    })
+}
