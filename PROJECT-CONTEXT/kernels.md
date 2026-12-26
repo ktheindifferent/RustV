@@ -374,10 +374,15 @@ before repainting and capture it again before drawing the pointer.
 The 3,169-byte COM1 record starts with `\nFINCH 1\n`, then little-endian
 CRC32 of a 3,156-byte RVAT archive. Both boot and `finch_sheet.rv` check
 the directory and recover an older complete record if the tail is bad.
-Run `build/rustv1 test examples/os/finch_sheet.rv` and `make check-os`.
-`tests/programs/kernel/native_finch.rv` covers record recovery, history rollover and
-cancelled gestures. `tests/programs/kernel/uefi_qemu.rv` draws across a row, checks two
-saves, then boots an interrupted log and compares the recovered bytes.
+Run `build/rustv1 test examples/os/finch_sheet.rv` and `make check-os-finch`.
+The latter runs the Finch subset of `make check-os`.
+`tests/programs/kernel/native_finch.rv` covers record recovery, history
+rollover and cancelled gestures. In `tests/programs/kernel/uefi_qemu.rv`,
+a QMP input acknowledgement can precede the PS/2 mouse release in the
+guest. Wait for the enabled Undo label in the 800 × 600 display and
+for each complete serial record before sending the next shortcut.
+Compare every frame after drawing, undo, redo and copying. Boot the
+last complete save with a truncated record appended and compare bytes.
 
 ## Pointer decoding
 

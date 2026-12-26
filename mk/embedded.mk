@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Freestanding x64 and microcontroller toolchains and emulator checks.
 
-.PHONY: compiler-os check-os
+.PHONY: compiler-os check-os check-os-finch
 compiler-os: build/rustv-os
 
 build/rustv-os: examples/os/compile.rv build/rustv1 build/sdk.version $(SDK_HELPERS)
 	build/rustv1 build $< -o $@
+
+# Replay the editor model, five exports and interrupted session recovery.
+check-os-finch: compiler-os
+	build/rustv1 run tests/programs/kernel/uefi_qemu.rv tests/programs/kernel/uefi_faults.rv -- --finch
 
 # Optional x86-64 Linux check with OVMF, QEMU and GNU timeout.
 check-os: compiler-os

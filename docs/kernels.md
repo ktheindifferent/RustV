@@ -410,6 +410,8 @@ See [the adapter](api/native.md#read-a-pc-mouse) and [the four QEMU configuratio
 
 ![Finch showing a teal bird, three poses, four drawing tools and a sixteen-color palette](assets/finch.png)
 
+With QEMU and OVMF installed on x86-64 Linux, run `make check-os-finch` from a source checkout. It tests the editor model and saves five snapshots in the emulator. It compares all three frames before drawing, after the brush stroke, after Undo and Redo, and after copying a frame. A second boot checks recovery from a cut-off save.
+
 Build the [state record](../examples/os/finch.rvp), [editor model](../examples/os/finch_model.rv) and display together. In the extracted SDK replace `build/rustv-os` with `./rustv-os` and `build/rustv1` with `./rustv`. The serial capture is a binary file. Choose a new filename each time you run QEMU so you keep your earlier exports.
 
 ```sh

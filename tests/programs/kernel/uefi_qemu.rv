@@ -18,6 +18,7 @@ use std initrd;
 use std hash;
 use std encoding;
 use std io;
+use std json;
 
 fn command(path tool, list<path> arguments) -> result<int> {
     let child = process.start_program(tool, arguments)?;
@@ -222,7 +223,8 @@ fn key_packet(text code, bool down) -> bytes {
         ",\"key\":{\"type\":\"qcode\",\"data\":\""+code+"\"}}}")
 }
 
-fn input_dialog(net.Connection monitor, path log, text marker, list<list<bytes>> packets, int delay) -> result<unit> {
+fn input_dialog(net.Connection monitor, path log, text marker, list<list<bytes>> packets,
+    int delay, fn(net.Connection,int) -> result<unit> after) -> result<unit> {
     let greeting = serial_until(monitor,b"\r\n",16384)?;
     if is_none(buf.find(greeting,b"\"QMP\"")) { return err("expected QMP greeting"); }
     net.tcp_write(monitor,b"{\"execute\":\"qmp_capabilities\"}\r\n",5000)?;
@@ -246,19 +248,25 @@ fn input_dialog(net.Connection monitor, path log, text marker, list<list<bytes>>
         }
         qmp_return(monitor)?;
         time.sleep(delay);
+        after(monitor,i)?;
     }
     err("input ended early")
 }
 
-fn input_boot(mut list<text> options, path log, list<list<bytes>> packets, int delay,
+fn input_boot(list<text> options, path log, list<list<bytes>> packets, int delay,
     int code, text trace) -> result<unit> {
+    input_boot_checked(options,log,packets,delay,code,trace,|monitor,i| ok(()))
+}
+
+fn input_boot_checked(mut list<text> options, path log, list<list<bytes>> packets, int delay,
+    int code, text trace, fn(net.Connection,int) -> result<unit> after) -> result<unit> {
     let room = net.tcp_listen("127.0.0.1:0")?;
     list_extend(options,["-qmp","tcp:"+room.address+",nodelay=on"]);
     let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
     let mouse = text_contains(trace,"M");
     let kind = if mouse { "mouse" } else { "keyboard" };
     let marker = if mouse { "M" } else if text_contains(trace,"I") { "I" } else { "B" };
-    let outcome = serial_dialog(room,|monitor| { input_dialog(monitor,log,marker,packets,delay) });
+    let outcome = serial_dialog(room,|monitor| { input_dialog(monitor,log,marker,packets,delay,after) });
     net.listener_close(room);
     while let some(line) = process.next_line(child)? { stderr(line); }
     let status = process.finish(child)?;
@@ -371,6 +379,93 @@ fn finch_machine(path esp, path log, path uart) -> result<list<text>> {
     err("missing display")
 }
 
+// The mouse and keyboard reach the editor through different event
+// queues. Do not start keyboard shortcuts until the editor has committed
+// the drag. The Undo label changes color when history becomes available.
+fn finch_undo_ready(net.Connection monitor, path image) -> result<unit> {
+    let name = json.encode(json.value(path_text(image)?)?);
+    let request = encoding.bytes("{\"execute\":\"screendump\",\"arguments\":{\"filename\":"+name+"}}\r\n");
+    let header = b"P6\n800 600\n255\n";
+    let size = buf.len(header)+800*600*3;
+    for attempt in 0..40 {
+        net.tcp_write(monitor,request,5000)?;
+        qmp_return(monitor)?;
+        let frame = fs.read_regular_bounded(image,size)?;
+        if buf.len(frame) != size || !buf.starts_with(frame,header) {
+            return err("unexpected Finch display format");
+        }
+        // The 624 by 384 canvas starts at (88,108). Look for white
+        // lettering inside the Undo button, away from the pointer.
+        for y in 344..366 {
+            let pos = buf.len(header)+((108+y)*800+88+24)*3;
+            if is_some(buf.find(frame[pos..pos+74*3],hex"fffaf0fffaf0")) { return ok(()); }
+        }
+        time.sleep(75);
+    }
+    err("Finch did not enable undo after the drag")
+}
+
+// Acknowledgement of a QMP event only means that QEMU accepted the
+// packet. Wait for the guest to finish its export before the next edit.
+fn finch_saved(path uart, int count) -> result<unit> {
+    for attempt in 0..100 {
+        let data = fs.read_regular_bounded(uart,65536)?;
+        if let some(first) = buf.find(data,b"\nFINCH 1\n") {
+            if buf.len(data)-first >= count*3169 { return ok(()); }
+        }
+        time.sleep(30);
+    }
+    err(f"Finch did not finish export {count}")
+}
+
+// The first export is the reference image. A completed drag changes
+// exactly its last row. Undo must restore every pixel, redo must restore
+// the entire stroke and copy must leave the third frame alone.
+fn finch_snapshots(bytes output) -> result<unit> {
+    let steps = ["initial","stroke","undo","redo","copy"];
+    let some(first) = buf.find(output,b"\nFINCH 1\n") else { return err("missing Finch records"); };
+    if buf.len(output)-first != list_len(steps)*3169 { return err("unexpected Finch export length"); }
+    let mut original = b"";
+    let mut neighbor = b"";
+    let mut last = b"";
+    for i, step in steps {
+        let at = first+3169*i;
+        let raw = output[at+13..at+3169];
+        if output[at..at+9] != b"\nFINCH 1\n" ||
+            encoding.read_uint_le(output,at+9,4) != some(hash.crc32(raw)) {
+            return err(f"Finch checksum after {step}");
+        }
+        let page = atlas.decode(raw)?;
+        let a = atlas.extract(page,"finch-0")?;
+        let b = atlas.extract(page,"finch-1")?;
+        let z = atlas.extract(page,"finch-2")?;
+        for frame in [a,b,z] {
+            if frame.width != 16 || frame.height != 16 || buf.len(frame.rgba) != 1024 {
+                return err(f"Finch frame size after {step}");
+            }
+        }
+        if i == 0 {
+            original = a.rgba;
+            neighbor = b.rgba;
+            last = z.rgba;
+            if original == neighbor { return err("identical initial Finch frames"); }
+        }
+        if a.rgba[..960] != original[..960] || last != z.rgba {
+            return err(f"unexpected Finch pixel outside stroke after {step}");
+        }
+        let ink = if i == 0 || i == 2 { hex"00000000" } else { hex"ffcf5aff" };
+        for pixel in 240..256 {
+            let pos = pixel*4;
+            if a.rgba[pos..pos+4] != ink || z.rgba[pos..pos+4] != hex"00000000" {
+                return err(f"Finch pixel {pixel} after {step}");
+            }
+        }
+        let expected = if i == 4 { a.rgba } else { neighbor };
+        if b.rgba != expected { return err(f"Finch second frame after {step}"); }
+    }
+    ok(())
+}
+
 fn finch_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
     let base = [path("examples/os/finch.rvp"),path("examples/os/finch_model.rv"),
         path("--stack"),path("65536"),path("--workspace"),path("102400"),path("--paging"),
@@ -391,33 +486,22 @@ fn finch_checks(path sdk, path root, path esp, path target, path log) -> result<
     list_extend(packets,[motion("-130","136"),motion("-130","0"),
         [mouse_button("left",true)],motion("120","0"),motion("120","0"),
         [mouse_button("left",false)]]);
-    list_extend(packets,taps_for(["u","y","c","s","q","esc","q","ret"]));
-    input_boot(finch_machine(esp,log,uart)?,log,packets,180,0,"EAPKSTBM")?;
+    let image = fs.join(root,"finch.ppm");
+    let after_drag = list_len(packets);
+    list_extend(packets,taps_for(["s","u","s","y","s","c","s","q","esc","q","ret"]));
+    let saves = [2,after_drag,after_drag+2,after_drag+4,after_drag+6];
+    input_boot_checked(finch_machine(esp,log,uart)?,log,packets,180,0,"EAPKSTBM",|monitor,index| {
+        if index+1 == after_drag { return finch_undo_ready(monitor,image); }
+        for i, packet in saves {
+            if index == packet { return finch_saved(uart,i+1); }
+        }
+        ok(())
+    })?;
     let output = fs.read_regular_bounded(uart,65536)?;
+    finch_snapshots(output)?;
     let n = buf.len(output);
-    if n < 6338 { return err("missing Finch records"); }
-    for at in [n-6338,n-3169] {
-        let raw = output[at+13..at+3169];
-        if output[at..at+9] != b"\nFINCH 1\n" ||
-            encoding.read_uint_le(output,at+9,4) != some(hash.crc32(raw)) {
-            return err("Finch checksum");
-        }
-        let page = atlas.decode(raw)?;
-        let a = atlas.extract(page,"finch-0")?;
-        let b = atlas.extract(page,"finch-1")?;
-        let z = atlas.extract(page,"finch-2")?;
-        if a.width != 16 || a.height != 16 || (a.rgba == b.rgba) != (at == n-3169) {
-            return err("Finch frame copy");
-        }
-        for i in 240..256 {
-            let ink = if at == n-3169 { hex"ffcf5aff" } else { hex"00000000" };
-            if a.rgba[i*4..i*4+4] != ink || z.rgba[i*4..i*4+4] != hex"00000000" {
-                return err("Finch stroke");
-            }
-        }
-    }
 
-    // Append the first part of a third snapshot. A second boot must
+    // Append the first part of another snapshot. A second boot must
     // find the most recent intact record and export it unmodified.
     let saved = fs.join(root,"finch-session.log");
     write_fixture(saved,buf.concat(output,output[n-3169..n-2048]))?;
@@ -1249,6 +1333,8 @@ fn main() -> result<unit> {
     let resource = fs.join(root.path, "boot resource");
     fs.replace_text(resource, "boot test")?;
     let sdk = path("build/rustv-os");
+    if args() == [path("--finch")] { return finch_checks(sdk,root.path,esp,target,log); }
+    if list_len(args()) != 0 { return err("expected --finch or no arguments"); }
     let verify = path("tests/programs/kernel/uefi_kernel.rv");
     let emulator = path("--emulator");
     let output = path("-o");
