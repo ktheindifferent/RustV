@@ -429,6 +429,10 @@ fn test_executable_lookup() -> result<unit> {
     test.equal(fs.parent(here),some(fs.application_dir()?));
     trials(|n| {
         let delays = n % 9;
+        // The path returned by the public API must survive any retry
+        // outcome and have the same parent as the application directory.
+        let current = process.executable()?;
+        test.expect(current == here && fs.parent(current) == some(fs.application_dir()?), "executable path");
         let mut calls = 0;
         let outcome = _program_path(|| {
             calls += 1;
@@ -437,6 +441,7 @@ fn test_executable_lookup() -> result<unit> {
             err("unavailable")
         });
         test.equal(calls,delays+1);
+        test.expect(process.executable()? == current, "lookup after retry");
         if n % 2 == 0 { test.equal(outcome,ok(here)); }
         else { test.equal(outcome,err("unavailable")); }
         ok(())

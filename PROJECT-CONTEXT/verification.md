@@ -369,6 +369,16 @@ the stale endpoint callbacks, short writes and retry outcomes. Use a
 simulated transfer to check byte counts near the integer limit. Verify both paths with
 `python3 tools/contracts.py stdlib.io stdlib.io_frame --stage 2 --seed 1065161 --cases 256 --sdk-coverage --timeout 1200`.
 
+Run `python3 tools/contracts.py stdlib.env stdlib.process stdlib.text stdlib.io stdlib.crypto stdlib.encoding --stage 2 --cases 128 --seed 1207137 --sdk-coverage --timeout 1200`.
+In `tools/contracts.py`, set `RUSTV_CONTRACT_STDIO` for the isolated
+I/O batch only. The EOF tests rely on redirected input. Child processes
+regenerate output from a numeric argument so a zero byte never has to
+pass through an OS argument. The environment test passes an independent
+native argument beside the child's temporary directory assignment.
+Keep the 25 whitespace characters in `tests/contracts/stdlib/text.rv`
+independent of the SDK's ranges. The provider tests check public API
+behavior, including the 16 MiB request boundary and exact result sizes.
+
 Run `python3 tools/contracts.py stdlib.state_files stdlib.json_roundtrip stdlib.system stdlib.regex_budget --stage 2 --cases 128 --seed 153791 --sdk-coverage --timeout 1200`.
 `state_files.rv` exercises `core/json/json_pages.rv` with labeled tokens and
 `core/json/json_snapshot.rv` with failing callbacks. Its `float_digits` adapter

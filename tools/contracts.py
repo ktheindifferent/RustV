@@ -1024,14 +1024,22 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         # Use the selected compiler and SDK for every generated program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
     env.pop("RUSTV_CONTRACT_PROBES", None)
+    if any(suite["name"] == "stdlib.io" for suite in suites):
+        # invoke supplies the null device and a private output log.
+        env["RUSTV_CONTRACT_STDIO"] = "redirected"
     if any(suite["name"] == "stdlib.env" for suite in suites):
         # Only the test process inherits this data. An empty value is
         # present and two non-Unicode paths must remain distinguishable.
         env.pop("RUSTV_CONTRACT_ABSENT", None)
+        env.pop("RUSTV_CONTRACT_OS", None)
+        target = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform)
+        if target:
+            env["RUSTV_CONTRACT_OS"] = target
         env["RUSTV_CONTRACT_BLANK"] = ""
         value = "  a=b\t🌱\n"
         env["RUSTV_CONTRACT_VALUE"] = os.fsdecode(value.encode()) if os.name == "posix" else value
         if os.name == "posix":
+            env["RUSTV_CONTRACT_TEMP"] = os.fsdecode(b"TMPDIR=leaf-\xff")
             for i, raw in enumerate((b"leaf-\xff", b"leaf-\xfe", b"leaf-\xff")):
                 env[f"RUSTV_CONTRACT_NATIVE_{i}"] = os.fsdecode(raw)
     if any(suite["name"] == "stdlib.terminal" for suite in suites):

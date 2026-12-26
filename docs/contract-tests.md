@@ -1694,6 +1694,26 @@ limit and the 66,000-byte text limit. Input `1` sends 4,096 packets
 in a single read. Adding a duplicate to that read exceeds the budget.
 Sending it in the next read succeeds and reports the duplicate.
 
+## Check standard streams and temporary paths
+
+```sh
+python3 tools/contracts.py stdlib.env stdlib.process stdlib.text stdlib.io stdlib.crypto stdlib.encoding --stage 2 --cases 128 --seed 1207137 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.env stdlib.io --stage 2 --replay 1
+```
+
+The [I/O tests](../tests/contracts/stdlib/io.rv) use redirected
+descriptors. They check EOF and invalid seeks through aliases, then
+compare child output containing a zero byte and multibyte text at the
+exact capture limit and one byte short. Replays 0 through 2 also check
+that a local socket can receive a line after an empty read times out.
+
+On Linux and macOS the [environment tests](../tests/contracts/stdlib/env.rv)
+pass an empty, non-Unicode or literal temporary path to a child. The
+parent must keep its original directory. The text suite checks all 25
+Unicode whitespace characters and their neighbors. The provider tests
+check request and response lengths, including the 16 MiB random byte
+limit at input 0.
+
 ## Check child processes
 
 ```sh

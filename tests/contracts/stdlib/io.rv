@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std io;
+use std env;
+use std process;
 use std test;
 use std fs;
 use std bytes;
@@ -225,7 +227,17 @@ fn test_io_circular_tail() -> result<unit> {
 // The contract runner connects stdin to the null device. Direct invocations
 // from an interactive terminal must never wait for someone to type a line.
 fn test_io_prompt_eof() -> result<unit> {
+    // Regenerate the payload in a child so even embedded NUL bytes
+    // reach stdout without passing through a native argument string.
+    let argv = args();
+    if list_len(argv) != 0 {
+        let seed = parse_int(path_text(argv[0])?)?;
+        io.write_text(sample_text(seed))?;
+        io.write_bytes(b"\0")?;
+        return io.write_line("雪" + int_text(seed));
+    }
     if io.stdin_terminal() { return ok(()); }
+    let program = process.executable()?;
     trials(|n| {
         let prompt = if n % 2 == 0 { "" } else { "雪" };
         test.equal(io.read_stdin(n)?, b"");
@@ -234,7 +246,14 @@ fn test_io_prompt_eof() -> result<unit> {
         test.equal(io.read_line()?,none());
         io.write_text(prompt)?;
         io.write_bytes(encoding.bytes(prompt))?;
-        io.write_line(int_text(n))
+        io.write_line(int_text(n))?;
+        if n % 16 == 0 || n == MAX_INT {
+            let expected = sample_text(n) + "\0雪" + int_text(n) + "\n";
+            let size = text.byte_len(expected);
+            test.equal(process.read_text(program, [int_text(n)], size)?, expected);
+            test.expect(is_err(process.read_text(program, [int_text(n)], size - 1)), "short stdout budget");
+        }
+        ok(())
     })
 }
 
@@ -335,8 +354,14 @@ fn test_io_local_frames() -> result<unit> {
     let some(result) = task.next(connections)? else { return err("missing connection job"); };
     let some(client) = result? else { return err("local connection"); };
     let some(peer) = io.local_accept(listener,5000)? else { return err("local accept"); };
-    io.local_timeout(peer,5000);
     trials(|n| {
+        // Nothing is queued yet. The deadline must expire without
+        // consuming the first byte of the subsequent complete message.
+        if n <= 2 {
+            io.local_timeout(peer, 1 + n);
+            test.equal(io.local_read_line(peer, 1), err("local socket operation timed out"));
+        }
+        io.local_timeout(peer,5000);
         let request = "雪" + int_text(n);
         let response = "reply-" + int_text(n);
         io.local_write_line(peer,response)?;
@@ -532,20 +557,47 @@ fn test_file_open_errors() -> result<unit> {
     })
 }
 
+// Never consume a byte from an interactive stream. The runner uses
+// the null device for input and captures both output descriptors.
 fn test_io_standard_handles() -> result<unit> {
     let state = (io.stdin_terminal(),io.stdout_terminal(),io.stderr_terminal());
-    let input = io.stdin();
-    let alias = input;
-    test.equal(io.close(input),err("cannot close standard input"));
-    test.equal(io.tell(alias),err("standard input does not support absolute positioning"));
-    test.equal(io.seek(io.stdin(),0),err("standard input does not support absolute positioning"));
-    let output = io.stdout();
-    let copy = output;
-    io.discard(output)?;
-    io.commit(copy)?;
-    io.write(output,b"")?;
-    // Every check consults its own descriptor. The native stream tests
-    // also exercise separate combinations of terminals and redirections.
-    test.equal(state,(io.stdin_terminal(),stdout_terminal(),io.stderr_terminal()));
-    ok(())
+    let redirected = env.get("RUSTV_CONTRACT_STDIO")==some("redirected");
+    if redirected { test.equal(state,(false,false,false)); }
+    trials(|n| {
+        let input = io.stdin();
+        let alias = input;
+        let denied = "standard input does not support absolute positioning";
+        test.equal(io.close(input),err("cannot close standard input"));
+        test.equal(io.tell(alias),err(denied));
+        test.equal(io.seek(alias,n),err(denied));
+        let reason = if n>>63!=0 { "tail length exceeds the signed seek range" } else { denied };
+        test.equal(io.seek_tail(input,n),err(reason));
+        test.equal(io.close(alias),err("cannot close standard input"));
+        let huge = if n>16777216 { n } else { 16777217+n };
+        test.equal(io.read_exact(alias,huge),err("read size exceeds 16 MiB"));
+        let bad = if n%2==0 { 0 } else { huge };
+        test.equal(io.read_chunk(input,bad),err("read size must be between 1 byte and 16 MiB"));
+        if redirected {
+            test.equal(io.read_exact(input,0)?,b"");
+            test.equal(io.read_up_to(alias,n%256)?,b"");
+            // The system can report EOF before the RustV length check.
+            let err(issue) = io.read_exact(input,1) else { return err("read a byte past EOF"); };
+            test.expect(issue!="","empty EOF diagnostic");
+            test.equal(io.read_exact(alias,0)?,b"");
+        }
+
+        let output = io.stdout();
+        let copy = output;
+        let cancel = task.cancellation();
+        if n%2==0 { task.cancel(cancel); }
+        test.equal(io.commit_until(copy,cancel),err("commit_until needs a staged file"));
+        for i in 0..4 {
+            if ((n>>i)&1)==0 { io.discard(output)?; } else { io.commit(copy)?; }
+            io.write(copy,b"")?;
+        }
+        io.flush(output)?;
+        test.equal((io.stdin_terminal(),io.stdout_terminal(),io.stderr_terminal()),state);
+        test.equal(io.stdout_terminal(),stdout_terminal());
+        ok(())
+    })
 }
