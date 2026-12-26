@@ -827,13 +827,14 @@ def read_coverage(report, functions, traces, results, compiler, *, detailed=Fals
     return coverage
 
 
-def invoke(command, work, env, timeout, measurement=None, traces=None):
+def invoke(command, work, env, timeout, measurement=None, traces=None, interrupted=None):
     """Set a deadline for the driver and the test processes it starts."""
     env = contract_coverage.worker_environment(env, timed=True)
     with tempfile.TemporaryFile(dir=work) as log:
         proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, cwd=work, env=env,
                                 start_new_session=os.name == "posix")
+        timed_out = False
         try:
             proc.wait(timeout)
         except BaseException as exc:
@@ -847,6 +848,7 @@ def invoke(command, work, env, timeout, measurement=None, traces=None):
             proc.wait()
             if not isinstance(exc, subprocess.TimeoutExpired):
                 raise
+            timed_out = True
             log.write(f"\nTimed out after {timeout}s\n".encode())
         log.seek(0)
         expected = None
@@ -854,16 +856,19 @@ def invoke(command, work, env, timeout, measurement=None, traces=None):
             expected = trial_sequence(int(env["RUSTV_SEED"]), int(env["RUSTV_CASES"]),
                                       env.get("RUSTV_REPLAY"), env.get("RUSTV_FROM_DRAW"),
                                       env.get("RUSTV_FROM_INPUT"))
-        return proc.returncode, read_results(log, measurement, traces, expected)
+        return proc.returncode, read_results(log, measurement, traces, expected,
+                                           interrupted if timed_out else None)
 
 
-def read_results(log, measurement=None, traces=None, expected=None):
+def read_results(log, measurement=None, traces=None, expected=None, interrupted=None):
     # Keep the current input and the first one for each measured entry,
     # independent of the size of the random corpus. Retain output from
     # an interrupted test or compiler error even without a status line.
     results = {}
     details = ""
     trial = None
+    active = None
+    named_group = False
     inputs = 0
     problem = ""
     entries = set()
@@ -894,6 +899,14 @@ def read_results(log, measurement=None, traces=None, expected=None):
             if trial is not None:
                 first.setdefault(key, (inputs, trial))
             continue
+        if line.startswith("RustV property "):
+            name = line.removeprefix("RustV property ")
+            if named_group or trial is not None or not re.fullmatch(r"test_\w+", name) or active not in (None, name):
+                problem = problem or "Invalid property marker"
+            else:
+                active = name
+                named_group = True
+            continue
         marker = re.fullmatch(r"RustV trial (\d+)", line)
         status = re.fullmatch(r"(ok|FAILED)  (test_\w+)(?: \(defined at .*)?", line)
         if marker:
@@ -913,6 +926,7 @@ def read_results(log, measurement=None, traces=None, expected=None):
             # A separate check after the property can still fail. The last
             # successful input would be a misleading replay in that case.
             trial = None
+            named_group = False
         elif expected and line.startswith("RustV trial "):
             problem = problem or "Invalid input marker"
         elif status:
@@ -923,6 +937,8 @@ def read_results(log, measurement=None, traces=None, expected=None):
             # A real test failure may stop at any input. Preserve its
             # original message and replay value instead of requiring a suffix.
             if ok and expected:
+                if active is not None and active != status[2]:
+                    problem = problem or "Property name differs from test result"
                 if inputs % len(expected):
                     problem = problem or f"Incomplete input sequence: {inputs % len(expected)}/{len(expected)}"
                 if trial is not None:
@@ -950,6 +966,8 @@ def read_results(log, measurement=None, traces=None, expected=None):
                 first = {}
             locations = {}
             trial = None
+            active = None
+            named_group = False
             inputs = 0
             problem = ""
             details = ""
@@ -957,16 +975,24 @@ def read_results(log, measurement=None, traces=None, expected=None):
             details = (details + line + "\n")[-4096:]
     if trial is not None:
         details += f"Last input {trial}\n"
+        # Only trust a named, still open group in the expected sequence.
+        # No status means no completed result or coverage for this case.
+        if interrupted is not None and expected and not problem and named_group and active not in results:
+            interrupted.update(case=active, trial=trial, inputs=inputs)
     return results, details.strip()
 
 
-def record_results(suites, code, results, details, coverage_error=""):
+def record_results(suites, code, results, details, coverage_error="", interrupted=None):
     expected = {case for suite in suites for case in suite["cases"]}
     problems = []
-    if missing := expected - results.keys():
+    missing = expected - results.keys()
+    if missing:
         problems.append("Missing results: " + ", ".join(sorted(missing)))
     if extra := results.keys() - expected:
         problems.append("Unexpected results: " + ", ".join(sorted(extra)))
+    pending = interrupted["case"] if interrupted else None
+    if pending in missing:
+        problems.append(f"Timed out during {pending}")
     if coverage_error:
         problems.append(coverage_error)
     if code and all(row["passed"] for row in results.values()):
@@ -975,6 +1001,12 @@ def record_results(suites, code, results, details, coverage_error=""):
         problems.append(details)
     for suite in suites:
         suite["results"] = {key: results[key] for key in suite["cases"] if key in results}
+        # Keep the missing status above. Only the affected suite gets
+        # a replay hint, and only for a declared property of that suite.
+        if pending in missing and pending in suite.get("properties", ()):
+            suite["results"][pending] = dict(
+                passed=False, trial=interrupted["trial"], inputs=interrupted["inputs"],
+                detail="Batch timed out. This was the last input observed before the timeout.")
         suite["error"] = "\n".join(problems)
         suite["passed"] = not problems and all(row["passed"] for row in suite["results"].values())
 
@@ -1206,8 +1238,9 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             command.extend(["--coverage-by-test", "--lcov", lcov])
             if measurement is not None and measurement.trial_probes:
                 env["RUSTV_CONTRACT_PROBES"] = "1"
+        interrupted = {}
         with local_tls(suites, work, root, env):
-            code, (results, details) = invoke(command, work, env, args.timeout, measurement, traces)
+            code, (results, details) = invoke(command, work, env, args.timeout, measurement, traces, interrupted)
         coverage_error = ""
         if measure and not lcov.is_file():
             coverage_error = "Missing coverage report"
@@ -1226,7 +1259,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
                 else:
                     for name in functions.keys() - set(hits["missed"]):
                         measurement.source_hits.add(f"{core_label(functions[name][0])}/{name}")
-    record_results(suites, code, results, details, coverage_error)
+    record_results(suites, code, results, details, coverage_error, interrupted)
     return coverage
 
 

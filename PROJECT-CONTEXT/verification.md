@@ -1408,6 +1408,16 @@ filters, span order, C0 and C1 controls and 64-bit JSON fields.
 
 `source_coverage` in `tools/contracts.py` checks that each body in the
 snapshot has both a probe and a recorded hit from an individual test.
+Run `python3 tests/contract_runner.py` after changing input markers.
+In `tests/contracts/support.rv`, `trial_group` prints the driver's
+`RUSTV_TEST_CASE` before the first input of each traced group. If
+`invoke` times out, `read_results` can identify the last open property
+with a valid input sequence. `record_results` keeps the missing status
+and attaches a failed replay row only to that property. Preserve the
+distinction between a timeout and an ordinary driver failure. Clear the
+active input after a group finishes and leave the interrupted row's
+coverage empty.
+
 For `--require-all`, every body must also be reached inside `trial_group`
 or a kernel input trial. Only measured SDK builds enable the Cargo feature
 `rustv_temp/contract-probes`. Both stderr paths in `stdlib/prelude.rs`

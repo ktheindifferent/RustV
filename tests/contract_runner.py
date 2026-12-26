@@ -336,6 +336,40 @@ incomplete = dict(cases=["test_a"])
 contracts.record_results([incomplete], 0, {"test_a": dict(passed=True)}, "", "Missing coverage report")
 assert not incomplete["passed"] and "Missing coverage" in incomplete["error"]
 
+# A timeout belongs to the active property only. A replay hint must
+# never complete a missing result or credit partial coverage.
+prefix = b"RustV property test_first\nRustV trial 7\nRustV trials done\nok  test_first\n"
+named = b"RustV property test_next\nRustV trial 7\n"
+pending = {}
+rows, detail = contracts.read_results(BytesIO(prefix + named + b"Timed out after 9s\n"),
+                                      expected=("7",), interrupted=pending)
+assert pending == dict(case="test_next", trial="7", inputs=1)
+assert list(rows) == ["test_first"] and rows["test_first"]["passed"]
+first = dict(cases=["test_first"], properties=["test_first"])
+second = dict(cases=["test_next", "test_after"], properties=["test_next", "test_after"])
+contracts.record_results([first, second], -9, rows, detail, "Missing coverage report", pending)
+assert all(not suite["passed"] and "Timed out during test_next" in suite["error"] for suite in (first, second))
+assert "Missing results: test_after, test_next" in second["error"]
+assert "Missing coverage report" in second["error"] and "Timed out after 9s" in second["error"]
+assert list(first["results"]) == ["test_first"] and list(second["results"]) == ["test_next"]
+hint = second["results"]["test_next"]
+assert not hint["passed"] and hint["trial"] == "7" and hint["inputs"] == 1 and "hits" not in hint
+assert "last input" in hint["detail"]
+for suffix in (b"", b"RustV trial 7\n", named + b"RustV trials done\n", named + b"ok  test_next\n",
+               named + b"RustV trial 8\n", named.replace(b"trial 7", b"trial 8"),
+               named.replace(b"test_next", b"test_first"), named.replace(b"test_next", b"?"),
+               named + b"RustV trials done\nRustV trial 7\n"):
+    pending = {}
+    contracts.read_results(BytesIO(prefix + suffix), expected=("7",), interrupted=pending)
+    assert not pending, suffix
+# Splitting the input sequence into groups keeps the correct position.
+pending = {}
+rows, detail = contracts.read_results(BytesIO(named + b"RustV trials done\n" + named.replace(b"7", b"8")),
+                                      expected=("7", "8"), interrupted=pending)
+assert not rows and pending == dict(case="test_next", trial="8", inputs=2)
+rows, _ = contracts.read_results(BytesIO(named + b"RustV trials done\nok  test_wrong\n"), expected=("7",))
+assert not rows["test_wrong"]["passed"] and "Property name differs" in rows["test_wrong"]["detail"]
+
 # A complete pass through the input generator may be batched, or
 # repeated for multiple adapters. A truncated pass is a failed test
 # even when the program returned success.

@@ -546,6 +546,12 @@ Use `--timeout 300` for a five-minute budget per compile-and-test batch.
 For kernels the deadline applies separately to emission, compilation and
 each case.
 
+If the deadline expires during a named property, look for **Timed out
+during** in the batch error. Test Lab offers a replay for the last input
+the runner saw in that test. A busy machine can also cause a timeout.
+Rerun the original batch with more time before drawing conclusions. The
+batch still fails and the interrupted test contributes no coverage.
+
 The source identifier covers the relative paths and contents of those
 RustV files, the Unicode tables, the RustV tests and `tests/contracts/kernel_host.rs`. It
 includes uncommitted edits. It does not identify the compiler binary,
