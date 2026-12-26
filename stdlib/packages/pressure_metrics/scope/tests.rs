@@ -109,12 +109,16 @@ fn root_and_exact_mounts_keep_their_scope() {
     })
     .unwrap();
     assert!(!view.p_non_root);
+    let row = "1 2 0:9 /x /a ro - cgroup2 a ro";
+    let paths = |member: &str| {
+        rustv::rv__pressure_candidates(row.into(), member.into()).into_vec()
+    };
+    assert_eq!(paths("/x"), ["/a"]);
+    assert!(paths("/xyz").is_empty());
     assert_eq!(
-        location("1 2 0:9 /x /a ro - cgroup2 a ro", "/x").unwrap().1,
-        "/a"
+        rustv::rv__pressure_field(r"/a\134040b".into()).as_deref(),
+        Some(r"/a\040b")
     );
-    assert!(location("1 2 0:9 /x /a ro - cgroup2 a ro", "/xyz").is_none());
-    assert_eq!(mount_field(r"/a\134040b").as_deref(), Some(r"/a\040b"));
 }
 
 #[test]
@@ -122,7 +126,7 @@ fn malformed_paths_and_ambiguous_membership_are_unavailable() {
     for path in [
         "/x/../y", "/./x", "//x", "/x/", "relative", "/x\0", r"/x\011", r"/x\999",
     ] {
-        assert!(mount_field(path).is_none(), "{path}");
+        assert!(rustv::rv__pressure_field(path.into()).is_none(), "{path}");
     }
     for value in [
         "0::/x\n0::/y",
@@ -156,7 +160,7 @@ fn candidate_budget_keeps_late_specific_roots_and_stable_ties() {
     })
     .is_none());
     let attempts = attempts.into_inner();
-    assert_eq!(attempts.len(), MAX_CANDIDATES);
+    assert_eq!(attempts.len(), 16);
     assert_eq!(attempts[0], "/specific/week");
     assert_eq!(attempts[1], "/all0/course/week");
     assert_eq!(attempts.last().unwrap(), "/all14/course/week");

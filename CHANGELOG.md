@@ -228,6 +228,7 @@
 
 - [Assertions and fixture reads](docs/api/test.md) use RustV on native targets. Equality failures retain scalar values and caller locations. Approximate comparisons accept the tolerance boundary and reject nonfinite tolerances.
 
+- [Linux pressure metrics](docs/api/pressure_metrics.md) use RustV to select cgroup v2 mounts and match process IDs. Only the sixteen most specific paths receive the full membership suffix, even on systems with large mount tables.
 - All six [desktop calls](docs/api/desktop.md) now use RustV for device names, session modes, event framing and screenshot checks. Invalid framebuffer or input paths are rejected before looking up the display engine. [Display trials](tests/contracts/stdlib/desktop.rv) verify session updates, event order and capture failures with an isolated test engine on Linux.
 
 - All four [document calls](docs/api/document.md) use RustV. The module reports available converters and cache profiles, checks format signatures, selects converter arguments and enforces the input, output and timeout limits. Conversion still runs in an isolated worker. [Document trials](tests/contracts/stdlib/document.rv) check the signature search window, conversion timeout and exact input and output limits.

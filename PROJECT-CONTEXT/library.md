@@ -895,12 +895,16 @@ disabled, so the query fixtures check values independently.
 The [pressure package](../stdlib/packages/pressure_metrics/lib.rs)
 keeps system PSI separate from the current process's group and retains
 kernel text, including large counters and local `max` limits.
-[Scope selection](../stdlib/packages/pressure_metrics/scope.rs) checks
-both sides of a sample for membership changes. The native reader only
+[RustV scope selection](../core/system/pressure_scope.rv) validates one unified
+membership, decodes escaped mount paths once and ranks at most sixteen roots
+from the first 4,096 rows. Add a large member suffix only to retained paths.
+The [worker](../stdlib/packages/pressure_metrics/scope.rs) checks both sides
+of a sample for membership changes. Run `python3 tools/contracts.py stdlib.pressure_scope`
+and `make build/pressure_scope.rs` before testing the host package. The native reader only
 uses fixed files and directory-relative reads on verified filesystems.
 See [the guide](../docs/api/pressure_metrics.md) for selection flags.
 
-Run `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p pressure_metrics`
+Run `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p pressure_metrics`
 after preparing the vendor mirror. The group and mount fixtures run on
 any host. Build `tests/programs/packages/pressure_metrics.rv` with both portable drivers
 and run it on the matching host for the SDK contract.

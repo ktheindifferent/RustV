@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_pressure_observations() -> result<unit> {
+    trials(|n| {
+        let pid = int_text(n);
+        let name = "/計算/" + pid;
+        let entry = "0::" + name;
+        test.equal(_pressure_member("4:cpu:/old\n" + entry + "\r\n"),some(name));
+        test.equal(_pressure_member(entry+"\n"+entry),none());
+        test.equal(_pressure_member("0::\n"+entry),none());
+        test.equal(_pressure_member("0::/a/../"+pid),none());
+        test.equal(_pressure_member("0::/\n"),some("/"));
+        test.equal(_pressure_present("1"+pid+"\n\t"+pid+"\n",n),false);
+        test.equal(_pressure_present("legacy\n"+pid+"\r\n42",n),true);
+        test.equal(_pressure_field(name+"\\040one\\134040"),some(name+" one\\040"));
+        for tail in ["/","//v","/.","/..","\\011","\\012","\\123","\\","/x\0","/\r","/x\t"] {
+            test.equal(_pressure_field(name+tail),none());
+        }
+        test.equal(_pressure_valid("relative"+pid),false);
+        ok(())
+    })
+}
+
+fn test_pressure_mounts() -> result<unit> {
+    trials(|n| {
+        let member = "/app/" + int_text(n);
+        let exact = "12 1 0:8 " + member + " /match ro shared:7 - cgroup2 cgroup rw";
+        let all = "8 1 0:8 / /all rw - cgroup2 cgroup rw";
+        let same = "7 1 0:8 /app /a\\040b rw - cgroup2 cgroup rw";
+        let root = "2\t 1 0:8 /app / rw - cgroup2 cgroup rw";
+        let nbsp = "1 1 0:8 /app / a rw - cgroup2 cgroup rw";
+        let table = text_join([all,same,exact,root,nbsp],"\n");
+        let tail = "/"+int_text(n);
+        test.equal(_pressure_candidates(table,member),
+            ["/match","/a b"+tail,tail,"/ a"+tail,"/all"+member]);
+        test.equal(_pressure_candidates(table,"/apple"),["/all/apple"]);
+        test.equal(_pressure_candidates(table,"/"),["/all"]);
+        test.equal(_pressure_candidates(table,"/app//bad"),list<text>());
+        test.equal(_pressure_candidates("1 2 3 / /x - cgroup2",member),list<text>());
+        test.equal(_pressure_candidates(text_replace(table,"cgroup2","cgroup"),member),list<text>());
+        ok(())
+    })
+}
+
+fn test_pressure_budgets() -> result<unit> {
+    let mut rows = list<text>();
+    for i in 0..24 { push(rows,"1 2 3 / /a"+int_text(i)+" rw - cgroup2"); }
+    let specific = "1 2 3 /app /exact rw - cgroup2";
+    let table = text_join(rows,"\n")+"\n"+specific;
+    let paths = _pressure_candidates(table,"/app/code");
+    test.equal(list_len(paths),16);
+    test.equal(paths[0],"/exact/code");
+    test.equal(paths[15],"/a14/app/code");
+    let prelude = text.repeat("\n",4095);
+    test.equal(_pressure_candidates(prelude+specific,"/app"),["/exact"]);
+    test.equal(_pressure_candidates(prelude+"\n"+specific,"/app"),list<text>());
+    ok(())
+}

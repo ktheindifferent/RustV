@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Interpret the two bounded procfs observations before opening directories.
+// Retain compatibility with the 0.0.2 offline extension compiler.
+use std text;
+
+struct _PressureMount(text root, text path, int width);
+
+// Reject relative names, empty components, traversal and control characters.
+fn _pressure_valid(text path) -> bool {
+    if path == "/" { return true; }
+    if text.has_control(path) { return false; }
+    if let some(rest) = text.strip_prefix(path,"/") {
+        for part in text_split(rest,"/") {
+            if part == "" || part == "." || part == ".." { return false; }
+        }
+        return true;
+    }
+    false
+}
+
+// A process has at most one unified hierarchy entry, even on a hybrid system.
+fn _pressure_member(text membership) -> option<text> {
+    let mut path = "";
+    for row in text.lines(membership) {
+        if let some(name) = text.strip_prefix(row,"0::") {
+            if path != "" || !_pressure_valid(name) { return none(); }
+            path = name;
+        }
+    }
+    if path == "" { return none(); }
+    some(path)
+}
+
+// Decode a kernel mount field once. A literal backslash can precede digits.
+fn _pressure_field(text field) -> option<text> {
+    let parts = text_split(field,"\\");
+    let mut path = parts[0];
+    for index in 1..list_len(parts) {
+        if let some(tail) = text.strip_prefix(parts[index],"040") {
+            path += " " + tail;
+        } else {
+            let after = text.strip_prefix(parts[index],"134")?;
+            path += "\\" + after;
+        }
+    }
+    if !_pressure_valid(path) { return none(); }
+    some(path)
+}
+
+// Use only ASCII whitespace. A non-breaking space can belong to a directory.
+fn _pressure_words(text line) -> list<text> {
+    let mut words = list<text>();
+    let normalized = text_replace(text_replace(line,"\t"," "),"\r"," ");
+    let mut fields = normalized;
+    if let some(feed) = text.from_codepoint(12) { fields = text_replace(fields,feed," "); }
+    for field in text_split(fields," ") {
+        if field != "" { push(words,field); }
+    }
+    words
+}
+
+// Require the per-mount options column before the optional mountinfo fields.
+fn _pressure_mount(text row) -> option<_PressureMount> {
+    if let ok(parts) = text.split_once(row," - ") {
+        let kind = _pressure_words(parts[1]);
+        if list_len(kind) == 0 || kind[0] != "cgroup2" { return none(); }
+        let fields = _pressure_words(parts[0]);
+        if list_len(fields) < 6 { return none(); }
+        let root = _pressure_field(fields[3])?;
+        let path = _pressure_field(fields[4])?;
+        return some(_PressureMount(root,path,text.byte_len(root)));
+    }
+    none()
+}
+
+// Retain the sixteen most specific roots in table order for equal lengths.
+// Append the potentially large membership suffix only for retained mounts.
+fn _pressure_candidates(text table, text member) -> list<text> {
+    let mut best = list<_PressureMount>();
+    let mut paths = list<text>();
+    if !_pressure_valid(member) { return paths; }
+    let lines = text.lines(table);
+    let mut count = list_len(lines);
+    if count > 4096 { count = 4096; }
+    for index in 0..count {
+        if let some(item) = _pressure_mount(lines[index]) {
+            if list_len(best) == 16 && best[15].width >= item.width { continue; }
+            if item.root != "/" && item.root != member && !text.starts_with(member,item.root+"/") {
+                continue;
+            }
+            let mut pos = list_len(best);
+            if pos < 16 { push(best,item); } else { pos = 15; }
+            while pos > 0 && best[pos-1].width < item.width {
+                best[pos] = best[pos-1];
+                pos -= 1;
+            }
+            best[pos] = item;
+        }
+    }
+    for item in best {
+        let mut tail = member;
+        if item.root != "/" {
+            if let some(rest) = text.strip_prefix(member,item.root) { tail = rest; }
+        }
+        if tail == "" || tail == "/" {
+            push(paths,item.path);
+        } else if item.path == "/" {
+            push(paths,tail);
+        } else {
+            push(paths,item.path+tail);
+        }
+    }
+    paths
+}
+
+// PID membership requires an entire line on both sides of the observation.
+fn _pressure_present(text rows, int pid) -> bool {
+    let expected = int_text(pid);
+    for row in text.lines(rows) {
+        if row == expected { return true; }
+    }
+    false
+}

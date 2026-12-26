@@ -12,6 +12,9 @@ Use the clipboard and notifications. Import with `use std system;`.
 
 [`system.rv`](system.rv)
 
+[`pressure_scope.rv`](pressure_scope.rv) resolves the process's cgroup for
+the [pressure metrics SDK package](../../stdlib/packages/pressure_metrics/).
+
 The [SDK adapter](../../stdlib/modules/system.rs) links the implementation to the native runtime.
 
 ## Tests
@@ -22,4 +25,5 @@ Run from the repository root after building stage 2.
 
 ```sh
 python3 tools/contracts.py stdlib.system --stage 2
+python3 tools/contracts.py stdlib.pressure_scope --stage 2
 ```

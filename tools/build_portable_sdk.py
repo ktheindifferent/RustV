@@ -73,7 +73,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("sdk_image", [], "--emit-embedded-sdk")
     calendar = [ROOT / "core/time/calendar.rv", ROOT / "core/time/utc.rv"]
     translate("file_time", calendar, "emit-sync")
-    for name in ("file_identity", "tree_walk"):
+    for name in ("file_identity", "tree_walk", "pressure_scope"):
         translate(name, [core_source(name)], "emit-sync")
     for name in CORE_MODULES:
         sources = [core_source(name)]
