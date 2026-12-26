@@ -673,7 +673,12 @@ signed minimum divided by minus one. Adjust the Euclidean remainder
 without negating the divisor. Split distances at zero so even the full
 signed range fits in `int`.
 
-`_binary32` rounds a 64-bit integer directly to avoid double rounding.
+For `from_int` and `from_i64`, binary32 spacing is one on [2²³, 2²⁴).
+Use those fraction bits directly or subtract 2²³ for a smaller integer.
+`_binary32` receives only magnitudes at least 2²⁴. It rounds the 64-bit
+value directly to avoid double rounding. Run [the consecutive integer
+check](../tools/kernels/README.md) and `python3 tools/contracts.py
+stdlib.math --stage 2` for larger ties and both precision boundaries.
 `real` converts two 32-bit halves exactly before one binary64 addition. `_whole_magnitude` shifts only after checking the exponent.
 Keep NaN, the signed minimum and the 2^64 boundary in the cast tests.
 

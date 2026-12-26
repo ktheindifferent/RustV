@@ -576,25 +576,27 @@ fn _nearest(int word, int distance) -> int {
     keep
 }
 
-// The carried leading bit contributes one to the biased exponent.
-// Addition also handles the carry from rounding an all-ones fraction.
+// Above 24 significant bits the carried leading bit contributes one
+// to the exponent. Addition also handles a carry from rounding.
 fn _binary32(int value) -> int {
-    if value == 0 { return 0; }
     let leading = 63-leading_zeros(value);
-    let field = if leading <= 23 {
-        value << (23-leading)
-    } else { _nearest(value, leading-23) };
-    ((leading+126) << 23) + field
+    ((leading+126) << 23) + _nearest(value,leading-23)
 }
 
-// Convert an unsigned integer to `f32`. All integers through 2²⁴ are represented exactly, while
-// larger values can round.
-fn from_int(int value) -> f32 { raw.from_bits(_binary32(value)) }
+// Convert unsigned integers directly to binary32. Starting at 2^23
+// the spacing is exactly one. Biasing a small integer into this binade
+// and subtracting the bias is exact, including zero. Byte channels,
+// pixel coordinates and glyph metrics can skip the leading-bit search.
+fn from_int(int value) -> f32 {
+    if value < 0x800000 { return raw.from_bits(0x4b000000 | value)-8388608.0; }
+    if value < 0x1000000 { return raw.from_bits(0x4a800000+value); }
+    raw.from_bits(_binary32(value))
+}
 
 // Convert a signed integer to `f32`, preserving its sign and rounding as needed.
 fn from_i64(i64 value) -> f32 {
-    let sign = if value < 0i64 { 0x80000000 } else { 0 };
-    raw.from_bits(sign | _binary32(magnitude(value)))
+    let number = from_int(magnitude(value));
+    if value < 0i64 { -number } else { number }
 }
 
 // At 2^52, adjacent binary64 values are one apart. Inserting each

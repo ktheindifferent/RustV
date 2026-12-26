@@ -357,6 +357,17 @@ fn test_math_bit_permutations() -> result<unit> {
 }
 
 fn test_math_cast_limits() -> result<unit> {
+    // Both exact paths meet at the 23-bit boundary. Include signed
+    // zero and the last exact odd number before ties need rounding.
+    for (input,bits) in [(0,0),(1,0x3f800000),(255,0x437f0000),
+        (8388607,0x4afffffe),(8388608,0x4b000000),(8388609,0x4b000001),
+        (16777215,0x4b7fffff),(16777216,0x4b800000)] {
+        test.equal(m.bits(m.from_int(input)),bits);
+        test.equal(m.bits(m.from_i64(m.i64_from_bits(input))),bits);
+        if input > 0 {
+            test.equal(m.bits(m.from_i64(0i64-m.i64_from_bits(input))),bits | 0x80000000);
+        }
+    }
     // The two adjacent ties round to different even significands.
     test.equal(m.bits(m.from_int(16777217)), 0x4b800000);
     test.equal(m.bits(m.from_int(16777219)), 0x4b800002);
@@ -380,6 +391,9 @@ fn test_math_cast_limits() -> result<unit> {
     trials(|n| {
         let word = draw(n, 19);
         let small = word & 0xffffff;
+        let edge = if n%2 == 0 { 8388608 } else { 16777216 };
+        let near = edge+(draw(n,20) & 2047)-1024;
+        test.equal(m.bits(m.from_int(near)), m.bits(m.narrow(m.real(near))));
         let medium = word & 0x1fffffffffffff;
         test.equal(m.saturating_int(m.from_int(small)), small);
         test.equal(m.saturating_int64(m.real(medium)), medium);

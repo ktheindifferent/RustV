@@ -9,6 +9,11 @@ and time the programs with consistent options.
 [Embedded libraries](embedded/README.md) measure translation of small
 applications and their imported standard modules with `emit-sync`.
 
+[math_casts.rv](math_casts.rv) checks all consecutive integers from
+−16,777,216 to 16,777,216 against exact additions of one. Use
+`build/rustv1 build -O tools/kernels/math_casts.rv -o build/math-casts`
+and run `build/math-casts` to check the installed SDK.
+
 Use [tensor_views.rv](tensor_views.rv) to compare an input image, a
 flipped and transposed window of alternate columns, and its dense export.
 Build once, then measure each invocation in a separate process.
