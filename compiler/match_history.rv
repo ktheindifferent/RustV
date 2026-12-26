@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each single-field payload refers to an independent subject by index.
+// Multiple fields stay together until declaration-time product checking.
+use std text as utf8;
+
+struct MatchGroup(option<int> child, list<MatchTree> prior);
+struct MatchLevel(text family, bool complete, bool negative, bool positive,
+                  set<text> literals, map<int,(int,int)> spans, list<MatchTree> slices,
+                  option<int> left, option<int> right, option<int> arity,
+                  map<text,MatchGroup> groups);
+struct MatchVisit(MatchLevel level, option<(int,MatchTree)> next);
+const MATCH_DUPLICATE = "duplicate or unreachable match arm";
+const MATCH_PROJECT = "match needs a fallback for the remaining fields. Add a final _ arm";
+
+// A catch-all has no family until another pattern specifies it.
+fn history_empty() -> MatchLevel {
+    MatchLevel("",false,false,false,set<text>(),map<int,(int,int)>(),[],
+               none(),none(),none(),map<text,MatchGroup>())
+}
+
+// Guarded arms can be redundant, but never enlarge the accepted set.
+fn history_patterns(mut list<MatchTree> prior, MatchTree tree, bool remember)
+    -> result<list<MatchTree>> {
+    for earlier in prior {
+        if coverage_includes(earlier,tree) { return err(MATCH_DUPLICATE); }
+    }
+    if remember { push(prior,tree); }
+    ok(prior)
+}
+
+// Move the interval map out before updating it. A retained reference
+// here would force a copy for every disjoint range in a long match.
+fn history_interval(mut MatchLevel level, int low, int high, int last, bool guarded)
+    -> result<MatchLevel> {
+    let mut changed = MatchRanges(level.spans,false,false);
+    level.spans = map<int,(int,int)>();
+    changed = range_observe(changed,low,high,last,guarded);
+    if changed.duplicate { return err(MATCH_DUPLICATE); }
+    level.spans = changed.spans;
+    level.complete = changed.complete;
+    ok(level)
+}
+
+// MatchTree stores signed bounds as decimal text. Shift by the domain
+// minimum, exactly as for columns in a product of several patterns.
+fn history_number(MatchLevel level, text first, text last, bool guarded) -> result<MatchLevel> {
+    let width = integer_width(level.family);
+    let maximum = integer_bound(width,false,false);
+    let zero = integer_bound(width,signed_integer_type(level.family),true);
+    let some(low) = column_offset(first,zero,maximum) else { return err("invalid pattern lower bound"); };
+    let some(high) = column_offset(last,zero,maximum) else { return err("invalid pattern upper bound"); };
+    history_interval(level,low,high,maximum,guarded)
+}
+
+// Only unrestricted items cover a length. Remember constrained slices
+// separately to reject repeated prefixes, suffixes and fixed fields.
+fn history_slice(mut MatchLevel level, MatchTree tree, bool guarded) -> result<MatchLevel> {
+    let some((low,high,total)) = coverage_lengths(tree) else { return err("expected a list pattern"); };
+    let conditional = guarded || !total;
+    level = history_interval(level,low,high,18446744073709551615,conditional)?;
+    let mut prior = level.slices;
+    level.slices = [];
+    let keep = !guarded && !total;
+    prior = history_patterns(prior,tree,keep)?;
+    level.slices = prior;
+    ok(level)
+}
+
+// Each constructor with a single positional value has its own subject.
+// For tuples and named records the pattern itself may cover the subject.
+fn history_group(mut MatchLevel level, MatchTree tree, text tag, option<int> payload,
+                 bool guarded, int fresh) -> result<MatchVisit> {
+    let mut group = if let some(saved) = map_take(level.groups,tag) {
+        saved
+    } else { MatchGroup(none(),[]) };
+    let mut next: option<(int,MatchTree)> = none();
+    if let some(at) = payload {
+        if !guarded || is_some(group.child) {
+            let id = option_unwrap_or(group.child,fresh);
+            group.child = some(id);
+            next = some((id,MatchTree(tree.nodes,at)));
+        }
+    } else {
+        let mut prior = group.prior;
+        group.prior = [];
+        let keep = !guarded;
+        prior = history_patterns(prior,tree,keep)?;
+        group.prior = prior;
+    }
+    put(level.groups,tag,group);
+    level.complete = !guarded && coverage_total(tree);
+    ok(MatchVisit(level,next))
+}
+
+// Absent branches are created by the first unconditional pattern.
+// A guard still has to be checked against any existing branch.
+fn history_branch(mut MatchLevel level, bool left, MatchTree child, bool guarded, int fresh)
+    -> MatchVisit {
+    let prior = if left { level.left } else { level.right };
+    if guarded && is_none(prior) { return MatchVisit(level,none()); }
+    let id = option_unwrap_or(prior,fresh);
+    if left { level.left = some(id); } else { level.right = some(id); }
+    MatchVisit(level,some((id,child)))
+}
+
+// Check family conflicts before reachability, including after a catch-all.
+// Captures are transparent to both tests.
+fn history_visit(mut MatchVisit cursor, MatchTree tree, bool guarded, int fresh) -> result<MatchVisit> {
+    let mut level = cursor.level;
+    cursor.level = history_empty();
+    if let some(family) = coverage_family(tree) {
+        if level.family != "" && level.family != family {
+            return err("expected a matching literal or variant in this match");
+        }
+        level.family = family;
+    }
+    if level.complete { return err(MATCH_DUPLICATE); }
+    match coverage_part(tree) {
+        MatchPart::Truth(value) {
+            if value {
+                if level.positive { return err(MATCH_DUPLICATE); }
+                level.positive = !guarded;
+            } else {
+                if level.negative { return err(MATCH_DUPLICATE); }
+                level.negative = !guarded;
+            }
+            level.complete = level.negative && level.positive;
+        }
+        MatchPart::Quoted(value) {
+            if set_contains(level.literals,value) { return err(MATCH_DUPLICATE); }
+            if !guarded { set_insert(level.literals,value); }
+        }
+        MatchPart::Range(first,last,_) { level = history_number(level,first,last,guarded)?; }
+        MatchPart::Slice(_,_,_) { level = history_slice(level,tree,guarded)?; }
+        MatchPart::Tuple(items) {
+            let count = list_len(items);
+            if let some(known) = level.arity {
+                if count != known {
+                    return err("expected a tuple pattern with "+int_text(known)+" fields, got "+int_text(count));
+                }
+            }
+            level.arity = some(count);
+            let inner = if count == 1 { some(items[0]) } else { none() };
+            return history_group(level,tree,"",inner,guarded,fresh);
+        }
+        MatchPart::Payload(tag,items) {
+            if level.family == "option" || level.family == "result" {
+                if list_len(items) != 1 { return err("expected a single variant payload"); }
+                let child = MatchTree(tree.nodes,items[0]);
+                return ok(history_branch(level,tag != "Result::Err",child,guarded,fresh));
+            }
+            let inner = if list_len(items) == 1 { some(items[0]) } else { none() };
+            return history_group(level,tree,tag,inner,guarded,fresh);
+        }
+        MatchPart::Tag(tag) | MatchPart::Named(tag,_,_) {
+            if tag == "Option::None" {
+                return ok(history_branch(level,false,MatchTree([MatchPart::Any],0),guarded,fresh));
+            }
+            return history_group(level,tree,tag,none(),guarded,fresh);
+        }
+        _ { level.complete = !guarded; }
+    }
+    ok(MatchVisit(level,none()))
+}
+
+// Keep the parent index stable even as a new nested subject is appended.
+// Only option and result completeness depends on both child states.
+fn history_observe(mut list<MatchLevel> levels, mut MatchTree tree, bool guarded)
+    -> result<list<MatchLevel>> {
+    let empty = history_empty();
+    if list_len(levels) == 0 { push(levels,empty); }
+    let mut parents = list<int>();
+    let mut at = 0;
+    while true {
+        let mut update = MatchVisit(levels[at],none());
+        levels[at] = empty;
+        let fresh = list_len(levels);
+        update = history_visit(update,tree,guarded,fresh)?;
+        levels[at] = update.level;
+        let some(child) = update.next else { break; };
+        if update.level.family == "option" || update.level.family == "result" {
+            push(parents,at);
+        }
+        at = child.0;
+        if at == list_len(levels) { push(levels,empty); }
+        tree = child.1;
+    }
+    while let some(parent) = list_pop(parents) {
+        let mut current = levels[parent];
+        if let some(left) = current.left {
+            if let some(right) = current.right {
+                current.complete = levels[left].complete && levels[right].complete;
+                levels[parent] = current;
+            }
+        }
+    }
+    ok(levels)
+}
+
+// Guarded-only alternatives have neither a child nor an earlier pattern.
+fn history_present(MatchGroup group) -> bool {
+    is_some(group.child) || list_len(group.prior) != 0
+}
+
+// Tuple fields use the empty key. A missing key has no accepted values.
+fn history_lookup(MatchLevel level, text tag) -> MatchGroup {
+    option_unwrap_or(map_get(level.groups,tag),MatchGroup(none(),[]))
+}
+
+// Collect pending enum checks in encounter order, with each payload
+// checked before its containing constructor is queued.
+fn history_check(list<MatchLevel> levels, int at) -> result<list<(text,list<text>)>> {
+    let level = levels[at];
+    let mut present = false;
+    for group in map_values(level.groups) {
+        if history_present(group) { present = true; break; }
+    }
+    let state = CoverageState(level.family,level.complete,present,present,level.negative,
+                              is_some(level.left),is_some(level.right));
+    let mut checks = list<(text,list<text>)>();
+    coverage_finish(state,|which| {
+        if level.family == "named" {
+            let mut tags = map_keys(level.groups);
+            list_reverse(tags);
+            let pending = coverage_named(level.complete,|| {
+                let tag = list_pop(tags)?;
+                some((tag,history_present(history_lookup(level,tag))))
+            },|tag| {
+                if let some(child) = history_lookup(level,tag).child {
+                    for check in history_check(levels,child)? { push(checks,check); }
+                }
+                ok(())
+            })?;
+            if let some(check) = pending { push(checks,check); }
+        } else {
+            let next = if level.family == "tuple" { history_lookup(level,"").child }
+                else if which == 0 { level.left } else { level.right };
+            if let some(child) = next {
+                for check in history_check(levels,child)? { push(checks,check); }
+            }
+        }
+        ok(())
+    })?;
+    ok(checks)
+}
+
+// Projected slices cannot rely on backend exhaustiveness. Traverse the
+// remaining single-field subjects and keep a fallback for joint checks.
+fn history_projected(list<MatchLevel> levels) -> result<unit> {
+    let mut pending = [0];
+    while let some(at) = list_pop(pending) {
+        let level = levels[at];
+        if level.complete { continue; }
+        if let some(left) = level.left { push(pending,left); }
+        if let some(right) = level.right { push(pending,right); }
+        for tag in map_keys(level.groups) {
+            let group = history_lookup(level,tag);
+            if let some(child) = group.child {
+                push(pending,child);
+            } else if tag == "" {
+                return err(MATCH_PROJECT);
+            } else if history_present(group) {
+                if !utf8.starts_with(tag,"rv_") { return err(MATCH_PROJECT); }
+                let mut all = false;
+                for tree in group.prior {
+                    if coverage_payload(tree) { all = true; break; }
+                }
+                if !all { return err(MATCH_PROJECT); }
+            }
+        }
+    }
+    ok(())
+}
+
+// Check named alternatives in the host's deterministic order. Check the
+// owner even for guarded arms and after a catch-all. An earlier missing
+// payload must win over a later error in the same match.
+fn coverage_named(bool complete, mut fn() -> option<(text,bool)> take,
+                  mut fn(text) -> result<unit> visit) -> result<option<(text,list<text>)>> {
+    let mut owner: option<text> = none();
+    let mut covered = list<text>();
+    while let some(item) = take() {
+        let (tag,present) = item;
+        if !utf8.starts_with(tag,"rv_") { continue; }
+        let source = tag[3..];
+        let mut name = source;
+        let mut variant = "";
+        if let some(i) = utf8.find(source,"::v_") {
+            name = source[..i];
+            variant = source[i+4..];
+        }
+        if let some(previous) = owner {
+            if name != previous { return err("all patterns in a match must use the same type"); }
+        }
+        owner = some(name);
+        if present && !complete {
+            push(covered,variant);
+            visit(tag)?;
+        }
+    }
+    if !complete {
+        if let some(name) = owner { return ok(some((name,covered))); }
+    }
+    ok(none())
+}
+
+struct CoverageState(text family, bool complete, bool named, bool tuple_case,
+                     bool has_false, bool left, bool right);
+
+// Finish one level before checking nested payloads. Multi-field products
+// are deferred until the declarations of all alternatives are known.
+fn coverage_finish(CoverageState state, mut fn(int) -> result<unit> visit) -> result<unit> {
+    let required = "match needs an unconditional arm";
+    if state.family == "named" {
+        if !state.complete && !state.named { return err(required); }
+        return visit(0);
+    }
+    if state.complete { return ok(()); }
+    if integer_type(state.family) {
+        return err("integer match has a gap. Add a final _ arm or cover every value");
+    }
+    match state.family {
+        "tuple" {
+            if !state.tuple_case { return err(required); }
+            visit(0)
+        }
+        "text" { err("text matches require a final _ arm") }
+        "list" { err("list match has a gap. Add a final _ arm or cover every length") }
+        "bool" {
+            let missing = if state.has_false { "true" } else { "false" };
+            err("bool matches require both true and false or a final _ arm. Add an unconditional "+missing+" arm")
+        }
+        "option" | "result" {
+            if !state.left || !state.right {
+                let missing = if state.family == "option" {
+                    if state.left { "none()" } else { "some(_)" }
+                } else {
+                    if state.left { "err(_)" } else { "ok(_)" }
+                };
+                return err("match requires ok/err or some/none arms. Add an unconditional "+missing+" arm");
+            }
+            visit(0)?;
+            visit(1)
+        }
+        _ { err(required) }
+    }
+}

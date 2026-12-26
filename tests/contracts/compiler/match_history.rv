@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_match_history_literals() -> result<unit> {
+    trials(|n| {
+        let word = "z"+int_text(n);
+        let literal = MatchTree([MatchPart::Quoted(word)],0);
+        let any = MatchTree([MatchPart::Any],0);
+        let positive = MatchTree([MatchPart::Truth(true)],0);
+        let negative = MatchTree([MatchPart::Truth(false)],0);
+        let empty = history_empty();
+        let skipped = history_visit(MatchVisit(empty,none()),literal,true,1)?;
+        test.expect(!set_contains(skipped.level.literals,word),"a guard can fail");
+        let first = history_visit(skipped,literal,false,1)?;
+        test.expect(set_contains(first.level.literals,word),"remember a literal");
+        let err(duplicate) = history_visit(first,literal,true,1) else { return err("repeated literal"); };
+        test.equal(duplicate,"duplicate or unreachable match arm");
+        let caught = history_visit(first,any,false,1)?;
+        let err(mixed) = history_visit(caught,positive,false,1) else { return err("family before complete"); };
+        test.equal(mixed,"expected a matching literal or variant in this match");
+        test.expect(is_err(history_visit(caught,any,false,1)),"second catch-all");
+        let yes = history_visit(MatchVisit(empty,none()),positive,false,1)?;
+        let no = history_visit(MatchVisit(empty,none()),negative,false,1)?;
+        test.expect(is_err(history_visit(yes,positive,true,1)),"duplicate true");
+        test.expect(is_err(history_visit(no,negative,true,1)),"duplicate false");
+        let both = history_visit(yes,negative,false,1)?;
+        test.expect(both.level.complete,"both Boolean values");
+        let guarded = history_visit(no,positive,true,1)?;
+        test.expect(!guarded.level.complete,"guarded true");
+        ok(())
+    })
+}
+
+fn test_match_history_intervals() -> result<unit> {
+    trials(|n| {
+        let low = n%256;
+        let mut level = history_empty();
+        level.family = "u8";
+        let known = history_interval(level,low,low,255,false)?;
+        test.expect(is_err(history_interval(known,low,low,255,true)),"included");
+        let wider = history_number(known,"0","255",true)?;
+        test.expect(!wider.complete,"guarded range");
+        test.expect(history_number(wider,"0","255",false)?.complete,"all values");
+        test.expect(is_err(history_number(known,"-1","0",false)),"underflow");
+        test.expect(is_err(history_number(known,"1","256",false)),"overflow");
+        let full = MatchTree([MatchPart::Range("-9223372036854775808","9223372036854775807","i64")],0);
+        let signed = history_observe([],full,false)?;
+        test.expect(signed[0].complete,"full signed domain");
+        test.expect(is_err(history_observe(signed,full,true)),"covered range");
+        let one = MatchTree([MatchPart::Range("0","0","u64")],0);
+        let numbers = history_observe([],one,false)?;
+        test.expect(is_err(history_observe(numbers,one,false)),"same singleton");
+        ok(())
+    })
+}
+
+fn test_match_history_lists() -> result<unit> {
+    trials(|n| {
+        let exact = MatchTree([MatchPart::Truth(n%2 == 0),MatchPart::Slice([0],some("_"),[])],1);
+        let two = MatchTree([MatchPart::Any,MatchPart::Slice([0,0],none(),[])],1);
+        let all = MatchTree([MatchPart::Slice([],some("_"),[])],0);
+        let ignored = history_patterns([],exact,false)?;
+        test.equal(list_len(ignored),0);
+        let saved = history_patterns(ignored,exact,true)?;
+        test.expect(is_err(history_patterns(saved,exact,false)),"repeat prefix");
+        let opposite = MatchTree([MatchPart::Truth(n%2 != 0),MatchPart::Slice([0],some("_"),[])],1);
+        test.equal(list_len(history_patterns(saved,opposite,true)?),2);
+        let partial = history_slice(history_empty(),exact,false)?;
+        test.equal(list_len(partial.slices),1);
+        test.expect(is_err(history_slice(partial,exact,true)),"duplicate constrained list");
+        test.expect(is_err(history_slice(partial,MatchTree(exact.nodes,0),false)),"not a list");
+        let fixed = history_observe([],two,false)?;
+        test.expect(is_err(history_observe(fixed,two,true)),"covered length");
+        let covered = history_observe(fixed,all,false)?;
+        test.expect(covered[0].complete,"all lengths");
+        ok(())
+    })
+}
+
+fn test_match_history_branches() -> result<unit> {
+    trials(|n| {
+        let no = MatchTree([MatchPart::Tag("Option::None")],0);
+        let yes = MatchTree([MatchPart::Any,MatchPart::Payload("Option::Some",[0])],1);
+        let ignored = history_branch(history_empty(),true,yes,true,7);
+        test.expect(is_none(ignored.next),"unseen conditional branch");
+        let right = history_branch(ignored.level,false,no,false,8);
+        test.equal(right.level.right,some(8));
+        let with_none = history_observe([],no,false)?;
+        test.expect(is_err(history_check(with_none,0)),"missing some");
+        test.expect(is_err(history_observe(with_none,no,true)),"repeated none");
+        let done = history_observe(with_none,yes,false)?;
+        test.expect(done[0].complete,"option complete");
+        test.equal(list_len(history_check(done,0)?),0);
+        let truth = MatchPart::Truth(n%2 == 0);
+        let ok_case = MatchTree([truth,MatchPart::Payload("Result::Ok",[0])],1);
+        let err_case = MatchTree([MatchPart::Any,MatchPart::Payload("Result::Err",[0])],1);
+        let start = history_observe([],ok_case,false)?;
+        let partial = history_observe(start,err_case,false)?;
+        test.expect(!partial[0].complete,"partial boolean");
+        test.expect(is_err(history_check(partial,0)),"check child");
+        history_projected(partial)?;
+        let name = "Case"+int_text(n);
+        let tag = MatchPart::Tag("rv_"+name+"::v_Active");
+        let variant = MatchTree([tag,MatchPart::Payload("Option::Some",[0])],1);
+        let both = history_observe(with_none,variant,false)?;
+        test.equal(history_check(both,0)?,[(name,["Active"])]);
+        let malformed = MatchTree([MatchPart::Payload("Result::Ok",[])],0);
+        test.expect(is_err(history_observe([],malformed,false)),"missing payload");
+        ok(())
+    })
+}
+
+fn test_match_history_groups() -> result<unit> {
+    trials(|n| {
+        let literal = MatchPart::Truth(n%2 == 0);
+        let single = MatchTree([literal,MatchPart::Tuple([0])],1);
+        let double = MatchTree([literal,MatchPart::Tuple([0,0])],1);
+        let held = history_group(history_empty(),single,"",some(0),true,3)?;
+        let silent = history_lookup(held.level,"");
+        test.expect(!history_present(silent),"guarded-only tuple");
+        let tuple = history_group(held.level,single,"",some(0),false,4)?;
+        let active = history_lookup(tuple.level,"");
+        test.expect(history_present(active),"child assigned");
+        test.equal(active.child,some(4));
+        let partial = history_observe([],single,false)?;
+        test.expect(is_err(history_check(partial,0)),"tuple child has a gap");
+        history_projected(partial)?;
+        let err(message) = history_observe(partial,double,false) else { return err("tuple arity"); };
+        test.equal(message,"expected a tuple pattern with 1 fields, got 2");
+        let pair = history_observe([],double,false)?;
+        test.expect(is_err(history_observe(pair,double,true)),"repeated tuple");
+        test.equal(history_projected(pair),err("match needs a fallback for the remaining fields. Add a final _ arm"));
+        test.expect(is_ok(history_check(pair,0)),"defer product checking");
+        let done = history_observe(pair,MatchTree([MatchPart::Any],0),false)?;
+        history_projected(done)?;
+        ok(())
+    })
+}
+
+fn test_match_history_named() -> result<unit> {
+    trials(|n| {
+        let label = "T"+int_text(n);
+        let tag = "rv_"+label+"::v_Pair";
+        let unit = MatchPart::Tag("rv_Child::v_First");
+        let wrapped = MatchTree([unit,MatchPart::Payload(tag,[0])],1);
+        let nested = history_observe([],wrapped,false)?;
+        let first = history_check(nested,0)?;
+        test.equal(first,[("Child",["First"]),(label,["Pair"])]);
+        history_projected(nested)?;
+        let fallback = history_observe(nested,MatchTree([MatchPart::Any],0),false)?;
+        test.equal(list_len(history_check(fallback,0)?),0);
+        let other = MatchTree([MatchPart::Tag("rv_Foreign::v_Second")],0);
+        test.expect(is_err(history_check(history_observe(nested,other,false)?,0)),"unrelated owner");
+        let repeated = history_observe(nested,wrapped,true);
+        test.expect(is_err(repeated),"covered child");
+        let branch = MatchTree([MatchPart::Any,MatchPart::Payload(tag,[0,0])],1);
+        let active = history_observe([],branch,false)?;
+        history_projected(active)?;
+        let skip = history_observe([],branch,true)?;
+        history_projected(skip)?;
+        test.expect(is_err(history_check(skip,0)),"guarded-only tag");
+        let named = MatchTree([MatchPart::Truth(true),MatchPart::Named(tag,[("x",0)],true)],1);
+        let guarded = history_observe([],named,false)?;
+        test.expect(is_err(history_projected(guarded)),"constrained field");
+        let imported = MatchTree([MatchPart::Tag("host::First")],0);
+        test.expect(is_err(history_projected(history_observe([],imported,false)?)),"foreign tag");
+        let child = MatchTree([MatchPart::Truth(false),MatchPart::Payload(tag,[0])],1);
+        test.expect(is_err(history_check(history_observe([],child,false)?,0)),"nested gap");
+        ok(())
+    })
+}

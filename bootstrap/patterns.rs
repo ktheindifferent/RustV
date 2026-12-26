@@ -40,11 +40,6 @@ impl Case {
         if let Self::Capture(_, pattern) = self { pattern } else { self }
     }
 
-    #[cfg(rv_scanner)]
-    fn family(&self) -> Option<String> {
-        syntax::rv_coverage_family(self.match_tree())
-    }
-
     #[cfg(not(rv_scanner))]
     fn family(&self) -> Option<String> {
         Some(match self {
@@ -213,22 +208,55 @@ impl Case {
     }
 }
 
+// Keep the source-order history in RustV. A parse error ends this match,
+// so a failed observation never needs to restore a previous snapshot.
+#[cfg(rv_scanner)]
+#[derive(Default)]
+struct Coverage {
+    family: Option<String>,
+    complete: bool,
+    levels: Option<syntax::RvList<syntax::rv_MatchLevel>>,
+}
+
+#[cfg(rv_scanner)]
+impl Coverage {
+    fn observe(&mut self, case: &Case, guarded: bool) -> Result<()> {
+        let levels = self.levels.take().unwrap_or_else(|| syntax::RvList::new(Vec::new()));
+        let levels = syntax::rv_history_observe(levels, case.match_tree(), guarded)?;
+        let root = &levels.as_slice()[0];
+        self.complete = root.p_complete;
+        self.family = Some(root.p_family.clone());
+        self.levels = Some(levels);
+        Ok(())
+    }
+
+    fn check(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
+        let levels = self.levels.as_ref().ok_or("match needs an unconditional arm")?;
+        let checks = syntax::rv_history_check(levels.clone(), 0)?;
+        for (owner, variants) in checks.into_vec() {
+            declarations.exhaustive(pos, &owner, variants.into_vec().into_iter().collect());
+        }
+        Ok(())
+    }
+
+    fn check_projected(&self) -> Result<()> {
+        if let Some(levels) = &self.levels {
+            syntax::rv_history_projected(levels.clone())?;
+        }
+        Ok(())
+    }
+}
 // Record only unconditional coverage. A guard can fail, so a later
 // alternative is free to retry it with bindings from different fields.
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 struct Coverage {
     family: Option<String>,
     complete: bool,
     booleans: [bool; 2],
     literals: BTreeSet<String>,
-    #[cfg(rv_scanner)]
-    lists: PriorPatterns,
-    #[cfg(not(rv_scanner))]
     lists: Vec<lists::List>,
     // Disjoint, non-adjacent inclusive intervals, keyed by their lower bound.
-    #[cfg(rv_scanner)]
-    ranges: Option<syntax::RvMap<u64, (u64, u64)>>,
-    #[cfg(not(rv_scanner))]
     ranges: BTreeMap<i128, i128>,
     // Some / None or Ok / Err, with each payload checked independently.
     branches: [Option<Box<Self>>; 2],
@@ -236,40 +264,16 @@ struct Coverage {
     tuple: Option<(usize, VariantCoverage)>,
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 struct VariantCoverage {
     // A single payload has the same coverage rules as a top-level value.
     // Keep the full patterns only when several fields must match together.
     payload: Option<Box<Coverage>>,
-    #[cfg(rv_scanner)]
-    patterns: PriorPatterns,
-    #[cfg(not(rv_scanner))]
     patterns: Vec<Case>,
 }
 
-// Store each normalized pattern once, including its exact integer bounds.
-// The RustV checker and the renderer use the same child indices.
-#[cfg(rv_scanner)]
-#[derive(Default)]
-struct PriorPatterns(Vec<syntax::rv_MatchTree>);
-
-#[cfg(rv_scanner)]
-impl PriorPatterns {
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    fn observe(&mut self, tree: syntax::rv_MatchTree, remember: bool) -> Result<()> {
-        if self.0.iter().any(|prior| syntax::rv_coverage_includes(prior.clone(), tree.clone())) {
-            return Err(UNREACHABLE.into());
-        }
-        if remember {
-            self.0.push(tree);
-        }
-        Ok(())
-    }
-}
-
+#[cfg(not(rv_scanner))]
 impl VariantCoverage {
     fn is_empty(&self) -> bool {
         self.payload.is_none() && self.patterns.is_empty()
@@ -286,45 +290,20 @@ impl VariantCoverage {
                 return Ok(());
             }
         }
-        #[cfg(rv_scanner)]
-        { self.patterns.observe(case.match_tree(), !guarded) }
-        #[cfg(not(rv_scanner))]
-        {
-            if self.patterns.iter().any(|other| other.covers(case)) {
-                return Err(UNREACHABLE.into());
-            }
-            if !guarded {
-                self.patterns.push(case.clone());
-            }
-            Ok(())
+        if self.patterns.iter().any(|other| other.covers(case)) {
+            return Err(UNREACHABLE.into());
         }
+        if !guarded {
+            self.patterns.push(case.clone());
+        }
+        Ok(())
     }
 }
 
 const UNREACHABLE: &str = "duplicate or unreachable match arm";
 
+#[cfg(not(rv_scanner))]
 impl Coverage {
-    #[cfg(rv_scanner)]
-    fn range(&mut self, width: Width, start: i128, end: i128, guarded: bool) -> Result<()> {
-        // Shift the signed domains before narrowing. The widest unsigned
-        // domain maps to itself, including the limit for list lengths.
-        let (base, last) = width.bounds();
-        let result = syntax::rv_range_observe(
-            self.ranges.take().unwrap_or_else(syntax::RvMap::new),
-            (start - base) as u64,
-            (end - base) as u64,
-            (last - base) as u64,
-            guarded,
-        );
-        self.ranges = Some(result.p_spans);
-        if result.p_duplicate {
-            return Err(UNREACHABLE.into());
-        }
-        self.complete = result.p_complete;
-        Ok(())
-    }
-
-    #[cfg(not(rv_scanner))]
     fn range(&mut self, width: Width, mut start: i128, mut end: i128, guarded: bool) -> Result<()> {
         if let Some((&lo, &hi)) = self.ranges.range(..=start).next_back() {
             if hi >= end {
@@ -391,9 +370,6 @@ impl Coverage {
                     self.literals.insert(text.clone());
                 }
             }
-            #[cfg(rv_scanner)]
-            Case::List(_) => self.observe_list(case, guarded)?,
-            #[cfg(not(rv_scanner))]
             Case::List(pattern) => self.observe_list(pattern, guarded)?,
             Case::Tuple(items) => {
                 let (length, coverage) = self.tuple.get_or_insert_with(|| (items.len(), VariantCoverage::default()));
@@ -419,26 +395,6 @@ impl Coverage {
         Ok(())
     }
 
-    #[cfg(rv_scanner)]
-    fn check_named(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
-        let mut entries = self.named.iter();
-        let names = syntax::rv_coverage_named(
-            self.complete,
-            || entries.next().map(|(tag, cases)| (tag.clone(), !cases.is_empty())),
-            |tag| {
-                if let Some(payload) = &self.named[&tag].payload {
-                    payload.check(declarations, pos)?;
-                }
-                Ok(())
-            },
-        )?;
-        if let Some((owner, variants)) = names {
-            declarations.exhaustive(pos, &owner, variants.into_vec().into_iter().collect());
-        }
-        Ok(())
-    }
-
-    #[cfg(not(rv_scanner))]
     fn check_named(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
         let mut owner = None;
         let mut covered = BTreeSet::new();
@@ -465,36 +421,6 @@ impl Coverage {
         Ok(())
     }
 
-    #[cfg(rv_scanner)]
-    fn check(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
-        let family = self.family.as_deref().unwrap_or_default();
-        let tuple = self.tuple.as_ref().map(|(_, cases)| cases);
-        let state = syntax::rv_CoverageState {
-            p_family: family.to_owned(),
-            p_complete: self.complete,
-            p_named: self.named.values().any(|cases| !cases.is_empty()),
-            p_tuple_case: tuple.is_some_and(|cases| !cases.is_empty()),
-            p_has_false: self.booleans[0],
-            p_left: self.branches[0].is_some(),
-            p_right: self.branches[1].is_some(),
-        };
-        syntax::rv_coverage_finish(state, |index| {
-            if family == "named" {
-                return self.check_named(declarations, pos);
-            }
-            let child = if family == "tuple" {
-                tuple.and_then(|cases| cases.payload.as_deref())
-            } else {
-                self.branches[index as usize].as_deref()
-            };
-            if let Some(child) = child {
-                child.check(declarations, pos)?;
-            }
-            Ok(())
-        })
-    }
-
-    #[cfg(not(rv_scanner))]
     fn check(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
         if self.family.as_deref() == Some("named") {
             if !self.complete && self.named.values().all(VariantCoverage::is_empty) {
