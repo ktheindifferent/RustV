@@ -185,7 +185,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     translate("color", [core_source(name) for name in colors], "emit-sync")
     translate("seeded", [ROOT / "core/random/random_draw.rv", ROOT / "core/seeded.rv"], "emit-sync")
     translate("bytes", [core_source(name)
-                        for name in ("bytes", "byte_search", "byte_runs", "byte_segments", "utf8_decode", "utf8_convert")], "emit-sync")
+                        for name in ("bytes", "byte_search", "byte_runs", "byte_segments", "utf8_decode", "utf8_text", "utf8_convert")], "emit-sync")
     translate("checksum", [ROOT / "core/checksum.rv"], "emit-sync", "--slices")
     translate("task_state", [ROOT / "core/runtime/task_state.rv", ROOT / "core/runtime/task_schedule.rv"], "emit-sync", "--inline")
     translate("hash", [core_source(name) for name in ("hash", "blake3", "blake3_compress", "blake3_files", "hash_files")],

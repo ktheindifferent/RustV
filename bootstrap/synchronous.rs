@@ -461,6 +461,8 @@ fn compile_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str
                 inputs.push((Path::new("core/http/http_tus.rv"), include_str!("../core/http/http_tus.rv")));
             }
             if name == "encoding" {
+                inputs.push((Path::new("core/bytes/utf8_decode.rv"), include_str!("../core/bytes/utf8_decode.rv")));
+                inputs.push((Path::new("core/bytes/utf8_text.rv"), include_str!("../core/bytes/utf8_text.rv")));
                 inputs.push((Path::new("core/bytes/encoding_sync.rv"), include_str!("../core/bytes/encoding_sync.rv")));
             }
             if name == "random" {

@@ -117,6 +117,7 @@ TARGET_SOURCES = {
 PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 COMPANIONS = {
     **TARGET_SOURCES,
+    "stdlib.adapters": (*TARGET_SOURCES["stdlib.adapters"], "utf8_decode", "utf8_text"),
     "stdlib.document": ("document",),
     "stdlib.desktop": ("desktop",),
     "stdlib.desktop_input": ("system",),

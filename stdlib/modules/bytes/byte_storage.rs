@@ -34,3 +34,9 @@ pub(super) fn rv_fill_bytes(size: u64, read: impl Fn(u64) -> u64) -> Arc<[u8]> {
     let count = usize::try_from(size).expect("byte buffer too large");
     (0..count).map(|i| u8::try_from(read(i as u64)).expect("invalid byte")).collect()
 }
+
+pub(super) fn rv_store_text(source: Arc<[u8]>) -> Result<String, u64> {
+    std::str::from_utf8(&source)
+        .map(str::to_owned)
+        .map_err(|error| error.valid_up_to() as u64)
+}

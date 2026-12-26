@@ -121,7 +121,7 @@ COMPILER_SOURCES += core/text.rv core/text/text_case.rv core/text/text_views.rv 
     core/text/decimal_shortest.rv core/text/text_decimal.rv core/text/unicode_case.bin \
     core/unicode/LICENSE.unicode.txt stdlib/modules/types/text_types.rs
 BYTE_SOURCES := core/bytes.rv core/bytes/byte_search.rv core/bytes/byte_runs.rv core/bytes/byte_segments.rv \
-    core/bytes/utf8_decode.rv core/bytes/utf8_convert.rv
+    core/bytes/utf8_decode.rv core/bytes/utf8_text.rv core/bytes/utf8_convert.rv
 COMPILER_SOURCES += $(BYTE_SOURCES) stdlib/modules/bytes.rs stdlib/modules/bytes/byte_storage.rs \
     stdlib/modules/bytes/byte_segments.rs
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/constant_bridge.rs bootstrap/lengths.rs \

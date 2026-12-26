@@ -1092,8 +1092,14 @@ impl<T: Writer> Writer for Buffer<T> {
                 for name in contract_coverage.definitions(frozen / "core/compression/library_archive.rv")}
     assert expected and set(adapters["library"]["untouched"]) == expected
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
-    assert actual == set(adapters["library"]["source_only"])
-    assert adapters["sources"]["executed"] == len(actual)
+    # The standalone decoder shares two helpers with the SDK. The
+    # target-only measurement lacks native probes for these helpers.
+    standalone = set(adapters["library"]["source_only"])
+    shared = {"core/bytes/utf8_decode.rv/_utf8_read", "core/bytes/utf8_text.rv/_utf8_text"}
+    assert actual == standalone | shared
+    assert adapters["sources"]["executed"] == len(standalone)
+    direct.origins.update({name: name for name in shared})
+    assert contracts.source_coverage(frozen, adapters["suites"], direct)["executed"] == len(actual)
     # Force the full gate on an intentionally partial inventory. Passing
     # tests alone must not make the report show a successful full check.
     native.require_all = True

@@ -3,7 +3,13 @@
 // the maximal valid prefix of an incomplete sequence, or the single
 // invalid leading byte. Leave the next candidate for the next call.
 fn _utf8_point(bytes data, int start, int end) -> (option<int>, int) {
-    let first = byte_at(data, start);
+    _utf8_read(start,end,|i| byte_at(data,i))
+}
+
+// Borrow the source across repeated calls without taking a new shared
+// buffer reference for each scalar.
+fn _utf8_read(int start, int end, fn(int) -> int read) -> (option<int>, int) {
+    let first = read(start);
     let mut i = start + 1;
     if first < 128 { return (some(first), i); }
     if first < 0xc2 || first > 0xf4 { return (none(), i); }
@@ -13,7 +19,7 @@ fn _utf8_point(bytes data, int start, int end) -> (option<int>, int) {
     else if first >= 0xe0 { count = 2; code = first & 15; }
     while count > 0 {
         if i == end { return (none(), i); }
-        let next = byte_at(data, i);
+        let next = read(i);
         if next < 0x80 || next > 0xbf { return (none(), i); }
         // Exclude overlong forms, UTF-16 surrogates and values above U+10FFFF.
         if i == start + 1 && ((first == 0xe0 && next < 0xa0) ||

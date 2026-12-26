@@ -9,7 +9,7 @@ pub async fn rv_bytes(text: String) -> Arc<[u8]> {
     crate::bytes::rustv::rv_bytes(text)
 }
 pub async fn rv_text(bytes: Arc<[u8]>) -> Result<String, String> {
-    String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())
+    crate::bytes::rustv::rv_text(bytes)
 }
 // Scalar helpers called only within this module can leave unused async adapters.
 #[allow(dead_code, unused_parens, unused_braces, non_camel_case_types, non_snake_case)]

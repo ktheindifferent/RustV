@@ -12,6 +12,9 @@ fn check_utf8(input: &[u8]) {
     if let Ok(text) = std::str::from_utf8(input) {
         assert_eq!(&*rustv::rv_bytes(text.to_owned()), input);
     }
+    let expected = std::str::from_utf8(input).map(str::to_owned).map_err(|error| error.to_string());
+    assert_eq!(rustv::rv_text(data.clone()), expected, "{input:?}");
+    assert_eq!(rustv::rv__utf8_text(data.clone(), 0, input.len() as u64), expected, "{input:?}");
     let valid = std::str::from_utf8(input).is_ok();
     let plain = valid && !input.iter().any(|b| matches!(b, 0..=8 | 14..=31 | 127));
     assert_eq!(rustv::rv_valid_utf8(data.clone()), valid, "{input:?}");

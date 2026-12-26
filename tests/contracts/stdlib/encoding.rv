@@ -162,3 +162,26 @@ fn test_utf8_byte_storage() -> result<unit> {
         ok(())
     })
 }
+
+fn test_utf8_error_positions() -> result<unit> {
+    test.equal(encoding.text(b""),ok(""));
+    let mut bom = "";
+    text_push_codepoint(bom,0xfeff);
+    test.equal(encoding.text(hex"efbbbf0041c3a9e99baaf09f8cb1"),ok(bom+"\0Aé雪🌱"));
+    for last in [hex"80",hex"c1",hex"eda0",hex"f490",hex"ff"] {
+        test.equal(encoding.text(last),err("invalid utf-8 sequence of 1 bytes from index 0"));
+    }
+    trials(|n| {
+        let word = sample_text(n);
+        let raw = encoding.bytes(word);
+        test.equal(encoding.text(raw),ok(word));
+        let pos = int_text(bytes.len(raw));
+        let partial = [hex"c2",hex"e99b",hex"f09f8c"][n%3];
+        let prefix = bytes.concat(raw,partial);
+        test.equal(encoding.text(prefix),err("incomplete utf-8 byte sequence from index "+pos));
+        let width = int_text(bytes.len(partial));
+        test.equal(encoding.text(bytes.concat(prefix,b"X")),
+            err("invalid utf-8 sequence of "+width+" bytes from index "+pos));
+        ok(())
+    })
+}

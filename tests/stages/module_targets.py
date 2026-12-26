@@ -27,7 +27,7 @@ PARTS = {
     "autodiff": ("autodiff_ops", "autodiff_recurrent"),
     "bytes": ("byte_search", "byte_runs", "byte_segments", "utf8_decode"),
     "disk": ("disk_tables",),
-    "encoding": ("encoding_sync",),
+    "encoding": ("utf8_decode", "utf8_text", "encoding_sync"),
     "error": ("error_context",),
     "fat": ("fat_tables",),
     "http_stream": ("calendar", "utc", "http_date", "http_content", "http_response", "http_tus"),
