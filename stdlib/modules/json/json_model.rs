@@ -92,7 +92,7 @@ mod dynamic {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(not(target_family = "wasm"), any(feature = "full", feature = "portable-data")))]
 impl From<serde_json::Value> for Value {
     fn from(value: serde_json::Value) -> Self {
         use serde_json::Value as Json;
@@ -122,7 +122,7 @@ impl From<serde_json::Value> for Value {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(not(target_family = "wasm"), any(feature = "full", feature = "portable-data")))]
 impl From<Value> for serde_json::Value {
     fn from(value: Value) -> Self {
         match value.p_node {

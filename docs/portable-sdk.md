@@ -216,7 +216,7 @@ fn main() {
 }
 ```
 
-Pick a kit with `serde_json` on the desired targets. The first build uses
+Pick a kit with `--data-libs` on the desired targets to use `serde_json`. The first build uses
 the default target. The second creates one executable per target.
 
 ```sh
@@ -299,7 +299,7 @@ fn main() {
 }
 ```
 
-Use a kit with `serde_json` on the selected targets.
+Use a kit with `--data-libs` on the selected targets for `serde_json`.
 
 ```sh
 rustv1 build --programs programs.toml --all-targets --out-dir out --cache-dir cache --jobs 3
@@ -393,7 +393,7 @@ archives.
 All six 0.0.8 release kits include precompiled data libraries. Older
 0.0.3 kits require a rebuild to add them. Check for a `data-libs` line
 in the target's `sdk.version`.
-For a custom kit, add `--data-libs` while preparing it. The builder
+Custom 0.1.0 kits include `serde_json` only with `--data-libs`. Add that option when rebuilding a kit for a Rust host that imports `serde_json` or exchanges its values with `json.Value`. RustV programs can use [the JSON module](api/json.md) in either profile. The builder
 resolves features once with all selected packages. This option works
 with one or more targets. Custom builds can still select
 `--release-packages` independently.
@@ -410,6 +410,7 @@ with `--sdk-crate`. The profile can be combined with `--prebuilt-runtime`.
 
 | Library | Available in this profile |
 | --- | --- |
+| serde_json | JSON values for native Rust host compatibility |
 | rusqlite | Bundled SQLite, statement caching, progress hooks, backup and checked unsigned parameters |
 | tokio | Async file operations and Rust macros |
 

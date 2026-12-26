@@ -99,6 +99,10 @@ def check_profile(driver, packs, work, env):
                     "blake3", "rayon_core", "memmap2", "crossbeam_deque", "crossbeam_epoch",
                     "arrow_cast", "arrow_json", "arrow_ord", "lexical_core", "httpdate",
                     "tokio_tungstenite", "tungstenite", "data_encoding", "rand_chacha", "ppv_lite86"]
+        if "data-libs" in lines:
+            assert list((pack / "stdlib-deps").glob("libserde_json-*.rlib")), pack
+        else:
+            excluded.extend(["serde_json", "zmij"])
         if "headless" in lines:
             headless.append(pack)
         for crate in excluded:

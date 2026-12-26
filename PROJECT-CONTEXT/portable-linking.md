@@ -217,7 +217,7 @@ alongside `--release-packages`. The host uses SQLite, Tokio and Serde.
 `tests/programs/runtime/portable_data.rv` supplies timestamps and network strings and uses
 `std tracing` to report the result returned by the host.
 The release packager checks the manifest flag. Custom builders can
-still choose packages and the data profile independently.
+still choose packages and the data profile independently. `stdlib/modules/Cargo.toml` enables `serde_json` for `portable-data` and `full`. Guard both native value conversions in `stdlib/modules/json/json_model.rs` with those features. Ordinary portable programs use RustV for JSON without that dependency. Check `python3 tests/sdk/portable_sdk.py KIT` with both profiles.
 
 Run `python3 tests/sdk/portable_data.py KIT` to check that the driver
 exposes `rustv_data`, resolves the selected libraries and runs a typed
