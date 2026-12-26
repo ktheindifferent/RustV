@@ -864,6 +864,17 @@ impl Parser {
         Ok(tuple(items))
     }
 
+    #[cfg(rv_scanner)]
+    fn projection(&mut self, output: &mut String) -> Result<()> {
+        let tokens = syntax::shared_tokens(self.words.all.clone());
+        let field = syntax::rv_field_projection(tokens, self.words.pos as u64)
+            .map_err(|(pos, error)| { self.words.pos = pos as usize; error })?;
+        self.words.pos = field.0 as usize;
+        output.push_str(&field.1);
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn projection(&mut self, output: &mut String) -> Result<()> {
         if self.words.as_slice().first().is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())) {
             self.discard()?;
@@ -2436,6 +2447,12 @@ impl Parser {
         call
     }
 
+    #[cfg(rv_scanner)]
+    fn has_type_arguments(&self) -> bool {
+        syntax::rv_explicit_type_arguments(syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn has_type_arguments(&self) -> bool {
         let words = self.words.as_slice();
         let rest = match words {

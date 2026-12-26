@@ -363,3 +363,31 @@ fn test_compiler_data_modifiers() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_field_projections() -> result<unit> {
+    trials(|n| {
+        let value = int_text(n % 4294967296);
+        let name = "_field" + value;
+        for field in ["0", "4294967295", value] {
+            test.equal(field_projection([".", field, "."], 1), ok((2, field)));
+        }
+        for field in ["0" + value, "4294967296", value + "u32", "3_0", "0xff", "1.0"] {
+            test.equal(field_projection([field], 0),
+                err((1, f"invalid tuple index {field}. Use decimal digits without leading zeros")));
+        }
+        test.equal(field_projection([name], 0), ok((1, "p_" + name)));
+        test.equal(field_projection([".", "@}"], 1),
+            err((2, "expected an identifier before the end of the interpolation field")));
+        test.equal(field_projection(["."], 1), err((1, "unexpected end of file")));
+        test.equal(field_projection(["["], 0), err((1, "expected identifier, got [")));
+        let words = ["x", ".", name, ":", ":", "<", "int", ">"];
+        for pos in 0..9 {
+            test.equal(explicit_type_arguments(words, pos), pos == 1 || pos == 3);
+        }
+        test.equal(explicit_type_arguments([":", ".", "<"], 0), false);
+        test.equal(explicit_type_arguments([".", name, ":", ":"], 0), false);
+        test.equal(explicit_type_arguments([".", name, ":", ":", "("], 0), false);
+        test.equal(explicit_type_arguments([], n), false);
+        ok(())
+    })
+}

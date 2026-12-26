@@ -2390,7 +2390,7 @@ mod scanner {
     }
 
     // Borrow the immutable token stream across nested parser callbacks.
-    pub fn pattern_tokens(words: Arc<Vec<String>>) -> RvList<String> {
+    pub fn shared_tokens(words: Arc<Vec<String>>) -> RvList<String> {
         RvList(words)
     }
 

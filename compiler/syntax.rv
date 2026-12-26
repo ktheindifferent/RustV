@@ -284,3 +284,26 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
     }
     return ParsedPrimary(Primary::Name, next);
 }
+
+// Reads and writes use the same projection. The scanner keeps a numeric
+// token whole, including suffixes that are illegal in tuple positions.
+fn field_projection(list<text> tokens, int pos) -> result<(int,text),(int,text)> {
+    let field = type_token(tokens, pos);
+    if digit(text_byte_at(field, 0)) {
+        if (text_byte_at(field, 0) == 48 && field != "0") || !decimal_length(field) {
+            return err((pos + 1, f"invalid tuple index {field}. Use decimal digits without leading zeros"));
+        }
+        return ok((pos + 1, field));
+    }
+    let (next, name) = pattern_identifier(tokens, pos)?;
+    ok((next, "p_" + name))
+}
+
+// Look ahead before consuming a member. A qualified call can start at
+// either the separating dot or the first colon after the member name.
+fn explicit_type_arguments(list<text> tokens, int pos) -> bool {
+    let mut i = pos;
+    if type_token(tokens, pos) == "." { i += 2; }
+    type_token(tokens, i) == ":" && type_token(tokens, i + 1) == ":" &&
+        type_token(tokens, i + 2) == "<"
+}

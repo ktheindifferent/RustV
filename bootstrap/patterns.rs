@@ -652,7 +652,7 @@ impl Parser {
     fn integer_pattern(&mut self, _token: String) -> Result<Case> {
         use syntax::rv_PatternNumber::*;
         let result = syntax::rv_pattern_integer(
-            syntax::pattern_tokens(self.words.all.clone()),
+            syntax::shared_tokens(self.words.all.clone()),
             (self.words.pos - 1) as u64,
             |name| match self.declarations.constants.get(&name) {
                 None => v_Literal,
@@ -747,7 +747,7 @@ impl Parser {
     #[cfg(rv_scanner)]
     fn pattern_capture(&mut self, pattern: Case, names: &mut BTreeSet<String>) -> Result<Case> {
         let result = syntax::rv_pattern_capture(
-            syntax::pattern_tokens(self.words.all.clone()),
+            syntax::shared_tokens(self.words.all.clone()),
             self.words.pos as u64,
             |at, name| {
                 self.check_binding(&name)?;
@@ -788,7 +788,7 @@ impl Parser {
         use syntax::rv_PatternMember::*;
         let mut cases = Vec::new();
         let result = syntax::rv_pattern_items(
-            syntax::pattern_tokens(self.words.all.clone()),
+            syntax::shared_tokens(self.words.all.clone()),
             self.words.pos as u64,
             layout,
             |member| {
@@ -859,7 +859,7 @@ impl Parser {
             v_Wrapped(word) => {
                 let item = self.pattern(names, depth + 1)?;
                 let result = syntax::rv_pattern_wrapper(
-                    syntax::pattern_tokens(self.words.all.clone()), self.words.pos as u64, word,
+                    syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64, word,
                 );
                 Ok(Case::Positional(self.pattern_result(result)?, vec![item]))
             }
@@ -928,7 +928,7 @@ impl Parser {
         #[cfg(rv_scanner)]
         let rest = {
             let result = syntax::rv_pattern_fields(
-                syntax::pattern_tokens(self.words.all.clone()),
+                syntax::shared_tokens(self.words.all.clone()),
                 self.words.pos as u64,
                 |start, name, next, explicit| {
                     let start = start as usize;
@@ -1010,7 +1010,7 @@ impl Parser {
         #[cfg(rv_scanner)]
         {
             let result = syntax::rv_pattern_alternatives(
-                syntax::pattern_tokens(self.words.all.clone()),
+                syntax::shared_tokens(self.words.all.clone()),
                 self.words.pos as u64,
                 binding,
                 matches!(choices[0].shape(), Case::Any),
@@ -1224,7 +1224,7 @@ impl Parser {
     pub(super) fn condition(&mut self, scope: &Scope) -> Result<(String, Option<Scope>)> {
         let mut success = None;
         let result = syntax::rv_binding_condition(
-            syntax::pattern_tokens(self.words.all.clone()),
+            syntax::shared_tokens(self.words.all.clone()),
             self.words.pos as u64,
             |pos, binding, extend, minimum| {
                 self.words.pos = pos as usize;
