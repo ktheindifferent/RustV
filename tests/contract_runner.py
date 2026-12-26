@@ -1061,12 +1061,26 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.snapshot(extra_copy, first)
     relative = "stdlib/new/module.rv/"
     note = "core/notes.rv/note_number"
-    measured.origins = {note: note}
+    paths = "core/glob.rv/paths"
+    measured.origins = {note: note, "glob.paths": paths}
+    measured.direct[paths] = {}
     sources = contracts.source_coverage(extra_copy,
         [dict(results=dict(a=dict(hits=[note, "kernel.note_frequency"], inputs=0),
                            b=dict(hits=["kernel.note_number", "kernel.note_frequency"], inputs=1,
                                   trial_hits=["kernel.note_number"])))], measured)
     assert sources["executed"] == 2 and note in sources["shared"]
+    assert sources["targets"][note] == [note, "kernel.note_number"]
+    assert sources["targets"]["core/notes.rv/note_frequency"] == ["kernel.note_frequency"]
+    assert paths in sources["shared"] and paths in sources["missing"]
+    assert sources["targets"][paths] == [paths, "glob.paths"]
+    assert not sources["targets"].keys() & set(sources["unassigned"])
+    del measured.direct[paths]
+    # The basic measurement has hits but no detailed direct coverage.
+    partial = contracts.source_coverage(extra_copy,
+        [dict(results=dict(sample=dict(hits=[paths], inputs=1, trial_hits=[paths])))], measured)
+    assert partial["targets"][paths] == [paths, "glob.paths"]
+    assert partial["executed"] == partial["trial_executed"] == 1
+    assert paths not in partial["missing"]
     assert sources["examples_only"] == ["core/notes.rv/note_frequency"]
     assert {relative + name for name in ["future", *methods]} <= set(sources["unassigned"])
     assert sources["total"] == 2 + len(sources["missing"]) + len(sources["unassigned"])

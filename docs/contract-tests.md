@@ -99,7 +99,11 @@ If all cases pass but coverage falls short, expand **Unmet requirements**.
 Choose **Review compiler gaps** to show only functions missed in trials
 and open the first gap. **Review missing calls** and **Review source gaps**
 take you to the source list. Select a function or helper there to see the
-suites that exercise it and copy a command to run them.
+suites that exercise it and copy a command to run them. Some files
+have several entries under **Shared across targets**. For example,
+`glob.paths` opens tests that use the SDK, and `core/glob.rv/paths`
+opens the copy tested with a scripted cursor. Each name shows its own
+tests and recorded inputs.
 **Copy full check** copies the command for the displayed run, including its
 timeout. The **Tests passed** card counts the property inputs actually
 tried across all cases.
@@ -2484,7 +2488,10 @@ An optimized read can skip a function body. For example, the compiler can lower
 `bytes.len` on a newly joined buffer to exercise the SDK entry.
 
 A function shared across targets counts once here. For example, both the standard
-library and the boot kernel must run the shared CPIO reader.
+library and the boot kernel must run the shared CPIO reader. In new reports,
+`sources.targets` maps a source name in `missing`, `examples_only` or
+`shared` to the probe names used for test lookup. When the only probe
+has the same name as the source, the report omits that mapping.
 
 Some test programs also link library source files directly. Suites
 that share such a file run in the same test program. This keeps one

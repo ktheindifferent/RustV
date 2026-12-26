@@ -244,6 +244,31 @@ async function test(browser) {
     assert.equal(await page.getAttribute("tr.current", "data-name"), "stdlib.bytes");
     await page.setViewportSize({width: 1280, height: 800});
 
+    await page.goto(pathToFileURL("targets.html").href);
+    await page.click("#source-coverage > summary");
+    const targets = page.locator("#source-coverage .source-targets");
+    assert.equal(await targets.count(), 3);
+    assert.equal(await targets.filter({hasText: "bytes.len"}).getAttribute("aria-label"), "core/bytes.rv/len");
+    for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({width, height: 640});
+        assert.ok(await targets.evaluateAll(items => items.every(node =>
+            node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    for (const [key, phase] of [["bytes.len", "trial"], [helper, "outside"],
+                                ["io.write", null], ["core/bytes.rv/len", null]]) {
+        await targets.getByRole("button", {name: key, exact: true}).click();
+        assert.equal(await page.textContent("#function-name"), key);
+        if (phase) assert.equal(await page.locator("#function-suites ." + phase).count(), 1);
+        else {
+            // A current suite can still have a source reference to io.write.
+            assert.match(await page.textContent("#function-summary"), /No recorded test hits/);
+            assert.equal(await page.locator("#function-suites .trial, #function-suites .outside, " +
+                "#function-suites .recorded, #function-suites .first-replay").count(), 0);
+        }
+        await page.keyboard.press("Escape");
+    }
+    await page.setViewportSize({width: 1280, height: 800});
+
     await page.goto(pathToFileURL("linked.html").href);
     await inspect(page, "bytes.len");
     assert.match(await page.textContent("#function-summary"), /2 tests reference it · 1 matched during trials/);

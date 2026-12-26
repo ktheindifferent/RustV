@@ -265,14 +265,29 @@ fn summary(Report report) -> text {
 }
 
 fn source_group(text heading, list<text> names) -> text {
+    source_targets(heading,names,map<text,list<text>>())
+}
+
+fn source_targets(text heading, list<text> names, map<text,list<text>> targets) -> text {
     if list_len(names) == 0 { return ""; }
-    let entries = [for name in names { function_chip(name,false) }];
+    let mut entries = list<text>();
+    for name in names {
+        if let some(keys) = map_get(targets,name) {
+            let label = if list_contains(keys,name) { "" } else { f"<span>{escape(name)}</span>" };
+            let links = [for key in keys { function_chip(key,false) }];
+            let group = f"<div class='source-targets' role='group' aria-label='{escape(name)}'>";
+            push(entries,group + label + text_join(links,"") + "</div>");
+        } else {
+            push(entries,function_chip(name,false));
+        }
+    }
     f"<h3>{heading} <span>{list_len(names)}</span></h3>" +
         "<div class='chips'>" + text_join(entries,"") + "</div>"
 }
 
 fn source_summary(Sources src, list<text> direct, list<text> untouched, option<TrialCalls> calls, bool by_case) -> text {
     let examples = option_unwrap_or(src.examples_only,list<text>());
+    let targets = option_unwrap_or(src.targets,map<text,list<text>>());
     let mut detail = "";
     let mut missing_calls = list<text>();
     if let some(count) = calls {
@@ -281,6 +296,9 @@ fn source_summary(Sources src, list<text> direct, list<text> untouched, option<T
             detail = f"<p>{count.executed} of {count.total} named functions reached in input trials of a {owner}.</p>";
             missing_calls = count.missing;
         }
+    }
+    if map_len(targets) > 0 {
+        detail += "<p>Where a function has several names, choose one to see the tests and inputs recorded for that name.</p>";
     }
     let tone = if src.executed == src.total && list_len(examples) == 0 && list_len(missing_calls) == 0 { "helpers" } else { "incomplete" };
     let label = if is_some(src.trial_executed) { "Reached only outside input trials" }
@@ -295,11 +313,12 @@ fn source_summary(Sources src, list<text> direct, list<text> untouched, option<T
     f"<details class='gaps sources {tone}' id='source-coverage'><summary>{src.executed} of {src.total} RustV functions reached{info}</summary>" +
         "<p>Each function in core, stdlib and compiler counts once, including methods and private helpers.</p>" +
         detail + source_group(missed,missing_calls) +
-        source_group("Missing a probe",src.unassigned) + source_group("No test reached these functions",src.missing) +
-        source_group(label,examples) +
+        source_group("Missing a probe",src.unassigned) +
+        source_targets("No test reached these functions",src.missing,targets) +
+        source_targets(label,examples,targets) +
         source_group("Additional bodies without a hit on their target",untouched) +
         source_group("Reached only through direct source tests",direct) +
-        source_group("Shared across targets",src.shared) + "</details>"
+        source_targets("Shared across targets",src.shared,targets) + "</details>"
 }
 
 fn outcome_locations(text heading, list<Outcome> sites) -> text {

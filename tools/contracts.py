@@ -1182,23 +1182,38 @@ def source_coverage(root, suites, measurement):
                     raise ValueError(f"Ambiguous source for {key}")
             elif path in direct:
                 origins[body] = body
-    registered = Counter(origins.values())
+    registered = {}
+    for key, body in origins.items():
+        registered.setdefault(body, set()).add(key)
     if stale := registered.keys() - declared:
         raise ValueError("Unknown probe source: " + ", ".join(sorted(stale)))
-    # Credit only the results of individual tests. A directly linked
-    # companion already uses its source name, including for public bodies.
+    # Direct copies of public functions use the source name as the
+    # probe key. Keep it alongside the SDK spelling for test lookup.
+    # A second spelling cannot supply a missing probe or earn a hit.
+    for body in measurement.direct.keys() & registered.keys():
+        registered[body].add(body)
     reached = set()
     sampled = set()
     for suite in suites:
         for row in suite["results"].values():
-            bodies = {origins.get(key, key) for key in row.get("hits", ())} & registered.keys()
+            hits = row.get("hits", ())
+            bodies = {origins.get(key, key) for key in hits} & registered.keys()
+            for key in hits:
+                if key in registered:
+                    registered[key].add(key)
             reached.update(bodies)
             if row.get("inputs", 0):
                 sampled.update({origins.get(key, key) for key in row.get("trial_hits", ())} & bodies)
-    return dict(total=len(declared), executed=len(reached), missing=sorted(registered.keys() - reached),
+    missing = registered.keys() - reached
+    examples = reached - sampled
+    shared = {body for body, keys in registered.items() if len(keys) > 1}
+    # Test Lab only needs translations for bodies in the source review.
+    targets = {body: sorted(registered[body]) for body in sorted(missing | examples | shared)
+               if registered[body] != {body}}
+    return dict(total=len(declared), executed=len(reached), missing=sorted(missing),
                 unassigned=sorted(declared - registered.keys()),
-                trial_executed=len(sampled), examples_only=sorted(reached - sampled),
-                shared=sorted(name for name, count in registered.items() if count > 1))
+                trial_executed=len(sampled), examples_only=sorted(examples),
+                shared=sorted(shared), targets=targets)
 
 
 def trial_calls(suites):

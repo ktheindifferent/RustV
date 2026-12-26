@@ -1760,6 +1760,14 @@ through Test Lab to preserve all 64 bits. Compact JSON saves space in
 the bounded 8 MiB report reader. Replay must select the suite beside
 the input, even when the inspector was opened from another suite.
 
+`source_coverage` maps file and function pairs to test probe names in
+`sources.targets`. List only translations needed in source review to
+keep partial reports small. A direct copy of a public function uses
+its source key. The SDK uses its public name. Keep the keys separate in
+[the Test Lab view](../tools/test_lab/view.rv) so one copy cannot claim a
+trial hit or replay from the other. Check with `python3 tools/contracts.py stdlib.glob stdlib.glob_collect --sdk-coverage --stage 2 --cases 32`
+and `python3 tests/test_lab.py --browser`. Older reports omit the map.
+
 Run `python3 tools/contracts.py stdlib.git stdlib.test --cases 256 --seed 761399`
 after editing Git or the assertion library. Keep `git_history` in
 `FRAGMENTS` so its RustV argument construction runs against the suite’s

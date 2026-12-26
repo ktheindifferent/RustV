@@ -691,8 +691,10 @@ def verify_case_sites(work, source, page, fixture):
     refs[first] = [site]
     refs[second] = [dict(site, line=56, helper="helper<'&>")]
 
-    def render(sites, message=None):
+    def render(sites, message=None, sources=None):
         updated = dict(fixture, suites=[dict(suite, references=sites)])
+        if sources is not None:
+            updated["sources"] = sources
         source.write_text(json.dumps(updated), encoding="utf-8")
         before = page.read_bytes()
         result = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
@@ -709,6 +711,23 @@ def verify_case_sites(work, source, page, fixture):
     assert "data-line='18'" in html and "helper<'&>" not in html
     if "--browser" in sys.argv:
         (work / "linked.html").write_text(html, encoding="utf-8")
+    # Shared bodies have distinct keys for the SDK and a linked copy.
+    # Preserve the identity key only when that copy actually exists.
+    body = "core/bytes.rv/len"
+    outside = "core/fixture.rv/<only>"
+    missing = "core/streams.rv/Output.write"
+    targets = {body: ["bytes.len", body], outside: ["core/example.rv/<tag>"], missing: ["io.write"]}
+    sources = dict(fixture["sources"], shared=[body], targets=targets)
+    render(refs, sources=sources)
+    html = page.read_text(encoding="utf-8")
+    assert "class='source-targets'" in html and f">{body}</button>" in html
+    assert f"<span>{missing}</span>" in html and f">{missing}</button>" not in html
+    assert "core/fixture.rv/&lt;only&gt;" in html and "<tag>" not in html
+    if "--browser" in sys.argv:
+        (work / "targets.html").write_text(html, encoding="utf-8")
+    for changes in ({body: []}, {body: ["bytes.len"]}, {body: ["bytes.len"] * 2},
+                    {missing: [""]}, {missing: ["bytes.len"]}, {"not.listed": ["other.name"]}):
+        render(refs, b"Invalid RustV source targets", dict(sources, targets={**targets, **changes}))
     # Only the second case has a reference but only the first hit bytes.len.
     render({**refs, first: []}, b"Invalid direct call trial coverage")
     for invalid in [{}, dict(refs, unknown=[]), {**refs, first: [site, site]},

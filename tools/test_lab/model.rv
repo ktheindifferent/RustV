@@ -25,7 +25,8 @@ json sparse struct Coverage(int lines, int hit, int branches, int taken, list<te
                             option<int> trial_taken);
 json struct Entries(int public, int executed, list<text> missing);
 json sparse struct Sources(int total, int executed, list<text> missing, list<text> unassigned,
-                           list<text> shared, option<list<text>> examples_only, option<int> trial_executed);
+                           list<text> shared, option<list<text>> examples_only, option<int> trial_executed,
+                           option<map<text,list<text>>> targets);
 json sparse struct Library(int public, int executed, int helpers, int observed, list<text> missing,
                            list<text> untouched, option<list<text>> source_only);
 json sparse struct FullCheck(bool passed, list<text> gaps, option<bool> require_compiler_trials,
@@ -316,6 +317,30 @@ fn manifest_path(text name) -> bool {
         parts[0] == "stdlib" || text.starts_with(name,"tests/contracts/"))
 }
 
+// Source review uses file names. A test records the exact name of each
+// probe, which can differ between the SDK, kernel and a direct copy.
+fn valid_source_targets(Sources src) -> bool {
+    let some(targets) = src.targets else { return true; };
+    let outside = option_unwrap_or(src.examples_only,list<text>());
+    let shared = set_from(src.shared);
+    let mut listed = set_from(src.missing);
+    if set_len(listed) != list_len(src.missing) || set_len(shared) != list_len(src.shared) { return false; }
+    for body in outside { if !set_insert(listed,body) { return false; } }
+    for body in src.unassigned {
+        if set_contains(listed,body) || set_contains(shared,body) { return false; }
+    }
+    let mut seen = set<text>();
+    for body, names in targets {
+        if body == "" || list_len(names) == 0 ||
+           !(set_contains(listed,body) || set_contains(shared,body)) ||
+           (list_len(names) > 1) != set_contains(shared,body) { return false; }
+        for name in names {
+            if name == "" || !set_insert(seen,name) { return false; }
+        }
+    }
+    true
+}
+
 fn read_report(path file) -> result<Report> {
     let report = json.decode::<Report>(fs.read_text_bounded(file, 8388608)?)?;
     if let some(id) = report.source_id {
@@ -415,6 +440,7 @@ fn read_report(path file) -> result<Report> {
            list_len(option_unwrap_or(src.examples_only,list<text>())) > src.executed {
             return err("Invalid RustV source coverage.");
         }
+        if !valid_source_targets(src) { return err("Invalid RustV source targets."); }
         if let some(count) = src.trial_executed {
             if count > src.executed || src.executed - count != list_len(option_unwrap_or(src.examples_only,list<text>())) {
                 return err("Invalid RustV trial coverage.");
