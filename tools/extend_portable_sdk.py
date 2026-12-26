@@ -150,6 +150,7 @@ def extend(pack, compiler, identity, packages, driver, work):
             env["RUSTV_CORE_DIR"] = str(work)
         kernel = {
             "clock_metrics": "clock_state",
+            "directory_reader": "directory_batch",
             "pressure_metrics": "pressure_scope",
             "sqlite_store": "sqlite_policy",
         }.get(name)

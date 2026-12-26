@@ -176,7 +176,7 @@ def native_build(stage, work, target, profile, compiler, version):
     if profile == "gitbox":
         subprocess.run([seed, "emit-sync", *sdk_packages.LIBRARY_ARCHIVE_SOURCES,
                         "-o", work / "library_archive.rs"], check=True)
-        for stem in ("host_counters", "volume_roots", "clock_state", "pressure_scope"):
+        for stem in ("directory_batch", "host_counters", "volume_roots", "clock_state", "pressure_scope"):
             subprocess.run([seed, "emit-sync", sdk_packages.core_source(stem),
                             "-o", work / f"{stem}.rs"], check=True)
         subprocess.run([seed, "emit-sync", "--slices", *sdk_packages.COMPRESSION_SOURCES,

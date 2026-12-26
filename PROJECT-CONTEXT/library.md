@@ -811,7 +811,13 @@ preserves errors other than a missing directory. Regular file reads
 derive age and byte count from the open handle, with a one-byte probe
 to detect growth. The
 [guide](../docs/api/directory_reader.md) describes the limits of these
-observations. Run the native package tests and
+observations. [RustV](../core/fs/directory_batch.rv) validates the limit
+before the cursor lock, counts both successes and failures and requests
+one byte beyond the open file length. The host returns no observation
+only at EOF. It must keep native handles, link flags and the byte buffer.
+Run `python3 tools/contracts.py stdlib.directory_batch` and
+`make build/directory_batch.rs build/mount_table.rs build/vendor.toml`,
+then `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p directory_reader` and
 `python3 tests/sdk/extend_portable_sdk.py SDK --package directory_reader`
 on a compatible kit without this binding. Both drivers compile
 `tests/programs/packages/directory_reader.rv` for each pack. Native probes include future

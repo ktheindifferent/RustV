@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Validate before acquiring the shared cursor. A rejected request cannot
+// block behind a read or consume the next entry.
+fn _directory_limit(int limit) -> result<unit> {
+    if limit == 0 || limit > 4096 {
+        return err("directory batch limit must be between 1 and 4096");
+    }
+    ok(())
+}
+
+struct _DirectoryProgress(int skipped, bool finished);
+
+// An observation consumes one slot even if metadata was unavailable.
+// At an exact boundary leave the next item for the next caller.
+fn _directory_visit(int limit, mut fn() -> option<bool> advance) -> _DirectoryProgress {
+    let mut skipped = 0;
+    for i in 0..limit {
+        if let some(visible) = advance() {
+            if !visible { skipped += 1; }
+        } else { return _DirectoryProgress(skipped,true); }
+    }
+    _DirectoryProgress(skipped,false)
+}
+
+// Test link identity first, without following a directory link.
+fn _directory_kind(bool link, bool file, bool folder) -> text {
+    if link { return "symlink"; }
+    if file { return "file"; }
+    if folder { return "directory"; }
+    "other"
+}
+
+// Check the opened handle before reading bytes. On Windows, a reparse
+// point can also carry the regular-file attribute.
+fn _directory_file(bool regular, int size, int maximum, bool reparse) -> result<unit> {
+    if !regular || size > maximum {
+        return err("expected a regular file within the byte limit");
+    }
+    if reparse { return err("expected a regular file"); }
+    ok(())
+}
+
+// Probe one extra byte for growth and require the exact original size.
+fn _directory_sample(int expected, mut fn(int) -> result<int> read) -> result<unit> {
+    if expected == 18446744073709551615 { return err("file is too large"); }
+    let actual = read(expected+1)?;
+    if actual != expected { return err("file size changed during read"); }
+    ok(())
+}

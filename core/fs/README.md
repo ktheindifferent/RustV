@@ -31,6 +31,9 @@ Work with paths and files. Import with `use std fs;`.
 
 ## Source files
 
+[`directory_batch.rv`](directory_batch.rv) checks batch sizes and regular file
+reads for the [directory reader](../../stdlib/packages/directory_reader/).
+
 [`fs.rv`](fs.rv) [`file_identity.rv`](file_identity.rv) [`fs_lexical.rv`](fs_lexical.rv) [`fs_paths.rv`](fs_paths.rv) [`fs_read.rv`](fs_read.rv) [View all sources](.)
 
 ## Tests
@@ -41,4 +44,5 @@ Run from the repository root after building stage 2.
 
 ```sh
 python3 tools/contracts.py stdlib.fs stdlib.fs_bounds stdlib.filesystem --stage 2
+python3 tools/contracts.py stdlib.directory_batch --stage 2
 ```

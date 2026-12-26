@@ -6,6 +6,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+include!(concat!(env!("RUSTV_CORE_DIR"), "/directory_batch.rs"));
+
 #[derive(Clone)]
 pub struct Reader(Arc<Mutex<Option<ReadDir>>>);
 
@@ -77,26 +79,26 @@ fn visit<T>(
     limit: u64,
     mut observe: impl FnMut(fs::DirEntry) -> std::io::Result<T>,
 ) -> Result<(Vec<T>, u64, bool), String> {
-    if !(1..=4096).contains(&limit) {
-        return Err("directory batch limit must be between 1 and 4096".into());
-    }
+    rustv::rv__directory_limit(limit)?;
     let mut cursor = reader
         .0
         .lock()
         .map_err(|_| "directory reader unavailable")?;
     let mut entries = Vec::new();
-    let mut skipped = 0;
-    for _ in 0..limit {
-        let Some(entry) = cursor.as_mut().and_then(Iterator::next) else {
-            *cursor = None;
-            break;
-        };
+    let progress = rustv::rv__directory_visit(limit, || {
+        let entry = cursor.as_mut()?.next()?;
         match entry.and_then(&mut observe) {
-            Ok(item) => entries.push(item),
-            Err(_) => skipped += 1,
+            Ok(item) => {
+                entries.push(item);
+                Some(true)
+            }
+            Err(_) => Some(false),
         }
+    });
+    if progress.p_finished {
+        *cursor = None;
     }
-    Ok((entries, skipped, cursor.is_none()))
+    Ok((entries, progress.p_skipped, progress.p_finished))
 }
 
 fn read_paths(reader: Reader, limit: u64) -> Result<Paths, String> {
@@ -111,18 +113,14 @@ fn read_paths(reader: Reader, limit: u64) -> Result<Paths, String> {
 fn read_batch(reader: Reader, limit: u64) -> Result<Batch, String> {
     let (entries, skipped, finished) = visit(reader, limit, |entry| {
         let metadata = entry.metadata()?;
-        let kind = if metadata.file_type().is_symlink() {
-            "symlink"
-        } else if metadata.is_file() {
-            "file"
-        } else if metadata.is_dir() {
-            "directory"
-        } else {
-            "other"
-        };
+        let kind = rustv::rv__directory_kind(
+            metadata.file_type().is_symlink(),
+            metadata.is_file(),
+            metadata.is_dir(),
+        );
         Ok(Entry {
             p_path: entry.path(),
-            p_kind: kind.into(),
+            p_kind: kind,
             p_size: metadata.len(),
             p_age_seconds: age(&metadata),
         })
@@ -161,17 +159,15 @@ fn sample(path: &Path, maximum: u64) -> Result<Sample, String> {
     }
     let file = options.open(path).map_err(|e| e.to_string())?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_file() || metadata.len() > maximum {
-        return Err("expected a regular file within the byte limit".into());
-    }
     #[cfg(windows)]
-    {
+    let reparse = {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err("expected a regular file".into());
-        }
-    }
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    rustv::rv__directory_file(metadata.is_file(), metadata.len(), maximum, reparse)?;
     let bytes = checked_bytes(file, metadata.len())?;
     Ok(Sample {
         p_data: bytes.into(),
@@ -179,15 +175,15 @@ fn sample(path: &Path, maximum: u64) -> Result<Sample, String> {
     })
 }
 
-fn checked_bytes(file: impl Read, expected: u64) -> Result<Vec<u8>, String> {
-    let cap = expected.checked_add(1).ok_or("file is too large")?;
+fn checked_bytes(mut file: impl Read, expected: u64) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
-    file.take(cap)
-        .read_to_end(&mut data)
-        .map_err(|e| e.to_string())?;
-    if data.len() as u64 != expected {
-        return Err("file size changed during read".into());
-    }
+    rustv::rv__directory_sample(expected, |cap| {
+        (&mut file)
+            .take(cap)
+            .read_to_end(&mut data)
+            .map(|n| n as u64)
+            .map_err(|e| e.to_string())
+    })?;
     Ok(data)
 }
 

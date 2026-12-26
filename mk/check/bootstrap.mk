@@ -399,6 +399,8 @@ check-bootstrap: compiler build/rustv2 build/sdl_slices.rs build/sound.rs build/
 	cmp build/file_identity.rs build/file_identity-stage2.rs
 	build/rustv2 emit-sync core/fs/tree_walk.rv -o build/tree_walk-stage2.rs
 	cmp build/tree_walk.rs build/tree_walk-stage2.rs
+	build/rustv2 emit-sync core/fs/directory_batch.rv -o build/directory_batch-stage2.rs
+	cmp build/directory_batch.rs build/directory_batch-stage2.rs
 	python3 tests/stages/calendar_time.py
 	python3 tests/stages/glob_paths.py
 	python3 tests/stages/windows_arguments.py

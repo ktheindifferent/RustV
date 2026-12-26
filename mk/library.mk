@@ -97,7 +97,7 @@ build/toml.rs: $(TOML_SOURCES)
 build/file_time.rs: $(UTC_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(UTC_SOURCES))
 
-build/file_identity.rs build/tree_walk.rs: build/%.rs: core/fs/%.rv build/rustv0 $(GENERATOR_RULES)
+build/file_identity.rs build/tree_walk.rs build/directory_batch.rs: build/%.rs: core/fs/%.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 CLI_HELPERS := $(sort $(wildcard core/cli/cli_*.rv))
@@ -390,7 +390,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
     build/service.rs build/stats_series.rs build/fs_read.rs build/io_read.rs build/io_write.rs \
     build/io_frame.rs build/error.rs build/json_scan.rs build/regex_template.rs build/seeded.rs build/color.rs \
     build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs \
-    build/file_identity.rs build/tree_walk.rs build/http_policy.rs
+    build/file_identity.rs build/tree_walk.rs build/directory_batch.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/websocket.rs build/tls_io.rs \

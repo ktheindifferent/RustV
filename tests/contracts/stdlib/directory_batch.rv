@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_directory_batches() -> result<unit> {
+    trials(|n| {
+        test.equal(is_ok(_directory_limit(n)),n>=1 && n<=4096);
+        test.expect(is_ok(_directory_limit(4096)) && is_err(_directory_limit(4097)),"batch cap");
+        let limit = 1+n%128;
+        let count = (n/7)%140;
+        let mut pos = 0;
+        let mut attempts = 0;
+        let progress = _directory_visit(limit,|| {
+            attempts += 1;
+            if pos == count { return none(); }
+            pos += 1;
+            some(pos%3 != 0)
+        });
+        let finished = progress.finished;
+        test.equal(finished,count<limit);
+        test.equal(pos,if count<limit { count } else { limit });
+        test.equal(progress.skipped,pos/3);
+        test.equal(attempts,if finished { count+1 } else { limit });
+        let mut remaining = limit;
+        let failures = _directory_visit(limit,|| {
+            remaining -= 1;
+            some(false)
+        });
+        test.equal((failures.skipped,failures.finished),(limit,false));
+        test.equal(remaining,0);
+        let empty = _directory_visit(limit,|| none());
+        test.equal((empty.skipped,empty.finished),(0,true));
+        ok(())
+    })
+}
+
+fn test_directory_handles() -> result<unit> {
+    trials(|n| {
+        let folder = n%2 == 0;
+        test.equal(_directory_kind(true,true,folder),"symlink");
+        test.equal(_directory_kind(false,true,folder),"file");
+        test.equal(_directory_kind(false,false,folder),if folder { "directory" } else { "other" });
+        test.expect(is_ok(_directory_file(true,n,n,false)),"inside limit");
+        test.expect(is_err(_directory_file(true,n,n,true)),"reparse point");
+        test.expect(is_err(_directory_file(false,n,n,false)),"nonregular");
+        if n>0 { test.expect(is_err(_directory_file(true,n,n-1,false)),"oversized file"); }
+        ok(())
+    })
+}
+
+fn test_directory_size_probe() -> result<unit> {
+    trials(|n| {
+        let mut calls = 0;
+        let result = _directory_sample(n,|limit| {
+            calls += 1;
+            test.equal(limit,n+1);
+            ok(n)
+        });
+        if n==18446744073709551615 {
+            test.equal(calls,0);
+            test.equal(result,err("file is too large"));
+        } else {
+            test.equal(calls,1);
+            test.expect(is_ok(result),"stable size");
+            test.equal(_directory_sample(n,|limit| ok(limit)),err("file size changed during read"));
+            if n>0 { test.expect(is_err(_directory_sample(n,|_| ok(n-1))),"shortened file"); }
+            test.equal(_directory_sample(n,|_| err("read failure")),err("read failure"));
+        }
+        ok(())
+    })
+}

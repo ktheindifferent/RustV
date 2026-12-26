@@ -144,6 +144,7 @@ COMPANIONS = {
     "stdlib.net_lifetime": ("net_lifetime",),
     "stdlib.http_request": ("http_link", "http_request"),
     "stdlib.http_retry": ("calendar", "http_date", "http_retry"),
+    "stdlib.directory_batch": ("directory_batch",),
     "stdlib.identity": ("file_identity",),
     "stdlib.inotify": ("inotify",),
     "stdlib.io_policy": ("io_read",),
