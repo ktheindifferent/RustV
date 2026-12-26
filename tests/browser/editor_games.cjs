@@ -89,7 +89,10 @@ async function test() {
     await run();
     assert.equal(opened.length, 2);
     assert.equal(played.length, 1);
-    assert.deepEqual(fs.readdirSync(path.join(dir, name)).sort(), ['RustV.toml', 'flight_test.rv', 'main.rv']);
+    assert.deepEqual(fs.readdirSync(path.join(dir, name)).sort(), ['.gitignore', 'RustV.toml', 'flight_test.rv', 'main.rv']);
+    for (const project of [orchard, path.join(dir, name)]) {
+        assert.equal(fs.readFileSync(path.join(project, '.gitignore'), 'utf8'), '/.env\n/.env.*\n!/.env.example\n');
+    }
     console.log('Lantern picker passed trust, folder selection, cancellation, existing files, recordings and tests');
 }
 test().finally(() => fs.rmSync(dir, {recursive: true, force: true})).catch(error => {

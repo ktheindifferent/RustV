@@ -158,7 +158,8 @@ document is open. Keep the starter list in `bootstrap/starters.rs`.
 same configured compiler for creation. Reserve an unused child directory
 inside a trusted workspace. The user chooses whether to preview.
 Run `node tests/browser/editor_games.cjs build/rustv1` for the prompts and generated
-files. The VSIX allowlist lives in `tools/package_extension.py`.
+files. Check both plain and recorded projects for the same environment
+ignore rules as `tests/sdk/launch.py`. The VSIX allowlist lives in `tools/package_extension.py`.
 
 ## Project inspection
 
