@@ -6,23 +6,23 @@ use std encoding;
 use std random;
 use std json;
 
-struct Assets(text shell, text css, text script);
+struct Assets(text shell, text css, text script, list<Rule> rules);
 
 fn assets() -> result<Assets> {
     let shell = fs.read_text_bounded(path("tools/test_lab/index.html"),65536)?;
     let css = fs.read_text_bounded(path("tools/test_lab/lab.css"),131072)?;
     let script = fs.read_text_bounded(path("tools/test_lab/lab.js"),131072)?;
-    ok(Assets(shell,css,script))
+    ok(Assets(shell,css,script,read_rules(embed_text("checks.tsv"))))
 }
 
-fn report_page(Assets files, Report catalog, Report report, option<Report> baseline) -> text {
+fn report_page(Assets files, ApiSources api, Report catalog, Report report, option<Report> baseline) -> text {
     let styled = text_replace(files.shell,"<link rel=\"stylesheet\" href=\"/lab.css\">","<style>"+files.css+"</style>");
     let offline = text_replace(styled,"<script src=\"/lab.js\" defer></script>","<script defer>"+files.script+"</script>");
-    text_replace(offline,"<!-- report -->",render(catalog,[report],0,baseline,none()))
+    text_replace(offline,"<!-- report -->",render(catalog,[report],0,baseline,none(),api,files.rules))
 }
 
-fn save_report(Assets files, Report catalog, Report report, option<Report> baseline) -> result<unit> {
-    let page = report_page(files,catalog,report,baseline);
+fn save_report(Assets files, ApiSources api, Report catalog, Report report, option<Report> baseline) -> result<unit> {
+    let page = report_page(files,api,catalog,report,baseline);
     fs.replace_text(path("build/contracts/index.html"),page)?;
     fs.replace_text(path("build/contracts/last.json"),json.encode_record(report)?)
 }
@@ -36,7 +36,7 @@ fn main() -> result<unit> {
     if (count == 2 || (count == 4 && argv[2] == path("--baseline"))) && argv[0] == path("--export") {
         let report = read_report(argv[1])?;
         let baseline = if count == 4 { some(read_report(argv[3])?) } else { none() };
-        save_report(files,catalog,report,baseline)?;
+        save_report(files,public_api(),catalog,report,baseline)?;
         print("Saved build/contracts/index.html");
         return ok(());
     }
@@ -48,7 +48,7 @@ fn main() -> result<unit> {
     if let ok(last) = read_report(path("build/contracts/last.json")) {
         push(history,last);
     }
-    let initial = Session(catalog,history,0,0,false,none(),none(),0,0,"","",[]);
+    let initial = Session(catalog,public_api(),history,0,0,false,none(),none(),0,0,"","",[]);
     task.slot_publish(session,0,initial);
     let site = Site(server.address,key,session,files);
     let handler: fn(http.Request) -> result<http.Reply> = |request| route(request,site);

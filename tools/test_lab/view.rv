@@ -33,7 +33,7 @@ fn metric(text label, text glyph, text tone, int value, int total, text hint) ->
         f"<div class='score'><strong>{score}</strong><b>{percent}</b></div>{bar}<p>{hint}</p></article>"
 }
 
-fn metrics(Report catalog, Report shown) -> text {
+fn metrics(Report catalog, Report shown, Directory index) -> text {
     let mut passed = 0;
     let mut failed = 0;
     let mut inputs = 0;
@@ -65,12 +65,11 @@ fn metrics(Report catalog, Report shown) -> text {
         out += metric("Library entries","branch","blue",lib.executed,lib.public,
             f"{lib.observed} of {lib.helpers} additional bodies hit");
     } else {
-        let count = entry_count(shown);
         let mut hint = f"{shown.stdlib} std";
         if let some(kernels) = shown.kernels { hint += f" · {kernels} kernel"; }
         if let some(lantern) = shown.lantern_exports { hint += f" · {lantern} Lantern"; }
-        out += metric("Direct calls","branch","blue",count-list_len(shown.missing),count,
-            hint + f" · {shown.compiler} compiler");
+        out += metric("Direct calls","branch","blue",index.tested,index.referenced,
+            "All direct tests passing on current sources<br>Inventory · " + hint + f" · {shown.compiler} compiler");
     }
     if let some(kernel) = shown.kernel {
         out += metric("Kernel entries","kernel","teal",kernel.executed,kernel.public,
@@ -88,8 +87,13 @@ fn metrics(Report catalog, Report shown) -> text {
         out += metric("Compiler lines","code","purple",cov.hit,cov.lines,lines);
         out += metric("Branch outcomes","fork","amber",cov.taken,cov.branches,outcomes);
     } else {
-        out += metric("Compiler lines","code","purple",0,0,"Run a compiler suite");
-        out += metric("Branch outcomes","fork","amber",0,0,"Run a compiler suite");
+        let counts = index.totals;
+        let status = if counts.failed > 0 { "red" } else { "teal" };
+        let pending = counts.cases - counts.failed - counts.passed;
+        out += metric("Safety checks","shield",status,counts.passed,counts.cases,
+            f"{counts.failed} failed · {pending} not run on current sources");
+        out += metric("Measured hits","code","purple",index.reached,list_len(index.entries),
+            "Functions with recorded test hits on current sources");
     }
     let layout = if is_some(shown.kernel) && is_some(shown.lantern) { "metrics expanded six" }
         else if is_some(shown.kernel) || is_some(shown.lantern) { "metrics expanded five" }
@@ -643,7 +647,8 @@ fn requirement_actions(Report report, FullCheck check) -> text {
     "<div class='review-actions'>" + text_join(actions,"") + "</div>"
 }
 
-fn render(Report catalog, list<Report> history, int index, option<Report> baseline, option<int> session) -> text {
+fn render(Report catalog, list<Report> history, int index, option<Report> baseline, option<int> session,
+          ApiSources api, list<Rule> rules) -> text {
     let shown = option_unwrap_or(list_get(history,index),catalog);
     let reports = map[for suite in shown.suites { (suite.name,suite) }];
     let mut out = list<text>();
@@ -681,7 +686,9 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
                 "<button class='small' data-format='json' title='Save this run for later comparison'>Save JSON</button></div>");
         }
     }
-    push(out,"</div>" + source_notice(catalog,shown,reports) + metrics(catalog,shown));
+    let directory_view = directory(api, catalog, shown, reports, rules);
+    push(out,directory_data(directory_view));
+    push(out,"</div>" + source_notice(catalog,shown,reports) + metrics(catalog,shown,directory_view));
     push(out,preview_inputs(catalog,shown));
     if let some(check) = shown.full_check {
         if check.passed && check.require_compiler_trials != some(true) {

@@ -29,6 +29,34 @@ The [RustV server](../tools/test_lab/main.rv) listens on the local
 loopback interface. Keep the session link private. Anyone with access
 to the local service and its key can run tests. Stop it with Ctrl+C.
 
+Use **Functions** to look up a call without knowing its suite. Press
+`/` to search by name, parameter, return type or target. Choose a module
+or select a family such as **SDK** or **Lantern**. For example, search
+for `postgres.connect`, open the signature and select a reviewed check
+to see its test. Use **Clear filters** to start another search.
+
+Read the three columns separately.
+
+- **Direct tests** counts cases that name the function, including calls
+  through a local test helper. One failed case marks the row failed.
+  Some passing cases with others unrun give a partial result.
+- **Execution** shows hits recorded by the runner, including indirect
+  calls. A trial hit came from an input trial. **No hit recorded** also
+  covers runs without probes. Enable measurement in **Configure** to
+  collect evidence for library bodies.
+- **Safety** covers the specific assertions listed under **Safety**.
+  Filter by category to inspect input validation, resource limits,
+  security, integrity or concurrency checks. **No safety check** finds
+  functions that still need review. A passing result describes the
+  tested inputs and conditions. It cannot certify arbitrary programs
+  or prove the absence of vulnerabilities.
+
+The index uses the current checkout. A report with a different or
+missing source identifier can still be inspected under **Suites**.
+Its results do not count towards the current function or safety totals.
+Offline HTML keeps the index and checks captured at export time.
+Use **Suites** to configure or run tests.
+
 Before a run, Test Lab labels cases as **Property** or **Fixed example**.
 Use **All properties** to find suites where every test takes generated
 inputs. **Has examples** finds suites with at least one fixed example.

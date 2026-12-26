@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A passing example, a measured call and a reviewed safety property
+// answer distinct questions. Keep their provenance visible in every view.
+use std json;
+use std text;
+
+struct Rule(text category, text suite, text check, list<text> names, text title);
+json struct Assessment(text category, text suite, text check, list<text> names, text title,
+                       text status, int inputs, list<text> observed, list<text> sampled);
+json struct ResultCounts(int cases, int passed, int failed);
+struct Evidence(ResultCounts tests, ResultCounts safety, int hits, int trials);
+json struct FunctionReview(Declaration api, text key, text result, text safety, text execution,
+                           ResultCounts tests, ResultCounts checks, int hits, int trials);
+json struct Directory(list<FunctionReview> entries, list<Assessment> checks, bool complete,
+                      int api_count, int omitted, text source, int referenced, int reached,
+                      int tested, int protected_calls, ResultCounts totals);
+
+// Rules are reviewed declarations, never guessed from name fragments.
+// An incomplete or duplicate row cannot contribute to a positive count.
+fn read_rules(text source) -> list<Rule> {
+    let mut rows = list<Rule>();
+    let mut seen = set<text>();
+    for line in text_split(source, "\n") {
+        if line == "" || text.starts_with(line, "#") { continue; }
+        let parts = text_split(line, "\t");
+        if list_len(parts) != 5 || list_contains(parts, "") { continue; }
+        let key = parts[1] + "/" + parts[2];
+        if set_contains(seen, key) { continue; }
+        set_insert(seen, key);
+        let targets = text_split(parts[3], " ");
+        if list_contains(targets, "") || set_len(set_from(targets)) != list_len(targets) { continue; }
+        push(rows, Rule(parts[0], parts[1], parts[2], targets, parts[4]));
+    }
+    rows
+}
+
+// Validate the reviewed targets against references in this exact case.
+// An unrelated call to the same function in a different case is insufficient.
+fn linked_rule(Rule rule, Suite suite) -> bool {
+    if rule.suite != suite.name || !list_contains(suite.cases, rule.check) { return false; }
+    let some(refs) = suite.references else { return false; };
+    let some(sites) = map_get(refs, rule.check) else { return false; };
+    let names = set[for site in sites { site.name }];
+    for name in rule.names {
+        if !set_contains(names, name) { return false; }
+    }
+    true
+}
+
+// A saved report can predate the current catalog. Without matching
+// source identifiers the current checks start with no earned results.
+fn evidence_source(Report catalog, Report shown) -> text {
+    if is_none(shown.seconds) { return "unrun"; }
+    if is_none(shown.source_id) || is_none(catalog.source_id) { return "unknown"; }
+    if shown.source_id != catalog.source_id { return "stale"; }
+    "current"
+}
+
+// Zero is used only for observed counts. A lack of assertions does
+// not mean every assertion passed.
+fn empty_counts() -> ResultCounts { ResultCounts(0, 0, 0) }
+
+// Count one case once, regardless of the number of calls it contains.
+fn add_case(mut ResultCounts counts, option<Check> outcome) -> ResultCounts {
+    counts.cases += 1;
+    if let some(check) = outcome {
+        if check.passed { counts.passed += 1; }
+        else { counts.failed += 1; }
+    }
+    counts
+}
+
+// Partial execution cannot turn a collection of checks green.
+fn count_status(ResultCounts counts) -> text {
+    if counts.cases == 0 { return "missing"; }
+    if counts.failed > 0 { return "failed"; }
+    if counts.passed == counts.cases { return "passed"; }
+    if counts.passed > 0 { return "partial"; }
+    "pending"
+}
+
+// Restrict execution evidence to the named functions in this exact case.
+fn assessment(Rule rule, option<Check> outcome) -> Assessment {
+    let mut hits = list<text>();
+    let mut sampled = list<text>();
+    let mut inputs = 0;
+    if let some(check) = outcome {
+        inputs = option_unwrap_or(check.inputs, 0);
+        let measured = set_from(option_unwrap_or(check.hits, list<text>()));
+        let trials = set_from(option_unwrap_or(check.trial_hits, list<text>()));
+        for name in rule.names {
+            if set_contains(measured, name) { push(hits, name); }
+            if set_contains(measured, name) && set_contains(trials, name) { push(sampled, name); }
+        }
+    }
+    let state = count_status(add_case(empty_counts(), outcome));
+    Assessment(rule.category, rule.suite, rule.check, rule.names, rule.title, state, inputs, hits, sampled)
+}
+
+// Only current cases and their exact references supply test results.
+// Execution can also come from an indirect hit in another test.
+fn collect_evidence(Report catalog, map<text, Suite> reports, list<Rule> rules)
+    -> (map<text, Evidence>, list<Assessment>, ResultCounts) {
+    let mut data = map<text, Evidence>();
+    let mut assessments = list<Assessment>();
+    let mut summary_counts = empty_counts();
+    let empty = Evidence(empty_counts(), empty_counts(), 0, 0);
+    let mut indexed = map<text, Rule>();
+    for rule in rules { put(indexed, rule.suite + "/" + rule.check, rule); }
+    for suite in catalog.suites {
+        let refs = option_unwrap_or(suite.references, map<text, list<CaseSite>>());
+        let mut results = map<text, Check>();
+        if let some(run) = map_get(reports, suite.name) {
+            if run.source == suite.source { results = option_unwrap_or(run.results, map<text, Check>()); }
+        }
+        for name in suite.cases {
+            let outcome = map_get(results, name);
+            if let some(check) = outcome {
+                let sampled = set_from(option_unwrap_or(check.trial_hits, list<text>()));
+                if let some(hits) = check.hits {
+                    for hit in hits {
+                        let mut info = option_unwrap_or(map_get(data, hit), empty);
+                        info.hits += 1;
+                        if set_contains(sampled, hit) { info.trials += 1; }
+                        put(data, hit, info);
+                    }
+                }
+            }
+            let sites = option_unwrap_or(map_get(refs, name), list<CaseSite>());
+            let references = set[for site in sites { site.name }];
+            for target in references {
+                let mut info = option_unwrap_or(map_get(data, target), empty);
+                info.tests = add_case(info.tests, outcome);
+                put(data, target, info);
+            }
+            let some(rule) = map_get(indexed, suite.name + "/" + name) else { continue; };
+            if !linked_rule(rule, suite) { continue; }
+            summary_counts = add_case(summary_counts, outcome);
+            push(assessments, assessment(rule, outcome));
+            for target in rule.names {
+                let mut info = option_unwrap_or(map_get(data, target), empty);
+                info.safety = add_case(info.safety, outcome);
+                put(data, target, info);
+            }
+        }
+    }
+    (data, assessments, summary_counts)
+}
+
+// An actual measured miss needs a probe. Without a hit the per-test
+// records alone cannot establish whether a function was instrumented.
+fn execution_status(Evidence evidence) -> text {
+    if evidence.trials > 0 { return "trial"; }
+    if evidence.hits > 0 { return "hit"; }
+    "unknown"
+}
+
+// Include every indexed API, then add compiler and kernel functions
+// unique to the runner. Never turn a programmed reference into a hit.
+fn directory(ApiSources api, Report catalog, Report shown, map<text, Suite> reports,
+             list<Rule> rules) -> Directory {
+    let source = evidence_source(catalog, shown);
+    let current = if source == "current" { reports } else { map<text, Suite>() };
+    let (data, checks, totals) = collect_evidence(catalog, current, rules);
+    let mut referenced = set_from(catalog.missing);
+    for suite in catalog.suites {
+        for name in suite.calls { set_insert(referenced, name); }
+    }
+    let mut declarations = map<text, Declaration>();
+    for name, api_entry in api.calls {
+        put(declarations, contract_key(name, referenced), api_entry);
+    }
+    for name in referenced {
+        if !map_contains(declarations, name) {
+            put(declarations, name, contract_declaration(name));
+        }
+    }
+    let mut names = map_keys(declarations);
+    list_sort(names);
+    let mut rows = list<FunctionReview>();
+    let mut reached = 0;
+    let mut tested = 0;
+    let mut protected_calls = 0;
+    let mut linked = 0;
+    let empty = Evidence(empty_counts(), empty_counts(), 0, 0);
+    for key in names {
+        let some(item) = map_get(declarations, key) else { continue; };
+        let evidence = option_unwrap_or(map_get(data, key), empty);
+        let result_status = count_status(evidence.tests);
+        let safety = count_status(evidence.safety);
+        if evidence.tests.cases > 0 { linked += 1; }
+        if evidence.hits > 0 { reached += 1; }
+        if result_status == "passed" { tested += 1; }
+        if evidence.safety.cases > 0 { protected_calls += 1; }
+        push(rows, FunctionReview(item, key, result_status, safety, execution_status(evidence),
+            evidence.tests, evidence.safety, evidence.hits, evidence.trials));
+    }
+    Directory(rows, checks, api.complete, map_len(api.calls), list_len(rules) - list_len(checks),
+              source, linked, reached, tested, protected_calls, totals)
+}
+
+// Escape HTML text, including literal entity prefixes, before the browser
+// reads the JSON. Keep the same data for online and offline inspection.
+fn directory_data(Directory report) -> text {
+    let ok(data) = json.encode_record(report) else { return ""; };
+    let safe = text_replace(text_replace(text_replace(data, "&", "&amp;"), "<", "&lt;"), ">", "&gt;");
+    "<div id='index-data' hidden>" + safe + "</div>"
+}

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the same directory builder as the live and offline views.
+use std test;
+use std fs;
+use std json;
+use std text;
+
+// Reject incomplete tables and check the editor's display rules.
+fn test_lab_signatures() -> result<unit> {
+    let types = "demo\tget\t<T>\toption<T>\tT\nsdk/app\tload\tFuture<result<int>>\ttext";
+    let editor = "args\tdemo.get\tkey\nargs\tapp.load\tpath\ncall\tnative.read\tint\tint size";
+    let caps = "call\tdemo.get\tFPSWB\t-\ncall\tapp.load\tF----\tapp\ncall\tnative.read\tFP---\t-";
+    let api = parse_api(types, editor, caps);
+    test.expect(api.complete && map_len(api.calls) == 3, "all signatures");
+    let some(item) = map_get(api.calls, "app.load") else { return err("missing package"); };
+    test.expect(item.family == "SDK" && item.component == "app", "component provenance");
+    test.expect(item.signature == "await_rust(app.load(text path)) -> result<int>", "nested future");
+    let some(generic) = map_get(api.calls, "demo.get") else { return err("missing generic"); };
+    test.expect(generic.signature == "demo.get(T key) -> option<T>", "generic return and parameter");
+    test.expect(generic.targets == "Full · Portable · Sync · Web · Playground", "target order");
+    let seen = set_from(["kernel.native.read", "kernel.demo.get"]);
+    test.expect(contract_key("native.read", seen) == "kernel.native.read", "kernel alias");
+    test.expect(contract_key("native.get", seen) == "native.get", "unlisted alias");
+    test.expect(contract_key("demo.get", seen) == "demo.get", "non-native contract");
+    test.expect(!parse_api(types, editor, "").complete, "missing targets");
+    test.expect(!parse_api("", editor, caps).complete, "missing types");
+    test.expect(!parse_api(types + "\ndemo\tadded\tint", editor, caps).complete, "new public type row");
+    test.expect(!parse_api(types, editor + "\nargs\tdemo.get\tkey", caps).complete, "duplicate call");
+    test.expect(!parse_api(types, editor + "\textra", caps + "\ncall\tdemo.wrong\tFP---\t-").complete,
+                "unmatched capabilities");
+    ok(())
+}
+
+// Validate the entire checked-in manifest against the runner and the public catalogs.
+fn test_lab_catalog() -> result<unit> {
+    let api = public_api();
+    test.expect(api.complete && map_len(api.calls) > 0, "public declarations");
+    let catalog = inventory()?;
+    let raw = fs.read_text_bounded(path("tools/test_lab/checks.tsv"), 131072)?;
+    let mut expected = 0;
+    for line in text_split(raw, "\n") {
+        if line != "" && !text.starts_with(line, "#") { expected += 1; }
+    }
+    let rules = read_rules(raw);
+    test.expect(expected > 0 && list_len(rules) == expected, "all reviewed rows must parse exactly once");
+    let view = directory(api, catalog, catalog, map<text, Suite>(), rules);
+    test.expect(view.omitted == 0 && view.totals.cases == expected, "every named assertion must still exist");
+    test.expect(view.tested == 0 && view.reached == 0 && view.totals.passed == 0, "empty run");
+    let keys = set[for entry in view.entries { entry.key }];
+    test.expect(set_len(keys) == list_len(view.entries), "unique function identifiers");
+    for check in view.checks {
+        for name in check.names { test.expect(set_contains(keys, name), "unlisted target " + name); }
+    }
+    ok(())
+}
+
+// Results from a different case, suite source or source revision must never
+// be promoted to evidence for a current safety check.
+fn test_lab_provenance() -> result<unit> {
+    let catalog = json.decode::<Report>("{\"suites\":[{\"name\":\"stdlib.demo\",\"source\":\"tests/contracts/stdlib/demo.rv\",\"cases\":[\"first\",\"second\"],\"calls\":[\"demo.a\",\"demo.b\"],\"references\":{\"first\":[{\"name\":\"demo.a\",\"line\":1}],\"second\":[{\"name\":\"demo.b\",\"line\":2},{\"name\":\"demo.a\",\"line\":3}]}}],\"stdlib\":3,\"compiler\":0,\"missing\":[\"demo.c\"],\"stage\":1,\"seed\":\"42\",\"trials\":1,\"source_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}")?;
+    let mut shown = catalog;
+    shown.seconds = some(1.0f64);
+    let api = ApiSources(map<text, Declaration>(), false);
+    let rules = read_rules("Limits\tstdlib.demo\tfirst\tdemo.a\t</div>&<script>\n" +
+        "Inputs\tstdlib.demo\tsecond\tdemo.a demo.b\tCheck failed inputs");
+    let mut suite = catalog.suites[0];
+    let mut reports = map<text, Suite>();
+    let mut results = map<text, Check>();
+    put(results, "first", Check(true, none(), "", some(["demo.b", "demo.c"]), some(3), some(["demo.b"]), none()));
+    suite.results = some(results);
+    put(reports, suite.name, suite);
+    let partial = directory(api, catalog, shown, reports, rules);
+    let a = partial.entries[0];
+    test.expect(a.key == "demo.a" && a.result == "partial" && a.safety == "partial", "unrun case");
+    test.expect(a.execution == "unknown" && partial.totals.passed == 1, "reference is not a probe");
+    test.expect(partial.entries[1].result == "pending" && partial.entries[1].execution == "trial", "indirect hit");
+    test.expect(partial.entries[2].result == "missing" && partial.entries[2].execution == "hit", "unreferenced hit");
+    test.expect(list_len(partial.checks[0].observed) == 0 && partial.checks[0].inputs == 3, "exact targets");
+    let html = directory_data(partial);
+    test.expect(!text_contains(html, "<script>") && text_contains(html, "&lt;/div&gt;&amp;&lt;script&gt;"), "escape JSON text");
+    put(results, "second", Check(false, some("9"), "failure", some(["demo.a"]), some(1), some(["demo.a"]), none()));
+    suite.results = some(results);
+    put(reports, suite.name, suite);
+    let failed = directory(api, catalog, shown, reports, rules);
+    test.expect(failed.entries[0].result == "failed" && failed.entries[1].safety == "failed", "failure wins");
+    test.expect(failed.checks[1].sampled == ["demo.a"] && failed.totals.failed == 1, "failed trial retained");
+    let bad = read_rules("Limits\tstdlib.demo\tfirst\tdemo.b\tWrong test\n" +
+        "Inputs\tstdlib.demo\tsecond\tdemo.a demo.a\tInvalid target\nInvalid");
+    let unlinked = directory(api, catalog, shown, reports, bad);
+    test.expect(unlinked.omitted == 1 && unlinked.protected_calls == 0, "another test cannot supply references");
+    suite.source = "different.rv";
+    put(reports, suite.name, suite);
+    let mismatch = directory(api, catalog, shown, reports, rules);
+    test.expect(mismatch.reached == 0 && mismatch.totals.passed == 0, "different suite source");
+    suite.source = catalog.suites[0].source;
+    put(reports, suite.name, suite);
+    shown.source_id = some("old");
+    let stale = directory(api, catalog, shown, reports, rules);
+    test.expect(stale.source == "stale" && stale.reached == 0 && stale.totals.passed == 0, "stale results");
+    shown.source_id = none();
+    let legacy = directory(api, catalog, shown, reports, rules);
+    test.expect(legacy.source == "unknown" && legacy.reached == 0 && legacy.totals.failed == 0, "no identity");
+    ok(())
+}

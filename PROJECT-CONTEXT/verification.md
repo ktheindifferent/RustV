@@ -1652,6 +1652,17 @@ so a second tab can reload the open report and keep its comparison.
 A failed refresh clears the source identifier and retains the previous
 suites. Check this path with `python3 tests/test_lab.py --browser`.
 
+The [function index](../tools/test_lab/directory.rv) reads the compiler,
+editor and target catalogs alongside the suite list. After a successful
+refresh, both reflect the current checkout. [Evidence](../tools/test_lab/evidence.rv)
+uses case references from the catalog and outcomes from matching source
+identities. A probe hit alone cannot satisfy a direct test or assign
+a safety property. Keep [checks.tsv](../tools/test_lab/checks.tsv) aligned
+with the assertions in each named case. Rebuild after editing that file.
+Verify the join with
+`build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tests/programs/runtime/test_lab_index.rv`.
+The browser fixtures also exercise a checkout without API tables.
+
 The **All stages** option sends `all_stages: true` with initial stage 0.
 In `tools/test_lab/server.rv` the worker publishes each report and the
 next active plan together. This keeps the reservation while advancing

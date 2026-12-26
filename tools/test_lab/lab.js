@@ -145,7 +145,253 @@ document.addEventListener('DOMContentLoaded', () => {
       if ((!path && part === '.') || part === '_' || part === '/') node.append(document.createElement('wbr'));
     }
   }
+  // The RustV view supplies all evidence and statuses. The browser keeps
+  // filters, renders just the current page and navigates to existing tests.
+  const pageSize = 40;
+  let pane = 'suites', directory, moduleName = '', page = 0, matches = [];
+  let functionsByKey = new Map(), checksByName = new Map();
+  const stateLabel = {passed: 'Passed', failed: 'Failed', partial: 'Partial', pending: 'Not run'};
+  const executionLabel = {trial: 'In trials', hit: 'Hit recorded', unknown: 'No hit recorded'};
+  const element = (tag, style, label) => {
+    const el = document.createElement(tag);
+    el.className = style;
+    if (label !== undefined) el.textContent = label;
+    return el;
+  };
+  function evidencePill(state, missing, counts) {
+    let label = stateLabel[state] || missing;
+    if (counts?.cases) label += ' · ' + counts.passed + '/' + counts.cases;
+    return element('span', 'index-pill ' + state, label);
+  }
+  function visitSafety(check) {
+    const row = rows.find(r => r.name === check.suite);
+    if (!row) return;
+    lookup.close();
+    showPane('suites');
+    $('#search-box').value = check.suite;
+    $('#status').value = 'all';
+    filter('all');
+    inspect(row, true);
+    const target = Array.from(row.panel.querySelectorAll(':scope > ul > li'))
+      .find(item => item.querySelector('code')?.textContent === check.check);
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({preventScroll: true});
+      target.scrollIntoView({block: 'center'});
+    } else toast('This report predates the selected check.');
+  }
+  function describeProfile(name) {
+    const profile = $('#function-profile');
+    profile.replaceChildren();
+    const entry = functionsByKey.get(name);
+    profile.hidden = !entry;
+    if (!entry) return;
+    const {api} = entry;
+    if (api.signature) {
+      const code = element('code', 'signature', api.signature);
+      const button = element('button', 'copy-signature', 'Copy signature');
+      button.onclick = () => copy(api.signature, 'Signature copied');
+      const targets = [api.family, api.targets, api.component].filter(Boolean);
+      const platform = element('div', 'platforms', targets.join(' · '));
+      platform.append(button);
+      profile.append(code, platform);
+    }
+    if (directory.source === 'stale' || directory.source === 'unknown') {
+      profile.append(element('p', 'warning', 'Saved results cannot verify the loaded source.'));
+    }
+    const safety = checksByName.get(name) || [];
+    const group = element('div', 'profile-checks');
+    if (!safety.length) group.append(element('span', 'no-check', 'No reviewed safety check for this function.'));
+    for (const check of safety) {
+      const button = element('button', 'check-link');
+      button.append(evidencePill(check.status), element('span', '', check.title));
+      button.title = check.suite + ' · ' + check.check;
+      button.onclick = () => visitSafety(check);
+      group.append(button);
+    }
+    profile.append(group);
+  }
+  function loadDirectory() {
+    const data = $('#index-data');
+    directory = data ? JSON.parse(data.textContent) : null;
+    functionsByKey.clear();
+    checksByName.clear();
+    for (const button of all('#lab-nav button')) {
+      button.disabled = !directory && button.dataset.pane !== 'suites';
+    }
+    $('#lab-nav [data-pane="suites"] span').textContent = rows.length;
+    if (!directory) return showPane('suites');
+    if (pane !== 'suites') $('#index-items').replaceChildren();
+    for (const entry of directory.entries) {
+      functionsByKey.set(entry.key, entry);
+      entry.search = [entry.api.name, entry.key, entry.api.signature, entry.api.module,
+        entry.api.family, entry.api.targets, entry.api.component].join(' ').toLowerCase();
+    }
+    for (const check of directory.checks) {
+      check.search = [check.title, check.category, check.suite, check.check, ...check.names].join(' ').toLowerCase();
+      for (const name of check.names) {
+        if (!checksByName.has(name)) checksByName.set(name, []);
+        checksByName.get(name).push(check);
+        const item = functionsByKey.get(name);
+        if (item) item.search += ' ' + [check.title, check.category, check.suite, check.check].join(' ').toLowerCase();
+      }
+    }
+    $('#lab-nav [data-pane="functions"] span').textContent = directory.entries.length;
+    $('#lab-nav [data-pane="safety"] span').textContent = directory.checks.length;
+    showPane(pane, true);
+  }
+  function paintSummary(safety) {
+    const d = directory;
+    const tiles = safety
+      ? [['Reviewed checks', d.checks.length], ['Passed', d.totals.passed],
+         ['Failed', d.totals.failed], ['Not run', d.totals.cases - d.totals.passed - d.totals.failed]]
+      : [['Public API calls', d.api_count], ['With direct tests', d.referenced],
+         ['Measured hits', d.reached], ['With safety checks', d.protected_calls]];
+    $('#index-strip').replaceChildren(...tiles.map(([label, count]) => {
+      const tile = element('div', 'index-tile');
+      tile.append(element('strong', '', count), element('span', '', label));
+      return tile;
+    }));
+    const messages = [];
+    if (!d.complete) messages.push('API tables are incomplete. Some signatures are unavailable.');
+    if (d.source === 'stale') messages.push('This report covers another source revision. Rerun the tests for this version.');
+    if (d.source === 'unknown') messages.push('The saved run has no matching source identifier.');
+    if (d.omitted) messages.push(d.omitted + ' safety entries could not be matched to the loaded tests.');
+    $('#index-notice').textContent = messages.join(' ');
+    $('#index-notice').hidden = !messages.length;
+    $('#index-key').textContent = safety
+      ? 'Each row names a specific assertion. Passed checks apply to the tested inputs. Select a row to inspect the test.'
+      : 'Direct tests name the function. Execution requires a measured hit. Safety checks cover specific assertions. A missing check leaves safety unassessed.';
+  }
+  function showPane(next, refresh = false) {
+    const changed = pane !== next;
+    pane = next;
+    const suites = pane === 'suites', safety = pane === 'safety';
+    document.body.dataset.pane = pane;
+    $('#explorer').hidden = suites;
+    for (const button of all('#lab-nav [data-pane]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.pane === pane));
+    }
+    $('#view-title').textContent = suites ? 'Test suites' : safety ? 'Safety checks' : 'Function index';
+    if (suites || !directory) return;
+    $('#function-head').hidden = safety;
+    $('#safety-head').hidden = !safety;
+    $('#index-safety').hidden = $('#index-execution').hidden = $('#index-group').hidden = safety;
+    for (const value of ['partial', 'missing']) $('#index-status option[value="' + value + '"]').hidden = safety;
+    $('#groups-title').textContent = safety ? 'Categories' : 'Modules';
+    $('#module-search').placeholder = safety ? 'Find category' : 'Find module';
+    $('#call-search').placeholder = safety ? 'Search by check, test or function' : 'Search functions, types or targets';
+    paintSummary(safety);
+    if (changed || !refresh) {
+      $('#call-search').value = $('#module-search').value = moduleName = '';
+      for (const select of all('#explorer select')) select.value = 'all';
+    }
+    const group = $('#index-group'), current = group.value;
+    const families = [...new Set(directory.entries.map(item => item.api.family))].sort();
+    group.replaceChildren(new Option('All SDK areas', 'all'), ...families.map(f => new Option(f, f)));
+    group.value = families.includes(current) ? current : 'all';
+    modules();
+    filterIndex();
+  }
+  function modules() {
+    const safety = pane === 'safety', area = $('#index-group').value;
+    const terms = $('#module-search').value.trim().toLowerCase();
+    const list = safety ? directory.checks : directory.entries.filter(x => area === 'all' || x.api.family === area);
+    const groups = new Map();
+    for (const item of list) {
+      const name = safety ? item.category : item.api.module;
+      groups.set(name, (groups.get(name) || 0) + 1);
+    }
+    if (!groups.has(moduleName)) moduleName = '';
+    const buttons = [];
+    for (const name of ['', ...Array.from(groups.keys()).sort()]) {
+      if (name && !name.toLowerCase().includes(terms)) continue;
+      const item = element('button', 'module-link', name || (safety ? 'All categories' : 'All modules'));
+      item.setAttribute('aria-pressed', String(name === moduleName));
+      item.append(element('span', '', name ? groups.get(name) : list.length));
+      item.onclick = () => {
+        moduleName = name;
+        for (const link of buttons) link.setAttribute('aria-pressed', String(link === item));
+        filterIndex();
+      };
+      buttons.push(item);
+    }
+    $('#module-options').replaceChildren(...buttons);
+  }
+  function filterIndex() {
+    if (!directory || pane === 'suites') return;
+    page = 0;
+    const safety = pane === 'safety';
+    const words = $('#call-search').value.trim().toLowerCase().split(/\s+/);
+    const area = $('#index-group').value, result = $('#index-status').value;
+    const state = $('#index-safety').value, execution = $('#index-execution').value;
+    const source = safety ? directory.checks : directory.entries;
+    matches = source.filter(item => {
+      if (moduleName && moduleName !== (safety ? item.category : item.api.module)) return false;
+      if (result !== 'all' && result !== (safety ? item.status : item.result)) return false;
+      if (!safety && area !== 'all' && item.api.family !== area) return false;
+      if (!safety && execution !== 'all' && item.execution !== execution) return false;
+      if (!safety && state !== 'all' && (state === 'listed' ? item.safety === 'missing' : item.safety !== state)) return false;
+      return words.every(word => item.search.includes(word));
+    });
+    $('#results-title').textContent = moduleName || (safety ? 'All checks' : 'All functions');
+    $('#result-total').textContent = matches.length + (matches.length === 1 ? ' entry' : ' entries');
+    renderPage();
+  }
+  function renderPage() {
+    const safety = pane === 'safety', start = page * pageSize, end = Math.min(start + pageSize, matches.length);
+    const list = $('#index-items');
+    const items = matches.slice(start, end).map(item => {
+      const wrapper = element('div', 'index-item');
+      wrapper.setAttribute('role', 'listitem');
+      const line = element('button', 'index-row');
+      const first = element('span', 'item-name');
+      if (safety) {
+        first.append(element('strong', '', item.title), element('small', '', item.suite + ' · ' + item.check));
+        line.append(first, element('span', 'category', item.category),
+          element('span', 'inputs', item.status === 'pending' ? '—' : item.inputs || 'Fixed'), evidencePill(item.status));
+        line.onclick = () => visitSafety(item);
+      } else {
+        first.append(element('strong', '', item.api.name), element('small', '', item.api.family + ' · ' + item.api.module));
+        line.append(first, evidencePill(item.result, 'No direct test', item.tests),
+          element('span', 'execution ' + item.execution, executionLabel[item.execution]),
+          evidencePill(item.safety, 'No check', item.checks));
+        line.title = item.api.signature || item.key;
+        line.onclick = () => describeFunction(item.key);
+      }
+      wrapper.append(line);
+      return wrapper;
+    });
+    list.replaceChildren(...items);
+    list.scrollTop = 0;
+    list.hidden = !matches.length;
+    $('#index-empty').hidden = !!matches.length;
+    $('#index-prev').disabled = !page;
+    $('#index-next').disabled = end >= matches.length;
+    $('#index-page').textContent = (matches.length ? start + 1 : 0) + '–' + end + ' of ' + matches.length;
+  }
+  for (const button of all('#lab-nav button')) {
+    button.disabled = true;
+    button.onclick = () => { if (pane !== button.dataset.pane) showPane(button.dataset.pane); };
+  }
+  $('#module-search').oninput = modules;
+  $('#call-search').oninput = filterIndex;
+  $('#index-group').onchange = () => { moduleName = ''; modules(); filterIndex(); };
+  for (const id of ['status', 'safety', 'execution']) $('#index-' + id).onchange = filterIndex;
+  $('#index-clear').onclick = () => { showPane(pane); $('#call-search').focus(); };
+  $('#index-prev').onclick = () => { if (page) { page--; renderPage(); } };
+  $('#index-next').onclick = () => { if ((page + 1) * pageSize < matches.length) { page++; renderPage(); } };
+  document.addEventListener('keydown', event => {
+    if (event.key !== '/' || event.altKey || event.metaKey || event.ctrlKey ||
+        event.target.closest('input,select,textarea,dialog,[contenteditable]')) return;
+    event.preventDefault();
+    const field = $(pane === 'suites' ? '#search-box' : '#call-search');
+    field.focus();
+    field.select();
+  });
+
   function describeFunction(name) {
+    describeProfile(name);
     const suites = $('#function-suites');
     suites.replaceChildren();
     const related = [];
@@ -183,6 +429,7 @@ document.addEventListener('DOMContentLoaded', () => {
       showName(title, row.name);
       title.onclick = () => {
         lookup.close();
+        showPane('suites');
         $('#search-box').value = name;
         $('#status').value = 'all';
         filter('all');
@@ -501,6 +748,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return {...row.dataset, row, panel, box: row.querySelector('input'),
               calls, gaps: !!panel.querySelector('.call-gap'), search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
+    loadDirectory();
     locations.clear();
     prepareInputs();
     for (const section of all('.by-function')) prepareCoverage(section);

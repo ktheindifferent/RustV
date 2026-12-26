@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Test Lab joins the editor's public API to the contract catalog. Public
+// packages, host functions and record constructors remain discoverable even
+// when the contract runner has no RustV source body to instrument.
+use std fs;
+use std json;
+use std text;
+
+json struct Declaration(text name, text module, text family, text signature, text targets, text component);
+struct ApiSources(map<text, Declaration> calls, bool complete);
+struct TypeRow(text module, text family, text output, list<text> params);
+
+// Only the two catalogs and target table from this checkout supply
+// signatures. A report cannot introduce a new module or filesystem path.
+fn declaration_rows(text rows) -> map<text, TypeRow> {
+    let mut signatures = map<text, TypeRow>();
+    for line in text_split(rows, "\n") {
+        if line == "" || text.starts_with(line, "#") { continue; }
+        let fields = text_split(line, "\t");
+        if list_len(fields) < 3 { continue; }
+        let sdk = text.starts_with(fields[0], "sdk/");
+        let module = if sdk { text.drop_chars(fields[0], 4) } else { fields[0] };
+        let family = if sdk { "SDK" } else if module == "core" { "Built-in" }
+            else if module == "lantern" || module == "engine" { "Lantern" } else { "Standard" };
+        let name = if module == "core" { fields[1] } else { module + "." + fields[1] };
+        let start = if text.starts_with(fields[2], "<") { 3 } else { 2 };
+        if start >= list_len(fields) { continue; }
+        put(signatures, name, TypeRow(module, family, fields[start], fields[start + 1..]));
+    }
+    signatures
+}
+
+// Match the editor's display for SDK packages that return a host future.
+fn display_call(text name, text output, list<text> params) -> text {
+    let call = name + "(" + text_join(params, ", ") + ")";
+    if text.starts_with(output, "Future<") && text.ends_with(output, ">") {
+        let result_type = text.drop_chars(output, 7);
+        return "await_rust(" + call + ") -> " + text.truncate_utf8(result_type, text.byte_len(result_type) - 1);
+    }
+    call + " -> " + output
+}
+
+// Each target row has a five-position availability mask and an optional
+// SDK requirement. Leave missing target information explicitly unknown.
+fn platform_rows(text rows) -> map<text, (text, text)> {
+    let mut platforms = map<text, (text, text)>();
+    let labels = ["Full", "Portable", "Sync", "Web", "Playground"];
+    for line in text_split(rows, "\n") {
+        if !text.starts_with(line, "call\t") { continue; }
+        let fields = text_split(line, "\t");
+        if list_len(fields) != 4 || text.byte_len(fields[2]) != 5 { continue; }
+        let mut targets = list<text>();
+        for i in 0..5 {
+            if text_byte_at(fields[2], i) == text_byte_at("FPSWB", i) { push(targets, labels[i]); }
+        }
+        let needs = if fields[3] == "-" { "" } else { fields[3] };
+        put(platforms, fields[1], (text_join(targets, " · "), needs));
+    }
+    platforms
+}
+
+// Join by qualified name. Field names come from the editor table, types
+// from the compiler, and native signatures directly from the editor.
+fn parse_api(text types, text editor, text capabilities) -> ApiSources {
+    let signatures = declaration_rows(types);
+    let platforms = platform_rows(capabilities);
+    let mut calls = map<text, Declaration>();
+    let mut complete = map_len(signatures) > 0;
+    let mut matched = 0;
+    for line in text_split(editor, "\n") {
+        if !text.starts_with(line, "args\t") && !text.starts_with(line, "call\t") { continue; }
+        let data = text_split(line, "\t");
+        if list_len(data) < 2 || data[1] == "" { complete = false; continue; }
+        let name = data[1];
+        let mut family = "Native";
+        let mut module = "native";
+        let mut output = "";
+        let mut params = list<text>();
+        if data[0] == "call" {
+            if list_len(data) < 3 { complete = false; continue; }
+            output = data[2];
+            params = data[3..];
+        } else {
+            let some(sig) = map_get(signatures, name) else { complete = false; continue; };
+            if list_len(sig.params) + 2 != list_len(data) { complete = false; continue; }
+            matched += 1;
+            family = sig.family;
+            module = sig.module;
+            output = sig.output;
+            for i, ty in sig.params { push(params, ty + " " + data[i + 2]); }
+        }
+        let (targets, component) = option_unwrap_or(map_get(platforms, name), ("", ""));
+        if targets == "" || map_contains(calls, name) { complete = false; }
+        let signature = display_call(name, output, params);
+        put(calls, name, Declaration(name, module, family, signature, targets, component));
+    }
+    ApiSources(calls, complete && matched == map_len(signatures) && map_len(calls) == map_len(platforms))
+}
+
+// Keep the contract-only view available in a partial checkout or when
+// exporting fixtures. The UI advertises missing API tables.
+fn public_api() -> ApiSources {
+    let types = fs.read_text_bounded(path("bootstrap/standard.api"), 4194304);
+    let editor = fs.read_text_bounded(path("bootstrap/lsp/catalog.api"), 4194304);
+    let caps = fs.read_text_bounded(path("bootstrap/capabilities.api"), 4194304);
+    if let ok(t) = types {
+        if let ok(e) = editor {
+            if let ok(c) = caps { return parse_api(t, e, c); }
+        }
+    }
+    ApiSources(map<text, Declaration>(), false)
+}
+
+// Use exactly the runner's spelling for lookup, including the kernel
+// prefix on native routines, but display the public import spelling.
+fn contract_key(text name, set<text> referenced) -> text {
+    if text.starts_with(name, "native.") && set_contains(referenced, "kernel." + name) {
+        return "kernel." + name;
+    }
+    name
+}
+
+// The compiler and private kernel surface have no callable SDK signature.
+fn contract_declaration(text name) -> Declaration {
+    let owner = text_split(name, ".")[0];
+    let family = match owner {
+        "compiler" { "Compiler" }
+        "kernel" { "Kernel" }
+        "lantern" { "Lantern" }
+        _ { "Standard" }
+    };
+    Declaration(name, owner, family, "", "", "")
+}

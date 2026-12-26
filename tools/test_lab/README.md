@@ -1,0 +1,28 @@
+# Test Lab
+
+Run `make test-lab` at the RustV repository root to explore the current
+catalog and its test results. See [Run the contract tests](../../docs/contract-tests.md)
+for filtering, replay, measurement, exports and the local access model.
+
+- `main.rv` loads the assets and starts the local service or writes an
+  offline report. `server.rv` handles the session, queue and history.
+- `model.rv` validates saved runs. `directory.rv` reads the compiler,
+  editor and target tables. `evidence.rv` links tests to function names
+  and specific reviewed assertions. Reports supply observations.
+- `view.rv` and `compare.rv` render reports. The browser files handle
+  layout, search, keyboard controls and interaction with the server.
+
+## Review a check
+
+Read the assertion in `tests/contracts/`. In `checks.tsv` enter one
+tab-separated row per test case with its category, exact suite, exact
+case name, space-separated target names and a short statement of the
+property tested. Include only functions whose behavior the case actually
+checks. Keep calls used to prepare inputs or expected values out of the
+list. The case must reference each target directly or through a helper.
+
+`make check-contracts` checks the complete manifest against the current
+catalog and exercises mismatches, stale reports and partial results.
+Rebuild the dashboard after changing the embedded manifest. Run
+`python3 tests/test_lab.py --browser` with Playwright and Chromium to
+verify the live and offline controls.

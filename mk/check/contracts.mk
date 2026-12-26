@@ -2,7 +2,7 @@
 # RustV contract runner and Test Lab.
 
 .PHONY: check-contracts test-lab
-build/contracts/test-lab: $(wildcard tools/test_lab/*.rv) build/rustv1 build/sdk.version
+build/contracts/test-lab: $(wildcard tools/test_lab/*.rv) tools/test_lab/checks.tsv build/rustv1 build/sdk.version
 	mkdir -p build/contracts
 	build/rustv1 build tools/test_lab/*.rv -o $@
 
@@ -13,6 +13,7 @@ check-contracts: compiler build/rustv2 build/contracts/test-lab
 	rustc --edition=2021 --test bootstrap/compiler.rs -o build/contracts/compiler-seed
 	build/contracts/compiler-seed
 	python3 tests/contract_runner.py
+	build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tests/programs/runtime/test_lab_index.rv
 	python3 tests/test_lab.py
 	@set -eu; work=$$(mktemp -d build/contracts/.check-XXXXXXXX); \
 	trap 'rm -f "$$work/result.json"; rmdir "$$work"' EXIT; \

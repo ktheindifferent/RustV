@@ -28,6 +28,39 @@ async function saveRun(page, format) {
     return fs.readFileSync(name, "utf8");
 }
 
+// These fixtures intentionally have no compiler API tables. The contract
+// index and exact check links must keep working in that partial checkout.
+async function reviewIndex(page) {
+    const tab = key => page.click('#lab-nav [data-pane="' + key + '"]');
+    await tab("functions");
+    await page.keyboard.press("/");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "call-search");
+    assert.match(await page.textContent("#index-notice"), /API tables are incomplete/);
+    for (const width of [1280, 840, 390, 320]) {
+        await page.setViewportSize({width, height: 800});
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), width);
+    }
+    await page.setViewportSize({width: 1280, height: 800});
+    await page.click("#index-next");
+    assert.match(await page.textContent("#index-page"), /^41–80/);
+    await page.click("#index-prev");
+    await page.selectOption("#index-safety", "listed");
+    await page.fill("#call-search", "postgres.connect");
+    await page.locator("#index-items .index-row").filter({hasText: "postgres.connect"}).first().click();
+    assert.equal(await page.textContent("#function-name"), "postgres.connect");
+    await page.locator("#function-profile .check-link").first().click();
+    assert.equal(await page.getAttribute("tr.current", "data-name"), "stdlib.postgres");
+    assert.match(await page.textContent(".inspector:visible li:focus code"), /test_postgres_/);
+    await tab("safety");
+    await page.fill("#call-search", "test_postgres_authentication");
+    assert.equal(await page.textContent("#result-total"), "1 entry");
+    await page.selectOption("#index-status", "passed");
+    assert.equal(await page.textContent("#result-total"), "0 entries");
+    await page.click("#index-clear");
+    assert.ok(await page.isVisible("#index-items .index-row"));
+    await tab("suites");
+}
+
 async function test(browser) {
     const page = await browser.newPage();
     const errors = [];
@@ -183,6 +216,8 @@ async function test(browser) {
     assert.equal(await page.locator(".inspector:visible li:focus").count(), 1);
     await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("legacy.html").href);
+    await reviewIndex(page);
+    await page.reload();
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
         value: {writeText: async command => { window.copied = command; }}
     }));
@@ -504,6 +539,11 @@ async function test(browser) {
     assert.equal(await page.inputValue("#baseline"), "1");
     assert.deepEqual(await page.locator("#baseline option").evaluateAll(items =>
         items.map(item => item.value)), ["", "1", "2"]);
+    await page.click('#lab-nav [data-pane="functions"]');
+    assert.match(await page.textContent("#index-notice"), /another source revision/);
+    await page.selectOption("#index-execution", "trial");
+    assert.equal(await page.textContent("#result-total"), "0 entries");
+    await page.click('#lab-nav [data-pane="suites"]');
     for (const width of [1280, 840, 390, 320]) {
         await page.setViewportSize({width, height: 760});
         assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(".history, #downloads"))
