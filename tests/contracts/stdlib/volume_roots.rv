@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_volume_layers() -> result<unit> {
+    trials(|n| {
+        let root = path("/media/"+int_text(n));
+        let local = _VolumeRoot(root,some("xfs"),true,true);
+        let remote = _VolumeRoot(root,some("nfs4"),true,false);
+        let fallback = _VolumeRoot(path("/other"),some("overlay"),true,false);
+        let relative = _VolumeRoot(path("local"),some("ext4"),false,true);
+        for rows in [[local,remote],[remote,local],[local,local]] {
+            let (kept,filtered) = _volume_candidates([..rows,fallback,relative],false)?;
+            test.expect(filtered,"a hidden or relative root is excluded");
+            test.equal(list_len(kept),1);
+            test.equal(kept[0].target,fallback.target);
+            test.expect(is_err(_volume_candidates(rows,true)),"stacked macOS roots invalidate the table");
+        }
+        let (retained,partial) = _volume_candidates([local,fallback],false)?;
+        test.expect(!partial,"distinct local types can both be used");
+        test.equal(retained[0].target,root);
+        test.equal(retained[1].target,fallback.target);
+        test.expect(is_err(_volume_candidates([relative],true)),"relative macOS root");
+        ok(())
+    })
+}
+
+fn test_volume_kinds() -> result<unit> {
+    trials(|n| {
+        let root = path("/volumes/"+int_text(n));
+        for name in ["ext2","ext3","ext4","xfs","btrfs","f2fs","vfat","exfat","ntfs","ntfs3",
+                     "zfs","jfs","reiserfs","hfs","hfsplus","tmpfs","devtmpfs","overlay"] {
+            test.expect(_volume_linux(some(name)),"explicit local filesystem");
+            test.expect(!_volume_linux(some(name+int_text(n)+"-other")),"require exact filesystem name");
+        }
+        test.expect(!_volume_linux(none()),"unknown Linux type");
+        for kind in [some("autofs"),some("devfs")] {
+            let (rows,filtered) = _volume_candidates([_VolumeRoot(root,kind,true,true)],true)?;
+            test.expect(list_len(rows)==0 && filtered,"skip automatic and device mounts");
+        }
+        let opaque = _VolumeRoot(root,none(),true,true);
+        let remote = _VolumeRoot(path("/outside"),some("apfs"),true,false);
+        let (rows,filtered) = _volume_candidates([opaque,remote],true)?;
+        test.expect(filtered && list_len(rows)==1 && is_none(rows[0].kind),"local flag is independent of name");
+        ok(())
+    })
+}
+
+fn test_volume_letters() -> result<unit> {
+    trials(|n| {
+        let mask = n%67108864;
+        let (kept,filtered) = _volume_drives(mask,|letter| {
+            test.expect(letter>=65 && letter<=90,"letter range");
+            test.expect((mask & (1 << (letter-65))) != 0,"only assigned letters");
+            letter%8
+        });
+        let mut expected = list<int>();
+        let mut partial = false;
+        let mut bits = mask;
+        for letter in 65..91 {
+            if bits%2 == 1 {
+                if letter%8==3 || letter%8==6 { push(expected,letter); }
+                else { partial = true; }
+            }
+            bits /= 2;
+        }
+        test.equal(kept,expected);
+        test.equal(filtered,partial);
+        test.equal(_volume_drives(1 << 32,|_| 6),(list<int>(),false));
+        ok(())
+    })
+}

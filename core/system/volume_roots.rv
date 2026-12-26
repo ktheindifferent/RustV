@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep native paths opaque. Two distinct byte strings can have the same
+// lossy display name, and a single mount point can hide several filesystems.
+struct _VolumeRoot(path target, option<text> kind, bool absolute, bool local);
+
+// Select Linux filesystems by type, never by a device name or path prefix.
+fn _volume_linux(option<text> kind) -> bool {
+    if let some(name) = kind {
+        match name {
+            "ext2" | "ext3" | "ext4" | "xfs" | "btrfs" | "f2fs" | "vfat" | "exfat" |
+            "ntfs" | "ntfs3" | "zfs" | "jfs" | "reiserfs" | "hfs" | "hfsplus" |
+            "tmpfs" | "devtmpfs" | "overlay" { return true; }
+            _ {}
+        }
+    }
+    false
+}
+
+// On macOS the kernel marks local mounts. Reject ambiguous tables there.
+// Linux can report several layers, so skip every layer at a repeated path.
+fn _volume_candidates(list<_VolumeRoot> rows, bool macos) -> result<(list<_VolumeRoot>,bool)> {
+    let mut seen = set<path>();
+    let mut ambiguous = set<path>();
+    for row in rows {
+        if macos && !row.absolute { return err("ambiguous mount path"); }
+        if set_contains(seen,row.target) {
+            if macos { return err("ambiguous mount path"); }
+            set_insert(ambiguous,row.target);
+        } else {
+            set_insert(seen,row.target);
+        }
+    }
+    let mut volumes = list<_VolumeRoot>();
+    for row in rows {
+        if macos {
+            if !row.local || row.kind == some("autofs") || row.kind == some("devfs") { continue; }
+        } else {
+            if !row.absolute || set_contains(ambiguous,row.target) || !_volume_linux(row.kind) { continue; }
+        }
+        push(volumes,row);
+    }
+    let filtered = list_len(volumes) != list_len(rows);
+    ok((volumes,filtered))
+}
+
+// Query only assigned letters in ascending order. WinBase.h gives drive
+// types 3 and 6 to fixed and RAM-backed drives respectively.
+fn _volume_drives(int mask, fn(int) -> int kind) -> (list<int>,bool) {
+    let mut roots = list<int>();
+    let mut filtered = false;
+    for bit in 0..26 {
+        if (mask & (1 << bit)) == 0 { continue; }
+        let letter = 65+bit;
+        match kind(letter) {
+            3 | 6 { push(roots,letter); }
+            _ { filtered = true; }
+        }
+    }
+    (roots,filtered)
+}

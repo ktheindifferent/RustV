@@ -17,26 +17,15 @@ pub(super) fn list() -> Result<Listing, String> {
 }
 
 fn select(mask: u32, kind: impl Fn(&[u16; 4]) -> u32) -> Listing {
-    // GetDriveTypeW constants from WinBase.h.
-    const DRIVE_FIXED: u32 = 3;
-    const DRIVE_RAMDISK: u32 = 6;
-    let mut volumes = Vec::new();
-    let mut filtered = false;
-    for byte in b'A'..=b'Z' {
-        if mask & (1 << (byte - b'A')) == 0 {
-            continue;
-        }
-        let root = [u16::from(byte), b':' as u16, b'\\' as u16, 0];
-        if !matches!(kind(&root), DRIVE_FIXED | DRIVE_RAMDISK) {
-            filtered = true;
-            continue;
-        }
-        volumes.push(Volume {
-            p_root: format!("{}:\\", char::from(byte)).into(),
-            p_filesystem: None,
-        });
-    }
-    Listing::new(volumes, filtered)
+    let (roots, filtered) = super::rustv::rv__volume_drives(mask.into(), |letter| {
+        let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
+        kind(&root).into()
+    });
+    let volumes = roots.into_vec().into_iter().map(|letter| Volume {
+        p_root: format!("{}:\\", char::from(letter as u8)).into(),
+        p_filesystem: None,
+    });
+    Listing::new(volumes.collect(), filtered)
 }
 
 #[cfg(test)]

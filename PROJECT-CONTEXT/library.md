@@ -1022,7 +1022,14 @@ selects fixed and RAM drives without opening removable media. Keep the
 filter flag when excluding paths so callers can distinguish a subset from
 the full table. See [the public contract](../docs/api/volume_metrics.md).
 
-Test with `cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p volume_metrics`.
+[`core/system/volume_roots.rv`](../core/system/volume_roots.rv) tracks native
+paths, including non-Unicode names. A duplicate omits every Linux layer
+at that path and rejects the whole macOS mount list. Pass the assigned
+Windows drive mask to the RustV walker before querying drive types.
+Run `python3 tools/contracts.py stdlib.volume_roots` on any host and
+`make build/volume_roots.rs` before the package tests.
+
+Test with `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p volume_metrics`.
 Check `tests/programs/packages/volume_metrics.rv` with both installed SDK drivers for each
 target, then run the native build. `tests/sdk/portable_sdk.py` includes this
 check whenever the package is installed.

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Listing, Volume};
-use std::{
-    collections::HashSet, ffi::OsString, io, mem, os::unix::ffi::OsStringExt, path::PathBuf, ptr,
-};
+use super::{candidates, rustv, Listing};
+use std::{ffi::OsString, io, mem, os::unix::ffi::OsStringExt, path::PathBuf, ptr};
 
 fn field<const N: usize>(value: &[libc::c_char; N]) -> Option<Vec<u8>> {
     let end = value.iter().position(|&byte| byte == 0)?;
@@ -30,28 +28,19 @@ pub(super) fn list() -> Result<Listing, String> {
     if n as usize >= rows.len() {
         return Err("mount table grew during enumeration".into());
     }
-    let mut volumes = Vec::new();
-    let mut filtered = false;
-    let mut seen = HashSet::new();
+    let mut mounts = Vec::with_capacity(n as usize);
     for row in &rows[..n as usize] {
         let root = field(&row.f_mntonname).ok_or("invalid mount path")?;
         let root = PathBuf::from(OsString::from_vec(root));
-        if !root.is_absolute() || !seen.insert(root.clone()) {
-            return Err("ambiguous mount path".into());
-        }
         let kind = field(&row.f_fstypename).and_then(|raw| String::from_utf8(raw).ok());
-        if row.f_flags & (libc::MNT_LOCAL as u32) == 0
-            || matches!(kind.as_deref(), Some("autofs" | "devfs"))
-        {
-            filtered = true;
-            continue;
-        }
-        volumes.push(Volume {
-            p_root: root,
-            p_filesystem: kind,
+        mounts.push(rustv::rv__VolumeRoot {
+            p_absolute: root.is_absolute(),
+            p_target: root,
+            p_kind: kind,
+            p_local: row.f_flags & (libc::MNT_LOCAL as u32) != 0,
         });
     }
-    Ok(Listing::new(volumes, filtered))
+    candidates(mounts, true)
 }
 
 #[cfg(test)]

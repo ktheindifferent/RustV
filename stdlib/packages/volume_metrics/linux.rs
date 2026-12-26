@@ -1,55 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Listing, Volume};
+use super::{candidates, rustv, Listing};
 use rustv_std::RvMount;
-use std::collections::HashSet;
 
-pub(super) fn select(mounts: Vec<RvMount>) -> Listing {
-    // A stacked mount may hide a different filesystem at the same path.
-    // Do not choose a layer based on mountinfo order.
-    let mut seen = HashSet::new();
-    let mut ambiguous = HashSet::new();
-    for row in &mounts {
-        if !seen.insert(&row.p_target) {
-            ambiguous.insert(row.p_target.clone());
-        }
-    }
-
-    let mut volumes = Vec::new();
-    let mut filtered = false;
-    for row in mounts {
-        // Do not guess locality from a source name. In particular, skip
-        // network, automounter and arbitrary FUSE filesystems.
-        let supported = matches!(
-            row.p_kind.as_str(),
-            "ext2"
-                | "ext3"
-                | "ext4"
-                | "xfs"
-                | "btrfs"
-                | "f2fs"
-                | "vfat"
-                | "exfat"
-                | "ntfs"
-                | "ntfs3"
-                | "zfs"
-                | "jfs"
-                | "reiserfs"
-                | "hfs"
-                | "hfsplus"
-                | "tmpfs"
-                | "devtmpfs"
-                | "overlay"
-        );
-        if !supported || !row.p_target.is_absolute() || ambiguous.contains(&row.p_target) {
-            filtered = true;
-            continue;
-        }
-        volumes.push(Volume {
-            p_root: row.p_target,
-            p_filesystem: Some(row.p_kind),
-        });
-    }
-    Listing::new(volumes, filtered)
+pub(super) fn select(mounts: Vec<RvMount>) -> Result<Listing, String> {
+    let rows = mounts.into_iter().map(|row| rustv::rv__VolumeRoot {
+        p_absolute: row.p_target.is_absolute(),
+        p_target: row.p_target,
+        p_kind: Some(row.p_kind),
+        p_local: false,
+    });
+    candidates(rows.collect(), false)
 }
 
 #[cfg(test)]
@@ -57,6 +17,12 @@ mod tests {
     use super::*;
 
     fn entry(path: &str, kind: &str) -> RvMount {
+        #[cfg(windows)]
+        let path = if path.starts_with('/') {
+            format!("C:{path}")
+        } else {
+            path.to_owned()
+        };
         RvMount {
             p_id: 1,
             p_parent: 0,
@@ -72,18 +38,18 @@ mod tests {
     #[test]
     fn only_explicit_local_types_are_selected() {
         let mut rows = vec![entry("/", "ext4"), entry("/with spaces", "xfs")];
-        let all = select(rows.clone());
+        let all = select(rows.clone()).unwrap();
         assert!(!all.p_filtered);
         assert_eq!(all.p_volumes.len(), 2);
         for kind in ["autofs", "nfs4", "cifs", "fuse.sshfs", "proc", "other"] {
             rows.push(entry(&format!("/{kind}"), kind));
         }
         rows.push(entry("relative", "ext4"));
-        let partial = select(rows);
+        let partial = select(rows).unwrap();
         assert!(partial.p_filtered);
         assert_eq!(partial.p_volumes.len(), 2);
         let last = &partial.p_volumes.as_slice()[1];
-        assert_eq!(last.p_root.to_str(), Some("/with spaces"));
+        assert_eq!(last.p_root, entry("/with spaces", "xfs").p_target);
         assert_eq!(last.p_filesystem.as_deref(), Some("xfs"));
     }
 
@@ -91,10 +57,27 @@ mod tests {
     fn a_local_layer_hidden_by_another_mount_is_skipped_in_either_order() {
         let mut rows = vec![entry("/data", "xfs"), entry("/data", "nfs")];
         for _ in 0..2 {
-            let listing = select(rows.clone());
+            let listing = select(rows.clone()).unwrap();
             assert!(listing.p_filtered);
             assert_eq!(listing.p_volumes.len(), 0);
             rows.reverse();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn distinct_non_unicode_roots_never_merge() {
+        use std::os::unix::ffi::OsStrExt;
+        let rows = [b"/test-\xff", b"/test-\xfe"].map(|name| {
+            let mut row = entry("/", "ext4");
+            row.p_target = std::ffi::OsStr::from_bytes(name).into();
+            row
+        });
+        let listed = select(rows.to_vec()).unwrap();
+        assert!(!listed.p_filtered);
+        assert_eq!(listed.p_volumes.len(), 2);
+        for (actual, expected) in listed.p_volumes.as_slice().iter().zip(rows) {
+            assert_eq!(actual.p_root, expected.p_target);
         }
     }
 }

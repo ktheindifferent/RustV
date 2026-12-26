@@ -5,6 +5,18 @@
 use rustv_std::{prelude::TaskFuture, RvList};
 use std::path::PathBuf;
 
+include!(concat!(env!("RUSTV_CORE_DIR"), "/volume_roots.rs"));
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn candidates(rows: Vec<rustv::rv__VolumeRoot>, macos: bool) -> Result<Listing, String> {
+    let (kept, filtered) = rustv::rv__volume_candidates(rustv::RvList::new(rows), macos)?;
+    let volumes = kept.into_vec().into_iter().map(|row| Volume {
+        p_root: row.p_target,
+        p_filesystem: row.p_kind,
+    });
+    Ok(Listing::new(volumes.collect(), filtered))
+}
+
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -39,7 +51,7 @@ pub fn local() -> TaskFuture<Result<Listing, String>> {
     #[cfg(target_os = "linux")]
     return Box::pin(async {
         let mounts = rustv_std::rv_mounts().await?;
-        Ok(linux::select(mounts.into_vec()))
+        linux::select(mounts.into_vec())
     });
     #[cfg(target_os = "macos")]
     return Box::pin(rustv_std::worker(macos::list));
