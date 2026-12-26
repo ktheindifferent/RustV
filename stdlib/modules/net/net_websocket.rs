@@ -57,18 +57,12 @@ fn random<const N: usize>() -> Result<Arc<[u8]>, String> {
 }
 
 fn packet(server: bool, kind: u64, data: &[u8]) -> Result<Vec<u8>, String> {
-    let mask = if server {
-        Arc::from([])
-    } else {
-        random::<4>()?
-    };
-    let header = protocol::rv_header(kind, data.len() as u64, mask.clone())?;
+    let size = data.len() as u64;
+    let header = protocol::rv_outgoing(server, kind, size, random::<4>)?;
     let mut frame = Vec::with_capacity(header.len() + data.len());
     frame.extend_from_slice(&header);
     frame.extend_from_slice(data);
-    if !server {
-        protocol::rv_mask(Buffer::new(&mut frame[header.len()..]), View::Read(&mask));
-    }
+    protocol::rv_apply_mask(Buffer::new(&mut frame), header.len() as u64, size);
     Ok(frame)
 }
 
@@ -142,7 +136,7 @@ impl Reader {
     fn advance(&mut self) -> Result<Step, String> {
         let remaining = &mut self.data[self.start..];
         let Some(frame) = protocol::rv_next_frame(
-            View::Read(remaining),
+            Buffer::new(remaining),
             self.server,
             self.active,
             self.fragments.len() as u64,
@@ -151,47 +145,26 @@ impl Reader {
             return Ok(Step::NeedBytes);
         };
         let end = (frame.p_header + frame.p_size) as usize;
-        let (prefix, payload) = remaining[..end].split_at_mut(frame.p_header as usize);
+        let payload = &remaining[frame.p_header as usize..end];
         self.start += end;
-        if self.server {
-            protocol::rv_mask(
-                Buffer::new(payload),
-                View::Read(&prefix[prefix.len() - 4..]),
-            );
-        }
         self.active = frame.p_active;
         if frame.p_append {
             self.fragments.extend_from_slice(payload);
         }
-        if !frame.p_deliver {
-            if frame.p_reply != 0 {
-                self.reply = Some(Reply {
-                    packet: Some(packet(self.server, frame.p_reply, payload)?),
-                    close: None,
-                });
-            }
-            return Ok(Step::Continue);
-        }
-        let body = if frame.p_append {
-            Arc::from(std::mem::take(&mut self.fragments))
-        } else {
-            Arc::from(&*payload)
-        };
-        let item = protocol::rv_complete(frame.p_kind, body)?;
-        let message = Message {
-            p_kind: item.p_kind,
-            p_text: item.p_text,
-            p_data: item.p_data,
-            p_code: item.p_code,
-        };
-        if frame.p_reply != 0 {
+        let (reply, message) = protocol::rv_dispatch(
+            frame,
+            || Arc::from(std::mem::take(&mut self.fragments)),
+            || Arc::from(payload),
+            |kind| packet(self.server, kind, payload),
+        )?;
+        if let Some(packet) = reply {
             self.reply = Some(Reply {
-                packet: Some(packet(self.server, frame.p_reply, payload)?),
-                close: Some(message),
+                packet: Some(packet),
+                close: message,
             });
             return Ok(Step::Continue);
         }
-        Ok(Step::Deliver(message))
+        Ok(message.map_or(Step::Continue, Step::Deliver))
     }
 
     async fn receive(&mut self, output: &Mutex<Writer>) -> Result<Message, String> {
@@ -265,13 +238,8 @@ impl WebSocket {
     }
 }
 
-#[derive(Clone)]
-pub struct Message {
-    pub p_kind: String,
-    pub p_text: String,
-    pub p_data: Arc<[u8]>,
-    pub p_code: u64,
-}
+pub type Message = protocol::rv_Decoded;
+
 fn tls() -> Result<Arc<rustls::ClientConfig>, String> {
     // The full SDK can link multiple rustls providers. Choose one explicitly
     // here without changing the process default for the application's clients.
@@ -405,6 +373,29 @@ mod tests {
     use super::super::{rv_ws_binary, rv_ws_receive, rv_ws_text};
     use super::*;
     use tokio::io::duplex;
+
+    #[test]
+    fn incomplete_and_coalesced_frames_share_one_buffer() {
+        let first = b"\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58";
+        let second = b"\x89\x80\x01\x02\x03\x04";
+        let mut input = [first.as_slice(), second.as_slice()].concat();
+        for n in 0..first.len() {
+            let part = Buffer::new(&mut input[..n]);
+            assert!(protocol::rv_next_frame(part, true, 0, 0).unwrap().is_none());
+            assert_eq!(&input[..first.len()], first);
+        }
+        let action = protocol::rv_next_frame(Buffer::new(&mut input), true, 0, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!((action.p_header, action.p_size, action.p_kind), (6, 5, 1));
+        assert_eq!(&input[..6], &first[..6]);
+        assert_eq!(&input[6..11], b"Hello");
+        assert_eq!(&input[11..], second);
+        let ping = protocol::rv_next_frame(Buffer::new(&mut input[11..]), true, 0, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!((ping.p_reply, ping.p_size), (10, 0));
+    }
 
     #[tokio::test]
     async fn invalid_size_does_not_poison_the_writer() {

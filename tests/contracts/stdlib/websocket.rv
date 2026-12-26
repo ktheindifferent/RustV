@@ -289,3 +289,45 @@ fn test_websocket_close_and_refusal() -> result<unit> {
         ok(())
     })
 }
+
+fn test_websocket_dispatch() -> result<unit> {
+    trials(|n| {
+        let key = sample_bytes(n,4);
+        let size = n%4194305;
+        test.equal(outgoing(true,2,size,|| err("unexpected mask"))?,header(2,size,b"")?);
+        test.equal(outgoing(false,2,size,|| ok(key))?,header(2,size,key)?);
+        test.equal(outgoing(false,8,0,|| err("no entropy")),err("no entropy"));
+        test.equal(outgoing(false,8,0,|| ok(b"")),err("invalid WebSocket mask length"));
+
+        let data = sample_bytes(n,n%37);
+        let mut takes = 0;
+        let first = Action(2,1,2,2,0,true,false);
+        let (skip,part) = dispatch(first,|| { takes += 1; data },|| b"other",|code| ok(code))?;
+        test.expect(is_none(skip) && is_none(part),"hold first fragment");
+        let ping = Action(2,1,9,2,10,false,false);
+        let (pong,hidden) = dispatch(ping,|| { takes += 1; data },|| b"ping",|code| ok(code))?;
+        test.equal(pong,some(10));
+        test.expect(is_none(hidden),"ping is internal");
+        test.equal(takes,0);
+        let last = Action(2,1,2,0,0,true,true);
+        let (none_sent,event) = dispatch(last,|| { takes += 1; data },|| b"other",|code| ok(code))?;
+        let some(item) = event else { return err("missing binary"); };
+        test.expect(is_none(none_sent),"binary needs no reply");
+        test.equal(item.data,data);
+        test.equal(takes,1);
+
+        let close = Action(2,2,8,2,8,false,true);
+        let (echo,end) = dispatch(close,|| { takes += 1; data },|| hex"03e8",|code| ok(code))?;
+        let some(done) = end else { return err("missing close"); };
+        test.equal((echo,done.kind,done.code,takes),(some(8),"close",1000,1));
+        let invalid: result<(option<int>,option<Decoded>)> = dispatch(close,
+            || data,|| hex"03ed",|code| err("unexpected reply"));
+        let err(reason) = invalid else { return err("accepted a reserved code"); };
+        test.equal(reason,"invalid WebSocket close code");
+        let failed: result<(option<int>,option<Decoded>)> = dispatch(ping,
+            || data,|| data,|code| err("no reply"));
+        let err(broken) = failed else { return err("lost reply failure"); };
+        test.equal(broken,"no reply");
+        ok(())
+    })
+}

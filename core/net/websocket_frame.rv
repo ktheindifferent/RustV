@@ -3,6 +3,7 @@
 // before the reader reserves space for the payload.
 use native;
 use std bytes as buf;
+use std encoding as codec;
 
 const MAX_MESSAGE = 4 * 1024 * 1024;
 
@@ -12,6 +13,10 @@ copy struct Frame(int header, int size, int kind, bool last);
 fn _known(int op) -> bool {
     op == 0 || op == 1 || op == 2 || op == 8 || op == 9 || op == 10
 }
+
+// A control frame can interrupt a fragmented message without ending it.
+// Choose what to retain, deliver or reply before taking any input bytes.
+copy struct Action(int header, int size, int kind, int active, int reply, bool append, bool deliver);
 
 // A header can straddle any number of reads. None means that its
 // remaining length bytes or masking key have yet to arrive.
@@ -52,14 +57,12 @@ fn inspect(native.View data, bool server, int active, int used) -> result<option
     ok(some(Frame(header, size, kind, last)))
 }
 
-// A control frame can interrupt a fragmented message without ending it.
-// Choose what to retain, deliver or reply before taking any input bytes.
-copy struct Action(int header, int size, int kind, int active, int reply, bool append, bool deliver);
-
 // Inspect a frame and determine its contribution to a fragmented or complete message.
-fn next_frame(native.View data, bool server, int active, int used) -> result<option<Action>> {
+fn next_frame(native.Buffer input, bool server, int active, int used) -> result<option<Action>> {
+    let data = native.view(input);
     let some(frame) = inspect(data, server, active, used)? else { return ok(none()); };
     if frame.header + frame.size > native.length(data) { return ok(none()); }
+    apply_mask(input,frame.header,frame.size);
     let kind = frame.kind;
     let message = kind < 8;
     let next = if !message { active } else if frame.last { 0 } else { kind };
@@ -92,6 +95,15 @@ fn header(int opcode, int size, bytes key) -> result<bytes> {
     ok(out)
 }
 
+// Choose the wire direction before requesting a mask. A client always
+// needs four fresh bytes, even for an empty control frame.
+fn outgoing(bool server, int kind, int size, fn() -> result<bytes> fresh) -> result<bytes> {
+    if server { return header(kind,size,codec.bytes("")); }
+    let key = fresh()?;
+    if buf.len(key) != 4 { return err("invalid WebSocket mask length"); }
+    header(kind,size,key)
+}
+
 // Both words are read in the same native order. Repeating the full
 // four-byte key this way works on both little and big endian hosts.
 fn mask(native.Buffer payload, native.View key) {
@@ -107,6 +119,15 @@ fn mask(native.Buffer payload, native.View key) {
     while at < size {
         native.put_u8(payload, at, native.u8(source, at) ^ native.u8(key, at & 3));
         at += 1;
+    }
+}
+
+// The header has already been checked or assembled by this codec.
+// Limit the operation to the first frame in a coalesced read.
+fn apply_mask(native.Buffer data, int start, int size) {
+    let source = native.view(data);
+    if (native.u8(source,1) & 128) != 0 {
+        mask(native.region(data,start,size),native.slice(source,start-4,4));
     }
 }
 
@@ -133,4 +154,17 @@ fn complete(int kind, bytes data) -> result<Decoded> {
     let reason = data[2..];
     if !buf.valid_utf8(reason) { return err("invalid UTF-8 in WebSocket close reason"); }
     ok(Decoded("close", buf.utf8_lossy(reason), data[..0], code))
+}
+
+// Leave partial messages in the transport until their last fragment.
+// A control frame uses its own payload, even between data fragments.
+// Validate a close before building a reply with the original bytes.
+fn dispatch<T>(Action action, mut fn() -> bytes joined, fn() -> bytes current,
+               fn(int) -> result<T> reply) -> result<(option<T>,option<Decoded>)> {
+    let item = if action.deliver {
+        let body = if action.append { joined() } else { current() };
+        some(complete(action.kind,body)?)
+    } else { none() };
+    if action.reply == 0 { return ok((none(),item)); }
+    ok((some(reply(action.reply)?),item))
 }
