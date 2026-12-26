@@ -328,6 +328,8 @@ def rustv_sources():
     yield "autodiff", ROOT / "core/tensor/autodiff_recurrent.rv"
     yield "tensor", ROOT / "core/tensor/tensor_quantized.rv"
     yield "tensor", ROOT / "core/tensor/tensor_spatial.rv"
+    yield "tensor", ROOT / "core/tensor/tensor_views.rv"
+    yield "tensor", ROOT / "core/tensor/tensor_sparse.rv"
     yield "ui", ROOT / "core/ui/ui_view.rv"
     yield "ui", ROOT / "core/ui/ui_overlay.rv"
     yield "ui", ROOT / "core/ui/ui_canvas.rv"

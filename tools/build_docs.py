@@ -486,7 +486,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "sse": [(ROOT / "core/sse/sse.rv").read_text()],
                  "neural": [(ROOT / "core/neural/neural.rv").read_text()],
                  "tensor": [core_source(part).read_text()
-                            for part in ("tensor", "tensor_quantized", "tensor_spatial")],
+                            for part in ("tensor", "tensor_quantized", "tensor_spatial", "tensor_views", "tensor_sparse")],
                  "tokenizer": [(ROOT / "core/tokenizer/tokenizer.rv").read_text()],
                  "tracing": [(ROOT / "core/tracing/tracing.rv").read_text(), (ROOT / "core/json/json_string.rv").read_text()],
                  "transformer": [(ROOT / "core/transformer/transformer.rv").read_text()],

@@ -70,13 +70,12 @@ Build on [Petal Post](examples/lantern/petal_post.rv), [Lantern](docs/api/lanter
 
 ## Tensors and machine learning
 
-The [tensor](docs/api/tensor.md) and [autodiff](docs/api/autodiff.md) libraries already support convolutions and recurrent models. [Loupe Studio](docs/learning.md#edit-a-sprite-in-loupe-studio) and [Flagwatch](docs/text-models.md) give the next additions small, reproducible workloads.
+The [tensor](docs/api/tensor.md) and [autodiff](docs/api/autodiff.md) libraries already support convolutions and recurrent models. [Strided views](docs/api/tensor.md#crop-a-batch-without-copying-pixels) and [sparse matrices](docs/api/tensor.md#aggregate-sparse-features) have explicit backward operations. [Loupe Studio](docs/learning.md#edit-a-sprite-in-loupe-studio) and [Flagwatch](docs/text-models.md) give the next additions small, reproducible workloads.
 
 | Proposed addition | First acceptance test |
 | --- | --- |
 | Frame-by-frame restoration in Loupe Studio | Open an atlas, compare two independently selected frames and retouch one. Export the sequence and verify frame names, order, transparency and untouched images. |
-| Strided tensor views and a memory budget | Slice and transpose a large image without copying its storage. Materialize once at export, measure peak bytes and compare values and gradients with a contiguous copy. |
-| Sparse tensors for embeddings and graphs | Coalesce duplicate indices, multiply a sparse matrix by a dense batch and compare forward and backward passes against a tiny dense reference. |
+| View and sparse operators in autodiff graphs | Record a strided crop and a sparse neighborhood sum in a graph. Compare derivatives with the explicit backward calls, including repeated source positions and zero rows. |
 | Graph memory planning and activation recomputation | Train the same network with two memory budgets. Recompute selected activations with the same dropout decisions and compare gradients and peak memory. |
 | Mixed precision with loss scaling | Store activations in a smaller format, accumulate updates at higher precision and skip a nonfinite step without corrupting optimizer state. |
 | Depthwise image models and spatial transforms | Add trainable depthwise blocks and differentiable grid sampling. Check border pixels, grouped channels and finite differences on a small rotated mask. |

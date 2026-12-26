@@ -95,6 +95,8 @@ EXTRA_MODULE_SUITES = {
     "stdlib.structured_text": ("csv", "json"),
     "stdlib.syntax_inputs": ("syntax",),
     "stdlib.tensor_quantized": ("tensor",),
+    "stdlib.tensor_views": ("tensor",),
+    "stdlib.tensor_sparse": ("tensor",),
     "stdlib.spatial": ("tensor", "autodiff"),
     "stdlib.text_decimal": ("text",),
     "stdlib.clock_read": ("time",),

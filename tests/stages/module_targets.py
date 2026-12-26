@@ -37,7 +37,7 @@ PARTS = {
     "random": ("random_draw", "seeded"),
     "sensors": ("sensors_trace",),
     "stats": ("stats_series",),
-    "tensor": ("tensor_quantized", "tensor_spatial"),
+    "tensor": ("tensor_quantized", "tensor_spatial", "tensor_views", "tensor_sparse"),
     "tracing": ("json_string",),
     "text": ("byte_search", "text_case", "text_views", "text_segments", "text_ranges", "text_storage",
              "decimal", "decimal_shortest", "text_decimal"),

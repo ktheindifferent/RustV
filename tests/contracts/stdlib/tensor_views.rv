@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std tensor as t;
+use std test;
+
+// Reconstruct each physical index from the original row length. Reversing
+// before slicing and again after transposing changes both the start and sign.
+fn test_view_coordinates() -> result<unit> {
+    trials(|n| {
+        let h = 1+draw(n,0)%8;
+        let w = 1+draw(n,1)%17;
+        let left = draw(n,2)%w;
+        let end = left+1+draw(n,3)%(w-left);
+        let step = if n%7==0 { ~0 } else { 1+draw(n,4)%5 };
+        let cols = 1+(end-1-left)/step;
+        let source = t.create([h,w],[for i in 0..w*h { math.real(i) }])?;
+        let original = t.view(source);
+        let reverse = t.view_reverse(original,1)?;
+        let cut = t.view_slice(reverse,1,left,end,step)?;
+        let turn = t.view_permute(cut,[1,0])?;
+        let tile = t.view_reverse(turn,1)?;
+        let batch = t.view_broadcast(tile,[3,cols,h])?;
+        let cells = 3*cols*h;
+        let changed = t.with_value(source,[0,0],-1f64)?;
+        test.expect(t.at(changed,[0,0])==some(-1f64) && t.materialize(original,8*w*h)?==source,
+                    "source snapshot");
+        test.expect(t.view_shape(batch)==[3,cols,h] && t.view_size(batch)==cells,"view shape");
+        test.expect(t.view_at(batch,[3,0,0])==none() && t.view_at(batch,[0,0,0,0])==none() &&
+                    t.view_at(batch,[0,cols,0])==none() && t.view_at(batch,[0,0,~0])==none(),
+                    "logical bounds");
+        test.expect(is_err(t.materialize(batch,8*cells-1)),"one byte short");
+        let dense = t.materialize(batch,8*cells)?;
+        for i in 0..cols {
+            for j in 0..h {
+                let expected = some(math.real((h-j-1)*w+(w-1-left-i*step)));
+                test.expect(t.view_at(batch,[n%3,i,j])==expected,"physical view address");
+                test.expect(t.at(dense,[0,i,j])==expected && t.at(dense,[2,i,j])==expected,
+                            "materialized rows");
+            }
+        }
+        let twice = t.view_reverse(t.view_reverse(batch,0)?,0)?;
+        test.expect(t.materialize(twice,~0)?==dense,"reverse involution");
+        ok(())
+    })
+}
+
+// Compare implicit batch and zero strides against explicit dense tensors.
+// Use integers representable exactly as f64 so any different cell is a failure.
+fn test_view_product() -> result<unit> {
+    trials(|n| {
+        let m = 1+n%5;
+        let k = 1+draw(n,1)%6;
+        let p = 1+draw(n,2)%4;
+        let groups = 1+draw(n,3)%3;
+        let x = t.create([groups,k,m*2],
+            [for i in 0..groups*k*m*2 { math.real(draw(n,i+4)%13)-6f64 }])?;
+        let y = t.create([p,k],[for i in 0..p*k { math.real(draw(n,i+512)%17)-8f64 }])?;
+        let compact = t.view_slice(t.view(x),2,1,2*m,2)?;
+        let a = t.view_reverse(t.view_permute(compact,[0,2,1])?,0)?;
+        let b = t.view_permute(t.view_reverse(t.view(y),1)?,[1,0])?;
+        let expected = t.matmul(t.materialize(a,~0)?,t.materialize(b,~0)?)?;
+        let bytes = 8*groups*m*p;
+        test.expect(t.matmul_views(a,b,bytes)?==expected,"transpose, column stride and batch order");
+        test.expect(is_err(t.matmul_views(a,b,bytes-1)),"matrix output budget");
+        let one = t.view_broadcast(t.view_slice(a,0,0,1,1)?,[groups,m,k])?;
+        let repeated = t.view_broadcast(b,[1,k,p])?;
+        let expanded = t.matmul(t.materialize(one,~0)?,t.materialize(repeated,~0)?)?;
+        test.expect(t.matmul_views(one,repeated,bytes)?==expanded,"broadcast batch product");
+        ok(())
+    })
+}
+
+// Exercise refusal paths that must not allocate a dense repeated input or
+// run an impractically large product. Include invalid shapes and infinities.
+fn test_view_limits() -> result<unit> {
+    trials(|n| {
+        let scalar = t.view(t.create(list<int>(),[3f64])?);
+        test.expect(t.view_at(scalar,list<int>())==some(3f64) &&
+                    t.view_at(scalar,[0])==none(),"scalar window");
+        let giant = t.view_broadcast(scalar,[4096,4096])?;
+        test.expect(t.view_at(giant,[4095,4095])==some(3f64) &&
+                    is_err(t.materialize(giant,n%1048576)),"bounded broadcast");
+        test.expect(is_err(t.matmul_views(giant,giant,~0)) &&
+                    is_err(t.matmul_views(scalar,giant,~0)),"product cost and rank");
+        test.expect(is_err(t.view_broadcast(scalar,[4097,4096])) &&
+                    is_err(t.view_broadcast(giant,[1,4096])) &&
+                    is_err(t.view_broadcast(scalar,[for _ in 0..33 { 1 }])),"broadcast limits");
+        let bad = 2+(n%128);
+        test.expect(is_err(t.view_slice(giant,0,1,1,1)) && is_err(t.view_slice(giant,0,3,1,1)) &&
+                    is_err(t.view_slice(giant,1,0,~0,1)) && is_err(t.view_slice(giant,0,0,4096,0)) &&
+                    is_err(t.view_slice(giant,bad,0,1,1)) && is_err(t.view_reverse(giant,bad)),
+                    "invalid ranges");
+        test.expect(is_err(t.view_permute(giant,[0])) && is_err(t.view_permute(giant,[0,0])) &&
+                    is_err(t.view_permute(giant,[1,bad])),"axis bijection");
+        let one = t.view_broadcast(scalar,[1,1])?;
+        let high = t.view(t.filled([1,1],1e300f64)?);
+        test.expect(is_err(t.matmul_views(giant,one,~0)) && is_err(t.matmul_views(high,high,8)),
+                    "shape and finite products");
+        ok(())
+    })
+}
+
+// Scatter weights from a cropped, reversed broadcast into a larger source.
+// Build the reference directly from positions in the original matrix.
+fn test_view_gradients() -> result<unit> {
+    trials(|n| {
+        let rows = 1+n%5;
+        let width = 2+draw(n,0)%8;
+        let cols = width/2;
+        let count = rows*width;
+        let copies = 1+draw(n,1)%4;
+        let raw = t.filled([rows,width],3f64)?;
+        let cut = t.view_slice(t.view(raw),1,1,width,2)?;
+        let tile = t.view_reverse(t.view_permute(cut,[1,0])?,1)?;
+        let batch = t.view_broadcast(tile,[copies,cols,rows])?;
+        let weights = [for i in 0..copies*cols*rows { math.real(draw(n,2+i)%31)-15f64 }];
+        let upstream = t.create([copies,cols,rows],weights)?;
+        let mut expected = [for _ in 0..count { 0f64 }];
+        for z in 0..copies {
+            for i in 0..cols {
+                for j in 0..rows {
+                    expected[(rows-1-j)*width+1+2*i] += weights[(z*cols+i)*rows+j];
+                }
+            }
+        }
+        test.expect(t.view_backward(batch,upstream,8*count)?==t.create([rows,width],expected)?,
+                    "scatter repeated derivatives into source storage");
+        test.expect(is_err(t.view_backward(batch,upstream,8*count-1)) &&
+                    is_err(t.view_backward(batch,raw,~0)),"gradient storage and shape");
+        let pair = t.view_broadcast(t.view(t.filled([1],1f64)?),[2])?;
+        let big = t.filled([2],math.from_bits64(0x7fefffffffffffff))?;
+        test.expect(is_err(t.view_backward(pair,big,8)),"broadcast gradient overflow");
+        ok(())
+    })
+}

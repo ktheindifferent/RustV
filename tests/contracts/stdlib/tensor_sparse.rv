@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std tensor as t;
+use std test;
+
+// Build a second representation by accumulating directly into a tiny
+// dense array. Compare every coordinate, canonical export and transpose.
+fn test_sparse_coordinates() -> result<unit> {
+    trials(|n| {
+        let rows = 1+draw(n,0)%9;
+        let cols = 1+draw(n,1)%11;
+        let mut entries = list<t.Entry>();
+        let mut expected = [for _ in 0..rows*cols { 0f64 }];
+        for i in 0..n%74 {
+            let row = draw(n,2*i+2)%rows;
+            let col = draw(n,2*i+3)%cols;
+            let value = math.real(i%9)-4f64;
+            push(entries,t.Entry(row,col,value));
+            expected[row*cols+col] += value;
+        }
+        let sparse = t.sparse(rows,cols,entries)?;
+        let bytes = rows*cols*8;
+        let dense = t.create([rows,cols],expected)?;
+        test.expect(t.sparse_shape(sparse)==[rows,cols] && t.sparse_dense(sparse,bytes)?==dense,
+                    "row starts, empty rows or coalescing");
+        test.expect(is_err(t.sparse_dense(sparse,bytes-1)) && t.sparse_at(sparse,rows,0)==none() &&
+                    t.sparse_at(sparse,0,cols)==none(),"bounds and payload budget");
+        let transposed = t.sparse_transpose(sparse);
+        test.expect(t.sparse_transpose(transposed)==sparse &&
+                    t.sparse_dense(transposed,bytes)?==t.permute(dense,[1,0])?,"transpose twice");
+        let mut canonical = list<t.Entry>();
+        for row in 0..rows {
+            for col in 0..cols {
+                let value = expected[row*cols+col];
+                if value != 0f64 { push(canonical,t.Entry(row,col,value)); }
+                test.expect(t.sparse_at(sparse,row,col)==some(value) &&
+                            t.sparse_at(transposed,col,row)==some(value),"logical cell");
+            }
+        }
+        test.expect(t.sparse_entries(sparse)==canonical && t.nonzeros(sparse)==list_len(canonical),
+                    "sorted unique nonzero coordinates");
+        ok(())
+    })
+}
+
+// Aggregate a table of feature vectors in reverse order with an implicit
+// stride of two. A dense product over the same edges is the oracle.
+fn test_sparse_features() -> result<unit> {
+    trials(|n| {
+        let rows = 1+draw(n,0)%7;
+        let cols = 1+draw(n,1)%11;
+        let width = 1+draw(n,2)%6;
+        let entries = [for i in 0..n%34 {
+            t.Entry(draw(n,3*i+3)%rows, draw(n,3*i+4)%cols, math.real(draw(n,3*i+5)%7)-3f64)
+        }];
+        let graph = t.sparse(rows,cols,entries)?;
+        let raw = t.create([width,2*cols],
+            [for i in 0..2*cols*width { math.real(draw(n,256+i)%21)-10f64 }])?;
+        let selected = t.view_slice(t.view(raw),1,1,2*cols,2)?;
+        let table = t.view_reverse(t.view_permute(selected,[1,0])?,0)?;
+        let vectors = t.materialize(table,~0)?;
+        let dense = t.matmul(t.sparse_dense(graph,~0)?,vectors)?;
+        let budget = rows*width*8;
+        test.expect(t.sparse_matmul(graph,table,budget)?==dense,"sparse feature sum");
+        test.expect(is_err(t.sparse_matmul(graph,table,budget-1)),"feature output budget");
+        let repeated = t.view_broadcast(t.view(t.filled([1,1],2f64)?),[cols,width])?;
+        test.expect(t.sparse_matmul(graph,repeated,budget)?==
+                    t.matmul(t.sparse_dense(graph,~0)?,t.filled([cols,width],2f64)?)?,
+                    "zero-stride feature table");
+        ok(())
+    })
+}
+
+// Tie-breaking is independent of the sort implementation. Coalescing
+// adds entries in source order and removes exact zero sums.
+fn test_sparse_order() -> result<unit> {
+    trials(|n| {
+        let small = math.real(1+n%63);
+        let pos = t.Entry(0,1,1e300f64);
+        let neg = t.Entry(0,1,-1e300f64);
+        let tail = t.Entry(0,1,small);
+        let other = t.Entry(0,0,-0f64);
+        let a = t.sparse(2,2,[pos,other,neg,tail])?;
+        let b = t.sparse(2,2,[pos,tail,other,neg])?;
+        test.expect(t.sparse_entries(a)==[tail] && t.nonzeros(b)==0,"sum order and signed zero");
+        let high = t.Entry(0,0,math.from_bits64(0x7fefffffffffffff));
+        test.expect(is_err(t.sparse(1,1,[high,high])),"sum overflow");
+        let large = t.sparse(1,1,[high])?;
+        test.expect(is_err(t.sparse_matmul(large,t.view(t.filled([1,1],2f64)?),8)),
+                    "nonfinite product");
+        ok(())
+    })
+}
+
+// Large sparse shapes may fit in a small index even when a dense array
+// is impossible. Use a single stored weight at the far corner.
+fn test_sparse_limits() -> result<unit> {
+    trials(|n| {
+        let rows = 17+n%19;
+        let cols = 1048576;
+        let far = t.Entry(rows-1,cols-1,4f64);
+        let x = t.sparse(rows,cols,[far])?;
+        test.expect(t.nonzeros(x)==1 && t.sparse_at(x,rows-1,cols-1)==some(4f64) &&
+                    is_err(t.sparse_dense(x,~0)),"large shape stays sparse");
+        let weights = t.view_broadcast(t.view(t.filled([1],0.5f64)?),[cols,1])?;
+        let result = t.sparse_matmul(x,weights,rows*8)?;
+        test.expect(t.at(result,[rows-1,0])==some(2f64) && t.at(result,[0,0])==some(0f64),
+                    "large implicit table");
+        let nan = math.from_bits64(0x7ff8000000000001);
+        test.expect(is_err(t.sparse(0,cols,[far])) && is_err(t.sparse(1,~0,[far])) &&
+                    is_err(t.sparse(~0,1,[far])) && is_err(t.sparse(rows-1,cols,[far])) &&
+                    is_err(t.sparse(rows,cols-1,[far])) && is_err(t.sparse(1,1,[t.Entry(0,0,nan)])),
+                    "dimension, endpoint and finite limits");
+        test.expect(is_err(t.sparse_matmul(x,t.view(t.filled([1],2f64)?),~0)) &&
+                    is_err(t.sparse_matmul(x,t.view(t.filled([1,1],2f64)?),~0)),
+                    "vector rank and row count");
+        ok(())
+    })
+}
+
+// Dense gradients for Y=A X are dY X^T and A^T dY. Select only the
+// canonical nonzero coordinates, then reduce the feature gradient over
+// the repeated axis by summing its dense rows.
+fn test_sparse_gradients() -> result<unit> {
+    trials(|n| {
+        let m = 1+n%5;
+        let k = 1+draw(n,0)%6;
+        let p = 1+draw(n,1)%5;
+        let edges = [for i in 0..n%29 {
+            t.Entry(draw(n,3*i+2)%m,draw(n,3*i+3)%k,math.real(draw(n,3*i+4)%17)-8f64)
+        }];
+        let graph = t.sparse(m,k,edges)?;
+        let a = t.sparse_dense(graph,~0)?;
+        let raw = t.create([1,p],[for j in 0..p { math.real(2*j+1) }])?;
+        let features = t.view_broadcast(t.view_reverse(t.view(raw),1)?,[k,p])?;
+        let x = t.materialize(features,~0)?;
+        let dy = t.create([m,p],[for j in 0..m*p { math.real(draw(n,j+128)%13)-6f64 }])?;
+        let da = t.matmul(dy,t.permute(x,[1,0])?)?;
+        let dx = t.matmul(t.permute(a,[1,0])?,dy)?;
+        let count = t.nonzeros(graph)+p;
+        let (weights,source) = t.sparse_backward(graph,features,dy,count*8)?;
+        test.expect(list_len(weights)==t.nonzeros(graph) && t.shape(source)==[1,p],
+                    "gradient payloads");
+        for index,edge in t.sparse_entries(graph) {
+            test.expect(some(weights[index])==t.at(da,[edge.row,edge.column]),"stored derivative");
+        }
+        let dense = t.data(dx);
+        for j in 0..p {
+            let mut value = 0f64;
+            for row in 0..k { value += dense[row*p+p-1-j]; }
+            test.expect(t.at(source,[0,j])==some(value),"gradient to original features");
+        }
+        test.expect(is_err(t.sparse_backward(graph,features,dy,count*8-1)) &&
+                    is_err(t.sparse_backward(graph,features,t.filled([m*p],1f64)?,~0)),
+                    "combined budget and shape");
+        let high = math.from_bits64(0x7fefffffffffffff);
+        let large = t.view(t.filled([1,1],high)?);
+        let scaled = t.filled([1,1],2f64)?;
+        let single = t.sparse(1,1,[t.Entry(0,0,1f64)])?;
+        test.expect(is_err(t.sparse_backward(single,large,scaled,16)) &&
+                    is_err(t.sparse_backward(t.sparse(1,1,[t.Entry(0,0,high)])?,
+                        t.view(scaled),scaled,16)),"weight or feature gradient overflow");
+        ok(())
+    })
+}

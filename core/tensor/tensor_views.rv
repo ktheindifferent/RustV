@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Views share immutable element storage with the source tensor. The base
+// always names the lowest reachable element. Use a separate direction bit
+// per axis so reversed windows never need negative or wrapping addresses.
+use std math;
+
+eq struct View(private Tensor source, private int base, private list<int> dims,
+               private list<int> steps, private list<bool> reversed, private int count);
+
+// Borrow the value of a dense tensor at this point in the program. A later
+// update to the original tensor uses RustV's copy-on-write list semantics.
+fn view(Tensor source) -> View {
+    View(source,0,source.dims,_strides(source.dims),[for _ in source.dims { false }],size(source))
+}
+
+// Return the logical extents in the view's current axis order.
+fn view_shape(View window) -> list<int> { window.dims }
+
+// Count logical elements, including repeated and broadcast positions.
+fn view_size(View window) -> int { window.count }
+
+// Map a checked logical coordinate to a displacement from the low end.
+// Keep the arguments scalar so inner products never clone view metadata.
+fn _view_delta(int width, int step, bool reverse, int at) -> int {
+    let i = if reverse { width-1-at } else { at };
+    i*step
+}
+
+// Look up one element without expanding a transposed or repeated window.
+fn view_at(View window, list<int> indices) -> option<f64> {
+    if list_len(indices) != list_len(window.dims) { return none(); }
+    let mut pos = window.base;
+    for axis,i in indices {
+        if i >= window.dims[axis] { return none(); }
+        pos += _view_delta(window.dims[axis],window.steps[axis],window.reversed[axis],i);
+    }
+    some(window.source.values[pos])
+}
+
+// Select a nonempty half-open range with a positive step. Compute the
+// count without adding step to an endpoint. A one-item selection has a
+// zero stride even if the requested step is the largest representable int.
+fn view_slice(mut View window, int axis, int start, int end, int step) -> result<View> {
+    if axis >= list_len(window.dims) || step == 0 || start >= end || end > window.dims[axis] {
+        return err("invalid tensor view range");
+    }
+    let count = 1+(end-1-start)/step;
+    let first = if window.reversed[axis] { start+(count-1)*step } else { start };
+    window.base += _view_delta(window.dims[axis],window.steps[axis],window.reversed[axis],first);
+    window.count = window.count / window.dims[axis] * count;
+    window.dims[axis] = count;
+    window.steps[axis] = if count==1 { 0 } else { window.steps[axis]*step };
+    ok(window)
+}
+
+// Reverse one logical axis without copying, even after transposition.
+fn view_reverse(mut View window, int axis) -> result<View> {
+    if axis >= list_len(window.dims) { return err("invalid tensor view axis"); }
+    window.reversed[axis] = !window.reversed[axis];
+    ok(window)
+}
+
+// Reorder axes by source index. Every source axis must appear exactly once.
+fn view_permute(View window, list<int> axes) -> result<View> {
+    if list_len(axes) != list_len(window.dims) { return err("view permutation needs every axis"); }
+    let mut dims = list<int>();
+    let mut steps = list<int>();
+    let mut reversed = list<bool>();
+    let mut used = [for _ in axes { false }];
+    for axis in axes {
+        if axis >= list_len(axes) || used[axis] { return err("invalid view permutation"); }
+        used[axis] = true;
+        push(dims,window.dims[axis]);
+        push(steps,window.steps[axis]);
+        push(reversed,window.reversed[axis]);
+    }
+    ok(View(window.source,window.base,dims,steps,reversed,window.count))
+}
+
+// Align trailing dimensions. A leading or repeated singleton axis has no
+// physical displacement, however many logical elements it contributes.
+fn view_broadcast(View window, list<int> dims) -> result<View> {
+    let count = _size(dims)?;
+    if _common(window.dims,dims)? != dims { return err("cannot broadcast tensor view"); }
+    let pad = list_len(dims)-list_len(window.dims);
+    let mut steps = [for _ in 0..pad { 0 }];
+    let mut reversed = [for _ in 0..pad { false }];
+    for axis,width in window.dims {
+        push(steps,if width==1 { 0 } else { window.steps[axis] });
+        push(reversed,window.reversed[axis]);
+    }
+    ok(View(window.source,window.base,dims,steps,reversed,count))
+}
+
+// Count f64 payload bytes without multiplying an unchecked caller budget.
+fn _payload_limit(int count, int max_bytes) -> result<unit> {
+    if count > max_bytes/8 { return err("dense tensor exceeds output byte budget"); }
+    ok(())
+}
+
+// Walk last-axis runs in logical order. Advance the outer coordinates
+// only at row boundaries. This keeps metadata copies, temporary futures
+// and division out of the pixel loop, even for a non-contiguous input.
+// In the reverse pass, add each slope into its physical source position.
+fn _view_transfer(View window, list<f64> input, bool backward) -> list<f64> {
+    let rank = list_len(window.dims);
+    if rank==0 { return input; }
+    let last = rank-1;
+    let width = window.dims[last];
+    let step = window.steps[last];
+    let reverse = window.reversed[last];
+    let mut pos = window.base;
+    for axis in 0..last {
+        if window.reversed[axis] {
+            pos += (window.dims[axis]-1)*window.steps[axis];
+        }
+    }
+    let mut output = list<f64>();
+    if backward { output = [for _ in 0..size(window.source) { 0f64 }]; }
+    let mut coords = [for _ in 0..last { 0 }];
+    for row in 0..window.count/width {
+        for j in 0..width {
+            let at = pos+(if reverse { width-1-j } else { j })*step;
+            if backward { output[at] += input[row*width+j]; }
+            else { push(output,input[at]); }
+        }
+        for n in 0..last {
+            let axis = last-1-n;
+            let stride = window.steps[axis];
+            coords[axis] += 1;
+            if coords[axis]<window.dims[axis] {
+                if window.reversed[axis] { pos -= stride; } else { pos += stride; }
+                break;
+            }
+            coords[axis] = 0;
+            let span = (window.dims[axis]-1)*stride;
+            if window.reversed[axis] { pos += span; } else { pos -= span; }
+        }
+    }
+    output
+}
+
+// Map the gradient of the logical values back to the original tensor.
+// Broadcast positions sum into the same cell and skipped cells get zero.
+fn view_backward(View window, Tensor upstream, int max_bytes) -> result<Tensor> {
+    if upstream.dims!=window.dims { return err("tensor view gradient shape mismatch"); }
+    let count = size(window.source);
+    _payload_limit(count,max_bytes)?;
+    let slopes = _view_transfer(window,upstream.values,true);
+    _checked(window.source.dims,slopes)
+}
+
+// Produce dense row-major storage only after the complete logical output
+// fits the requested payload budget. Retain the original when unchanged.
+fn materialize(View window, int max_bytes) -> result<Tensor> {
+    _payload_limit(window.count,max_bytes)?;
+    if window.base==0 && window.source.dims==window.dims &&
+       window.steps==_strides(window.dims) && !list_contains(window.reversed,true) {
+        return ok(window.source);
+    }
+    let values = _view_transfer(window,window.source.values,false);
+    ok(Tensor(window.dims,values))
+}
+
+// Compute the start of a matrix within a broadcast batch. Axes that are
+// absent or singleton in the input contribute no physical displacement.
+fn _view_matrix(View window, list<int> batch, mut int group) -> int {
+    let rank = list_len(window.dims);
+    let mut pos = window.base;
+    for i in 0..rank-2 {
+        let axis = rank-3-i;
+        let width = batch[list_len(batch)-1-i];
+        if window.dims[axis] > 1 { pos += _view_delta(window.dims[axis],window.steps[axis],window.reversed[axis],group%width); }
+        group /= width;
+    }
+    pos
+}
+
+// Multiply the final two axes without expanding either input. Bound the
+// arithmetic as well as the result because zero-stride inputs can be tiny.
+fn matmul_views(View a, View b, int max_bytes) -> result<Tensor> {
+    let ar = list_len(a.dims);
+    let br = list_len(b.dims);
+    if ar < 2 || br < 2 { return err("matrix views need rank two or higher"); }
+    let rows = a.dims[ar-2];
+    let inner = a.dims[ar-1];
+    let columns = b.dims[br-1];
+    if b.dims[br-2] != inner { return err("matrix view inner dimensions differ"); }
+    let batch = _common(a.dims[0..ar-2],b.dims[0..br-2])?;
+    let mut dims = batch;
+    push(dims,rows);
+    push(dims,columns);
+    let count = _size(dims)?;
+    _payload_limit(count,max_bytes)?;
+    if count > 268435456/inner { return err("matrix view product exceeds operation limit"); }
+    let mut values = list<f64>();
+    let left_step = a.steps[ar-1];
+    let right_step = b.steps[br-2];
+    let reverse_left = a.reversed[ar-1];
+    let reverse_right = b.reversed[br-2];
+    for group in 0..count/(rows*columns) {
+        let left = _view_matrix(a,batch,group);
+        let right = _view_matrix(b,batch,group);
+        for i in 0..rows {
+            let row = left+_view_delta(rows,a.steps[ar-2],a.reversed[ar-2],i);
+            for j in 0..columns {
+                let column = right+_view_delta(columns,b.steps[br-1],b.reversed[br-1],j);
+                let mut dot = 0f64;
+                for k in 0..inner {
+                    let x = row+_view_delta(inner,left_step,reverse_left,k);
+                    let y = column+_view_delta(inner,right_step,reverse_right,k);
+                    dot += a.source.values[x]*b.source.values[y];
+                }
+                if !math.finite64(dot) { return err("nonfinite matrix view result"); }
+                push(values,dot);
+            }
+        }
+    }
+    ok(Tensor(dims,values))
+}

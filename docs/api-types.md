@@ -1166,6 +1166,18 @@ A decoder’s saved keys and values for a single prompt. Read the token count wi
 
 `int stride_y` · `int stride_x` · `int dilation_y` · `int dilation_x` · `int top` · `int bottom` · `int left` · `int right` · `int groups`
 
+### `tensor.View`
+
+A [read-only tensor window](api/tensor.md#crop-a-batch-without-copying-pixels) that retains a dense tensor, an origin and a layout. Its logical order can skip, repeat, reverse or transpose the original values. Ask for `tensor.view_shape` before indexing.
+
+### `tensor.Entry`
+
+One [sparse coordinate](api/tensor.md#aggregate-sparse-features) with `int row`, `int column` and `f64 value`. Coordinates are zero-based.
+
+### `tensor.Sparse`
+
+A [compressed row matrix](api/tensor.md#aggregate-sparse-features) with positive dimensions and private row offsets, sorted column indices and finite nonzero values. `tensor.sparse_entries` returns its canonical coordinates.
+
 ### `tensor.Quantized`
 
 A [packed matrix](api/tensor.md#store-weights-in-four-or-eight-bits) with one scale per group of columns. Use `tensor.quantized_shape` for the original dimensions and `tensor.quantized_codes` and `tensor.quantized_scales` for the stored values.

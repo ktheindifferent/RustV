@@ -10,6 +10,14 @@ Keep public implementations and tests in RustV. The [library guide](library.md#a
 
 Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdlib.neural` and `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn`. The contracts include numerical derivatives, a resumed short batch, truncated files, index extremes and an independent batched product. The classifier uses held-out noise on the same set of stroke positions. Use `python3 tests/stages/module_targets.py` and `make docs && node tests/browser/docs_api.cjs` for embedded and playground coverage.
 
+### Tensor views and sparse aggregation
+
+[Views](../core/tensor/tensor_views.rv) keep the original tensor and its copy-on-write lists. Store the lowest physical offset plus unsigned strides and direction bits. A broadcast stride is zero. Single-item slices have stride zero even for a step of `~0`. Walk last-axis runs during materialization and backward scatter to keep per-element futures and cloned shape lists out of the hot loop. Measure input, view and export separately with [the memory example](../tools/kernels/README.md).
+
+[Sparse matrices](../core/tensor/tensor_sparse.rv) sort by coordinate and original position before summing. Return weight derivatives in canonical nonzero order. Both reverse paths accumulate into the original feature layout, including repeated positions. Budget the sum of all returned f64 payloads. Check the sparse work limit separately because the result can be small even when many edges contribute. These are explicit backward operations, independent of the autodiff graph.
+
+Run `python3 tools/contracts.py stdlib.tensor_views stdlib.tensor_sparse --stage 2 --cases 512`. Compare the two playable examples in [the tensor guide](../docs/api/tensor.md) with the same source on the native SDK.
+
 ## Sprite editor
 
 [Cutline](../docs/web-forms.md#pack-sprites-in-cutline) builds the export

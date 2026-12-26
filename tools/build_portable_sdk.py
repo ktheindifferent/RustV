@@ -111,6 +111,8 @@ def build_drivers(sdk, target, host, version, *, headless=False):
         if name == "tensor":
             sources.append(ROOT / "core/tensor/tensor_quantized.rv")
             sources.append(ROOT / "core/tensor/tensor_spatial.rv")
+            sources.append(ROOT / "core/tensor/tensor_views.rv")
+            sources.append(ROOT / "core/tensor/tensor_sparse.rv")
         if name == "autodiff":
             sources.append(ROOT / "core/tensor/autodiff_ops.rv")
             sources.append(ROOT / "core/tensor/autodiff_recurrent.rv")

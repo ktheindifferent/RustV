@@ -427,6 +427,8 @@ fn compile_imports(
             if name == "tensor" {
                 inputs.push((Path::new("core/tensor/tensor_quantized.rv"), include_str!("../core/tensor/tensor_quantized.rv")));
                 inputs.push((Path::new("core/tensor/tensor_spatial.rv"), include_str!("../core/tensor/tensor_spatial.rv")));
+                inputs.push((Path::new("core/tensor/tensor_views.rv"), include_str!("../core/tensor/tensor_views.rv")));
+                inputs.push((Path::new("core/tensor/tensor_sparse.rv"), include_str!("../core/tensor/tensor_sparse.rv")));
             }
             if name == "autodiff" {
                 inputs.push((Path::new("core/tensor/autodiff_ops.rv"), include_str!("../core/tensor/autodiff_ops.rv")));

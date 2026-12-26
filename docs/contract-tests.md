@@ -945,6 +945,8 @@ each pixel, including border pixels that no window covers. The shuffle
 test checks the address of every channel in a tile. It also passes
 incomplete tiles and scale factors above the size limit.
 
+The [tensor view checks](../tests/contracts/stdlib/tensor_views.rv) compare sliced, reversed and broadcast positions with original storage. They also scatter derivatives and try one byte less than the output needs. The [sparse checks](../tests/contracts/stdlib/tensor_sparse.rv) compare weights and feature gradients with two dense matrix products. A separate case stores a single edge in a matrix too large to materialize. Run `python3 tools/contracts.py stdlib.tensor_views stdlib.tensor_sparse --stage 2 --cases 512`.
+
 The [quantization trials](../tests/contracts/stdlib/quantized.rv) read
 four-bit and eight-bit weights from individual samples and reject
 reserved codes, invalid padding and extra bytes. They check the shape

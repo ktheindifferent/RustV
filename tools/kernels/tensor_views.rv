@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Measure the same 96 MiB input, a strided snapshot and one 48 MiB export.
+use std env;
+use std tensor as t;
+
+// Read a distant pixel before reporting the size of the selected stage.
+fn main() -> result<unit> {
+    let kind = option_unwrap_or(env.get("RUSTV_TENSOR_MODE"),"input");
+    let image = t.filled([2048,2048,3],3f64)?;
+    if kind == "input" {
+        print(int_text(t.size(image)));
+        return ok(());
+    }
+    if kind != "view" && kind != "export" { return err("expected input, view or export"); }
+    let flipped = t.view_reverse(t.view(image),0)?;
+    let cut = t.view_slice(flipped,1,0,2048,2)?;
+    let transposed = t.view_permute(cut,[2,0,1])?;
+    if t.view_at(transposed,[2,2047,1023])!=some(3f64) { return err("view"); }
+    if kind == "export" {
+        let output = t.materialize(transposed,50331648)?;
+        if t.at(output,[2,2047,1023])!=some(3f64) || t.size(image)!=12582912 {
+            return err("export");
+        }
+        print(int_text(t.size(output)));
+    } else { print(int_text(t.view_size(transposed))); }
+    ok(())
+}

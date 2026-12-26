@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Sparse matrices in compressed row form. The last pointer is the count
+// of stored values. Within a row every column is unique and increasing.
+use std math;
+
+copy struct Entry(int row, int column, f64 value);
+eq struct Sparse(private int rows, private int columns, private list<int> starts,
+                 private list<int> indices, private list<f64> values);
+
+// Convert unsorted coordinates to compressed rows. A secondary sort on
+// input position fixes the order of floating-point sums, including when
+// several entries refer to a single cell. Exclude both signs of zero.
+fn sparse(int rows, int columns, list<Entry> entries) -> result<Sparse> {
+    if rows==0 || columns==0 || rows>1048576 || columns>1048576 || list_len(entries)>1048576 {
+        return err("sparse matrix exceeds dimension or entry limit");
+    }
+    let mut order = list<(int,int)>();
+    for index,entry in entries {
+        if entry.row>=rows || entry.column>=columns || !math.finite64(entry.value) {
+            return err("invalid sparse matrix entry");
+        }
+        push(order,(entry.row*columns+entry.column,index));
+    }
+    list_sort(order);
+    let mut starts = [0];
+    let mut indices = list<int>();
+    let mut values = list<f64>();
+    let mut at = 0;
+    while at < list_len(order) {
+        let (key,first) = order[at];
+        let mut value = entries[first].value;
+        at += 1;
+        while at < list_len(order) {
+            let (candidate,next) = order[at];
+            if candidate != key { break; }
+            value += entries[next].value;
+            if !math.finite64(value) { return err("nonfinite sparse entry sum"); }
+            at += 1;
+        }
+        if value==0f64 { continue; }
+        while list_len(starts)<=key/columns { push(starts,list_len(indices)); }
+        push(indices,key%columns);
+        push(values,value);
+    }
+    while list_len(starts)<=rows { push(starts,list_len(indices)); }
+    ok(Sparse(rows,columns,starts,indices,values))
+}
+
+// Return the two logical dimensions, including any empty rows and columns.
+fn sparse_shape(Sparse matrix) -> list<int> { [matrix.rows,matrix.columns] }
+
+// Count stored entries after summing duplicates and removing zeros.
+fn nonzeros(Sparse matrix) -> int { list_len(matrix.indices) }
+
+// List canonical coordinates in row-major order without expanding zeros.
+fn sparse_entries(Sparse matrix) -> list<Entry> {
+    let mut entries = list<Entry>();
+    for row in 0..matrix.rows {
+        for i in matrix.starts[row]..matrix.starts[row+1] {
+            push(entries,Entry(row,matrix.indices[i],matrix.values[i]));
+        }
+    }
+    entries
+}
+
+// Binary-search one row. An unstored cell is zero. Only out-of-range
+// coordinates are missing.
+fn sparse_at(Sparse matrix, int row, int column) -> option<f64> {
+    if row>=matrix.rows || column>=matrix.columns { return none(); }
+    let mut low = matrix.starts[row];
+    let mut high = matrix.starts[row+1];
+    while low < high {
+        let mid = low+(high-low)/2;
+        let found = matrix.indices[mid];
+        if found==column { return some(matrix.values[mid]); }
+        if found<column { low = mid+1; } else { high = mid; }
+    }
+    some(0f64)
+}
+
+// Build the transposed row starts from column frequencies. Visit original
+// rows in order so each output row is sorted without sorting coordinates.
+fn sparse_transpose(Sparse matrix) -> Sparse {
+    let mut starts = [for _ in 0..matrix.columns+1 { 0 }];
+    for column in matrix.indices { starts[column+1] += 1; }
+    for i in 0..matrix.columns { starts[i+1] += starts[i]; }
+    let mut next = starts;
+    let mut indices = [for _ in matrix.indices { 0 }];
+    let mut values = [for _ in matrix.values { 0f64 }];
+    for row in 0..matrix.rows {
+        for i in matrix.starts[row]..matrix.starts[row+1] {
+            let column = matrix.indices[i];
+            let pos = next[column];
+            next[column] += 1;
+            indices[pos] = row;
+            values[pos] = matrix.values[i];
+        }
+    }
+    Sparse(matrix.columns,matrix.rows,starts,indices,values)
+}
+
+// Require both the standard dense element limit and a caller byte budget
+// before allocating the zero-filled matrix.
+fn sparse_dense(Sparse matrix, int max_bytes) -> result<Tensor> {
+    let dims = sparse_shape(matrix);
+    let count = _size(dims)?;
+    _payload_limit(count,max_bytes)?;
+    let mut values = [for _ in 0..count { 0f64 }];
+    for row in 0..matrix.rows {
+        for i in matrix.starts[row]..matrix.starts[row+1] {
+            values[row*matrix.columns+matrix.indices[i]] = matrix.values[i];
+        }
+    }
+    ok(Tensor(dims,values))
+}
+
+// Aggregate feature vectors, including a reversed or transposed table,
+// without materializing either input. Visit stored edges only. The order
+// within each output sum is the same as a dense row-by-column product.
+fn sparse_matmul(Sparse matrix, View features, int max_bytes) -> result<Tensor> {
+    if list_len(features.dims)!=2 || features.dims[0]!=matrix.columns {
+        return err("sparse product needs one feature row per column");
+    }
+    let width = features.dims[1];
+    let dims = [matrix.rows,width];
+    let count = _size(dims)?;
+    _payload_limit(count,max_bytes)?;
+    if nonzeros(matrix)>268435456/width { return err("sparse product exceeds operation limit"); }
+    let mut values = [for _ in 0..count { 0f64 }];
+    for row in 0..matrix.rows {
+        for i in matrix.starts[row]..matrix.starts[row+1] {
+            let start = features.base+_view_delta(matrix.columns,features.steps[0],
+                features.reversed[0],matrix.indices[i]);
+            let weight = matrix.values[i];
+            for j in 0..width {
+                let pos = start+_view_delta(width,features.steps[1],features.reversed[1],j);
+                values[row*width+j] += weight*features.source.values[pos];
+            }
+        }
+    }
+    _checked(dims,values)
+}
+
+// Differentiate a sparse feature sum with respect to stored weights and
+// the original dense feature storage. A single walk over the stored edges
+// accumulates both derivatives. No full adjacency matrix is allocated.
+fn sparse_backward(Sparse matrix, View features, Tensor upstream, int max_bytes)
+    -> result<(list<f64>,Tensor)> {
+    if list_len(features.dims)!=2 || features.dims[0]!=matrix.columns ||
+       upstream.dims!=[matrix.rows,features.dims[1]] {
+        return err("sparse product gradient shape mismatch");
+    }
+    let width = features.dims[1];
+    let cells = size(features.source);
+    _payload_limit(cells+nonzeros(matrix),max_bytes)?;
+    if nonzeros(matrix)>268435456/width { return err("sparse gradient exceeds operation limit"); }
+    let mut weights = list<f64>();
+    let mut slopes = [for _ in 0..cells { 0f64 }];
+    for row in 0..matrix.rows {
+        for i in matrix.starts[row]..matrix.starts[row+1] {
+            let start = features.base+_view_delta(matrix.columns,features.steps[0],
+                features.reversed[0],matrix.indices[i]);
+            let mut dot = 0f64;
+            for j in 0..width {
+                let pos = start+_view_delta(width,features.steps[1],features.reversed[1],j);
+                let g = upstream.values[row*width+j];
+                dot += g*features.source.values[pos];
+                slopes[pos] += g*matrix.values[i];
+            }
+            if !math.finite64(dot) { return err("nonfinite sparse weight gradient"); }
+            push(weights,dot);
+        }
+    }
+    ok((weights,_checked(features.source.dims,slopes)?))
+}

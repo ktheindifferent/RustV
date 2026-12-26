@@ -1,6 +1,6 @@
 # Compute with tensors
 
-Use `std tensor` for dense, finite `f64` arrays. Axes and indices start at zero. Values follow row-major order, so the last index changes fastest. A tensor can have up to 32 axes and 16,777,216 elements. Every dimension must be positive. An empty shape represents one scalar. Operations preserve their inputs.
+Use `std tensor` for dense arrays, strided views and sparse matrices of finite `f64` values. Axes and indices start at zero. Values follow row-major order, so the last index changes fastest. A dense tensor or view can have up to 32 axes and 16,777,216 elements. Every dimension must be positive. An empty shape represents one scalar. Operations preserve their inputs.
 
 ## Arrange a batch
 
@@ -64,6 +64,158 @@ Give the same values a new shape with the same element count.
 ### `tensor.permute`
 
 Specify the source axis for each output axis, using each exactly once. For example, `[0,2,3,1]` moves channels from the second to the last axis of an image batch.
+
+## Crop a batch without copying pixels
+
+An image has two rows of three values. Keep alternate columns, turn the bottom row into the first row and transpose the selection. Repeat it twice without allocating a second image. Only the final dense export needs room for eight new numbers.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let image = t.from_rows([[1f64,2f64,3f64],[4f64,5f64,6f64]])?;
+    let crop = t.view_slice(t.view(image),1,0,3,2)?;
+    let flipped = t.view_reverse(crop,0)?;
+    let tile = t.view_permute(flipped,[1,0])?;
+    let batch = t.view_broadcast(tile,[2,2,2])?;
+    if t.view_shape(batch) != [2,2,2] || t.view_at(batch,[1,0,1]) != some(1f64) {
+        return err("unexpected pixel");
+    }
+    let exported = t.materialize(batch,64)?;
+    let kernel = t.view(t.from_rows([[1f64],[2f64]])?);
+    let response = t.data(t.matmul_views(batch,kernel,32)?);
+    let gradient = t.view_backward(batch,t.filled([2,2,2],1f64)?,48)?;
+    let original = t.data(gradient);
+    print(f"{t.view_size(batch)} values, first {t.data(exported)[0]:.0}");
+    print(f"response {response[0]:.0} {response[1]:.0}");
+    print(f"used twice {original[0]:.0}, skipped {original[1]:.0}");
+    ok(())
+}
+```
+
+```text
+8 values, first 4
+response 6 12
+used twice 2, skipped 0
+```
+
+### `tensor.view`
+
+Take a [view](../api-types.md#tensorview) of a dense tensor. The view keeps the original storage alive. On native targets a change to the source value uses copy-on-write, so the view continues to see the old values.
+
+### `tensor.view_shape`
+
+Return logical axis lengths in the current order. This can differ from the source tensor's shape.
+
+### `tensor.view_size`
+
+Count logical elements. A scalar counts as one. Repeated positions each count toward the usual 16,777,216-element limit.
+
+### `tensor.view_at`
+
+Return the element at a complete list of zero-based coordinates. A wrong rank or any out-of-range coordinate gives `none()`.
+
+### `tensor.view_slice`
+
+Keep positions `start`, `start + step` and so on up to, but excluding, `end` on one axis. Use a positive step and a nonempty range within that axis. Coordinates refer to the current view, so a slice after reversal starts at the opposite edge.
+
+### `tensor.view_reverse`
+
+Reverse the order of one existing axis. Applying this twice restores its original direction.
+
+### `tensor.view_permute`
+
+List every source axis once, in the desired output order. For a matrix use `[1,0]` to transpose. The element storage stays in its original order.
+
+### `tensor.view_broadcast`
+
+Repeat leading or singleton axes to reach the requested shape. Align dimensions from the right. The result still refers to the original elements.
+
+### `tensor.materialize`
+
+Export a dense tensor in logical row-major order. Set `max_bytes` to at least eight times the logical element count. This checks the output payload before allocation, even when an unchanged tensor can reuse its input storage. The budget excludes inputs, allocator overhead and shape metadata.
+
+### `tensor.matmul_views`
+
+Multiply the final two axes as matrices, broadcasting any leading axes. Both inputs can be views. The dense result must fit `max_bytes` and the operation may perform up to 268,435,456 multiply-adds. An incompatible shape or a nonfinite result returns an error.
+
+### `tensor.view_backward`
+
+Map a derivative with the view's exact shape back to the original dense tensor. Repeated positions add their derivatives together. Skipped positions get zero. The byte budget applies to the original shape, which can be larger than the current view. Nonfinite sums fail.
+
+## Aggregate sparse features
+
+Each output row gathers information from a few neighboring nodes. Use coordinates for the edges. Here two half-weight edges share the same endpoints and combine into one. A full graph can have far too many cells to store densely.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let edges = [t.Entry(0,2,0.5f64),t.Entry(1,0,2f64),
+                 t.Entry(0,2,0.5f64),t.Entry(0,1,1f64)];
+    let graph = t.sparse(2,3,edges)?;
+    let nodes = t.view(t.from_rows([[1f64,2f64],[3f64,4f64],[5f64,6f64]])?);
+    let output = t.sparse_matmul(graph,nodes,32)?;
+    let reverse = t.sparse_transpose(graph);
+    if t.sparse_shape(reverse) != [3,2] || t.sparse_at(reverse,2,0) != some(1f64) ||
+       t.at(t.sparse_dense(graph,48)?,[0,0]) != some(0f64) {
+        return err("edge mismatch");
+    }
+    let (weights,features) = t.sparse_backward(graph,nodes,t.filled([2,2],1f64)?,72)?;
+    let first = t.sparse_entries(graph)[0];
+    let result = t.data(output);
+    print(f"{t.nonzeros(graph)} edges, first row {result[0]:.0} {result[1]:.0}");
+    print(f"edge {first.row} {first.column} gradient {weights[0]:.0}");
+    print(f"first feature gradient {t.data(features)[0]:.0}");
+    ok(())
+}
+```
+
+```text
+3 edges, first row 8 10
+edge 0 1 gradient 7
+first feature gradient 2
+```
+
+### `tensor.Entry`
+
+Describe a zero-based row, column and `f64` value. The [record](../api-types.md#tensorentry) can describe any coordinate. `tensor.sparse` validates it against a particular shape.
+
+### `tensor.sparse`
+
+Construct a [sparse matrix](../api-types.md#tensorsparse) from unsorted entries. Both dimensions must be between 1 and 1,048,576. Supply at most 1,048,576 entries. The builder adds repeated coordinates in input order, rejects nonfinite values or intermediate sums and removes exact zeros. An empty entry list produces an all-zero matrix.
+
+### `tensor.sparse_shape`
+
+Return `[rows,columns]`. Empty rows or columns keep their positions. A sparse shape can exceed the dense element limit.
+
+### `tensor.nonzeros`
+
+Count stored cells after combining duplicates and removing zeros.
+
+### `tensor.sparse_entries`
+
+List stored weights once per coordinate in row-major order. Keep this order to pair each weight with the corresponding derivative.
+
+### `tensor.sparse_at`
+
+Look up a cell by row and column. A missing entry inside the matrix gives `some(0f64)`. A coordinate outside the shape gives `none()`.
+
+### `tensor.sparse_transpose`
+
+Exchange rows and columns using compressed storage. The result retains the canonical ordering and the number of nonzero cells.
+
+### `tensor.sparse_dense`
+
+Create a dense tensor with implicit zeros filled in. The logical size must fit both the dense element limit and the supplied `max_bytes` budget for `f64` values.
+
+### `tensor.sparse_matmul`
+
+Multiply a sparse matrix by a rank-two view with one feature row per input column. Return a dense feature table, including zeros for rows with no edges. The byte budget covers the output payload. The product of stored entries and feature width must be at most 268,435,456. Nonfinite results fail.
+
+### `tensor.sparse_backward`
+
+Given a derivative with the exact shape of the product, return a pair. The list contains derivatives for stored weights in `tensor.sparse_entries` order. The tensor gives derivatives for the original dense storage behind the feature view. A removed zero has no weight slot. This uses the same work bound as the forward pass and rejects nonfinite gradients. Include both returned payloads in `max_bytes`.
 
 ## Look up embeddings
 

@@ -104,7 +104,7 @@ COMPILER_SOURCES += core/layout/layout.rv stdlib/modules/types/layout_types.rs
 COMPILER_SOURCES += core/forms/forms.rv core/forms/forms_review.rv stdlib/modules/types/forms_types.rs
 COMPILER_SOURCES += core/navigation/navigation.rv stdlib/modules/types/navigation_types.rs
 COMPILER_SOURCES += core/neural/neural.rv stdlib/modules/types/neural_types.rs
-COMPILER_SOURCES += core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv \
+COMPILER_SOURCES += core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv \
     stdlib/modules/types/tensor_types.rs
 COMPILER_SOURCES += core/numeric/numeric.rv stdlib/modules/types/numeric_types.rs
 COMPILER_SOURCES += core/stats/stats.rv core/stats/stats_series.rv stdlib/modules/types/stats_types.rs
