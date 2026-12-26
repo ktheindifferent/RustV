@@ -442,7 +442,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/snappy.rs build/snappy-stage2.rs
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O -C overflow-checks=yes --test tests/programs/formats/snappy.rs -o build/test-snappy
 	build/test-snappy
-	build/rustv2 emit-sync core/system/host_counters.rv -o build/host_counters-stage2.rs
+	build/rustv2 emit-sync core/system/host_counters.rv $(METRIC_SOURCES) -o build/host_counters-stage2.rs
 	cmp build/host_counters.rs build/host_counters-stage2.rs
 	build/rustv2 emit-sync core/system/volume_roots.rv -o build/volume_roots-stage2.rs
 	cmp build/volume_roots.rs build/volume_roots-stage2.rs
@@ -452,7 +452,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/clock_state.rs build/clock_state-stage2.rs
 	build/rustv2 emit-sync core/system/mount_table.rv -o build/mount_table-stage2.rs
 	cmp build/mount_table.rs build/mount_table-stage2.rs
-	build/rustv2 emit-sync core/system/pressure_scope.rv -o build/pressure_scope-stage2.rs
+	build/rustv2 emit-sync core/system/pressure_scope.rv $(METRIC_SOURCES) -o build/pressure_scope-stage2.rs
 	cmp build/pressure_scope.rs build/pressure_scope-stage2.rs
 	build/rustv2 emit-sync core/database/sqlite_policy.rv -o build/sqlite_policy-stage2.rs
 	cmp build/sqlite_policy.rs build/sqlite_policy-stage2.rs

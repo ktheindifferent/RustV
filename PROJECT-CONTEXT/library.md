@@ -935,6 +935,12 @@ and subtracts the boot timestamp. The Mach free count includes speculative
 pages. Test the values independently of platform access with the same suite.
 The Windows adapter gives the record walker a byte callback over the aligned
 allocation, keeping a second copy out of the sampling path.
+On Linux, `core/system/metric_text.rv` budgets one extra byte and counts the
+first LF when reading one line. Open files with the package's existing
+platform checks. Only `stdlib/metric_text.rs` can discard a suffix from
+these single-use files. A shared cursor needs the buffered stream path.
+Build both counter packages with `core/io/io_prefix.rv` and the metric
+source. Check `python3 tests/sdk/extend_portable_sdk.py KIT --package pressure_metrics`.
 Run `python3 tools/contracts.py stdlib.host_counters` and, with the vendor
 mirror ready, `make build/host_counters.rs` then
 `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p host_metrics`.

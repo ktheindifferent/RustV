@@ -187,7 +187,7 @@ COMPANIONS = {
     "stdlib.test_schedule": ("test_schedule",),
     "stdlib.service": ("service_policy",),
     "stdlib.service_state": ("service_policy", "service"),
-    "stdlib.host_counters": ("host_counters",),
+    "stdlib.host_counters": ("host_counters", "metric_text"),
     "stdlib.volume_roots": ("volume_roots",),
     "stdlib.windows_counters": ("windows_counters",),
     "stdlib.clock_state": ("clock_state",),

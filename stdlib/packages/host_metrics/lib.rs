@@ -4,6 +4,10 @@
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/host_counters.rs"));
 
+#[cfg(target_os = "linux")]
+#[path = "../../metric_text.rs"]
+mod metric_text;
+
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 #[cfg(target_os = "macos")]

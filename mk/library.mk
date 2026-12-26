@@ -96,6 +96,7 @@ TOML_SOURCES := $(TOML_TREE_SOURCES) core/runtime/record_adapter.rv core/toml/to
 build/toml.rs: $(TOML_SOURCES)
 FILE_TIME_SOURCES := $(UTC_SOURCES) core/fs/entry_times.rv
 PREFIX_SOURCE := core/io/io_prefix.rv
+METRIC_SOURCES := core/system/metric_text.rv $(PREFIX_SOURCE)
 IO_READ_SOURCES := core/io/io_read.rv $(PREFIX_SOURCE)
 DIRECTORY_SOURCES := core/fs/directory_batch.rv core/fs/entry_times.rv $(PREFIX_SOURCE)
 build/file_time.rs: $(FILE_TIME_SOURCES) build/rustv0 $(GENERATOR_RULES)
@@ -149,8 +150,8 @@ build/local_page.rs: core/http/local_page.rv build/rustv0 $(GENERATOR_RULES)
 build/local_listener.rs: core/http/local_listener.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-module $<)
 
-build/host_counters.rs: core/system/host_counters.rv build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync $<)
+build/host_counters.rs: core/system/host_counters.rv $(METRIC_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $< $(METRIC_SOURCES))
 
 build/volume_roots.rs: core/system/volume_roots.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $<)
@@ -164,8 +165,8 @@ build/clock_state.rs: core/system/clock_state.rv build/rustv0 $(GENERATOR_RULES)
 build/mount_table.rs: core/system/mount_table.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $<)
 
-build/pressure_scope.rs: core/system/pressure_scope.rv build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync $<)
+build/pressure_scope.rs: core/system/pressure_scope.rv $(METRIC_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $< $(METRIC_SOURCES))
 
 build/sqlite_policy.rs: core/database/sqlite_policy.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $<)

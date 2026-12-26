@@ -5,7 +5,6 @@ use super::scope::{self, Directory};
 use super::{Group, Pressure};
 use rustix::fs::{fstatfs, openat, FsWord, Mode, OFlags, PROC_SUPER_MAGIC};
 use std::fs::File;
-use std::io::Read;
 
 // CGROUP2_SUPER_MAGIC from Linux UAPI include/uapi/linux/magic.h.
 const CGROUP2_SUPER_MAGIC: FsWord = 0x6367_7270;
@@ -45,9 +44,7 @@ impl Directory for Source {
         if filesystem(&file)? != self.kind || !file.metadata().ok()?.is_file() {
             return None;
         }
-        let mut text = String::new();
-        file.take(limit as u64 + 1).read_to_string(&mut text).ok()?;
-        (text.len() <= limit).then_some(text)
+        scope::metric_text::read(file, limit as u64, false)
     }
 }
 

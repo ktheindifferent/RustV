@@ -8,6 +8,10 @@ pub(super) const FILE_LIMIT: usize = 16 * 1024;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/pressure_scope.rs"));
 
+#[cfg(target_os = "linux")]
+#[path = "../../metric_text.rs"]
+pub(super) mod metric_text;
+
 pub(super) trait Directory {
     fn text(&self, file: &str, limit: usize) -> Option<String>;
 }

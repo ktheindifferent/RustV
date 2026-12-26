@@ -193,3 +193,30 @@ fn test_host_partial_observations() -> result<unit> {
         ok(())
     })
 }
+
+fn test_metric_limits_and_line_endings() -> result<unit> {
+    trials(|n| {
+        let limit = n % 500;
+        let mut calls = 0;
+        test.expect(_metric_text(limit,|cap| {
+            calls += 1;
+            test.equal(cap,limit+1);
+            some(limit)
+        }),"exact counter size");
+        test.expect(!_metric_text(limit,|cap| some(cap)),"oversized counter");
+        test.expect(!_metric_text(limit,|_| none()),"missing counter");
+        test.expect(!_metric_text(18446744073709551615,|_| {
+            calls += 1;
+            some(0)
+        }),"no room for an extra byte");
+        test.equal(calls,1);
+        let stop = n % (limit+1);
+        test.equal(_metric_line(limit,|i| {
+            test.expect(i <= stop,"scanned past LF");
+            if i == stop { 10 } else { 13 }
+        }),if stop == limit { none() } else { some(stop+1) });
+        test.equal(_metric_line(limit,|_| 88),none());
+        test.equal(_metric_line(limit+1,|_| 10),some(1));
+        ok(())
+    })
+}

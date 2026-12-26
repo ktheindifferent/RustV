@@ -10,7 +10,6 @@ fn read(name: &'static str, first_line: bool) -> Option<String> {
 fn bounded_read(name: &'static str, first_line: bool, maximum: u64) -> Option<String> {
     use std::{
         fs::OpenOptions,
-        io::{BufRead, BufReader, Read},
         os::unix::fs::OpenOptionsExt,
     };
     let f = OpenOptions::new()
@@ -21,14 +20,7 @@ fn bounded_read(name: &'static str, first_line: bool, maximum: u64) -> Option<St
     if !f.metadata().ok()?.is_file() {
         return None;
     }
-    let mut input = BufReader::new(f.take(maximum + 1));
-    let mut result = String::new();
-    if first_line {
-        input.read_line(&mut result).ok()?;
-    } else {
-        input.read_to_string(&mut result).ok()?;
-    }
-    (result.len() as u64 <= maximum).then_some(result)
+    super::metric_text::read(f, maximum, first_line)
 }
 
 fn parse_memory(input: impl Into<String>) -> Option<Memory> {

@@ -156,6 +156,8 @@ def extend(pack, compiler, identity, packages, driver, work):
                     sources = sdk_packages.FILE_TIME_SOURCES
                 elif kernel == "directory_batch":
                     sources = sdk_packages.DIRECTORY_SOURCES
+                elif kernel == "pressure_scope":
+                    sources = [sdk_packages.core_source(kernel), *sdk_packages.METRIC_SOURCES]
                 else:
                     sources = [sdk_packages.core_source(kernel)]
                 subprocess.run([driver, "emit-sync", *sources, "-o", generated], check=True)
