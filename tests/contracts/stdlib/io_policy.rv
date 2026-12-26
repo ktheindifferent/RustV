@@ -428,3 +428,36 @@ fn test_remaining_text_chunks() -> result<unit> {
         ok(())
     })
 }
+
+fn test_stream_block_progress() -> result<unit> {
+    trials(|n| {
+        let capacity = 1 + n%8192;
+        let length = draw(n,1)%100000;
+        let limit = draw(n,2)%100000;
+        let exact = n%2 == 1;
+        let mut offset = 0;
+        let mut calls = 0;
+        let result = _collect_input(limit,capacity,exact,|size| {
+            test.expect(size > 0 && size <= capacity, "request fits the buffer");
+            test.expect(size <= limit-offset,"request fits the budget");
+            calls += 1;
+            if calls%4 == 1 { return ok(none()); }
+            let step = if size > 1 { size/2 } else { size };
+            let count = if step < length-offset { step } else { length-offset };
+            offset += count;
+            ok(some(count))
+        });
+        test.equal(offset,if length < limit { length } else { limit });
+        test.equal(calls == 0,limit == 0);
+        if exact && offset != limit {
+            test.equal(result,err("failed to fill whole buffer"));
+        } else {
+            test.equal(result,ok(offset));
+        }
+        test.equal(_collect_input(0,1,true,|size| err("unexpected read")),ok(0));
+        test.equal(_collect_input(3,1,true,|size| ok(some(2))),err("input exceeds requested size"));
+        test.equal(_collect_input(MAX_INT,MAX_INT,true,|size| ok(some(size))),ok(MAX_INT));
+        test.equal(_collect_input(MAX_INT,1,true,|size| err("failed")),err("failed"));
+        ok(())
+    })
+}

@@ -320,6 +320,12 @@ after concurrent configuration changes.
 
 `core/io/io_read.rv` checks read sizes and seek distances, retries interrupted
 chunks and opens, and chooses when to consume a non-seekable stream.
+`_collect_input` drives `read_exact`, `read_up_to`, `read_all`, non-seekable
+skips, `read_stdin` and `read_remaining`. Only an exact request fails on
+early EOF. Subtract delivered bytes before sizing the next request.
+`stdlib/modules/io/io_stream.rs` lends one buffered slice at a time,
+optionally copies it and consumes just that prefix under the same lock.
+Check with `python3 tools/contracts.py stdlib.io_policy stdlib.io --stage 2`.
 `io.open` and `io.open_text_file` return the same plain OS message.
 `io.open_detailed` retains the native cause. Only an interrupted attempt
 returns `none()` to the shared retry loop. Check missing paths with

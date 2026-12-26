@@ -94,15 +94,41 @@ pub fn rv_read_chunk_detailed(reader: Reader, size: u64) -> TaskFuture<Result<Ar
     }))
 }
 
+// Expose one borrowed region of the existing buffer. The RustV loop
+// holds the same cursor across interruptions, short reads and EOF.
+pub(super) fn next_part(
+    input: &mut dyn BufRead,
+    limit: u64,
+    output: Option<&mut Vec<u8>>,
+) -> Result<Option<u64>, String> {
+    let part = match input.fill_buf() {
+        Ok(part) => part,
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let count = (part.len() as u64).min(limit) as usize;
+    if let Some(bytes) = output {
+        bytes.extend_from_slice(&part[..count]);
+    }
+    input.consume(count);
+    Ok(Some(count as u64))
+}
+
+fn pull(
+    input: &mut dyn BufRead,
+    limit: u64,
+    exact: bool,
+    mut output: Option<&mut Vec<u8>>,
+) -> Result<u64, String> {
+    rustv::rv__collect_input(limit, 65536, exact, |size| {
+        next_part(input, size, output.as_deref_mut())
+    })
+}
+
 fn block(reader: &Reader, size: u64, exact: bool) -> Result<Arc<[u8]>, String> {
     reader.with_reader(|input| {
         let mut data = Vec::new();
-        if exact {
-            data.resize(size as usize, 0);
-            input.read_exact(&mut data)?;
-        } else {
-            input.take(size).read_to_end(&mut data)?;
-        }
+        pull(input, size, exact, Some(&mut data)).map_err(io::Error::other)?;
         Ok(data.into())
     })
 }
@@ -139,9 +165,7 @@ pub fn rv_skip(reader: Reader, length: u64) -> TaskFuture<Result<u64, String>> {
     Box::pin(worker(move || {
         let distance = rustv::rv__distance(reader.p_file.is_none(), length)?;
         let consume = |input: &mut dyn BufRead, count: u64| {
-            io::copy(&mut input.take(count), &mut io::sink())
-                .map(Some)
-                .map_err(|e| e.to_string())
+            pull(input, count, false, None).map(Some)
         };
         let Some(handle) = &reader.p_file else {
             return rustv::rv_skip(distance, length, |_, n| consume(&mut io::stdin().lock(), n));
@@ -166,7 +190,9 @@ pub fn rv_read_all(reader: Reader, limit: u64) -> TaskFuture<Result<Arc<[u8]>, S
     Box::pin(worker(move || {
         let mut bytes = Vec::new();
         rustv::rv_read_all(limit, |budget| {
-            reader.with_reader(|input| input.take(budget).read_to_end(&mut bytes).map(|n| n as u64))
+            reader.with_reader(|input| {
+                pull(input, budget, false, Some(&mut bytes)).map_err(io::Error::other)
+            })
         })?;
         Ok(bytes.into())
     }))
@@ -304,4 +330,58 @@ pub fn rv_read_until(
             })
         })
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Interrupted {
+        next: u8,
+        retry: bool,
+    }
+
+    impl Read for Interrupted {
+        fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+            self.retry = !self.retry;
+            if self.retry {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if self.next == 9 {
+                return Err(io::Error::other("lost stream"));
+            }
+            let n = data.len().min(3);
+            for byte in &mut data[..n] {
+                *byte = self.next;
+                self.next += 1;
+            }
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn interrupted_prefix_and_skip_share_the_cursor() {
+        let mut input = BufReader::new(Interrupted { next: 0, retry: false });
+        let mut data = Vec::new();
+        assert_eq!(pull(&mut input, 4, true, Some(&mut data)), Ok(4));
+        assert_eq!(pull(&mut input, 3, false, None), Ok(3));
+        assert_eq!(pull(&mut input, 2, true, Some(&mut data)), Ok(2));
+        assert_eq!(data, [0, 1, 2, 3, 7, 8]);
+        assert_eq!(pull(&mut input, 0, true, None), Ok(0));
+        assert_eq!(pull(&mut input, u64::MAX, false, None).unwrap_err(), "lost stream");
+    }
+
+    #[test]
+    fn large_buffer_and_partial_exact_read_match_standard_input_errors() {
+        let data: Vec<u8> = (0..=u16::MAX).map(|i| i as u8).chain([42, 7]).collect();
+        let mut input = io::Cursor::new(&data);
+        let mut result = Vec::new();
+        assert_eq!(pull(&mut input, 65536, true, Some(&mut result)), Ok(65536));
+        assert_eq!(result, data[..65536]);
+        assert_eq!(input.fill_buf().unwrap(), [42, 7]);
+        let expected = (&data[65536..]).read_exact(&mut [0; 3]).unwrap_err();
+        assert_eq!(pull(&mut input, 3, true, None).unwrap_err(), expected.to_string());
+        assert_eq!(input.position(), data.len() as u64);
+        assert_eq!(pull(&mut input, u64::MAX, false, None), Ok(0));
+    }
 }

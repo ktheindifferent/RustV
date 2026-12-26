@@ -2397,7 +2397,9 @@ python3 tools/contracts.py stdlib.dsp stdlib.dsp_frames --stage 2 --seed 837956 
 The [stream tests](../tests/contracts/stdlib/io_policy.rv) supply callbacks
 to the same RustV functions used by the file and terminal drivers. They
 try short exact reads, oversized replies, interrupted requests and skips
-past the requested distance. They also check whether the next record
+past the requested distance. The same loop handles exact reads and short
+final blocks, including a final request smaller than the available buffer.
+The tests also check whether the next record
 can be read after a failed one. Limits on UTF-8 lines count bytes.
 The [scoped file tests](../tests/contracts/stdlib/io.rv) check open failures,
 nested callback errors, recovery on the next write and aliases retained

@@ -30,15 +30,7 @@ pub fn rv_read_remaining(reader: TextReader) -> TaskFuture<Result<String, String
         let mut input = reader.lock().map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         read::rustv::rv_read_remaining(input.capacity() as u64, |size| {
-            let part = match input.fill_buf() {
-                Ok(part) => part,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(None),
-                Err(e) => return Err(e.to_string()),
-            };
-            let count = part.len().min(size as usize);
-            bytes.extend_from_slice(&part[..count]);
-            input.consume(count);
-            Ok(Some(count as u64))
+            stream::next_part(&mut *input, size, Some(&mut bytes))
         })?;
         drop(input);
         String::from_utf8(bytes).map_err(|_| "stream did not contain valid UTF-8".to_owned())
@@ -56,14 +48,8 @@ pub fn rv_read_stdin(limit: u64) -> TaskFuture<Result<Arc<[u8]>, String>> {
     Box::pin(worker(move || {
         let mut bytes = Vec::new();
         let mut input = io::stdin().lock();
-        let mut block = [0u8; 16384];
-        read::rustv::rv_read_stdin(limit, block.len() as u64, |size| match input.read(&mut block[..size as usize]) {
-            Ok(count) => {
-                bytes.extend_from_slice(&block[..count]);
-                Ok(Some(count as u64))
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
-            Err(e) => Err(e.to_string()),
+        read::rustv::rv_read_stdin(limit, 16384, |size| {
+            stream::next_part(&mut input, size, Some(&mut bytes))
         })?;
         Ok(Arc::from(bytes))
     }))

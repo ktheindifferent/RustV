@@ -275,32 +275,34 @@ fn read_byte(int first, mut fn() -> unit advance) -> option<int> {
 }
 
 // Hold one lock across every short read. A missing count is an
-// interruption. Only zero means EOF. Bounded reads never probe past the
-// caller's prefix. Text is decoded once after all fragments arrive.
-fn _collect_input(option<int> limit, int capacity,
-                  mut fn(int) -> result<option<int>> receive) -> result<unit> {
+// interruption. Only zero means EOF. Each request fits the remaining
+// budget, including when the caller supplies the maximum unsigned size.
+fn _collect_input(int limit, int capacity, bool exact,
+                  mut fn(int) -> result<option<int>> receive) -> result<int> {
     if capacity == 0 { return err("empty input buffer"); }
-    let mut remaining = limit;
-    loop {
-        let mut size = capacity;
-        if let some(left) = remaining {
-            if left == 0 { break; }
-            if left < size { size = left; }
-        }
+    let mut total = 0;
+    while total < limit {
+        let left = limit - total;
+        let size = if left < capacity { left } else { capacity };
         let some(count) = receive(size)? else { continue; };
-        if count == 0 { break; }
+        if count == 0 {
+            if exact { return err("failed to fill whole buffer"); }
+            break;
+        }
         if count > size { return err("input exceeds requested size"); }
-        if let some(left) = remaining { remaining = some(left - count); }
+        total += count;
     }
-    ok(())
+    ok(total)
 }
 
 // Collect standard input under the supplied byte limit and capacity.
 fn read_stdin(int limit, int capacity, mut fn(int) -> result<option<int>> receive) -> result<unit> {
-    _collect_input(some(limit),capacity,receive)
+    _collect_input(limit,capacity,false,receive)?;
+    ok(())
 }
 
-// Collect the remaining input with no explicit byte limit.
+// Decode text only after collecting all fragments, including split UTF-8.
 fn read_remaining(int capacity, mut fn(int) -> result<option<int>> receive) -> result<unit> {
-    _collect_input(none(),capacity,receive)
+    _collect_input(0xffffffffffffffff,capacity,false,receive)?;
+    ok(())
 }
