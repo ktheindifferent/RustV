@@ -3372,6 +3372,13 @@ Replay `0` in the [video tests](../tests/contracts/kernel/video.rv)
 for all 64 pairs of planar, interleaved, packed and P010 formats.
 The reference assigns channel values by coordinate. It checks the last
 pair on odd rows, vertical chroma averaging and every byte of padding.
+The same replay checks all 55 combinations of five color spaces
+and eleven RGB layouts in `test_kernel_video_colors`. Generated frames
+vary the stride, luma and chroma. The decoder must preserve padding
+between rows and leave the entire output untouched when the source or
+destination is one byte short. P010 samples use the upper ten bits
+of each word. Changes to the low six bits must leave the colors intact.
+
 The [alpha tests](../tests/contracts/kernel/alpha.rv) check channel
 rounding, color keys and palette remapping with reversed source rows.
 The [BMP tests](../tests/contracts/kernel/bmp.rv) check short headers,

@@ -2505,6 +2505,16 @@ In `tests/contracts/kernel/video.rv` fill the source and expected buffer
 from the same grid with different padding. Keep the P010 low byte for a
 same-format copy. For packed to planar conversion, truncate the average
 of two 8-bit chroma samples before shifting to 16 bits.
+Run `python3 tools/contracts.py kernel.video --stage 2 --sdk-coverage --cases 4096 --seed 1384137 --timeout 1200`.
+In `test_kernel_video_colors`, displace U and V by equal or opposite
+steps of 16 for NV12 and 64 for P010. The expected offsets come from
+those two directions. Check every luma value and steps from −3 to 3
+against `yuvnv12_rgb24_std` and `yuvp010_xbgr2101010_std` in the pinned
+SDL source. The 60,928 reference vectors use all five spaces for NV12
+and the three full-range spaces for P010. RustV also tests limited-range
+P010 with black at 64. Keep low padding bits set in the source samples
+and stop the destination at the last active pixel.
+
 In `bmp.rv`, a bad RLE index may change scratch space. It must leave the
 RGBA buffer untouched. Use odd deltas to test both halves of a byte.
 Raw indexed rows decode in order. Check the output guard from the
