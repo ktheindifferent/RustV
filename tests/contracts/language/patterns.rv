@@ -157,3 +157,67 @@ fn test_language_exact_list_patterns() -> result<unit> {
         ok(())
     })
 }
+
+// The expected class uses an unsigned word with its sign bit flipped
+// for signed order. No integer pattern or signed conversion is needed.
+fn pattern_word(int raw, int sign) -> int {
+    let high = sign | (sign-1);
+    if raw == 0 || raw == high { return 0; }
+    if raw < sign-1 { return 1; }
+    if raw <= sign { return 2; }
+    3
+}
+
+const PATTERN_MAX_8 = 127i8;
+const PATTERN_MAX_16 = 32767i16;
+const PATTERN_MAX_32 = 2147483647i32;
+const PATTERN_MAX_64 = 9223372036854775807i64;
+
+fn test_language_integer_pattern_edges() -> result<unit> {
+    trials(|n| {
+        let some(byte) = to_u8(n & 255) else { return err("byte"); };
+        let some(short) = to_u16(n & 65535) else { return err("short"); };
+        let some(word) = to_u32(n & 0xffffffff) else { return err("word"); };
+        // Use disjoint alternatives and exclusive right endpoints.
+        // Directly spelling the signed minimum avoids negating it.
+        let a = match byte {
+            0u8 | 255u8 { 0 } 1u8..127u8 { 1 }
+            127u8..=128u8 { 2 } 129u8..255u8 { 3 }
+        };
+        let b = match bit_cast::<i8>(byte) {
+            -128i8 | PATTERN_MAX_8 { 0 } -PATTERN_MAX_8..-1i8 { 1 }
+            -1i8 | 0i8 { 2 } 1i8..PATTERN_MAX_8 { 3 }
+        };
+        let c = match short {
+            0u16 | 65535u16 { 0 } 1u16..32767u16 { 1 }
+            32767u16..=32768u16 { 2 } 32769u16..65535u16 { 3 }
+        };
+        let d = match bit_cast::<i16>(short) {
+            -32768i16 | PATTERN_MAX_16 { 0 } -PATTERN_MAX_16..-1i16 { 1 }
+            -1i16 | 0i16 { 2 } 1i16..PATTERN_MAX_16 { 3 }
+        };
+        let e = match word {
+            0u32 | 4294967295u32 { 0 } 1u32..2147483647u32 { 1 }
+            2147483647u32..=2147483648u32 { 2 } 2147483649u32..4294967295u32 { 3 }
+        };
+        let f = match bit_cast::<i32>(word) {
+            -2147483648i32 | PATTERN_MAX_32 { 0 } -PATTERN_MAX_32..-1i32 { 1 }
+            -1i32 | 0i32 { 2 } 1i32..PATTERN_MAX_32 { 3 }
+        };
+        let g = match n {
+            0 | 18446744073709551615 { 0 } 1..9223372036854775807 { 1 }
+            9223372036854775807..=9223372036854775808 { 2 }
+            9223372036854775809..18446744073709551615 { 3 }
+        };
+        let h = match bit_cast::<i64>(n) {
+            -9223372036854775808i64 | PATTERN_MAX_64 { 0 } -PATTERN_MAX_64..-1i64 { 1 }
+            -1i64 | 0i64 { 2 } 1i64..PATTERN_MAX_64 { 3 }
+        };
+        for i, pair in [(a,b),(c,d),(e,f),(g,h)] {
+            let sign = 1 << ((8 << i)-1);
+            let raw = n & (sign | (sign-1));
+            test.equal(pair,(pattern_word(raw,sign),pattern_word(raw ^ sign,sign)));
+        }
+        ok(())
+    })
+}

@@ -477,6 +477,72 @@ def generate_callbacks(seed):
                 f"function value expects {arity} {unit}, got {given}", "E0057")
 
 
+def generate_pattern_bounds(seed):
+    """Exercise the same partition with literals, constants and one bad endpoint."""
+    group, mode = divmod(seed, 12)
+    kind = ("i8", "u8", "i16", "u16", "i32", "u32", "i64", "int")[group % 8]
+    signed = kind.startswith("i") and kind != "int"
+    width = 64 if kind == "int" else int(kind[1:])
+    low = -(1 << (width - 1)) if signed else 0
+    high = (1 << width) - 1 + low
+    suffix = "" if kind == "int" else kind
+    rng = random.Random(group)
+    point = rng.choice([low, low + 1, 0, high - 1, high, rng.randint(low, high)])
+
+    def literal(value, mark=False):
+        digits = rng.choice([str(abs(value)), hex(abs(value)), f"{abs(value):_}"])
+        word = digits + suffix
+        if mark:
+            word = f"@{word}@"
+        return ("-" if value < 0 else "") + word
+
+    # Compare alternative spellings of the same complete interval.
+    # Keep the minimum separate so negating HIGH is always representable.
+    declarations = f"const LOW = {low}{suffix}; const HIGH = {high}{suffix};\n"
+    head = (f"// pattern bounds seed {seed}\n{declarations}"
+            f'fn sample({kind} value) -> int {{ let marker = "雪 β"; ')
+    rest = []
+    if point > low:
+        rest.append("LOW.." + literal(point))
+    if point < high:
+        rest.append(literal(point + 1) + "..=HIGH")
+    middle = literal(point)
+    rows = rest + [middle]
+    rng.shuffle(rows)
+    arms = " ".join(f"{row} {{ {i} }}" for i, row in enumerate(rows))
+    alternatives = " | ".join(rows)
+    if mode == 0:
+        return marked_case(head, "match value { " + arms + " }")
+    if mode == 1:
+        return marked_case(head, "match value { " + alternatives + " { 1 } }")
+    if mode == 2:
+        start = "-HIGH" if signed else literal(1)
+        return marked_case(head, f"match value {{ LOW | {start}..=HIGH {{ 2 }} }}")
+    if mode == 3:
+        return marked_case(head, f"if let {alternatives} = value {{ 3 }} else {{ 4 }}")
+    if mode == 4:
+        return marked_case(head, f"match value {{ {middle} if false {{ 5 }} " + arms + " }")
+    if mode == 5:
+        return marked_case(head, f"match value {{ {literal(low)}..={literal(high)} {{ 6 }} }}")
+    if mode == 6:
+        pattern, reason = middle + ".." + literal(point, True), "empty integer range pattern"
+    elif mode == 7:
+        pattern, reason = "HIGH..=@LOW@", "empty integer range pattern"
+    elif mode == 8:
+        other = "0u16" if kind == "u8" else "0u8"
+        pattern, reason = f"LOW..=@{other}@", "range bounds must have the same integer type"
+    elif mode == 9:
+        pattern, reason = "LOW..=" + literal(high + 1, True), f"{kind} exceeds native range"
+    elif mode == 10:
+        pattern, reason = "-@LOW@", "expected an integer bound, got LOW"
+    else:
+        # A guarded singleton cannot close the one remaining gap.
+        arms = " ".join(f"{row} {{ 7 }}" for row in rest)
+        return marked_case(head, "match value { " + arms + f" {middle} if true {{ 8 }} @}}@",
+                           "integer match has a gap. Add a final _ arm or cover every value")
+    return marked_case(head, f"match value {{ {pattern} {{ 9 }} _ {{ 0 }} }}", reason)
+
+
 def generate_patterns(seed):
     """Tile a product, then remove, guard or restore exactly one cell."""
     # Four consecutive seeds compare the same partition before and after each edit.
@@ -964,14 +1030,10 @@ def generate_shapes(seed):
 
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
-             shapes=False, constructors=False, calls=False, imports=False, inference=False, collections=False,
-             patterns=False, callbacks=False):
+             shapes=False, constructors=False, calls=False, imports=False, generator=None):
     expected = None
-    if patterns or callbacks:
-        text, expected = generate_patterns(seed) if patterns else generate_callbacks(seed)
-        edits = expected is not None
-    elif collections or inference:
-        text, expected = generate_collections(seed) if collections else generate_inference(seed)
+    if generator:
+        text, expected = generator(seed)
         edits = expected is not None
     elif imports:
         text, expected = generate_imports(seed)
@@ -1007,7 +1069,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             rows = response["diagnostics"]
             assert response["ok"] == (not rows) == (proc.returncode == 0), response
             assert len(rows) <= 64 and (edits or not rows), rows
-            if (constructors or calls or imports or inference or collections or patterns or callbacks) and expected:
+            if (constructors or calls or imports or generator) and expected:
                 wanted = expected if isinstance(expected, list) else [expected]
                 assert len(rows) == len(wanted), (driver, wanted, response)
                 for issue, target in zip(rows, wanted):
@@ -1044,7 +1106,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
             if response["ok"] and (floats or records or arguments or modules or shapes or constructors or calls
-                                   or inference or collections or patterns or callbacks):
+                                   or generator):
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, *modules, "-o", output],
@@ -1104,10 +1166,14 @@ def main():
     corpus.add_argument("--shapes", action="store_true", help="check nested generic declarations and bound locations")
     corpus.add_argument("--constructors", action="store_true", help="check variant payloads, field hints and matches")
     corpus.add_argument("--calls", action="store_true", help="check labels, default arguments and call diagnostics")
-    corpus.add_argument("--callbacks", action="store_true", help="check closure captures, loans and call widths")
-    corpus.add_argument("--patterns", action="store_true", help="check product matches and exact missing cases")
-    corpus.add_argument("--collections", action="store_true", help="check collection keys, spreads and comprehensions")
-    corpus.add_argument("--inference", action="store_true", help="check inferred types, holes and diagnostic limits")
+    for flag, generate, description in [
+        ("--callbacks", generate_callbacks, "check closure captures, loans and call widths"),
+        ("--patterns", generate_patterns, "check product matches and exact missing cases"),
+        ("--pattern-bounds", generate_pattern_bounds, "check integer endpoints and alternatives at every width"),
+        ("--collections", generate_collections, "check collection keys, spreads and comprehensions"),
+        ("--inference", generate_inference, "check inferred types, holes and diagnostic limits"),
+    ]:
+        corpus.add_argument(flag, dest="generator", action="store_const", const=generate, help=description)
     cli.add_argument("--native", action="store_true",
                      help="also type-check each distinct accepted case with the last native driver")
     cli.add_argument("--seed", type=int, default=1000)
@@ -1123,8 +1189,7 @@ def main():
         modules = import_modules(root) if args.imports else field_modules(root) if args.fields else ()
         results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
                                                  args.records, args.arguments, modules, args.shapes, args.constructors,
-                                                 args.calls, args.imports, args.inference, args.collections,
-                                                 args.patterns, args.callbacks), seeds)
+                                                 args.calls, args.imports, args.generator), seeds)
         total = 0
         distinct = {}
         for seed, text in zip(seeds, results):
@@ -1135,8 +1200,7 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
-        if (args.arguments or modules or args.shapes or args.constructors or args.calls or args.inference
-                or args.collections or args.patterns or args.callbacks):
+        if args.arguments or modules or args.shapes or args.constructors or args.calls or args.generator:
             check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within

@@ -4222,6 +4222,21 @@ into the input.
 
 Run `python3 tools/contracts.py compiler.pattern_items --from-input 0 --cases 84`.
 
+Run `python3 tests/compiler/compiler_fuzz.py --pattern-bounds --native --seed 1710000 --cases 1536`
+to compare all three compilers on integer patterns. Each group of twelve
+seeds starts with the same integer type and split point. The first six
+cover the domain using literals, named constants, alternatives or a
+guard. The others check empty or reversed ranges, mismatched types,
+an oversized endpoint, an invalid negation and a gap behind a guard.
+Use the exact seed with `--cases 1` to replay a program.
+
+The [language trials](../tests/contracts/language/patterns.rv) execute
+signed and unsigned matches at all four word sizes. The expected class
+comes from the raw bits. Run
+`python3 tools/contracts.py language.patterns --from-input 0 --cases 65536 --timeout 1500`
+to exercise every 8- and 16-bit input. Run the normal generated trials too
+for boundary values near the larger integer limits.
+
 Run `python3 tests/compiler/compiler_fuzz.py --patterns --native --seed 1500000 --cases 1440`
 to compare source programs with a known missing case. For each group of
 four seeds, the fuzzer generates a complete match, removes one arm,

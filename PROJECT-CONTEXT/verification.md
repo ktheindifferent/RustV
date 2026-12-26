@@ -1761,6 +1761,14 @@ sends a list to the direct renderer to check its false guard. The language
 test matches five list shapes through the normal extraction path and
 records whether a user guard ran.
 
+Run `python3 tests/compiler/compiler_fuzz.py --pattern-bounds --native --seed 1710000 --cases 1536`.
+Each set of 96 seeds exercises six accepted and six rejected variants for each
+RustV integer type. Keep the older `--patterns` seed mapping stable.
+The native check type-checks accepted programs. Use
+`python3 tools/contracts.py language.patterns --from-input 0 --cases 65536 --timeout 1500`
+to execute every 8- and 16-bit pattern input. Also use the regular
+boundary corpus for the high bits of 32- and 64-bit words.
+
 Run `python3 tests/compiler/compiler_fuzz.py --patterns --native --seed 1500000 --cases 1440`
 to compare missing-pattern diagnostics and emitted code across stages.
 Four consecutive seeds starting at a multiple of four share one
