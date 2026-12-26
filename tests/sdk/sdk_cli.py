@@ -95,9 +95,18 @@ with tempfile.TemporaryDirectory() as tmp:
         if name == "rustv1":
             shell_checks(app, work)
         subprocess.run([driver, "build", ROOT / "tests/programs/runtime/sdk_cli.rv", "-o", app], check=True)
-        arguments = [app, data, "--long=" + str(data), "-s" + str(data)]
-        result = subprocess.run(arguments, input=b"\0\xffA\0B", capture_output=True, timeout=15)
-        assert (result.returncode, result.stdout, result.stderr) == (0, b"A\0B", b""), result
+        files = [data]
+        if os.name == "posix":
+            # Preserve lone continuations, truncated scalars and a surrogate
+            # after distinct native option prefixes, including embedded '='.
+            for tail in (b"\x80", b"\xe2\x82", b"\xf0\x9f\x8d", b"\xed\xa0\x80=more"):
+                sample = work / os.fsdecode(b"case = " + tail)
+                sample.write_bytes(data.read_bytes())
+                files.append(sample)
+        for sample in files:
+            arguments = [app, sample, "--long=" + str(sample), "-s" + str(sample)]
+            result = subprocess.run(arguments, input=b"\0\xffA\0B", capture_output=True, timeout=15)
+            assert (result.returncode, result.stdout, result.stderr) == (0, b"A\0B", b""), result
         subprocess.run([driver, "build", ROOT / "examples/checksum.rv", "-o", app], check=True)
         got = subprocess.check_output([app, "-b"], input=b"")
         assert got == b"af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262\n"

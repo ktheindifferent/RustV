@@ -796,6 +796,15 @@ with pending values, overrides, required parent arguments and command
 aliases. Compare the full error so a duplicate option or an unexpected
 attachment cannot pass a substring check.
 
+Run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 384 --seed 1181137 --sdk-coverage --timeout 1200`.
+The invalid declaration tests compare the exact error from all three
+consumers of `core/cli/cli_validation.rv`. Keep a valid replacement case
+so early rejection of a temporary invalid default also fails the test.
+Use `python3 tests/sdk/sdk_cli.py` for the raw argument branches in
+`core/cli/cli_parse.rv`. A RustV text literal cannot supply those native
+bytes. The fixture in `tests/programs/runtime/sdk_cli.rv` checks the same
+bytes as operands and as detached and attached option values.
+
 Run `python3 tools/contracts.py stdlib.disk --stage 2 --cases 128 --seed 1084379 --sdk-coverage --timeout 1200`.
 For `test_disk_copy_selection`, the 128-sector image keeps a second
 table at sector 95. Recompute the primary CRCs after changing metadata

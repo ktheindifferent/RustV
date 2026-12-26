@@ -5,6 +5,7 @@ use std bytes;
 use std encoding;
 use std fs;
 use std text;
+use std env;
 
 fn verify_parse() -> result<unit> {
     let sync = cli.command("sync", "", "Synchronize objects", [
@@ -51,6 +52,30 @@ fn verify_parse() -> result<unit> {
     return ok(());
 }
 
+// File operands keep their original bytes. With a text or number
+// declaration the same input must fail before lossy display text can
+// become a value, including after stripping an attached option prefix.
+fn reject_native_text(list<path> words) -> result<unit> {
+    let operand = cli.command("read", "", "", [cli.positional("value", "TEXT", "")]);
+    let flag = cli.command("read", "", "", [
+        cli.value("long", "", "TEXT", ""), cli.number("size", "s", "N", "")
+    ]);
+    for (spec, argv) in [
+        (operand, [words[0]]),
+        (flag, [words[1]]),
+        (flag, [words[2]]),
+        (flag, [path("--long"),words[0]]),
+        (flag, [path("-s"),words[0]])
+    ] {
+        let err(issue) = cli.parse(spec, argv) else { return err("accepted non-UTF-8 text"); };
+        if issue.status != 2 || !issue.stderr ||
+           !text.starts_with(issue.message,"error: invalid UTF-8 was detected in one or more arguments\n") {
+            return err("wrong diagnostic for non-UTF-8 text");
+        }
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
     verify_parse()?;
     if hash.crc32(b"") != 0 || hash.adler32(b"") != 1 { return err("empty checksums"); }
@@ -72,7 +97,16 @@ fn main() -> result<unit> {
     if let ok(unexpected) = hash.keyed(b"short") { return err("key length"); }
     if let ok(huge) = hash.output(state, 0, 16777217) { return err("size bound"); }
     if encoding.hex_upper(hex"e1ff") != "E1FF" { return err("uppercase hex"); }
-    let file = args()[0];
+    let words = args();
+    if list_len(words) != 3 { return err("expected three paths"); }
+    let file = words[0];
+    // The POSIX driver gives all three forms the same non-UTF-8 suffix.
+    if env.os() != "windows" {
+        for word in words {
+            if is_ok(path_text(word)) { return err("expected a non-UTF-8 fixture"); }
+        }
+        reject_native_text(words)?;
+    }
     let file_spec = cli.command("read", "", "", [cli.operand("input", "PATH", "")]);
     let ok(raw) = cli.parse(file_spec, [file]) else { return err("parse native path"); };
     if cli.get_path(raw, "input") != some(file) || cli.paths(raw, "input") != [file] ||

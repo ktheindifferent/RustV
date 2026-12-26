@@ -669,6 +669,16 @@ Try `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 1010023`
 The tests compare complete diagnostics when an option is misspelled or
 belongs to a child command. They also try the suggested `--` escape and
 check that the parser returns the original filename.
+
+Run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 384 --seed 1181137 --sdk-coverage --timeout 1200`
+to compare diagnostics from the parser, manual generator and shell
+completion generators. The cases include duplicate aliases, invalid
+defaults, conflicting options and a later modifier that fixes an earlier
+setting. They also check the exit status and output stream for nested help.
+On POSIX, `python3 tests/sdk/sdk_cli.py` supplies native arguments with
+invalid UTF-8. A file option must preserve every byte, even after a short
+or long option prefix. Text and numeric options must reject those bytes.
+
 [Terminal tests](../tests/contracts/stdlib/terminal.rv) check the escape
 sequence for mixed-case hex channels, leading plus signs and invalid bytes
 at each position. Run

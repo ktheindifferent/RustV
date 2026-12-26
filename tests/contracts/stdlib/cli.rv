@@ -441,3 +441,246 @@ fn test_cli_subcommand_diagnostics() -> result<unit> {
         ok(())
     })
 }
+
+// All consumers validate the finished declaration before interpreting
+// argv, writing a manual or expanding options into a completion script.
+fn cli_invalid_spec(cli.Command spec, text reason, int n) -> result<unit> {
+    let shells = ["bash", "zsh", "fish", "powershell", "elvish"];
+    test.equal(cli.manpage(spec), err(reason));
+    test.equal(cli.completion(spec, shells[n % 5]), err(reason));
+    let err(problem) = cli.parse(spec, [path("--help")]) else { return err("accepted " + reason); };
+    test.equal(problem.status, 2);
+    test.equal(problem.stderr, true);
+    test.equal(problem.message, "error: invalid command specification: " + reason + "\n");
+    ok(())
+}
+
+fn test_cli_invalid_modifiers() -> result<unit> {
+    trials(|n| {
+        let key = "item" + int_text(n);
+        let value = cli.value(key, "k", "VALUE", "");
+        let count = cli.count(key, "k", "");
+        let number = cli.number(key, "k", "N", "");
+        let pick = cli.choices(value, ["red", "blue"]);
+        let limit = 1 + draw(n, 1) % 128;
+        let allowed = cli.nonzero(cli.range(number, 0, limit));
+        let mode = cli.ignore_case(cli.choice_alias(pick, "red", "r"));
+        let other = cli.flag("other", "o", "");
+        let bad_alias = "invalid choice alias for " + key;
+        let bad_default = "invalid default for " + key;
+        let bad_range = "invalid number range for " + key;
+        for (arg, reason) in [
+            (cli.short_only(cli.alias(value, "long", "")),
+                "short-only option " + key + " needs a short name and no long aliases"),
+            (cli.repeat(count), "flag " + key + " cannot take a value"),
+            (cli.allow_hyphen(cli.flag(key, "", "")), "flag " + key + " cannot take a value"),
+            (cli.default_value(count, "1"), "flag " + key + " cannot take a value"),
+            (cli.required(cli.required_unless(value, ["other"])),
+                key + " is both required and conditionally required"),
+            (cli.path_hint(number), "path hint requires a path or text for " + key),
+            (cli.ignore_case(value), "ignore_case requires choices for " + key),
+            (cli.choices(number, ["red"]), "choices require a text value for " + key),
+            (cli.nonzero(value), "nonzero requires a number for " + key),
+            (cli.range(value, 0, limit), bad_range),
+            (cli.nonzero(cli.range(number, 0, 0)), bad_range),
+            (cli.range(number, limit, limit - 1), bad_range),
+            (cli.describe_choices(pick, ["one"]), "each choice for " + key + " needs one description"),
+            (cli.choices(mode, ["red", "RED"]), "duplicate choice for " + key),
+            (cli.choice_alias(mode, "blue", "R"), bad_alias),
+            (cli.choice_alias(mode, "red", "Blue"), bad_alias),
+            (cli.choice_alias(mode, "absent", "z"), bad_alias),
+            (cli.choice_alias(pick, "blue", ""), bad_alias),
+            (cli.default_value(mode, "unknown"), bad_default),
+            (cli.default_value(allowed, "0"), bad_default),
+            (cli.default_value(allowed, int_text(limit + 1)), bad_default),
+            (cli.default_value(number, "18446744073709551616"), bad_default),
+            (cli.default_value(number, "x" + int_text(n)), bad_default),
+            (cli.default_value(cli.file(key, "k", "", ""), ""), bad_default),
+            (cli.requires(value, key), "invalid relation from " + key + " to " + key),
+            (cli.overrides(value, "missing"), "invalid relation from " + key + " to missing")
+        ] {
+            cli_invalid_spec(cli.command("run", "", "", [arg, other]), reason, n)?;
+        }
+        // A later modifier can fix an invalid setting. Validate only the final value.
+        let fixed = cli.default_value(cli.default_value(allowed, "0"), int_text(limit));
+        let found = cli_matches(cli.command("run", "", "", [fixed]), [])?;
+        test.equal(cli.get_int(found, key), some(limit));
+        test.equal(cli.has(found, key), false);
+        let selected = cli_matches(cli.command("run", "", "", [cli.default_value(mode, "R")]), [])?;
+        test.equal(cli.get(selected, key), some("red"));
+        ok(())
+    })
+}
+
+fn test_cli_invalid_names() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let key = "key" + suffix;
+        let root = cli.command("run", "1", "", []);
+        let arg = cli.flag(key, "k", "");
+        let first = cli.operand("source", "", "");
+        let last = cli.operand("target", "OUT", "");
+        for name in ["", "-" + key, key + "\t", "a=" + suffix, key + " ", "\u{2003}" + key] {
+            cli_invalid_spec(cli.command(name, "", "", []), "invalid command name " + text.debug_literal(name), n)?;
+            cli_invalid_spec(cli.command_alias(root, name), "invalid command alias", n)?;
+        }
+        for name in ["help", "version", key, "bad " + suffix] {
+            let spec = cli.command("run", "2", "", [cli.visible_alias(arg, name, "")]);
+            cli_invalid_spec(spec, "invalid or duplicate argument " + text.debug_literal(name), n)?;
+        }
+        for short in ["h", "V", "k", "?", "ab", "a\u{301}"] {
+            let spec = cli.command("run", "2", "", [cli.alias(arg, "", short)]);
+            cli_invalid_spec(spec, "invalid or duplicate short option " + text.debug_literal(short), n)?;
+        }
+        let alias = cli.visible_alias(first, "input", "i");
+        cli_invalid_spec(cli.command("run", "", "", [alias]), "positional arguments cannot have aliases", n)?;
+        for args in [[first, cli.required(last)], [cli.repeat(first), last]] {
+            cli_invalid_spec(cli.command("run", "", "", args),
+                             "put required operands first and repeated operands last", n)?;
+        }
+        cli_invalid_spec(cli.require_command(root), "require_command needs at least one subcommand", n)?;
+        let bad_width = 4097 + n % 8192;
+        cli_invalid_spec(cli.fixed_width(root, bad_width), "expected a fixed help width between 0 and 4096", n)?;
+        cli_invalid_spec(cli.help_width(root, bad_width), "expected a help width between 1 and 4096", n)?;
+        let child = cli.command_alias(cli.command(key, "", "", []), "next");
+        let duplicate = cli.command("next", "", "", []);
+        let tree = cli.subcommand(root, child);
+        cli_invalid_spec(cli.subcommand(tree, duplicate), "duplicate subcommand \"next\"", n)?;
+        // Visit a broken descendant before checking a later sibling's aliases.
+        let bad = cli.subcommand(child, cli.require_command(duplicate));
+        cli_invalid_spec(cli.subcommand(cli.subcommand(root, bad), duplicate),
+                         "require_command needs at least one subcommand", n)?;
+        let good = cli.fixed_width(cli.help_width(tree, 4096), 4096);
+        let ok(selected) = cli.parse(good, [path("next")]) else { return err("valid alias rejected"); };
+        test.equal(cli.selected(selected), some(key));
+        ok(())
+    })
+}
+
+fn test_cli_value_edges() -> result<unit> {
+    trials(|n| {
+        let high = 1 + n % 4096;
+        let number = cli.nonzero(cli.number("jobs", "j", "", ""));
+        let spec = cli.command("run", "", "", [number]);
+        cli_error_message(spec, ["--jobs=0"],
+            "invalid value '0' for '--jobs <jobs>': number would be zero for non-zero type")?;
+        let wide = cli_matches(spec, [path("-j18446744073709551615")])?;
+        test.equal(cli.get_int(wide, "jobs"), some(MAX_INT));
+        let low = 1 + draw(n,0) % high;
+        let bounded = cli.range(number, low, high);
+        let span = cli.command("run", "", "", [bounded]);
+        for num in [low, high] {
+            let got = cli_matches(span, [path("--jobs=" + int_text(num))])?;
+            test.equal(cli.numbers(got, "jobs"), [num]);
+        }
+        for num in [low - 1, high + 1] {
+            let literal = int_text(num);
+            cli_error_message(span, ["-j" + literal], "invalid value '" + literal + "' for '--jobs <jobs>': " +
+                literal + " is not in " + int_text(low) + "..=" + int_text(high))?;
+        }
+        for value in ["18446744073709551616", "1.0", " 1", "4k", "-" + int_text(high)] {
+            cli_reject(spec, [path("--jobs=" + value)])?;
+        }
+        let file = cli.file("file", "f", "PATH", "");
+        let mode = cli.ignore_case(cli.choices(cli.value("kind", "k", "TYPE", ""), ["Red", "Blue"]));
+        let single = cli.command("run", "", "", [mode,file,cli.flag("only", "o", "")]);
+        let style = if n % 2 == 0 { "reD" } else { "BLUE" };
+        let got = cli_matches(single, [path("-k" + style)])?;
+        test.equal(cli.get(got,"kind"),some(style));
+        cli_error_message(single, ["--kind="], "a value is required for '--kind <TYPE>' but none was supplied" +
+            "\n  [possible values: Red, Blue]")?;
+        cli_error_message(single, ["--file="], "a value is required for '--file <PATH>' but none was supplied")?;
+        cli_error_message(single, ["-oo"], "the argument '--only' cannot be used multiple times\n\nUsage: run [OPTIONS]")?;
+        cli_reject(single, [path("--kind=" + style),path("-k"),path("Red")])?;
+        let default_file = cli.default_value(file, "out" + int_text(n));
+        let fallback = cli_matches(cli.command("run", "", "", [default_file]), [])?;
+        test.equal(cli.get_path(fallback, "file"), some(path("out" + int_text(n))));
+        test.equal(cli.has(fallback, "file"), false);
+        ok(())
+    })
+}
+
+fn test_cli_nested_help() -> result<unit> {
+    trials(|n| {
+        let name = "cmd" + int_text(n);
+        let root = cli.command(name, "", "", []);
+        let child = cli.command("read", "", "Read data", []);
+        let tree = cli.fixed_width(cli.require_command(cli.subcommand(root, child)), 72);
+        let err(missing) = cli.parse(tree, []) else { return err("omitted required child"); };
+        test.expect(missing.status == 2 && missing.stderr && text_contains(missing.message,name), "required child help");
+        let err(help) = cli.parse(tree, [path("help"), path("help")]) else { return err("no help command"); };
+        test.equal((help.status, help.stderr), (0,false));
+        test.equal(help.message, "Print this message or the help of the given subcommand(s)\n\nUsage: " +
+            name + " help [COMMAND]...\n\nArguments:\n  [COMMAND]...  Print help for the subcommand(s)\n");
+        let bad = "unused" + int_text(draw(n, 1));
+        let err(issue) = cli.parse(tree, [path("help"),path("help"),path(bad)])
+            else { return err("accepted nested help operand"); };
+        test.equal((issue.status, issue.stderr), (2,true));
+        test.equal(issue.message, "error: unrecognized subcommand '" + bad + "'\n\nUsage: " +
+            name + " help [COMMAND]...\n");
+        let err(usage) = cli.parse(tree, [path("help"),path("read")]) else { return err("missing child help"); };
+        test.equal((usage.status, usage.stderr), (0,false));
+        test.expect(text_contains(usage.message, "Usage: " + name + " read"), "child route");
+        ok(())
+    })
+}
+
+fn test_cli_relations() -> result<unit> {
+    trials(|n| {
+        let mode = "mode" + int_text(n);
+        let left = cli.short_only(cli.flag("left", "l", ""));
+        let right = cli.flag("right", "r", "");
+        let other = cli.conflicts(cli.flag(mode, "m", ""), ["left","right"]);
+        let hidden = cli.hidden(cli.flag("private", "p", ""));
+        let flags = cli.command("run", "", "", [left,right,other,hidden]);
+        let (word, first, second) = if n % 2 == 0 { ("-mlrp","-l","--right") } else { ("-pmrl","--right","-l") };
+        cli_error_message(flags,[word],"the argument '--" + mode + "' cannot be used with:\n  " + first +
+                          "\n  " + second + "\n\nUsage: run --" + mode)?;
+        let value = cli.required_unless(cli.value("output", "o", "OUT", ""), ["left"]);
+        let alt = cli.command("run", "", "", [value,left]);
+        let found = cli_matches(alt,[path("-l")])?;
+        test.equal(cli.get(found, "output"),none());
+        cli_error_message(alt,[], "the following required arguments were not provided:\n  --output <OUT>\n\nUsage: run --output <OUT>")?;
+        let required = cli.required(cli.conflicts(cli.flag("write", "w", ""), ["left"]));
+        let choice = cli.command("run", "", "", [required,left]);
+        let parsed = cli_matches(choice,[path("-l")])?;
+        test.equal(cli.has(parsed,"write"),false);
+        let input = cli.required(cli.operand("source", "", ""));
+        let files = cli.command("run", "", "", [input]);
+        cli_error_message(files, [], "the following required arguments were not provided:\n  <source>\n\nUsage: run <source>")?;
+        ok(())
+    })
+}
+
+fn test_cli_pending_values() -> result<unit> {
+    trials(|n| {
+        let name = "item" + int_text(n);
+        let value = cli.value("out", "o", "TEXT", "");
+        let label = cli.choice_alias(cli.choices(value, ["txt","csv"]),"txt","plain");
+        let coded = cli.command("save", "", "", [cli.choice_alias(label,"csv","table")]);
+        let chosen = cli_matches(coded,[path("-o"),path("table")])?;
+        test.equal(cli.get(chosen,"out"),some("csv"));
+        cli_error_message(coded,["--out=tx"],"invalid value 'tx' for '--out <TEXT>'" +
+            "\n  [possible values: txt, csv]\n\n  tip: a similar value exists: 'txt'")?;
+        let hidden = cli.hidden(cli.flag("legacy", "", "Compatibility"));
+        let operand = cli.allow_hyphen(cli.operand("file","FILE",""));
+        let save = cli.command("save", "", "", [value,hidden,operand]);
+        let flag = "--" + name;
+        let found = cli_matches(save,[path("--out"),path(flag),path(name)])?;
+        test.equal(cli.get(found,"out"),some(flag));
+        test.equal(cli.get_path(found,"file"),some(path(name)));
+        let root = cli.command("save", "", "", [value,hidden]);
+        let err(issue) = cli.parse(root,[path("--legac")]) else { return err("accepted incomplete switch"); };
+        test.expect(issue.stderr && issue.status == 2 &&
+            text.ends_with(issue.message, "Usage: save [OPTIONS]\n\nFor more information, try '--help'.\n"),
+            "hidden switch leaked into usage");
+        let required = cli.command("save","", "", [cli.required(value)]);
+        cli_error_message(required,[], "the following required arguments were not provided:\n  --out <TEXT>" +
+            "\n\nUsage: save --out <TEXT>")?;
+        let tree = cli.subcommand(save,cli.command("next","","",[]));
+        let err(help) = cli.parse(tree,[path("help"),path("next")]) else { return err("missing help"); };
+        test.expect(help.status == 0 && text_contains(help.message,"Usage: save next"),
+                    "optional operand added to child route");
+        ok(())
+    })
+}
