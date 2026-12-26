@@ -133,3 +133,26 @@ fn test_parquet_schema_depth() -> result<unit> {
         ok(())
     })
 }
+
+fn test_parquet_projection_order() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"project.parquet");
+    let fields = [parquet.utf8("z",false),parquet.int64("n",false),
+                  parquet.utf8("a",false),parquet.utf8("extra",true)];
+    trials(|n| {
+        let last = "雪"+int_text(n);
+        let first = "λ"+int_text(draw(n,0));
+        let row = "{\"z\":\""+last+"\",\"n\":3,\"a\":\""+first+"\"}";
+        parquet.write(file,fields,[row])?;
+        let page = parquet.read_page(file,0,2,["a","z"])?;
+        test.equal(page.rows,["{\"z\":\""+last+"\",\"a\":\""+first+"\"}"]);
+        test.equal(parquet.required_text_row(file,["a","z","a"])?,[first,last,first]);
+        for bad in ["n","absent","extra"] {
+            test.expect(is_err(parquet.required_text_row(file,["a",bad])),"accepted invalid string projection");
+        }
+        parquet.write(file,fields,[row,row])?;
+        test.expect(is_err(parquet.required_text_row(file,["a"])),"accepted multiple rows");
+        test.equal(parquet.read_page(file,1,1,["n"])?.rows,["{\"n\":3}"]);
+        ok(())
+    })
+}

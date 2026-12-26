@@ -91,3 +91,42 @@ fn _regions(_Catalog catalog, int start, int count) -> list<(int,int,int)> {
     }
     result
 }
+
+// Project rows in schema order over the intersecting row groups. Each
+// column shares the open file and codec workspace supplied by the caller.
+fn _read_rows(_Catalog catalog, int offset, int limit, list<text> names,
+              mut fn(_Payload) -> result<bytes> read) -> result<(_Window,int,list<text>)> {
+    let available = [for field in catalog.fields { field.name }];
+    let window = _window(offset,limit,catalog.rows,names,available)?;
+    let keys = [for index in window.indices { available[index] }];
+    let mut rows = list<text>();
+    for region in _regions(catalog,window.offset,window.count) {
+        let (index,low,high) = region;
+        let group = catalog.groups[index];
+        let mut batch = list<list<_Datum>>();
+        for column in window.indices {
+            push(batch,_read_column(catalog.fields[column],group,low,high,read)?);
+        }
+        let objects = _objects(keys,batch,high-low)?;
+        if list_len(rows)==0 { rows = objects; } else { list_extend(rows,objects); }
+    }
+    ok((window,catalog.rows,rows))
+}
+
+// Required strings follow the requested order, even when it differs from
+// the order of physical columns. Empty row groups may precede the value.
+fn _project_strings(_Catalog catalog, list<text> names,
+                    mut fn(_Payload) -> result<bytes> read) -> result<list<text>> {
+    if catalog.rows!=1 { return err("expected one Parquet row"); }
+    for group in catalog.groups {
+        if group.rows!=1 { continue; }
+        let mut values = list<text>();
+        for index in _required(catalog.fields,names)? {
+            let data = _read_column(catalog.fields[index],group,0,1,read)?;
+            if list_len(data)==0 { return err("missing projected string"); }
+            push(values,_text_item(data[0])?);
+        }
+        return ok(values);
+    }
+    err("expected one Parquet row group")
+}

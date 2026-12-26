@@ -137,68 +137,15 @@ pub(super) fn read_page(
 ) -> Result<Rows, Failure> {
     let mut file = open(path)?;
     let meta = catalog(&mut file)?;
-    let columns = meta.p_fields.as_slice();
-    let available = RvList::from_vec(columns.iter().map(|f| f.p_name.clone()).collect());
-    let window = block_on(super::rv__window(
-        offset,
-        limit,
-        meta.p_rows,
-        names,
-        available,
-    ))?;
     let mut decoder = Decoder::default();
-    let mut rows = Vec::new();
-    let selected = window
-        .p_indices
-        .elements()
-        .map(|i| &columns[i as usize])
-        .collect::<Vec<_>>();
-    let keys = RvList::from_vec(selected.iter().map(|f| f.p_name.clone()).collect());
-    for (index, low, high) in block_on(super::rv__regions(
-        meta.clone(),
-        window.p_offset,
-        window.p_count,
-    ))
-    .elements()
-    {
-        let group = &meta.p_groups.as_slice()[index as usize];
-        let mut batch = Vec::new();
-        for column in &selected {
-            batch.push(decoder.read_column(&mut file, column, group, low, high)?);
-        }
-        let json = block_on(super::rv__objects(
-            keys.clone(),
-            RvList::from_vec(batch),
-            high - low,
-        ))?;
-        if rows.is_empty() {
-            rows = json.into_vec();
-        } else {
-            rows.extend(json.into_vec());
-        }
-    }
-    Ok((window, meta.p_rows, RvList::from_vec(rows)))
+    let pages = Pages { file: &mut file, decoder: &mut decoder };
+    Ok(block_on(super::rv__read_rows(meta, offset, limit, names, pages))?)
 }
 
 pub(super) fn project(path: &Path, names: RvList<String>) -> Result<RvList<String>, Failure> {
     let mut file = open(path)?;
     let meta = catalog(&mut file)?;
-    if meta.p_rows != 1 {
-        return Err("expected one Parquet row".into());
-    }
-    let group = meta
-        .p_groups
-        .as_slice()
-        .iter()
-        .find(|g| g.p_rows == 1)
-        .ok_or("expected one Parquet row group")?;
     let mut decoder = Decoder::default();
-    let mut values = Vec::new();
-    for index in block_on(super::rv__required(meta.p_fields.clone(), names))?.elements() {
-        let column = &meta.p_fields.as_slice()[index as usize];
-        let data = decoder.read_column(&mut file, column, group, 0, 1)?;
-        let value = data.into_vec().pop().ok_or("missing projected string")?;
-        values.push(block_on(super::rv__text_item(value))?);
-    }
-    Ok(RvList::from_vec(values))
+    let pages = Pages { file: &mut file, decoder: &mut decoder };
+    Ok(block_on(super::rv__project_strings(meta, names, pages))?)
 }
