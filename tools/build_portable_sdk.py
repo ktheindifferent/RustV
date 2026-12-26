@@ -59,13 +59,13 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     env.pop("RUSTV_INCREMENTAL_DIR", None)
     seed = sdk / ("rustv0" + SUFFIX)
     build_driver(seed, env, host)
-    install_importer(sdk, host, env)
     # Stable paths keep Cargo's tracking of the generated modules useful.
     generated = BUILD / "portable-generated" / host
     generated.mkdir(parents=True, exist_ok=True)
     translate = source_emitter(seed, generated, env)
     generate_frontend(translate)
-    generate_library(generated, translate, headless=headless)
+    generate_library(generated, translate, headless=headless,
+                     prepare_importer=lambda: install_importer(sdk, host, env))
     build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--no-default-features", "--features", "stage1")
     shutil.copy2(sdk / ("rustv1" + SUFFIX), sdk / ("rustv" + SUFFIX))
     return env
@@ -94,8 +94,12 @@ def generate_frontend(translate):
     translate("mount_table", [core_source("mount_table")], "emit-sync")
 
 
-def generate_library(generated, translate, *, headless=False):
+def generate_library(generated, translate, *, prepare_importer, headless=False):
     """Shared portable and native library inputs, in dependency order."""
+    # The importer embeds both modules and is itself needed by project lower.
+    translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
+    translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
+    prepare_importer()
     calendar = [ROOT / "core/time/calendar.rv", ROOT / "core/time/utc.rv"]
     translate("file_time", sdk_packages.FILE_TIME_SOURCES, "emit-sync")
     translate("directory_batch", sdk_packages.DIRECTORY_SOURCES, "emit-sync")
@@ -266,8 +270,6 @@ def generate_library(generated, translate, *, headless=False):
               ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
     translate("sqlite_policy", [core_source("sqlite_policy")], "emit-sync")
     translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
-    translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
-    translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
     translate("zstandard", [ROOT / f"core/compression/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
     translate("snappy", [ROOT / "core/compression/snappy.rv"], "emit-sync", "--slices")

@@ -395,6 +395,7 @@
 
 ### Fixed
 
+- Clean [portable](docs/portable-sdk.md) and native Gitbox SDK builds generate the archive and compression sources before compiling the Rust source importer.
 - [Test Lab](docs/contract-tests.md#use-test-lab) links the SQL Server TLS policy check to the socket upgrade and all three session entry points. The contract runner checks both source files behind bounded stream reads.
 - The [source inventory test](tests/compiler/stdlib_sources.py) recognizes the TCP upgrade and checks the TLS entry points in both database drivers.
 

@@ -200,12 +200,12 @@ def collect_cargo(cmd, env, stage, patched=None, host=None):
         (stage / "packages/host-libraries.txt").write_text(host.manifest(), encoding="utf-8")
 
 
-def generate_native(work, translate, profile):
+def generate_native(work, translate, profile, prepare_importer):
     """Generate all sources required by the selected Cargo packages."""
     build_portable_sdk.generate_frontend(translate)
     if profile == "core":
         return
-    build_portable_sdk.generate_library(work, translate)
+    build_portable_sdk.generate_library(work, translate, prepare_importer=prepare_importer)
     translate("audio", [core_source("audio"), core_source("audio_device")], "emit-sync")
     for name, extra in (
         ("http", ("http_store", "http_serve")),
@@ -238,12 +238,14 @@ def native_build(stage, work, target, profile, compiler, version, records="direc
     subprocess.run([*common, ROOT / "bootstrap/compiler.rs", "-o", seed], check=True)
     env = {**os.environ, "RUSTC": str(compiler), "RUSTV_LIBGIT2_WORKTREE_MODES": "1"}
     env.pop("LIBGIT2_NO_VENDOR", None)
-    if profile == "gitbox":
+
+    def prepare_importer():
         subprocess.run(["cargo", "build", "--locked", "--release", "--manifest-path",
                         ROOT / "tools/rust-import/Cargo.toml", "--target-dir", work / "importer"], env=env, check=True)
         copy(work / "importer/release" / ("rustv-import" + exe), work / ("rustv-import" + exe))
+
     translate = build_portable_sdk.source_emitter(seed, work, env)
-    generate_native(work, translate, profile)
+    generate_native(work, translate, profile, prepare_importer)
     subprocess.run([*common, "-Copt-level=2", "--cfg", "rv_scanner", "--cfg", "rv_prebuilt",
                     ROOT / "bootstrap/compiler.rs",
                     "-o", stage / ("rustv1" + exe)], check=True, env=env)

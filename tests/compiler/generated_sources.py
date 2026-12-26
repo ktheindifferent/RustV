@@ -109,19 +109,31 @@ def source_inputs():
         work = Path(temp)
         generated = set()
 
+        def prepare_importer():
+            assert {"compression", "library_archive"} <= generated, generated
+            assert "rustv-import" not in generated
+            generated.add("rustv-import")
+
         def record(name, sources, *options):
+            if options == ("project", "lower"):
+                assert "rustv-import" in generated, name
             assert name not in generated, name
             for source in sources:
                 assert source.is_file(), source
             generated.add(name)
             (work / (name + ".rs")).touch()
 
-        package_native_sdk.generate_native(work, record, "core")
+        package_native_sdk.generate_native(work, record, "core", prepare_importer)
         assert generated == {"scanner", "sdk_image", "mount_table"}, generated
         generated.clear()
-        package_native_sdk.generate_native(work, record, "gitbox")
+        package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
         required = native | {Path(output).stem for output in support.split()}
         assert required <= generated, required - generated
+        assert "rustv-import" in generated
+        generated.clear()
+        build_portable_sdk.generate_library(work, record, prepare_importer=prepare_importer,
+                                           headless=True)
+        assert {"net_host", "tls_client", "hash_compare", "rustv-import"} <= generated
         native_records(work)
 
     # A new subdirectory must still participate in incremental builds.

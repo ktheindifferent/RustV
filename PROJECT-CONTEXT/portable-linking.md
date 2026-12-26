@@ -1,5 +1,7 @@
 # Portable linking
 
+Use `source_emitter` to set `RUSTV_CORE_DIR` before building the importer. `generate_library` emits `library_archive.rs` and `compression.rs` with the seed, then builds `rustv-import` before any `project lower` call. Both the portable and Gitbox builders use this order. The native core profile needs no importer. Run `python3 tests/compiler/generated_sources.py`.
+
 A portable kit has native drivers and one or more packs with target
 libraries and host proc macros. Matching compiler versions alone do not
 make independent kits from different hosts interchangeable. Keep Cargo
