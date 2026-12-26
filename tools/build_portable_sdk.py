@@ -245,6 +245,7 @@ def generate_library(generated, translate, *, headless=False):
     translate("hash", [core_source(name) for name in ("hash", "blake3", "blake3_compress", "blake3_files", "hash_files")],
               "emit-sync", "--inline")
     translate("local_page", [ROOT / "core/http/local_page.rv"], "emit-sync", "--inline")
+    translate("local_listener", [core_source("local_listener")], "emit-module")
     syntax = ("utf8_decode", "syntax_lexer", "syntax_arena", "syntax_repair", "syntax_machine",
               "syntax_walk", "syntax_engine", "syntax_languages",
               "syntax_external", "syntax_cpp", "syntax_rust", "syntax_script", "syntax_python", "syntax_strings")

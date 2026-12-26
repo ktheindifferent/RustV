@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The same bound limits the queue and the number of live connections.
+// Port zero asks the OS to assign an available loopback port.
+fn _local_bind(int port) -> result<(int,int)> {
+    if port > 65535 { return err("port out of range"); }
+    ok((port,32))
+}
+
+// Poll for shutdown, completions and (only when there is room) new
+// connections. A nonzero argument is the connection deadline in ms.
+// Stop admitting clients before giving pending replies a grace period.
+fn _local_serve(int capacity, mut fn(int) -> result<option<int>> poll) -> result<int> {
+    let mut active = 0;
+    loop {
+        let deadline = if active < capacity { 15000 } else { 0 };
+        let some(count) = poll(deadline)? else { return ok(2000); };
+        active = count;
+    }
+}
+
+// The native timeout encloses the lock and all queue reads together.
+fn _local_wait(int milliseconds) -> result<option<int>> {
+    if milliseconds == 0 { return ok(none()); }
+    if milliseconds > 86400000 { return err("timeout exceeds one day"); }
+    ok(some(milliseconds))
+}
+
+// Skip abandoned requests without extending the caller's wait.
+fn _local_receive<T>(mut fn() -> result<option<(T,bool)>> next) -> result<T> {
+    loop {
+        let some((request,open)) = next()? else { return err("listener closed"); };
+        if open { return ok(request); }
+    }
+}

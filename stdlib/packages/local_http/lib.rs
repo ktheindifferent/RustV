@@ -21,13 +21,17 @@ mod policy {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/local_page.rs"));
 }
 
+#[allow(unused, nonstandard_style)]
+mod application {
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/local_listener.rs"));
+}
+
 #[cfg(test)]
 mod tests;
 
-const MAX_CONNECTIONS: usize = 32;
 #[cfg(test)]
 const MAX_BYTES: usize = 16 * 1024 * 1024;
-const CONNECTION_TIME: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct Page {
@@ -64,9 +68,8 @@ pub fn reply(request: Request, page: Page) -> Result<(), String> {
         .send
         .lock()
         .map_err(|_| "reply lock failed")?
-        .take()
-        .ok_or("request already answered")?;
-    sender.send(page).map_err(|_| "connection closed".into())
+        .take();
+    policy::rv__page_receipt(sender.map(|tx| tx.send(page).is_ok()))
 }
 
 async fn dispatch(
@@ -93,7 +96,12 @@ async fn dispatch(
     rx.await.unwrap_or_else(|_| plain(503, "unavailable"))
 }
 
-async fn connection(mut stream: TcpStream, port: u16, queue: mpsc::Sender<Request>) {
+async fn connection(
+    mut stream: TcpStream,
+    port: u16,
+    queue: mpsc::Sender<Request>,
+    deadline: Duration,
+) {
     let connection = async {
         let input = wire::read(&mut stream, 0, port).await?;
         let page = dispatch(input.request, queue).await;
@@ -109,33 +117,41 @@ async fn connection(mut stream: TcpStream, port: u16, queue: mpsc::Sender<Reques
         )
         .await
     };
-    let _ = timeout(CONNECTION_TIME, connection).await;
+    let _ = timeout(deadline, connection).await;
 }
 
-async fn serve(
+struct Serving {
     listener: TcpListener,
     port: u16,
     queue: mpsc::Sender<Request>,
-    mut stop: oneshot::Receiver<()>,
-) -> Result<(), String> {
-    let mut active = JoinSet::new();
-    loop {
+    stop: oneshot::Receiver<()>,
+    active: JoinSet<()>,
+}
+
+impl rustv_std::RvAction<(u64,), Result<Option<u64>, String>> for Serving {
+    async fn rv_invoke(&mut self, (deadline,): (u64,)) -> Result<Option<u64>, String> {
         tokio::select! {
             biased;
-            _ = &mut stop => break,
-            _ = active.join_next(), if !active.is_empty() => (),
-            result = listener.accept(), if active.len() < MAX_CONNECTIONS => {
+            _ = &mut self.stop => return Ok(None),
+            _ = self.active.join_next(), if !self.active.is_empty() => (),
+            result = self.listener.accept(), if deadline != 0 => {
                 let (stream, _) = result.map_err(|e| e.to_string())?;
-                active.spawn(connection(stream, port, queue.clone()));
+                self.active.spawn(connection(
+                    stream, self.port, self.queue.clone(), Duration::from_millis(deadline),
+                ));
             }
         }
+        Ok(Some(self.active.len() as u64))
     }
-    drop(listener);
-    drop(queue);
-    // Finish replies already handed to Hyper. A client that never sent
-    // headers cannot hold shutdown open past the grace period.
-    let _ = timeout(Duration::from_secs(2), async {
-        while active.join_next().await.is_some() {}
+}
+
+async fn serve(mut serving: Serving, capacity: u64) -> Result<(), String> {
+    let grace = application::rv__local_serve(capacity, &mut serving).await?;
+    drop(serving.listener);
+    drop(serving.queue);
+    // Already accepted connections share one deadline for flushing replies.
+    let _ = timeout(Duration::from_millis(grace), async {
+        while serving.active.join_next().await.is_some() {}
     })
     .await;
     Ok(())
@@ -160,14 +176,15 @@ pub struct Listener {
 /// Pass zero to let the OS pick an available loopback port.
 pub fn listen(port: u64) -> TaskFuture<Result<Listener, String>> {
     Box::pin(async move {
-        let port = u16::try_from(port).map_err(|_| "port out of range")?;
-        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        let (port, capacity) = application::rv__local_bind(port).await?;
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port as u16))
             .await
             .map_err(|e| e.to_string())?;
         let port = socket.local_addr().map_err(|e| e.to_string())?.port();
-        let (queue, requests) = mpsc::channel(MAX_CONNECTIONS);
+        let (queue, requests) = mpsc::channel(capacity as usize);
         let (tx, rx) = oneshot::channel();
-        let task = tokio::spawn(serve(socket, port, queue, rx));
+        let serving = Serving { listener: socket, port, queue, stop: rx, active: JoinSet::new() };
+        let task = tokio::spawn(serve(serving, capacity));
         Ok(Listener {
             p_port: port.into(),
             state: Arc::new(State {
@@ -178,32 +195,32 @@ pub fn listen(port: u64) -> TaskFuture<Result<Listener, String>> {
     })
 }
 
+struct Waiting<'a>(&'a mut mpsc::Receiver<Request>);
+
+impl rustv_std::RvAction<(), Result<Option<(Request, bool)>, String>> for Waiting<'_> {
+    async fn rv_invoke(&mut self, (): ()) -> Result<Option<(Request, bool)>, String> {
+        let Some(request) = self.0.recv().await else { return Ok(None); };
+        let open = request
+            .send
+            .lock()
+            .map_err(|_| "reply lock failed")?
+            .as_ref()
+            .is_some_and(|s| !s.is_closed());
+        Ok(Some((request, open)))
+    }
+}
+
 pub fn next(listener: Listener, milliseconds: u64) -> TaskFuture<Result<Option<Request>, String>> {
     Box::pin(async move {
+        let wait = application::rv__local_wait(milliseconds).await?;
         let receive = async {
             let mut queue = listener.state.requests.lock().await;
-            loop {
-                let request = queue.recv().await.ok_or("listener closed")?;
-                let open = request
-                    .send
-                    .lock()
-                    .map_err(|_| "reply lock failed")?
-                    .as_ref()
-                    .is_some_and(|s| !s.is_closed());
-                if open {
-                    return Ok(Some(request));
-                }
-            }
+            application::rv__local_receive(&mut Waiting(&mut queue)).await.map(Some)
         };
-        if milliseconds == 0 {
-            return receive.await;
+        match wait {
+            None => receive.await,
+            Some(ms) => timeout(Duration::from_millis(ms), receive).await.unwrap_or(Ok(None)),
         }
-        if milliseconds > 86_400_000 {
-            return Err("timeout exceeds one day".into());
-        }
-        timeout(Duration::from_millis(milliseconds), receive)
-            .await
-            .unwrap_or(Ok(None))
     })
 }
 

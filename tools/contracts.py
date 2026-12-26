@@ -138,7 +138,7 @@ COMPANIONS = {
     "stdlib.fs_lexical": ("fs_lexical",),
     "stdlib.fs_policy": ("fs_paths", "fs_read", "fs_write"),
     "stdlib.fsevents": ("fsevents",),
-    "stdlib.http_listener": ("local_page", "http_stream", "calendar", "utc"),
+    "stdlib.http_listener": ("local_page", "local_listener", "http_stream", "calendar", "utc"),
     "stdlib.http_cursor": ("http_cursor",),
     "stdlib.http_serve": ("http_serve",),
     "stdlib.net_lifetime": ("net_lifetime",),

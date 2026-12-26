@@ -169,3 +169,52 @@ fn test_buffered_protocol_flags() -> result<unit> {
         ok(())
     })
 }
+
+fn test_loopback_queue() -> result<unit> {
+    trials(|n| {
+        let port = n%65536;
+        test.equal(_local_bind(port),ok((port,32)));
+        test.equal(_local_bind(0),ok((0,32)));
+        test.equal(_local_bind(65535),ok((65535,32)));
+        test.equal(_local_bind(65536+port),err("port out of range"));
+        test.equal(_local_wait(0),ok(none()));
+        test.equal(_local_wait(1+port),ok(some(1+port)));
+        test.equal(_local_wait(86400000),ok(some(86400000)));
+        test.equal(_local_wait(86400001+port),err("timeout exceeds one day"));
+        test.equal(_page_receipt(none()),err("request already answered"));
+        test.equal(_page_receipt(some(false)),err("connection closed"));
+        test.equal(_page_receipt(some(true)),ok(()));
+        let mut index = 0;
+        let skipped = n%33;
+        let next = _local_receive(|| {
+            index += 1;
+            ok(some((index,index>skipped)))
+        });
+        test.equal(next,ok(skipped+1));
+        test.equal(index,skipped+1);
+        test.equal(_local_receive::<int>(|| ok(none())),err("listener closed"));
+        test.equal(_local_receive::<int>(|| err("queue failed")),err("queue failed"));
+        ok(())
+    })
+}
+
+fn test_loopback_serve() -> result<unit> {
+    trials(|n| {
+        let capacity = 1+n%32;
+        let mut events = list<int>();
+        let mut active = 0;
+        let answer = _local_serve(capacity,|deadline| {
+            push(events,deadline);
+            if list_len(events) == capacity+2 { return ok(none()); }
+            if deadline == 0 { active -= 1; } else { active += 1; }
+            ok(some(active))
+        });
+        test.equal(answer,ok(2000));
+        let mut expected = [15000;capacity];
+        push(expected,0);
+        push(expected,15000);
+        test.equal(events,expected);
+        test.equal(_local_serve(capacity,|deadline| err("accept failed")),err("accept failed"));
+        ok(())
+    })
+}

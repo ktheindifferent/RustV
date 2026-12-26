@@ -17,15 +17,18 @@ fn exchange(port: u64, request: String) -> JoinHandle<String> {
 
 #[tokio::test]
 async fn limits_and_shutdown() {
-    assert!(listen(65536).await.is_err());
+    assert_eq!(listen(65536).await.err().as_deref(), Some("port out of range"));
     let site = listen(0).await.unwrap();
     assert!(site.p_port > 0);
     assert!(listen(site.p_port).await.is_err());
     assert!(next(site.clone(), 1).await.unwrap().is_none());
-    assert!(next(site.clone(), 86_400_001).await.is_err());
+    assert_eq!(
+        next(site.clone(), 86_400_001).await.err().as_deref(),
+        Some("timeout exceeds one day")
+    );
     shutdown(site.clone()).await.unwrap();
     shutdown(site.clone()).await.unwrap();
-    assert!(next(site, 20).await.is_err());
+    assert_eq!(next(site, 0).await.err().as_deref(), Some("listener closed"));
 }
 
 #[tokio::test]
@@ -45,7 +48,7 @@ async fn routing_and_single_use_replies() {
         assert_eq!(req.p_method, method);
         let response = page(200, "text".into(), "café".into()).unwrap();
         reply(req.clone(), response.clone()).unwrap();
-        assert!(reply(req, response).is_err());
+        assert_eq!(reply(req, response).unwrap_err(), "request already answered");
         let answer = client.await.unwrap();
         let (head, body) = answer.split_once("\r\n\r\n").unwrap();
         assert!(head.starts_with("HTTP/1.1 200"));
@@ -148,4 +151,34 @@ async fn strict_loopback_headers_and_empty_bodies() {
     }
     assert!(next(site.clone(), 5).await.unwrap().is_none());
     shutdown(site).await.unwrap();
+}
+
+#[tokio::test]
+async fn stale_requests_are_skipped_and_lost_connections_are_distinct() {
+    fn pending(path: &str) -> (Request, oneshot::Receiver<Page>) {
+        let (tx, rx) = oneshot::channel();
+        (Request {
+            p_method: "GET".into(),
+            p_path: path.into(),
+            p_query: String::new(),
+            send: Arc::new(Mutex::new(Some(tx))),
+        }, rx)
+    }
+    let (queue, mut requests) = mpsc::channel(2);
+    let (dropped, closed) = pending("/old");
+    drop(closed);
+    let (live, response) = pending("/new");
+    queue.try_send(dropped.clone()).unwrap();
+    queue.try_send(live).unwrap();
+    drop(queue);
+    let mut waiting = Waiting(&mut requests);
+    let req = application::rv__local_receive(&mut waiting).await.unwrap();
+    assert_eq!(req.p_path, "/new");
+    assert_eq!(reply(dropped, plain(200, "lost")).unwrap_err(), "connection closed");
+    reply(req, plain(200, "ready")).unwrap();
+    assert_eq!(&*response.await.unwrap().body, "ready");
+    assert_eq!(
+        application::rv__local_receive(&mut waiting).await.err().as_deref(),
+        Some("listener closed")
+    );
 }
