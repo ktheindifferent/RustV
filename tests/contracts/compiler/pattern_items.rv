@@ -155,3 +155,42 @@ fn test_named_pattern_fields() -> result<unit> {
         ok(())
     })
 }
+
+fn test_pattern_alternatives() -> result<unit> {
+    trials(|n| {
+        let binding = n%2 == 0;
+        let start = n%3;
+        let tokens = if start == 0 { ["|","item","|","item","if"] }
+            else { if start == 1 { ["first","|","item","|","item","if"] }
+                   else { ["first","_","|","item","|","item","if"] } };
+        let mut calls = 0;
+        let choices = pattern_alternatives(tokens,start,binding,false,|at| {
+            test.equal(at,start+calls*2+1);
+            calls += 1;
+            ok(PatternChoice(at+1,true,false,ok(())))
+        });
+        test.equal(calls,2);
+        test.equal(choices,ok(start+4));
+        test.equal(pattern_alternatives(["if"],0,false,true,|at| err((at,"unexpected"))),ok(0));
+        test.equal(pattern_alternatives(["|"],0,binding,false,|at| err((at,"child"))),err((1,"child")));
+        let mismatch = pattern_alternatives(tokens,start,binding,true,|at| {
+            ok(PatternChoice(at+1,false,true,err("later diagnostic")))
+        });
+        let kind = if binding { "binding" } else { "match" };
+        test.equal(mismatch,err((start+2,f"all {kind} alternatives must bind the same names")));
+        let repeated = pattern_alternatives(tokens,start,true,false,|at| {
+            ok(PatternChoice(at+1,true,false,err("unreachable")))
+        });
+        test.equal(repeated,err((start+2,"unreachable")));
+        let wildcard = pattern_alternatives(tokens,start,false,n%2==0,|at| {
+            ok(PatternChoice(at+1,true,n%2==1 && at>start+1,ok(())))
+        });
+        test.equal(wildcard,err((start+4,"a wildcard must have its own match arm")));
+        let malformed = pattern_alternatives(tokens,start,false,true,|at| {
+            if at>start+1 { return err((at,"invalid last pattern")); }
+            ok(PatternChoice(at+1,true,false,ok(())))
+        });
+        test.equal(malformed,err((start+3,"invalid last pattern")));
+        ok(())
+    })
+}

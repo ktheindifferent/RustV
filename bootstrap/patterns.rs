@@ -965,26 +965,58 @@ impl Parser {
         }
     }
 
-    // Conditional alternatives all publish the same names. Use the borrowed
-    // projection path for retries so the subject is evaluated only once.
-    fn binding_alternatives(
+    // Keep a single set of names for type checking. The parser controls
+    // the order of child reads and the precedence of diagnostics.
+    fn pattern_alternatives(
         &mut self,
         first: Case,
         names: &BTreeSet<String>,
+        binding: bool,
     ) -> Result<Vec<Case>> {
         let mut choices = vec![first];
-        if self.at("|") {
-            let mut coverage = Coverage::default();
-            coverage.observe(&choices[0], false)?;
+        if !self.at("|") { return Ok(choices); }
+        let mut coverage = Coverage::default();
+        if binding { coverage.observe(&choices[0], false)?; }
+        #[cfg(rv_scanner)]
+        {
+            let result = syntax::rv_pattern_alternatives(
+                syntax::pattern_tokens(self.words.all.clone()),
+                self.words.pos as u64,
+                binding,
+                matches!(choices[0].shape(), Case::Any),
+                |at| {
+                    self.words.pos = at as usize;
+                    let mut bindings = BTreeSet::new();
+                    let case = self.pattern(&mut bindings, 0)
+                        .map_err(|error| (self.words.pos as u64, error))?;
+                    let same = &bindings == names;
+                    let choice = syntax::rv_PatternChoice {
+                        p_next: self.words.pos as u64,
+                        p_same: same,
+                        p_wildcard: matches!(case.shape(), Case::Any),
+                        p_coverage: if binding && same { coverage.observe(&case, false) } else { Ok(()) },
+                    };
+                    choices.push(case);
+                    Ok(choice)
+                },
+            );
+            self.pattern_result(result.map(|next| (next, ())))?;
+        }
+        #[cfg(not(rv_scanner))]
+        {
             while self.at("|") {
                 self.discard()?;
                 let mut bindings = BTreeSet::new();
                 let case = self.pattern(&mut bindings, 0)?;
                 if &bindings != names {
-                    return Err("all binding alternatives must bind the same names".into());
+                    let kind = if binding { "binding" } else { "match" };
+                    return Err(format!("all {kind} alternatives must bind the same names"));
                 }
-                coverage.observe(&case, false)?;
+                if binding { coverage.observe(&case, false)?; }
                 choices.push(case);
+            }
+            if !binding && choices.iter().any(|case| matches!(case.shape(), Case::Any)) {
+                return Err("a wildcard must have its own match arm".into());
             }
         }
         Ok(choices)
@@ -1131,7 +1163,7 @@ impl Parser {
                 self.discard()?;
                 let mut names = BTreeSet::new();
                 let case = self.pattern(&mut names, 0)?;
-                let choices = self.binding_alternatives(case, &names)?;
+                let choices = self.pattern_alternatives(case, &names, true)?;
                 let end = self.words.pos;
                 // A boolean or wildcard pattern can already match an entire
                 // logical expression, e.g. `if let false = ready && running`.
@@ -1206,7 +1238,7 @@ impl Parser {
         let mut names = BTreeSet::new();
         let pos = self.words.pos - 1;
         let case = self.pattern_from(local, &mut names, 0)?;
-        let choices = self.binding_alternatives(case, &names)?;
+        let choices = self.pattern_alternatives(case, &names, true)?;
         let end = self.words.pos;
         let (value, input) = self.pattern_subject(scope, 0)?;
         #[cfg(rv_scanner)]
@@ -1270,24 +1302,9 @@ impl Parser {
         let mut coverage = Coverage::default();
         while !self.at("}") {
             let first = self.words.pos;
-            let mut choices = Vec::new();
-            let mut names = None;
-            loop {
-                let mut bindings = BTreeSet::new();
-                let case = self.pattern(&mut bindings, 0)?;
-                if names.as_ref().is_some_and(|previous| previous != &bindings) {
-                    return Err("all match alternatives must bind the same names".into());
-                }
-                names = Some(bindings);
-                choices.push(case);
-                if !self.at("|") {
-                    break;
-                }
-                self.discard()?;
-            }
-            if choices.len() > 1 && choices.iter().any(|case| matches!(case.shape(), Case::Any)) {
-                return Err("a wildcard must have its own match arm".into());
-            }
+            let mut names = BTreeSet::new();
+            let case = self.pattern(&mut names, 0)?;
+            let choices = self.pattern_alternatives(case, &names, false)?;
             let guarded = self.at("if");
             let mut distinct = BTreeSet::new();
             for case in &choices {
@@ -1296,7 +1313,6 @@ impl Parser {
                 }
                 coverage.observe(case, guarded)?;
             }
-            let names = names.unwrap_or_default();
             let mut inner = with_names(scope, &names);
             for case in &choices { case.bind_types(self, &mut inner, first, input); }
             self.pattern_locals(first, self.words.pos, &inner);

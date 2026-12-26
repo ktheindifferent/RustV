@@ -135,3 +135,30 @@ fn pattern_fields(list<text> tokens, int start,
     let next = pattern_close(tokens,pos,"}")?;
     ok((next,rest))
 }
+
+// Each parsed alternative contributes its end position, a comparison
+// with the first binding set and the shape under any captures.
+struct PatternChoice(int next, bool same, bool wildcard, result<unit> coverage);
+
+// Match arms defer the wildcard check until all alternatives have
+// parsed. Conditional bindings instead check coverage as they go.
+fn pattern_alternatives(list<text> tokens, int start, bool binding, bool first_wildcard,
+                        mut fn(int) -> result<PatternChoice,(int,text)> read)
+    -> result<int,(int,text)> {
+    let mut pos = start;
+    let mut wildcard = first_wildcard;
+    while type_token(tokens,pos) == "|" {
+        let choice = read(pos+1)?;
+        pos = choice.next;
+        if !choice.same {
+            let kind = if binding { "binding" } else { "match" };
+            return err((pos,f"all {kind} alternatives must bind the same names"));
+        }
+        if let err(reason) = choice.coverage { return err((pos,reason)); }
+        wildcard = wildcard || choice.wildcard;
+    }
+    if !binding && pos != start && wildcard {
+        return err((pos,"a wildcard must have its own match arm"));
+    }
+    ok(pos)
+}
