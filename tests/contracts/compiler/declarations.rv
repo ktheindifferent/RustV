@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std task;
 use std test;
 
 fn test_compiler_field_positions() -> result<unit> {
@@ -96,23 +97,35 @@ fn test_compiler_nested_declarations() -> result<unit> {
 }
 
 fn test_embedded_text_dependencies() -> result<unit> {
-    for owner in [false,true] {
-        for imported in [false,true] {
-            for math in [false,true] {
-                for reference in [false,true] {
-                    for fixed in [false,true] {
-                        let needed = needs_text(owner,imported,math,|| {
-                            test.expect(imported && !owner,"unneeded symbol scan");
-                            reference
-                        },|| {
-                            test.expect(math && !owner,"unneeded fixed64 scan");
-                            fixed
-                        });
-                        test.equal(needed,(imported && (owner || reference)) || (math && (owner || fixed)));
-                    }
-                }
-            }
+    trials(|n| {
+        // Replay zero for the full truth table. Every other input picks
+        // one combination of imports, owner and emitted references.
+        let count = if n == 0 { 32 } else { 1 };
+        for i in 0..count {
+            let flags = if n == 0 { i } else { n%32 };
+            let owner = (flags & 1) != 0;
+            let imported = (flags & 2) != 0;
+            let math = (flags & 4) != 0;
+            let reference = (flags & 8) != 0;
+            let fixed = (flags & 16) != 0;
+            let scans: task.Slot<text> = task.slot();
+            let needed = needs_text(owner,imported,math,|| {
+                test.expect(imported && !owner,"unneeded symbol scan");
+                test.expect(task.slot_publish(scans,0,"text"),"late or repeated symbol scan");
+                reference
+            },|| {
+                test.expect(math && !owner && !(imported && reference),"unneeded fixed64 scan");
+                let prior = if imported { 1 } else { 0 };
+                test.expect(task.slot_publish(scans,prior,"fixed64"),"early or repeated fixed64 scan");
+                fixed
+            });
+            let trace = task.slot_read(scans);
+            let symbol = imported && !owner;
+            let format = math && !owner && !(imported && reference);
+            test.equal(trace.revision,(if symbol { 1 } else { 0 }) + (if format { 1 } else { 0 }));
+            test.equal(trace.value,if format { some("fixed64") } else if symbol { some("text") } else { none() });
+            test.equal(needed,(imported && (owner || reference)) || (math && (owner || fixed)));
         }
-    }
-    ok(())
+        ok(())
+    })
 }

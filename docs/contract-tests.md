@@ -2795,6 +2795,13 @@ walks both subtrees returned by each pivot. The result must include each
 data row exactly once and exclude blank and comment lines, including
 when the midpoint falls inside a multibyte character.
 
+Run `python3 tools/contracts.py compiler.declarations --stage 2 --replay 0`
+to check all 32 combinations of text and math imports, runtime ownership
+and emitted references. [The dependency test](../tests/contracts/compiler/declarations.rv)
+checks the exact sequence of symbol scans. Replay `30` for a private
+module that imports both and still uses text. The compiler should skip
+the fixed-point scan once it finds a text reference.
+
 `test_callback_emission_ranges` compares the emitted argument list for
 native, borrowed and forwarded callbacks. Replay `0` for an empty tuple
 or `1` for the required comma after a single argument.

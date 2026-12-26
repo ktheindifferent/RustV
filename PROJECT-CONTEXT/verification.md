@@ -1496,6 +1496,12 @@ returned byte range with the original records catches a skipped or
 repeated row even when the pivot itself is valid. Include effectful
 offsets alongside the literal reads in `test_compiler_literal_byte_offsets`.
 
+Run `python3 tools/contracts.py compiler.declarations --stage 2 --cases 1024 --seed 1161137`.
+Keep `needs_text` inside input trials. Replay zero checks the full
+truth table in [declarations.rv](../tests/contracts/compiler/declarations.rv).
+Slot revisions detect duplicate or reordered scans even when the final
+decision is correct. The emitted code checks live in `tests/stages/decimal_text.py`.
+
 For `compiler/callbacks.rv` and `compiler/catalog.rv`, run
 `python3 tools/contracts.py compiler.callbacks compiler.catalog --stage 2 --cases 256 --seed 1113271 --measure-stdlib`.
 `test_callback_emission_ranges` checks native tuple punctuation in the
