@@ -229,6 +229,18 @@ async function test(browser) {
         "--stage 2 --seed 42 --timeout 960 --cases 3");
     await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("comparison.html").href);
+    // One active panel, even with hundreds of suites in the export.
+    // Switching away to an empty filter must not lose case details.
+    assert.equal(await page.locator(".inspector").count(), 1);
+    assert.equal(await page.getAttribute("tr.current .name", "aria-controls"), "detail");
+    const current = await page.getAttribute("tr.current", "data-name");
+    await page.evaluate(() => { window.firstPanel = document.querySelector("#detail .inspector"); });
+    await page.fill("#search-box", "nothing_can_match_this");
+    assert.equal(await page.locator(".inspector, tr .name[aria-expanded=true]").count(), 0);
+    await page.fill("#search-box", current);
+    assert.equal(await page.locator("tr .name[aria-expanded=true]").count(), 1);
+    assert.ok(await page.evaluate(() => window.firstPanel === document.querySelector("#detail .inspector")));
+    await page.fill("#search-box", "");
     assert.ok(!await page.isVisible("#refresh"));
     assert.equal(await page.locator("#baseline, #downloads").count(), 0);
     await page.click(".comparison > summary");

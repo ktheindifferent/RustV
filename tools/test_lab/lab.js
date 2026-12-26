@@ -72,11 +72,26 @@ document.addEventListener('DOMContentLoaded', () => {
       (selected.size ? ' · ' + selected.size + ' selected' : '');
     controls();
   }
+  // Moving the existing panel retains open details and selection. Keep
+  // every other panel outside document-wide queries, style and layout.
+  let inspected;
   function inspect(item, clicked = false) {
-    for (const r of rows) {
-      r.panel.hidden = item !== r;
-      r.row.classList.toggle('current', item === r);
-      r.row.querySelector('.name').setAttribute('aria-expanded', String(item === r));
+    if (item !== inspected) {
+      if (inspected) {
+        inspected.row.classList.remove('current');
+        inspected.nameButton.setAttribute('aria-expanded', 'false');
+        inspected.panel.remove();
+      }
+      inspected = item;
+      if (item) {
+        item.row.classList.add('current');
+        item.nameButton.setAttribute('aria-expanded', 'true');
+        for (const button of item.panel.querySelectorAll('.launch, .replay')) {
+          button.disabled = busy || submitting;
+        }
+        item.panel.hidden = false;
+        $('#detail').prepend(item.panel);
+      }
     }
     $('#no-detail').hidden = Boolean(item);
     $('#detail').scrollTop = 0;
@@ -122,7 +137,8 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const r of rows) {
       const match = status === 'all' || status === r.state || status === r.kind ||
         (status === 'gaps' && r.gaps);
-      r.row.hidden = (group !== 'all' && group !== r.area) || !match || !r.search.includes(term);
+      const hide = (group !== 'all' && group !== r.area) || !match || !r.search.includes(term);
+      if (r.row.hidden !== hide) r.row.hidden = hide;
     }
     const shown = rows.filter(r => !r.row.hidden);
     $('#suite-count').textContent = shown.length;
@@ -864,13 +880,22 @@ document.addEventListener('DOMContentLoaded', () => {
     if (stamp && Number.isFinite(Date.parse(stamp.dateTime))) {
       stamp.textContent = new Date(stamp.dateTime).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
     }
+    inspected = undefined;
+    const panels = Array.from($('#suite-details').content.children);
     rows = all('tbody tr').map(row => {
-      const panel = $('#detail-' + row.dataset.i);
-      row.querySelector('.name').setAttribute('aria-controls', panel.id);
+      const panel = panels[Number(row.dataset.i)];
+      const nameButton = row.querySelector('.name');
+      nameButton.setAttribute('aria-controls', 'detail');
+      nameButton.setAttribute('aria-expanded', 'false');
+      if (!live) {
+        for (const button of panel.querySelectorAll('.replay')) {
+          button.lastChild.textContent = 'Copy replay ' + button.dataset.trial;
+        }
+      }
       const terms = Array.from(panel.querySelectorAll('code'), code => code.textContent);
       const calls = new Set(Array.from(panel.querySelectorAll(':scope > .chips code'),
                                        code => code.textContent.toLowerCase()));
-      return {...row.dataset, row, panel, box: row.querySelector('input'),
+      return {...row.dataset, row, nameButton, panel, box: row.querySelector('input'),
               calls, gaps: !!panel.querySelector('.call-gap'), search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
     loadDirectory();
@@ -884,9 +909,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const baseline = $('#baseline');
     if (baseline) baseline.dataset.shown = baseline.value;
     activateChanges();
-    if (!live) {
-      for (const button of all('.replay')) button.lastChild.textContent = 'Copy replay ' + button.dataset.trial;
-    }
     filter();
   }
 

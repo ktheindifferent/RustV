@@ -1818,6 +1818,12 @@ so a second tab can reload the open report and keep its comparison.
 A failed refresh clears the source identifier and retains the previous
 suites. Check this path with `python3 tests/test_lab.py --browser`.
 
+The RustV report in `tools/test_lab/view.rv` includes every suite inspector
+in a template. `lab.js` indexes that template once per report and attaches
+one inspector to the shared details region. Look up cases on `row.panel`
+so searches and comparisons include offscreen suites. The browser test
+also checks that selecting a previous suite reuses its original panel.
+
 The [function index](../tools/test_lab/directory.rv) reads the compiler,
 editor and target catalogs alongside the suite list. After a successful
 refresh, both reflect the current checkout. [Evidence](../tools/test_lab/evidence.rv)
