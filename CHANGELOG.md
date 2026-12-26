@@ -421,6 +421,7 @@
 - Manual search ranks whole words in guide and API descriptions ahead of partial names after a dot. Searching for `tar` selects the archive guide and `archive.create` in the API scope.
 - The [standard module list](docs/capabilities.md#find-a-library) and [embedded import table](docs/embedded.md#scope) list Modbus. [The cross-stage check](tests/stages/module_targets.py) includes the JSON string helper used by tracing. The compiler type catalog now reflects comparison support for RustV records in `git`, `net`, `process` and `sdl`.
 
+- [Nearest image resizing](docs/api/raster.md#rasterresize) now chooses the correct pixel at an exact boundary and just before one. New tests cover both axes up to 16,384 pixels and compare blur and pixelation with independent alpha-weighted averages.
 - [Buffered writers](docs/api/streams.md#streamsbuffer_writer) now reject invalid capacities and inconsistent pending byte counts before sending data or flushing the destination.
 - [WAV readers](docs/api/wav.md#wavinfo) now reject zero Hz even when the byte rate is also zero. They also reject frame sizes that cannot be split evenly among channels and extensible headers with more valid bits than the sample container. [Audio trials](docs/contract-tests.md#check-wav-headers) verify 52 functions, including PCM clipping, transform lengths and resampling bounds. Use a whole number of bytes per channel and declare the storage width separately from the valid precision.
 

@@ -89,6 +89,8 @@ Copy a rectangle starting at the zero-based upper-left pixel `x`, `y`. Width and
 
 Produce exact dimensions using `nearest`, `triangle`, `catmull-rom`, `gaussian` or `lanczos3` filtering. Filtering treats all four channels independently, including RGB values in transparent pixels. An unsupported filter or invalid target size returns an error.
 
+`nearest` maps each output pixel’s center to the source image. If the center falls exactly on an edge, it selects the pixel to the right or below. For example, resizing a row of 26 pixels to 11 copies source pixel 13 into output pixel 5, counting from zero.
+
 ### `raster.thumbnail`
 
 Fit within the supplied bounding box while preserving proportions and avoiding enlargement. Invalid dimensions fail.

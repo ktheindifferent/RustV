@@ -2487,6 +2487,14 @@ before any large allocation.
 python3 tools/contracts.py stdlib.raster stdlib.raster_png stdlib.raster_qoi --stage 2 --seed 44756 --cases 256 --sdk-coverage --timeout 1200
 ```
 
+Run `python3 tools/contracts.py stdlib.raster stdlib.raster_jpeg stdlib.raster_png stdlib.raster_qoi stdlib.raster_svg_input --stage 2 --cases 192 --seed 1292137 --sdk-coverage --timeout 1200 --report build/contracts/raster-review.json`.
+Use `build/contracts/test-lab --verify-checks stdlib.raster build/contracts/raster-review.json`
+to review all 16 raster functions. The [pixel tests](../tests/contracts/stdlib/raster.rv)
+check each destination against the original image. They recompute
+alpha-weighted averages for clipped blur windows and partial blocks.
+For nearest sampling, replay `0` to test both axes at the width limit
+and `7` to test a center exactly between source pixels.
+
 Run `python3 tools/contracts.py stdlib.raster --stage 2 --seed 209036 --cases 256`
 to check 32-bit BMP files. The [bitmap property](../tests/contracts/stdlib/raster.rv)
 compares the header and each stored BGRA pixel with the original RGBA

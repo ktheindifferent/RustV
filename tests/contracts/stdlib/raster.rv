@@ -220,3 +220,133 @@ fn test_raster_bitmap_rows() -> result<unit> {
         ok(())
     })
 }
+
+// Compare centers in integer units. The right edge of a source cell
+// belongs to the next cell, even when the scale factor is inexact.
+fn test_raster_nearest_centers() -> result<unit> {
+    trials(|n| {
+        if n==0 {
+            let ramp = [for i in 0..16383 { (i<<8)+255 }];
+            let strip = image_from_pixels(16383,1,ramp)?;
+            let wide = raster.resize(strip,16384,1,"nearest")?;
+            // Center 8192.5 maps to 8191.999969482421875, to the left
+            // of the next source cell. A rounded f32 gives 8192.
+            test.equal(image_pixel(wide,8192,0),ramp[8191]);
+            let tall = raster.resize(image_from_pixels(1,16383,ramp)?,1,16384,"nearest")?;
+            for i in 0..16384 {
+                let expected = if i<8192 { i } else { i-1 };
+                test.equal(image_pixel(wide,i,0),ramp[expected]);
+                test.equal(image_pixel(tall,0,i),ramp[expected]);
+            }
+            test.expect(is_err(raster.resize(strip,1,4097,"nearest")),"intermediate area");
+            test.expect(is_err(raster.resize(strip,16384,4097,"nearest")),"output area");
+        }
+        let w = if n%7==0 { 26 } else { 1+draw(n,0)%37 };
+        let h = 1+draw(n,1)%19;
+        let tw = if n%7==0 { 11 } else { 1+draw(n,2)%25 };
+        let th = 1+draw(n,3)%23;
+        let original = image_from_pixels(w,h,[for i in 0..w*h { (i<<8)+(n&255) }])?;
+        let scaled = raster.resize(original,tw,th,"nearest")?;
+        test.equal((image_width(scaled),image_height(scaled)),(tw,th));
+        for y in 0..th {
+            let row = (y*h+h/2)/th;
+            for x in 0..tw {
+                let col = (x*w+w/2)/tw;
+                test.equal(image_pixel(scaled,x,y),((row*w+col)<<8)+(n&255));
+            }
+        }
+        test.equal(image_pixel(original,w-1,h-1),((w*h-1)<<8)+(n&255));
+        ok(())
+    })
+}
+
+// Recompute one rectangle directly from the original bytes. This
+// reference uses no sliding windows or intermediate images.
+fn raster_box(bytes pixels, int stride, int left, int top, int right, int bottom) -> int {
+    let mut sums = array[0;3];
+    let mut weight = 0;
+    let count = (right-left)*(bottom-top);
+    for y in top..bottom {
+        for x in left..right {
+            let offset = (y*stride+x)*4;
+            let alpha = pixels[offset+3];
+            weight += alpha;
+            for c in 0..3 { sums[c] += alpha*pixels[offset+c]; }
+        }
+    }
+    let alpha = (2*weight+count)/(2*count);
+    if alpha==0 { return 0; }
+    let mut rgb = 0;
+    for c in 0..3 { rgb = rgb*256+(2*sums[c]+weight)/(2*weight); }
+    rgb*256+alpha
+}
+
+fn test_raster_edge_blocks() -> result<unit> {
+    trials(|n| {
+        let w = 1+draw(n,0)%7;
+        let h = 1+draw(n,1)%8;
+        let mut pixels = sample_bytes(n,4*w*h);
+        for k in 0..w*h {
+            if n%5==0 || k%4==0 { pixels[4*k+3] = 0; }
+        }
+        if n%5==0 { pixels[3] = n%3; }
+        let src = image_rgba(w,h,pixels)?;
+        let side = 2+n%6;
+        let radius = 1+draw(n,2)%5;
+        let cells = raster.pixelate(src,side)?;
+        let soft = raster.blur(src,radius)?;
+        for y in 0..h {
+            let top = y-y%side;
+            let bottom = if top+side>h { h } else { top+side };
+            let lo = if y>=radius { y-radius } else { 0 };
+            let hi = if y+radius>=h { h } else { y+radius+1 };
+            for x in 0..w {
+                let left = x-x%side;
+                let right = if left+side>w { w } else { left+side };
+                let start = if x>=radius { x-radius } else { 0 };
+                let end = if x+radius>=w { w } else { x+radius+1 };
+                test.equal(image_pixel(cells,x,y),raster_box(pixels,w,left,top,right,bottom));
+                test.equal(image_pixel(soft,x,y),raster_box(pixels,w,start,lo,end,hi));
+            }
+        }
+        test.equal(image_bytes(raster.pixelate(src,1)?),pixels);
+        test.equal(image_bytes(raster.blur(src,0)?),pixels);
+        test.expect(is_err(raster.pixelate(src,0)),"empty block");
+        test.equal(image_bytes(src),pixels);
+        ok(())
+    })
+}
+
+fn test_raster_transform_bounds() -> result<unit> {
+    trials(|n| {
+        let w = 1+draw(n,0)%9;
+        let h = 1+draw(n,1)%11;
+        let pixels = sample_bytes(n,w*h*4);
+        let src = image_rgba(w,h,pixels)?;
+        let x = draw(n,2)%w;
+        let y = draw(n,3)%h;
+        for (u,v) in [(x+1,y),(x,y+1),(MAX_INT,y),(x,MAX_INT)] {
+            test.expect(is_err(raster.crop(src,u,v,w-x,h-y)),"crop past edge");
+        }
+        for bad in [0,16385+n%256,MAX_INT] {
+            test.expect(is_err(raster.resize(src,bad,1,"triangle")),"target width");
+            test.expect(is_err(raster.resize(src,1,bad,"nearest")),"target height");
+            test.expect(is_err(raster.thumbnail(src,bad,h)) && is_err(raster.thumbnail(src,w,bad)),
+                "thumbnail dimensions");
+            test.expect(is_err(raster.crop(src,0,0,bad,h)) && is_err(raster.crop(src,0,0,w,bad)),
+                "crop dimensions");
+        }
+        test.expect(is_err(raster.resize(src,w,h,"nearest\0"+int_text(n))),"filter suffix");
+        test.expect(is_err(raster.tint(src,n | (1<<32))),"tint overflow");
+        test.expect(is_err(raster.threshold(src,n | 256)),"cutoff overflow");
+        test.expect(is_err(raster.rotate(src,1+n%89)),"partial rotation");
+        let low = math.i64_from_bits(1<<63);
+        let high = math.i64_from_bits((1<<63)-1);
+        for offset in [low,high] {
+            test.equal(image_bytes(raster.overlay(src,src,offset,0i64)?),pixels);
+            test.equal(image_bytes(raster.overlay(src,src,0i64,offset)?),pixels);
+        }
+        test.equal(image_bytes(src),pixels);
+        ok(())
+    })
+}

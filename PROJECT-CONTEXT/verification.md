@@ -503,6 +503,12 @@ Keep dimensions fixed during QOI payload mutation so the oracle can
 require exactly four output bytes for each declared pixel.
 
 Run `python3 tools/contracts.py stdlib.raster stdlib.raster_ico --stage 2 --cases 256 --seed 209036 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.raster stdlib.raster_jpeg stdlib.raster_png stdlib.raster_qoi stdlib.raster_svg_input --stage 2 --cases 192 --seed 1292137 --sdk-coverage --timeout 1200`
+for the Test Lab raster checks. In `test_raster_nearest_centers`, maintain
+both a tie at 26 to 11 and the near miss at 16,383 to 16,384. These
+caught opposite rounding errors. Check source bytes after filtering
+and reject overlarge intermediate and final images separately.
+
 BMP input and output go through the public raster API. Include both
 paths to measure `_bmp_decode` and `_bmp_encode` in `core/sdl/sdl_image.rv`.
 Inspect the file bytes before decoding to distinguish errors that
