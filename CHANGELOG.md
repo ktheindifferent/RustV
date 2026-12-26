@@ -393,6 +393,7 @@
 
 ### Fixed
 
+- [Test Lab](docs/contract-tests.md#use-test-lab) links the SQL Server TLS policy check to the socket upgrade and all three session entry points. The contract runner checks both source files behind bounded stream reads.
 - The [source inventory test](tests/compiler/stdlib_sources.py) recognizes the TCP upgrade and checks the TLS entry points in both database drivers.
 
 - Exact and length-prefixed TCP reads work inside `task.submit` workers. Closing a shared socket also wakes readers queued behind another read.

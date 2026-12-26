@@ -52,6 +52,12 @@ assert not [name for name in report["missing"]
 sdl_suites = [s for s in report["suites"] if s["name"].startswith("stdlib.sdl_")]
 assert sdl_suites and all(s["calls"] and set(s["properties"]) == set(s["cases"]) for s in sdl_suites)
 assert {fn for s in sdl_suites for fn in s["calls"]} == contract_coverage.standard_functions()["sdl"]
+# The SQL Server policy case directly tests the socket upgrade as well
+# as each public way of opening a database session.
+tds, = contracts.select(report["suites"], ["stdlib.mssql"])
+assert {"net.tcp_start_tds_tls", "mssql.connect_tls", "mssql.query_tls", "mssql.transaction_tls"} <= {
+    site["name"] for site in tds["references"]["test_mssql_tls_policy"]
+}
 routes, = contracts.select(report["suites"], ["lantern.routes"])
 assert {"lantern.grid_neighbor", "lantern.routes_for"} <= set(routes["calls"])
 assert "test_lantern_neighbors" in routes["cases"]
@@ -179,8 +185,9 @@ assert [timers, public] in combined
 assert [vault] in combined
 streams, = contracts.select(report["suites"], ["stdlib.io_policy"])
 assert {"test_stream_reply_limits", "test_record_budget_limits", "test_stream_record_recovery",
-        "test_stream_seek_fallback", "test_stream_prompt_limits"} <= set(streams["properties"])
-assert contracts.COMPANIONS[streams["name"]] == ("io_read",)
+        "test_stream_seek_fallback", "test_stream_prompt_limits", "test_stream_stdin_prefix"} <= set(streams["properties"])
+assert contracts.COMPANIONS[streams["name"]] == ("io_read", "io_prefix")
+assert {"core/io/io_read.rv", "core/io/io_prefix.rv"} <= set(streams["input_files"])
 listener, = contracts.select(report["suites"], ["stdlib.http_listener"])
 assert {"test_listener_limits", "test_local_listener_authority", "test_local_page_bounds",
         "test_buffered_protocol_flags", "test_loopback_queue", "test_loopback_serve",

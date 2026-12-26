@@ -939,6 +939,7 @@ On Linux, `core/system/metric_text.rv` budgets one extra byte and counts the
 first LF when reading one line. Open files with the package's existing
 platform checks. Only `stdlib/metric_text.rs` can discard a suffix from
 these single-use files. A shared cursor needs the buffered stream path.
+Keep `io_read` and `io_prefix` together in `stdlib.io_policy`. The discovery test in `tests/contract_runner.py` checks both source paths and the bounded prefix property.
 Build both counter packages with `core/io/io_prefix.rv` and the metric
 source. Check `python3 tests/sdk/extend_portable_sdk.py KIT --package pressure_metrics`.
 Run `python3 tools/contracts.py stdlib.host_counters` and, with the vendor
@@ -1351,6 +1352,9 @@ SQL Server 2022 can return a successful BEGIN with DONE_INXACT clear.
 Unexpected changes in ordinary RPCs close the stream. Never replay COMMIT.
 
 Run `python3 tools/contracts.py --stage 2 stdlib.db stdlib.postgres stdlib.mysql stdlib.mssql stdlib.net_tls stdlib.net_tds stdlib.tds_session`.
+Keep both `mssql` and `net` in the suite's `EXTRA_MODULE_SUITES` entry so
+Test Lab can connect `test_mssql_tls_policy` to `net.tcp_start_tds_tls`.
+`python3 tests/contract_runner.py` checks all four policy references.
 The loopback fixtures check binding, login refusals, commit sequencing,
 transport closure and redacted diagnostics. Run [the live checks](../tests/stages/database/)
 separately. Disposable PostgreSQL 17.12, MariaDB 11.8.9 and MySQL 8.4.13
