@@ -318,7 +318,27 @@ fn test_compiler_malformed_generics_and_callbacks() -> result<unit> {
     let callback = parse_signature(words, 0, [], [], aliases, false, false);
     test.equal(callback.params[0].code, "impl std::ops::AsyncFn(u64) -> bool");
     test.equal(signature_layout([";", "int", "leak", ")"], 0, 4).count, 0);
-    ok(())
+    trials(|n| {
+        let at = n % 11;
+        let prefix = [";"; at];
+        let ty = "Value" + int_text(n);
+        // Do not consume the following bound or accept a duplicate
+        // whose first occurrence had a different kind.
+        let duplicate = [..prefix, "const", ty, ",", ty, ":", "eq", ">"];
+        let params = parse_type_parameters(duplicate, at, "Host", false, false, false, []);
+        test.equal((params.next, params.error), (at + 4, "duplicate type parameter " + ty));
+        test.equal(params.names, ["rv_" + ty]);
+        let signature = [..prefix, "fn", "(", "list", "<", ty, ">", ")", "-", ">", ty];
+        let end = list_len(signature);
+        for stop in at + 1..end {
+            let part = parse_type(signature[..stop], at, [], [], aliases, false, false, 0);
+            test.expect(part.error != "" && part.next == stop, "truncated callback");
+        }
+        let whole = parse_type(signature, at, [], [], aliases, false, false, 0);
+        test.equal((whole.next, whole.error), (end, ""));
+        test.equal(whole.code, "RvFunction<(RvList<rv_" + ty + ">,),rv_" + ty + ">");
+        ok(())
+    })
 }
 
 fn test_compiler_module_type_edges() -> result<unit> {

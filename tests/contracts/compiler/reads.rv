@@ -252,6 +252,14 @@ fn test_compiler_read_targets() -> result<unit> {
         test.equal(read_reference(tokens, 0, 3), some("&p_s." + value));
         test.equal(read_text(tokens, 0, 3), some("String::as_str(&p_s." + value + ")"));
         test.equal(read_piece(true, tokens, 0, 3), some("std::sync::Arc::<[u8]>::as_ref(&p_s." + value + ")"));
+        // Preserve an effectful temporary exactly once even when
+        // the normal borrowed read cannot use a place.
+        let call = "get" + int_text(n);
+        let expr = call + "(" + int_text(draw(n, 1)) + ")";
+        let temporary = binding_tokens([call, "(", "1", ")"]);
+        test.equal(read_value(ReadOp::Text, text_mod + "byte_len", temporary, expr),
+                   some("(String::len(&(" + expr + ")) as u64)"));
+        test.equal(read_value(ReadOp::Text, text_mod + "char_count", temporary, expr), none());
         let target = "unknown_" + value;
         test.expect(is_none(read_text_loop(target, tokens)) && is_none(read_buffer(false, target, tokens)), "unknown read target");
         test.expect(is_none(read_buffer(false, target, two)) && is_none(read_json(target, two, n % 3)), "bad call");
@@ -260,6 +268,11 @@ fn test_compiler_read_targets() -> result<unit> {
         let member = ReadToken("v", "p_v", true, true, local, "");
         let row = [member, binding_tokens(["["])[0], single[0], binding_tokens(["]"])[0]];
         let reference = read_list(local, "p_v", "p_s");
+        test.equal(reference, if local {
+            "RvList::slice_ref(&p_v,p_s)"
+        } else {
+            "RvList::element_ref(&p_v,p_s)"
+        });
         test.equal(read_reference(row, 0, 4), some(reference));
         test.equal(read_reference(row, 0, 3), none());
         test.expect(is_none(read_reference(binding_tokens(["i", "[", "0", "]"]), 0, 4)), "unindexed place");
@@ -339,7 +352,25 @@ fn test_compiler_rejects_incomplete_moves() -> result<unit> {
         ["add", "(", "out", ",", "1", ")", ";"]] {
         test.equal(final_input(tokens, 0, 0), 0);
     }
-    ok(())
+    trials(|n| {
+        let at = n % 8;
+        let prefix = [";"; at];
+        let name = "input" + int_text(n);
+        let update = [..prefix, name, "=", "tools", ".", "put", "(", name, ")", "?", ";"];
+        let append = [..prefix, "push", "(", "out", ",", name, ")", ";", "}"];
+        for stop in at..list_len(update) {
+            test.equal(rebind_argument(update[..stop], at), 0);
+        }
+        for stop in at..list_len(append) {
+            test.equal(final_input(append[..stop], at, 0), 0);
+        }
+        test.equal(rebind_argument(update, at), at + 6);
+        test.equal(final_input(append, at, 0), at + 4);
+        let mut used = append;
+        list_insert(used, list_len(used) - 1, name);
+        test.equal(final_input(used, at, 0), 0);
+        ok(())
+    })
 }
 
 fn test_compiler_read_cutoffs() -> result<unit> {

@@ -2900,6 +2900,24 @@ The cross-stage fuzzer also compares emitted code and sends accepted
 programs to the native type checker. Each block of 34 seeds exercises
 all constructor, pattern and match cases with different payloads.
 
+## Check compiler budgets and retries
+
+```sh
+python3 tools/contracts.py compiler.control compiler.deferred_reads compiler.types compiler.reads --stage 2 --seed 1210137 --cases 512 --sdk-coverage --timeout 1200
+```
+
+The [pattern trials](../tests/contracts/compiler/control.rv) repeat
+identical rows across as many as 48 axes. With one visit too few the
+search must stop without a candidate. With enough visits it must return
+the first missing tuple and the exact remaining budget.
+
+The [retry tests](../tests/contracts/compiler/deferred_reads.rv)
+resolve the last projection, remove a missing field and then retry the
+remaining reads. The pending index must point into the shorter list.
+Other trials truncate callback types and assignments at every token
+and check how many tokens the compiler consumed. Reusing an input
+after an append must prevent the compiler from moving that input.
+
 ## Check declaration types and bounds
 
 ```sh

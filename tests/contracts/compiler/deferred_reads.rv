@@ -72,3 +72,48 @@ fn test_deferred_order() -> result<unit> {
         ok(())
     })
 }
+
+// The last projection makes a receiver available to the next pass.
+// Constraint numbers can end at MAX_INT. Pending entries must be
+// indexes into the current field list, even after it has been compacted.
+fn test_deferred_retry() -> result<unit> {
+    trials(|n| {
+        let size = 2 + n % 47;
+        let absent = draw(n, 0) % size;
+        let mut fields = list<int>();
+        let mut retry = list<int>();
+        for i in 0..size {
+            push(fields, MAX_INT - (size - i));
+            if i != absent { push(retry, i); }
+        }
+        let mut ready = false;
+        let first = deferred_reads(size, 1, |i| fields[i], |i| [MAX_INT][i], |edge,field| {
+            test.expect(!ready, "read after the last projection");
+            if let some(slot) = field {
+                test.equal(edge, fields[slot]);
+                if slot == absent { return ReadProgress::Missing; }
+                return ReadProgress::Blocked;
+            }
+            test.equal(edge, MAX_INT);
+            ready = true;
+            ReadProgress::Resolved
+        });
+        test.expect(ready && first.changed, "lost the final projection");
+        test.equal(first.pending, retry);
+        let held = draw(n, 1) % list_len(retry);
+        let mut visited = list<int>();
+        let second = deferred_reads(list_len(first.pending), 0,
+            |i| fields[first.pending[i]], |i| { test.expect(false, "no projections"); 0 },
+            |edge,field| {
+                let slot = list_len(visited);
+                test.equal(field, some(slot));
+                test.equal(edge, fields[retry[slot]]);
+                push(visited, edge);
+                if slot == held { ReadProgress::Blocked } else { ReadProgress::Resolved }
+            });
+        test.equal(visited, [for i in retry { fields[i] }]);
+        test.equal(second.pending, [held]);
+        test.equal(second.changed, size > 2);
+        ok(())
+    })
+}

@@ -1405,6 +1405,14 @@ same three helpers as the general emitter. Comparing those two results
 alone would miss a shared spelling error. For the compiler rows in
 `tools/test_lab/checks.tsv`, verify each named target in the specific
 case's references and trial hits after a measured compiler run.
+Run `python3 tools/contracts.py compiler.control compiler.deferred_reads compiler.types compiler.reads --stage 2 --cases 512 --seed 1210137 --sdk-coverage --timeout 1200`.
+For repeated pattern rows, `test_compiler_nested_pattern_budget` in
+`tests/contracts/compiler/control.rv` needs one visit per row for each
+axis and the final gap. Check one visit short as well. The retry
+test in `deferred_reads.rv` must distinguish the new slot number
+from the original constraint ID. Use an ID ending at `MAX_INT`.
+Keep truncation cases in `types.rv` and `reads.rv` inside trials so
+the report covers both early refusal and the complete result.
 
 Run `python3 tools/contracts.py compiler.expressions compiler.operators compiler.syntax --seed 582010 --cases 1024`
 and `python3 tests/stages/binary_expressions.py`. `binary_expression` returns

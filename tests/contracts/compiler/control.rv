@@ -194,7 +194,23 @@ fn test_compiler_nested_pattern_budget() -> result<unit> {
     let gap = pattern_gap([axis, axis], 1, 1);
     test.equal((gap.state, gap.remaining), (2, 0));
     test.equal(pattern_gap([axis, axis], 1, 3).state, 1);
-    ok(())
+    trials(|n| {
+        // Each repeated row covers [0,cut) on every axis. The first missing
+        // point has zeroes everywhere except at the last coordinate.
+        let depth = 1 + n % 48;
+        let cut = 1 + draw(n, 0) % (MAX_INT - 1);
+        let rows = 2 + draw(n, 1) % 7;
+        let axes = [PatternAxis(MAX_INT, [0; rows], [cut; rows]); depth];
+        let cost = rows * (depth + 1);
+        let missing = [..[0; depth - 1], cut];
+        let short = pattern_gap(axes, rows, cost - 1);
+        test.equal((short.state, short.remaining, short.path), (2, 0, list<int>()));
+        for budget in [cost, MAX_INT] {
+            let exact = pattern_gap(axes, rows, budget);
+            test.equal((exact.state, exact.remaining, exact.path), (1, budget - cost, missing));
+        }
+        ok(())
+    })
 }
 
 fn test_compiler_shared_layout_targets() -> result<unit> {
@@ -236,6 +252,9 @@ fn test_compiler_scalar_signatures() -> result<unit> {
     }
     trials(|n| {
         let count = 1 + n % 11;
+        test.equal(_scalar_leaf("parameter", n, n), false);
+        test.equal(_scalar_leaf("parameter", n, MAX_INT), n < MAX_INT);
+        test.equal(_scalar_leaf("tuple", n, count), false);
         let types = ["integer","float","signed","number"];
         let bounds = [(0, "eq"), (0, types[n%4]), (1, types[(n%4+1)%4])];
         let bad = n % 5 == 0;
