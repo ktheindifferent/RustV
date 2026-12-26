@@ -1121,8 +1121,12 @@ from `tests/contracts/kernel_host.rs`, even at the maximum clock tick.
 Keep this scan independent of Make and the public registry. The two
 functions in `core/notes.rv` have distinct music and kernel probes but
 each has only one source identity. The same applies to `core/cpio.rv`
-through `stdlib.initrd` and `kernel.initrd`. The kernel fixture uses a
-duplicate file to reach the exact name comparison. Keep `native_sources`
+through `stdlib.initrd` and `kernel.initrd`. Run
+`python3 tools/contracts.py stdlib.initrd kernel.initrd --stage 2 --seed 1167137 --cases 384 --sdk-coverage --timeout 1200`.
+Keep the hand-built records independent of the archive writer. The
+kernel fixture uses a duplicate file to reach exact name comparison.
+The hosted test spends 112 bytes on the one-letter file header and 124
+on the trailer at the 32 MiB boundary. Keep `native_sources`
 aligned with `native_algorithms` in `bootstrap/synchronous.rs`.
 Match trait defaults and overrides
 by owner in `tools/contract_coverage.py` when changing emitted methods.

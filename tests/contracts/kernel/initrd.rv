@@ -51,3 +51,114 @@ export fn test_kernel_initrd_file(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Use upper-case hex and make the records directly so the image writer
+// cannot hide a matching mistake in field positions or byte order.
+fn boot_hex(native.Buffer dst, int at, int value) {
+    let digits = b"0123456789ABCDEF";
+    for i in 0..8 {
+        native.put_u8(dst,at+7-i,native.u8(digits,(value>>(4*i))&15));
+    }
+}
+
+fn boot_record(native.Buffer dst, int at, native.View name, int mode, int stamp) -> int {
+    let file = mode == 0x81a4;
+    let width = native.length(name)+1;
+    let pos = at+110+width;
+    let body = pos+(4-pos%4)%4;
+    let end = if file { body+4 } else { body };
+    native.fill_u8(dst,at,110,48);
+    native.copy(dst,at,b"070702",0,6);
+    boot_hex(dst,at+6,0xffffffff);
+    boot_hex(dst,at+14,mode);
+    boot_hex(dst,at+22,0xabcdef01);
+    boot_hex(dst,at+30,0x10203040);
+    boot_hex(dst,at+38,if mode == 0x41ed { 2 } else { 1 });
+    boot_hex(dst,at+46,stamp);
+    boot_hex(dst,at+94,width);
+    native.copy(dst,at+110,name,0,width-1);
+    native.fill_u8(dst,pos-1,end-pos+1,0);
+    if file {
+        boot_hex(dst,at+54,3);
+        boot_hex(dst,at+102,0x16b);
+        native.copy(dst,body,b"xyz",0,3);
+    }
+    end
+}
+
+export fn test_kernel_initrd_headers(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let base = n%16;
+    let stamp = n & 0xffffffff;
+    let dst = native.region(out,base,512);
+    let first = boot_record(dst,0,b".",0x41ed,stamp);
+    let next = boot_record(dst,first,b"./abc",0x81a4,stamp);
+    let end = boot_record(dst,next,b"TRAILER!!!",0,0);
+    native.fill_u8(dst,end,512-end,0);
+    let image = native.view(dst);
+    let some(root) = native.initrd_entry(image,0) else { return violation(report,b"boot root"); };
+    let some(item) = native.initrd_find(image,b"abc") else { return violation(report,b"dot prefix"); };
+    if first != 112 || next != 232 || end != 356 ||
+        native.initrd_count(native.slice(image,0,end)) != some(2) ||
+        native.initrd_find(image,b"./abc") != none() ||
+        root.next != first || !root.directory || root.permissions != 493 ||
+        !native.equal(native.initrd_name(image,root),b".") ||
+        native.length(native.initrd_data(image,root)) != 0 ||
+        item.next != next || item.size != 3 || item.modified != stamp || item.permissions != 420 ||
+        item.directory || !item.checked || item.uid != 0xabcdef01 || item.gid != 0x10203040 ||
+        !native.equal(native.initrd_name(image,item),b"abc") ||
+        !native.equal(native.initrd_data(image,item),b"xyz") {
+        return violation(report,b"normalized boot records");
+    }
+    // The uid begins with ABCDEF, so each of these six lower-case
+    // substitutions preserves both the value and the entry identity.
+    native.put_u8(dst,first+22+n%6,97+n%6);
+    if native.initrd_entry(image,first) != some(item) { return violation(report,b"mixed hex case"); }
+    boot_hex(dst,first+38,2);
+    if native.initrd_count(image) != none() { return violation(report,b"file link count"); }
+    boot_hex(dst,first+38,1);
+    boot_hex(dst,first+14,0x41ed);
+    if native.initrd_count(image) != none() { return violation(report,b"directory with payload"); }
+    boot_hex(dst,first+14,0x81a4);
+    // An invalid header, trailer or pad invalidates the whole index.
+    let digit = first+6+n%104;
+    for i in array[first+5,digit,first+115,next-1,next+109,next+123,end+n%(512-end)] {
+        let saved = native.u8(image,i);
+        native.put_u8(dst,i,103+n%153);
+        if native.initrd_count(image) != none() || native.initrd_find(image,b"abc") != none() {
+            return violation(report,b"invalid boot index");
+        }
+        native.put_u8(dst,i,saved);
+    }
+    if native.initrd_count(image) != some(2) || !guard(native.region(out,0,base),0) ||
+        !guard(out,base+512) { return violation(report,b"boot record guard"); }
+    return 0;
+}
+
+export fn test_kernel_initrd_paths(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let first = if n%2 == 0 { b"./a" } else { b"a/b" };
+    let second = if n%2 == 0 { b"a/b" } else { b"./a" };
+    let at = boot_record(work,0,first,0x81a4,0);
+    let next = boot_record(work,at,second,0x81a4,0);
+    let end = boot_record(work,next,b"TRAILER!!!",0,0);
+    let image = native.slice(native.view(work),0,end);
+    if native.initrd_entry(image,0) == none() || native.initrd_entry(image,at) == none() ||
+        native.initrd_count(image) != none() || native.initrd_find(image,b"a/b") != none() {
+        return violation(report,b"regular file as parent");
+    }
+    let child = if n%2 == 0 { at } else { 0 };
+    let parent = if n%2 == 0 { 0 } else { at };
+    native.put_u8(work,parent+112,99);
+    if native.initrd_count(image) != some(2) { return violation(report,b"implicit parent"); }
+    for c in array[n%32,47,58,92,127,255] {
+        native.put_u8(work,child+110,c);
+        if native.initrd_entry(image,child) != none() || native.initrd_count(image) != none() {
+            return violation(report,b"invalid boot component");
+        }
+    }
+    let reserved = boot_record(out,0,b"./TRAILER!!!",0x81a4,0);
+    if native.initrd_entry(native.slice(native.view(out),0,reserved),0) != none() ||
+        !guard(out,reserved) || !guard(work,end) { return violation(report,b"reserved name"); }
+    return 0;
+}

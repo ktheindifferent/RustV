@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std initrd;
+use std text;
+use std test;
 use std buffer as b;
 use std bytes as buf;
 
@@ -167,6 +169,100 @@ fn test_initrd_generated_paths_and_ranges() -> result<unit> {
             is_ok(initrd.build([header,other,header],checked)) ||
             is_ok(initrd.build([header,initrd.file(folder,b"")],checked)) {
             return err("file range or conflicting path");
+        }
+        ok(())
+    })
+}
+
+// Hand-built records mix a newc root and a crc file. The file header
+// contains upper-case digits and a leading ./ absent from writer output.
+fn test_initrd_external_records() -> result<unit> {
+    let root = b"070701FFFFFFFF000041EDABCDEF011020304000000002FEDCBA9800000000000000000000000000000000000000000000000200000000.\0";
+    let file = b"070702FFFFFFFF000081A4ABCDEF011020304000000001FEDCBA980000000300000000000000000000000000000000000000060000016B./abc\0xyz\0";
+    let end = b"070702FFFFFFFF00000000ABCDEF011020304000000001FEDCBA9800000000000000000000000000000000000000000000000B00000000TRAILER!!!\0\0\0\0";
+    let reserved = b"070701FFFFFFFF000081A4ABCDEF011020304000000001FEDCBA9800000000000000000000000000000000000000000000000D00000000./TRAILER!!!\0\0";
+    let image = buf.join([root,file,end],b"");
+    let other = initrd.build([initrd.file("abc",b"")],false)?;
+    let parent = initrd.build([initrd.file("a",b"")],false)?;
+    let child = b.patch(file,[b.Patch(112,b"a/c")])?;
+    let bad = [b.Patch(5,b"3"), b.Patch(38,b"00000000"), b.Patch(102,b"00000001"),
+        b.Patch(112+14,b"0000A1FF"), b.Patch(112+14,b"000041ED"), b.Patch(112+38,b"00000002"),
+        b.Patch(112+54,b"FFFFFFFF"), b.Patch(112+94,b"00001001"), b.Patch(112+115,b"x"),
+        b.Patch(112+112,b"./x"), b.Patch(112+112,b"../"), b.Patch(112+112,b"a//"),
+        b.Patch(112+112,b"a:b"), b.Patch(112+112,b"a\\b"), b.Patch(112+112,hex"ffa080"),
+        b.Patch(112+119,b"!"), b.Patch(232+109,b"1"), b.Patch(355,b"x")];
+    trials(|n| {
+        let some(lower) = buf.from_octets([97+n%6]) else { return err("invalid hex digit"); };
+        let current = b.patch(image,[b.Patch(112+22+n%6,lower)])?;
+        let archive = initrd.parse(current)?;
+        let items = initrd.entries(archive);
+        test.equal(list_len(items),2);
+        test.expect(items[0].directory && !items[0].checked && items[0].name == ".","root record");
+        let item = items[1];
+        test.expect(item.checked && !item.directory && item.name == "abc","normalized record");
+        test.equal(item.inode,0xffffffff);
+        test.equal(item.uid,0xabcdef01);
+        test.equal(item.gid,0x10203040);
+        test.equal(item.modified,0xfedcba98);
+        test.equal(initrd.stat(archive,"./abc"),none());
+        test.equal(initrd.read(archive,"abc")?,b"xyz");
+        let some(digit) = buf.from_octets([103+n%153]) else { return err("invalid test byte"); };
+        test.expect(is_err(initrd.parse(b.patch(current,[b.Patch(118+n%104,digit)])?)),"non-hex field");
+        test.expect(is_err(initrd.parse(current[..n%356])),"truncated archive");
+        test.expect(is_err(initrd.parse(buf.concat(current,digit))),"nonzero tail");
+        for patch in bad {
+            test.expect(is_err(initrd.parse(b.patch(current,[patch])?)),"invalid record at "+int_text(patch.offset));
+        }
+        let conflict = if n%2 == 0 { [parent[..112],child] } else { [child,parent[..112]] };
+        for broken in [reserved,buf.concat(reserved,end),buf.concat(file,other),
+                       buf.concat(buf.join(conflict,b""),end)] {
+            test.expect(is_err(initrd.parse(broken)),"reserved or conflicting name");
+        }
+        if n == 0 {
+            let leaf = text.repeat("é",127)+"z";
+            let path = text.repeat("x/",63)+leaf;
+            let exact = initrd.build([initrd.file(path,b"limit")],true)?;
+            test.equal(initrd.read(initrd.parse(exact)?,path)?,b"limit");
+            for name in ["","x/"+path,leaf+"x",text.repeat("a",4096)] {
+                test.expect(is_err(initrd.build([initrd.file(name,b"")],true)),"path limit");
+            }
+        }
+        ok(())
+    })
+}
+
+// A one-letter file needs 112 bytes before the body and another 124
+// for the trailer. Both counts include their four-byte alignment.
+fn test_initrd_archive_budget() -> result<unit> {
+    trials(|n| {
+        let checked = n%2 == 0;
+        let metadata = [
+            initrd.Source("x",false,512+(n&511),0,b""),
+            initrd.Source("x",false,0,0x100000000+(n&0xffffffff),b""),
+            initrd.Source("dir",true,493,0,b"x")
+        ];
+        for entry in metadata {
+            test.expect(is_err(initrd.build([entry],checked)),"invalid boot metadata");
+        }
+        test.expect(is_err(initrd.build([initrd.file("TRAILER!!!/item",b"")],checked)),"reserved parent");
+        let empty = initrd.parse(initrd.build([],checked)?)?;
+        test.expect(is_err(initrd.read(empty,"absent")),"missing file");
+        test.expect(is_err(initrd.read_range(empty,"absent",n,0)),"missing file range");
+        if n == 0 {
+            let entries = [for i in 0..1025 { initrd.file(int_text(i),b"") }];
+            test.equal(initrd.build(entries,false),err("at most 1024 boot entries"));
+            let limit = 33554432;
+            let size = limit-112-124;
+            let data = b.fill(limit+1,165)?;
+            let raw = initrd.build([initrd.file("a",data[..size])],false)?;
+            test.equal(buf.len(raw),limit);
+            let archive = initrd.parse(raw)?;
+            test.equal(initrd.read_range(archive,"a",size-1,1)?,hex"a5");
+            test.expect(is_err(initrd.read_range(archive,"a",size,1)),"trailer as file data");
+            test.expect(is_err(initrd.parse(buf.concat(raw,b"\0"))),"oversized zero tail");
+            test.expect(is_err(initrd.build([initrd.file("a",data[..size+1])],false)),"trailer overflow");
+            test.expect(is_err(initrd.build([initrd.file("a",data[..limit])],false)),"header overflow");
+            test.equal(initrd.build([initrd.file("a",data)],false),err("boot payload exceeds 32 MiB"));
         }
         ok(())
     })

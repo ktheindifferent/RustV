@@ -638,9 +638,19 @@ name must leave both short names and file contents intact.
 The [FAT32 sector tests](../tests/contracts/stdlib/fat_info.rv) also check
 the free count, next available cluster, signatures and reserved bytes
 when the volume has one free cluster or none.
-The [boot archive tests](../tests/contracts/stdlib/initrd.rv) check
-ordering, name collisions and byte ranges. The
-[board tests](../tests/contracts/stdlib/arduino.rv) decode generated
+The [boot archive tests](../tests/contracts/stdlib/initrd.rv) and
+[kernel tests](../tests/contracts/kernel/initrd.rv) read hand-built cpio
+records so a mistake in the writer cannot mask a reader error. They cover
+mixed-case hexadecimal fields, parent paths, name collisions, truncated
+records and nonzero data after the trailer. Replay input 0 of
+`stdlib.initrd` for the 32 MiB archive limit, including header and trailer
+alignment. To exercise both readers, run
+
+```sh
+python3 tools/contracts.py stdlib.initrd kernel.initrd --stage 2 --seed 1167137 --cases 384 --sdk-coverage --timeout 1200
+```
+
+The [board tests](../tests/contracts/stdlib/arduino.rv) decode generated
 register writes to check SPI and I²C speeds and EEPROM addresses. They also
 decode the upper limit of each array and EEPROM comparison. The tests
 distinguish a direct access that must stop on failure from an optional
