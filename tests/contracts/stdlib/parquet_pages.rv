@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes as buf;
+use std binary as packed;
 use std encoding as e;
 use std fs;
 use std io;
@@ -826,6 +827,53 @@ fn test_parquet_dictionary_types() -> result<unit> {
         test.equal(p.read_page(file,at,1,["v"])?.rows,[numbers[at]]);
         pq_reject_values(encoded_values(file,7,8,bits,b"",v2,width: 2,logical: decimal),
                          "missing Parquet dictionary")?;
+        ok(())
+    })
+}
+
+// Build a single row group of required INT32 values. Offsets and counts
+// are independent so the reader must reconcile them with the actual pages.
+fn page_series(bytes body, int first, int rows, int count) -> result<bytes> {
+    let length = packed.pack_varint(2*buf.len(body));
+    let total = packed.pack_varint(2*rows);
+    let index = if first==0 { b"" } else { hex"2608" };
+    let footer = buf.join([
+        hex"1502192c480174150200150225001801760016",total,hex"191c191c26001c1502",
+        hex"19150019180176150016",packed.pack_varint(2*count),hex"16",length,
+        hex"16",length,hex"26",packed.pack_varint(8+2*first),index,
+        hex"000016",length,hex"16",total,hex"0000"
+    ],b"");
+    ok(buf.join([b"PAR1",body,footer,e.uint_le(buf.len(footer),4)?,b"PAR1"],b""))
+}
+
+fn test_parquet_page_sequence() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"pieces.parquet");
+    trials(|n| {
+        let index = hex"15021500150000";
+        let first = n%296;
+        let mut body = b"";
+        let mut expected = list<text>();
+        let header = hex"1500150815082c15021500150615060000";
+        for i in 0..3 {
+            body = buf.join([body,header,e.uint_le(first+i,4)?,index],b"");
+            push(expected,"{\"v\":"+int_text(first+i)+"}");
+        }
+        let series = page_series(body,0,3,3)?;
+        io.with_writer(file,|out| io.write(out,series))?;
+        test.equal(p.read_page(file,0,3,[])?.rows,expected);
+        for i in 0..3 { test.equal(p.read_page(file,i,1,[])?.rows,[expected[i]]); }
+        let dict = pq_dictionary(hex"0100000002000000")?;
+        let twice = buf.concat(dict,dict);
+        pq_failure(file,page_series(buf.concat(twice,body),buf.len(twice),3,3)?,"unexpected Parquet dictionary")?;
+        let late = buf.join([body[..21],dict,body[21..]],b"");
+        pq_failure(file,page_series(late,0,3,3)?,"unexpected Parquet dictionary")?;
+        pq_failure(file,page_series(body,1,3,3)?,"wrong Parquet data page offset")?;
+        pq_failure(file,page_series(body,0,3,4)?,"truncated Parquet column")?;
+        pq_failure(file,page_series(body,0,4,3)?,"truncated Parquet column")?;
+        let pair = hex"1500151015102c150415001506150600000100000002000000";
+        pq_failure(file,page_series(pair,0,1,1)?,"too many Parquet page values")?;
+        pq_failure(file,page_series(pair,0,1,2)?,"too many rows in Parquet column")?;
         ok(())
     })
 }

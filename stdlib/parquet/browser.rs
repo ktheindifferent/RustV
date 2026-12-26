@@ -48,32 +48,10 @@ pub(super) fn inspect(path: &Path) -> Result<Metadata, Failure> {
 }
 
 use super::{
-    rv__Band as Band, rv__Branch as Branch, rv__Datum as Datum, rv__Head as Head,
-    rv__Location as Location, rv__Mark as Mark, rv__Part as Part,
+    rv__Band as Band, rv__Branch as Branch, rv__Datum as Datum,
+    rv__PageCodec as Codec, rv__Payload as Payload,
 };
 use std::io::Cursor;
-
-// Every probe borrows the same open file and starts at the same byte.
-struct Probe<'a> {
-    file: &'a mut File,
-    pos: u64,
-}
-
-impl rustv_std::RvAction<(u64,), Result<Arc<[u8]>, String>> for Probe<'_> {
-    async fn rv_invoke(&mut self, (size,): (u64,)) -> Result<Arc<[u8]>, String> {
-        let mut raw = Vec::new();
-        raw.try_reserve_exact(size as usize).map_err(|e| e.to_string())?;
-        self.file.seek(SeekFrom::Start(self.pos)).map_err(|e| e.to_string())?;
-        rustv_modules::io::read_prefix(&mut *self.file, size, &mut raw)
-            .map_err(|e| e.to_string())?;
-        Ok(raw.into())
-    }
-}
-
-fn header(file: &mut File, pos: u64, remaining: u64) -> Result<Head, Failure> {
-    let mut input = Probe { file, pos };
-    Ok(block_on(super::rv__probe_header(remaining, &mut input))?)
-}
 
 #[derive(Default)]
 pub(super) struct Decoder {
@@ -85,13 +63,15 @@ struct Pages<'a> {
     decoder: &'a mut Decoder,
 }
 
-use super::{rv__PageCodec as Codec, rv__Payload as Payload};
-
 impl Pages<'_> {
     fn read(&mut self, part: Payload) -> Result<Arc<[u8]>, Failure> {
         self.file.seek(SeekFrom::Start(part.p_at))?;
-        let mut data = vec![0; part.p_stored.try_into()?];
-        self.file.read_exact(&mut data)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(part.p_stored.try_into()?)?;
+        let n = rustv_modules::io::read_prefix(&mut *self.file, part.p_stored, &mut data)?;
+        if n != part.p_stored {
+            return Err("failed to fill whole buffer".into());
+        }
         let prefix = usize::try_from(part.p_prefix)?;
         let expected = usize::try_from(part.p_plain)?;
         let (levels, packed) = data.split_at(prefix);
@@ -131,99 +111,6 @@ impl rustv_std::RvAction<(Payload,), Result<Arc<[u8]>, String>> for Pages<'_> {
 }
 
 impl Decoder {
-    fn body(
-        &mut self,
-        file: &mut File,
-        at: u64,
-        head: &Head,
-        codec: u64,
-    ) -> Result<Arc<[u8]>, Failure> {
-        let part = block_on(super::rv__page_payload(at, head.clone(), codec))?;
-        Ok(block_on(super::rv__page_body(part, Pages { file, decoder: self }))?)
-    }
-
-    fn read_leaf(
-        &mut self,
-        file: &mut File,
-        node: Branch,
-        chunk: &Location,
-        rows: u64,
-        low: u64,
-        high: u64,
-    ) -> Result<RvList<Mark>, Failure> {
-        let mut pos = chunk.p_start;
-        let stop = pos + chunk.p_stored;
-        let mut dictionary = None;
-        let mut first_data = true;
-        let mut seen = 0;
-        let mut count = 0;
-        let mut out = Vec::new();
-        while pos < stop && count < chunk.p_values {
-            let page = pos;
-            let head = header(file, pos, stop - pos)?;
-            let data = pos + head.p_header;
-            pos = data + head.p_stored;
-            if head.p_tag == 1 {
-                continue;
-            }
-            if head.p_tag == 2 {
-                if !first_data || dictionary.is_some() || page >= chunk.p_data {
-                    return Err("unexpected Parquet dictionary".into());
-                }
-                let bytes = self.body(file, data, &head, chunk.p_codec)?;
-                dictionary = Some(block_on(super::rv__dictionary(
-                    node.clone(),
-                    bytes,
-                    head.p_count,
-                ))?);
-                continue;
-            }
-            if first_data {
-                if page != chunk.p_data {
-                    return Err("wrong Parquet data page offset".into());
-                }
-                first_data = false;
-            }
-            if head.p_count > chunk.p_values - count {
-                return Err("too many Parquet page values".into());
-            }
-            count += head.p_count;
-            if node.p_repetition == 0 && seen + head.p_count <= low {
-                seen += head.p_count;
-                continue;
-            }
-            let body = self.body(file, data, &head, chunk.p_codec)?;
-            let dict = dictionary
-                .clone()
-                .unwrap_or_else(|| RvList::from_vec(Vec::new()));
-            let (next, items) = block_on(super::rv__records(
-                node.clone(),
-                head,
-                body,
-                dict,
-                seen,
-                low,
-                high,
-            ))?;
-            if next > rows {
-                return Err("too many rows in Parquet column".into());
-            }
-            seen = next;
-            if out.is_empty() {
-                out = items.into_vec();
-            } else {
-                out.extend(items.into_vec());
-            }
-            if high < rows && (seen > high || (seen == high && node.p_repetition == 0)) {
-                break;
-            }
-        }
-        if seen < high || (high == rows && count != chunk.p_values) {
-            return Err("truncated Parquet column".into());
-        }
-        Ok(RvList::from_vec(out))
-    }
-
     pub(super) fn read_column(
         &mut self,
         file: &mut File,
@@ -232,19 +119,12 @@ impl Decoder {
         low: u64,
         high: u64,
     ) -> Result<RvList<Datum>, Failure> {
-        let mut streams = Vec::new();
-        for leaf in block_on(super::rv__leaves(node.clone())).elements() {
-            let chunk = group
-                .p_chunks
-                .as_slice()
-                .get(usize::try_from(leaf.p_first)?)
-                .ok_or("missing Parquet column")?;
-            streams.push(self.read_leaf(file, leaf, chunk, group.p_rows, low, high)?);
-        }
-        Ok(block_on(super::rv__assemble(
+        Ok(block_on(super::rv__read_column(
             node.clone(),
-            RvList::from_vec(streams),
-            high - low,
+            group.clone(),
+            low,
+            high,
+            Pages { file, decoder: self },
         ))?)
     }
 }

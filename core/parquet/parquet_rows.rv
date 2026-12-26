@@ -163,3 +163,69 @@ fn _assemble(_Branch branch, list<list<_Mark>> streams, int expected) -> result<
     }
     ok(out)
 }
+
+// Walk one physical column using the same open file for metadata and
+// values. Repeated rows may continue on the next page, so only skip a
+// whole page when its value count is also its row count.
+fn _read_leaf(_Branch node, _Location chunk, int rows, int low, int high,
+              mut fn(_Payload) -> result<bytes> read) -> result<list<_Mark>> {
+    let mut pos = chunk.start;
+    let stop = pos+chunk.stored;
+    let mut dictionary = list<_Part>();
+    let mut has_dictionary = false;
+    let mut first_data = true;
+    let mut seen = 0;
+    let mut count = 0;
+    let mut out = list<_Mark>();
+    while pos<stop && count<chunk.values {
+        let page = pos;
+        let head = _probe_header(stop-page,|size| {
+            read(_Payload(page,size,size,0,_PageCodec::Plain))
+        })?;
+        let data = page+head.header;
+        pos = data+head.stored;
+        if head.tag==1 { continue; }
+        if head.tag==2 {
+            if !first_data || has_dictionary || page>=chunk.data {
+                return err("unexpected Parquet dictionary");
+            }
+            let payload = _page_payload(data,head,chunk.codec)?;
+            let body = _page_body(payload,read)?;
+            dictionary = _dictionary(node,body,head.count)?;
+            has_dictionary = true;
+            continue;
+        }
+        if first_data {
+            if page!=chunk.data { return err("wrong Parquet data page offset"); }
+            first_data = false;
+        }
+        if head.count>chunk.values-count { return err("too many Parquet page values"); }
+        count += head.count;
+        if node.repetition==0 && seen+head.count<=low {
+            seen += head.count;
+            continue;
+        }
+        let payload = _page_payload(data,head,chunk.codec)?;
+        let body = _page_body(payload,read)?;
+        let (next,items) = _records(node,head,body,dictionary,seen,low,high)?;
+        if next>rows { return err("too many rows in Parquet column"); }
+        seen = next;
+        if list_len(out)==0 { out = items; } else { list_extend(out,items); }
+        if high<rows && (seen>high || (seen==high && node.repetition==0)) { break; }
+    }
+    if seen<high || (high==rows && count!=chunk.values) { return err("truncated Parquet column"); }
+    ok(out)
+}
+
+// Read the projected leaf streams in physical order before reassembling
+// a nested column. All streams cover the same half-open row interval.
+fn _read_column(_Branch node, _Band group, int low, int high,
+                mut fn(_Payload) -> result<bytes> read) -> result<list<_Datum>> {
+    let mut streams = list<list<_Mark>>();
+    for leaf in _leaves(node) {
+        if leaf.first>=list_len(group.chunks) { return err("missing Parquet column"); }
+        let chunk = group.chunks[leaf.first];
+        push(streams,_read_leaf(leaf,chunk,group.rows,low,high,read)?);
+    }
+    _assemble(node,streams,high-low)
+}
