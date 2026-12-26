@@ -1776,6 +1776,12 @@ A counter verifies that the reader stops before decoding the first item
 past a list limit. Malformed records must identify the field, line and
 UTF-8 byte column.
 
+Each trial rotates a 128-key table and swaps the controller buttons
+independently. It checks key positions 0, 63, 64 and 127 and verifies
+that a held input does not repeat a press. The helper test also supplies
+index 128 and an unknown name directly. Both must leave the keyboard
+words unchanged, and repeating a key must set its bit only once.
+
 Replay 0 checks the 2 MiB input limit and a key table of 129 names.
 A group of 128 must round-trip. The writer must reject the next name
 and contact IDs above 4,294,967,295 even for a frame captured directly.

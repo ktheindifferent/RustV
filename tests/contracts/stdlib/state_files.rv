@@ -794,19 +794,32 @@ fn test_worker_messages() -> result<unit> {
 // changes and a virtual controller on the first and repeated ticks.
 fn test_replay_tick_edges() -> result<unit> {
     let keys = [for i in 0..128 { int_text(i) }];
-    let names = _input_index(keys,["South","East"]);
     let input = _input_live(b"{\"contacts\":[{\"id\":1,\"dx\":-2,\"pressed\":true,\"pressure\":0.5},{\"id\":2,\"released\":true}]}",keys,[])?;
     trials(|n| {
+        // Keep controller positions independent of the keyboard order.
+        let shift = draw(n,2)%128;
+        let order = [for i in 0..128 { keys[(i+shift)%128] }];
+        let buttons = if n%2==0 { ["South","East"] } else { ["East","South"] };
+        let names = _input_index(order,buttons);
+        test.equal(_key_bits(names.keys,[order[0],order[63],order[64],order[127]]),
+                   (1 | (1 << 63),1 | (1 << 63)));
+        test.equal(_key_bits(names.buttons,["South"]),if n%2==0 { (1,0) } else { (2,0) });
+        test.equal(_key_bits(names.keys,[buttons[0]]),(0,0));
+        test.equal(_key_bits(names.buttons,[order[0]]),(0,0));
+        // The public parser rejects unknown names. Check the bit helper
+        // directly with a duplicate and an extra index beyond bit 127.
+        let wide = _key_index([..order,"extra"]);
+        test.equal(_key_bits(wide,[order[64],"extra","unknown",order[64]]),(0,1));
         let mut row = input;
         let lo = n%64;
         let hi = draw(n,1)%64;
         let low = 1 << lo;
         let high = 1 << hi;
         let extra = 1 << ((lo+1)%64);
-        row.keys = [int_text(lo),int_text(64+hi)];
-        row.pressed = [int_text((lo+1)%64)];
-        row.repeated = [int_text(64+hi)];
-        row.released = [int_text(64+hi)];
+        row.keys = [order[lo],order[64+hi]];
+        row.pressed = [order[(lo+1)%64]];
+        row.repeated = [order[64+hi]];
+        row.released = [order[64+hi]];
         row.left = true;
         row.right_pressed = true;
         row.clicked = true;
@@ -818,7 +831,7 @@ fn test_replay_tick_edges() -> result<unit> {
         row.dy = 2.0;
         row.wheel = 3.0;
         row.payload = "Δ";
-        row.pad = some(_InputPad([0.55,-0.55,0.0,0.0,0.5],["South"],["East"],[]));
+        row.pad = some(_InputPad([0.55,-0.55,0.0,0.0,0.5],[buttons[0]],[buttons[1]],[]));
         let pad = 1 | (1 << 26) | (1 << 28) | (1 << 31);
         let first = _input_tick(names,row,true,0.25,(0,high),0,(false,true,false));
         let sample = first.sample;

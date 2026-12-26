@@ -402,6 +402,11 @@ for the replay reader and writer. Use `--replay 0` for 2 MiB and the
 128-name boundary, `--replay 1` for 36,000 entries and `--replay 4294967296`
 for the header width. Keep the raw capture tests independent of the
 parser so an early rejection by the reader cannot hide a writer error.
+Run `python3 tools/contracts.py stdlib.state_files stdlib.toml --stage 2 --cases 256 --seed 1284137 --sdk-coverage --timeout 2400`
+and inspect direct source coverage for `core/runtime/replay_ticks.rv`.
+Build the name tables inside `test_replay_tick_edges` for each generated
+layout. A constant fixture set up before `trials` leaves `_input_index`
+and `_key_index` outside measured inputs even when every test passes.
 
 `json_roundtrip.rv` supplies raw Zstandard frames independently of the
 writer and checks absolute byte positions across refills. Snapshot
