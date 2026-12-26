@@ -1690,7 +1690,7 @@ misses the successful return after the positional loop. Reproduce with
 
 Run `python3 tools/contracts.py compiler.parameters compiler.callbacks compiler.closures compiler.calls --seed 6136177 --cases 1024`
 and the `named_arguments`, `default_arguments`, `closure_types` and
-`function_values` scripts under `tests/`. A missing slot is below the
+`function_values` scripts under `tests/stages/`. A missing slot is below the
 parameter count. `argument_steps` reports the count itself for a stale or
 duplicate position. `bootstrap/named_arguments.rs` checks this before
 looking up a parameter name. Keep the seed and RustV renderers aligned.

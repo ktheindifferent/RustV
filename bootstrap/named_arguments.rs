@@ -3,6 +3,9 @@
 //! argument order is resolved before parsing each value, including callbacks.
 use super::super::{ir::Call, modules, spelling};
 use super::{Parser, Result};
+#[cfg(rv_scanner)]
+use super::syntax;
+#[cfg(not(rv_scanner))]
 use std::fmt::Write;
 
 pub(super) struct Arguments {
@@ -14,12 +17,35 @@ pub(super) struct Arguments {
 
 impl Arguments {
     pub(super) fn render(self, target: &str) -> String {
-        let prefix = if self.omitted { "__defaults_" } else { "" };
-        let call = format!("{prefix}{target}({})", self.values.join(","));
-        with_setup(self.setup, call)
+        #[cfg(rv_scanner)]
+        {
+            syntax::rv_argument_call(self.setup, target.to_owned(), syntax::RvList::new(self.values), self.omitted, false)
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let prefix = if self.omitted { "__defaults_" } else { "" };
+            let call = format!("{prefix}{target}({})", self.values.join(","));
+            with_setup(self.setup, call)
+        }
+    }
+
+    pub(super) fn invoke(self, target: String) -> String {
+        #[cfg(rv_scanner)]
+        {
+            syntax::rv_argument_call(self.setup, target, syntax::RvList::new(self.values), false, true)
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let args = super::tuple_code(self.values);
+            with_setup(self.setup, format!("{target}.rv_call({args}).await"))
+        }
     }
 }
 
+#[cfg(rv_scanner)]
+pub(super) use syntax::rv_argument_setup as with_setup;
+
+#[cfg(not(rv_scanner))]
 pub(super) fn with_setup(setup: String, call: String) -> String {
     if setup.is_empty() {
         call
@@ -27,9 +53,6 @@ pub(super) fn with_setup(setup: String, call: String) -> String {
         format!("{{ {setup}{call} }}")
     }
 }
-
-#[cfg(rv_scanner)]
-use super::super::scanner::argument_steps;
 
 #[cfg(not(rv_scanner))]
 fn argument_steps(
@@ -123,44 +146,61 @@ impl Order {
         call: Call,
     ) -> Result<Arguments> {
         debug_assert_eq!(call.count, values.len());
-        let mut setup = String::new();
         let defaults = parser.declarations.defaults(target);
         if self.0.is_none() && defaults.is_empty() {
-            return Ok(Arguments { call, setup, values, omitted: false });
+            return Ok(Arguments { call, setup: String::new(), values, omitted: false });
         }
         let names = parser.declarations.parameter_names(target).expect("function signature");
         if values.len() > names.len() {
             // Leave excessive positional arguments to the declaration check.
-            return Ok(Arguments { call, setup, values, omitted: false });
+            return Ok(Arguments { call, setup: String::new(), values, omitted: false });
         }
         let omitted = values.len() < names.len();
         let order = self.0.unwrap_or_else(|| (0..values.len()).collect());
-        let steps = argument_steps(names.len(), &order, defaults, &self.1)
-            .map_err(|index| match names.get(index) {
-                Some(name) => format!("missing argument {name}"),
-                None => String::from("invalid argument position"),
-            })?;
-        if !omitted && steps.is_empty() {
-            return Ok(Arguments { call, setup, values, omitted });
-        }
-        // Evaluate values in written order, including early exits via ?.
-        // Callback expressions are function names or closures. Leave them
-        // inline so their parameter types come from the callee.
-        let mut sorted = vec!["None".to_owned(); names.len()];
-        for ((position, temporary, optional), value) in steps.into_iter().zip(values) {
-            let argument = if !temporary {
-                value
-            } else {
-                let local = format!("__arg_{position}");
-                write!(setup, "let {local} = {value}; ").unwrap();
-                local
-            };
-            sorted[position] = if optional {
-                format!("Some({argument})")
-            } else {
-                argument
-            };
-        }
+        let missing = |index: usize| match names.get(index) {
+            Some(name) => format!("missing argument {name}"),
+            None => String::from("invalid argument position"),
+        };
+        #[cfg(rv_scanner)]
+        let (setup, sorted) = {
+            let slots = |items: &[usize]| syntax::RvList::new(items.iter().map(|&x| x as u64).collect());
+            let plan = syntax::rv_argument_plan(
+                names.len() as u64, slots(&order), slots(defaults), slots(&self.1),
+                syntax::RvList::new(values),
+            ).map_err(|index| missing(index as usize))?;
+            let values = plan.p_values.into_vec();
+            if !plan.p_reordered {
+                return Ok(Arguments { call, setup: plan.p_setup, values, omitted });
+            }
+            (plan.p_setup, values)
+        };
+        #[cfg(not(rv_scanner))]
+        let (setup, sorted) = {
+            let mut setup = String::new();
+            let steps = argument_steps(names.len(), &order, defaults, &self.1).map_err(missing)?;
+            if !omitted && steps.is_empty() {
+                return Ok(Arguments { call, setup, values, omitted });
+            }
+            // Evaluate values in written order, including early exits via ?.
+            // Callback expressions are function names or closures. Leave them
+            // inline so their parameter types come from the callee.
+            let mut sorted = vec!["None".to_owned(); names.len()];
+            for ((position, temporary, optional), value) in steps.into_iter().zip(values) {
+                let argument = if !temporary {
+                    value
+                } else {
+                    let local = format!("__arg_{position}");
+                    write!(setup, "let {local} = {value}; ").unwrap();
+                    local
+                };
+                sorted[position] = if optional {
+                    format!("Some({argument})")
+                } else {
+                    argument
+                };
+            }
+            (setup, sorted)
+        };
         if let Some(trace) = &mut parser.trace {
             trace.named_arguments(start..parser.words.pos - 1, &order, &setup, &sorted);
         }

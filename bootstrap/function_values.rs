@@ -390,8 +390,7 @@ impl Parser {
         let arguments = self.arguments_for(&target, scope, first, signature)?;
         self.declarations.typing.graph.call(first, ty, arguments.values.len());
         if self.synchronous { return Ok(arguments.render(&target)); }
-        let args = super::tuple_code(arguments.values);
-        Ok(super::named_arguments::with_setup(arguments.setup, format!("{target}.rv_call({args}).await")))
+        Ok(arguments.invoke(target))
     }
 }
 

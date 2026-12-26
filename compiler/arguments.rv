@@ -36,3 +36,46 @@ fn argument_steps(int count, list<int> order, list<int> defaults, list<int> inli
     }
     ok(steps)
 }
+
+struct ArgumentPlan(text setup, list<text> values, bool reordered);
+
+// Evaluate expressions in written order and keep inline callbacks in the
+// call for inference. Even an empty order can omit every default argument.
+fn argument_plan(int count, list<int> order, list<int> defaults, list<int> inline_slots,
+                 list<text> values) -> result<ArgumentPlan,int> {
+    if list_len(values) != list_len(order) { return err(count); }
+    let steps = argument_steps(count,order,defaults,inline_slots)?;
+    if list_len(steps) == 0 && list_len(values) == count {
+        return ok(ArgumentPlan("",values,false));
+    }
+    let mut setup = list<text>();
+    let mut sorted = list<text>();
+    for i in 0..count { push(sorted,"None"); }
+    for i, step in steps {
+        let mut value = values[i];
+        if step.temporary {
+            let local = "__arg_"+int_text(step.slot);
+            push(setup,"let "+local+" = "+value+"; ");
+            value = local;
+        }
+        if step.optional { value = "Some("+value+")"; }
+        sorted[step.slot] = value;
+    }
+    ok(ArgumentPlan(text_join(setup,""),sorted,true))
+}
+
+// Use a block only when values need temporaries.
+fn argument_setup(text setup, text call) -> text {
+    if setup == "" { return call; }
+    "{ "+setup+call+" }"
+}
+
+// Stored asynchronous functions take one tuple, including a trailing
+// comma for a single argument. Ordinary and synchronous calls take a list.
+fn argument_call(text setup, text target, list<text> values, bool omitted, bool stored) -> text {
+    if stored {
+        return argument_setup(setup,target+".rv_call("+tuple_type(values)+").await");
+    }
+    let prefix = if omitted { "__defaults_" } else { "" };
+    argument_setup(setup,prefix+target+"("+text_join(values,",")+")")
+}

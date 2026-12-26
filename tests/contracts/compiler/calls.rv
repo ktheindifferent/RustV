@@ -199,3 +199,57 @@ fn test_compiler_callback_sources() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_argument_plan() -> result<unit> {
+    trials(|n| {
+        let count = n%8+2;
+        let mut order = list<int>();
+        let mut values = list<text>();
+        let mut expected = list<text>();
+        let mut setup = "";
+        for i in 0..count {
+            let slot = count-1-i;
+            let value = "f"+int_text(slot)+"()?";
+            push(order,slot);
+            push(values,value);
+            if slot != 0 { setup = setup+"let __arg_"+int_text(slot)+" = "+value+"; "; }
+            if i == 0 { push(expected,"Some(f0()?)"); }
+            else { push(expected,"__arg_"+int_text(i)); }
+        }
+        push(expected,"None");
+        let ok(plan) = argument_plan(count+1,order,[0,count],[0],values)
+            else { return err("render argument plan"); };
+        test.equal(plan.setup,setup);
+        test.equal(plan.values,expected);
+        test.expect(plan.reordered,"omitted trailing default");
+        let ok(empty) = argument_plan(2,[],[0,1],[],[]) else { return err("all defaults"); };
+        test.equal(empty.values,["None","None"]);
+        test.expect(empty.reordered && empty.setup == "","no explicit arguments");
+        let ok(same) = argument_plan(1,[0],[0],[],[values[0]])
+            else { return err("supplied default"); };
+        test.expect(!same.reordered && same.setup == "","ordinary arguments");
+        test.equal(same.values,[values[0]]);
+        let err(bad) = argument_plan(count,[1],[],[],[]) else { return err("size mismatch"); };
+        test.equal(bad,count);
+        let err(slot) = argument_plan(count,[0],[],[],["x"]) else { return err("missing value"); };
+        test.equal(slot,1);
+        ok(())
+    })
+}
+
+fn test_compiler_argument_calls() -> result<unit> {
+    trials(|n| {
+        let name = "rv_f"+int_text(n);
+        let setup = "let __arg_0 = source()?; ";
+        test.equal(argument_setup("",name),name);
+        test.equal(argument_setup(setup,name),"{ "+setup+name+" }");
+        test.equal(argument_call("",name,[],false,false),name+"()");
+        test.equal(argument_call(setup,name,["__arg_0","None"],true,false),
+                   "{ "+setup+"__defaults_"+name+"(__arg_0,None) }");
+        test.equal(argument_call("",name,[],false,true),name+".rv_call(()).await");
+        test.equal(argument_call("",name,["x"],false,true),name+".rv_call((x,)).await");
+        test.equal(argument_call(setup,name,["x","y"],false,true),
+                   "{ "+setup+name+".rv_call((x,y,)).await }");
+        ok(())
+    })
+}
