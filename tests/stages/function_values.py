@@ -51,6 +51,24 @@ fn count(int n, fn() -> int unit_value) -> int {
     subprocess.run(["rustc", "--edition=2021", "-A", "warnings", host, "-o", app],
                    check=True, timeout=120)
     subprocess.run([app], check=True, timeout=30)
+    with sample.open("a", encoding="utf-8") as file:
+        file.write("""
+fn via(mut fn(int,int) -> int visit, int n = 3) -> int {
+    if n == 0 { return visit(0,1); }
+    via(n: n-1,visit: visit) + visit(n,2)
+}
+fn main() {
+    let factor = 3;
+    let mut seen = list<int>();
+    let answer = left(5,|n,step| { push(seen,n); step });
+    let again = via(|n,step| { push(seen,n); step });
+    if seen != [0,1,2,3,4,5,0,1,2,3] { print("callback order"); }
+    let sum = total(9,|n| n*factor);
+    let times = count(11,|| factor);
+    print(f"{sum} {answer} {again} {times}");
+}
+""")
+    program(work, sample, "135 11 7 14\n", fallible=False)
 
     funcs = work / "helpers.rv"
     funcs.write_text("""module numbers;

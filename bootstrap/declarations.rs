@@ -45,6 +45,8 @@ enum Usage {
 }
 
 struct Signature {
+    callback_start: Option<(usize, usize)>,
+    callback_body: bool,
     layout: std::rc::Rc<Layout>,
     body: Option<(usize, usize)>,
     direct: bool,
@@ -357,7 +359,12 @@ impl Declarations {
                     }
                     let body = (!imported && symbol.owner == 0 && shape.defaults.is_empty() && shape.slots.is_empty())
                         .then_some((file, symbol.end));
-                    self.signatures.insert(target, Signature { layout: shape, body, direct: false, scalar: false });
+                    let callback_body = !imported && symbol.owner == 0 && !shape.slots.is_empty()
+                        && words.get(symbol.end).is_some_and(|word| word == "{");
+                    self.signatures.insert(target, Signature {
+                        callback_start: callback_body.then_some((file, symbol.end)), callback_body: false,
+                        layout: shape, body, direct: false, scalar: false,
+                    });
                 }
                 "trait" => {
                     public_contract = false;
@@ -423,6 +430,22 @@ impl Declarations {
         // the strings. Return them before the parser takes ownership.
         let words: Vec<_> = files.iter_mut()
             .map(|file| Arc::new(std::mem::take(&mut file.words))).collect();
+        // Analyze only local callback declarations. An imported SDK
+        // signature has no body and must keep the host calling convention.
+        let candidates: Vec<_> = self.signatures.iter_mut().filter(|(_, item)| item.callback_start.is_some()).collect();
+        if !candidates.is_empty() {
+            let ids: HashMap<_, _> = candidates.iter().enumerate()
+                .map(|(i, (name, _))| (name.as_str(), i as u64)).collect();
+            let edges = candidates.iter().map(|(_, item)| {
+                let (file, at) = item.callback_start.unwrap();
+                super::calls::callback_edges(&words[file], at, |i| {
+                    ids.get(format!("rv_{}", words[file][i]).as_str()).copied()
+                })
+            }).collect();
+            for ((_, item), cyclic) in candidates.into_iter().zip(super::calls::callback_cycles(edges)) {
+                item.callback_body = cyclic;
+            }
+        }
         let items = self.signatures.iter_mut().collect::<Vec<_>>();
         let names = items.iter().enumerate().map(|(index, (name, _))| (name.as_str(), index as u64))
             .collect();
@@ -444,6 +467,10 @@ impl Declarations {
 
     pub(super) fn direct_call(&self, target: &str) -> Option<bool> {
         self.signatures.get(target).map(|signature| signature.direct)
+    }
+
+    pub(super) fn callback_body(&self, target: &str) -> bool {
+        self.signatures.get(target).is_some_and(|s| s.callback_body)
     }
 
     pub(super) fn callback_slot(&self, target: &str, position: usize) -> Option<CallbackSlot> {

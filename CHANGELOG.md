@@ -377,6 +377,7 @@
 ### Fixed
 
 - Synchronous RustV modules can pass a read-only or mutable callback through recursive calls without exceeding the backend's type recursion limit.
+  Asynchronous functions also support direct and mutual recursion with callback parameters, including named arguments and stored functions.
 - Compiled web programs now round large JSON integers directly to `f32` when reading a parsed value. Integers next to a rounding midpoint retain the same precision as a direct read.
 - [Collection literal helpers](compiler/collection_literals.rv) reject repeated arrays with missing, extra or spread operands and check that every successful operand read advances within the token stream. [Regression tests](tests/contracts/compiler/literal_bounds.rv) cover invalid positions and truncated lengths.
 - Native path tests can run alongside the file hashing tests. The UTF-16 callback now has a distinct name so a combined test program resolves it correctly.

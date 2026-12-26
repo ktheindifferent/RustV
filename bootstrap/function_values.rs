@@ -82,7 +82,44 @@ impl Parser {
         }
     }
 
+    // A local call within a cycle reuses the original callbacks. Keep
+    // the original by-value entry for native callers, spawn and references.
+    // The internal entry can also forward to itself or a peer without
+    // adding another generic reference or closure to the future type.
+    pub(super) fn callback_definition(
+        &mut self, target: &str, signature: &str, entry: &str, output: &str,
+        body: &str, types: &str, params: &[String],
+    ) -> String {
+        if self.synchronous || !self.declarations.callback_body(target) {
+            return self.definition(target, signature, entry, output, body);
+        }
+        let mut inputs = Vec::new();
+        let mut args = Vec::new();
+        for (i, param) in params.iter().enumerate() {
+            let (binding, ty) = param.split_once(": ").unwrap();
+            let name = binding.strip_prefix("mut ").unwrap_or(binding);
+            if let Some(slot) = self.declarations.callback_slot(target, i) {
+                let (input, arg) = super::syntax::rv_relay_parameter(
+                    name.to_owned(), ty.to_owned(), slot.writable,
+                );
+                inputs.push(input);
+                args.push(arg);
+            } else {
+                inputs.push(param.clone());
+                args.push(name.to_owned());
+            }
+        }
+        let (header, _) = entry.split_once('(').unwrap();
+        let name = header.split('<').next().unwrap();
+        self.exports.push(format!("__relay_{name}"));
+        let inner = format!("__relay_{header}({})", inputs.join(","));
+        let pass = format!("{{ __relay_{name}{types}({}).await }}", args.join(","));
+        let outer = self.definition(target, signature, entry, output, &pass);
+        let code = self.definition(target, signature, &inner, output, body);
+        format!("{outer}\n#[doc(hidden)] {code}")
+    }
     pub(super) fn move_callback(&self, scope: &Scope, at: usize, name: &str) -> bool {
+        if scope.callback_refs { return false; }
         !self.synchronous && !scope.in_callback && scope.loop_kind == super::LoopKind::Outside
             && super::syntax::callback_once(self.words.all.clone(), scope.callback_body, at, name)
     }
@@ -124,7 +161,7 @@ impl Parser {
                         write!(captures.setup, "let p_{name} = p_{name}; ").unwrap();
                         continue;
                     }
-                    self.shared_callbacks.insert(name.clone());
+                    if !scope.callback_refs { self.shared_callbacks.insert(name.clone()); }
                 }
                 Binding::Callback { .. } | Binding::FrozenCallback => {
                     return Err(format!("stored function cannot capture borrowed callback {name}"));
@@ -328,12 +365,12 @@ impl Scope {
 
     #[cfg(rv_scanner)]
     pub(super) fn reborrow(&self, name: &str) -> String {
-        super::syntax::rv_callback_loan(name.to_owned(), self.action)
+        super::syntax::rv_callback_loan(name.to_owned(), self.action || self.callback_refs)
     }
 
     #[cfg(not(rv_scanner))]
     pub(super) fn reborrow(&self, name: &str) -> String {
-        if self.action { format!("&mut *p_{name}") } else { format!("&mut p_{name}") }
+        if self.action || self.callback_refs { format!("&mut *p_{name}") } else { format!("&mut p_{name}") }
     }
 }
 

@@ -147,3 +147,97 @@ fn callback_pass(text name, int arity, bool stateful, bool synchronous, bool for
     }
     ("|" + args + "| p_" + name + "(" + args + ")",false)
 }
+
+// Find possible calls to other local functions with callback parameters.
+// A generic argument list begins with ::. The resolver has already
+// qualified names from local files. Leave malformed calls to the parser.
+fn callback_edges(list<text> words, int body, fn(int) -> option<int> lookup) -> list<int> {
+    if body >= list_len(words) || words[body] != "{" { return []; }
+    let mut edges = list<int>();
+    let mut depth = 1;
+    for i in body+1..list_len(words) {
+        match words[i] {
+            "{" | "@{" { depth += 1; }
+            "}" {
+                depth -= 1;
+                if depth == 0 { break; }
+            }
+            "(" | ":" {
+                if words[i] == ":" && (i+1 >= list_len(words) || words[i+1] != ":") { continue; }
+                if i > body+1 && words[i-2] != "." &&
+                    !(i > body+2 && words[i-2] == ":" && words[i-3] == ":") {
+                    if let some(j) = lookup(i-1) { push(edges,j); }
+                }
+            }
+            _ {}
+        }
+    }
+    edges
+}
+
+// Mark just the vertices in a cycle. A caller that can reach one still
+// uses the ordinary calling convention. Keep the DFS stack off the host
+// call stack, including for long chains of generated declarations.
+fn callback_cycles(list<list<int>> edges) -> list<bool> {
+    let size = list_len(edges);
+    let mut first = [size;size];
+    let mut low = [size;size];
+    let mut active = [false;size];
+    let mut cycle = [false;size];
+    let mut path = list<int>();
+    let mut todo = list<(int,int)>();
+    let mut next = 0;
+    for start in 0..size {
+        if first[start] != size { continue; }
+        push(todo,(start,0));
+        while let some((v,i)) = list_pop(todo) {
+            if i == 0 {
+                first[v] = next;
+                low[v] = next;
+                next += 1;
+                push(path,v);
+                active[v] = true;
+            }
+            if i < list_len(edges[v]) {
+                push(todo,(v,i+1));
+                let w = edges[v][i];
+                if w >= size { continue; }
+                if w == v { cycle[v] = true; }
+                if first[w] == size { push(todo,(w,0)); }
+                else if active[w] && first[w] < low[v] { low[v] = first[w]; }
+                continue;
+            }
+            if low[v] == first[v] {
+                let multiple = path[list_len(path)-1] != v;
+                while let some(member) = list_pop(path) {
+                    active[member] = false;
+                    if multiple { cycle[member] = true; }
+                    if member == v { break; }
+                }
+            }
+            if list_len(todo) != 0 {
+                let parent = todo[list_len(todo)-1].0;
+                if low[v] < low[parent] { low[parent] = low[v]; }
+            }
+        }
+    }
+    cycle
+}
+
+// The shared owner keeps an asynchronous callback alive through every
+// suspension. A mutable callback must keep using its original captures.
+fn relay_callback(text code, text original, bool borrowed, bool writable) -> text {
+    if writable {
+        if borrowed { return code; }
+        return "&mut { " + code + " }";
+    }
+    if borrowed { return "std::sync::Arc::clone(&p_" + original + ")"; }
+    "std::sync::Arc::new(" + code + ")"
+}
+
+// Declare the internal callback parameter and the argument that initializes
+// it in the ordinary entry point. Each chain allocates one read-only owner.
+fn relay_parameter(text name, text ty, bool writable) -> (text,text) {
+    if writable { return (name + ": &mut " + ty, "&mut " + name); }
+    (name + ": std::sync::Arc<" + ty + ">", "std::sync::Arc::new(" + name + ")")
+}

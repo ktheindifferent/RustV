@@ -955,3 +955,22 @@ pub(super) fn rv_propagation_code(
     code.push_str(" } })");
     code
 }
+
+#[cfg(not(rv_scanner))]
+pub(super) fn rv_relay_callback(code: String, original: String, borrowed: bool, writable: bool) -> String {
+    match (borrowed, writable) {
+        (true, true) => code,
+        (false, true) => format!("&mut {{ {code} }}"),
+        (true, false) => format!("std::sync::Arc::clone(&p_{original})"),
+        (false, false) => format!("std::sync::Arc::new({code})"),
+    }
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn rv_relay_parameter(name: String, ty: String, writable: bool) -> (String, String) {
+    if writable {
+        (format!("{name}: &mut {ty}"), format!("&mut {name}"))
+    } else {
+        (format!("{name}: std::sync::Arc<{ty}>"), format!("std::sync::Arc::new({name})"))
+    }
+}

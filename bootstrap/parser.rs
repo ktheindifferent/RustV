@@ -191,6 +191,7 @@ struct Scope {
     stored_body: bool,
     in_callback: bool,
     action: bool,
+    callback_refs: bool,
     uses: Option<function_values::Uses>,
     callback_body: usize,
     transfer: Option<usize>,
@@ -1810,9 +1811,9 @@ impl Parser {
                 {
                     let (code, shared) = syntax::rv_callback_pass(
                         name.clone(), arity as u64, *stateful, self.synchronous, forward,
-                        scope.action, || self.move_callback(scope, pos, &name),
+                        scope.action || scope.callback_refs, || self.move_callback(scope, pos, &name),
                     );
-                    if shared { self.shared_callbacks.insert(name); }
+                    if shared && !scope.callback_refs { self.shared_callbacks.insert(name); }
                     return Ok(code);
                 }
                 #[cfg(not(rv_scanner))]
@@ -1848,7 +1849,7 @@ impl Parser {
                             if self.move_callback(scope, pos, &name) {
                                 return Ok(format!("p_{name}"));
                             }
-                            self.shared_callbacks.insert(name.clone());
+                            if !scope.callback_refs { self.shared_callbacks.insert(name.clone()); }
                             return Ok(format!("{{ let relay = std::sync::Arc::clone(&p_{name}); async move |{args}| relay({args}).await }}"));
                         }
                         return Ok(format!("|{args}| p_{name}({args})"));
@@ -2081,6 +2082,10 @@ impl Parser {
                     return Err("spawned tasks need an owned function or a named function".into());
                 }
                 let inline = standard.is_some() || lantern.is_some() || declared.is_some();
+                let relay = scope.callback_refs && matches!(context, ArgumentContext::Ordinary)
+                    && self.declarations.callback_body(target);
+                let borrowed = relay && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)),
+                    Some(Binding::Callback { writable: stateful, .. }) if *stateful == writable);
                 let stored = self.stored_argument(scope);
                 if !stored { order.inline_callback(position); }
                 let callback = if !self.synchronous && declared.is_some_and(|slot| slot.writable) {
@@ -2111,7 +2116,9 @@ impl Parser {
                         return Err(format!("pass the callback to {}.{} by name", op.module, op.name));
                     }
                 }
-                args.push(callback);
+                args.push(if relay {
+                    syntax::rv_relay_callback(callback, self.words.all[start].clone(), borrowed, writable)
+                } else { callback });
             } else {
                 args.push(self.expression(scope, 0)?);
             }
@@ -2737,7 +2744,13 @@ impl Parser {
         } else {
             &target
         };
-        let prefix = if omitted { "__defaults_" } else { "" };
+        let relay = scope.callback_refs && self.declarations.callback_body(target);
+        let prefix = match (relay, omitted) {
+            (true, true) => "__relay___defaults_",
+            (true, false) => "__relay_",
+            (false, true) => "__defaults_",
+            _ => "",
+        };
         // The async entry remains available for spawn and stored values.
         let plain = self.synchronous || target.starts_with("::");
         let plan = call.plan(&self.declarations.typing.graph, builtin.then_some(target),
@@ -3931,7 +3944,7 @@ impl Parser {
     #[cfg(rv_scanner)]
     fn signature(&mut self, values: &mut Parameters, borrowed: bool) -> Result<String> {
         let start = self.words.pos;
-        let share = !values.exported && !borrowed;
+        let share = !values.exported && !borrowed && !values.scope.callback_refs;
         if share && self.headers.signature.as_ref().is_some_and(|h| h.matches(&self.words)) {
             // Parameter text and layout have no type IDs. Bind fresh slots
             // and record references at this declaration's own positions.
@@ -4216,6 +4229,7 @@ impl Parser {
         let target = owner.map_or_else(|| format!("rv_{name}"), |owner| super::methods::key(owner, &name));
         let interface = self.declarations.typing.interface(&target, None);
         let mut values = Parameters { interface, exported: abi.is_some(), ..Default::default() };
+        values.scope.callback_refs = !self.synchronous && self.declarations.callback_body(&target);
         if owner.is_none() { self.declarations.type_parameters(&name, parameters.len()); }
         self.expect("(")?;
         let mut prefix = String::new();
@@ -4333,7 +4347,9 @@ impl Parser {
                     "#[inline] #[doc(hidden)] pub fn __scalar_{entry} -> {result} {body}\n{wrapper}"
                 ));
             }
-            return Ok(self.definition(&target, signature, &entry, &result, &body));
+            return Ok(self.callback_definition(
+                &target, signature, &entry, &result, &body, &forwarding_types(), &params,
+            ));
         }
         // Keep the full arity entry point for function references, callbacks
         // and synchronous hosts. Omission has its own entry point so even
@@ -4345,6 +4361,7 @@ impl Parser {
             self.exports.push(helper.clone());
             ""
         };
+        let required = params.clone();
         let mut args = names.iter().map(|n| format!("p_{n}")).collect::<Vec<_>>();
         for (i, value) in defaults {
             let (binding, ty) = params[i].split_once(": ").unwrap();
@@ -4359,10 +4376,11 @@ impl Parser {
         let body = self.framed(declaration, &result, body, false);
         let types = forwarding_types();
         let wait = if self.synchronous { "" } else { ".await" };
-        let forward = format!("{{ {call_site}{helper}{types}({}){wait} }}", args.join(","));
-        let full = self.definition(&target, signature, &entry, &result, &forward);
+        let relay = if !self.synchronous && self.declarations.callback_body(&target) { "__relay_" } else { "" };
+        let forward = format!("{{ {call_site}{relay}{helper}{types}({}){wait} }}", args.join(","));
+        let full = self.callback_definition(&target, signature, &entry, &result, &forward, &types, &required);
         let helper = format!("{helper}{generics}({receiver}{})", params.join(","));
-        let omitted = self.definition(&target, signature, &helper, &result, &body);
+        let omitted = self.callback_definition(&target, signature, &helper, &result, &body, &types, &params);
         Ok(format!("{full}\n{omitted}"))
     }
 }

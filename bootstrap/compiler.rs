@@ -2230,6 +2230,15 @@ mod scanner {
         (result.p_cycle.0.iter().map(|&n| n as usize).collect(), Arc::unwrap_or_clone(result.p_active.0))
     }
 
+    pub(super) fn callback_edges(
+        words: &Arc<Vec<String>>, body: usize, lookup: impl Fn(usize) -> Option<u64>,
+    ) -> Vec<u64> {
+        rv_callback_edges(RvList(words.clone()), body as u64, |i| lookup(i as usize)).into_vec()
+    }
+
+    pub(super) fn callback_cycles(edges: Vec<Vec<u64>>) -> Vec<bool> {
+        rv_callback_cycles(RvList::new(edges.into_iter().map(RvList::new).collect())).into_vec()
+    }
     pub(super) fn call_body(
         words: &Arc<Vec<String>>,
         start: usize,

@@ -11,7 +11,7 @@ pub(super) struct Body {
 }
 
 #[cfg(rv_scanner)]
-pub(super) use super::scanner::{call_body, direct_calls};
+pub(super) use super::scanner::{call_body, callback_cycles, callback_edges, direct_calls};
 
 // A size of zero keeps the indirection. Charge each use separately to
 // bound branching as well as depth, even on a dense acyclic graph.
@@ -162,4 +162,73 @@ pub(super) fn scalar_wrapper(
         let forward = entry.replace("mut p_", "p_");
         format!("{signature} {forward} -> {result} {{ __scalar_{target}{types}({args}) }}\n")
     }
+}
+
+// The seed uses two iterative graph walks. The RustV pass finds
+// components in one traversal, with the same ordering of flags.
+#[cfg(not(rv_scanner))]
+pub(super) fn callback_cycles(edges: Vec<Vec<u64>>) -> Vec<bool> {
+    let n = edges.len();
+    let mut back = vec![Vec::new(); n];
+    let mut result = vec![false; n];
+    for (i, children) in edges.iter().enumerate() {
+        for &child in children {
+            if child < n as u64 {
+                back[child as usize].push(i);
+                result[i] |= i as u64 == child;
+            }
+        }
+    }
+    let mut seen = vec![false; n];
+    let mut order = Vec::new();
+    for root in 0..n {
+        let mut stack = vec![(root, false)];
+        while let Some((v, finished)) = stack.pop() {
+            if finished {
+                order.push(v);
+            } else if !std::mem::replace(&mut seen[v], true) {
+                stack.push((v, true));
+                for &w in &edges[v] {
+                    if w < n as u64 { stack.push((w as usize, false)); }
+                }
+            }
+        }
+    }
+    while let Some(root) = order.pop() {
+        let mut stack = vec![root];
+        while let Some(v) = stack.pop() {
+            if !std::mem::replace(&mut seen[v], false) { continue; }
+            if v != root {
+                result[root] = true;
+                result[v] = true;
+            }
+            stack.extend(back[v].iter().copied());
+        }
+    }
+    result
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn callback_edges(
+    words: &Arc<Vec<String>>, body: usize, lookup: impl Fn(usize) -> Option<u64>,
+) -> Vec<u64> {
+    if !words.get(body).is_some_and(|s| s == "{") { return Vec::new(); }
+    let mut level = 1;
+    let mut calls = Vec::new();
+    for i in body + 1..words.len() {
+        match words[i].as_str() {
+            "{" | "@{" => level += 1,
+            "}" => {
+                level -= 1;
+                if level == 0 { break; }
+            }
+            "(" | ":" if i > body + 1 && words[i-2] != "." => {
+                if words[i] == ":" && !words.get(i+1).is_some_and(|s| s == ":") { continue; }
+                if i > body + 2 && words[i-2] == ":" && words[i-3] == ":" { continue; }
+                if let Some(index) = lookup(i - 1) { calls.push(index); }
+            }
+            _ => {}
+        }
+    }
+    calls
 }

@@ -216,3 +216,60 @@ fn test_callback_emission_ranges() -> result<unit> {
         ok(())
     })
 }
+
+// Compare the cycle flags to a small transitive closure. A node must
+// have a nonempty return path, even if it can reach a different cycle.
+fn test_callback_cycles() -> result<unit> {
+    trials(|n| {
+        let count = 4;
+        let mut edges = list<list<int>>();
+        let mut reaches = [false;count*count];
+        for i in 0..count {
+            let mut row = list<int>();
+            for j in 0..count {
+                let index = i*count+j;
+                if ((n >> index) & 1) != 0 {
+                    push(row,j);
+                    reaches[index] = true;
+                }
+            }
+            push(edges,row);
+        }
+        for k in 0..count {
+            for i in 0..count {
+                for j in 0..count {
+                    if reaches[i*count+k] && reaches[k*count+j] { reaches[i*count+j] = true; }
+                }
+            }
+        }
+        test.equal(callback_cycles(edges),[for i in 0..count { reaches[i*count+i] }]);
+        test.equal(callback_cycles([[1],[2,4],[1],[0,3]]),[false,true,true,true]);
+        test.equal(callback_cycles([]),[]);
+        let words = ["{","send","(","x",")","{","other",":",":","<","T",">","(",")","}",
+            "obj",".","send","(",")","}","send","("];
+        let found = callback_edges(words,0,|i| {
+            if words[i]=="send" { return some(0); }
+            if words[i]=="other" { return some(1); }
+            none()
+        });
+        test.equal(found,[0,1]);
+        test.equal(callback_edges(words,list_len(words),|_| some(9)),[]);
+        ok(())
+    })
+}
+
+fn test_callback_parameter_ownership() -> result<unit> {
+    trials(|n| {
+        let name = "visit" + int_text(n);
+        let param = "p_" + name;
+        let ty = "impl Callback";
+        test.equal(relay_parameter(param,ty,true),(param+": &mut "+ty,"&mut "+param));
+        test.equal(relay_parameter(param,ty,false),
+            (param+": std::sync::Arc<"+ty+">","std::sync::Arc::new("+param+")"));
+        test.equal(relay_callback("x",name,true,true),"x");
+        test.equal(relay_callback("x",name,false,true),"&mut { x }");
+        test.equal(relay_callback("x",name,true,false),"std::sync::Arc::clone(&"+param+")");
+        test.equal(relay_callback("x",name,false,false),"std::sync::Arc::new(x)");
+        ok(())
+    })
+}
