@@ -11,6 +11,7 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 | Iterate UTF-8 in a borrowed byte window | `native.utf8_width`, `native.utf8_codepoint`, `native.utf8_previous` |
 | Convert editor positions | `native.utf8_to_utf16_index`, `native.utf16_to_utf8_index` |
 | Work with UTF-16 bytes | `native.utf16_width`, `native.utf16_codepoint`, `native.utf16_previous` |
+| [Read JSON without a heap](../../docs/api/native.md#read-json-without-a-heap) | `native.json_index`, `native.json_member`, `native.json_token`, `native.json_string` |
 | Copy a bounded window | `native.slice`, `native.region`, `native.length` |
 | Swap two samples and check the result | `native.view`, `native.u16`, `native.swap` |
 | Write and verify an unsigned header | `native.little_endian`, `native.put_u8`, `native.put_u16` |

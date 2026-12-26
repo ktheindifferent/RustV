@@ -124,6 +124,81 @@ Count scalars over the complete view. Each valid pair counts once. Odd byte coun
 
 Write a scalar and return the number of bytes written. An invalid scalar or insufficient space leaves the whole buffer unchanged and returns zero. No terminator is appended.
 
+## Read JSON without a heap
+
+A loader or device can read [JSON](https://www.rfc-editor.org/rfc/rfc8259.html)
+from a borrowed byte window without allocating a tree. This example needs
+at least 44 bytes of index space and two output bytes. Keep both buffers
+separate from each other and from the input.
+
+```rustv
+use native;
+
+export fn configuration(native.Buffer table, native.Buffer output) -> bool {
+    let input = b"{\"mode\":\"on\"}";
+    let some(layout) = native.json_index(input,table) else { return false; };
+    if layout != native.JsonIndex(3,44,1) || layout.bytes > native.capacity(table) { return false; }
+    let entries = native.view(table);
+    let some(id) = native.json_member(input,entries,0,b"mode") else { return false; };
+    let some(value) = native.json_token(input,entries,id) else { return false; };
+    if value != native.JsonToken(8,12,3) || native.capacity(output) < 2 { return false; }
+    let quoted = native.slice(input,value.start,value.end-value.start);
+    if native.json_string(quoted,output) != some(2) { return false; }
+    return native.equal(native.slice(native.view(output),0,2),b"on");
+}
+```
+
+### `native.JsonIndex`
+
+`tokens` counts every value and object key. `bytes` is the required table
+capacity, eight header bytes plus twelve bytes per token. `depth` is the
+largest number of simultaneously open arrays and objects. A scalar root
+has depth zero.
+
+### `native.JsonToken`
+
+`start` and `end` select the half-open byte range of the original value,
+including quotes or delimiters. `next` is the index after the whole value,
+including its descendants. A number retains its original digits and exponent.
+
+### `native.json_index`
+
+Validate exactly one UTF-8 JSON value. Pass a zero-length table to measure
+the required space. A short buffer still returns the exact size for a
+valid document. Retry with enough space before using the table. Discard
+partial output on failure. The two windows must not overlap.
+
+The input may contain up to 2,147,483,647 bytes, 178,956,969 tokens and
+64 open containers. The accepted whitespace bytes are space,
+tab, CR and LF. Reject invalid UTF-8, unmatched surrogate escapes,
+trailing commas and trailing non-whitespace. Object keys retain their
+source order and duplicates.
+
+### `native.json_token`
+
+Use the same unchanged input and completed index throughout traversal.
+Start at position zero. For an array, start at the following position
+and step by each element's `next` until reaching the array's `next`.
+An object alternates string keys with values. Out-of-range positions,
+invalid byte ranges and non-advancing links return `none()`. Rebuild an
+index from the document before using data from untrusted storage.
+
+### `native.json_member`
+
+Pass an object position and an unquoted UTF-8 key. Return the position
+of its value only when exactly one direct member has that name. Escaped
+and literal spellings compare by Unicode scalar, without normalization.
+A missing key, ambiguous key or non-object returns `none()`.
+
+### `native.json_string`
+
+Pass the exact quoted token and a separate buffer. Decode escapes,
+including surrogate pairs, and return the number of UTF-8 bytes required.
+There is no trailing terminator. A short buffer receives a prefix ending
+on a character boundary. Retry before reading the whole result. Invalid
+strings and overlapping windows return `none()`. Discard partial output
+after an error.
+
 ## Copy a bounded window
 
 Pass a source with at least eight bytes and a destination with room for four. This example refuses shared bytes before copying the second group of four bytes into the start of the destination. An invalid window is empty, so check the lengths before using it.

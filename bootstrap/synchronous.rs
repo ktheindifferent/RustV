@@ -151,6 +151,7 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
     };
     let mut sources = vec![
         (Path::new("core/native/native_fields.rv"), include_str!("../core/native/native_fields.rv")),
+        (Path::new("core/native/native_json.rv"), include_str!("../core/native/native_json.rv")),
         (Path::new("core/native/native_checksum.rv"), include_str!("../core/native/native_checksum.rv")),
         (Path::new("core/native/native_boot.rv"), include_str!("../core/native/native_boot.rv")),
         (Path::new("core/native/native_acpi.rv"), include_str!("../core/native/native_acpi.rv")),

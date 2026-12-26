@@ -132,6 +132,23 @@ Run `python3 tools/contracts.py kernel.acpi stdlib.uefi --stage 2 --cases 256`. 
 
 Run `python3 tools/contracts.py kernel.pci stdlib.uefi --stage 2 --cases 256` and `make check-os`. The boot checks in `tests/programs/kernel/native_pci.rv` and `tests/programs/kernel/uefi_qemu.rv` cover q35 without display, with VGA and with a PCIe root port, xHCI and a downstream virtio function. The [kernel guide](../docs/kernels.md#collect-pci-devices) reproduces the expanded configuration.
 
+## Borrowed JSON
+
+[Native JSON](../core/native/native_json.rv) indexes an immutable input
+and seals the table only on a complete parse. The scanner tracks container
+kinds in a 64-bit word. Open records temporarily store parent offsets, so
+the zero-capacity sizing pass needs neither recursion nor a separate array.
+Keys are tokens. Duplicate spellings remain visible to traversal and
+`native.json_member` rejects ambiguous decoded keys. Offsets are checked
+on lookup. The table is a work buffer and must stay paired with the same
+input. Rebuild it if either window changed.
+
+Run `python3 tools/contracts.py kernel.json kernel.fields --stage 2 --cases 2048`
+for [buffer and document checks](../tests/contracts/kernel/json.rv).
+An independent comparison against a strict UTF-8 JSON decoder agreed on
+54,085 documents including truncations, Unicode boundaries and the
+documented 64-container limit.
+
 ## Packed record generation
 
 `core/packed/packed.rv` parses `.rvp` files with `std source`. It checks overlap by physical bit position because adjacent low-first and high-first fields can share a byte. The private `packed.Layout` is the boundary between source text and the emitter. Only validated names and normalized numbers enter generated RustV. Preserve the signed-width and full-record preflight before any native store. Both writers leave padding intact.

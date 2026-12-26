@@ -3240,6 +3240,14 @@ The physical PML4 address, width and allocation counts from `native.x64_stats`. 
 
 `int root` · `int physical_bits` · `int capacity` · `int tables` · `int small` · `int large` · `int huge`
 
+### `native.JsonIndex`
+
+The [JSON indexing pass](api/native.md#read-json-without-a-heap) counts `int tokens`, reports the required table capacity in `int bytes` and records the maximum nesting in `int depth`. Check the byte count against the supplied buffer before using the table.
+
+### `native.JsonToken`
+
+A [JSON token](api/native.md#read-json-without-a-heap) spans input bytes from `int start` up to but excluding `int end`. Use `int next` as the next token position after this entire subtree.
+
 ### `native.Png`
 
 The [PNG layout](api/native.md#load-and-save-png-images-without-a-heap) reports the original bit depth per sample and the color type number. Grayscale uses 0, RGB uses 2, indexed color uses 3, grayscale with alpha uses 4 and RGBA uses 6. `transparency` indicates an alpha channel or transparency chunk even if every pixel happens to be opaque. `pixels` counts RGBA8 **bytes** and `scratch` counts temporary bytes.

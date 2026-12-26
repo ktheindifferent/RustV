@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 8259 in borrowed memory. Validate in one iterative pass. With a
+// short table this pass still reports the exact size of a complete index.
+use native;
+
+copy struct JsonIndex(int tokens, int bytes, int depth);
+copy struct JsonToken(int start, int end, int next);
+
+// Only the four JSON whitespace bytes are separators.
+fn _json_space(native.View data, mut int at) -> int {
+    while at < native.length(data) {
+        let c = native.u8(data,at);
+        if c != 32 && c != 9 && c != 10 && c != 13 { break; }
+        at += 1;
+    }
+    at
+}
+
+// Fast-path ASCII and use the SDK's strict decoder for every multi-byte scalar.
+fn _json_scalar(native.View data, int at) -> option<(int,int)> {
+    if at >= native.length(data) { return none(); }
+    let head = native.u8(data,at);
+    if head < 128 { return some((head,at+1)); }
+    let value = native.utf8_codepoint(data,at)?;
+    some((value,at+native.utf8_width(data,at)))
+}
+
+// Read the four hex digits after a Unicode escape.
+fn _json_hex(native.View data, int at) -> option<int> {
+    if !contains_range(native.length(data),at,4) { return none(); }
+    let mut value = 0;
+    for i in 0..4 {
+        let c = native.u8(data,at+i);
+        let lower = c | 32;
+        if c >= 48 && c <= 57 { value = value*16 + (c-48); }
+        else if lower >= 97 && lower <= 102 { value = value*16 + (lower-87); }
+        else { return none(); }
+    }
+    some(value)
+}
+
+// Decode one string character, combining a high and low surrogate only
+// when the two adjacent escapes form a complete scalar.
+fn _json_char(native.View data, int at) -> option<(int,int)> {
+    let n = native.length(data);
+    if at >= n { return none(); }
+    let c = native.u8(data,at);
+    if c < 32 || c == 34 { return none(); }
+    if c != 92 { return _json_scalar(data,at); }
+    if n-at < 2 { return none(); }
+    let code = native.u8(data,at+1);
+    if code != 117 {
+        let value = match code {
+            34 | 47 | 92 { code }
+            98 { 8 }
+            102 { 12 }
+            110 { 10 }
+            114 { 13 }
+            116 { 9 }
+            _ { return none(); }
+        };
+        return some((value,at+2));
+    }
+    let high = _json_hex(data,at+2)?;
+    if high < 0xd800 || high > 0xdfff { return some((high,at+6)); }
+    if high >= 0xdc00 || n-at < 12 || native.u8(data,at+6) != 92 ||
+       native.u8(data,at+7) != 117 { return none(); }
+    let low = _json_hex(data,at+8)?;
+    if low < 0xdc00 || low > 0xdfff { return none(); }
+    some((65536+((high-0xd800)<<10)+(low-0xdc00),at+12))
+}
+
+// Return the cursor after the closing quote. Ordinary ASCII takes one
+// byte per character and requires neither conversion nor copying.
+fn _json_quoted(native.View data, int start) -> option<int> {
+    let mut at = start+1;
+    while at < native.length(data) {
+        let c = native.u8(data,at);
+        if c == 34 { return some(at+1); }
+        if c >= 32 && c < 128 && c != 92 { at += 1; }
+        else { at = _json_char(data,at)?.1; }
+    }
+    none()
+}
+
+// Encode a validated scalar. A short window skips the complete character
+// and retains the exact required byte count.
+fn _json_emit(native.Buffer output, int at, int scalar) -> int {
+    let written = native.put_utf8(output,at,scalar);
+    if written != 0 { return at+written; }
+    at + (if scalar < 128 { 1 } else if scalar < 2048 { 2 }
+          else if scalar < 65536 { 3 } else { 4 })
+}
+
+// Decode exactly one quoted string to UTF-8. A larger return value than
+// the supplied capacity asks the caller to retry with that many bytes.
+fn json_string(native.View quoted, native.Buffer output) -> option<int> {
+    let n = native.length(quoted);
+    if n < 2 || n > 0x7fffffff || native.u8(quoted,0) != 34 ||
+       native.u8(quoted,n-1) != 34 || native.overlaps(quoted,native.view(output)) { return none(); }
+    let mut used = 0;
+    let mut at = 1;
+    while at < n-1 {
+        let (scalar,next) = _json_char(quoted,at)?;
+        used = _json_emit(output,used,scalar);
+        at = next;
+    }
+    if at != n-1 { return none(); }
+    some(used)
+}
+
+// Compare a quoted object key with an unescaped UTF-8 name by scalar,
+// so escaped spellings of the same member cannot bypass ambiguity checks.
+fn _json_name(native.View data, JsonToken token, native.View name) -> bool {
+    if token.end-token.start < 2 || native.u8(data,token.start) != 34 ||
+       native.u8(data,token.end-1) != 34 { return false; }
+    let mut i = token.start+1;
+    let mut j = 0;
+    while i < token.end-1 {
+        let some((x,a)) = _json_char(data,i) else { return false; };
+        let some((y,b)) = _json_scalar(name,j) else { return false; };
+        if x != y { return false; }
+        i = a;
+        j = b;
+    }
+    i == token.end-1 && j == native.length(name)
+}
+
+// Consume decimal digits without converting the number or rounding it.
+fn _json_digits(native.View data, mut int at) -> int {
+    while at < native.length(data) {
+        let c = native.u8(data,at);
+        if c < 48 || c > 57 { break; }
+        at += 1;
+    }
+    at
+}
+
+// Check the sign, integer, fraction and exponent independently. The
+// enclosing value parser rejects a digit left after a leading zero.
+fn _json_number(native.View data, int start) -> option<int> {
+    let n = native.length(data);
+    let mut at = start;
+    if native.u8(data,at) == 45 { at += 1; }
+    if at >= n { return none(); }
+    if native.u8(data,at) == 48 { at += 1; }
+    else {
+        let end = _json_digits(data,at);
+        if end == at { return none(); }
+        at = end;
+    }
+    if at < n && native.u8(data,at) == 46 {
+        let end = _json_digits(data,at+1);
+        if end == at+1 { return none(); }
+        at = end;
+    }
+    if at < n && (native.u8(data,at)|32) == 101 {
+        at += 1;
+        if at < n && (native.u8(data,at) == 43 || native.u8(data,at) == 45) { at += 1; }
+        let end = _json_digits(data,at);
+        if end == at { return none(); }
+        at = end;
+    }
+    some(at)
+}
+
+// Return the position after a scalar token. Compare exactly the literal
+// length and leave delimiters to the state machine.
+fn _json_value(native.View data, int start) -> option<int> {
+    let c = native.u8(data,start);
+    if c == 34 { return _json_quoted(data,start); }
+    if c == 116 || c == 102 || c == 110 {
+        let word = if c == 116 { b"true" } else if c == 102 { b"false" } else { b"null" };
+        let size = native.length(word);
+        if !native.equal(native.slice(data,start,size),word) { return none(); }
+        return some(start+size);
+    }
+    _json_number(data,start)
+}
+
+// Write one twelve-byte entry in source order. A container temporarily
+// borrows its end field for the parent link until its closing delimiter.
+fn _json_record(native.Buffer table, int offset, int start, int end, int next) {
+    native.put_u32(table,offset,start);
+    native.put_u32(table,offset+4,end);
+    native.put_u32(table,offset+8,next);
+}
+
+// Index one UTF-8 value with at most 64 open arrays or objects. The
+// container kind stack fits in one unsigned word. Zero capacity performs
+// the same validation and reports the final index size without writing.
+fn json_index(native.View data, native.Buffer table) -> option<JsonIndex> {
+    let n = native.length(data);
+    let limit = native.capacity(table);
+    if n > 0x7fffffff || native.overlaps(data,native.view(table)) { return none(); }
+    // Seal the header only after consuming the last non-space byte.
+    if limit >= 4 { native.put_u32(table,0,0); }
+    let mut at = _json_space(data,0);
+    let mut count = 0;
+    let mut parent = 0;
+    let mut stack = 0;
+    let mut depth = 0;
+    let mut peak = 0;
+    loop {
+        if at == n || count >= 178956969 { return none(); }
+        let c = native.u8(data,at);
+        let offset = 8+count*12;
+        count += 1;
+        let mut opened = c == 91 || c == 123;
+        if opened {
+            if depth == 64 { return none(); }
+            stack = (stack<<1) | (if c == 123 { 1 } else { 0 });
+            depth += 1;
+            if depth > peak { peak = depth; }
+            if offset+12 <= limit {
+                _json_record(table,offset,at,parent,0);
+                parent = offset;
+            }
+            at += 1;
+        } else {
+            let end = _json_value(data,at)?;
+            if offset+12 <= limit { _json_record(table,offset,at,end,count); }
+            at = end;
+        }
+        // A completed value can close any number of ancestors. A comma
+        // always commits to another key or value, never an empty tail.
+        loop {
+            at = _json_space(data,at);
+            if depth == 0 {
+                if at != n { return none(); }
+                let needed = 8+count*12;
+                if needed <= limit {
+                    native.put_u32(table,4,n);
+                    native.put_u32(table,0,count);
+                }
+                return some(JsonIndex(count,needed,peak));
+            }
+            if at == n { return none(); }
+            let object = (stack&1) != 0;
+            let close = if object { 125 } else { 93 };
+            if native.u8(data,at) == close {
+                at += 1;
+                if 8+count*12 <= limit {
+                    let prior = native.u32(native.view(table),parent+4);
+                    native.put_u32(table,parent+4,at);
+                    native.put_u32(table,parent+8,count);
+                    parent = prior;
+                }
+                stack = stack>>1;
+                depth -= 1;
+                opened = false;
+                continue;
+            }
+            if !opened {
+                if native.u8(data,at) != 44 { return none(); }
+                at = _json_space(data,at+1);
+            }
+            if object {
+                if at == n || native.u8(data,at) != 34 || count >= 178956969 { return none(); }
+                let end = _json_quoted(data,at)?;
+                let key = 8+count*12;
+                count += 1;
+                if key+12 <= limit { _json_record(table,key,at,end,count); }
+                at = _json_space(data,end);
+                if at == n || native.u8(data,at) != 58 { return none(); }
+                at = _json_space(data,at+1);
+            }
+            break;
+        }
+    }
+}
+
+// Locate one token in the unchanged input and index. Check both byte
+// bounds and forward progress even if the table was subsequently damaged.
+fn json_token(native.View data, native.View table, int position) -> option<JsonToken> {
+    let n = native.length(data);
+    if native.length(table) < 20 || native.u32(table,4) != n { return none(); }
+    let count = native.u32(table,0);
+    if count > (native.length(table)-8)/12 || position >= count { return none(); }
+    let offset = 8+position*12;
+    let start = native.u32(table,offset);
+    let end = native.u32(table,offset+4);
+    let next = native.u32(table,offset+8);
+    if start >= end || end > n || next <= position || next > count { return none(); }
+    some(JsonToken(start,end,next))
+}
+
+// Find exactly one direct member by decoded UTF-8 name. Skip nested
+// values using next. An absent or ambiguous name returns none().
+fn json_member(native.View data, native.View table, int object, native.View name) -> option<int> {
+    let root = json_token(data,table,object)?;
+    if native.u8(data,root.start) != 123 { return none(); }
+    let mut i = object+1;
+    let mut found = none::<int>();
+    while i < root.next {
+        let key = json_token(data,table,i)?;
+        if key.next != i+1 || key.next >= root.next || native.u8(data,key.start) != 34 {
+            return none();
+        }
+        let value = json_token(data,table,i+1)?;
+        if value.next > root.next { return none(); }
+        if _json_name(data,key,name) {
+            if is_some(found) { return none(); }
+            found = some(i+1);
+        }
+        i = value.next;
+    }
+    found
+}

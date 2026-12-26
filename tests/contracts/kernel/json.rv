@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Read a mixed document through the public token API, including escaped
+// keys, a nested value and a decimal that stays in the source window.
+export fn test_kernel_json_members(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let doc = b" \n{\"a\\u002fb\":[true, {\"d\":-13.5e+2},null],\"\\uD83D\\uDE80\":\"\\ud83d\\ude80\\n\"}\t";
+    let plan = native.JsonIndex(10,128,3);
+    let small = n%128;
+    if native.json_index(doc,native.region(out,0,small)) != some(plan) || !guard(out,small) ||
+       native.json_token(doc,native.view(out),0) != none() {
+        return violation(report,b"short table published");
+    }
+    if native.json_index(doc,out) != some(plan) || !guard(out,128) {
+        return violation(report,b"index length or depth");
+    }
+    let table = native.view(out);
+    let some(array_value) = native.json_token(doc,table,2) else {
+        return violation(report,b"missing array");
+    };
+    if array_value.next != 8 || native.u8(doc,array_value.start) != 91 ||
+       native.u8(doc,array_value.end-1) != 93 ||
+       native.json_member(doc,table,0,b"a/b") != some(2) ||
+       native.json_member(doc,table,0,hex"f09f9a80") != some(9) ||
+       native.json_member(doc,table,0,b"d") != none() ||
+       native.json_member(doc,table,4,b"d") != some(6) ||
+       native.json_member(doc,table,2,b"d") != none() ||
+       native.json_member(doc,table,0,b"a") != none() ||
+       native.json_member(doc,table,0,hex"c0af") != none() ||
+       native.json_token(doc,table,~0) != none() ||
+       native.json_token(b"{}",table,0) != none() {
+        return violation(report,b"member scope, key spelling or window");
+    }
+    let some(value) = native.json_token(doc,table,6) else {
+        return violation(report,b"missing decimal");
+    };
+    if !native.equal(native.slice(doc,value.start,value.end-value.start),b"-13.5e+2") {
+        return violation(report,b"decimal span");
+    }
+    let some(note) = native.json_token(doc,table,9) else {
+        return violation(report,b"missing string");
+    };
+    let raw = native.slice(doc,note.start,note.end-note.start);
+    if native.json_string(raw,work) != some(5) ||
+       !native.equal(native.slice(native.view(work),0,5),hex"f09f9a800a") || !guard(work,5) {
+        return violation(report,b"surrogates or newline");
+    }
+    // A value with a backward or out-of-range next link must not loop.
+    native.put_u32(out,8+2*12+8,if n%2 == 0 { 2 } else { 11 });
+    if native.json_member(doc,table,0,b"a/b") != none() || native.json_token(doc,table,2) != none() {
+        return violation(report,b"damaged index");
+    }
+    let duplicate = b"{\"\":false,\"x\":true,\"\\u0078\":0}";
+    if native.json_index(duplicate,out) == none() ||
+       native.json_member(duplicate,table,0,b"") != some(2) ||
+       native.json_member(duplicate,table,0,b"x") != none() {
+        return violation(report,b"duplicate or empty key");
+    }
+    return 0;
+}
+
+// Probe the 64-container limit in both sizing and indexing mode. Close
+// exactly the generated number of arrays, then remove the final byte.
+export fn test_kernel_json_depth(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let depth = n%70;
+    native.fill_u8(work,0,depth,91);
+    native.put_u8(work,depth,48);
+    native.fill_u8(work,depth+1,depth,93);
+    let raw = native.slice(native.view(work),0,2*depth+1);
+    let bytes = 8+12*(depth+1);
+    let plan = if depth <= 64 { some(native.JsonIndex(depth+1,bytes,depth)) } else { none() };
+    if native.json_index(raw,work) != none() ||
+       native.json_index(raw,native.region(out,0,0)) != plan ||
+       native.json_index(raw,out) != plan || !guard(out,bytes) {
+        return violation(report,b"nesting or overlapping index buffer");
+    }
+    if depth <= 64 {
+        for i in 0..depth+1 {
+            let token = native.JsonToken(i,2*depth+1-i,depth+1);
+            if native.json_token(raw,native.view(out),i) != some(token) {
+                return violation(report,b"container bounds");
+            }
+        }
+    }
+    if native.json_index(native.slice(raw,0,2*depth),out) != none() {
+        return violation(report,b"incomplete array");
+    }
+    return 0;
+}
+
+// Verify all JSON escapes, multibyte output and exact short-buffer
+// behavior. Never copy a partial scalar into the available tail.
+export fn test_kernel_json_strings(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let escaped = b"\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0000\\u03bb\\u20AC\\udbff\\udfff\"";
+    let expected = hex"225c2f080c0a0d0900cebbe282acf48fbfbf";
+    let limit = n%19;
+    let used = if limit < 10 { limit } else if limit < 11 { 9 }
+               else if limit < 14 { 11 } else if limit < 18 { 14 } else { 18 };
+    if native.json_string(escaped,native.region(out,0,limit)) != some(18) ||
+       !native.equal(native.slice(native.view(out),0,used),native.slice(expected,0,used)) ||
+       !guard(out,used) {
+        return violation(report,b"escaped string boundary");
+    }
+    let plain = hex"22c280dfbfe0a080ed9fbfee8080f0908080f48fbfbf22";
+    if native.json_string(plain,work) != some(native.length(plain)-2) ||
+       !native.equal(native.slice(native.view(work),0,native.length(plain)-2),
+                     native.slice(plain,1,native.length(plain)-2)) {
+        return violation(report,b"raw UTF-8 round trip");
+    }
+    native.copy(work,0,plain,0,native.length(plain));
+    if native.json_string(native.slice(native.view(work),0,native.length(plain)),work) != none() {
+        return violation(report,b"overlapping text");
+    }
+    return 0;
+}
+
+// A generated mutation of a quoted byte must be accepted precisely when
+// it is a printable single-byte scalar other than a quote or backslash.
+export fn test_kernel_json_rejection(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let c = n&255;
+    native.put_u8(work,0,34);
+    native.put_u8(work,1,c);
+    native.put_u8(work,2,34);
+    let one = native.slice(native.view(work),0,3);
+    let valid = c >= 32 && c < 128 && c != 34 && c != 92;
+    if is_some(native.json_index(one,out)) != valid || is_some(native.json_string(one,out)) != valid {
+        return violation(report,b"quoted byte classification");
+    }
+    let invalid = match n%28 {
+        0 { b"" } 1 { b"[" } 2 { b"[,]" } 3 { b"[1,]" } 4 { b"{\"k\":1,}" }
+        5 { b"{k:1}" } 6 { b"{\"k\" 1}" } 7 { b"{\"k\":1 \"z\":2}" }
+        8 { b"tru" } 9 { b"true false" } 10 { b"-" } 11 { b"01" }
+        12 { b"[1.]" } 13 { b"0e-" } 14 { b"nullx" } 15 { b"\"\\x20\"" }
+        16 { b"\"\\uDe00\"" } 17 { b"\"\\uD800\\uDFFF" } 18 { b"\"\\uD800\\u0041\"" }
+        19 { b"\"\\u00x0\"" } 20 { hex"22c0af22" } 21 { hex"22eda08022" }
+        22 { hex"22f490808022" } 23 { b"\"\\u1\"" } 24 { b"\"\\\"" }
+        25 { b"[null}" } 26 { b"\"\\ud800\"" } _ { b"[1 2]" }
+    };
+    if native.json_index(invalid,out) != none() || native.json_string(invalid,out) != none() {
+        return violation(report,b"accepted malformed token");
+    }
+    return 0;
+}
