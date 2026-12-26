@@ -434,6 +434,14 @@ covers command editing, file reads across callbacks and an unpaged boot.
 
 `core/uefi/uefi_virtio.rv` implements the legacy PCI register sequence in the second loader page. `core/native/native_virtio.rv` plans, stages and verifies reads using the [VirtIO specification](https://docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.html) sections 2.7, 4.1 and 5.2. Retain two separate 36 KiB banks so callbacks never borrow memory that a device may modify. Check base alignment, descriptor addresses, index, head, exact written length and status before exposing data. A read-only transport can still DMA into guest memory. Use trusted devices and keep the current identity-mapped QEMU scope.
 
+The split ring is a little-endian memory image even on a big-endian test
+host. Use `_little_uint` and `put_uint` in `core/native/native_virtio.rv`.
+Convert the final available cursor before its single native word store.
+Read the submitted bytes independently with the bytewise helpers in
+`tests/contracts/kernel_support.rv`. A native word round trip can hide
+two opposite mistakes. Reproduce with
+`python3 tests/sdk/kernel_byte_order.py kernel.virtio --stage 2 --cases 256 --seed 1324137`.
+
 Run `python3 tools/contracts.py kernel.virtio stdlib.uefi --stage 2 --cases 256` and `make check-os`. The queue size exposed by legacy PCI may differ from the QEMU command line. Use the size read from the device. `tests/programs/kernel/native_virtio.rv` runs past that ring length and the host forces a 16-bit index wrap. `examples/os/disk_file.rv` shares GPT recovery, FAT streaming and display across the two named entries. The command validates `--entry` as a RustV identifier before renaming the kernel token in its adapter. Archive inputs retain object symbol lookup.
 
 ## ATA and block access

@@ -28,7 +28,7 @@ fn virtio_init(native.Buffer dma, int entries) -> bool {
     let some(q) = virtio_queue(entries,1) else { return false; };
     if native.capacity(dma) < q.bytes { return false; }
     native.fill_u8(dma,0,q.bytes,0);
-    native.put_u16(dma,q.available,1);
+    put_uint(dma,q.available,1,2,true);
     true
 }
 
@@ -40,10 +40,10 @@ fn _virtio_fits(int capacity, int base, VirtioQueue q) -> bool {
 
 // Encode one 16-byte split-ring descriptor, in little endian order.
 fn _virtio_descriptor(native.Buffer dma, int at, int physical, int size, int flags, int next) {
-    native.put_u64(dma,at,physical);
-    native.put_u32(dma,at+8,size);
-    native.put_u16(dma,at+12,flags);
-    native.put_u16(dma,at+14,next);
+    put_uint(dma,at,physical,8,true);
+    put_uint(dma,at+8,size,4,true);
+    put_uint(dma,at+12,flags,2,true);
+    put_uint(dma,at+14,next,2,true);
 }
 
 // Stage a read for a stopped or quiescent queue. The transport must
@@ -55,28 +55,30 @@ fn virtio_submit(native.Buffer dma, int base, int entries, int sectors, int lba,
         return none();
     }
     let data = native.view(dma);
-    let index = native.u16(data,q.available+2);
-    if native.u16(data,q.available) != 1 || native.u16(data,q.used+2) != index { return none(); }
+    let index = _little_uint(data,q.available+2,2);
+    if _little_uint(data,q.available,2) != 1 || _little_uint(data,q.used+2,2) != index { return none(); }
     // IN = 0, reserved = 0. Clear the destination before offering the
     // chain so a short device write cannot expose an earlier sector.
-    native.put_u64(dma,q.header,0);
-    native.put_u64(dma,q.header+8,lba);
+    put_uint(dma,q.header,0,8,true);
+    put_uint(dma,q.header+8,lba,8,true);
     native.put_u8(dma,q.header+16,255);
     native.fill_u8(dma,q.payload,count*512,0);
     _virtio_descriptor(dma,0,base+q.header,16,1,1);
     _virtio_descriptor(dma,16,base+q.payload,count*512,3,2);
     _virtio_descriptor(dma,32,base+q.header+16,1,2,0);
-    native.put_u16(dma,q.available+4+2*(index%entries),0);
+    put_uint(dma,q.available+4+2*(index%entries),0,2,true);
     let next = (index+1) & 65535;
-    native.put_u16(dma,q.available+2,next);
+    // Keep the cursor update a single native word operation.
+    let cursor = if native.little_endian() { next } else { (next>>8) | ((next&255)<<8) };
+    native.put_u16(dma,q.available+2,cursor);
     some(next)
 }
 
 // Compare a completed descriptor against the driver's original allocation.
 // Do not follow addresses, lengths or next indices supplied by the device.
 fn _virtio_matches(native.View dma, int at, int physical, int size, int flags, int next) -> bool {
-    native.u64(dma,at) == physical && native.u32(dma,at+8) == size &&
-        native.u16(dma,at+12) == flags && native.u16(dma,at+14) == next
+    _little_uint(dma,at,8) == physical && _little_uint(dma,at+8,4) == size &&
+        _little_uint(dma,at+12,2) == flags && _little_uint(dma,at+14,2) == next
 }
 
 // Borrow the exact payload after the transport observes the expected
@@ -88,10 +90,10 @@ fn virtio_complete(native.View dma, int base, int entries, int index, int lba, i
     if index > 65535 || !_virtio_fits(native.length(dma),base,q) { return empty; }
     let slot = (index + 65535) % entries;
     let used = q.used+4+8*slot;
-    if native.u16(dma,q.available) != 1 || native.u16(dma,q.available+2) != index ||
-        native.u16(dma,q.available+4+2*slot) != 0 || native.u16(dma,q.used+2) != index ||
-        native.u32(dma,used) != 0 || native.u32(dma,used+4) != count*512+1 ||
-        native.u64(dma,q.header) != 0 || native.u64(dma,q.header+8) != lba ||
+    if _little_uint(dma,q.available,2) != 1 || _little_uint(dma,q.available+2,2) != index ||
+        _little_uint(dma,q.available+4+2*slot,2) != 0 || _little_uint(dma,q.used+2,2) != index ||
+        _little_uint(dma,used,4) != 0 || _little_uint(dma,used+4,4) != count*512+1 ||
+        _little_uint(dma,q.header,8) != 0 || _little_uint(dma,q.header+8,8) != lba ||
         native.u8(dma,q.header+16) != 0 ||
         !_virtio_matches(dma,0,base+q.header,16,1,1) ||
         !_virtio_matches(dma,16,base+q.payload,count*512,3,2) ||

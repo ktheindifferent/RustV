@@ -3021,6 +3021,7 @@ your Rust toolchain. For a rustup installation use
 ```sh
 python3 tests/sdk/kernel_byte_order.py --stage 2 --cases 128 --seed 1154137
 python3 tests/sdk/kernel_byte_order.py kernel.ata kernel.partitions kernel.fat kernel.fault --replay 0
+python3 tests/sdk/kernel_byte_order.py kernel.virtio --stage 2 --cases 256 --seed 1324137
 ```
 
 The [big-endian check](../tests/sdk/kernel_byte_order.py) runs the same

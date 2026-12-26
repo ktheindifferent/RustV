@@ -2483,7 +2483,7 @@ Build a description of a copy from an input offset to an output offset with a by
 
 ## Read a VirtIO block queue
 
-The [x64 file reader](../kernels.md#read-a-virtio-disk) uses a returning callback. The kernel gets no raw pointers. A memory-backed transport can exercise the same split-ring format by providing physical addresses as integers. This example stages a read, simulates one device completion, validates it and asks to stop. Use the block transport's DMA fences and notifications on a real device.
+The [x64 file reader](../kernels.md#read-a-virtio-disk) uses a returning callback. The kernel gets no raw pointers. A memory-backed transport can exercise the same split-ring format by providing physical addresses as integers. Read and write multibyte fields in little-endian order on every host. This example stages a read, simulates one device completion, validates it and asks to stop. Use the block transport's DMA fences and notifications on a real device.
 
 ```rustv
 use native;
@@ -2498,9 +2498,9 @@ export fn simulate(native.Buffer pages) -> int {
     if native.virtio_control(open,reply,pages,4096) != some(135) { return 4; }
     native.put_u8(pages,q.payload,77);
     native.put_u8(pages,q.header+16,0);
-    native.put_u32(pages,q.used+4,0);
-    native.put_u32(pages,q.used+8,513);
-    native.put_u16(pages,q.used+2,1);
+    native.put_uint(pages,q.used+4,0,4,true);
+    native.put_uint(pages,q.used+8,513,4,true);
+    native.put_uint(pages,q.used+2,1,2,true);
     let sector = native.virtio_complete(native.view(pages),4096,8,1,7,1);
     if native.length(sector)!=512 || native.u8(sector,0)!=77 { return 5; }
     let some(done) = native.virtio_event(1,8,16,7,sector) else { return 6; };

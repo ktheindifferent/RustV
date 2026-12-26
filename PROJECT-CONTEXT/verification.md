@@ -1429,7 +1429,9 @@ and reuse. The callback reserves 0 through 127 for exits, so the last
 readable sector in its reply format is `~0-128`. Compare the entire queue
 with a saved copy after an unencodable request, an overflowing physical
 address or a second read while the first is pending. Try 511, 512 and
-513 bytes to distinguish a length fault from a valid sector.
+513 bytes to distinguish a length fault from a valid sector. For the
+[ring byte order](kernels.md#virtio-block-reads), compare the raw request
+and completion on both x64 and PowerPC64.
 
 The manifest uses `kernel.native.` for native entries and `kernel.`
 for the other kernels. Link a function to the case that checks its
