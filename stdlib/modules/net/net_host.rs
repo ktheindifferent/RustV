@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Native socket primitives. The watch channel owns each connection.
+//! Native socket primitives. A shared RustV slot owns each connection.
 //! Hold its read or write lock across a complete operation.
 pub(super) use super::websocket::{
     rv_ws_disconnect, rv_ws_handshake, rv_ws_headers, rv_ws_next, rv_ws_open, rv_ws_rejection,
     rv_ws_request, rv_ws_response, rv_ws_send, rv_ws_validate,
 };
 use super::{
-    protocol::{rv__Endpoint as Endpoint, rv__length},
+    protocol::{rv__Endpoint as Endpoint, rv__TcpPart as Part},
     *,
 };
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
@@ -81,9 +81,9 @@ pub(super) async fn rv_read_some(
             ms,
             |socket| async move {
                 let mut input = socket.input.lock().await;
-                if !input.pending.is_empty() {
-                    let n = input.pending.len().min(size as usize);
-                    return Ok(input.take(n));
+                let pending = input.pending.len() as u64;
+                if let Some(n) = protocol::rv__tcp_buffered(pending, size).await {
+                    return Ok(input.take(n as usize));
                 }
                 let mut buf = vec![0; size as usize];
                 let count = input
@@ -100,7 +100,7 @@ pub(super) async fn rv_read_some(
 
 pub(super) async fn rv_receive(
     stream: Connection,
-    prefix: u64,
+    framed: bool,
     size: u64,
     ms: u64,
 ) -> Result<Option<Arc<[u8]>>, String> {
@@ -108,13 +108,18 @@ pub(super) async fn rv_receive(
         .inner
         .wait(ms, |socket| async move {
             let mut input = socket.input.lock().await;
-            let header = prefix as usize;
-            input.fill(header).await?;
-            let bytes = input.pending.iter().take(header).copied().collect();
-            let count = rv__length(bytes, size).await? as usize;
-            input.fill(header + count).await?;
-            input.pending.drain(..header);
-            Ok(input.take(count))
+            let obtain = rustv_std::RvDirect(async |(part,): (Part,)| match part {
+                Part::v_Inspect(count) => {
+                    input.fill(count).await?;
+                    Ok(input.pending.iter().take(count as usize).copied().collect())
+                }
+                Part::v_Take(offset, count) => {
+                    input.fill(offset + count).await?;
+                    input.pending.drain(..offset as usize);
+                    Ok(input.take(count as usize))
+                }
+            });
+            protocol::rv__tcp_message(framed, size, obtain).await
         })
         .await
 }

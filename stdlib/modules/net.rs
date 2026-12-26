@@ -124,20 +124,19 @@ struct Input {
 }
 
 impl Input {
-    async fn fill(&mut self, needed: usize) -> Result<(), String> {
-        if self.pending.len() >= needed {
-            return Ok(());
-        }
-        let mut buffer = vec![0u8; needed.min(8192)];
-        while self.pending.len() < needed {
-            let limit = buffer.len().min(needed - self.pending.len());
-            let read = self.half.read(&mut buffer[..limit]).await.map_err(error)?;
-            if read == 0 {
-                return Err("connection ended before the complete TCP message arrived".into());
+    async fn fill(&mut self, needed: u64) -> Result<(), String> {
+        let pending = self.pending.len() as u64;
+        let mut buffer = Vec::new();
+        let read = rustv_std::RvDirect(async |(limit,): (u64,)| {
+            let limit = limit as usize;
+            if buffer.len() < limit {
+                buffer.resize(limit, 0);
             }
+            let read = self.half.read(&mut buffer[..limit]).await.map_err(error)?;
             self.pending.extend(&buffer[..read]);
-        }
-        Ok(())
+            Ok(read as u64)
+        });
+        protocol::rv__tcp_fill(pending, needed, read).await
     }
 
     fn take(&mut self, count: usize) -> Arc<[u8]> {

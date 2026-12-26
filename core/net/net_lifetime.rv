@@ -3,6 +3,7 @@
 // Revision one holds the sole persistent reference. Exactly one closer
 // can replace it with none and wake all pending operations.
 use std task;
+use std binary;
 
 struct _Socket<T>(task.Slot<option<T>> state, task.Cancellation stop);
 
@@ -40,4 +41,41 @@ fn tcp_accept<T,U>(_Socket<T> listener, int milliseconds,
                    fn(T,task.Cancellation,int) -> result<option<U>> accept) -> result<option<U>> {
     let some(socket) = _current(listener) else { return err("socket closed"); };
     accept(socket, listener.stop, milliseconds)
+}
+
+
+// Request only the missing bytes. The socket owns every completed chunk
+// before the next wait, even if that wait times out or the caller stops.
+fn _tcp_fill(int pending, int needed, mut fn(int) -> result<int> read) -> result<unit> {
+    let mut have = pending;
+    while have < needed {
+        let missing = needed - have;
+        let limit = if missing < 8192 { missing } else { 8192 };
+        let count = read(limit)?;
+        if count == 0 { return err("connection ended before the complete TCP message arrived"); }
+        if count > limit { return err("TCP read exceeded the requested size"); }
+        have += count;
+    }
+    ok(())
+}
+
+// Inspect keeps all bytes queued. Take removes its prefix and payload
+// together only once the complete requested range is available.
+enum _TcpPart { Inspect(int), Take(int,int) }
+
+// Decide whether a read needs a header. Reject oversized payloads before
+// consuming anything, so callers can retry or resume with an ordinary read.
+fn _tcp_message(bool framed, int limit, mut fn(_TcpPart) -> result<bytes> obtain)
+    -> result<bytes> {
+    if !framed { return obtain(_TcpPart::Take(0,limit)); }
+    let prefix = obtain(_TcpPart::Inspect(4))?;
+    let ok(size) = binary.uint(binary.reader(prefix),4,false) else { return err("short TCP header"); };
+    if size.value > limit { return err("TCP message exceeds the receive limit"); }
+    obtain(_TcpPart::Take(4,size.value))
+}
+
+// An ordinary read must return pending data before touching the socket.
+fn _tcp_buffered(int pending, int limit) -> option<int> {
+    if pending == 0 { return none(); }
+    some(if pending < limit { pending } else { limit })
 }

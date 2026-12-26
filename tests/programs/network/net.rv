@@ -26,6 +26,16 @@ fn check_frames() -> result<unit> {
     test.equal(net.tcp_receive_frame(server, 0, 5000)?, some(b""));
     if let ok(_) = net.tcp_receive_frame(server, 2, 5000) { return err("message limit"); }
     test.equal(net.tcp_receive_frame(server, 3, 5000)?, some(b"abc"));
+    // Cross an 8 KiB read boundary and retry a rejected frame. The
+    // following byte belongs to the next message even on a coalesced read.
+    let big = encoding.bytes(text.repeat("c", 8193));
+    net.tcp_send_frame(client, big, 5000)?;
+    net.tcp_write(client, b"!", 5000)?;
+    let err(too_big) = net.tcp_receive_frame(server, 8192, 5000)
+        else { return err("accepted 8193 at 8192"); };
+    test.equal(too_big,"TCP message exceeds the receive limit");
+    test.equal(net.tcp_receive_frame(server, 8193, 5000)?, some(big));
+    test.equal(net.tcp_read_exact(server, 1, 5000)?, some(b"!"));
     // Repeated timeouts on an incomplete header, payload and fixed-size
     // read must retain the prefix for the next call on the connection.
     net.tcp_write(client, hex"0000", 5000)?;
@@ -40,7 +50,8 @@ fn check_frames() -> result<unit> {
     test.equal(net.tcp_read_exact(server, 5, 5)?, none());
     test.equal(net.tcp_read(server, 1, 5000)?, some(hex"04"));
     net.tcp_finish(client, 5000)?;
-    if let ok(_) = net.tcp_read_exact(server, 2, 5000) { return err("partial EOF"); }
+    let err(eof) = net.tcp_read_exact(server, 2, 5000) else { return err("partial EOF"); };
+    test.equal(eof, "connection ended before the complete TCP message arrived");
     test.equal(net.tcp_read(server, 1, 5000)?, some(hex"05"));
     if let ok(_) = net.tcp_receive_frame(server, 5, 5000) { return err("framed EOF"); }
     if let ok(_) = net.tcp_read_exact(server, 16777217, 1000) { return err("read cap"); }

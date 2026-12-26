@@ -72,3 +72,64 @@ fn test_socket_cancel_during_accept() -> result<unit> {
         ok(())
     })
 }
+
+
+fn test_tcp_fill() -> result<unit> {
+    trials(|n| {
+        let present = n % 173;
+        let extra = (n % 8171) + 1;
+        let mut limits = list<int>();
+        _tcp_fill(present,present + 8192 + extra,|cap| {
+            push(limits,cap);
+            if list_len(limits) == 1 { return ok(8191); }
+            ok(cap)
+        })?;
+        test.equal(limits,[8192,extra+1]);
+        _tcp_fill(present+1,present,|cap| err("enough already"))?;
+        _tcp_fill(0,0,|cap| err("empty message"))?;
+        test.equal(_tcp_fill(0,1,|cap| ok(0)),
+            err("connection ended before the complete TCP message arrived"));
+        test.equal(_tcp_fill(2,3,|cap| ok(cap+1)),err("TCP read exceeded the requested size"));
+        test.equal(_tcp_fill(0,1,|cap| err("interrupted")),err("interrupted"));
+        test.equal(_tcp_buffered(0,extra),none::<int>());
+        test.equal(_tcp_buffered(extra,extra+1),some(extra));
+        test.equal(_tcp_buffered(extra+1,extra),some(extra));
+        ok(())
+    })
+}
+
+fn test_tcp_message() -> result<unit> {
+    trials(|n| {
+        let limit = n%16777217;
+        let result = _tcp_message(false,limit,|part| {
+            let _TcpPart::Take(prefix,count) = part else { return err("unexpected prefix"); };
+            if prefix!=0 || count!=limit { return err("wrong fixed length"); }
+            ok(b"exact")
+        })?;
+        test.equal(result,b"exact");
+        let mut peeked = false;
+        let value = _tcp_message(true,258,|part| {
+            match part {
+                _TcpPart::Inspect(count) {
+                    if count!=4 || peeked { return err("header order"); }
+                    peeked = true;
+                    ok(hex"00000102")
+                }
+                _TcpPart::Take(prefix,size) {
+                    if !peeked || prefix!=4 || size!=258 { return err("payload order"); }
+                    ok(b"frame")
+                }
+            }
+        })?;
+        test.equal(value,b"frame");
+        test.equal(_tcp_message(true,limit,|part| ok(hex"ffffffff")),
+            err("TCP message exceeds the receive limit"));
+        test.equal(_tcp_message(true,limit,|part| ok(hex"000000")),err("short TCP header"));
+        test.equal(_tcp_message(true,limit,|part| err("wait")),err("wait"));
+        test.equal(_tcp_message(true,0,|part| match part {
+            _TcpPart::Inspect(_) { ok(hex"00000000") }
+            _TcpPart::Take(_,_) { err("cancelled") }
+        }),err("cancelled"));
+        ok(())
+    })
+}

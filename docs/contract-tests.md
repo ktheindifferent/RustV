@@ -1729,6 +1729,10 @@ Replay `2` to start three tasks for each of TCP accept, TCP read
 and UDP receive on loopback. Each task signals readiness before it
 waits. Closing one handle must release only that group, each with
 the error `socket closed`. The TCP peer stays open throughout.
+The [read tests](../tests/contracts/stdlib/net_lifetime.rv) also simulate
+short reads, early EOF and a read interrupted between the header and
+payload. Run `python3 tests/library/net.py` for a loopback retry of an
+8,193-byte message after a smaller receive limit rejected its header.
 
 Run `python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2`
 for loopback checks. The [socket tests](../tests/contracts/stdlib/net.rv)

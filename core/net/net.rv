@@ -23,7 +23,7 @@ host fn issue(text operation, text kind, text detail) -> error.Error;
 // Request a bounded partial read with the caller's time limit.
 host fn read_some(net.Connection stream, int size, int delay) -> result<option<bytes>,error.Error>;
 // Receive data with the supplied framing and size limits.
-host fn receive(net.Connection stream, int prefix, int size, int delay) -> result<option<bytes>>;
+host fn receive(net.Connection stream, bool framed, int size, int delay) -> result<option<bytes>>;
 // Send a prefix and payload on the same connection under the write policy.
 host fn transmit(net.Connection stream, bytes prefix, option<bytes> payload, int delay) -> result<bool>;
 // Bind a UDP socket to the validated local endpoint.
@@ -129,22 +129,13 @@ fn tcp_read(net.Connection stream, int limit, int milliseconds) -> result<option
 // under one lock. Never advance the cursor until both are available.
 fn tcp_read_exact(net.Connection stream, int count, int milliseconds) -> result<option<bytes>> {
     if count > MAX_MESSAGE { return err("TCP read count exceeds 16 MiB"); }
-    receive(stream, 0, count, milliseconds)
-}
-
-// Read a four-byte big-endian message length and enforce the receive limit, or use that limit
-// for an unframed read.
-fn _length(bytes prefix, int limit) -> result<int> {
-    if buf.len(prefix) == 0 { return ok(limit); }
-    let ok(size) = binary.uint(binary.reader(prefix), 4, false) else { return err("short TCP header"); };
-    if size.value > limit { return err("TCP message exceeds the receive limit"); }
-    ok(size.value)
+    receive(stream, false, count, milliseconds)
 }
 
 // Wait up to `milliseconds` for a complete message.
 fn tcp_receive_frame(net.Connection stream, int limit, int milliseconds) -> result<option<bytes>> {
     if limit > MAX_MESSAGE { return err("TCP message limit exceeds 16 MiB"); }
-    receive(stream, 4, limit, milliseconds)
+    receive(stream, true, limit, milliseconds)
 }
 
 // A failed write can leave a partial message on the wire. A later
