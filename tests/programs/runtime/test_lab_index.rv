@@ -359,6 +359,17 @@ fn test_lab_full_review() -> result<unit> {
         ok(two)
     };
     let report_set = verify_files(catalog,paths,rules,load)?;
+    let scratch = fs.temporary()?;
+    let target = fs.join(scratch.path,"reports");
+    let page: fn(Report,option<Report>) -> text = |shown,prior| {
+        let previous = if let some(baseline) = prior { int_text(baseline.stage) } else { "none" };
+        int_text(shown.stage)+" from "+previous
+    };
+    for incomplete in [[paths[0]],paths[..2],[..paths,paths[0]]] {
+        test.expect(is_err(publish_stages(catalog,incomplete,rules,load,target,page)),"wrong stage count");
+    }
+    let repeated = [paths[2],paths[1],paths[2]];
+    test.equal(publish_stages(catalog,repeated,rules,load,target,page),err("Duplicate stage 1."));
     test.expect(text_contains(report_set,"Stage 0  6 tests passed"),"stage zero not verified");
     test.equal(verify_files(catalog,[path("one")],rules,load),ok(summary));
     test.expect(is_err(verify_files(catalog,paths[..2],rules,load)), "partial stage set");
@@ -367,6 +378,15 @@ fn test_lab_full_review() -> result<unit> {
     other.seed = "43";
     let changed: fn(path) -> result<Report> = |name| { if name == path("zero") { ok(other) } else { load(name) } };
     test.equal(verify_files(catalog,paths,rules,changed),err("Stage 0 used different input settings or counts."));
+    test.equal(publish_stages(catalog,paths,rules,changed,target,page),
+               err("Stage 0 used different input settings or counts."));
+    test.expect(!fs.entry_exists(target)?,"published a partial set");
+    test.equal(publish_stages(catalog,paths,rules,load,target,page),ok(report_set));
+    test.expect(is_err(publish_stages(catalog,paths,rules,load,target,page)),"replaced an existing report");
+    test.equal(list_len(fs.entries(target)?),3);
+    test.equal(fs.read_text_bounded(fs.join(target,"index.html"),32)?,"2 from 1");
+    test.equal(fs.read_text_bounded(fs.join(target,"stage-1.html"),32)?,"1 from 0");
+    test.equal(fs.read_text_bounded(fs.join(target,"stage-0.html"),32)?,"0 from none");
     let mut shorter = zero;
     let mut once = row;
     once.inputs = some(4);

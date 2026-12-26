@@ -424,6 +424,22 @@ also checks that they used matching input settings and reported the
 same input count for every case. A passing check describes the recorded
 runs. It does not establish correctness on every possible input.
 
+To review all three stages offline, choose a new directory and pass
+the same full reports in any order.
+
+```sh
+build/contracts/test-lab --export-stages build/contracts/stages \
+    build/contracts/full-2.json build/contracts/full-0.json build/contracts/full-1.json
+```
+
+Open `build/contracts/stages/index.html`. Choose **Stage 0**, **Stage 1**
+or **Stage 2** to see its tests, functions and safety checks. Stage 2
+opens first and compares against stage 1. Stage 1 compares against stage 0.
+Keep the three HTML files together if you move the directory.
+
+The command applies the same checks as `--verify-full` before saving
+the pages. It leaves existing directories and the last saved run intact.
+
 ## Compare test results
 
 Choose the run to inspect under **Recent runs**. Test Lab compares it

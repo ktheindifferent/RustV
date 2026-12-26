@@ -2223,6 +2223,15 @@ than once, as the CSV tests do. Reuse `same_inputs` in `model.rv` to
 keep the visual comparison and the command consistent. The RustV test
 `test_lab_full_review` checks missing suites, changes to the test plan,
 partial sequences, repeated stages and mismatched inputs.
+Run `build/contracts/test-lab --export-stages build/contracts/stages build/contracts/full-2.json build/contracts/full-0.json build/contracts/full-1.json`
+with a fresh destination. In `tools/test_lab/verify.rv`, keep the three
+reports returned by the loader until publication. Opening the files
+again could render a later run that never passed verification.
+`test_lab_full_review` checks the page names, baselines, mismatched
+input settings and refusal to replace a directory. In the exported
+index, open **Functions** and **Safety** and switch between stages.
+Each page must show its own stage under **Suites**.
+
 The **Suites** summary uses the same tracked entries as **Functions**.
 On an older source revision it shows the catalog's input checks. See
 `reviewSafetyTrials` in `tests/browser/test_lab_browser.cjs` for area

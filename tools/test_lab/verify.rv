@@ -2,6 +2,7 @@
 // Verify the checks in one report. The local inventory supplies the
 // expected names, even if the report omitted an entire suite.
 use std text;
+use std fs;
 
 fn check_area(text name) -> text {
     if text.starts_with(name, "compiler.") { return "compiler"; }
@@ -300,7 +301,7 @@ fn verify_full(Report catalog, Report report, text manifest) -> result<(text,lis
 // Accept one full report or a complete set in any order. The settings
 // comparison follows the same replay and draw rules as the visual diff.
 fn verify_files(Report catalog, list<path> files, text manifest,
-                fn(path) -> result<Report> load) -> result<text> {
+                mut fn(path) -> result<Report> load) -> result<text> {
     if list_len(files) != 1 && list_len(files) != 3 {
         return err("Supply one full report or one for each of stages 0, 1 and 2.");
     }
@@ -326,4 +327,34 @@ fn verify_files(Report catalog, list<path> files, text manifest,
         push(lines, summary);
     }
     ok(text_join(lines, "\n"))
+}
+
+fn stage_file(int stage) -> text {
+    if stage == 2 { "index.html" } else { f"stage-{stage}.html" }
+}
+
+// Retain the exact reports that passed verification. A new run might
+// replace a file between verification and rendering. Deliver one
+// standalone page per stage, only after all three pages are ready.
+fn publish_stages(Report catalog, list<path> files, text manifest,
+                  fn(path) -> result<Report> load, path target,
+                  fn(Report,option<Report>) -> text page) -> result<text> {
+    if list_len(files) != 3 { return err("Supply a full report for each of stages 0, 1 and 2."); }
+    let mut by_stage = map<int,Report>();
+    let summary = verify_files(catalog,files,manifest,|file| {
+        let report = load(file)?;
+        put(by_stage,report.stage,report);
+        ok(report)
+    })?;
+    fs.build_dir(target,|folder| {
+        let mut previous = none::<Report>();
+        for stage in 0..3 {
+            let some(report) = map_get(by_stage,stage) else { return err(f"Missing stage {stage}."); };
+            let name = fs.join(folder,stage_file(stage));
+            if !fs.create_text(name,page(report,previous))? { return err("Duplicate stage page."); }
+            previous = some(report);
+        }
+        ok(())
+    })?;
+    ok(summary)
 }
