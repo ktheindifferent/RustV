@@ -728,6 +728,15 @@ actual readings on each side and check the missing value separately.
 Keep the independent linear calibration and recompute the scratchpad
 CRC before testing a bad DS18B20 configuration or temperature.
 
+Run `python3 tools/contracts.py stdlib.csv_cursor stdlib.csv_records --stage 2 --cases 256 --seed 1395137 --sdk-coverage --timeout 2400`.
+The `csv_cursor` suite links the parser, controls and cursor fragments
+from `core/csv` to supply failed refills deterministically. Keep the file
+adapter and typed layouts in the public tests. Replay 0 charges 32 bytes
+per field at the 64 MiB lookup limit. Replay 1 charges one byte per field
+at the 4 MiB batch limit. Count callbacks to catch an extra read even
+when the returned rows are correct. `test_csv_typed_cursor` checks the
+cached record layout through two handles to one file reader.
+
 Run `python3 tools/contracts.py stdlib.csv stdlib.csv_records --stage 2 --seed 48167 --cases 1024 --timeout 1200 --sdk-coverage`.
 The second suite checks integer widths, alias and default handling,
 invalid UTF-8 and exact field diagnostics. Compare generated escape

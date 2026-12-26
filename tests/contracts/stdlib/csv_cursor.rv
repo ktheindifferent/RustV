@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Supply deterministic input blocks to the same reader used by files.
+use std bytes as buf;
+use std encoding;
+use std test;
+use std text;
+
+fn test_csv_refill_failure() -> result<unit> {
+    trials(|n| {
+        let problem = "refill "+int_text(n);
+        let mut spec = dialect();
+        spec.headers = n%2 == 0;
+        let fresh = _stream(spec)?;
+        let header = if spec.headers { b"id,name\r\n" } else { b"" };
+        let first = encoding.bytes(int_text(n));
+        let prefix = buf.join([header,first,b",\"x\"\"y\"\r\n"],b"");
+        let partial = b"42,\"unfinished\r\nline";
+        let cut = draw(n,0)%(buf.len(partial)+1);
+        let input = buf.concat(prefix,partial[..cut]);
+        let split = 1+draw(n,1)%(buf.len(input)-1);
+        let mut calls = 0;
+        let (waiting,batch) = read_many(fresh,2+n%16,|| {
+            calls += 1;
+            if calls == 1 { return ok(input[..split]); }
+            if calls == 2 { return ok(input[split..]); }
+            err(problem)
+        });
+        let row = [first,b"x\"y"];
+        test.equal(batch?,[row]);
+        test.equal(calls,3);
+        test.equal(waiting.pending,some(problem));
+        test.equal(waiting.reader.position.offset,buf.len(input));
+        test.expect(waiting.reader.final && !waiting.reader.ready,"partial record escaped");
+        test.equal(waiting.reader.fields,list<bytes>());
+        test.equal(waiting.reader.parts,list<bytes>());
+        let (known,names) = headers(waiting,|| err("header read again"));
+        test.equal(names?,if spec.headers { [b"id",b"name"] } else { row });
+        let (kept,invalid) = read_many(known,0,|| err("invalid limit read"));
+        test.equal(invalid,err("CSV batch must contain 1 to 65536 rows"));
+        let (after,failed) = skip(kept,1,|| err("skip read again"));
+        test.equal(failed,err(problem));
+        let (_,last) = read(after,|| err("read after failure"));
+        test.equal(last?,none());
+        // A successful indexed seek abandons the deferred error and
+        // continues at the new offset without rereading the header.
+        let reset = _seek(waiting,buf.len(prefix),7);
+        let (resumed,next) = read(reset,|| ok(b"7,fresh\n"));
+        test.equal(next?,some([b"7",b"fresh"]));
+        test.equal(resumed.reader.start.record,7);
+        test.equal(resumed.reader.start.offset,buf.len(prefix));
+        test.equal(resumed.reader.position.record,8);
+        test.equal(resumed.reader.position.offset,buf.len(prefix)+8);
+
+        let (broken,missing) = headers(fresh,|| err(problem));
+        test.equal(missing,err(problem));
+        let (_,eof) = read(broken,|| err("retried failed header"));
+        test.equal(eof?,none());
+        ok(())
+    })
+}
+
+// Each row includes the per-field overhead in the size limit. Reuse a
+// field across lookups so an exact 64 MiB batch takes little storage.
+fn test_csv_cursor_budgets() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%24;
+        let row = [for i in 0..count { sample_bytes(draw(n,i),i) }];
+        let bytes = count*(count-1)/2;
+        test.equal(_cost(row,1),bytes+count);
+        test.equal(_cost(row,32),bytes+32*count);
+        let mut calls = 0;
+        let over = lookup([n;4097],|index| {
+            calls += 1;
+            ok(some(row))
+        });
+        test.equal(over,err("CSV lookup exceeds 4096 rows"));
+        test.equal(calls,0);
+        let order = [n,draw(n,1),n,draw(n,3)];
+        let stop = n%4;
+        let result = lookup(order,|index| {
+            test.equal(index,order[calls]);
+            calls += 1;
+            if calls == stop+1 { return ok(none()); }
+            ok(some(row))
+        });
+        test.equal(result,err("CSV index refers to a missing record"));
+        test.equal(calls,stop+1);
+        if n == 0 {
+            let block = encoding.bytes(text.repeat("v",16384-32));
+            let full = lookup([0;4096],|_| ok(some([block])))?;
+            test.equal(list_len(full),4096);
+            test.equal(full[4095],[block]);
+            let extra = buf.concat(block,b"x");
+            let overflow = lookup([..[0;4095],1],|i| ok(some([if i == 0 { block } else { extra }])));
+            test.equal(overflow,err("CSV lookup exceeds 64 MiB, request fewer rows"));
+        }
+        if n == 1 {
+            let mut spec = dialect();
+            spec.headers = false;
+            let stream = _stream(spec)?;
+            let block = encoding.bytes(text.repeat("a",1024*1024-1)+"\n");
+            let mut reads = 0;
+            let (next,rows) = read_many(stream,65536,|| {
+                reads += 1;
+                if reads > 4 { return err("read past batch"); }
+                ok(block)
+            });
+            test.equal(reads,4);
+            let items = rows?;
+            test.equal(list_len(items),4);
+            for item in items { test.equal(item,[block[..1024*1024-1]]); }
+            let (_,last) = read(next,|| ok(b"new\n"));
+            test.equal(last?,some([b"new"]));
+        }
+        ok(())
+    })
+}

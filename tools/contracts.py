@@ -134,6 +134,7 @@ TDS_CLIENT = ("db_client", "tds_rpc", "tds_rows", "tds_session", "tds_login", "t
 COMPANIONS = {
     **TARGET_SOURCES,
     "stdlib.adapters": (*TARGET_SOURCES["stdlib.adapters"], "utf8_decode", "utf8_text"),
+    "stdlib.csv_cursor": ("csv", "csv_input", "csv_output", "csv_cursor"),
     "stdlib.db_budget": TDS_CLIENT,
     "stdlib.tds_session": TDS_CLIENT,
     "stdlib.net_tds": ("net_tds",),
@@ -246,6 +247,10 @@ FRAGMENTS = {
     "archive": (("use std bytes ", "host fn zeroes("), ("struct _Field(", "struct Writer(")),
     "audio": (("fn _interpolate(", None),),
     "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
+    "csv": (("struct Dialect(", "fn encode_rows("),),
+    "csv_input": (("use std bytes as buf;", "fn _as_text("),),
+    "csv_output": (("fn _control(", "fn _output("), ("fn _width(", "fn _special(")),
+    "csv_cursor": (("use std bytes as buf;", "fn read_record("), ("fn lookup(", None)),
     "dsp": (("fn _frames(", "fn process("),),
     # Freestanding sqrt calls _sqrt_single. The native prelude uses
     # its host intrinsic, so link the RustV implementation directly.

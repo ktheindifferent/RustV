@@ -3075,6 +3075,14 @@ The next row must remain intact. Failed writes through a second handle
 must close the writer for both handles and leave the previous file
 unchanged, even after the writer has flushed a large row to staging.
 
+Run `python3 tools/contracts.py stdlib.csv_cursor stdlib.csv_records --stage 2 --cases 256 --seed 1395137`.
+In the [cursor tests](../tests/contracts/stdlib/csv_cursor.rv), a failed
+refill must discard an unfinished field and report the error once. An
+indexed seek can start a new sequence. Replay `0` for a lookup at 64 MiB
+and one byte over. Replay `1` for a 4 MiB batch that must stop before
+reading the next row. The typed tests read through two handles, switch
+between byte and text fields, and check which row follows a failed read.
+
 ## Check binary streams
 
 Run `python3 tools/contracts.py stdlib.binary --stage 2 --cases 512 --seed 1051537 --sdk-coverage`.

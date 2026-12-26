@@ -363,3 +363,44 @@ fn test_csv_rejected_writes() -> result<unit> {
         ok(())
     })
 }
+
+// Reuse a typed layout, fail one conversion, then switch the generic
+// field type twice. Aliases must agree about the next physical row.
+fn test_csv_typed_cursor() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"typed.csv");
+    trials(|n| {
+        let mut spec = csv.dialect();
+        spec.headers = n%2 == 0;
+        let title = if spec.headers { "value\n" } else { "" };
+        let first = n%256;
+        let last = 255-first;
+        let invalid = ["256","-1","0x100","not-a-byte"][n/2%4];
+        let label = "entry-"+int_text(n);
+        let data = f"{first}\n{invalid}\n{last}\n{label}\n255\n";
+        fs.replace_text(file,title+data)?;
+        let input = csv.reader(some(file),spec)?;
+        let alias = input;
+        let names = if spec.headers { [b"value"] } else { [encoding.bytes(int_text(first))] };
+        test.equal(csv.headers(input)?,names);
+        let some(a) = csv.read_record::<CsvDatum<u8>>(alias)? else { return err("first byte"); };
+        test.equal(to_int(a.value),some(first));
+        let err(reason) = csv.read_record::<CsvDatum<u8>>(input) else { return err("invalid byte"); };
+        let number = if spec.headers { 3 } else { 2 };
+        test.equal(reason,"CSV record "+int_text(number)+" field \"value\": expected an integer");
+        if spec.headers {
+            let err(missing) = csv.read_record::<CsvSignal>(alias) else { return err("invalid schema"); };
+            test.equal(missing,"CSV header column 1: unknown field \"value\"");
+        }
+        let some(b) = csv.read_record::<CsvDatum<u8>>(alias)? else { return err("after conversion"); };
+        test.equal(to_int(b.value),some(last));
+        let some(c) = csv.read_record::<CsvDatum<text>>(input)? else { return err("text record"); };
+        test.equal(c.value,label);
+        let some(d) = csv.read_record::<CsvDatum<u8>>(alias)? else { return err("last byte"); };
+        test.equal(to_int(d.value),some(255));
+        test.expect(is_none(csv.read_record::<CsvDatum<u8>>(input)?),"typed end of file");
+        test.equal(csv.headers(alias)?,names);
+        test.equal(csv.read(alias)?,none());
+        ok(())
+    })
+}

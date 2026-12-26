@@ -188,6 +188,13 @@ assert {"test_stream_reply_limits", "test_record_budget_limits", "test_stream_re
         "test_stream_seek_fallback", "test_stream_prompt_limits", "test_stream_stdin_prefix"} <= set(streams["properties"])
 assert contracts.COMPANIONS[streams["name"]] == ("io_read", "io_prefix")
 assert {"core/io/io_read.rv", "core/io/io_prefix.rv"} <= set(streams["input_files"])
+csv_cursor, = contracts.select(report["suites"], ["stdlib.csv_cursor"])
+assert {"test_csv_refill_failure", "test_csv_cursor_budgets"} <= set(csv_cursor["properties"])
+assert {"core/csv/csv.rv", "core/csv/csv_input.rv", "core/csv/csv_output.rv",
+        "core/csv/csv_cursor.rv"} <= set(csv_cursor["input_files"])
+csv_records, = contracts.select(report["suites"], ["stdlib.csv_records"])
+assert "test_csv_typed_cursor" in csv_records["properties"]
+assert {"csv.headers", "csv.read_record"} <= set(csv_records["calls"])
 listener, = contracts.select(report["suites"], ["stdlib.http_listener"])
 assert {"test_listener_limits", "test_local_listener_authority", "test_local_page_bounds",
         "test_buffered_protocol_flags", "test_loopback_queue", "test_loopback_serve",
