@@ -5,6 +5,7 @@ use std math;
 use std encoding;
 use std env;
 use std bytes;
+use std text as utf8;
 
 fn test_property_runner_bounds() -> result<unit> {
     test.expect(is_err(test.each::<int>([], |v| ok(()))), "no rows");
@@ -103,6 +104,25 @@ fn test_fixture_contents() -> result<unit> {
         if platform=="posix" {
             test.equal(test.fixture("outside"),err("outside is not a file inside tests/fixtures"));
         }
+        ok(())
+    })
+}
+
+fn test_schedule_labels() -> result<unit> {
+    let invalid = "use 1 to 80 letters, digits, dots, dashes or underscores for a test event";
+    let inactive = "use rustv test --virtual-time";
+    for name in ["", "a b", "\n", "\0", "👋", "/", utf8.repeat("a",81)] {
+        test.equal(test.event(name),err(invalid));
+    }
+    test.equal(test.event(utf8.repeat("Z",80)),err(inactive));
+    trials(|n| {
+        let mut name = "A-0_.z";
+        let b = n % 128;
+        text_push_codepoint(name,b);
+        let allowed = (48 <= b && b <= 57) || (65 <= b && b <= 90) ||
+                      (97 <= b && b <= 122) || b == 45 || b == 46 || b == 95;
+        test.equal(test.event(name),err(if allowed { inactive } else { invalid }));
+        test.equal(test.advance(draw(n,0)),err(inactive));
         ok(())
     })
 }

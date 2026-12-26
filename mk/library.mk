@@ -298,7 +298,7 @@ GIT_HISTORY := core/git/git_records.rv core/git/git_history.rv
 build/git_history.rs: $(GIT_HISTORY) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_HISTORY))
 
-TEST_CHECKS := core/test/test_assertions.rv core/test/test_fixtures.rv
+TEST_CHECKS := core/test/test_assertions.rv core/test/test_fixtures.rv core/test/test_schedule.rv
 build/test_checks.rs: $(TEST_CHECKS) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(TEST_CHECKS))
 

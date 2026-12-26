@@ -94,10 +94,35 @@ pub async fn rv_fixture(name: String) -> Result<String, String> {
     rustv_std::worker(move || rustv::rv_fixture(name)).await
 }
 
+fn submit(
+    kind: impl Into<String>,
+    value: impl Into<String>,
+    requested: u64,
+) -> Result<Option<u64>, String> {
+    rustv_std::test_clock::checkpoint(|elapsed, index, expected, written| {
+        rustv::rv__clock_row(
+            elapsed,
+            index,
+            expected,
+            written,
+            kind.into(),
+            value.into(),
+            requested,
+            |s| format!("{s:?}"),
+        )
+    })
+}
+
+pub(crate) fn selected(branch: &'static str) {
+    if let Err(message) = submit("select", branch, 0) {
+        panic!("{message}");
+    }
+}
+
 pub async fn rv_advance(milliseconds: u64) -> Result<(), String> {
-    rustv_std::test_clock::advance(milliseconds).await
+    rustv_std::test_clock::advance_with(|step| rustv::rv_advance(milliseconds, submit, step)).await
 }
 
 pub async fn rv_event(name: String) -> Result<(), String> {
-    rustv_std::test_clock::event(&name)
+    rustv::rv_event(name, submit)
 }

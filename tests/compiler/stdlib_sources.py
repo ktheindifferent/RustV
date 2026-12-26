@@ -74,6 +74,7 @@ def main():
             "text.parse_radix", "text.from_codepoints"} <= set(functions["text"]["rustv"])
     assert {"test.expect", "test.close", "test.close64", "test.equal", "test.not_equal",
             "test.fixture", "test.fixture_bytes"} <= set(functions["test"]["rustv"])
+    assert not functions["test"]["other"]
     assert {"lfs.sync", "lfs.sync_https"} <= set(functions["lfs"]["rustv"])
     assert {"lfs.checkout_step", "lfs.checkout_step_https", "lfs.checkout_step_ssh"} <= set(functions["lfs"]["rustv"])
     assert "git.status_report" in functions["git"]["rustv"]

@@ -295,6 +295,7 @@ def rustv_sources():
     yield "git", ROOT / "core/git/git_history.rv"
     yield "test", ROOT / "core/test/test_assertions.rv"
     yield "test", ROOT / "core/test/test_fixtures.rv"
+    yield "test", ROOT / "core/test/test_schedule.rv"
     yield "document", ROOT / "core/runtime/document.rv"
     yield "desktop", ROOT / "core/ui/desktop.rv"
     yield "process", ROOT / "core/runtime/process_io.rv"

@@ -171,6 +171,7 @@ COMPANIONS = {
     "stdlib.hash": ("hash_files",),
     "stdlib.process": ("process_io",),
     "stdlib.test": ("test_assertions",),
+    "stdlib.test_schedule": ("test_schedule",),
     "stdlib.service": ("service_policy",),
     "stdlib.service_state": ("service_policy", "service"),
     "stdlib.state_files": ("json_string", "json_scan", "json_raw", "json_typed",

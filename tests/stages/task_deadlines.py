@@ -43,6 +43,12 @@ for driver in drivers:
         changed.write_text(source.read_text().replace("deliver(29999,", "deliver(90000,"))
         # The recorded step drives the actual scheduler even after a source edit.
         assert "1 passed" in run(changed, "--replay-time", trace, "--filter", "before")
+        # Preserve the existing unsigned decimal replay grammar, including
+        # a leading plus sign. A bad step must never advance the scheduler.
+        trace.write_text(text.replace("advance 29999", "advance +0029999"))
+        assert "1 passed" in run(changed, "--replay-time", trace, "--filter", "before")
+        trace.write_text(text.replace("advance 29999", "advance 18446744073709551616"))
+        run(changed, "--replay-time", trace, "--filter", "before", fail="time replay diverged")
         trace.write_text(text.replace("event delivering", "event late"))
         run(source, "--replay-time", trace, "--filter", "before", fail="time replay diverged")
         changed.write_text('''use std test;

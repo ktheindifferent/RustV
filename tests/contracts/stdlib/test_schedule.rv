@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_clock_decimal() -> result<unit> {
+    test.equal(_clock_amount("++7",0),none());
+    test.equal(_clock_amount("18446744073709551615",0),some(MAX_INT));
+    test.equal(_clock_amount("18446744073709551616",0),none());
+    test.equal(_clock_amount("0",MAX_INT),none());
+    trials(|n| {
+        let value = draw(n,0);
+        let prefix = int_text(n)+" advance ";
+        let start = utf8.byte_len(prefix);
+        let number = int_text(value);
+        for sign in ["","+","+00000"] {
+            test.equal(_clock_amount(prefix+sign+number,start),some(value));
+        }
+        for bad in ["","-1"," 34","🕛","+","0_0","4\n","000-0","3.5"] {
+            test.equal(_clock_amount(prefix+bad,start),none());
+        }
+        ok(())
+    })
+}
+
+fn test_clock_limits() -> result<unit> {
+    trials(|n| {
+        let name = int_text(draw(n,0))+"-start.ok_";
+        let at = int_text(n);
+        let line = at+" event "+name;
+        let free = 1048576-utf8.byte_len(line)-1;
+        let quote = |s| "<"+s+">";
+        test.equal(_clock_row(at,n,none(),some(free),"event",name,0,quote),ok((line,0)));
+        for used in [free+1,1048576,MAX_INT] {
+            test.equal(_clock_row(at,n,none(),some(used),"event",name,0,quote),
+                       err("time trace exceeds 1 MiB for this case"));
+        }
+        test.equal(_clock_row(at,n,some(line),none(),"event",name,0,quote),ok((line,0)));
+        for wrong in ["",at+" event other",at+" select left","err"] {
+            let err(why) = _clock_row(at,n,some(wrong),none(),"event",name,0,quote) else {
+                return err("missing divergence");
+            };
+            test.equal(why,"time replay diverged at event "+at+": expected <"+wrong+">, got <"+line+">");
+        }
+        ok(())
+    })
+}
+
+fn test_clock_control() -> result<unit> {
+    trials(|n| {
+        let original = draw(n,1);
+        let recorded = draw(n,2);
+        let prefix = int_text(n)+" advance ";
+        let current = prefix+int_text(original);
+        let previous = prefix+int_text(recorded);
+        let time = int_text(n);
+        let amount = int_text(original);
+        let replay = |kind,value,requested| {
+            let (_, step) = _clock_row(time,4,some(previous),none(),kind,value,requested,|v| v)?;
+            ok(some(step))
+        };
+        let mut chosen = 0;
+        advance(original,replay,|ms| { chosen = ms; true })?;
+        test.equal(chosen,recorded);
+        test.equal(advance(original,replay,|ms| false),err("advance exceeds scheduler clock range"));
+        test.equal(_clock_row(time,4,none(),none(),"advance",amount,original,|v| v),ok((current,original)));
+        for bad in [prefix+"18446744073709551616","-"+previous,prefix+"-1",time+" event "+amount] {
+            test.expect(is_err(_clock_row(time,4,some(bad),none(),"advance",amount,original,|v| v)),"wrong step");
+        }
+        let label = "a-Z_.0"+time;
+        event(label,|kind,value,step| {
+            test.equal((kind,value,step),("event",label,0));
+            ok(some(0))
+        })?;
+        test.equal(event(label,|k,v,t| err("trace write failed")),err("trace write failed"));
+        test.equal(advance(n,|k,v,t| err("trace read failed"),|step| true),err("trace read failed"));
+        ok(())
+    })
+}

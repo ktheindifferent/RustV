@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only names and logical times enter the trace. The scheduler supplies
+// elapsed milliseconds as text because its clock can exceed 64 bits.
+use std text as utf8;
+
+fn _clock_amount(text row, int start) -> option<int> {
+    let end = utf8.byte_len(row);
+    let mut i = start;
+    if i < end && text_byte_at(row,i) == 43 { i += 1; }
+    if i >= end { return none(); }
+    let mut number = 0;
+    while i < end {
+        let digit = text_byte_at(row,i);
+        if digit < 48 || digit > 57 { return none(); }
+        let n = digit - 48;
+        if number > (0xffffffffffffffff-n)/10 { return none(); }
+        number = number*10+n;
+        i += 1;
+    }
+    some(number)
+}
+
+// Return the line to record and the actual scheduler advance. A replay
+// overrides the requested step only at the exact recorded instant.
+fn _clock_row(text elapsed, int index, option<text> expected, option<int> written,
+              text kind, text value, int requested, fn(text) -> text quote) -> result<(text,int)> {
+    let prefix = elapsed + " " + kind + " ";
+    let line = prefix + value;
+    if let some(previous) = expected {
+        if kind == "advance" && utf8.starts_with(previous,prefix) {
+            if let some(step) = _clock_amount(previous,utf8.byte_len(prefix)) {
+                return ok((line,step));
+            }
+        }
+        if previous != line {
+            return err("time replay diverged at event " + int_text(index) +
+                       ": expected " + quote(previous) + ", got " + quote(line));
+        }
+    }
+    if let some(used) = written {
+        // Include the terminating newline and reject a full trace before
+        // subtracting its occupied bytes.
+        if used >= 1048576 || utf8.byte_len(line) >= 1048576-used {
+            return err("time trace exceeds 1 MiB for this case");
+        }
+    }
+    ok((line,requested))
+}
+
+fn event(text name, fn(text,text,int) -> result<option<int>> submit) -> result<unit> {
+    let length = utf8.byte_len(name);
+    let message = "use 1 to 80 letters, digits, dots, dashes or underscores for a test event";
+    if length == 0 || length > 80 { return err(message); }
+    for i in 0..length {
+        let b = text_byte_at(name,i);
+        if (b < 48 || b > 57) && (b < 65 || b > 90) && (b < 97 || b > 122) &&
+           b != 45 && b != 46 && b != 95 { return err(message); }
+    }
+    if !is_some(submit("event",name,0)?) { return err("use rustv test --virtual-time"); }
+    ok(())
+}
+
+fn advance(int milliseconds, fn(text,text,int) -> result<option<int>> submit,
+           mut fn(int) -> bool prepare) -> result<unit> {
+    let some(chosen) = submit("advance",int_text(milliseconds),milliseconds)? else {
+        return err("use rustv test --virtual-time");
+    };
+    if !prepare(chosen) { return err("advance exceeds scheduler clock range"); }
+    ok(())
+}

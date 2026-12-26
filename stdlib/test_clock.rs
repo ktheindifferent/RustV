@@ -13,8 +13,8 @@ struct Clock {
     start: Instant,
     replay: Option<VecDeque<String>>,
     record: Option<File>,
-    bytes: usize,
-    events: usize,
+    bytes: u64,
+    events: u64,
     failed: bool,
 }
 
@@ -22,80 +22,48 @@ thread_local! {
     static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
 }
 
-impl Clock {
-    fn event(&mut self, kind: &str, value: &str) -> Result<String, String> {
-        let elapsed = self.start.elapsed().as_millis();
-        self.events += 1;
-        let line = format!("{elapsed} {kind} {value}");
-        if let Some(replay) = &mut self.replay {
-            let expected = replay.pop_front().unwrap_or_default();
-            if kind == "advance" {
-                if let Some(ms) = expected.strip_prefix(&format!("{elapsed} advance ")) {
-                    if ms.parse::<u64>().is_ok() {
-                        return Ok(ms.into());
-                    }
-                }
+// RustV validates a request before reaching the clock. Hand it the next
+// replay row and the exact file position in one thread-local borrow. Do
+// not allocate a trace line for ordinary unrecorded channel selections.
+#[doc(hidden)]
+pub fn checkpoint(
+    plan: impl FnOnce(String, u64, Option<String>, Option<u64>) -> Result<(String, u64), String>,
+) -> Result<Option<u64>, String> {
+    CLOCK.with_borrow_mut(|slot| {
+        let Some(clock) = slot.as_mut() else { return Ok(None) };
+        clock.events += 1;
+        let expected = clock.replay.as_mut().map(|rows| rows.pop_front().unwrap_or_default());
+        let written = clock.record.as_ref().map(|_| clock.bytes);
+        let elapsed = clock.start.elapsed().as_millis().to_string();
+        let (line, step) = plan(elapsed, clock.events, expected, written).inspect_err(|_| {
+            clock.failed = true;
+            // A rejected record exhausts the budget for the whole trace.
+            if written.is_some() && clock.replay.is_none() {
+                clock.bytes = u64::MAX;
             }
-            if expected != line {
-                self.failed = true;
-                return Err(format!(
-                    "time replay diverged at event {}: expected {expected:?}, got {line:?}",
-                    self.events
-                ));
-            }
-        }
-        if let Some(file) = &mut self.record {
-            self.bytes += line.len() + 1;
-            if self.bytes > 1024 * 1024 {
-                self.failed = true;
-                return Err("time trace exceeds 1 MiB for this case".into());
-            }
+        })?;
+        if let Some(file) = &mut clock.record {
             writeln!(file, "{line}").map_err(|e| {
-                self.failed = true;
+                clock.failed = true;
                 format!("cannot save time trace: {e}")
             })?;
+            clock.bytes += line.len() as u64 + 1;
         }
-        Ok(value.into())
-    }
-}
-
-fn control(kind: &str, value: &str) -> Result<String, String> {
-    CLOCK.with_borrow_mut(|slot| {
-        slot.as_mut()
-            .ok_or("use rustv test --virtual-time")?
-            .event(kind, value)
+        Ok(Some(step))
     })
 }
 
-pub fn event(name: &str) -> Result<(), String> {
-    if !(1..=80).contains(&name.len())
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    {
-        return Err(
-            "use 1 to 80 letters, digits, dots, dashes or underscores for a test event".into(),
-        );
-    }
-    control("event", name).map(drop)
-}
-
-pub fn selected(branch: &'static str) {
-    CLOCK.with_borrow_mut(|slot| {
-        if let Some(clock) = slot {
-            if let Err(message) = clock.event("select", branch) {
-                panic!("{message}");
-            }
-        }
-    });
-}
-
-pub async fn advance(ms: u64) -> Result<(), String> {
-    let value = control("advance", &ms.to_string())?;
-    let duration = Duration::from_millis(value.parse().map_err(|_| "invalid time advance")?);
-    if Instant::now().checked_add(duration).is_none() {
-        return Err("advance exceeds scheduler clock range".into());
-    }
+// Check range against the active scheduler and drop all clock borrows
+// before allowing other tasks to run at the new instant.
+#[doc(hidden)]
+pub async fn advance_with(
+    plan: impl FnOnce(&mut dyn FnMut(u64) -> bool) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut duration = Duration::ZERO;
+    plan(&mut |milliseconds| {
+        duration = Duration::from_millis(milliseconds);
+        Instant::now().checked_add(duration).is_some()
+    })?;
     tokio::time::advance(duration).await;
     Ok(())
 }

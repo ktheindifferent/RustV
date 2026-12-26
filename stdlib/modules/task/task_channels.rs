@@ -554,7 +554,7 @@ pub async fn rv_select_pair<T, U>(
                 Interest::v_Right => poll_slot(&mut b, cx, &mut p_right),
             },
         );
-        rustv_std::test_clock::selected(match choice {
+        crate::test::selected(match choice {
             ChoiceState::v_Pending => return Poll::Pending,
             ChoiceState::v_Cancelled => "cancelled",
             ChoiceState::v_TimedOut => "timer",
